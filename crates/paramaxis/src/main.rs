@@ -7,6 +7,7 @@ mod dock;
 mod elevation;
 mod files;
 mod history;
+mod menu;
 mod plan;
 mod properties;
 mod sample;

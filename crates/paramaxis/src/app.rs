@@ -8,9 +8,10 @@ use iced::keyboard::{self, key};
 use iced::widget::{
     button, column, container, mouse_area, pane_grid, pin, row, rule, sensor, space, stack, text,
 };
-use iced::{Center, Element, Event, Fill, Subscription, Task, Theme, event, mouse, window};
+use iced::{Center, Element, Event, Fill, Point, Subscription, Task, Theme, event, mouse, window};
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, Enclosure, Parameter, ParameterId, Result, Value,
+    BuildingModel, BuiltIn, Category, Document, ElementId, Enclosure, LocationLine, Parameter,
+    ParameterId, Result, Value,
 };
 use paramaxis_tools::{
     Clicked, Facing, LevelTool, LineKind, LineTool, ModifySettings, ModifyTool, Op,
@@ -23,6 +24,7 @@ use crate::bench::Bench;
 use crate::dock::{self, Dock, Panel};
 use crate::elevation::{self, Elevation, Source};
 use crate::files::{self, Files};
+use crate::menu::{self, Filter, Item, Menu};
 use crate::plan::{self, Choice, Plan};
 use crate::properties::{self, Drafts};
 use crate::schedule::{self, Schedule};
@@ -50,6 +52,8 @@ pub enum Message {
     ScheduleOptions(schedule_options::Message),
     History(history::Message),
     Run(Command),
+    CloseMenu,
+    Filter(menu::FilterMessage),
     Key(keyboard::Key, keyboard::Modifiers),
     Frame(Instant),
     Captured(window::Screenshot),
@@ -73,14 +77,57 @@ pub enum Command {
     AllRooms,
     /// Returns to selecting.
     Select,
+    /// What Esc does: ends a chain, then the tool, then the selection.
+    Cancel,
     Modify(Op),
     Fit,
     Delete,
     Snap(SnapOverride),
+    /// Does the last thing again.
+    Repeat,
+    /// Draws more of what is selected.
+    CreateSimilar,
+    /// Selects everything of the same types, in the whole project or only in
+    /// the plan of a level.
+    SelectAll(Option<ElementId>),
+    SelectPrevious,
+    Flip,
+    /// Narrows the selection by category.
+    Filter,
+    /// Shows or hides a palette.
+    Toggle(Panel),
 }
 
+impl Command {
+    /// What to call it when offering to repeat it. Not everything is worth that.
+    fn repeatable(self) -> Option<String> {
+        Some(match self {
+            Self::Wall => "Wall".into(),
+            Self::Opening(Category::Doors) => "Door".into(),
+            Self::Opening(_) => "Window".into(),
+            Self::Slab(c) => c.name().trim_end_matches('s').into(),
+            Self::Line(LineKind::Grid) => "Grid".into(),
+            Self::Line(LineKind::Section) => "Section".into(),
+            Self::Line(LineKind::Separator) => "Room line".into(),
+            Self::Level => "Level".into(),
+            Self::Room => "Room".into(),
+            Self::AllRooms => "All rooms".into(),
+            Self::Modify(op) => op.name().into(),
+            _ => return None,
+        })
+    }
+
+    fn shortcut(self) -> String {
+        let found = SHORTCUTS.iter().find(|(_, c)| *c == self);
+        found.map_or(String::new(), |(keys, _)| (*keys).into())
+    }
+}
+
+/// How many commands the menu offers to repeat.
+const RECENT: usize = 5;
+
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 27] = [
+const SHORTCUTS: [(&str, Command); 30] = [
     ("WA", Command::Wall),
     ("DR", Command::Opening(Category::Doors)),
     ("WN", Command::Opening(Category::Windows)),
@@ -102,6 +149,9 @@ const SHORTCUTS: [(&str, Command); 27] = [
     ("SL", Command::Modify(Op::Split)),
     ("ZF", Command::Fit),
     ("DE", Command::Delete),
+    ("RC", Command::Repeat),
+    ("CS", Command::CreateSimilar),
+    ("SA", Command::SelectAll(None)),
     ("SE", Command::Snap(SnapOverride::Only(SnapKind::Endpoint))),
     ("SM", Command::Snap(SnapOverride::Only(SnapKind::Midpoint))),
     (
@@ -154,6 +204,12 @@ pub struct App {
     keys: String,
     /// Something to tell the user, until they do something else.
     pub notice: Option<String>,
+    /// Commands that can be repeated, latest first.
+    recent: Vec<Command>,
+    /// The last selection that was not empty.
+    previous: BTreeSet<ElementId>,
+    menu: Option<Menu>,
+    filter: Option<Filter>,
     bench: Option<Bench>,
 }
 
@@ -216,6 +272,10 @@ impl App {
             drafts: Drafts::new(),
             keys: String::new(),
             notice: None,
+            recent: vec![],
+            previous: BTreeSet::new(),
+            menu: None,
+            filter: None,
             bench: bench.then(Bench::new),
             files: Files::new(&doc),
             doc,
@@ -259,6 +319,12 @@ impl App {
                 self.sync_views();
                 return self.restore_schedules();
             }
+            Message::View(viewport::Message::Menu { at, aspect, window }) => {
+                let under = self.view.under(at, aspect);
+                self.open_menu(Panel::View, under, window);
+            }
+            Message::CloseMenu => self.menu = None,
+            Message::Filter(message) => self.update_filter(message),
             Message::View(message) => {
                 self.auto_fit &= matches!(message, viewport::Message::Pick { .. });
                 if let Some((picked, choice)) = self.view.update(message) {
@@ -296,7 +362,18 @@ impl App {
                     return self.update(Message::File(message));
                 }
                 // Nothing behind a prompt responds.
-                if !self.files.is_blocking() {
+                if self.files.is_blocking() {
+                    return Task::none();
+                }
+                if self.filter.is_some() {
+                    match key {
+                        key::Key::Named(key::Named::Escape) => self.filter = None,
+                        key::Key::Named(key::Named::Enter) => {
+                            self.update_filter(menu::FilterMessage::Ok);
+                        }
+                        _ => {}
+                    }
+                } else if self.menu.take().is_none() {
                     self.key(&key, modifiers);
                 }
             }
@@ -447,6 +524,7 @@ impl App {
                 }
             }
             M::Picked(picked, choice) => return self.pick(picked, choice),
+            M::Menu(under, at) => self.open_menu(Panel::Elevation(source), under, at),
             M::LevelDragged(level, to) => {
                 self.notice = None;
                 self.change("Move Level", |t| t.move_level(level, to));
@@ -508,6 +586,9 @@ impl App {
                 let caught = elements_in(&plan.walls, &plan.slabs, &plan.lines, from, to, crossing);
                 self.notice = None;
                 self.choose(caught, choice);
+            }
+            plan::Message::Menu(under, at) => {
+                self.open_menu(Panel::Plan(level), under, at);
             }
             plan::Message::Clicked(pointer, view, choice) => {
                 self.notice = None;
@@ -687,12 +768,25 @@ impl App {
     }
 
     pub fn run(&mut self, command: Command) {
-        let allowed = matches!(command, Command::Snap(_) | Command::Fit | Command::Delete);
+        let allowed = matches!(
+            command,
+            Command::Snap(_)
+                | Command::Fit
+                | Command::Delete
+                | Command::Cancel
+                | Command::Toggle(_)
+        );
         if !allowed && self.blocked_by_sketch() {
             return;
         }
         self.notice = None;
         self.keys.clear();
+        self.menu = None;
+        if command.repeatable().is_some() {
+            self.recent.retain(|c| *c != command);
+            self.recent.insert(0, command);
+            self.recent.truncate(RECENT);
+        }
         match command {
             Command::Wall => {
                 self.run(Command::Select);
@@ -790,6 +884,15 @@ impl App {
                 self.choosing = false;
                 self.texts.clear();
             }
+            Command::Cancel => {
+                let choosing = self.choosing;
+                match self.tool.as_mut().map(|tool| !choosing && tool.escape()) {
+                    // The first Esc only ends the chain, or forgets what was picked.
+                    Some(true) => {}
+                    Some(false) => self.run(Command::Select),
+                    None => self.select(None),
+                }
+            }
             Command::Fit => {
                 self.auto_fit = true;
                 self.fit_scene();
@@ -809,11 +912,223 @@ impl App {
                     self.delete_selection();
                 }
             }
+            Command::Repeat => {
+                if let Some(&last) = self.recent.first() {
+                    self.run(last);
+                }
+            }
+            Command::CreateSimilar => self.create_similar(),
+            Command::SelectAll(level) => self.select_all(level),
+            Command::SelectPrevious => {
+                self.run(Command::Select);
+                let previous = self.previous.iter().copied();
+                let left = previous.filter(|id| self.doc.category(*id).is_ok());
+                self.set_selection(left.collect());
+            }
+            Command::Flip => self.flip_selection(),
+            Command::Filter => {
+                if !self.view.selected.is_empty() {
+                    self.filter = Some(Filter::default());
+                }
+            }
+            Command::Toggle(panel) => {
+                if self.dock.is_open(panel) {
+                    self.dock.close(panel);
+                } else {
+                    self.dock.open(panel);
+                }
+                self.sync_views();
+            }
             Command::Snap(mode) => {
                 if let Some(tool) = &mut self.tool {
                     tool.override_snap(mode);
                 }
             }
+        }
+    }
+
+    /// Opens the menu, selecting what was clicked unless it already is.
+    fn open_menu(&mut self, panel: Panel, under: Option<ElementId>, at: Point) {
+        self.keys.clear();
+        if self.tool.is_none()
+            && let Some(id) = under
+            && !self.view.selected.contains(&id)
+        {
+            self.select(Some(id));
+        }
+        self.menu = Some(Menu { at, panel });
+    }
+
+    fn menu_items(&self, menu: &Menu) -> Vec<Item<Message>> {
+        let action = |label: &str, command: Command, possible: bool| Item::Action {
+            label: label.into(),
+            shortcut: command.shortcut(),
+            message: possible.then_some(Message::Run(command)),
+        };
+        let mut items = vec![Item::Action {
+            label: "Cancel".into(),
+            shortcut: "Esc".into(),
+            message: Some(match self.tool {
+                Some(_) => Message::Run(Command::Cancel),
+                None => Message::CloseMenu,
+            }),
+        }];
+        if !matches!(self.tool, Some(Tool::Sketch(_))) {
+            for (i, command) in self.recent.iter().enumerate() {
+                let name = command.repeatable().unwrap_or_default();
+                let name = if i == 0 {
+                    format!("Repeat {name}")
+                } else {
+                    name
+                };
+                items.push(action(&name, *command, true));
+            }
+        }
+        items.push(Item::Rule);
+        if self.tool.is_none() {
+            let selected = &self.view.selected;
+            let any = !selected.is_empty();
+            let turns = |id: &ElementId| {
+                use Category::{Doors, Sections, Walls, Windows};
+                matches!(
+                    self.doc.category(*id),
+                    Ok(Walls | Doors | Windows | Sections)
+                )
+            };
+            if selected.iter().any(turns) {
+                items.push(action("Flip", Command::Flip, true));
+            }
+            items.push(action("Create similar", Command::CreateSimilar, any));
+            let previous = !self.previous.is_empty();
+            items.push(action("Select previous", Command::SelectPrevious, previous));
+            if let Panel::Plan(level) = menu.panel {
+                let here = Command::SelectAll(Some(level));
+                items.push(action("Select all like this in view", here, any));
+            }
+            let everywhere = Command::SelectAll(None);
+            items.push(action("Select all like this in project", everywhere, any));
+            items.push(action("Filter selection…", Command::Filter, any));
+            items.push(action("Delete", Command::Delete, any));
+            items.push(Item::Rule);
+        }
+        items.push(action("Zoom to fit", Command::Fit, true));
+        items.push(Item::Rule);
+        for panel in [Panel::Properties, Panel::Browser] {
+            let toggle = Message::Run(Command::Toggle(panel));
+            items.push(Item::Toggle(
+                panel.title(&self.doc),
+                self.dock.is_open(panel),
+                toggle,
+            ));
+        }
+        items
+    }
+
+    fn update_filter(&mut self, message: menu::FilterMessage) {
+        use menu::FilterMessage as M;
+        let Some(filter) = &mut self.filter else {
+            return;
+        };
+        match message {
+            M::Check(category, on) => filter.check(category, on),
+            M::CheckAll(on) => filter.check_all(&self.doc, &self.view.selected, on),
+            M::Cancel => self.filter = None,
+            M::Ok | M::Apply => {
+                let kept = filter.apply(&self.doc, &self.view.selected);
+                if matches!(message, M::Ok) || kept.is_empty() {
+                    self.filter = None;
+                }
+                self.set_selection(kept);
+            }
+        }
+    }
+
+    /// Selects everything of the selected types, or of their category for
+    /// things like grids whose types say nothing about them.
+    fn select_all(&mut self, level: Option<ElementId>) {
+        if self.tool.is_some() && !self.choosing {
+            return;
+        }
+        let types = self.view.selected.iter();
+        let types: BTreeSet<_> = types.filter_map(|id| self.doc.type_of(*id).ok()).collect();
+        if types.is_empty() {
+            self.notice = Some("Select something first, to find more like it.".into());
+            return;
+        }
+        let mut found: BTreeSet<_> = types
+            .iter()
+            .flat_map(|t| self.doc.instances_of(*t))
+            .collect();
+        if let Some(plan) = level.and_then(|l| self.plans.get(&l)) {
+            found.retain(|id| plan.shows(*id));
+        }
+        self.set_selection(found);
+    }
+
+    /// Starts the tool that makes what is selected, set up the same way.
+    fn create_similar(&mut self) {
+        let selected = self.view.selected.clone();
+        let mut ids = selected.iter();
+        let (Some(&id), None) = (ids.next(), ids.next()) else {
+            self.notice = Some("Select one thing to draw more like it.".into());
+            return;
+        };
+        let (Ok(category), Ok(type_id)) = (self.doc.category(id), self.doc.type_of(id)) else {
+            return;
+        };
+        let value = |parameter: BuiltIn| {
+            let found = self.doc.parameter(id, parameter).ok();
+            found.and_then(|p| p.value)
+        };
+        let length = |parameter| match value(parameter) {
+            Some(Value::Length(v)) => v,
+            _ => 0.0,
+        };
+        let is_on = |parameter| value(parameter) == Some(Value::YesNo(true));
+        match category {
+            Category::Walls => {
+                let level = match value(BuiltIn::TopConstraint) {
+                    Some(Value::Element(level)) => level,
+                    _ => None,
+                };
+                let line = value(BuiltIn::LocationLine);
+                let mut lines = LocationLine::ALL.into_iter();
+                let location_line = lines
+                    .find(|l| line == Some(Value::Choice(l.name().into())))
+                    .unwrap_or(self.settings.location_line);
+                self.settings = WallSettings {
+                    wall_type: type_id,
+                    to_level: level,
+                    unconnected_height: length(BuiltIn::UnconnectedHeight),
+                    base_offset: length(BuiltIn::BaseOffset),
+                    top_offset: length(BuiltIn::TopOffset),
+                    location_line,
+                    room_bounding: is_on(BuiltIn::RoomBounding),
+                    structural: is_on(BuiltIn::Structural),
+                    ..self.settings.clone()
+                };
+                self.run(Command::Wall);
+            }
+            Category::Doors | Category::Windows => {
+                let sill = length(BuiltIn::SillHeight);
+                let settings = OpeningSettings { type_id, sill };
+                self.opening_settings.insert(category, settings);
+                self.run(Command::Opening(category));
+            }
+            Category::Floors | Category::Roofs | Category::Ceilings => {
+                let settings = SketchSettings {
+                    offset: length(BuiltIn::HeightOffset),
+                    ..SketchSettings::new(category, type_id)
+                };
+                self.sketch_settings.insert(category, settings);
+                self.run(Command::Slab(category));
+            }
+            Category::Grids => self.run(Command::Line(LineKind::Grid)),
+            Category::Sections => self.run(Command::Line(LineKind::Section)),
+            Category::RoomSeparation => self.run(Command::Line(LineKind::Separator)),
+            Category::Levels => self.run(Command::Level),
+            Category::Rooms => self.run(Command::Room),
+            _ => self.notice = Some("There is no tool for these yet.".into()),
         }
     }
 
@@ -909,15 +1224,7 @@ impl App {
                 _ => {}
             },
             Key::Named(Named::Escape) => {
-                self.keys.clear();
-                self.notice = None;
-                let choosing = self.choosing;
-                match self.tool.as_mut().map(|tool| !choosing && tool.escape()) {
-                    // The first Esc only ends the chain, or forgets what was picked.
-                    Some(true) => {}
-                    Some(false) => self.run(Command::Select),
-                    None => self.select(None),
-                }
+                self.run(Command::Cancel);
             }
             Key::Named(Named::Tab) => {
                 let mut plans = self.plans.values_mut();
@@ -930,6 +1237,7 @@ impl App {
             Key::Named(Named::Enter) if self.choosing => {
                 self.choosing = self.view.selected.is_empty();
             }
+            Key::Named(Named::Enter) if self.tool.is_none() => self.run(Command::Repeat),
             Key::Named(Named::Enter) => {
                 if let Some(tool) = &mut self.tool
                     && let Some(level) = match self.pointer {
@@ -1067,6 +1375,9 @@ impl App {
         self.stop_editing_type();
         self.editing_schedule = None;
         if selected != *self.view.selected {
+            if !self.view.selected.is_empty() {
+                self.previous = (*self.view.selected).clone();
+            }
             self.view.selected = Arc::new(selected);
             self.refresh_common();
         }
@@ -1494,18 +1805,18 @@ impl App {
             .align_y(Center)
             .padding(4)
             .spacing(4);
-        let chosen = match self.view.selected.len() {
-            0 => String::new(),
-            n => format!("{n} selected"),
-        };
-        let status = row![
-            text(self.status()).size(12),
-            space().width(Fill),
-            text(chosen).size(12),
-            text(format!("{} walls", self.model.walls().len())).size(12),
-        ]
-        .spacing(16)
-        .padding([4, 10]);
+        let chosen = self.view.selected.len();
+        let chosen = (chosen > 0).then(|| {
+            button(text(format!("{chosen} selected")).size(12))
+                .padding([0, 6])
+                .style(button::subtle)
+                .on_press(Message::Run(Command::Filter))
+        });
+        let status = row![text(self.status()).size(12), space().width(Fill)]
+            .push(chosen)
+            .push(text(format!("{} walls", self.model.walls().len())).size(12))
+            .spacing(16)
+            .padding([4, 10]);
         let page = column![
             toolbar,
             modify_bar,
@@ -1513,7 +1824,13 @@ impl App {
             self.dock_area(),
             status
         ];
+        let menu = self.menu.as_ref();
+        let menu = menu.map(|m| menu::overlay(m.at, || self.menu_items(m), Message::CloseMenu));
+        let filter = self.filter.as_ref();
+        let filter = filter.map(|f| f.view(&self.doc, &self.view.selected).map(Message::Filter));
         stack![page]
+            .push(menu)
+            .push(filter)
             .push(self.files.overlay().map(|o| o.map(Message::File)))
             .into()
     }
@@ -1673,9 +1990,8 @@ fn global_input(event: Event, status: event::Status, _: window::Id) -> Option<Me
 mod tests {
     use super::*;
     use iced::widget::Id;
-    use iced::{Point, Rectangle, Settings, Size};
+    use iced::{Rectangle, Settings, Size};
     use iced_test::simulator::{self, Simulator};
-    use paramaxis_core::{BuiltIn, Value};
 
     const SIZE: Size = Size::new(1600.0, 1000.0);
 
@@ -2631,5 +2947,110 @@ mod tests {
         assert_eq!(height(&ui), before);
         ui.key("z", keyboard::Modifiers::COMMAND);
         assert_eq!(mark(&ui), Some(Value::Text("W1".into())));
+    }
+
+    impl Ui {
+        fn right_click(&mut self, at: Point) {
+            let right = mouse::Button::Right;
+            self.act(|s| {
+                s.point_at(at);
+                s.simulate([Event::Mouse(mouse::Event::ButtonPressed(right))]);
+                s.simulate([Event::Mouse(mouse::Event::ButtonReleased(right))]);
+            });
+        }
+
+        fn choose(&mut self, label: &str) {
+            let at = self.centre_of(label);
+            self.click(at);
+        }
+    }
+
+    #[test]
+    fn the_menu_acts_on_what_was_clicked() {
+        let (mut ui, [a, b]) = room();
+        ui.right_click(Point::new((a.x + b.x) / 2.0, a.y));
+        assert_eq!(ui.selected(), 1);
+        ui.choose("Select all like this in view");
+        assert!(ui.0.menu.is_none());
+        assert_eq!(ui.selected(), 4);
+        // Clicking elsewhere only closes it, and the selection stays.
+        ui.right_click(Point::new((a.x + b.x) / 2.0, a.y));
+        ui.click(Point::new(500.0, 800.0));
+        assert!(ui.0.menu.is_none() && ui.selected() == 4);
+        ui.named(key::Named::Escape);
+        assert_eq!(ui.selected(), 0);
+        ui.right_click(Point::new((a.x + b.x) / 2.0, b.y + 100.0));
+        ui.choose("Select previous");
+        assert_eq!(ui.selected(), 4);
+        ui.right_click(VIEW_3D);
+        ui.choose("Delete");
+        assert!(ui.walls().is_empty());
+        // The last tool used was for walls.
+        ui.named(key::Named::Enter);
+        assert!(matches!(ui.0.tool, Some(Tool::Wall(_))));
+        ui.right_click(PLAN);
+        ui.choose("Cancel");
+        ui.right_click(PLAN);
+        ui.choose("Cancel");
+        assert!(ui.0.tool.is_none());
+        ui.right_click(PLAN);
+        ui.choose("Repeat Wall");
+        assert!(matches!(ui.0.tool, Some(Tool::Wall(_))));
+    }
+
+    #[test]
+    fn similar_things_start_set_up_the_same() {
+        let (mut ui, [a, b]) = room();
+        let first = *ui.0.model.walls().keys().next().unwrap();
+        ui.0.change("Height", |t| {
+            t.set_parameter(first, BuiltIn::TopConstraint, Value::Element(None))?;
+            t.set_parameter(first, BuiltIn::UnconnectedHeight, Value::Length(1100.0))
+        });
+        ui.0.select(Some(first));
+        ui.type_keys("cs");
+        assert_eq!(ui.wall_tool().settings.to_level, None);
+        assert_eq!(ui.wall_tool().settings.unconnected_height, 1100.0);
+        ui.act(|s| drop(s.click("Line").unwrap()));
+        ui.click(Point::new(a.x, b.y + 60.0));
+        ui.click(Point::new(b.x, b.y + 60.0));
+        assert_eq!(ui.walls().last().unwrap().height(), 1100.0);
+    }
+
+    #[test]
+    fn a_selection_is_narrowed_by_category() {
+        let (mut ui, [a, b]) = room();
+        ui.type_keys("dr");
+        ui.click(Point::new((a.x + b.x) / 2.0, a.y));
+        ui.type_keys("md");
+        let outside = |p: Point, by| Point::new(p.x + by, p.y + by);
+        ui.drag(
+            outside(a, -20.0),
+            outside(b, 20.0),
+            keyboard::Modifiers::empty(),
+        );
+        assert_eq!(ui.selected(), 5);
+        ui.choose("5 selected");
+        ui.choose("Check none");
+        ui.choose("Doors");
+        ui.choose("Apply");
+        assert_eq!(ui.selected(), 1);
+        assert!(ui.0.filter.is_some(), "Apply leaves it open");
+        ui.named(key::Named::Escape);
+        assert!(ui.0.filter.is_none());
+        assert_eq!(ui.selected(), 1);
+    }
+
+    #[test]
+    fn the_menu_stays_on_screen_and_toggles_palettes() {
+        let mut ui = Ui::new();
+        ui.right_click(Point::new(1590.0, 735.0));
+        let item = ui.centre_of("Filter selection…");
+        assert!(item.x < SIZE.width && item.y > 500.0);
+        let toggle = Point::new(item.x, item.y + 86.0);
+        ui.click(toggle);
+        assert!(ui.0.menu.is_none());
+        assert!(!ui.0.dock.is_open(Panel::Properties));
+        ui.0.run(Command::Toggle(Panel::Properties));
+        assert!(ui.0.dock.is_open(Panel::Properties));
     }
 }

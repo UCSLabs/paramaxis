@@ -219,6 +219,10 @@ impl Dock {
         }
     }
 
+    pub fn is_open(&self, panel: Panel) -> bool {
+        self.find(panel).is_some()
+    }
+
     pub fn is_visible(&self, panel: Panel) -> bool {
         self.panes.iter().any(|(_, t)| t.active() == panel)
     }

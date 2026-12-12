@@ -14,6 +14,7 @@ use paramaxis_tools::{
 };
 use paramaxis_view::{FlatView, Projection, Scene};
 
+use crate::menu::Drag;
 use crate::plan::{
     ACCENT, CUT_FILL, Choice, FAINT, INK, REACH, SHEET, Transform, dashed, label, stroke,
 };
@@ -47,6 +48,8 @@ pub enum Message {
     /// The pointer's elevation, and how far 10 pixels is.
     Pointer(f64, f64),
     Clicked(f64, f64),
+    /// A right click on something, and where in the window.
+    Menu(Option<ElementId>, Point),
 }
 
 /// A level or grid as it appears here.
@@ -225,7 +228,7 @@ struct Overlay<'a> {
 
 #[derive(Default)]
 struct State {
-    pan: Option<(mouse::Button, Point)>,
+    pan: Option<Drag>,
     /// A level being dragged: where the pointer started, and whether it has moved.
     level: Option<(ElementId, Point, bool)>,
     modifiers: keyboard::Modifiers,
@@ -310,13 +313,18 @@ impl canvas::Program<Message> for Overlay<'_> {
             }
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
                 inside?;
-                state.pan = Some((button, cursor.position()?));
+                state.pan = Some(Drag::new(button, cursor.position()?));
                 Some(canvas::Action::capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(button)) => {
-                if state.pan.is_some_and(|(held, _)| held == button) {
-                    state.pan = None;
-                    return Some(canvas::Action::capture());
+                if state.pan.as_ref().is_some_and(|d| d.button() == button) {
+                    let Some(at) = state.pan.take()?.clicked() else {
+                        return Some(canvas::Action::capture());
+                    };
+                    let local = at - (bounds.position() - Point::ORIGIN);
+                    let under = self.level_under(local, size);
+                    let under = under.or_else(|| self.pick(local, size));
+                    return publish(Message::Menu(under, at)).map(canvas::Action::and_capture);
                 }
                 let (level, _, moved) = state.level.take()?;
                 let at = cursor.position_from(bounds.position())?;
@@ -326,9 +334,8 @@ impl canvas::Program<Message> for Overlay<'_> {
                 })
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                if let Some((_, last)) = &mut state.pan {
-                    let moved = position - *last;
-                    *last = position;
+                if let Some(drag) = &mut state.pan {
+                    let moved = drag.moved(position)?;
                     return publish(Message::ViewChanged(view.panned(moved)));
                 }
                 if let Some((_, start, moved)) = &mut state.level {

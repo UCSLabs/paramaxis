@@ -9,6 +9,7 @@ use iced::{Element, Event, Fill, Point, Rectangle, keyboard, mouse, wgpu};
 use paramaxis_core::ElementId;
 use paramaxis_view::{Camera, Frame, Projection, Renderer, Scene};
 
+use crate::menu::Drag;
 use crate::plan::Choice;
 
 #[derive(Debug, Clone)]
@@ -24,6 +25,12 @@ pub enum Message {
         at: Vec2,
         aspect: f32,
         choice: Choice,
+    },
+    /// A right click, given as for a pick and as a place in the window.
+    Menu {
+        at: Vec2,
+        aspect: f32,
+        window: Point,
     },
 }
 
@@ -42,10 +49,16 @@ impl View {
             Message::Pan(delta, view) => self.camera.pan(delta, view),
             Message::Zoom { factor, at, aspect } => self.camera.zoom(factor, at, aspect),
             Message::Pick { at, aspect, choice } => {
-                return Some((self.scene.pick(self.camera.ray(at, aspect)), choice));
+                return Some((self.under(at, aspect), choice));
             }
+            // Opened by the app.
+            Message::Menu { .. } => {}
         }
         None
+    }
+
+    pub fn under(&self, at: Vec2, aspect: f32) -> Option<ElementId> {
+        self.scene.pick(self.camera.ray(at, aspect))
     }
 
     pub fn view(&self) -> Element<'_, Message> {
@@ -55,7 +68,7 @@ impl View {
 
 #[derive(Debug, Default)]
 pub struct State {
-    drag: Option<(mouse::Button, Point)>,
+    drag: Option<Drag>,
     modifiers: keyboard::Modifiers,
 }
 
@@ -93,22 +106,24 @@ impl shader::Program<Message> for &View {
                         let choice = Choice::from(state.modifiers);
                         return publish(Message::Pick { at, aspect, choice });
                     }
-                    state.drag = Some((button, cursor.position()?));
+                    state.drag = Some(Drag::new(button, cursor.position()?));
                     Some(shader::Action::capture())
                 }
                 mouse::Event::ButtonReleased(button)
-                    if state.drag.is_some_and(|(held, _)| held == button) =>
+                    if state.drag.as_ref().is_some_and(|d| d.button() == button) =>
                 {
-                    state.drag = None;
-                    Some(shader::Action::capture())
+                    let Some(window) = state.drag.take()?.clicked() else {
+                        return Some(shader::Action::capture());
+                    };
+                    let at = normalised(window - (bounds.position() - Point::ORIGIN), bounds);
+                    publish(Message::Menu { at, aspect, window })
                 }
                 mouse::Event::CursorMoved { position } => {
-                    let (button, last) = state.drag.as_mut()?;
-                    let moved = position - *last;
-                    *last = position;
+                    let drag = state.drag.as_mut()?;
+                    let moved = drag.moved(position)?;
                     let delta = Vec2::new(moved.x, moved.y);
                     // Middle pans and Shift+middle orbits. Right also orbits, for trackpads.
-                    let pan = *button == mouse::Button::Middle && !state.modifiers.shift();
+                    let pan = drag.button() == mouse::Button::Middle && !state.modifiers.shift();
                     publish(if pan {
                         Message::Pan(delta, Vec2::new(bounds.width, bounds.height))
                     } else {

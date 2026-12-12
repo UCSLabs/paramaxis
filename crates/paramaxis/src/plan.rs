@@ -15,6 +15,7 @@ use paramaxis_tools::{
     Pointer, Sketch, Snap, SnapKind, WallTool, lines_on, pick_all, slabs_on, walls_on,
 };
 
+use crate::menu::Drag;
 use crate::tool::Tool;
 
 /// How near the pointer must be to pick or snap, in pixels.
@@ -45,6 +46,8 @@ pub enum Message {
         crossing: bool,
         choice: Choice,
     },
+    /// A right click on something, and where in the window.
+    Menu(Option<ElementId>, Point),
 }
 
 /// What a pick does to the selection.
@@ -278,7 +281,7 @@ struct Canvas<'a> {
 
 #[derive(Default)]
 struct State {
-    pan: Option<(mouse::Button, Point)>,
+    pan: Option<Drag>,
     /// Where the left button went down, when selecting.
     press: Option<Point>,
     modifiers: keyboard::Modifiers,
@@ -332,7 +335,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                     let message = Message::Clicked(pointer, self.transform(size), choice);
                     return publish(message).map(canvas::Action::and_capture);
                 }
-                state.pan = Some((button, cursor.position()?));
+                state.pan = Some(Drag::new(button, cursor.position()?));
                 Some(canvas::Action::capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
@@ -354,15 +357,18 @@ impl canvas::Program<Message> for Canvas<'_> {
                 })
             }
             Event::Mouse(mouse::Event::ButtonReleased(button))
-                if state.pan.is_some_and(|(held, _)| held == button) =>
+                if state.pan.as_ref().is_some_and(|d| d.button() == button) =>
             {
-                state.pan = None;
-                Some(canvas::Action::capture())
+                let Some(at) = state.pan.take()?.clicked() else {
+                    return Some(canvas::Action::capture());
+                };
+                let local = at - (bounds.position() - Point::ORIGIN);
+                let under = self.plan.under(self.pointer(state, local, size));
+                publish(Message::Menu(under.first().copied(), at)).map(canvas::Action::and_capture)
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                if let Some((_, last)) = &mut state.pan {
-                    let moved = position - *last;
-                    *last = position;
+                if let Some(drag) = &mut state.pan {
+                    let moved = drag.moved(position)?;
                     let view = self.transform(size).panned(moved);
                     return publish(Message::ViewChanged(view));
                 }
@@ -491,7 +497,7 @@ impl canvas::Program<Message> for Canvas<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        match (state.pan, self.tool) {
+        match (&state.pan, self.tool) {
             (Some(_), _) => mouse::Interaction::Grabbing,
             (None, Some(_)) if cursor.is_over(bounds) => mouse::Interaction::Crosshair,
             _ => mouse::Interaction::default(),

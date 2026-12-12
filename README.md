@@ -33,6 +33,7 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | While drawing | Space flips the wall, Shift keeps it straight, Esc ends the chain, Esc again exits. |
 | Snap once to | `SE` endpoint, `SM` midpoint, `SI` intersection, `SP` perpendicular, `SN` nearest, `SO` nothing |
 | Select | Click, or drag a box: rightwards takes what is inside, leftwards what it touches. Ctrl or Cmd adds, Shift removes. Tab goes to the next thing under the pointer. `MD` returns to selecting. |
+| Right-click | Opens a menu for what was clicked. `CS` draws more like the selection, `SA` selects everything of its type, and `RC` or Enter repeats the last tool. Click the count in the status bar to narrow a selection by category. |
 | Change walls | `MV` move, `CO` copy, `RO` rotate, `MM` and `DM` mirror, `OF` offset, `AL` align, `TR` trim to corner, `SL` split, Delete or `DE`. Space flips what is selected. |
 | Undo, redo | Cmd+Z, Cmd+Shift+Z (Ctrl on Windows and Linux) |
 | Move around | Scroll to zoom, drag the middle or right button to pan a plan. In 3D, drag the right button to orbit and the middle button to pan. `ZF` fits everything. |
