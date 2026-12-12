@@ -13,13 +13,15 @@ use paramaxis_core::{
     BuildingModel, Category, Document, ElementId, Parameter, ParameterId, Result, Value,
 };
 use paramaxis_tools::{
-    Clicked, ModifySettings, ModifyTool, Op, OpeningSettings, OpeningTool, Outcome, Pointer,
-    Sketch, SketchSettings, SnapKind, SnapOverride, WallSettings, WallTool, elements_in,
+    Clicked, Facing, LevelTool, LineKind, LineTool, ModifySettings, ModifyTool, Op,
+    OpeningSettings, OpeningTool, Outcome, Pointer, Sketch, SketchSettings, SnapKind, SnapOverride,
+    WallSettings, WallTool, elements_in,
 };
 use paramaxis_view::{Camera, Scene};
 
 use crate::bench::Bench;
 use crate::dock::{self, Dock, Panel};
+use crate::elevation::{self, Elevation, Source};
 use crate::files::{self, Files};
 use crate::plan::{self, Choice, Plan};
 use crate::properties::{self, Drafts};
@@ -37,6 +39,7 @@ pub enum Message {
     Open(browser::Open),
     View(viewport::Message),
     Plan(ElementId, plan::Message),
+    Elevation(Source, elevation::Message),
     ToolOptions(tool_options::Message),
     ModifyOptions(tool::Message),
     OpeningOptions(tool_options::OpeningMessage),
@@ -58,6 +61,10 @@ pub enum Command {
     Opening(Category),
     /// Sketches a floor, roof or ceiling.
     Slab(Category),
+    /// Draws grids or sections in a plan.
+    Line(LineKind),
+    /// Adds levels in an elevation or section.
+    Level,
     /// Returns to selecting.
     Select,
     Modify(Op),
@@ -67,13 +74,15 @@ pub enum Command {
 }
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 24] = [
+const SHORTCUTS: [(&str, Command); 26] = [
     ("WA", Command::Wall),
     ("DR", Command::Opening(Category::Doors)),
     ("WN", Command::Opening(Category::Windows)),
     ("FL", Command::Slab(Category::Floors)),
     ("RF", Command::Slab(Category::Roofs)),
     ("CE", Command::Slab(Category::Ceilings)),
+    ("GR", Command::Line(LineKind::Grid)),
+    ("LL", Command::Level),
     ("MD", Command::Select),
     ("MV", Command::Modify(Op::Move)),
     ("CO", Command::Modify(Op::Copy)),
@@ -109,6 +118,7 @@ pub struct App {
     /// Every wall after joining, kept up to date with the document.
     pub model: BuildingModel,
     pub plans: BTreeMap<ElementId, Plan>,
+    elevations: BTreeMap<Source, Elevation>,
     pub schedule: Schedule,
     dock: Dock,
     /// The active tool, if not simply selecting.
@@ -176,6 +186,7 @@ impl App {
             auto_fit: true,
             plans: BTreeMap::from([(level, Plan::new(&doc, &model, level))]),
             model,
+            elevations: BTreeMap::new(),
             schedule: Schedule::new(&doc),
             dock: Dock::new(level),
             tool: None,
@@ -220,13 +231,13 @@ impl App {
             Message::File(message) => return self.update_file(message).map(Message::File),
             Message::Dock(message) => {
                 if self.dock.update(message) {
-                    self.sync_plans();
+                    self.sync_views();
                     return self.schedule.restore();
                 }
             }
             Message::Open(browser::Open(panel)) => {
                 self.dock.open(panel);
-                self.sync_plans();
+                self.sync_views();
                 return self.schedule.restore();
             }
             Message::View(message) => {
@@ -236,6 +247,9 @@ impl App {
                 }
             }
             Message::Plan(level, message) => return self.update_plan(level, message),
+            Message::Elevation(source, message) => {
+                return self.update_elevation(source, message);
+            }
             Message::ToolOptions(message) => {
                 if let Some(Tool::Wall(tool)) = &mut self.tool {
                     tool_options::update(&mut tool.settings, &mut self.texts, message);
@@ -285,13 +299,72 @@ impl App {
         Task::none()
     }
 
-    /// Keeps a drawing for each plan that has a tab, and no others.
-    fn sync_plans(&mut self) {
+    /// Keeps a drawing for each plan and elevation that has a tab, and no others.
+    fn sync_views(&mut self) {
         let open = self.dock.open_plans();
         self.plans.retain(|level, _| open.contains(level));
         for level in open {
             let plan = || Plan::new(&self.doc, &self.model, level);
             self.plans.entry(level).or_insert_with(plan);
+        }
+        let open = self.dock.open_elevations();
+        self.elevations.retain(|source, _| open.contains(source));
+        for source in open {
+            if !self.elevations.contains_key(&source)
+                && let Some(view) = Elevation::new(&self.doc, &self.model, source)
+            {
+                self.elevations.insert(source, view);
+            }
+        }
+    }
+
+    fn update_elevation(&mut self, source: Source, message: elevation::Message) -> Task<Message> {
+        use elevation::Message as M;
+        match message {
+            M::ViewChanged(view) => {
+                if let Some(elevation) = self.elevations.get_mut(&source) {
+                    elevation.set_view(Some(view));
+                }
+            }
+            M::Picked(picked, choice) => return self.pick(picked, choice),
+            M::LevelDragged(level, to) => {
+                self.notice = None;
+                self.change("Move Level", |t| t.move_level(level, to));
+            }
+            M::Pointer(z, reach) => {
+                if let Some(Tool::Level(tool)) = &mut self.tool {
+                    tool.pointer(z, reach);
+                }
+            }
+            M::Clicked(z, reach) => {
+                self.notice = None;
+                if let Some(Tool::Level(tool)) = &mut self.tool {
+                    let made = tool.click(&mut self.doc, z, reach).map(Some);
+                    self.marked(made);
+                }
+            }
+        }
+        Task::none()
+    }
+
+    /// Follows up adding a grid, section or level.
+    fn marked(&mut self, made: Result<Option<ElementId>>) {
+        match made {
+            Ok(None) => {}
+            Ok(Some(id)) => {
+                self.model_changed();
+                let name = self.doc.name(id).unwrap_or_default().to_string();
+                self.notice = match self.doc.category(id) {
+                    Ok(Category::Levels) => Some(format!(
+                        "Added {name}. Its floor plan is in the Project Browser."
+                    )),
+                    Ok(Category::Sections) => {
+                        Some(format!("Added {name}. Open it from the Project Browser."))
+                    }
+                    _ => None,
+                };
+            }
+            Err(error) => self.notice = Some(format!("Not added: {error}")),
         }
     }
 
@@ -312,7 +385,7 @@ impl App {
                 crossing,
                 choice,
             } => {
-                let caught = elements_in(&plan.walls, &plan.slabs, from, to, crossing);
+                let caught = elements_in(&plan.walls, &plan.slabs, &plan.lines, from, to, crossing);
                 self.notice = None;
                 self.choose(caught, choice);
             }
@@ -370,6 +443,7 @@ impl App {
             Done::Modified(Ok(Outcome::Nothing | Outcome::Picked)) | Done::Opened(Ok(None)) => {}
             Done::Opened(Ok(Some(_))) => self.model_changed(),
             Done::Sketched(Ok(())) => {}
+            Done::Marked(made) => self.marked(made),
             Done::Sketched(Err(error)) => self.notice = Some(format!("Not drawn: {error}")),
             Done::Modified(Err(error)) | Done::Opened(Err(error)) => {
                 self.notice = Some(format!("Not changed: {error}"))
@@ -470,6 +544,24 @@ impl App {
                 self.tool = Some(Tool::Wall(WallTool::new(self.settings.clone())));
                 self.expect_plan();
             }
+            Command::Line(kind) => {
+                self.run(Command::Select);
+                self.select(None);
+                self.tool = Some(Tool::Line(LineTool::new(kind)));
+                self.expect_plan();
+            }
+            Command::Level => {
+                self.run(Command::Select);
+                self.select(None);
+                self.tool = Some(Tool::Level(LevelTool::default()));
+                let mut open = self.dock.open_elevations().into_iter();
+                if !open.any(|s| self.dock.is_visible(Panel::Elevation(s))) {
+                    // Levels can only be seen from the side.
+                    self.dock
+                        .open(Panel::Elevation(Source::Facing(Facing::South)));
+                    self.sync_views();
+                }
+            }
             Command::Slab(category) => {
                 self.run(Command::Select);
                 let family = self.doc.system_family(category);
@@ -533,6 +625,7 @@ impl App {
                     }
                     // Left only by finishing or cancelling.
                     Some(Tool::Sketch(_)) => {}
+                    Some(Tool::Line(_) | Tool::Level(_)) => {}
                     Some(Tool::Opening(tool)) => {
                         self.opening_settings.insert(tool.category, tool.settings);
                     }
@@ -547,6 +640,9 @@ impl App {
                 for plan in self.plans.values_mut() {
                     plan.set_view(None);
                 }
+                for elevation in self.elevations.values_mut() {
+                    elevation.set_view(None);
+                }
             }
             Command::Delete => {
                 if let Some(sketch) = self.sketch() {
@@ -554,18 +650,7 @@ impl App {
                     return;
                 }
                 if !self.view.selected.is_empty() && (self.tool.is_none() || self.choosing) {
-                    // Edits still being typed go with the elements.
-                    self.drafts.clear();
-                    let selected = self.view.selected.clone();
-                    self.change("Delete Selection", |t| {
-                        for id in selected.iter() {
-                            // Deleting one may already have taken another with it.
-                            if t.category(*id).is_ok() {
-                                t.delete(*id)?;
-                            }
-                        }
-                        Ok(())
-                    });
+                    self.delete_selection();
                 }
             }
             Command::Snap(mode) => {
@@ -573,6 +658,32 @@ impl App {
                     tool.override_snap(mode);
                 }
             }
+        }
+    }
+
+    fn delete_selection(&mut self) {
+        // Edits still being typed go with the elements.
+        self.drafts.clear();
+        let selected = self.view.selected.clone();
+        if self.doc.levels().iter().all(|l| selected.contains(l)) {
+            self.notice = Some("A project needs at least one level.".into());
+            return;
+        }
+        let mut deleted = BTreeSet::new();
+        self.change("Delete Selection", |t| {
+            for id in selected.iter() {
+                // Deleting one may already have taken another with it.
+                if t.category(*id).is_ok() {
+                    deleted.extend(t.delete(*id)?.deleted);
+                }
+            }
+            Ok(())
+        });
+        let others = deleted.difference(&selected).count();
+        if others > 0 && self.notice.is_none() {
+            self.notice = Some(format!(
+                "Also deleted {others} elements that depended on it. Undo brings them back."
+            ));
         }
     }
 
@@ -639,7 +750,11 @@ impl App {
             }
             Key::Named(Named::Enter) => {
                 if let Some(tool) = &mut self.tool
-                    && let Some((level, _)) = self.pointer
+                    && let Some(level) = match self.pointer {
+                        Some((level, _)) => Some(level),
+                        // Levels are typed in elevations, where there is no plan.
+                        None => self.doc.levels().first().copied(),
+                    }
                 {
                     let done = tool.enter(&mut self.doc, &self.view.selected);
                     self.notice = None;
@@ -650,7 +765,7 @@ impl App {
                 match &mut self.tool {
                     Some(Tool::Wall(tool)) => tool.flip(&mut self.doc),
                     Some(Tool::Opening(tool)) => tool.flip(),
-                    Some(Tool::Modify(_) | Tool::Sketch(_)) => {}
+                    Some(_) => {}
                     None => self.flip_selection(),
                 }
                 self.refresh_tool();
@@ -704,7 +819,8 @@ impl App {
                         }
                     }
                     None if t.category(*id) == Ok(Category::Walls) => t.flip_wall(*id)?,
-                    // Floors have no other way round.
+                    None if t.category(*id) == Ok(Category::Sections) => t.flip_section(*id)?,
+                    // Floors and the like have no other way round.
                     None => {}
                 }
             }
@@ -848,7 +964,7 @@ impl App {
                 if let Ok(sketch) = Sketch::edit(&self.doc, id) {
                     if let Some(level) = sketch.level() {
                         self.dock.open(Panel::Plan(level));
-                        self.sync_plans();
+                        self.sync_views();
                     }
                     self.start_sketch(sketch);
                 }
@@ -925,6 +1041,10 @@ impl App {
         for (level, plan) in &mut self.plans {
             plan.refresh(&self.doc, &self.model, *level);
         }
+        self.dock.close_missing(&self.doc);
+        let (doc, model) = (&self.doc, &self.model);
+        self.elevations.retain(|_, e| e.refresh(doc, model));
+        self.sync_views();
         self.schedule.refresh(&self.doc);
         let gone = |id: &ElementId| self.doc.category(*id).is_err();
         if self.editing_type.as_ref().is_some_and(gone) {
@@ -995,6 +1115,7 @@ impl App {
             Some(Tool::Wall(tool)) => Some(tool),
             _ => None,
         };
+        let lining = |kind| matches!(&self.tool, Some(Tool::Line(tool)) if tool.kind == kind);
         let placing =
             |category| matches!(&self.tool, Some(Tool::Opening(tool)) if tool.category == category);
         let modify = match &self.tool {
@@ -1054,6 +1175,21 @@ impl App {
                     tool(label, false, Some(Message::Run(Command::Slab(category)))).into()
                 }),
             )
+            .push(tool(
+                "Grid",
+                lining(LineKind::Grid),
+                Some(Message::Run(Command::Line(LineKind::Grid))),
+            ))
+            .push(tool(
+                "Section",
+                lining(LineKind::Section),
+                Some(Message::Run(Command::Line(LineKind::Section))),
+            ))
+            .push(tool(
+                "Level",
+                matches!(self.tool, Some(Tool::Level(_))),
+                Some(Message::Run(Command::Level)),
+            ))
             .spacing(4)
         }))
         .push(sketch.map(|_| rule::vertical(1)))
@@ -1174,6 +1310,20 @@ impl App {
                     .map(move |m| Message::Plan(level, m)),
                 None => space().into(),
             },
+            Panel::Elevation(source) => match self.elevations.get(&source) {
+                Some(elevation) => {
+                    let level_tool = match &self.tool {
+                        Some(Tool::Level(tool)) => Some(tool),
+                        _ => None,
+                    };
+                    let picking = self.tool.is_none() || self.choosing;
+                    let selected = &self.view.selected;
+                    elevation
+                        .view(&self.view.scene, selected, level_tool, picking)
+                        .map(move |m| Message::Elevation(source, m))
+                }
+                None => space().into(),
+            },
             Panel::Browser => browser::view(&self.doc, &self.dock).map(Message::Open),
             Panel::Properties => match &self.tool {
                 Some(Tool::Wall(tool)) => {
@@ -1213,7 +1363,7 @@ fn tab_style(theme: &Theme, active: bool) -> container::Style {
     if active {
         container::background(palette.background.base.color).color(palette.background.base.text)
     } else {
-        container::Style::default().color(palette.background.strongest.color)
+        container::Style::default().color(palette.background.base.text.scale_alpha(0.65))
     }
 }
 
@@ -1935,5 +2085,117 @@ mod tests {
         assert!(ui.0.status().starts_with("Floors"), "{}", ui.0.status());
         ui.click(edge);
         assert_eq!(ui.0.view.selected.first(), Some(&floor));
+    }
+
+    /// Finds the height on screen where clicking picks an element, in the pane
+    /// that plans and elevations share.
+    fn height_of(ui: &mut Ui, id: ElementId) -> f32 {
+        (100..730)
+            .step_by(3)
+            .map(|y| y as f32)
+            .find(|y| {
+                ui.press(Point::new(420.0, *y), mouse::Button::Left);
+                ui.release(Point::new(420.0, *y), mouse::Button::Left);
+                ui.0.view.selected.contains(&id)
+            })
+            .expect("it is somewhere in the pane")
+    }
+
+    #[test]
+    fn levels_are_added_and_dragged_in_an_elevation() {
+        let (mut ui, _) = room();
+        ui.type_keys("ll");
+        ui.centre_of("Elevation: South");
+        ui.type_keys("6000");
+        ui.named(key::Named::Enter);
+        assert!(ui.0.status().contains("Added L3"), "{}", ui.0.status());
+        ui.named(key::Named::Escape);
+        assert!(ui.0.tool.is_none());
+        let levels = ui.0.doc.levels();
+        assert_eq!(ui.0.doc.elevation(levels[2]), Ok(6000.0));
+        ui.centre_of("L3");
+
+        let y = height_of(&mut ui, levels[2]);
+        let (from, to) = (Point::new(420.0, y), Point::new(420.0, y - 40.0));
+        ui.drag(from, to, keyboard::Modifiers::empty());
+        let moved = ui.0.doc.elevation(levels[2]).unwrap();
+        assert!(moved > 6000.0 && moved % 10.0 == 0.0, "{moved}");
+        assert_eq!(ui.0.doc.undo_names().next(), Some("Move Level"));
+        // A click alone moves nothing.
+        ui.drag(to, to, keyboard::Modifiers::empty());
+        assert_eq!(ui.0.doc.elevation(levels[2]), Ok(moved));
+    }
+
+    #[test]
+    fn deleting_levels_warns_and_spares_the_last() {
+        let (mut ui, _) = room();
+        let levels = ui.0.doc.levels();
+        ui.0.set_selection(levels.iter().copied().collect());
+        ui.named(key::Named::Delete);
+        assert_eq!(ui.0.doc.levels().len(), 2);
+        assert!(ui.0.status().contains("at least one level"));
+        ui.0.select(Some(levels[0]));
+        ui.named(key::Named::Delete);
+        assert!(
+            ui.0.status().contains("Also deleted 4"),
+            "{}",
+            ui.0.status()
+        );
+        assert!(ui.0.plans.is_empty(), "its plan has closed");
+        ui.key("z", keyboard::Modifiers::COMMAND);
+        assert_eq!(ui.walls().len(), 4);
+    }
+
+    #[test]
+    fn a_section_cuts_the_building_and_picks_what_it_cuts() {
+        let (mut ui, [a, b]) = room();
+        ui.act(|s| drop(s.click("Section").unwrap()));
+        let y = (a.y + b.y) / 2.0;
+        ui.click(Point::new(a.x - 60.0, y));
+        ui.click(Point::new(b.x + 60.0, y));
+        assert!(ui.0.status().contains("Added Section 1"));
+        ui.named(key::Named::Escape);
+        ui.act(|s| drop(s.click("Section 1").unwrap()));
+        ui.centre_of("Section: Section 1");
+        let source = Source::Section(ui.0.doc.sections()[0]);
+        assert!(ui.0.elevations.contains_key(&source));
+
+        // Across the view it meets a cut wall, the wall behind, and a cut wall.
+        let mut met = vec![];
+        for x in (360..1060).step_by(4) {
+            ui.press(Point::new(x as f32, 400.0), mouse::Button::Left);
+            ui.release(Point::new(x as f32, 400.0), mouse::Button::Left);
+            let picked = ui.0.view.selected.first().copied();
+            if picked.is_some() && met.last() != Some(&picked) {
+                met.push(picked);
+            }
+        }
+        assert_eq!(met.len(), 3, "{met:?}");
+        // Deleting the section closes its view.
+        ui.0.select(Some(ui.0.doc.sections()[0]));
+        ui.named(key::Named::Delete);
+        assert!(ui.0.elevations.is_empty());
+    }
+
+    #[test]
+    fn grids_are_drawn_in_plan_and_named() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        ui.type_keys("gr");
+        for dx in [0.0, 100.0] {
+            ui.click(Point::new(PLAN.x + dx, PLAN.y + 100.0));
+            ui.click(Point::new(PLAN.x + dx, PLAN.y - 100.0));
+        }
+        let names: Vec<_> =
+            ui.0.doc
+                .grids()
+                .iter()
+                .map(|(id, _)| ui.0.doc.name(*id))
+                .collect();
+        assert_eq!(names, [Ok("1"), Ok("2")]);
+        ui.named(key::Named::Escape);
+        ui.click(Point::new(PLAN.x + 100.0, PLAN.y));
+        ui.centre_of("Grids (1)");
+        ui.enter("Name", "B");
+        assert_eq!(ui.0.doc.name(ui.0.doc.grids()[1].0), Ok("B"));
     }
 }

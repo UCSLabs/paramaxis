@@ -189,7 +189,13 @@ impl Sketch {
         }
     }
 
-    pub fn pointer(&mut self, level: ElementId, walls: &[PlanWall], pointer: Pointer) {
+    pub fn pointer(
+        &mut self,
+        doc: &Document,
+        level: ElementId,
+        walls: &[PlanWall],
+        pointer: Pointer,
+    ) {
         self.preview.clear();
         self.snap = None;
         if self.level.is_some_and(|l| l != level) {
@@ -198,6 +204,8 @@ impl Sketch {
         match self.mode {
             SketchMode::Line | SketchMode::Rectangle => {
                 let line = self.mode == SketchMode::Line;
+                let grids = doc.grids().into_iter().map(|(_, line)| line);
+                let lines: Vec<_> = self.lines.iter().copied().chain(grids).collect();
                 let found = snap(
                     walls,
                     &Request {
@@ -208,7 +216,7 @@ impl Sketch {
                         rectangle: !line,
                         mode: self.override_next,
                         points: &[],
-                        lines: &self.lines,
+                        lines: &lines,
                     },
                 );
                 self.snap = Some(found);
@@ -248,12 +256,18 @@ impl Sketch {
         vec![Line2::new(from, to)]
     }
 
-    pub fn click(&mut self, level: ElementId, walls: &[PlanWall], pointer: Pointer) -> Result<()> {
+    pub fn click(
+        &mut self,
+        doc: &Document,
+        level: ElementId,
+        walls: &[PlanWall],
+        pointer: Pointer,
+    ) -> Result<()> {
         if self.level.is_some_and(|l| l != level) {
             return invalid("this sketch belongs to another floor plan");
         }
         self.level = Some(level);
-        self.pointer(level, walls, pointer);
+        self.pointer(doc, level, walls, pointer);
         self.override_next = None;
         match self.mode {
             SketchMode::Line | SketchMode::Rectangle if self.from.is_none() => {

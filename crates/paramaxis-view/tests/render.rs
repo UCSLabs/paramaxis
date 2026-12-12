@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use glam::Vec2;
 use paramaxis_core::*;
-use paramaxis_view::{Camera, Frame, Renderer, Scene};
+use paramaxis_view::{Camera, FlatView, Frame, Projection, Renderer, Scene};
 
 const SIZE: (u32, u32) = (256, 256);
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -61,6 +61,36 @@ fn an_updated_scene_keeps_the_camera_on_the_same_wall() {
 }
 
 #[test]
+fn flat_views_cut_away_what_is_nearer_and_stop_at_their_depth() {
+    let (doc, walls) = model();
+    let scene = Scene::new(&BuildingModel::new(&doc));
+    // Looking north from between the two walls, which run east to west at y = 0 and 4 m.
+    let view = |y: f64, depth: f32| FlatView {
+        centre: scene.locate(Point2::new(500_003_000.0, 180_000_000.0 + y), 1500.0),
+        forward: glam::Vec3::Y,
+        half_height: 3.0,
+        depth,
+    };
+    let pick = |view: FlatView, x: f32, y: f32| scene.pick(view.ray(Vec2::new(x, y), 1.0));
+    assert_eq!(pick(view(-1000.0, 20.0), 0.0, 0.0), Some(walls[0]));
+    assert_eq!(pick(view(2000.0, 20.0), 0.0, 0.0), Some(walls[1]));
+    assert_eq!(pick(view(2000.0, 1.0), 0.0, 0.0), None, "too far");
+    // 3 m either way and 3 m high, so the wall fills the width but not the height.
+    assert_eq!(pick(view(2000.0, 20.0), 0.99, 0.49), Some(walls[1]));
+    assert_eq!(pick(view(2000.0, 20.0), 0.0, 0.51), None);
+
+    let projection = Projection::Flat(view(2000.0, 20.0));
+    let right = projection
+        .matrix(1.0)
+        .project_point3(scene.locate(Point2::new(500_006_000.0, 180_004_000.0), 3000.0));
+    assert!(
+        (right.x - 1.0).abs() < 1e-3 && (right.y - 0.5).abs() < 1e-3,
+        "{right}"
+    );
+    assert!((0.0..1.0).contains(&right.z));
+}
+
+#[test]
 fn the_image_shows_walls_and_highlights_the_one_picked() {
     let instance = wgpu::Instance::default();
     let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
@@ -75,8 +105,9 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
     let mut renderer = Renderer::new(&device, FORMAT);
     let mut image = |selected: &[ElementId]| {
         let frame = Frame {
+            key: 7,
             scene: scene.clone(),
-            camera,
+            projection: Projection::Perspective(camera),
             selected: Arc::new(selected.iter().copied().collect()),
             size: SIZE,
         };
@@ -163,7 +194,7 @@ fn read(device: &wgpu::Device, queue: &wgpu::Queue, renderer: &Renderer) -> Vec<
             })],
             ..Default::default()
         });
-        renderer.draw(&mut pass);
+        renderer.draw(7, &mut pass);
     }
     encoder.copy_texture_to_buffer(
         texture.as_image_copy(),

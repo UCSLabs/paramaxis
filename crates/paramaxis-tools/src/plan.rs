@@ -143,6 +143,32 @@ pub struct PlanSlab {
     pub loops: Vec<Vec<Point2>>,
 }
 
+/// A grid line or section mark in a plan.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanLine {
+    pub id: ElementId,
+    pub category: Category,
+    pub name: String,
+    pub line: Line2,
+}
+
+/// Every grid and section, which show in all plans.
+pub fn lines_on(doc: &Document) -> Vec<PlanLine> {
+    let plan_line = |id, category, line| PlanLine {
+        id,
+        category,
+        name: doc.name(id).unwrap_or_default().into(),
+        line,
+    };
+    let grids = doc.grids().into_iter();
+    let grids = grids.map(|(id, line)| plan_line(id, Category::Grids, line));
+    let sections = doc.sections().into_iter().filter_map(|id| {
+        let (line, _) = doc.section_cut(id).ok()?;
+        Some(plan_line(id, Category::Sections, line))
+    });
+    grids.chain(sections).collect()
+}
+
 /// How far below its level a plan still shows things, so that steps down in a
 /// floor appear.
 const DEPTH: f64 = 600.0;
@@ -168,10 +194,11 @@ pub fn slabs_on(
 
 /// Everything under `at`, or within `tolerance` of it, in the order that
 /// pressing Tab should go through them: doors and windows, then walls, then
-/// the edges of floors.
+/// grids and sections, then the edges of floors.
 pub fn pick_all(
     walls: &[PlanWall],
     slabs: &[PlanSlab],
+    lines: &[PlanLine],
     at: Point2,
     tolerance: f64,
 ) -> Vec<ElementId> {
@@ -179,6 +206,8 @@ pub fn pick_all(
     let mut found: Vec<_> = under.map(|o| o.id).collect();
     found.reverse();
     found.extend(walls_near(walls, at, tolerance));
+    let near = |l: &&PlanLine| nearest_on(l.line, vec(at)).distance(vec(at)) <= tolerance;
+    found.extend(lines.iter().filter(near).map(|l| l.id));
     let gap = |slab: &PlanSlab| {
         let edges = slab.loops.iter().flat_map(|l| edges(l));
         let gaps = edges.map(|e| nearest_on(e, vec(at)).distance(vec(at)));
@@ -224,6 +253,7 @@ fn walls_near(walls: &[PlanWall], at: Point2, tolerance: f64) -> Vec<ElementId> 
 pub fn elements_in(
     walls: &[PlanWall],
     slabs: &[PlanSlab],
+    lines: &[PlanLine],
     a: Point2,
     b: Point2,
     crossing: bool,
@@ -256,8 +286,16 @@ pub fn elements_in(
             loops.all(|l| caught(l))
         }
     });
+    let lines = lines.iter().filter(|l| {
+        if crossing {
+            meets_box(vec(l.line.start), vec(l.line.end), low, high)
+        } else {
+            inside(&l.line.start) && inside(&l.line.end)
+        }
+    });
     let walls = whole.map(|w| w.id).chain(openings.map(|o| o.id));
-    walls.chain(floors.map(|s| s.id)).collect()
+    let rest = lines.map(|l| l.id).chain(floors.map(|s| s.id));
+    walls.chain(rest).collect()
 }
 
 /// Whether a segment passes through a box, by clipping it to each side in turn.

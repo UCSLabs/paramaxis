@@ -54,7 +54,7 @@ impl Plan {
 
     fn click(&mut self, x: f64, y: f64) -> Result<()> {
         let walls = self.shown();
-        self.sketch.click(self.level, &walls, at(x, y))
+        self.sketch.click(&self.doc, self.level, &walls, at(x, y))
     }
 
     fn draw(&mut self, points: &[(f64, f64)]) {
@@ -164,7 +164,7 @@ fn typed_lengths_and_deleting_lines() {
     let mut p = plan();
     p.click(8000.0, 0.0).unwrap();
     let walls = p.shown();
-    p.sketch.pointer(p.level, &walls, at(9000.0, 20.0));
+    p.sketch.pointer(&p.doc, p.level, &walls, at(9000.0, 20.0));
     assert!("1.25m".chars().all(|c| p.sketch.type_char(c)));
     p.sketch.enter().unwrap();
     assert_eq!(p.sketch.lines()[0].end, Point2::new(9250.0, 0.0));
@@ -209,12 +209,12 @@ fn plans_show_floors_and_tab_reaches_them() {
     let model = BuildingModel::new(&p.doc);
     let slabs = slabs_on(&p.doc, model.slabs(), p.level).unwrap();
     let walls = p.shown();
-    let found = pick_all(&walls, &slabs, Point2::new(2000.0, -90.0), 50.0);
+    let found = pick_all(&walls, &slabs, &[], Point2::new(2000.0, -90.0), 50.0);
     assert_eq!(found.len(), 2);
     assert_eq!(found[1], id, "the wall comes first");
     let caught = |d: f64, crossing| {
         let (a, b) = (Point2::new(-d, -d), Point2::new(5000.0 + d, 4000.0 + d));
-        elements_in(&walls, &slabs, a, b, crossing).contains(&id)
+        elements_in(&walls, &slabs, &[], a, b, crossing).contains(&id)
     };
     assert!(caught(200.0, false) && !caught(50.0, false) && !caught(-200.0, true));
 }

@@ -1,0 +1,90 @@
+//! Drawing grids, sections and levels.
+
+use paramaxis_core::*;
+use paramaxis_tools::*;
+
+fn at(x: f64, y: f64) -> Pointer {
+    Pointer {
+        at: Point2::new(x, y),
+        reach: 100.0,
+        orthogonal: false,
+    }
+}
+
+fn document() -> (Document, ElementId) {
+    let mut doc = Document::new();
+    let level = doc
+        .transact("Level", |t| t.create_level(None, 0.0))
+        .unwrap();
+    doc.clear_history();
+    (doc, level)
+}
+
+#[test]
+fn grids_are_drawn_and_snapped_to() {
+    let (mut doc, level) = document();
+    let mut tool = LineTool::new(LineKind::Grid);
+    for (a, b) in [
+        ((0.0, -1000.0), (0.0, 9000.0)),
+        ((-1000.0, 3000.0), (9000.0, 3020.0)),
+    ] {
+        assert_eq!(tool.click(&mut doc, &[], at(a.0, a.1)), Ok(None));
+        assert!(tool.click(&mut doc, &[], at(b.0, b.1)).unwrap().is_some());
+    }
+    let grids = doc.grids();
+    assert_eq!(grids[1].1.end.y, 3000.0, "drawn level");
+    assert_eq!(doc.name(grids[1].0), Ok("2"));
+
+    // A wall can start where they cross.
+    let mut walls = WallTool::new(WallSettings::new(doc.default_wall_type()));
+    walls.pointer(&mut doc, level, &[], at(40.0, 3050.0));
+    let snap = walls.snap().unwrap();
+    assert_eq!(
+        (snap.kind, snap.point),
+        (SnapKind::Intersection, Point2::new(0.0, 3000.0))
+    );
+
+    let shown = lines_on(&doc);
+    let found = pick_all(&[], &[], &shown, Point2::new(500.0, 3010.0), 50.0);
+    assert_eq!(found, [grids[1].0]);
+    let boxed = |crossing| {
+        let (a, b) = (Point2::new(-500.0, -2000.0), Point2::new(500.0, 9500.0));
+        elements_in(&[], &[], &shown, a, b, crossing)
+    };
+    assert_eq!((boxed(false).len(), boxed(true).len()), (1, 2));
+}
+
+#[test]
+fn sections_take_a_typed_length_and_can_be_abandoned() {
+    let (mut doc, _) = document();
+    let mut tool = LineTool::new(LineKind::Section);
+    tool.click(&mut doc, &[], at(0.0, 0.0)).unwrap();
+    assert!(tool.escape());
+    assert!(!tool.escape());
+    tool.click(&mut doc, &[], at(0.0, 0.0)).unwrap();
+    tool.pointer(&doc, &[], at(900.0, 10.0));
+    assert!("7.5m".chars().all(|c| tool.type_char(c)));
+    let id = tool.enter(&mut doc).unwrap().unwrap();
+    let (line, depth) = doc.section_cut(id).unwrap();
+    assert_eq!((line.length(), depth), (7500.0, 10_000.0));
+    assert_eq!(doc.undo_names().next(), Some("Section"));
+}
+
+#[test]
+fn levels_go_where_clicked_or_typed() {
+    let (mut doc, _) = document();
+    let mut tool = LevelTool::default();
+    let first = tool.click(&mut doc, 3040.0, 120.0).unwrap();
+    assert_eq!(
+        (doc.elevation(first), doc.name(first)),
+        (Ok(3000.0), Ok("L2"))
+    );
+    for (typed, expected) in [("6150", 6150.0), ("-2.5m", -2500.0), ("0", 0.0)] {
+        assert!(typed.chars().all(|c| tool.type_char(c)), "{typed}");
+        let id = tool.enter(&mut doc).unwrap().unwrap();
+        assert_eq!(doc.elevation(id), Ok(expected));
+    }
+    assert!(tool.type_char('-'));
+    assert!(tool.enter(&mut doc).is_err());
+    assert_eq!(tool.enter(&mut doc), Ok(None));
+}

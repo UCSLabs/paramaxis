@@ -209,6 +209,7 @@ impl WallTool {
             .iter()
             .filter_map(|c| c.segments.first().map(|s| s.drawn.start))
             .collect::<Vec<_>>();
+        let grids: Vec<_> = doc.grids().into_iter().map(|(_, line)| line).collect();
         self.snap = Some(snap(
             walls,
             &Request {
@@ -220,7 +221,7 @@ impl WallTool {
                 rectangle: self.settings.shape == Shape::Rectangle,
                 mode: self.override_next,
                 points: &first,
-                lines: &[],
+                lines: &grids,
             },
         ));
         self.refresh_preview(doc);

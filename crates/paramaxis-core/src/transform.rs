@@ -153,6 +153,20 @@ impl Transaction<'_> {
                     check_points(&[*point])?;
                 }
             }
+            Shape::Grid(grid) => {
+                grid.line = transform.apply_line(grid.line);
+                check_points(&ends(grid.line))?;
+            }
+            Shape::Section(section) => {
+                let line = transform.apply_line(section.line);
+                // Turned round if mirrored, as it looks to the left.
+                section.line = if transform.is_mirrored() {
+                    Line2::new(line.end, line.start)
+                } else {
+                    line
+                };
+                check_points(&ends(line))?;
+            }
             Shape::Level(_) => return Err(wrong_kind(id, "element that can move in plan")),
         }
         Ok(Record::Instance(instance))
@@ -203,7 +217,13 @@ impl Transaction<'_> {
             .collect::<Result<Vec<_>>>()?;
 
         let mut copies = std::collections::BTreeMap::new();
-        for (id, record) in records {
+        for (id, mut record) in records {
+            if let Record::Instance(i) = &mut record
+                && i.shape.name().is_some()
+            {
+                let name = self.next_name(&i.shape);
+                i.shape.set_name(&name);
+            }
             copies.insert(id, self.add(record));
         }
         let mut all: Vec<_> = copies.values().copied().collect();

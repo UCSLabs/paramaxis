@@ -7,15 +7,15 @@ use std::sync::Arc;
 use crate::formula::Formula;
 use crate::geometry::MIN_SIZE;
 use crate::model::{
-    Family, FamilyType, GlobalParameter, Instance, Level, Opening, OpeningSize, Record, Shape,
-    Slab, Style, Values,
+    Family, FamilyType, GlobalParameter, Grid, Instance, Level, Opening, OpeningSize, Record,
+    Section, Shape, Slab, Style, Values,
 };
 use crate::parameter::{Binding, UserParameter};
 use crate::wall::Wall;
 use crate::{
-    BuiltIn, Category, DataType, ElementId, Error, FamilyKind, ObjectStyle, Parameter, ParameterId,
-    ParameterScope, ParameterSource, Result, SlabShape, TopConstraint, Transaction, Value,
-    WallGeometry, WallStructure,
+    BuiltIn, Category, DataType, ElementId, Error, FamilyKind, Line2, ObjectStyle, Parameter,
+    ParameterId, ParameterScope, ParameterSource, Result, SlabShape, TopConstraint, Transaction,
+    Value, WallGeometry, WallStructure,
 };
 
 /// One record's state on either side of a transaction.
@@ -85,19 +85,7 @@ impl Document {
             wall_type: ElementId(0),
             level_type: ElementId(0),
         };
-        for &category in Category::ALL {
-            let subcategories = category.built_in_subcategories().iter();
-            for subcategory in
-                std::iter::once(None).chain(subcategories.map(|s| Some(s.to_string())))
-            {
-                doc.seed(Record::Style(Style {
-                    category,
-                    subcategory,
-                    built_in: true,
-                    style: ObjectStyle::default_for(category),
-                }));
-            }
-        }
+        doc.add_missing_styles();
         let system = |name: &str, category| {
             Record::Family(Family {
                 name: name.into(),
@@ -123,13 +111,47 @@ impl Document {
         ));
         let level_family = doc.seed(system("Level", Category::Levels));
         doc.level_type = doc.seed(system_type(level_family, "Level", None));
-        doc.add_slab_families();
+        doc.add_missing_families();
         doc
     }
 
-    /// Adds the built-in floor, roof and ceiling families if they are missing,
-    /// as they are from older files.
-    pub(crate) fn add_slab_families(&mut self) {
+    /// Adds default graphics for any category or subcategory without them,
+    /// as happens with files from before it existed.
+    pub(crate) fn add_missing_styles(&mut self) {
+        for &category in Category::ALL {
+            let subcategories = category.built_in_subcategories().iter();
+            let names = subcategories.map(|s| Some(s.to_string()));
+            for subcategory in std::iter::once(None).chain(names) {
+                if self.style(category, subcategory.as_deref()).is_none() {
+                    self.seed(Record::Style(Style {
+                        category,
+                        subcategory,
+                        built_in: true,
+                        style: ObjectStyle::default_for(category),
+                    }));
+                }
+            }
+        }
+    }
+
+    /// Adds the built-in families that older files lack.
+    pub(crate) fn add_missing_families(&mut self) {
+        for (category, name) in [(Category::Grids, "Grid"), (Category::Sections, "Section")] {
+            if self.system_family(category).is_none() {
+                let family = self.seed(Record::Family(Family {
+                    name: name.into(),
+                    category,
+                    kind: FamilyKind::System,
+                }));
+                self.seed(Record::Type(FamilyType {
+                    family,
+                    name: name.into(),
+                    structure: None,
+                    size: None,
+                    values: Values::new(),
+                }));
+            }
+        }
         for (category, family, name, thickness) in [
             (Category::Floors, "Floor", "Generic - 200mm", 200.0),
             (Category::Roofs, "Basic Roof", "Generic - 250mm", 250.0),
@@ -356,6 +378,11 @@ impl Document {
             let middle = host.map(|g| g.centerline.at(opening.along));
             return middle.into_iter().collect();
         }
+        if let Ok(Shape::Grid(Grid { line, .. }) | Shape::Section(Section { line, .. })) =
+            self.instance(id).map(|i| &i.shape)
+        {
+            return vec![line.start, line.end];
+        }
         if let Ok(slab) = self.slab(id) {
             return slab.loops.iter().flatten().copied().collect();
         }
@@ -414,10 +441,6 @@ impl Document {
         self.wall_type
     }
 
-    pub(crate) fn level_type(&self) -> ElementId {
-        self.level_type
-    }
-
     /// Family, type, level, material or parameter name.
     pub fn name(&self, id: ElementId) -> Result<&str> {
         match self.record(id)? {
@@ -430,11 +453,11 @@ impl Document {
                 subcategory: Some(name),
                 ..
             }) => Ok(name),
-            Record::Instance(Instance {
-                shape: Shape::Level(level),
-                ..
-            }) => Ok(&level.name),
-            _ => Err(wrong_kind(id, "named element")),
+            Record::Instance(i) => i
+                .shape
+                .name()
+                .ok_or_else(|| wrong_kind(id, "named element")),
+            Record::Style(_) => Err(wrong_kind(id, "named element")),
         }
     }
 
@@ -504,6 +527,39 @@ impl Document {
     pub fn structure(&self, type_id: ElementId) -> Result<&WallStructure> {
         let structure = self.type_record(type_id)?.structure.as_ref();
         structure.ok_or_else(|| wrong_kind(type_id, "type with layers"))
+    }
+
+    pub(crate) fn section(&self, id: ElementId) -> Result<&Section> {
+        match self.record(id)? {
+            Record::Instance(Instance {
+                shape: Shape::Section(section),
+                ..
+            }) => Ok(section),
+            _ => Err(wrong_kind(id, "section")),
+        }
+    }
+
+    /// Where a section cuts, and how far it sees. It looks to the left of the line.
+    pub fn section_cut(&self, id: ElementId) -> Result<(Line2, f64)> {
+        self.section(id).map(|s| (s.line, s.depth))
+    }
+
+    /// Every section, in order of creation.
+    pub fn sections(&self) -> Vec<ElementId> {
+        let sections = self
+            .instances()
+            .filter(|(_, i)| matches!(i.shape, Shape::Section(_)));
+        sections.map(|(id, _)| id).collect()
+    }
+
+    /// Every grid line, in order of creation.
+    pub fn grids(&self) -> Vec<(ElementId, Line2)> {
+        self.instances()
+            .filter_map(|(id, i)| match &i.shape {
+                Shape::Grid(grid) => Some((id, grid.line)),
+                _ => None,
+            })
+            .collect()
     }
 
     pub(crate) fn slab(&self, id: ElementId) -> Result<&Slab> {
@@ -602,6 +658,9 @@ impl Document {
             Shape::Component(c) => Ok(self.level(c.level)?.elevation + c.offset),
             Shape::Opening(o) => Ok(self.level(o.level)?.elevation + o.sill),
             Shape::Slab(s) => Ok(self.level(s.level)?.elevation + s.offset),
+            Shape::Grid(_) | Shape::Section(_) => {
+                Err(wrong_kind(instance, "element with a height"))
+            }
         }
     }
 
@@ -835,6 +894,8 @@ impl Document {
             Record::Type(_) => &[TypeMark, TypeComments],
             Record::Instance(i) => match i.shape {
                 Shape::Level(_) => &[Elevation, Name],
+                Shape::Grid(_) => &[Name],
+                Shape::Section(_) => &[Name, FarClip],
                 Shape::Wall(_) => &[
                     LocationLine,
                     BaseConstraint,
@@ -913,12 +974,13 @@ impl Document {
                 Value::Length(self.opening(target)?.sill + size.height)
             }
             B::Elevation => Value::Length(self.level(target)?.elevation),
-            B::Name => Value::Text(self.level(target)?.name.clone()),
+            B::Name => Value::Text(self.name(target)?.into()),
+            B::FarClip => Value::Length(self.section(target)?.depth),
             B::BaseConstraint | B::BaseOffset => {
                 let (level, offset) = match &self.instance(target)?.shape {
                     Shape::Wall(w) => (w.base_level, w.base_offset),
                     Shape::Component(c) => (c.level, c.offset),
-                    Shape::Level(_) | Shape::Opening(_) | Shape::Slab(_) => {
+                    _ => {
                         return Err(not_applicable(parameter.name()));
                     }
                 };
@@ -1112,6 +1174,9 @@ impl Document {
                 Shape::Level(_) | Shape::Component(_) | Shape::Slab(_) => {
                     self.elevation(id)?.is_finite()
                 }
+                Shape::Grid(Grid { line, .. }) | Shape::Section(Section { line, .. }) => {
+                    line.length() >= MIN_SIZE
+                }
             };
             if !ok {
                 bad.push(id);
@@ -1175,7 +1240,7 @@ impl Record {
             Self::Instance(i) => {
                 ids.contains(&i.type_id)
                     || match &i.shape {
-                        Shape::Level(_) => false,
+                        Shape::Level(_) | Shape::Grid(_) | Shape::Section(_) => false,
                         Shape::Wall(w) => ids.contains(&w.base_level),
                         Shape::Component(c) => ids.contains(&c.level),
                         Shape::Opening(o) => ids.contains(&o.host) || ids.contains(&o.level),

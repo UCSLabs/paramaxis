@@ -15,11 +15,11 @@ tested and committed before the next begins. Section numbers refer to the spec.
 7. Doors and windows, and editing types (9.1, 15.2)
 8. Updating only what an edit changes, so large models stay quick
 9. Sketch mode, floors, ceilings and flat roofs; Tab to reach what overlaps (4.2, 10.3, 9.1)
+10. Elevations and sections; drawing grids and levels (9.1 Datum, 9.11)
 
 ## Next
 
-10. Context menu and category filter (4.9, 14)
-11. Elevations and sections; drawing levels and grids (9.1 Datum, 9.11)
+11. Context menu and category filter (4.9, 14)
 12. Plain wall openings, and more door and window families (9.1)
 13. Sloping roofs, shafts and ceiling plans (9.1)
 14. Remaining draw shapes, including curved walls (10.5)
@@ -49,6 +49,9 @@ Cloud features are excluded, as in the spec (21).
 - Floors picked from walls do not follow them when they move. Roofs are flat,
   walls do not attach to them, and there are no ceiling plans to see ceilings in.
 - Compound wall types have no layer editor, though the core supports them.
+- Elevations always show the whole building from one of four sides, and only
+  levels can be edited in them. There are no callouts, and sections cannot jog.
+- Grids are straight, and their bubbles cannot be moved or hidden.
 - Array, Scale, Pin and Split with Gap are not built, and Offset has no graphical mode.
 - Moving a wall along its own length leaves its joined neighbours behind.
 - Walls cannot be slanted, hosted on other walls, or curved.

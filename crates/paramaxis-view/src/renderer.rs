@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use glam::Vec2;
@@ -6,7 +6,7 @@ use paramaxis_core::ElementId;
 use wgpu::util::DeviceExt;
 
 use crate::scene::{Chunk, Vertex};
-use crate::{Camera, Scene};
+use crate::{Projection, Scene};
 
 const SAMPLES: u32 = 4;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -22,21 +22,24 @@ const BACKGROUND: wgpu::Color = wgpu::Color {
 struct Globals {
     view_projection: [[f32; 4]; 4],
     eye: [f32; 3],
-    padding: u32,
+    /// 1 to draw white faces with black edges, as in an elevation.
+    flat: u32,
 }
 
 /// Everything one image depends on.
 #[derive(Debug, Clone)]
 pub struct Frame {
+    /// Which of the host's views this is. Each keeps an image of its own.
+    pub key: u64,
     pub scene: Arc<Scene>,
-    pub camera: Camera,
+    pub projection: Projection,
     pub selected: Arc<BTreeSet<ElementId>>,
     /// Size in physical pixels.
     pub size: (u32, u32),
 }
 
-/// Draws a [`Scene`] into its own antialiased image, then copies that image
-/// into the host's pass. Nothing is redrawn while the frame stays the same.
+/// Draws a [`Scene`] into an antialiased image for each view, then copies that
+/// image into the host's pass. Nothing is redrawn while a frame stays the same.
 pub struct Renderer {
     format: wgpu::TextureFormat,
     faces: wgpu::RenderPipeline,
@@ -44,15 +47,22 @@ pub struct Renderer {
     edges: wgpu::RenderPipeline,
     copy: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
-    globals: wgpu::Buffer,
-    globals_group: wgpu::BindGroup,
+    globals_layout: wgpu::BindGroupLayout,
     /// The scene on the GPU, and its chunks by key.
     scene: Option<Arc<Scene>>,
     meshes: BTreeMap<u64, Mesh>,
     selected: Arc<BTreeSet<ElementId>>,
     highlights: Vec<Highlight>,
-    target: Option<Target>,
+    views: HashMap<u64, View>,
+}
+
+/// One view's image and what it was last drawn from.
+struct View {
+    globals: wgpu::Buffer,
+    globals_group: wgpu::BindGroup,
+    target: Target,
     drawn: Option<Globals>,
+    used: bool,
 }
 
 struct Mesh {
@@ -147,20 +157,6 @@ impl Renderer {
         let edges = pipeline("edge_vertex", "edge", Topology::LineList);
         let copy = pipeline("copy_vertex", "copy", Topology::TriangleStrip);
 
-        let globals = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("globals"),
-            size: size_of::<Globals>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let globals_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("globals"),
-            layout: &globals_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: globals.as_entire_binding(),
-            }],
-        });
         Self {
             format,
             faces,
@@ -172,14 +168,12 @@ impl Renderer {
                 min_filter: wgpu::FilterMode::Linear,
                 ..Default::default()
             }),
-            globals,
-            globals_group,
+            globals_layout,
             scene: None,
             meshes: BTreeMap::new(),
             selected: Arc::default(),
             highlights: vec![],
-            target: None,
-            drawn: None,
+            views: HashMap::new(),
         }
     }
 
@@ -187,10 +181,6 @@ impl Renderer {
     pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &Frame) {
         let limit = device.limits().max_texture_dimension_2d;
         let size = (frame.size.0.clamp(1, limit), frame.size.1.clamp(1, limit));
-        if self.target.as_ref().is_none_or(|t| t.size != size) {
-            self.target = Some(self.create_target(device, size));
-            self.drawn = None;
-        }
         let uploaded = self.scene.as_ref();
         let is_new = uploaded.is_none_or(|scene| !Arc::ptr_eq(scene, &frame.scene));
         if is_new {
@@ -200,22 +190,58 @@ impl Renderer {
         if is_new || self.selected != frame.selected {
             self.selected = frame.selected.clone();
             self.highlight(device);
-            self.drawn = None;
+            self.views.values_mut().for_each(|v| v.drawn = None);
+        }
+        let current = self.views.get(&frame.key);
+        if current.is_none_or(|v| v.target.size != size) {
+            let view = self.create_view(device, size);
+            self.views.insert(frame.key, view);
         }
 
         let view = Vec2::new(size.0 as f32, size.1 as f32);
         let globals = Globals {
-            view_projection: frame
-                .camera
-                .view_projection(view.x / view.y)
-                .to_cols_array_2d(),
-            eye: frame.camera.eye().to_array(),
-            padding: 0,
+            view_projection: frame.projection.matrix(view.x / view.y).to_cols_array_2d(),
+            eye: frame.projection.eye().to_array(),
+            flat: u32::from(matches!(frame.projection, Projection::Flat(_))),
         };
-        if self.drawn != Some(globals) {
-            queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
-            self.draw_scene(device, queue);
-            self.drawn = Some(globals);
+        let view = &self.views[&frame.key];
+        if view.drawn != Some(globals) {
+            queue.write_buffer(&view.globals, 0, bytemuck::bytes_of(&globals));
+            self.draw_scene(device, queue, view, globals.flat == 1);
+        }
+        if let Some(view) = self.views.get_mut(&frame.key) {
+            view.drawn = Some(globals);
+            view.used = true;
+        }
+    }
+
+    /// Frees the images of views not drawn since this was last called. Call
+    /// it once each frame.
+    pub fn trim(&mut self) {
+        self.views.retain(|_, view| std::mem::take(&mut view.used));
+    }
+
+    fn create_view(&self, device: &wgpu::Device, size: (u32, u32)) -> View {
+        let globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("globals"),
+            size: size_of::<Globals>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let globals_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals"),
+            layout: &self.globals_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals.as_entire_binding(),
+            }],
+        });
+        View {
+            globals,
+            globals_group,
+            target: self.create_target(device, size),
+            drawn: None,
+            used: true,
         }
     }
 
@@ -253,10 +279,9 @@ impl Renderer {
         }
     }
 
-    fn draw_scene(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        let Some(target) = &self.target else {
-            return;
-        };
+    fn draw_scene(&self, device: &wgpu::Device, queue: &wgpu::Queue, view: &View, flat: bool) {
+        let target = &view.target;
+        let background = if flat { wgpu::Color::WHITE } else { BACKGROUND };
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -266,7 +291,7 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: Some(&target.image),
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(BACKGROUND),
+                        load: wgpu::LoadOp::Clear(background),
                         store: wgpu::StoreOp::Discard,
                     },
                 })],
@@ -280,7 +305,7 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
-            pass.set_bind_group(0, &self.globals_group, &[]);
+            pass.set_bind_group(0, &view.globals_group, &[]);
             pass.set_pipeline(&self.faces);
             for mesh in self.meshes.values() {
                 mesh.draw(&mut pass, &mesh.triangles, mesh.chunk.triangles.len());
@@ -298,11 +323,11 @@ impl Renderer {
         queue.submit([encoder.finish()]);
     }
 
-    /// Copies the prepared image over the pass's current viewport.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if let Some(target) = &self.target {
+    /// Copies a view's prepared image over the pass's current viewport.
+    pub fn draw(&self, key: u64, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(view) = self.views.get(&key) {
             pass.set_pipeline(&self.copy);
-            pass.set_bind_group(0, &target.copy_group, &[]);
+            pass.set_bind_group(0, &view.target.copy_group, &[]);
             pass.draw(0..3, 0..1);
         }
     }

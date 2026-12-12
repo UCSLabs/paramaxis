@@ -188,6 +188,11 @@ impl Scene {
         self.chunks.is_empty()
     }
 
+    /// Where a point in the model, in millimetres, is in the scene.
+    pub fn locate(&self, p: Point2, elevation: f64) -> Vec3 {
+        (DVec3::new(p.x, p.y, elevation) / MM_PER_M - self.origin).as_vec3()
+    }
+
     /// Centre of a sphere that holds everything.
     pub fn centre(&self) -> Vec3 {
         self.centre
@@ -207,7 +212,8 @@ impl Scene {
                 let (corners, _) = chunk.triangles[e.triangles.clone()].as_chunks::<3>();
                 let point = |i: u32| Vec3::from_array(chunk.vertices[i as usize].position);
                 let hits = corners.iter().filter_map(|t| hit(ray, t.map(point)));
-                Some((hits.min_by(f32::total_cmp)?, e.id))
+                let nearest = hits.min_by(f32::total_cmp)?;
+                (nearest <= ray.reach).then_some((nearest, e.id))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, id)| id)

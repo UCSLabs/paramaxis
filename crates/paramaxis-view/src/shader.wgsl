@@ -1,6 +1,7 @@
 struct Globals {
     view_projection: mat4x4<f32>,
     eye: vec3<f32>,
+    flat_style: u32,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -50,11 +51,18 @@ fn face(in: Fragment) -> @location(0) vec4<f32> {
         vec3(0.66, 0.48, 0.42), // roof
         vec3(0.95, 0.95, 0.93), // ceiling
     );
+    if globals.flat_style == 1u {
+        // Glass keeps a tint, so that windows read at a glance.
+        return vec4(select(vec3(1.0), vec3(0.87, 0.93, 0.97), in.material == 3u), 1.0);
+    }
     return lit(colours[min(in.material, 6u)], in);
 }
 
 @fragment
 fn selected_face(in: Fragment) -> @location(0) vec4<f32> {
+    if globals.flat_style == 1u {
+        return vec4(0.66, 0.80, 0.99, 1.0);
+    }
     return lit(vec3(0.35, 0.62, 0.98), in);
 }
 

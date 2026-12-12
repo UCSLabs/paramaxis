@@ -134,14 +134,14 @@ fn plans_divide_walls_and_pick_openings_first() {
     assert_eq!(walls[0].outlines.len(), 2);
     assert!(walls[0].openings[0].is_cut);
     let under = |x| {
-        pick_all(&walls, &[], Point2::new(x, 0.0), 50.0)
+        pick_all(&walls, &[], &[], Point2::new(x, 0.0), 50.0)
             .first()
             .copied()
     };
     assert_eq!((under(2500.0), under(500.0)), (Some(window), Some(p.wall)));
     let caught = |crossing| {
         let (a, b) = (Point2::new(1800.0, -200.0), Point2::new(3200.0, 200.0));
-        elements_in(&walls, &[], a, b, crossing)
+        elements_in(&walls, &[], &[], a, b, crossing)
     };
     assert_eq!(caught(false), [window]);
     assert_eq!(caught(true), [p.wall, window]);
@@ -155,7 +155,7 @@ fn plans_divide_walls_and_pick_openings_first() {
     let walls = p.shown();
     assert_eq!(walls[0].outlines.len(), 1);
     assert_eq!(
-        pick_all(&walls, &[], Point2::new(2500.0, 0.0), 50.0)
+        pick_all(&walls, &[], &[], Point2::new(2500.0, 0.0), 50.0)
             .first()
             .copied(),
         Some(p.wall)

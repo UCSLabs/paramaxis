@@ -9,21 +9,21 @@ use iced::{
 };
 use paramaxis_core::{BuildingModel, Category, Document, ElementId, Line2, Point2, WallShape};
 use paramaxis_tools::{
-    ModifyTool, OpeningTool, PlanOpening, PlanSlab, PlanWall, Pointer, Sketch, Snap, SnapKind,
-    WallTool, pick_all, slabs_on, walls_on,
+    LineKind, LineTool, ModifyTool, OpeningTool, PlanLine, PlanOpening, PlanSlab, PlanWall,
+    Pointer, Sketch, Snap, SnapKind, WallTool, lines_on, pick_all, slabs_on, walls_on,
 };
 
 use crate::tool::Tool;
 
 /// How near the pointer must be to pick or snap, in pixels.
-const REACH: f32 = 10.0;
+pub const REACH: f32 = 10.0;
 /// How far the pointer must be dragged to make a box, in pixels.
 const BOX_THRESHOLD: f32 = 5.0;
-const SHEET: Color = Color::WHITE;
-const CUT_FILL: Color = Color::from_rgb(0.82, 0.83, 0.85);
-const INK: Color = Color::from_rgb(0.1, 0.1, 0.12);
-const FAINT: Color = Color::from_rgb(0.5, 0.5, 0.55);
-const ACCENT: Color = Color::from_rgb(0.13, 0.42, 0.93);
+pub const SHEET: Color = Color::WHITE;
+pub const CUT_FILL: Color = Color::from_rgb(0.82, 0.83, 0.85);
+pub const INK: Color = Color::from_rgb(0.1, 0.1, 0.12);
+pub const FAINT: Color = Color::from_rgb(0.5, 0.5, 0.55);
+pub const ACCENT: Color = Color::from_rgb(0.13, 0.42, 0.93);
 const FAULT: Color = Color::from_rgb(0.95, 0.5, 0.0);
 const SNAP: Color = Color::from_rgb(0.85, 0.2, 0.55);
 
@@ -74,7 +74,7 @@ pub struct Transform {
 }
 
 impl Transform {
-    fn fit(points: &[Point2], size: Size) -> Self {
+    pub fn fit(points: &[Point2], size: Size) -> Self {
         let points = || points.iter().copied();
         let fold = |pick: fn(Point2) -> f64| {
             points()
@@ -97,18 +97,39 @@ impl Transform {
         }
     }
 
-    fn to_screen(self, p: Point2, size: Size) -> Point {
+    pub fn to_screen(self, p: Point2, size: Size) -> Point {
         Point::new(
             ((p.x - self.centre.x) / self.scale) as f32 + size.width / 2.0,
             ((self.centre.y - p.y) / self.scale) as f32 + size.height / 2.0,
         )
     }
 
-    fn to_model(self, p: Point, size: Size) -> Point2 {
+    pub fn to_model(self, p: Point, size: Size) -> Point2 {
         Point2::new(
             self.centre.x + f64::from(p.x - size.width / 2.0) * self.scale,
             self.centre.y - f64::from(p.y - size.height / 2.0) * self.scale,
         )
+    }
+
+    /// Millimetres per pixel.
+    pub fn scale(self) -> f64 {
+        self.scale
+    }
+
+    /// Slides by a pointer movement.
+    pub fn panned(mut self, moved: iced::Vector) -> Self {
+        self.centre.x -= f64::from(moved.x) * self.scale;
+        self.centre.y += f64::from(moved.y) * self.scale;
+        self
+    }
+
+    /// Zooms by a turn of the mouse wheel.
+    pub fn scrolled(self, delta: mouse::ScrollDelta, at: Point, size: Size) -> Self {
+        let steps = match delta {
+            mouse::ScrollDelta::Lines { y, .. } => y,
+            mouse::ScrollDelta::Pixels { y, .. } => y / 50.0,
+        };
+        self.zoomed(0.88f64.powf(f64::from(steps)), at, size)
     }
 
     /// Changes the scale, holding the point under the pointer still.
@@ -132,6 +153,7 @@ pub type Shapes = BTreeMap<ElementId, WallShape>;
 pub struct Plan {
     pub walls: Vec<PlanWall>,
     pub slabs: Vec<PlanSlab>,
+    pub lines: Vec<PlanLine>,
     /// `None` until the user moves the view, which keeps everything in sight.
     view: Option<Transform>,
     /// What is under the pointer, and which of them Tab has reached.
@@ -145,6 +167,7 @@ impl Plan {
         let mut plan = Self {
             walls: vec![],
             slabs: vec![],
+            lines: vec![],
             view: None,
             candidates: vec![],
             cycle: 0,
@@ -157,12 +180,15 @@ impl Plan {
     pub fn refresh(&mut self, doc: &Document, model: &BuildingModel, level: ElementId) {
         self.walls = walls_on(doc, model.walls(), level).unwrap_or_default();
         self.slabs = slabs_on(doc, model.slabs(), level).unwrap_or_default();
+        self.lines = lines_on(doc);
         self.hover(vec![]);
         self.drawing.clear();
     }
 
     pub fn shows(&self, id: ElementId) -> bool {
-        self.walls.iter().any(|w| w.id == id) || self.slabs.iter().any(|s| s.id == id)
+        self.walls.iter().any(|w| w.id == id)
+            || self.slabs.iter().any(|s| s.id == id)
+            || self.lines.iter().any(|l| l.id == id)
     }
 
     pub fn hover(&mut self, candidates: Vec<ElementId>) {
@@ -191,14 +217,21 @@ impl Plan {
     }
 
     fn under(&self, pointer: Pointer) -> Vec<ElementId> {
-        pick_all(&self.walls, &self.slabs, pointer.at, pointer.reach / 2.0)
+        pick_all(
+            &self.walls,
+            &self.slabs,
+            &self.lines,
+            pointer.at,
+            pointer.reach / 2.0,
+        )
     }
 
     fn fitted(&self, size: Size) -> Transform {
         let walls = self.walls.iter().flat_map(|w| w.faces);
         let walls = walls.flat_map(|f| [f.start, f.end]);
         let slabs = self.slabs.iter().flat_map(|s| &s.loops).flatten().copied();
-        Transform::fit(&walls.chain(slabs).collect::<Vec<_>>(), size)
+        let lines = self.lines.iter().flat_map(|l| [l.line.start, l.line.end]);
+        Transform::fit(&walls.chain(slabs).chain(lines).collect::<Vec<_>>(), size)
     }
 
     pub fn set_view(&mut self, view: Option<Transform>) {
@@ -323,9 +356,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                 if let Some((_, last)) = &mut state.pan {
                     let moved = position - *last;
                     *last = position;
-                    let mut view = self.transform(size);
-                    view.centre.x -= f64::from(moved.x) * view.scale;
-                    view.centre.y += f64::from(moved.y) * view.scale;
+                    let view = self.transform(size).panned(moved);
                     return publish(Message::ViewChanged(view));
                 }
                 if state.press.is_some() {
@@ -340,12 +371,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                     .then(|| canvas::Action::publish(Message::Hovered(under)))
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
-                let steps = match delta {
-                    mouse::ScrollDelta::Lines { y, .. } => y,
-                    mouse::ScrollDelta::Pixels { y, .. } => y / 50.0,
-                };
-                let view = self.transform(size);
-                let view = view.zoomed(0.88f64.powf(f64::from(steps)), inside?, size);
+                let view = self.transform(size).scrolled(delta, inside?, size);
                 publish(Message::ViewChanged(view)).map(canvas::Action::and_capture)
             }
             _ => None,
@@ -366,6 +392,9 @@ impl canvas::Program<Message> for Canvas<'_> {
             frame.fill_rectangle(Point::ORIGIN, size, SHEET);
             draw_slabs(frame, &self.plan.slabs, view);
             draw_walls(frame, &self.plan.walls, view);
+            for line in &self.plan.lines {
+                draw_line(frame, line.category, &line.name, line.line, view, FAINT);
+            }
         });
 
         let mut overlay = Frame::new(renderer, size);
@@ -393,16 +422,30 @@ impl canvas::Program<Message> for Canvas<'_> {
                 }
             }
         }
+        let lit = |id| strength(&id).is_some();
+        let lines: Vec<_> = self.plan.lines.iter().filter(|l| lit(l.id)).collect();
         for slab in &self.plan.slabs {
             if let Some(strength) = strength(&slab.id) {
                 slab.loops.iter().for_each(|l| highlight(l, strength / 2.0));
             }
+        }
+        for line in lines {
+            draw_line(
+                &mut overlay,
+                line.category,
+                &line.name,
+                line.line,
+                view,
+                ACCENT,
+            );
         }
         match self.tool {
             Some(Tool::Wall(tool)) => draw_wall_tool(&mut overlay, tool, view),
             Some(Tool::Modify(tool)) => draw_modify(&mut overlay, tool, view),
             Some(Tool::Opening(tool)) => draw_opening_tool(&mut overlay, tool, view),
             Some(Tool::Sketch(sketch)) => draw_sketch(&mut overlay, sketch, view),
+            Some(Tool::Line(tool)) => draw_line_tool(&mut overlay, tool, view),
+            Some(Tool::Level(_)) => {}
             None => {}
         }
         if let (Some(start), Some(end)) = (state.press, cursor.position_from(bounds.position()))
@@ -427,7 +470,7 @@ impl canvas::Program<Message> for Canvas<'_> {
     }
 }
 
-fn stroke(color: Color, width: f32) -> Stroke<'static> {
+pub fn stroke(color: Color, width: f32) -> Stroke<'static> {
     Stroke::default()
         .with_color(color)
         .with_width(width)
@@ -455,6 +498,77 @@ fn add_outline(path: &mut canvas::path::Builder, points: &[Point]) {
         points[1..].iter().rev().for_each(|p| path.line_to(*p));
     }
     path.close();
+}
+
+/// A grid with its name in a bubble, or a section with arrows the way it looks.
+fn draw_line(
+    frame: &mut Frame,
+    category: Category,
+    name: &str,
+    line: Line2,
+    view: Transform,
+    color: Color,
+) {
+    let size = frame.size();
+    let (a, b) = (
+        view.to_screen(line.start, size),
+        view.to_screen(line.end, size),
+    );
+    let length = a.distance(b).max(1.0);
+    let along = iced::Vector::new((b.x - a.x) / length, (b.y - a.y) / length);
+    if category == Category::Grids {
+        frame.stroke(&Path::line(a, b), dashed(color));
+        let bubble = b + along * 12.0;
+        frame.stroke(&Path::circle(bubble, 12.0), stroke(color, 1.2));
+        frame.fill_text(Text {
+            content: name.into(),
+            position: bubble,
+            color,
+            size: 12.0.into(),
+            align_x: iced::widget::text::Alignment::Center,
+            align_y: alignment::Vertical::Center,
+            ..Text::default()
+        });
+        return;
+    }
+    // On screen y runs down, so the left of the line is this way.
+    let left = iced::Vector::new(along.y, -along.x);
+    frame.stroke(&Path::line(a, b), dashed(color));
+    for end in [a, b] {
+        let arrow = Path::new(|path| {
+            path.move_to(end + along * 7.0);
+            path.line_to(end + along * -7.0);
+            path.line_to(end + left * 12.0);
+            path.close();
+        });
+        frame.fill(&arrow, color);
+    }
+    label(frame, name.into(), a + along * -14.0 + left * -12.0, color);
+}
+
+fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
+    let size = frame.size();
+    if let Some(line) = tool.preview() {
+        let category = match tool.kind {
+            LineKind::Grid => Category::Grids,
+            LineKind::Section => Category::Sections,
+        };
+        draw_line(frame, category, "", line, view, ACCENT);
+        let (a, b) = (
+            view.to_screen(line.start, size),
+            view.to_screen(line.end, size),
+        );
+        let length = if tool.typed().is_empty() {
+            format!("{:.0} mm", line.length())
+        } else {
+            format!("{}|", tool.typed())
+        };
+        let middle = mid(a, b);
+        label(frame, length, Point::new(middle.x, middle.y - 16.0), ACCENT);
+    }
+    if let Some(snap) = tool.snap() {
+        draw_snap(frame, snap, view.to_screen(snap.point, size));
+    }
 }
 
 /// Floors show only their edges, so that what stands on them stays clear.
@@ -618,7 +732,7 @@ fn draw_wall_tool(frame: &mut Frame, tool: &WallTool, view: Transform) {
     }
 }
 
-fn dashed(color: Color) -> Stroke<'static> {
+pub fn dashed(color: Color) -> Stroke<'static> {
     Stroke {
         line_dash: LineDash {
             segments: &[5.0, 4.0],
@@ -656,6 +770,10 @@ fn draw_modify(frame: &mut Frame, tool: &ModifyTool, view: Transform) {
     });
     frame.fill(&body, ACCENT.scale_alpha(0.2));
     frame.stroke(&body, stroke(ACCENT, 1.5));
+    for line in tool.preview_lines() {
+        let line = Path::line(screen(line.start), screen(line.end));
+        frame.stroke(&line, stroke(ACCENT, 1.5));
+    }
     for guide in tool.guides() {
         let line = Path::line(screen(guide.start), screen(guide.end));
         frame.stroke(&line, dashed(SNAP));
@@ -699,7 +817,7 @@ fn draw_dimension(frame: &mut Frame, tool: &WallTool, line: Line2, a: Point, b: 
     label(frame, format!("{angle:.0}°"), beside, FAINT);
 }
 
-fn label(frame: &mut Frame, content: String, at: Point, color: Color) {
+pub fn label(frame: &mut Frame, content: String, at: Point, color: Color) {
     let width = content.chars().count() as f32 * 6.6 + 8.0;
     let corner = Point::new(at.x - width / 2.0, at.y - 8.0);
     frame.fill_rectangle(corner, Size::new(width, 16.0), SHEET.scale_alpha(0.85));

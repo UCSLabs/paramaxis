@@ -159,6 +159,8 @@ pub struct ModifyTool {
     preview: Vec<WallShape>,
     /// Boundaries of the floors, ceilings and roofs that would change.
     slabs: Vec<SlabShape>,
+    /// Grids and sections that would change.
+    lines: Vec<Line2>,
     guides: Vec<Line2>,
     readout: Option<(Point2, String)>,
 }
@@ -179,6 +181,7 @@ impl ModifyTool {
             action: None,
             preview: vec![],
             slabs: vec![],
+            lines: vec![],
             guides: vec![],
             readout: None,
         }
@@ -224,6 +227,10 @@ impl ModifyTool {
         &self.slabs
     }
 
+    pub fn preview_lines(&self) -> &[Line2] {
+        &self.lines
+    }
+
     /// Construction lines to draw, such as the mirror axis.
     pub fn guides(&self) -> &[Line2] {
         &self.guides
@@ -263,6 +270,7 @@ impl ModifyTool {
             self.centre = middle(doc, selection);
         }
         let moving = matches!(self.op, Op::Move | Op::Copy);
+        let grids: Vec<_> = doc.grids().into_iter().map(|(_, line)| line).collect();
         let snapped = snap(
             walls,
             &Request {
@@ -273,7 +281,7 @@ impl ModifyTool {
                 rectangle: false,
                 mode: self.override_next,
                 points: &[],
-                lines: &[],
+                lines: &grids,
             },
         );
         // The rest pick whole walls, where a snap marker would mislead.
@@ -290,6 +298,7 @@ impl ModifyTool {
     fn refresh_preview(&mut self, doc: &mut Document, selection: &BTreeSet<ElementId>) {
         self.preview.clear();
         self.slabs.clear();
+        self.lines.clear();
         let Some(action) = &self.action else {
             return;
         };
@@ -299,6 +308,11 @@ impl ModifyTool {
         };
         let slabs = changed.iter().filter_map(|id| t.slab_shape(*id).ok());
         self.slabs = slabs.collect();
+        let grids = t.grids().into_iter();
+        let sections = t.sections().into_iter();
+        let cuts = sections.filter_map(|id| Some((id, t.section_cut(id).ok()?.0)));
+        let lines = grids.chain(cuts).filter(|(id, _)| changed.contains(id));
+        self.lines = lines.map(|(_, line)| line).collect();
         // Doors and windows show as part of their walls.
         let changed: BTreeSet<_> = changed
             .into_iter()
@@ -599,6 +613,7 @@ impl ModifyTool {
         self.typed.clear();
         self.preview.clear();
         self.slabs.clear();
+        self.lines.clear();
         let finished = match self.op {
             Op::Copy => !self.settings.multiple,
             op => op.needs_selection(),

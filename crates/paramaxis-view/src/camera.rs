@@ -23,6 +23,68 @@ pub struct Camera {
 pub struct Ray {
     pub origin: Vec3,
     pub direction: Vec3,
+    /// How far it goes.
+    pub reach: f32,
+}
+
+/// How a scene is seen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Projection {
+    Perspective(Camera),
+    Flat(FlatView),
+}
+
+impl Projection {
+    pub fn matrix(&self, aspect: f32) -> Mat4 {
+        match self {
+            Self::Perspective(camera) => camera.view_projection(aspect),
+            Self::Flat(view) => view.view_projection(aspect),
+        }
+    }
+
+    pub fn eye(&self) -> Vec3 {
+        match self {
+            Self::Perspective(camera) => camera.eye(),
+            Self::Flat(view) => view.centre,
+        }
+    }
+}
+
+/// A level view without perspective, as in an elevation or section.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlatView {
+    /// The middle of the view, on the plane where it starts. Anything nearer is cut away.
+    pub centre: Vec3,
+    /// Horizontal direction it looks in, of unit length.
+    pub forward: Vec3,
+    /// Half the height of the view, in metres.
+    pub half_height: f32,
+    /// How far it sees.
+    pub depth: f32,
+}
+
+impl FlatView {
+    fn right(&self) -> Vec3 {
+        self.forward.cross(Vec3::Z)
+    }
+
+    fn view_projection(&self, aspect: f32) -> Mat4 {
+        let (h, w) = (self.half_height, self.half_height * aspect);
+        // Far and near are swapped to match the reversed depth of the camera.
+        // The margin keeps depths above zero, which edges rely on.
+        Mat4::orthographic_rh(-w, w, -h, h, self.depth * 1.2, 0.0)
+            * Mat4::look_to_rh(self.centre, self.forward, Vec3::Z)
+    }
+
+    /// The ray into the view at a point given in normalised device coordinates.
+    pub fn ray(&self, at: Vec2, aspect: f32) -> Ray {
+        let across = self.right() * (at.x * self.half_height * aspect);
+        Ray {
+            origin: self.centre + across + Vec3::Z * (at.y * self.half_height),
+            direction: self.forward,
+            reach: self.depth,
+        }
+    }
 }
 
 impl Camera {
@@ -94,6 +156,7 @@ impl Camera {
         Ray {
             origin: self.eye(),
             direction: direction.normalize(),
+            reach: f32::INFINITY,
         }
     }
 }

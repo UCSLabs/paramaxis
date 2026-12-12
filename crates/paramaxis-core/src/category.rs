@@ -73,6 +73,7 @@ categories! {
     GenericModels, "Generic Models", Model, false, true, ["Hidden Lines"];
     Levels, "Levels", Annotation, true, false, [];
     Grids, "Grids", Annotation, true, false, [];
+    Sections, "Sections", Annotation, true, false, [];
     Dimensions, "Dimensions", Annotation, true, false, [];
     DoorTags, "Door Tags", Annotation, false, false, [];
     TitleBlocks, "Title Blocks", Annotation, false, false, ["Thin Lines", "Wide Lines"];

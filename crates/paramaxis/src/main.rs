@@ -4,6 +4,7 @@ mod app;
 mod bench;
 mod browser;
 mod dock;
+mod elevation;
 mod files;
 mod history;
 mod plan;

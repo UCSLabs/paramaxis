@@ -7,6 +7,6 @@ mod camera;
 mod renderer;
 mod scene;
 
-pub use camera::{Camera, Ray};
+pub use camera::{Camera, FlatView, Projection, Ray};
 pub use renderer::{Frame, Renderer};
 pub use scene::Scene;

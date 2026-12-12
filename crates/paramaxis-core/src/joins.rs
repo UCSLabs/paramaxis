@@ -548,9 +548,8 @@ impl BuildingModel {
         // Levels, types and the like can reach any wall.
         let contained = changed.filter(|ids| {
             ids.iter().all(|id| {
-                doc.wall(*id).is_ok()
-                    || doc.opening(*id).is_ok()
-                    || doc.slab(*id).is_ok()
+                doc.instance(*id)
+                    .is_ok_and(|i| !matches!(i.shape, crate::model::Shape::Level(_)))
                     || (doc.record(*id).is_err()
                         && (self.walls.contains_key(id)
                             || self.openings.contains_key(id)

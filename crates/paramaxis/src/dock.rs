@@ -7,6 +7,8 @@ use iced::widget::pane_grid::{self, Axis, Configuration, Edge, Pane, Region};
 use iced::{Point, Rectangle, Size};
 use paramaxis_core::{Document, ElementId};
 
+use crate::elevation::Source;
+
 pub const SPACING: f32 = 4.0;
 pub const MIN_PANE: f32 = 120.0;
 /// Pointer travel that turns a click on a tab into a drag.
@@ -18,6 +20,8 @@ pub enum Panel {
     View,
     /// The floor plan of a level.
     Plan(ElementId),
+    /// An elevation or a section.
+    Elevation(Source),
     Browser,
     Properties,
     Schedule,
@@ -29,6 +33,12 @@ impl Panel {
         let name = match self {
             Self::Plan(level) => {
                 return format!("Floor Plan: {}", doc.name(level).unwrap_or_default());
+            }
+            Self::Elevation(Source::Facing(facing)) => {
+                return format!("Elevation: {}", facing.name());
+            }
+            Self::Elevation(Source::Section(id)) => {
+                return format!("Section: {}", doc.name(id).unwrap_or_default());
             }
             Self::Browser => "Project Browser",
             Self::View => "3D View",
@@ -208,6 +218,30 @@ impl Dock {
 
     pub fn is_visible(&self, panel: Panel) -> bool {
         self.panes.iter().any(|(_, t)| t.active() == panel)
+    }
+
+    /// Closes views of things that no longer exist.
+    pub fn close_missing(&mut self, doc: &Document) {
+        let missing = |panel: &Panel| match panel {
+            Panel::Plan(id) | Panel::Elevation(Source::Section(id)) => doc.name(*id).is_err(),
+            _ => false,
+        };
+        let panels = self.panes.iter().flat_map(|(_, t)| &t.panels);
+        let gone: Vec<_> = panels.copied().filter(missing).collect();
+        for panel in gone {
+            self.close(panel);
+        }
+    }
+
+    /// Elevations and sections with a tab.
+    pub fn open_elevations(&self) -> Vec<Source> {
+        let panels = self.panes.iter().flat_map(|(_, t)| &t.panels);
+        panels
+            .filter_map(|p| match p {
+                Panel::Elevation(source) => Some(*source),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Plans with a tab, whether or not in front.

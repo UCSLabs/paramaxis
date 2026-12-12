@@ -305,7 +305,7 @@ fn a_plan_shows_walls_from_its_level_to_the_cut_plane() {
 
     let walls = walls_on(&p.doc, &p.doc.wall_shapes(), l1).unwrap();
     let pick = |x, y| {
-        pick_all(&walls, &[], Point2::new(x, y), 50.0)
+        pick_all(&walls, &[], &[], Point2::new(x, y), 50.0)
             .first()
             .copied()
     };

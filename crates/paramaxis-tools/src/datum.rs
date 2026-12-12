@@ -1,0 +1,235 @@
+//! Tools for the things buildings are set out from: grids, sections and levels.
+
+use paramaxis_core::{Document, ElementId, Error, Line2, Point2, Result};
+
+use crate::geometry::{point, vec};
+use crate::plan::PlanWall;
+use crate::snap::{Request, Snap, SnapOverride, length_increment, snap};
+use crate::wall_tool::{Pointer, parse_length};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineKind {
+    Grid,
+    Section,
+}
+
+/// How far a new section sees.
+const SECTION_DEPTH: f64 = 10_000.0;
+
+/// Draws a grid or a section between two points in a plan.
+#[derive(Debug)]
+pub struct LineTool {
+    pub kind: LineKind,
+    from: Option<Point2>,
+    snap: Option<Snap>,
+    override_next: Option<SnapOverride>,
+    typed: String,
+}
+
+impl LineTool {
+    pub fn new(kind: LineKind) -> Self {
+        Self {
+            kind,
+            from: None,
+            snap: None,
+            override_next: None,
+            typed: String::new(),
+        }
+    }
+
+    pub fn prompt(&self) -> &'static str {
+        match (self.kind, self.from) {
+            (LineKind::Grid, None) => "Click the start of the grid line.",
+            (LineKind::Grid, Some(_)) => "Click the end of the grid line, or type a length.",
+            (LineKind::Section, None) => "Click where the section starts.",
+            (LineKind::Section, Some(_)) => {
+                "Click where it ends. It looks to the left of the way you draw it."
+            }
+        }
+    }
+
+    pub fn snap(&self) -> Option<Snap> {
+        self.snap
+    }
+
+    pub fn typed(&self) -> &str {
+        &self.typed
+    }
+
+    /// The line a click would draw.
+    pub fn preview(&self) -> Option<Line2> {
+        let (from, to) = (self.from?, self.snap?.point);
+        let Some(length) = parse_length(&self.typed) else {
+            return Some(Line2::new(from, to));
+        };
+        let towards = (vec(to) - vec(from)).normalize_or_zero();
+        Some(Line2::new(from, point(vec(from) + towards * length)))
+    }
+
+    pub fn pointer(&mut self, doc: &Document, walls: &[PlanWall], pointer: Pointer) {
+        let grids: Vec<_> = doc.grids().into_iter().map(|(_, line)| line).collect();
+        self.snap = Some(snap(
+            walls,
+            &Request {
+                at: pointer.at,
+                from: self.from,
+                tolerance: pointer.reach,
+                orthogonal: pointer.orthogonal,
+                rectangle: false,
+                mode: self.override_next,
+                points: &[],
+                lines: &grids,
+            },
+        ));
+    }
+
+    /// Returns the new element once both ends are set.
+    pub fn click(
+        &mut self,
+        doc: &mut Document,
+        walls: &[PlanWall],
+        pointer: Pointer,
+    ) -> Result<Option<ElementId>> {
+        self.pointer(doc, walls, pointer);
+        self.override_next = None;
+        if self.from.is_some() {
+            return self.place(doc);
+        }
+        self.from = self.snap.map(|s| s.point);
+        Ok(None)
+    }
+
+    fn place(&mut self, doc: &mut Document) -> Result<Option<ElementId>> {
+        let Some(line) = self.preview().filter(|l| l.length() >= 1.0) else {
+            return Ok(None);
+        };
+        let made = match self.kind {
+            LineKind::Grid => doc.transact("Grid", |t| t.create_grid(None, line)),
+            LineKind::Section => doc.transact("Section", |t| t.create_section(line, SECTION_DEPTH)),
+        }?;
+        self.escape();
+        Ok(Some(made))
+    }
+
+    pub fn enter(&mut self, doc: &mut Document) -> Result<Option<ElementId>> {
+        if self.typed.is_empty() {
+            return Ok(None);
+        }
+        if parse_length(&self.typed).is_none() {
+            let typed = std::mem::take(&mut self.typed);
+            return Err(Error::InvalidValue(format!("{typed:?} is not a length")));
+        }
+        self.place(doc)
+    }
+
+    pub fn type_char(&mut self, c: char) -> bool {
+        let unit = c == 'm' && !self.typed.is_empty();
+        let used = self.from.is_some() && (c.is_ascii_digit() || c == '.' || unit);
+        if used {
+            self.typed.push(c);
+        }
+        used
+    }
+
+    pub fn backspace(&mut self) {
+        self.typed.pop();
+    }
+
+    pub fn override_snap(&mut self, mode: SnapOverride) {
+        self.override_next = Some(mode);
+    }
+
+    /// Forgets the first point. Returns false if there was none.
+    pub fn escape(&mut self) -> bool {
+        let was_drawing = self.from.is_some();
+        *self = Self::new(self.kind);
+        was_drawing
+    }
+}
+
+/// Adds levels in an elevation or section.
+#[derive(Debug, Default)]
+pub struct LevelTool {
+    at: Option<f64>,
+    typed: String,
+}
+
+impl LevelTool {
+    pub fn prompt(&self) -> &'static str {
+        "Click to add a level, or type its elevation and press Enter."
+    }
+
+    /// Elevation of the level that a click would add.
+    pub fn at(&self) -> Option<f64> {
+        parse_elevation(&self.typed).or(self.at)
+    }
+
+    pub fn typed(&self) -> &str {
+        &self.typed
+    }
+
+    /// `reach` is about 10 pixels, in millimetres.
+    pub fn pointer(&mut self, elevation: f64, reach: f64) {
+        self.at = Some(round_elevation(elevation, reach));
+    }
+
+    pub fn click(&mut self, doc: &mut Document, elevation: f64, reach: f64) -> Result<ElementId> {
+        self.pointer(elevation, reach);
+        let at = self.at().unwrap_or(elevation);
+        self.typed.clear();
+        doc.transact("Level", |t| t.create_level(None, at))
+    }
+
+    pub fn enter(&mut self, doc: &mut Document) -> Result<Option<ElementId>> {
+        if self.typed.is_empty() {
+            return Ok(None);
+        }
+        let typed = std::mem::take(&mut self.typed);
+        let Some(at) = parse_elevation(&typed) else {
+            return Err(Error::InvalidValue(format!(
+                "{typed:?} is not an elevation"
+            )));
+        };
+        doc.transact("Level", |t| t.create_level(None, at))
+            .map(Some)
+    }
+
+    pub fn type_char(&mut self, c: char) -> bool {
+        let unit = c == 'm' && !self.typed.is_empty();
+        let sign = c == '-' && self.typed.is_empty();
+        let used = c.is_ascii_digit() || c == '.' || unit || sign;
+        if used {
+            self.typed.push(c);
+        }
+        used
+    }
+
+    pub fn backspace(&mut self) {
+        self.typed.pop();
+    }
+
+    pub fn escape(&mut self) -> bool {
+        let was_typing = !self.typed.is_empty();
+        self.typed.clear();
+        was_typing
+    }
+}
+
+/// An elevation on a round number suited to the zoom.
+pub fn round_elevation(elevation: f64, reach: f64) -> f64 {
+    let step = length_increment(reach);
+    (elevation / step).round() * step
+}
+
+/// Like a length, but it may be zero or below.
+fn parse_elevation(typed: &str) -> Option<f64> {
+    let (sign, size) = match typed.strip_prefix('-') {
+        Some(rest) => (-1.0, rest),
+        None => (1.0, typed),
+    };
+    match parse_length(size) {
+        Some(v) => Some(sign * v),
+        None if size.trim_end_matches('m').parse() == Ok(0.0) => Some(0.0),
+        None => None,
+    }
+}

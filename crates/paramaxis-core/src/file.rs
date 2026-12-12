@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Record, Shape};
+use crate::model::{Grid, Record, Section, Shape};
 use crate::parameter::Binding;
 use crate::slab::check_loops;
 use crate::transaction::{check_line, check_name, check_points, is_stored};
@@ -18,9 +18,9 @@ use crate::{
 
 /// Raised whenever the layout of the file changes.
 ///
-/// 2 added doors and windows, and 3 added floors, roofs and ceilings. Earlier
-/// files open as they are.
-pub const FORMAT_VERSION: u32 = 3;
+/// 2 added doors and windows, 3 floors, roofs and ceilings, and 4 grids and
+/// sections. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 4;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -104,7 +104,8 @@ impl Document {
         doc.next_id = opened.next_id;
         doc.wall_type = opened.default_wall_type;
 
-        doc.add_slab_families();
+        doc.add_missing_styles();
+        doc.add_missing_families();
         doc.find_system_families()?;
         doc.check_records().or_else(bad)?;
         doc.transact("Open", |t| {
@@ -130,7 +131,13 @@ impl Document {
                 _ => bad("its built-in families are missing or repeated"),
             }
         };
-        for category in [Category::Floors, Category::Roofs, Category::Ceilings] {
+        for category in [
+            Category::Floors,
+            Category::Roofs,
+            Category::Ceilings,
+            Category::Grids,
+            Category::Sections,
+        ] {
             if self.types_of(only(category)?).is_empty() {
                 return bad("its built-in types are missing");
             }
@@ -214,6 +221,18 @@ impl Document {
                             check_points(&[c.position])?;
                             self.level(c.level)?;
                             !system && kind.size.is_none()
+                        }
+                        Shape::Grid(Grid { name, line }) => {
+                            unique("grid".into(), name)?;
+                            check_line(*line)?;
+                            self.category(i.type_id)? == Category::Grids
+                        }
+                        Shape::Section(Section { name, line, depth }) => {
+                            unique("section".into(), name)?;
+                            check_line(*line)?;
+                            depth.is_finite()
+                                && *depth > 0.0
+                                && self.category(i.type_id)? == Category::Sections
                         }
                         Shape::Slab(slab) => {
                             check_loops(&slab.loops)?;

@@ -11,8 +11,8 @@ use std::sync::Arc;
 use crate::document::{Change, Step, not_applicable, wrong_kind};
 use crate::formula::{Formula, Symbol, is_referable};
 use crate::model::{
-    Component, Family, FamilyType, GlobalParameter, Instance, Level, Opening, OpeningSize, Record,
-    Shape, Slab, Style, Values,
+    Component, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Opening, OpeningSize,
+    Record, Section, Shape, Slab, Style, Values,
 };
 use crate::parameter::{Binding, UserParameter};
 use crate::slab::check_loops;
@@ -253,7 +253,7 @@ impl<'a> Transaction<'a> {
         Ok(self.add(Record::Type(copy)))
     }
 
-    /// Renames a type, level, loaded family or material.
+    /// Renames a type, level, grid, section, loaded family or material.
     pub fn rename(&mut self, id: ElementId, name: &str) -> Result<()> {
         let mut record = self.record(id)?.clone();
         match &mut record {
@@ -277,14 +277,11 @@ impl<'a> Transaction<'a> {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::Material(_)))?;
                 *current = name.into();
             }
-            Record::Instance(Instance {
-                shape: Shape::Level(level),
-                ..
-            }) => {
-                self.check_unique(name, Some(id), is_level)?;
-                level.name = name.into();
+            Record::Instance(i) if i.shape.name().is_some() => {
+                self.check_unique(name, Some(id), same_kind(&i.shape))?;
+                i.shape.set_name(name);
             }
-            _ => return Err(wrong_kind(id, "type, level, family or material")),
+            _ => return Err(wrong_kind(id, "element with a name of its own")),
         }
         self.write(id, Some(record));
         Ok(())
@@ -346,35 +343,88 @@ impl<'a> Transaction<'a> {
         check_finite(elevation, "elevation")?;
         let name = match name {
             Some(name) => name.to_string(),
-            None => self.next_level_name(),
+            None => self.next_name(&Shape::Level(Level {
+                name: String::new(),
+                elevation,
+            })),
         };
-        self.check_unique(&name, None, is_level)?;
-        let type_id = self.level_type();
+        let shape = Shape::Level(Level { name, elevation });
+        self.add_named(Category::Levels, shape)
+    }
+
+    /// Adds an element that is known by its name, which must be unused.
+    fn add_named(&mut self, category: Category, shape: Shape) -> Result<ElementId> {
+        let name = shape.name().unwrap_or_default().to_string();
+        self.check_unique(&name, None, same_kind(&shape))?;
+        let family = self.system_family(category);
+        let types = family.map(|f| self.types_of(f)).unwrap_or_default();
+        let type_id = *types
+            .first()
+            .ok_or(Error::InUse("a built-in family".into()))?;
         Ok(self.add(Record::Instance(Instance {
             type_id,
-            shape: Shape::Level(Level { name, elevation }),
+            shape,
             values: Values::new(),
         })))
     }
 
-    fn next_level_name(&self) -> String {
+    /// The next unused name for an element like `shape`, following on from the
+    /// last one made.
+    pub(crate) fn next_name(&self, shape: &Shape) -> String {
+        let is_alike = same_kind(shape);
         let taken: Vec<&str> = self
             .iter()
-            .filter(|(_, r)| is_level(r))
+            .filter(|(_, r)| is_alike(r))
             .filter_map(|(id, _)| self.name(id).ok())
             .collect();
-        let last = taken.last().copied().unwrap_or("L0");
-        let stem = last.trim_end_matches(|c: char| c.is_ascii_digit());
-        let digits = &last[stem.len()..];
-        // A name with no number, or an absurdly long one, starts again from 2.
-        let mut number = digits.parse::<u64>().map_or(2, |n| n.saturating_add(1));
-        loop {
-            let name = format!("{stem}{number:0width$}", width = digits.len());
-            if !taken.contains(&name.as_str()) {
-                return name;
-            }
-            number = number.wrapping_add(1);
+        let first = match shape {
+            Shape::Level(_) => "L0",
+            Shape::Section(_) => "Section 0",
+            _ => "0",
+        };
+        // Only grids run through the alphabet: a level after GF is not GG.
+        let letters = matches!(shape, Shape::Grid(_));
+        let mut name = increment(taken.last().copied().unwrap_or(first), letters);
+        while taken.contains(&name.as_str()) {
+            name = increment(&name, letters);
         }
+        name
+    }
+
+    /// Adds a grid line. Without a name, it follows on from the last one.
+    pub fn create_grid(&mut self, name: Option<&str>, line: Line2) -> Result<ElementId> {
+        check_line(line)?;
+        let mut shape = Shape::Grid(Grid {
+            name: String::new(),
+            line,
+        });
+        let name = name.map_or_else(|| self.next_name(&shape), String::from);
+        shape.set_name(&name);
+        self.add_named(Category::Grids, shape)
+    }
+
+    /// Adds a section looking to the left of `line`, as far as `depth` beyond it.
+    pub fn create_section(&mut self, line: Line2, depth: f64) -> Result<ElementId> {
+        check_line(line)?;
+        check_depth(depth)?;
+        let mut shape = Shape::Section(Section {
+            name: String::new(),
+            line,
+            depth,
+        });
+        let name = self.next_name(&shape);
+        shape.set_name(&name);
+        self.add_named(Category::Sections, shape)
+    }
+
+    /// Turns a section to look the other way.
+    pub fn flip_section(&mut self, id: ElementId) -> Result<()> {
+        self.section(id)?;
+        self.update_instance(id, |i| {
+            if let Shape::Section(section) = &mut i.shape {
+                section.line = Line2::new(section.line.end, section.line.start);
+            }
+        })
     }
 
     /// Moves a level, and with it everything constrained to it.
@@ -840,12 +890,20 @@ impl<'a> Transaction<'a> {
         match (b, value) {
             (B::Name, Value::Text(name)) => self.rename(target, &name),
             (B::Elevation, Value::Length(v)) => self.move_level(target, v),
+            (B::FarClip, Value::Length(v)) => {
+                check_depth(v)?;
+                self.update_instance(target, |i| {
+                    if let Shape::Section(section) = &mut i.shape {
+                        section.depth = v;
+                    }
+                })
+            }
             (B::BaseConstraint, Value::Element(Some(level))) => {
                 self.level(level)?;
                 self.update_instance(target, |i| match &mut i.shape {
                     Shape::Wall(w) => w.base_level = level,
                     Shape::Component(c) => c.level = level,
-                    Shape::Level(_) | Shape::Opening(_) | Shape::Slab(_) => {}
+                    _ => {}
                 })
             }
             (B::BaseConstraint, _) => Err(Error::InvalidValue(
@@ -855,7 +913,7 @@ impl<'a> Transaction<'a> {
                 self.update_instance(target, |i| match &mut i.shape {
                     Shape::Wall(w) => w.base_offset = v,
                     Shape::Component(c) => c.offset = v,
-                    Shape::Level(_) | Shape::Opening(_) | Shape::Slab(_) => {}
+                    _ => {}
                 })
             }
             (B::TopConstraint, Value::Element(Some(level))) => {
@@ -1005,8 +1063,49 @@ fn default_size(category: Category) -> Option<OpeningSize> {
     Some(OpeningSize { width, height })
 }
 
-fn is_level(record: &Record) -> bool {
-    matches!(record, Record::Instance(i) if matches!(i.shape, Shape::Level(_)))
+/// Tells whether a record is the same kind of element as `shape`.
+fn same_kind(shape: &Shape) -> impl Fn(&Record) -> bool + use<> {
+    let kind = std::mem::discriminant(shape);
+    move |record| matches!(record, Record::Instance(i) if std::mem::discriminant(&i.shape) == kind)
+}
+
+/// The name after `name`: L1 to L2, 09 to 10, Roof to Roof2, and if `letters`
+/// then A to B and Z to AA.
+fn increment(name: &str, letters: bool) -> String {
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let digits = &name[stem.len()..];
+    if letters
+        && digits.is_empty()
+        && !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_uppercase())
+        && name.len() <= 2
+    {
+        let mut letters = name.as_bytes().to_vec();
+        for letter in letters.iter_mut().rev() {
+            if *letter < b'Z' {
+                *letter += 1;
+                return String::from_utf8_lossy(&letters).into_owned();
+            }
+            *letter = b'A';
+        }
+        return format!("A{}", String::from_utf8_lossy(&letters));
+    }
+    // A name with no number, or an absurdly long one, starts again from 2.
+    let number = digits.parse::<u64>().map_or(2, |n| n.saturating_add(1));
+    if number == u64::MAX {
+        return format!("{name} 2");
+    }
+    format!("{stem}{number:0width$}", width = digits.len())
+}
+
+fn check_depth(depth: f64) -> Result<()> {
+    if depth.is_finite() && depth >= crate::geometry::MIN_SIZE {
+        Ok(())
+    } else {
+        Err(Error::InvalidValue(
+            "a section must see some distance".into(),
+        ))
+    }
 }
 
 /// Built-ins kept in the element's value table rather than in its own fields.

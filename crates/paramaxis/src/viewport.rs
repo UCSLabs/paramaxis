@@ -7,7 +7,7 @@ use glam::Vec2;
 use iced::widget::shader::{self, Viewport};
 use iced::{Element, Event, Fill, Point, Rectangle, keyboard, mouse, wgpu};
 use paramaxis_core::ElementId;
-use paramaxis_view::{Camera, Frame, Renderer, Scene};
+use paramaxis_view::{Camera, Frame, Projection, Renderer, Scene};
 
 use crate::plan::Choice;
 
@@ -132,8 +132,9 @@ impl shader::Program<Message> for &View {
 
     fn draw(&self, _state: &State, _cursor: mouse::Cursor, _bounds: Rectangle) -> Primitive {
         Primitive {
+            key: 0,
             scene: self.scene.clone(),
-            camera: self.camera,
+            projection: Projection::Perspective(self.camera),
             selected: self.selected.clone(),
         }
     }
@@ -154,9 +155,10 @@ impl shader::Program<Message> for &View {
 
 #[derive(Debug)]
 pub struct Primitive {
-    scene: Arc<Scene>,
-    camera: Camera,
-    selected: Arc<BTreeSet<ElementId>>,
+    pub key: u64,
+    pub scene: Arc<Scene>,
+    pub projection: Projection,
+    pub selected: Arc<BTreeSet<ElementId>>,
 }
 
 pub struct Pipeline(Renderer);
@@ -164,6 +166,10 @@ pub struct Pipeline(Renderer);
 impl shader::Pipeline for Pipeline {
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         Self(Renderer::new(device, format))
+    }
+
+    fn trim(&mut self) {
+        self.0.trim();
     }
 }
 
@@ -181,7 +187,8 @@ impl shader::Primitive for Primitive {
         let scale = viewport.scale_factor();
         let frame = Frame {
             scene: self.scene.clone(),
-            camera: self.camera,
+            key: self.key,
+            projection: self.projection,
             selected: self.selected.clone(),
             size: (
                 (bounds.width * scale).round() as u32,
@@ -192,7 +199,7 @@ impl shader::Primitive for Primitive {
     }
 
     fn draw(&self, pipeline: &Pipeline, pass: &mut wgpu::RenderPass<'_>) -> bool {
-        pipeline.0.draw(pass);
+        pipeline.0.draw(self.key, pass);
         true
     }
 }

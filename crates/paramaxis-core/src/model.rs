@@ -75,6 +75,51 @@ pub(crate) enum Shape {
     Component(Component),
     Opening(Opening),
     Slab(Slab),
+    Grid(Grid),
+    Section(Section),
+}
+
+/// A named line to set buildings out from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Grid {
+    pub name: String,
+    pub line: crate::Line2,
+}
+
+/// A view of the building cut along a line, looking to the left of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Section {
+    pub name: String,
+    pub line: crate::Line2,
+    /// How far beyond the line it shows.
+    pub depth: f64,
+}
+
+impl Shape {
+    /// The name of an element that is known by one.
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::Level(level) => Some(&level.name),
+            Self::Grid(grid) => Some(&grid.name),
+            Self::Section(section) => Some(&section.name),
+            _ => None,
+        }
+    }
+
+    fn name_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Self::Level(level) => Some(&mut level.name),
+            Self::Grid(grid) => Some(&mut grid.name),
+            Self::Section(section) => Some(&mut section.name),
+            _ => None,
+        }
+    }
+
+    pub fn set_name(&mut self, name: &str) {
+        if let Some(current) = self.name_mut() {
+            *current = name.into();
+        }
+    }
 }
 
 /// A floor, ceiling or flat roof.
