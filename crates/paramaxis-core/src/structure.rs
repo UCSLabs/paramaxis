@@ -196,7 +196,7 @@ impl Stuff {
     }
 
     /// Kilograms in a cubic metre.
-    fn density(self) -> f64 {
+    pub(crate) fn density(self) -> f64 {
         match self {
             Self::Steel => 7850.0,
             Self::Concrete => 2400.0,
@@ -945,7 +945,7 @@ impl Document {
     }
 
     /// The members of a beam system as lines in plan.
-    fn system_lines(&self, system: &BeamSystem) -> Vec<Line2> {
+    pub(crate) fn system_lines(&self, system: &BeamSystem) -> Vec<Line2> {
         let all = rows(&system.outline, system.direction, system.spacing, 0.0);
         // Those on the very edge stand on what bounds the bay.
         let between = all.len().saturating_sub(2);
@@ -958,7 +958,7 @@ impl Document {
     }
 
     /// Elevations of the foot and top of a column.
-    fn post_range(&self, id: ElementId, post: &Post) -> Option<[f64; 2]> {
+    pub(crate) fn post_range(&self, id: ElementId, post: &Post) -> Option<[f64; 2]> {
         let base = self.level(post.level).ok()?.elevation + post.base_offset;
         let height = self.top_of(id).ok()?.1;
         Some([base, base + height])

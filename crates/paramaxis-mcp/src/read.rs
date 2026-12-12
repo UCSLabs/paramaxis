@@ -202,6 +202,43 @@ pub fn loads(project: &mut Project, args: &Args<'_>) -> Outcome {
     Ok(json!({"rooms": rooms.collect::<Vec<_>>()}))
 }
 
+/// Forces in the structure under each combination of loads.
+pub fn structure(project: &mut Project, args: &Args<'_>) -> Outcome {
+    let doc = &project.doc;
+    let usual = paramaxis_core::Joints::default();
+    let joints = paramaxis_core::Joints {
+        beams_pinned: args
+            .get("beams_pinned")
+            .map_or(Ok(usual.beams_pinned), |_| args.flag("beams_pinned"))?,
+        feet_fixed: args
+            .get("feet_fixed")
+            .map_or(Ok(usual.feet_fixed), |_| args.flag("feet_fixed"))?,
+    };
+    let analysis = doc.analyse(&project.model, &joints);
+    let results = analysis.results.iter().map(|r| {
+        let members = r.members.iter().map(|m| {
+            json!({"id": m.element.number(), "length": tidy(m.length),
+                   "moment_knm": tidy(m.moment), "minor_moment_knm": tidy(m.minor_moment),
+                   "shear_kn": tidy(m.shear), "push_kn": tidy(m.axial[0]),
+                   "pull_kn": tidy(m.axial[1]), "stress_n_mm2": tidy(m.stress),
+                   "sag": tidy(m.sag), "moved": tidy(m.moved)})
+        });
+        let reactions = r.reactions.iter().map(
+            |s| json!({"id": s.element.number(), "at": at(s.at), "force_kn": s.force.map(tidy)}),
+        );
+        json!({"combination": doc.name(r.combination).unwrap_or_default(),
+               "members": members.collect::<Vec<_>>(),
+               "reactions": reactions.collect::<Vec<_>>()})
+    });
+    let unsound = analysis.unsound.iter().map(|u| {
+        json!({"ids": u.members.iter().map(|m| m.number()).collect::<Vec<_>>(),
+               "problem": u.problem})
+    });
+    Ok(
+        json!({"combinations": results.collect::<Vec<_>>(), "not_worked_out": unsound.collect::<Vec<_>>()}),
+    )
+}
+
 /// What something is, and roughly where.
 fn brief(doc: &Document, id: ElementId, category: Category) -> Json {
     let mut out = Map::new();

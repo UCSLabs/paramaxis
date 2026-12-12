@@ -185,6 +185,7 @@ impl Server {
             "get_schedule" => read::schedule(self.project()?, &args),
             "check_model" => read::check(self.project()?, &args),
             "get_room_loads" => read::loads(self.project()?, &args),
+            "analyse_structure" => read::structure(self.project()?, &args),
             "get_flows" => read::flows(self.project()?),
             "edit" => edit::edit(self.project()?, &args),
             "undo" | "redo" => {
@@ -450,6 +451,18 @@ fn tools() -> Vec<Json> {
                 "door_u": number(""),
                 "roof_u": number(""),
                 "floor_u": number("Of floors on the ground."),
+            }),
+            &[],
+        ),
+        tool(
+            "analyse_structure",
+            "Linear elastic forces, stresses and movements in the beams, columns, braces, trusses \
+             and beam systems, under each combination of load cases. Dead counts their own \
+             weight. For early sizing: nothing is checked against a design code or for buckling.",
+            true,
+            json!({
+                "beams_pinned": flag("Beams turn freely at their ends. True if left out."),
+                "feet_fixed": flag("Columns cannot turn at their feet. True if left out."),
             }),
             &[],
         ),

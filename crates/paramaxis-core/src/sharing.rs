@@ -520,6 +520,8 @@ fn name_in(record: &Record) -> Option<&str> {
         Record::DesignOption(o) => Some(&o.name),
         Record::Assembly(a) => Some(&a.name),
         Record::System(s) => Some(&s.name),
+        Record::LoadCase(c) => Some(&c.name),
+        Record::Combination(c) => Some(&c.name),
         Record::Workset(w) => Some(&w.name),
         _ => None,
     }
@@ -546,6 +548,8 @@ fn set_name_in(record: &mut Record, to: &str) -> bool {
         Record::DesignOption(o) => &mut o.name,
         Record::Assembly(a) => &mut a.name,
         Record::System(s) => &mut s.name,
+        Record::LoadCase(c) => &mut c.name,
+        Record::Combination(c) => &mut c.name,
         Record::Workset(w) => &mut w.name,
         _ => return false,
     };

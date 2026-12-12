@@ -5,6 +5,7 @@
 //!
 //! Internal units are millimetres (and mm², mm³) and radians.
 
+mod analysis;
 mod annotation;
 mod category;
 mod check;
@@ -33,6 +34,7 @@ mod sharing;
 mod sheet;
 mod site;
 mod slab;
+mod solver;
 mod stair;
 pub mod starter;
 mod structure;
@@ -41,6 +43,10 @@ mod transform;
 mod view;
 mod wall;
 
+pub use analysis::{
+    Analysis, Combination, CombinationResult, Joints, Load, LoadCase, LoadDirection, LoadKind,
+    MemberResult, Reaction, Unsound,
+};
 pub use annotation::{Annotation, DimensionShape, Part, Reference};
 pub use category::{Category, CategoryKind, Color, ObjectStyle};
 pub use check::{Clash, Fault};

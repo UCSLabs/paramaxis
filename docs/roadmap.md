@@ -41,12 +41,12 @@ tested and committed before the next begins. Section numbers refer to the spec.
 31. Ground dug out for floors and foundations; masses, and floors, roofs and walls made
     from them (9.9)
 32. Heating and cooling loads for rooms (9.8)
+33. Loads, load cases and combinations, and elastic analysis of the frame (9.8)
 
 ## Next
 
 The slices above cover a working part of each section. These fill the larger gaps.
 
-33. Structural loads, load cases and an analytical model (9.8)
 34. Linked projects, Copy/Monitor and coordination review (9.10)
 35. Array, scale, pin, slanted walls and the other missing Modify tools (10.6)
 36. Schedules: calculated values, conditional formatting and export
@@ -138,8 +138,13 @@ Cloud features are excluded, as in the spec (21).
   cannot be saved to a file. Arrays do not make groups, as there are no arrays.
 - Assemblies get one plan and one sheet, with no 3D, section or parts-list views, and
   alike ones are not recognised as the same type. Parts are not built.
-- Structure does no calculation: there are no loads, analytical model or design checks.
-  Section sizes are nominal, without root radii, and there is no table of sections to
+- Structural analysis is linear and elastic, for early sizing: no design codes, buckling,
+  lateral restraint, second-order effects or shear deformation. It is checked against
+  textbook cases, not other software. The frame is worked out afresh from the members, so it
+  cannot be seen or edited, and joints are set for all beams and all columns at once. Floors
+  and walls neither load nor stiffen it, though beams can rest on walls. Loads are listed but
+  not drawn, results are not kept in the project, and load cases cannot be added in the app.
+- Section sizes are nominal, without root radii, and there is no table of sections to
   choose from beyond the few types built in.
 - Beams are not cut back where they meet columns or each other; use Start and End
   Extension. There are no copes, mitres, welds, contour cuts, loose plates, or fabric
@@ -176,7 +181,7 @@ Cloud features are excluded, as in the spec (21).
   is made from one covers all its floors, sides or top, and does not follow it afterwards.
 - Property lines have no table of bearings once drawn.
 - Of the analysis tools there are clash checks, checks of runs and circuits, and paths of
-  travel. There is no structural analytical model or loads, no spaces, zones or energy model.
+  travel. There are no spaces, zones or energy model.
 - Clash checks treat sloping things as short level steps and round things as the polygons
   or slices they are drawn with, so a near miss can be reported or a graze overlooked.
   Walls, beams and runs are not checked against their own kind, as they are meant to join.

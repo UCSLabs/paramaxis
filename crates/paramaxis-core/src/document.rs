@@ -309,6 +309,13 @@ impl Document {
                 self.seed(Record::System(system));
             }
         }
+        if self.load_cases().is_empty() {
+            let cases = crate::analysis::usual_cases();
+            let cases = cases.map(|case| self.seed(Record::LoadCase(case)));
+            for combination in crate::analysis::usual_combinations(cases) {
+                self.seed(Record::Combination(combination));
+            }
+        }
         for (category, family, name, thickness) in [
             (Category::Floors, "Floor", "Generic - 200mm", 200.0),
             (Category::Roofs, "Basic Roof", "Generic - 250mm", 250.0),
@@ -733,7 +740,9 @@ impl Document {
             Record::Assembly(assembly) => Ok(&assembly.name),
             Record::System(system) => Ok(&system.name),
             Record::Workset(workset) => Ok(&workset.name),
-            Record::Circuit(_) => Err(wrong_kind(id, "named element")),
+            Record::LoadCase(case) => Ok(&case.name),
+            Record::Combination(combination) => Ok(&combination.name),
+            Record::Circuit(_) | Record::Load(_) => Err(wrong_kind(id, "named element")),
             Record::Style(_) | Record::Project(_) => Err(wrong_kind(id, "named element")),
         }
     }
@@ -1966,6 +1975,9 @@ impl Document {
             Record::Workset(_) if self.instances().any(|(_, i)| i.workset == Some(id)) => {
                 return Err(Error::InUse("a workset with elements in it".into()));
             }
+            Record::LoadCase(_) if self.load_cases().len() == 1 => {
+                return Err(Error::InUse("the last load case".into()));
+            }
             Record::Workset(_) if self.worksets().len() == 1 => {
                 return Err(Error::InUse("the last workset".into()));
             }
@@ -2136,6 +2148,7 @@ impl Document {
             Record::Group(g) => g.members.retain(|id| !deleted.contains(id)),
             Record::Assembly(a) => a.members.retain(|id| !deleted.contains(id)),
             Record::Circuit(c) => c.members.retain(|id| !deleted.contains(id)),
+            Record::Combination(c) => c.factors.retain(|(id, _)| !deleted.contains(id)),
             Record::Style(_)
             | Record::Family(_)
             | Record::Material(_)
@@ -2146,6 +2159,8 @@ impl Document {
             | Record::GroupKind(_)
             | Record::System(_)
             | Record::Workset(_)
+            | Record::LoadCase(_)
+            | Record::Load(_)
             | Record::Project(_) => {}
         }
         Ok(record)
@@ -2372,6 +2387,7 @@ impl Record {
             }
             Self::DesignOption(option) => ids.contains(&option.set),
             Self::Circuit(circuit) => ids.contains(&circuit.panel),
+            Self::Load(load) => ids.contains(&load.member) || ids.contains(&load.case),
             Self::Group(group) => ids.contains(&group.kind) || ids.contains(&group.level),
             Self::Parameter(p) => {
                 matches!(&p.binding, Binding::Family(family) if ids.contains(family))

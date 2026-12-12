@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 
 use paramaxis_core::{
     Boundary, BuildingModel, BuiltIn, Category, ConnectionKind, DataType, ElementId, Error, Layer,
-    LayerFunction, Line2, Loop, OpeningPlacement, ParameterGroup, Point2, RunKind, StructuralType,
-    TopConstraint, Transaction, Transform, Value, WallExtent, WallPlacement, WallStructure,
-    starter,
+    LayerFunction, Line2, Load, LoadDirection, LoadKind, Loop, OpeningPlacement, ParameterGroup,
+    Point2, RunKind, StructuralType, TopConstraint, Transaction, Transform, Value, WallExtent,
+    WallPlacement, WallStructure, starter,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -342,6 +342,32 @@ const OPERATIONS: &[Operation] = &[
         about: "Feeds electrical devices from a distribution board.",
         required: &[("panel", Id, ""), ("ids", Ids, "The devices.")],
         optional: &[("rating", Number, "In amps. 32 if left out.")],
+    },
+    Operation {
+        name: "create_load",
+        about: "Puts a load on beams, columns, trusses or beam systems, for analyse_structure.",
+        required: &[
+            ("ids", Ids, ""),
+            ("case", Text, "Such as Dead, Live or Wind."),
+            (
+                "force",
+                Number,
+                "In kN/m all along it, or kN/m² over a beam system, or kN if at is given.",
+            ),
+        ],
+        optional: &[
+            ("at", Number, "The share of the way along it, from 0 to 1."),
+            ("direction", Text, "Down, East or North. Down if left out."),
+        ],
+    },
+    Operation {
+        name: "set_combination",
+        about: "Adds a combination of load cases, or changes the one with that name.",
+        required: &[
+            ("name", Text, ""),
+            ("factors", Text, "Such as 1.35 Dead + 1.5 Live."),
+        ],
+        optional: &[],
     },
     Operation {
         name: "create_terrain",
@@ -1027,6 +1053,37 @@ fn run(
             let (panel, devices) = (a.id(t, names, "panel")?, set(t, names, a)?);
             one(t.create_circuit(panel, &devices, a.number_or("rating", 32.0)?)?)
         }
+        "create_load" => {
+            let wanted = a.text("case")?;
+            let cases = t.load_cases();
+            let mut named = cases
+                .iter()
+                .filter(|(_, c)| c.name.eq_ignore_ascii_case(wanted));
+            let case = named.next().map(|(id, _)| *id);
+            let case = case.ok_or_else(|| format!("there is no load case {wanted:?}"))?;
+            let force = a.number("force")?;
+            let kind = match a.get("at") {
+                Some(_) => LoadKind::Point {
+                    force,
+                    at: a.number("at")?,
+                },
+                None => LoadKind::Spread(force),
+            };
+            let wanted = a.optional("direction")?.unwrap_or("Down");
+            let mut all = LoadDirection::ALL.into_iter();
+            let direction = all.find(|d| d.name().eq_ignore_ascii_case(wanted));
+            let direction = direction.ok_or("\"direction\" must be Down, East or North")?;
+            let loads = a.ids(t, names, "ids")?.into_iter().map(|member| {
+                t.create_load(Load {
+                    member,
+                    case,
+                    kind,
+                    direction,
+                })
+            });
+            Ok(loads.collect::<Result<_, _>>()?)
+        }
+        "set_combination" => one(t.set_combination(a.text("name")?, a.text("factors")?)?),
         "create_terrain" => {
             let (level, outline) = (a.level(t, names, "level")?, a.points("outline")?);
             let points = a.get("points").map(|_| a.points("points")).transpose()?;

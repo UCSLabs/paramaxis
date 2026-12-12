@@ -1039,6 +1039,7 @@ impl BuildingModel {
                     || doc.assembly(*id).is_ok()
                     || doc.circuit(*id).is_ok()
                     || doc.workset(*id).is_ok()
+                    || doc.is_for_analysis(*id)
                     || doc
                         .instance(*id)
                         .is_ok_and(|i| !matches!(i.shape, crate::model::Shape::Level(_)))

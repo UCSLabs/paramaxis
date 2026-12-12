@@ -531,3 +531,30 @@ fn room_loads_are_reported() {
     assert!((heating(&cold) / heating(&mild) - 2.0).abs() < 1e-3);
     assert!(call(&mut server, "get_room_loads", json!({"wall_u": -1})).is_err());
 }
+
+#[test]
+fn structures_are_analysed() {
+    let mut server = opened();
+    edit(
+        &mut server,
+        json!([
+            {"op": "create_structural_columns", "level": "L1", "at": [[0, 0], [6000, 0]], "height": 3000},
+            {"op": "create_beams", "level": "L2", "points": [[0, 0], [6000, 0]], "as": "beam"},
+            {"op": "create_load", "ids": "$beam", "case": "Live", "force": 10},
+            {"op": "set_combination", "name": "Live only", "factors": "Live"},
+        ]),
+    )
+    .unwrap();
+    let found = call(&mut server, "analyse_structure", json!({})).unwrap();
+    assert_eq!(found["not_worked_out"], json!([]));
+    let all = found["combinations"].as_array().unwrap();
+    let last = all
+        .iter()
+        .find(|c| c["combination"] == "Live only")
+        .unwrap();
+    let moments = last["members"].as_array().unwrap().iter();
+    let most = moments
+        .map(|m| m["moment_knm"].as_f64().unwrap())
+        .fold(0.0, f64::max);
+    assert!((most - 45.0).abs() < 0.01, "{most}");
+}

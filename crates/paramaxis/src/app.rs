@@ -3570,6 +3570,7 @@ impl App {
                         open("Flow and pressure…", review::Page::Flows),
                         open("Panels…", review::Page::Panels),
                         open("Heating and cooling…", review::Page::Loads),
+                        open("Structure…", review::Page::Frame),
                         tool("Path of travel", walking, Some(Message::Run(walk))).into(),
                     ]
                 }
@@ -5491,6 +5492,51 @@ mod tests {
         ui.act(|s| drop(s.click("Panels…").unwrap()));
         ui.act(|s| drop(s.click("Done").unwrap()));
         assert!(ui.0.review.page.is_none());
+    }
+
+    #[test]
+    fn a_frame_is_loaded_and_worked_out() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let levels = ui.0.doc.levels();
+        let at = paramaxis_core::Point2::new;
+        let mut beam = None;
+        ui.0.change("Frame", |t| {
+            let column = t.types_in(Category::StructuralColumns)[0];
+            let top = TopConstraint::Level {
+                level: levels[1],
+                offset: 0.0,
+            };
+            for x in [0.0, 6000.0] {
+                t.create_post(column, levels[0], top, at(x, 0.0), 0.0)?;
+            }
+            let kind = t.types_in(Category::StructuralFraming)[0];
+            let line = paramaxis_core::Line2::new(at(0.0, 0.0), at(6000.0, 0.0));
+            beam = Some(t.create_beam(kind, levels[1], line, [0.0; 2])?);
+            Ok(())
+        });
+        ui.0.set_selection(beam.into_iter().collect());
+        ui.act(|s| drop(s.click("CHECK").unwrap()));
+        ui.act(|s| drop(s.click("Structure…").unwrap()));
+        ui.enter("force", "10");
+        ui.act(|s| drop(s.click("Load selection").unwrap()));
+        assert_eq!(ui.0.doc.loads().len(), 1, "{}", ui.0.status());
+        ui.enter("combination", "Only live");
+        ui.enter("factors", "2 Live");
+        assert_eq!(ui.0.doc.combinations().len(), 4, "{}", ui.0.status());
+        ui.act(|s| drop(s.click("Work out").unwrap()));
+        let analysis = ui.0.review.frame.analysis.clone().unwrap();
+        assert!(analysis.unsound.is_empty());
+        let last = analysis.results.last().unwrap();
+        let found = last
+            .members
+            .iter()
+            .find(|m| Some(m.element) == beam)
+            .unwrap();
+        assert!((found.moment - 90.0).abs() < 1e-3, "{found:?}");
+        let page = review::frame_report(&ui.0.doc, "Hall", "now", &Default::default(), &analysis);
+        assert!(page.contains("Only live: 2 Live") && page.contains("no check against"));
+        ui.act(|s| drop(s.click("Remove").unwrap()));
+        assert!(ui.0.doc.loads().is_empty() && ui.0.review.frame.analysis.is_none());
     }
 
     #[test]

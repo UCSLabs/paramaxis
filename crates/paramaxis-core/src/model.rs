@@ -450,6 +450,9 @@ pub(crate) enum Record {
     System(crate::ServiceSystem),
     Circuit(crate::Circuit),
     Workset(crate::Workset),
+    LoadCase(crate::LoadCase),
+    Combination(crate::Combination),
+    Load(crate::Load),
 }
 
 impl Record {

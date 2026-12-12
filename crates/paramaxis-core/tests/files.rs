@@ -171,6 +171,17 @@ fn everything() -> (Project, ElementId) {
             let post = of(t, Category::StructuralColumns, 3);
             let post = t.create_post(post, l1, up, place, 0.1)?;
             t.create_rebar(of(t, Category::Rebar, 0), post, 200.0, 40.0)?;
+            let case = t.load_cases()[1].0;
+            t.create_load(Load {
+                member: post,
+                case,
+                kind: LoadKind::Point {
+                    force: 0.1 + 0.2,
+                    at: 1.0 / 3.0,
+                },
+                direction: LoadDirection::North,
+            })?;
+            t.set_combination("Mine", "0.3 Dead + Live")?;
             t.create_connection(of(t, Category::Connections, 2), post, 0)?;
             t.create_pad(of(t, Category::Foundations, 0), l1, place)?;
             t.create_strip(of(t, Category::Foundations, 1), wall)?;
@@ -570,12 +581,19 @@ fn files_saved_by_format_21_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_22_still_open() {
+    let doc = Document::from_file(include_str!("data/format-22.paramaxis")).unwrap();
+    assert_eq!(doc.load_cases().len(), 3);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_22_still_open() {
-    assert_eq!(FORMAT_VERSION, 22);
-    let text = include_str!("data/format-22.paramaxis");
+fn files_saved_by_format_23_still_open() {
+    assert_eq!(FORMAT_VERSION, 23);
+    let text = include_str!("data/format-23.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

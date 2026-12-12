@@ -7,15 +7,15 @@ use std::time::{Duration, SystemTime};
 
 use iced::Task;
 use paramaxis_core::{
-    BuiltIn, Document, ElementId, Merge, Point2, Value, boundary_from_bearings, outline_round,
-    read_bearings, read_survey,
+    BuiltIn, Document, ElementId, Load, Merge, Point2, Value, boundary_from_bearings,
+    outline_round, read_bearings, read_survey,
 };
 use paramaxis_exchange::timestamp;
 use paramaxis_view::Camera;
 
 use crate::app::{App, Command, Message as AppMessage};
 use crate::files;
-use crate::review::{self, Message, Page};
+use crate::review::{self, FrameMessage, Message, Page};
 use crate::sheet;
 
 /// Held while the central file is being read and written, so that no two
@@ -125,6 +125,15 @@ impl App {
                 self.review.loads.clear();
             }
             Message::WorkOutLoads => self.work_out_loads(),
+            Message::Frame(message) => self.update_frame(message),
+            Message::ExportFrame => {
+                if let Some(analysis) = &self.review.frame.analysis {
+                    let (name, when) = (self.files.name(), timestamp(SystemTime::now()));
+                    let joints = &self.review.frame.joints;
+                    let page = review::frame_report(&self.doc, &name, &when, joints, analysis);
+                    return save_page(format!("{name} structure"), page);
+                }
+            }
             Message::ExportLoads => match self.review.climate() {
                 Ok(climate) => {
                     let (name, when) = (self.files.name(), timestamp(SystemTime::now()));
@@ -210,11 +219,66 @@ impl App {
             Page::Faults => self.review.faults = self.doc.faults(&self.model),
             Page::Flows => self.review.flows = self.doc.flows(&self.model),
             Page::Loads => self.work_out_loads(),
+            Page::Frame => self.review.frame.analysis = None,
             // What was found may not be there any more.
             Page::Clashes => self.review.clashes = None,
             Page::Panels | Page::Worksets | Page::Bearings => {}
         }
         self.review.page = Some(page);
+    }
+
+    fn update_frame(&mut self, message: FrameMessage) {
+        use FrameMessage as F;
+        let draft = &mut self.review.frame;
+        match message {
+            F::BeamsPinned(on) => draft.joints.beams_pinned = on,
+            F::FeetFixed(on) => draft.joints.feet_fixed = on,
+            F::Case(case) => draft.case = Some(case),
+            F::Direction(direction) => draft.direction = direction,
+            F::Point(on) => draft.point = on,
+            F::Force(typed) => draft.force = typed,
+            F::At(typed) => draft.at = typed,
+            F::Combination(typed) => draft.combination = typed,
+            F::Factors(typed) => draft.factors = typed,
+            F::Show(id) => {
+                draft.shown = Some(id);
+                return;
+            }
+            F::WorkOut => {
+                let joints = draft.joints;
+                let analysis = self.doc.analyse(&self.model, &joints);
+                self.review.frame.analysis = Some(analysis);
+                return;
+            }
+            F::Remove(load) => self.change("Remove Load", |t| t.delete(load)),
+            F::SetCombination => {
+                let (name, factors) = (draft.combination.trim().to_string(), draft.factors.clone());
+                self.change("Combination", |t| t.set_combination(&name, &factors));
+            }
+            F::Add => {
+                let cases = self.doc.load_cases();
+                let case = draft.case.filter(|c| cases.iter().any(|(id, _)| id == c));
+                let usual = cases.get(1).or(cases.first()).map(|(id, _)| *id);
+                let (Some(case), Some(kind)) = (case.or(usual), draft.kind()) else {
+                    return;
+                };
+                let direction = draft.direction;
+                let selected = self.view.selected.clone();
+                self.change("Load", |t| {
+                    for member in selected.iter().copied() {
+                        t.create_load(Load {
+                            member,
+                            case,
+                            kind,
+                            direction,
+                        })?;
+                    }
+                    Ok(())
+                });
+            }
+        }
+        // They no longer say what the results are of.
+        self.review.frame.analysis = None;
     }
 
     fn work_out_loads(&mut self) {

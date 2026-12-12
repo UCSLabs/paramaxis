@@ -3,11 +3,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use iced::widget::{
-    button, center, checkbox, column, container, opaque, row, rule, scrollable, space, text,
-    text_input,
+    button, center, checkbox, column, container, opaque, pick_list, row, rule, scrollable, space,
+    text, text_input,
 };
 use iced::{Center, Element, Fill, Theme};
-use paramaxis_core::{Branches, Category, Clash, Climate, Document, ElementId, Fault, RoomLoad};
+use paramaxis_core::{
+    Analysis, Branches, Category, Clash, Climate, Document, ElementId, Fault, Joints,
+    LoadDirection, LoadKind, RoomLoad, Unsound,
+};
 
 const TEXT_SIZE: f32 = 12.0;
 
@@ -20,6 +23,8 @@ pub enum Page {
     Panels,
     /// Heating and cooling for each room.
     Loads,
+    /// Loads on the structure, and what they do.
+    Frame,
     Worksets,
     /// A property line from its sides.
     Bearings,
@@ -38,6 +43,7 @@ pub struct Review {
     /// What is typed for the climate, in the order of [`FIELDS`].
     pub climate: Vec<String>,
     pub loads: Vec<RoomLoad>,
+    pub frame: FrameDraft,
     /// What goes in the log with the next synchronising.
     pub comment: String,
     pub user: String,
@@ -55,6 +61,8 @@ pub enum Message {
     ExportPanels,
     Climate(usize, String),
     WorkOutLoads,
+    Frame(FrameMessage),
+    ExportFrame,
     ExportLoads,
     /// Writes the flows found on the runs.
     SetFlows,
@@ -74,6 +82,74 @@ pub enum Message {
     Synchronise,
     Reload,
     Close,
+}
+
+/// What is typed and chosen about loads on the structure.
+#[derive(Debug, Clone)]
+pub struct FrameDraft {
+    pub joints: Joints,
+    pub case: Option<ElementId>,
+    pub direction: LoadDirection,
+    /// At a point rather than all along.
+    pub point: bool,
+    pub force: String,
+    /// How far along, in hundredths.
+    pub at: String,
+    pub combination: String,
+    pub factors: String,
+    /// The combination whose results are listed.
+    pub shown: Option<ElementId>,
+    pub analysis: Option<Analysis>,
+}
+
+impl Default for FrameDraft {
+    fn default() -> Self {
+        Self {
+            joints: Joints::default(),
+            case: None,
+            direction: LoadDirection::Down,
+            point: false,
+            force: "5".into(),
+            at: "50".into(),
+            combination: String::new(),
+            factors: String::new(),
+            shown: None,
+            analysis: None,
+        }
+    }
+}
+
+impl FrameDraft {
+    pub fn kind(&self) -> Option<LoadKind> {
+        let number = |t: &str| t.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+        let force = number(&self.force)?;
+        Some(match self.point {
+            true => LoadKind::Point {
+                force,
+                at: number(&self.at)? / 100.0,
+            },
+            false => LoadKind::Spread(force),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum FrameMessage {
+    BeamsPinned(bool),
+    FeetFixed(bool),
+    Case(ElementId),
+    Direction(LoadDirection),
+    Point(bool),
+    Force(String),
+    At(String),
+    /// Puts the load on what is selected.
+    Add,
+    Remove(ElementId),
+    Combination(String),
+    Factors(String),
+    SetCombination,
+    Show(ElementId),
+    WorkOut,
 }
 
 /// How many results are listed. More would only be scrolled past.
@@ -374,6 +450,120 @@ pub fn load_report(
     out + "</body></html>\n"
 }
 
+/// What a load is, in words.
+fn load_text(doc: &Document, load: &paramaxis_core::Load) -> String {
+    let case = doc.name(load.case).unwrap_or_default();
+    let way = load.direction.name().to_lowercase();
+    let is_bay = doc.category(load.member) == Ok(Category::BeamSystems);
+    match load.kind {
+        LoadKind::Spread(v) if is_bay => format!("{case}: {v} kN/m² {way}"),
+        LoadKind::Spread(v) => format!("{case}: {v} kN/m {way}"),
+        LoadKind::Point { force, at } => {
+            format!("{case}: {force} kN {way}, {:.0}% along", at * 100.0)
+        }
+    }
+}
+
+const CAUTION: &str = "Linear elastic forces, for early sizing. There is no check against a \
+                       design code, buckling or lateral restraint.";
+
+/// Forces in every member under every combination, as a page for a browser.
+pub fn frame_report(
+    doc: &Document,
+    project: &str,
+    when: &str,
+    joints: &Joints,
+    analysis: &Analysis,
+) -> String {
+    let mut out = page(&format!("Structural analysis of {project}"));
+    out += &format!("<p>{}. {CAUTION}</p>\n", safe(when));
+    out += &format!(
+        "<p>Beams are taken as {} at their ends, and columns as {} at their feet.</p>\n",
+        if joints.beams_pinned {
+            "pinned"
+        } else {
+            "rigidly joined"
+        },
+        if joints.feet_fixed { "fixed" } else { "pinned" },
+    );
+    for Unsound { members, problem } in &analysis.unsound {
+        let names: Vec<_> = members.iter().map(|m| title(doc, *m)).collect();
+        out += &format!(
+            "<p><b>Not worked out:</b> {problem}. {}</p>\n",
+            safe(&names.join("; "))
+        );
+    }
+    out += "<h2>Loads</h2>\n";
+    let loads = doc.loads().into_iter();
+    let rows = loads.map(|(_, l)| vec![title(doc, l.member), load_text(doc, l)]);
+    out += &table(&["Member", "Load"], rows);
+    for result in &analysis.results {
+        let combinations = doc.combinations();
+        let mut found = combinations
+            .iter()
+            .filter(|(id, _)| *id == result.combination);
+        let Some((_, combination)) = found.next() else {
+            continue;
+        };
+        out += &format!(
+            "<h2>{}: {}</h2>\n",
+            safe(&combination.name),
+            safe(&doc.combination_text(combination))
+        );
+        let rows = result.members.iter().map(|m| {
+            vec![
+                title(doc, m.element),
+                format!("{:.2}", m.length / 1000.0),
+                format!("{:.1}", m.moment),
+                format!("{:.1}", m.minor_moment),
+                format!("{:.1}", m.shear),
+                format!("{:.1} / {:.1}", m.axial[0], m.axial[1]),
+                format!("{:.0}", m.stress),
+                format!("{:.1}", m.sag),
+                format!("{:.1}", m.moved),
+            ]
+        });
+        out += &table(
+            &[
+                "Member",
+                "Length (m)",
+                "Moment (kNm)",
+                "Minor moment (kNm)",
+                "Shear (kN)",
+                "Push / pull (kN)",
+                "Stress (N/mm²)",
+                "Sag (mm)",
+                "Moved (mm)",
+            ],
+            rows,
+        );
+        out += "<h3>Held up by</h3>\n";
+        let rows = result.reactions.iter().map(|r| {
+            vec![
+                title(doc, r.element),
+                format!("{:.0}, {:.0}, {:.0}", r.at.x, r.at.y, r.elevation),
+                format!("{:.1}", r.force[0]),
+                format!("{:.1}", r.force[1]),
+                format!("{:.1}", r.force[2]),
+            ]
+        });
+        out += &table(
+            &["Member", "At (mm)", "East (kN)", "North (kN)", "Up (kN)"],
+            rows,
+        );
+    }
+    out + "</body></html>\n"
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Named(ElementId, String);
+
+impl std::fmt::Display for Named {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
 /// Text in a column of a given share of the width.
 fn cell<'a>(shown: String, share: u16) -> Element<'a, Message> {
     text(shown)
@@ -453,6 +643,7 @@ impl Review {
                 .map(|(_, f)| f(&mut Climate::default()).to_string())
                 .collect(),
             loads: vec![],
+            frame: FrameDraft::default(),
             comment: String::new(),
             user: user.into_iter().flatten().next().unwrap_or_default(),
             workset: String::new(),
@@ -467,6 +658,7 @@ impl Review {
             Page::Flows => self.flows(doc),
             Page::Panels => panels(doc),
             Page::Loads => self.loads(doc),
+            Page::Frame => self.frame(doc, selected),
             Page::Worksets => self.worksets(doc, selected),
             Page::Bearings => self.bearings(),
         };
@@ -747,6 +939,172 @@ impl Review {
             ],
         ]
         .spacing(10)
+        .into()
+    }
+
+    fn frame<'a>(&'a self, doc: &'a Document, selected: usize) -> Element<'a, Message> {
+        use FrameMessage as F;
+        let draft = &self.frame;
+        let tick = |label, on, message: fn(bool) -> F| {
+            checkbox(on)
+                .label(label)
+                .size(14)
+                .text_size(TEXT_SIZE)
+                .on_toggle(move |on| Message::Frame(message(on)))
+        };
+        let field = |id, hint, typed: &str, width: f32, message: fn(String) -> F| {
+            text_input(hint, typed)
+                .id(id)
+                .size(TEXT_SIZE)
+                .padding([4, 6])
+                .width(width)
+                .on_input(move |t| Message::Frame(message(t)))
+        };
+        let cases = doc.load_cases().into_iter();
+        let cases: Vec<_> = cases.map(|(id, c)| Named(id, c.name.clone())).collect();
+        let case = cases.iter().find(|c| Some(c.0) == draft.case);
+        let case = case.or(cases.get(1)).or(cases.first()).cloned();
+        let case = pick_list(cases, case, |c| Message::Frame(F::Case(c.0)))
+            .text_size(TEXT_SIZE)
+            .padding([4, 6]);
+        let directions = LoadDirection::ALL.map(|d| d.name()).to_vec();
+        let direction = pick_list(directions, Some(draft.direction.name()), |name| {
+            let mut all = LoadDirection::ALL.into_iter();
+            let found = all.find(|d| d.name() == name);
+            Message::Frame(F::Direction(found.unwrap_or(LoadDirection::Down)))
+        })
+        .text_size(TEXT_SIZE)
+        .padding([4, 6]);
+        let add = row![
+            case,
+            field("force", "Force", &draft.force, 60.0, F::Force),
+            text(if draft.point { "kN" } else { "kN/m" }).size(TEXT_SIZE),
+            direction,
+            tick("At a point", draft.point, F::Point),
+        ]
+        .push(
+            draft
+                .point
+                .then(|| field("at", "50", &draft.at, 50.0, F::At)),
+        )
+        .push(draft.point.then(|| text("% along").size(TEXT_SIZE)))
+        .push(space().width(Fill))
+        .push(action(
+            "Load selection",
+            (selected > 0 && draft.kind().is_some()).then_some(Message::Frame(F::Add)),
+        ))
+        .spacing(6)
+        .align_y(Center);
+        let loads = doc.loads().into_iter().take(SHOWN).map(|(id, load)| {
+            row![
+                cell(title(doc, load.member), 5),
+                cell(load_text(doc, load), 4),
+                action("Show", Some(Message::Show(vec![load.member]))),
+                action("Remove", Some(Message::Frame(F::Remove(id)))),
+            ]
+            .spacing(6)
+            .align_y(Center)
+            .into()
+        });
+        let combinations = doc.combinations();
+        let shown = draft.shown.or(combinations.first().map(|(id, _)| *id));
+        let tabs = combinations.iter().map(|(id, c)| {
+            let style = if shown == Some(*id) {
+                button::primary
+            } else {
+                button::secondary
+            };
+            let label = format!("{}: {}", c.name, doc.combination_text(c));
+            button(text(label).size(11))
+                .padding([4, 8])
+                .style(style)
+                .on_press(Message::Frame(F::Show(*id)))
+                .into()
+        });
+        let mut results = column![].spacing(4);
+        if let Some(analysis) = &draft.analysis {
+            for Unsound { members, problem } in &analysis.unsound {
+                results = results.push(
+                    row![
+                        text(format!(
+                            "{} members not worked out: {problem}.",
+                            members.len()
+                        ))
+                        .size(TEXT_SIZE)
+                        .style(text::danger)
+                        .width(Fill),
+                        action(
+                            "Show",
+                            Some(Message::Show(members.iter().copied().collect()))
+                        ),
+                    ]
+                    .align_y(Center),
+                );
+            }
+            let found = analysis
+                .results
+                .iter()
+                .find(|r| Some(r.combination) == shown);
+            for m in found.iter().flat_map(|r| &r.members).take(SHOWN) {
+                results = results.push(
+                    row![
+                        cell(title(doc, m.element), 6),
+                        cell(format!("{:.1} kNm", m.moment.max(m.minor_moment)), 2),
+                        cell(format!("{:.1} kN shear", m.shear), 2),
+                        cell(format!("{:.0} N/mm²", m.stress), 2),
+                        cell(format!("sags {:.1} mm", m.sag), 2),
+                        action("Show", Some(Message::Show(vec![m.element]))),
+                    ]
+                    .spacing(6)
+                    .align_y(Center),
+                );
+            }
+        }
+        column![
+            text("Structural Analysis").size(16),
+            add,
+            scrollable(column(loads).spacing(3).padding([0, 14])).height(90),
+            rule::horizontal(1),
+            row![
+                field(
+                    "combination",
+                    "Combination",
+                    &draft.combination,
+                    150.0,
+                    F::Combination
+                ),
+                field(
+                    "factors",
+                    "1.35 Dead + 1.5 Live",
+                    &draft.factors,
+                    300.0,
+                    F::Factors
+                )
+                .on_submit(Message::Frame(F::SetCombination)),
+                action("Set combination", Some(Message::Frame(F::SetCombination))),
+            ]
+            .spacing(6),
+            row(tabs).spacing(6).wrap(),
+            row![
+                tick("Beams pinned", draft.joints.beams_pinned, F::BeamsPinned),
+                tick("Column feet fixed", draft.joints.feet_fixed, F::FeetFixed),
+                action("Work out", Some(Message::Frame(F::WorkOut))),
+                faint("The most stressed first."),
+            ]
+            .spacing(12)
+            .align_y(Center),
+            scrollable(results.width(Fill).padding([0, 14])).height(Fill),
+            faint(CAUTION),
+            row![
+                action(
+                    "Save report…",
+                    draft.analysis.is_some().then_some(Message::ExportFrame)
+                ),
+                space().width(Fill),
+                action("Done", Some(Message::Close)),
+            ],
+        ]
+        .spacing(8)
         .into()
     }
 

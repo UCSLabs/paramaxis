@@ -318,6 +318,14 @@ impl<'a> Transaction<'a> {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::System(_)))?;
                 system.name = name.into();
             }
+            Record::LoadCase(case) => {
+                self.check_unique(name, Some(id), |r| matches!(r, Record::LoadCase(_)))?;
+                case.name = name.into();
+            }
+            Record::Combination(combination) => {
+                self.check_unique(name, Some(id), |r| matches!(r, Record::Combination(_)))?;
+                combination.name = name.into();
+            }
             Record::Workset(workset) => {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::Workset(_)))?;
                 workset.name = name.into();
