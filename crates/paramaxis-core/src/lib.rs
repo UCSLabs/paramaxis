@@ -1,4 +1,34 @@
 //! Core building model for Paramaxis.
+//!
+//! A [`Document`] holds every element. It is read through `&self` queries and
+//! changed only through a named [`Transaction`], which is the unit of undo.
+//!
+//! Internal units are millimetres (and mm², mm³) and radians.
+
+mod category;
+mod document;
+mod error;
+mod formula;
+mod geometry;
+mod model;
+mod parameter;
+mod transaction;
+mod wall;
+
+pub use category::{Category, CategoryKind, Color, ObjectStyle};
+pub use document::{DeletionImpact, Document};
+pub use error::{Error, Result};
+pub use geometry::{Line2, Point2};
+pub use model::{ElementId, FamilyKind};
+pub use parameter::{
+    BuiltIn, DataType, NewParameter, Parameter, ParameterGroup, ParameterId, ParameterScope,
+    ParameterSource, SharedGuid, Value,
+};
+pub use transaction::Transaction;
+pub use wall::{
+    Layer, LayerFunction, LocationLine, TopConstraint, WallExtent, WallGeometry, WallPlacement,
+    WallStructure,
+};
 
 /// User-facing product name. Use this rather than repeating the literal.
 pub const APP_NAME: &str = "Paramaxis";

@@ -1,0 +1,864 @@
+//! Every change to a document goes through a named transaction.
+//!
+//! Each method checks its input before writing anything, so a failed call
+//! leaves the transaction as it was. Geometric consistency is checked once, on
+//! commit, so intermediate states may be temporarily impossible.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Deref;
+use std::sync::Arc;
+
+use crate::document::{Change, Step, not_applicable, wrong_kind};
+use crate::formula::{Formula, Symbol, is_referable};
+use crate::model::{
+    Component, Family, FamilyType, GlobalParameter, Instance, Level, Record, Shape, Style, Values,
+};
+use crate::parameter::{Binding, UserParameter};
+use crate::wall::Wall;
+use crate::{
+    BuiltIn, Category, DataType, DeletionImpact, Document, ElementId, Error, FamilyKind, Line2,
+    LocationLine, NewParameter, ObjectStyle, ParameterId, ParameterScope, Point2, Result,
+    TopConstraint, Value, WallExtent, WallPlacement, WallStructure,
+};
+
+/// An open change to a [`Document`]. Derefs to the document for reading.
+///
+/// Dropping it without [`commit`](Self::commit) rolls everything back.
+#[derive(Debug)]
+pub struct Transaction<'a> {
+    doc: &'a mut Document,
+    name: String,
+    /// State of each touched record when the transaction began.
+    before: BTreeMap<ElementId, Option<Arc<Record>>>,
+}
+
+impl Deref for Transaction<'_> {
+    type Target = Document;
+
+    fn deref(&self) -> &Document {
+        self.doc
+    }
+}
+
+impl Drop for Transaction<'_> {
+    fn drop(&mut self) {
+        for (id, record) in std::mem::take(&mut self.before) {
+            self.doc.restore(id, record);
+        }
+    }
+}
+
+impl<'a> Transaction<'a> {
+    pub(crate) fn new(doc: &'a mut Document, name: &str) -> Self {
+        Self {
+            doc,
+            name: name.into(),
+            before: BTreeMap::new(),
+        }
+    }
+
+    /// Checks the result and adds it to the undo history, or rolls back.
+    /// A transaction that changed nothing leaves no history.
+    pub fn commit(mut self) -> Result<()> {
+        let mut changes = vec![];
+        for (id, before) in &self.before {
+            let after = self.doc.records.get(id).cloned();
+            if *before != after {
+                changes.push(Change {
+                    id: *id,
+                    before: before.clone(),
+                    after,
+                });
+            }
+        }
+        self.doc.validate(&changes)?;
+        self.before.clear();
+        if !changes.is_empty() {
+            self.doc.redo.clear();
+            let name = std::mem::take(&mut self.name);
+            self.doc.undo.push(Step { name, changes });
+        }
+        Ok(())
+    }
+
+    // ---- Recording ----
+
+    fn write(&mut self, id: ElementId, record: Option<Record>) {
+        let current = self.doc.records.get(&id).cloned();
+        self.before.entry(id).or_insert(current);
+        self.doc.restore(id, record.map(Arc::new));
+    }
+
+    fn add(&mut self, record: Record) -> ElementId {
+        let id = self.doc.allocate();
+        self.write(id, Some(record));
+        id
+    }
+
+    fn update_type(&mut self, id: ElementId, edit: impl FnOnce(&mut FamilyType)) -> Result<()> {
+        let mut record = self.type_record(id)?.clone();
+        edit(&mut record);
+        self.write(id, Some(Record::Type(record)));
+        Ok(())
+    }
+
+    fn update_instance(&mut self, id: ElementId, edit: impl FnOnce(&mut Instance)) -> Result<()> {
+        let mut record = self.instance(id)?.clone();
+        edit(&mut record);
+        self.write(id, Some(Record::Instance(record)));
+        Ok(())
+    }
+
+    fn update_wall(&mut self, id: ElementId, edit: impl FnOnce(&mut Wall)) -> Result<()> {
+        let mut wall = self.wall(id)?.clone();
+        edit(&mut wall);
+        self.update_instance(id, |i| i.shape = Shape::Wall(wall))
+    }
+
+    fn update_level(&mut self, id: ElementId, edit: impl FnOnce(&mut Level)) -> Result<()> {
+        let mut level = self.level(id)?.clone();
+        edit(&mut level);
+        self.update_instance(id, |i| i.shape = Shape::Level(level))
+    }
+
+    // ---- Materials and object styles ----
+
+    pub fn add_material(&mut self, name: &str) -> Result<ElementId> {
+        self.check_unique(name, None, |r| matches!(r, Record::Material(_)))?;
+        Ok(self.add(Record::Material(name.into())))
+    }
+
+    /// Adds a user subcategory with the category's default graphics.
+    pub fn add_subcategory(&mut self, category: Category, name: &str) -> Result<ElementId> {
+        self.check_unique(
+            name,
+            None,
+            |r| matches!(r, Record::Style(s) if s.category == category && s.subcategory.is_some()),
+        )?;
+        Ok(self.add(Record::Style(Style {
+            category,
+            subcategory: Some(name.into()),
+            built_in: false,
+            style: ObjectStyle::default_for(category),
+        })))
+    }
+
+    pub fn set_object_style(
+        &mut self,
+        category: Category,
+        subcategory: Option<&str>,
+        style: ObjectStyle,
+    ) -> Result<()> {
+        style.validate(category)?;
+        self.check_material(style.material)?;
+        let Some((id, current)) = self.style(category, subcategory) else {
+            return Err(Error::InvalidName(subcategory.unwrap_or_default().into()));
+        };
+        let updated = Style {
+            style,
+            ..current.clone()
+        };
+        self.write(id, Some(Record::Style(updated)));
+        Ok(())
+    }
+
+    // ---- Families and types ----
+
+    /// Loads an externally authored family, with no types yet.
+    pub fn load_family(&mut self, name: &str, category: Category) -> Result<ElementId> {
+        if category.is_system() {
+            return Err(Error::Locked(format!(
+                "{} are system families, which cannot be loaded",
+                category.name()
+            )));
+        }
+        self.add_family(name, category, FamilyKind::Loadable)
+    }
+
+    /// Creates a one-off family inside the project. Returns the family and its only type.
+    pub fn create_in_place_family(
+        &mut self,
+        name: &str,
+        category: Category,
+    ) -> Result<(ElementId, ElementId)> {
+        if category.kind() != crate::CategoryKind::Model {
+            return Err(Error::InvalidValue(
+                "in-place families need a model category".into(),
+            ));
+        }
+        let family = self.add_family(name, category, FamilyKind::InPlace)?;
+        let only_type = self.add(new_type(family, name, None));
+        Ok((family, only_type))
+    }
+
+    fn add_family(
+        &mut self,
+        name: &str,
+        category: Category,
+        kind: FamilyKind,
+    ) -> Result<ElementId> {
+        self.check_unique(
+            name,
+            None,
+            |r| matches!(r, Record::Family(f) if f.category == category),
+        )?;
+        Ok(self.add(Record::Family(Family {
+            name: name.into(),
+            category,
+            kind,
+        })))
+    }
+
+    /// Adds a type to a loadable family. System types are made by duplicating one.
+    pub fn create_type(&mut self, family: ElementId, name: &str) -> Result<ElementId> {
+        let record = self.family_record(family)?;
+        if record.kind != FamilyKind::Loadable {
+            return Err(Error::Locked(format!("family {:?}", record.name)));
+        }
+        self.check_type_name(family, name, None)?;
+        Ok(self.add(new_type(family, name, None)))
+    }
+
+    /// Copies a type, with all its parameter values, under a new name.
+    pub fn duplicate_type(&mut self, source: ElementId, name: &str) -> Result<ElementId> {
+        let mut copy = self.type_record(source)?.clone();
+        if self.family_kind(copy.family)? == FamilyKind::InPlace {
+            return Err(Error::Locked("an in-place family's single type".into()));
+        }
+        self.check_type_name(copy.family, name, None)?;
+        copy.name = name.into();
+        Ok(self.add(Record::Type(copy)))
+    }
+
+    /// Renames a type, level, loaded family or material.
+    pub fn rename(&mut self, id: ElementId, name: &str) -> Result<()> {
+        let mut record = self.record(id)?.clone();
+        match &mut record {
+            Record::Type(t) => {
+                self.check_type_name(t.family, name, Some(id))?;
+                t.name = name.into();
+            }
+            Record::Family(f) if f.kind == FamilyKind::System => {
+                return Err(Error::Locked(format!("system family {:?}", f.name)));
+            }
+            Record::Family(f) => {
+                let category = f.category;
+                self.check_unique(
+                    name,
+                    Some(id),
+                    |r| matches!(r, Record::Family(f) if f.category == category),
+                )?;
+                f.name = name.into();
+            }
+            Record::Material(current) => {
+                self.check_unique(name, Some(id), |r| matches!(r, Record::Material(_)))?;
+                *current = name.into();
+            }
+            Record::Instance(Instance {
+                shape: Shape::Level(level),
+                ..
+            }) => {
+                self.check_unique(name, Some(id), is_level)?;
+                level.name = name.into();
+            }
+            _ => return Err(wrong_kind(id, "type, level, family or material")),
+        }
+        self.write(id, Some(record));
+        Ok(())
+    }
+
+    /// Switches an instance to another type of the same category. Values of
+    /// family parameters that the new family lacks are dropped.
+    pub fn change_type(&mut self, instance: ElementId, type_id: ElementId) -> Result<()> {
+        let new = self.type_record(type_id)?;
+        let old = self.type_record(self.type_of(instance)?)?;
+        let (new_family, old_family) = (new.family, old.family);
+        if self.category(type_id)? != self.category(instance)?
+            || new.structure.is_some() != old.structure.is_some()
+        {
+            return Err(wrong_kind(type_id, "compatible type"));
+        }
+        let mut record = self.instance(instance)?.clone();
+        if record.type_id == type_id {
+            return Ok(());
+        }
+        self.check_in_place_is_free(type_id)?;
+        record.type_id = type_id;
+        if new_family != old_family {
+            record.values.retain(|p, _| match p {
+                ParameterId::User(id) => !self
+                    .user_parameter(*id)
+                    .is_ok_and(|p| p.binding == Binding::Family(old_family)),
+                ParameterId::BuiltIn(_) => true,
+            });
+        }
+        self.write(instance, Some(Record::Instance(record)));
+        Ok(())
+    }
+
+    fn check_in_place_is_free(&self, type_id: ElementId) -> Result<()> {
+        if self.family_kind(self.family_of(type_id)?)? == FamilyKind::InPlace
+            && !self.instances_of(type_id).is_empty()
+        {
+            return Err(Error::Locked("an in-place family's single instance".into()));
+        }
+        Ok(())
+    }
+
+    /// Replaces a wall type's layers. Every wall of the type follows.
+    pub fn set_wall_structure(
+        &mut self,
+        wall_type: ElementId,
+        structure: WallStructure,
+    ) -> Result<()> {
+        self.wall_structure(wall_type)?;
+        let layers = [structure.exterior(), structure.core(), structure.interior()];
+        for layer in layers.into_iter().flatten() {
+            self.check_material(layer.material)?;
+        }
+        self.update_type(wall_type, |t| t.structure = Some(structure))
+    }
+
+    // ---- Levels ----
+
+    /// Adds a level. Without a name, the latest level's name is incremented.
+    pub fn create_level(&mut self, name: Option<&str>, elevation: f64) -> Result<ElementId> {
+        check_finite(elevation, "elevation")?;
+        let name = match name {
+            Some(name) => name.to_string(),
+            None => self.next_level_name(),
+        };
+        self.check_unique(&name, None, is_level)?;
+        let type_id = self.level_type();
+        Ok(self.add(Record::Instance(Instance {
+            type_id,
+            shape: Shape::Level(Level { name, elevation }),
+            values: Values::new(),
+        })))
+    }
+
+    fn next_level_name(&self) -> String {
+        let taken: Vec<&str> = self
+            .iter()
+            .filter(|(_, r)| is_level(r))
+            .filter_map(|(id, _)| self.name(id).ok())
+            .collect();
+        let last = taken.last().copied().unwrap_or("L0");
+        let stem = last.trim_end_matches(|c: char| c.is_ascii_digit());
+        let digits = &last[stem.len()..];
+        // A name with no number, or an absurdly long one, starts again from 2.
+        let mut number = digits.parse::<u64>().map_or(2, |n| n.saturating_add(1));
+        loop {
+            let name = format!("{stem}{number:0width$}", width = digits.len());
+            if !taken.contains(&name.as_str()) {
+                return name;
+            }
+            number = number.wrapping_add(1);
+        }
+    }
+
+    /// Moves a level, and with it everything constrained to it.
+    pub fn move_level(&mut self, level: ElementId, elevation: f64) -> Result<()> {
+        check_finite(elevation, "elevation")?;
+        self.update_level(level, |l| l.elevation = elevation)
+    }
+
+    // ---- Instances ----
+
+    /// Places a loadable or in-place family instance at an offset from a level.
+    pub fn place_component(
+        &mut self,
+        type_id: ElementId,
+        level: ElementId,
+        offset: f64,
+        position: Point2,
+    ) -> Result<ElementId> {
+        self.level(level)?;
+        check_finite(offset, "offset")?;
+        check_points(&[position])?;
+        if self.family_kind(self.type_record(type_id)?.family)? == FamilyKind::System {
+            return Err(wrong_kind(type_id, "loadable or in-place type"));
+        }
+        self.check_in_place_is_free(type_id)?;
+        Ok(self.add(Record::Instance(Instance {
+            type_id,
+            shape: Shape::Component(Component {
+                level,
+                offset,
+                position,
+            }),
+            values: Values::new(),
+        })))
+    }
+
+    /// Draws one straight wall segment.
+    pub fn create_wall(&mut self, p: &WallPlacement) -> Result<ElementId> {
+        self.wall_structure(p.wall_type)?;
+        self.level(p.level)?;
+        check_line(p.line)?;
+        check_finite(p.base_offset, "base offset")?;
+        check_finite(p.top_offset, "top offset")?;
+        check_finite(p.offset, "offset")?;
+
+        let to_level = |level| TopConstraint::Level {
+            level,
+            offset: p.top_offset,
+        };
+        let (base_level, base_offset, top) = match p.extent {
+            WallExtent::UpToLevel(level) => (p.level, p.base_offset, to_level(level)),
+            WallExtent::DownToLevel(level) => (level, p.base_offset, to_level(p.level)),
+            WallExtent::Up(height) => (
+                p.level,
+                p.base_offset,
+                TopConstraint::Unconnected { height },
+            ),
+            WallExtent::Down(height) => (
+                p.level,
+                p.base_offset - height,
+                TopConstraint::Unconnected { height },
+            ),
+        };
+        self.level(base_level)?;
+        self.check_top(top)?;
+        if matches!(top, TopConstraint::Unconnected { .. }) && p.top_offset != 0.0 {
+            return Err(Error::ReadOnly {
+                parameter: BuiltIn::TopOffset.name().into(),
+            });
+        }
+
+        let mut wall = Wall {
+            line: p.line,
+            location_line: p.location_line,
+            flipped: p.flipped,
+            base_level,
+            base_offset,
+            top,
+            room_bounding: p.room_bounding,
+            structural: p.structural,
+        };
+        wall.line = wall.towards_exterior(p.line, p.offset);
+        Ok(self.add(Record::Instance(Instance {
+            type_id: p.wall_type,
+            shape: Shape::Wall(wall),
+            values: Values::new(),
+        })))
+    }
+
+    /// Moves a wall's location line.
+    pub fn set_wall_line(&mut self, wall: ElementId, line: Line2) -> Result<()> {
+        check_line(line)?;
+        self.update_wall(wall, |w| w.line = line)
+    }
+
+    /// Swaps a wall's exterior and interior sides about its location line.
+    pub fn flip_wall(&mut self, wall: ElementId) -> Result<()> {
+        self.update_wall(wall, |w| w.flipped = !w.flipped)
+    }
+
+    pub fn set_wall_top(&mut self, wall: ElementId, top: TopConstraint) -> Result<()> {
+        self.wall(wall)?;
+        self.check_top(top)?;
+        self.update_wall(wall, |w| w.top = top)
+    }
+
+    fn check_top(&self, top: TopConstraint) -> Result<()> {
+        match top {
+            TopConstraint::Level { level, offset } => {
+                self.level(level)?;
+                check_finite(offset, "top offset")
+            }
+            TopConstraint::Unconnected { height } if height.is_finite() && height > 0.0 => Ok(()),
+            TopConstraint::Unconnected { .. } => {
+                Err(Error::InvalidValue("wall height must be positive".into()))
+            }
+        }
+    }
+
+    /// Re-anchors the location line without moving the wall itself.
+    pub fn set_location_line(&mut self, wall: ElementId, to: LocationLine) -> Result<()> {
+        let structure = self.wall_structure(self.type_of(wall)?)?;
+        let from = self.wall(wall)?.location_line;
+        let shift = structure.location_offset(to) - structure.location_offset(from);
+        self.update_wall(wall, |w| {
+            w.line = w.towards_exterior(w.line, shift);
+            w.location_line = to;
+        })
+    }
+
+    // ---- Parameters ----
+
+    /// Adds a project or shared parameter to every element of `categories`.
+    pub fn add_project_parameter(
+        &mut self,
+        def: NewParameter,
+        categories: &[Category],
+    ) -> Result<ElementId> {
+        if categories.is_empty() {
+            return Err(Error::InvalidValue(
+                "a project parameter needs at least one category".into(),
+            ));
+        }
+        let binding = Binding::Categories(categories.iter().copied().collect());
+        self.add_parameter(def, binding, None)
+    }
+
+    /// Adds a parameter to a loadable or in-place family.
+    pub fn add_family_parameter(
+        &mut self,
+        family: ElementId,
+        def: NewParameter,
+        default: Value,
+    ) -> Result<ElementId> {
+        let record = self.family_record(family)?;
+        if record.kind == FamilyKind::System {
+            return Err(Error::Locked(format!("system family {:?}", record.name)));
+        }
+        if !is_referable(&def.name) {
+            return Err(Error::InvalidName(def.name));
+        }
+        self.check_value(&default, def.data_type, &def.name)?;
+        self.add_parameter(def, Binding::Family(family), Some(default))
+    }
+
+    fn add_parameter(
+        &mut self,
+        def: NewParameter,
+        binding: Binding,
+        default: Option<Value>,
+    ) -> Result<ElementId> {
+        check_name(&def.name)?;
+        if def.data_type == DataType::Choice {
+            return Err(Error::InvalidValue(
+                "only built-in parameters can be a choice".into(),
+            ));
+        }
+        if BuiltIn::ALL.iter().any(|b| b.name() == def.name) {
+            return Err(Error::DuplicateName(def.name));
+        }
+        for (_, other) in self.user_parameters() {
+            if def.shared.is_some()
+                && def.shared == other.def.shared
+                && (&def.name, def.data_type) != (&other.def.name, other.def.data_type)
+            {
+                return Err(Error::InvalidValue(format!(
+                    "this shared parameter is already defined as {:?}",
+                    other.def.name
+                )));
+            }
+            if def.name == other.def.name && self.bindings_overlap(&binding, &other.binding)? {
+                return Err(Error::DuplicateName(def.name));
+            }
+        }
+        Ok(self.add(Record::Parameter(UserParameter {
+            def,
+            binding,
+            default,
+            formula: None,
+        })))
+    }
+
+    /// Whether some element could carry parameters with both bindings.
+    fn bindings_overlap(&self, a: &Binding, b: &Binding) -> Result<bool> {
+        Ok(match (a, b) {
+            (Binding::Categories(a), Binding::Categories(b)) => !a.is_disjoint(b),
+            (Binding::Family(a), Binding::Family(b)) => a == b,
+            (Binding::Categories(c), Binding::Family(f))
+            | (Binding::Family(f), Binding::Categories(c)) => c.contains(&self.category(*f)?),
+        })
+    }
+
+    /// Adds a named value that belongs to the document as a whole.
+    pub fn add_global_parameter(&mut self, name: &str, value: Value) -> Result<ElementId> {
+        self.check_unique(name, None, |r| matches!(r, Record::Global(_)))?;
+        if !is_referable(name) {
+            return Err(Error::InvalidName(name.into()));
+        }
+        let data_type = value.data_type();
+        if data_type == DataType::Choice {
+            return Err(Error::InvalidValue(
+                "only built-in parameters can be a choice".into(),
+            ));
+        }
+        self.check_value(&value, data_type, name)?;
+        Ok(self.add(Record::Global(GlobalParameter {
+            name: name.into(),
+            data_type,
+            value,
+            formula: None,
+        })))
+    }
+
+    pub fn set_global_value(&mut self, global: ElementId, value: Value) -> Result<()> {
+        let mut record = self.global_record(global)?.clone();
+        self.check_value(&value, record.data_type, &record.name)?;
+        if record.formula.is_some() {
+            return Err(Error::ReadOnly {
+                parameter: record.name,
+            });
+        }
+        record.value = value;
+        self.write(global, Some(Record::Global(record)));
+        Ok(())
+    }
+
+    /// Sets or clears the formula driving a family or global parameter.
+    ///
+    /// Family formulas may use the family's other parameters, and global ones
+    /// other globals. Clearing a formula returns to the last value entered.
+    pub fn set_formula(&mut self, parameter: ElementId, text: Option<&str>) -> Result<()> {
+        let mut record = self.record(parameter)?.clone();
+        let (slot, data_type) = match &mut record {
+            Record::Parameter(p) => {
+                if matches!(p.binding, Binding::Categories(_)) {
+                    return Err(Error::Locked(
+                        "a project parameter, which cannot have a formula,".into(),
+                    ));
+                }
+                (&mut p.formula, p.def.data_type)
+            }
+            Record::Global(g) => (&mut g.formula, g.data_type),
+            _ => return Err(wrong_kind(parameter, "parameter")),
+        };
+        *slot = match text {
+            None => None,
+            Some(text) => {
+                let symbols = self.formula_symbols(parameter)?;
+                let formula = Formula::parse(text, &symbols, data_type)?;
+                self.check_not_circular(parameter, &formula)?;
+                Some(formula)
+            }
+        };
+        self.write(parameter, Some(record));
+        Ok(())
+    }
+
+    /// Parameters that the formula of `parameter` may refer to.
+    fn formula_symbols(&self, parameter: ElementId) -> Result<Vec<Symbol>> {
+        let symbol = |id, name: &String, data_type| Symbol {
+            id,
+            name: name.clone(),
+            data_type,
+        };
+        Ok(match self.record(parameter)? {
+            Record::Parameter(target) => self
+                .user_parameters()
+                .filter(|(_, p)| p.binding == target.binding)
+                // A type cannot depend on something that differs per instance.
+                .filter(|(_, p)| {
+                    target.def.scope == ParameterScope::Instance
+                        || p.def.scope == ParameterScope::Type
+                })
+                .map(|(id, p)| symbol(id, &p.def.name, p.def.data_type))
+                .collect(),
+            _ => self
+                .iter()
+                .filter_map(|(id, r)| match r {
+                    Record::Global(g) => Some(symbol(id, &g.name, g.data_type)),
+                    _ => None,
+                })
+                .collect(),
+        })
+    }
+
+    fn check_not_circular(&self, parameter: ElementId, formula: &Formula) -> Result<()> {
+        let mut seen = BTreeSet::new();
+        let mut pending: Vec<_> = formula.references().into_iter().collect();
+        while let Some(id) = pending.pop() {
+            if id == parameter {
+                return Err(Error::CircularReference(self.name(parameter)?.into()));
+            }
+            if seen.insert(id)
+                && let Some(next) = self.formula_of(id)?
+            {
+                pending.extend(next.references());
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets a parameter on a type (reaching all its instances) or on one instance.
+    pub fn set_parameter(
+        &mut self,
+        target: ElementId,
+        parameter: impl Into<ParameterId>,
+        value: Value,
+    ) -> Result<()> {
+        let current = self.parameter(target, parameter)?;
+        self.check_value(&value, current.data_type, &current.name)?;
+        if current.read_only {
+            return Err(Error::ReadOnly {
+                parameter: current.name,
+            });
+        }
+        match current.id {
+            ParameterId::BuiltIn(b) if !is_stored(b) => self.set_built_in(target, b, value),
+            id if current.scope == ParameterScope::Type => self.update_type(target, |t| {
+                t.values.insert(id, value);
+            }),
+            id => self.update_instance(target, |i| {
+                i.values.insert(id, value);
+            }),
+        }
+    }
+
+    /// Writes a built-in that maps onto the element's own state. The caller
+    /// has checked that it applies, is writable and has the right type.
+    fn set_built_in(&mut self, target: ElementId, b: BuiltIn, value: Value) -> Result<()> {
+        use BuiltIn as B;
+        match (b, value) {
+            (B::Name, Value::Text(name)) => self.rename(target, &name),
+            (B::Elevation, Value::Length(v)) => self.move_level(target, v),
+            (B::BaseConstraint, Value::Element(Some(level))) => {
+                self.level(level)?;
+                self.update_instance(target, |i| match &mut i.shape {
+                    Shape::Wall(w) => w.base_level = level,
+                    Shape::Component(c) => c.level = level,
+                    Shape::Level(_) => {}
+                })
+            }
+            (B::BaseConstraint, _) => Err(Error::InvalidValue(
+                "a base constraint must be a level".into(),
+            )),
+            (B::BaseOffset, Value::Length(v)) => {
+                self.update_instance(target, |i| match &mut i.shape {
+                    Shape::Wall(w) => w.base_offset = v,
+                    Shape::Component(c) => c.offset = v,
+                    Shape::Level(_) => {}
+                })
+            }
+            (B::TopConstraint, Value::Element(Some(level))) => {
+                let offset = match self.wall(target)?.top {
+                    TopConstraint::Level { offset, .. } => offset,
+                    TopConstraint::Unconnected { .. } => 0.0,
+                };
+                self.set_wall_top(target, TopConstraint::Level { level, offset })
+            }
+            // Disconnecting keeps the wall at its present height.
+            (B::TopConstraint, _) => {
+                let height = self.wall_height(self.wall(target)?)?;
+                self.set_wall_top(target, TopConstraint::Unconnected { height })
+            }
+            (B::TopOffset, Value::Length(offset)) => match self.wall(target)?.top {
+                TopConstraint::Level { level, .. } => {
+                    self.set_wall_top(target, TopConstraint::Level { level, offset })
+                }
+                TopConstraint::Unconnected { .. } => Err(not_applicable(b.name())),
+            },
+            (B::UnconnectedHeight, Value::Length(height)) => {
+                self.set_wall_top(target, TopConstraint::Unconnected { height })
+            }
+            (B::LocationLine, Value::Choice(name)) => match LocationLine::from_name(&name) {
+                Some(line) => self.set_location_line(target, line),
+                None => Err(Error::InvalidValue(format!("no location line {name:?}"))),
+            },
+            (B::RoomBounding, Value::YesNo(v)) => self.update_wall(target, |w| w.room_bounding = v),
+            (B::Structural, Value::YesNo(v)) => self.update_wall(target, |w| w.structural = v),
+            _ => Err(not_applicable(b.name())),
+        }
+    }
+
+    // ---- Deletion ----
+
+    /// Deletes an element and everything that cannot exist without it.
+    /// [`Document::deletion_impact`] gives the same answer in advance.
+    pub fn delete(&mut self, id: ElementId) -> Result<DeletionImpact> {
+        let (deleted, changed) = self.plan_deletion(id)?;
+        let impact = DeletionImpact {
+            deleted: deleted.into_iter().collect(),
+            changed: changed.iter().map(|(id, _)| *id).collect(),
+        };
+        for (id, record) in changed {
+            self.write(id, Some(record));
+        }
+        for &id in &impact.deleted {
+            self.write(id, None);
+        }
+        Ok(impact)
+    }
+
+    // ---- Names ----
+
+    fn check_type_name(
+        &self,
+        family: ElementId,
+        name: &str,
+        except: Option<ElementId>,
+    ) -> Result<()> {
+        self.check_unique(
+            name,
+            except,
+            |r| matches!(r, Record::Type(t) if t.family == family),
+        )
+    }
+
+    /// Checks that `name` is usable and that no other record in `scope` has it.
+    fn check_unique(
+        &self,
+        name: &str,
+        except: Option<ElementId>,
+        scope: impl Fn(&Record) -> bool,
+    ) -> Result<()> {
+        check_name(name)?;
+        let taken = self.iter().any(|(id, r)| {
+            Some(id) != except && scope(r) && self.name(id).is_ok_and(|other| other == name)
+        });
+        if taken {
+            return Err(Error::DuplicateName(name.into()));
+        }
+        Ok(())
+    }
+}
+
+fn new_type(family: ElementId, name: &str, structure: Option<WallStructure>) -> Record {
+    Record::Type(FamilyType {
+        family,
+        name: name.into(),
+        structure,
+        values: Values::new(),
+    })
+}
+
+fn is_level(record: &Record) -> bool {
+    matches!(record, Record::Instance(i) if matches!(i.shape, Shape::Level(_)))
+}
+
+/// Built-ins kept in the element's value table rather than in its own fields.
+fn is_stored(b: BuiltIn) -> bool {
+    matches!(
+        b,
+        BuiltIn::Mark | BuiltIn::Comments | BuiltIn::TypeMark | BuiltIn::TypeComments
+    )
+}
+
+fn check_name(name: &str) -> Result<()> {
+    if name.is_empty() || name.trim() != name || name.contains(char::is_control) {
+        return Err(Error::InvalidName(name.into()));
+    }
+    Ok(())
+}
+
+fn check_finite(value: f64, what: &str) -> Result<()> {
+    if value.is_finite() {
+        Ok(())
+    } else {
+        Err(Error::InvalidValue(format!(
+            "{what} must be a finite number"
+        )))
+    }
+}
+
+fn check_points(points: &[Point2]) -> Result<()> {
+    if points.iter().all(|p| p.is_finite()) {
+        Ok(())
+    } else {
+        Err(Error::InvalidValue("coordinates must be finite".into()))
+    }
+}
+
+fn check_line(line: Line2) -> Result<()> {
+    check_points(&[line.start, line.end])?;
+    if line.length() < crate::geometry::MIN_SIZE {
+        return Err(Error::InvalidValue("the line is too short".into()));
+    }
+    Ok(())
+}

@@ -1,0 +1,909 @@
+//! The document: storage, read-only queries, undo history and commit checks.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use crate::formula::Formula;
+use crate::geometry::MIN_SIZE;
+use crate::model::{
+    Family, FamilyType, GlobalParameter, Instance, Level, Record, Shape, Style, Values,
+};
+use crate::parameter::{Binding, UserParameter};
+use crate::wall::Wall;
+use crate::{
+    BuiltIn, Category, DataType, ElementId, Error, FamilyKind, ObjectStyle, Parameter, ParameterId,
+    ParameterScope, ParameterSource, Result, TopConstraint, Transaction, Value, WallGeometry,
+    WallStructure,
+};
+
+/// One record's state on either side of a transaction.
+#[derive(Debug, Clone)]
+pub(crate) struct Change {
+    pub id: ElementId,
+    pub before: Option<Arc<Record>>,
+    pub after: Option<Arc<Record>>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Step {
+    pub name: String,
+    pub changes: Vec<Change>,
+}
+
+/// What deleting an element would also do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletionImpact {
+    /// Everything removed, including the element itself.
+    pub deleted: Vec<ElementId>,
+    /// Elements that survive but lose a reference, such as a wall whose top
+    /// level goes and which becomes unconnected at the same height.
+    pub changed: Vec<ElementId>,
+}
+
+/// Records to remove, and replacements for the survivors that referred to them.
+type DeletionPlan = (BTreeSet<ElementId>, Vec<(ElementId, Record)>);
+
+/// A building model.
+#[derive(Debug, Clone)]
+pub struct Document {
+    pub(crate) records: BTreeMap<ElementId, Arc<Record>>,
+    pub(crate) next_id: u64,
+    pub(crate) undo: Vec<Step>,
+    pub(crate) redo: Vec<Step>,
+    wall_family: ElementId,
+    wall_type: ElementId,
+    level_type: ElementId,
+}
+
+impl Default for Document {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Document {
+    /// A document with the system families and default object styles, and no levels.
+    pub fn new() -> Self {
+        let mut doc = Self {
+            records: BTreeMap::new(),
+            next_id: 1,
+            undo: vec![],
+            redo: vec![],
+            wall_family: ElementId(0),
+            wall_type: ElementId(0),
+            level_type: ElementId(0),
+        };
+        for &category in Category::ALL {
+            let subcategories = category.built_in_subcategories().iter();
+            for subcategory in
+                std::iter::once(None).chain(subcategories.map(|s| Some(s.to_string())))
+            {
+                doc.seed(Record::Style(Style {
+                    category,
+                    subcategory,
+                    built_in: true,
+                    style: ObjectStyle::default_for(category),
+                }));
+            }
+        }
+        let system = |name: &str, category| {
+            Record::Family(Family {
+                name: name.into(),
+                category,
+                kind: FamilyKind::System,
+            })
+        };
+        let system_type = |family, name: &str, structure| {
+            Record::Type(FamilyType {
+                family,
+                name: name.into(),
+                structure,
+                values: Values::new(),
+            })
+        };
+        doc.wall_family = doc.seed(system("Basic Wall", Category::Walls));
+        let structure = WallStructure::single(200.0).expect("a valid default wall");
+        doc.wall_type = doc.seed(system_type(
+            doc.wall_family,
+            "Generic - 200mm",
+            Some(structure),
+        ));
+        let level_family = doc.seed(system("Level", Category::Levels));
+        doc.level_type = doc.seed(system_type(level_family, "Level", None));
+        doc
+    }
+
+    fn seed(&mut self, record: Record) -> ElementId {
+        let id = self.allocate();
+        self.records.insert(id, Arc::new(record));
+        id
+    }
+
+    pub(crate) fn allocate(&mut self) -> ElementId {
+        let id = ElementId(self.next_id);
+        self.next_id += 1;
+        id
+    }
+
+    // ---- Transactions and history ----
+
+    /// Opens a transaction. Dropping it without committing rolls it back.
+    pub fn begin(&mut self, name: &str) -> Transaction<'_> {
+        Transaction::new(self, name)
+    }
+
+    /// Runs `edit` as one transaction: committed if it succeeds, rolled back if not.
+    pub fn transact<T>(
+        &mut self,
+        name: &str,
+        edit: impl FnOnce(&mut Transaction<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let mut transaction = self.begin(name);
+        let value = edit(&mut transaction)?;
+        transaction.commit()?;
+        Ok(value)
+    }
+
+    /// Names of the transactions that can be undone, most recent first.
+    pub fn undo_names(&self) -> impl Iterator<Item = &str> {
+        self.undo.iter().rev().map(|s| s.name.as_str())
+    }
+
+    /// Names of the transactions that can be redone, next first.
+    pub fn redo_names(&self) -> impl Iterator<Item = &str> {
+        self.redo.iter().rev().map(|s| s.name.as_str())
+    }
+
+    /// Undoes up to `count` transactions, as when picking the nth history entry.
+    /// Returns how many were undone.
+    pub fn undo(&mut self, count: usize) -> usize {
+        let count = count.min(self.undo.len());
+        for step in self
+            .undo
+            .split_off(self.undo.len() - count)
+            .into_iter()
+            .rev()
+        {
+            for change in &step.changes {
+                self.restore(change.id, change.before.clone());
+            }
+            self.redo.push(step);
+        }
+        count
+    }
+
+    /// Redoes up to `count` transactions. Returns how many were redone.
+    pub fn redo(&mut self, count: usize) -> usize {
+        let count = count.min(self.redo.len());
+        for step in self
+            .redo
+            .split_off(self.redo.len() - count)
+            .into_iter()
+            .rev()
+        {
+            for change in &step.changes {
+                self.restore(change.id, change.after.clone());
+            }
+            self.undo.push(step);
+        }
+        count
+    }
+
+    pub(crate) fn restore(&mut self, id: ElementId, record: Option<Arc<Record>>) {
+        match record {
+            Some(record) => self.records.insert(id, record),
+            None => self.records.remove(&id),
+        };
+    }
+
+    /// Whether both documents hold the same elements, ignoring undo history.
+    pub fn same_contents(&self, other: &Self) -> bool {
+        self.records == other.records
+    }
+
+    // ---- Typed record access ----
+
+    pub(crate) fn record(&self, id: ElementId) -> Result<&Record> {
+        self.records
+            .get(&id)
+            .map(|r| &**r)
+            .ok_or(Error::NotFound(id))
+    }
+
+    pub(crate) fn family_record(&self, id: ElementId) -> Result<&Family> {
+        match self.record(id)? {
+            Record::Family(family) => Ok(family),
+            _ => Err(wrong_kind(id, "family")),
+        }
+    }
+
+    pub(crate) fn type_record(&self, id: ElementId) -> Result<&FamilyType> {
+        match self.record(id)? {
+            Record::Type(t) => Ok(t),
+            _ => Err(wrong_kind(id, "type")),
+        }
+    }
+
+    pub(crate) fn instance(&self, id: ElementId) -> Result<&Instance> {
+        match self.record(id)? {
+            Record::Instance(instance) => Ok(instance),
+            _ => Err(wrong_kind(id, "instance")),
+        }
+    }
+
+    pub(crate) fn level(&self, id: ElementId) -> Result<&Level> {
+        match self.record(id)? {
+            Record::Instance(Instance {
+                shape: Shape::Level(level),
+                ..
+            }) => Ok(level),
+            _ => Err(wrong_kind(id, "level")),
+        }
+    }
+
+    pub(crate) fn wall(&self, id: ElementId) -> Result<&Wall> {
+        match self.record(id)? {
+            Record::Instance(Instance {
+                shape: Shape::Wall(wall),
+                ..
+            }) => Ok(wall),
+            _ => Err(wrong_kind(id, "wall")),
+        }
+    }
+
+    pub(crate) fn user_parameter(&self, id: ElementId) -> Result<&UserParameter> {
+        match self.record(id)? {
+            Record::Parameter(p) => Ok(p),
+            _ => Err(wrong_kind(id, "parameter")),
+        }
+    }
+
+    pub(crate) fn global_record(&self, id: ElementId) -> Result<&GlobalParameter> {
+        match self.record(id)? {
+            Record::Global(g) => Ok(g),
+            _ => Err(wrong_kind(id, "global parameter")),
+        }
+    }
+
+    // ponytail: these listings scan every record; add per-kind indexes if large models need them.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (ElementId, &Record)> {
+        self.records.iter().map(|(id, r)| (*id, &**r))
+    }
+
+    fn instances(&self) -> impl Iterator<Item = (ElementId, &Instance)> {
+        self.iter().filter_map(|(id, r)| match r {
+            Record::Instance(instance) => Some((id, instance)),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn user_parameters(&self) -> impl Iterator<Item = (ElementId, &UserParameter)> {
+        self.iter().filter_map(|(id, r)| match r {
+            Record::Parameter(p) => Some((id, p)),
+            _ => None,
+        })
+    }
+
+    // ---- Category > family > type > instance ----
+
+    /// The built-in wall family.
+    pub fn wall_family(&self) -> ElementId {
+        self.wall_family
+    }
+
+    /// The wall type every document starts with. It may since have been deleted.
+    pub fn default_wall_type(&self) -> ElementId {
+        self.wall_type
+    }
+
+    pub(crate) fn level_type(&self) -> ElementId {
+        self.level_type
+    }
+
+    /// Family, type, level, material or parameter name.
+    pub fn name(&self, id: ElementId) -> Result<&str> {
+        match self.record(id)? {
+            Record::Family(f) => Ok(&f.name),
+            Record::Type(t) => Ok(&t.name),
+            Record::Material(name) => Ok(name),
+            Record::Parameter(p) => Ok(&p.def.name),
+            Record::Global(g) => Ok(&g.name),
+            Record::Style(Style {
+                subcategory: Some(name),
+                ..
+            }) => Ok(name),
+            Record::Instance(Instance {
+                shape: Shape::Level(level),
+                ..
+            }) => Ok(&level.name),
+            _ => Err(wrong_kind(id, "named element")),
+        }
+    }
+
+    /// Category of a family, type or instance.
+    pub fn category(&self, id: ElementId) -> Result<Category> {
+        Ok(self.family_record(self.family_of(id)?)?.category)
+    }
+
+    pub fn family_kind(&self, family: ElementId) -> Result<FamilyKind> {
+        Ok(self.family_record(family)?.kind)
+    }
+
+    /// Family that a type or instance belongs to. A family returns itself.
+    pub fn family_of(&self, id: ElementId) -> Result<ElementId> {
+        match self.record(id)? {
+            Record::Family(_) => Ok(id),
+            Record::Type(t) => Ok(t.family),
+            Record::Instance(i) => Ok(self.type_record(i.type_id)?.family),
+            _ => Err(wrong_kind(id, "family, type or instance")),
+        }
+    }
+
+    pub fn type_of(&self, instance: ElementId) -> Result<ElementId> {
+        Ok(self.instance(instance)?.type_id)
+    }
+
+    pub fn families(&self) -> Vec<ElementId> {
+        self.iter()
+            .filter(|(_, r)| matches!(r, Record::Family(_)))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    pub fn types_of(&self, family: ElementId) -> Vec<ElementId> {
+        self.iter()
+            .filter(|(_, r)| matches!(r, Record::Type(t) if t.family == family))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    pub fn instances_of(&self, type_id: ElementId) -> Vec<ElementId> {
+        self.instances()
+            .filter(|(_, i)| i.type_id == type_id)
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// Layers of a wall type.
+    pub fn wall_structure(&self, wall_type: ElementId) -> Result<&WallStructure> {
+        self.type_record(wall_type)?
+            .structure
+            .as_ref()
+            .ok_or_else(|| wrong_kind(wall_type, "wall type"))
+    }
+
+    /// Default graphics of a category, or of one of its subcategories.
+    pub fn object_style(
+        &self,
+        category: Category,
+        subcategory: Option<&str>,
+    ) -> Option<&ObjectStyle> {
+        self.style(category, subcategory).map(|(_, s)| &s.style)
+    }
+
+    pub(crate) fn style(
+        &self,
+        category: Category,
+        subcategory: Option<&str>,
+    ) -> Option<(ElementId, &Style)> {
+        self.iter().find_map(|(id, r)| match r {
+            Record::Style(s)
+                if s.category == category && s.subcategory.as_deref() == subcategory =>
+            {
+                Some((id, s))
+            }
+            _ => None,
+        })
+    }
+
+    pub fn subcategories(&self, category: Category) -> Vec<&str> {
+        self.iter()
+            .filter_map(|(_, r)| match r {
+                Record::Style(s) if s.category == category => s.subcategory.as_deref(),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // ---- Levels and geometry ----
+
+    /// Every level, lowest first.
+    pub fn levels(&self) -> Vec<ElementId> {
+        let mut levels: Vec<_> = self
+            .instances()
+            .filter_map(|(id, i)| match &i.shape {
+                Shape::Level(level) => Some((level.elevation, id)),
+                _ => None,
+            })
+            .collect();
+        levels.sort_by(|a, b| a.0.total_cmp(&b.0));
+        levels.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// Elevation of a level, or of the base of a wall or component.
+    pub fn elevation(&self, instance: ElementId) -> Result<f64> {
+        match &self.instance(instance)?.shape {
+            Shape::Level(level) => Ok(level.elevation),
+            Shape::Wall(w) => Ok(self.level(w.base_level)?.elevation + w.base_offset),
+            Shape::Component(c) => Ok(self.level(c.level)?.elevation + c.offset),
+        }
+    }
+
+    pub(crate) fn wall_height(&self, wall: &Wall) -> Result<f64> {
+        match wall.top {
+            TopConstraint::Unconnected { height } => Ok(height),
+            TopConstraint::Level { level, offset } => {
+                let base = self.level(wall.base_level)?.elevation + wall.base_offset;
+                Ok(self.level(level)?.elevation + offset - base)
+            }
+        }
+    }
+
+    /// Where a wall is, worked out from its type, levels and location line.
+    pub fn wall_geometry(&self, wall: ElementId) -> Result<WallGeometry> {
+        let data = self.wall(wall)?;
+        let structure = self.wall_structure(self.type_of(wall)?)?;
+        let base = self.elevation(wall)?;
+        let top = base + self.wall_height(data)?;
+        Ok(WallGeometry::resolve(data, structure, base, top))
+    }
+
+    pub fn wall_top(&self, wall: ElementId) -> Result<TopConstraint> {
+        Ok(self.wall(wall)?.top)
+    }
+
+    // ---- Parameters ----
+
+    /// Every parameter on a type or instance, built-in ones first.
+    pub fn parameters(&self, target: ElementId) -> Result<Vec<Parameter>> {
+        let built_in = self
+            .built_ins_on(target)?
+            .iter()
+            .map(|&b| ParameterId::BuiltIn(b));
+        let mut user = vec![];
+        for (id, p) in self.user_parameters() {
+            if self.applies_to(p, target)? {
+                user.push(ParameterId::User(id));
+            }
+        }
+        built_in
+            .chain(user)
+            .map(|id| self.parameter(target, id))
+            .collect()
+    }
+
+    /// One parameter of a type or instance.
+    pub fn parameter(
+        &self,
+        target: ElementId,
+        parameter: impl Into<ParameterId>,
+    ) -> Result<Parameter> {
+        let id = parameter.into();
+        match id {
+            ParameterId::BuiltIn(b) => {
+                if !self.built_ins_on(target)?.contains(&b) {
+                    return Err(not_applicable(b.name()));
+                }
+                Ok(Parameter {
+                    id,
+                    name: b.name().into(),
+                    data_type: b.data_type(),
+                    group: b.group(),
+                    scope: b.scope(),
+                    source: ParameterSource::BuiltIn,
+                    value: Some(self.built_in_value(target, b)?),
+                    read_only: self.is_read_only(target, b)?,
+                })
+            }
+            ParameterId::User(user) => {
+                let p = self.user_parameter(user)?;
+                if !self.applies_to(p, target)? {
+                    return Err(not_applicable(&p.def.name));
+                }
+                Ok(Parameter {
+                    id,
+                    name: p.def.name.clone(),
+                    data_type: p.def.data_type,
+                    group: p.def.group,
+                    scope: p.def.scope,
+                    source: p.source(),
+                    value: self.user_value(target, user, &RefCell::default())?,
+                    read_only: p.formula.is_some(),
+                })
+            }
+        }
+    }
+
+    /// Current value of a global parameter, computed if it has a formula.
+    pub fn global_value(&self, global: ElementId) -> Result<Value> {
+        self.cached_global_value(global, &RefCell::default())
+    }
+
+    /// Formula text of a family or global parameter.
+    pub fn formula(&self, parameter: ElementId) -> Result<Option<&str>> {
+        Ok(self.formula_of(parameter)?.map(|f| f.text.as_str()))
+    }
+
+    pub(crate) fn formula_of(&self, parameter: ElementId) -> Result<Option<&Formula>> {
+        match self.record(parameter)? {
+            Record::Parameter(p) => Ok(p.formula.as_ref()),
+            Record::Global(g) => Ok(g.formula.as_ref()),
+            _ => Err(wrong_kind(parameter, "parameter")),
+        }
+    }
+
+    fn cached_global_value(
+        &self,
+        id: ElementId,
+        cache: &RefCell<BTreeMap<ElementId, Value>>,
+    ) -> Result<Value> {
+        let global = self.global_record(id)?;
+        let Some(formula) = &global.formula else {
+            return Ok(global.value.clone());
+        };
+        if let Some(value) = cache.borrow().get(&id) {
+            return Ok(value.clone());
+        }
+        let value =
+            formula.evaluate(global.data_type, &|id| self.cached_global_value(id, cache))?;
+        cache.borrow_mut().insert(id, value.clone());
+        Ok(value)
+    }
+
+    /// Value of a user parameter seen from `target`. Instances can see their
+    /// type's parameters, which is what lets instance formulas refer to them.
+    fn user_value(
+        &self,
+        target: ElementId,
+        id: ElementId,
+        cache: &RefCell<BTreeMap<ElementId, Value>>,
+    ) -> Result<Option<Value>> {
+        let p = self.user_parameter(id)?;
+        if let Some(formula) = &p.formula {
+            if let Some(value) = cache.borrow().get(&id) {
+                return Ok(Some(value.clone()));
+            }
+            let value = formula.evaluate(p.def.data_type, &|id| {
+                self.user_value(target, id, cache)?
+                    .ok_or_else(|| Error::Formula("a referenced parameter has no value".into()))
+            })?;
+            cache.borrow_mut().insert(id, value.clone());
+            return Ok(Some(value));
+        }
+        let values = match (self.record(target)?, p.def.scope) {
+            (Record::Type(t), ParameterScope::Type) => &t.values,
+            (Record::Instance(i), ParameterScope::Instance) => &i.values,
+            (Record::Instance(i), ParameterScope::Type) => &self.type_record(i.type_id)?.values,
+            _ => return Err(not_applicable(&p.def.name)),
+        };
+        Ok(values
+            .get(&ParameterId::User(id))
+            .or(p.default.as_ref())
+            .cloned())
+    }
+
+    fn applies_to(&self, p: &UserParameter, target: ElementId) -> Result<bool> {
+        let scope = match self.record(target)? {
+            Record::Type(_) => ParameterScope::Type,
+            Record::Instance(_) => ParameterScope::Instance,
+            _ => return Err(wrong_kind(target, "type or instance")),
+        };
+        Ok(p.def.scope == scope
+            && match &p.binding {
+                Binding::Categories(categories) => categories.contains(&self.category(target)?),
+                Binding::Family(family) => *family == self.family_of(target)?,
+            })
+    }
+
+    fn built_ins_on(&self, target: ElementId) -> Result<&'static [BuiltIn]> {
+        use BuiltIn::*;
+        Ok(match self.record(target)? {
+            Record::Type(t) if t.structure.is_some() => &[Width, TypeMark, TypeComments],
+            Record::Type(_) => &[TypeMark, TypeComments],
+            Record::Instance(i) => match i.shape {
+                Shape::Level(_) => &[Elevation, Name],
+                Shape::Wall(_) => &[
+                    LocationLine,
+                    BaseConstraint,
+                    BaseOffset,
+                    TopConstraint,
+                    UnconnectedHeight,
+                    TopOffset,
+                    RoomBounding,
+                    Structural,
+                    Length,
+                    Area,
+                    Volume,
+                    Mark,
+                    Comments,
+                ],
+                Shape::Component(_) => &[BaseConstraint, BaseOffset, Mark, Comments],
+            },
+            _ => return Err(wrong_kind(target, "type or instance")),
+        })
+    }
+
+    fn is_read_only(&self, target: ElementId, parameter: BuiltIn) -> Result<bool> {
+        use BuiltIn::*;
+        Ok(match parameter {
+            Length | Area | Volume | Width => true,
+            UnconnectedHeight => {
+                matches!(self.wall(target)?.top, crate::TopConstraint::Level { .. })
+            }
+            TopOffset => matches!(
+                self.wall(target)?.top,
+                crate::TopConstraint::Unconnected { .. }
+            ),
+            _ => false,
+        })
+    }
+
+    /// `parameter` must be one that [`Self::built_ins_on`] lists for `target`.
+    fn built_in_value(&self, target: ElementId, parameter: BuiltIn) -> Result<Value> {
+        use BuiltIn as B;
+        Ok(match parameter {
+            B::Mark | B::Comments => text_value(&self.instance(target)?.values, parameter),
+            B::TypeMark | B::TypeComments => {
+                text_value(&self.type_record(target)?.values, parameter)
+            }
+            B::Width => Value::Length(self.wall_structure(target)?.width()),
+            B::Elevation => Value::Length(self.level(target)?.elevation),
+            B::Name => Value::Text(self.level(target)?.name.clone()),
+            B::BaseConstraint | B::BaseOffset => {
+                let (level, offset) = match &self.instance(target)?.shape {
+                    Shape::Wall(w) => (w.base_level, w.base_offset),
+                    Shape::Component(c) => (c.level, c.offset),
+                    Shape::Level(_) => return Err(not_applicable(parameter.name())),
+                };
+                if parameter == B::BaseConstraint {
+                    Value::Element(Some(level))
+                } else {
+                    Value::Length(offset)
+                }
+            }
+            B::LocationLine => Value::Choice(self.wall(target)?.location_line.name().into()),
+            B::RoomBounding => Value::YesNo(self.wall(target)?.room_bounding),
+            B::Structural => Value::YesNo(self.wall(target)?.structural),
+            B::TopConstraint => Value::Element(match self.wall(target)?.top {
+                TopConstraint::Level { level, .. } => Some(level),
+                TopConstraint::Unconnected { .. } => None,
+            }),
+            B::TopOffset => Value::Length(match self.wall(target)?.top {
+                TopConstraint::Level { offset, .. } => offset,
+                TopConstraint::Unconnected { .. } => 0.0,
+            }),
+            B::UnconnectedHeight => Value::Length(self.wall_height(self.wall(target)?)?),
+            B::Length => Value::Length(self.wall_geometry(target)?.length()),
+            B::Area => Value::Area(self.wall_geometry(target)?.area()),
+            B::Volume => Value::Volume(self.wall_geometry(target)?.volume()),
+        })
+    }
+
+    /// Checks a value's type and that any element it points at exists.
+    pub(crate) fn check_value(&self, value: &Value, data_type: DataType, name: &str) -> Result<()> {
+        value.check(data_type, name)?;
+        match value {
+            Value::Material(Some(id)) => self.check_material(Some(*id)),
+            Value::Element(Some(id)) => self.record(*id).map(|_| ()),
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) fn check_material(&self, material: Option<ElementId>) -> Result<()> {
+        match material {
+            Some(id) if !matches!(self.record(id)?, Record::Material(_)) => {
+                Err(wrong_kind(id, "material"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    // ---- Deletion ----
+
+    /// What [`Transaction::delete`] would do, so a user can be asked first.
+    pub fn deletion_impact(&self, id: ElementId) -> Result<DeletionImpact> {
+        let (deleted, changed) = self.plan_deletion(id)?;
+        Ok(DeletionImpact {
+            deleted: deleted.into_iter().collect(),
+            changed: changed.into_iter().map(|(id, _)| id).collect(),
+        })
+    }
+
+    pub(crate) fn plan_deletion(&self, id: ElementId) -> Result<DeletionPlan> {
+        match self.record(id)? {
+            Record::Family(f) if f.kind == FamilyKind::System => {
+                return Err(Error::Locked(format!("system family {:?}", f.name)));
+            }
+            Record::Type(t) if self.types_of(t.family).len() == 1 => {
+                return Err(Error::InUse(format!(
+                    "{:?} is the last type in its family",
+                    t.name
+                )));
+            }
+            Record::Style(s) if s.built_in => {
+                return Err(Error::Locked("a built-in object style".into()));
+            }
+            _ => {}
+        }
+
+        let mut deleted = BTreeSet::from([id]);
+        loop {
+            let more: Vec<_> = self
+                .iter()
+                .filter(|(id, r)| !deleted.contains(id) && r.depends_on(&deleted))
+                .map(|(id, _)| id)
+                .collect();
+            if more.is_empty() {
+                break;
+            }
+            deleted.extend(more);
+        }
+
+        let mut changed = vec![];
+        for (id, record) in self.iter().filter(|(id, _)| !deleted.contains(id)) {
+            let formula = match record {
+                Record::Parameter(p) => p.formula.as_ref(),
+                Record::Global(g) => g.formula.as_ref(),
+                _ => None,
+            };
+            if formula.is_some_and(|f| !f.references().is_disjoint(&deleted)) {
+                return Err(Error::InUse(format!(
+                    "the formula for {:?} refers to it",
+                    self.name(id)?
+                )));
+            }
+            let scrubbed = self.without_references(record, &deleted)?;
+            if scrubbed != *record {
+                changed.push((id, scrubbed));
+            }
+        }
+        Ok((deleted, changed))
+    }
+
+    /// `record` with every reference to a `deleted` element cleared.
+    fn without_references(&self, record: &Record, deleted: &BTreeSet<ElementId>) -> Result<Record> {
+        let gone = |id: &Option<ElementId>| id.is_some_and(|id| deleted.contains(&id));
+        let clear = |value: &mut Value| match value {
+            Value::Material(id) | Value::Element(id) if gone(id) => *id = None,
+            _ => {}
+        };
+        let clear_all = |values: &mut Values| {
+            values.retain(|p, _| !matches!(p, ParameterId::User(id) if deleted.contains(id)));
+            values.values_mut().for_each(clear);
+        };
+        let mut record = record.clone();
+        match &mut record {
+            Record::Type(t) => {
+                clear_all(&mut t.values);
+                for layer in t.structure.iter_mut().flat_map(WallStructure::layers_mut) {
+                    if gone(&layer.material) {
+                        layer.material = None;
+                    }
+                }
+            }
+            Record::Instance(i) => {
+                clear_all(&mut i.values);
+                if let Shape::Wall(wall) = &mut i.shape
+                    && let TopConstraint::Level { level, .. } = wall.top
+                    && deleted.contains(&level)
+                {
+                    wall.top = TopConstraint::Unconnected {
+                        height: self.wall_height(wall)?,
+                    };
+                }
+            }
+            Record::Parameter(p) => p.default.iter_mut().for_each(clear),
+            Record::Global(g) => clear(&mut g.value),
+            Record::Style(s) if gone(&s.style.material) => s.style.material = None,
+            Record::Style(_) | Record::Family(_) | Record::Material(_) => {}
+        }
+        Ok(record)
+    }
+
+    // ---- Commit checks ----
+
+    /// Confirms that everything `changes` could have affected can still be built.
+    pub(crate) fn validate(&self, changes: &[Change]) -> Result<()> {
+        // Only walls and components have no dependants; any other change can
+        // reach elements that the transaction never touched.
+        let contained = changes.iter().all(|c| {
+            let leaf = |r: &Option<Arc<Record>>| match r.as_deref() {
+                Some(Record::Instance(i)) => !matches!(i.shape, Shape::Level(_)),
+                None => true,
+                _ => false,
+            };
+            leaf(&c.before) && leaf(&c.after)
+        });
+        let instances: Vec<ElementId> = if contained {
+            let live = |id: &ElementId| self.records.contains_key(id);
+            changes.iter().map(|c| c.id).filter(live).collect()
+        } else {
+            self.instances().map(|(id, _)| id).collect()
+        };
+
+        let mut bad = vec![];
+        for &id in &instances {
+            let ok = if matches!(self.instance(id)?.shape, Shape::Wall(_)) {
+                let g = self.wall_geometry(id)?;
+                let (length, height) = (g.length(), g.height());
+                length >= MIN_SIZE && height >= MIN_SIZE && g.volume().is_finite()
+            } else {
+                self.elevation(id)?.is_finite()
+            };
+            if !ok {
+                bad.push(id);
+            }
+        }
+        if !bad.is_empty() {
+            return Err(Error::Unsatisfiable {
+                elements: bad,
+                reason: "these elements would have no valid length or height".into(),
+            });
+        }
+        self.validate_formulas(&instances, !contained)
+    }
+
+    fn validate_formulas(&self, instances: &[ElementId], all: bool) -> Result<()> {
+        let driven: Vec<_> = self
+            .user_parameters()
+            .filter(|(_, p)| p.formula.is_some())
+            .collect();
+        let types = self
+            .iter()
+            .filter(|(_, r)| all && matches!(r, Record::Type(_)));
+        for target in types.map(|(id, _)| id).chain(instances.iter().copied()) {
+            let cache = RefCell::default();
+            for (id, p) in &driven {
+                if self.applies_to(p, target)? {
+                    self.user_value(target, *id, &cache)?;
+                }
+            }
+        }
+        if all {
+            let cache = RefCell::default();
+            for (id, _) in self.iter().filter(|(_, r)| matches!(r, Record::Global(_))) {
+                self.cached_global_value(id, &cache)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Record {
+    /// Whether this record cannot exist without one of `ids`.
+    fn depends_on(&self, ids: &BTreeSet<ElementId>) -> bool {
+        match self {
+            Self::Type(t) => ids.contains(&t.family),
+            Self::Instance(i) => {
+                ids.contains(&i.type_id)
+                    || match &i.shape {
+                        Shape::Level(_) => false,
+                        Shape::Wall(w) => ids.contains(&w.base_level),
+                        Shape::Component(c) => ids.contains(&c.level),
+                    }
+            }
+            Self::Parameter(p) => {
+                matches!(&p.binding, Binding::Family(family) if ids.contains(family))
+            }
+            _ => false,
+        }
+    }
+}
+
+fn text_value(values: &Values, parameter: BuiltIn) -> Value {
+    values
+        .get(&parameter.into())
+        .cloned()
+        .unwrap_or_else(|| Value::Text(String::new()))
+}
+
+pub(crate) fn wrong_kind(id: ElementId, expected: &'static str) -> Error {
+    Error::WrongKind { id, expected }
+}
+
+pub(crate) fn not_applicable(parameter: &str) -> Error {
+    Error::NotApplicable {
+        parameter: parameter.into(),
+    }
+}

@@ -2,7 +2,8 @@
 
 A parametric BIM authoring tool written in Rust, with planned MCP support.
 
-Early scaffold: no modelling or MCP functionality yet.
+Early development. The core library models families, types, parameters, levels
+and straight walls, with undo. There is no user interface or MCP support yet.
 
 ## Layout
 

@@ -1,0 +1,258 @@
+//! Typed, named values carried by types and instances.
+
+use std::collections::BTreeSet;
+
+use crate::formula::Formula;
+use crate::{Category, ElementId, Error, Result};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataType {
+    Length,
+    Area,
+    Volume,
+    Angle,
+    Number,
+    Integer,
+    Text,
+    YesNo,
+    Material,
+    Url,
+    /// Reference to another element.
+    Element,
+    Currency,
+    /// One of a fixed list of options. Built-in parameters only.
+    Choice,
+}
+
+/// A parameter value in internal units.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Length(f64),
+    Area(f64),
+    Volume(f64),
+    Angle(f64),
+    Number(f64),
+    Integer(i64),
+    Text(String),
+    YesNo(bool),
+    Material(Option<ElementId>),
+    Url(String),
+    Element(Option<ElementId>),
+    Currency(f64),
+    Choice(String),
+}
+
+impl Value {
+    pub fn data_type(&self) -> DataType {
+        match self {
+            Self::Length(_) => DataType::Length,
+            Self::Area(_) => DataType::Area,
+            Self::Volume(_) => DataType::Volume,
+            Self::Angle(_) => DataType::Angle,
+            Self::Number(_) => DataType::Number,
+            Self::Integer(_) => DataType::Integer,
+            Self::Text(_) => DataType::Text,
+            Self::YesNo(_) => DataType::YesNo,
+            Self::Material(_) => DataType::Material,
+            Self::Url(_) => DataType::Url,
+            Self::Element(_) => DataType::Element,
+            Self::Currency(_) => DataType::Currency,
+            Self::Choice(_) => DataType::Choice,
+        }
+    }
+
+    /// Checks the value against a parameter's data type and rejects NaN and infinity.
+    pub(crate) fn check(&self, data_type: DataType, parameter: &str) -> Result<()> {
+        if self.data_type() != data_type {
+            return Err(Error::TypeMismatch {
+                parameter: parameter.into(),
+            });
+        }
+        match self {
+            Self::Length(v)
+            | Self::Area(v)
+            | Self::Volume(v)
+            | Self::Angle(v)
+            | Self::Number(v)
+            | Self::Currency(v)
+                if !v.is_finite() =>
+            {
+                Err(Error::InvalidValue(format!(
+                    "{parameter:?} must be a finite number"
+                )))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Heading a parameter is listed under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParameterGroup {
+    Constraints,
+    Construction,
+    Graphics,
+    Structural,
+    Dimensions,
+    IdentityData,
+    Phasing,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParameterScope {
+    /// One value shared by every instance of the type.
+    Type,
+    Instance,
+}
+
+/// Stable identity of a shared parameter across documents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SharedGuid(pub u128);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParameterSource {
+    BuiltIn,
+    Project,
+    Shared(SharedGuid),
+    Family,
+}
+
+impl ParameterSource {
+    /// Whether tags can show the parameter. Project and family parameters can
+    /// not, because a tag family has no way to identify them.
+    pub fn is_taggable(self) -> bool {
+        matches!(self, Self::BuiltIn | Self::Shared(_))
+    }
+}
+
+macro_rules! built_ins {
+    ($($variant:ident, $name:literal, $ty:ident, $group:ident, $scope:ident;)*) => {
+        /// Parameters defined by the application.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum BuiltIn { $($variant),* }
+
+        impl BuiltIn {
+            pub const ALL: &'static [BuiltIn] = &[$(BuiltIn::$variant),*];
+
+            pub fn name(self) -> &'static str {
+                match self { $(Self::$variant => $name),* }
+            }
+
+            pub fn data_type(self) -> DataType {
+                match self { $(Self::$variant => DataType::$ty),* }
+            }
+
+            pub fn group(self) -> ParameterGroup {
+                match self { $(Self::$variant => ParameterGroup::$group),* }
+            }
+
+            pub fn scope(self) -> ParameterScope {
+                match self { $(Self::$variant => ParameterScope::$scope),* }
+            }
+        }
+    };
+}
+
+built_ins! {
+    LocationLine, "Location Line", Choice, Constraints, Instance;
+    BaseConstraint, "Base Constraint", Element, Constraints, Instance;
+    BaseOffset, "Base Offset", Length, Constraints, Instance;
+    TopConstraint, "Top Constraint", Element, Constraints, Instance;
+    UnconnectedHeight, "Unconnected Height", Length, Constraints, Instance;
+    TopOffset, "Top Offset", Length, Constraints, Instance;
+    RoomBounding, "Room Bounding", YesNo, Constraints, Instance;
+    Structural, "Structural", YesNo, Structural, Instance;
+    Length, "Length", Length, Dimensions, Instance;
+    Area, "Area", Area, Dimensions, Instance;
+    Volume, "Volume", Volume, Dimensions, Instance;
+    Elevation, "Elevation", Length, Constraints, Instance;
+    Name, "Name", Text, IdentityData, Instance;
+    Mark, "Mark", Text, IdentityData, Instance;
+    Comments, "Comments", Text, IdentityData, Instance;
+    Width, "Width", Length, Construction, Type;
+    TypeMark, "Type Mark", Text, IdentityData, Type;
+    TypeComments, "Type Comments", Text, IdentityData, Type;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ParameterId {
+    BuiltIn(BuiltIn),
+    /// A project, shared or family parameter.
+    User(ElementId),
+}
+
+impl From<BuiltIn> for ParameterId {
+    fn from(p: BuiltIn) -> Self {
+        Self::BuiltIn(p)
+    }
+}
+
+impl From<ElementId> for ParameterId {
+    fn from(id: ElementId) -> Self {
+        Self::User(id)
+    }
+}
+
+/// What a user-defined parameter attaches to.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Binding {
+    Categories(BTreeSet<Category>),
+    Family(ElementId),
+}
+
+/// Definition of a user parameter. The data type is fixed once created.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewParameter {
+    pub name: String,
+    pub data_type: DataType,
+    pub group: ParameterGroup,
+    pub scope: ParameterScope,
+    /// Set to make this a shared parameter.
+    pub shared: Option<SharedGuid>,
+}
+
+impl NewParameter {
+    pub fn new(name: &str, data_type: DataType, scope: ParameterScope) -> Self {
+        Self {
+            name: name.into(),
+            data_type,
+            group: ParameterGroup::Other,
+            scope,
+            shared: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UserParameter {
+    pub def: NewParameter,
+    pub binding: Binding,
+    /// Value where none is stored. Always present on family parameters.
+    pub default: Option<Value>,
+    pub formula: Option<Formula>,
+}
+
+impl UserParameter {
+    pub fn source(&self) -> ParameterSource {
+        match (self.def.shared, &self.binding) {
+            (Some(guid), _) => ParameterSource::Shared(guid),
+            (None, Binding::Categories(_)) => ParameterSource::Project,
+            (None, Binding::Family(_)) => ParameterSource::Family,
+        }
+    }
+}
+
+/// A parameter as seen on one element.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parameter {
+    pub id: ParameterId,
+    pub name: String,
+    pub data_type: DataType,
+    pub group: ParameterGroup,
+    pub scope: ParameterScope,
+    pub source: ParameterSource,
+    /// `None` when a project parameter has never been filled in.
+    pub value: Option<Value>,
+    pub read_only: bool,
+}

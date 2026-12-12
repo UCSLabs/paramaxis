@@ -1,0 +1,115 @@
+//! The fixed, built-in classification of elements and its default graphics.
+
+use crate::{ElementId, Error, Result};
+
+/// How a category behaves across views.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CategoryKind {
+    /// 3D; appears in all views.
+    Model,
+    /// Belongs to a single view, or marks a datum.
+    Annotation,
+    AnalyticalModel,
+    Imported,
+}
+
+macro_rules! categories {
+    ($($variant:ident, $name:literal, $kind:ident, $system:literal, $cut:literal, [$($sub:literal),*];)*) => {
+        /// A built-in category. Users cannot add to this list.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum Category { $($variant),* }
+
+        impl Category {
+            pub const ALL: &'static [Category] = &[$(Category::$variant),*];
+
+            pub fn name(self) -> &'static str {
+                match self { $(Self::$variant => $name),* }
+            }
+
+            pub fn kind(self) -> CategoryKind {
+                match self { $(Self::$variant => CategoryKind::$kind),* }
+            }
+
+            /// Whether families of this category are built in rather than loadable.
+            pub fn is_system(self) -> bool {
+                match self { $(Self::$variant => $system),* }
+            }
+
+            /// Whether elements of this category are drawn cut, and so have a cut line weight.
+            pub fn is_cuttable(self) -> bool {
+                match self { $(Self::$variant => $cut),* }
+            }
+
+            /// Subcategories every document starts with.
+            pub fn built_in_subcategories(self) -> &'static [&'static str] {
+                match self { $(Self::$variant => &[$($sub),*]),* }
+            }
+        }
+    };
+}
+
+// variant, name, kind, system families only, cuttable, built-in subcategories
+categories! {
+    Walls, "Walls", Model, true, true, ["Common Edges", "Hidden Lines"];
+    Floors, "Floors", Model, true, true, ["Common Edges", "Hidden Lines"];
+    Roofs, "Roofs", Model, true, true, ["Common Edges", "Hidden Lines"];
+    Ceilings, "Ceilings", Model, true, true, ["Common Edges", "Hidden Lines"];
+    Doors, "Doors", Model, false, true, ["Frame/Mullion", "Glass", "Opening", "Panel"];
+    Windows, "Windows", Model, false, true, ["Frame/Mullion", "Glass", "Opening", "Sill/Head"];
+    Columns, "Columns", Model, false, true, ["Hidden Lines"];
+    Furniture, "Furniture", Model, false, false, ["Hidden Lines"];
+    GenericModels, "Generic Models", Model, false, true, ["Hidden Lines"];
+    Levels, "Levels", Annotation, true, false, [];
+    Grids, "Grids", Annotation, true, false, [];
+    Dimensions, "Dimensions", Annotation, true, false, [];
+    DoorTags, "Door Tags", Annotation, false, false, [];
+    TitleBlocks, "Title Blocks", Annotation, false, false, ["Thin Lines", "Wide Lines"];
+    AnalyticalMembers, "Analytical Members", AnalyticalModel, true, false, [];
+    ImportsInFamilies, "Imports in Families", Imported, true, false, [];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Color {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+/// Default graphics for a category or subcategory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectStyle {
+    /// Line weight number, 1 to 16.
+    pub projection_weight: u8,
+    /// Line weight number when cut. `None` where the category is never cut.
+    pub cut_weight: Option<u8>,
+    pub color: Color,
+    /// Line pattern name.
+    pub pattern: String,
+    pub material: Option<ElementId>,
+}
+
+impl ObjectStyle {
+    pub(crate) fn default_for(category: Category) -> Self {
+        Self {
+            projection_weight: 1,
+            cut_weight: category.is_cuttable().then_some(3),
+            color: Color { r: 0, g: 0, b: 0 },
+            pattern: "Solid".into(),
+            material: None,
+        }
+    }
+
+    pub(crate) fn validate(&self, category: Category) -> Result<()> {
+        let in_range = |w: u8| (1..=16).contains(&w);
+        if !in_range(self.projection_weight) || !self.cut_weight.is_none_or(in_range) {
+            return Err(Error::InvalidValue("line weights run from 1 to 16".into()));
+        }
+        if self.cut_weight.is_some() != category.is_cuttable() {
+            return Err(Error::InvalidValue(format!(
+                "cut line weight does not match whether {} can be cut",
+                category.name()
+            )));
+        }
+        Ok(())
+    }
+}
