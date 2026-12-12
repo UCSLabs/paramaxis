@@ -152,6 +152,28 @@ pub fn walls_on(
     Ok(walls.collect())
 }
 
+/// Where the layers of the walls that a plan cuts through meet each other.
+pub fn layers_on(
+    doc: &Document,
+    shapes: &BTreeMap<ElementId, WallShape>,
+    walls: &[PlanWall],
+    level: ElementId,
+    cut_height: f64,
+) -> Vec<(ElementId, Line2)> {
+    let Ok(bottom) = doc.elevation(level) else {
+        return vec![];
+    };
+    let cut = walls.iter().filter(|w| w.is_cut && !w.is_curtain);
+    let lines = cut.filter_map(|w| {
+        let joints = doc.structure(doc.type_of(w.id).ok()?).ok()?.joints();
+        let shape = shapes.get(&w.id).filter(|_| !joints.is_empty())?;
+        let at = (bottom + cut_height).max(shape.geometry.base_elevation);
+        let lines = shape.lines_at(at, &joints).into_iter();
+        Some(lines.map(|l| (w.id, l)).collect::<Vec<_>>())
+    });
+    lines.flatten().collect()
+}
+
 fn cut_openings(walls: &[PlanWall]) -> impl Iterator<Item = &PlanOpening> {
     walls.iter().flat_map(|w| &w.openings).filter(|o| o.is_cut)
 }

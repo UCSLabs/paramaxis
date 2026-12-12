@@ -55,6 +55,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 44. Categories hidden in elevations, sections and 3D (9.11)
 45. Highlights, keynote lists and load cases where they belong
 46. Concrete and timber member checks to EN 1992-1-1 and EN 1995-1-1 (9.8)
+47. Layers of walls, floors, roofs and ceilings, edited and shown in plans (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -72,7 +73,10 @@ Cloud features are excluded, as in the spec (21).
 - Roofs are by footprint only: no extruded roofs, slope arrows, soffits, fascias
   or gutters. Their eaves are cut upright, and an attached wall meets the roof at
   the height of the wall's middle rather than following it across its thickness.
-- Compound wall types have no layer editor, though the core supports them.
+- Layers show in plans at 1:50 and larger, but not in sections, 3D or sheets at smaller scales,
+  and without hatching. Those of a wall that ends on the side of another stop at its face rather
+  than joining its layers, and layers do not wrap at openings. There are no sweeps, reveals or
+  layers of varying thickness.
 - Elevations always show the whole building from one of four sides, and only
   levels can be edited in them. There are no callouts, and sections cannot jog.
 - Grids are straight, and their bubbles cannot be moved or hidden.

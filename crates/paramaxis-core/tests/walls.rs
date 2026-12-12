@@ -306,3 +306,46 @@ fn wall_structures_need_a_core_and_real_layers() {
     assert!(WallStructure::new(vec![membrane(1.0)], vec![finish(10.0)], vec![]).is_err());
     assert_eq!(layered().width(), 320.0);
 }
+
+#[test]
+fn layers_show_where_they_meet() {
+    let mut p = project();
+    let kind = p.doc.default_wall_type();
+    let finish = |t| Layer::new(LayerFunction::Finish, t);
+    let structure = WallStructure::new(
+        vec![finish(100.0), Layer::new(LayerFunction::Membrane, 0.0)],
+        vec![Layer::new(LayerFunction::Structure, 180.0)],
+        vec![finish(20.0)],
+    )
+    .unwrap();
+    let joints = structure.joints();
+    assert_eq!(joints.len(), 2);
+    p.doc
+        .transact("Layers", |t| t.set_structure(kind, structure))
+        .unwrap();
+    let mut corner = |a: (f64, f64), b: (f64, f64)| {
+        let mut placement = p.placement(WallExtent::Up(3000.0));
+        placement.line = line(a.0, a.1, b.0, b.1);
+        p.wall(&placement)
+    };
+    // Two sides of a room, with their exteriors outwards.
+    let west = corner((0.0, 0.0), (0.0, 4000.0));
+    let north = corner((0.0, 4000.0), (6000.0, 4000.0));
+    let model = BuildingModel::new(&p.doc);
+    let lines = |id| model.walls()[&id].lines_at(1200.0, &joints);
+    let (west, north) = (lines(west), lines(north));
+    assert_eq!((west.len(), north.len()), (2, 2));
+    for (a, b) in west.iter().zip(&north) {
+        let off = (a.end.x - b.start.x).hypot(a.end.y - b.start.y);
+        assert!(off < 1e-6, "layers meet at the corner: {a:?} {b:?}");
+    }
+    // 100 mm in from a face that is 150 mm from the middle.
+    assert!((west[0].start.x - -50.0).abs() < 1e-6, "{:?}", west[0]);
+    assert!((west[1].start.x - 130.0).abs() < 1e-6, "{:?}", west[1]);
+    assert!(
+        model
+            .walls()
+            .values()
+            .all(|w| w.lines_at(9000.0, &joints).is_empty())
+    );
+}

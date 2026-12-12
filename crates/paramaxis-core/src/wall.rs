@@ -15,6 +15,26 @@ pub enum LayerFunction {
     Membrane,
 }
 
+impl LayerFunction {
+    pub const ALL: [Self; 5] = [
+        Self::Structure,
+        Self::Substrate,
+        Self::ThermalAir,
+        Self::Finish,
+        Self::Membrane,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Structure => "Structure",
+            Self::Substrate => "Substrate",
+            Self::ThermalAir => "Thermal/Air",
+            Self::Finish => "Finish",
+            Self::Membrane => "Membrane",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
     pub function: LayerFunction,
@@ -107,6 +127,22 @@ impl WallStructure {
 
     pub fn width(&self) -> f64 {
         thickness(&self.exterior) + thickness(&self.core) + thickness(&self.interior)
+    }
+
+    /// Where one layer meets the next, as shares of the way from the exterior
+    /// to the interior.
+    pub fn joints(&self) -> Vec<f64> {
+        let layers = self.exterior.iter().chain(&self.core).chain(&self.interior);
+        let layers = layers.filter(|l| l.thickness > 0.0);
+        let mut depth = 0.0;
+        let mut joints: Vec<_> = layers
+            .map(|l| {
+                depth += l.thickness;
+                depth / self.width()
+            })
+            .collect();
+        joints.pop();
+        joints
     }
 
     /// Thickness of the only layer, if there is just one.

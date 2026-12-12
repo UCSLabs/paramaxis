@@ -31,7 +31,7 @@ pub use opening_tool::{HoleSettings, HoleTool, OpeningSettings, OpeningTool};
 pub use paramaxis_core::Facing;
 pub use plan::{
     CEILING_CUT, CUT_HEIGHT, PlanLine, PlanOpening, PlanSlab, PlanWall, ceilings_on, components_on,
-    elements_in, lines_on, pick_all, slabs_on, walls_on,
+    elements_in, layers_on, lines_on, pick_all, slabs_on, walls_on,
 };
 pub use run_tool::{RunSettings, RunTool};
 pub use shapes::Shape;

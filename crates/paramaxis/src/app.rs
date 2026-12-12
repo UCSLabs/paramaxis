@@ -29,6 +29,7 @@ use crate::dock::{self, Dock, Panel};
 use crate::elevation::{self, Elevation, Source};
 use crate::family::{self, FamilyEditor};
 use crate::files::{self, Files};
+use crate::layers::{self, Layers};
 use crate::manage::{self, Manage};
 use crate::menu::{self, Filter, Item, Menu};
 use crate::plan::{self, Choice, Plan};
@@ -85,6 +86,7 @@ pub enum Message {
     Dashed(bool),
     Visibility(visibility::Message),
     Manage(manage::Message),
+    Layers(layers::Message),
     Review(review::Message),
     /// Starts placing copies of a group.
     PlaceGroup(ElementId),
@@ -415,6 +417,7 @@ pub struct App {
     filter: Option<Filter>,
     visibility: Option<Visibility>,
     manage: Option<Manage>,
+    layers: Option<Layers>,
     pub review: Review,
     /// The group being changed, and the number of the first element that did
     /// not exist when that began.
@@ -509,6 +512,7 @@ impl App {
             filter: None,
             visibility: None,
             manage: None,
+            layers: None,
             review: Review::new(),
             editing_group: None,
             moments: BTreeMap::new(),
@@ -598,6 +602,7 @@ impl App {
             Message::Filter(message) => self.update_filter(message),
             Message::Visibility(message) => self.update_visibility(message),
             Message::Manage(message) => self.update_manage(message),
+            Message::Layers(message) => self.update_layers(message),
             Message::Review(message) => return self.update_review(message),
             Message::SiteOptions(message) => {
                 if let Some(Tool::Site(tool)) = &mut self.tool {
@@ -711,6 +716,10 @@ impl App {
                 if self.review.page.is_some() {
                     if matches!(key, key::Key::Named(key::Named::Escape)) {
                         self.review.page = None;
+                    }
+                } else if self.layers.is_some() {
+                    if matches!(key, key::Key::Named(key::Named::Escape)) {
+                        self.layers = None;
                     }
                 } else if self.manage.is_some() {
                     if matches!(key, key::Key::Named(key::Named::Escape)) {
@@ -2755,6 +2764,11 @@ impl App {
                 self.apply_drafts();
                 self.attach_tops(on);
             }
+            M::Layers(id) => {
+                // Anything typed in the palette goes first, as it may be a thickness.
+                self.apply_drafts();
+                self.layers = Layers::new(&self.doc, id);
+            }
             M::DuplicateType => {
                 self.apply_drafts();
                 self.duplicate_type();
@@ -3076,6 +3090,38 @@ impl App {
                 self.change("Rename", |t| t.rename(id, name));
             }
         }
+    }
+
+    fn update_layers(&mut self, message: layers::Message) {
+        use layers::Message as M;
+        let Some(mut dialog) = self.layers.take() else {
+            return;
+        };
+        self.notice = None;
+        match message {
+            M::Close => return,
+            M::Ok => match dialog.structure() {
+                Ok(structure) => {
+                    let id = dialog.type_id;
+                    self.change("Layers", |t| t.set_structure(id, structure));
+                    self.refresh_common();
+                    if self.notice.is_none() {
+                        return;
+                    }
+                }
+                Err(error) => self.notice = Some(error.to_string()),
+            },
+            M::AddMaterial => {
+                let name = dialog.material.trim().to_string();
+                self.change("New Material", |t| t.add_material(&name));
+                if self.notice.is_none() {
+                    dialog.material.clear();
+                }
+            }
+            other => dialog.update(other),
+        }
+        dialog.problem = self.notice.clone();
+        self.layers = Some(dialog);
     }
 
     fn update_manage(&mut self, message: manage::Message) {
@@ -3953,6 +3999,11 @@ impl App {
                 self.visibility
                     .as_ref()
                     .map(|v| v.view(&self.doc).map(Message::Visibility)),
+            )
+            .push(
+                self.layers
+                    .as_ref()
+                    .map(|l| l.view(&self.doc).map(Message::Layers)),
             )
             .push(self.manage.as_ref().map(|m| {
                 m.view(&self.doc, self.view.selected.len())
@@ -5499,6 +5550,49 @@ mod tests {
         let again = Document::from_file(&ui.0.doc.to_file()).unwrap();
         let side = Some(source.side());
         assert!(again.hidden_on(side).contains(&Category::Walls));
+    }
+
+    #[test]
+    fn a_wall_type_is_built_from_layers() {
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let walls: BTreeSet<_> = ui.0.model.walls().keys().copied().collect();
+        let first = *walls.first().unwrap();
+        let kind = ui.0.doc.type_of(first).unwrap();
+        ui.0.set_selection(walls);
+        ui.choose("Edit type");
+        ui.choose("Layers…");
+        ui.choose("Insert first");
+        ui.enter("thickness 0", "102.5");
+        assert!(ui.0.layers.is_none(), "{}", ui.0.status());
+        let width = |ui: &Ui| ui.0.doc.structure(kind).unwrap().width();
+        assert_eq!(width(&ui), 302.5);
+        assert_eq!(ui.0.model.walls()[&first].geometry.width, 302.5);
+        // Layers show only in plans that are detailed enough.
+        let view = ui.0.front_plan().unwrap();
+        let lines = |ui: &Ui| {
+            let drawing = ui.0.plans[&view].drawing();
+            let items = drawing.items.iter();
+            items
+                .filter(|i| matches!(i, crate::drawing::Item::Line { .. }))
+                .count()
+        };
+        let before = lines(&ui);
+        ui.0.change("Scale", |t| t.set_view_scale(view, 50));
+        assert_eq!(lines(&ui), before + 4);
+
+        ui.choose("Layers…");
+        ui.enter("new material", "Facing brick");
+        assert!(ui.0.layers.is_some() && ui.0.doc.materials().len() == 1);
+        // A wall needs a core, so this cannot be accepted.
+        ui.0.update_layers(layers::Message::Swap(2));
+        ui.0.update_layers(layers::Message::Ok);
+        let problem = ui.0.layers.as_ref().unwrap().problem.clone().unwrap();
+        assert!(problem.contains("core"), "{problem}");
+        ui.named(key::Named::Escape);
+        assert!(ui.0.layers.is_none());
+        assert_eq!(width(&ui), 302.5);
     }
 
     #[test]

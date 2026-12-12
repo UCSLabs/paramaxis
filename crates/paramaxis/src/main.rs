@@ -10,6 +10,7 @@ mod exchange;
 mod family;
 mod files;
 mod history;
+mod layers;
 mod library;
 mod manage;
 mod menu;

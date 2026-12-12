@@ -15,7 +15,7 @@ use paramaxis_core::{
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, HoleTool, LineKind, LineTool, ModifyTool, OpeningTool, PlanLine,
     PlanOpening, PlanSlab, PlanWall, Pointer, Sketch, Snap, SnapKind, WallTool, can_tag,
-    ceilings_on, components_on, lines_on, pick_all, slabs_on, tag_place, walls_on,
+    ceilings_on, components_on, layers_on, lines_on, pick_all, slabs_on, tag_place, walls_on,
 };
 
 use crate::drawing::{
@@ -164,8 +164,13 @@ impl Transform {
     }
 }
 
+/// Plans at this scale or larger show the layers of walls.
+const LAYERS_FROM: u32 = 50;
+
 pub struct Plan {
     pub walls: Vec<PlanWall>,
+    /// Where the layers of walls meet, at scales large enough to show it.
+    layers: Vec<(ElementId, Line2)>,
     pub slabs: Vec<PlanSlab>,
     pub lines: Vec<PlanLine>,
     drawings: Vec<PlacedDrawing>,
@@ -199,6 +204,7 @@ impl Plan {
     pub fn new(doc: &Document, model: &BuildingModel, view: ElementId) -> Option<Self> {
         let mut plan = Self {
             walls: vec![],
+            layers: vec![],
             slabs: vec![],
             lines: vec![],
             drawings: vec![],
@@ -259,6 +265,7 @@ impl Plan {
                 true
             }
         };
+        self.layers.retain(|(id, _)| shown(*id));
         self.walls.retain_mut(|w| {
             w.openings.retain(|o| shown(o.id));
             shown(w.id)
@@ -305,6 +312,7 @@ impl Plan {
         };
         self.hover(vec![]);
         self.drawing.clear();
+        self.layers.clear();
         if self.kind.is_ceiling() {
             let mut walls =
                 walls_on(doc, model.walls(), level, cut.unwrap_or(CEILING_CUT)).unwrap_or_default();
@@ -319,6 +327,10 @@ impl Plan {
         }
         self.walls =
             walls_on(doc, model.walls(), level, cut.unwrap_or(CUT_HEIGHT)).unwrap_or_default();
+        if self.scale <= LAYERS_FROM {
+            let cut = cut.unwrap_or(CUT_HEIGHT);
+            self.layers = layers_on(doc, model.walls(), &self.walls, level, cut);
+        }
         self.slabs = slabs_on(doc, model, level, cut.unwrap_or(CUT_HEIGHT)).unwrap_or_default();
         let placed = components_on(doc, model, level, cut.unwrap_or(CUT_HEIGHT));
         self.slabs.extend(placed.unwrap_or_default());
@@ -508,6 +520,9 @@ impl Plan {
             for wall in walls() {
                 d.fill(wall.outlines.iter().map(|o| path(o)).collect(), fill);
             }
+        }
+        for (id, layer) in &self.layers {
+            d.line(line(*layer), THIN, self.ink(*id, INK));
         }
         for opening in self.walls.iter().flat_map(|w| &w.openings) {
             if opening.is_cut {
@@ -1740,6 +1755,13 @@ fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
         });
         frame.stroke(&path, stroke(ink, width));
         frame.fill(&path, fill);
+    }
+    for (id, line) in &plan.layers {
+        let points = [line.start, line.end].map(|p| view.to_screen(p, size));
+        if visible(&points) {
+            let ink = stroke(plan.ink(*id, INK), 0.7);
+            frame.stroke(&Path::line(points[0], points[1]), ink);
+        }
     }
     for opening in walls.iter().flat_map(|w| &w.openings) {
         let points = opening.outline().map(|p| view.to_screen(p, size));

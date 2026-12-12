@@ -379,6 +379,61 @@ impl WallShape {
         outlines
     }
 
+    /// Lines along the wall where it is cut at an elevation, each some share of
+    /// the way from its exterior to its interior.
+    pub fn lines_at(&self, elevation: f64, shares: &[f64]) -> Vec<Line2> {
+        let up = elevation - self.geometry.base_elevation;
+        let pieces = self.pieces();
+        let mut lines: Vec<Line2> = vec![];
+        for share in shares {
+            let first = lines.len();
+            for (i, piece) in pieces.iter().enumerate() {
+                let mut ranges = piece.solid.iter();
+                if !ranges.any(|(a, b)| *a <= elevation && elevation < *b) {
+                    continue;
+                }
+                let leans = self.leans(i, pieces.len(), [1, 1]);
+                let ends = [(&piece.near, leans[0]), (&piece.far, leans[1])];
+                let [a, b] = ends.map(|(across, lean)| {
+                    let p = self.share_across(across, *share);
+                    Point2::new(p.x + lean.0 * up, p.y + lean.1 * up)
+                });
+                // As long as it is whole, it is one line.
+                match lines[first..].last_mut() {
+                    Some(last)
+                        if distance(last.end, a) < 1e-6
+                            && !self.geometry.location_line.is_arc() =>
+                    {
+                        last.end = b;
+                    }
+                    _ => lines.push(Line2::new(a, b)),
+                }
+            }
+        }
+        lines
+    }
+
+    /// Where a line so far across the wall meets one of its ends, which may
+    /// have a corner in it.
+    fn share_across(&self, end: &[Point2], share: f64) -> Point2 {
+        let g = &self.geometry;
+        let (first, last) = (end[0], end[end.len() - 1]);
+        let across = match g.location_line.is_arc() {
+            true => sub(last, first),
+            false => sub(g.interior_face.start, g.exterior_face.start),
+        };
+        let depth = |p: Point2| dot(sub(p, first), across) / dot(across, across).max(1e-9);
+        for pair in end.windows(2) {
+            let [a, b] = [depth(pair[0]), depth(pair[1])];
+            if a <= share && share <= b && b > a {
+                let t = (share - a) / (b - a);
+                let by = sub(pair[1], pair[0]);
+                return Point2::new(pair[0].x + by.0 * t, pair[0].y + by.1 * t);
+            }
+        }
+        last
+    }
+
     /// The same for a wall that leans, a piece at a time.
     fn leaning_outlines(&self, elevation: f64) -> Vec<Vec<Point2>> {
         let up = elevation - self.geometry.base_elevation;

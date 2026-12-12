@@ -26,6 +26,8 @@ pub enum Message {
     /// Shows the selected elements' type instead of the elements.
     EditType(ElementId),
     DuplicateType,
+    /// Opens the dialog for what a type is made of.
+    Layers(ElementId),
     EditBoundary(ElementId),
     /// Opens the editor of a family.
     EditFamily(ElementId),
@@ -344,6 +346,10 @@ pub fn type_view<'a>(
             small_button("Duplicate", Message::DuplicateType),
             small_button("Done", Message::Done),
         ]
+        .push(
+            crate::layers::has_layers(doc, type_id)
+                .then(|| small_button("Layers…", Message::Layers(type_id)))
+        )
         .spacing(6),
     ]
     .spacing(4)
