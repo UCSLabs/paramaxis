@@ -31,10 +31,10 @@ tested and committed before the next begins. Section numbers refer to the spec.
 23. Stairs, ramps, railings and curtain walls (9.1)
 24. IFC open and export, and DWG and DXF import and export
 25. MCP server over the transaction layer
+26. Phases, design options, groups and assemblies (2.6, 2.7, 2.10)
 
 ## Next
 
-26. Phases, design options, groups and assemblies (2.6, 2.7, 2.10)
 27. Structure, concrete and steel (9.2–9.4)
 28. Building services (9.5)
 29. Site, analysis and worksharing (9.8–9.10)
@@ -114,3 +114,13 @@ Cloud features are excluded, as in the spec (21).
   cannot show pictures of what it made, sketch families, or edit sheets, views,
   schedules and annotations. It exports IFC but not drawings. It has been driven
   by tests and by hand over its pipes, not yet by an assistant.
+- Phases have the usual seven filters and fixed colours for what they single out,
+  with no way to make others. 3D views, elevations, sections, schedules and IFC show
+  the finished building only, and separation lines, grids and annotation have no phase.
+- Every view shows the same design option: the one being edited, or the primary. A view
+  cannot be set to show another, and an element can be in only one option.
+- Groups hold model elements, not annotation. Finishing an edit rebuilds the other copies,
+  so tags and dimensions on those are lost. A group exists only while it has a copy, and
+  cannot be saved to a file. Arrays do not make groups, as there are no arrays.
+- Assemblies get one plan and one sheet, with no 3D, section or parts-list views, and
+  alike ones are not recognised as the same type. Parts are not built.

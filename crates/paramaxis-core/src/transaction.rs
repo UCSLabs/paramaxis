@@ -304,6 +304,31 @@ impl<'a> Transaction<'a> {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::Template(_)))?;
                 template.name = name.into();
             }
+            Record::Phase(phase) => {
+                self.check_unique(name, Some(id), |r| matches!(r, Record::Phase(_)))?;
+                phase.name = name.into();
+            }
+            Record::OptionSet(set) => {
+                self.check_unique(name, Some(id), |r| matches!(r, Record::OptionSet(_)))?;
+                set.name = name.into();
+            }
+            Record::DesignOption(option) => {
+                let set = option.set;
+                self.check_unique(
+                    name,
+                    Some(id),
+                    |r| matches!(r, Record::DesignOption(o) if o.set == set),
+                )?;
+                option.name = name.into();
+            }
+            Record::GroupKind(current) => {
+                self.check_unique(name, Some(id), |r| matches!(r, Record::GroupKind(_)))?;
+                *current = name.into();
+            }
+            Record::Assembly(assembly) => {
+                self.check_unique(name, Some(id), |r| matches!(r, Record::Assembly(_)))?;
+                assembly.name = name.into();
+            }
             _ => return Err(wrong_kind(id, "element with a name of its own")),
         }
         self.write(id, Some(record));
@@ -434,12 +459,25 @@ impl<'a> Transaction<'a> {
         self.add_to(category, shape)
     }
 
-    pub(crate) fn add_instance(&mut self, type_id: ElementId, shape: Shape) -> ElementId {
+    /// Adds an element to the phase and the option being worked in.
+    fn add_new(&mut self, type_id: ElementId, shape: Shape, values: Values) -> ElementId {
+        let phased = crate::phase::is_phased(&shape);
+        let (created, option) = match phased {
+            true => (self.working_phase(), self.active_option()),
+            false => (None, None),
+        };
         self.add(Record::Instance(Instance {
             type_id,
             shape,
-            values: Values::new(),
+            created,
+            demolished: None,
+            option,
+            values,
         }))
+    }
+
+    pub(crate) fn add_instance(&mut self, type_id: ElementId, shape: Shape) -> ElementId {
+        self.add_new(type_id, shape, Values::new())
     }
 
     /// Adds an element of a built-in family, with its first type.
@@ -449,11 +487,7 @@ impl<'a> Transaction<'a> {
         let type_id = *types
             .first()
             .ok_or(Error::InUse("a built-in family".into()))?;
-        Ok(self.add(Record::Instance(Instance {
-            type_id,
-            shape,
-            values: Values::new(),
-        })))
+        Ok(self.add_new(type_id, shape, Values::new()))
     }
 
     /// The next unused name for an element like `shape`, following on from the
@@ -752,17 +786,17 @@ impl<'a> Transaction<'a> {
             return Err(wrong_kind(type_id, "type that stands by itself"));
         }
         self.check_in_place_is_free(type_id)?;
-        Ok(self.add(Record::Instance(Instance {
+        Ok(self.add_new(
             type_id,
-            shape: Shape::Component(Component {
+            Shape::Component(Component {
                 level,
                 offset,
                 position,
                 rotation: 0.0,
                 mirrored: false,
             }),
-            values: Values::new(),
-        })))
+            Values::new(),
+        ))
     }
 
     /// Sets a door or window into a wall. `along` is how far its middle is
@@ -775,9 +809,9 @@ impl<'a> Transaction<'a> {
         check_finite(p.along, "position")?;
         check_finite(p.sill, "sill height")?;
         let mark = self.next_mark(self.category(p.type_id)?);
-        Ok(self.add(Record::Instance(Instance {
-            type_id: p.type_id,
-            shape: Shape::Opening(Opening {
+        Ok(self.add_new(
+            p.type_id,
+            Shape::Opening(Opening {
                 host: p.host,
                 level: p.level,
                 along: p.along,
@@ -786,8 +820,8 @@ impl<'a> Transaction<'a> {
                 hinge_far: p.hinge_far,
                 size: None,
             }),
-            values: Values::from([(BuiltIn::Mark.into(), Value::Text(mark))]),
-        })))
+            Values::from([(BuiltIn::Mark.into(), Value::Text(mark))]),
+        ))
     }
 
     /// Cuts a plain rectangular opening in a wall. `along` is how far its
@@ -836,17 +870,17 @@ impl<'a> Transaction<'a> {
         check_finite(offset, "offset")?;
         let boundary = boundary.into();
         boundary.check(category)?;
-        Ok(self.add(Record::Instance(Instance {
+        Ok(self.add_new(
             type_id,
-            shape: Shape::Slab(Slab {
+            Shape::Slab(Slab {
                 level,
                 offset,
                 loops: boundary.loops,
                 slopes: boundary.slopes,
                 bulges: boundary.bulges,
             }),
-            values: Values::new(),
-        })))
+            Values::new(),
+        ))
     }
 
     /// Replaces the boundary of a floor, ceiling or roof.
@@ -958,11 +992,7 @@ impl<'a> Transaction<'a> {
             attached: None,
         };
         wall.line = wall.towards_exterior(p.line, p.offset);
-        Ok(self.add(Record::Instance(Instance {
-            type_id: p.wall_type,
-            shape: Shape::Wall(wall),
-            values: Values::new(),
-        })))
+        Ok(self.add_new(p.wall_type, Shape::Wall(wall), Values::new()))
     }
 
     /// Moves a wall's location line.
@@ -1284,6 +1314,15 @@ impl<'a> Transaction<'a> {
             (B::Number, Value::Text(number)) => {
                 check_name(&number)?;
                 self.update_room(target, |r| r.number = number)
+            }
+            (B::PhaseCreated, Value::Element(Some(created))) => {
+                let demolished = self.instance(target)?.demolished;
+                self.set_phases(target, created, demolished)
+            }
+            (B::PhaseDemolished, Value::Element(demolished)) => {
+                let created = self.instance(target)?.created;
+                let created = created.ok_or_else(|| not_applicable(b.name()))?;
+                self.set_phases(target, created, demolished)
             }
             (B::RunWidth, Value::Length(v)) => {
                 check_size(v, "run width")?;

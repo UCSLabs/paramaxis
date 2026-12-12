@@ -498,6 +498,7 @@ impl Document {
         let derived = Derived::new(self, Some(model), false);
         let types: HashSet<_> = self.types_in(schedule.category).into_iter().collect();
         let instances = self.instances().filter(|(_, i)| types.contains(&i.type_id));
+        let instances = instances.filter(|(id, _)| model.includes(self, *id));
         let passes = |id: &ElementId| self.passes(*id, &schedule.filters, &derived);
         let elements: Vec<_> = instances.map(|(id, _)| id).filter(passes).collect();
 
@@ -529,7 +530,7 @@ impl Document {
         });
 
         let mut out = vec![];
-        self.group(schedule, &rows, 0, &derived, &mut out);
+        self.group_rows(schedule, &rows, 0, &derived, &mut out);
         if schedule.grand_total {
             let all: Vec<_> = rows.iter().map(|(_, id)| *id).collect();
             out.push(self.footer(schedule, "Grand total".into(), &all, &derived));
@@ -538,7 +539,7 @@ impl Document {
     }
 
     /// Adds rows that agree on the first `depth` sort keys.
-    fn group(
+    fn group_rows(
         &self,
         schedule: &Schedule,
         rows: &[(Vec<Option<Value>>, ElementId)],
@@ -565,7 +566,7 @@ impl Document {
             if sort.header {
                 out.push(ScheduleRow::Header(title.clone()));
             }
-            self.group(schedule, group, depth + 1, derived, out);
+            self.group_rows(schedule, group, depth + 1, derived, out);
             if sort.footer {
                 let all: Vec<_> = group.iter().map(|(_, id)| *id).collect();
                 out.push(self.footer(schedule, title, &all, derived));

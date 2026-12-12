@@ -6,13 +6,13 @@ use std::time::Instant;
 
 use iced::keyboard::{self, key};
 use iced::widget::{
-    button, checkbox, column, container, mouse_area, pane_grid, pin, row, rule, sensor, space,
-    stack, text,
+    button, checkbox, column, container, mouse_area, pane_grid, pick_list, pin, row, rule, sensor,
+    space, stack, text,
 };
 use iced::{Center, Element, Event, Fill, Point, Subscription, Task, Theme, event, mouse, window};
 use paramaxis_core::{
     BuildingModel, BuiltIn, Category, Document, ElementId, Enclosure, FilterUse, Graphics,
-    LocationLine, Parameter, ParameterId, Result, Value, ViewFilter, ViewKind,
+    LocationLine, Moment, Parameter, ParameterId, Result, Value, ViewFilter, ViewKind,
 };
 use paramaxis_tools::{
     Clicked, ComponentSettings, ComponentTool, DimensionTool, Facing, HoleSettings, HoleTool,
@@ -27,6 +27,7 @@ use crate::dock::{self, Dock, Panel};
 use crate::elevation::{self, Elevation, Source};
 use crate::family::{self, FamilyEditor};
 use crate::files::{self, Files};
+use crate::manage::{self, Manage};
 use crate::menu::{self, Filter, Item, Menu};
 use crate::plan::{self, Choice, Plan};
 use crate::properties::{self, Drafts, ViewDraft};
@@ -75,6 +76,9 @@ pub enum Message {
     Prefer(Prefer),
     TagLeader(bool),
     Visibility(visibility::Message),
+    Manage(manage::Message),
+    /// Starts placing copies of a group.
+    PlaceGroup(ElementId),
     Key(keyboard::Key, keyboard::Modifiers),
     Frame(Instant),
     Captured(window::Screenshot),
@@ -87,15 +91,17 @@ pub enum Tab {
     Rooms,
     Datum,
     Annotate,
+    Manage,
     Share,
 }
 
 impl Tab {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Build,
         Self::Rooms,
         Self::Datum,
         Self::Annotate,
+        Self::Manage,
         Self::Share,
     ];
 
@@ -105,6 +111,7 @@ impl Tab {
             Self::Rooms => "ROOMS",
             Self::Datum => "DATUM",
             Self::Annotate => "ANNOTATE",
+            Self::Manage => "MANAGE",
             Self::Share => "SHARE",
         }
     }
@@ -166,6 +173,18 @@ pub enum Command {
     HideCategory,
     /// Shows what the active plan hides, or stops.
     Reveal,
+    /// Opens the dialogs for phases or design options.
+    Manage(manage::Page),
+    /// Takes down the selection in the phase of the active plan.
+    Demolish,
+    /// Makes the selection a group.
+    Group,
+    /// Starts changing the group selected, or brings its copies into line.
+    EditGroup,
+    Ungroup,
+    /// Makes the selection an assembly, with views of its own.
+    Assemble,
+    Disassemble,
 }
 
 impl Command {
@@ -207,7 +226,8 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 39] = [
+const SHORTCUTS: [(&str, Command); 40] = [
+    ("GP", Command::Group),
     ("WA", Command::Wall),
     ("DR", Command::Opening(Category::Doors)),
     ("WN", Command::Opening(Category::Windows)),
@@ -314,6 +334,13 @@ pub struct App {
     menu: Option<Menu>,
     filter: Option<Filter>,
     visibility: Option<Visibility>,
+    manage: Option<Manage>,
+    /// The group being changed, and the number of the first element that did
+    /// not exist when that began.
+    editing_group: Option<(ElementId, u64)>,
+    /// The building at other moments than when it is finished, for the open
+    /// plans that show one.
+    moments: BTreeMap<Moment, BuildingModel>,
     view_draft: ViewDraft,
     bench: Option<Bench>,
 }
@@ -396,6 +423,9 @@ impl App {
             menu: None,
             filter: None,
             visibility: None,
+            manage: None,
+            editing_group: None,
+            moments: BTreeMap::new(),
             view_draft: ViewDraft::default(),
             bench: bench.then(Bench::new),
             files: Files::new(&doc),
@@ -475,6 +505,14 @@ impl App {
             Message::CloseMenu => self.menu = None,
             Message::Filter(message) => self.update_filter(message),
             Message::Visibility(message) => self.update_visibility(message),
+            Message::Manage(message) => self.update_manage(message),
+            Message::PlaceGroup(kind) => {
+                if !self.blocked_by_sketch() {
+                    self.run(Command::Select);
+                    self.tool = Some(Tool::Group(kind));
+                    self.expect_plan();
+                }
+            }
             Message::View(message) => {
                 self.auto_fit &= matches!(message, viewport::Message::Pick { .. });
                 if let Some((picked, choice)) = self.view.update(message) {
@@ -548,7 +586,12 @@ impl App {
                 if self.files.is_blocking() {
                     return Task::none();
                 }
-                if self.visibility.is_some() {
+                if self.manage.is_some() {
+                    if matches!(key, key::Key::Named(key::Named::Escape)) {
+                        // Unlike Done, this forgets what was typed.
+                        self.manage = None;
+                    }
+                } else if self.visibility.is_some() {
                     if matches!(key, key::Key::Named(key::Named::Escape)) {
                         self.update_visibility(visibility::Message::Close);
                     }
@@ -608,9 +651,15 @@ impl App {
         let open = self.dock.open_plans();
         self.plans.retain(|view, _| open.contains(view));
         for view in open {
-            if !self.plans.contains_key(&view)
-                && let Some(plan) = Plan::new(&self.doc, &self.model, view)
-            {
+            if self.plans.contains_key(&view) {
+                continue;
+            }
+            if let Some(moment) = self.doc.moment_of(view) {
+                let made = || BuildingModel::at(&self.doc, Some(moment));
+                self.moments.entry(moment).or_insert_with(made);
+            }
+            let model = model_in(&self.doc, &self.model, &self.moments, view);
+            if let Some(plan) = Plan::new(&self.doc, model, view) {
                 self.plans.insert(view, plan);
             }
         }
@@ -1055,6 +1104,8 @@ impl App {
         if !matches!(message, plan::Message::Hovered(_)) {
             self.active_sheet = None;
         }
+        // What is drawn in a plan is built in the phase that it shows.
+        self.doc.set_working_phase(self.doc.phase_of(id));
         if let Some(tool) = &mut self.tool {
             tool.set_scheme(scheme);
         }
@@ -1091,8 +1142,8 @@ impl App {
                 plan.set_view(Some(view));
                 self.pointer = Some((id, pointer));
                 if let Tool::Room(tool) = tool {
-                    let mut regions =
-                        free_regions(&self.doc, &self.model, level, scheme).into_iter();
+                    let model = model_in(&self.doc, &self.model, &self.moments, id);
+                    let mut regions = free_regions(&self.doc, model, level, scheme).into_iter();
                     if !regions.any(|r| r.contains(pointer.at)) {
                         self.notice = Some(
                             "There is no free enclosed space there. Look for gaps in the walls."
@@ -1129,7 +1180,8 @@ impl App {
             if let Tool::Room(tool) = tool {
                 let same = tool.region.as_ref().is_some_and(|r| r.contains(pointer.at));
                 if !same {
-                    tool.region = free_regions(&self.doc, &self.model, level, tool.scheme)
+                    let model = model_in(&self.doc, &self.model, &self.moments, view);
+                    tool.region = free_regions(&self.doc, model, level, tool.scheme)
                         .into_iter()
                         .find(|r| r.contains(pointer.at));
                 }
@@ -1488,6 +1540,7 @@ impl App {
                     Some(Tool::Opening(tool)) => {
                         self.opening_settings.insert(tool.category, tool.settings);
                     }
+                    Some(Tool::Group(_)) => {}
                     None => {}
                 }
                 self.choosing = false;
@@ -1568,10 +1621,26 @@ impl App {
                     self.select(None);
                 }
             }
+            Command::Manage(page) => {
+                if !self.blocked_by_sketch() {
+                    self.manage = Some(Manage::new(page));
+                }
+            }
+            Command::Demolish
+            | Command::Group
+            | Command::EditGroup
+            | Command::Ungroup
+            | Command::Assemble
+            | Command::Disassemble => self.organise(command),
             Command::Reveal => {
-                if let Some(plan) = self.active_plan().and_then(|v| self.plans.get_mut(&v)) {
+                if let Some(view) = self.active_plan()
+                    && let Some(plan) = self.plans.get_mut(&view)
+                {
                     plan.reveal = !plan.reveal;
-                    plan.refresh(&self.doc, &self.model);
+                    plan.refresh(
+                        &self.doc,
+                        model_in(&self.doc, &self.model, &self.moments, view),
+                    );
                     let shown = "Hidden things are shown in pink. Type RH again to stop.";
                     self.notice = plan.reveal.then(|| shown.into());
                 }
@@ -1967,14 +2036,18 @@ impl App {
         let dock = &self.dock;
         let plans = self.plans.iter();
         let plans = plans.filter(|(view, _)| dock.is_visible(Panel::Plan(**view)));
-        let levels: BTreeSet<_> = plans
+        // Rooms are of the phase being worked in, so only plans of it count.
+        let phase = self.doc.working_phase();
+        let levels: BTreeMap<_, _> = plans
             .filter(|(_, plan)| !plan.kind.is_ceiling())
-            .map(|(_, plan)| (plan.level(), plan.kind.scheme()))
+            .filter(|(view, _)| self.doc.phase_of(**view) == phase)
+            .map(|(view, plan)| ((plan.level(), plan.kind.scheme()), *view))
             .collect();
         let spaces: Vec<_> = levels
             .into_iter()
-            .flat_map(|(level, scheme)| {
-                let regions = free_regions(&self.doc, &self.model, level, scheme);
+            .flat_map(|((level, scheme), view)| {
+                let model = model_in(&self.doc, &self.model, &self.moments, view);
+                let regions = free_regions(&self.doc, model, level, scheme);
                 regions.into_iter().map(move |r| ((level, scheme), r))
             })
             // Slivers between walls are not rooms.
@@ -2214,6 +2287,17 @@ impl App {
     }
 
     fn choose(&mut self, ids: Vec<ElementId>, choice: Choice) {
+        // A group is picked whole, except while its parts are being changed.
+        let editing = self.editing_group.map(|(group, _)| group);
+        let mut whole = BTreeSet::new();
+        for id in ids {
+            whole.insert(id);
+            let group = self.doc.group_of(id).filter(|g| Some(*g) != editing);
+            if let Some(group) = group.and_then(|g| self.doc.group(g).ok()) {
+                whole.extend(group.members());
+            }
+        }
+        let ids: Vec<_> = whole.into_iter().collect();
         let mut selected = (*self.view.selected).clone();
         match choice {
             Choice::Replace => selected = ids.into_iter().collect(),
@@ -2363,6 +2447,21 @@ impl App {
                 self.change("View Template", |t| t.set_view_template(view, template));
             }
             M::Visibility => self.run(Command::Visibility),
+            M::ViewPhase(view, phase) => {
+                // The last phase stays the last when more are added after it.
+                let phase = Some(phase).filter(|p| self.doc.phases().last() != Some(p));
+                self.change("View Phase", |t| t.set_view_phase(view, phase));
+                self.doc.set_working_phase(self.doc.phase_of(view));
+            }
+            M::ViewPhaseFilter(view, phase_filter) => {
+                if let Ok(settings) = self.doc.view_settings(view) {
+                    let settings = paramaxis_core::ViewSettings {
+                        phase_filter,
+                        ..settings.clone()
+                    };
+                    self.change("Phase Filter", |t| t.set_view_settings(view, settings));
+                }
+            }
             M::SaveTemplate(view) => {
                 let taken = self.doc.templates();
                 let name = format!("{} template", self.doc.name(view).unwrap_or_default());
@@ -2556,6 +2655,18 @@ impl App {
         // Rearranging a sheet changes nothing that is drawn on it.
         let only_sheets = changes.iter().all(|id| self.doc.sheet(*id).is_ok());
         let touched = self.model.update(&self.doc, Some(&changes));
+        let plans = self.plans.keys();
+        let wanted: BTreeSet<_> = plans.filter_map(|v| self.doc.moment_of(*v)).collect();
+        self.moments.retain(|moment, _| wanted.contains(moment));
+        for moment in wanted {
+            match self.moments.get_mut(&moment) {
+                Some(model) => drop(model.update(&self.doc, Some(&changes))),
+                None => {
+                    let model = BuildingModel::at(&self.doc, Some(moment));
+                    self.moments.insert(moment, model);
+                }
+            }
+        }
         if !touched.is_empty() {
             let scene = self.view.scene.updated(&self.model, &touched);
             self.view.scene = Arc::new(scene);
@@ -2565,8 +2676,13 @@ impl App {
         }
         self.dock.close_missing(&self.doc);
         self.plans.retain(|id, _| self.doc.view_kind(*id).is_ok());
-        for plan in self.plans.values_mut() {
-            plan.refresh(&self.doc, &self.model);
+        for (view, plan) in &mut self.plans {
+            let model = model_in(&self.doc, &self.model, &self.moments, *view);
+            plan.refresh(&self.doc, model);
+        }
+        let editing = self.editing_group.map(|(group, _)| group);
+        if editing.is_some_and(|g| self.doc.group(g).is_err()) {
+            self.editing_group = None;
         }
         let (doc, model) = (&self.doc, &self.model);
         self.elevations.retain(|_, e| e.refresh(doc, model));
@@ -2596,6 +2712,183 @@ impl App {
             self.view.selected = Arc::new(left.copied().collect());
         }
         self.refresh_common();
+    }
+
+    /// What new elements become part of.
+    fn place(&self) -> String {
+        let option = self.doc.active_option();
+        let option = option.and_then(|o| self.doc.name(o).ok());
+        option.unwrap_or("Main Model").into()
+    }
+
+    /// Follows up a change of what is being worked on, which is no change to
+    /// the project itself.
+    fn place_changed(&mut self) {
+        self.view.selected = Arc::default();
+        self.model_changed();
+        for plan in self.plans.values_mut() {
+            plan.set_view(None);
+        }
+    }
+
+    fn apply_names(&mut self) {
+        let Some(dialog) = &mut self.manage else {
+            return;
+        };
+        for (id, name) in std::mem::take(&mut dialog.names) {
+            let name = name.trim();
+            if !name.is_empty() && self.doc.name(id).is_ok_and(|n| n != name) {
+                self.change("Rename", |t| t.rename(id, name));
+            }
+        }
+    }
+
+    fn update_manage(&mut self, message: manage::Message) {
+        use manage::Message as M;
+        self.notice = None;
+        if let M::Typed(id, name) = message {
+            if let Some(dialog) = &mut self.manage {
+                dialog.names.insert(id, name);
+            }
+            return;
+        }
+        // What was typed goes first, as a button may depend on it.
+        self.apply_names();
+        match message {
+            M::Typed(..) | M::Submitted => {}
+            M::AddPhase(after) => {
+                let name = self.free_name("Phase", &self.doc.phases());
+                self.change("New Phase", |t| t.create_phase(&name, after));
+            }
+            M::Combine(phase, into) => {
+                self.change("Combine Phases", |t| t.combine_phases(phase, into));
+            }
+            M::AddSet => {
+                let name = self.free_name("Option Set", &self.doc.option_sets());
+                self.change("New Option Set", |t| t.create_option_set(&name));
+            }
+            M::AddOption(set) => self.change("New Option", |t| t.create_option(set)),
+            M::DuplicateOption(option) => {
+                self.change("Duplicate Option", |t| t.duplicate_option(option));
+            }
+            M::MakePrimary(option) => self.change("Make Primary", |t| t.make_primary(option)),
+            M::Edit(option) => {
+                self.doc.set_active_option(option);
+                self.place_changed();
+            }
+            M::Assign(option) => {
+                let selected = self.view.selected.clone();
+                self.change("Design Option", |t| t.assign_option(&selected, option));
+            }
+            M::Accept(set) => self.change("Accept Primary", |t| t.accept_primary(set)),
+            M::Delete(id) => self.change("Delete Option", |t| t.delete(id)),
+            M::Close => self.manage = None,
+        }
+    }
+
+    /// Runs the commands for phases, groups and assemblies.
+    fn organise(&mut self, command: Command) {
+        if self.blocked_by_sketch() {
+            return;
+        }
+        let selected = self.view.selected.clone();
+        // Doors and windows come along with their walls.
+        let alone: BTreeSet<_> = selected
+            .iter()
+            .copied()
+            .filter(|id| !self.doc.host_of(*id).is_ok_and(|h| selected.contains(&h)))
+            .collect();
+        let groups: BTreeSet<_> = selected
+            .iter()
+            .filter_map(|i| self.doc.group_of(*i))
+            .collect();
+        match command {
+            Command::Demolish => {
+                let view = self.active_plan();
+                let phase = view.and_then(|v| self.doc.phase_of(v));
+                let Some(phase) = phase.or(self.doc.working_phase()) else {
+                    return;
+                };
+                self.change("Demolish", |t| {
+                    alone.iter().try_for_each(|id| {
+                        let created = t.parameter(*id, BuiltIn::PhaseCreated)?.value;
+                        match created {
+                            Some(Value::Element(Some(created))) => {
+                                t.set_phases(*id, created, Some(phase))
+                            }
+                            _ => Ok(()),
+                        }
+                    })
+                });
+            }
+            Command::Group => {
+                let name = self.free_name("Group", &self.doc.group_kinds());
+                self.change("Create Group", |t| t.create_group(&name, &alone));
+                if self.notice.is_none() {
+                    self.notice = Some(format!("Made {name}. Place more from the list."));
+                }
+            }
+            Command::EditGroup => match self.editing_group.take() {
+                Some((group, first)) => self.finish_group(group, first),
+                None => match groups.first() {
+                    Some(group) if groups.len() == 1 => {
+                        self.editing_group = Some((*group, self.doc.next_number()));
+                        self.select(None);
+                        self.notice = Some(
+                            "Change the group, then press Finish group. What you add joins it."
+                                .into(),
+                        );
+                    }
+                    _ => self.notice = Some("Select one group to edit.".into()),
+                },
+            },
+            Command::Ungroup => {
+                self.editing_group = None;
+                self.change("Ungroup", |t| groups.iter().try_for_each(|g| t.ungroup(*g)));
+            }
+            Command::Assemble => {
+                let name = self.free_name("Assembly", &self.doc.assemblies());
+                let mut made = None;
+                self.change("Create Assembly", |t| {
+                    let assembly = t.create_assembly(&name, &alone)?;
+                    made = Some(t.create_assembly_views(assembly)?);
+                    Ok(())
+                });
+                if let Some((_, sheet)) = made {
+                    self.dock.open(Panel::Sheet(sheet));
+                    self.active_sheet = Some(sheet);
+                    self.sync_views();
+                }
+            }
+            Command::Disassemble => {
+                let found = selected.iter().filter_map(|id| self.doc.assembly_of(*id));
+                let found: BTreeSet<_> = found.collect();
+                self.change("Disassemble", |t| {
+                    found.iter().try_for_each(|a| t.disassemble(*a))
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Brings the other copies of a group into line with one that was
+    /// changed. Anything made since `first` becomes part of it.
+    fn finish_group(&mut self, group: ElementId, first: u64) {
+        let mut others = 0;
+        self.change("Edit Group", |t| {
+            let mut members = t.group(group)?.members().clone();
+            members.extend(t.loose_since(first));
+            t.set_group_members(group, &members)?;
+            others = t.finish_group(group)?;
+            Ok(())
+        });
+        if self.notice.is_none() {
+            self.notice = Some(match others {
+                0 => "Finished. There are no other copies.".into(),
+                1 => "Finished, and changed the other copy to match.".into(),
+                n => format!("Finished, and changed {n} other copies to match."),
+            });
+        }
     }
 
     fn fit_scene(&mut self) {
@@ -2793,6 +3086,48 @@ impl App {
                     .into(),
                     line("Section", LineKind::Section),
                 ],
+                Tab::Manage => {
+                    let any = !self.view.selected.is_empty();
+                    let run =
+                        |label, command| tool(label, false, Some(Message::Run(command))).into();
+                    let on_selection = |label, command| {
+                        tool(label, false, any.then_some(Message::Run(command))).into()
+                    };
+                    let editing = self.editing_group.is_some();
+                    let kinds = self.doc.group_kinds().into_iter();
+                    let kinds: Vec<_> = kinds
+                        .map(|id| properties::Choice {
+                            id: Some(id),
+                            name: self.doc.name(id).unwrap_or_default().into(),
+                        })
+                        .collect();
+                    let place = pick_list(kinds, None::<properties::Choice>, |c| {
+                        Message::PlaceGroup(c.id.expect("a group always has an id"))
+                    })
+                    .placeholder("Place group…")
+                    .text_size(12)
+                    .padding([4, 8]);
+                    vec![
+                        run("Phases…", Command::Manage(manage::Page::Phases)),
+                        on_selection("Demolish", Command::Demolish),
+                        run("Design options…", Command::Manage(manage::Page::Options)),
+                        on_selection("Group", Command::Group),
+                        place.into(),
+                        tool(
+                            if editing {
+                                "Finish group"
+                            } else {
+                                "Edit group"
+                            },
+                            editing,
+                            (editing || any).then_some(Message::Run(Command::EditGroup)),
+                        )
+                        .into(),
+                        on_selection("Ungroup", Command::Ungroup),
+                        on_selection("Assembly", Command::Assemble),
+                        on_selection("Disassemble", Command::Disassemble),
+                    ]
+                }
                 Tab::Share => vec![exchange::tools(|label, message| {
                     tool(label, false, Some(Message::Exchange(message))).into()
                 })],
@@ -2891,6 +3226,12 @@ impl App {
         let status = row![text(self.status()).size(12), space().width(Fill)]
             .push(chosen)
             .push(text(format!("{} walls", self.model.walls().len())).size(12))
+            .push(
+                button(text(self.place()).size(12))
+                    .padding([0, 6])
+                    .style(button::subtle)
+                    .on_press(Message::Run(Command::Manage(manage::Page::Options))),
+            )
             .spacing(16)
             .padding([4, 10]);
         let page = column![
@@ -2912,6 +3253,10 @@ impl App {
                     .as_ref()
                     .map(|v| v.view(&self.doc).map(Message::Visibility)),
             )
+            .push(self.manage.as_ref().map(|m| {
+                m.view(&self.doc, self.view.selected.len())
+                    .map(Message::Manage)
+            }))
             .push(self.files.overlay().map(|o| o.map(Message::File)))
             .into()
     }
@@ -3086,6 +3431,18 @@ fn new_filter(doc: &Document, category: Category) -> ViewFilter {
         category,
         rules: vec![],
     }
+}
+
+/// The building as a plan shows it, which is when it is finished unless the
+/// plan is of another phase or of demolition.
+fn model_in<'a>(
+    doc: &Document,
+    finished: &'a BuildingModel,
+    moments: &'a BTreeMap<Moment, BuildingModel>,
+    view: ElementId,
+) -> &'a BuildingModel {
+    let other = doc.moment_of(view).and_then(|m| moments.get(&m));
+    other.unwrap_or(finished)
 }
 
 /// Enclosed spaces on a level that no room has yet.
@@ -4353,6 +4710,170 @@ mod tests {
         let groups = ui.0.doc.color_groups(view, &ui.0.model);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].0, Some(Value::Text("Area".into())));
+    }
+
+    #[test]
+    fn a_plan_can_show_another_phase() {
+        let (mut ui, [a, b]) = room();
+        let view = *ui.0.plans.keys().next().unwrap();
+        let [existing, new] = ui.0.doc.phases()[..] else {
+            panic!()
+        };
+        ui.act(|s| drop(s.click("MANAGE").unwrap()));
+        let middle = (a.y + b.y) / 2.0;
+        // A wall that was there before, taken down now.
+        ui.click(Point::new(b.x, middle));
+        let wall = *ui.0.view.selected.first().unwrap();
+        let mut set = |parameter: BuiltIn, phase| {
+            let value = Value::Element(Some(phase));
+            let message = properties::Message::Chose(parameter.into(), value);
+            let _ = ui.0.update(Message::Properties(message));
+        };
+        set(BuiltIn::PhaseCreated, existing);
+        ui.act(|s| drop(s.click("Demolish").unwrap()));
+        let value = |ui: &Ui, p| ui.0.doc.parameter(wall, p).unwrap().value.unwrap();
+        assert_eq!(
+            value(&ui, BuiltIn::PhaseDemolished),
+            Value::Element(Some(new))
+        );
+        // It is gone in 3D and when finished, but the plan still shows it.
+        assert_eq!(ui.0.model.walls().len(), 3);
+        assert_eq!(ui.0.moments.len(), 1);
+        assert!(ui.0.plans[&view].shows(wall));
+
+        ui.named(key::Named::Escape);
+        ui.act(|s| drop(s.find("Phase filter").unwrap()));
+        let filter = paramaxis_core::PhaseFilter::ShowComplete;
+        let message = properties::Message::ViewPhaseFilter(view, filter);
+        let _ = ui.0.update(Message::Properties(message));
+        assert!(!ui.0.plans[&view].shows(wall) && ui.0.moments.is_empty());
+
+        // Before the work there was only that one wall, and what is drawn in
+        // a plan of then is of then.
+        let message = properties::Message::ViewPhase(view, existing);
+        let _ = ui.0.update(Message::Properties(message));
+        assert_eq!(ui.0.plans[&view].walls.len(), 1);
+        ui.type_keys("wa");
+        ui.act(|s| drop(s.click("Line").unwrap()));
+        ui.click(Point::new(700.0, 300.0));
+        ui.click(Point::new(800.0, 300.0));
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        assert_eq!(ui.0.plans[&view].walls.len(), 2);
+        let drawn = *ui.0.model.walls().keys().next_back().unwrap();
+        let made = ui.0.doc.parameter(drawn, BuiltIn::PhaseCreated).unwrap();
+        assert_eq!(made.value, Some(Value::Element(Some(existing))));
+    }
+
+    #[test]
+    fn phases_and_options_have_dialogs() {
+        let (mut ui, [a, b]) = room();
+        ui.act(|s| drop(s.click("MANAGE").unwrap()));
+        ui.act(|s| drop(s.click("Phases…").unwrap()));
+        ui.act(|s| drop(s.click("Add before all").unwrap()));
+        assert_eq!(ui.0.doc.phases().len(), 3);
+        let first = ui.0.doc.phases()[0];
+        let _ = ui.0.update(Message::Manage(manage::Message::Typed(
+            first,
+            "Survey".into(),
+        )));
+        ui.named(key::Named::Escape);
+        assert!(ui.0.manage.is_none());
+        assert_eq!(
+            ui.0.doc.name(first),
+            Ok("Phase"),
+            "Esc leaves the name as it was"
+        );
+
+        ui.act(|s| drop(s.click("Main Model").unwrap()));
+        ui.act(|s| drop(s.click("New option set").unwrap()));
+        let set = ui.0.doc.option_sets()[0];
+        ui.act(|s| drop(s.click("Add option").unwrap()));
+        let [one, two] = ui.0.doc.options_in(set)[..] else {
+            panic!()
+        };
+        // Draw a wall in each, of which one shows at a time.
+        let x = (a.x + b.x) / 2.0;
+        for (option, x) in [(one, x - 20.0), (two, x + 20.0)] {
+            let _ =
+                ui.0.update(Message::Manage(manage::Message::Edit(Some(option))));
+            let _ = ui.0.update(Message::Manage(manage::Message::Close));
+            let view = *ui.0.plans.keys().next().unwrap();
+            let fitted = ui.0.plans[&view].walls.len();
+            assert_eq!(fitted, 4);
+            ui.type_keys("wa");
+            ui.act(|s| drop(s.click("Line").unwrap()));
+            ui.click(Point::new(x, 420.0));
+            ui.click(Point::new(x, 500.0));
+            ui.named(key::Named::Escape);
+            ui.named(key::Named::Escape);
+            assert_eq!(ui.0.doc.elements_in(option).len(), 1, "{}", ui.0.status());
+            assert_eq!(ui.0.model.walls().len(), 5);
+        }
+        ui.centre_of("Option 2");
+        let _ = ui.0.update(Message::Manage(manage::Message::Edit(None)));
+        let shown = |ui: &Ui, option| {
+            let elements = ui.0.doc.elements_in(option);
+            elements
+                .iter()
+                .all(|id| ui.0.model.walls().contains_key(id))
+        };
+        assert!(shown(&ui, one) && !shown(&ui, two));
+        let _ =
+            ui.0.update(Message::Manage(manage::Message::MakePrimary(two)));
+        assert!(shown(&ui, two) && !shown(&ui, one));
+        let _ = ui.0.update(Message::Manage(manage::Message::Accept(set)));
+        assert_eq!(ui.0.model.walls().len(), 5);
+        assert!(ui.0.doc.option_sets().is_empty());
+    }
+
+    #[test]
+    fn groups_are_picked_whole_and_kept_alike() {
+        let (mut ui, [a, b]) = room();
+        let middle = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        ui.drag(
+            Point::new(a.x - 20.0, a.y - 20.0),
+            Point::new(b.x + 20.0, b.y + 20.0),
+            keyboard::Modifiers::empty(),
+        );
+        ui.type_keys("gp");
+        let kind = ui.0.doc.group_kinds()[0];
+        ui.named(key::Named::Escape);
+        ui.click(Point::new(middle.x, a.y));
+        assert_eq!(ui.selected(), 4, "one part picks the whole group");
+        ui.centre_of("Walls (4), in group Group");
+
+        ui.act(|s| drop(s.click("MANAGE").unwrap()));
+        let _ = ui.0.update(Message::PlaceGroup(kind));
+        ui.click(Point::new(middle.x, b.y + 150.0));
+        ui.named(key::Named::Escape);
+        assert_eq!(ui.walls().len(), 8);
+
+        // Split one in two, and the other is as well.
+        ui.named(key::Named::Escape);
+        ui.click(Point::new(middle.x, a.y));
+        ui.act(|s| drop(s.click("Edit group").unwrap()));
+        ui.click(Point::new(middle.x, a.y));
+        assert_eq!(ui.selected(), 1, "its parts can be picked now");
+        ui.named(key::Named::Escape);
+        ui.type_keys("wa");
+        ui.act(|s| drop(s.click("Line").unwrap()));
+        ui.click(Point::new(middle.x, a.y));
+        ui.click(Point::new(middle.x, b.y));
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        assert_eq!(ui.walls().len(), 9);
+        ui.act(|s| drop(s.click("Finish group").unwrap()));
+        assert!(ui.0.status().contains("other copy"), "{}", ui.0.status());
+        assert_eq!(ui.walls().len(), 10);
+        let _ = ui.0.update(Message::History(history::Message::Undo(1)));
+        assert_eq!(ui.walls().len(), 9);
+
+        ui.click(Point::new(a.x, middle.y));
+        ui.act(|s| drop(s.click("Assembly").unwrap()));
+        let assembly = ui.0.doc.assemblies()[0];
+        assert!(ui.0.doc.assembly(assembly).unwrap().members().len() >= 4);
+        assert_eq!(ui.0.doc.sheets().len(), 1);
     }
 
     /// An L of two lines and some writing, as a CAD program might have saved it.

@@ -14,10 +14,13 @@ mod family;
 mod file;
 mod formula;
 mod geometry;
+mod group;
 mod import;
 mod joins;
 mod model;
+mod option;
 mod parameter;
+mod phase;
 mod regions;
 mod roof;
 mod schedule;
@@ -38,13 +41,16 @@ pub use error::{Error, Result};
 pub use family::{ComponentShape, Prism, Solid, SolidShape};
 pub use file::FORMAT_VERSION;
 pub use geometry::{Line2, Point2};
+pub use group::{Assembly, Group};
 pub use import::{ImportedDrawing, ImportedPath, ImportedText, PlacedDrawing};
 pub use joins::{BuildingModel, RoomShape, RoomSpace, TopSlope, WallOpening, WallPiece, WallShape};
 pub use model::{Design, ElementId, FamilyKind, ViewKind};
+pub use option::{DesignOption, OptionSet};
 pub use parameter::{
     BuiltIn, DataType, NewParameter, Parameter, ParameterGroup, ParameterId, ParameterScope,
     ParameterSource, SharedGuid, Value,
 };
+pub use phase::{Moment, Phase, PhaseFilter, PhaseStatus};
 pub use regions::Enclosure;
 pub use roof::RoofFace;
 pub use schedule::{

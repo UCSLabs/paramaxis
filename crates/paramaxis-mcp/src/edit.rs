@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use paramaxis_core::{
     Boundary, BuildingModel, BuiltIn, Category, DataType, ElementId, Error, Layer, LayerFunction,
-    Line2, Loop, OpeningPlacement, Point2, TopConstraint, Transaction, Transform, Value,
-    WallExtent, WallPlacement, WallStructure, starter,
+    Line2, Loop, OpeningPlacement, ParameterGroup, Point2, TopConstraint, Transaction, Transform,
+    Value, WallExtent, WallPlacement, WallStructure, starter,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -309,6 +309,34 @@ const OPERATIONS: &[Operation] = &[
         name: "delete",
         about: "Deletes elements, and whatever cannot exist without them, such as the doors in a wall.",
         required: &[("ids", Ids, "")],
+        optional: &[],
+    },
+    Operation {
+        name: "create_phase",
+        about: "Adds a phase of the work. New elements are built in the last phase; to change \
+                that, or to demolish something, set the parameters Phase Created and Phase \
+                Demolished to a phase's name or number.",
+        required: &[("name", Text, "")],
+        optional: &[(
+            "after",
+            Id,
+            "The phase it comes after. First of all if left out.",
+        )],
+    },
+    Operation {
+        name: "create_group",
+        about: "Makes elements a group that can be placed again. What it makes is the group.",
+        required: &[("name", Text, ""), ("ids", Ids, "")],
+        optional: &[],
+    },
+    Operation {
+        name: "place_group",
+        about: "Places another copy of a group.",
+        required: &[
+            ("group", Id, "Any copy of it."),
+            LEVEL,
+            ("at", Point, "Where the middle goes."),
+        ],
         optional: &[],
     },
     Operation {
@@ -722,6 +750,19 @@ fn run(
             }
             Ok(vec![])
         }
+        "create_phase" => {
+            let after = match a.get("after") {
+                Some(_) => Some(phase(t, names, a, "after")?),
+                None => None,
+            };
+            one(t.create_phase(a.text("name")?, after)?)
+        }
+        "create_group" => one(t.create_group(a.text("name")?, &set(t, names, a)?)?),
+        "place_group" => {
+            let kind = t.group(a.id(t, names, "group")?)?.kind;
+            let level = a.level(t, names, "level")?;
+            one(t.place_group(kind, level, a.point("at")?)?)
+        }
         "set_project_information" => {
             let mut info = t.project();
             for (key, field) in [
@@ -740,6 +781,29 @@ fn run(
         }
         _ => Err("there is no such operation".into()),
     }
+}
+
+/// A phase, by its name or number.
+fn phase(
+    t: &Transaction<'_>,
+    names: &Names,
+    a: &Args<'_>,
+    key: &str,
+) -> Result<ElementId, Problem> {
+    let Some(name) = a.need(key)?.as_str().filter(|n| !n.starts_with('$')) else {
+        let id = a.id(t, names, key)?;
+        t.phase(id)?;
+        return Ok(id);
+    };
+    let phases = t.phases();
+    let named = |p: &&ElementId| t.name(**p).is_ok_and(|n| n.eq_ignore_ascii_case(name));
+    phases.iter().find(named).copied().ok_or_else(|| {
+        let names: Vec<_> = phases.iter().filter_map(|p| t.name(*p).ok()).collect();
+        Problem(format!(
+            "there is no phase {name:?}. There are: {}",
+            names.join(", ")
+        ))
+    })
 }
 
 fn set(t: &Transaction<'_>, names: &Names, a: &Args<'_>) -> Result<BTreeSet<ElementId>, Problem> {
@@ -933,11 +997,9 @@ fn set_parameter(
     };
     let element = || match given {
         None => Ok(None),
-        Some(_) if found.data_type == DataType::Element => {
-            let level = a.level(t, names, "value");
-            level.or_else(|_| a.id(t, names, "value")).map(Some)
-        }
-        Some(_) => a.id(t, names, "value").map(Some),
+        Some(_) if found.group == ParameterGroup::Phasing => phase(t, names, a, "value").map(Some),
+        Some(_) if found.data_type == DataType::Element => Ok(Some(a.level(t, names, "value")?)),
+        Some(_) => Ok(Some(a.id(t, names, "value")?)),
     };
     let value = match found.data_type {
         DataType::Length => Value::Length(number()?),

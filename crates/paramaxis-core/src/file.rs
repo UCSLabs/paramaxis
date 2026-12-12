@@ -24,8 +24,9 @@ use crate::{
 /// shafts and ceiling plans, 10 curved walls and edges, 11 area plans and
 /// colour fills, 12 dimensions, tags and text, 13 view templates and
 /// filters, 14 sheets, 15 families made of parts, 16 stairs, railings and
-/// curtain walls, and 17 imported drawings. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 17;
+/// curtain walls, 17 imported drawings, and 18 phases, design
+/// options, groups and assemblies. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 18;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -111,6 +112,7 @@ impl Document {
 
         doc.add_missing_styles();
         doc.add_missing_families();
+        doc.add_missing_phases();
         doc.find_system_families()?;
         doc.check_records().or_else(bad)?;
         doc.transact("Open", |t| {
@@ -244,6 +246,20 @@ impl Document {
                 Record::Instance(i) => {
                     let kind = self.type_record(i.type_id)?;
                     let system = self.family_kind(kind.family)? == FamilyKind::System;
+                    let order = |p: ElementId| self.phase(p).map(|p| p.order);
+                    let created = i.created.map(order).transpose()?;
+                    let demolished = i.demolished.map(order).transpose()?;
+                    let phased = crate::phase::is_phased(&i.shape);
+                    i.option
+                        .map_or(Ok(()), |o| self.design_option(o).map(|_| ()))?;
+                    if created.is_some() != phased
+                        || demolished.is_some() && demolished < created
+                        || i.option.is_some() && !phased
+                    {
+                        return bad(format!(
+                            "element {id} has phases or options that make no sense"
+                        ));
+                    }
                     let fits = match &i.shape {
                         Shape::Level(level) => {
                             unique("level".into(), &level.name)?;
@@ -409,6 +425,8 @@ impl Document {
                 Record::View(view) => {
                     self.level(view.kind.level())?;
                     view.settings.check(self)?;
+                    view.phase.map_or(Ok(()), |p| self.phase(p).map(|_| ()))?;
+                    view.only.map_or(Ok(()), |a| self.assembly(a).map(|_| ()))?;
                     if let Some(template) = view.template {
                         self.template(template)?;
                     }
@@ -429,6 +447,36 @@ impl Document {
                     unique("sheet".into(), &sheet.number)?;
                 }
                 Record::Project(_) => {}
+                Record::Phase(phase) => {
+                    phase.check()?;
+                    unique("phase".into(), &phase.name)?;
+                    unique("phase order".into(), &phase.order.to_string())?;
+                }
+                Record::OptionSet(set) => {
+                    set.check(id, self)?;
+                    unique("option set".into(), &set.name)?;
+                }
+                Record::DesignOption(option) => {
+                    option.check(self)?;
+                    unique(format!("option {}", option.set), &option.name)?;
+                }
+                Record::GroupKind(name) => unique("group".into(), name)?,
+                Record::Group(group) => {
+                    if !matches!(self.record(group.kind)?, Record::GroupKind(_)) {
+                        return bad(format!("group {id} is not of any kind"));
+                    }
+                    self.level(group.level)?;
+                    check_points(&[group.position])?;
+                    if !group.rotation.is_finite() || group.members().is_empty() {
+                        return bad(format!("group {id} has the wrong contents"));
+                    }
+                    self.check_members(id, group.members())?;
+                }
+                Record::Assembly(assembly) => {
+                    assembly.check()?;
+                    self.check_members(id, assembly.members())?;
+                    unique("assembly".into(), &assembly.name)?;
+                }
                 Record::Template(template) => {
                     template.settings.check(self)?;
                     unique("view template".into(), &template.name)?;

@@ -64,6 +64,15 @@ pub struct Document {
     pub(crate) wall_family: ElementId,
     pub(crate) wall_type: ElementId,
     pub(crate) level_type: ElementId,
+    pub(crate) working: Working,
+}
+
+/// Where new elements go. It is how the project is being worked on, rather
+/// than part of it.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Working {
+    pub phase: Option<ElementId>,
+    pub option: Option<ElementId>,
 }
 
 impl Default for Document {
@@ -86,6 +95,7 @@ impl Document {
             wall_family: ElementId(0),
             wall_type: ElementId(0),
             level_type: ElementId(0),
+            working: Working::default(),
         };
         doc.add_missing_styles();
         let system = |name: &str, category| {
@@ -118,6 +128,7 @@ impl Document {
         let level_family = doc.seed(system("Level", Category::Levels));
         doc.level_type = doc.seed(system_type(level_family, "Level", None));
         doc.add_missing_families();
+        doc.add_missing_phases();
         doc
     }
 
@@ -125,6 +136,11 @@ impl Document {
     pub fn element(&self, number: u64) -> Option<ElementId> {
         let id = ElementId(number);
         self.records.contains_key(&id).then_some(id)
+    }
+
+    /// The number that the next element will have.
+    pub fn next_number(&self) -> u64 {
+        self.next_id
     }
 
     /// Adds default graphics for any category or subcategory without them,
@@ -261,7 +277,7 @@ impl Document {
         })
     }
 
-    fn seed(&mut self, record: Record) -> ElementId {
+    pub(crate) fn seed(&mut self, record: Record) -> ElementId {
         let id = self.allocate();
         self.records.insert(id, Arc::new(record));
         id
@@ -585,6 +601,12 @@ impl Document {
                 .shape
                 .name()
                 .ok_or_else(|| wrong_kind(id, "named element")),
+            Record::Phase(phase) => Ok(&phase.name),
+            Record::OptionSet(set) => Ok(&set.name),
+            Record::DesignOption(option) => Ok(&option.name),
+            Record::GroupKind(name) => Ok(name),
+            Record::Group(group) => self.name(group.kind),
+            Record::Assembly(assembly) => Ok(&assembly.name),
             Record::Style(_) | Record::Project(_) => Err(wrong_kind(id, "named element")),
         }
     }
@@ -983,6 +1005,21 @@ impl Document {
         }
     }
 
+    /// The level that an element stands on.
+    pub(crate) fn base_level(&self, id: ElementId) -> Option<ElementId> {
+        match &self.instance(id).ok()?.shape {
+            Shape::Wall(w) => Some(w.base_level),
+            Shape::Component(c) => Some(c.level),
+            Shape::Opening(o) => Some(o.level),
+            Shape::Slab(s) => Some(s.level),
+            Shape::Shaft(s) => Some(s.level),
+            Shape::Stair(s) => Some(s.level),
+            Shape::Railing(r) => Some(r.level),
+            Shape::Room(r) => Some(r.level),
+            _ => None,
+        }
+    }
+
     pub(crate) fn wall_height(&self, wall: &Wall) -> Result<f64> {
         self.height_to(wall.base_level, wall.base_offset, wall.top)
     }
@@ -1265,6 +1302,7 @@ impl Document {
                 Department,
                 Occupancy,
                 Comments,
+                PhaseCreated,
             ],
             Category::Walls => &[
                 LocationLine,
@@ -1280,6 +1318,8 @@ impl Document {
                 Volume,
                 Mark,
                 Comments,
+                PhaseCreated,
+                PhaseDemolished,
             ],
             Category::Stairs => &[
                 BaseConstraint,
@@ -1293,6 +1333,8 @@ impl Document {
                 HasRailings,
                 Mark,
                 Comments,
+                PhaseCreated,
+                PhaseDemolished,
             ],
             Category::Ramps => &[
                 BaseConstraint,
@@ -1304,8 +1346,18 @@ impl Document {
                 HasRailings,
                 Mark,
                 Comments,
+                PhaseCreated,
+                PhaseDemolished,
             ],
-            Category::Railings => &[BaseConstraint, BaseOffset, RailHeight, Mark, Comments],
+            Category::Railings => &[
+                BaseConstraint,
+                BaseOffset,
+                RailHeight,
+                Mark,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
             Category::Shafts => &[
                 BaseConstraint,
                 BaseOffset,
@@ -1314,8 +1366,18 @@ impl Document {
                 TopOffset,
                 Perimeter,
                 Comments,
+                PhaseCreated,
+                PhaseDemolished,
             ],
-            Category::Doors | Category::Windows => &[Level, SillHeight, HeadHeight, Mark, Comments],
+            Category::Doors | Category::Windows => &[
+                Level,
+                SillHeight,
+                HeadHeight,
+                Mark,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
             Category::WallOpenings => &[
                 Level,
                 SillHeight,
@@ -1324,11 +1386,29 @@ impl Document {
                 OpeningHeight,
                 Mark,
                 Comments,
+                PhaseCreated,
+                PhaseDemolished,
             ],
-            Category::Floors | Category::Roofs | Category::Ceilings => {
-                &[Level, HeightOffset, Perimeter, Area, Volume, Mark, Comments]
-            }
-            _ => &[BaseConstraint, BaseOffset, Rotation, Mark, Comments],
+            Category::Floors | Category::Roofs | Category::Ceilings => &[
+                Level,
+                HeightOffset,
+                Perimeter,
+                Area,
+                Volume,
+                Mark,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
+            _ => &[
+                BaseConstraint,
+                BaseOffset,
+                Rotation,
+                Mark,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
         }
     }
 
@@ -1464,6 +1544,8 @@ impl Document {
                     _ => grid.mullion,
                 })
             }
+            B::PhaseCreated => Value::Element(self.instance(target)?.created),
+            B::PhaseDemolished => Value::Element(self.instance(target)?.demolished),
             B::RunWidth => Value::Length(self.stair(target)?.width),
             B::HasRailings => Value::YesNo(self.stair(target)?.railings),
             B::RiserCount => Value::Integer(i64::from(self.risers(target)?.0)),
@@ -1592,6 +1674,14 @@ impl Document {
             Record::Style(s) if s.built_in => {
                 return Err(Error::Locked("a built-in object style".into()));
             }
+            Record::Phase(_) => {
+                return Err(Error::Locked(
+                    "a phase, which can only be combined with another,".into(),
+                ));
+            }
+            Record::DesignOption(option) if self.option_set(option.set)?.primary == id => {
+                return Err(Error::InUse("the primary option of its set".into()));
+            }
             _ => {}
         }
 
@@ -1602,6 +1692,7 @@ impl Document {
                 .filter(|(id, r)| !deleted.contains(id) && r.depends_on(&deleted))
                 .map(|(id, _)| id)
                 .collect();
+            let more: Vec<_> = more.into_iter().chain(self.emptied(&deleted)).collect();
             if more.is_empty() {
                 break;
             }
@@ -1635,6 +1726,21 @@ impl Document {
             }
         }
         Ok((deleted, changed))
+    }
+
+    /// Collections that are left with nothing in them.
+    fn emptied(&self, deleted: &BTreeSet<ElementId>) -> Vec<ElementId> {
+        let all_gone = |ids: &BTreeSet<ElementId>| !ids.is_empty() && ids.is_subset(deleted);
+        let emptied = self.iter().filter(|(id, r)| {
+            let empty = match r {
+                Record::Group(group) => all_gone(group.members()),
+                Record::Assembly(assembly) => all_gone(assembly.members()),
+                Record::GroupKind(_) => all_gone(&self.copies_of(*id).into_iter().collect()),
+                _ => false,
+            };
+            empty && !deleted.contains(id)
+        });
+        emptied.map(|(id, _)| id).collect()
     }
 
     /// `record` with every reference to a `deleted` element cleared.
@@ -1715,10 +1821,16 @@ impl Document {
                 let column = rule.column;
                 !matches!(column, crate::Column::Parameter(ParameterId::User(id)) if deleted.contains(&id))
             }),
+            Record::Group(g) => g.members.retain(|id| !deleted.contains(id)),
+            Record::Assembly(a) => a.members.retain(|id| !deleted.contains(id)),
             Record::Style(_)
             | Record::Family(_)
             | Record::Material(_)
             | Record::AreaScheme(_)
+            | Record::Phase(_)
+            | Record::OptionSet(_)
+            | Record::DesignOption(_)
+            | Record::GroupKind(_)
             | Record::Project(_) => {}
         }
         Ok(record)
@@ -1904,6 +2016,7 @@ impl Record {
             Self::Type(t) => ids.contains(&t.family),
             Self::Instance(i) => {
                 ids.contains(&i.type_id)
+                    || i.option.is_some_and(|o| ids.contains(&o))
                     || match &i.shape {
                         Shape::Level(_) | Shape::Grid(_) | Shape::Section(_) => false,
                         Shape::Room(room) => ids.contains(&room.level),
@@ -1927,9 +2040,11 @@ impl Record {
                     }
             }
             Self::View(view) => {
-                let scheme = view.kind.scheme();
-                ids.contains(&view.kind.level()) || scheme.is_some_and(|s| ids.contains(&s))
+                let needs = [view.kind.scheme(), view.only, Some(view.kind.level())];
+                needs.into_iter().flatten().any(|id| ids.contains(&id))
             }
+            Self::DesignOption(option) => ids.contains(&option.set),
+            Self::Group(group) => ids.contains(&group.kind) || ids.contains(&group.level),
             Self::Parameter(p) => {
                 matches!(&p.binding, Binding::Family(family) if ids.contains(family))
             }

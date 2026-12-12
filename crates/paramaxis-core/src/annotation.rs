@@ -169,10 +169,13 @@ impl Document {
     ) -> Vec<(ElementId, Annotation)> {
         let shown = self.instances().filter_map(|(id, i)| {
             let annotation = match &i.shape {
-                Shape::Dimension(d) if d.view == view => {
+                Shape::Dimension(d)
+                    if d.view == view
+                        && d.references.iter().all(|r| model.includes(self, r.element)) =>
+                {
                     Annotation::Dimension(self.measure(&d.references, d.at, Some(model))?)
                 }
-                Shape::Tag(tag) if tag.view == view => {
+                Shape::Tag(tag) if tag.view == view && model.includes(self, tag.target) => {
                     let category = self.category(tag.target).ok()?;
                     let column = tagged_by(category);
                     Annotation::Tag {

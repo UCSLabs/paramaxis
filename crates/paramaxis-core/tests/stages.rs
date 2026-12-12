@@ -1,0 +1,454 @@
+//! Phases, design options, groups and assemblies.
+
+mod common;
+
+use std::collections::BTreeSet;
+
+use common::{Project, line, project};
+use paramaxis_core::*;
+
+fn at(x: f64, y: f64) -> Point2 {
+    Point2::new(x, y)
+}
+
+/// Four walls round a space, clockwise from the bottom left.
+fn room(p: &mut Project) -> [ElementId; 4] {
+    let corners = [(0.0, 0.0), (0.0, 4000.0), (6000.0, 4000.0), (6000.0, 0.0)];
+    [0, 1, 2, 3].map(|i| {
+        let ((a, b), (c, d)) = (corners[i], corners[(i + 1) % 4]);
+        let placement = WallPlacement {
+            line: line(a, b, c, d),
+            ..p.placement(WallExtent::UpToLevel(p.l2))
+        };
+        p.wall(&placement)
+    })
+}
+
+fn plan(p: &Project) -> ElementId {
+    p.doc.view_of(ViewKind::FloorPlan { level: p.l1 }).unwrap()
+}
+
+fn shown_in(p: &Project, view: ElementId) -> BuildingModel {
+    BuildingModel::at(&p.doc, p.doc.moment_of(view))
+}
+
+#[test]
+fn projects_start_with_two_phases_and_everything_new() {
+    let mut p = project();
+    let names = |doc: &Document| -> Vec<String> {
+        let phases = doc.phases().into_iter();
+        phases.map(|p| doc.name(p).unwrap().to_string()).collect()
+    };
+    assert_eq!(names(&p.doc), ["Existing", "New Construction"]);
+    let wall = p.wall_to_l2();
+    let [existing, new] = p.doc.phases()[..] else {
+        panic!()
+    };
+    assert_eq!(
+        p.value(wall, BuiltIn::PhaseCreated),
+        Value::Element(Some(new))
+    );
+    assert_eq!(
+        p.value(wall, BuiltIn::PhaseDemolished),
+        Value::Element(None)
+    );
+    assert_eq!(p.doc.moment_of(plan(&p)), None);
+
+    // New work goes in the phase being worked in.
+    p.doc.set_working_phase(Some(existing));
+    let old = p.wall_to_l2();
+    assert_eq!(
+        p.value(old, BuiltIn::PhaseCreated),
+        Value::Element(Some(existing))
+    );
+    p.doc.set_working_phase(None);
+
+    let middle = p
+        .doc
+        .transact("Phase", |t| t.create_phase("Strip out", Some(existing)));
+    let middle = middle.unwrap();
+    assert_eq!(names(&p.doc), ["Existing", "Strip out", "New Construction"]);
+    assert!(p.doc.transact("No", |t| t.delete(middle)).is_err());
+    assert!(
+        p.doc
+            .transact("No", |t| t.create_phase("Existing", None))
+            .is_err()
+    );
+    assert!(
+        p.doc
+            .transact("No", |t| t.combine_phases(existing, new))
+            .is_err()
+    );
+    p.doc
+        .transact("Merge", |t| t.combine_phases(middle, new))
+        .unwrap();
+    p.doc
+        .transact("Merge", |t| t.combine_phases(existing, new))
+        .unwrap();
+    assert_eq!(names(&p.doc), ["New Construction"]);
+    assert_eq!(
+        p.value(old, BuiltIn::PhaseCreated),
+        Value::Element(Some(new))
+    );
+    assert_eq!(p.doc.undo(2), 2);
+    assert_eq!(names(&p.doc).len(), 3);
+}
+
+#[test]
+fn views_show_the_building_as_it_is_in_their_phase() {
+    let mut p = project();
+    let [existing, new] = p.doc.phases()[..] else {
+        panic!()
+    };
+    p.doc.set_working_phase(Some(existing));
+    let walls = room(&mut p);
+    p.doc.set_working_phase(None);
+    // One end is taken down, and the room made longer.
+    let (top, right, bottom) = (walls[1], walls[2], walls[3]);
+    p.set(right, BuiltIn::PhaseDemolished, Value::Element(Some(new)))
+        .unwrap();
+    let mut added = vec![];
+    for l in [
+        line(6000.0, 4000.0, 9000.0, 4000.0),
+        line(9000.0, 4000.0, 9000.0, 0.0),
+        line(9000.0, 0.0, 6000.0, 0.0),
+    ] {
+        let placement = WallPlacement {
+            line: l,
+            ..p.placement(WallExtent::UpToLevel(p.l2))
+        };
+        added.push(p.wall(&placement));
+    }
+    let new_room = p
+        .doc
+        .transact("Room", |t| t.create_room(p.l1, at(3000.0, 2000.0)))
+        .unwrap();
+
+    // When all is done, the old end wall is gone.
+    let done = BuildingModel::new(&p.doc);
+    assert!(!done.walls().contains_key(&right));
+    assert_eq!(done.walls().len(), 6);
+    let area = |m: &BuildingModel, id| m.rooms()[&id].area() / 1e6;
+    assert!((area(&done, new_room) - 8.8 * 3.8).abs() < 1e-6);
+
+    // The plan of the new work shows it too, as demolished, but it does not
+    // divide the room.
+    let view = plan(&p);
+    let now = shown_in(&p, view);
+    assert_eq!(now.walls().len(), 7);
+    assert!((area(&now, new_room) - area(&done, new_room)).abs() < 1e-6);
+    let graphics =
+        |p: &Project, model: &BuildingModel, view, id| p.doc.look(view, model).unwrap().of(id);
+    assert_eq!(
+        graphics(&p, &now, view, added[0]),
+        Some(Graphics::default())
+    );
+    assert!(graphics(&p, &now, view, top).unwrap().halftone);
+    let red = graphics(&p, &now, view, right).unwrap();
+    assert!(red.color.is_some() && !red.halftone);
+
+    // A plan of what was there has its own room, and nothing new.
+    let before = p.doc.transact("View", |t| {
+        let copy = t.duplicate_view(view, "As found", false)?;
+        t.set_view_phase(copy, Some(existing))?;
+        Ok(copy)
+    });
+    let before = before.unwrap();
+    p.doc.set_working_phase(p.doc.phase_of(before));
+    let old_room = p
+        .doc
+        .transact("Room", |t| t.create_room(p.l1, at(3000.0, 2000.0)))
+        .unwrap();
+    let then = shown_in(&p, before);
+    assert_eq!(then.walls().keys().copied().collect::<Vec<_>>(), walls);
+    assert_eq!(then.rooms().keys().copied().collect::<Vec<_>>(), [old_room]);
+    assert!((area(&then, old_room) - 5.8 * 3.8).abs() < 1e-6);
+    assert!(p.doc.look(before, &then).unwrap().of(bottom).is_some());
+    // Schedules are of the finished building.
+    let rooms = p.doc.transact("S", |t| {
+        t.create_schedule(Schedule::standard(Category::Rooms))
+    });
+    let rows = p
+        .doc
+        .schedule_rows(rooms.unwrap(), &BuildingModel::new(&p.doc))
+        .unwrap();
+    let listed = rows
+        .iter()
+        .filter(|r| matches!(r, ScheduleRow::Elements(_)))
+        .count();
+    assert_eq!(listed, 1);
+
+    // A filter that leaves demolition out leaves it out of the model too.
+    let mut settings = p.doc.view_settings(view).unwrap().clone();
+    settings.phase_filter = PhaseFilter::ShowComplete;
+    p.doc
+        .transact("F", |t| t.set_view_settings(view, settings))
+        .unwrap();
+    assert_eq!(p.doc.moment_of(view), None);
+    let look = p.doc.look(view, &done).unwrap();
+    assert_eq!(look.of(top), Some(Graphics::default()));
+}
+
+#[test]
+fn doors_keep_to_the_life_of_their_wall() {
+    let mut p = project();
+    let [existing, new] = p.doc.phases()[..] else {
+        panic!()
+    };
+    p.doc.set_working_phase(Some(existing));
+    let wall = p.wall_to_l2();
+    p.doc.set_working_phase(None);
+    let door = p.doc.transact("Door", |t| {
+        let family = t.load_design("Door", Design::SingleDoor)?;
+        let type_id = t.create_type(family, "A")?;
+        t.place_opening(&OpeningPlacement {
+            type_id,
+            host: wall,
+            level: p.l1,
+            along: 2500.0,
+            sill: 0.0,
+            opens_out: false,
+            hinge_far: false,
+        })
+    });
+    let door = door.unwrap();
+    // A new door in an old wall: the wall was whole before.
+    let moment = |phase, demolition| Some(Moment { phase, demolition });
+    let then = BuildingModel::at(&p.doc, moment(existing, true));
+    assert!(then.walls()[&wall].openings().is_empty());
+    assert_eq!(
+        BuildingModel::new(&p.doc).walls()[&wall].openings().len(),
+        1
+    );
+    // An old door taken out of it leaves it whole again.
+    p.doc
+        .transact("Out", |t| t.set_phases(door, existing, Some(new)))
+        .unwrap();
+    assert!(
+        BuildingModel::new(&p.doc).walls()[&wall]
+            .openings()
+            .is_empty()
+    );
+    let now = BuildingModel::at(&p.doc, moment(new, true));
+    assert_eq!(now.walls()[&wall].openings().len(), 1);
+    // Taking down the wall takes what is in it.
+    p.doc
+        .transact("Out", |t| {
+            t.set_phases(door, existing, None)?;
+            t.set_phases(wall, existing, Some(existing))
+        })
+        .unwrap();
+    assert!(
+        BuildingModel::at(&p.doc, moment(new, true))
+            .walls()
+            .is_empty()
+    );
+    let backwards = p
+        .doc
+        .transact("No", |t| t.set_phases(wall, new, Some(existing)));
+    assert!(backwards.is_err());
+}
+
+#[test]
+fn one_option_of_a_set_stands_at_a_time() {
+    let mut p = project();
+    let walls = room(&mut p);
+    let mut model = BuildingModel::new(&p.doc);
+    p.doc.take_changes();
+    let set = p
+        .doc
+        .transact("Set", |t| t.create_option_set("Division"))
+        .unwrap();
+    let first = p.doc.options_in(set)[0];
+    let second = p.doc.transact("Option", |t| t.create_option(set)).unwrap();
+    let across = |p: &mut Project, option, x: f64| {
+        p.doc.set_active_option(Some(option));
+        let placement = WallPlacement {
+            line: line(x, 0.0, x, 4000.0),
+            ..p.placement(WallExtent::UpToLevel(p.l2))
+        };
+        let wall = p.wall(&placement);
+        p.doc.set_active_option(None);
+        wall
+    };
+    let (a, b) = (
+        across(&mut p, first, 2000.0),
+        across(&mut p, second, 4000.0),
+    );
+    let changes = p.doc.take_changes();
+    model.update(&p.doc, Some(&changes));
+    let has = |m: &BuildingModel| [a, b].map(|id| m.walls().contains_key(&id));
+    assert_eq!(has(&model), [true, false]);
+    assert_eq!(model.walls().len(), walls.len() + 1);
+
+    // Working on the other puts it in place of the first, with no change to
+    // the project itself.
+    let state = p.doc.state();
+    p.doc.set_active_option(Some(second));
+    let touched = model.update(&p.doc, Some(&BTreeSet::new()));
+    assert!(touched.contains(&a) && touched.contains(&b));
+    assert_eq!(has(&model), [false, true]);
+    assert_eq!(p.doc.state(), state);
+    p.doc.set_active_option(None);
+
+    let copy = p
+        .doc
+        .transact("Copy", |t| t.duplicate_option(second))
+        .unwrap();
+    assert_eq!(p.doc.elements_in(copy).len(), 1);
+    assert!(p.doc.transact("No", |t| t.delete(first)).is_err());
+    p.doc
+        .transact("Primary", |t| t.make_primary(second))
+        .unwrap();
+    assert_eq!(has(&BuildingModel::new(&p.doc)), [false, true]);
+    p.doc.transact("Accept", |t| t.accept_primary(set)).unwrap();
+    assert_eq!(p.doc.option_of(b), None);
+    assert!(p.doc.category(a).is_err() && p.doc.option_sets().is_empty());
+    assert_eq!(BuildingModel::new(&p.doc).walls().len(), 5);
+    p.doc.undo(1);
+    assert_eq!(p.doc.option_of(a), Some(first));
+}
+
+#[test]
+fn groups_copy_move_and_follow_each_other() {
+    let mut p = project();
+    let walls = room(&mut p);
+    let ids = BTreeSet::from(walls);
+    let group = p
+        .doc
+        .transact("Group", |t| t.create_group("Cell", &ids))
+        .unwrap();
+    assert_eq!(p.doc.group_of(walls[2]), Some(group));
+    assert!(
+        p.doc
+            .transact("No", |t| t.create_group("Other", &ids))
+            .is_err()
+    );
+    let kind = p.doc.group(group).unwrap().kind;
+    assert_eq!(p.doc.name(group), Ok("Cell"));
+
+    // One beside it, one turned round and one upstairs.
+    let l2 = p.l2;
+    let beside = p
+        .doc
+        .transact("Place", |t| t.place_group(kind, p.l1, at(13_000.0, 2000.0)));
+    let beside = beside.unwrap();
+    let upstairs = p
+        .doc
+        .transact("Place", |t| t.place_group(kind, l2, at(3000.0, 2000.0)));
+    let upstairs = upstairs.unwrap();
+    let copied = p.doc.transact("Copy", |t| {
+        t.copy(
+            &ids,
+            &Transform::rotation(at(3000.0, -5000.0), std::f64::consts::FRAC_PI_2),
+        )
+    });
+    let turned = p.doc.group_of(copied.unwrap()[0]).unwrap();
+    assert_eq!(p.doc.copies_of(kind).len(), 4);
+    let upper = *p.doc.group(upstairs).unwrap().members().first().unwrap();
+    // There is no level above to reach, so it is as tall as it was.
+    assert_eq!(p.extent(upper), (3000.0, 6000.0));
+
+    // Change one, and the others follow once it is finished.
+    p.doc
+        .transact("Edit", |t| {
+            let extra = WallPlacement::new(
+                t.default_wall_type(),
+                p.l1,
+                line(0.0, 1000.0, 6000.0, 1000.0),
+                WallExtent::Up(2000.0),
+            );
+            let extra = t.create_wall(&extra)?;
+            let mut members = t.group(group)?.members().clone();
+            members.remove(&walls[3]);
+            members.insert(extra);
+            t.set_group_members(group, &members)?;
+            t.delete(walls[3])?;
+            assert_eq!(t.finish_group(group)?, 3);
+            Ok(())
+        })
+        .unwrap();
+    let spans = |p: &Project, group| -> Vec<[i64; 4]> {
+        let members = p.doc.group(group).unwrap().members().iter();
+        let mut lines: Vec<_> = members
+            .map(|id| {
+                let l = p.doc.wall_geometry(*id).unwrap().centerline;
+                let mut ends = [l.start, l.end].map(|q| [q.x.round() as i64, q.y.round() as i64]);
+                ends.sort();
+                [ends[0][0], ends[0][1], ends[1][0], ends[1][1]]
+            })
+            .collect();
+        lines.sort();
+        lines
+    };
+    let here = spans(&p, group);
+    assert_eq!(here.len(), 4);
+    let there = |[a, b, c, d]: [i64; 4]| [a + 10_000, b, c + 10_000, d];
+    assert_eq!(
+        spans(&p, beside),
+        here.iter().map(|s| there(*s)).collect::<Vec<_>>()
+    );
+    assert_eq!(spans(&p, upstairs), here);
+    // Turned a quarter about (3000, -5000).
+    let mut round: Vec<_> = here
+        .iter()
+        .map(|[a, b, c, d]| {
+            let turn = |x: i64, y: i64| [3000 - (y + 5000), -5000 + (x - 3000)];
+            let mut ends = [turn(*a, *b), turn(*c, *d)];
+            ends.sort();
+            [ends[0][0], ends[0][1], ends[1][0], ends[1][1]]
+        })
+        .collect();
+    round.sort();
+    assert_eq!(spans(&p, turned), round);
+
+    // Moving one takes its frame along, so the rest still line up.
+    let members = p.doc.group(beside).unwrap().members().clone();
+    p.doc
+        .transact("Move", |t| t.move_joined(&members, 0.0, 500.0))
+        .unwrap();
+    assert_eq!(p.doc.group(beside).unwrap().position, at(13_000.0, 2500.0));
+    let text = p.doc.to_file();
+    assert_eq!(Document::from_file(&text).unwrap().to_file(), text);
+
+    // A group goes with the last of it, and its kind with the last copy.
+    p.doc.transact("Ungroup", |t| t.ungroup(beside)).unwrap();
+    for id in [group, upstairs, turned] {
+        let members = p.doc.group(id).unwrap().members().clone();
+        p.doc
+            .transact("Delete", |t| {
+                members.iter().try_for_each(|m| t.delete(*m).map(|_| ()))
+            })
+            .unwrap();
+        assert!(p.doc.group(id).is_err());
+    }
+    assert!(p.doc.group_kinds().is_empty());
+    assert_eq!(BuildingModel::new(&p.doc).walls().len(), 4);
+}
+
+#[test]
+fn assemblies_have_views_of_their_own() {
+    let mut p = project();
+    let walls = room(&mut p);
+    let ids = BTreeSet::from([walls[0], walls[1]]);
+    let assembly = p
+        .doc
+        .transact("A", |t| t.create_assembly("Corner", &ids))
+        .unwrap();
+    let made = p
+        .doc
+        .transact("Views", |t| t.create_assembly_views(assembly));
+    let (view, sheet) = made.unwrap();
+    assert_eq!(p.doc.name(view), Ok("Corner"));
+    assert_eq!(p.doc.sheet(sheet).unwrap().viewports.len(), 1);
+    let model = BuildingModel::new(&p.doc);
+    let look = p.doc.look(view, &model).unwrap();
+    let shown = walls.map(|w| look.of(w).is_some());
+    assert_eq!(shown, [true, true, false, false]);
+    let text = p.doc.to_file();
+    assert_eq!(Document::from_file(&text).unwrap().to_file(), text);
+    p.doc.transact("Undo", |t| t.disassemble(assembly)).unwrap();
+    assert!(p.doc.view_kind(view).is_err());
+    assert!(p.doc.sheet(sheet).unwrap().viewports.is_empty());
+    assert_eq!(BuildingModel::new(&p.doc).walls().len(), 4);
+}

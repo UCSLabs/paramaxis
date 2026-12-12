@@ -1160,6 +1160,22 @@ impl canvas::Program<Message> for Canvas<'_> {
             Some(Tool::Sketch(sketch)) => draw_sketch(&mut overlay, sketch, view),
             Some(Tool::Line(tool)) => draw_line_tool(&mut overlay, tool, view),
             Some(Tool::Level(_)) => {}
+            Some(Tool::Group(kind)) => {
+                let pointer = cursor.position_in(bounds).map(|p| view.to_model(p, size));
+                let copy = self.doc.copies_of(*kind).first().copied();
+                if let Some(at) = pointer
+                    && let Some(group) = copy.and_then(|g| self.doc.group(g).ok())
+                {
+                    let (dx, dy) = (at.x - group.position.x, at.y - group.position.y);
+                    let move_by = |q: Point2| Point2::new(q.x + dx, q.y + dy);
+                    let walls = group.members().iter();
+                    let walls = walls.filter_map(|id| self.doc.wall_geometry(*id).ok());
+                    for face in walls.flat_map(|g| [g.exterior_face, g.interior_face]) {
+                        let moved = Line2::arc(move_by(face.start), move_by(face.end), face.bulge);
+                        overlay.stroke(&path_of(moved, view, size), stroke(ACCENT, 1.5));
+                    }
+                }
+            }
             Some(Tool::Room(tool)) => {
                 if let Some(region) = &tool.region {
                     fill_region(&mut overlay, region, view, ACCENT.scale_alpha(0.2));

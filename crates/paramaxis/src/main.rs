@@ -11,6 +11,7 @@ mod family;
 mod files;
 mod history;
 mod library;
+mod manage;
 mod menu;
 mod pdf;
 mod plan;

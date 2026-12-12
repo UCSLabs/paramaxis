@@ -165,6 +165,17 @@ fn everything() -> (Project, ElementId) {
                 name: "A building".into(),
                 ..Default::default()
             })?;
+            let sets = t.create_option_set("Desk")?;
+            let other = t.create_option(sets)?;
+            t.assign_option(&[stool].into(), Some(other))?;
+            let before = t.create_phase("Enabling", None)?;
+            let last = t.phases()[2];
+            t.set_phase_description(before, "Before anything")?;
+            t.set_phases(wall, before, Some(last))?;
+            t.set_view_phase(plan, Some(last))?;
+            t.create_group("Pair", &[wall].into())?;
+            let assembly = t.create_assembly("Wall", &[wall].into())?;
+            t.create_assembly_views(assembly)?;
             let filter = t.create_filter(ViewFilter {
                 name: "Marked".into(),
                 category: Category::Walls,
@@ -476,12 +487,19 @@ fn files_saved_by_format_16_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_17_still_open() {
+    let doc = Document::from_file(include_str!("data/format-17.paramaxis")).unwrap();
+    assert_eq!(doc.phases().len(), 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_17_still_open() {
-    assert_eq!(FORMAT_VERSION, 17);
-    let text = include_str!("data/format-17.paramaxis");
+fn files_saved_by_format_18_still_open() {
+    assert_eq!(FORMAT_VERSION, 18);
+    let text = include_str!("data/format-18.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

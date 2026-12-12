@@ -10,7 +10,7 @@ use iced::widget::{
 use iced::{Element, Fill, FillPortion};
 use paramaxis_core::{
     BuiltIn, Category, Column, DataType, Document, ElementId, LocationLine, Parameter,
-    ParameterGroup, ParameterId, ParameterScope, Value, ViewKind,
+    ParameterGroup, ParameterId, ParameterScope, PhaseFilter, Value, ViewKind,
 };
 
 const TEXT_SIZE: f32 = 12.0;
@@ -41,6 +41,9 @@ pub enum Message {
     ViewTemplate(ElementId, Option<ElementId>),
     /// Makes a template from how a view is set up.
     SaveTemplate(ElementId),
+    /// Sets the phase that a view shows, or the last of them.
+    ViewPhase(ElementId, ElementId),
+    ViewPhaseFilter(ElementId, PhaseFilter),
     /// Opens the dialog for what a view shows.
     Visibility,
     /// Copies a view, with or without what is written in it.
@@ -83,7 +86,16 @@ pub fn view<'a>(
         };
     };
     let category = doc.category(*first).map_or("", |c| c.name());
-    let title = format!("{category} ({})", selected.len());
+    let mut title = format!("{category} ({})", selected.len());
+    // Where they belong, if it is all the same place.
+    let option = shared(selected.iter().map(|id| doc.option_of(*id)));
+    let group = shared(selected.iter().map(|id| doc.group_of(*id)));
+    let assembly = shared(selected.iter().map(|id| doc.assembly_of(*id)));
+    for (kind, id) in [("", option), ("group ", group), ("assembly ", assembly)] {
+        if let Some(name) = id.and_then(|id| doc.name(id).ok()) {
+            title += &format!(", in {kind}{name}");
+        }
+    }
     let rows = column![
         text(title).size(TEXT_SIZE).style(text::secondary),
         type_selector(doc, selected)
@@ -211,6 +223,29 @@ fn view_palette<'a>(
             .on_submit(Message::Submitted);
         (scales.into(), cut.into())
     };
+    let phase = doc.phase_of(view);
+    let choices = phases(doc, false);
+    let current = choices.iter().find(|c| c.id == phase).cloned();
+    let phase = pick_list(choices, current, move |c| {
+        Message::ViewPhase(view, c.id.expect("a phase always has an id"))
+    })
+    .text_size(TEXT_SIZE)
+    .padding([2, 6])
+    .width(Fill);
+    let phase_filter: Element<'a, Message> = if template.is_some() {
+        let name = settings.phase_filter.name();
+        text(name).size(TEXT_SIZE).style(text::secondary).into()
+    } else {
+        let filters = PhaseFilter::ALL.map(FilterChoice);
+        let current = FilterChoice(settings.phase_filter);
+        pick_list(filters, Some(current), move |f| {
+            Message::ViewPhaseFilter(view, f.0)
+        })
+        .text_size(TEXT_SIZE)
+        .padding([2, 6])
+        .width(Fill)
+        .into()
+    };
     let title = crate::dock::Panel::Plan(view).title(doc);
     let rows = column![
         text(title).size(TEXT_SIZE).style(text::secondary),
@@ -223,6 +258,8 @@ fn view_palette<'a>(
         field("Template", templates.into()),
         field("Scale", scale),
         field("Cut height", cut),
+        field("Phase", phase.into()),
+        field("Phase filter", phase_filter),
         row![
             small_button("Visibility…", Message::Visibility),
             small_button("Save as template", Message::SaveTemplate(view)),
@@ -396,7 +433,13 @@ fn editor<'a>(doc: &Document, p: &Parameter, drafts: &Drafts) -> Element<'a, Mes
             .into()
         }
         DataType::Element => {
-            let options = levels(doc, id == BuiltIn::TopConstraint.into());
+            let options = if id == BuiltIn::PhaseCreated.into() {
+                phases(doc, false)
+            } else if id == BuiltIn::PhaseDemolished.into() {
+                phases(doc, true)
+            } else {
+                levels(doc, id == BuiltIn::TopConstraint.into())
+            };
             let current = match &p.value {
                 Some(Value::Element(current)) => options.iter().find(|o| o.id == *current).cloned(),
                 _ => None,
@@ -434,6 +477,29 @@ pub fn levels(doc: &Document, or_unconnected: bool) -> Vec<Choice> {
         name: doc.name(id).unwrap_or_default().into(),
     });
     unconnected.into_iter().chain(levels).collect()
+}
+
+/// Every phase as a choice, optionally after "None".
+fn phases(doc: &Document, or_none: bool) -> Vec<Choice> {
+    let none = or_none.then(|| Choice {
+        id: None,
+        name: "None".into(),
+    });
+    let phases = doc.phases().into_iter().map(|id| Choice {
+        id: Some(id),
+        name: doc.name(id).unwrap_or_default().into(),
+    });
+    none.into_iter().chain(phases).collect()
+}
+
+/// A phase filter by its name.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct FilterChoice(PhaseFilter);
+
+impl fmt::Display for FilterChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.name())
+    }
 }
 
 /// Enough places to be exact for real buildings, without trailing noise.

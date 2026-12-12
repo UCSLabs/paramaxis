@@ -233,6 +233,53 @@ fn an_edit_happens_entirely_or_not_at_all() {
     assert_eq!(count(&mut server), 1);
 }
 
+#[test]
+fn things_are_demolished_and_grouped() {
+    let mut server = opened();
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_walls", "level": "L1", "as": "w", "closed": true,
+             "points": [[0, 0], [0, 3000], [3000, 3000], [3000, 0]]},
+            {"op": "create_group", "name": "Cell", "ids": "$w", "as": "g"},
+            {"op": "place_group", "group": "$g", "level": "L1", "at": [9000, 1500]},
+            {"op": "create_phase", "name": "Survey"},
+        ]),
+    )
+    .unwrap();
+    let wall = made["results"][0]["ids"][0].clone();
+    let set = |parameter: &str, phase: &str| json!({"op": "set_parameter", "ids": [wall], "parameter": parameter, "value": phase});
+    let backwards = json!([set("Phase Demolished", "survey")]);
+    assert!(
+        edit(&mut server, backwards)
+            .unwrap_err()
+            .contains("before it is built")
+    );
+    let wrong = json!([set("Phase Created", "Tomorrow")]);
+    assert!(
+        edit(&mut server, wrong)
+            .unwrap_err()
+            .contains("New Construction")
+    );
+    let right = [
+        set("Phase Created", "Existing"),
+        set("Phase Demolished", "New Construction"),
+    ];
+    edit(&mut server, json!(right)).unwrap();
+    let overview = call(&mut server, "overview", json!({})).unwrap();
+    assert_eq!(overview["phases"].as_array().unwrap().len(), 3);
+    assert_eq!(overview["groups"].as_array().unwrap().len(), 2);
+    assert_eq!(overview["elements"]["Walls"], 8);
+    let schedule = call(
+        &mut server,
+        "get_schedule",
+        json!({"name": "Wall Schedule"}),
+    )
+    .unwrap();
+    let listed = schedule["rows"].as_array().unwrap().iter();
+    assert_eq!(listed.filter(|r| r["cells"].is_array()).count(), 7);
+}
+
 /// The smallest thing that fits a schema, with ids all the same.
 fn example(schema: &Json, id: &Json) -> Json {
     if let Some(only) = schema.get("const") {

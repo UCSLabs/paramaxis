@@ -6,8 +6,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::document::{Derived, wrong_kind};
 use crate::model::{Record, View, ViewKind};
+use crate::phase::Era;
 use crate::transaction::{Transaction, check_name};
-use crate::{BuildingModel, Category, Color, Document, ElementId, Error, Result, ScheduleFilter};
+use crate::{
+    BuildingModel, Category, CategoryKind, Color, Document, ElementId, Error, PhaseFilter, Result,
+    ScheduleFilter,
+};
 
 /// How something is drawn, where that differs from usual.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -63,6 +67,12 @@ pub struct ViewSettings {
     /// The first has the last word.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub filters: Vec<FilterUse>,
+    #[serde(default, skip_serializing_if = "is_usual_filter")]
+    pub phase_filter: PhaseFilter,
+}
+
+fn is_usual_filter(filter: &PhaseFilter) -> bool {
+    *filter == PhaseFilter::default()
 }
 
 fn usual_scale() -> u32 {
@@ -77,6 +87,7 @@ impl Default for ViewSettings {
             hidden: BTreeSet::new(),
             graphics: BTreeMap::new(),
             filters: vec![],
+            phase_filter: PhaseFilter::default(),
         }
     }
 }
@@ -132,6 +143,9 @@ pub struct Look<'a> {
     settings: &'a ViewSettings,
     hidden: &'a BTreeSet<ElementId>,
     filters: Vec<(&'a FilterUse, &'a ViewFilter)>,
+    /// `None` if everything is new, and so drawn as usual.
+    era: Option<Era>,
+    only: Option<&'a BTreeSet<ElementId>>,
     derived: Derived<'a>,
 }
 
@@ -142,7 +156,19 @@ impl Look<'_> {
         if self.hidden.contains(&id) || self.settings.hidden.contains(&category) {
             return None;
         }
+        let collected = |only: &BTreeSet<ElementId>| {
+            only.contains(&id) || self.doc.host_of(id).is_ok_and(|h| only.contains(&h))
+        };
+        if category.kind() == CategoryKind::Model && !self.only.is_none_or(collected) {
+            return None;
+        }
         let mut graphics = self.settings.graphics.get(&category).copied();
+        if let Some(era) = &self.era
+            && let Some(status) = era.status(self.doc, id)
+        {
+            let phased = self.settings.phase_filter.graphics(status)?;
+            graphics = Some(graphics.unwrap_or_default().under(phased));
+        }
         for (used, filter) in self.filters.iter().rev() {
             if filter.category == category && self.doc.passes(id, &filter.rules, &self.derived) {
                 if !used.visible {
@@ -157,6 +183,8 @@ impl Look<'_> {
     /// Whether everything is shown in the usual way.
     pub fn is_plain(&self) -> bool {
         self.hidden.is_empty()
+            && self.era.is_none()
+            && self.only.is_none()
             && self.filters.is_empty()
             && self.settings.hidden.is_empty()
             && self.settings.graphics.is_empty()
@@ -224,7 +252,29 @@ impl Document {
     pub fn look<'a>(&'a self, view: ElementId, model: &'a BuildingModel) -> Result<Look<'a>> {
         let settings = self.view_settings(view)?;
         let filters = settings.filters.iter();
+        let phase = self.phase_of(view);
+        let mut phased = self.instances().filter(|(_, i)| i.created.is_some());
+        let usual = |i: &crate::model::Instance| i.created == phase && i.demolished.is_none();
+        // Nothing to say when all there is is being built now.
+        let plain = settings
+            .phase_filter
+            .graphics(crate::PhaseStatus::New)
+            .is_some()
+            && phased.all(|(_, i)| usual(i));
+        let era = phase.filter(|_| !plain).map(|phase| {
+            let moment = crate::Moment {
+                phase,
+                demolition: true,
+            };
+            Era::new(self, Some(moment))
+        });
+        let only = match self.view(view)?.only {
+            Some(assembly) => Some(self.assembly(assembly)?.members()),
+            None => None,
+        };
         Ok(Look {
+            era,
+            only,
             doc: self,
             settings,
             hidden: self.hidden_in(view)?,
@@ -237,7 +287,11 @@ impl Document {
 }
 
 impl Transaction<'_> {
-    fn update_view(&mut self, id: ElementId, edit: impl FnOnce(&mut View)) -> Result<()> {
+    pub(crate) fn update_view(
+        &mut self,
+        id: ElementId,
+        edit: impl FnOnce(&mut View),
+    ) -> Result<()> {
         let mut view = self.view(id)?.clone();
         edit(&mut view);
         self.write(id, Some(Record::View(view)));

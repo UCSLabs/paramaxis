@@ -198,6 +198,8 @@ built_ins! {
     Department, "Department", Text, IdentityData, Instance;
     Occupancy, "Occupancy", Text, IdentityData, Instance;
     Perimeter, "Perimeter", Length, Dimensions, Instance;
+    PhaseCreated, "Phase Created", Element, Phasing, Instance;
+    PhaseDemolished, "Phase Demolished", Element, Phasing, Instance;
     Thickness, "Thickness", Length, Construction, Type;
     Width, "Width", Length, Construction, Type;
     Height, "Height", Length, Construction, Type;

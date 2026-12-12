@@ -85,6 +85,13 @@ pub fn overview(project: &mut Project) -> Outcome {
         "file": path,
         "unsaved_changes": doc.state() != project.saved,
         "levels": levels.collect::<Vec<_>>(),
+        "phases": doc.phases().into_iter().map(|p| {
+            json!({"id": p.number(), "name": doc.name(p).unwrap_or_default()})
+        }).collect::<Vec<_>>(),
+        "groups": doc.groups().map(|(id, g)| {
+            json!({"id": id.number(), "name": doc.name(id).unwrap_or_default(),
+                   "members": g.members().len()})
+        }).collect::<Vec<_>>(),
         "elements": counts,
         "schedules": schedules.collect::<Vec<_>>(),
         "materials": doc.materials().into_iter().map(|m| {

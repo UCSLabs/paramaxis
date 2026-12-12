@@ -17,6 +17,37 @@ pub struct Transform {
 }
 
 impl Transform {
+    /// From one place something can be to another, each a position, an angle
+    /// and whether it is mirrored.
+    pub(crate) fn between(from: (Point2, f64, bool), to: (Point2, f64, bool)) -> Self {
+        // Where the x and y of something in a place point.
+        let axes = |(_, angle, mirrored): (Point2, f64, bool)| {
+            let (sin, cos) = f64::sin_cos(angle);
+            let x = if mirrored { (-cos, -sin) } else { (cos, sin) };
+            (x, (-sin, cos))
+        };
+        let ((ax, ay), (bx, by)) = (axes(from), axes(to));
+        // Exact where it ought to be, so that square things stay square.
+        let round = |v: f64| match v.round() {
+            whole if (v - whole).abs() < 1e-12 => whole,
+            _ => v,
+        };
+        let image = |v: (f64, f64)| {
+            let (x, y) = (v.0 * ax.0 + v.1 * ax.1, v.0 * ay.0 + v.1 * ay.1);
+            (round(bx.0 * x + by.0 * y), round(bx.1 * x + by.1 * y))
+        };
+        let turned = Self {
+            x: image((1.0, 0.0)),
+            y: image((0.0, 1.0)),
+            shift: (0.0, 0.0),
+        };
+        let moved = turned.apply(from.0);
+        Self {
+            shift: (to.0.x - moved.x, to.0.y - moved.y),
+            ..turned
+        }
+    }
+
     pub const fn translation(dx: f64, dy: f64) -> Self {
         Self {
             x: (1.0, 0.0),
@@ -67,7 +98,7 @@ impl Transform {
     }
 
     /// Moves something that has a position and faces some way.
-    fn carry(&self, position: &mut Point2, rotation: &mut f64, mirrored: &mut bool) {
+    pub(crate) fn carry(&self, position: &mut Point2, rotation: &mut f64, mirrored: &mut bool) {
         *position = self.apply(*position);
         // Turned as the way it faces is. Mirroring swaps only left and right.
         let (sin, cos) = rotation.sin_cos();
@@ -224,10 +255,12 @@ impl Transaction<'_> {
         for (id, record) in records {
             self.write(id, Some(record));
         }
+        self.carry_groups(ids, transform);
         Ok(())
     }
 
-    /// Places copies of elements. Walls bring their doors and windows with them.
+    /// Places copies of elements. Walls bring their doors and windows with
+    /// them, and whole groups make another copy of the group.
     ///
     /// Copies keep every value except their mark, which is meant to identify
     /// one element.
@@ -236,6 +269,25 @@ impl Transaction<'_> {
         ids: &BTreeSet<ElementId>,
         transform: &Transform,
     ) -> Result<Vec<ElementId>> {
+        let pairs = self.copy_pairs(ids, transform)?;
+        self.copy_groups(&pairs, transform);
+        Ok(pairs.into_values().collect())
+    }
+
+    /// The same without regard to groups.
+    pub(crate) fn copy_elements(
+        &mut self,
+        ids: &BTreeSet<ElementId>,
+        transform: &Transform,
+    ) -> Result<Vec<ElementId>> {
+        Ok(self.copy_pairs(ids, transform)?.into_values().collect())
+    }
+
+    fn copy_pairs(
+        &mut self,
+        ids: &BTreeSet<ElementId>,
+        transform: &Transform,
+    ) -> Result<std::collections::BTreeMap<ElementId, ElementId>> {
         let hosted: Vec<_> = self
             .openings()
             .filter(|(_, o)| ids.contains(&o.host))
@@ -253,11 +305,21 @@ impl Transaction<'_> {
         }
         let hosted = hosted
             .into_iter()
-            .map(|(id, host)| Ok((host, unmarked(self.record(id)?.clone()))))
+            .map(|(id, host)| Ok((id, host, unmarked(self.record(id)?.clone()))))
             .collect::<Result<Vec<_>>>()?;
 
         let mut copies = std::collections::BTreeMap::new();
+        let (phase, option) = (self.working_phase(), self.active_option());
+        let fresh = |record: &mut Record| {
+            // Built when and where everything else now is.
+            if let Record::Instance(i) = record
+                && crate::phase::is_phased(&i.shape)
+            {
+                (i.created, i.demolished, i.option) = (phase, None, option);
+            }
+        };
         for (id, mut record) in records {
+            fresh(&mut record);
             if let Record::Instance(Instance {
                 shape: Shape::Room(room),
                 ..
@@ -273,16 +335,16 @@ impl Transaction<'_> {
             }
             copies.insert(id, self.add(record));
         }
-        let mut all: Vec<_> = copies.values().copied().collect();
-        for (host, mut record) in hosted {
+        for (id, host, mut record) in hosted {
+            fresh(&mut record);
             if let Record::Instance(i) = &mut record
                 && let Shape::Opening(opening) = &mut i.shape
             {
                 opening.host = copies[&host];
             }
-            all.push(self.add(record));
+            copies.insert(id, self.add(record));
         }
-        Ok(all)
+        Ok(copies)
     }
 
     /// Moves elements, with the walls joined to them following.

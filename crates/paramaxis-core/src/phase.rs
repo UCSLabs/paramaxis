@@ -1,0 +1,437 @@
+//! When things are built and taken down, and what views make of that.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::document::wrong_kind;
+use crate::model::{Instance, Record, Shape};
+use crate::transaction::{Transaction, check_name};
+use crate::{BuildingModel, Color, Document, ElementId, Error, Graphics, Result};
+
+/// A stage of the work. Everything belongs to the one it is built in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Phase {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Later ones are greater.
+    pub(crate) order: u32,
+}
+
+/// How something stands in relation to a phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhaseStatus {
+    New,
+    Existing,
+    Demolished,
+    /// Built and taken down in the same phase.
+    Temporary,
+}
+
+impl PhaseStatus {
+    /// How things that a view overrides are drawn.
+    fn graphics(self) -> Graphics {
+        let color = |r, g, b| Some(Color { r, g, b });
+        match self {
+            Self::New => Graphics::default(),
+            Self::Existing => Graphics {
+                color: None,
+                halftone: true,
+            },
+            Self::Demolished => Graphics {
+                color: color(200, 45, 35),
+                halftone: false,
+            },
+            Self::Temporary => Graphics {
+                color: color(25, 90, 210),
+                halftone: false,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    Usual,
+    Overridden,
+    Hidden,
+}
+
+/// Which stages of a building's life a view shows, and how.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PhaseFilter {
+    #[default]
+    ShowAll,
+    ShowComplete,
+    ShowDemolitionAndNew,
+    ShowNew,
+    ShowPrevious,
+    ShowPreviousAndDemolition,
+    ShowPreviousAndNew,
+}
+
+impl PhaseFilter {
+    pub const ALL: [Self; 7] = [
+        Self::ShowAll,
+        Self::ShowComplete,
+        Self::ShowDemolitionAndNew,
+        Self::ShowNew,
+        Self::ShowPrevious,
+        Self::ShowPreviousAndDemolition,
+        Self::ShowPreviousAndNew,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ShowAll => "Show All",
+            Self::ShowComplete => "Show Complete",
+            Self::ShowDemolitionAndNew => "Show Demo + New",
+            Self::ShowNew => "Show New",
+            Self::ShowPrevious => "Show Previous Phase",
+            Self::ShowPreviousAndDemolition => "Show Previous + Demo",
+            Self::ShowPreviousAndNew => "Show Previous + New",
+        }
+    }
+
+    fn shown(self, status: PhaseStatus) -> Shown {
+        use Shown::{Hidden, Overridden, Usual};
+        let [new, existing, demolished, temporary] = match self {
+            Self::ShowAll => [Usual, Overridden, Overridden, Overridden],
+            Self::ShowComplete => [Usual, Usual, Hidden, Hidden],
+            Self::ShowDemolitionAndNew => [Usual, Hidden, Overridden, Overridden],
+            Self::ShowNew => [Usual, Hidden, Hidden, Hidden],
+            Self::ShowPrevious => [Hidden, Overridden, Hidden, Hidden],
+            Self::ShowPreviousAndDemolition => [Hidden, Overridden, Overridden, Hidden],
+            Self::ShowPreviousAndNew => [Usual, Overridden, Hidden, Hidden],
+        };
+        match status {
+            PhaseStatus::New => new,
+            PhaseStatus::Existing => existing,
+            PhaseStatus::Demolished => demolished,
+            PhaseStatus::Temporary => temporary,
+        }
+    }
+
+    /// How something is drawn, or `None` if it is hidden.
+    pub fn graphics(self, status: PhaseStatus) -> Option<Graphics> {
+        match self.shown(status) {
+            Shown::Usual => Some(Graphics::default()),
+            Shown::Overridden => Some(status.graphics()),
+            Shown::Hidden => None,
+        }
+    }
+
+    fn shows_demolition(self) -> bool {
+        let shown = |s| self.shown(s) != Shown::Hidden;
+        shown(PhaseStatus::Demolished) || shown(PhaseStatus::Temporary)
+    }
+}
+
+/// A point in a building's life to work out its shape for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Moment {
+    pub phase: ElementId,
+    /// Include what is taken down during the phase.
+    pub demolition: bool,
+}
+
+/// Which elements there are for a model to be made of.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Era {
+    orders: BTreeMap<ElementId, u32>,
+    /// The phase it is, by its order, if the project has any.
+    at: Option<u32>,
+    demolition: bool,
+    /// Options that stand in for their sets.
+    options: std::collections::BTreeSet<ElementId>,
+}
+
+impl Era {
+    pub fn new(doc: &Document, moment: Option<Moment>) -> Self {
+        let phases = doc.iter().filter_map(|(id, r)| match r {
+            Record::Phase(phase) => Some((id, phase.order)),
+            _ => None,
+        });
+        let orders: BTreeMap<_, _> = phases.collect();
+        let last = orders.values().max().copied();
+        let given = moment.and_then(|m| orders.get(&m.phase).copied());
+        Self {
+            at: given.or(last),
+            demolition: moment.is_some_and(|m| m.demolition),
+            orders,
+            options: doc.standing_options(),
+        }
+    }
+
+    fn life(&self, doc: &Document, id: ElementId) -> Option<(u32, Option<u32>)> {
+        let i = doc.instance(id).ok()?;
+        let order = |id: Option<ElementId>| id.and_then(|id| self.orders.get(&id).copied());
+        let (mut from, mut to) = (order(i.created)?, order(i.demolished));
+        if let Shape::Opening(opening) = &i.shape
+            && let Ok(host) = doc.instance(opening.host)
+        {
+            // It cannot outlive its wall, nor come before it.
+            from = from.max(order(host.created).unwrap_or(from));
+            to = [to, order(host.demolished)].into_iter().flatten().min();
+        }
+        Some((from, to))
+    }
+
+    /// How an element stands now. `None` if it is not there, or phases do
+    /// not concern it.
+    pub fn status(&self, doc: &Document, id: ElementId) -> Option<PhaseStatus> {
+        let at = self.at?;
+        let (from, to) = self.life(doc, id)?;
+        match (from.cmp(&at), to == Some(at)) {
+            (std::cmp::Ordering::Greater, _) => None,
+            _ if to.is_some_and(|to| to < at) => None,
+            (std::cmp::Ordering::Equal, true) => Some(PhaseStatus::Temporary),
+            (std::cmp::Ordering::Equal, false) => Some(PhaseStatus::New),
+            (std::cmp::Ordering::Less, true) => Some(PhaseStatus::Demolished),
+            (std::cmp::Ordering::Less, false) => Some(PhaseStatus::Existing),
+        }
+    }
+
+    /// Whether an element is part of the building at all.
+    pub fn includes(&self, doc: &Document, id: ElementId) -> bool {
+        let Ok(i) = doc.instance(id) else {
+            return false;
+        };
+        if doc
+            .option_of(id)
+            .is_some_and(|option| !self.options.contains(&option))
+        {
+            return false;
+        }
+        if i.created.is_none() || self.at.is_none() {
+            return true;
+        }
+        match self.status(doc, id) {
+            // A room is of one phase only, as the walls round it may go.
+            Some(PhaseStatus::Existing) => !matches!(i.shape, Shape::Room(_)),
+            Some(PhaseStatus::New) => true,
+            Some(PhaseStatus::Demolished | PhaseStatus::Temporary) => self.demolition,
+            None => false,
+        }
+    }
+}
+
+/// Whether phases concern something.
+pub(crate) fn is_phased(shape: &Shape) -> bool {
+    match shape {
+        Shape::Wall(_)
+        | Shape::Component(_)
+        | Shape::Opening(_)
+        | Shape::Slab(_)
+        | Shape::Shaft(_)
+        | Shape::Stair(_)
+        | Shape::Railing(_) => true,
+        Shape::Room(room) => room.scheme.is_none(),
+        _ => false,
+    }
+}
+
+impl Document {
+    /// Every phase, the earliest first.
+    pub fn phases(&self) -> Vec<ElementId> {
+        let phases = self.iter().filter_map(|(id, r)| match r {
+            Record::Phase(phase) => Some((phase.order, id)),
+            _ => None,
+        });
+        let mut phases: Vec<_> = phases.collect();
+        phases.sort();
+        phases.into_iter().map(|(_, id)| id).collect()
+    }
+
+    pub fn phase(&self, id: ElementId) -> Result<&Phase> {
+        match self.record(id)? {
+            Record::Phase(phase) => Ok(phase),
+            _ => Err(wrong_kind(id, "phase")),
+        }
+    }
+
+    /// Adds the usual phases to a project with none, and puts everything in
+    /// the last.
+    pub(crate) fn add_missing_phases(&mut self) {
+        let mut last = self.phases().last().copied();
+        if last.is_none() {
+            for (order, name) in ["Existing", "New Construction"].into_iter().enumerate() {
+                last = Some(self.seed(Record::Phase(Phase {
+                    name: name.into(),
+                    description: String::new(),
+                    order: order as u32,
+                })));
+            }
+        }
+        let unplaced = self.instances();
+        let unplaced = unplaced.filter(|(_, i)| i.created.is_none() && is_phased(&i.shape));
+        let unplaced: Vec<_> = unplaced.map(|(id, i)| (id, i.clone())).collect();
+        for (id, instance) in unplaced {
+            let record = Record::Instance(Instance {
+                created: last,
+                ..instance
+            });
+            self.records.insert(id, std::sync::Arc::new(record));
+        }
+    }
+
+    /// The phase that new elements are built in.
+    pub fn working_phase(&self) -> Option<ElementId> {
+        let set = self.working.phase.filter(|p| self.phase(*p).is_ok());
+        set.or_else(|| self.phases().last().copied())
+    }
+
+    /// Chooses the phase for new elements, or the last if `None`. This is not
+    /// part of the project, so it is neither saved nor undone.
+    pub fn set_working_phase(&mut self, phase: Option<ElementId>) {
+        self.working.phase = phase;
+    }
+
+    /// The phase that a view shows.
+    pub fn phase_of(&self, view: ElementId) -> Option<ElementId> {
+        let own = self.view(view).ok()?.phase;
+        own.or_else(|| self.phases().last().copied())
+    }
+
+    /// The moment that a view shows, or `None` if it shows the building as it
+    /// is when everything is done.
+    pub fn moment_of(&self, view: ElementId) -> Option<Moment> {
+        let phase = self.phase_of(view)?;
+        let filter = self.view_settings(view).ok()?.phase_filter;
+        let mut taken = self.instances();
+        let demolition =
+            filter.shows_demolition() && taken.any(|(_, i)| i.demolished == Some(phase));
+        let is_last = self.phases().last() == Some(&phase);
+        (demolition || !is_last).then_some(Moment { phase, demolition })
+    }
+}
+
+impl Transaction<'_> {
+    /// Adds a phase after another, or before them all.
+    pub fn create_phase(&mut self, name: &str, after: Option<ElementId>) -> Result<ElementId> {
+        self.check_unique(name, None, |r| matches!(r, Record::Phase(_)))?;
+        let mut phases = self.phases();
+        let place = match after {
+            Some(after) => {
+                let found = phases.iter().position(|p| *p == after);
+                found.ok_or_else(|| wrong_kind(after, "phase"))? + 1
+            }
+            None => 0,
+        };
+        let made = self.add(Record::Phase(Phase {
+            name: name.into(),
+            description: String::new(),
+            order: 0,
+        }));
+        phases.insert(place, made);
+        self.number_phases(&phases)?;
+        Ok(made)
+    }
+
+    fn number_phases(&mut self, phases: &[ElementId]) -> Result<()> {
+        for (order, id) in phases.iter().enumerate() {
+            let phase = Phase {
+                order: order as u32,
+                ..self.phase(*id)?.clone()
+            };
+            if phase != *self.phase(*id)? {
+                self.write(*id, Some(Record::Phase(phase)));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn set_phase_description(&mut self, id: ElementId, description: &str) -> Result<()> {
+        let phase = Phase {
+            description: description.into(),
+            ..self.phase(id)?.clone()
+        };
+        self.write(id, Some(Record::Phase(phase)));
+        Ok(())
+    }
+
+    /// Merges a phase into one next to it, which takes over all that was
+    /// built or taken down in it.
+    pub fn combine_phases(&mut self, phase: ElementId, into: ElementId) -> Result<()> {
+        let mut phases = self.phases();
+        let place = |id| {
+            let found = phases.iter().position(|p| *p == id);
+            found.ok_or_else(|| wrong_kind(id, "phase"))
+        };
+        if place(phase)?.abs_diff(place(into)?) != 1 {
+            return Err(Error::InvalidValue(
+                "only phases next to each other can be combined".into(),
+            ));
+        }
+        let concerned: Vec<_> = self
+            .instances()
+            .filter(|(_, i)| i.created == Some(phase) || i.demolished == Some(phase))
+            .map(|(id, _)| id)
+            .collect();
+        let moved = |at: Option<ElementId>| if at == Some(phase) { Some(into) } else { at };
+        for id in concerned {
+            self.update_instance(id, |i| {
+                i.created = moved(i.created);
+                i.demolished = moved(i.demolished);
+            })?;
+        }
+        let views: Vec<_> = self.views().into_iter().map(|(id, _)| id).collect();
+        for view in views {
+            if self.view(view)?.phase == Some(phase) {
+                self.set_view_phase(view, Some(into))?;
+            }
+        }
+        phases.retain(|p| *p != phase);
+        self.write(phase, None);
+        self.number_phases(&phases)
+    }
+
+    pub fn set_view_phase(&mut self, view: ElementId, phase: Option<ElementId>) -> Result<()> {
+        phase.map_or(Ok(()), |p| self.phase(p).map(|_| ()))?;
+        self.update_view(view, |v| v.phase = phase)
+    }
+
+    /// Sets when something is built and when it is taken down, if ever.
+    pub fn set_phases(
+        &mut self,
+        id: ElementId,
+        created: ElementId,
+        demolished: Option<ElementId>,
+    ) -> Result<()> {
+        if self.instance(id)?.created.is_none() {
+            return Err(Error::InvalidValue(format!(
+                "phases do not concern element {id}"
+            )));
+        }
+        let from = self.phase(created)?.order;
+        if let Some(demolished) = demolished {
+            if matches!(self.instance(id)?.shape, Shape::Room(_)) {
+                return Err(Error::InvalidValue("rooms cannot be demolished".into()));
+            }
+            if self.phase(demolished)?.order < from {
+                return Err(Error::InvalidValue(
+                    "it would be demolished before it is built".into(),
+                ));
+            }
+        }
+        self.update_instance(id, |i| {
+            (i.created, i.demolished) = (Some(created), demolished)
+        })
+    }
+}
+
+impl Phase {
+    pub(crate) fn check(&self) -> Result<()> {
+        check_name(&self.name)
+    }
+}
+
+impl BuildingModel {
+    /// The building as it is at some moment.
+    pub fn at(doc: &Document, moment: Option<Moment>) -> Self {
+        let mut model = Self::for_moment(moment);
+        model.update(doc, None);
+        model
+    }
+}

@@ -41,6 +41,9 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Tags, text | `TG` tags what you click, Tag all does every door and window, and `TX` writes where you click. Writing is sized by the plan's scale, in Properties. |
 | What a plan shows | With nothing selected, Properties has the plan's name, scale, cut height and template. `VG` opens its categories and filters, `EH` hides the selection, `VH` its category, and `RH` reveals what is hidden. |
 | Sheets | New sheet in the Project Browser, then place plans, elevations, sections, schedules and an isometric from Properties, and drag them about. PDF and Print are there too. |
+| Phases | Phases, under MANAGE, lists the stages of the work. A plan's phase and phase filter are in Properties, and what is drawn in it is built in that phase. Demolish takes down the selection: red in the plan, gone from 3D. |
+| Design options | Click Main Model in the status bar. While an option is being edited, new elements go in it and views show it instead of the primary one. |
+| Groups, assemblies | `GP` groups the selection, and Place group, under MANAGE, puts down more. Edit group, then Finish group, changes every copy. Assembly gives the selection a plan and a sheet of its own. |
 | IFC | Open takes `.ifc` files (2x3 and 4) and makes a new project of them. Export IFC, under SHARE, writes the whole model. |
 | DWG and DXF | Import CAD, under SHARE, puts a drawing on the level of the plan in front, to snap to and draw over. Plan to DWG or DXF writes that plan at its real size, and sheets have the same in Properties. |
 | Stairs, ramps | Click the foot and the top of each run. A landing joins one run to the next, and it finishes by itself at the top, or when you press Enter. |

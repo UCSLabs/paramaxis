@@ -470,6 +470,20 @@ struct Candidate {
     /// Whether rooms stop at it.
     bounding: bool,
     curtain: Option<CurtainGrid>,
+    /// Whether it is taken down, or only put up, in the phase being shown.
+    leaving: bool,
+    arriving: bool,
+}
+
+impl Candidate {
+    /// Whether another wall shapes the ends of this one. What stays is shaped
+    /// as if what is taken down had gone, but not the other way about.
+    fn heeds(&self, other: &Self) -> bool {
+        match self.leaving {
+            true => !other.arriving,
+            false => !other.leaving,
+        }
+    }
 }
 
 /// One end of a wall, seen looking away from that end along the wall.
@@ -721,7 +735,8 @@ impl Index {
         let found = self.cells.get(&Self::cell(p)).into_iter().flatten();
         let (base, top) = (wall.g.base_elevation, wall.g.top_elevation);
         let level = found.filter(|e| e.base < top && base < e.top);
-        level.map(|e| &*e.wall).collect()
+        let there = level.map(|e| &*e.wall);
+        there.filter(|other| wall.heeds(other)).collect()
     }
 
     /// Walls that could be joined to `wall`.
@@ -752,6 +767,8 @@ pub struct BuildingModel {
     rooms: BTreeMap<ElementId, RoomShape>,
     shafts: BTreeMap<ElementId, ShaftShape>,
     components: BTreeMap<ElementId, ComponentShape>,
+    moment: Option<crate::Moment>,
+    era: crate::phase::Era,
 }
 
 /// A room as it is enclosed.
@@ -809,6 +826,18 @@ impl BuildingModel {
         let mut model = Self::default();
         model.update(doc, None);
         model
+    }
+
+    pub(crate) fn for_moment(moment: Option<crate::Moment>) -> Self {
+        Self {
+            moment,
+            ..Self::default()
+        }
+    }
+
+    /// Whether an element is there at all, in this phase and these options.
+    pub fn includes(&self, doc: &Document, id: ElementId) -> bool {
+        self.era.includes(doc, id)
     }
 
     pub fn walls(&self) -> &BTreeMap<ElementId, WallShape> {
@@ -895,14 +924,18 @@ impl BuildingModel {
     fn refresh_rooms(&mut self, doc: &Document, levels: Option<&BTreeSet<ElementId>>) {
         let mut by_level: BTreeMap<_, Vec<ElementId>> = BTreeMap::new();
         for (id, i) in doc.instances() {
-            if let crate::model::Shape::Room(room) = &i.shape {
+            if let crate::model::Shape::Room(room) = &i.shape
+                && self.era.includes(doc, id)
+            {
                 by_level
                     .entry((room.level, room.scheme))
                     .or_default()
                     .push(id);
             }
         }
-        self.rooms.retain(|id, _| doc.room(*id).is_ok());
+        let era = &self.era;
+        self.rooms
+            .retain(|id, _| doc.room(*id).is_ok() && era.includes(doc, *id));
         for ((level, scheme), rooms) in by_level {
             if levels.is_some_and(|l| !l.contains(&level)) {
                 continue;
@@ -976,14 +1009,19 @@ impl BuildingModel {
         doc: &Document,
         changed: Option<&BTreeSet<ElementId>>,
     ) -> BTreeSet<ElementId> {
+        let era = crate::phase::Era::new(doc, self.moment);
+        let same = era == self.era;
+        self.era = era;
         // Levels, types and the like can reach any wall.
-        let contained = changed.filter(|ids| {
+        let contained = changed.filter(|_| same).filter(|ids| {
             ids.iter().all(|id| {
                 doc.schedule(*id).is_ok()
                     || doc.view_kind(*id).is_ok()
                     || doc.template(*id).is_ok()
                     || doc.sheet(*id).is_ok()
                     || doc.filter(*id).is_ok()
+                    || doc.group(*id).is_ok()
+                    || doc.assembly(*id).is_ok()
                     || doc
                         .instance(*id)
                         .is_ok_and(|i| !matches!(i.shape, crate::model::Shape::Level(_)))
@@ -996,18 +1034,27 @@ impl BuildingModel {
                             || self.slabs.contains_key(id)))
             })
         });
+        let era = self.era.clone();
+        let candidate = |id: ElementId| {
+            let status = era.includes(doc, id).then(|| era.status(doc, id))?;
+            let mut wall = doc.wall_candidate(id)?;
+            use crate::PhaseStatus::{Demolished, New};
+            wall.leaving = status == Some(Demolished);
+            wall.arriving = status == Some(New);
+            wall.bounding &= !wall.leaving;
+            Some(wall)
+        };
+        let opening = |id: ElementId| doc.wall_opening(id).filter(|_| era.includes(doc, id));
         let (walls, openings): (Vec<_>, Vec<_>) = match contained {
             Some(ids) => (
-                ids.iter()
-                    .map(|id| (*id, doc.wall_candidate(*id)))
-                    .collect(),
-                ids.iter().map(|id| (*id, doc.wall_opening(*id))).collect(),
+                ids.iter().map(|id| (*id, candidate(*id))).collect(),
+                ids.iter().map(|id| (*id, opening(*id))).collect(),
             ),
             None => {
                 let gone = self.walls.keys().filter(|id| doc.wall(**id).is_err());
                 let lost = self.openings.keys().filter(|id| doc.opening(**id).is_err());
-                let walls = doc.walls().map(|id| (id, doc.wall_candidate(id)));
-                let openings = doc.openings().map(|(id, _)| (id, doc.wall_opening(id)));
+                let walls = doc.walls().map(|id| (id, candidate(id)));
+                let openings = doc.openings().map(|(id, _)| (id, opening(id)));
                 (
                     walls.chain(gone.map(|id| (*id, None))).collect(),
                     openings.chain(lost.map(|id| (*id, None))).collect(),
@@ -1018,7 +1065,11 @@ impl BuildingModel {
         let mut touched = BTreeSet::new();
         for (id, new) in walls {
             let old = self.walls.get(&id);
-            let state = |w: &Candidate| (w.g, w.attached, w.bounding, w.curtain);
+            let state = |w: &Candidate| {
+                (
+                    w.g, w.attached, w.bounding, w.curtain, w.leaving, w.arriving,
+                )
+            };
             if old.map(|w| state(w)) == new.as_ref().map(state) {
                 continue;
             }
@@ -1055,7 +1106,8 @@ impl BuildingModel {
         let is_shaft = |id: &ElementId| self.shafts.contains_key(id) || doc.shaft(*id).is_ok();
         let holed = contained.is_none_or(|ids| ids.iter().any(is_shaft));
         if holed {
-            self.shafts = doc.shafts().map(|s| (s.id, s)).collect();
+            let shafts = doc.shafts().filter(|s| era.includes(doc, s.id));
+            self.shafts = shafts.map(|s| (s.id, s)).collect();
         }
         let slabs: Vec<_> = match contained {
             Some(ids) if !holed => ids.iter().copied().collect(),
@@ -1067,7 +1119,7 @@ impl BuildingModel {
             }
         };
         for id in slabs {
-            let mut new = doc.uncut_slab(id).ok();
+            let mut new = doc.uncut_slab(id).ok().filter(|_| era.includes(doc, id));
             if let Some(slab) = &mut new {
                 slab.cut(self.shafts.values());
             }
@@ -1159,7 +1211,8 @@ impl BuildingModel {
                     .map(|grid| crate::stair::curtain(id, wall, &grid)),
                 None => {
                     let built = built.get_or_insert_with(|| crate::family::Built::new(doc));
-                    doc.component_shape(id, built)
+                    let there = self.era.includes(doc, id);
+                    there.then(|| doc.component_shape(id, built)).flatten()
                 }
             };
             if self.components.get(&id) == new.as_ref() {
@@ -1253,6 +1306,8 @@ impl Document {
             attached,
             bounding,
             curtain: self.curtain_grid(self.type_of(id).ok()?),
+            leaving: false,
+            arriving: false,
         })
     }
 
@@ -1270,6 +1325,8 @@ impl Document {
             attached: self.attached_to(wall)?,
             bounding: self.wall(wall)?.room_bounding,
             curtain: self.curtain_grid(self.type_of(wall)?),
+            leaving: false,
+            arriving: false,
         };
         let mut near: Vec<_> = self
             .walls()

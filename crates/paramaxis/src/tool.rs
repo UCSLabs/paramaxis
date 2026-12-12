@@ -33,6 +33,8 @@ pub enum Tool {
     /// Draws stairs or ramps.
     Stair(StairTool),
     Railing(RailingTool),
+    /// Places copies of a group, each with one click.
+    Group(ElementId),
 }
 
 /// Puts tags beside elements.
@@ -90,6 +92,7 @@ impl Tool {
             Self::Hole(t, _) => t.prompt(),
             Self::Dimension(t) => t.prompt(),
             Self::Tag(_) => "Click an element to tag it.",
+            Self::Group(_) => "Click where the middle of the group goes.",
             Self::Note(t) => t.prompt(),
             Self::Component(t) => t.prompt(),
             Self::Stair(t) => t.prompt(),
@@ -123,7 +126,7 @@ impl Tool {
             Self::Stair(t) => t.pointer(doc, level, walls, pointer),
             Self::Railing(t) => t.pointer(doc, level, walls, pointer),
             // Handled by the app, which has the regions and what can be tagged.
-            Self::Level(_) | Self::Room(_) | Self::Tag(_) | Self::Note(_) => {}
+            Self::Level(_) | Self::Room(_) | Self::Tag(_) | Self::Note(_) | Self::Group(_) => {}
         }
     }
 
@@ -147,6 +150,11 @@ impl Tool {
             Self::Component(t) => Done::Marked(t.click(doc, level, walls, pointer)),
             Self::Stair(t) => Done::Marked(t.click(doc, level, walls, pointer)),
             Self::Railing(t) => Done::Marked(t.click(doc, level, walls, pointer)),
+            Self::Group(kind) => {
+                let placed =
+                    doc.transact("Place Group", |t| t.place_group(*kind, level, pointer.at));
+                Done::Marked(placed.map(Some))
+            }
             Self::Tag(t) => {
                 let Some((target, at)) = t.target.take() else {
                     return Done::Marked(Ok(None));
@@ -179,7 +187,9 @@ impl Tool {
             Self::Line(t) => Done::Marked(t.enter(doc)),
             Self::Level(t) => Done::Marked(t.enter(doc)),
             Self::Hole(t, level) => Done::Marked(t.enter(doc, *level)),
-            Self::Room(_) | Self::Tag(_) | Self::Component(_) => Done::Marked(Ok(None)),
+            Self::Room(_) | Self::Tag(_) | Self::Component(_) | Self::Group(_) => {
+                Done::Marked(Ok(None))
+            }
             Self::Dimension(t) => Done::Marked(t.place(doc, view)),
             Self::Stair(t) => Done::Marked(t.finish(doc)),
             Self::Railing(t) => Done::Marked(t.finish(doc)),
@@ -199,6 +209,7 @@ impl Tool {
             Self::Dimension(_)
             | Self::Tag(_)
             | Self::Component(_)
+            | Self::Group(_)
             | Self::Stair(_)
             | Self::Railing(_) => false,
             Self::Hole(t, level) => {
@@ -222,6 +233,7 @@ impl Tool {
             Self::Dimension(_)
             | Self::Tag(_)
             | Self::Component(_)
+            | Self::Group(_)
             | Self::Stair(_)
             | Self::Railing(_) => {}
             Self::Hole(t, level) => {
@@ -249,7 +261,7 @@ impl Tool {
             Self::Dimension(t) => t.escape(),
             Self::Stair(t) => t.escape(),
             Self::Railing(t) => t.escape(),
-            Self::Tag(_) | Self::Component(_) => false,
+            Self::Tag(_) | Self::Component(_) | Self::Group(_) => false,
             Self::Hole(t, _) => t.escape(),
             Self::Room(_) => false,
         }
@@ -266,7 +278,7 @@ impl Tool {
             Self::Dimension(t) => drop(t.escape()),
             Self::Stair(t) => drop(t.escape()),
             Self::Railing(t) => drop(t.escape()),
-            Self::Tag(_) | Self::Component(_) => {}
+            Self::Tag(_) | Self::Component(_) | Self::Group(_) => {}
             Self::Hole(t, _) => drop(t.escape()),
             Self::Room(_) => {}
         }
@@ -287,6 +299,7 @@ impl Tool {
             | Self::Hole(..)
             | Self::Dimension(_)
             | Self::Tag(_)
+            | Self::Group(_)
             | Self::Note(_) => {}
         }
     }

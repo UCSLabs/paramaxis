@@ -119,6 +119,14 @@ pub(crate) struct FamilyType {
 pub(crate) struct Instance {
     pub type_id: ElementId,
     pub shape: Shape,
+    /// The phase it is built in, if phases concern it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<ElementId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub demolished: Option<ElementId>,
+    /// The design option it is part of, if not of the main model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option: Option<ElementId>,
     #[serde(with = "pairs", default, skip_serializing_if = "Values::is_empty")]
     pub values: Values,
 }
@@ -195,6 +203,12 @@ pub(crate) struct View {
     pub template: Option<ElementId>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub hidden_elements: BTreeSet<ElementId>,
+    /// The phase it shows, or the last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<ElementId>,
+    /// An assembly that it shows by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<ElementId>,
     #[serde(flatten)]
     pub settings: crate::ViewSettings,
 }
@@ -207,6 +221,8 @@ impl View {
             color_by: None,
             template: None,
             hidden_elements: BTreeSet::new(),
+            phase: None,
+            only: None,
             settings: Default::default(),
         }
     }
@@ -412,6 +428,13 @@ pub(crate) enum Record {
     Filter(crate::ViewFilter),
     Sheet(crate::Sheet),
     Project(crate::ProjectInfo),
+    Phase(crate::Phase),
+    OptionSet(crate::OptionSet),
+    DesignOption(crate::DesignOption),
+    /// What copies of a group are copies of, by its name.
+    GroupKind(String),
+    Group(crate::Group),
+    Assembly(crate::Assembly),
 }
 
 impl Record {

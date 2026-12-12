@@ -209,7 +209,10 @@ pub fn of(doc: &Document, model: &BuildingModel, scene: &Scene, viewport: &Viewp
     let scale = f64::from(viewport.scale);
     match viewport.view {
         Placed::Plan(view) => {
-            let plan = Plan::new(doc, model, view);
+            // As it is in the phase that the plan shows.
+            let moment = doc.moment_of(view);
+            let own = moment.map(|_| BuildingModel::at(doc, moment));
+            let plan = Plan::new(doc, own.as_ref().unwrap_or(model), view);
             plan.map(|plan| plan.drawing()).unwrap_or_default()
         }
         Placed::Elevation(facing) => elevation(doc, model, scene, scale, Source::Facing(facing)),
