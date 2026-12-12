@@ -2480,6 +2480,7 @@ impl App {
                     Some(Tool::Component(tool)) => tool.turn(),
                     Some(Tool::Structure(tool)) => tool.turn(),
                     Some(Tool::Note(tool)) => drop(tool.type_char(' ')),
+                    Some(Tool::Draft(tool, _)) => drop(tool.type_char(' ')),
                     Some(_) => {}
                     None => self.flip_selection(),
                 }
@@ -2506,6 +2507,7 @@ impl App {
         match &self.tool {
             Some(Tool::Sketch(sketch)) => !sketch.typed().is_empty(),
             Some(Tool::Note(tool)) => tool.writing().is_some(),
+            Some(Tool::Draft(tool, _)) => tool.is_typing(),
             Some(_) => !self.choosing,
             None => false,
         }
@@ -3792,6 +3794,9 @@ impl App {
                         draft("Measure", DraftKind::Measure),
                         draft("Detail line", DraftKind::Line),
                         draft("Hatched region", DraftKind::Region),
+                        draft("Keynote", DraftKind::Keynote),
+                        draft("Revision cloud", DraftKind::Cloud),
+                        draft("North arrow", DraftKind::North),
                     ]
                 }
             };
@@ -5368,6 +5373,44 @@ mod tests {
         // A click in the middle of the view picks something without trouble.
         let here = ui.centre_of("ANNOTATE");
         ui.click(Point::new(here.x, 500.0));
+    }
+
+    #[test]
+    fn keynotes_are_typed_and_listed() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        ui.choose("ANNOTATE");
+        ui.choose("Keynote");
+        ui.click(Point::new((a.x + b.x) / 2.0, a.y));
+        ui.click(Point::new(b.x + 60.0, a.y - 40.0));
+        ui.type_keys("F10");
+        assert!(ui.0.doc.keynotes_used().is_empty(), "not until Enter");
+        ui.named(key::Named::Enter);
+        ui.0.change("Keynotes", |t| {
+            t.set_project(paramaxis_core::ProjectInfo {
+                keynotes: "F10 = Facing brick; P20 = Skirting".into(),
+                ..Default::default()
+            })
+        });
+        let used = ui.0.doc.keynotes_used();
+        assert_eq!(used, [("F10".to_string(), "Facing brick".to_string())]);
+        ui.choose("North arrow");
+        let middle = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        ui.click(middle);
+        ui.click(Point::new(middle.x + 40.0, middle.y));
+        ui.choose("Revision cloud");
+        for (x, y) in [(10.0, 10.0), (60.0, 10.0), (60.0, 60.0)] {
+            ui.click(Point::new(a.x + x, a.y + y));
+        }
+        ui.named(key::Named::Enter);
+        let view = ui.0.front_plan().unwrap();
+        assert_eq!(
+            ui.0.doc.annotations(view, &ui.0.model).len(),
+            3,
+            "{}",
+            ui.0.status()
+        );
     }
 
     #[test]

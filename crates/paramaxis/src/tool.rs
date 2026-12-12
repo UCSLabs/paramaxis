@@ -239,6 +239,7 @@ impl Tool {
             Self::Line(t) => t.type_char(c),
             Self::Level(t) => t.type_char(c),
             Self::Note(t) => t.type_char(c),
+            Self::Draft(t, _) => t.type_char(c),
             Self::Dimension(_)
             | Self::Tag(_)
             | Self::Component(_)
@@ -247,7 +248,6 @@ impl Tool {
             | Self::Run(_)
             | Self::Stair(_)
             | Self::Site(_)
-            | Self::Draft(..)
             | Self::Railing(_) => false,
             Self::Hole(t, level) => {
                 let used = t.type_char(c);
@@ -267,6 +267,7 @@ impl Tool {
             Self::Line(t) => t.backspace(),
             Self::Level(t) => t.backspace(),
             Self::Note(t) => t.backspace(),
+            Self::Draft(t, _) => t.backspace(),
             Self::Dimension(_)
             | Self::Tag(_)
             | Self::Component(_)
@@ -275,7 +276,6 @@ impl Tool {
             | Self::Run(_)
             | Self::Stair(_)
             | Self::Site(_)
-            | Self::Draft(..)
             | Self::Railing(_) => {}
             Self::Hole(t, level) => {
                 t.backspace();

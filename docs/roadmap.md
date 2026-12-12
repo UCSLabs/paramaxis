@@ -50,11 +50,11 @@ tested and committed before the next begins. Section numbers refer to the spec.
 39. Links to IFC files, and spiral stairs (9.1, 9.8)
 40. Measuring, text, lines and hatching on elevations and sections (9.7)
 42. Steel member checks to EN 1993-1-1 with the UK annex (9.8)
+43. Keynotes, revision clouds and tables, and north arrows (9.7)
 
 ## Next
 
 41. Slanted walls and tapering masses (9.1, 9.9)
-43. Keynotes, symbols and revisions (9.7)
 44. Settings for what elevations, sections and 3D views show (9.11)
 
 Cloud features are excluded, as in the spec (21).
@@ -87,7 +87,8 @@ Cloud features are excluded, as in the spec (21).
   formulas. They cannot be drawn with the mouse, there are no blends, sweeps,
   revolves or voids, and no families inside families or lookup tables. A door or
   window with parts of its own still shows its usual symbol in plans.
-- Sheets have one built-in title block, and no revisions, guide grids, cropping or
+- Sheets have one built-in title block. Revisions are typed on each sheet, and clouds are
+  not tied to them. There are no guide grids, cropping or
   matchlines. Print opens a PDF to print from rather than a print dialog. Text in
   PDFs is Helvetica, with no letters beyond western European ones.
 - View settings, filters and templates are for plans only, not elevations, sections
@@ -99,8 +100,10 @@ Cloud features are excluded, as in the spec (21).
   Typing a new value does not move anything. Angles are between
   straight walls and grids. Spot heights read floors, then ground, and are measured from
   zero. Regions have one kind of hatching, and there are no arcs in detail lines. Tags say
-  the mark, or the type of a wall or floor. Text is a single line in one size. There are no
-  keynotes, symbols, revision clouds or detail components.
+  the mark, or the type of a wall or floor. Text is a single line in one size. Keynotes
+  are typed in by key, with one short list for the project rather than a file or a tree, and
+  the list on a sheet has every key in use, not just that sheet's. The north arrow is the
+  only symbol, and turns nothing else. There are no detail components.
 - There are two area schemes, Gross Building and Rentable, with no way to add
   more, and area boundaries do not follow walls that move. Colour fills use
   colours of their own choosing, one for each value rather than for ranges.

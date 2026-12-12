@@ -219,6 +219,7 @@ pub fn of(doc: &Document, model: &BuildingModel, scene: &Scene, viewport: &Viewp
         Placed::Section(id) => elevation(doc, model, scene, scale, Source::Section(id)),
         Placed::Schedule(id) => table(doc, model, id),
         Placed::Model => isometric(scene, scale),
+        Placed::Keynotes => keynotes(doc),
     }
 }
 
@@ -235,6 +236,7 @@ pub fn title(doc: &Document, viewport: &Viewport) -> (String, Option<u32>) {
         Placed::Section(id) => (name(id), scale),
         Placed::Schedule(id) => (name(id), None),
         Placed::Model => ("Isometric".into(), None),
+        Placed::Keynotes => ("Keynotes".into(), None),
     }
 }
 
@@ -339,6 +341,22 @@ fn elevation(
     for (_, category, drawn) in doc.drawn_on(side) {
         drawing.layer = category.name();
         crate::plan::Mark::Drawn(category, drawn).add_to(&mut drawing, scale, INK);
+    }
+    drawing
+}
+
+/// Every keynote in use, with what it stands for.
+fn keynotes(doc: &Document) -> Drawing {
+    let mut drawing = Drawing::on(Category::Tags.name());
+    let used = doc.keynotes_used();
+    let widest = used
+        .iter()
+        .map(|(key, _)| width_of(key, TEXT))
+        .fold(8.0, f64::max);
+    for (i, (key, says)) in used.iter().enumerate() {
+        let y = -6.0 * i as f64;
+        drawing.text(p(0.0, y), TEXT, key, INK, Align::Left);
+        drawing.text(p(widest + 4.0, y), TEXT, says, INK, Align::Left);
     }
     drawing
 }

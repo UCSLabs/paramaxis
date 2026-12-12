@@ -169,6 +169,15 @@ fn title_block(doc: &Document, sheet: &Sheet) -> Drawing {
     drawing.fill(vec![rectangle(left, bottom, right, top)], SHEET);
     drawing.outline(rectangle(left, bottom, right, top), THICK, INK);
 
+    // Revisions stack up over the block, the latest nearest to it.
+    let revisions = paramaxis_core::read_pairs(&sheet.revisions);
+    for (i, (key, says)) in revisions.iter().rev().enumerate() {
+        let low = top + 6.0 * i as f64;
+        drawing.fill(vec![rectangle(left, low, right, low + 6.0)], SHEET);
+        drawing.outline(rectangle(left, low, right, low + 6.0), THIN, INK);
+        drawing.text(p(left + 1.5, low + 3.0), TEXT, key, INK, Align::Left);
+        drawing.text(p(left + 22.0, low + 3.0), TEXT, says, INK, Align::Left);
+    }
     let project = doc.project();
     let mut scales: Vec<u32> = sheet
         .viewports
@@ -488,27 +497,31 @@ pub enum Field {
     Date,
     Drawn,
     Checked,
+    Revisions,
     Project,
     ProjectNumber,
     Client,
     Address,
     Status,
+    Keynotes,
 }
 
 impl Field {
-    const SHEET: [(Self, &'static str); 5] = [
+    const SHEET: [(Self, &'static str); 6] = [
         (Self::Number, "Sheet Number"),
         (Self::Name, "Sheet Name"),
         (Self::Date, "Date"),
         (Self::Drawn, "Drawn By"),
         (Self::Checked, "Checked By"),
+        (Self::Revisions, "Revisions"),
     ];
-    const PROJECT: [(Self, &'static str); 5] = [
+    const PROJECT: [(Self, &'static str); 6] = [
         (Self::Project, "Project Name"),
         (Self::ProjectNumber, "Project Number"),
         (Self::Client, "Client"),
         (Self::Address, "Address"),
         (Self::Status, "Status"),
+        (Self::Keynotes, "Keynotes"),
     ];
 
     /// Where its text is kept.
@@ -519,6 +532,8 @@ impl Field {
             Self::Date => &mut sheet.date,
             Self::Drawn => &mut sheet.drawn_by,
             Self::Checked => &mut sheet.checked_by,
+            Self::Revisions => &mut sheet.revisions,
+            Self::Keynotes => &mut project.keynotes,
             Self::Project => &mut project.name,
             Self::ProjectNumber => &mut project.number,
             Self::Client => &mut project.client,
@@ -584,7 +599,7 @@ pub fn choices(doc: &Document, sheet: &Sheet) -> Vec<Choice> {
     let views = views
         .chain(Facing::ALL.map(Placed::Elevation))
         .chain(doc.sections().into_iter().map(Placed::Section))
-        .chain([Placed::Model])
+        .chain([Placed::Model, Placed::Keynotes])
         .chain(doc.schedules().into_iter().map(Placed::Schedule));
     let free = views.filter(|view| {
         doc.sheet_of(*view).is_none() && !sheet.viewports.iter().any(|v| v.view == *view)
@@ -680,8 +695,6 @@ pub fn palette<'a>(
         place,
     ]
     .push(chosen)
-    .push(heading("Project"))
-    .push(column(project_fields).spacing(4))
     .push(heading("Output"))
     .push(
         row![
@@ -699,6 +712,8 @@ pub fn palette<'a>(
         .spacing(4),
     )
     .push(small("Delete this sheet", Edit::DeleteSheet))
+    .push(heading("Project"))
+    .push(column(project_fields).spacing(4))
     .spacing(6)
     .padding(8);
     mouse_area(scrollable(rows).width(Fill).height(Fill))

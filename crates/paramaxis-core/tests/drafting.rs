@@ -211,3 +211,42 @@ fn elevations_and_sections_can_be_written_on() {
     assert_eq!(p.doc.drawn_on(cut).len(), 0);
     assert_eq!(p.doc.drawn_on(south).len(), 1);
 }
+
+#[test]
+fn clouds_bulge_outwards_either_way_round() {
+    let mut p = project();
+    let corners = vec![
+        at(0.0, 0.0),
+        at(6000.0, 0.0),
+        at(6000.0, 4000.0),
+        at(0.0, 4000.0),
+    ];
+    for backwards in [false, true] {
+        let mut outline = corners.clone();
+        if backwards {
+            outline.reverse();
+        }
+        let id = draw(&mut p, Draft::Cloud { outline }).unwrap();
+        let drawn = shown(&p, id).unwrap();
+        for q in &drawn.lines[0].0 {
+            let inside = (1.0..5999.0).contains(&q.x) && (1.0..3999.0).contains(&q.y);
+            assert!(!inside, "{q:?} {backwards}");
+        }
+        let least = drawn.lines[0]
+            .0
+            .iter()
+            .map(|q| q.x)
+            .fold(f64::MAX, f64::min);
+        assert!(least < -100.0, "{least}");
+    }
+}
+
+#[test]
+fn lists_are_read_as_pairs() {
+    let pairs = read_pairs("P1 = First issue; P2=Doors moved ;; P3");
+    let pairs: Vec<_> = pairs.iter().map(|(a, b)| (&a[..], &b[..])).collect();
+    assert_eq!(
+        pairs,
+        [("P1", "First issue"), ("P2", "Doors moved"), ("P3", "")]
+    );
+}

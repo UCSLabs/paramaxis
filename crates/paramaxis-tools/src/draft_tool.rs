@@ -19,6 +19,9 @@ pub enum DraftKind {
     Region,
     /// Between any two points.
     Measure,
+    Keynote,
+    Cloud,
+    North,
 }
 
 impl DraftKind {
@@ -30,12 +33,18 @@ impl DraftKind {
             Self::Line => "Detail line",
             Self::Region => "Hatched region",
             Self::Measure => "Measure",
+            Self::Keynote => "Keynote",
+            Self::Cloud => "Revision cloud",
+            Self::North => "North arrow",
         }
     }
 
     /// Whether it can go on elevations and sections too.
     pub fn is_flat(self) -> bool {
-        matches!(self, Self::Line | Self::Region | Self::Measure)
+        matches!(
+            self,
+            Self::Line | Self::Region | Self::Measure | Self::Keynote | Self::Cloud
+        )
     }
 }
 
@@ -57,6 +66,8 @@ pub struct DraftTool {
     under: Option<Line2>,
     /// The upright view it was started on, if not a plan.
     side: Option<Side>,
+    /// The key being typed for a keynote.
+    typed: String,
 }
 
 impl DraftTool {
@@ -72,6 +83,7 @@ impl DraftTool {
             preview: None,
             under: None,
             side: None,
+            typed: String::new(),
         }
     }
 
@@ -85,9 +97,16 @@ impl DraftTool {
             (DraftKind::Spot, ..) => "Click a place on a floor or the ground.",
             (DraftKind::Measure, _, 1) => "Click the point to measure to.",
             (DraftKind::Measure, _, 2..) => "Click where the dimension goes.",
+            (DraftKind::Keynote, _, 0) => "Click what the keynote is about.",
+            (DraftKind::Keynote, _, 1) => "Click where to write it.",
+            (DraftKind::Keynote, ..) => "Type its key, then press Enter.",
+            (DraftKind::North, _, 0) => "Click where the arrow goes.",
+            (DraftKind::North, ..) => "Click towards the north.",
             (_, _, 0) => "Click the first point.",
             (DraftKind::Line, ..) => "Click the next point, or press Enter to finish.",
-            (DraftKind::Region, ..) => "Click the next corner, or press Enter to close it.",
+            (DraftKind::Region | DraftKind::Cloud, ..) => {
+                "Click the next corner, or press Enter to close it."
+            }
         }
     }
 
@@ -141,12 +160,43 @@ impl DraftTool {
                 },
                 _ => return None,
             },
-            DraftKind::Region if points.len() > 2 => Draft::Region { outline: points },
-            DraftKind::Line | DraftKind::Region if points.len() > 1 => Draft::Line {
-                points,
-                dashed: self.dashed && self.kind == DraftKind::Line,
+            DraftKind::Keynote => match self.points[..] {
+                [to] => Draft::Keynote {
+                    at,
+                    to,
+                    key: "?".into(),
+                },
+                [to, at] => Draft::Keynote {
+                    at,
+                    to,
+                    key: match self.typed.trim() {
+                        "" => "|".into(),
+                        typed => typed.into(),
+                    },
+                },
+                _ => return None,
             },
-            DraftKind::Line | DraftKind::Region => return None,
+            DraftKind::North => {
+                let from = self.points.first()?;
+                let (dx, dy) = (at.x - from.x, at.y - from.y);
+                Draft::North {
+                    at: *from,
+                    turn: if dx.hypot(dy) < 1.0 {
+                        0.0
+                    } else {
+                        (-dx).atan2(dy)
+                    },
+                }
+            }
+            DraftKind::Cloud if points.len() > 2 => Draft::Cloud { outline: points },
+            DraftKind::Region if points.len() > 2 => Draft::Region { outline: points },
+            DraftKind::Line | DraftKind::Region | DraftKind::Cloud if points.len() > 1 => {
+                Draft::Line {
+                    points,
+                    dashed: self.dashed && self.kind == DraftKind::Line,
+                }
+            }
+            DraftKind::Line | DraftKind::Region | DraftKind::Cloud => return None,
         })
     }
 
@@ -208,7 +258,12 @@ impl DraftTool {
                 self.wall = wall.filter(curved);
                 Ok(None)
             }
-            DraftKind::Line | DraftKind::Region | DraftKind::Measure => {
+            DraftKind::Line
+            | DraftKind::Region
+            | DraftKind::Measure
+            | DraftKind::Keynote
+            | DraftKind::Cloud
+            | DraftKind::North => {
                 if self.side.is_some() && !self.points.is_empty() {
                     return Err(started_elsewhere());
                 }
@@ -231,12 +286,19 @@ impl DraftTool {
         at: Point2,
         reach: f64,
     ) -> Result<Option<ElementId>> {
-        if self.kind == DraftKind::Measure && self.points.len() == 2 {
+        let full = match self.kind {
+            DraftKind::Measure => self.points.len() == 2,
+            DraftKind::North => self.points.len() == 1,
+            // Now it needs typing.
+            DraftKind::Keynote if self.points.len() == 2 => return Ok(None),
+            _ => false,
+        };
+        if full {
             return self.place(doc, view, at);
         }
         let near = |p: &Point2| Line2::new(*p, at).length() <= reach;
         let closes = self.points.len() > 2 && near(&self.points[0]);
-        if closes && self.kind == DraftKind::Region {
+        if closes && matches!(self.kind, DraftKind::Region | DraftKind::Cloud) {
             return self.finish(doc, view);
         }
         let again = self.points.last();
@@ -311,12 +373,42 @@ impl DraftTool {
     pub fn finish(&mut self, doc: &mut Document, view: ElementId) -> Result<Option<ElementId>> {
         let least = match self.kind {
             DraftKind::Line => 2,
-            DraftKind::Region => 3,
+            DraftKind::Region | DraftKind::Cloud => 3,
+            DraftKind::Keynote if !self.typed.trim().is_empty() => 2,
             _ => return Ok(None),
         };
         match self.points.last() {
             Some(last) if self.points.len() >= least => self.place(doc, view, *last),
             _ => Ok(None),
+        }
+    }
+
+    /// Adds to the key of a keynote. Returns whether it was wanted.
+    pub fn type_char(&mut self, c: char) -> bool {
+        let typing = self.is_typing();
+        if typing {
+            self.typed.push(c);
+            self.retype();
+        }
+        typing
+    }
+
+    pub fn backspace(&mut self) {
+        self.typed.pop();
+        self.retype();
+    }
+
+    pub fn is_typing(&self) -> bool {
+        self.kind == DraftKind::Keynote && self.points.len() == 2
+    }
+
+    fn retype(&mut self) {
+        if let Some(Draft::Keynote { at, key, .. }) =
+            self.points.last().and_then(|p| self.draft(*p))
+            && let Some(drawn) = &mut self.preview
+            && let Some(label) = &mut drawn.label
+        {
+            *label = (at, key);
         }
     }
 

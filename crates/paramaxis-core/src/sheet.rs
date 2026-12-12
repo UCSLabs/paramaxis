@@ -75,25 +75,27 @@ pub enum Placed {
     Schedule(ElementId),
     /// The whole model from above one corner.
     Model,
+    /// What each keynote used anywhere stands for.
+    Keynotes,
 }
 
 impl Placed {
     fn element(self) -> Option<ElementId> {
         match self {
             Self::Plan(id) | Self::Section(id) | Self::Schedule(id) => Some(id),
-            Self::Elevation(_) | Self::Model => None,
+            Self::Elevation(_) | Self::Model | Self::Keynotes => None,
         }
     }
 
     /// Whether it can be on several sheets at once.
     fn repeats(self) -> bool {
-        matches!(self, Self::Schedule(_) | Self::Model)
+        matches!(self, Self::Schedule(_) | Self::Model | Self::Keynotes)
     }
 
     /// Whether the viewport says how large to draw it. Plans have a scale of
     /// their own, and schedules have none.
     pub fn is_scaled_here(self) -> bool {
-        !matches!(self, Self::Plan(_) | Self::Schedule(_))
+        !matches!(self, Self::Plan(_) | Self::Schedule(_) | Self::Keynotes)
     }
 }
 
@@ -115,6 +117,9 @@ pub struct Sheet {
     pub checked_by: String,
     pub date: String,
     pub viewports: Vec<Viewport>,
+    /// Such as `P1 = First issue; P2 = Doors moved`, the latest last.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub revisions: String,
 }
 
 /// What every title block says about the project.
@@ -125,6 +130,20 @@ pub struct ProjectInfo {
     pub client: String,
     pub address: String,
     pub status: String,
+    /// What keynotes stand for, such as `F10 = Facing brick; P20 = Skirting`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub keynotes: String,
+}
+
+/// The pairs in a list such as `P1 = First issue; P2 = Doors moved`.
+pub fn read_pairs(text: &str) -> Vec<(String, String)> {
+    let parts = text.split([';', '\n']).map(str::trim);
+    let parts = parts.filter(|p| !p.is_empty());
+    let pairs = parts.map(|part| {
+        let (key, rest) = part.split_once('=').unwrap_or((part, ""));
+        (key.trim().into(), rest.trim().into())
+    });
+    pairs.collect()
 }
 
 impl Sheet {
@@ -146,7 +165,7 @@ impl Sheet {
                 Placed::Plan(id) => drop(doc.view_kind(id)?),
                 Placed::Section(id) => drop(doc.section_cut(id)?),
                 Placed::Schedule(id) => drop(doc.schedule(id)?.name.len()),
-                Placed::Elevation(_) | Placed::Model => {}
+                Placed::Elevation(_) | Placed::Model | Placed::Keynotes => {}
             }
         }
         Ok(())

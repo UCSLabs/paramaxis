@@ -29,9 +29,9 @@ use crate::{
 /// sites and worksharing, 22 masses and dug ground, 23
 /// loads on the structure, 24 linked projects, 25
 /// pins, 26 calculated columns and highlights, 27 drafting, 28 borrowed
-/// elements, 29 spiral stairs, and
-/// 30 drafting on elevations. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 30;
+/// elements, 29 spiral stairs,
+/// 30 drafting on elevations, and 31 keynotes and revisions. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 31;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

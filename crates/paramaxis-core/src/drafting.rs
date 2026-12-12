@@ -64,6 +64,21 @@ pub enum Draft {
         at: Point2,
         text: String,
     },
+    /// A key beside what it points to, explained in a list of them.
+    Keynote {
+        at: Point2,
+        to: Point2,
+        key: String,
+    },
+    /// Round what has changed since the last issue.
+    Cloud {
+        outline: Loop,
+    },
+    /// Points north, so many radians anticlockwise from up the page.
+    North {
+        at: Point2,
+        turn: f64,
+    },
     /// The distance between two points, written on a line through a third.
     Length {
         from: Point2,
@@ -101,7 +116,8 @@ impl Draft {
             Self::Angle { .. } | Self::Radius { .. } | Self::Length { .. } => Category::Dimensions,
             Self::Text { .. } => Category::TextNotes,
             Self::Spot { .. } => Category::SpotElevations,
-            Self::Line { .. } => Category::DetailLines,
+            Self::Keynote { .. } => Category::Tags,
+            Self::Line { .. } | Self::Cloud { .. } | Self::North { .. } => Category::DetailLines,
             Self::Region { .. } => Category::FilledRegions,
         }
     }
@@ -111,9 +127,13 @@ impl Draft {
             Self::Angle { at, .. }
             | Self::Radius { at, .. }
             | Self::Spot { at }
+            | Self::North { at, .. }
             | Self::Text { at, .. } => vec![*at],
+            Self::Keynote { at, to, .. } => vec![*at, *to],
             Self::Length { from, to, at } => vec![*from, *to, *at],
-            Self::Line { points, .. } | Self::Region { outline: points } => points.clone(),
+            Self::Line { points, .. }
+            | Self::Region { outline: points }
+            | Self::Cloud { outline: points } => points.clone(),
         }
     }
 
@@ -122,11 +142,17 @@ impl Draft {
             Self::Angle { at, .. }
             | Self::Radius { at, .. }
             | Self::Spot { at }
+            | Self::North { at, .. }
             | Self::Text { at, .. } => *at = by.apply(*at),
+            Self::Keynote { at, to, .. } => {
+                [at, to].into_iter().for_each(|p| *p = by.apply(*p));
+            }
             Self::Length { from, to, at } => {
                 [from, to, at].into_iter().for_each(|p| *p = by.apply(*p));
             }
-            Self::Line { points, .. } | Self::Region { outline: points } => {
+            Self::Line { points, .. }
+            | Self::Region { outline: points }
+            | Self::Cloud { outline: points } => {
                 points.iter_mut().for_each(|p| *p = by.apply(*p));
             }
         }
@@ -165,6 +191,69 @@ impl Draft {
                 lines: vec![],
                 label: Some((*at, text.clone())),
             },
+            Self::Keynote { at, to, key } => {
+                let half = (key.chars().count() as f64 * paper * 1.0).max(paper * 2.5);
+                let high = paper * 2.5;
+                let corner = |x: f64, y: f64| Point2::new(at.x + half * x, at.y + high * y);
+                let frame = [
+                    (-1.0, -1.0),
+                    (1.0, -1.0),
+                    (1.0, 1.0),
+                    (-1.0, 1.0),
+                    (-1.0, -1.0),
+                ];
+                let frame = frame.map(|(x, y)| corner(x, y)).to_vec();
+                // From whichever side is nearer.
+                let side = if to.x < at.x { -1.0 } else { 1.0 };
+                Drawn {
+                    lines: vec![(frame, false), (vec![corner(side, 0.0), *to], false)],
+                    label: Some((*at, key.clone())),
+                }
+            }
+            Self::Cloud { outline } => {
+                let mut points: Vec<Point2> = vec![];
+                // Bumps all bulge outwards, whichever way it was drawn.
+                let out = if crate::slab::signed_area(outline) > 0.0 {
+                    -1.0
+                } else {
+                    1.0
+                };
+                for edge in crate::slab::edges(outline) {
+                    let bumps = (edge.length() / (paper * 8.0)).round().max(1.0);
+                    let step = edge.length() / bumps;
+                    for i in 0..bumps as u32 {
+                        let ends = [0, 1].map(|n| edge.at(step * f64::from(i + n)));
+                        points.extend(Line2::arc(ends[0], ends[1], -out * 0.6).points());
+                    }
+                }
+                points.push(outline[0]);
+                Drawn {
+                    lines: vec![(points, false)],
+                    label: None,
+                }
+            }
+            Self::North { at, turn } => {
+                let place = |across: f64, along: f64| {
+                    let (sin, cos) = turn.sin_cos();
+                    let (x, y) = (across * paper, along * paper);
+                    Point2::new(at.x + x * cos - y * sin, at.y + x * sin + y * cos)
+                };
+                let arrow = [
+                    (0.0, 9.0),
+                    (4.0, -6.0),
+                    (0.0, -3.0),
+                    (-4.0, -6.0),
+                    (0.0, 9.0),
+                ];
+                let arrow = arrow.map(|(x, y)| place(x, y)).to_vec();
+                Drawn {
+                    lines: vec![
+                        (arrow, false),
+                        (vec![place(0.0, 9.0), place(0.0, -3.0)], false),
+                    ],
+                    label: Some((place(0.0, 13.0), "N".into())),
+                }
+            }
             Self::Length { from, to, at } => {
                 let line = Line2::new(*from, *to);
                 let (dx, dy) = line.direction_at(0.0);
@@ -209,7 +298,13 @@ impl Draft {
                     false => Err(Error::InvalidValue("that line has no length".into())),
                 }
             }
-            Self::Region { outline } => check_loops(std::slice::from_ref(outline)),
+            Self::Region { outline } | Self::Cloud { outline } => {
+                check_loops(std::slice::from_ref(outline))
+            }
+            Self::Keynote { key, .. } => crate::transaction::check_name(key),
+            Self::North { turn, .. } if !turn.is_finite() => {
+                Err(Error::InvalidValue("that is no direction".into()))
+            }
             Self::Text { text, .. } => crate::transaction::check_name(text),
             Self::Length { from, to, .. } if away(*from, *to) < MIN_SIZE => Err(
                 Error::InvalidValue("there is no distance between those".into()),
@@ -229,7 +324,12 @@ impl Document {
         }
         let flat = matches!(
             drafting.kind,
-            Draft::Line { .. } | Draft::Region { .. } | Draft::Text { .. } | Draft::Length { .. }
+            Draft::Line { .. }
+                | Draft::Region { .. }
+                | Draft::Text { .. }
+                | Draft::Length { .. }
+                | Draft::Keynote { .. }
+                | Draft::Cloud { .. }
         );
         if drafting.side.is_some() && !flat {
             return Err(Error::InvalidValue("that can only go on a plan".into()));
@@ -349,6 +449,29 @@ impl Document {
 }
 
 impl Document {
+    /// Every keynote in use, with what it stands for, in order.
+    pub fn keynotes_used(&self) -> Vec<(String, String)> {
+        let known = crate::read_pairs(&self.project().keynotes);
+        let used = self.instances().filter_map(|(_, i)| match &i.shape {
+            Shape::Drafting(Drafting {
+                kind: Draft::Keynote { key, .. },
+                ..
+            }) => Some(key.clone()),
+            _ => None,
+        });
+        let used: std::collections::BTreeSet<_> = used.collect();
+        let mut used: Vec<_> = used
+            .into_iter()
+            .map(|key| {
+                let found = known.iter().find(|(k, _)| k.eq_ignore_ascii_case(&key));
+                let says = found.map_or("(not in the list)", |(_, says)| says);
+                (key, says.to_string())
+            })
+            .collect();
+        used.sort_by(|a, b| crate::schedule::natural(&a.0, &b.0));
+        used
+    }
+
     /// Everything drawn on an upright view, with points across and up.
     pub fn drawn_on(&self, side: Side) -> Vec<(ElementId, Category, Drawn)> {
         let all = self.instances().filter_map(|(id, i)| match &i.shape {
