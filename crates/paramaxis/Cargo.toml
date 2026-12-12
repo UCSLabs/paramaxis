@@ -1,0 +1,10 @@
+[package]
+name = "paramaxis"
+description = "Parametric BIM authoring tool"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+paramaxis-core.workspace = true
