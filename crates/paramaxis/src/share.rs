@@ -258,6 +258,15 @@ impl App {
                     self.review.workset.clear();
                 }
             }
+            Message::RenameWorkset => {
+                let name = self.review.workset.trim().to_string();
+                if let Some(active) = self.doc.working_workset() {
+                    self.change("Rename Workset", |t| t.rename(active, &name));
+                    if self.notice.is_none() {
+                        self.review.workset.clear();
+                    }
+                }
+            }
             Message::Work(workset) => self.doc.set_working_workset(Some(workset)),
             Message::Assign(workset) => {
                 let selected = self.view.selected.clone();
@@ -433,6 +442,13 @@ impl App {
                 return;
             }
             F::Remove(load) => self.change("Remove Load", |t| t.delete(load)),
+            F::AddCase => {
+                let name = draft.combination.trim().to_string();
+                self.change("Load Case", |t| t.create_load_case(&name, false));
+                if self.notice.is_none() {
+                    self.review.frame.combination.clear();
+                }
+            }
             F::SetCombination => {
                 let (name, factors) = (draft.combination.trim().to_string(), draft.factors.clone());
                 self.change("Combination", |t| t.set_combination(&name, &factors));
@@ -854,6 +870,13 @@ mod tests {
         assert!(send(&mut ann, Message::Borrow).contains("Borrowed 1"));
         bob.set_selection(shared.clone());
         assert!(send(&mut bob, Message::Borrow).contains("Ann"));
+        // The active workset can be given a better name.
+        send(&mut ann, Message::Workset("Shell".into()));
+        send(&mut ann, Message::RenameWorkset);
+        assert_eq!(
+            ann.doc.name(ann.doc.working_workset().unwrap()),
+            Ok("Shell")
+        );
         // Told on reloading, and let go when Ann synchronises.
         send(&mut bob, Message::Reload);
         bob.change("Delete", |t| t.delete(*shared.first().unwrap()));

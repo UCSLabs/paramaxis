@@ -451,12 +451,31 @@ impl Document {
 impl Document {
     /// Every keynote in use, with what it stands for, in order.
     pub fn keynotes_used(&self) -> Vec<(String, String)> {
+        self.keynotes_where(|_| true)
+    }
+
+    /// The same for those on some views, such as all that are on one sheet.
+    pub fn keynotes_on(&self, views: &[crate::Placed]) -> Vec<(String, String)> {
+        use crate::Placed;
+        self.keynotes_where(|d| {
+            views.iter().any(|v| match *v {
+                Placed::Plan(id) => d.view == Some(id),
+                Placed::Elevation(facing) => d.side == Some(Side::Facing(facing)),
+                Placed::Section(id) => d.side == Some(Side::Section(id)),
+                _ => false,
+            })
+        })
+    }
+
+    fn keynotes_where(&self, wanted: impl Fn(&Drafting) -> bool) -> Vec<(String, String)> {
         let known = crate::read_pairs(&self.project().keynotes);
         let used = self.instances().filter_map(|(_, i)| match &i.shape {
-            Shape::Drafting(Drafting {
-                kind: Draft::Keynote { key, .. },
-                ..
-            }) => Some(key.clone()),
+            Shape::Drafting(
+                d @ Drafting {
+                    kind: Draft::Keynote { key, .. },
+                    ..
+                },
+            ) if wanted(d) => Some(key.clone()),
             _ => None,
         });
         let used: std::collections::BTreeSet<_> = used.collect();

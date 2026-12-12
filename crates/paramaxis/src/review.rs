@@ -96,6 +96,8 @@ pub enum Message {
     Bearings(String),
     DrawBearings,
     AddWorkset,
+    /// Gives the active workset the name typed.
+    RenameWorkset,
     Work(ElementId),
     /// Puts what is selected in a workset.
     Assign(ElementId),
@@ -182,6 +184,8 @@ pub enum FrameMessage {
     Combination(String),
     Factors(String),
     SetCombination,
+    /// Adds a load case with the name typed for a combination.
+    AddCase,
     Show(ElementId),
     WorkOut,
 }
@@ -1250,6 +1254,10 @@ impl Review {
                 )
                 .on_submit(Message::Frame(F::SetCombination)),
                 action("Set combination", Some(Message::Frame(F::SetCombination))),
+                action(
+                    "Add as load case",
+                    (!draft.combination.trim().is_empty()).then_some(Message::Frame(F::AddCase))
+                ),
             ]
             .spacing(6),
             row(tabs).spacing(6).wrap(),
@@ -1521,6 +1529,10 @@ impl Review {
                     .on_input(Message::Workset)
                     .on_submit(Message::AddWorkset),
                 action("Add", Some(Message::AddWorkset)),
+                action(
+                    "Rename active",
+                    (!self.workset.trim().is_empty()).then_some(Message::RenameWorkset)
+                ),
                 action(
                     "Borrow selection",
                     (local.is_some() && selected > 0).then_some(Message::Borrow)

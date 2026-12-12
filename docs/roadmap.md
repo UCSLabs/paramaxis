@@ -99,8 +99,7 @@ Cloud features are excluded, as in the spec (21).
   zero. Regions have one kind of hatching, and there are no arcs in detail lines. Tags say
   the mark, or the type of a wall or floor. Text is a single line in one size. Keynotes
   are typed in by key, with one short list for the project rather than a file or a tree, and
-  the list on a sheet has every key in use, not just that sheet's. The north arrow is the
-  only symbol, and turns nothing else. There are no detail components.
+  the list on a sheet has the keys used on that sheet. The north arrow is the only symbol, and turns nothing else. There are no detail components.
 - There are two area schemes, Gross Building and Rentable, with no way to add
   more, and area boundaries do not follow walls that move. Colour fills use
   colours of their own choosing, one for each value rather than for ranges.
@@ -110,8 +109,7 @@ Cloud features are excluded, as in the spec (21).
   roofs, grids, sections and room lines cannot curve.
 - The right-click menu has no zoom to a region, previous zoom, or Find in Project Browser.
 - Calculated columns refer to others by name, so renaming a parameter leaves them blank until
-  the formula is put right, and they cannot refer to each other or to totals. Highlights show
-  in the app but not on sheets. Schedules have no blank lines or manual column widths, and cells showing type parameters, levels, choices or yes/no values cannot be edited in the table.
+  the formula is put right, and they cannot refer to each other or to totals. Schedules have no blank lines or manual column widths, and cells showing type parameters, levels, choices or yes/no values cannot be edited in the table.
 - Room volumes are the area times the height, whatever the ceiling or roof does.
 - Arrays are separate copies, not a group with a count that can be changed later. Scale
   goes by a typed number, not two clicks. Pinned things have no marker in views, and can
@@ -167,7 +165,7 @@ Cloud features are excluded, as in the spec (21).
   textbook cases, not other software. The frame is worked out afresh from the members, so it
   cannot be seen or edited, and joints are set for all beams and all columns at once. Floors
   and walls neither load nor stiffen it, though beams can rest on walls. Loads are listed but
-  not drawn, results are not kept in the project, and load cases cannot be added in the app.
+  not drawn, and results are not kept in the project.
 - Section sizes are nominal, without root radii, and there is no table of sections to
   choose from beyond the few types built in.
 - Beams are not cut back where they meet columns or each other; use Start and End
@@ -216,7 +214,7 @@ Cloud features are excluded, as in the spec (21).
   changes to one element are not merged: the central version stays, and the notice only
   counts what was dropped. Synchronising clears the undo history. Closing a
   workset leaves it out everywhere, exports included, until it is opened or the project is
-  opened again; it cannot be greyed or hidden in one view, or renamed in the app. Elements
+  opened again; it cannot be greyed or hidden in one view. Elements
   are borrowed by asking, not by editing them. A backup opens as a project of its own, and
   cannot replace the central file. It has been tested with two copies on one computer, not over a network.
 - Linked projects show as one faint element, without curtain walls, rooms or links of

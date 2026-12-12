@@ -74,11 +74,17 @@ impl SheetView {
         let parts = sheet.viewports.iter().map(|viewport| {
             // Moving a view on the sheet does not change the drawing of it.
             let same = |(v, _): &&(Viewport, Drawing)| {
-                v.view == viewport.view && v.scale == viewport.scale && !self.outdated
+                // The list of keynotes goes by what else is on the sheet.
+                let alone = v.view != Placed::Keynotes;
+                alone && v.view == viewport.view && v.scale == viewport.scale && !self.outdated
             };
             let drawing = match old.iter().find(same) {
                 Some((_, drawing)) => drawing.clone(),
-                None => centred(doc, drawing::of(doc, model, scene, viewport), viewport),
+                None => centred(
+                    doc,
+                    drawing::of(doc, model, scene, sheet, viewport),
+                    viewport,
+                ),
             };
             (*viewport, drawing)
         });

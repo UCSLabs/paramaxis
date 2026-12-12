@@ -388,6 +388,24 @@ pub fn columns(doc: &Document, schedule: &paramaxis_core::Schedule) -> Vec<Headi
     fields.collect()
 }
 
+/// The colour that each column of a row is picked out in, if any.
+pub fn highlights(
+    doc: &Document,
+    model: &BuildingModel,
+    schedule: &paramaxis_core::Schedule,
+    row: &ScheduleRow,
+) -> Vec<Option<paramaxis_core::Color>> {
+    let ScheduleRow::Elements(ids) = row else {
+        return vec![None; schedule.fields.len()];
+    };
+    let fields = schedule.fields.iter().map(|f| {
+        f.highlight.as_ref()?;
+        let value = doc.schedule_cell(schedule, f, ids, model);
+        doc.highlight_of(f, value.as_ref())
+    });
+    fields.collect()
+}
+
 /// What each column says in a row.
 pub fn cells(
     doc: &Document,

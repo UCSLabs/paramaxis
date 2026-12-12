@@ -4,8 +4,8 @@
 use glam::Vec3;
 use iced::Color;
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, Facing, Line2, Placed, Point2, ScheduleRow, Side,
-    Viewport,
+    BuildingModel, Category, Document, ElementId, Facing, Line2, Placed, Point2, ScheduleRow,
+    Sheet, Side, Viewport,
 };
 use paramaxis_tools::{Plane, cut_faces, depths, extent};
 use paramaxis_view::{Scene, Viewpoint};
@@ -205,7 +205,13 @@ pub fn width_of(text: &str, height: f64) -> f64 {
 }
 
 /// Draws whatever a viewport looks at, on paper but not yet in place on it.
-pub fn of(doc: &Document, model: &BuildingModel, scene: &Scene, viewport: &Viewport) -> Drawing {
+pub fn of(
+    doc: &Document,
+    model: &BuildingModel,
+    scene: &Scene,
+    sheet: &Sheet,
+    viewport: &Viewport,
+) -> Drawing {
     let scale = f64::from(viewport.scale);
     let side = match viewport.view {
         Placed::Elevation(facing) => Some(Some(Side::Facing(facing))),
@@ -232,7 +238,7 @@ pub fn of(doc: &Document, model: &BuildingModel, scene: &Scene, viewport: &Viewp
         Placed::Section(id) => elevation(doc, model, scene, scale, Source::Section(id)),
         Placed::Schedule(id) => table(doc, model, id),
         Placed::Model => isometric(scene, scale),
-        Placed::Keynotes => keynotes(doc),
+        Placed::Keynotes => keynotes(doc, sheet),
     }
 }
 
@@ -358,10 +364,11 @@ fn elevation(
     drawing
 }
 
-/// Every keynote in use, with what it stands for.
-fn keynotes(doc: &Document) -> Drawing {
+/// Every keynote in use on a sheet, with what it stands for.
+fn keynotes(doc: &Document, sheet: &Sheet) -> Drawing {
     let mut drawing = Drawing::on(Category::Tags.name());
-    let used = doc.keynotes_used();
+    let views: Vec<_> = sheet.viewports.iter().map(|v| v.view).collect();
+    let used = doc.keynotes_on(&views);
     let widest = used
         .iter()
         .map(|(key, _)| width_of(key, TEXT))
@@ -406,7 +413,9 @@ fn table(doc: &Document, model: &BuildingModel, id: ElementId) -> Drawing {
     };
     let columns = schedule::columns(doc, schedule);
     let mut cells: Vec<Vec<String>> = vec![columns.iter().map(|c| c.heading.clone()).collect()];
+    let mut colors = vec![vec![None; columns.len()]];
     for row in &rows {
+        colors.push(schedule::highlights(doc, model, schedule, row));
         cells.push(match row {
             ScheduleRow::Header(title) => vec![title.clone()],
             _ => schedule::cells(doc, model, schedule, row),
@@ -431,8 +440,19 @@ fn table(doc: &Document, model: &BuildingModel, id: ElementId) -> Drawing {
     for (n, row) in cells.iter().enumerate() {
         let mut x = 0.0;
         for (i, shown) in row.iter().enumerate() {
-            let whole = row.len() < columns.len();
+            // A heading has one cell, however many columns there are.
+            let whole = row.len() != columns.len();
             let width = if whole { total } else { widths[i] };
+            let color = colors[n].get(i).copied().flatten();
+            if let Some(c) = color.filter(|_| !whole) {
+                let cell = vec![
+                    p(x, y - ROW),
+                    p(x + width, y - ROW),
+                    p(x + width, y),
+                    p(x, y),
+                ];
+                drawing.fill(vec![cell], Color::from_rgb8(c.r, c.g, c.b));
+            }
             let (at, align) = if !whole && columns[i].is_number {
                 (x + width - GAP, Align::Right)
             } else {

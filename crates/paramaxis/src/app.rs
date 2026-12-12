@@ -5447,6 +5447,10 @@ mod tests {
         });
         let used = ui.0.doc.keynotes_used();
         assert_eq!(used, [("F10".to_string(), "Facing brick".to_string())]);
+        let here = paramaxis_core::Placed::Plan(ui.0.front_plan().unwrap());
+        let north = paramaxis_core::Placed::Elevation(Facing::North);
+        assert_eq!(ui.0.doc.keynotes_on(&[here, north]).len(), 1);
+        assert!(ui.0.doc.keynotes_on(&[north]).is_empty());
         ui.choose("North arrow");
         let middle = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
         ui.click(middle);
@@ -5495,6 +5499,59 @@ mod tests {
         let again = Document::from_file(&ui.0.doc.to_file()).unwrap();
         let side = Some(source.side());
         assert!(again.hidden_on(side).contains(&Category::Walls));
+    }
+
+    #[test]
+    fn highlights_show_on_sheets_too() {
+        use paramaxis_core::{Highlight, Placed, ScheduleSort, Sheet, Test, Viewport};
+        let mut ui = Ui::with(sample::floors(1).unwrap());
+        let id = ui.0.doc.schedules()[0];
+        let color = paramaxis_core::Color {
+            r: 250,
+            g: 200,
+            b: 200,
+        };
+        let mut schedule = ui.0.doc.schedule(id).unwrap().clone();
+        schedule.fields[3].highlight = Some(Highlight {
+            test: Test::HasValue,
+            value: Value::Text(String::new()),
+            color,
+        });
+        ui.0.change("Highlight", |t| {
+            t.set_schedule(id, schedule.clone())?;
+            t.create_sheet(Sheet {
+                number: "A1".into(),
+                name: "Walls".into(),
+                viewports: vec![Viewport {
+                    view: Placed::Schedule(id),
+                    at: paramaxis_core::Point2::new(400.0, 300.0),
+                    scale: 100,
+                }],
+                ..Default::default()
+            })
+        });
+        let sheet = ui.0.doc.sheets()[0];
+        let filled = |ui: &Ui| {
+            let drawing = sheet::drawing(&ui.0.doc, &ui.0.model, &ui.0.scene, sheet);
+            let wanted = iced::Color::from_rgb8(color.r, color.g, color.b);
+            let items = drawing.items.iter();
+            let fills = items.filter(
+                |i| matches!(i, crate::drawing::Item::Fill { color, .. } if *color == wanted),
+            );
+            fills.count()
+        };
+        assert_eq!(filled(&ui), 512);
+        // Nothing but group headings is still something that can be drawn.
+        let column = schedule.fields[2].column;
+        schedule.fields.clear();
+        schedule.sorting = vec![ScheduleSort {
+            column,
+            descending: false,
+            header: true,
+            footer: true,
+        }];
+        ui.0.change("Empty", |t| t.set_schedule(id, schedule));
+        assert_eq!(filled(&ui), 0);
     }
 
     #[test]
@@ -5931,6 +5988,9 @@ mod tests {
         ui.enter("force", "10");
         ui.act(|s| drop(s.click("Load selection").unwrap()));
         assert_eq!(ui.0.doc.loads().len(), 1, "{}", ui.0.status());
+        ui.enter("combination", "Snow");
+        ui.choose("Add as load case");
+        assert_eq!(ui.0.doc.load_cases().len(), 4, "{}", ui.0.status());
         ui.enter("combination", "Only live");
         ui.enter("factors", "2 Live");
         assert_eq!(ui.0.doc.combinations().len(), 4, "{}", ui.0.status());
