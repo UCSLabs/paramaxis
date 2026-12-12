@@ -5,6 +5,7 @@
 
 use iced::widget::pane_grid::{self, Axis, Configuration, Edge, Pane, Region};
 use iced::{Point, Rectangle, Size};
+use paramaxis_core::{Document, ElementId};
 
 pub const SPACING: f32 = 4.0;
 pub const MIN_PANE: f32 = 120.0;
@@ -13,20 +14,29 @@ const DRAG_THRESHOLD: f32 = 6.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
+    /// The 3D view.
     View,
+    /// The floor plan of a level.
+    Plan(ElementId),
+    Browser,
     Properties,
     Schedule,
     History,
 }
 
 impl Panel {
-    pub fn title(self) -> &'static str {
-        match self {
+    pub fn title(self, doc: &Document) -> String {
+        let name = match self {
+            Self::Plan(level) => {
+                return format!("Floor Plan: {}", doc.name(level).unwrap_or_default());
+            }
+            Self::Browser => "Project Browser",
             Self::View => "3D View",
             Self::Properties => "Properties",
             Self::Schedule => "Wall Schedule",
             Self::History => "History",
-        }
+        };
+        name.into()
     }
 }
 
@@ -67,6 +77,7 @@ pub enum Message {
     PaneDragged(pane_grid::DragEvent),
     Resized(pane_grid::ResizeEvent),
     AreaChanged(Size),
+    Closed(Panel),
 }
 
 pub struct Dock {
@@ -76,19 +87,25 @@ pub struct Dock {
 }
 
 impl Dock {
-    pub fn new() -> Self {
+    /// Palettes on the left, `plan` beside the 3D view, and the schedule below.
+    pub fn new(plan: ElementId) -> Self {
         let pane = |panels| Box::new(Configuration::Pane(Tabs::new(panels)));
         let split = |axis, ratio, a, b| Box::new(Configuration::Split { axis, ratio, a, b });
         let left = split(
             Axis::Horizontal,
             0.65,
             pane(&[Panel::Properties]),
-            pane(&[Panel::History]),
+            pane(&[Panel::Browser, Panel::History]),
         );
         let right = split(
             Axis::Horizontal,
-            0.65,
-            pane(&[Panel::View]),
+            0.75,
+            split(
+                Axis::Vertical,
+                0.58,
+                pane(&[Panel::Plan(plan)]),
+                pane(&[Panel::View]),
+            ),
             pane(&[Panel::Schedule]),
         );
         Self {
@@ -137,8 +154,71 @@ impl Dock {
             Message::PaneDragged(_) => {}
             Message::Resized(event) => self.panes.resize(event.split, event.ratio),
             Message::AreaChanged(size) => self.area = size,
+            Message::Closed(panel) => {
+                self.close(panel);
+                return true;
+            }
         }
         false
+    }
+
+    fn find(&self, panel: Panel) -> Option<(Pane, usize)> {
+        self.panes.iter().find_map(|(pane, tabs)| {
+            let i = tabs.panels.iter().position(|p| *p == panel)?;
+            Some((*pane, i))
+        })
+    }
+
+    /// Brings a panel to the front, adding it beside the other views if closed.
+    pub fn open(&mut self, panel: Panel) {
+        if let Some((pane, i)) = self.find(panel) {
+            if let Some(tabs) = self.panes.get_mut(pane) {
+                tabs.active = i;
+            }
+            return;
+        }
+        let holds = |test: fn(&Panel) -> bool| {
+            let mut panes = self.panes.iter();
+            panes
+                .find(|(_, t)| t.panels.iter().any(test))
+                .map(|(p, _)| *p)
+        };
+        let home = holds(|p| matches!(p, Panel::Plan(_)))
+            .or_else(|| holds(|p| *p == Panel::View))
+            .or_else(|| self.panes.iter().next().map(|(p, _)| *p));
+        if let Some(tabs) = home.and_then(|pane| self.panes.get_mut(pane)) {
+            tabs.panels.push(panel);
+            tabs.active = tabs.panels.len() - 1;
+        }
+    }
+
+    /// Closes a panel. The very last one stays, so there is always somewhere to dock.
+    pub fn close(&mut self, panel: Panel) {
+        let Some((pane, _)) = self.find(panel) else {
+            return;
+        };
+        match self.panes.get_mut(pane) {
+            Some(tabs) if tabs.panels.len() > 1 => {
+                tabs.panels.retain(|p| *p != panel);
+                tabs.active = tabs.active.min(tabs.panels.len() - 1);
+            }
+            _ => drop(self.panes.close(pane)),
+        }
+    }
+
+    pub fn is_visible(&self, panel: Panel) -> bool {
+        self.panes.iter().any(|(_, t)| t.active() == panel)
+    }
+
+    /// Plans with a tab, whether or not in front.
+    pub fn open_plans(&self) -> Vec<ElementId> {
+        let panels = self.panes.iter().flat_map(|(_, t)| &t.panels);
+        panels
+            .filter_map(|p| match p {
+                Panel::Plan(level) => Some(*level),
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn is_pressed(&self) -> bool {
@@ -242,7 +322,14 @@ mod tests {
     use super::*;
 
     fn dock() -> Dock {
-        let mut dock = Dock::new();
+        let mut doc = Document::new();
+        let plan = doc
+            .transact("Level", |t| t.create_level(None, 0.0))
+            .unwrap();
+        let mut dock = Dock::new(plan);
+        // Start from four panes with one tab each.
+        dock.close(Panel::Plan(plan));
+        dock.close(Panel::Browser);
         dock.update(Message::AreaChanged(Size::new(1600.0, 900.0)));
         dock
     }
@@ -308,6 +395,27 @@ mod tests {
         assert_eq!(dock.panes.len(), 4);
         let (history, view) = (find(&dock, Panel::History).0, find(&dock, Panel::View).0);
         assert_ne!(history, view);
+    }
+
+    #[test]
+    fn closed_panels_reopen_beside_the_views() {
+        let mut dock = dock();
+        dock.update(Message::Closed(Panel::History));
+        assert!(dock.find(Panel::History).is_none());
+        dock.open(Panel::History);
+        assert_eq!(find(&dock, Panel::History).0, find(&dock, Panel::View).0);
+        for panel in [
+            Panel::History,
+            Panel::Schedule,
+            Panel::Properties,
+            Panel::View,
+        ] {
+            dock.close(panel);
+        }
+        assert!(
+            dock.is_visible(Panel::View),
+            "the last panel cannot be closed"
+        );
     }
 
     #[test]

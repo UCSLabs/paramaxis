@@ -10,6 +10,7 @@ publish.workspace = true
 glam.workspace = true
 iced.workspace = true
 paramaxis-core.workspace = true
+paramaxis-tools.workspace = true
 paramaxis-view.workspace = true
 
 [dev-dependencies]

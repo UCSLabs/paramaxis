@@ -1,4 +1,5 @@
-//! A building big enough to show up performance problems.
+//! Starting models: an empty project, and a building big enough to show up
+//! performance problems.
 
 use paramaxis_core::{Document, Line2, Point2, Result, WallExtent, WallPlacement};
 
@@ -10,6 +11,17 @@ const ROOM: f64 = 4000.0;
 const STOREY: f64 = 3200.0;
 
 /// A building of 4 m rooms, with 512 walls on each floor.
+/// What a new project starts with: two levels and nothing on them.
+pub fn empty() -> Result<Document> {
+    let mut doc = Document::new();
+    doc.transact("Create project", |t| {
+        t.create_level(None, 0.0)?;
+        t.create_level(None, 3000.0)
+    })?;
+    doc.clear_history();
+    Ok(doc)
+}
+
 pub fn floors(count: usize) -> Result<Document> {
     let mut doc = Document::new();
     let basic = doc.default_wall_type();
@@ -31,5 +43,6 @@ pub fn floors(count: usize) -> Result<Document> {
         }
         Ok(())
     })?;
+    doc.clear_history();
     Ok(doc)
 }

@@ -190,6 +190,12 @@ impl Document {
         count
     }
 
+    /// Forgets all undo and redo steps, as after creating or opening a model.
+    pub fn clear_history(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
+
     pub(crate) fn restore(&mut self, id: ElementId, record: Option<Arc<Record>>) {
         match record {
             Some(record) => self.records.insert(id, record),

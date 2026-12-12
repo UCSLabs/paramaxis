@@ -33,7 +33,7 @@ fn picking_returns_the_nearest_wall_or_nothing() {
     let (doc, walls) = model();
     let scene = Scene::new(&doc);
     assert_eq!(scene.len(), 2);
-    let camera = Camera::fit(scene.radius());
+    let camera = Camera::fit(scene.centre(), scene.radius());
     let pick = |x, y| scene.pick(camera.ray(Vec2::new(x, y), 1.0));
     assert_eq!(pick(-0.98, 0.98), None);
     // Every wall can be reached from somewhere in the default view.
@@ -42,6 +42,22 @@ fn picking_returns_the_nearest_wall_or_nothing() {
         .filter_map(|(x, y)| pick(x, y))
         .collect();
     assert!(walls.iter().all(|w| hits.contains(w)));
+}
+
+#[test]
+fn an_updated_scene_keeps_the_camera_on_the_same_wall() {
+    let (mut doc, walls) = model();
+    let scene = Scene::new(&doc);
+    let camera = Camera::fit(scene.centre(), scene.radius());
+    let at = (-20..=20)
+        .flat_map(|x| (-20..=20).map(move |y| Vec2::new(x as f32, y as f32) / 20.0))
+        .find(|at| scene.pick(camera.ray(*at, 1.0)) == Some(walls[0]))
+        .unwrap();
+    // Removing the other wall moves the middle of the model.
+    doc.transact("Delete", |t| t.delete(walls[1])).unwrap();
+    let updated = scene.updated(&doc);
+    assert_ne!(updated.centre(), scene.centre());
+    assert_eq!(updated.pick(camera.ray(at, 1.0)), Some(walls[0]));
 }
 
 #[test]
@@ -55,7 +71,7 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
         pollster::block_on(adapter.request_device(&Default::default())).expect("a device");
     let (doc, walls) = model();
     let scene = Arc::new(Scene::new(&doc));
-    let camera = Camera::fit(scene.radius());
+    let camera = Camera::fit(scene.centre(), scene.radius());
     let mut renderer = Renderer::new(&device, FORMAT);
     let mut image = |selected| {
         let frame = Frame {

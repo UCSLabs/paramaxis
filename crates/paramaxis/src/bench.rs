@@ -7,14 +7,19 @@
 use std::time::Instant;
 
 use glam::Vec2;
-use iced::{Task, window};
+use iced::{Size, Task, window};
+use paramaxis_core::Point2;
+use paramaxis_tools::Pointer;
 
-use crate::app::{App, Message};
+use crate::app::{App, Command, Message};
+use crate::plan;
 
 const WARM_UP: usize = 90;
 const FRAMES: usize = 300;
-const PHASES: [&str; 4] = [
+const PHASES: [&str; 6] = [
     "Orbit 3D view",
+    "Pan floor plan",
+    "Preview a wall",
     "Scroll schedule",
     "Edit one wall every frame",
     "Move a level every frame",
@@ -85,8 +90,32 @@ fn act(phase: usize, step: usize, app: &mut App) -> Task<Message> {
     let there_and_back = f64::from(step as u32 % 2);
     match phase {
         0 => app.view.camera.orbit(Vec2::new(3.0, 0.0)),
-        1 => return app.schedule.scroll_to(app.schedule.max_offset() * progress),
+        1 => {
+            for plan in app.plans.values_mut() {
+                plan.pan(
+                    if step < FRAMES / 2 { 2.0 } else { -2.0 },
+                    Size::new(700.0, 600.0),
+                );
+            }
+        }
         2 => {
+            if step == 0 {
+                app.run(Command::Wall);
+            }
+            let level = app.doc.levels()[0];
+            let pointer = Pointer {
+                at: Point2::new(1500.0 + f64::from(step as u32) * 200.0, 2100.0),
+                reach: 1000.0,
+                orthogonal: false,
+            };
+            if step > 0 {
+                return app.update(Message::Plan(level, plan::Message::Pointer(pointer)));
+            }
+            app.start_wall(level, pointer);
+        }
+        3 => return app.schedule.scroll_to(app.schedule.max_offset() * progress),
+        4 => {
+            app.run(Command::Modify);
             let wall = app.schedule.walls[5000.min(app.schedule.walls.len() - 1)];
             app.select(Some(wall));
             app.change("Change Base Offset", |t| {

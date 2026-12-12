@@ -1,0 +1,214 @@
+//! Options for the wall tool: the strip beside the toolbar, and what the
+//! Properties palette shows for walls not yet drawn.
+
+use std::collections::BTreeMap;
+
+use iced::widget::{
+    button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
+};
+use iced::{Center, Element, Fill, FillPortion};
+use paramaxis_core::{BuiltIn, DataType, Document, ElementId, LocationLine, Value};
+use paramaxis_tools::{Direction, Shape, WallSettings};
+
+use crate::properties::{self, Choice};
+
+const TEXT_SIZE: f32 = 12.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Field {
+    Offset,
+    Height,
+    BaseOffset,
+    TopOffset,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Shape(Shape),
+    Chain(bool),
+    Direction(Direction),
+    ToLevel(Option<ElementId>),
+    Type(ElementId),
+    LocationLine(LocationLine),
+    RoomBounding(bool),
+    Structural(bool),
+    Typed(Field, String),
+    /// Enter was pressed in a field.
+    Submitted,
+}
+
+/// What is being typed in each field. Valid text takes effect at once.
+pub type Texts = BTreeMap<Field, String>;
+
+pub fn update(settings: &mut WallSettings, texts: &mut Texts, message: Message) {
+    match message {
+        Message::Shape(shape) => settings.shape = shape,
+        Message::Chain(chain) => settings.chain = chain,
+        Message::Direction(direction) => settings.direction = direction,
+        Message::ToLevel(level) => settings.to_level = level,
+        Message::Type(id) => settings.wall_type = id,
+        Message::LocationLine(line) => settings.location_line = line,
+        Message::RoomBounding(on) => settings.room_bounding = on,
+        Message::Structural(on) => settings.structural = on,
+        Message::Submitted => texts.clear(),
+        Message::Typed(field, typed) => {
+            if let Some(Value::Length(v)) = properties::parse(DataType::Length, &typed)
+                && v.is_finite()
+            {
+                match field {
+                    Field::Offset => settings.offset = v,
+                    Field::Height if v > 0.0 => settings.unconnected_height = v,
+                    Field::Height => {}
+                    Field::BaseOffset => settings.base_offset = v,
+                    Field::TopOffset => settings.top_offset = v,
+                }
+            }
+            texts.insert(field, typed);
+        }
+    }
+}
+
+fn length<'a>(settings: &WallSettings, texts: &Texts, field: Field) -> Element<'a, Message> {
+    let value = match field {
+        Field::Offset => settings.offset,
+        Field::Height => settings.unconnected_height,
+        Field::BaseOffset => settings.base_offset,
+        Field::TopOffset => settings.top_offset,
+    };
+    let shown = texts.get(&field).cloned();
+    let valid = shown
+        .as_ref()
+        .is_none_or(|t| properties::parse(DataType::Length, t).is_some());
+    let shown = shown.unwrap_or_else(|| properties::number(value, " mm"));
+    text_input("", &shown)
+        .id(format!("{field:?}"))
+        .size(TEXT_SIZE)
+        .padding([2, 6])
+        .style(move |theme: &iced::Theme, status| {
+            let mut style = text_input::default(theme, status);
+            if !valid {
+                style.border.color = theme.palette().danger;
+            }
+            style
+        })
+        .on_input(move |typed| Message::Typed(field, typed))
+        .on_submit(Message::Submitted)
+        .into()
+}
+
+pub fn strip<'a>(
+    doc: &'a Document,
+    settings: &WallSettings,
+    texts: &Texts,
+) -> Element<'a, Message> {
+    let shape = |label, shape| {
+        button(text(label).size(TEXT_SIZE))
+            .padding([4, 10])
+            .style(if settings.shape == shape {
+                button::primary
+            } else {
+                button::subtle
+            })
+            .on_press(Message::Shape(shape))
+    };
+    let label = |label| text(label).size(TEXT_SIZE);
+    let direction = |d| match d {
+        Direction::Height => "Height".to_string(),
+        Direction::Depth => "Depth".to_string(),
+    };
+    let directions = [Direction::Height, Direction::Depth].map(direction);
+    let levels = properties::levels(doc, true);
+    let to = levels.iter().find(|c| c.id == settings.to_level).cloned();
+    let mut strip = row![
+        shape("Line", Shape::Line),
+        shape("Rectangle", Shape::Rectangle),
+        checkbox(settings.chain)
+            .label("Chain")
+            .size(14)
+            .text_size(TEXT_SIZE)
+            .on_toggle(Message::Chain),
+        label("Offset"),
+        container(length(settings, texts, Field::Offset)).width(80),
+        pick_list(directions, Some(direction(settings.direction)), |name| {
+            Message::Direction(if name == "Depth" {
+                Direction::Depth
+            } else {
+                Direction::Height
+            })
+        })
+        .text_size(TEXT_SIZE)
+        .padding([2, 6]),
+        pick_list(levels, to, |c| Message::ToLevel(c.id))
+            .text_size(TEXT_SIZE)
+            .padding([2, 6]),
+    ]
+    .spacing(8)
+    .align_y(Center);
+    if settings.to_level.is_none() {
+        strip = strip.push(container(length(settings, texts, Field::Height)).width(90));
+    }
+    strip.into()
+}
+
+/// The Properties palette while the tool is active.
+pub fn palette<'a>(
+    doc: &'a Document,
+    settings: &WallSettings,
+    texts: &Texts,
+) -> Element<'a, Message> {
+    let choice = |id| Choice {
+        id: Some(id),
+        name: doc.name(id).unwrap_or_default().into(),
+    };
+    let types: Vec<_> = doc
+        .types_of(doc.wall_family())
+        .into_iter()
+        .map(choice)
+        .collect();
+    let field = |b: BuiltIn, editor: Element<'a, Message>| {
+        let name = text(b.name()).size(TEXT_SIZE).width(FillPortion(5));
+        row![name, container(editor).width(FillPortion(6))]
+            .spacing(6)
+            .align_y(Center)
+    };
+    let check = |on, message: fn(bool) -> Message| checkbox(on).size(14).on_toggle(message).into();
+    let lines = LocationLine::ALL.map(|l| l.name());
+    let line = pick_list(lines, Some(settings.location_line.name()), |name| {
+        let found = LocationLine::ALL.into_iter().find(|l| l.name() == name);
+        Message::LocationLine(found.unwrap_or_default())
+    });
+    let mut rows = column![
+        text("New Walls").size(13).style(text::primary),
+        pick_list(types, Some(choice(settings.wall_type)), |c| {
+            Message::Type(c.id.expect("types always have an id"))
+        })
+        .text_size(13)
+        .width(Fill),
+        field(
+            BuiltIn::LocationLine,
+            line.text_size(TEXT_SIZE).padding([2, 6]).width(Fill).into()
+        ),
+        field(
+            BuiltIn::BaseOffset,
+            length(settings, texts, Field::BaseOffset)
+        ),
+    ]
+    .spacing(4)
+    .padding(8);
+    if settings.to_level.is_some() {
+        rows = rows.push(field(
+            BuiltIn::TopOffset,
+            length(settings, texts, Field::TopOffset),
+        ));
+    }
+    rows = rows
+        .push(field(
+            BuiltIn::RoomBounding,
+            check(settings.room_bounding, Message::RoomBounding),
+        ))
+        .push(field(
+            BuiltIn::Structural,
+            check(settings.structural, Message::Structural),
+        ));
+    scrollable(rows).width(Fill).height(Fill).into()
+}

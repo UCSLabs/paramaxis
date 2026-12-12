@@ -2,13 +2,14 @@
 
 A parametric BIM authoring tool written in Rust, with planned MCP support.
 
-Early development. The core library models families, types, parameters, levels
-and straight walls, with undo. The application is a trial of the iced UI toolkit
-(see `docs/iced-trial.md`), showing a sample building. There is no MCP support yet.
+Early development. You can draw straight walls in floor plans, edit them in the
+Properties palette, and see them in 3D and in a schedule, with full undo. There
+is no saving to file and no MCP support yet.
 
 ## Layout
 
 - `crates/paramaxis-core`: building model library
+- `crates/paramaxis-tools`: floor plans, snapping and the wall tool, independent of the UI
 - `crates/paramaxis-view`: 3D scene, camera and wgpu renderer, independent of the UI
 - `crates/paramaxis`: desktop application
 
@@ -16,8 +17,19 @@ and straight walls, with undo. The application is a trial of the iced UI toolkit
 
     cargo run --release -p paramaxis
 
-In the 3D view, click to select, scroll to zoom, drag with the middle button to
-pan, and drag with the right button (or Shift and middle) to orbit.
+This opens an empty project with two levels. Add `-- --floors 20` for a sample
+building of 10,240 walls, or `-- --bench` to measure frame times with it.
+
+| | |
+|---|---|
+| Draw walls | `WA`, then click points in a plan. Type a length and press Enter for an exact one. |
+| While drawing | Space flips the wall, Shift keeps it straight, Esc ends the chain, Esc again exits. |
+| Snap once to | `SE` endpoint, `SM` midpoint, `SI` intersection, `SP` perpendicular, `SN` nearest, `SO` nothing |
+| Select, delete | Click a wall, then Delete or `DE`. `MD` returns to selecting. |
+| Undo, redo | Cmd+Z, Cmd+Shift+Z (Ctrl on Windows and Linux) |
+| Move around | Scroll to zoom, drag the middle or right button to pan a plan. In 3D, drag the right button to orbit and the middle button to pan. `ZF` fits everything. |
+
+The choice of UI toolkit is explained in `docs/iced-trial.md`.
 
 ## Licence
 

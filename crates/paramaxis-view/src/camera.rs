@@ -2,7 +2,13 @@ use std::f32::consts::FRAC_PI_2;
 
 use glam::{Mat4, Vec2, Vec3};
 
+/// Field of view across the shorter side, so that a fitted model fits any shape of view.
 const FOV: f32 = 45.0 * std::f32::consts::PI / 180.0;
+
+/// Half the view's height at unit distance.
+fn half_height(aspect: f32) -> f32 {
+    (FOV / 2.0).tan() / aspect.min(1.0)
+}
 
 /// A perspective camera orbiting a target. Scene units are metres, Z is up.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -20,10 +26,10 @@ pub struct Ray {
 }
 
 impl Camera {
-    /// Looks at a sphere around the scene origin from the south-west, slightly above.
-    pub fn fit(radius: f32) -> Self {
+    /// Looks at a sphere from the south-west, slightly above.
+    pub fn fit(centre: Vec3, radius: f32) -> Self {
         Self {
-            target: Vec3::ZERO,
+            target: centre,
             distance: radius.max(1.0) / (FOV / 2.0).sin(),
             yaw: -2.2,
             pitch: 0.5,
@@ -54,8 +60,9 @@ impl Camera {
     }
 
     /// Slides so that the point at the target's depth follows the pointer.
-    pub fn pan(&mut self, delta: Vec2, view_height: f32) {
-        let scale = self.visible_height() / view_height.max(1.0);
+    pub fn pan(&mut self, delta: Vec2, view: Vec2) {
+        let view = view.max(Vec2::ONE);
+        let scale = 2.0 * self.distance * half_height(view.x / view.y) / view.y;
         let (right, up) = self.right_and_up();
         self.target += (up * delta.y - right * delta.x) * scale;
     }
@@ -65,28 +72,23 @@ impl Camera {
     pub fn zoom(&mut self, factor: f32, at: Vec2, aspect: f32) {
         let distance = (self.distance * factor).clamp(0.5, 100_000.0);
         let factor = distance / self.distance;
-        let half = self.visible_height() / 2.0;
+        let half = self.distance * half_height(aspect);
         let (right, up) = self.right_and_up();
         let anchor = right * (at.x * half * aspect) + up * (at.y * half);
         self.target += anchor * (1.0 - factor);
         self.distance = distance;
     }
 
-    /// Height of the view at the target's depth.
-    fn visible_height(&self) -> f32 {
-        2.0 * self.distance * (FOV / 2.0).tan()
-    }
-
     /// Reversed-depth projection, which keeps precision over large sites.
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
         let near = (self.distance * 0.001).max(0.01);
-        Mat4::perspective_infinite_reverse_rh(FOV, aspect, near)
+        Mat4::perspective_infinite_reverse_rh(2.0 * half_height(aspect).atan(), aspect, near)
             * Mat4::look_at_rh(self.eye(), self.target, Vec3::Z)
     }
 
     /// The ray through a point given in normalised device coordinates.
     pub fn ray(&self, at: Vec2, aspect: f32) -> Ray {
-        let half = (FOV / 2.0).tan();
+        let half = half_height(aspect);
         let (right, up) = self.right_and_up();
         let direction = right * (at.x * half * aspect) + up * (at.y * half) - self.back();
         Ray {
@@ -107,9 +109,9 @@ mod tests {
 
     #[test]
     fn rays_agree_with_the_projection() {
-        let mut camera = Camera::fit(20.0);
+        let mut camera = Camera::fit(Vec3::new(3.0, -2.0, 1.0), 20.0);
         camera.orbit(Vec2::new(130.0, -40.0));
-        camera.pan(Vec2::new(50.0, 20.0), 600.0);
+        camera.pan(Vec2::new(50.0, 20.0), Vec2::new(900.0, 600.0));
         for at in [Vec2::ZERO, Vec2::new(0.7, -0.4), Vec2::new(-0.9, 0.9)] {
             let ray = camera.ray(at, 1.5);
             let seen = project(&camera, ray.origin + ray.direction * 30.0);
@@ -118,8 +120,23 @@ mod tests {
     }
 
     #[test]
+    fn a_fitted_sphere_is_inside_any_shape_of_view() {
+        let centre = Vec3::new(3.0, -2.0, 1.0);
+        let camera = Camera::fit(centre, 20.0);
+        let (right, up) = camera.right_and_up();
+        for aspect in [0.4, 1.0, 2.5] {
+            for side in [right, -right, up, -up] {
+                let p = camera
+                    .view_projection(aspect)
+                    .project_point3(centre + side * 20.0);
+                assert!(p.x.abs() <= 1.0 && p.y.abs() <= 1.0, "{aspect}: {p}");
+            }
+        }
+    }
+
+    #[test]
     fn zooming_holds_the_point_under_the_pointer() {
-        let mut camera = Camera::fit(20.0);
+        let mut camera = Camera::fit(Vec3::new(3.0, -2.0, 1.0), 20.0);
         let at = Vec2::new(0.6, -0.5);
         let ray = camera.ray(at, 1.5);
         // Where the ray meets the plane through the target that faces the eye.

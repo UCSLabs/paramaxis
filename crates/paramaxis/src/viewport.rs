@@ -11,7 +11,7 @@ use paramaxis_view::{Camera, Frame, Renderer, Scene};
 #[derive(Debug, Clone)]
 pub enum Message {
     Orbit(Vec2),
-    Pan(Vec2, f32),
+    Pan(Vec2, Vec2),
     Zoom { factor: f32, at: Vec2, aspect: f32 },
     Pick { at: Vec2, aspect: f32 },
 }
@@ -28,7 +28,7 @@ impl View {
     pub fn update(&mut self, message: Message) -> Option<Option<ElementId>> {
         match message {
             Message::Orbit(delta) => self.camera.orbit(delta),
-            Message::Pan(delta, height) => self.camera.pan(delta, height),
+            Message::Pan(delta, view) => self.camera.pan(delta, view),
             Message::Zoom { factor, at, aspect } => self.camera.zoom(factor, at, aspect),
             Message::Pick { at, aspect } => {
                 return Some(self.scene.pick(self.camera.ray(at, aspect)));
@@ -98,7 +98,7 @@ impl shader::Program<Message> for &View {
                     // Middle pans and Shift+middle orbits. Right also orbits, for trackpads.
                     let pan = *button == mouse::Button::Middle && !state.modifiers.shift();
                     publish(if pan {
-                        Message::Pan(delta, bounds.height)
+                        Message::Pan(delta, Vec2::new(bounds.width, bounds.height))
                     } else {
                         Message::Orbit(delta)
                     })

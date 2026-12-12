@@ -28,14 +28,17 @@ const FACES: [[usize; 4]; 6] = [
 
 /// Triangles and edges of a model, ready for the GPU, plus what picking needs.
 ///
-/// Coordinates are metres from the model's centre, so `f32` stays precise on
-/// sites far from the origin.
+/// Coordinates are metres from an origin near the model, so `f32` stays precise
+/// on sites far from the survey origin.
 #[derive(Debug, Default)]
 pub struct Scene {
     pub(crate) vertices: Vec<Vertex>,
     pub(crate) triangles: Vec<u32>,
     pub(crate) lines: Vec<u32>,
     elements: Vec<(ElementId, [Vec3; 8])>,
+    /// Where the scene's origin is in the model, in metres.
+    origin: DVec3,
+    centre: Vec3,
     radius: f32,
 }
 
@@ -54,7 +57,17 @@ fn corners(g: &WallGeometry) -> [DVec3; 8] {
 }
 
 impl Scene {
+    /// Builds a scene with its origin at the middle of the model.
     pub fn new(doc: &Document) -> Self {
+        Self::build(doc, None)
+    }
+
+    /// Rebuilds after an edit, keeping the origin so that cameras stay put.
+    pub fn updated(&self, doc: &Document) -> Self {
+        Self::build(doc, (!self.is_empty()).then_some(self.origin))
+    }
+
+    fn build(doc: &Document, origin: Option<DVec3>) -> Self {
         let walls: Vec<_> = doc
             .types_of(doc.wall_family())
             .into_iter()
@@ -66,11 +79,17 @@ impl Scene {
         let low = points().fold(DVec3::INFINITY, |a, &b| a.min(b));
         let high = points().fold(DVec3::NEG_INFINITY, |a, &b| a.max(b));
         if walls.is_empty() {
-            return Self::default();
+            return Self {
+                origin: origin.unwrap_or_default(),
+                ..Self::default()
+            };
         }
-        let centre = (low + high) / 2.0;
+        let middle = (low + high) / 2.0;
+        let origin = origin.unwrap_or(middle);
 
         let mut scene = Self {
+            origin,
+            centre: (middle - origin).as_vec3(),
             radius: ((high - low).length() / 2.0) as f32,
             ..Self::default()
         };
@@ -78,7 +97,7 @@ impl Scene {
         scene.triangles.reserve(walls.len() * 36);
         scene.lines.reserve(walls.len() * 24);
         for (id, corners) in walls {
-            scene.add(id, corners.map(|c| (c - centre).as_vec3()));
+            scene.add(id, corners.map(|c| (c - origin).as_vec3()));
         }
         scene
     }
@@ -120,7 +139,12 @@ impl Scene {
         self.elements.is_empty()
     }
 
-    /// Radius of a sphere around the origin that holds everything.
+    /// Centre of a sphere that holds everything.
+    pub fn centre(&self) -> Vec3 {
+        self.centre
+    }
+
+    /// Radius of that sphere.
     pub fn radius(&self) -> f32 {
         self.radius
     }

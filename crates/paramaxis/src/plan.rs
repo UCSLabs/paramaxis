@@ -1,0 +1,502 @@
+//! Floor plan view: pan, zoom, pick, and draw.
+
+use iced::widget::canvas::{self, Frame, LineDash, Path, Stroke, Text};
+use iced::{
+    Color, Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, alignment, keyboard,
+    mouse,
+};
+use paramaxis_core::{Document, ElementId, Line2, Point2};
+use paramaxis_tools::{PlanWall, Pointer, Snap, SnapKind, WallTool, pick, walls_on};
+
+/// How near the pointer must be to pick or snap, in pixels.
+const REACH: f32 = 10.0;
+const SHEET: Color = Color::WHITE;
+const CUT_FILL: Color = Color::from_rgb(0.82, 0.83, 0.85);
+const INK: Color = Color::from_rgb(0.1, 0.1, 0.12);
+const FAINT: Color = Color::from_rgb(0.5, 0.5, 0.55);
+const ACCENT: Color = Color::from_rgb(0.13, 0.42, 0.93);
+const SNAP: Color = Color::from_rgb(0.85, 0.2, 0.55);
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    ViewChanged(Transform),
+    Hovered(Option<ElementId>),
+    Pointer(Pointer),
+    /// A click, with the view it was made in.
+    Clicked(Pointer, Transform),
+}
+
+/// Maps the model to the screen: the point at the centre, and the scale.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Transform {
+    centre: Point2,
+    /// Millimetres per pixel.
+    scale: f64,
+}
+
+impl Transform {
+    fn fit(walls: &[PlanWall], size: Size) -> Self {
+        let points = || walls.iter().flat_map(|w| w.corners);
+        let fold = |pick: fn(Point2) -> f64| {
+            points()
+                .map(pick)
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
+                    (a.min(v), b.max(v))
+                })
+        };
+        // An empty plan shows 15 m around the origin.
+        let ((x0, x1), (y0, y1)) = if walls.is_empty() {
+            ((-7500.0, 7500.0), (-5000.0, 5000.0))
+        } else {
+            (fold(|p| p.x), fold(|p| p.y))
+        };
+        let wide = (x1 - x0) / f64::from(size.width.max(1.0));
+        let high = (y1 - y0) / f64::from(size.height.max(1.0));
+        Self {
+            centre: Point2::new((x0 + x1) / 2.0, (y0 + y1) / 2.0),
+            scale: (wide.max(high) * 1.15).clamp(0.1, 10_000.0),
+        }
+    }
+
+    fn to_screen(self, p: Point2, size: Size) -> Point {
+        Point::new(
+            ((p.x - self.centre.x) / self.scale) as f32 + size.width / 2.0,
+            ((self.centre.y - p.y) / self.scale) as f32 + size.height / 2.0,
+        )
+    }
+
+    fn to_model(self, p: Point, size: Size) -> Point2 {
+        Point2::new(
+            self.centre.x + f64::from(p.x - size.width / 2.0) * self.scale,
+            self.centre.y - f64::from(p.y - size.height / 2.0) * self.scale,
+        )
+    }
+
+    /// Changes the scale, holding the point under the pointer still.
+    fn zoomed(self, factor: f64, at: Point, size: Size) -> Self {
+        let scale = (self.scale * factor).clamp(0.1, 10_000.0);
+        let held = self.to_model(at, size);
+        let k = scale / self.scale;
+        Self {
+            centre: Point2::new(
+                held.x + (self.centre.x - held.x) * k,
+                held.y + (self.centre.y - held.y) * k,
+            ),
+            scale,
+        }
+    }
+}
+
+pub struct Plan {
+    pub walls: Vec<PlanWall>,
+    /// `None` until the user moves the view, which keeps everything in sight.
+    view: Option<Transform>,
+    pub hovered: Option<ElementId>,
+    drawing: canvas::Cache,
+}
+
+impl Plan {
+    pub fn new(doc: &Document, level: ElementId) -> Self {
+        let mut plan = Self {
+            walls: vec![],
+            view: None,
+            hovered: None,
+            drawing: canvas::Cache::new(),
+        };
+        plan.refresh(doc, level);
+        plan
+    }
+
+    pub fn refresh(&mut self, doc: &Document, level: ElementId) {
+        self.walls = walls_on(doc, level).unwrap_or_default();
+        self.hovered = None;
+        self.drawing.clear();
+    }
+
+    pub fn set_view(&mut self, view: Option<Transform>) {
+        self.view = view;
+        self.drawing.clear();
+    }
+
+    /// Pans by a number of pixels, for benchmarking.
+    pub fn pan(&mut self, dx: f64, size: Size) {
+        let fit = || Transform::fit(&self.walls, size);
+        let mut view = self.view.unwrap_or_else(fit);
+        view.centre.x += dx * view.scale;
+        self.set_view(Some(view));
+    }
+
+    pub fn view<'a>(
+        &'a self,
+        selected: Option<ElementId>,
+        tool: Option<&'a WallTool>,
+    ) -> Element<'a, Message> {
+        iced::widget::canvas(Canvas {
+            plan: self,
+            selected,
+            tool,
+        })
+        .width(Fill)
+        .height(Fill)
+        .into()
+    }
+}
+
+struct Canvas<'a> {
+    plan: &'a Plan,
+    selected: Option<ElementId>,
+    tool: Option<&'a WallTool>,
+}
+
+#[derive(Default)]
+struct State {
+    pan: Option<(mouse::Button, Point)>,
+    modifiers: keyboard::Modifiers,
+}
+
+impl Canvas<'_> {
+    fn transform(&self, size: Size) -> Transform {
+        let fit = || Transform::fit(&self.plan.walls, size);
+        self.plan.view.unwrap_or_else(fit)
+    }
+
+    fn pointer(&self, state: &State, at: Point, size: Size) -> Pointer {
+        let transform = self.transform(size);
+        Pointer {
+            at: transform.to_model(at, size),
+            reach: f64::from(REACH) * transform.scale,
+            orthogonal: state.modifiers.shift(),
+        }
+    }
+}
+
+impl canvas::Program<Message> for Canvas<'_> {
+    type State = State;
+
+    fn update(
+        &self,
+        state: &mut State,
+        event: &Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<canvas::Action<Message>> {
+        let size = bounds.size();
+        let publish = |message| Some(canvas::Action::publish(message));
+        let inside = cursor.position_in(bounds);
+        match *event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+                state.modifiers = modifiers;
+                self.tool?;
+                publish(Message::Pointer(self.pointer(state, inside?, size)))
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(button)) => {
+                let at = inside?;
+                if button == mouse::Button::Left {
+                    let pointer = self.pointer(state, at, size);
+                    let message = Message::Clicked(pointer, self.transform(size));
+                    return publish(message).map(canvas::Action::and_capture);
+                }
+                state.pan = Some((button, cursor.position()?));
+                Some(canvas::Action::capture())
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(button))
+                if state.pan.is_some_and(|(held, _)| held == button) =>
+            {
+                state.pan = None;
+                Some(canvas::Action::capture())
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                if let Some((_, last)) = &mut state.pan {
+                    let moved = position - *last;
+                    *last = position;
+                    let mut view = self.transform(size);
+                    view.centre.x -= f64::from(moved.x) * view.scale;
+                    view.centre.y += f64::from(moved.y) * view.scale;
+                    return publish(Message::ViewChanged(view));
+                }
+                if self.tool.is_some() {
+                    return publish(Message::Pointer(self.pointer(state, inside?, size)));
+                }
+                let hovered = inside.and_then(|at| {
+                    let p = self.pointer(state, at, size);
+                    pick(&self.plan.walls, p.at, p.reach / 2.0)
+                });
+                (hovered != self.plan.hovered)
+                    .then(|| canvas::Action::publish(Message::Hovered(hovered)))
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                let steps = match delta {
+                    mouse::ScrollDelta::Lines { y, .. } => y,
+                    mouse::ScrollDelta::Pixels { y, .. } => y / 50.0,
+                };
+                let view = self.transform(size);
+                let view = view.zoomed(0.88f64.powf(f64::from(steps)), inside?, size);
+                publish(Message::ViewChanged(view)).map(canvas::Action::and_capture)
+            }
+            _ => None,
+        }
+    }
+
+    fn draw(
+        &self,
+        _state: &State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let size = bounds.size();
+        let view = self.transform(size);
+        let walls = self.plan.drawing.draw(renderer, size, |frame| {
+            frame.fill_rectangle(Point::ORIGIN, size, SHEET);
+            draw_walls(frame, &self.plan.walls, view);
+        });
+
+        let mut overlay = Frame::new(renderer, size);
+        for wall in &self.plan.walls {
+            let strength = if self.selected == Some(wall.id) {
+                0.4
+            } else if self.plan.hovered == Some(wall.id) && self.tool.is_none() {
+                0.15
+            } else {
+                continue;
+            };
+            let outline = outline(&wall.corners, view, size);
+            overlay.fill(&outline, ACCENT.scale_alpha(strength));
+            overlay.stroke(&outline, stroke(ACCENT, 1.5));
+        }
+        if let Some(tool) = self.tool {
+            draw_tool(&mut overlay, tool, view);
+        }
+        vec![walls, overlay.into_geometry()]
+    }
+
+    fn mouse_interaction(
+        &self,
+        state: &State,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        match (state.pan, self.tool) {
+            (Some(_), _) => mouse::Interaction::Grabbing,
+            (None, Some(_)) if cursor.is_over(bounds) => mouse::Interaction::Crosshair,
+            _ => mouse::Interaction::default(),
+        }
+    }
+}
+
+fn stroke(color: Color, width: f32) -> Stroke<'static> {
+    Stroke::default().with_color(color).with_width(width)
+}
+
+fn outline(corners: &[Point2; 4], view: Transform, size: Size) -> Path {
+    Path::new(|path| add_outline(path, corners.map(|c| view.to_screen(c, size))))
+}
+
+fn add_outline(path: &mut canvas::path::Builder, corners: [Point; 4]) {
+    // All outlines run the same way round, or overlapping fills would cancel out.
+    let [a, b, c, _] = corners;
+    let turn = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    let order = if turn < 0.0 {
+        [0, 3, 2, 1]
+    } else {
+        [0, 1, 2, 3]
+    };
+    path.move_to(corners[order[0]]);
+    for i in &order[1..] {
+        path.line_to(corners[*i]);
+    }
+    path.close();
+}
+
+/// Draws walls seen from above, then cut ones over them. Outlines go under
+/// the fills, so where walls overlap they read as one shape.
+fn draw_walls(frame: &mut Frame, walls: &[PlanWall], view: Transform) {
+    let size = frame.size();
+    let visible = |corners: &[Point; 4]| {
+        let (xs, ys) = (corners.map(|c| c.x), corners.map(|c| c.y));
+        let reaches =
+            |v: [f32; 4], limit: f32| v.iter().any(|v| *v >= 0.0) && v.iter().any(|v| *v <= limit);
+        reaches(xs, size.width) && reaches(ys, size.height)
+    };
+    for (cut, fill, ink, width) in [
+        (false, SHEET, FAINT, 2.0),
+        // Half of each line is hidden by the fill.
+        (true, CUT_FILL, INK, 3.0),
+    ] {
+        let path = Path::new(|path| {
+            for wall in walls.iter().filter(|w| w.is_cut == cut) {
+                let corners = wall.corners.map(|c| view.to_screen(c, size));
+                if visible(&corners) {
+                    add_outline(path, corners);
+                }
+            }
+        });
+        frame.stroke(&path, stroke(ink, width));
+        frame.fill(&path, fill);
+    }
+}
+
+fn draw_tool(frame: &mut Frame, tool: &WallTool, view: Transform) {
+    let size = frame.size();
+    let screen = |p| view.to_screen(p, size);
+    for g in tool.preview() {
+        let corners = [
+            g.exterior_face.start,
+            g.exterior_face.end,
+            g.interior_face.end,
+            g.interior_face.start,
+        ];
+        frame.fill(&outline(&corners, view, size), ACCENT.scale_alpha(0.2));
+        frame.stroke(&outline(&corners, view, size), stroke(FAINT, 1.0));
+        // The exterior face is the heavier one, so it is clear which way Space turns it.
+        let face = Path::line(screen(g.exterior_face.start), screen(g.exterior_face.end));
+        frame.stroke(&face, stroke(ACCENT, 2.5));
+    }
+    if let (Some(start), Some(target)) = (tool.start(), tool.target()) {
+        let (a, b) = (screen(start), screen(target));
+        let dashes = Stroke {
+            line_dash: LineDash {
+                segments: &[5.0, 4.0],
+                offset: 0,
+            },
+            ..stroke(ACCENT, 1.0)
+        };
+        frame.stroke(&Path::line(a, b), dashes);
+        if tool.settings.shape == paramaxis_tools::Shape::Line {
+            draw_dimension(frame, tool, Line2::new(start, target), a, b);
+        } else {
+            let (w, h) = ((target.x - start.x).abs(), (target.y - start.y).abs());
+            label(frame, format!("{w:.0} × {h:.0} mm"), mid(a, b), ACCENT);
+        }
+    }
+    if let Some(snap) = tool.snap() {
+        draw_snap(frame, snap, screen(snap.point));
+    }
+}
+
+fn mid(a: Point, b: Point) -> Point {
+    Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
+}
+
+fn draw_dimension(frame: &mut Frame, tool: &WallTool, line: Line2, a: Point, b: Point) {
+    let length = line.length();
+    if length < 1.0 {
+        return;
+    }
+    let shown = if tool.typed().is_empty() {
+        let places = usize::from((length - length.round()).abs() > 0.05);
+        format!("{length:.places$} mm")
+    } else {
+        format!("{}|", tool.typed())
+    };
+    // Set to one side of the wall so that neither hides the other.
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let reach = dx.hypot(dy).max(1.0);
+    let middle = mid(a, b);
+    let side = Point::new(middle.x + dy / reach * 34.0, middle.y - dx / reach * 22.0);
+    label(frame, shown, side, ACCENT);
+    let angle = (line.end.y - line.start.y).atan2(line.end.x - line.start.x);
+    let angle = angle.to_degrees().rem_euclid(360.0);
+    let beside = Point::new(a.x - dx / reach * 26.0, a.y - dy / reach * 18.0);
+    label(frame, format!("{angle:.0}°"), beside, FAINT);
+}
+
+fn label(frame: &mut Frame, content: String, at: Point, color: Color) {
+    let width = content.chars().count() as f32 * 6.6 + 8.0;
+    let corner = Point::new(at.x - width / 2.0, at.y - 8.0);
+    frame.fill_rectangle(corner, Size::new(width, 16.0), SHEET.scale_alpha(0.85));
+    frame.fill_text(Text {
+        content,
+        position: at,
+        color,
+        size: 12.0.into(),
+        align_x: iced::widget::text::Alignment::Center,
+        align_y: alignment::Vertical::Center,
+        ..Text::default()
+    });
+}
+
+fn draw_snap(frame: &mut Frame, snap: Snap, at: Point) {
+    let r = 6.0;
+    let offset = |x: f32, y: f32| Point::new(at.x + x * r, at.y + y * r);
+    let lines = |points: &[(f32, f32)]| {
+        Path::new(|path| {
+            for pair in points.chunks(2) {
+                path.move_to(offset(pair[0].0, pair[0].1));
+                path.line_to(offset(pair[1].0, pair[1].1));
+            }
+        })
+    };
+    let glyph = match snap.kind {
+        SnapKind::Free | SnapKind::Angle => {
+            frame.fill(&Path::circle(at, 2.5), ACCENT);
+            return;
+        }
+        SnapKind::Endpoint => Path::rectangle(offset(-1.0, -1.0), Size::new(2.0 * r, 2.0 * r)),
+        SnapKind::Midpoint => lines(&[
+            (-1.0, 0.8),
+            (1.0, 0.8),
+            (1.0, 0.8),
+            (0.0, -1.0),
+            (0.0, -1.0),
+            (-1.0, 0.8),
+        ]),
+        SnapKind::Intersection => lines(&[(-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (1.0, -1.0)]),
+        SnapKind::Perpendicular => lines(&[
+            (-1.0, -1.0),
+            (-1.0, 1.0),
+            (-1.0, 1.0),
+            (1.0, 1.0),
+            (-1.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 1.0),
+        ]),
+        SnapKind::Nearest => lines(&[
+            (-1.0, -1.0),
+            (1.0, -1.0),
+            (1.0, -1.0),
+            (-1.0, 1.0),
+            (-1.0, 1.0),
+            (1.0, 1.0),
+            (1.0, 1.0),
+            (-1.0, -1.0),
+        ]),
+    };
+    frame.stroke(&glyph, stroke(SNAP, 2.0));
+    let name = snap.kind.name().to_string();
+    let beside = Point::new(at.x + 14.0 + name.len() as f32 * 3.3, at.y + 18.0);
+    label(frame, name, beside, SNAP);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIZE: Size = Size::new(800.0, 600.0);
+
+    #[test]
+    fn screen_and_model_coordinates_agree() {
+        let view = Transform {
+            centre: Point2::new(500_000.0, -2000.0),
+            scale: 12.5,
+        };
+        let p = view.to_model(Point::new(123.0, 456.0), SIZE);
+        let back = view.to_screen(p, SIZE);
+        assert!(back.distance(Point::new(123.0, 456.0)) < 0.01);
+        // North is up.
+        let higher = view.to_model(Point::new(123.0, 400.0), SIZE);
+        assert!(higher.y > p.y);
+    }
+
+    #[test]
+    fn zooming_holds_the_point_under_the_pointer() {
+        let at = Point::new(700.0, 100.0);
+        let before = Transform::fit(&[], SIZE);
+        let after = before.zoomed(0.25, at, SIZE);
+        let (p, q) = (before.to_model(at, SIZE), after.to_model(at, SIZE));
+        assert!((p.x - q.x).abs() < 1e-6 && (p.y - q.y).abs() < 1e-6);
+        assert_eq!(after.scale, before.scale / 4.0);
+    }
+}

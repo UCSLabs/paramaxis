@@ -29,9 +29,9 @@ pub type Drafts = BTreeMap<ParameterId, String>;
 
 /// An entry in a dropdown of elements.
 #[derive(Debug, Clone, PartialEq)]
-struct Choice {
-    id: Option<ElementId>,
-    name: String,
+pub struct Choice {
+    pub id: Option<ElementId>,
+    pub name: String,
 }
 
 impl fmt::Display for Choice {
@@ -128,20 +128,7 @@ fn editor<'a>(doc: &Document, p: &Parameter, drafts: &Drafts) -> Element<'a, Mes
             .into()
         }
         (Some(Value::Element(current)), _) => {
-            let level = |id| Choice {
-                id: Some(id),
-                name: doc.name(id).unwrap_or_default().into(),
-            };
-            let mut options: Vec<_> = doc.levels().into_iter().map(level).collect();
-            if id == BuiltIn::TopConstraint.into() {
-                options.insert(
-                    0,
-                    Choice {
-                        id: None,
-                        name: "Unconnected".into(),
-                    },
-                );
-            }
+            let options = levels(doc, id == BuiltIn::TopConstraint.into());
             let current = options.iter().find(|o| o.id == *current).cloned();
             pick_list(options, current, move |c| {
                 Message::Chose(id, Value::Element(c.id))
@@ -164,12 +151,26 @@ fn editor<'a>(doc: &Document, p: &Parameter, drafts: &Drafts) -> Element<'a, Mes
     }
 }
 
+/// Every level as a choice, optionally after "Unconnected".
+pub fn levels(doc: &Document, or_unconnected: bool) -> Vec<Choice> {
+    let unconnected = or_unconnected.then(|| Choice {
+        id: None,
+        name: "Unconnected".into(),
+    });
+    let levels = doc.levels().into_iter().map(|id| Choice {
+        id: Some(id),
+        name: doc.name(id).unwrap_or_default().into(),
+    });
+    unconnected.into_iter().chain(levels).collect()
+}
+
+/// Enough places to be exact for real buildings, without trailing noise.
+pub fn number(v: f64, unit: &str) -> String {
+    let rounded = (v * 1000.0).round() / 1000.0;
+    format!("{rounded}{unit}")
+}
+
 fn display(doc: &Document, p: &Parameter) -> String {
-    // Enough places to be exact for real buildings, without trailing noise.
-    let number = |v: f64, unit: &str| {
-        let rounded = (v * 1000.0).round() / 1000.0;
-        format!("{rounded}{unit}")
-    };
     match &p.value {
         None | Some(Value::Element(None) | Value::Material(None)) => String::new(),
         Some(Value::Length(v)) => number(*v, " mm"),

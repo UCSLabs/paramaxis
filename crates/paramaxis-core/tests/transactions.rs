@@ -158,3 +158,14 @@ fn ids_are_never_reused_after_undo() {
     let second = p.wall_to_l2();
     assert_ne!(first, second);
 }
+
+#[test]
+fn clearing_history_keeps_the_model() {
+    let mut p = project();
+    p.wall_to_l2();
+    p.doc.undo(1);
+    let before = p.doc.clone();
+    p.doc.clear_history();
+    assert_eq!((p.doc.undo(1), p.doc.redo(1)), (0, 0));
+    assert!(p.doc.same_contents(&before));
+}
