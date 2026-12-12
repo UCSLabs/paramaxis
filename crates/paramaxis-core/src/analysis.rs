@@ -179,7 +179,7 @@ struct Axis {
 }
 
 /// The middle of a section, and its stiffness about each way.
-fn section_of(profile: &Profile, stuff: Stuff) -> (Section, [f64; 2]) {
+pub(crate) fn section_of(profile: &Profile, stuff: Stuff) -> (Section, [f64; 2]) {
     let strips = profile.strips();
     let area = profile.area();
     let mean = |low: usize| {

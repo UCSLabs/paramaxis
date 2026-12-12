@@ -459,11 +459,14 @@ fn tools() -> Vec<Json> {
             "analyse_structure",
             "Linear elastic forces, stresses and movements in the beams, columns, braces, trusses \
              and beam systems, under each combination of load cases. Dead counts their own \
-             weight. For early sizing: nothing is checked against a design code or for buckling.",
+             weight. Steel I and hollow sections are checked by EN 1993-1-1 with the UK annex: \
+             steel_use over 1 fails. For early sizing only, and an engineer must confirm it.",
             true,
             json!({
                 "beams_pinned": flag("Beams turn freely at their ends. True if left out."),
                 "feet_fixed": flag("Columns cannot turn at their feet. True if left out."),
+                "grade": text("S275 or S355. S355 if left out."),
+                "beams_restrained": flag("Floors stop beams twisting."),
             }),
             &[],
         ),

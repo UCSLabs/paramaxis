@@ -8,8 +8,8 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill, Theme};
 use paramaxis_core::{
-    Analysis, Branches, Category, Clash, Climate, Document, ElementId, Fault, Joints,
-    LoadDirection, LoadKind, RoomLoad, Unsound,
+    Analysis, Branches, Category, Clash, Climate, Document, ElementId, Fault, Grade, Joints,
+    LoadDirection, LoadKind, RoomLoad, SteelRules, Unsound,
 };
 
 const TEXT_SIZE: f32 = 12.0;
@@ -109,6 +109,7 @@ pub enum Message {
 #[derive(Debug, Clone)]
 pub struct FrameDraft {
     pub joints: Joints,
+    pub steel: SteelRules,
     pub case: Option<ElementId>,
     pub direction: LoadDirection,
     /// At a point rather than all along.
@@ -127,6 +128,7 @@ impl Default for FrameDraft {
     fn default() -> Self {
         Self {
             joints: Joints::default(),
+            steel: SteelRules::default(),
             case: None,
             direction: LoadDirection::Down,
             point: false,
@@ -158,6 +160,8 @@ impl FrameDraft {
 pub enum FrameMessage {
     BeamsPinned(bool),
     FeetFixed(bool),
+    Grade(Grade),
+    Restrained(bool),
     Case(ElementId),
     Direction(LoadDirection),
     Point(bool),
@@ -485,15 +489,16 @@ fn load_text(doc: &Document, load: &paramaxis_core::Load) -> String {
     }
 }
 
-const CAUTION: &str = "Linear elastic forces, for early sizing. There is no check against a \
-                       design code, buckling or lateral restraint.";
+const CAUTION: &str = "Linear elastic forces, for early sizing. Steel I and hollow sections are \
+                       checked by EN 1993-1-1 with the UK annex; nothing else is. An engineer \
+                       must confirm it.";
 
 /// Forces in every member under every combination, as a page for a browser.
 pub fn frame_report(
     doc: &Document,
     project: &str,
     when: &str,
-    joints: &Joints,
+    (joints, steel): (&Joints, &SteelRules),
     analysis: &Analysis,
 ) -> String {
     let mut out = page(&format!("Structural analysis of {project}"));
@@ -506,6 +511,17 @@ pub fn frame_report(
             "rigidly joined"
         },
         if joints.feet_fixed { "fixed" } else { "pinned" },
+    );
+    out += &format!(
+        "<p>Steel is taken as {}, with beams {} along their length and every member free to \
+         buckle over the whole of its own. Use is the share of its strength that is needed; \
+         over 100% fails. Sag is not checked.</p>\n",
+        steel.grade.name(),
+        if steel.restrained {
+            "held from twisting"
+        } else {
+            "not held"
+        },
     );
     for Unsound { members, problem } in &analysis.unsound {
         let names: Vec<_> = members.iter().map(|m| title(doc, *m)).collect();
@@ -542,6 +558,7 @@ pub fn frame_report(
                 format!("{:.0}", m.stress),
                 format!("{:.1}", m.sag),
                 format!("{:.1}", m.moved),
+                steel_text(doc, m, steel).unwrap_or("not checked".into()),
             ]
         });
         out += &table(
@@ -555,6 +572,7 @@ pub fn frame_report(
                 "Stress (N/mm²)",
                 "Sag (mm)",
                 "Moved (mm)",
+                "Use",
             ],
             rows,
         );
@@ -574,6 +592,16 @@ pub fn frame_report(
         );
     }
     out + "</body></html>\n"
+}
+
+/// How hard a member is worked, and by what.
+fn steel_text(
+    doc: &Document,
+    result: &paramaxis_core::MemberResult,
+    rules: &SteelRules,
+) -> Option<String> {
+    let (share, by) = doc.steel_use(result, rules)?.worst();
+    Some(format!("{:.0}% {by}", share * 100.0))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1146,6 +1174,17 @@ impl Review {
                         cell(format!("{:.1} kN shear", m.shear), 2),
                         cell(format!("{:.0} N/mm²", m.stress), 2),
                         cell(format!("sags {:.1} mm", m.sag), 2),
+                        {
+                            let rules = &draft.steel;
+                            let over = doc.steel_use(m, rules).is_some_and(|u| u.worst().0 > 1.0);
+                            let shown = steel_text(doc, m, rules).unwrap_or("not checked".into());
+                            let shown = text(shown).size(TEXT_SIZE).width(iced::FillPortion(3));
+                            if over {
+                                shown.style(text::danger)
+                            } else {
+                                shown
+                            }
+                        },
                         action("Show", Some(Message::Show(vec![m.element]))),
                     ]
                     .spacing(6)
@@ -1181,8 +1220,19 @@ impl Review {
             row![
                 tick("Beams pinned", draft.joints.beams_pinned, F::BeamsPinned),
                 tick("Column feet fixed", draft.joints.feet_fixed, F::FeetFixed),
+                pick_list(
+                    Grade::ALL.map(Grade::name).to_vec(),
+                    Some(draft.steel.grade.name()),
+                    |name| {
+                        let mut all = Grade::ALL.into_iter();
+                        let found = all.find(|g| g.name() == name);
+                        Message::Frame(F::Grade(found.unwrap_or(Grade::S355)))
+                    }
+                )
+                .text_size(TEXT_SIZE)
+                .padding([3, 6]),
+                tick("Floors hold beams", draft.steel.restrained, F::Restrained),
                 action("Work out", Some(Message::Frame(F::WorkOut))),
-                faint("The most stressed first."),
             ]
             .spacing(12)
             .align_y(Center),

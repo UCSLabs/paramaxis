@@ -214,14 +214,25 @@ pub fn structure(project: &mut Project, args: &Args<'_>) -> Outcome {
             .get("feet_fixed")
             .map_or(Ok(usual.feet_fixed), |_| args.flag("feet_fixed"))?,
     };
+    let wanted = args.optional("grade")?.unwrap_or("S355");
+    let mut grades = paramaxis_core::Grade::ALL.into_iter();
+    let grade = grades.find(|g| g.name().eq_ignore_ascii_case(wanted));
+    let steel = paramaxis_core::SteelRules {
+        grade: grade.ok_or("\"grade\" must be S275 or S355")?,
+        restrained: args.flag("beams_restrained")?,
+    };
     let analysis = doc.analyse(&project.model, &joints);
     let results = analysis.results.iter().map(|r| {
         let members = r.members.iter().map(|m| {
             json!({"id": m.element.number(), "length": tidy(m.length),
-                   "moment_knm": tidy(m.moment), "minor_moment_knm": tidy(m.minor_moment),
-                   "shear_kn": tidy(m.shear), "push_kn": tidy(m.axial[0]),
-                   "pull_kn": tidy(m.axial[1]), "stress_n_mm2": tidy(m.stress),
-                   "sag": tidy(m.sag), "moved": tidy(m.moved)})
+            "moment_knm": tidy(m.moment), "minor_moment_knm": tidy(m.minor_moment),
+            "shear_kn": tidy(m.shear), "push_kn": tidy(m.axial[0]),
+            "pull_kn": tidy(m.axial[1]), "stress_n_mm2": tidy(m.stress),
+            "sag": tidy(m.sag), "moved": tidy(m.moved),
+            "steel_use": doc.steel_use(m, &steel).map(|u| {
+                let (share, by) = u.worst();
+                json!({"share": tidy(share), "governed_by": by})
+            })})
         });
         let reactions = r.reactions.iter().map(
             |s| json!({"id": s.element.number(), "at": at(s.at), "force_kn": s.force.map(tidy)}),

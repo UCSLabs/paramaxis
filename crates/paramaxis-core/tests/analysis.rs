@@ -261,3 +261,38 @@ fn loads_and_combinations_are_kept_tidy() {
         "1.35 Dead"
     );
 }
+
+#[test]
+fn steel_is_checked_and_timber_is_not() {
+    let mut p = project();
+    post(&mut p, 0.0, 0.0);
+    post(&mut p, 6000.0, 0.0);
+    let b = beam(&mut p, (0.0, 0.0), (6000.0, 0.0));
+    load(&mut p, b, LoadKind::Spread(10.0), LoadDirection::Down);
+    let once = under(&mut p, "Live", Joints::default());
+    let twice = under(&mut p, "2 Live", Joints::default());
+    let held = SteelRules {
+        restrained: true,
+        ..SteelRules::default()
+    };
+    let worked =
+        |r: &CombinationResult, rules: &SteelRules| p.doc.steel_use(of(r, b), rules).unwrap();
+    // 45 kNm of the 221 kNm that 623 cm³ of S355 steel can take, near enough.
+    near(worked(&once, &held).worst().0, 45.0 / 221.0, 0.04);
+    near(
+        worked(&twice, &held).worst().0,
+        worked(&once, &held).worst().0 * 2.0,
+        1e-6,
+    );
+    let loose = worked(&once, &SteelRules::default());
+    assert_eq!(loose.worst().1, "buckling");
+    assert!(loose.worst().0 > worked(&once, &held).worst().0 * 1.8);
+    let kind = p.doc.type_of(b).unwrap();
+    p.set(
+        kind,
+        BuiltIn::StructuralMaterial,
+        Value::Choice("Timber".into()),
+    )
+    .unwrap();
+    assert_eq!(p.doc.steel_use(of(&once, b), &held), None);
+}

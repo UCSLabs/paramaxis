@@ -49,11 +49,11 @@ tested and committed before the next begins. Section numbers refer to the spec.
 38. Worksharing: closing worksets, borrowing elements and backups (9.10)
 39. Links to IFC files, and spiral stairs (9.1, 9.8)
 40. Measuring, text, lines and hatching on elevations and sections (9.7)
+42. Steel member checks to EN 1993-1-1 with the UK annex (9.8)
 
 ## Next
 
 41. Slanted walls and tapering masses (9.1, 9.9)
-42. Steel member checks to a design code (9.8)
 43. Keynotes, symbols and revisions (9.7)
 44. Settings for what elevations, sections and 3D views show (9.11)
 
@@ -150,8 +150,14 @@ Cloud features are excluded, as in the spec (21).
   cannot be saved to a file. Arrays do not make groups, as there are no arrays.
 - Assemblies get one plan and one sheet, with no 3D, section or parts-list views, and
   alike ones are not recognised as the same type. Parts are not built.
-- Structural analysis is linear and elastic, for early sizing: no design codes, buckling,
-  lateral restraint, second-order effects or shear deformation. It is checked against
+- Steel checks are for I and hollow sections, to EN 1993-1-1 with UK factors, with every
+  member buckling over its whole length and bent as if evenly. That is mostly on the safe
+  side, but a column in a frame that sways can need more than its own length, and that is
+  left to the engineer. Class 4 sections, sag limits, connections, fire, concrete and timber
+  are not checked. The sums agree with a separate working of them, but have not been held
+  against published tables or other software.
+- Structural analysis is linear and elastic, for early sizing: no second-order effects or
+  shear deformation. It is checked against
   textbook cases, not other software. The frame is worked out afresh from the members, so it
   cannot be seen or edited, and joints are set for all beams and all columns at once. Floors
   and walls neither load nor stiffen it, though beams can rest on walls. Loads are listed but

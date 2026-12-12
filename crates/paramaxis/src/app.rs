@@ -5817,8 +5817,15 @@ mod tests {
             .find(|m| Some(m.element) == beam)
             .unwrap();
         assert!((found.moment - 90.0).abs() < 1e-3, "{found:?}");
-        let page = review::frame_report(&ui.0.doc, "Hall", "now", &Default::default(), &analysis);
-        assert!(page.contains("Only live: 2 Live") && page.contains("no check against"));
+        let page = review::frame_report(
+            &ui.0.doc,
+            "Hall",
+            "now",
+            (&Default::default(), &Default::default()),
+            &analysis,
+        );
+        assert!(page.contains("Only live: 2 Live") && page.contains("engineer must confirm"));
+        assert!(page.contains("% buckling"), "{page}");
         ui.act(|s| drop(s.click("Remove").unwrap()));
         assert!(ui.0.doc.loads().is_empty() && ui.0.review.frame.analysis.is_none());
     }
