@@ -16,7 +16,7 @@ use paramaxis_view::{Camera, Scene};
 use crate::bench::Bench;
 use crate::dock::{self, Dock, Panel};
 use crate::files::{self, Files};
-use crate::plan::{self, Plan};
+use crate::plan::{self, Plan, Shapes};
 use crate::properties::{self, Drafts};
 use crate::schedule::{self, Schedule};
 use crate::tool_options::{self, Texts};
@@ -76,6 +76,8 @@ pub struct App {
     pub view: View,
     /// Whether the 3D view still frames the whole model by itself.
     auto_fit: bool,
+    /// Every wall after joining, kept up to date with the document.
+    pub shapes: Shapes,
     pub plans: BTreeMap<ElementId, Plan>,
     pub schedule: Schedule,
     dock: Dock,
@@ -120,7 +122,8 @@ impl App {
     }
 
     pub fn with_document(doc: Document, bench: bool) -> Self {
-        let scene = Arc::new(Scene::new(&doc));
+        let shapes = doc.wall_shapes();
+        let scene = Arc::new(Scene::new(&shapes));
         let level = *doc.levels().first().expect("a project has a level");
         Self {
             view: View {
@@ -129,7 +132,8 @@ impl App {
                 selected: None,
             },
             auto_fit: true,
-            plans: BTreeMap::from([(level, Plan::new(&doc, level))]),
+            plans: BTreeMap::from([(level, Plan::new(&doc, &shapes, level))]),
+            shapes,
             schedule: Schedule::new(&doc),
             dock: Dock::new(level),
             tool: None,
@@ -225,7 +229,7 @@ impl App {
         let open = self.dock.open_plans();
         self.plans.retain(|level, _| open.contains(level));
         for level in open {
-            let plan = || Plan::new(&self.doc, level);
+            let plan = || Plan::new(&self.doc, &self.shapes, level);
             self.plans.entry(level).or_insert_with(plan);
         }
     }
@@ -488,13 +492,14 @@ impl App {
 
     fn model_changed(&mut self) {
         // ponytail: rebuilds every view in full; update only changed elements once models outgrow this.
+        self.shapes = self.doc.wall_shapes();
         if self.auto_fit {
             self.fit_scene();
         } else {
-            self.view.scene = Arc::new(self.view.scene.updated(&self.doc));
+            self.view.scene = Arc::new(self.view.scene.updated(&self.shapes));
         }
         for (level, plan) in &mut self.plans {
-            plan.refresh(&self.doc, *level);
+            plan.refresh(&self.doc, &self.shapes, *level);
         }
         self.schedule.refresh(&self.doc);
         if let Some(id) = self.view.selected
@@ -506,7 +511,7 @@ impl App {
 
     fn fit_scene(&mut self) {
         // A fresh origin keeps precision if the model has moved far.
-        let scene = Scene::new(&self.doc);
+        let scene = Scene::new(&self.shapes);
         self.view.camera = Camera::fit(scene.centre(), scene.radius());
         self.view.scene = Arc::new(scene);
     }
@@ -669,7 +674,7 @@ impl App {
             }
             Panel::Schedule => self
                 .schedule
-                .view(&self.doc, selected)
+                .view(&self.doc, &self.shapes, selected)
                 .map(Message::Schedule),
             Panel::History => history::view(&self.doc).map(Message::History),
         }

@@ -188,9 +188,10 @@ fn object_snap(walls: &[PlanWall], request: &Request<'_>) -> Option<Snap> {
     let mut near: Vec<(Line2, ElementId)> = vec![];
     for wall in walls {
         let line = wall.location_line;
-        let [exterior, _, interior, _] = wall.edges();
+        let [exterior, interior] = wall.faces;
         // Faces only count once zoomed in enough to tell them from the location line.
-        let width = vec(exterior.start).distance(vec(interior.end));
+        let across = vec(interior.start) - nearest_on(exterior, vec(interior.start));
+        let width = across.length();
         let lines = if width < request.tolerance { 1 } else { 3 };
         for (i, line) in [line, exterior, interior]
             .into_iter()
@@ -254,7 +255,7 @@ mod tests {
                 Ok(level)
             })
             .unwrap();
-        crate::walls_on(&doc, level).unwrap()
+        crate::walls_on(&doc, &doc.wall_shapes(), level).unwrap()
     }
 
     fn request(x: f64, y: f64) -> Request<'static> {

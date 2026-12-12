@@ -1,0 +1,416 @@
+//! How walls meet. Joins are worked out from the walls' positions, never stored.
+//!
+//! - Ends that share a point and have the same height are mitred, any number at once.
+//! - An end that stops inside another wall is cut back to that wall's near face.
+//! - Where a low wall meets the end of a taller one, the low wall stops at its
+//!   face and the tall one runs past to make the corner.
+
+use std::collections::{BTreeMap, HashMap};
+
+use crate::wall::WallGeometry;
+use crate::{Document, ElementId, Line2, Point2, Result};
+
+/// How close two points must be to count as the same.
+const TOLERANCE: f64 = 1.0;
+/// Walls meeting at less than this angle are left as they are.
+const MIN_ANGLE: f64 = 15.0;
+const CELL: f64 = 5_000.0;
+
+/// A wall's body after joining its neighbours.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WallShape {
+    /// The wall by itself, with square ends.
+    pub geometry: WallGeometry,
+    /// Corners of each end, from the exterior face to the interior one: two
+    /// points, or three where several walls meet at the middle one.
+    ends: [Vec<Point2>; 2],
+    joined: [bool; 2],
+}
+
+impl WallShape {
+    fn unjoined(geometry: WallGeometry) -> Self {
+        let g = &geometry;
+        Self {
+            ends: [
+                vec![g.exterior_face.start, g.interior_face.start],
+                vec![g.exterior_face.end, g.interior_face.end],
+            ],
+            joined: [false; 2],
+            geometry,
+        }
+    }
+
+    /// Exterior face between its joins.
+    pub fn exterior_face(&self) -> Line2 {
+        Line2::new(self.ends[0][0], self.ends[1][0])
+    }
+
+    /// Interior face between its joins, in the same direction.
+    pub fn interior_face(&self) -> Line2 {
+        let last = |end: &Vec<Point2>| end[end.len() - 1];
+        Line2::new(last(&self.ends[0]), last(&self.ends[1]))
+    }
+
+    /// Outline in plan: along the exterior, round the end, and back.
+    pub fn outline(&self) -> Vec<Point2> {
+        let back = self.ends[0].iter().rev();
+        std::iter::once(self.ends[0][0])
+            .chain(self.ends[1].iter().copied())
+            .chain(back.copied().take(self.ends[0].len() - 1))
+            .collect()
+    }
+
+    /// Number of outline points that belong to the far end. They follow the first point.
+    pub fn end_points(&self) -> usize {
+        self.ends[1].len()
+    }
+
+    /// Whether the start and the end meet another wall.
+    pub fn joined(&self) -> [bool; 2] {
+        self.joined
+    }
+
+    pub fn volume(&self) -> f64 {
+        plan_area(&self.outline()) * self.geometry.height()
+    }
+
+    /// Face area: the volume over the thickness, so both faces count equally.
+    pub fn area(&self) -> f64 {
+        self.volume() / self.geometry.width
+    }
+}
+
+fn plan_area(outline: &[Point2]) -> f64 {
+    // Measured from the first corner, so that large coordinates lose nothing.
+    let origin = outline[0];
+    let twice: f64 = outline
+        .windows(2)
+        .map(|w| {
+            let (a, b) = (sub(w[0], origin), sub(w[1], origin));
+            cross(a, b)
+        })
+        .sum();
+    twice.abs() / 2.0
+}
+
+type Vector = (f64, f64);
+
+fn sub(a: Point2, b: Point2) -> Vector {
+    (a.x - b.x, a.y - b.y)
+}
+
+fn cross(a: Vector, b: Vector) -> f64 {
+    a.0 * b.1 - a.1 * b.0
+}
+
+fn dot(a: Vector, b: Vector) -> f64 {
+    a.0 * b.0 + a.1 * b.1
+}
+
+fn distance(a: Point2, b: Point2) -> f64 {
+    let d = sub(a, b);
+    d.0.hypot(d.1)
+}
+
+/// An endless line, as a point on it and a unit direction.
+#[derive(Clone, Copy)]
+struct Ray(Point2, Vector);
+
+impl Ray {
+    fn of(line: Line2) -> Self {
+        let (d, length) = (sub(line.end, line.start), line.length());
+        Self(line.start, (d.0 / length, d.1 / length))
+    }
+
+    fn at(self, along: f64) -> Point2 {
+        Point2::new(self.0.x + self.1.0 * along, self.0.y + self.1.1 * along)
+    }
+
+    fn nearest(self, p: Point2) -> Point2 {
+        self.at(dot(sub(p, self.0), self.1))
+    }
+
+    fn crossing(self, other: Self) -> Option<Point2> {
+        let sine = cross(self.1, other.1);
+        (sine.abs() > 1e-9).then(|| self.at(cross(sub(other.0, self.0), other.1) / sine))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Candidate {
+    id: ElementId,
+    g: WallGeometry,
+}
+
+/// One end of a wall, seen looking away from that end along the wall.
+#[derive(Clone, Copy)]
+struct End {
+    at: Point2,
+    away: Vector,
+    left: Ray,
+    right: Ray,
+    width: f64,
+}
+
+impl Candidate {
+    fn end(&self, i: usize) -> End {
+        let g = &self.g;
+        let direction = Ray::of(g.location_line).1;
+        let (at, away) = if i == 0 {
+            (g.location_line.start, direction)
+        } else {
+            (g.location_line.end, (-direction.0, -direction.1))
+        };
+        let (a, b) = (Ray::of(g.exterior_face), Ray::of(g.interior_face));
+        let exterior_is_left = cross(away, sub(a.0, b.0)) > 0.0;
+        let (left, right) = if exterior_is_left { (a, b) } else { (b, a) };
+        End {
+            at,
+            away,
+            left,
+            right,
+            width: g.width,
+        }
+    }
+
+    fn contains_height_of(&self, other: &Self) -> bool {
+        self.g.base_elevation <= other.g.base_elevation + TOLERANCE
+            && self.g.top_elevation >= other.g.top_elevation - TOLERANCE
+    }
+
+    /// Whether `p` is within the wall's body, clear of its ends.
+    fn holds(&self, p: Point2) -> bool {
+        let centre = Ray::of(self.g.centerline);
+        let offset = sub(p, centre.0);
+        let along = dot(offset, centre.1);
+        cross(centre.1, offset).abs() <= self.g.width / 2.0 + TOLERANCE
+            && along > TOLERANCE
+            && along < self.g.centerline.length() - TOLERANCE
+            && distance(p, self.g.location_line.start) > TOLERANCE
+            && distance(p, self.g.location_line.end) > TOLERANCE
+    }
+
+    /// The face turned towards `direction`, or the one turned away from it.
+    fn face(&self, direction: Vector, towards: bool) -> Ray {
+        let (a, b) = (Ray::of(self.g.exterior_face), Ray::of(self.g.interior_face));
+        let exterior_faces_it = dot(sub(a.0, b.0), direction) > 0.0;
+        if exterior_faces_it == towards { a } else { b }
+    }
+}
+
+fn is_steep(a: Vector, b: Vector) -> bool {
+    cross(a, b).abs() >= MIN_ANGLE.to_radians().sin()
+}
+
+/// Both sides of `end`, cut along `line`. Left side first.
+fn cut(end: &End, line: Ray) -> Option<Vec<Point2>> {
+    if !is_steep(end.away, line.1) {
+        return None;
+    }
+    Some(vec![end.left.crossing(line)?, end.right.crossing(line)?])
+}
+
+/// New corners for one end, left side first, or `None` to leave it square.
+fn join(wall: &Candidate, i: usize, near: &[&Candidate]) -> Option<Vec<Point2>> {
+    let end = wall.end(i);
+    let others = || near.iter().copied().filter(|o| o.id != wall.id);
+
+    // Running into the side of another wall.
+    let host = others()
+        .filter(|o| o.contains_height_of(wall) && o.holds(end.at))
+        .filter(|o| is_steep(end.away, Ray::of(o.g.centerline).1))
+        .min_by_key(|o| o.id);
+    if let Some(host) = host {
+        return cut(&end, host.face(end.away, true));
+    }
+
+    let mates: Vec<(&Candidate, End)> = others()
+        .flat_map(|o| [(o, o.end(0)), (o, o.end(1))])
+        .filter(|(_, e)| distance(e.at, end.at) <= TOLERANCE)
+        .collect();
+    let same_height: Vec<&End> = mates
+        .iter()
+        .filter(|(o, _)| o.contains_height_of(wall) && wall.contains_height_of(o))
+        .map(|(_, e)| e)
+        .collect();
+    if same_height.is_empty() {
+        let [(mate, _)] = mates[..] else {
+            return None;
+        };
+        return if mate.contains_height_of(wall) {
+            cut(&end, mate.face(end.away, true))
+        } else if wall.contains_height_of(mate) {
+            cut(&end, mate.face(end.away, false))
+        } else {
+            None
+        };
+    }
+
+    // Anticlockwise angle from this wall round to another.
+    let turn = |e: &End| {
+        let angle = cross(end.away, e.away).atan2(dot(end.away, e.away));
+        angle.rem_euclid(std::f64::consts::TAU)
+    };
+    let by_angle = |a: &&&End, b: &&&End| turn(a).total_cmp(&turn(b));
+    let next = same_height.iter().min_by(by_angle)?;
+    let previous = same_height.iter().max_by(by_angle)?;
+    let sharp = MIN_ANGLE.to_radians();
+    if turn(next) < sharp || turn(previous) > std::f64::consts::TAU - sharp {
+        return None;
+    }
+    // Where neighbouring faces meet, or square if they are parallel or nearly so.
+    let corner = |own: Ray, theirs: Ray, other: &End| {
+        let limit = 3.0 * (end.width + other.width);
+        own.crossing(theirs)
+            .filter(|p| distance(*p, end.at) <= limit)
+            .unwrap_or_else(|| own.nearest(end.at))
+    };
+    let left = corner(end.left, next.right, next);
+    let right = corner(end.right, previous.left, previous);
+    Some(if same_height.len() == 1 {
+        vec![left, right]
+    } else {
+        vec![left, end.at, right]
+    })
+}
+
+fn shape<'a>(wall: &Candidate, near: impl Fn(Point2) -> Vec<&'a Candidate>) -> WallShape {
+    let mut shape = WallShape::unjoined(wall.g);
+    let line = wall.g.location_line;
+    for (i, at) in [line.start, line.end].into_iter().enumerate() {
+        let Some(mut corners) = join(wall, i, &near(at)) else {
+            continue;
+        };
+        // Stored exterior first, which is on the left only from one end.
+        let end = wall.end(i);
+        let exterior = sub(wall.g.exterior_face.start, wall.g.interior_face.start);
+        if cross(end.away, exterior) < 0.0 {
+            corners.reverse();
+        }
+        shape.ends[i] = corners;
+        shape.joined[i] = true;
+    }
+    let along = |face: Line2| {
+        let direction = Ray::of(line).1;
+        dot(sub(face.end, face.start), direction)
+    };
+    // A wall too short for its joins would turn inside out.
+    if along(shape.exterior_face()) <= 0.0 || along(shape.interior_face()) <= 0.0 {
+        return WallShape::unjoined(wall.g);
+    }
+    shape
+}
+
+/// Walls by the parts of the plan they pass through.
+struct Index<'a> {
+    cells: HashMap<(i64, i64), Vec<Entry<'a>>>,
+}
+
+/// Heights sit beside the reference because most entries are on other floors,
+/// and this rules them out without fetching the wall.
+struct Entry<'a> {
+    base: f64,
+    top: f64,
+    wall: &'a Candidate,
+}
+
+impl<'a> Index<'a> {
+    fn cell(p: Point2) -> (i64, i64) {
+        ((p.x / CELL).floor() as i64, (p.y / CELL).floor() as i64)
+    }
+
+    fn new(walls: &'a [Candidate]) -> Self {
+        let mut cells: HashMap<_, Vec<_>> = HashMap::new();
+        for wall in walls {
+            let g = &wall.g;
+            let corners = [g.exterior_face, g.interior_face, g.location_line]
+                .map(|l| [l.start, l.end])
+                .concat();
+            let edge = |pick: fn(&Point2) -> f64, most: bool| {
+                let values = corners.iter().map(pick);
+                if most {
+                    values.fold(f64::NEG_INFINITY, f64::max) + TOLERANCE
+                } else {
+                    values.fold(f64::INFINITY, f64::min) - TOLERANCE
+                }
+            };
+            let low = Self::cell(Point2::new(edge(|p| p.x, false), edge(|p| p.y, false)));
+            let high = Self::cell(Point2::new(edge(|p| p.x, true), edge(|p| p.y, true)));
+            let centre = Ray::of(g.centerline);
+            for x in low.0..=high.0 {
+                for y in low.1..=high.1 {
+                    // Skips the empty corners around a long diagonal wall.
+                    let middle = Point2::new((x as f64 + 0.5) * CELL, (y as f64 + 0.5) * CELL);
+                    let gap = cross(centre.1, sub(middle, centre.0)).abs();
+                    if gap <= CELL * 0.71 + g.width + TOLERANCE {
+                        cells.entry((x, y)).or_default().push(Entry {
+                            base: g.base_elevation,
+                            top: g.top_elevation,
+                            wall,
+                        });
+                    }
+                }
+            }
+        }
+        Self { cells }
+    }
+
+    fn near(&self, p: Point2, wall: &Candidate) -> Vec<&'a Candidate> {
+        let found = self.cells.get(&Self::cell(p)).into_iter().flatten();
+        let (base, top) = (wall.g.base_elevation, wall.g.top_elevation);
+        let level = found.filter(|e| e.base < top && base < e.top);
+        level.map(|e| e.wall).collect()
+    }
+}
+
+fn overlaps(a: &Candidate, b: &Candidate) -> bool {
+    a.g.base_elevation < b.g.top_elevation && b.g.base_elevation < a.g.top_elevation
+}
+
+impl Document {
+    fn wall_candidates(&self) -> Vec<Candidate> {
+        self.instances()
+            .filter(|(_, i)| matches!(i.shape, crate::model::Shape::Wall(_)))
+            .filter_map(|(id, _)| {
+                let g = self.wall_geometry(id).ok()?;
+                // Mid-transaction, a wall may be briefly impossible.
+                (g.length() > 0.0).then_some(Candidate { id, g })
+            })
+            .collect()
+    }
+
+    /// Every wall after joining. Use this rather than [`Self::wall_shape`] for
+    /// more than a few walls.
+    pub fn wall_shapes(&self) -> BTreeMap<ElementId, WallShape> {
+        let walls = self.wall_candidates();
+        let index = Index::new(&walls);
+        let shapes = |walls: &[Candidate]| -> Vec<_> {
+            let shape = |wall| shape(wall, |p| index.near(p, wall));
+            walls.iter().map(|wall| (wall.id, shape(wall))).collect()
+        };
+        // Each wall is worked out by itself, so large models are shared between cores.
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        let share = walls.len().div_ceil(cores).max(500);
+        std::thread::scope(|scope| {
+            let parts: Vec<_> = walls
+                .chunks(share)
+                .map(|part| scope.spawn(|| shapes(part)))
+                .collect();
+            let parts = parts.into_iter();
+            parts
+                .flat_map(|p| p.join().expect("joining walls does not panic"))
+                .collect()
+        })
+    }
+
+    /// One wall after joining its neighbours.
+    pub fn wall_shape(&self, wall: ElementId) -> Result<WallShape> {
+        let wall = Candidate {
+            id: wall,
+            g: self.wall_geometry(wall)?,
+        };
+        let mut near = self.wall_candidates();
+        near.retain(|o| overlaps(o, &wall));
+        Ok(shape(&wall, |_| near.iter().collect()))
+    }
+}

@@ -1,11 +1,13 @@
 //! Floor plan view: pan, zoom, pick, and draw.
 
-use iced::widget::canvas::{self, Frame, LineDash, Path, Stroke, Text};
+use std::collections::BTreeMap;
+
+use iced::widget::canvas::{self, Frame, LineDash, LineJoin, Path, Stroke, Text};
 use iced::{
     Color, Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, alignment, keyboard,
     mouse,
 };
-use paramaxis_core::{Document, ElementId, Line2, Point2};
+use paramaxis_core::{Document, ElementId, Line2, Point2, WallShape};
 use paramaxis_tools::{PlanWall, Pointer, Snap, SnapKind, WallTool, pick, walls_on};
 
 /// How near the pointer must be to pick or snap, in pixels.
@@ -36,7 +38,7 @@ pub struct Transform {
 
 impl Transform {
     fn fit(walls: &[PlanWall], size: Size) -> Self {
-        let points = || walls.iter().flat_map(|w| w.corners);
+        let points = || walls.iter().flat_map(|w| w.outline.iter().copied());
         let fold = |pick: fn(Point2) -> f64| {
             points()
                 .map(pick)
@@ -87,6 +89,9 @@ impl Transform {
     }
 }
 
+/// Every wall in the document after joining.
+pub type Shapes = BTreeMap<ElementId, WallShape>;
+
 pub struct Plan {
     pub walls: Vec<PlanWall>,
     /// `None` until the user moves the view, which keeps everything in sight.
@@ -96,19 +101,19 @@ pub struct Plan {
 }
 
 impl Plan {
-    pub fn new(doc: &Document, level: ElementId) -> Self {
+    pub fn new(doc: &Document, shapes: &Shapes, level: ElementId) -> Self {
         let mut plan = Self {
             walls: vec![],
             view: None,
             hovered: None,
             drawing: canvas::Cache::new(),
         };
-        plan.refresh(doc, level);
+        plan.refresh(doc, shapes, level);
         plan
     }
 
-    pub fn refresh(&mut self, doc: &Document, level: ElementId) {
-        self.walls = walls_on(doc, level).unwrap_or_default();
+    pub fn refresh(&mut self, doc: &Document, shapes: &Shapes, level: ElementId) {
+        self.walls = walls_on(doc, shapes, level).unwrap_or_default();
         self.hovered = None;
         self.drawing.clear();
     }
@@ -261,7 +266,7 @@ impl canvas::Program<Message> for Canvas<'_> {
             } else {
                 continue;
             };
-            let outline = outline(&wall.corners, view, size);
+            let outline = outline(&wall.outline, view, size);
             overlay.fill(&outline, ACCENT.scale_alpha(strength));
             overlay.stroke(&outline, stroke(ACCENT, 1.5));
         }
@@ -286,25 +291,31 @@ impl canvas::Program<Message> for Canvas<'_> {
 }
 
 fn stroke(color: Color, width: f32) -> Stroke<'static> {
-    Stroke::default().with_color(color).with_width(width)
+    Stroke::default()
+        .with_color(color)
+        .with_width(width)
+        // Mitred walls end in sharp points, which other joins would exaggerate.
+        .with_line_join(LineJoin::Round)
 }
 
-fn outline(corners: &[Point2; 4], view: Transform, size: Size) -> Path {
-    Path::new(|path| add_outline(path, corners.map(|c| view.to_screen(c, size))))
+fn outline(points: &[Point2], view: Transform, size: Size) -> Path {
+    let points: Vec<_> = points.iter().map(|p| view.to_screen(*p, size)).collect();
+    Path::new(|path| add_outline(path, &points))
 }
 
-fn add_outline(path: &mut canvas::path::Builder, corners: [Point; 4]) {
+fn add_outline(path: &mut canvas::path::Builder, points: &[Point]) {
+    let next = points.iter().cycle().skip(1);
+    let turn: f32 = points
+        .iter()
+        .zip(next)
+        .map(|(a, b)| (b.x - a.x) * (b.y + a.y))
+        .sum();
+    path.move_to(points[0]);
     // All outlines run the same way round, or overlapping fills would cancel out.
-    let [a, b, c, _] = corners;
-    let turn = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
-    let order = if turn < 0.0 {
-        [0, 3, 2, 1]
+    if turn < 0.0 {
+        points[1..].iter().for_each(|p| path.line_to(*p));
     } else {
-        [0, 1, 2, 3]
-    };
-    path.move_to(corners[order[0]]);
-    for i in &order[1..] {
-        path.line_to(corners[*i]);
+        points[1..].iter().rev().for_each(|p| path.line_to(*p));
     }
     path.close();
 }
@@ -313,11 +324,11 @@ fn add_outline(path: &mut canvas::path::Builder, corners: [Point; 4]) {
 /// the fills, so where walls overlap they read as one shape.
 fn draw_walls(frame: &mut Frame, walls: &[PlanWall], view: Transform) {
     let size = frame.size();
-    let visible = |corners: &[Point; 4]| {
-        let (xs, ys) = (corners.map(|c| c.x), corners.map(|c| c.y));
-        let reaches =
-            |v: [f32; 4], limit: f32| v.iter().any(|v| *v >= 0.0) && v.iter().any(|v| *v <= limit);
-        reaches(xs, size.width) && reaches(ys, size.height)
+    let visible = |points: &[Point]| {
+        let reaches = |v: fn(&Point) -> f32, limit: f32| {
+            points.iter().any(|p| v(p) >= 0.0) && points.iter().any(|p| v(p) <= limit)
+        };
+        reaches(|p| p.x, size.width) && reaches(|p| p.y, size.height)
     };
     for (cut, fill, ink, width) in [
         (false, SHEET, FAINT, 2.0),
@@ -326,9 +337,10 @@ fn draw_walls(frame: &mut Frame, walls: &[PlanWall], view: Transform) {
     ] {
         let path = Path::new(|path| {
             for wall in walls.iter().filter(|w| w.is_cut == cut) {
-                let corners = wall.corners.map(|c| view.to_screen(c, size));
-                if visible(&corners) {
-                    add_outline(path, corners);
+                let outline = wall.outline.iter();
+                let points: Vec<_> = outline.map(|p| view.to_screen(*p, size)).collect();
+                if visible(&points) {
+                    add_outline(path, &points);
                 }
             }
         });
@@ -340,17 +352,13 @@ fn draw_walls(frame: &mut Frame, walls: &[PlanWall], view: Transform) {
 fn draw_tool(frame: &mut Frame, tool: &WallTool, view: Transform) {
     let size = frame.size();
     let screen = |p| view.to_screen(p, size);
-    for g in tool.preview() {
-        let corners = [
-            g.exterior_face.start,
-            g.exterior_face.end,
-            g.interior_face.end,
-            g.interior_face.start,
-        ];
-        frame.fill(&outline(&corners, view, size), ACCENT.scale_alpha(0.2));
-        frame.stroke(&outline(&corners, view, size), stroke(FAINT, 1.0));
+    for wall in tool.preview() {
+        let body = outline(&wall.outline(), view, size);
+        frame.fill(&body, ACCENT.scale_alpha(0.2));
+        frame.stroke(&body, stroke(FAINT, 1.0));
         // The exterior face is the heavier one, so it is clear which way Space turns it.
-        let face = Path::line(screen(g.exterior_face.start), screen(g.exterior_face.end));
+        let exterior = wall.exterior_face();
+        let face = Path::line(screen(exterior.start), screen(exterior.end));
         frame.stroke(&face, stroke(ACCENT, 2.5));
     }
     if let (Some(start), Some(target)) = (tool.start(), tool.target()) {

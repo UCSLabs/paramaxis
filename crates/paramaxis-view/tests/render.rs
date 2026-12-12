@@ -31,7 +31,7 @@ fn model() -> (Document, [ElementId; 2]) {
 #[test]
 fn picking_returns_the_nearest_wall_or_nothing() {
     let (doc, walls) = model();
-    let scene = Scene::new(&doc);
+    let scene = Scene::new(&doc.wall_shapes());
     assert_eq!(scene.len(), 2);
     let camera = Camera::fit(scene.centre(), scene.radius());
     let pick = |x, y| scene.pick(camera.ray(Vec2::new(x, y), 1.0));
@@ -47,7 +47,7 @@ fn picking_returns_the_nearest_wall_or_nothing() {
 #[test]
 fn an_updated_scene_keeps_the_camera_on_the_same_wall() {
     let (mut doc, walls) = model();
-    let scene = Scene::new(&doc);
+    let scene = Scene::new(&doc.wall_shapes());
     let camera = Camera::fit(scene.centre(), scene.radius());
     let at = (-20..=20)
         .flat_map(|x| (-20..=20).map(move |y| Vec2::new(x as f32, y as f32) / 20.0))
@@ -55,7 +55,7 @@ fn an_updated_scene_keeps_the_camera_on_the_same_wall() {
         .unwrap();
     // Removing the other wall moves the middle of the model.
     doc.transact("Delete", |t| t.delete(walls[1])).unwrap();
-    let updated = scene.updated(&doc);
+    let updated = scene.updated(&doc.wall_shapes());
     assert_ne!(updated.centre(), scene.centre());
     assert_eq!(updated.pick(camera.ray(at, 1.0)), Some(walls[0]));
 }
@@ -70,7 +70,7 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
     let (device, queue) =
         pollster::block_on(adapter.request_device(&Default::default())).expect("a device");
     let (doc, walls) = model();
-    let scene = Arc::new(Scene::new(&doc));
+    let scene = Arc::new(Scene::new(&doc.wall_shapes()));
     let camera = Camera::fit(scene.centre(), scene.radius());
     let mut renderer = Renderer::new(&device, FORMAT);
     let mut image = |selected| {

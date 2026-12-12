@@ -7,6 +7,8 @@ use iced::widget::{
 use iced::{Element, Fill, Padding, Right, Size, Task, Theme};
 use paramaxis_core::{BuiltIn, Document, ElementId, Value};
 
+use crate::plan::Shapes;
+
 const ROW_HEIGHT: f32 = 22.0;
 const TEXT_SIZE: f32 = 12.0;
 /// Leaves room on the right for the scrollbar.
@@ -91,6 +93,7 @@ impl Schedule {
     pub fn view<'a>(
         &'a self,
         doc: &'a Document,
+        shapes: &'a Shapes,
         selected: Option<ElementId>,
     ) -> Element<'a, Message> {
         let header = row(COLUMNS
@@ -98,13 +101,14 @@ impl Schedule {
             .enumerate()
             .map(|(i, (title, width))| cell(i, title.to_string(), *width)))
         .padding(ROW_PADDING.top(4).bottom(4));
-        let body = responsive(move |size| self.rows(doc, selected, size));
+        let body = responsive(move |size| self.rows(doc, shapes, selected, size));
         column![header, rule::horizontal(1), body].into()
     }
 
     fn rows<'a>(
         &'a self,
         doc: &'a Document,
+        shapes: &'a Shapes,
         selected: Option<ElementId>,
         size: Size,
     ) -> Element<'a, Message> {
@@ -118,7 +122,7 @@ impl Schedule {
         let blank = |rows: usize| space().height(rows as f32 * ROW_HEIGHT);
         let rows = self.walls[first..last]
             .iter()
-            .map(|&wall| table_row(doc, wall, selected == Some(wall)));
+            .map(|&wall| table_row(doc, shapes, wall, selected == Some(wall)));
         scrollable(column![blank(first), column(rows), blank(count - last)])
             .id(Id::new("schedule"))
             .on_scroll(Message::Scrolled)
@@ -128,7 +132,12 @@ impl Schedule {
     }
 }
 
-fn table_row(doc: &Document, wall: ElementId, selected: bool) -> Element<'_, Message> {
+fn table_row<'a>(
+    doc: &'a Document,
+    shapes: &Shapes,
+    wall: ElementId,
+    selected: bool,
+) -> Element<'a, Message> {
     let number = |v: f64, places| format!("{v:.places$}");
     let mark = match doc.parameter(wall, BuiltIn::Mark).map(|p| p.value) {
         Ok(Some(Value::Text(mark))) => mark,
@@ -143,17 +152,17 @@ fn table_row(doc: &Document, wall: ElementId, selected: bool) -> Element<'_, Mes
         _ => String::new(),
     };
     let kind = doc.type_of(wall).map(name).unwrap_or_default();
-    let cells = match doc.wall_geometry(wall) {
-        Ok(g) => [
+    let cells = match shapes.get(&wall) {
+        Some(s) => [
             mark,
             base,
             kind,
-            number(g.length(), 0),
-            number(g.height(), 0),
-            number(g.area() / 1e6, 2),
-            number(g.volume() / 1e9, 3),
+            number(s.geometry.length(), 0),
+            number(s.geometry.height(), 0),
+            number(s.area() / 1e6, 2),
+            number(s.volume() / 1e9, 3),
         ],
-        Err(_) => Default::default(),
+        None => Default::default(),
     };
     let cells = cells
         .into_iter()

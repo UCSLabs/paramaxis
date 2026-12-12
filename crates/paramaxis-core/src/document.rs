@@ -702,8 +702,8 @@ impl Document {
             }),
             B::UnconnectedHeight => Value::Length(self.wall_height(self.wall(target)?)?),
             B::Length => Value::Length(self.wall_geometry(target)?.length()),
-            B::Area => Value::Area(self.wall_geometry(target)?.area()),
-            B::Volume => Value::Volume(self.wall_geometry(target)?.volume()),
+            B::Area => Value::Area(self.wall_shape(target)?.area()),
+            B::Volume => Value::Volume(self.wall_shape(target)?.volume()),
         })
     }
 

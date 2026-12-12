@@ -2,7 +2,7 @@
 
 use paramaxis_core::{
     Document, ElementId, Error, Line2, LocationLine, Point2, Result, Transaction, WallExtent,
-    WallGeometry, WallPlacement,
+    WallPlacement, WallShape,
 };
 
 use crate::geometry::{crossing, direction, offset_left, point, vec};
@@ -128,7 +128,7 @@ pub struct WallTool {
     snap: Option<Snap>,
     override_next: Option<SnapOverride>,
     typed: String,
-    preview: Vec<WallGeometry>,
+    preview: Vec<WallShape>,
 }
 
 impl WallTool {
@@ -176,7 +176,7 @@ impl WallTool {
         Some(point(vec(from) + towards * length))
     }
 
-    pub fn preview(&self) -> &[WallGeometry] {
+    pub fn preview(&self) -> &[WallShape] {
         &self.preview
     }
 
@@ -235,7 +235,7 @@ impl WallTool {
         // the preview cannot differ from the result.
         let mut t = doc.begin("Preview");
         if let Ok(ids) = self.build(&mut t, chain, target) {
-            let walls = ids.iter().map(|id| t.wall_geometry(*id));
+            let walls = ids.iter().map(|id| t.wall_shape(*id));
             self.preview = walls.filter_map(Result::ok).collect();
         }
     }

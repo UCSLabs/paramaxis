@@ -11,6 +11,7 @@ mod error;
 mod file;
 mod formula;
 mod geometry;
+mod joins;
 mod model;
 mod parameter;
 mod transaction;
@@ -21,6 +22,7 @@ pub use document::{DeletionImpact, Document};
 pub use error::{Error, Result};
 pub use file::FORMAT_VERSION;
 pub use geometry::{Line2, Point2};
+pub use joins::WallShape;
 pub use model::{ElementId, FamilyKind};
 pub use parameter::{
     BuiltIn, DataType, NewParameter, Parameter, ParameterGroup, ParameterId, ParameterScope,

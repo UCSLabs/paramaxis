@@ -32,7 +32,7 @@ fn at(x: f64, y: f64) -> Pointer {
 
 impl Plan {
     fn try_click(&mut self, x: f64, y: f64) -> Result<Clicked> {
-        let walls = walls_on(&self.doc, self.l1).unwrap();
+        let walls = walls_on(&self.doc, &self.doc.wall_shapes(), self.l1).unwrap();
         self.tool.click(&mut self.doc, self.l1, &walls, at(x, y))
     }
 
@@ -41,7 +41,7 @@ impl Plan {
     }
 
     fn hover(&mut self, pointer: Pointer) {
-        let walls = walls_on(&self.doc, self.l1).unwrap();
+        let walls = walls_on(&self.doc, &self.doc.wall_shapes(), self.l1).unwrap();
         self.tool.pointer(&mut self.doc, self.l1, &walls, pointer);
     }
 
@@ -134,7 +134,7 @@ fn a_typed_length_is_exact() {
     for c in "2345.5".chars() {
         assert!(p.tool.type_char(&mut p.doc, c));
     }
-    assert_eq!(p.tool.preview()[0].length(), 2345.5);
+    assert_eq!(p.tool.preview()[0].geometry.length(), 2345.5);
     p.tool.backspace(&mut p.doc);
     p.tool.backspace(&mut p.doc);
     assert!(matches!(p.tool.enter(&mut p.doc), Ok(Clicked::Placed(_))));
@@ -167,7 +167,8 @@ fn the_preview_matches_the_result_and_changes_nothing() {
     assert!(p.doc.same_contents(&before));
     assert_eq!(p.undo_names(), ["Wall - Line"]);
     p.click(5000.0, 4000.0);
-    assert_eq!(preview, [p.walls()[1]]);
+    let wall = p.doc.instances_of(p.doc.default_wall_type())[1];
+    assert_eq!(preview, [p.doc.wall_shape(wall).unwrap()]);
 }
 
 #[test]
@@ -203,9 +204,9 @@ fn space_flips_the_exterior_side() {
     let mut p = plan();
     p.click(0.0, 0.0);
     p.hover(at(5000.0, 0.0));
-    assert_eq!(p.tool.preview()[0].exterior_face.start.y, 100.0);
+    assert_eq!(p.tool.preview()[0].geometry.exterior_face.start.y, 100.0);
     p.tool.flip(&mut p.doc);
-    assert_eq!(p.tool.preview()[0].exterior_face.start.y, -100.0);
+    assert_eq!(p.tool.preview()[0].geometry.exterior_face.start.y, -100.0);
     p.click(5000.0, 0.0);
     assert_eq!(p.walls()[0].exterior_face.start.y, -100.0);
 }
@@ -295,14 +296,14 @@ fn a_plan_shows_walls_from_its_level_to_the_cut_plane() {
     let basement = add(l1, 2000.0, WallExtent::Down(2500.0));
     let upper = add(l2, 3000.0, WallExtent::Up(2500.0));
     let seen = |level| -> Vec<_> {
-        let walls = walls_on(&p.doc, level).unwrap();
+        let walls = walls_on(&p.doc, &p.doc.wall_shapes(), level).unwrap();
         walls.iter().map(|w| (w.id, w.is_cut)).collect()
     };
     assert_eq!(seen(l1), [(full, true), (low, false)]);
     assert_eq!(seen(l2), [(upper, true)]);
     assert!(!seen(l1).iter().any(|(id, _)| *id == basement));
 
-    let walls = walls_on(&p.doc, l1).unwrap();
+    let walls = walls_on(&p.doc, &p.doc.wall_shapes(), l1).unwrap();
     let pick = |x, y| pick(&walls, Point2::new(x, y), 50.0);
     assert_eq!(pick(2500.0, 60.0), Some(full));
     assert_eq!(pick(2500.0, 140.0), Some(full));

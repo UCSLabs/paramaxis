@@ -1,7 +1,9 @@
 //! What a floor plan shows.
 
+use std::collections::BTreeMap;
+
 use glam::DVec2;
-use paramaxis_core::{Document, ElementId, Line2, Point2, Result};
+use paramaxis_core::{Document, ElementId, Line2, Point2, Result, WallShape};
 
 use crate::geometry::{nearest_on, vec};
 
@@ -9,57 +11,60 @@ use crate::geometry::{nearest_on, vec};
 pub const CUT_HEIGHT: f64 = 1200.0;
 
 /// A wall as it appears in a plan.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PlanWall {
     pub id: ElementId,
-    /// Outline: exterior start and end, then interior end and start.
-    pub corners: [Point2; 4],
+    pub outline: Vec<Point2>,
+    /// Exterior and interior faces, as far as their joins.
+    pub faces: [Line2; 2],
     pub location_line: Line2,
     /// Whether the cut plane passes through it, or it is seen from above.
     pub is_cut: bool,
 }
 
 impl PlanWall {
-    /// Outline edges, starting with the exterior face.
-    pub fn edges(&self) -> [Line2; 4] {
-        std::array::from_fn(|i| Line2::new(self.corners[i], self.corners[(i + 1) % 4]))
+    fn edges(&self) -> impl Iterator<Item = Line2> {
+        let next = self.outline.iter().cycle().skip(1);
+        self.outline
+            .iter()
+            .zip(next)
+            .map(|(a, b)| Line2::new(*a, *b))
     }
 
     pub(crate) fn contains(&self, at: DVec2) -> bool {
-        let sides = self.edges().map(|e| {
-            let start = vec(e.start);
-            (vec(e.end) - start).perp_dot(at - start)
+        // Counts how many edges a line running right from the point crosses.
+        let crossings = self.edges().filter(|e| {
+            let (a, b) = (vec(e.start), vec(e.end));
+            (a.y > at.y) != (b.y > at.y) && {
+                let along = (at.y - a.y) / (b.y - a.y);
+                at.x < a.x + (b.x - a.x) * along
+            }
         });
-        // A flipped wall's outline runs the other way round.
-        sides.iter().all(|s| *s >= 0.0) || sides.iter().all(|s| *s <= 0.0)
+        crossings.count() % 2 == 1
     }
 }
 
-/// Walls between `level` and the cut plane above it.
-pub fn walls_on(doc: &Document, level: ElementId) -> Result<Vec<PlanWall>> {
+/// Walls between `level` and the cut plane above it, out of all the document's
+/// [`wall_shapes`](Document::wall_shapes).
+pub fn walls_on(
+    doc: &Document,
+    shapes: &BTreeMap<ElementId, WallShape>,
+    level: ElementId,
+) -> Result<Vec<PlanWall>> {
     let bottom = doc.elevation(level)?;
     let cut = bottom + CUT_HEIGHT;
-    let mut walls = vec![];
-    for wall_type in doc.types_of(doc.wall_family()) {
-        for id in doc.instances_of(wall_type) {
-            let g = doc.wall_geometry(id)?;
-            if g.base_elevation > cut || g.top_elevation <= bottom {
-                continue;
-            }
-            walls.push(PlanWall {
-                id,
-                corners: [
-                    g.exterior_face.start,
-                    g.exterior_face.end,
-                    g.interior_face.end,
-                    g.interior_face.start,
-                ],
-                location_line: g.location_line,
-                is_cut: g.top_elevation > cut,
-            });
-        }
-    }
-    Ok(walls)
+    let shown = shapes
+        .iter()
+        .filter(|(_, s)| s.geometry.base_elevation <= cut && s.geometry.top_elevation > bottom);
+    Ok(shown
+        .map(|(id, s)| PlanWall {
+            id: *id,
+            outline: s.outline(),
+            faces: [s.exterior_face(), s.interior_face()],
+            location_line: s.geometry.location_line,
+            is_cut: s.geometry.top_elevation > cut,
+        })
+        .collect())
 }
 
 /// The wall under `at`, or failing that the nearest within `tolerance`.
@@ -69,7 +74,7 @@ pub fn pick(walls: &[PlanWall], at: Point2, tolerance: f64) -> Option<ElementId>
         .iter()
         .map(|wall| {
             let gap = wall.edges().map(|e| nearest_on(e, at).distance(at));
-            let gap = gap.into_iter().fold(f64::INFINITY, f64::min);
+            let gap = gap.fold(f64::INFINITY, f64::min);
             (if wall.contains(at) { 0.0 } else { gap }, wall)
         })
         .filter(|(gap, _)| *gap <= tolerance)
