@@ -180,6 +180,10 @@ impl Transaction<'_> {
                 run.transform(transform);
                 check_points(&[run.from, run.to])?;
             }
+            Shape::Site(site) => {
+                site.transform(transform);
+                check_points(site.points())?;
+            }
             Shape::Structural(structural) => {
                 structural.transform(transform);
                 check_points(&structural.points())?;

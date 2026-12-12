@@ -183,6 +183,7 @@ impl Server {
             "get_elements" => read::get(self.project()?, &args),
             "list_types" => read::types(self.project()?, &args),
             "get_schedule" => read::schedule(self.project()?, &args),
+            "check_model" => read::check(self.project()?, &args),
             "edit" => edit::edit(self.project()?, &args),
             "undo" | "redo" => {
                 let count = args.number_or("count", 1.0)?;
@@ -412,6 +413,21 @@ fn tools() -> Vec<Json> {
             true,
             json!({"name": text("What the schedule is called.")}),
             &["name"],
+        ),
+        tool(
+            "check_model",
+            "Finds things that take up the same space, if given two lists of categories to \
+             compare, and always: ducts, pipes and the like that lead nowhere, electrical \
+             devices without a circuit, and circuits that are overloaded.",
+            true,
+            json!({
+                "any_of": {"type": "array", "items": {"type": "string"},
+                           "description": "Categories, such as Walls."},
+                "with_any_of": {"type": "array", "items": {"type": "string"},
+                                "description": "Categories, such as Ducts."},
+                "limit": count("How many of each to list. 100 if left out."),
+            }),
+            &[],
         ),
         tool(
             "edit",

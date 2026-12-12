@@ -344,6 +344,37 @@ const OPERATIONS: &[Operation] = &[
         optional: &[("rating", Number, "In amps. 32 if left out.")],
     },
     Operation {
+        name: "create_terrain",
+        about: "Adds ground with an outline. It slopes between any heights given.",
+        required: &[LEVEL, ("outline", Points, "")],
+        optional: &[
+            ("points", Points, "Places where the height is known."),
+            (
+                "heights",
+                Numbers,
+                "The height above the level at each of those places.",
+            ),
+            (
+                "height",
+                Number,
+                "At the corners of the outline. -150 if left out, just under the floors.",
+            ),
+        ],
+    },
+    Operation {
+        name: "create_property_line",
+        about: "Adds the edge of the land that belongs to the project.",
+        required: &[LEVEL, ("outline", Points, "")],
+        optional: &[],
+    },
+    Operation {
+        name: "create_path_of_travel",
+        about: "Adds the shortest way to walk between two places, through doors and round \
+                furniture. Its Length and Walking Time parameters say how far it is.",
+        required: &[LEVEL, ("from", Point, ""), ("to", Point, "")],
+        optional: &[],
+    },
+    Operation {
         name: "create_railing",
         about: "Adds a railing along a path.",
         required: &[LEVEL, ("path", Points, "")],
@@ -962,14 +993,8 @@ fn run(
                 ],
             };
             let points = a.points("points")?;
-            let heights: Vec<f64> = match a.get("heights") {
-                None => vec![2700.0; points.len()],
-                Some(given) => {
-                    let given = given.as_array().ok_or("\"heights\" must be a list")?;
-                    let each = given.iter().map(|h| args::number(h, "heights"));
-                    each.collect::<Result<_, _>>()?
-                }
-            };
+            let heights = a.numbers("heights")?;
+            let heights = heights.unwrap_or_else(|| vec![2700.0; points.len()]);
             if points.len() < 2 || heights.len() != points.len() {
                 return Err("give at least two points, and a height for each".into());
             }
@@ -981,6 +1006,32 @@ fn run(
         "create_circuit" => {
             let (panel, devices) = (a.id(t, names, "panel")?, set(t, names, a)?);
             one(t.create_circuit(panel, &devices, a.number_or("rating", 32.0)?)?)
+        }
+        "create_terrain" => {
+            let (level, outline) = (a.level(t, names, "level")?, a.points("outline")?);
+            let points = a.get("points").map(|_| a.points("points")).transpose()?;
+            let points = points.unwrap_or_default();
+            let heights = a.numbers("heights")?.unwrap_or_default();
+            if points.len() != heights.len() {
+                return Err("give a height for each of the points".into());
+            }
+            let corner = a.number_or("height", -150.0)?;
+            let corners = outline.iter().map(|p| (*p, corner));
+            let known = |p: &paramaxis_core::Point2| points.contains(p);
+            let corners: Vec<_> = corners.filter(|(p, _)| !known(p)).collect();
+            let spots = points.iter().copied().zip(heights).chain(corners);
+            let spots = spots.collect();
+            one(t.create_terrain(level, outline, spots)?)
+        }
+        "create_property_line" => {
+            let level = a.level(t, names, "level")?;
+            one(t.create_property_line(level, a.points("outline")?)?)
+        }
+        "create_path_of_travel" => {
+            let level = a.level(t, names, "level")?;
+            let model = paramaxis_core::BuildingModel::new(t);
+            let way = t.way_between(&model, level, [a.point("from")?, a.point("to")?]);
+            one(t.create_travel(level, way.ok_or("there is no way through")?)?)
         }
         "create_railing" => {
             let level = a.level(t, names, "level")?;

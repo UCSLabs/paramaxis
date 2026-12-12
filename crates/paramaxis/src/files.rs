@@ -89,6 +89,24 @@ impl Files {
         name.unwrap_or("Untitled".into())
     }
 
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// Whether something else has written to the file since.
+    pub fn is_stale(&self) -> bool {
+        let path = self.path.as_deref();
+        path.and_then(written)
+            .is_some_and(|w| self.written != Some(w))
+    }
+
+    /// Takes note that a document has been written somewhere.
+    pub fn saved_as(&mut self, path: PathBuf, doc: &Document) {
+        self.saved = doc.state();
+        self.written = written(&path);
+        self.path = Some(path);
+    }
+
     pub fn is_modified(&self, doc: &Document) -> bool {
         self.saved != doc.state()
     }
@@ -170,7 +188,7 @@ impl App {
             Message::Open => self.leave(Leaving::Open),
             Message::Close => self.leave(Leaving::Close),
             Message::Save => match self.files.path.clone() {
-                Some(path) if written(&path).is_some_and(|w| self.files.written != Some(w)) => {
+                Some(_) if self.files.is_stale() => {
                     // An assistant, or another window, has been at work on it.
                     self.files.leaving = None;
                     self.notice = Some(
@@ -228,8 +246,16 @@ impl App {
                             }
                         }
                         self.replace_document(doc, files);
-                        self.notice =
-                            notes.map(|n| exchange::summary("Opened as a new project", &n));
+                        let shared = self.doc.sharing();
+                        let central = shared.is_some_and(|s| s.local.is_none());
+                        self.notice = match notes {
+                            Some(n) => Some(exchange::summary("Opened as a new project", &n)),
+                            None => central.then(|| {
+                                "This is a central file. Start a copy of it, under Share, to \
+                                 work in."
+                                    .into()
+                            }),
+                        };
                     }
                     Ok(None) => {}
                     Err(error) => self.notice = Some(format!("Not opened: {error}")),
@@ -278,10 +304,8 @@ impl App {
     fn save_to(&mut self, path: PathBuf) -> Task<Message> {
         match write(&path, &self.doc.to_file()) {
             Ok(()) => {
-                self.files.saved = self.doc.state();
-                self.files.written = written(&path);
                 self.notice = Some(format!("Saved {}", path.display()));
-                self.files.path = Some(path);
+                self.files.saved_as(path, &self.doc);
                 match self.files.leaving.take() {
                     Some(leaving) => self.go(leaving),
                     None => Task::none(),
@@ -388,6 +412,15 @@ fn load(path: PathBuf) -> Result<Opened, String> {
         doc,
         notes: None,
     })
+}
+
+/// One of our own files, for other parts of the program.
+pub fn read_project(path: &Path) -> Result<Document, String> {
+    load(path.to_path_buf()).map(|opened| opened.doc)
+}
+
+pub fn write_project(path: &Path, doc: &Document) -> Result<(), String> {
+    write(path, &doc.to_file()).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn written(path: &Path) -> Option<SystemTime> {

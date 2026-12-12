@@ -67,6 +67,7 @@ pub struct Document {
     pub(crate) wall_type: ElementId,
     pub(crate) level_type: ElementId,
     pub(crate) working: Working,
+    pub(crate) sharing: Option<crate::Sharing>,
 }
 
 /// Where new elements go. It is how the project is being worked on, rather
@@ -75,6 +76,7 @@ pub struct Document {
 pub(crate) struct Working {
     pub phase: Option<ElementId>,
     pub option: Option<ElementId>,
+    pub workset: Option<ElementId>,
 }
 
 impl Default for Document {
@@ -99,6 +101,7 @@ impl Document {
             wall_type: ElementId(0),
             level_type: ElementId(0),
             working: Working::default(),
+            sharing: None,
         };
         doc.add_missing_styles();
         let system = |name: &str, category| {
@@ -187,6 +190,9 @@ impl Document {
             (Category::Tags, "Tag"),
             (Category::TextNotes, "Text"),
             (Category::ImportedDrawings, "Imported Drawing"),
+            (Category::Topography, "Ground"),
+            (Category::PropertyLines, "Property Line"),
+            (Category::PathsOfTravel, "Path of Travel"),
         ] {
             if self.system_family(category).is_none() {
                 let family = self.seed(Record::Family(Family {
@@ -465,6 +471,25 @@ impl Document {
         others.filter_map(|id| Some((*id, &**self.records.get(id)?)))
     }
 
+    /// Becomes another version of the same project, with what differs counted
+    /// as changed. How it is being worked on stays the same.
+    pub fn replace_with(&mut self, other: Self) {
+        let ids = self.records.keys().chain(other.records.keys());
+        let differs = |id: &&ElementId| self.records.get(id) != other.records.get(id);
+        let mut changed: BTreeSet<_> = ids.filter(differs).copied().collect();
+        changed.append(&mut self.changed);
+        let working = self.working;
+        *self = other;
+        (self.changed, self.working) = (changed, working);
+    }
+
+    /// Every category that something in the project is in.
+    pub fn categories_used(&self) -> BTreeSet<Category> {
+        let types: BTreeSet<_> = self.instances().map(|(_, i)| i.type_id).collect();
+        let categories = types.into_iter().filter_map(|t| self.category(t).ok());
+        categories.collect()
+    }
+
     /// Whether both documents hold the same elements, ignoring undo history.
     pub fn same_contents(&self, other: &Self) -> bool {
         self.records == other.records
@@ -564,6 +589,9 @@ impl Document {
                 Some(host) => self.plan_extent(host),
                 None => structural.points(),
             };
+        }
+        if let Ok(site) = self.site(id) {
+            return site.points().to_vec();
         }
         if let Ok(import) = self.placed_drawing(id) {
             return import.extent();
@@ -701,6 +729,7 @@ impl Document {
             Record::Group(group) => self.name(group.kind),
             Record::Assembly(assembly) => Ok(&assembly.name),
             Record::System(system) => Ok(&system.name),
+            Record::Workset(workset) => Ok(&workset.name),
             Record::Circuit(_) => Err(wrong_kind(id, "named element")),
             Record::Style(_) | Record::Project(_) => Err(wrong_kind(id, "named element")),
         }
@@ -1084,6 +1113,7 @@ impl Document {
             Shape::Level(level) => Ok(level.elevation),
             Shape::Import(i) => Ok(self.level(i.level)?.elevation),
             Shape::Run(r) => Ok(self.level(r.level)?.elevation + r.ends[0]),
+            Shape::Site(s) => Ok(self.level(s.level())?.elevation + s.offset()),
             Shape::Structural(s) => match (s.host(), s.level()) {
                 (Some(host), _) => self.elevation(host),
                 (None, Some(level)) => Ok(self.level(level)?.elevation + s.offset()),
@@ -1118,6 +1148,7 @@ impl Document {
             Shape::Railing(r) => Some(r.level),
             Shape::Room(r) => Some(r.level),
             Shape::Run(r) => Some(r.level),
+            Shape::Site(s) => Some(s.level()),
             Shape::Structural(s) => match s.host() {
                 Some(host) => self.base_level(host),
                 None => s.level(),
@@ -1509,6 +1540,9 @@ impl Document {
                 PhaseCreated,
                 PhaseDemolished,
             ],
+            Category::Topography => crate::site::GROUND_BUILT_INS,
+            Category::PropertyLines => crate::site::PROPERTY_BUILT_INS,
+            Category::PathsOfTravel => crate::site::TRAVEL_BUILT_INS,
             Category::Ducts | Category::CableTrays => crate::services::Run::BUILT_INS,
             Category::Pipes | Category::Conduits => crate::services::Run::ROUND_BUILT_INS,
             Category::StructuralFraming => &[
@@ -1662,6 +1696,7 @@ impl Document {
                 Shape::Note(_) => Self::instance_built_ins(Category::TextNotes),
                 Shape::Import(_) => Self::instance_built_ins(Category::ImportedDrawings),
                 Shape::Structural(ref s) => s.built_ins(),
+                Shape::Site(ref s) => Self::instance_built_ins(s.category()),
                 Shape::Run(_) => match self.run_kind(i.type_id).is_some_and(|k| k.is_round()) {
                     true => crate::services::Run::ROUND_BUILT_INS,
                     false => crate::services::Run::BUILT_INS,
@@ -1681,7 +1716,7 @@ impl Document {
             return Ok(false);
         }
         Ok(match parameter {
-            Quantity | TotalLength | Weight | Slope | Velocity => true,
+            Quantity | TotalLength | Weight | Slope | Velocity | WalkingTime => true,
             Length | Area | Volume | Perimeter | RiserCount | RiserHeight => true,
             Level if self.import(target).is_ok() => true,
             // A wall type's width can be set only if it is clear which layer should change.
@@ -1715,6 +1750,11 @@ impl Document {
         }
         if self.run(target).is_ok()
             && let Some(value) = self.run_value(target, parameter)?
+        {
+            return Ok(value);
+        }
+        if self.site(target).is_ok()
+            && let Some(value) = self.site_value(target, parameter)?
         {
             return Ok(value);
         }
@@ -1798,8 +1838,11 @@ impl Document {
             }
             B::Elevation => Value::Length(self.level(target)?.elevation),
             B::Name => Value::Text(self.name(target)?.into()),
-            // Only structural elements and types have these.
-            B::StartOffset
+            // Only structure, services and sites have these.
+            B::GroundDepth
+            | B::ContourInterval
+            | B::WalkingTime
+            | B::StartOffset
             | B::EndOffset
             | B::ZJustification
             | B::StartExtension
@@ -1908,6 +1951,12 @@ impl Document {
                     "a phase, which can only be combined with another,".into(),
                 ));
             }
+            Record::Workset(_) if self.instances().any(|(_, i)| i.workset == Some(id)) => {
+                return Err(Error::InUse("a workset with elements in it".into()));
+            }
+            Record::Workset(_) if self.worksets().len() == 1 => {
+                return Err(Error::InUse("the last workset".into()));
+            }
             Record::System(_)
                 if self
                     .instances()
@@ -1981,7 +2030,11 @@ impl Document {
     }
 
     /// `record` with every reference to a `deleted` element cleared.
-    fn without_references(&self, record: &Record, deleted: &BTreeSet<ElementId>) -> Result<Record> {
+    pub(crate) fn without_references(
+        &self,
+        record: &Record,
+        deleted: &BTreeSet<ElementId>,
+    ) -> Result<Record> {
         let gone = |id: &Option<ElementId>| id.is_some_and(|id| deleted.contains(&id));
         let clear = |value: &mut Value| match value {
             Value::Material(id) | Value::Element(id) if gone(id) => *id = None,
@@ -2003,6 +2056,9 @@ impl Document {
             }
             Record::Instance(i) => {
                 clear_all(&mut i.values);
+                if gone(&i.workset) {
+                    i.workset = None;
+                }
                 if let Shape::Wall(wall) = &mut i.shape
                     && gone(&wall.attached)
                 {
@@ -2077,6 +2133,7 @@ impl Document {
             | Record::DesignOption(_)
             | Record::GroupKind(_)
             | Record::System(_)
+            | Record::Workset(_)
             | Record::Project(_) => {}
         }
         Ok(record)
@@ -2136,6 +2193,7 @@ impl Document {
                 Shape::Railing(r) => r.height >= MIN_SIZE,
                 Shape::Structural(_) => self.check_structural(id)?,
                 Shape::Run(run) => run.check().is_ok(),
+                Shape::Site(site) => site.check().is_ok(),
                 Shape::Dimension(_) | Shape::Tag(_) | Shape::Note(_) | Shape::Import(_) => true,
                 Shape::Separator(separator) => separator.line.length() >= MIN_SIZE,
                 Shape::Grid(Grid { line, .. }) | Shape::Section(Section { line, .. }) => {
@@ -2262,7 +2320,7 @@ impl<'a> Derived<'a> {
 
 impl Record {
     /// Whether this record cannot exist without one of `ids`.
-    fn depends_on(&self, ids: &BTreeSet<ElementId>) -> bool {
+    pub(crate) fn depends_on(&self, ids: &BTreeSet<ElementId>) -> bool {
         match self {
             Self::Type(t) => ids.contains(&t.family),
             Self::Instance(i) => {
@@ -2280,6 +2338,7 @@ impl Record {
                         Shape::Stair(s) => ids.contains(&s.level),
                         Shape::Railing(s) => ids.contains(&s.level),
                         Shape::Run(r) => ids.contains(&r.level) || ids.contains(&r.system),
+                        Shape::Site(s) => ids.contains(&s.level()),
                         Shape::Structural(s) => {
                             let needs = [s.host(), s.level()];
                             needs.into_iter().flatten().any(|id| ids.contains(&id))

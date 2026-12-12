@@ -18,8 +18,8 @@ use paramaxis_core::{
 use paramaxis_tools::{
     Clicked, ComponentSettings, ComponentTool, DimensionTool, Facing, HoleSettings, HoleTool,
     LevelTool, LineKind, LineTool, ModifySettings, ModifyTool, NoteTool, Op, OpeningSettings,
-    OpeningTool, Outcome, Pointer, Prefer, RailingTool, RunSettings, RunTool, Sketch,
-    SketchSettings, SnapKind, SnapOverride, StairSettings, StairTool, StructureKind,
+    OpeningTool, Outcome, Pointer, Prefer, RailingTool, RunSettings, RunTool, SiteKind, SiteTool,
+    Sketch, SketchSettings, SnapKind, SnapOverride, StairSettings, StairTool, StructureKind,
     StructureSettings, StructureTool, WallSettings, WallTool, elements_in,
 };
 use paramaxis_view::{Camera, Scene};
@@ -33,6 +33,7 @@ use crate::manage::{self, Manage};
 use crate::menu::{self, Filter, Item, Menu};
 use crate::plan::{self, Choice, Plan};
 use crate::properties::{self, Drafts, ViewDraft};
+use crate::review::{self, Review};
 use crate::schedule::{self, Schedule};
 use crate::schedule_options;
 use crate::sheet::{self, SheetView};
@@ -59,6 +60,7 @@ pub enum Message {
     StairOptions(tool_options::StairMessage),
     StructureOptions(tool_options::StructureMessage),
     RunOptions(tool_options::RunMessage),
+    SiteOptions(tool_options::SiteMessage),
     Family(ElementId, family::Message),
     /// A family's file was read. `None` if the user changed their mind.
     FamilyRead(std::result::Result<Option<String>, String>),
@@ -81,6 +83,7 @@ pub enum Message {
     TagLeader(bool),
     Visibility(visibility::Message),
     Manage(manage::Message),
+    Review(review::Message),
     /// Starts placing copies of a group.
     PlaceGroup(ElementId),
     Key(keyboard::Key, keyboard::Modifiers),
@@ -97,18 +100,22 @@ pub enum Tab {
     Rooms,
     Datum,
     Annotate,
+    Site,
+    Check,
     Manage,
     Share,
 }
 
 impl Tab {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 10] = [
         Self::Build,
         Self::Structure,
         Self::Services,
         Self::Rooms,
         Self::Datum,
         Self::Annotate,
+        Self::Site,
+        Self::Check,
         Self::Manage,
         Self::Share,
     ];
@@ -121,6 +128,8 @@ impl Tab {
             Self::Rooms => "ROOMS",
             Self::Datum => "DATUM",
             Self::Annotate => "ANNOTATE",
+            Self::Site => "SITE",
+            Self::Check => "CHECK",
             Self::Manage => "MANAGE",
             Self::Share => "SHARE",
         }
@@ -153,6 +162,12 @@ pub enum Command {
     Structure(StructureKind),
     /// Draws ducts, pipes, trays or conduits.
     Services(RunKind),
+    /// Draws ground, property lines and paths.
+    Site(SiteKind),
+    /// Compares two pieces of ground.
+    CutAndFill,
+    /// Opens the dialogs for checks and worksharing.
+    Review(review::Page),
     /// Feeds the devices selected from the panel selected with them.
     Circuit,
     /// Selects all that the selection is joined to.
@@ -232,6 +247,7 @@ impl Command {
             Self::Stair(_) => "Stair".into(),
             Self::Railing => "Railing".into(),
             Self::Structure(kind) => kind.name().into(),
+            Self::Site(kind) => kind.name().into(),
             Self::Services(RunKind::RoundDuct) => "Round duct".into(),
             Self::Services(kind) => kind.category().name().trim_end_matches('s').into(),
             Self::Opening(Category::Doors) => "Door".into(),
@@ -323,7 +339,7 @@ pub struct App {
     pub files: Files,
     pub view: View,
     /// Whether the 3D view still frames the whole model by itself.
-    auto_fit: bool,
+    pub auto_fit: bool,
     /// Every wall after joining, kept up to date with the document.
     pub model: BuildingModel,
     pub plans: BTreeMap<ElementId, Plan>,
@@ -380,6 +396,7 @@ pub struct App {
     filter: Option<Filter>,
     visibility: Option<Visibility>,
     manage: Option<Manage>,
+    pub review: Review,
     /// The group being changed, and the number of the first element that did
     /// not exist when that began.
     editing_group: Option<(ElementId, u64)>,
@@ -471,6 +488,7 @@ impl App {
             filter: None,
             visibility: None,
             manage: None,
+            review: Review::new(),
             editing_group: None,
             moments: BTreeMap::new(),
             view_draft: ViewDraft::default(),
@@ -553,6 +571,12 @@ impl App {
             Message::Filter(message) => self.update_filter(message),
             Message::Visibility(message) => self.update_visibility(message),
             Message::Manage(message) => self.update_manage(message),
+            Message::Review(message) => return self.update_review(message),
+            Message::SiteOptions(message) => {
+                if let Some(Tool::Site(tool)) = &mut self.tool {
+                    tool_options::update_site(tool, &mut self.texts, message);
+                }
+            }
             Message::PlaceGroup(kind) => {
                 if !self.blocked_by_sketch() {
                     self.run(Command::Select);
@@ -644,7 +668,11 @@ impl App {
                 if self.files.is_blocking() {
                     return Task::none();
                 }
-                if self.manage.is_some() {
+                if self.review.page.is_some() {
+                    if matches!(key, key::Key::Named(key::Named::Escape)) {
+                        self.review.page = None;
+                    }
+                } else if self.manage.is_some() {
                     if matches!(key, key::Key::Named(key::Named::Escape)) {
                         // Unlike Done, this forgets what was typed.
                         self.manage = None;
@@ -1498,6 +1526,14 @@ impl App {
                 self.tool = Some(Tool::Run(RunTool::new(kind, settings)));
                 self.expect_plan();
             }
+            Command::Site(kind) => {
+                self.run(Command::Select);
+                self.select(None);
+                self.tool = Some(Tool::Site(SiteTool::new(kind)));
+                self.expect_plan();
+            }
+            Command::CutAndFill => self.cut_and_fill(),
+            Command::Review(page) => self.open_review(page),
             Command::Circuit => self.make_circuit(),
             Command::Connected => {
                 let mut all = BTreeSet::new();
@@ -1638,6 +1674,7 @@ impl App {
                         | Tool::Dimension(_)
                         | Tool::Tag(_)
                         | Tool::Note(_)
+                        | Tool::Site(_)
                         | Tool::Railing(_),
                     ) => {}
                     Some(Tool::Hole(tool, _)) => self.hole_settings = tool.settings,
@@ -2129,6 +2166,9 @@ impl App {
                 settings.type_id = type_id;
                 self.run(Command::Structure(kind));
             }
+            Category::Topography => self.run(Command::Site(SiteKind::Ground)),
+            Category::PropertyLines => self.run(Command::Site(SiteKind::Property)),
+            Category::PathsOfTravel => self.run(Command::Site(SiteKind::Travel)),
             Category::Grids => self.run(Command::Line(LineKind::Grid)),
             Category::Sections => self.run(Command::Line(LineKind::Section)),
             Category::Areas => self.run(Command::Room),
@@ -2468,7 +2508,7 @@ impl App {
         self.set_selection(id.into_iter().collect());
     }
 
-    fn set_selection(&mut self, selected: BTreeSet<ElementId>) {
+    pub fn set_selection(&mut self, selected: BTreeSet<ElementId>) {
         // Anything half-typed belongs to the old selection.
         self.apply_drafts();
         self.stop_editing_type();
@@ -2807,7 +2847,7 @@ impl App {
         }
     }
 
-    fn model_changed(&mut self) {
+    pub fn model_changed(&mut self) {
         let changes = self.doc.take_changes();
         // Rearranging a sheet changes nothing that is drawn on it.
         let only_sheets = changes.iter().all(|id| self.doc.sheet(*id).is_ok());
@@ -2875,7 +2915,12 @@ impl App {
     fn place(&self) -> String {
         let option = self.doc.active_option();
         let option = option.and_then(|o| self.doc.name(o).ok());
-        option.unwrap_or("Main Model").into()
+        let option = option.unwrap_or("Main Model");
+        let workset = self.doc.working_workset();
+        match workset.and_then(|w| self.doc.name(w).ok()) {
+            Some(workset) => format!("{option} · {workset}"),
+            None => option.into(),
+        }
     }
 
     /// Follows up a change of what is being worked on, which is no change to
@@ -3421,6 +3466,44 @@ impl App {
                         follow("Select connected", Command::Connected),
                     ]
                 }
+                Tab::Site => {
+                    let draw = |label, kind| {
+                        let active = matches!(&self.tool, Some(Tool::Site(t)) if t.kind == kind);
+                        let command = Command::Site(kind);
+                        tool(label, active, Some(Message::Run(command))).into()
+                    };
+                    let survey = Message::Exchange(exchange::Message::ImportSurvey);
+                    let bearings = Command::Review(review::Page::Bearings);
+                    let two = self.view.selected.len() == 2;
+                    let compare = two.then_some(Message::Run(Command::CutAndFill));
+                    vec![
+                        draw("Ground", SiteKind::Ground),
+                        draw("Spot height", SiteKind::Spot),
+                        tool("Ground from survey…", false, Some(survey)).into(),
+                        tool("Cut and fill", false, compare).into(),
+                        draw("Property line", SiteKind::Property),
+                        tool("From bearings…", false, Some(Message::Run(bearings))).into(),
+                        tool(
+                            "Site component",
+                            matches!(self.tool, Some(Tool::Component(_))),
+                            Some(Message::Run(Command::Component)),
+                        )
+                        .into(),
+                    ]
+                }
+                Tab::Check => {
+                    let open = |label, page| {
+                        tool(label, false, Some(Message::Run(Command::Review(page)))).into()
+                    };
+                    let walking =
+                        matches!(&self.tool, Some(Tool::Site(t)) if t.kind == SiteKind::Travel);
+                    let walk = Command::Site(SiteKind::Travel);
+                    vec![
+                        open("Clashes…", review::Page::Clashes),
+                        open("Services…", review::Page::Faults),
+                        tool("Path of travel", walking, Some(Message::Run(walk))).into(),
+                    ]
+                }
                 Tab::Rooms => vec![
                     tool(
                         "Room or area",
@@ -3488,9 +3571,16 @@ impl App {
                         on_selection("Disassemble", Command::Disassemble),
                     ]
                 }
-                Tab::Share => vec![exchange::tools(|label, message| {
-                    tool(label, false, Some(Message::Exchange(message))).into()
-                })],
+                Tab::Share => {
+                    let share = Command::Review(review::Page::Worksets);
+                    vec![
+                        exchange::tools(|label, message| {
+                            tool(label, false, Some(Message::Exchange(message))).into()
+                        }),
+                        rule::vertical(1).into(),
+                        tool("Worksharing…", false, Some(Message::Run(share))).into(),
+                    ]
+                }
                 Tab::Annotate => vec![
                     tool(
                         "Dimension",
@@ -3613,6 +3703,11 @@ impl App {
                 m.view(&self.doc, self.view.selected.len())
                     .map(Message::Manage)
             }))
+            .push(
+                self.review
+                    .view(&self.doc, self.view.selected.len())
+                    .map(|v| v.map(Message::Review)),
+            )
             .push(self.files.overlay().map(|o| o.map(Message::File)))
             .into()
     }
@@ -3725,6 +3820,9 @@ impl App {
                 Some(Tool::Run(tool)) => {
                     tool_options::run_palette(&self.doc, tool.kind, &tool.settings, &self.texts)
                         .map(Message::RunOptions)
+                }
+                Some(Tool::Site(tool)) => {
+                    tool_options::site_palette(tool, &self.texts).map(Message::SiteOptions)
                 }
                 Some(Tool::Structure(tool)) => tool_options::structure_palette(
                     &self.doc,
@@ -5124,6 +5222,132 @@ mod tests {
         let message = properties::Message::Chose(BuiltIn::System.into(), Value::Element(Some(ret)));
         let _ = ui.0.update(Message::Properties(message));
         assert!(ducts.iter().all(|d| ui.0.doc.system_of(*d) == Some(ret)));
+    }
+
+    #[test]
+    fn a_site_is_drawn_and_walked() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let of = |ui: &Ui, category| -> Vec<ElementId> {
+            let types = ui.0.doc.types_in(category).into_iter();
+            types.flat_map(|t| ui.0.doc.instances_of(t)).collect()
+        };
+        ui.act(|s| drop(s.click("SITE").unwrap()));
+        ui.act(|s| drop(s.click("Ground").unwrap()));
+        for (x, y) in [
+            (400.0, 250.0),
+            (900.0, 250.0),
+            (900.0, 700.0),
+            (400.0, 700.0),
+        ] {
+            ui.click(Point::new(x, y));
+        }
+        ui.named(key::Named::Enter);
+        let ground = of(&ui, Category::Topography);
+        assert_eq!(ground.len(), 1, "{}", ui.0.status());
+        let flat = ui.0.view.scene.len();
+        assert!(flat > 0);
+
+        ui.act(|s| drop(s.click("Spot height").unwrap()));
+        ui.enter("site height", "1200");
+        ui.click(Point::new(650.0, 450.0));
+        let model = &ui.0.model.components()[&ground[0]];
+        assert!(
+            (model.extent().1 - 1200.0).abs() < 1.0,
+            "{:?}",
+            model.extent()
+        );
+        assert!(!model.symbol.is_empty(), "it has contours");
+        ui.click(Point::new(380.0, 450.0));
+        assert!(ui.0.status().contains("no ground"), "{}", ui.0.status());
+
+        ui.act(|s| drop(s.click("Property line").unwrap()));
+        for (x, y) in [(380.0, 230.0), (920.0, 230.0), (920.0, 720.0)] {
+            ui.click(Point::new(x, y));
+        }
+        // Back to the start closes it as well.
+        ui.click(Point::new(380.0, 230.0));
+        assert_eq!(of(&ui, Category::PropertyLines).len(), 1);
+
+        ui.act(|s| drop(s.click("CHECK").unwrap()));
+        ui.act(|s| drop(s.click("Path of travel").unwrap()));
+        ui.click(Point::new(500.0, 400.0));
+        ui.click(Point::new(800.0, 600.0));
+        assert_eq!(
+            of(&ui, Category::PathsOfTravel).len(),
+            1,
+            "{}",
+            ui.0.status()
+        );
+        ui.named(key::Named::Escape);
+
+        // Comparing needs two pieces of ground.
+        let survey = "0,0,0\n30,0,1\n30,30,2\n0,30,1\n15,15,3";
+        ui.0.place_survey(survey);
+        assert!(ui.0.status().contains("5 places"), "{}", ui.0.status());
+        ui.0.set_selection(of(&ui, Category::Topography).into_iter().collect());
+        ui.act(|s| drop(s.click("SITE").unwrap()));
+        ui.act(|s| drop(s.click("Cut and fill").unwrap()));
+        assert!(ui.0.status().contains("fill"), "{}", ui.0.status());
+        // One from the national grid is brought near.
+        ui.0.place_survey("500000 200000 80\n500030 200000 81\n500030 200030 82");
+        assert!(
+            ui.0.status().contains("500000.00 east"),
+            "{}",
+            ui.0.status()
+        );
+        let last = *of(&ui, Category::Topography).last().unwrap();
+        let near = |p: &paramaxis_core::Point2| p.x <= 30_001.0 && p.y <= 30_001.0;
+        assert!(ui.0.doc.terrain_outline(last).unwrap().iter().all(near));
+    }
+
+    #[test]
+    fn property_lines_come_from_bearings() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        ui.act(|s| drop(s.click("SITE").unwrap()));
+        ui.act(|s| drop(s.click("From bearings…").unwrap()));
+        ui.enter("bearings", "30 @ 90; nonsense");
+        assert!(ui.0.status().contains("nonsense"), "{}", ui.0.status());
+        ui.enter("bearings", "30 @ 90; 20 @ 180; 30 @ 270; 19.5 @ 0");
+        assert!(ui.0.status().contains("500 mm"), "{}", ui.0.status());
+        assert!(ui.0.review.page.is_none());
+    }
+
+    #[test]
+    fn clashes_and_loose_ends_are_listed_and_shown() {
+        let mut ui = Ui::with(sample::floors(1).unwrap());
+        let level = ui.0.doc.levels()[0];
+        let kind = ui.0.doc.types_in(Category::Ducts)[0];
+        let system = ui.0.doc.systems_for(RunKind::Duct)[0];
+        let wall = ui.0.model.walls().values().next().unwrap().geometry;
+        let middle = wall.centerline.at(wall.length() / 2.0);
+        let (dx, dy) = wall.centerline.direction_at(0.0);
+        let side = |by: f64| {
+            let at = paramaxis_core::Point2::new(middle.x - dy * by, middle.y + dx * by);
+            (at, 2000.0)
+        };
+        ui.0.change("Duct", |t| {
+            t.create_run(
+                kind,
+                level,
+                system,
+                [side(-300.0), side(300.0)],
+                [200.0, 200.0],
+            )
+        });
+        ui.act(|s| drop(s.click("CHECK").unwrap()));
+        ui.act(|s| drop(s.click("Clashes…").unwrap()));
+        ui.act(|s| drop(s.click("Look for clashes").unwrap()));
+        let found = ui.0.review.clashes.clone().unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        let page = review::report(&ui.0.doc, "A <b>", "now", &found);
+        assert!(page.contains("Ducts and Walls") && page.contains("A &lt;b&gt;"));
+        ui.act(|s| drop(s.click("Show").unwrap()));
+        assert!(ui.0.review.page.is_none());
+        assert_eq!(*ui.0.view.selected, BTreeSet::from(found[0].pair));
+        ui.act(|s| drop(s.click("Services…").unwrap()));
+        assert_eq!(ui.0.review.faults.len(), 1);
+        ui.named(key::Named::Escape);
+        assert!(ui.0.review.page.is_none());
     }
 
     #[test]

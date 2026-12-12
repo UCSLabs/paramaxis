@@ -7,7 +7,7 @@ use paramaxis_core::{
 };
 
 /// Categories that a new family can be made in.
-pub const CATEGORIES: [Category; 15] = [
+pub const CATEGORIES: [Category; 18] = [
     Category::Furniture,
     Category::Casework,
     Category::PlumbingFixtures,
@@ -20,6 +20,9 @@ pub const CATEGORIES: [Category; 15] = [
     Category::ElectricalFixtures,
     Category::Equipment,
     Category::Columns,
+    Category::Site,
+    Category::Planting,
+    Category::Parking,
     Category::GenericModels,
     Category::Doors,
     Category::Windows,

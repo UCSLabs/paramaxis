@@ -98,6 +98,14 @@ pub fn overview(project: &mut Project) -> Outcome {
                    "devices": c.members().iter().map(|m| m.number()).collect::<Vec<_>>(),
                    "rating": c.rating, "load_va": tidy(doc.circuit_load(c))})
         }).collect::<Vec<_>>(),
+        "sharing": doc.sharing().map(|s| json!({
+            "central_file": s.local.is_none(),
+            "user": doc.user(),
+            "worksets": doc.worksets().into_iter().filter_map(|id| {
+                let workset = doc.workset(id).ok()?;
+                Some(json!({"id": id.number(), "name": workset.name, "kept_by": workset.owner}))
+            }).collect::<Vec<_>>(),
+        })),
         "elements": counts,
         "schedules": schedules.collect::<Vec<_>>(),
         "materials": doc.materials().into_iter().map(|m| {
@@ -106,6 +114,31 @@ pub fn overview(project: &mut Project) -> Outcome {
         "library": starter::LIBRARY.iter().map(|e| e.name).collect::<Vec<_>>(),
         "can_undo": doc.undo_names().take(10).collect::<Vec<_>>(),
     }))
+}
+
+/// Clashes between two sets of categories, and faults in the services.
+pub fn check(project: &mut Project, args: &Args<'_>) -> Outcome {
+    let (doc, model) = (&project.doc, &project.model);
+    let limit = args.number_or("limit", 100.0)?.clamp(1.0, 1000.0) as usize;
+    let mut out = Map::new();
+    let sides = [args.get("any_of"), args.get("with_any_of")];
+    if sides.iter().any(Option::is_some) {
+        let (a, b) = (args.categories("any_of")?, args.categories("with_any_of")?);
+        let found = model.clashes(doc, &a, &b);
+        let listed = found.iter().take(limit).map(|c| {
+            let [first, second] = c.pair.map(ElementId::number);
+            json!({"ids": [first, second], "at": at(c.at), "elevation": tidy(c.elevation),
+                   "overlap_m3": tidy(c.volume / 1e9)})
+        });
+        out.insert("clashes".into(), listed.collect());
+        out.insert("clashes_found".into(), json!(found.len()));
+    }
+    let faults = doc.faults(model);
+    let listed = faults.iter().take(limit);
+    let listed = listed.map(|f| json!({"id": f.element.number(), "problem": f.problem}));
+    out.insert("services".into(), listed.collect());
+    out.insert("services_found".into(), json!(faults.len()));
+    Ok(Json::Object(out))
 }
 
 /// What something is, and roughly where.

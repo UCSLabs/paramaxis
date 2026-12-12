@@ -37,6 +37,8 @@ const SEPARATOR: Color = Color::from_rgb(0.1, 0.6, 0.35);
 /// What a view hides, while it is being revealed.
 const HIDDEN: Color = Color::from_rgb(0.8, 0.1, 0.55);
 const BOUNDARY: Color = Color::from_rgb(0.45, 0.2, 0.65);
+const PROPERTY: Color = Color::from_rgb(0.75, 0.15, 0.1);
+const TRAVEL: Color = Color::from_rgb(0.05, 0.45, 0.75);
 const FAULT: Color = Color::from_rgb(0.95, 0.5, 0.0);
 const SNAP: Color = Color::from_rgb(0.85, 0.2, 0.55);
 
@@ -287,6 +289,9 @@ impl Plan {
             Some((id, rgb(system.color)))
         };
         self.tints = runs.filter_map(|c| tint(c.id)).collect();
+        let ground = model.components().values();
+        let ground = ground.filter(|c| c.category == Category::Topography);
+        self.tints.extend(ground.map(|c| (c.id, FAINT)));
         let settings = doc.view_settings(self.id);
         let wired = settings.is_ok_and(|s| !s.hidden.contains(&Category::Wires));
         self.wires = match wired && !self.kind.is_ceiling() && self.kind.scheme().is_none() {
@@ -520,6 +525,8 @@ impl Plan {
             let (x, y) = mark.line.direction_at(0.0);
             match mark.category {
                 Category::AreaBoundaries => d.line(points, MEDIUM, ink),
+                Category::PropertyLines => d.dashed(points, THICK, ink),
+                Category::PathsOfTravel => d.dashed(points, MEDIUM, ink),
                 Category::Grids => {
                     let bubble = p(end.x + x * 4.0, end.y + y * 4.0);
                     d.dashed(points, THIN, ink);
@@ -1058,6 +1065,8 @@ impl canvas::Program<Message> for Canvas<'_> {
                 let color = match line.category {
                     Category::RoomSeparation => SEPARATOR,
                     Category::AreaBoundaries => BOUNDARY,
+                    Category::PropertyLines => PROPERTY,
+                    Category::PathsOfTravel => TRAVEL,
                     _ => FAINT,
                 };
                 let color = plan.ink(line.id, color);
@@ -1210,6 +1219,14 @@ impl canvas::Program<Message> for Canvas<'_> {
                 }
             }
             Some(Tool::Railing(tool)) => {
+                for line in tool.preview() {
+                    overlay.stroke(&path_of(line, view, size), stroke(ACCENT, 2.5));
+                }
+                if let Some(snap) = tool.snap() {
+                    draw_snap(&mut overlay, snap, view.to_screen(snap.point, size));
+                }
+            }
+            Some(Tool::Site(tool)) => {
                 for line in tool.preview() {
                     overlay.stroke(&path_of(line, view, size), stroke(ACCENT, 2.5));
                 }
@@ -1405,6 +1422,19 @@ fn draw_line(
         frame.stroke(&Path::line(a, b), dashed(color));
         return;
     }
+    if matches!(category, Category::PropertyLines | Category::PathsOfTravel) {
+        let width = if category == Category::PropertyLines {
+            2.5
+        } else {
+            2.0
+        };
+        let stroke = Stroke {
+            width,
+            ..dashed(color)
+        };
+        frame.stroke(&Path::line(a, b), stroke);
+        return;
+    }
     if category == Category::AreaBoundaries {
         frame.stroke(&Path::line(a, b), stroke(color, 2.0));
         return;
@@ -1468,7 +1498,7 @@ fn draw_parts(frame: &mut Frame, shape: &ComponentShape, view: Transform) {
 fn solid_fill(category: Category) -> Option<Color> {
     match category {
         Category::Columns | Category::StructuralColumns => Some(CUT_FILL),
-        Category::Shafts => None,
+        Category::Shafts | Category::Topography => None,
         _ if category.is_slab() || category.is_run() => None,
         _ => Some(SHEET),
     }

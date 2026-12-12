@@ -1,6 +1,8 @@
 //! Reads what a tool was given, saying plainly what is wrong with it if it
 //! cannot be used.
 
+use std::collections::BTreeSet;
+
 use paramaxis_core::{Category, Document, ElementId, Point2};
 use serde_json::{Map, Value as Json, json};
 
@@ -82,6 +84,35 @@ impl<'a> Args<'a> {
     }
 
     /// One element, by number or by the name an operation gave it.
+    pub fn numbers(&self, key: &str) -> Result<Option<Vec<f64>>, String> {
+        let Some(given) = self.get(key) else {
+            return Ok(None);
+        };
+        let given = given
+            .as_array()
+            .ok_or_else(|| format!("{key:?} must be a list"))?;
+        given
+            .iter()
+            .map(|v| number(v, key))
+            .collect::<Result<_, _>>()
+            .map(Some)
+    }
+
+    /// Several categories by name.
+    pub fn categories(&self, key: &str) -> Result<BTreeSet<Category>, String> {
+        let given = self.need(key)?.as_array();
+        let given = given.ok_or_else(|| format!("{key:?} must be a list of categories"))?;
+        let named = given.iter().map(|name| {
+            let name = name.as_str().unwrap_or_default().trim();
+            let mut all = Category::ALL.iter();
+            let found = all.find(|c| c.name().eq_ignore_ascii_case(name));
+            found
+                .copied()
+                .ok_or_else(|| format!("there is no category {name:?}"))
+        });
+        named.collect()
+    }
+
     pub fn id(&self, doc: &Document, names: &Names, key: &str) -> Result<ElementId, String> {
         match ids(doc, names, self.need(key)?, key)?[..] {
             [id] => Ok(id),

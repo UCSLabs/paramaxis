@@ -1,0 +1,132 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Tree",
+ "category": "Planting",
+ "parameters": [
+  {
+   "name": "Spread",
+   "kind": "Length",
+   "default": {
+    "Length": 4000.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 6000.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Trunk",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "radius": "Spread/25",
+     "from": "0",
+     "to": "Height*0.4"
+    }
+   },
+   "color": {
+    "r": 120,
+    "g": 92,
+    "b": 66
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Lower crown",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "radius": "Spread*0.35",
+     "from": "Height*0.3",
+     "to": "Height*0.45"
+    }
+   },
+   "color": {
+    "r": 96,
+    "g": 140,
+    "b": 84
+   },
+   "in_plan": false
+  },
+  {
+   "name": "Middle crown",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "radius": "Spread/2",
+     "from": "Height*0.45",
+     "to": "Height*0.75"
+    }
+   },
+   "color": {
+    "r": 96,
+    "g": 140,
+    "b": 84
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Upper crown",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "radius": "Spread*0.33",
+     "from": "Height*0.75",
+     "to": "Height"
+    }
+   },
+   "color": {
+    "r": 96,
+    "g": 140,
+    "b": 84
+   },
+   "in_plan": false
+  }
+ ],
+ "types": [
+  {
+   "name": "6 m",
+   "values": {}
+  },
+  {
+   "name": "3 m",
+   "values": {
+    "Spread": {
+     "Length": 2000.0
+    },
+    "Height": {
+     "Length": 3000.0
+    }
+   }
+  },
+  {
+   "name": "10 m",
+   "values": {
+    "Spread": {
+     "Length": 7000.0
+    },
+    "Height": {
+     "Length": 10000.0
+    }
+   }
+  }
+ ]
+}

@@ -379,6 +379,9 @@ impl Document {
             let network = crate::services::Network::new(self, |_| true);
             return self.run_shape(id, &network);
         }
+        if matches!(instance.shape, Shape::Site(_)) {
+            return self.site_shape(id);
+        }
         if matches!(instance.shape, Shape::Structural(_)) {
             return self.structural_shape(id);
         }

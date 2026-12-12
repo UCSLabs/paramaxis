@@ -34,12 +34,8 @@ tested and committed before the next begins. Section numbers refer to the spec.
 26. Phases, design options, groups and assemblies (2.6, 2.7, 2.10)
 27. Structure, concrete and steel (9.2–9.4)
 28. Building services (9.5)
-
-## Next
-
-29. Site, analysis and worksharing (9.8–9.10)
-
-Cloud features are excluded, as in the spec (21).
+29. Ground, property lines and site components; clash and services checks, and paths
+    of travel; worksharing through a central file (9.8–9.10)
 
 ## Known gaps in finished slices
 
@@ -148,3 +144,23 @@ Cloud features are excluded, as in the spec (21).
   lines in plans, from each device to the nearest.
 - The systems are a fixed set in the app, though the core can add more. Systems are not
   zoned, and there are no spaces, loads or system browser.
+- Ground is measured heights joined by triangles, with one colour and no layers, split
+  lines, sub-regions or contour labels. Floors and basements do not dig into it. Cut and
+  fill is taken from 22,500 sample points, so it is an estimate, and shows only in the
+  status bar. Surveys are read as metres.
+- There are no masses or model by face, and property lines have no table of bearings once
+  drawn.
+- Of the analysis tools there are clash checks, checks of runs and circuits, and paths of
+  travel. There is no structural analytical model or loads, no spaces, zones, heating and
+  cooling loads or energy model, and no pressure-loss reports or panel schedules.
+- Clash checks treat sloping things as short level steps and round things as the polygons
+  or slices they are drawn with, so a near miss can be reported or a graze overlooked.
+  Walls, beams and runs are not checked against their own kind, as they are meant to join.
+- Paths of travel keep 250 mm from obstacles on a grid of 100 mm or more, on one level
+  only, and do not follow the building when it changes.
+- Worksharing needs a folder that everyone can reach; there is no server. Both people's
+  changes to one element are not merged: the central version stays, and the notice only
+  counts what was dropped. Synchronising clears the undo history. Worksets cannot be
+  hidden, greyed or renamed in the app, there is no borrowing of single elements, and no
+  backups to restore. It has been tested with two copies on one computer, not over a network.
+- Files cannot be linked, so there is no Copy/Monitor or coordination review.

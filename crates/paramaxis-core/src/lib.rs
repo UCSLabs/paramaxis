@@ -7,6 +7,7 @@
 
 mod annotation;
 mod category;
+mod check;
 mod cut;
 mod document;
 mod error;
@@ -25,7 +26,9 @@ mod regions;
 mod roof;
 mod schedule;
 mod services;
+mod sharing;
 mod sheet;
+mod site;
 mod slab;
 mod stair;
 pub mod starter;
@@ -37,6 +40,7 @@ mod wall;
 
 pub use annotation::{Annotation, DimensionShape, Part, Reference};
 pub use category::{Category, CategoryKind, Color, ObjectStyle};
+pub use check::{Clash, Fault};
 pub use cut::ShaftShape;
 pub use document::{DeletionImpact, Document};
 pub use error::{Error, Result};
@@ -59,7 +63,9 @@ pub use schedule::{
     Column, Schedule, ScheduleField, ScheduleFilter, ScheduleRow, ScheduleSort, Test,
 };
 pub use services::{Circuit, Fitting, FittingKind, RunKind, ServiceSystem, SystemClass};
+pub use sharing::{Local, Merge, Sharing, Synced, Workset};
 pub use sheet::{Facing, PaperSize, Placed, ProjectInfo, Sheet, Viewport};
+pub use site::{boundary_from_bearings, outline_round, read_bearings, read_survey};
 pub use slab::{Boundary, Loop, Region, SlabShape};
 pub use stair::{CurtainGrid, StairRules};
 pub use structure::{ConnectionKind, Justification, Profile, StructuralType, Stuff};

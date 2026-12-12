@@ -1,0 +1,496 @@
+//! Working on one project with other people, through a central file that all
+//! can reach.
+
+use std::fs::{self, OpenOptions};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use iced::Task;
+use paramaxis_core::{
+    BuiltIn, Document, ElementId, Merge, Point2, Value, boundary_from_bearings, outline_round,
+    read_bearings, read_survey,
+};
+use paramaxis_exchange::timestamp;
+use paramaxis_view::Camera;
+
+use crate::app::{App, Command, Message as AppMessage};
+use crate::files;
+use crate::review::{self, Message, Page};
+use crate::sheet;
+
+/// Held while the central file is being read and written, so that no two
+/// people do both at once.
+struct Lock(PathBuf);
+
+/// A lock older than this was left by a program that stopped halfway.
+const ABANDONED: Duration = Duration::from_secs(120);
+
+impl Lock {
+    fn on(central: &Path) -> Result<Self, String> {
+        let mut name = central.file_name().unwrap_or_default().to_owned();
+        name.push(".lock");
+        let path = central.with_file_name(name);
+        let age = fs::metadata(&path).and_then(|m| m.modified()).ok();
+        let age = age.and_then(|t| SystemTime::now().duration_since(t).ok());
+        if age.is_some_and(|age| age > ABANDONED) {
+            // Whoever else notices the same thing may be first.
+            let _ = fs::remove_file(&path);
+        }
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => Ok(Self(path)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err("someone else is synchronising; try again in a moment".into())
+            }
+            Err(e) => Err(format!("{}: {e}", central.display())),
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// The folder and name of somebody's own copy.
+fn copy_of(central: &Path, user: &str) -> PathBuf {
+    let safe = |c: char| match c.is_alphanumeric() || "-_. ".contains(c) {
+        true => c,
+        false => '-',
+    };
+    let user: String = user.chars().map(safe).collect();
+    let stem = central.file_stem().unwrap_or_default().to_string_lossy();
+    central.with_file_name(format!("{stem} - {user}.paramaxis"))
+}
+
+fn outcome(merge: &Merge) -> String {
+    let count = |n: usize, what: &str| (n > 0).then(|| format!("{n} {what}"));
+    let parts = [
+        count(merge.sent, "sent"),
+        count(merge.received, "received"),
+        count(
+            merge.conflicts.len(),
+            "changed by both, where the central version stays",
+        ),
+        count(merge.refused.len(), "refused, as their workset is kept"),
+        count(merge.lost.len(), "lost what they stood on"),
+        count(merge.renamed.len(), "renamed, as the name was taken"),
+    ];
+    let parts: Vec<_> = parts.into_iter().flatten().collect();
+    match parts.is_empty() {
+        true => "there was nothing new".into(),
+        false => parts.join(", "),
+    }
+}
+
+impl App {
+    pub fn update_review(&mut self, message: Message) -> Task<AppMessage> {
+        self.notice = None;
+        match message {
+            Message::Compare(side, category, on) => {
+                match on {
+                    true => self.review.sides[side].insert(category),
+                    false => self.review.sides[side].remove(&category),
+                };
+                self.review.clashes = None;
+            }
+            Message::Look => {
+                let [a, b] = &self.review.sides;
+                self.review.clashes = Some(self.model.clashes(&self.doc, a, b));
+            }
+            Message::Show(ids) => self.show(&ids),
+            Message::Export => {
+                let found = self.review.clashes.as_deref().unwrap_or_default();
+                let (name, when) = (self.files.name(), timestamp(SystemTime::now()));
+                let page = review::report(&self.doc, &name, &when, found);
+                return sheet::save(
+                    format!("{name} clashes"),
+                    "Web page",
+                    "html",
+                    page.into_bytes(),
+                )
+                .map(AppMessage::Exported);
+            }
+            Message::Comment(typed) => self.review.comment = typed,
+            Message::User(typed) => self.review.user = typed,
+            Message::Workset(typed) => self.review.workset = typed,
+            Message::Bearings(typed) => self.review.bearings = typed,
+            Message::DrawBearings => self.draw_bearings(),
+            Message::AddWorkset => {
+                let name = self.review.workset.trim().to_string();
+                self.change("New Workset", |t| t.create_workset(&name));
+                if self.notice.is_none() {
+                    self.review.workset.clear();
+                }
+            }
+            Message::Work(workset) => self.doc.set_working_workset(Some(workset)),
+            Message::Assign(workset) => {
+                let selected = self.view.selected.clone();
+                self.change("Workset", |t| t.assign_workset(&selected, workset));
+            }
+            Message::Claim(workset, keep) => {
+                let done = self.with_central(|app, central| {
+                    let mut doc = app.doc.clone();
+                    doc.claim(central, workset, keep)
+                        .map_err(|e| e.to_string())?;
+                    Ok((Some(central.clone()), doc, ()))
+                });
+                self.tell(done.map(|()| match keep {
+                    true => "That workset is now yours alone.".into(),
+                    false => "Anyone can change that workset now.".into(),
+                }));
+            }
+            Message::Share | Message::Copy => {
+                let done = self.start_copy(matches!(message, Message::Share));
+                self.tell(done);
+            }
+            Message::Synchronise => {
+                let (when, comment) = (timestamp(SystemTime::now()), self.review.comment.clone());
+                let done = self.with_central(|app, central| {
+                    let both = app.doc.synchronise(central, &when, comment.trim());
+                    let (central, copy, merge) = both.map_err(|e| e.to_string())?;
+                    Ok((Some(central), copy, merge))
+                });
+                if done.is_ok() {
+                    self.review.comment.clear();
+                }
+                self.tell(done.map(|merge| format!("Synchronised: {}.", outcome(&merge))));
+            }
+            Message::Reload => {
+                let done = self.with_central(|app, central| {
+                    let (copy, merge) = app.doc.reload(central).map_err(|e| e.to_string())?;
+                    Ok((None, copy, merge))
+                });
+                self.tell(done.map(|merge| format!("Reloaded: {}.", outcome(&merge))));
+            }
+            Message::Close => self.review.page = None,
+        }
+        Task::none()
+    }
+
+    pub fn open_review(&mut self, page: Page) {
+        self.apply_drafts();
+        match page {
+            Page::Faults => self.review.faults = self.doc.faults(&self.model),
+            // What was found may not be there any more.
+            Page::Clashes => self.review.clashes = None,
+            Page::Worksets | Page::Bearings => {}
+        }
+        self.review.page = Some(page);
+    }
+
+    /// Closes the dialog to say how something went, which it would cover.
+    fn tell(&mut self, done: Result<String, String>) {
+        self.review.page = None;
+        self.notice = Some(done.unwrap_or_else(|problem| format!("Not done: {problem}")));
+    }
+
+    /// Selects things and looks at them from close by.
+    fn show(&mut self, ids: &[ElementId]) {
+        self.review.page = None;
+        self.run(Command::Select);
+        self.set_selection(ids.iter().copied().collect());
+        let clashes = self.review.clashes.iter().flatten();
+        let clash = clashes.into_iter().find(|c| c.pair == *ids);
+        let found = clash.map(|c| (c.at, c.elevation));
+        let found = found.or_else(|| {
+            let place = self.model.components().get(&ids[0])?;
+            let points = self.doc.plan_extent(ids[0]);
+            let (low, high) = place.extent();
+            Some((*points.first()?, (low + high) / 2.0))
+        });
+        if let Some((at, elevation)) = found {
+            self.look_at(at, elevation);
+        }
+    }
+
+    fn draw_bearings(&mut self) {
+        let plan = self.front_plan().and_then(|v| self.plans.get(&v));
+        let level = plan.map_or_else(|| self.doc.levels()[0], |p| p.level());
+        let sides = read_bearings(&self.review.bearings, 1000.0);
+        let drawn = sides.and_then(|s| boundary_from_bearings(Point2::new(0.0, 0.0), &s));
+        match drawn {
+            Ok((outline, gap)) => {
+                self.change("Property Line", |t| t.create_property_line(level, outline));
+                if self.notice.is_none() {
+                    self.notice = Some(format!("The sides close to within {gap:.0} mm."));
+                    self.review.page = None;
+                }
+            }
+            Err(error) => self.notice = Some(format!("Not drawn: {error}")),
+        }
+    }
+
+    /// Makes ground from the places in a survey, in metres.
+    pub fn place_survey(&mut self, text: &str) {
+        self.notice = None;
+        let plan = self.front_plan().and_then(|v| self.plans.get(&v));
+        let level = plan.map_or_else(|| self.doc.levels()[0], |p| p.level());
+        let mut places = match read_survey(text, 1000.0) {
+            Ok(places) => places,
+            Err(error) => {
+                self.notice = Some(format!("Not imported: {error}"));
+                return;
+            }
+        };
+        let least = |of: fn(&(Point2, f64)) -> f64| places.iter().map(of).fold(f64::MAX, f64::min);
+        let (x, y, z) = (least(|p| p.0.x), least(|p| p.0.y), least(|p| p.1));
+        // Places on a national grid would be hundreds of kilometres away.
+        let far = x.abs().max(y.abs()) > 1e7;
+        if far {
+            for (p, height) in &mut places {
+                *p = Point2::new(p.x - x, p.y - y);
+                *height -= z;
+            }
+        }
+        let (outline, count) = (outline_round(&places), places.len());
+        self.change("Ground from Survey", |t| {
+            t.create_terrain(level, outline, places)
+        });
+        if self.notice.is_none() {
+            let moved = format!(
+                " It was far away, so {:.2} east, {:.2} north and {:.2} up became the origin.",
+                x / 1000.0,
+                y / 1000.0,
+                z / 1000.0
+            );
+            self.notice = Some(format!(
+                "Made ground from {count} places, taken as metres.{}",
+                if far { moved } else { String::new() }
+            ));
+        }
+    }
+
+    /// Compares the two pieces of ground selected.
+    pub fn cut_and_fill(&mut self) {
+        let selected: Vec<_> = self.view.selected.iter().copied().collect();
+        let [a, b] = selected[..] else {
+            self.notice = Some("Select the old ground and the new, and nothing else.".into());
+            return;
+        };
+        // The older one was made first, unless the phases say otherwise.
+        let phase = |id| match self
+            .doc
+            .parameter(id, BuiltIn::PhaseCreated)
+            .map(|p| p.value)
+        {
+            Ok(Some(Value::Element(Some(phase)))) => {
+                self.doc.phases().iter().position(|p| *p == phase)
+            }
+            _ => None,
+        };
+        let (old, new) = if phase(a) > phase(b) { (b, a) } else { (a, b) };
+        self.notice = Some(match self.doc.cut_and_fill(old, new) {
+            Ok((cut, fill)) => format!(
+                "From {old} to {new}: cut {:.1} m³, fill {:.1} m³, net {:+.1} m³.",
+                cut / 1e9,
+                fill / 1e9,
+                (fill - cut) / 1e9
+            ),
+            Err(_) => "Select two pieces of ground.".into(),
+        });
+    }
+
+    /// Where this is saved, if it is as it is here.
+    fn saved(&mut self) -> Result<PathBuf, String> {
+        self.apply_drafts();
+        let path = self.files.path().ok_or("save the project first")?;
+        if self.files.is_stale() {
+            return Err("something else has changed this file since it was opened".into());
+        }
+        Ok(path.to_path_buf())
+    }
+
+    /// Makes a copy of the central file to work in, sharing the project first
+    /// if it is not yet.
+    fn start_copy(&mut self, share: bool) -> Result<String, String> {
+        let path = self.saved()?;
+        if self.files.is_modified(&self.doc) {
+            return Err("save the project first".into());
+        }
+        let user = self.review.user.trim().to_string();
+        let own = copy_of(&path, &user);
+        if own.exists() {
+            return Err(format!("there is a copy already: {}", own.display()));
+        }
+        let lock = Lock::on(&path)?;
+        let mut central = files::read_project(&path)?;
+        if share {
+            central.share().map_err(|e| e.to_string())?;
+        }
+        let place = fs::canonicalize(&path).unwrap_or(path.clone());
+        let copy = central.make_local(&user, &place.to_string_lossy());
+        let copy = copy.map_err(|e| e.to_string())?;
+        files::write_project(&path, &central)?;
+        files::write_project(&own, &copy)?;
+        drop(lock);
+        self.adopt(copy);
+        self.files.saved_as(own.clone(), &self.doc);
+        Ok(format!("Now working in {}", own.display()))
+    }
+
+    /// Does something with this copy and the central file, and saves what
+    /// becomes of each. If anything fails, all is as it was.
+    fn with_central<T>(
+        &mut self,
+        work: impl FnOnce(&Self, &mut Document) -> Result<(Option<Document>, Document, T), String>,
+    ) -> Result<T, String> {
+        let own = self.saved()?;
+        let local = self.doc.sharing().and_then(|s| s.local.as_ref());
+        let local = local.ok_or("this is not a copy of a shared project")?;
+        let path = PathBuf::from(&local.central);
+        let lock = Lock::on(&path)?;
+        let mut central = files::read_project(&path)?;
+        let (central, copy, done) = work(self, &mut central)?;
+        if copy.levels().is_empty() {
+            return Err("between you, every level has been deleted".into());
+        }
+        if let Some(central) = central {
+            files::write_project(&path, &central)?;
+        }
+        // Should this fail, synchronising again finds that there is nothing
+        // left to send.
+        let written = files::write_project(&own, &copy);
+        drop(lock);
+        self.adopt(copy);
+        if written.is_ok() {
+            self.files.saved_as(own, &self.doc);
+        }
+        written.map(|()| done)
+    }
+
+    /// Carries on with another version of the same project.
+    fn adopt(&mut self, doc: Document) {
+        self.run(Command::Select);
+        self.doc.replace_with(doc);
+        self.model_changed();
+    }
+
+    pub(crate) fn look_at(&mut self, at: Point2, elevation: f64) {
+        let centre = self.view.scene.locate(at, elevation);
+        // In metres.
+        self.view.camera = Camera::fit(centre, 3.0);
+        self.auto_fit = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paramaxis_core::{BuildingModel, Line2, WallExtent, WallPlacement};
+
+    struct Folder(PathBuf);
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn send(app: &mut App, message: Message) -> String {
+        let _ = app.update(AppMessage::Review(message));
+        app.notice.clone().unwrap_or_default()
+    }
+
+    fn file(app: &mut App, message: files::Message) {
+        let _ = app.update(AppMessage::File(message));
+    }
+
+    fn wall(app: &mut App, y: f64) {
+        let (kind, level) = (app.doc.default_wall_type(), app.doc.levels()[0]);
+        let line = Line2::new(Point2::new(0.0, y), Point2::new(5000.0, y));
+        let placement = WallPlacement::new(kind, level, line, WallExtent::Up(3000.0));
+        app.notice = None;
+        app.change("Wall", |t| t.create_wall(&placement));
+        assert_eq!(app.notice, None);
+    }
+
+    fn open(path: &Path) -> App {
+        let mut app = App::new(None, false);
+        let doc = files::read_project(path).unwrap();
+        let mut files = files::Files::new(&doc);
+        files.saved_as(path.into(), &doc);
+        app.replace_document(doc, files);
+        app
+    }
+
+    fn start(name: &str) -> (Folder, PathBuf, App, App) {
+        let folder = format!("paramaxis-share-{name}-{}", std::process::id());
+        let folder = Folder(std::env::temp_dir().join(folder));
+        fs::create_dir_all(&folder.0).unwrap();
+        let central = folder.0.join("School.paramaxis");
+        let mut ann = App::new(None, false);
+        send(&mut ann, Message::User("Ann".into()));
+        assert!(send(&mut ann, Message::Share).contains("save the project first"));
+        file(&mut ann, files::Message::Chosen(Some(central.clone())));
+        assert!(send(&mut ann, Message::Share).contains("School - Ann.paramaxis"));
+        let mut bob = open(&central);
+        send(&mut bob, Message::User("Bob / B".into()));
+        assert!(send(&mut bob, Message::Copy).contains("School - Bob - B.paramaxis"));
+        assert!(!bob.files.is_modified(&bob.doc));
+        (folder, central, ann, bob)
+    }
+
+    #[test]
+    fn two_people_share_a_project() {
+        let (folder, central, mut ann, mut bob) = start("two");
+        // There is one copy each.
+        let mut again = open(&central);
+        send(&mut again, Message::User("Ann".into()));
+        assert!(send(&mut again, Message::Copy).contains("a copy already"));
+
+        wall(&mut ann, 0.0);
+        wall(&mut bob, 4000.0);
+        send(&mut ann, Message::Comment("South wall".into()));
+        let told = send(&mut ann, Message::Synchronise);
+        assert_eq!(told, "Synchronised: 1 sent.");
+        assert!(!ann.files.is_modified(&ann.doc));
+        let told = send(&mut bob, Message::Synchronise);
+        assert_eq!(told, "Synchronised: 1 sent, 1 received.");
+        assert_eq!(bob.model.walls().len(), 2);
+        let told = send(&mut ann, Message::Reload);
+        assert_eq!(told, "Reloaded: 1 received.");
+        // What is shown keeps up.
+        assert_eq!(ann.model.walls().len(), 2);
+        assert_eq!(ann.view.scene.len(), bob.view.scene.len());
+        assert!(
+            ann.doc
+                .same_contents(&files::read_project(&central).unwrap())
+        );
+        let log = &ann.doc.sharing().unwrap().log;
+        assert_eq!((log.len(), log[0].comment.as_str()), (2, "South wall"));
+
+        // And a copy opens as it was left.
+        let own = folder.0.join("School - Bob - B.paramaxis");
+        let mut bob = open(&own);
+        assert_eq!(bob.doc.user(), Some("Bob / B"));
+        let workset = bob.doc.worksets()[1];
+        assert!(send(&mut bob, Message::Claim(workset, true)).contains("yours alone"));
+        assert!(send(&mut ann, Message::Claim(workset, true)).contains("Bob"));
+        let files: Vec<_> = fs::read_dir(&folder.0).unwrap().collect();
+        assert_eq!(files.len(), 3, "no locks are left");
+    }
+
+    #[test]
+    fn nothing_is_lost_if_synchronising_fails() {
+        let (_folder, central, mut ann, _) = start("fails");
+        wall(&mut ann, 0.0);
+        let lock = Lock::on(&central).unwrap();
+        assert!(send(&mut ann, Message::Synchronise).contains("someone else"));
+        drop(lock);
+        let text = fs::read_to_string(&central).unwrap();
+        fs::write(&central, "nonsense").unwrap();
+        assert!(send(&mut ann, Message::Synchronise).starts_with("Not done"));
+        assert_eq!(fs::read_to_string(&central).unwrap(), "nonsense");
+        fs::remove_file(&central).unwrap();
+        assert!(send(&mut ann, Message::Synchronise).starts_with("Not done"));
+        assert!(!central.exists());
+        assert_eq!(BuildingModel::new(&ann.doc).walls().len(), 1);
+        assert!(ann.files.is_modified(&ann.doc));
+        fs::write(&central, text).unwrap();
+        assert_eq!(
+            send(&mut ann, Message::Synchronise),
+            "Synchronised: 1 sent."
+        );
+    }
+}

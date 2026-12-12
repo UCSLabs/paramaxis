@@ -172,7 +172,7 @@ pub(crate) fn prism(outline: Loop, low: f64, high: f64, color: Color) -> Prism {
 }
 
 /// The smallest outline with no dents that holds some points.
-fn hull(mut points: Vec<Point2>) -> Loop {
+pub(crate) fn hull(mut points: Vec<Point2>) -> Loop {
     points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     let turn =
         |o: Point2, a: Point2, b: Point2| (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);

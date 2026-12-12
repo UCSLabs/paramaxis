@@ -466,3 +466,31 @@ fn files_are_never_lost_by_accident() {
         .is_err()
     );
 }
+
+#[test]
+fn sites_paths_and_clashes() {
+    let mut server = opened();
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_terrain", "level": "L1", "outline": [[-5000, -5000], [15000, -5000], [15000, 15000], [-5000, 15000]],
+             "points": [[12000, 12000]], "heights": [900]},
+            {"op": "create_property_line", "level": "L1", "outline": [[-5000, -5000], [15000, -5000], [15000, 15000]]},
+            {"op": "create_walls", "level": "L1", "points": [[0, 0], [8000, 0]]},
+            {"op": "create_path_of_travel", "level": "L1", "from": [4000, -2000], "to": [4000, 2000], "as": "path"},
+            {"op": "create_runs", "kind": "Duct", "level": "L1", "system": "Supply Air", "points": [[4000, -2000], [4000, 2000]]},
+        ]),
+    )
+    .unwrap();
+    assert_eq!(made["results"].as_array().unwrap().len(), 5);
+    let args = json!({"any_of": ["Walls"], "with_any_of": ["Ducts", "Pipes"]});
+    let found = call(&mut server, "check_model", args).unwrap();
+    assert_eq!(found["clashes_found"], 1);
+    assert_eq!(found["clashes"][0]["at"], json!([4000, 0]));
+    assert_eq!(found["services_found"], 1);
+    let wrong = json!({"any_of": ["Wall"], "with_any_of": ["Ducts"]});
+    assert!(call(&mut server, "check_model", wrong).is_err());
+    let overview = call(&mut server, "overview", json!({})).unwrap();
+    assert_eq!(overview["sharing"], Json::Null);
+    assert_eq!(overview["elements"]["Topography"], 1);
+}

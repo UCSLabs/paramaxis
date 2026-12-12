@@ -1,0 +1,807 @@
+//! The ground that a building stands on, the edge of its land, and ways to
+//! walk through it.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
+
+use serde::{Deserialize, Serialize};
+
+use crate::document::wrong_kind;
+use crate::geometry::MIN_SIZE;
+use crate::model::Shape;
+use crate::slab::{check_loops, contains, edges, signed_area};
+use crate::stair::prism;
+use crate::transaction::{Transaction, check_points};
+use crate::transform::Transform;
+use crate::{
+    BuildingModel, BuiltIn, Category, Color, ComponentShape, Document, ElementId, Error, Line2,
+    Loop, Point2, Prism, Result, Value,
+};
+
+/// Ground: an outline with heights measured here and there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Terrain {
+    pub level: ElementId,
+    /// Added to every height.
+    pub offset: f64,
+    pub outline: Loop,
+    /// Places with their heights above the level.
+    pub spots: Vec<(Point2, f64)>,
+    pub depth: f64,
+    /// Height between one contour and the next.
+    pub interval: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) enum Site {
+    Terrain(Terrain),
+    /// The edge of the land that belongs to the project.
+    Property {
+        level: ElementId,
+        outline: Loop,
+    },
+    /// The shortest way to walk between two places.
+    Travel {
+        level: ElementId,
+        points: Vec<Point2>,
+    },
+}
+
+const EARTH: Color = Color {
+    r: 150,
+    g: 160,
+    b: 110,
+};
+
+pub(crate) const GROUND_BUILT_INS: &[BuiltIn] = &[
+    BuiltIn::Level,
+    BuiltIn::HeightOffset,
+    BuiltIn::GroundDepth,
+    BuiltIn::ContourInterval,
+    BuiltIn::Area,
+    BuiltIn::Volume,
+    BuiltIn::Mark,
+    BuiltIn::Comments,
+    BuiltIn::PhaseCreated,
+    BuiltIn::PhaseDemolished,
+];
+pub(crate) const PROPERTY_BUILT_INS: &[BuiltIn] = &[
+    BuiltIn::Level,
+    BuiltIn::Area,
+    BuiltIn::Perimeter,
+    BuiltIn::Mark,
+    BuiltIn::Comments,
+];
+pub(crate) const TRAVEL_BUILT_INS: &[BuiltIn] = &[
+    BuiltIn::Level,
+    BuiltIn::Length,
+    BuiltIn::WalkingTime,
+    BuiltIn::Comments,
+];
+
+/// Millimetres walked in a second.
+const PACE: f64 = 1350.0;
+
+type Corner = (Point2, f64);
+
+/// Twice the area of a triangle, positive if it runs anticlockwise.
+fn turn(a: Point2, b: Point2, c: Point2) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+/// Joins points up into triangles, none of which has another point in the
+/// circle through its corners (Bowyer and Watson's method).
+fn triangulate(points: &[Point2]) -> Vec<[usize; 3]> {
+    let range = |of: fn(&Point2) -> f64| {
+        let values = || points.iter().map(of);
+        (
+            values().fold(f64::MAX, f64::min),
+            values().fold(f64::MIN, f64::max),
+        )
+    };
+    let ((x0, x1), (y0, y1)) = (range(|p| p.x), range(|p| p.y));
+    let size = (x1 - x0).max(y1 - y0).max(1.0);
+    let middle = Point2::new((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    // Measured from the middle, or the sums below lose their precision.
+    let mut all: Vec<Point2> = points
+        .iter()
+        .map(|p| Point2::new((p.x - middle.x) / size, (p.y - middle.y) / size))
+        .collect();
+    let count = all.len();
+    all.extend([(-30.0, -30.0), (30.0, -30.0), (0.0, 30.0)].map(|(x, y)| Point2::new(x, y)));
+    let mut triangles = vec![[count, count + 1, count + 2]];
+    for i in 0..count {
+        let p = all[i];
+        let inside = |t: &[usize; 3]| {
+            let [a, b, c] = t.map(|i| (all[i].x - p.x, all[i].y - p.y));
+            let square = |v: (f64, f64)| v.0 * v.0 + v.1 * v.1;
+            let sum = square(a) * (b.0 * c.1 - c.0 * b.1) - square(b) * (a.0 * c.1 - c.0 * a.1)
+                + square(c) * (a.0 * b.1 - b.0 * a.1);
+            sum > 1e-14
+        };
+        let (bad, good): (Vec<_>, Vec<_>) = triangles.into_iter().partition(inside);
+        triangles = good;
+        let sides: Vec<_> = bad
+            .iter()
+            .flat_map(|[a, b, c]| [(*a, *b), (*b, *c), (*c, *a)])
+            .collect();
+        for (a, b) in &sides {
+            if !sides.contains(&(*b, *a)) && turn(all[*a], all[*b], p) > 1e-14 {
+                triangles.push([*a, *b, i]);
+            }
+        }
+    }
+    triangles.retain(|t| t.iter().all(|i| *i < count));
+    triangles
+}
+
+impl Terrain {
+    /// Height at a place, going by the spots around it.
+    fn estimate(&self, at: Point2) -> f64 {
+        let (mut total, mut sum) = (0.0, 0.0);
+        for (p, height) in &self.spots {
+            let away = Line2::new(*p, at).length();
+            if away < 1.0 {
+                return *height;
+            }
+            let weight = 1.0 / (away * away);
+            total += weight;
+            sum += weight * height;
+        }
+        if total > 0.0 { sum / total } else { 0.0 }
+    }
+
+    /// The surface, as triangles with heights above the level.
+    pub fn surface(&self) -> Vec<[Corner; 3]> {
+        let length: f64 = edges(&self.outline).map(|e| e.length()).sum();
+        // Closer together along the edge, so that triangles follow it.
+        let step = (length / 80.0).max(500.0);
+        let mut corners: Vec<Corner> = vec![];
+        let mut add = |p: Point2, height: f64| {
+            if !corners
+                .iter()
+                .any(|(q, _)| Line2::new(*q, p).length() < 10.0)
+            {
+                corners.push((p, height + self.offset));
+            }
+        };
+        let within = self.spots.iter().filter(|(p, _)| {
+            contains(&self.outline, *p)
+                || edges(&self.outline).any(|e| Line2::new(e.nearest(*p), *p).length() < 10.0)
+        });
+        for (p, height) in within {
+            add(*p, *height);
+        }
+        for edge in edges(&self.outline) {
+            // Straight from one height to the next where they are on the edge.
+            let on = self.spots.iter();
+            let on = on.filter(|(p, _)| Line2::new(edge.nearest(*p), *p).length() < 10.0);
+            let mut known: Vec<_> = on.map(|(p, z)| (edge.distance_along(*p), *z)).collect();
+            known.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let count = (edge.length() / step).ceil().max(1.0);
+            for i in 0..count as u32 {
+                let along = edge.length() * f64::from(i) / count;
+                let p = edge.at(along);
+                let between = known
+                    .windows(2)
+                    .find(|w| w[0].0 - 1.0 <= along && along <= w[1].0 + 1.0);
+                let height = match between {
+                    Some([a, b]) if b.0 - a.0 > 1.0 => {
+                        a.1 + (b.1 - a.1) * ((along - a.0) / (b.0 - a.0)).clamp(0.0, 1.0)
+                    }
+                    _ => self.estimate(p),
+                };
+                add(p, height);
+            }
+        }
+        let points: Vec<_> = corners.iter().map(|(p, _)| *p).collect();
+        let triangles = triangulate(&points).into_iter();
+        let triangles = triangles.map(|t| t.map(|i| corners[i]));
+        triangles
+            .filter(|[a, b, c]| {
+                let middle =
+                    Point2::new((a.0.x + b.0.x + c.0.x) / 3.0, (a.0.y + b.0.y + c.0.y) / 3.0);
+                contains(&self.outline, middle) && turn(a.0, b.0, c.0) > 1.0
+            })
+            .collect()
+    }
+
+    fn check(&self) -> Result<()> {
+        let invalid = |why: &str| Err(Error::InvalidValue(why.into()));
+        check_loops(std::slice::from_ref(&self.outline))?;
+        let places: Vec<_> = self.spots.iter().map(|(p, _)| *p).collect();
+        check_points(&places)?;
+        let heights = self.spots.iter().map(|(_, z)| *z);
+        if !heights.chain([self.offset]).all(f64::is_finite) || self.spots.len() > 5000 {
+            return invalid("ground needs real heights, and no more than 5000 of them");
+        }
+        let usable = |v: f64| v.is_finite() && v >= MIN_SIZE;
+        match usable(self.depth) && usable(self.interval) {
+            true => Ok(()),
+            false => invalid("the depth of ground and its contours must be positive"),
+        }
+    }
+}
+
+/// The height of a triangle at a place, if it is over it.
+fn height_on(triangle: &[Corner; 3], at: Point2) -> Option<f64> {
+    let [a, b, c] = triangle;
+    let whole = turn(a.0, b.0, c.0);
+    let parts = [turn(b.0, c.0, at), turn(c.0, a.0, at), turn(a.0, b.0, at)];
+    let inside = parts.iter().all(|p| *p >= -1e-9 * whole);
+    inside.then(|| (parts[0] * a.1 + parts[1] * b.1 + parts[2] * c.1) / whole)
+}
+
+/// Lines where a surface is at whole multiples of an interval.
+fn contours(surface: &[[Corner; 3]], interval: f64) -> Vec<Line2> {
+    let mut lines = vec![];
+    for triangle in surface {
+        let heights = triangle.map(|(_, z)| z);
+        let low = heights.iter().copied().fold(f64::MAX, f64::min);
+        let high = heights.iter().copied().fold(f64::MIN, f64::max);
+        let first = (low / interval).ceil() as i64;
+        let last = (high / interval).floor() as i64;
+        for n in first..=last.min(first + 500) {
+            // A hair up, so that corners exactly on it are to one side.
+            let z = n as f64 * interval + 1e-6;
+            let mut ends = vec![];
+            for i in 0..3 {
+                let ((p, a), (q, b)) = (triangle[i], triangle[(i + 1) % 3]);
+                if (a < z) != (b < z) {
+                    let t = (z - a) / (b - a);
+                    ends.push(Point2::new(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t));
+                }
+            }
+            if let [a, b] = ends[..]
+                && Line2::new(a, b).length() >= MIN_SIZE
+            {
+                lines.push(Line2::new(a, b));
+            }
+        }
+    }
+    lines
+}
+
+impl Site {
+    pub fn level(&self) -> ElementId {
+        match self {
+            Self::Terrain(terrain) => terrain.level,
+            Self::Property { level, .. } | Self::Travel { level, .. } => *level,
+        }
+    }
+
+    pub fn level_mut(&mut self) -> &mut ElementId {
+        match self {
+            Self::Terrain(terrain) => &mut terrain.level,
+            Self::Property { level, .. } | Self::Travel { level, .. } => level,
+        }
+    }
+
+    pub fn category(&self) -> Category {
+        match self {
+            Self::Terrain(_) => Category::Topography,
+            Self::Property { .. } => Category::PropertyLines,
+            Self::Travel { .. } => Category::PathsOfTravel,
+        }
+    }
+
+    pub fn points(&self) -> &[Point2] {
+        match self {
+            Self::Terrain(terrain) => &terrain.outline,
+            Self::Property { outline, .. } => outline,
+            Self::Travel { points, .. } => points,
+        }
+    }
+
+    pub fn transform(&mut self, by: &Transform) {
+        match self {
+            Self::Terrain(terrain) => {
+                let spots = terrain.spots.iter_mut().map(|(p, _)| p);
+                for p in terrain.outline.iter_mut().chain(spots) {
+                    *p = by.apply(*p);
+                }
+            }
+            Self::Property {
+                outline: points, ..
+            }
+            | Self::Travel { points, .. } => {
+                for p in points {
+                    *p = by.apply(*p);
+                }
+            }
+        }
+    }
+
+    pub fn check(&self) -> Result<()> {
+        match self {
+            Self::Terrain(terrain) => terrain.check(),
+            Self::Property { outline, .. } => check_loops(std::slice::from_ref(outline)),
+            Self::Travel { points, .. } => {
+                check_points(points)?;
+                match points.len() >= 2 {
+                    true => Ok(()),
+                    false => Err(Error::InvalidValue("that way leads nowhere".into())),
+                }
+            }
+        }
+    }
+
+    /// Height above its level.
+    pub fn offset(&self) -> f64 {
+        match self {
+            Self::Terrain(terrain) => terrain.offset,
+            _ => 0.0,
+        }
+    }
+}
+
+impl Document {
+    pub(crate) fn site(&self, id: ElementId) -> Result<&Site> {
+        match &self.instance(id)?.shape {
+            Shape::Site(site) => Ok(site),
+            _ => Err(wrong_kind(id, "part of the site")),
+        }
+    }
+
+    fn terrain(&self, id: ElementId) -> Result<&Terrain> {
+        match self.site(id)? {
+            Site::Terrain(terrain) => Ok(terrain),
+            _ => Err(wrong_kind(id, "piece of ground")),
+        }
+    }
+
+    /// The highest ground at a place.
+    pub fn ground_under(&self, at: Point2) -> Option<ElementId> {
+        let all = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Site(Site::Terrain(_)) => Some((id, self.ground_at(id, at)?)),
+            _ => None,
+        });
+        all.max_by(|a, b| a.1.total_cmp(&b.1)).map(|(id, _)| id)
+    }
+
+    /// The outline of some ground.
+    pub fn terrain_outline(&self, id: ElementId) -> Option<Loop> {
+        self.terrain(id).ok().map(|t| t.outline.clone())
+    }
+
+    /// Property lines and ways to walk on a level, a straight part at a time.
+    pub fn site_lines(&self, level: ElementId) -> Vec<(ElementId, Category, Line2)> {
+        let sites = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Site(site) if site.level() == level => Some((id, site)),
+            _ => None,
+        });
+        let lines = sites.flat_map(|(id, site)| {
+            let lines: Vec<_> = match site {
+                Site::Terrain(_) => vec![],
+                Site::Property { outline, .. } => edges(outline).collect(),
+                Site::Travel { points, .. } => {
+                    points.windows(2).map(|w| Line2::new(w[0], w[1])).collect()
+                }
+            };
+            lines.into_iter().map(move |l| (id, site.category(), l))
+        });
+        lines.collect()
+    }
+
+    pub(crate) fn site_shape(&self, id: ElementId) -> Option<ComponentShape> {
+        let terrain = self.terrain(id).ok()?;
+        let base = self.level(terrain.level).ok()?.elevation;
+        let surface = terrain.surface();
+        let prisms = surface.iter().map(|[a, b, c]| {
+            // The plane through three corners, as its rise east and north.
+            let whole = turn(a.0, b.0, c.0);
+            let rise = |of: fn(Point2) -> f64, sign: f64| {
+                let d = |p: &Corner, q: &Corner| of(p.0) - of(q.0);
+                sign * ((b.1 - a.1) * d(c, a) - (c.1 - a.1) * d(b, a)) / whole
+            };
+            let tilt = (rise(|p| p.y, 1.0), rise(|p| p.x, -1.0));
+            let top = base + a.1;
+            Prism {
+                tilt,
+                in_plan: false,
+                // So that the edges between them are not drawn.
+                is_round: true,
+                ..prism(vec![a.0, b.0, c.0], top - terrain.depth, top, EARTH)
+            }
+        });
+        Some(ComponentShape {
+            id,
+            category: Category::Topography,
+            position: terrain.outline[0],
+            prisms: prisms.collect(),
+            symbol: contours(&surface, terrain.interval),
+        })
+    }
+
+    pub(crate) fn site_value(&self, id: ElementId, b: BuiltIn) -> Result<Option<Value>> {
+        use BuiltIn as B;
+        let site = self.site(id)?;
+        let outline = || site.points();
+        Ok(Some(match (b, site) {
+            (B::Level, _) => Value::Element(Some(site.level())),
+            (B::HeightOffset, Site::Terrain(t)) => Value::Length(t.offset),
+            (B::GroundDepth, Site::Terrain(t)) => Value::Length(t.depth),
+            (B::ContourInterval, Site::Terrain(t)) => Value::Length(t.interval),
+            (B::Area, _) => Value::Area(signed_area(outline()).abs()),
+            (B::Volume, Site::Terrain(t)) => Value::Volume(signed_area(outline()).abs() * t.depth),
+            (B::Perimeter, _) => Value::Length(edges(outline()).map(|e| e.length()).sum()),
+            (B::Length | B::WalkingTime, Site::Travel { points, .. }) => {
+                let parts = points.windows(2).map(|w| Line2::new(w[0], w[1]).length());
+                let length: f64 = parts.sum();
+                match b {
+                    B::Length => Value::Length(length),
+                    _ => Value::Number((length / PACE * 10.0).round() / 10.0),
+                }
+            }
+            _ => return Ok(None),
+        }))
+    }
+
+    /// Elevation of some ground at a place, if it reaches there.
+    pub fn ground_at(&self, terrain: ElementId, at: Point2) -> Option<f64> {
+        let ground = self.terrain(terrain).ok()?;
+        let base = self.level(ground.level).ok()?.elevation;
+        let surface = ground.surface();
+        surface
+            .iter()
+            .find_map(|t| height_on(t, at))
+            .map(|z| base + z)
+    }
+
+    /// Volumes to take away and to bring in, to get from one piece of ground
+    /// to another, in cubic millimetres.
+    pub fn cut_and_fill(&self, from: ElementId, to: ElementId) -> Result<(f64, f64)> {
+        let grounds = [self.terrain(from)?, self.terrain(to)?];
+        let mut surfaces = vec![];
+        for ground in grounds {
+            surfaces.push((self.level(ground.level)?.elevation, ground.surface()));
+        }
+        let outline = &grounds[1].outline;
+        let range = |of: fn(&Point2) -> f64| {
+            let values = || outline.iter().map(of);
+            (
+                values().fold(f64::MAX, f64::min),
+                values().fold(f64::MIN, f64::max),
+            )
+        };
+        let ((x0, x1), (y0, y1)) = (range(|p| p.x), range(|p| p.y));
+        const CELLS: u32 = 150;
+        let (w, h) = ((x1 - x0) / f64::from(CELLS), (y1 - y0) / f64::from(CELLS));
+        let (mut cut, mut fill) = (0.0, 0.0);
+        for (i, j) in (0..CELLS * CELLS).map(|n| (n % CELLS, n / CELLS)) {
+            let at = Point2::new(x0 + (f64::from(i) + 0.5) * w, y0 + (f64::from(j) + 0.5) * h);
+            let height = |(base, surface): &(f64, Vec<[Corner; 3]>)| {
+                let found = surface.iter().find_map(|t| height_on(t, at));
+                found.map(|z| base + z)
+            };
+            if let (Some(a), Some(b)) = (height(&surfaces[0]), height(&surfaces[1])) {
+                let change = (b - a) * w * h;
+                cut += (-change).max(0.0);
+                fill += change.max(0.0);
+            }
+        }
+        Ok((cut, fill))
+    }
+
+    /// The shortest way to walk between two places on a level, through doors
+    /// and round furniture. `None` if there is no way through.
+    pub fn way_between(
+        &self,
+        model: &BuildingModel,
+        level: ElementId,
+        [from, to]: [Point2; 2],
+    ) -> Option<Vec<Point2>> {
+        let floor = self.elevation(level).ok()?;
+        // Wide enough for someone to pass.
+        const HALF: f64 = 250.0;
+        let mut obstacles: Vec<Loop> = vec![];
+        for wall in model.walls().values() {
+            obstacles.extend(wall.outlines_at(floor + 500.0));
+        }
+        for component in model.components().values() {
+            let passable = component.category.is_hosted()
+                || component.category.is_run()
+                || matches!(component.category, Category::Topography | Category::Stairs);
+            let parts = component.prisms.iter().filter(|p| {
+                let (low, high) = p.extent();
+                low < floor + 1900.0 && high > floor + 150.0
+            });
+            if !passable {
+                obstacles.extend(parts.map(|p| p.outline.clone()));
+            }
+        }
+        let points = || obstacles.iter().flatten().chain([&from, &to]);
+        let range = |of: fn(&Point2) -> f64| {
+            let values = || points().map(of);
+            let low = values().fold(f64::MAX, f64::min) - 1500.0;
+            (low, values().fold(f64::MIN, f64::max) + 1500.0)
+        };
+        let ((x0, x1), (y0, y1)) = (range(|p| p.x), range(|p| p.y));
+        let cell = (((x1 - x0) * (y1 - y0)).sqrt() / 1200.0).max(100.0);
+        let (columns, rows) = (
+            ((x1 - x0) / cell).ceil() as i64,
+            ((y1 - y0) / cell).ceil() as i64,
+        );
+        let mut blocked = vec![false; (columns * rows) as usize];
+        let spot = |(i, j): (i64, i64)| {
+            Point2::new(x0 + (i as f64 + 0.5) * cell, y0 + (j as f64 + 0.5) * cell)
+        };
+        for outline in &obstacles {
+            let low = outline
+                .iter()
+                .fold((f64::MAX, f64::MAX), |a, p| (a.0.min(p.x), a.1.min(p.y)));
+            let high = outline
+                .iter()
+                .fold((f64::MIN, f64::MIN), |a, p| (a.0.max(p.x), a.1.max(p.y)));
+            let index = |v: f64, start: f64| ((v - start) / cell).floor() as i64;
+            for i in index(low.0 - HALF, x0).max(0)..=index(high.0 + HALF, x0).min(columns - 1) {
+                for j in index(low.1 - HALF, y0).max(0)..=index(high.1 + HALF, y0).min(rows - 1) {
+                    let p = spot((i, j));
+                    let near = edges(outline).any(|e| Line2::new(e.nearest(p), p).length() < HALF);
+                    if near || contains(outline, p) {
+                        blocked[(j * columns + i) as usize] = true;
+                    }
+                }
+            }
+        }
+        let cell_of = |p: Point2| (((p.x - x0) / cell) as i64, ((p.y - y0) / cell) as i64);
+        let free = |(i, j): (i64, i64)| {
+            (0..columns).contains(&i)
+                && (0..rows).contains(&j)
+                && !blocked[(j * columns + i) as usize]
+        };
+        // Starting against a wall is no reason to give up.
+        let nearest = |p: Point2| {
+            let (i, j) = cell_of(p);
+            let reach = (600.0 / cell).ceil() as i64;
+            let around =
+                (-reach..=reach).flat_map(|a| (-reach..=reach).map(move |b| (i + a, j + b)));
+            let around = around.filter(|c| free(*c));
+            around.min_by(|a, b| {
+                let away = |c: &(i64, i64)| Line2::new(spot(*c), p).length();
+                away(a).total_cmp(&away(b))
+            })
+        };
+        let (start, goal) = (nearest(from)?, nearest(to)?);
+        let ahead = |(i, j): (i64, i64)| {
+            let (a, b) = ((i - goal.0).abs(), (j - goal.1).abs());
+            (a.max(b) * 10 + a.min(b) * 4) as u64
+        };
+        let mut best: BTreeMap<(i64, i64), (u64, (i64, i64))> =
+            BTreeMap::from([(start, (0, start))]);
+        let mut open = BinaryHeap::from([Reverse((ahead(start), start))]);
+        while let Some(Reverse((_, at))) = open.pop() {
+            if at == goal {
+                break;
+            }
+            let gone = best[&at].0;
+            for (di, dj) in (0..9)
+                .map(|n| (n % 3 - 1, n / 3 - 1))
+                .filter(|d| *d != (0, 0))
+            {
+                let next = (at.0 + di, at.1 + dj);
+                // Corners are not cut.
+                if !free(next) || !free((at.0 + di, at.1)) || !free((at.0, at.1 + dj)) {
+                    continue;
+                }
+                let cost = gone + if di == 0 || dj == 0 { 10 } else { 14 };
+                if best.get(&next).is_none_or(|(c, _)| cost < *c) {
+                    best.insert(next, (cost, at));
+                    open.push(Reverse((cost + ahead(next), next)));
+                }
+            }
+        }
+        best.get(&goal)?;
+        let mut cells = vec![goal];
+        while *cells.last()? != start {
+            let last = *cells.last()?;
+            cells.push(best[&last].1);
+        }
+        cells.reverse();
+        // Pulled tight, as nobody walks in steps of 45 degrees.
+        let clear = |a: Point2, b: Point2| {
+            let line = Line2::new(a, b);
+            let steps = (line.length() / (cell / 3.0)).ceil().max(1.0);
+            (0..=steps as u32).all(|i| free(cell_of(line.at(line.length() * f64::from(i) / steps))))
+        };
+        let mut path = vec![from];
+        let mut at = 0;
+        while at + 1 < cells.len() {
+            let here = spot(cells[at]);
+            let furthest = (at + 1..cells.len())
+                .rev()
+                .find(|n| clear(here, spot(cells[*n])));
+            at = furthest.unwrap_or(at + 1);
+            path.push(spot(cells[at]));
+        }
+        path.pop();
+        path.push(to);
+        path.dedup_by(|a, b| Line2::new(*a, *b).length() < MIN_SIZE);
+        (path.len() >= 2).then_some(path)
+    }
+}
+
+impl Transaction<'_> {
+    /// Adds ground with an outline, at the heights that are known.
+    pub fn create_terrain(
+        &mut self,
+        level: ElementId,
+        outline: Loop,
+        spots: Vec<(Point2, f64)>,
+    ) -> Result<ElementId> {
+        self.add_site(Site::Terrain(Terrain {
+            level,
+            offset: 0.0,
+            outline,
+            spots,
+            depth: 1000.0,
+            interval: 500.0,
+        }))
+    }
+
+    fn add_site(&mut self, site: Site) -> Result<ElementId> {
+        self.level(site.level())?;
+        site.check()?;
+        self.add_to(site.category(), Shape::Site(site))
+    }
+
+    /// Sets the elevation of some ground at a place, instead of any already
+    /// measured there.
+    pub fn set_spot(&mut self, terrain: ElementId, at: Point2, elevation: f64) -> Result<()> {
+        let mut ground = self.terrain(terrain)?.clone();
+        let height = elevation - self.level(ground.level)?.elevation - ground.offset;
+        ground
+            .spots
+            .retain(|(p, _)| Line2::new(*p, at).length() >= 50.0);
+        ground.spots.push((at, height));
+        ground.check()?;
+        self.update_instance(terrain, |i| i.shape = Shape::Site(Site::Terrain(ground)))
+    }
+
+    pub fn create_property_line(&mut self, level: ElementId, outline: Loop) -> Result<ElementId> {
+        self.add_site(Site::Property { level, outline })
+    }
+
+    pub fn create_travel(&mut self, level: ElementId, points: Vec<Point2>) -> Result<ElementId> {
+        self.add_site(Site::Travel { level, points })
+    }
+
+    pub(crate) fn set_site_value(
+        &mut self,
+        id: ElementId,
+        b: BuiltIn,
+        value: &Value,
+    ) -> Result<bool> {
+        use BuiltIn as B;
+        let mut site = self.site(id)?.clone();
+        match (b, &mut site, value) {
+            (B::Level, site, Value::Element(Some(level))) => {
+                self.level(*level)?;
+                *site.level_mut() = *level;
+            }
+            (B::Level, ..) => return Err(Error::InvalidValue("this needs a level".into())),
+            (B::HeightOffset, Site::Terrain(t), Value::Length(v)) => t.offset = *v,
+            (B::GroundDepth, Site::Terrain(t), Value::Length(v)) => t.depth = *v,
+            (B::ContourInterval, Site::Terrain(t), Value::Length(v)) => t.interval = *v,
+            _ => return Ok(false),
+        }
+        site.check()?;
+        self.update_instance(id, |i| i.shape = Shape::Site(site))?;
+        Ok(true)
+    }
+}
+
+/// Reads a survey: a line for each place, of its x, y and height, with
+/// anything else on it ignored. `scale` is how many millimetres a unit is.
+pub fn read_survey(text: &str, scale: f64) -> Result<Vec<(Point2, f64)>> {
+    let place = |line: &str| {
+        let separated = line
+            .split([',', ';', '\t', ' '])
+            .filter(|p| !p.trim().is_empty());
+        let numbers: Vec<f64> = separated
+            .map_while(|p| p.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+            .collect();
+        match numbers[..] {
+            // Some start with a number for the point.
+            [n, x, y, z, ..] if n.fract() == 0.0 && n >= 0.0 && numbers.len() == 4 => {
+                Some((Point2::new(x * scale, y * scale), z * scale))
+            }
+            [x, y, z, ..] => Some((Point2::new(x * scale, y * scale), z * scale)),
+            _ => None,
+        }
+    };
+    let places: Vec<_> = text.lines().filter_map(place).collect();
+    match places.len() >= 3 {
+        true => Ok(places),
+        false => Err(Error::InvalidValue(
+            "a survey needs at least three lines of x, y and height".into(),
+        )),
+    }
+}
+
+/// Reads the sides of a piece of land from a deed: a line for each, of its
+/// length and then its bearing in degrees clockwise from north.
+pub fn read_bearings(text: &str, scale: f64) -> Result<Vec<(f64, f64)>> {
+    let lines = text
+        .split(['\n', ';'])
+        .map(str::trim)
+        .filter(|l| !l.is_empty());
+    let side = |line: &str| {
+        let numbers: Vec<f64> = line
+            .split(|c: char| c.is_whitespace() || c == ',' || c == '@' || c == '°')
+            .filter(|p| !p.is_empty())
+            .map(|p| p.parse::<f64>().ok().filter(|v| v.is_finite()))
+            .collect::<Option<_>>()?;
+        match numbers[..] {
+            [length, bearing] if length > 0.0 => Some((length * scale, bearing.to_radians())),
+            _ => None,
+        }
+    };
+    let sides = lines.map(|line| {
+        let wrong = || Error::InvalidValue(format!("{line:?} is not a length and a bearing"));
+        side(line).ok_or_else(wrong)
+    });
+    sides.collect()
+}
+
+/// The boundary that goes along each side in turn, and how far its end is from
+/// its start. What is left over is closed with a straight line.
+pub fn boundary_from_bearings(from: Point2, sides: &[(f64, f64)]) -> Result<(Loop, f64)> {
+    let mut outline = vec![from];
+    for (length, bearing) in sides {
+        let last = outline[outline.len() - 1];
+        let (sin, cos) = bearing.sin_cos();
+        outline.push(Point2::new(last.x + sin * length, last.y + cos * length));
+    }
+    let gap = Line2::new(outline[outline.len() - 1], from).length();
+    let around: f64 = sides.iter().map(|(length, _)| length).sum();
+    // The sides rounded to the nearest millimetre or so never meet exactly.
+    if gap < (around / 1000.0).max(10.0) {
+        outline.pop();
+    }
+    check_loops(std::slice::from_ref(&outline))?;
+    Ok((outline, gap))
+}
+
+/// An outline round places, for ground that comes with none.
+pub fn outline_round(places: &[(Point2, f64)]) -> Loop {
+    crate::stair::hull(places.iter().map(|(p, _)| *p).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn triangles_cover_the_whole_outline() {
+        let mut points = vec![];
+        for i in 0..40_i32 {
+            let (a, b) = (f64::from(i * 37 % 40), f64::from(i * 23 % 40));
+            points.push(Point2::new(1e6 + a * 250.0, b * 250.0));
+        }
+        points.extend(
+            [(0.0, 0.0), (1e4, 0.0), (1e4, 1e4), (0.0, 1e4)].map(|(x, y)| Point2::new(1e6 + x, y)),
+        );
+        points.dedup();
+        let triangles = triangulate(&points);
+        let area: f64 = triangles
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| points[i]);
+                turn(a, b, c) / 2.0
+            })
+            .sum();
+        assert!((area - 1e8).abs() < 1.0, "{area}");
+    }
+
+    #[test]
+    fn surveys_come_in_several_forms() {
+        let read = read_survey("E,N,Z\n1.5, 2, 3\n4\t5\t6.25\n7 8 9 tree\n\n", 1000.0).unwrap();
+        assert_eq!(read[1], (Point2::new(4000.0, 5000.0), 6250.0));
+        assert_eq!(read.len(), 3);
+        let numbered = read_survey("1,10,20,3\n2,30,20,3\n3,10,40,4", 1.0).unwrap();
+        assert_eq!(numbered[2], (Point2::new(10.0, 40.0), 4.0));
+        assert!(read_survey("nothing", 1.0).is_err());
+    }
+}

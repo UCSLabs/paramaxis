@@ -1,0 +1,99 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Garden Bench",
+ "category": "Site",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 1600.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 450.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Seat",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-225",
+      "Height - 50"
+     ],
+     "to": [
+      "Width/2",
+      "225",
+      "Height"
+     ]
+    }
+   },
+   "color": {
+    "r": 150,
+    "g": 112,
+    "b": 74
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Left leg",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2 + 100",
+      "-180",
+      "0"
+     ],
+     "to": [
+      "-Width/2 + 180",
+      "180",
+      "Height - 50"
+     ]
+    }
+   },
+   "color": {
+    "r": 110,
+    "g": 112,
+    "b": 116
+   },
+   "in_plan": false
+  },
+  {
+   "name": "Right leg",
+   "shape": {
+    "Box": {
+     "from": [
+      "Width/2 - 180",
+      "-180",
+      "0"
+     ],
+     "to": [
+      "Width/2 - 100",
+      "180",
+      "Height - 50"
+     ]
+    }
+   },
+   "color": {
+    "r": 110,
+    "g": 112,
+    "b": 116
+   },
+   "in_plan": false
+  }
+ ],
+ "types": [
+  {
+   "name": "1600 mm",
+   "values": {}
+  }
+ ]
+}

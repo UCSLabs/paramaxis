@@ -25,9 +25,9 @@ use crate::{
 /// colour fills, 12 dimensions, tags and text, 13 view templates and
 /// filters, 14 sheets, 15 families made of parts, 16 stairs, railings and
 /// curtain walls, 17 imported drawings, 18 phases, design
-/// options, groups and assemblies, 19 structure, and 20
-/// building services. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 20;
+/// options, groups and assemblies, 19 structure, 20 building services, and 21
+/// sites and worksharing. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 21;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -43,6 +43,8 @@ struct Saved<'a> {
     version: u32,
     next_id: u64,
     default_wall_type: ElementId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sharing: Option<&'a crate::Sharing>,
     records: Vec<(ElementId, &'a Record)>,
 }
 
@@ -50,6 +52,8 @@ struct Saved<'a> {
 struct Opened {
     next_id: u64,
     default_wall_type: ElementId,
+    #[serde(default)]
+    sharing: Option<crate::Sharing>,
     records: Vec<(ElementId, Record)>,
 }
 
@@ -65,6 +69,7 @@ impl Document {
             version: FORMAT_VERSION,
             next_id: self.next_id,
             default_wall_type: self.wall_type,
+            sharing: self.sharing.as_ref(),
             records: self.iter().collect(),
         };
         serde_json::to_string(&saved).expect("records are always valid JSON")
@@ -101,8 +106,7 @@ impl Document {
             formulas.extend(formula.map(|f| (id, f.text)));
             doc.put(id, Arc::new(record));
         }
-        let highest = doc.records.keys().last().map_or(0, |id| id.0);
-        if doc.records.len() != count || opened.next_id <= highest {
+        if doc.records.len() != count {
             return bad("element numbers are repeated or out of range");
         }
         // Leaves room to number new elements for ever.
@@ -110,6 +114,10 @@ impl Document {
             return bad("element numbers are out of range");
         }
         doc.next_id = opened.next_id;
+        doc.sharing = opened.sharing;
+        if !doc.has_free_numbers() {
+            return bad("element numbers are repeated or out of range");
+        }
         doc.wall_type = opened.default_wall_type;
 
         doc.add_missing_styles();
@@ -183,6 +191,9 @@ impl Document {
             Category::Pipes,
             Category::CableTrays,
             Category::Conduits,
+            Category::Topography,
+            Category::PropertyLines,
+            Category::PathsOfTravel,
         ] {
             if self.types_of(only(category)?).is_empty() {
                 return bad("its built-in types are missing");
@@ -199,7 +210,7 @@ impl Document {
     }
 
     /// Checks each record by itself, and that everything it refers to is there.
-    fn check_records(&self) -> Result<()> {
+    pub(crate) fn check_records(&self) -> Result<()> {
         let mut names = BTreeSet::new();
         let mut unique = |scope: String, name: &str| {
             check_name(name)?;
@@ -286,6 +297,7 @@ impl Document {
                             "element {id} has phases or options that make no sense"
                         ));
                     }
+                    i.workset.map_or(Ok(()), |w| self.workset(w).map(|_| ()))?;
                     let fits = match &i.shape {
                         Shape::Level(level) => {
                             unique("level".into(), &level.name)?;
@@ -387,6 +399,11 @@ impl Document {
                             self.level(run.level)?;
                             self.system(run.system)?;
                             kind.run.is_some()
+                        }
+                        Shape::Site(site) => {
+                            site.check()?;
+                            self.level(site.level())?;
+                            self.category(i.type_id)? == site.category()
                         }
                         Shape::Structural(structural) => {
                             self.check_structural_record(structural)?;
@@ -512,6 +529,10 @@ impl Document {
                 Record::System(system) => {
                     system.check()?;
                     unique("system".into(), &system.name)?;
+                }
+                Record::Workset(workset) => {
+                    workset.check()?;
+                    unique("workset".into(), &workset.name)?;
                 }
                 Record::Circuit(circuit) => self.check_circuit(id, circuit)?,
                 Record::Assembly(assembly) => {

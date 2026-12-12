@@ -11,8 +11,8 @@ use paramaxis_core::{
     BuiltIn, Category, DataType, Document, ElementId, LocationLine, RunKind, Value,
 };
 use paramaxis_tools::{
-    ComponentSettings, Direction, HoleSettings, OpeningSettings, RunSettings, Shape, StairSettings,
-    StructureKind, StructureSettings, WallSettings,
+    ComponentSettings, Direction, HoleSettings, OpeningSettings, RunSettings, Shape, SiteTool,
+    StairSettings, StructureKind, StructureSettings, WallSettings,
 };
 
 use crate::library::{self, Entry, LIBRARY};
@@ -464,6 +464,46 @@ pub fn stair_palette<'a>(
     .spacing(6)
     .padding(8)
     .into()
+}
+
+#[derive(Debug, Clone)]
+pub enum SiteMessage {
+    Height(String),
+    Submitted,
+}
+
+pub fn update_site(tool: &mut SiteTool, texts: &mut Texts, message: SiteMessage) {
+    match message {
+        SiteMessage::Submitted => texts.clear(),
+        SiteMessage::Height(typed) => {
+            tool.height = length_of(&typed).unwrap_or(tool.height);
+            texts.insert(Field::Height, typed);
+        }
+    }
+}
+
+/// The Properties palette while drawing ground and the like.
+pub fn site_palette<'a>(tool: &SiteTool, texts: &Texts) -> Element<'a, SiteMessage> {
+    let height = tool.kind.has_height().then(|| {
+        let input = length(Field::Height, tool.height, texts)
+            .id("site height")
+            .on_input(SiteMessage::Height)
+            .on_submit(SiteMessage::Submitted);
+        row![
+            text("Height above level")
+                .size(TEXT_SIZE)
+                .width(FillPortion(5)),
+            container(input).width(FillPortion(6)),
+        ]
+        .spacing(6)
+        .align_y(Center)
+    });
+    let heading = format!("New {}", tool.kind.name().to_lowercase());
+    column![text(heading).size(13).style(text::primary)]
+        .push(height)
+        .spacing(8)
+        .padding(8)
+        .into()
 }
 
 #[derive(Debug, Clone)]

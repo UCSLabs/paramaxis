@@ -191,7 +191,11 @@ pub fn components_on(
         PlanSlab {
             id: c.id,
             category: c.category,
-            loops: parts.into_iter().map(|p| p.outline.clone()).collect(),
+            loops: match doc.terrain_outline(c.id) {
+                // Its contours say the rest.
+                Some(outline) => vec![outline],
+                None => parts.into_iter().map(|p| p.outline.clone()).collect(),
+            },
             ridges: c.symbol.clone(),
         }
     });
@@ -199,8 +203,12 @@ pub fn components_on(
     let shown = shown.filter(|c| !c.category.is_hosted() && !c.loops.is_empty());
     let mut shown: Vec<_> = shown.collect();
     // What is higher up covers what is lower, as a column does its footing.
+    // Everything stands on the ground, however high it rises elsewhere.
     shown.sort_by(|a, b| {
-        let top = |c: &PlanSlab| model.components()[&c.id].extent().1;
+        let top = |c: &PlanSlab| match c.category {
+            Category::Topography => f64::NEG_INFINITY,
+            _ => model.components()[&c.id].extent().1,
+        };
         top(a).total_cmp(&top(b))
     });
     Ok(shown)
@@ -208,7 +216,7 @@ pub fn components_on(
 
 /// Whether something in a plan is solid, and not just seen by its edges.
 fn is_solid(slab: &PlanSlab) -> bool {
-    !slab.category.is_slab() && slab.category != Category::Shafts
+    !slab.category.is_slab() && !matches!(slab.category, Category::Shafts | Category::Topography)
 }
 
 /// A grid line or section mark in a plan.
@@ -245,7 +253,20 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         name: String::new(),
         line,
     });
-    grids.chain(sections).chain(separators).collect()
+    // Those on the land mean nothing among the areas of a scheme.
+    let site = doc.site_lines(level).into_iter();
+    let site = site.filter(|_| scheme.is_none());
+    let site = site.map(|(id, category, line)| PlanLine {
+        id,
+        category,
+        name: String::new(),
+        line,
+    });
+    grids
+        .chain(sections)
+        .chain(separators)
+        .chain(site)
+        .collect()
 }
 
 /// Lines to snap to besides walls: grids, and those of imported drawings near

@@ -508,6 +508,15 @@ impl Chunk {
 
     fn add_component(&mut self, shape: &ComponentShape) {
         let (first, vertex) = (self.triangles.len(), self.vertices.len());
+        // Ground is many triangles, which should not be told apart.
+        let side = |p: Point2, q: Point2| [p.x, p.y, q.x, q.y].map(f64::to_bits);
+        let mut sides = BTreeSet::new();
+        if shape.category == Category::Topography {
+            for outline in shape.prisms.iter().map(|p| &p.outline) {
+                let next = outline.iter().cycle().skip(1);
+                sides.extend(outline.iter().zip(next).map(|(p, q)| side(*p, *q)));
+            }
+        }
         for prism in &shape.prisms {
             let material = Material::Plain(prism.color);
             let points = &prism.outline;
@@ -525,6 +534,9 @@ impl Chunk {
             }
             for (i, p) in points.iter().enumerate() {
                 let q = points[(i + 1) % points.len()];
+                if sides.contains(&side(q, *p)) {
+                    continue;
+                }
                 let [a, b] = [*p, q].map(|p| self.point(p, prism.low + prism.rise_at(p)));
                 let [c, d] = [q, *p].map(|p| self.point(p, prism.high + prism.rise_at(p)));
                 // Outlines run anticlockwise, so outwards is to the right.

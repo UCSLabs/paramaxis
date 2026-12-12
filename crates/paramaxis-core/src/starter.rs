@@ -122,4 +122,7 @@ library! {
     "Light Switch", "switch";
     "Downlight", "downlight";
     "Linear Light", "linear-light";
+    "Tree", "tree";
+    "Parking Space", "parking-space";
+    "Garden Bench", "bench";
 }

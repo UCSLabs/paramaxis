@@ -85,6 +85,12 @@ impl<'a> Transaction<'a> {
                 });
             }
         }
+        self.doc.check_ownership(&changes)?;
+        if !self.doc.has_free_numbers() {
+            return Err(Error::InUse(
+                "every number for new elements, until this copy is synchronised".into(),
+            ));
+        }
         self.doc.validate(&changes)?;
         self.before.clear();
         if !changes.is_empty() {
@@ -312,6 +318,10 @@ impl<'a> Transaction<'a> {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::System(_)))?;
                 system.name = name.into();
             }
+            Record::Workset(workset) => {
+                self.check_unique(name, Some(id), |r| matches!(r, Record::Workset(_)))?;
+                workset.name = name.into();
+            }
             Record::OptionSet(set) => {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::OptionSet(_)))?;
                 set.name = name.into();
@@ -470,12 +480,17 @@ impl<'a> Transaction<'a> {
             true => (self.working_phase(), self.active_option()),
             false => (None, None),
         };
+        let workset = match crate::sharing::is_shared(&shape) {
+            true => self.working_workset(),
+            false => None,
+        };
         self.add(Record::Instance(Instance {
             type_id,
             shape,
             created,
             demolished: None,
             option,
+            workset,
             values,
         }))
     }
@@ -1314,6 +1329,9 @@ impl<'a> Transaction<'a> {
             return Ok(());
         }
         if self.run(target).is_ok() && self.set_run_value(target, b, &value)? {
+            return Ok(());
+        }
+        if self.site(target).is_ok() && self.set_site_value(target, b, &value)? {
             return Ok(());
         }
         if let Some(kind) = self.structural_type(target) {

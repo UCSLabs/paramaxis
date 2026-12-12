@@ -240,7 +240,8 @@ pub(crate) fn is_phased(shape: &Shape) -> bool {
         | Shape::Stair(_)
         | Shape::Structural(_)
         | Shape::Run(_)
-        | Shape::Railing(_) => true,
+        | Shape::Railing(_)
+        | Shape::Site(crate::site::Site::Terrain(_)) => true,
         Shape::Room(room) => room.scheme.is_none(),
         _ => false,
     }

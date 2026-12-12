@@ -133,6 +133,9 @@ pub(crate) struct Instance {
     /// The design option it is part of, if not of the main model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub option: Option<ElementId>,
+    /// The part of a shared project it is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workset: Option<ElementId>,
     #[serde(with = "pairs", default, skip_serializing_if = "Values::is_empty")]
     pub values: Values,
 }
@@ -157,6 +160,7 @@ pub(crate) enum Shape {
     Import(crate::import::Import),
     Structural(crate::structure::Structural),
     Run(crate::services::Run),
+    Site(crate::site::Site),
 }
 
 /// Distances between parallel things, in a string.
@@ -445,6 +449,7 @@ pub(crate) enum Record {
     Assembly(crate::Assembly),
     System(crate::ServiceSystem),
     Circuit(crate::Circuit),
+    Workset(crate::Workset),
 }
 
 impl Record {

@@ -1,0 +1,270 @@
+mod common;
+
+use std::collections::BTreeSet;
+
+use common::{Project, project};
+use paramaxis_core::*;
+
+fn at(x: f64, y: f64) -> Point2 {
+    Point2::new(x, y)
+}
+
+fn square(x: f64, y: f64, size: f64) -> Loop {
+    vec![
+        at(x, y),
+        at(x + size, y),
+        at(x + size, y + size),
+        at(x, y + size),
+    ]
+}
+
+/// Ground 20 m square that rises evenly from 0 in the west to `rise` in the east.
+fn slope(p: &mut Project, rise: f64) -> ElementId {
+    let (level, outline) = (p.l1, square(0.0, 0.0, 20_000.0));
+    let spots = outline.iter().map(|c| (*c, c.x / 20_000.0 * rise));
+    // Along the edges too, which are otherwise only guessed.
+    let sides = (1..20).flat_map(|i| {
+        let x = f64::from(i) * 1000.0;
+        [0.0, 20_000.0].map(|y| (at(x, y), x / 20_000.0 * rise))
+    });
+    let ends = (1..20).flat_map(|i| {
+        let y = f64::from(i) * 1000.0;
+        [(at(0.0, y), 0.0), (at(20_000.0, y), rise)]
+    });
+    let spots = spots.chain(sides).chain(ends).collect();
+    p.doc
+        .transact("Ground", |t| t.create_terrain(level, outline, spots))
+        .unwrap()
+}
+
+fn wall(p: &mut Project, from: Point2, to: Point2) -> ElementId {
+    let mut placement = p.placement(WallExtent::Up(3000.0));
+    placement.line = Line2::new(from, to);
+    p.wall(&placement)
+}
+
+#[test]
+fn ground_follows_its_heights() {
+    let mut p = project();
+    let ground = slope(&mut p, 2000.0);
+    for (x, y) in [(5000.0, 7000.0), (12_345.0, 3210.0), (19_000.0, 19_000.0)] {
+        let height = p.doc.ground_at(ground, at(x, y)).unwrap();
+        assert!((height - x / 10.0).abs() < 1.0, "{height} at {x}");
+    }
+    assert_eq!(p.doc.ground_at(ground, at(-1.0, 0.0)), None);
+    let model = BuildingModel::new(&p.doc);
+    let shape = &model.components()[&ground];
+    // Every triangle is a slope with the same top as its neighbours.
+    for prism in &shape.prisms {
+        for corner in &prism.outline {
+            let top = prism.high + prism.rise_at(*corner);
+            assert!((top - corner.x / 10.0).abs() < 1e-3, "{top} {corner:?}");
+        }
+    }
+    // Contours each half metre run north to south, 5 m apart.
+    let lines = &shape.symbol;
+    assert!(!lines.is_empty());
+    for line in lines {
+        assert!((line.start.x - line.end.x).abs() < 1.0, "{line:?}");
+        let across = line.start.x / 5000.0;
+        assert!((across - across.round()).abs() < 1e-3, "{line:?}");
+    }
+    let total: f64 = lines.iter().map(|l| l.length()).sum();
+    assert!(total >= 60_000.0 - 1.0, "{total}");
+}
+
+#[test]
+fn raising_ground_takes_filling() {
+    let mut p = project();
+    let old = slope(&mut p, 0.0);
+    let new = slope(&mut p, 1000.0);
+    let cubic = 1e9;
+    let (cut, fill) = p.doc.cut_and_fill(old, new).unwrap();
+    assert!(
+        cut.abs() < 1e-3 && (fill / cubic - 200.0).abs() < 1.0,
+        "{fill}"
+    );
+    let (cut, fill) = p.doc.cut_and_fill(new, old).unwrap();
+    assert!(
+        fill.abs() < 1e-3 && (cut / cubic - 200.0).abs() < 1.0,
+        "{cut}"
+    );
+    let l1 = p.l1;
+    assert!(p.doc.cut_and_fill(old, l1).is_err());
+}
+
+#[test]
+fn spots_replace_each_other_and_move_with_the_ground() {
+    let mut p = project();
+    let ground = slope(&mut p, 0.0);
+    let spot = at(10_000.0, 10_000.0);
+    for height in [500.0, 800.0] {
+        p.doc
+            .transact("Spot", |t| t.set_spot(ground, spot, height))
+            .unwrap();
+        assert!((p.doc.ground_at(ground, spot).unwrap() - height).abs() < 1e-6);
+    }
+    let ids = BTreeSet::from([ground]);
+    p.doc
+        .transact("Move", |t| {
+            t.transform(&ids, &Transform::translation(5000.0, 0.0))
+        })
+        .unwrap();
+    let height = p.doc.ground_at(ground, at(15_000.0, 10_000.0)).unwrap();
+    assert!((height - 800.0).abs() < 1e-6);
+    p.doc
+        .transact("Offset", |t| {
+            t.set_parameter(ground, BuiltIn::HeightOffset, Value::Length(-300.0))
+        })
+        .unwrap();
+    let height = p.doc.ground_at(ground, at(15_000.0, 10_000.0)).unwrap();
+    assert!((height - 500.0).abs() < 1e-6);
+    assert_eq!(p.value(ground, BuiltIn::Area), Value::Area(4e8));
+    let bad = p.doc.transact("Bad", |t| {
+        t.set_parameter(ground, BuiltIn::ContourInterval, Value::Length(0.0))
+    });
+    assert!(bad.is_err());
+}
+
+#[test]
+fn land_is_drawn_from_its_deeds() {
+    let sides = read_bearings("30 @ 90\n20, 180°; 30 270\n20 0", 1000.0).unwrap();
+    let (outline, gap) = boundary_from_bearings(at(0.0, 0.0), &sides).unwrap();
+    assert!(gap < 1e-6 && outline.len() == 4, "{gap} {outline:?}");
+    let mut p = project();
+    let level = p.l1;
+    let line = p
+        .doc
+        .transact("Land", |t| t.create_property_line(level, outline))
+        .unwrap();
+    match p.value(line, BuiltIn::Area) {
+        Value::Area(area) => assert!((area - 6e8).abs() < 1.0),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(p.doc.site_lines(level).len(), 4);
+    // One side short: the rest is closed, and the gap is known.
+    let sides = read_bearings("30 90; 20 180; 30 270", 1000.0).unwrap();
+    let (outline, gap) = boundary_from_bearings(at(0.0, 0.0), &sides).unwrap();
+    assert!((gap - 20_000.0).abs() < 1e-6 && outline.len() == 4);
+    assert!(read_bearings("thirty 90", 1.0).is_err());
+    assert!(read_bearings("30", 1.0).is_err());
+}
+
+#[test]
+fn the_way_goes_through_the_door() {
+    let mut p = project();
+    let l1 = p.l1;
+    wall(&mut p, at(0.0, 0.0), at(10_000.0, 0.0));
+    wall(&mut p, at(10_000.0, 0.0), at(10_000.0, 8000.0));
+    wall(&mut p, at(10_000.0, 8000.0), at(0.0, 8000.0));
+    wall(&mut p, at(0.0, 8000.0), at(0.0, 0.0));
+    let middle = wall(&mut p, at(5000.0, 0.0), at(5000.0, 8000.0));
+    let ends = [at(2000.0, 1000.0), at(8000.0, 1000.0)];
+    let model = BuildingModel::new(&p.doc);
+    assert_eq!(p.doc.way_between(&model, l1, ends), None);
+
+    p.doc
+        .transact("Door", |t| {
+            starter::load_families(t, Category::Doors)?;
+            let kind = t.types_in(Category::Doors)[0];
+            let placement = OpeningPlacement {
+                type_id: kind,
+                host: middle,
+                level: l1,
+                along: 6000.0,
+                sill: 0.0,
+                opens_out: true,
+                hinge_far: false,
+            };
+            t.place_opening(&placement)
+        })
+        .unwrap();
+    let model = BuildingModel::new(&p.doc);
+    let way = p.doc.way_between(&model, l1, ends).unwrap();
+    assert_eq!((way[0], way[way.len() - 1]), (ends[0], ends[1]));
+    let length: f64 = way
+        .windows(2)
+        .map(|w| Line2::new(w[0], w[1]).length())
+        .sum();
+    // To the door and back, as the crow flies, is 11.66 m.
+    assert!((11_600.0..12_700.0).contains(&length), "{length} {way:?}");
+    let path = p
+        .doc
+        .transact("Path", |t| t.create_travel(l1, way))
+        .unwrap();
+    match p.value(path, BuiltIn::WalkingTime) {
+        Value::Number(seconds) => assert!((8.5..9.5).contains(&seconds), "{seconds}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn clashes_are_found_once_and_joins_are_not_clashes() {
+    let mut p = project();
+    let l1 = p.l1;
+    let a = wall(&mut p, at(0.0, 0.0), at(6000.0, 0.0));
+    wall(&mut p, at(6000.0, 0.0), at(6000.0, 6000.0));
+    let duct = |p: &mut Project, y: [f64; 2], z: [f64; 2]| {
+        let kind = p.doc.types_in(Category::Ducts)[0];
+        let system = p.doc.systems()[0];
+        let ends = [(at(3000.0, y[0]), z[0]), (at(3000.0, y[1]), z[1])];
+        p.doc
+            .transact("Duct", |t| {
+                t.create_run(kind, l1, system, ends, [400.0, 250.0])
+            })
+            .unwrap()
+    };
+    let through = duct(&mut p, [-2000.0, 2000.0], [2000.0, 2000.0]);
+    // Over the top of the wall, and up to its face.
+    duct(&mut p, [-2000.0, 2000.0], [3500.0, 3500.0]);
+    duct(&mut p, [100.0, 2000.0], [1000.0, 1000.0]);
+    let walls = BTreeSet::from([Category::Walls]);
+    let ducts = BTreeSet::from([Category::Ducts, Category::Walls]);
+    let model = BuildingModel::new(&p.doc);
+    let found = model.clashes(&p.doc, &walls, &ducts);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].pair, [a, through]);
+    // 400 by 250 through a wall 200 thick.
+    assert!((found[0].volume - 400.0 * 250.0 * 200.0).abs() < 1.0);
+    assert!((found[0].elevation - 2000.0).abs() < 1.0);
+    // One that slopes over the wall passes through only where it is.
+    let mut p = project();
+    wall(&mut p, at(0.0, 0.0), at(6000.0, 0.0));
+    let l1 = p.l1;
+    let kind = p.doc.types_in(Category::Ducts)[0];
+    let system = p.doc.systems()[0];
+    let ends = [(at(3000.0, -100.0), 3300.0), (at(3000.0, 9000.0), 300.0)];
+    p.doc
+        .transact("Duct", |t| {
+            t.create_run(kind, l1, system, ends, [200.0, 200.0])
+        })
+        .unwrap();
+    let model = BuildingModel::new(&p.doc);
+    assert_eq!(model.clashes(&p.doc, &walls, &ducts), vec![]);
+}
+
+#[test]
+fn runs_that_lead_nowhere_are_faults() {
+    let mut p = project();
+    let l1 = p.l1;
+    let kind = p.doc.types_in(Category::Ducts)[0];
+    let system = p.doc.systems()[0];
+    let mut run = |a: (f64, f64), b: (f64, f64)| {
+        let ends = [(at(a.0, a.1), 2700.0), (at(b.0, b.1), 2700.0)];
+        p.doc
+            .transact("Duct", |t| {
+                t.create_run(kind, l1, system, ends, [400.0, 250.0])
+            })
+            .unwrap()
+    };
+    let first = run((0.0, 0.0), (4000.0, 0.0));
+    let second = run((4000.0, 0.0), (4000.0, 4000.0));
+    let alone = run((0.0, 9000.0), (4000.0, 9000.0));
+    let model = BuildingModel::new(&p.doc);
+    let faults = p.doc.faults(&model);
+    let of = |id| faults.iter().find(|f| f.element == id).unwrap();
+    assert_eq!(faults.len(), 3, "{faults:?}");
+    assert!(of(first).problem.starts_with("one end"));
+    assert!(of(second).problem.starts_with("one end"));
+    assert!(of(alone).problem.starts_with("neither"));
+}

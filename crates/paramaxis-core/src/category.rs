@@ -101,6 +101,12 @@ categories! {
     RoomSeparation, "Room Separation", Model, true, false, [];
     Areas, "Areas", Model, true, false, ["Interior Fill"];
     AreaBoundaries, "Area Boundaries", Model, true, false, [];
+    Topography, "Topography", Model, true, true, [];
+    PropertyLines, "Property Lines", Model, true, false, [];
+    PathsOfTravel, "Paths of Travel", Annotation, true, false, [];
+    Site, "Site", Model, false, false, [];
+    Planting, "Planting", Model, false, false, [];
+    Parking, "Parking", Model, false, false, [];
     GenericModels, "Generic Models", Model, false, true, ["Hidden Lines"];
     Levels, "Levels", Annotation, true, false, [];
     Grids, "Grids", Annotation, true, false, [];

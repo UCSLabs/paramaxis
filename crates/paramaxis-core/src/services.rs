@@ -719,6 +719,25 @@ impl Document {
         found
     }
 
+    /// Runs with ends that meet nothing, and how many of them do.
+    pub(crate) fn loose_ends(&self, model: &BuildingModel) -> Vec<(ElementId, usize)> {
+        let network = Network::new(self, |id| model.includes(self, id));
+        let equipment: Vec<_> = model
+            .components()
+            .values()
+            .filter(|c| c.category.is_equipment())
+            .collect();
+        let loose = network.spots.iter().map(|(id, spots)| {
+            let ends = spots.iter().enumerate().filter(|(end, spot)| {
+                let (ends, through) = network.meeting(*id, *end);
+                let alone = ends.iter().all(|(other, _)| other == id) && through.is_empty();
+                alone && !equipment.iter().any(|c| Self::touches(c, **spot))
+            });
+            (*id, ends.count())
+        });
+        loose.filter(|(_, count)| *count > 0).collect()
+    }
+
     /// Every circuit, by panel and then number.
     pub fn circuits(&self) -> Vec<(ElementId, &Circuit)> {
         let circuits = self.others().filter_map(|(id, r)| match r {

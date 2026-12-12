@@ -1035,6 +1035,7 @@ impl BuildingModel {
                     || doc.group(*id).is_ok()
                     || doc.assembly(*id).is_ok()
                     || doc.circuit(*id).is_ok()
+                    || doc.workset(*id).is_ok()
                     || doc
                         .instance(*id)
                         .is_ok_and(|i| !matches!(i.shape, crate::model::Shape::Level(_)))
@@ -1236,7 +1237,7 @@ impl BuildingModel {
                 self.supports = doc.supported().collect();
                 let placed = doc.instances().filter(|(_, i)| {
                     use crate::model::Shape::{
-                        Component, Opening, Railing, Run, Stair, Structural, Wall,
+                        Component, Opening, Railing, Run, Site, Stair, Structural, Wall,
                     };
                     matches!(
                         i.shape,
@@ -1246,6 +1247,7 @@ impl BuildingModel {
                             | Stair(_)
                             | Structural(_)
                             | Run(_)
+                            | Site(_)
                             | Wall(_)
                     )
                 });

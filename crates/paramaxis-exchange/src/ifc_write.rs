@@ -828,6 +828,8 @@ impl Export<'_> {
             Category::ElectricalFixtures => ("IFCOUTLET", ",.NOTDEFINED."),
             Category::PlumbingFixtures => ("IFCSANITARYTERMINAL", ",.NOTDEFINED."),
             Category::LightingFixtures => ("IFCLIGHTFIXTURE", ",.NOTDEFINED."),
+            Category::Topography => ("IFCGEOGRAPHICELEMENT", ",.TERRAIN."),
+            Category::Planting => ("IFCGEOGRAPHICELEMENT", ",.NOTDEFINED."),
             _ => ("IFCBUILDINGELEMENTPROXY", ",.NOTDEFINED."),
         };
         let low = prisms.iter().map(|p| p.extent().0);

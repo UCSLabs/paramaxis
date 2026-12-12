@@ -213,6 +213,9 @@ built_ins! {
     Slope, "Slope (%)", Number, Dimensions, Instance;
     Flow, "Flow (L/s)", Number, Dimensions, Instance;
     Velocity, "Velocity (m/s)", Number, Dimensions, Instance;
+    GroundDepth, "Depth of Ground", Length, Construction, Instance;
+    ContourInterval, "Contour Interval", Length, Graphics, Instance;
+    WalkingTime, "Walking Time (s)", Number, Dimensions, Instance;
     PlanLength, "Plan Length", Length, Construction, Type;
     Diameter, "Diameter", Length, Construction, Type;
     WebThickness, "Web Thickness", Length, Construction, Type;

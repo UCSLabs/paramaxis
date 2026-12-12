@@ -16,6 +16,9 @@ use crate::sheet;
 #[derive(Debug, Clone)]
 pub enum Message {
     ImportCad,
+    /// Makes ground from a list of places and heights.
+    ImportSurvey,
+    Surveyed(Result<Option<String>, String>),
     /// A drawing was read. `None` if the user changed their mind.
     Read(Result<Option<CadDrawing>, String>),
     /// The whole model.
@@ -148,7 +151,23 @@ impl App {
                 };
                 return Task::perform(read, |r| AppMessage::Exchange(Message::Read(r)));
             }
-            Message::Read(Ok(None)) => {}
+            Message::ImportSurvey => {
+                let dialog =
+                    rfd::AsyncFileDialog::new().add_filter("Survey", &["csv", "txt", "xyz"]);
+                let read = async move {
+                    let Some(file) = dialog.pick_file().await else {
+                        return Ok(None);
+                    };
+                    let text = std::fs::read(file.path()).map_err(|e| e.to_string())?;
+                    Ok(Some(String::from_utf8_lossy(&text).into_owned()))
+                };
+                return Task::perform(read, |r| AppMessage::Exchange(Message::Surveyed(r)));
+            }
+            Message::Surveyed(Ok(Some(text))) => self.place_survey(&text),
+            Message::Surveyed(Err(problem)) => {
+                self.notice = Some(format!("Not imported: {problem}"));
+            }
+            Message::Read(Ok(None)) | Message::Surveyed(Ok(None)) => {}
             Message::Read(Err(problem)) => {
                 self.notice = Some(format!("Not imported: {problem}"));
             }

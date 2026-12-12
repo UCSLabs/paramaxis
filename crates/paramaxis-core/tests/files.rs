@@ -201,6 +201,13 @@ fn everything() -> (Project, ElementId) {
                 place("Socket Outlet", 9.0)?,
             );
             t.create_circuit(board, &[socket].into(), 32.0)?;
+            let land = [(0.0, 0.0), (9000.0, 0.1 + 0.2), (9000.0, 9000.0)];
+            let land = land.map(|(x, y)| corner(x, y - 90_000.0)).to_vec();
+            t.create_property_line(l1, land.clone())?;
+            t.create_travel(l1, land.clone())?;
+            let spots = vec![(corner(5000.0, -88_000.0), 1.0 / 3.0)];
+            let ground = t.create_terrain(l1, land, spots)?;
+            t.set_parameter(ground, BuiltIn::ContourInterval, Value::Length(250.0))?;
             let sets = t.create_option_set("Desk")?;
             let other = t.create_option(sets)?;
             t.assign_option(&[stool].into(), Some(other))?;
@@ -293,6 +300,8 @@ fn everything() -> (Project, ElementId) {
             t.set_global_value(bay, Value::Length(7000.0))
         })
         .unwrap();
+    p.doc.share().unwrap();
+    p.doc = p.doc.make_local("Ann", "central.paramaxis").unwrap();
     (p, wall)
 }
 
@@ -544,12 +553,19 @@ fn files_saved_by_format_19_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_20_still_open() {
+    let doc = Document::from_file(include_str!("data/format-20.paramaxis")).unwrap();
+    assert!(doc.system_family(Category::Topography).is_some());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_20_still_open() {
-    assert_eq!(FORMAT_VERSION, 20);
-    let text = include_str!("data/format-20.paramaxis");
+fn files_saved_by_format_21_still_open() {
+    assert_eq!(FORMAT_VERSION, 21);
+    let text = include_str!("data/format-21.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -37,6 +37,12 @@ fn combine(a: &[Loop], b: &[Loop], rule: OverlayRule) -> Vec<Vec<Loop>> {
         .collect()
 }
 
+/// Every edge of what two sets of loops have in common, holes included.
+pub(crate) fn common(a: &[Loop], b: &[Loop]) -> Vec<Loop> {
+    let shapes = combine(a, b, OverlayRule::Intersect);
+    shapes.into_iter().flatten().collect()
+}
+
 /// The outer edges of shapes merged together, without any corners too close to
 /// tell apart.
 pub(crate) fn outsides(shapes: impl Iterator<Item = Loop>) -> Vec<Loop> {

@@ -1,0 +1,114 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Parking Space",
+ "category": "Parking",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 2400.0
+   }
+  },
+  {
+   "name": "Length of Bay",
+   "kind": "Length",
+   "default": {
+    "Length": 4800.0
+   }
+  },
+  {
+   "name": "Line",
+   "kind": "Length",
+   "default": {
+    "Length": 100.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Left",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-Length of Bay/2",
+      "0"
+     ],
+     "to": [
+      "-Width/2 + Line",
+      "Length of Bay/2",
+      "5"
+     ]
+    }
+   },
+   "color": {
+    "r": 245,
+    "g": 245,
+    "b": 245
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Right",
+   "shape": {
+    "Box": {
+     "from": [
+      "Width/2 - Line",
+      "-Length of Bay/2",
+      "0"
+     ],
+     "to": [
+      "Width/2",
+      "Length of Bay/2",
+      "5"
+     ]
+    }
+   },
+   "color": {
+    "r": 245,
+    "g": 245,
+    "b": 245
+   },
+   "in_plan": true
+  },
+  {
+   "name": "End",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2 + Line",
+      "Length of Bay/2 - Line",
+      "0"
+     ],
+     "to": [
+      "Width/2 - Line",
+      "Length of Bay/2",
+      "5"
+     ]
+    }
+   },
+   "color": {
+    "r": 245,
+    "g": 245,
+    "b": 245
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "2400 \u00d7 4800 mm",
+   "values": {}
+  },
+  {
+   "name": "3600 \u00d7 4800 mm, accessible",
+   "values": {
+    "Width": {
+     "Length": 3600.0
+    }
+   }
+  }
+ ]
+}
