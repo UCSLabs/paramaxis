@@ -1498,7 +1498,7 @@ fn draw_parts(frame: &mut Frame, shape: &ComponentShape, view: Transform) {
 fn solid_fill(category: Category) -> Option<Color> {
     match category {
         Category::Columns | Category::StructuralColumns => Some(CUT_FILL),
-        Category::Shafts | Category::Topography => None,
+        Category::Shafts | Category::Topography | Category::Mass => None,
         _ if category.is_slab() || category.is_run() => None,
         _ => Some(SHEET),
     }

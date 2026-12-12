@@ -25,9 +25,9 @@ use crate::{
 /// colour fills, 12 dimensions, tags and text, 13 view templates and
 /// filters, 14 sheets, 15 families made of parts, 16 stairs, railings and
 /// curtain walls, 17 imported drawings, 18 phases, design
-/// options, groups and assemblies, 19 structure, 20 building services, and 21
-/// sites and worksharing. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 21;
+/// options, groups and assemblies, 19 structure, 20 building services, 21
+/// sites and worksharing, and 22 masses and dug ground. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 22;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -194,6 +194,7 @@ impl Document {
             Category::Topography,
             Category::PropertyLines,
             Category::PathsOfTravel,
+            Category::Mass,
         ] {
             if self.types_of(only(category)?).is_empty() {
                 return bad("its built-in types are missing");

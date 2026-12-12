@@ -12,6 +12,8 @@ pub enum SiteKind {
     Ground,
     /// The height of some ground at a place.
     Spot,
+    /// A plain block to make a building from.
+    Mass,
     Property,
     /// The shortest walk between two places.
     Travel,
@@ -22,6 +24,7 @@ impl SiteKind {
         match self {
             Self::Ground => "Ground",
             Self::Spot => "Spot height",
+            Self::Mass => "Mass",
             Self::Property => "Property line",
             Self::Travel => "Path of travel",
         }
@@ -30,6 +33,7 @@ impl SiteKind {
     pub fn category(self) -> Category {
         match self {
             Self::Ground | Self::Spot => Category::Topography,
+            Self::Mass => Category::Mass,
             Self::Property => Category::PropertyLines,
             Self::Travel => Category::PathsOfTravel,
         }
@@ -37,14 +41,14 @@ impl SiteKind {
 
     /// Whether what it makes goes by a height that the user sets.
     pub fn has_height(self) -> bool {
-        matches!(self, Self::Ground | Self::Spot)
+        matches!(self, Self::Ground | Self::Spot | Self::Mass)
     }
 }
 
 #[derive(Debug)]
 pub struct SiteTool {
     pub kind: SiteKind,
-    /// Above the level, for ground and heights.
+    /// Above the level, for ground and heights, or of a mass.
     pub height: f64,
     level: Option<ElementId>,
     points: Vec<Point2>,
@@ -57,10 +61,10 @@ impl SiteTool {
         Self {
             kind,
             // Just under the floors of a building on the same level.
-            height: if kind == SiteKind::Ground {
-                -150.0
-            } else {
-                0.0
+            height: match kind {
+                SiteKind::Ground => -150.0,
+                SiteKind::Mass => 9000.0,
+                _ => 0.0,
             },
             level: None,
             points: vec![],
@@ -169,7 +173,7 @@ impl SiteTool {
 
     /// Closes the shape.
     pub fn finish(&mut self, doc: &mut Document) -> Result<Option<ElementId>> {
-        let closed = matches!(self.kind, SiteKind::Ground | SiteKind::Property);
+        let closed = !matches!(self.kind, SiteKind::Spot | SiteKind::Travel);
         let Some(level) = self.level.filter(|_| closed && self.points.len() > 2) else {
             return Ok(None);
         };
@@ -177,6 +181,7 @@ impl SiteTool {
         self.escape();
         let made = doc.transact(self.kind.name(), |t| match self.kind {
             SiteKind::Property => t.create_property_line(level, outline),
+            SiteKind::Mass => t.create_mass(level, outline, self.height),
             _ => {
                 let spots = outline.iter().map(|p| (*p, self.height)).collect();
                 t.create_terrain(level, outline, spots)

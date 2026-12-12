@@ -208,6 +208,9 @@ fn everything() -> (Project, ElementId) {
             let spots = vec![(corner(5000.0, -88_000.0), 1.0 / 3.0)];
             let ground = t.create_terrain(l1, land, spots)?;
             t.set_parameter(ground, BuiltIn::ContourInterval, Value::Length(250.0))?;
+            let block = [(0.0, 0.0), (100.1, 0.0), (0.0, 0.1 + 99.0)];
+            let block = block.map(|(x, y)| corner(x, y - 120_000.0)).to_vec();
+            t.create_mass(l1, block, 1000.0 / 3.0)?;
             let sets = t.create_option_set("Desk")?;
             let other = t.create_option(sets)?;
             t.assign_option(&[stool].into(), Some(other))?;
@@ -560,12 +563,19 @@ fn files_saved_by_format_20_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_21_still_open() {
+    let doc = Document::from_file(include_str!("data/format-21.paramaxis")).unwrap();
+    assert!(doc.user() == Some("Ann"));
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_21_still_open() {
-    assert_eq!(FORMAT_VERSION, 21);
-    let text = include_str!("data/format-21.paramaxis");
+fn files_saved_by_format_22_still_open() {
+    assert_eq!(FORMAT_VERSION, 22);
+    let text = include_str!("data/format-22.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

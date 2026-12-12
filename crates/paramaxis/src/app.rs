@@ -166,6 +166,10 @@ pub enum Command {
     Site(SiteKind),
     /// Compares two pieces of ground.
     CutAndFill,
+    /// Makes floors, roofs or walls from the masses selected.
+    FromMass(Category),
+    /// Shows or hides every mass.
+    ShowMasses,
     /// Opens the dialogs for checks and worksharing.
     Review(review::Page),
     /// Feeds the devices selected from the panel selected with them.
@@ -1533,6 +1537,11 @@ impl App {
                 self.expect_plan();
             }
             Command::CutAndFill => self.cut_and_fill(),
+            Command::FromMass(category) => self.build_from_mass(category),
+            Command::ShowMasses => {
+                self.doc.hide_masses(!self.doc.masses_hidden());
+                self.model_changed();
+            }
             Command::Review(page) => self.open_review(page),
             Command::Circuit => self.make_circuit(),
             Command::Connected => {
@@ -2167,6 +2176,7 @@ impl App {
                 self.run(Command::Structure(kind));
             }
             Category::Topography => self.run(Command::Site(SiteKind::Ground)),
+            Category::Mass => self.run(Command::Site(SiteKind::Mass)),
             Category::PropertyLines => self.run(Command::Site(SiteKind::Property)),
             Category::PathsOfTravel => self.run(Command::Site(SiteKind::Travel)),
             Category::Grids => self.run(Command::Line(LineKind::Grid)),
@@ -2988,6 +2998,43 @@ impl App {
         }
     }
 
+    /// Makes part of a building from every mass selected.
+    fn build_from_mass(&mut self, category: Category) {
+        let selected = self.view.selected.iter().copied();
+        let is_mass = |id: &ElementId| self.doc.category(*id) == Ok(Category::Mass);
+        let masses: Vec<_> = selected.filter(is_mass).collect();
+        if masses.is_empty() {
+            self.notice = Some("Select a mass first.".into());
+            return;
+        }
+        // The type last used for each, or the first there is.
+        let saved = match category {
+            Category::Walls => Some(self.settings.wall_type),
+            _ => self.sketch_settings.get(&category).map(|s| s.type_id),
+        };
+        let types = self.doc.types_in(category);
+        let saved = saved.filter(|t| types.contains(t));
+        let Some(kind) = saved.or(types.first().copied()) else {
+            return;
+        };
+        let mut made = 0;
+        self.change("From Mass", |t| {
+            for mass in masses {
+                made += match category {
+                    Category::Walls => t.walls_from_mass(mass, kind)?.len(),
+                    _ => t.slabs_from_mass(mass, kind)?.len(),
+                };
+            }
+            Ok(())
+        });
+        if self.notice.is_none() {
+            let name = category.name().to_lowercase();
+            self.notice = Some(format!(
+                "Made {made} {name}. Hide masses to see them alone."
+            ));
+        }
+    }
+
     /// Feeds the devices selected from the one panel selected with them.
     fn make_circuit(&mut self) {
         let selected = self.view.selected.clone();
@@ -3472,6 +3519,11 @@ impl App {
                         let command = Command::Site(kind);
                         tool(label, active, Some(Message::Run(command))).into()
                     };
+                    let any = !self.view.selected.is_empty();
+                    let from_mass = |label, category| {
+                        let command = Command::FromMass(category);
+                        tool(label, false, any.then_some(Message::Run(command))).into()
+                    };
                     let survey = Message::Exchange(exchange::Message::ImportSurvey);
                     let bearings = Command::Review(review::Page::Bearings);
                     let two = self.view.selected.len() == 2;
@@ -3481,6 +3533,20 @@ impl App {
                         draw("Spot height", SiteKind::Spot),
                         tool("Ground from survey…", false, Some(survey)).into(),
                         tool("Cut and fill", false, compare).into(),
+                        draw("Mass", SiteKind::Mass),
+                        from_mass("Floors from mass", Category::Floors),
+                        from_mass("Roof", Category::Roofs),
+                        from_mass("Walls", Category::Walls),
+                        tool(
+                            if self.doc.masses_hidden() {
+                                "Show masses"
+                            } else {
+                                "Hide masses"
+                            },
+                            false,
+                            Some(Message::Run(Command::ShowMasses)),
+                        )
+                        .into(),
                         draw("Property line", SiteKind::Property),
                         tool("From bearings…", false, Some(Message::Run(bearings))).into(),
                         tool(
@@ -5300,6 +5366,38 @@ mod tests {
         let last = *of(&ui, Category::Topography).last().unwrap();
         let near = |p: &paramaxis_core::Point2| p.x <= 30_001.0 && p.y <= 30_001.0;
         assert!(ui.0.doc.terrain_outline(last).unwrap().iter().all(near));
+    }
+
+    #[test]
+    fn a_mass_becomes_a_building() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        ui.act(|s| drop(s.click("SITE").unwrap()));
+        ui.act(|s| drop(s.click("Mass").unwrap()));
+        ui.enter("site height", "6000");
+        for (x, y) in [
+            (450.0, 250.0),
+            (800.0, 250.0),
+            (800.0, 600.0),
+            (450.0, 600.0),
+        ] {
+            ui.click(Point::new(x, y));
+        }
+        ui.named(key::Named::Enter);
+        ui.named(key::Named::Escape);
+        // Picked by its edge, as what is under it has to be in reach.
+        ui.click(Point::new(800.0, 400.0));
+        assert_eq!(ui.selected(), 1, "{}", ui.0.status());
+        ui.act(|s| drop(s.click("Floors from mass").unwrap()));
+        assert!(ui.0.status().contains("Made 2 floors"), "{}", ui.0.status());
+        ui.act(|s| drop(s.click("Roof").unwrap()));
+        ui.act(|s| drop(s.click("Walls").unwrap()));
+        assert_eq!(ui.0.model.walls().len(), 4);
+        assert_eq!(ui.0.model.slabs().len(), 3);
+        assert_eq!(ui.0.model.components().len(), 1);
+        ui.act(|s| drop(s.click("Hide masses").unwrap()));
+        assert!(ui.0.model.components().is_empty());
+        ui.act(|s| drop(s.click("Show masses").unwrap()));
+        assert_eq!(ui.0.model.components().len(), 1);
     }
 
     #[test]

@@ -268,3 +268,145 @@ fn runs_that_lead_nowhere_are_faults() {
     assert!(of(second).problem.starts_with("one end"));
     assert!(of(alone).problem.starts_with("neither"));
 }
+
+fn volume(p: &Project, id: ElementId, b: BuiltIn) -> f64 {
+    match p.value(id, b) {
+        Value::Volume(v) => v / 1e9,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The height of the top of some ground as built, or `None` where there is none.
+fn top_at(model: &BuildingModel, ground: ElementId, at: Point2) -> Option<f64> {
+    let inside = |outline: &[Point2]| {
+        let next = outline.iter().cycle().skip(1);
+        let mut sides = outline.iter().zip(next);
+        sides.all(|(a, b)| (b.x - a.x) * (at.y - a.y) - (b.y - a.y) * (at.x - a.x) >= 0.0)
+    };
+    let prisms = model.components()[&ground].prisms.iter();
+    let mut here = prisms.filter(|p| inside(&p.outline));
+    here.next().map(|p| p.high + p.rise_at(at))
+}
+
+#[test]
+fn basements_are_dug_out() {
+    let mut p = project();
+    // From nothing in the west to 2 m up in the east.
+    let ground = slope(&mut p, 2000.0);
+    let (l1, kind) = (p.l1, p.doc.types_in(Category::Floors)[0]);
+    let mut model = BuildingModel::new(&p.doc);
+    p.doc.take_changes();
+    assert_eq!(volume(&p, ground, BuiltIn::Excavation), 0.0);
+    // Its underside is level with L1, so half of the slope is over it.
+    let floor = p
+        .doc
+        .transact("Floor", |t| {
+            t.create_slab(kind, l1, 200.0, vec![square(5000.0, 5000.0, 10_000.0)])
+        })
+        .unwrap();
+    let changes = p.doc.take_changes();
+    let touched = model.update(&p.doc, Some(&changes));
+    assert!(touched.contains(&ground));
+    // 10 m by 10 m, from half a metre to the whole metre that the ground is deep.
+    let dug = volume(&p, ground, BuiltIn::Excavation);
+    assert!((dug - 87.5).abs() < 0.01, "{dug}");
+    let top = |at| top_at(&model, ground, at).map(f64::round);
+    assert_eq!(top(at(10_100.0, 10_200.0)), None, "deeper than the ground");
+    assert_eq!(top(at(6000.0, 10_200.0)), Some(0.0));
+    assert_eq!(top(at(2010.0, 10_200.0)), Some(201.0));
+    assert_eq!(model.components(), BuildingModel::new(&p.doc).components());
+    // Contours stop at its edge: of those at 5, 10, 15 and 20 m, the one through
+    // the middle loses 10 of its 20 m, and those at each side may count as in or out.
+    let lines = &model.components()[&ground].symbol;
+    let along = lines.iter().filter(|l| (l.start.x - 10_000.0).abs() < 1.0);
+    let along: f64 = along.map(|l| l.length()).sum();
+    assert!((along - 10_000.0).abs() < 1.0, "{along}");
+
+    // A footing under it goes deeper, and a floor up in the air does nothing.
+    p.doc
+        .transact("Floor", |t| {
+            t.create_slab(kind, l1, 5000.0, vec![square(0.0, 0.0, 20_000.0)])
+        })
+        .unwrap();
+    assert!((volume(&p, ground, BuiltIn::Excavation) - dug).abs() < 1e-6);
+    p.set(ground, BuiltIn::Excavated, Value::YesNo(false))
+        .unwrap();
+    assert_eq!(volume(&p, ground, BuiltIn::Excavation), 0.0);
+    p.set(ground, BuiltIn::Excavated, Value::YesNo(true))
+        .unwrap();
+    p.doc.transact("Delete", |t| t.delete(floor)).unwrap();
+    let changes = p.doc.take_changes();
+    model.update(&p.doc, Some(&changes));
+    assert_eq!(model.dug_from(ground), 0.0);
+    assert_eq!(model.components(), BuildingModel::new(&p.doc).components());
+}
+
+#[test]
+fn overlapping_holes_are_dug_once() {
+    let mut p = project();
+    let ground = slope(&mut p, 0.0);
+    let (l1, kind) = (p.l1, p.doc.types_in(Category::Floors)[0]);
+    p.set(ground, BuiltIn::GroundDepth, Value::Length(5000.0))
+        .unwrap();
+    p.doc
+        .transact("Floors", |t| {
+            // Undersides 1 m and 2 m down, overlapping by half.
+            t.create_slab(kind, l1, -800.0, vec![square(2000.0, 2000.0, 4000.0)])?;
+            t.create_slab(kind, l1, -1800.0, vec![square(4000.0, 2000.0, 4000.0)])
+        })
+        .unwrap();
+    let dug = volume(&p, ground, BuiltIn::Excavation);
+    assert!((dug - (16.0 * 2.0 + 8.0)).abs() < 0.01, "{dug}");
+}
+
+#[test]
+fn buildings_are_made_from_masses() {
+    let mut p = project();
+    let l1 = p.l1;
+    let outline = square(0.0, 0.0, 10_000.0);
+    let mass = p
+        .doc
+        .transact("Mass", |t| t.create_mass(l1, outline, 6000.0))
+        .unwrap();
+    assert_eq!(p.value(mass, BuiltIn::GrossFloorArea), Value::Area(2e8));
+    assert_eq!(volume(&p, mass, BuiltIn::Volume), 600.0);
+    let of = |p: &Project, c| p.doc.types_in(c)[0];
+    let (floor, roof) = (of(&p, Category::Floors), of(&p, Category::Roofs));
+    let wall = p.doc.default_wall_type();
+    let made = p
+        .doc
+        .transact("Building", |t| {
+            Ok([
+                t.slabs_from_mass(mass, floor)?,
+                t.slabs_from_mass(mass, roof)?,
+                t.walls_from_mass(mass, wall)?,
+            ])
+        })
+        .unwrap();
+    assert_eq!(made.each_ref().map(Vec::len), [2, 1, 4]);
+    let model = BuildingModel::new(&p.doc);
+    assert_eq!(model.slabs()[&made[1][0]].bottom, 6000.0);
+    // The outsides of the walls are on the faces of the mass.
+    for id in &made[2] {
+        let face = model.walls()[id].geometry.exterior_face;
+        for q in face.points() {
+            let on = |v: f64| v.abs() < 1e-6 || (v - 10_000.0).abs() < 1e-6;
+            assert!(on(q.x) || on(q.y), "{q:?}");
+        }
+        let [a, b] = [face.start, face.end];
+        assert!(
+            (a.x - b.x).abs() < 1e-6 && on_edge(a.x) || (a.y - b.y).abs() < 1e-6 && on_edge(a.y)
+        );
+    }
+    assert!(model.components().contains_key(&mass));
+    p.doc.hide_masses(true);
+    assert!(!BuildingModel::new(&p.doc).components().contains_key(&mass));
+    assert!(
+        p.set(mass, BuiltIn::MassHeight, Value::Length(0.0))
+            .is_err()
+    );
+}
+
+fn on_edge(v: f64) -> bool {
+    v.abs() < 1e-6 || (v - 10_000.0).abs() < 1e-6
+}

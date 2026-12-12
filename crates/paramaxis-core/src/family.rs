@@ -380,7 +380,7 @@ impl Document {
             return self.run_shape(id, &network);
         }
         if matches!(instance.shape, Shape::Site(_)) {
-            return self.site_shape(id);
+            return self.site_shape(id, &[]).map(|(shape, _)| shape);
         }
         if matches!(instance.shape, Shape::Structural(_)) {
             return self.structural_shape(id);

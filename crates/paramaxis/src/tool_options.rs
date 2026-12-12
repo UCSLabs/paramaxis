@@ -11,8 +11,8 @@ use paramaxis_core::{
     BuiltIn, Category, DataType, Document, ElementId, LocationLine, RunKind, Value,
 };
 use paramaxis_tools::{
-    ComponentSettings, Direction, HoleSettings, OpeningSettings, RunSettings, Shape, SiteTool,
-    StairSettings, StructureKind, StructureSettings, WallSettings,
+    ComponentSettings, Direction, HoleSettings, OpeningSettings, RunSettings, Shape, SiteKind,
+    SiteTool, StairSettings, StructureKind, StructureSettings, WallSettings,
 };
 
 use crate::library::{self, Entry, LIBRARY};
@@ -490,9 +490,12 @@ pub fn site_palette<'a>(tool: &SiteTool, texts: &Texts) -> Element<'a, SiteMessa
             .on_input(SiteMessage::Height)
             .on_submit(SiteMessage::Submitted);
         row![
-            text("Height above level")
-                .size(TEXT_SIZE)
-                .width(FillPortion(5)),
+            text(match tool.kind {
+                SiteKind::Mass => "Height",
+                _ => "Height above level",
+            })
+            .size(TEXT_SIZE)
+            .width(FillPortion(5)),
             container(input).width(FillPortion(6)),
         ]
         .spacing(6)

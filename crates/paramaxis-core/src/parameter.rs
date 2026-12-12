@@ -214,6 +214,10 @@ built_ins! {
     Flow, "Flow (L/s)", Number, Dimensions, Instance;
     Velocity, "Velocity (m/s)", Number, Dimensions, Instance;
     GroundDepth, "Depth of Ground", Length, Construction, Instance;
+    Excavated, "Dug Out by Floors", YesNo, Construction, Instance;
+    Excavation, "Dug Out", Volume, Dimensions, Instance;
+    MassHeight, "Mass Height", Length, Dimensions, Instance;
+    GrossFloorArea, "Gross Floor Area", Area, Dimensions, Instance;
     ContourInterval, "Contour Interval", Length, Graphics, Instance;
     WalkingTime, "Walking Time (s)", Number, Dimensions, Instance;
     PlanLength, "Plan Length", Length, Construction, Type;

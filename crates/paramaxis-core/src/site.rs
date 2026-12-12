@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BinaryHeap};
 
 use serde::{Deserialize, Serialize};
 
+use crate::dig::Digger;
 use crate::document::wrong_kind;
 use crate::geometry::MIN_SIZE;
 use crate::model::Shape;
@@ -15,7 +16,7 @@ use crate::transaction::{Transaction, check_points};
 use crate::transform::Transform;
 use crate::{
     BuildingModel, BuiltIn, Category, Color, ComponentShape, Document, ElementId, Error, Line2,
-    Loop, Point2, Prism, Result, Value,
+    LocationLine, Loop, Point2, Prism, Result, Value, WallExtent, WallPlacement,
 };
 
 /// Ground: an outline with heights measured here and there.
@@ -30,11 +31,28 @@ pub(crate) struct Terrain {
     pub depth: f64,
     /// Height between one contour and the next.
     pub interval: f64,
+    /// Whether floors and foundations in it are dug out.
+    #[serde(default = "yes")]
+    pub dug: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A plain block, for trying out the shape of a building.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Mass {
+    pub level: ElementId,
+    pub offset: f64,
+    pub outline: Loop,
+    pub height: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Site {
     Terrain(Terrain),
+    Mass(Mass),
     /// The edge of the land that belongs to the project.
     Property {
         level: ElementId,
@@ -47,6 +65,12 @@ pub(crate) enum Site {
     },
 }
 
+const BLOCK: Color = Color {
+    r: 205,
+    g: 190,
+    b: 225,
+};
+
 const EARTH: Color = Color {
     r: 150,
     g: 160,
@@ -57,9 +81,24 @@ pub(crate) const GROUND_BUILT_INS: &[BuiltIn] = &[
     BuiltIn::Level,
     BuiltIn::HeightOffset,
     BuiltIn::GroundDepth,
+    BuiltIn::Excavated,
+    BuiltIn::Excavation,
     BuiltIn::ContourInterval,
     BuiltIn::Area,
     BuiltIn::Volume,
+    BuiltIn::Mark,
+    BuiltIn::Comments,
+    BuiltIn::PhaseCreated,
+    BuiltIn::PhaseDemolished,
+];
+pub(crate) const MASS_BUILT_INS: &[BuiltIn] = &[
+    BuiltIn::Level,
+    BuiltIn::HeightOffset,
+    BuiltIn::MassHeight,
+    BuiltIn::Area,
+    BuiltIn::GrossFloorArea,
+    BuiltIn::Volume,
+    BuiltIn::Perimeter,
     BuiltIn::Mark,
     BuiltIn::Comments,
     BuiltIn::PhaseCreated,
@@ -266,6 +305,7 @@ impl Site {
     pub fn level(&self) -> ElementId {
         match self {
             Self::Terrain(terrain) => terrain.level,
+            Self::Mass(mass) => mass.level,
             Self::Property { level, .. } | Self::Travel { level, .. } => *level,
         }
     }
@@ -273,6 +313,7 @@ impl Site {
     pub fn level_mut(&mut self) -> &mut ElementId {
         match self {
             Self::Terrain(terrain) => &mut terrain.level,
+            Self::Mass(mass) => &mut mass.level,
             Self::Property { level, .. } | Self::Travel { level, .. } => level,
         }
     }
@@ -280,6 +321,7 @@ impl Site {
     pub fn category(&self) -> Category {
         match self {
             Self::Terrain(_) => Category::Topography,
+            Self::Mass(_) => Category::Mass,
             Self::Property { .. } => Category::PropertyLines,
             Self::Travel { .. } => Category::PathsOfTravel,
         }
@@ -288,6 +330,7 @@ impl Site {
     pub fn points(&self) -> &[Point2] {
         match self {
             Self::Terrain(terrain) => &terrain.outline,
+            Self::Mass(mass) => &mass.outline,
             Self::Property { outline, .. } => outline,
             Self::Travel { points, .. } => points,
         }
@@ -301,7 +344,10 @@ impl Site {
                     *p = by.apply(*p);
                 }
             }
-            Self::Property {
+            Self::Mass(Mass {
+                outline: points, ..
+            })
+            | Self::Property {
                 outline: points, ..
             }
             | Self::Travel { points, .. } => {
@@ -315,6 +361,14 @@ impl Site {
     pub fn check(&self) -> Result<()> {
         match self {
             Self::Terrain(terrain) => terrain.check(),
+            Self::Mass(mass) => {
+                check_loops(std::slice::from_ref(&mass.outline))?;
+                match mass.offset.is_finite() && mass.height.is_finite() && mass.height >= MIN_SIZE
+                {
+                    true => Ok(()),
+                    false => Err(Error::InvalidValue("a mass needs a height".into())),
+                }
+            }
             Self::Property { outline, .. } => check_loops(std::slice::from_ref(outline)),
             Self::Travel { points, .. } => {
                 check_points(points)?;
@@ -330,6 +384,7 @@ impl Site {
     pub fn offset(&self) -> f64 {
         match self {
             Self::Terrain(terrain) => terrain.offset,
+            Self::Mass(mass) => mass.offset,
             _ => 0.0,
         }
     }
@@ -372,7 +427,7 @@ impl Document {
         });
         let lines = sites.flat_map(|(id, site)| {
             let lines: Vec<_> = match site {
-                Site::Terrain(_) => vec![],
+                Site::Terrain(_) | Site::Mass(_) => vec![],
                 Site::Property { outline, .. } => edges(outline).collect(),
                 Site::Travel { points, .. } => {
                     points.windows(2).map(|w| Line2::new(w[0], w[1])).collect()
@@ -383,7 +438,27 @@ impl Document {
         lines.collect()
     }
 
-    pub(crate) fn site_shape(&self, id: ElementId) -> Option<ComponentShape> {
+    /// Ground or a mass as built, and how much was dug out of it.
+    pub(crate) fn site_shape(
+        &self,
+        id: ElementId,
+        diggers: &[Digger],
+    ) -> Option<(ComponentShape, f64)> {
+        if let Site::Mass(mass) = self.site(id).ok()? {
+            let low = self.level(mass.level).ok()?.elevation + mass.offset;
+            let mut outline = mass.outline.clone();
+            if signed_area(&outline) < 0.0 {
+                outline.reverse();
+            }
+            let shape = ComponentShape {
+                id,
+                category: Category::Mass,
+                position: outline[0],
+                prisms: vec![prism(outline, low, low + mass.height, BLOCK)],
+                symbol: vec![],
+            };
+            return Some((shape, 0.0));
+        }
         let terrain = self.terrain(id).ok()?;
         let base = self.level(terrain.level).ok()?.elevation;
         let surface = terrain.surface();
@@ -404,13 +479,42 @@ impl Document {
                 ..prism(vec![a.0, b.0, c.0], top - terrain.depth, top, EARTH)
             }
         });
-        Some(ComponentShape {
+        let mut symbol = contours(&surface, terrain.interval);
+        let mut dug = 0.0;
+        let prisms: Vec<_> = match terrain.dug && !diggers.is_empty() {
+            false => prisms.collect(),
+            true => {
+                let dig = |p: Prism| {
+                    let (left, taken) = crate::dig::dig(&p, diggers, EARTH);
+                    dug += taken;
+                    left
+                };
+                let left = prisms.flat_map(dig).collect();
+                // Cut where they come to the edge of a hole.
+                symbol = symbol
+                    .iter()
+                    .flat_map(|line| crate::dig::split(*line, diggers))
+                    .collect();
+                symbol.retain(|line| {
+                    let middle = line.at(line.length() / 2.0);
+                    let height = || {
+                        let mut under = surface.iter().filter_map(|t| height_on(t, middle));
+                        base + under.next().unwrap_or(f64::MIN)
+                    };
+                    let mut over = diggers.iter().filter(|d| d.covers(middle));
+                    !over.any(|d| d.bottom < height())
+                });
+                left
+            }
+        };
+        let shape = ComponentShape {
             id,
             category: Category::Topography,
             position: terrain.outline[0],
-            prisms: prisms.collect(),
-            symbol: contours(&surface, terrain.interval),
-        })
+            prisms,
+            symbol,
+        };
+        Some((shape, dug))
     }
 
     pub(crate) fn site_value(&self, id: ElementId, b: BuiltIn) -> Result<Option<Value>> {
@@ -421,6 +525,14 @@ impl Document {
             (B::Level, _) => Value::Element(Some(site.level())),
             (B::HeightOffset, Site::Terrain(t)) => Value::Length(t.offset),
             (B::GroundDepth, Site::Terrain(t)) => Value::Length(t.depth),
+            (B::Excavated, Site::Terrain(t)) => Value::YesNo(t.dug),
+            (B::HeightOffset, Site::Mass(m)) => Value::Length(m.offset),
+            (B::MassHeight, Site::Mass(m)) => Value::Length(m.height),
+            (B::GrossFloorArea, Site::Mass(_)) => {
+                let floors = self.mass_levels(id)?.len() as f64;
+                Value::Area(signed_area(outline()).abs() * floors)
+            }
+            (B::Volume, Site::Mass(m)) => Value::Volume(signed_area(outline()).abs() * m.height),
             (B::ContourInterval, Site::Terrain(t)) => Value::Length(t.interval),
             (B::Area, _) => Value::Area(signed_area(outline()).abs()),
             (B::Volume, Site::Terrain(t)) => Value::Volume(signed_area(outline()).abs() * t.depth),
@@ -435,6 +547,30 @@ impl Document {
             }
             _ => return Ok(None),
         }))
+    }
+
+    /// Levels that a mass would have floors on, which are all that it passes
+    /// but for one at its top.
+    pub fn mass_levels(&self, mass: ElementId) -> Result<Vec<ElementId>> {
+        let Site::Mass(m) = self.site(mass)? else {
+            return Err(wrong_kind(mass, "mass"));
+        };
+        let low = self.level(m.level)?.elevation + m.offset;
+        let mut levels = self.levels();
+        levels.retain(|l| {
+            let at = self.elevation(*l).unwrap_or(f64::NAN);
+            at >= low - 1.0 && at < low + m.height - MIN_SIZE
+        });
+        Ok(levels)
+    }
+
+    /// Whether masses are left out of everything. Not part of the project.
+    pub fn masses_hidden(&self) -> bool {
+        self.working.hides_masses
+    }
+
+    pub fn hide_masses(&mut self, hidden: bool) {
+        self.working.hides_masses = hidden;
     }
 
     /// Elevation of some ground at a place, if it reaches there.
@@ -501,7 +637,10 @@ impl Document {
         for component in model.components().values() {
             let passable = component.category.is_hosted()
                 || component.category.is_run()
-                || matches!(component.category, Category::Topography | Category::Stairs);
+                || matches!(
+                    component.category,
+                    Category::Topography | Category::Stairs | Category::Mass
+                );
             let parts = component.prisms.iter().filter(|p| {
                 let (low, high) = p.extent();
                 low < floor + 1900.0 && high > floor + 150.0
@@ -636,6 +775,7 @@ impl Transaction<'_> {
             spots,
             depth: 1000.0,
             interval: 500.0,
+            dug: true,
         }))
     }
 
@@ -656,6 +796,67 @@ impl Transaction<'_> {
         ground.spots.push((at, height));
         ground.check()?;
         self.update_instance(terrain, |i| i.shape = Shape::Site(Site::Terrain(ground)))
+    }
+
+    /// Adds a plain block that a building can be made from.
+    pub fn create_mass(
+        &mut self,
+        level: ElementId,
+        outline: Loop,
+        height: f64,
+    ) -> Result<ElementId> {
+        self.add_site(Site::Mass(Mass {
+            level,
+            offset: 0.0,
+            outline,
+            height,
+        }))
+    }
+
+    /// Makes a floor, or with a roof type a roof, from a mass: a floor on each
+    /// level through it, or a flat roof on top.
+    pub fn slabs_from_mass(
+        &mut self,
+        mass: ElementId,
+        type_id: ElementId,
+    ) -> Result<Vec<ElementId>> {
+        let levels = self.mass_levels(mass)?;
+        let Site::Mass(m) = self.site(mass)?.clone() else {
+            return Err(wrong_kind(mass, "mass"));
+        };
+        if self.category(type_id)? == Category::Roofs {
+            let offset = m.offset + m.height;
+            let roof = self.create_slab(type_id, m.level, offset, vec![m.outline])?;
+            return Ok(vec![roof]);
+        }
+        let floors = levels.into_iter();
+        floors
+            .map(|level| self.create_slab(type_id, level, 0.0, vec![m.outline.clone()]))
+            .collect()
+    }
+
+    /// Makes a wall on each side of a mass, with its outside on the face.
+    pub fn walls_from_mass(
+        &mut self,
+        mass: ElementId,
+        type_id: ElementId,
+    ) -> Result<Vec<ElementId>> {
+        let Site::Mass(mut m) = self.site(mass)?.clone() else {
+            return Err(wrong_kind(mass, "mass"));
+        };
+        // Clockwise, so that the outside is on the left.
+        if signed_area(&m.outline) > 0.0 {
+            m.outline.reverse();
+        }
+        let sides: Vec<_> = edges(&m.outline).collect();
+        let walls = sides.into_iter().map(|side| {
+            let mut placement =
+                WallPlacement::new(type_id, m.level, side, WallExtent::Up(m.height));
+            placement.base_offset = m.offset;
+            placement.location_line = LocationLine::FinishFaceExterior;
+            self.create_wall(&placement)
+        });
+        walls.collect()
     }
 
     pub fn create_property_line(&mut self, level: ElementId, outline: Loop) -> Result<ElementId> {
@@ -682,6 +883,9 @@ impl Transaction<'_> {
             (B::Level, ..) => return Err(Error::InvalidValue("this needs a level".into())),
             (B::HeightOffset, Site::Terrain(t), Value::Length(v)) => t.offset = *v,
             (B::GroundDepth, Site::Terrain(t), Value::Length(v)) => t.depth = *v,
+            (B::Excavated, Site::Terrain(t), Value::YesNo(v)) => t.dug = *v,
+            (B::HeightOffset, Site::Mass(m), Value::Length(v)) => m.offset = *v,
+            (B::MassHeight, Site::Mass(m), Value::Length(v)) => m.height = *v,
             (B::ContourInterval, Site::Terrain(t), Value::Length(v)) => t.interval = *v,
             _ => return Ok(false),
         }

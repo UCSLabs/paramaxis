@@ -38,12 +38,13 @@ tested and committed before the next begins. Section numbers refer to the spec.
     of travel; worksharing through a central file (9.8–9.10)
 30. Services calculations: flow added up along systems, pressure lost, panel schedules
     (9.5, 9.8)
+31. Ground dug out for floors and foundations; masses, and floors, roofs and walls made
+    from them (9.9)
 
 ## Next
 
 The slices above cover a working part of each section. These fill the larger gaps.
 
-31. Ground dug out by floors, foundations and basements; masses and model by face (9.9)
 32. Room heating and cooling loads (9.8)
 33. Structural loads, load cases and an analytical model (9.8)
 34. Linked projects, Copy/Monitor and coordination review (9.10)
@@ -167,11 +168,13 @@ Cloud features are excluded, as in the spec (21).
 - The systems are a fixed set in the app, though the core can add more. Systems are not
   zoned, and there are no spaces, loads or system browser.
 - Ground is measured heights joined by triangles, with one colour and no layers, split
-  lines, sub-regions or contour labels. Floors and basements do not dig into it. Cut and
+  lines, sub-regions or contour labels. It is dug out for every floor and
+  foundation below its surface, straight down, with no sloped sides or working space. Cut and
   fill is taken from 22,500 sample points, so it is an estimate, and shows only in the
   status bar. Surveys are read as metres.
-- There are no masses or model by face, and property lines have no table of bearings once
-  drawn.
+- Masses are upright blocks with one outline, with no tapers, curves or mass families. What
+  is made from one covers all its floors, sides or top, and does not follow it afterwards.
+- Property lines have no table of bearings once drawn.
 - Of the analysis tools there are clash checks, checks of runs and circuits, and paths of
   travel. There is no structural analytical model or loads, no spaces, zones, heating and
   cooling loads or energy model.

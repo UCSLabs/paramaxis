@@ -362,6 +362,26 @@ const OPERATIONS: &[Operation] = &[
         ],
     },
     Operation {
+        name: "create_mass",
+        about: "Adds a plain block for trying out the shape of a building. Its Gross Floor Area \
+                parameter counts a floor on each level it passes.",
+        required: &[LEVEL, ("outline", Points, ""), HEIGHT],
+        optional: &[],
+    },
+    Operation {
+        name: "build_from_mass",
+        about: "Makes a floor on each level of a mass, or a flat roof on it, or a wall on each side.",
+        required: &[
+            ("mass", Id, ""),
+            (
+                "type",
+                Id,
+                "A floor, roof or wall type, which says what is made.",
+            ),
+        ],
+        optional: &[],
+    },
+    Operation {
         name: "create_property_line",
         about: "Adds the edge of the land that belongs to the project.",
         required: &[LEVEL, ("outline", Points, "")],
@@ -1022,6 +1042,20 @@ fn run(
             let spots = points.iter().copied().zip(heights).chain(corners);
             let spots = spots.collect();
             one(t.create_terrain(level, outline, spots)?)
+        }
+        "create_mass" => {
+            let level = a.level(t, names, "level")?;
+            one(t.create_mass(level, a.points("outline")?, a.number("height")?)?)
+        }
+        "build_from_mass" => {
+            let mass = a.id(t, names, "mass")?;
+            let able =
+                |c: Category| matches!(c, Category::Floors | Category::Roofs | Category::Walls);
+            let kind = kind_of(t, names, a, able)?.ok_or("\"type\" is missing")?;
+            Ok(match t.category(kind)? {
+                Category::Walls => t.walls_from_mass(mass, kind)?,
+                _ => t.slabs_from_mass(mass, kind)?,
+            })
         }
         "create_property_line" => {
             let level = a.level(t, names, "level")?;

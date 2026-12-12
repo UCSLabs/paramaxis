@@ -216,7 +216,11 @@ pub fn components_on(
 
 /// Whether something in a plan is solid, and not just seen by its edges.
 fn is_solid(slab: &PlanSlab) -> bool {
-    !slab.category.is_slab() && !matches!(slab.category, Category::Shafts | Category::Topography)
+    !slab.category.is_slab()
+        && !matches!(
+            slab.category,
+            Category::Shafts | Category::Topography | Category::Mass
+        )
 }
 
 /// A grid line or section mark in a plan.

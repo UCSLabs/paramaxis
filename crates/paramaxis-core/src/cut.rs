@@ -37,6 +37,24 @@ fn combine(a: &[Loop], b: &[Loop], rule: OverlayRule) -> Vec<Vec<Loop>> {
         .collect()
 }
 
+/// The first set with only what is in the second, or only what is not, divided
+/// until no part has a hole. All run anticlockwise.
+pub(crate) fn pieces(a: &[Loop], b: &[Loop], within: bool) -> Vec<Loop> {
+    let rule = match within {
+        true => OverlayRule::Intersect,
+        false => OverlayRule::Difference,
+    };
+    let parts = combine(a, b, rule).into_iter().flat_map(without_holes);
+    parts
+        .map(|mut l| {
+            if signed_area(&l) < 0.0 {
+                l.reverse();
+            }
+            l
+        })
+        .collect()
+}
+
 /// Every edge of what two sets of loops have in common, holes included.
 pub(crate) fn common(a: &[Loop], b: &[Loop]) -> Vec<Loop> {
     let shapes = combine(a, b, OverlayRule::Intersect);

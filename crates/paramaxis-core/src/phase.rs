@@ -146,6 +146,7 @@ pub(crate) struct Era {
     demolition: bool,
     /// Options that stand in for their sets.
     options: std::collections::BTreeSet<ElementId>,
+    hides_masses: bool,
 }
 
 impl Era {
@@ -165,6 +166,7 @@ impl Era {
             demolition: moment.is_some_and(|m| m.demolition),
             orders,
             options: doc.standing_options(),
+            hides_masses: doc.working.hides_masses,
         }
     }
 
@@ -204,6 +206,9 @@ impl Era {
     }
 
     pub fn includes_instance(&self, doc: &Document, id: ElementId, i: &Instance) -> bool {
+        if self.hides_masses && matches!(i.shape, Shape::Site(crate::site::Site::Mass(_))) {
+            return false;
+        }
         // Nearly everything is new and in the main model, which is soon seen.
         let alone = !matches!(i.shape, Shape::Opening(_) | Shape::Structural(_));
         let usual = i.option.is_none() && i.demolished.is_none() && i.created == self.phase;
@@ -241,7 +246,7 @@ pub(crate) fn is_phased(shape: &Shape) -> bool {
         | Shape::Structural(_)
         | Shape::Run(_)
         | Shape::Railing(_)
-        | Shape::Site(crate::site::Site::Terrain(_)) => true,
+        | Shape::Site(crate::site::Site::Terrain(_) | crate::site::Site::Mass(_)) => true,
         Shape::Room(room) => room.scheme.is_none(),
         _ => false,
     }

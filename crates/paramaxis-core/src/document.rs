@@ -77,6 +77,8 @@ pub(crate) struct Working {
     pub phase: Option<ElementId>,
     pub option: Option<ElementId>,
     pub workset: Option<ElementId>,
+    /// Masses are only for working out a building's shape.
+    pub hides_masses: bool,
 }
 
 impl Default for Document {
@@ -191,6 +193,7 @@ impl Document {
             (Category::TextNotes, "Text"),
             (Category::ImportedDrawings, "Imported Drawing"),
             (Category::Topography, "Ground"),
+            (Category::Mass, "Mass"),
             (Category::PropertyLines, "Property Line"),
             (Category::PathsOfTravel, "Path of Travel"),
         ] {
@@ -1541,6 +1544,7 @@ impl Document {
                 PhaseDemolished,
             ],
             Category::Topography => crate::site::GROUND_BUILT_INS,
+            Category::Mass => crate::site::MASS_BUILT_INS,
             Category::PropertyLines => crate::site::PROPERTY_BUILT_INS,
             Category::PathsOfTravel => crate::site::TRAVEL_BUILT_INS,
             Category::Ducts | Category::CableTrays => crate::services::Run::BUILT_INS,
@@ -1717,6 +1721,7 @@ impl Document {
         }
         Ok(match parameter {
             Quantity | TotalLength | Weight | Slope | Velocity | WalkingTime => true,
+            Excavation | GrossFloorArea => true,
             Length | Area | Volume | Perimeter | RiserCount | RiserHeight => true,
             Level if self.import(target).is_ok() => true,
             // A wall type's width can be set only if it is clear which layer should change.
@@ -1752,6 +1757,9 @@ impl Document {
             && let Some(value) = self.run_value(target, parameter)?
         {
             return Ok(value);
+        }
+        if parameter == B::Excavation {
+            return Ok(Value::Volume(derived.model().dug_from(target)));
         }
         if self.site(target).is_ok()
             && let Some(value) = self.site_value(target, parameter)?
@@ -1840,6 +1848,10 @@ impl Document {
             B::Name => Value::Text(self.name(target)?.into()),
             // Only structure, services and sites have these.
             B::GroundDepth
+            | B::Excavated
+            | B::Excavation
+            | B::MassHeight
+            | B::GrossFloorArea
             | B::ContourInterval
             | B::WalkingTime
             | B::StartOffset

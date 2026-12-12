@@ -769,6 +769,9 @@ pub struct BuildingModel {
     components: BTreeMap<ElementId, ComponentShape>,
     /// What each footing, bar and plate that depends on something depends on.
     supports: BTreeMap<ElementId, ElementId>,
+    /// What ground was last dug out for, and how much of each was.
+    diggers: Vec<crate::dig::Digger>,
+    dug: BTreeMap<ElementId, f64>,
     moment: Option<crate::Moment>,
     era: crate::phase::Era,
 }
@@ -1158,6 +1161,7 @@ impl BuildingModel {
         self.reshape(&touched);
         ranges.extend(heights(self));
         self.refresh_components(doc, contained, &mut touched);
+        self.refresh_ground(doc, &mut touched);
         match contained {
             None => self.refresh_rooms(doc, None),
             Some(ids) => {
@@ -1285,6 +1289,43 @@ impl BuildingModel {
                 None => self.components.remove(&id),
             };
         }
+    }
+
+    /// Digs all ground out again if there is any, and what it is dug out for or
+    /// the ground itself has changed.
+    fn refresh_ground(&mut self, doc: &Document, touched: &mut BTreeSet<ElementId>) {
+        let ground = |c: &&ComponentShape| c.category == Category::Topography;
+        let all: Vec<_> = self
+            .components
+            .values()
+            .filter(ground)
+            .map(|c| c.id)
+            .collect();
+        self.dug.retain(|id, _| self.components.contains_key(id));
+        if all.is_empty() {
+            return;
+        }
+        let diggers = self.diggers();
+        let same = diggers == self.diggers;
+        self.diggers = diggers;
+        for id in all {
+            if same && !touched.contains(&id) {
+                continue;
+            }
+            let Some((shape, dug)) = doc.site_shape(id, &self.diggers) else {
+                continue;
+            };
+            self.dug.insert(id, dug);
+            if self.components.get(&id) != Some(&shape) {
+                self.components.insert(id, shape);
+                touched.insert(id);
+            }
+        }
+    }
+
+    /// How much of some ground was dug out, in cubic millimetres.
+    pub fn dug_from(&self, terrain: ElementId) -> f64 {
+        self.dug.get(&terrain).copied().unwrap_or_default()
     }
 
     fn reshape(&mut self, touched: &BTreeSet<ElementId>) {

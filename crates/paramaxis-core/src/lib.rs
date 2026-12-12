@@ -9,6 +9,7 @@ mod annotation;
 mod category;
 mod check;
 mod cut;
+mod dig;
 mod document;
 mod error;
 mod family;

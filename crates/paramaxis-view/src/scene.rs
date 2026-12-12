@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use glam::{DVec3, Vec3};
 use paramaxis_core::{
-    BuildingModel, Category, Color, ComponentShape, Design, ElementId, Line2, Point2, SlabShape,
-    WallOpening, WallShape,
+    BuildingModel, Category, Color, ComponentShape, Design, ElementId, Line2, Point2, Prism,
+    SlabShape, WallOpening, WallShape,
 };
 
 use crate::Ray;
@@ -509,12 +509,17 @@ impl Chunk {
     fn add_component(&mut self, shape: &ComponentShape) {
         let (first, vertex) = (self.triangles.len(), self.vertices.len());
         // Ground is many triangles, which should not be told apart.
-        let side = |p: Point2, q: Point2| [p.x, p.y, q.x, q.y].map(f64::to_bits);
+        // Only where they meet at the same height: beside a pit is a drop.
+        let side = |prism: &Prism, p: Point2, q: Point2| {
+            let top = |p: Point2| prism.high + prism.rise_at(p);
+            [p.x, p.y, top(p), q.x, q.y, top(q)].map(|v| (v * 2.0).round() as i64)
+        };
         let mut sides = BTreeSet::new();
         if shape.category == Category::Topography {
-            for outline in shape.prisms.iter().map(|p| &p.outline) {
-                let next = outline.iter().cycle().skip(1);
-                sides.extend(outline.iter().zip(next).map(|(p, q)| side(*p, *q)));
+            for prism in &shape.prisms {
+                let next = prism.outline.iter().cycle().skip(1);
+                let pairs = prism.outline.iter().zip(next);
+                sides.extend(pairs.map(|(p, q)| side(prism, *p, *q)));
             }
         }
         for prism in &shape.prisms {
@@ -534,7 +539,7 @@ impl Chunk {
             }
             for (i, p) in points.iter().enumerate() {
                 let q = points[(i + 1) % points.len()];
-                if sides.contains(&side(q, *p)) {
+                if sides.contains(&side(prism, q, *p)) {
                     continue;
                 }
                 let [a, b] = [*p, q].map(|p| self.point(p, prism.low + prism.rise_at(p)));
