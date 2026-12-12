@@ -9,8 +9,8 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill};
 use paramaxis_core::{
-    Column, DataType, Document, ElementId, Schedule, ScheduleField, ScheduleFilter, ScheduleSort,
-    Test, Value,
+    Calculation, Color, Column, DataType, Document, ElementId, Highlight, Schedule, ScheduleField,
+    ScheduleFilter, ScheduleSort, Test, Value,
 };
 
 use crate::properties;
@@ -23,6 +23,9 @@ pub enum Slot {
     Name,
     Heading(usize),
     FilterValue(usize),
+    /// The formula of a field that is worked out.
+    Formula(usize),
+    HighlightValue(usize),
 }
 
 /// Text typed but not yet applied.
@@ -44,6 +47,11 @@ pub enum Message {
 #[derive(Debug, Clone)]
 pub enum Change {
     AddField(Choice),
+    /// Adds a column that is worked out.
+    Calculate,
+    Highlight(usize, bool),
+    HighlightTest(usize, Test),
+    HighlightColor(usize, Color),
     RemoveField(usize),
     /// Moves a field towards the start.
     Earlier(usize),
@@ -86,7 +94,7 @@ impl fmt::Display for TestChoice {
 }
 
 fn choices(doc: &Document, schedule: &Schedule) -> Vec<Choice> {
-    let columns = doc.schedule_columns(schedule.category).into_iter();
+    let columns = doc.columns_of(schedule).into_iter();
     let mut choices: Vec<_> = columns
         .map(|(column, name, kind)| Choice { column, name, kind })
         .collect();
@@ -121,6 +129,22 @@ pub fn apply_texts(schedule: &mut Schedule, texts: Texts) -> Result<(), String> 
                     field.heading = typed.into();
                 }
             }
+            Slot::Formula(i) => {
+                let column = schedule.fields.get(i).map(|f| f.column);
+                if let Some(Column::Calculated(i)) = column
+                    && let Some(calculation) = schedule.calculations.get_mut(i)
+                {
+                    calculation.formula = typed.into();
+                }
+            }
+            Slot::HighlightValue(i) => {
+                let field = schedule.fields.get_mut(i);
+                if let Some(highlight) = field.and_then(|f| f.highlight.as_mut()) {
+                    let value = properties::parse(highlight.value.data_type(), typed);
+                    highlight.value =
+                        value.ok_or_else(|| format!("{typed:?} is not valid here"))?;
+                }
+            }
             Slot::FilterValue(i) => {
                 if let Some(filter) = schedule.filters.get_mut(i) {
                     let value = properties::parse(filter.value.data_type(), typed);
@@ -138,7 +162,37 @@ pub fn apply(schedule: &mut Schedule, change: Change) {
             column: c.column,
             heading: c.name,
             total: false,
+            highlight: None,
         }),
+        Change::Calculate => {
+            schedule.calculations.push(Calculation {
+                formula: "Count * 1".into(),
+            });
+            let i = schedule.calculations.len();
+            schedule.fields.push(ScheduleField {
+                column: Column::Calculated(i - 1),
+                heading: format!("Calculation {i}"),
+                total: false,
+                highlight: None,
+            });
+        }
+        Change::Highlight(i, on) => {
+            schedule.fields[i].highlight = on.then(|| Highlight {
+                test: Test::HasNoValue,
+                value: Value::Text(String::new()),
+                color: PALE[0].1,
+            });
+        }
+        Change::HighlightTest(i, test) => {
+            if let Some(h) = &mut schedule.fields[i].highlight {
+                h.test = test;
+            }
+        }
+        Change::HighlightColor(i, color) => {
+            if let Some(h) = &mut schedule.fields[i].highlight {
+                h.color = color;
+            }
+        }
         Change::RemoveField(i) => drop(schedule.fields.remove(i)),
         Change::Earlier(i) => schedule.fields.swap(i, i - 1),
         Change::Total(i, on) => schedule.fields[i].total = on,
@@ -170,6 +224,32 @@ pub fn apply(schedule: &mut Schedule, change: Change) {
         Change::RemoveSort(i) => drop(schedule.sorting.remove(i)),
         Change::Itemize(on) => schedule.itemize = on,
         Change::GrandTotal(on) => schedule.grand_total = on,
+    }
+}
+
+const fn pale(r: u8, g: u8, b: u8) -> Color {
+    Color { r, g, b }
+}
+
+/// Colours that text can be read on.
+const PALE: [(&str, Color); 4] = [
+    ("Red", pale(250, 205, 200)),
+    ("Yellow", pale(252, 238, 180)),
+    ("Green", pale(205, 238, 205)),
+    ("Blue", pale(205, 225, 250)),
+];
+
+/// Gives a highlight a value of the kind that its column holds.
+pub fn settle(doc: &Document, schedule: &mut Schedule) {
+    let columns = doc.columns_of(schedule);
+    for field in &mut schedule.fields {
+        let kind = columns.iter().find(|(c, ..)| *c == field.column);
+        let kind = kind.map_or(DataType::Text, |(_, _, kind)| *kind);
+        if let Some(h) = &mut field.highlight
+            && h.value.data_type() != blank(kind).data_type()
+        {
+            h.value = blank(kind);
+        }
     }
 }
 
@@ -213,10 +293,64 @@ pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'
             )]
             .push(total)
             .push(up)
+            .push(change_button(
+                "!",
+                Change::Highlight(i, field.highlight.is_none()),
+            ))
             .push(change_button("×", Change::RemoveField(i)))
             .spacing(4)
             .align_y(Center),
         );
+        if let Column::Calculated(n) = field.column
+            && let Some(calculation) = schedule.calculations.get(n)
+        {
+            let slot = Slot::Formula(i);
+            rows = rows.push(
+                row![
+                    text("=").size(TEXT_SIZE),
+                    input(
+                        format!("Formula {}", i + 1),
+                        slot,
+                        typed(slot, calculation.formula.clone())
+                    )
+                ]
+                .spacing(4)
+                .align_y(Center),
+            );
+        }
+        if let Some(highlight) = &field.highlight {
+            let tests = Test::ALL.map(TestChoice);
+            let test = pick_list(tests, Some(TestChoice(highlight.test)), move |t| {
+                Message::Change(Change::HighlightTest(i, t.0))
+            })
+            .text_size(TEXT_SIZE)
+            .padding([2, 6])
+            .width(Fill);
+            let slot = Slot::HighlightValue(i);
+            let value = highlight.test.needs_value().then(|| {
+                let shown = properties::shown(doc, Some(&highlight.value));
+                input(format!("Highlight {}", i + 1), slot, typed(slot, shown))
+            });
+            let name = PALE.iter().find(|(_, c)| *c == highlight.color);
+            let color = pick_list(
+                PALE.map(|(name, _)| name),
+                name.map(|(name, _)| *name),
+                move |name| {
+                    let found = PALE.iter().find(|(n, _)| *n == name);
+                    let color = found.map_or(PALE[0].1, |(_, c)| *c);
+                    Message::Change(Change::HighlightColor(i, color))
+                },
+            )
+            .text_size(TEXT_SIZE)
+            .padding([2, 6]);
+            rows = rows.push(
+                row![test]
+                    .push(value)
+                    .push(color)
+                    .spacing(4)
+                    .align_y(Center),
+            );
+        }
     }
     rows = rows.push(column_picker(
         columns.clone(),
@@ -225,6 +359,13 @@ pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'
         Change::AddField,
     ));
 
+    rows = rows
+        .push(change_button("Add a calculated field", Change::Calculate))
+        .push(
+            text("Formulas use fields by name, as Area * 2 or if(Length > 3000 mm, 1, 0). {Mark} {Type} joins text. ! picks out cells that pass a test.")
+                .size(10)
+                .style(text::secondary),
+        );
     rows = heading(rows, "Filters");
     rows = rows.push(rules(doc, schedule, texts));
 

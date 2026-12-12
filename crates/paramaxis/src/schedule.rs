@@ -35,6 +35,7 @@ pub enum Message {
     Submitted,
     /// Shows the schedule's settings.
     Edit,
+    Export,
 }
 
 /// A cell being typed in.
@@ -77,7 +78,7 @@ impl Schedule {
     pub fn refresh(&mut self, doc: &Document, model: &BuildingModel) {
         self.rows = doc.schedule_rows(self.id, model).unwrap_or_default();
         if let Ok(schedule) = doc.schedule(self.id) {
-            let columns = doc.schedule_columns(schedule.category);
+            let columns = doc.columns_of(schedule);
             let kind = |column| {
                 let found = columns.iter().find(|(c, _, _)| *c == column);
                 found.map_or(DataType::Text, |(_, _, kind)| *kind)
@@ -168,6 +169,10 @@ impl Schedule {
                 .padding([2, 8])
                 .style(button::subtle)
                 .on_press(Message::Edit),
+            button(text("Export…").size(TEXT_SIZE))
+                .padding([2, 8])
+                .style(button::subtle)
+                .on_press(Message::Export),
             text(count).size(TEXT_SIZE).style(text::secondary),
         ]
         .align_y(Center)
@@ -236,10 +241,12 @@ impl Schedule {
         let is_selected = ids.iter().any(|id| selected.contains(id));
         // Cells can be typed in once their row, and nothing else, is selected.
         let editing = selected.len() == ids.len() && ids.iter().all(|id| selected.contains(id));
-        let fields = doc.schedule(self.id).map_or(&[][..], |s| &s.fields);
+        let schedule = doc.schedule(self.id).ok();
+        let fields = schedule.map_or(&[][..], |s| &s.fields);
         let cells = fields.iter().zip(&self.kinds).enumerate();
         let cells = cells.map(|(i, (field, kind))| {
-            let value = doc.schedule_value(ids, field.column, field.total, model);
+            let value = schedule.and_then(|s| doc.schedule_cell(s, field, ids, model));
+            let color = doc.highlight_of(field, value.as_ref());
             if editing && is_editable(doc, ids, field.column, *kind) {
                 let draft = self.draft.as_ref();
                 let draft = draft.filter(|d| (d.row, d.field) == (index, i));
@@ -260,7 +267,16 @@ impl Schedule {
                 None if ids.len() > 1 => "varies".into(),
                 value => in_cell(doc, value.as_ref()),
             };
-            cell(*kind, label(shown, false))
+            let shown = cell(*kind, label(shown, false));
+            match color {
+                None => shown,
+                Some(c) => container(shown)
+                    .width(portion(*kind))
+                    .style(move |_: &Theme| {
+                        container::background(iced::Color::from_rgb8(c.r, c.g, c.b))
+                    })
+                    .into(),
+            }
         });
         button(row(cells))
             .padding(ROW_PADDING)
@@ -357,7 +373,7 @@ pub struct Heading {
 }
 
 pub fn columns(doc: &Document, schedule: &paramaxis_core::Schedule) -> Vec<Heading> {
-    let columns = doc.schedule_columns(schedule.category);
+    let columns = doc.columns_of(schedule);
     let fields = schedule.fields.iter().map(|field| {
         let found = columns.iter().find(|(c, _, _)| *c == field.column);
         let kind = found.map_or(DataType::Text, |(_, _, kind)| *kind);
@@ -382,7 +398,7 @@ pub fn cells(
     match row {
         ScheduleRow::Elements(ids) => {
             let fields = schedule.fields.iter().map(|f| {
-                let value = doc.schedule_value(ids, f.column, f.total, model);
+                let value = doc.schedule_cell(schedule, f, ids, model);
                 match &value {
                     None if ids.len() > 1 => "varies".into(),
                     value => in_cell(doc, value.as_ref()),
@@ -404,6 +420,32 @@ pub fn cells(
         }
         ScheduleRow::Header(title) => vec![title.clone()],
     }
+}
+
+/// The whole schedule as text that spreadsheets open, with commas between.
+pub fn delimited(doc: &Document, model: &BuildingModel, id: ElementId) -> Option<String> {
+    let schedule = doc.schedule(id).ok()?;
+    let line = |cells: Vec<String>| {
+        let cells = cells.into_iter().map(|c| {
+            let plain = !c.contains([',', '"', '\n', '\r']);
+            // Spreadsheets run text that starts like this as a formula.
+            let risky =
+                c.starts_with(['=', '+', '@']) || c.starts_with('-') && c.parse::<f64>().is_err();
+            match (plain, risky) {
+                (true, false) => c,
+                (_, true) => format!("\"'{}\"", c.replace('"', "\"\"")),
+                _ => format!("\"{}\"", c.replace('"', "\"\"")),
+            }
+        });
+        cells.collect::<Vec<_>>().join(",") + "\r\n"
+    };
+    let headings = columns(doc, schedule).into_iter().map(|h| h.heading);
+    // So that spreadsheets know it is UTF-8.
+    let mut out = String::from("\u{feff}") + &line(headings.collect());
+    for row in doc.schedule_rows(id, model).ok()? {
+        out += &line(cells(doc, model, schedule, &row));
+    }
+    Some(out)
 }
 
 /// A value without its unit, which the heading gives.

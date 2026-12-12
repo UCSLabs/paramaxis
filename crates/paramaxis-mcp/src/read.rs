@@ -494,7 +494,7 @@ pub fn schedule(project: &mut Project, args: &Args<'_>) -> Outcome {
             let cells = schedule
                 .fields
                 .iter()
-                .map(|f| shown(doc.schedule_value(&ids, f.column, f.total, model).as_ref()));
+                .map(|f| shown(doc.schedule_cell(schedule, f, &ids, model).as_ref()));
             let cells: Vec<_> = cells.collect();
             let ids: Vec<_> = ids.iter().map(|i| i.number()).collect();
             json!({"ids": ids, "cells": cells})

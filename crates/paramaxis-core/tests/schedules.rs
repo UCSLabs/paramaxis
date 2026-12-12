@@ -293,3 +293,128 @@ fn names_are_unique_and_rules_limited() {
     h.p.doc.transact("Delete", |t| t.delete(id)).unwrap();
     assert!(h.p.doc.schedules().is_empty());
 }
+
+fn calculated(h: &mut House, formula: &str) -> Result<usize> {
+    let mut schedule = h.p.doc.schedule(h.id).unwrap().clone();
+    schedule.calculations.push(Calculation {
+        formula: formula.into(),
+    });
+    let n = schedule.calculations.len() - 1;
+    schedule.fields.push(ScheduleField {
+        column: Column::Calculated(n),
+        heading: formula.into(),
+        total: true,
+        highlight: None,
+    });
+    let id = h.id;
+    h.p.doc
+        .transact("Edit", |t| t.set_schedule(id, schedule))
+        .map(|()| n)
+}
+
+#[test]
+fn columns_are_worked_out_from_others() {
+    let mut h = house();
+    let cost = calculated(&mut h, "Length * 3 + 1 m").unwrap();
+    calculated(&mut h, "if(Length > 2500 mm, 1, 0)").unwrap();
+    calculated(&mut h, "{Mark}: {Type}, {Length}").unwrap();
+    for bad in ["Length + 1", "Nothing * 2", "{Nothing}", "{Mark", ""] {
+        assert!(calculated(&mut h, bad).is_err(), "{bad}");
+    }
+    let model = BuildingModel::new(&h.p.doc);
+    let schedule = h.p.doc.schedule(h.id).unwrap().clone();
+    let cell = |field: usize, ids: &[ElementId]| {
+        h.p.doc
+            .schedule_cell(&schedule, &schedule.fields[7 + field], ids, &model)
+    };
+    assert_eq!(cell(0, &h.walls[..1]), Some(Value::Length(4000.0)));
+    assert_eq!(cell(1, &h.walls[..1]), Some(Value::Number(0.0)));
+    assert_eq!(cell(1, &h.walls[2..3]), Some(Value::Number(1.0)));
+    let text = Value::Text("W10: Generic - 200mm, 1000 mm".into());
+    assert_eq!(cell(2, &h.walls[..1]), Some(text));
+    assert_eq!(cell(0, &h.walls), Some(Value::Length(34_000.0)));
+    let kinds: Vec<_> =
+        h.p.doc
+            .columns_of(&schedule)
+            .into_iter()
+            .rev()
+            .take(3)
+            .collect();
+    let kinds: Vec<_> = kinds.iter().rev().map(|(_, _, kind)| *kind).collect();
+    assert_eq!(kinds, [DataType::Length, DataType::Number, DataType::Text]);
+
+    // They can be sorted and filtered by, and added up.
+    h.set(|s| {
+        s.sorting = vec![ScheduleSort {
+            descending: true,
+            ..sort(Column::Calculated(cost))
+        }];
+        s.filters = vec![filter(
+            Column::Calculated(cost),
+            Test::Greater,
+            Value::Length(5000.0),
+        )];
+        s.grand_total = true;
+    });
+    let rows = h.rows();
+    let [w2, w3, w4] = [h.walls[1], h.walls[2], h.walls[3]];
+    assert_eq!(
+        rows[..3],
+        [w4, w3, w2].map(|w| ScheduleRow::Elements(vec![w]))
+    );
+    let ScheduleRow::Footer { totals, .. } = &rows[3] else {
+        panic!("{rows:?}");
+    };
+    assert_eq!(totals[7], Some(Value::Length(30_000.0)));
+}
+
+#[test]
+fn cells_can_be_picked_out() {
+    let mut h = house();
+    let red = Color {
+        r: 250,
+        g: 200,
+        b: 200,
+    };
+    h.set(|s| {
+        s.fields[3].highlight = Some(Highlight {
+            test: Test::Less,
+            value: Value::Length(1500.0),
+            color: red,
+        });
+    });
+    let model = BuildingModel::new(&h.p.doc);
+    let schedule = h.p.doc.schedule(h.id).unwrap();
+    let field = &schedule.fields[3];
+    let colors: Vec<_> = h
+        .walls
+        .iter()
+        .map(|w| {
+            let value = h.p.doc.schedule_cell(schedule, field, &[*w], &model);
+            h.p.doc.highlight_of(field, value.as_ref())
+        })
+        .collect();
+    assert_eq!(colors, [Some(red), None, None, None]);
+}
+
+#[test]
+fn losing_a_parameter_leaves_the_file_usable() {
+    let mut h = house();
+    let cost = h.p.doc.transact("Cost", |t| {
+        let def = NewParameter::new("Rate", DataType::Number, ParameterScope::Instance);
+        t.add_project_parameter(def, &[Category::Walls])
+    });
+    let cost = cost.unwrap();
+    h.p.set(h.walls[0], cost, Value::Number(2.0)).unwrap();
+    let n = calculated(&mut h, "Rate * 10").unwrap();
+    h.p.doc.transact("Delete", |t| t.delete(cost)).unwrap();
+    let again = Document::from_file(&h.p.doc.to_file()).unwrap();
+    let schedule = again.schedule(h.id).unwrap();
+    let field = schedule
+        .fields
+        .iter()
+        .find(|f| f.column == Column::Calculated(n));
+    let model = BuildingModel::new(&again);
+    let cell = again.schedule_cell(schedule, field.unwrap(), &h.walls[..1], &model);
+    assert_eq!(cell, None);
+}

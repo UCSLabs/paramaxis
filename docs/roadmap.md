@@ -44,12 +44,12 @@ tested and committed before the next begins. Section numbers refer to the spec.
 33. Loads, load cases and combinations, and elastic analysis of the frame (9.8)
 34. Linked projects, and levels and grids copied from them and watched (9.10)
 35. Array, scale, pin and split with a gap (10.6)
+36. Schedules: calculated and combined columns, highlighting and export
 
 ## Next
 
 The slices above cover a working part of each section. These fill the larger gaps.
 
-36. Schedules: calculated values, conditional formatting and export
 37. Annotation: angles, radii, spot heights, detail lines, regions and keynotes
 38. Worksharing: hiding worksets, borrowing elements and backups (9.10)
 
@@ -101,7 +101,9 @@ Cloud features are excluded, as in the spec (21).
   a fraction of a percent out. Doors and windows in them are straight. Sloping
   roofs, grids, sections and room lines cannot curve.
 - The right-click menu has no zoom to a region, previous zoom, or Find in Project Browser.
-- Schedules have no calculated values, combined fields, conditional formatting, blank lines, manual column widths or export, and cells showing type parameters, levels, choices or yes/no values cannot be edited in the table.
+- Calculated columns refer to others by name, so renaming a parameter leaves them blank until
+  the formula is put right, and they cannot refer to each other or to totals. Highlights show
+  in the app but not on sheets. Schedules have no blank lines or manual column widths, and cells showing type parameters, levels, choices or yes/no values cannot be edited in the table.
 - Room volumes are the area times the height, whatever the ceiling or roof does.
 - Arrays are separate copies, not a group with a count that can be changed later. Scale
   goes by a typed number, not two clicks. Pinned things have no marker in views, and can

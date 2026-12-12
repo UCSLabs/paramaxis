@@ -183,6 +183,26 @@ fn everything() -> (Project, ElementId) {
             })?;
             t.set_combination("Mine", "0.3 Dead + Live")?;
             t.set_pinned(&[post].into(), true)?;
+            let mut doors = Schedule::standard(Category::Floors);
+            doors.name = "Worked out".into();
+            doors.calculations = vec![Calculation {
+                formula: "{Mark} – {Type}".into(),
+            }];
+            doors.fields.push(ScheduleField {
+                column: Column::Calculated(0),
+                heading: "Both".into(),
+                total: false,
+                highlight: Some(Highlight {
+                    test: Test::Contains,
+                    value: Value::Text("x".into()),
+                    color: Color {
+                        r: 250,
+                        g: 200,
+                        b: 200,
+                    },
+                }),
+            });
+            t.create_schedule(doors)?;
             t.create_link(l1, corner(0.1 + 0.2, 0.0), "other project.paramaxis")?;
             t.create_connection(of(t, Category::Connections, 2), post, 0)?;
             t.create_pad(of(t, Category::Foundations, 0), l1, place)?;
@@ -604,12 +624,19 @@ fn files_saved_by_format_24_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_25_still_open() {
+    let doc = Document::from_file(include_str!("data/format-25.paramaxis")).unwrap();
+    assert_eq!(doc.monitors().len(), 0);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_25_still_open() {
-    assert_eq!(FORMAT_VERSION, 25);
-    let text = include_str!("data/format-25.paramaxis");
+fn files_saved_by_format_26_still_open() {
+    assert_eq!(FORMAT_VERSION, 26);
+    let text = include_str!("data/format-26.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

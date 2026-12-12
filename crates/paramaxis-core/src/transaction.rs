@@ -766,6 +766,7 @@ impl<'a> Transaction<'a> {
     pub fn create_schedule(&mut self, schedule: Schedule) -> Result<ElementId> {
         self.check_unique(&schedule.name, None, |r| r.as_schedule().is_some())?;
         schedule.check(self)?;
+        self.check_calculations(&schedule)?;
         Ok(self.add(Record::Schedule(schedule)))
     }
 
@@ -774,6 +775,7 @@ impl<'a> Transaction<'a> {
         self.schedule(id)?;
         self.check_unique(&schedule.name, Some(id), |r| r.as_schedule().is_some())?;
         schedule.check(self)?;
+        self.check_calculations(&schedule)?;
         self.write(id, Some(Record::Schedule(schedule)));
         Ok(())
     }

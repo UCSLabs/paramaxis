@@ -73,7 +73,8 @@ pub use phase::{Moment, Phase, PhaseFilter, PhaseStatus};
 pub use regions::Enclosure;
 pub use roof::RoofFace;
 pub use schedule::{
-    Column, Schedule, ScheduleField, ScheduleFilter, ScheduleRow, ScheduleSort, Test,
+    Calculation, Column, Highlight, Schedule, ScheduleField, ScheduleFilter, ScheduleRow,
+    ScheduleSort, Test,
 };
 pub use services::{Circuit, Fitting, FittingKind, RunKind, ServiceSystem, SystemClass};
 pub use sharing::{Local, Merge, Sharing, Synced, Workset};

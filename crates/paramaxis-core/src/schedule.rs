@@ -6,9 +6,10 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::document::Derived;
+use crate::formula::{Formula, Symbol, is_referable};
 use crate::transaction::check_name;
 use crate::{
-    BuildingModel, BuiltIn, Category, DataType, Document, ElementId, Error, ParameterId,
+    BuildingModel, BuiltIn, Category, Color, DataType, Document, ElementId, Error, ParameterId,
     ParameterScope, Result, Value,
 };
 
@@ -21,6 +22,38 @@ pub enum Column {
     Type,
     /// How many elements the row stands for.
     Count,
+    /// Worked out from the others, by its place in [`Schedule::calculations`].
+    Calculated(usize),
+}
+
+/// A column worked out from others.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Calculation {
+    /// Such as `Area * 2`, with columns by name. With braces it is text to fill
+    /// in instead, such as `{Mark} ({Type})`.
+    pub formula: String,
+}
+
+/// Cells to pick out.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Highlight {
+    pub test: Test,
+    pub value: Value,
+    pub color: Color,
+}
+
+/// A calculation ready to use.
+enum Ready {
+    Formula(Formula, DataType),
+    /// Text, and the columns that go between its parts.
+    Template(Vec<String>, Vec<Column>),
+}
+
+/// Every calculation of a schedule, and the columns that formulas refer to by
+/// number.
+struct Calculations {
+    ready: Vec<Result<Ready>>,
+    columns: Vec<Column>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -29,6 +62,8 @@ pub struct ScheduleField {
     pub heading: String,
     /// Add its values up in footers, and in rows that stand for several elements.
     pub total: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<Highlight>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,6 +181,8 @@ pub struct Schedule {
     /// A row for each element, rather than one for all that sort alike.
     pub itemize: bool,
     pub grand_total: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calculations: Vec<Calculation>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -332,6 +369,7 @@ impl Schedule {
                 column: *column,
                 heading: (*heading).into(),
                 total: *total,
+                highlight: None,
             });
         Self {
             name: format!("{singular} Schedule"),
@@ -341,6 +379,7 @@ impl Schedule {
             sorting: vec![],
             itemize: true,
             grand_total: false,
+            calculations: vec![],
         }
     }
 
@@ -368,9 +407,18 @@ impl Schedule {
             )));
         }
         for column in self.columns() {
-            if let Column::Parameter(ParameterId::User(id)) = column {
-                doc.user_parameter(id)?;
+            match column {
+                Column::Parameter(ParameterId::User(id)) => drop(doc.user_parameter(id)?),
+                Column::Calculated(i) if i >= self.calculations.len() => {
+                    return Err(Error::InvalidValue("a calculated column is missing".into()));
+                }
+                _ => {}
             }
+        }
+        for highlight in self.fields.iter().filter_map(|f| f.highlight.as_ref()) {
+            highlight
+                .value
+                .check(highlight.value.data_type(), "highlight")?;
         }
         Ok(())
     }
@@ -416,6 +464,166 @@ impl Document {
         columns
     }
 
+    /// The same for a schedule, with what it works out itself.
+    pub fn columns_of(&self, schedule: &Schedule) -> Vec<(Column, String, DataType)> {
+        let mut columns = self.schedule_columns(schedule.category);
+        let calculations = self.calculations(schedule);
+        for (i, ready) in calculations.ready.iter().enumerate() {
+            let column = Column::Calculated(i);
+            let field = schedule.fields.iter().find(|f| f.column == column);
+            let name =
+                field.map_or_else(|| format!("Calculation {}", i + 1), |f| f.heading.clone());
+            let kind = match ready {
+                Ok(Ready::Formula(_, kind)) => *kind,
+                _ => DataType::Text,
+            };
+            columns.push((column, name, kind));
+        }
+        columns
+    }
+
+    /// What is wrong with a schedule's formulas, if anything.
+    pub(crate) fn check_calculations(&self, schedule: &Schedule) -> Result<()> {
+        let mut ready = self.calculations(schedule).ready.into_iter();
+        ready.try_for_each(|r| r.map(|_| ()))
+    }
+
+    fn calculations(&self, schedule: &Schedule) -> Calculations {
+        if schedule.calculations.is_empty() {
+            return Calculations {
+                ready: vec![],
+                columns: vec![],
+            };
+        }
+        let known = self.schedule_columns(schedule.category);
+        let named = known.iter().enumerate();
+        let symbols: Vec<_> = named
+            .filter(|(_, (_, name, _))| is_referable(name))
+            .map(|(i, (_, name, kind))| Symbol {
+                id: ElementId(i as u64),
+                name: name.clone(),
+                data_type: *kind,
+            })
+            .collect();
+        let formula = |text: &str| {
+            // Whatever kind of value it makes, the column is of that.
+            let mut problem = None;
+            for kind in [
+                DataType::Number,
+                DataType::Length,
+                DataType::Area,
+                DataType::Volume,
+                DataType::Angle,
+                DataType::Currency,
+                DataType::YesNo,
+                DataType::Text,
+            ] {
+                match Formula::parse(text, &symbols, kind) {
+                    Ok(formula) => return Ok(Ready::Formula(formula, kind)),
+                    Err(error) => {
+                        problem.get_or_insert(error);
+                    }
+                }
+            }
+            Err(problem.unwrap_or(Error::Formula("it is empty".into())))
+        };
+        let template = |text: &str| {
+            let (mut parts, mut columns) = (vec![], vec![]);
+            let mut rest = text;
+            while let Some((before, after)) = rest.split_once('{') {
+                let (name, after) = after
+                    .split_once('}')
+                    .ok_or(Error::Formula("expected '}'".into()))?;
+                let wanted = name.trim();
+                let found = known
+                    .iter()
+                    .find(|(_, n, _)| n.eq_ignore_ascii_case(wanted));
+                let found =
+                    found.ok_or_else(|| Error::Formula(format!("there is no {wanted:?}")))?;
+                parts.push(before.to_string());
+                columns.push(found.0);
+                rest = after;
+            }
+            parts.push(rest.to_string());
+            Ok(Ready::Template(parts, columns))
+        };
+        let ready = schedule
+            .calculations
+            .iter()
+            .map(|c| match c.formula.contains('{') {
+                true => template(&c.formula),
+                false => formula(&c.formula),
+            });
+        Calculations {
+            ready: ready.collect(),
+            columns: known.iter().map(|(c, ..)| *c).collect(),
+        }
+    }
+
+    /// One element's value, worked out if need be. Nothing if any part of it
+    /// is missing.
+    fn value_for(
+        &self,
+        id: ElementId,
+        column: Column,
+        calculations: &Calculations,
+        derived: &Derived<'_>,
+    ) -> Option<Value> {
+        let Column::Calculated(i) = column else {
+            return self.value_in(id, column, derived);
+        };
+        match calculations.ready.get(i)?.as_ref().ok()? {
+            Ready::Formula(formula, kind) => {
+                let resolve = |symbol: ElementId| {
+                    let column = calculations.columns.get(symbol.0 as usize).copied();
+                    let value = column.and_then(|c| self.value_in(id, c, derived));
+                    value.ok_or_else(|| Error::Formula("a value is missing".into()))
+                };
+                formula.evaluate(*kind, &resolve).ok()
+            }
+            Ready::Template(parts, columns) => {
+                let mut out = parts[0].clone();
+                for (column, part) in columns.iter().zip(&parts[1..]) {
+                    let value = self.named(self.value_in(id, *column, derived));
+                    out += &value.as_ref().map_or(String::new(), plain);
+                    out += part;
+                }
+                Some(Value::Text(out))
+            }
+        }
+    }
+
+    /// What a field of a schedule holds for the elements of a row, if they
+    /// agree, or their total if it is added up.
+    pub fn schedule_cell(
+        &self,
+        schedule: &Schedule,
+        field: &ScheduleField,
+        elements: &[ElementId],
+        model: &BuildingModel,
+    ) -> Option<Value> {
+        if !matches!(field.column, Column::Calculated(_)) {
+            return self.schedule_value(elements, field.column, field.total, model);
+        }
+        let derived = Derived::new(self, Some(model), false);
+        let calculations = self.calculations(schedule);
+        let of = |id: &ElementId| self.value_for(*id, field.column, &calculations, &derived);
+        let mut values = elements.iter().map(of);
+        if field.total && elements.len() > 1 {
+            return sum(values);
+        }
+        let first = values.next()??;
+        values.all(|v| v.as_ref() == Some(&first)).then_some(first)
+    }
+
+    /// The colour to pick a cell out in, if it should be.
+    pub fn highlight_of(&self, field: &ScheduleField, value: Option<&Value>) -> Option<Color> {
+        let highlight = field.highlight.as_ref()?;
+        let value = self.named(value.cloned());
+        let passes = highlight.test.passes(value.as_ref(), &highlight.value);
+        passes.then_some(highlight.color)
+    }
+
     /// What a column holds for some elements, if they agree. Numbers are added
     /// up if `total`.
     pub fn schedule_value(
@@ -454,6 +662,8 @@ impl Document {
         let name = |id| self.name(id).ok().map(|n| Value::Text(n.into()));
         match column {
             Column::Count => Some(Value::Integer(1)),
+            // Only its schedule can say.
+            Column::Calculated(_) => None,
             Column::Family => name(self.family_of(id).ok()?),
             Column::Type => name(self.type_of(id).ok()?),
             Column::Parameter(parameter) => {
@@ -499,7 +709,13 @@ impl Document {
         let types: HashSet<_> = self.types_in(schedule.category).into_iter().collect();
         let instances = self.instances().filter(|(_, i)| types.contains(&i.type_id));
         let instances = instances.filter(|(id, i)| model.includes_instance(self, *id, i));
-        let passes = |id: &ElementId| self.passes(*id, &schedule.filters, &derived);
+        let calculations = self.calculations(schedule);
+        let passes = |id: &ElementId| {
+            schedule.filters.iter().all(|f| {
+                let value = self.value_for(*id, f.column, &calculations, &derived);
+                f.test.passes(self.named(value).as_ref(), &f.value)
+            })
+        };
         let elements: Vec<_> = instances.map(|(id, _)| id).filter(passes).collect();
 
         // Values to sort by are worked out once each, not at every comparison.
@@ -507,7 +723,8 @@ impl Document {
             .into_iter()
             .map(|id| {
                 let keys = schedule.sorting.iter();
-                let keys = keys.map(|s| self.named(self.value_in(id, s.column, &derived)));
+                let keys =
+                    keys.map(|s| self.named(self.value_for(id, s.column, &calculations, &derived)));
                 (keys.collect(), id)
             })
             .collect();
@@ -530,10 +747,15 @@ impl Document {
         });
 
         let mut out = vec![];
-        self.group_rows(schedule, &rows, 0, &derived, &mut out);
+        self.group_rows((schedule, &calculations), &rows, 0, &derived, &mut out);
         if schedule.grand_total {
             let all: Vec<_> = rows.iter().map(|(_, id)| *id).collect();
-            out.push(self.footer(schedule, "Grand total".into(), &all, &derived));
+            out.push(self.footer(
+                (schedule, &calculations),
+                "Grand total".into(),
+                &all,
+                &derived,
+            ));
         }
         Ok(out)
     }
@@ -541,7 +763,7 @@ impl Document {
     /// Adds rows that agree on the first `depth` sort keys.
     fn group_rows(
         &self,
-        schedule: &Schedule,
+        (schedule, calculations): (&Schedule, &Calculations),
         rows: &[(Vec<Option<Value>>, ElementId)],
         depth: usize,
         derived: &Derived<'_>,
@@ -566,17 +788,17 @@ impl Document {
             if sort.header {
                 out.push(ScheduleRow::Header(title.clone()));
             }
-            self.group_rows(schedule, group, depth + 1, derived, out);
+            self.group_rows((schedule, calculations), group, depth + 1, derived, out);
             if sort.footer {
                 let all: Vec<_> = group.iter().map(|(_, id)| *id).collect();
-                out.push(self.footer(schedule, title, &all, derived));
+                out.push(self.footer((schedule, calculations), title, &all, derived));
             }
         }
     }
 
     fn footer(
         &self,
-        schedule: &Schedule,
+        (schedule, calculations): (&Schedule, &Calculations),
         title: String,
         elements: &[ElementId],
         derived: &Derived<'_>,
@@ -584,7 +806,7 @@ impl Document {
         let total = |f: &ScheduleField| {
             let values = elements
                 .iter()
-                .map(|id| self.value_in(*id, f.column, derived));
+                .map(|id| self.value_for(*id, f.column, calculations, derived));
             if f.total { sum(values) } else { None }
         };
         ScheduleRow::Footer {

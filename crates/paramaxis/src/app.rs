@@ -655,6 +655,14 @@ impl App {
                     tool_options::update_opening(&mut tool.settings, &mut self.texts, message);
                 }
             }
+            Message::Schedule(id, schedule::Message::Export) => {
+                self.apply_drafts();
+                let name = self.doc.name(id).unwrap_or("Schedule").to_string();
+                if let Some(text) = schedule::delimited(&self.doc, &self.model, id) {
+                    return sheet::save(name, "Comma-separated values", "csv", text.into_bytes())
+                        .map(Message::Exported);
+                }
+            }
             Message::Schedule(id, message) => self.update_schedule(id, message),
             Message::ScheduleOptions(message) => self.edit_schedule(message),
             Message::Sheet(id, message) => self.update_sheet(id, message),
@@ -795,6 +803,8 @@ impl App {
                 }
             }
             schedule::Message::Submitted => self.apply_drafts(),
+            // Handled before this, as it takes a while.
+            schedule::Message::Export => {}
             schedule::Message::Edit => {
                 if !self.blocked_by_sketch() {
                     self.run(Command::Select);
@@ -1126,6 +1136,7 @@ impl App {
             M::Change(change) => {
                 if let Ok(mut schedule) = self.doc.schedule(id).cloned() {
                     schedule_options::apply(&mut schedule, change);
+                    schedule_options::settle(&self.doc, &mut schedule);
                     self.change("Edit Schedule", |t| t.set_schedule(id, schedule));
                 }
             }
@@ -2821,6 +2832,7 @@ impl App {
             if let Err(problem) = schedule_options::apply_texts(&mut schedule, texts) {
                 self.notice = Some(problem);
             } else if schedule != *current {
+                schedule_options::settle(&self.doc, &mut schedule);
                 self.change("Edit Schedule", |t| t.set_schedule(id, schedule));
             }
         }
@@ -5134,6 +5146,42 @@ mod tests {
         ui.click(Point::new(edge.x, edge.y));
         ui.click(Point::new(edge.x, edge.y - 30.0));
         assert_eq!(ui.walls().len(), 6, "{}", ui.0.status());
+    }
+
+    #[test]
+    fn schedules_work_things_out_and_go_to_spreadsheets() {
+        let mut ui = Ui::with(sample::floors(1).unwrap());
+        let id = ui.0.doc.schedules()[0];
+        ui.0.show_schedule_options(id);
+        let change = schedule_options::Change::Calculate;
+        let _ =
+            ui.0.update(Message::ScheduleOptions(schedule_options::Message::Change(
+                change,
+            )));
+        let field = ui.0.doc.schedule(id).unwrap().fields.len();
+        let typed = |ui: &mut Ui, slot, text: &str| {
+            use schedule_options::Message as M;
+            let _ =
+                ui.0.update(Message::ScheduleOptions(M::Typed(slot, text.into())));
+            let _ = ui.0.update(Message::ScheduleOptions(M::Submitted));
+        };
+        use schedule_options::Slot;
+        typed(&mut ui, Slot::Formula(field - 1), "Area * nonsense");
+        assert!(ui.0.status().contains("formula"), "{}", ui.0.status());
+        typed(&mut ui, Slot::Formula(field - 1), "Area * 2");
+        typed(&mut ui, Slot::Heading(field - 1), "Both, sides");
+        let text = schedule::delimited(&ui.0.doc, &ui.0.model, id).unwrap();
+        let mut lines = text.lines();
+        let headings = lines.next().unwrap();
+        assert!(headings.starts_with('\u{feff}'), "{headings}");
+        assert!(headings.ends_with("\"Both, sides (m²)\""), "{headings}");
+        assert_eq!(lines.clone().count(), 512);
+        let first: Vec<_> = lines.next().unwrap().split(',').collect();
+        let number = |i: usize| first[i].parse::<f64>().unwrap();
+        assert!(
+            (number(field - 1) - number(field - 3) * 2.0).abs() < 0.011,
+            "{first:?}"
+        );
     }
 
     #[test]

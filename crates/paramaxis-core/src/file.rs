@@ -27,9 +27,9 @@ use crate::{
 /// curtain walls, 17 imported drawings, 18 phases, design
 /// options, groups and assemblies, 19 structure, 20 building services, 21
 /// sites and worksharing, 22 masses and dug ground, 23
-/// loads on the structure, 24 linked projects, and
-/// 25 pins. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 25;
+/// loads on the structure, 24 linked projects, 25
+/// pins, and 26 calculated columns and highlights. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 26;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
