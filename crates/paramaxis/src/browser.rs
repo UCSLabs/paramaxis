@@ -39,11 +39,13 @@ impl fmt::Display for AreaPlan {
 }
 
 /// Every level and scheme that has no area plan yet.
-fn area_plans(doc: &Document) -> Vec<AreaPlan> {
+fn area_plans(doc: &Document, views: &[(ElementId, ViewKind)]) -> Vec<AreaPlan> {
     let name = |id| doc.name(id).unwrap_or_default();
+    // Each of these looks through the whole project, so only once.
+    let all_levels = doc.levels();
     let schemes = doc.area_schemes().into_iter();
     let plans = schemes.flat_map(|scheme| {
-        let levels = doc.levels().into_iter();
+        let levels = all_levels.clone().into_iter();
         levels.map(move |level| AreaPlan {
             level,
             scheme,
@@ -53,7 +55,8 @@ fn area_plans(doc: &Document) -> Vec<AreaPlan> {
     plans
         .filter(|p| {
             let (level, scheme) = (p.level, p.scheme);
-            doc.view_of(ViewKind::AreaPlan { level, scheme }).is_none()
+            let kind = ViewKind::AreaPlan { level, scheme };
+            !views.iter().any(|(_, k)| *k == kind)
         })
         .collect()
 }
@@ -101,8 +104,9 @@ pub fn view<'a>(doc: &'a Document, dock: &Dock, folded: &Folded) -> Element<'a, 
             .on_press(Message::Open(panel))
             .into()
     };
+    let all_views = doc.views();
     let plans = |shown: fn(ViewKind) -> bool| {
-        let views = doc.views().into_iter();
+        let views = all_views.iter().copied();
         let views = views.filter(move |(_, kind)| shown(*kind));
         let items = views.map(|(id, kind)| {
             let name = doc.name(id).unwrap_or_default();
@@ -114,11 +118,15 @@ pub fn view<'a>(doc: &'a Document, dock: &Dock, folded: &Folded) -> Element<'a, 
         });
         items.collect::<Vec<_>>()
     };
-    let new_area_plan = pick_list(area_plans(doc), None::<AreaPlan>, Message::NewAreaPlan)
-        .placeholder("New area plan…")
-        .text_size(12)
-        .padding([2, 8])
-        .width(Fill);
+    let new_area_plan = pick_list(
+        area_plans(doc, &all_views),
+        None::<AreaPlan>,
+        Message::NewAreaPlan,
+    )
+    .placeholder("New area plan…")
+    .text_size(12)
+    .padding([2, 8])
+    .width(Fill);
     let elevations = Facing::ALL.map(|facing| {
         let panel = Panel::Elevation(Source::Facing(facing));
         item(facing.name().to_string(), panel)

@@ -5,6 +5,7 @@
 //!
 //! Internal units are millimetres (and mm², mm³) and radians.
 
+mod annotation;
 mod category;
 mod cut;
 mod document;
@@ -23,6 +24,7 @@ mod transaction;
 mod transform;
 mod wall;
 
+pub use annotation::{Annotation, DimensionShape, Part, Reference};
 pub use category::{Category, CategoryKind, Color, ObjectStyle};
 pub use cut::ShaftShape;
 pub use document::{DeletionImpact, Document};

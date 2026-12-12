@@ -85,6 +85,14 @@ fn everything() -> (Project, ElementId) {
             ]];
             let plan = t.create_area_plan(l1, scheme, &plot)?;
             t.create_space(l1, Some(scheme), corner(1000.0, 1000.0))?;
+            let ends = [Part::Exterior, Part::Interior];
+            let ends = ends.map(|part| Reference {
+                element: wall,
+                part,
+            });
+            t.create_dimension(plan, ends.to_vec(), corner(0.0, 100.0))?;
+            t.create_tag(plan, wall, corner(0.0, 200.0), true)?;
+            t.create_note(plan, corner(0.0, 300.0), "A note")?;
             t.set_view_color(plan, Some(BuiltIn::Number.into()))?;
             let arc = Line2::arc(corner(0.0, 9000.0), corner(3000.0, 9000.0), 0.25);
             let up = WallExtent::Up(2500.0);
@@ -325,12 +333,23 @@ fn files_saved_by_format_10_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_11_still_open() {
+    let doc = Document::from_file(include_str!("data/format-11.paramaxis")).unwrap();
+    assert!(
+        doc.views()
+            .iter()
+            .all(|(v, _)| doc.view_scale(*v) == Ok(100))
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_11_still_open() {
-    assert_eq!(FORMAT_VERSION, 11);
-    let text = include_str!("data/format-11.paramaxis");
+fn files_saved_by_format_12_still_open() {
+    assert_eq!(FORMAT_VERSION, 12);
+    let text = include_str!("data/format-12.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

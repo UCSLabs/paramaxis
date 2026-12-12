@@ -8,13 +8,13 @@ use iced::{
     mouse,
 };
 use paramaxis_core::{
-    BuildingModel, Category, Design, Document, ElementId, Enclosure, Line2, Point2, RoomShape,
-    RoomSpace, ViewKind, WallShape,
+    Annotation, BuildingModel, Category, Design, DimensionShape, Document, ElementId, Enclosure,
+    Line2, Point2, RoomShape, RoomSpace, ViewKind, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, HoleTool, LineKind, LineTool, ModifyTool, OpeningTool, PlanLine,
-    PlanOpening, PlanSlab, PlanWall, Pointer, Sketch, Snap, SnapKind, WallTool, ceilings_on,
-    lines_on, pick_all, slabs_on, walls_on,
+    PlanOpening, PlanSlab, PlanWall, Pointer, Sketch, Snap, SnapKind, WallTool, can_tag,
+    ceilings_on, lines_on, pick_all, slabs_on, tag_place, walls_on,
 };
 
 use crate::menu::Drag;
@@ -166,6 +166,9 @@ pub struct Plan {
     /// Colours for rooms or areas, by number, and what each stands for.
     colors: BTreeMap<ElementId, usize>,
     legend: Vec<String>,
+    marks: Vec<(ElementId, Mark)>,
+    /// How many times smaller than life it is when printed.
+    pub scale: u32,
     /// `None` until the user moves the view, which keeps everything in sight.
     view: Option<Transform>,
     /// What is under the pointer, and which of them Tab has reached.
@@ -186,6 +189,8 @@ impl Plan {
             id: view,
             colors: BTreeMap::new(),
             legend: vec![],
+            marks: vec![],
+            scale: 100,
             view: None,
             candidates: vec![],
             cycle: 0,
@@ -201,6 +206,9 @@ impl Plan {
 
     pub fn refresh(&mut self, doc: &Document, model: &BuildingModel) {
         let level = self.level();
+        self.scale = doc.view_scale(self.id).unwrap_or(100);
+        let marks = doc.annotations(self.id, model).into_iter();
+        self.marks = marks.map(|(id, a)| (id, Mark::new(doc, a))).collect();
         self.hover(vec![]);
         self.drawing.clear();
         if self.kind.is_ceiling() {
@@ -244,6 +252,30 @@ impl Plan {
             || self.slabs.iter().any(|s| s.id == id)
             || self.lines.iter().any(|l| l.id == id)
             || self.rooms.iter().any(|r| r.id == id)
+            || self.marks.iter().any(|(mark, _)| *mark == id)
+    }
+
+    /// Writing that a box takes in.
+    pub fn marks_in(&self, doc: &Document, a: Point2, b: Point2) -> Vec<ElementId> {
+        let within = |p: Point2| {
+            p.x >= a.x.min(b.x) && p.x <= a.x.max(b.x) && p.y >= a.y.min(b.y) && p.y <= a.y.max(b.y)
+        };
+        let marks = self.marks.iter().map(|(id, _)| *id);
+        marks
+            .filter(|id| doc.anchor(*id).is_some_and(within))
+            .collect()
+    }
+
+    /// The first thing at a point that can have a tag, and where it would go.
+    pub fn taggable(&self, doc: &Document, pointer: Pointer) -> Option<(ElementId, Point2)> {
+        let mut under = self.under(pointer).into_iter();
+        let target = under.find(|id| doc.category(*id).is_ok_and(can_tag))?;
+        Some((target, self.tag_place(doc, target, pointer.at)))
+    }
+
+    pub fn tag_place(&self, doc: &Document, target: ElementId, towards: Point2) -> Point2 {
+        let clear = PAPER_TEXT * 2.0 * f64::from(self.scale);
+        tag_place(doc, &self.walls, target, towards, clear)
     }
 
     pub fn hover(&mut self, candidates: Vec<ElementId>) {
@@ -273,7 +305,12 @@ impl Plan {
 
     fn under(&self, pointer: Pointer) -> Vec<ElementId> {
         let reach = pointer.reach / 2.0;
-        let mut found = pick_all(&self.walls, &self.slabs, &self.lines, pointer.at, reach);
+        let height = PAPER_TEXT * f64::from(self.scale);
+        let marks = self.marks.iter().rev();
+        let marks = marks.filter(|(_, m)| m.is_at(pointer.at, height, reach));
+        let mut found: Vec<_> = marks.map(|(id, _)| *id).collect();
+        let rest = pick_all(&self.walls, &self.slabs, &self.lines, pointer.at, reach);
+        found.extend(rest);
         // Rooms are picked by their label, so that the space in them stays empty.
         let labelled = self.rooms.iter().filter(|r| {
             let (dx, dy) = (r.position.x - pointer.at.x, r.position.y - pointer.at.y);
@@ -288,7 +325,18 @@ impl Plan {
         let walls = walls.flat_map(|f| f.points());
         let slabs = self.slabs.iter().flat_map(|s| &s.loops).flatten().copied();
         let lines = self.lines.iter().flat_map(|l| [l.line.start, l.line.end]);
-        Transform::fit(&walls.chain(slabs).chain(lines).collect::<Vec<_>>(), size)
+        let built = walls.chain(slabs).chain(lines);
+        // With room round what is written for the writing itself.
+        let margin = PAPER_TEXT * 2.0 * f64::from(self.scale);
+        let marks = self.marks.iter().flat_map(|(_, mark)| match mark {
+            Mark::Dimension(d) => d.points.clone(),
+            Mark::Tag { at, .. } | Mark::Note { at, .. } => vec![*at],
+        });
+        let marks = marks.flat_map(|p| {
+            let around = [(-margin, -margin), (margin, margin)];
+            around.map(|(x, y)| Point2::new(p.x + x, p.y + y))
+        });
+        Transform::fit(&built.chain(marks).collect::<Vec<_>>(), size)
     }
 
     pub fn set_view(&mut self, view: Option<Transform>) {
@@ -306,11 +354,13 @@ impl Plan {
 
     pub fn view<'a>(
         &'a self,
+        doc: &'a Document,
         selected: &'a BTreeSet<ElementId>,
         tool: Option<&'a Tool>,
     ) -> Element<'a, Message> {
         iced::widget::canvas(Canvas {
             plan: self,
+            doc,
             selected,
             tool,
         })
@@ -320,8 +370,195 @@ impl Plan {
     }
 }
 
+/// Height of writing on paper.
+const PAPER_TEXT: f64 = 2.5;
+
+/// Something written on a plan.
+enum Mark {
+    Dimension(DimensionShape),
+    Tag {
+        at: Point2,
+        text: String,
+        category: Category,
+        /// What it points at, if it has a leader.
+        leader: Option<Point2>,
+    },
+    Note {
+        at: Point2,
+        text: String,
+    },
+}
+
+impl Mark {
+    fn new(doc: &Document, annotation: Annotation) -> Self {
+        match annotation {
+            Annotation::Dimension(shape) => Self::Dimension(shape),
+            Annotation::Tag {
+                at,
+                value,
+                category,
+                target,
+                leader,
+            } => {
+                let text = crate::properties::shown(doc, value.as_ref());
+                Self::Tag {
+                    at,
+                    text: if text.is_empty() { "?".into() } else { text },
+                    category,
+                    leader: leader.then_some(target),
+                }
+            }
+            Annotation::Note { at, text } => Self::Note { at, text },
+        }
+    }
+
+    /// Whether a point is on it, for writing of some height.
+    fn is_at(&self, p: Point2, text_height: f64, reach: f64) -> bool {
+        let within = |at: Point2, left: f64, right: f64| {
+            let (x, y) = (p.x - at.x, p.y - at.y);
+            x >= left - reach && x <= right + reach && y.abs() <= text_height + reach
+        };
+        let width = |text: &str| text.chars().count() as f64 * text_height * 0.8;
+        match self {
+            Self::Dimension(d) => d.points.windows(2).any(|w| {
+                let near = Line2::new(w[0], w[1]).nearest(p);
+                Line2::new(near, p).length() <= reach
+            }),
+            Self::Tag { at, text, .. } => {
+                let half = (width(text) / 2.0).max(text_height);
+                within(*at, -half, half)
+            }
+            Self::Note { at, text } => within(*at, 0.0, width(text)),
+        }
+    }
+
+    fn draw(&self, frame: &mut Frame, view: Transform, scale: u32, color: Color) {
+        let size = frame.size();
+        let height = (PAPER_TEXT * f64::from(scale) / view.scale) as f32;
+        let screen = |p| view.to_screen(p, size);
+        match self {
+            Self::Dimension(d) => draw_dimensions(frame, d, view, scale, color),
+            Self::Tag {
+                at,
+                text,
+                category,
+                leader,
+            } => {
+                let at = screen(*at);
+                if let Some(target) = leader {
+                    frame.stroke(&Path::line(at, screen(*target)), stroke(color, 0.8));
+                }
+                let half = (text.chars().count() as f32 * height * 0.4).max(height * 0.5);
+                let (w, h) = (half + height * 0.5, height);
+                let shape = match category {
+                    Category::Doors => Path::circle(at, w.max(h)),
+                    _ => {
+                        let corner = Point::new(at.x - w, at.y - h);
+                        Path::rectangle(corner, Size::new(w * 2.0, h * 2.0))
+                    }
+                };
+                frame.fill(&shape, SHEET);
+                frame.stroke(&shape, stroke(color, 1.0));
+                write(frame, text, at, 0.0, height, color, true);
+            }
+            Self::Note { at, text } => {
+                write(frame, text, screen(*at), 0.0, height, color, false);
+            }
+        }
+    }
+}
+
+/// Writes text to scale, at an angle in radians. Too small to read, it is left out.
+fn write(
+    frame: &mut Frame,
+    text: &str,
+    at: Point,
+    angle: f32,
+    height: f32,
+    color: Color,
+    centred: bool,
+) {
+    if height < 2.0 {
+        return;
+    }
+    frame.with_save(|frame| {
+        frame.translate(at - Point::ORIGIN);
+        if angle != 0.0 {
+            frame.rotate(angle);
+        }
+        frame.fill_text(Text {
+            content: text.into(),
+            position: Point::ORIGIN,
+            color,
+            // Capitals are about seven tenths as tall as the font's size.
+            size: (height / 0.7).into(),
+            align_x: if centred {
+                iced::widget::text::Alignment::Center
+            } else {
+                iced::widget::text::Alignment::Left
+            },
+            align_y: alignment::Vertical::Center,
+            ..Text::default()
+        });
+    });
+}
+
+fn draw_dimensions(
+    frame: &mut Frame,
+    d: &DimensionShape,
+    view: Transform,
+    scale: u32,
+    color: Color,
+) {
+    let size = frame.size();
+    let screen = |p| view.to_screen(p, size);
+    // A millimetre on paper.
+    let paper = (f64::from(scale) / view.scale) as f32;
+    let points: Vec<_> = d.points.iter().map(|p| screen(*p)).collect();
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return;
+    };
+    let length = first.distance(*last).max(1e-3);
+    let along = (*last - *first) * (1.0 / length);
+    frame.stroke(
+        &Path::line(*first - along * paper * 2.0, *last + along * paper * 2.0),
+        stroke(color, 0.8),
+    );
+    for (point, witness) in points.iter().zip(&d.witnesses) {
+        let foot = screen(witness.start);
+        let gap = foot.distance(*point);
+        if gap > paper * 2.0 {
+            let way = (*point - foot) * (1.0 / gap);
+            let line = Path::line(foot + way * paper * 1.5, *point + way * paper * 2.0);
+            frame.stroke(&line, stroke(color, 0.6));
+        }
+        // A slanting tick, as architects draw them.
+        let slant = iced::Vector::new(along.x - along.y, along.y + along.x) * (paper * 1.2);
+        frame.stroke(
+            &Path::line(*point - slant, *point + slant),
+            stroke(color, 1.8),
+        );
+    }
+    let angle = along.y.atan2(along.x);
+    let height = PAPER_TEXT as f32 * paper;
+    for (pair, length) in points.windows(2).zip(&d.lengths) {
+        let middle = mid(pair[0], pair[1]);
+        let above = iced::Vector::new(along.y, -along.x) * (height * 1.1);
+        write(
+            frame,
+            &format!("{length:.0}"),
+            middle + above,
+            angle,
+            height,
+            color,
+            true,
+        );
+    }
+}
+
 struct Canvas<'a> {
     plan: &'a Plan,
+    doc: &'a Document,
     selected: &'a BTreeSet<ElementId>,
     tool: Option<&'a Tool>,
 }
@@ -463,6 +700,9 @@ impl canvas::Program<Message> for Canvas<'_> {
             for line in &self.plan.lines {
                 draw_line(frame, line.category, &line.name, line.line, view, FAINT);
             }
+            for (_, mark) in &self.plan.marks {
+                mark.draw(frame, view, self.plan.scale, INK);
+            }
             draw_legend(frame, &self.plan.legend);
         });
 
@@ -498,6 +738,11 @@ impl canvas::Program<Message> for Canvas<'_> {
                 slab.loops.iter().for_each(|l| highlight(l, strength / 2.0));
             }
         }
+        for (id, mark) in &self.plan.marks {
+            if strength(id).is_some() {
+                mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
+            }
+        }
         for room in &self.plan.rooms {
             let Some(strength) = strength(&room.id) else {
                 continue;
@@ -526,6 +771,33 @@ impl canvas::Program<Message> for Canvas<'_> {
             Some(Tool::Wall(tool)) => draw_wall_tool(&mut overlay, tool, view),
             Some(Tool::Modify(tool)) => draw_modify(&mut overlay, tool, view),
             Some(Tool::Opening(tool)) => draw_opening_tool(&mut overlay, tool, view),
+            Some(Tool::Dimension(tool)) => {
+                for line in tool.picked(self.doc).iter().chain(&tool.under()) {
+                    overlay.stroke(&path_of(*line, view, size), stroke(ACCENT, 3.0));
+                }
+                if let Some(shape) = tool.preview() {
+                    draw_dimensions(&mut overlay, shape, view, self.plan.scale, ACCENT);
+                }
+            }
+            Some(Tool::Tag(tool)) => {
+                if let Some((target, at)) = tool.target {
+                    let category = self.doc.category(target).unwrap_or(Category::Walls);
+                    let mark = Mark::Tag {
+                        at,
+                        text: "?".into(),
+                        category,
+                        leader: self.doc.anchor(target).filter(|_| tool.leader),
+                    };
+                    mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
+                }
+            }
+            Some(Tool::Note(tool)) => {
+                if let Some((at, text)) = tool.writing() {
+                    let text = format!("{text}|");
+                    let mark = Mark::Note { at, text };
+                    mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
+                }
+            }
             Some(Tool::Hole(tool, _)) => draw_hole_tool(&mut overlay, tool, view),
             Some(Tool::Sketch(sketch)) => draw_sketch(&mut overlay, sketch, view),
             Some(Tool::Line(tool)) => draw_line_tool(&mut overlay, tool, view),

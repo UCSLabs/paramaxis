@@ -4,10 +4,10 @@ use std::collections::BTreeSet;
 
 use iced::widget::{button, checkbox, container, row, text};
 use iced::{Center, Element};
-use paramaxis_core::{Document, ElementId, Enclosure, Result};
+use paramaxis_core::{Document, ElementId, Enclosure, Point2, Result};
 use paramaxis_tools::{
-    Clicked, HoleTool, LevelTool, LineTool, ModifySettings, ModifyTool, Op, OpeningTool, Outcome,
-    PlanWall, Pointer, Sketch, SnapOverride, WallTool,
+    Clicked, DimensionTool, HoleTool, LevelTool, LineTool, ModifySettings, ModifyTool, NoteTool,
+    Op, OpeningTool, Outcome, PlanWall, Pointer, Sketch, SnapOverride, WallTool,
 };
 
 use crate::tool_options::{self, Field, Texts};
@@ -25,6 +25,17 @@ pub enum Tool {
     Room(RoomTool),
     /// Cuts plain openings in walls.
     Hole(HoleTool, ElementId),
+    Dimension(DimensionTool),
+    Tag(TagTool),
+    Note(NoteTool),
+}
+
+/// Puts tags beside elements.
+#[derive(Debug, Default)]
+pub struct TagTool {
+    /// What a click would tag, and where the tag would go.
+    pub target: Option<(ElementId, Point2)>,
+    pub leader: bool,
 }
 
 /// Puts rooms into enclosed regions.
@@ -72,6 +83,9 @@ impl Tool {
             Self::Level(t) => t.prompt(),
             Self::Room(_) => "Click inside an enclosed space to make it a room.",
             Self::Hole(t, _) => t.prompt(),
+            Self::Dimension(t) => t.prompt(),
+            Self::Tag(_) => "Click an element to tag it.",
+            Self::Note(t) => t.prompt(),
         }
     }
 
@@ -93,15 +107,16 @@ impl Tool {
                 *on = level;
                 t.pointer(doc, level, walls, pointer);
             }
-            // Handled by the app, which has the regions.
-            Self::Level(_) | Self::Room(_) => {}
+            Self::Dimension(t) => t.pointer(doc, walls, pointer),
+            // Handled by the app, which has the regions and what can be tagged.
+            Self::Level(_) | Self::Room(_) | Self::Tag(_) | Self::Note(_) => {}
         }
     }
 
     pub fn click(
         &mut self,
         doc: &mut Document,
-        level: ElementId,
+        (view, level): (ElementId, ElementId),
         walls: &[PlanWall],
         selection: &BTreeSet<ElementId>,
         pointer: Pointer,
@@ -113,6 +128,16 @@ impl Tool {
             Self::Sketch(t) => Done::Sketched(t.click(doc, level, walls, pointer)),
             Self::Line(t) => Done::Marked(t.click(doc, level, walls, pointer)),
             Self::Hole(t, _) => Done::Marked(t.click(doc, level, walls, pointer)),
+            Self::Dimension(t) => Done::Marked(t.click(doc, view, walls, pointer)),
+            Self::Note(t) => Done::Marked(t.click(doc, view, pointer.at)),
+            Self::Tag(t) => {
+                let Some((target, at)) = t.target.take() else {
+                    return Done::Marked(Ok(None));
+                };
+                let leader = t.leader;
+                let made = doc.transact("Tag", |t| t.create_tag(view, target, at, leader));
+                Done::Marked(made.map(Some))
+            }
             Self::Level(_) => Done::Marked(Ok(None)),
             Self::Room(t) => {
                 let scheme = t.scheme;
@@ -123,7 +148,12 @@ impl Tool {
         }
     }
 
-    pub fn enter(&mut self, doc: &mut Document, selection: &BTreeSet<ElementId>) -> Done {
+    pub fn enter(
+        &mut self,
+        doc: &mut Document,
+        view: ElementId,
+        selection: &BTreeSet<ElementId>,
+    ) -> Done {
         match self {
             Self::Wall(t) => Done::Drew(t.enter(doc)),
             Self::Modify(t) => Done::Modified(t.enter(doc, selection)),
@@ -132,7 +162,9 @@ impl Tool {
             Self::Line(t) => Done::Marked(t.enter(doc)),
             Self::Level(t) => Done::Marked(t.enter(doc)),
             Self::Hole(t, level) => Done::Marked(t.enter(doc, *level)),
-            Self::Room(_) => Done::Marked(Ok(None)),
+            Self::Room(_) | Self::Tag(_) => Done::Marked(Ok(None)),
+            Self::Dimension(t) => Done::Marked(t.place(doc, view)),
+            Self::Note(t) => Done::Marked(t.enter(doc, view)),
         }
     }
 
@@ -144,6 +176,8 @@ impl Tool {
             Self::Sketch(t) => t.type_char(c),
             Self::Line(t) => t.type_char(c),
             Self::Level(t) => t.type_char(c),
+            Self::Note(t) => t.type_char(c),
+            Self::Dimension(_) | Self::Tag(_) => false,
             Self::Hole(t, level) => {
                 let used = t.type_char(c);
                 t.refresh(doc, *level);
@@ -161,6 +195,8 @@ impl Tool {
             Self::Sketch(t) => t.backspace(),
             Self::Line(t) => t.backspace(),
             Self::Level(t) => t.backspace(),
+            Self::Note(t) => t.backspace(),
+            Self::Dimension(_) | Self::Tag(_) => {}
             Self::Hole(t, level) => {
                 t.backspace();
                 t.refresh(doc, *level);
@@ -182,6 +218,9 @@ impl Tool {
             }
             Self::Line(t) => t.escape(),
             Self::Level(t) => t.escape(),
+            Self::Note(t) => t.escape(),
+            Self::Dimension(t) => t.escape(),
+            Self::Tag(_) => false,
             Self::Hole(t, _) => t.escape(),
             Self::Room(_) => false,
         }
@@ -194,6 +233,9 @@ impl Tool {
             Self::Opening(_) | Self::Sketch(_) => {}
             Self::Line(t) => drop(t.escape()),
             Self::Level(t) => drop(t.escape()),
+            Self::Note(t) => drop(t.escape()),
+            Self::Dimension(t) => drop(t.escape()),
+            Self::Tag(_) => {}
             Self::Hole(t, _) => drop(t.escape()),
             Self::Room(_) => {}
         }
@@ -206,7 +248,12 @@ impl Tool {
             Self::Opening(_) => {}
             Self::Sketch(t) => t.override_snap(mode),
             Self::Line(t) => t.override_snap(mode),
-            Self::Level(_) | Self::Room(_) | Self::Hole(..) => {}
+            Self::Level(_)
+            | Self::Room(_)
+            | Self::Hole(..)
+            | Self::Dimension(_)
+            | Self::Tag(_)
+            | Self::Note(_) => {}
         }
     }
 }

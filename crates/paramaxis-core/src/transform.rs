@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use crate::document::wrong_kind;
-use crate::model::{Instance, Record, Shape};
+use crate::model::{Dimension, Instance, Note, Record, Shape, Tag};
 use crate::transaction::{Transaction, check_points};
 use crate::{BuiltIn, ElementId, Error, FamilyKind, Line2, Point2, Result};
 
@@ -152,6 +152,12 @@ impl Transaction<'_> {
             Shape::Grid(grid) => {
                 grid.line = transform.apply_line(grid.line);
                 check_points(&ends(grid.line))?;
+            }
+            Shape::Dimension(Dimension { at, .. })
+            | Shape::Tag(Tag { at, .. })
+            | Shape::Note(Note { at, .. }) => {
+                *at = transform.apply(*at);
+                check_points(&[*at])?;
             }
             Shape::Separator(separator) => {
                 separator.line = transform.apply_line(separator.line);

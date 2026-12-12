@@ -7,8 +7,9 @@ use std::sync::Arc;
 use crate::formula::Formula;
 use crate::geometry::MIN_SIZE;
 use crate::model::{
-    Design, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Opening, OpeningSize,
-    Record, Room, Section, Separator, Shaft, Shape, Slab, Style, Values, ViewKind,
+    Design, Dimension, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Note, Opening,
+    OpeningSize, Record, Room, Section, Separator, Shaft, Shape, Slab, Style, Tag, Values,
+    ViewKind,
 };
 use crate::parameter::{Binding, UserParameter};
 use crate::roof::roof_faces;
@@ -152,6 +153,9 @@ impl Document {
             (Category::Shafts, "Shaft Opening"),
             (Category::Areas, "Area"),
             (Category::AreaBoundaries, "Area Boundary"),
+            (Category::Dimensions, "Linear Dimension"),
+            (Category::Tags, "Tag"),
+            (Category::TextNotes, "Text"),
         ] {
             if self.system_family(category).is_none() {
                 let family = self.seed(Record::Family(Family {
@@ -391,6 +395,14 @@ impl Document {
     /// Points that mark where an element is in plan: the ends of a wall, or
     /// the middle of a door or window.
     pub fn plan_extent(&self, id: ElementId) -> Vec<crate::Point2> {
+        if let Ok(
+            Shape::Dimension(Dimension { at, .. })
+            | Shape::Tag(Tag { at, .. })
+            | Shape::Note(Note { at, .. }),
+        ) = self.instance(id).map(|i| &i.shape)
+        {
+            return vec![*at];
+        }
         if let Ok(opening) = self.opening(id) {
             let host = self.wall_geometry(opening.host);
             let middle = host.map(|g| g.centerline.at(opening.along));
@@ -887,9 +899,12 @@ impl Document {
             Shape::Slab(s) => Ok(self.level(s.level)?.elevation + s.offset),
             Shape::Shaft(s) => Ok(self.level(s.level)?.elevation + s.base_offset),
             Shape::Room(room) => Ok(self.level(room.level)?.elevation + room.base_offset),
-            Shape::Grid(_) | Shape::Section(_) | Shape::Separator(_) => {
-                Err(wrong_kind(instance, "element with a height"))
-            }
+            Shape::Grid(_)
+            | Shape::Section(_)
+            | Shape::Separator(_)
+            | Shape::Dimension(_)
+            | Shape::Tag(_)
+            | Shape::Note(_) => Err(wrong_kind(instance, "element with a height")),
         }
     }
 
@@ -1157,6 +1172,9 @@ impl Document {
             Category::Grids => &[Name],
             Category::Sections => &[Name, FarClip],
             Category::RoomSeparation | Category::AreaBoundaries => &[],
+            Category::Dimensions => &[Comments],
+            Category::Tags => &[Leader],
+            Category::TextNotes => &[Contents],
             Category::Areas => &[Level, Area, Perimeter, Number, Name, Comments],
             Category::Rooms => &[
                 Level,
@@ -1260,6 +1278,9 @@ impl Document {
                 Shape::Opening(_) => Self::instance_built_ins(Category::WallOpenings),
                 Shape::Slab(_) => Self::instance_built_ins(Category::Floors),
                 Shape::Shaft(_) => Self::instance_built_ins(Category::Shafts),
+                Shape::Dimension(_) => Self::instance_built_ins(Category::Dimensions),
+                Shape::Tag(_) => Self::instance_built_ins(Category::Tags),
+                Shape::Note(_) => Self::instance_built_ins(Category::TextNotes),
                 Shape::Component(_) => Self::instance_built_ins(Category::GenericModels),
             },
             _ => return Err(wrong_kind(target, "type or instance")),
@@ -1320,6 +1341,8 @@ impl Document {
                 Value::Length(derived.room(target)?.perimeter())
             }
             B::Volume if self.room(target).is_ok() => Value::Volume(derived.room(target)?.volume()),
+            B::Contents => Value::Text(self.note(target)?.text.clone()),
+            B::Leader => Value::YesNo(self.tag(target)?.leader),
             B::LimitOffset => Value::Length(self.room(target)?.limit_offset),
             B::Number => Value::Text(self.room(target)?.number.clone()),
             B::Perimeter if self.shaft(target).is_ok() => {
@@ -1486,6 +1509,10 @@ impl Document {
                 {
                     wall.attached = None;
                 }
+                if let Shape::Dimension(dimension) = &mut i.shape {
+                    let references = &mut dimension.references;
+                    references.retain(|r| !deleted.contains(&r.element));
+                }
                 if let Shape::Shaft(shaft) = &mut i.shape
                     && let TopConstraint::Level { level, .. } = shaft.top
                     && deleted.contains(&level)
@@ -1566,6 +1593,7 @@ impl Document {
                 }
                 Shape::Room(room) => room.limit_offset > room.base_offset,
                 Shape::Shaft(_) => self.top_of(id)?.1 >= MIN_SIZE,
+                Shape::Dimension(_) | Shape::Tag(_) | Shape::Note(_) => true,
                 Shape::Separator(separator) => separator.line.length() >= MIN_SIZE,
                 Shape::Grid(Grid { line, .. }) | Shape::Section(Section { line, .. }) => {
                     line.length() >= MIN_SIZE
@@ -1687,6 +1715,14 @@ impl Record {
                         Shape::Opening(o) => ids.contains(&o.host) || ids.contains(&o.level),
                         Shape::Slab(s) => ids.contains(&s.level),
                         Shape::Shaft(s) => ids.contains(&s.level),
+                        Shape::Dimension(d) => {
+                            // One end alone measures nothing.
+                            let left = d.references.iter();
+                            let left = left.filter(|r| !ids.contains(&r.element)).count();
+                            ids.contains(&d.view) || left < 2
+                        }
+                        Shape::Tag(t) => ids.contains(&t.view) || ids.contains(&t.target),
+                        Shape::Note(n) => ids.contains(&n.view),
                     }
             }
             Self::View(view) => {

@@ -32,6 +32,8 @@ pub enum Message {
     TypeNamed(String),
     /// Colours the rooms or areas of a view by a parameter.
     ViewColor(ElementId, Option<ParameterId>),
+    /// Sets how many times smaller than life a view prints.
+    ViewScale(ElementId, u32),
     /// Goes back to the elements.
     Done,
 }
@@ -106,12 +108,36 @@ impl fmt::Display for ColorBy {
     }
 }
 
+/// How many times smaller than life something is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Scale(u32);
+
+impl fmt::Display for Scale {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "1 : {}", self.0)
+    }
+}
+
 /// The palette for a plan, while nothing is selected.
 fn view_palette<'a>(doc: &'a Document, view: ElementId, kind: ViewKind) -> Element<'a, Message> {
     let title = crate::dock::Panel::Plan(view).title(doc);
     let rows = column![text(title).size(13).style(text::primary)]
         .spacing(4)
         .padding(8);
+    let scales = [5, 10, 20, 50, 100, 200, 500, 1000].map(Scale);
+    let scale = doc.view_scale(view).ok().map(Scale);
+    let scales = pick_list(scales, scale, move |s| Message::ViewScale(view, s.0))
+        .text_size(TEXT_SIZE)
+        .padding([2, 6])
+        .width(Fill);
+    let rows = rows.push(
+        row![
+            text("Scale").size(TEXT_SIZE).width(FillPortion(5)),
+            container(scales).width(FillPortion(6)),
+        ]
+        .spacing(6)
+        .align_y(iced::Center),
+    );
     if kind.is_ceiling() {
         return rows.into();
     }

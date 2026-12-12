@@ -21,9 +21,9 @@ use crate::{
 /// 2 added doors and windows, 3 floors, roofs and ceilings, 4 grids and
 /// sections, 5 sloping roofs and walls attached to them, 6 rooms, 7
 /// schedules, 8 plain wall openings and more designs of door and window, and 9
-/// shafts and ceiling plans, 10 curved walls and edges, and 11 area plans and
-/// colour fills. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 11;
+/// shafts and ceiling plans, 10 curved walls and edges, 11 area plans and
+/// colour fills, and 12 dimensions, tags and text. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 12;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -156,6 +156,9 @@ impl Document {
             Category::Shafts,
             Category::Areas,
             Category::AreaBoundaries,
+            Category::Dimensions,
+            Category::Tags,
+            Category::TextNotes,
         ] {
             if self.types_of(only(category)?).is_empty() {
                 return bad("its built-in types are missing");
@@ -285,6 +288,26 @@ impl Document {
                                 && *depth > 0.0
                                 && self.category(i.type_id)? == Category::Sections
                         }
+                        Shape::Dimension(d) => {
+                            self.view_kind(d.view)?;
+                            check_points(&[d.at])?;
+                            for reference in &d.references {
+                                self.instance(reference.element)?;
+                            }
+                            self.category(i.type_id)? == Category::Dimensions
+                        }
+                        Shape::Tag(tag) => {
+                            self.view_kind(tag.view)?;
+                            self.instance(tag.target)?;
+                            check_points(&[tag.at])?;
+                            self.category(i.type_id)? == Category::Tags
+                        }
+                        Shape::Note(note) => {
+                            self.view_kind(note.view)?;
+                            check_name(&note.text)?;
+                            check_points(&[note.at])?;
+                            self.category(i.type_id)? == Category::TextNotes
+                        }
                         Shape::Shaft(shaft) => {
                             let boundary = Boundary {
                                 loops: shaft.loops.clone(),
@@ -347,6 +370,9 @@ impl Document {
                 }
                 Record::View(view) => {
                     self.level(view.kind.level())?;
+                    if view.scale == 0 {
+                        return bad("a view has no scale");
+                    }
                     view.kind.scheme().map_or(Ok(()), |s| self.area_scheme(s))?;
                     if let Some(ParameterId::User(id)) = view.color_by {
                         self.user_parameter(id)?;

@@ -6,7 +6,8 @@ use std::time::Instant;
 
 use iced::keyboard::{self, key};
 use iced::widget::{
-    button, column, container, mouse_area, pane_grid, pin, row, rule, sensor, space, stack, text,
+    button, checkbox, column, container, mouse_area, pane_grid, pin, row, rule, sensor, space,
+    stack, text,
 };
 use iced::{Center, Element, Event, Fill, Point, Subscription, Task, Theme, event, mouse, window};
 use paramaxis_core::{
@@ -14,9 +15,9 @@ use paramaxis_core::{
     ParameterId, Result, Value, ViewKind,
 };
 use paramaxis_tools::{
-    Clicked, Facing, HoleSettings, HoleTool, LevelTool, LineKind, LineTool, ModifySettings,
-    ModifyTool, Op, OpeningSettings, OpeningTool, Outcome, Pointer, Sketch, SketchSettings,
-    SnapKind, SnapOverride, WallSettings, WallTool, elements_in,
+    Clicked, DimensionTool, Facing, HoleSettings, HoleTool, LevelTool, LineKind, LineTool,
+    ModifySettings, ModifyTool, NoteTool, Op, OpeningSettings, OpeningTool, Outcome, Pointer,
+    Prefer, Sketch, SketchSettings, SnapKind, SnapOverride, WallSettings, WallTool, elements_in,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -30,7 +31,7 @@ use crate::properties::{self, Drafts};
 use crate::schedule::{self, Schedule};
 use crate::schedule_options;
 use crate::sketch_options;
-use crate::tool::{self, Done, RoomTool, Tool};
+use crate::tool::{self, Done, RoomTool, TagTool, Tool};
 use crate::tool_options::{self, Texts};
 use crate::viewport::{self, View};
 use crate::{browser, history, sample};
@@ -57,6 +58,9 @@ pub enum Message {
     Tab(Tab),
     CloseMenu,
     Filter(menu::FilterMessage),
+    /// Whether dimensions measure to the faces or the middles of walls.
+    Prefer(Prefer),
+    TagLeader(bool),
     Key(keyboard::Key, keyboard::Modifiers),
     Frame(Instant),
     Captured(window::Screenshot),
@@ -68,16 +72,18 @@ pub enum Tab {
     Build,
     Rooms,
     Datum,
+    Annotate,
 }
 
 impl Tab {
-    const ALL: [Self; 3] = [Self::Build, Self::Rooms, Self::Datum];
+    const ALL: [Self; 4] = [Self::Build, Self::Rooms, Self::Datum, Self::Annotate];
 
     fn name(self) -> &'static str {
         match self {
             Self::Build => "BUILD",
             Self::Rooms => "ROOMS",
             Self::Datum => "DATUM",
+            Self::Annotate => "ANNOTATE",
         }
     }
 }
@@ -100,6 +106,11 @@ pub enum Command {
     Room,
     /// Makes every enclosed space on the open plans a room.
     AllRooms,
+    Dimension,
+    Tag,
+    /// Tags every door and window on the plan in front.
+    TagAll,
+    Note,
     /// Returns to selecting.
     Select,
     /// What Esc does: ends a chain, then the tool, then the selection.
@@ -137,6 +148,10 @@ impl Command {
             Self::Line(LineKind::Section) => "Section".into(),
             Self::Line(LineKind::Separator) => "Room line".into(),
             Self::Level => "Level".into(),
+            Self::Dimension => "Dimension".into(),
+            Self::Tag => "Tag".into(),
+            Self::TagAll => "Tag all".into(),
+            Self::Note => "Text".into(),
             Self::Room => "Room".into(),
             Self::AllRooms => "All rooms".into(),
             Self::Modify(op) => op.name().into(),
@@ -154,7 +169,7 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 31] = [
+const SHORTCUTS: [(&str, Command); 34] = [
     ("WA", Command::Wall),
     ("DR", Command::Opening(Category::Doors)),
     ("WN", Command::Opening(Category::Windows)),
@@ -164,6 +179,9 @@ const SHORTCUTS: [(&str, Command); 31] = [
     ("GR", Command::Line(LineKind::Grid)),
     ("LL", Command::Level),
     ("RM", Command::Room),
+    ("DI", Command::Dimension),
+    ("TG", Command::Tag),
+    ("TX", Command::Note),
     ("MD", Command::Select),
     ("MV", Command::Modify(Op::Move)),
     ("CO", Command::Modify(Op::Copy)),
@@ -217,6 +235,7 @@ pub struct App {
     modify_settings: HashMap<Op, ModifySettings>,
     opening_settings: HashMap<Category, OpeningSettings>,
     hole_settings: HoleSettings,
+    prefer: Prefer,
     sketch_settings: HashMap<Category, SketchSettings>,
     /// The type being edited in place of the selection, and any new name typed for it.
     editing_type: Option<ElementId>,
@@ -299,6 +318,7 @@ impl App {
             modify_settings: HashMap::new(),
             opening_settings: HashMap::new(),
             hole_settings: HoleSettings::default(),
+            prefer: Prefer::Faces,
             sketch_settings: HashMap::new(),
             editing_type: None,
             type_name: None,
@@ -361,6 +381,17 @@ impl App {
                 }
             }
             Message::Tab(tab) => self.tab = tab,
+            Message::Prefer(prefer) => {
+                self.prefer = prefer;
+                if let Some(Tool::Dimension(tool)) = &mut self.tool {
+                    tool.prefer = prefer;
+                }
+            }
+            Message::TagLeader(on) => {
+                if let Some(Tool::Tag(tool)) = &mut self.tool {
+                    tool.leader = on;
+                }
+            }
             Message::Browser(browser::Message::Open(panel)) => {
                 self.dock.open(panel);
                 self.sync_views();
@@ -678,7 +709,9 @@ impl App {
                 crossing,
                 choice,
             } => {
-                let caught = elements_in(&plan.walls, &plan.slabs, &plan.lines, from, to, crossing);
+                let mut caught =
+                    elements_in(&plan.walls, &plan.slabs, &plan.lines, from, to, crossing);
+                caught.extend(plan.marks_in(&self.doc, from, to));
                 self.notice = None;
                 self.choose(caught, choice);
             }
@@ -708,7 +741,11 @@ impl App {
                     tool.region = None;
                 }
                 let selected = &self.view.selected;
-                let done = tool.click(&mut self.doc, level, &plan.walls, selected, pointer);
+                if let Tool::Tag(tool) = tool {
+                    tool.target = plan.taggable(&self.doc, pointer);
+                }
+                let place = (id, level);
+                let done = tool.click(&mut self.doc, place, &plan.walls, selected, pointer);
                 self.finish(id, done);
             }
         }
@@ -723,6 +760,10 @@ impl App {
         {
             let level = plan.level();
             let selected = &self.view.selected;
+            if let Tool::Tag(tool) = tool {
+                tool.target = plan.taggable(&self.doc, pointer);
+                return;
+            }
             if let Tool::Room(tool) = tool {
                 let same = tool.region.as_ref().is_some_and(|r| r.contains(pointer.at));
                 if !same {
@@ -741,7 +782,8 @@ impl App {
         if let (Some(tool), Some(plan)) = (&mut self.tool, self.plans.get(&view)) {
             let level = plan.level();
             let selected = &self.view.selected;
-            let done = tool.click(&mut self.doc, level, &plan.walls, selected, pointer);
+            let place = (view, level);
+            let done = tool.click(&mut self.doc, place, &plan.walls, selected, pointer);
             self.finish(view, done);
         }
     }
@@ -931,6 +973,25 @@ impl App {
                 self.tool = Some(Tool::Hole(HoleTool::new(self.hole_settings), level));
                 self.expect_plan();
             }
+            Command::Dimension => {
+                self.run(Command::Select);
+                self.select(None);
+                self.tool = Some(Tool::Dimension(DimensionTool::new(self.prefer)));
+                self.expect_plan();
+            }
+            Command::Tag => {
+                self.run(Command::Select);
+                self.select(None);
+                self.tool = Some(Tool::Tag(TagTool::default()));
+                self.expect_plan();
+            }
+            Command::TagAll => self.tag_all(),
+            Command::Note => {
+                self.run(Command::Select);
+                self.select(None);
+                self.tool = Some(Tool::Note(NoteTool::default()));
+                self.expect_plan();
+            }
             Command::AllRooms => self.add_all_rooms(),
             Command::Slab(category) => {
                 self.run(Command::Select);
@@ -998,7 +1059,14 @@ impl App {
                     }
                     // Left only by finishing or cancelling.
                     Some(Tool::Sketch(_)) => {}
-                    Some(Tool::Line(_) | Tool::Level(_) | Tool::Room(_)) => {}
+                    Some(
+                        Tool::Line(_)
+                        | Tool::Level(_)
+                        | Tool::Room(_)
+                        | Tool::Dimension(_)
+                        | Tool::Tag(_)
+                        | Tool::Note(_),
+                    ) => {}
                     Some(Tool::Hole(tool, _)) => self.hole_settings = tool.settings,
                     Some(Tool::Opening(tool)) => {
                         self.opening_settings.insert(tool.category, tool.settings);
@@ -1261,10 +1329,45 @@ impl App {
             Category::RoomSeparation | Category::AreaBoundaries => {
                 self.run(Command::Line(LineKind::Separator))
             }
+            Category::Dimensions => self.run(Command::Dimension),
+            Category::Tags => self.run(Command::Tag),
+            Category::TextNotes => self.run(Command::Note),
             Category::Levels => self.run(Command::Level),
             Category::Rooms => self.run(Command::Room),
             _ => self.notice = Some("There is no tool for these yet.".into()),
         }
+    }
+
+    /// Tags every door and window on the active plan that has no tag there.
+    fn tag_all(&mut self) {
+        let Some((view, plan)) = self
+            .active_plan()
+            .and_then(|v| Some((v, self.plans.get(&v)?)))
+        else {
+            self.expect_plan();
+            return;
+        };
+        let tagged: BTreeSet<_> = self.doc.tagged(view).into_iter().collect();
+        let openings = plan.walls.iter().flat_map(|w| {
+            // On the interior side, so that they stay clear of outside dimensions.
+            let inside = w.faces[1].at(w.faces[1].length() / 2.0);
+            let openings = w.openings.iter().filter(|o| o.is_cut && o.design.is_some());
+            openings.map(move |o| (o.id, inside))
+        });
+        let places: Vec<_> = openings
+            .filter(|(id, _)| !tagged.contains(id))
+            .map(|(id, inside)| (id, plan.tag_place(&self.doc, id, inside)))
+            .collect();
+        if places.is_empty() {
+            self.notice = Some("Every door and window here already has a tag.".into());
+            return;
+        }
+        let count = places.len();
+        self.change("Tag All", |t| {
+            let mut places = places.into_iter();
+            places.try_for_each(|(id, at)| t.create_tag(view, id, at, false).map(|_| ()))
+        });
+        self.notice = Some(format!("Added {count} tags."));
     }
 
     /// Makes a room of every free space on the plans in front.
@@ -1399,7 +1502,7 @@ impl App {
                     // Levels are typed in elevations, where there is no plan.
                     let view = self.pointer.map(|(view, _)| view);
                     let view = view.unwrap_or_else(|| self.doc.views()[0].0);
-                    let done = tool.enter(&mut self.doc, &self.view.selected);
+                    let done = tool.enter(&mut self.doc, view, &self.view.selected);
                     self.notice = None;
                     self.finish(view, done);
                 }
@@ -1408,6 +1511,7 @@ impl App {
                 match &mut self.tool {
                     Some(Tool::Wall(tool)) => tool.flip(&mut self.doc),
                     Some(Tool::Opening(tool)) => tool.flip(),
+                    Some(Tool::Note(tool)) => drop(tool.type_char(' ')),
                     Some(_) => {}
                     None => self.flip_selection(),
                 }
@@ -1433,6 +1537,7 @@ impl App {
     fn uses_backspace(&self) -> bool {
         match &self.tool {
             Some(Tool::Sketch(sketch)) => !sketch.typed().is_empty(),
+            Some(Tool::Note(tool)) => tool.writing().is_some(),
             Some(_) => !self.choosing,
             None => false,
         }
@@ -1651,6 +1756,9 @@ impl App {
                 self.duplicate_type();
             }
             M::TypeNamed(name) => self.type_name = Some(name),
+            M::ViewScale(view, scale) => {
+                self.change("View Scale", |t| t.set_view_scale(view, scale));
+            }
             M::ViewColor(view, by) => {
                 self.change("Colour Fill", |t| t.set_view_color(view, by));
             }
@@ -1956,6 +2064,27 @@ impl App {
                     .into(),
                     line("Section", LineKind::Section),
                 ],
+                Tab::Annotate => vec![
+                    tool(
+                        "Dimension",
+                        matches!(self.tool, Some(Tool::Dimension(_))),
+                        Some(Message::Run(Command::Dimension)),
+                    )
+                    .into(),
+                    tool(
+                        "Tag",
+                        matches!(self.tool, Some(Tool::Tag(_))),
+                        Some(Message::Run(Command::Tag)),
+                    )
+                    .into(),
+                    tool("Tag all", false, Some(Message::Run(Command::TagAll))).into(),
+                    tool(
+                        "Text",
+                        matches!(self.tool, Some(Tool::Note(_))),
+                        Some(Message::Run(Command::Note)),
+                    )
+                    .into(),
+                ],
             };
             row(tools).spacing(4)
         }))
@@ -1981,6 +2110,34 @@ impl App {
             .push(modify.map(|tool| {
                 tool::strip(tool.op, &tool.settings, &self.texts).map(Message::ModifyOptions)
             }))
+            .push(match &self.tool {
+                Some(Tool::Dimension(_)) => Some(row![
+                    rule::vertical(1),
+                    tool(
+                        "Wall faces",
+                        self.prefer == Prefer::Faces,
+                        Some(Message::Prefer(Prefer::Faces))
+                    ),
+                    tool(
+                        "Wall centrelines",
+                        self.prefer == Prefer::Centrelines,
+                        Some(Message::Prefer(Prefer::Centrelines))
+                    ),
+                ]),
+                Some(Tool::Tag(tag)) => Some(
+                    row![
+                        rule::vertical(1),
+                        checkbox(tag.leader)
+                            .label("Leader")
+                            .size(14)
+                            .text_size(12)
+                            .on_toggle(Message::TagLeader)
+                    ]
+                    .spacing(8)
+                    .align_y(Center),
+                ),
+                _ => None,
+            })
             .push(sketch.map(|_| rule::vertical(1)))
             .push(sketch.map(|sketch| sketch_options::strip(sketch).map(Message::Sketch)))
             .push(wall.map(|_| rule::vertical(1)))
@@ -2080,7 +2237,11 @@ impl App {
             Panel::View => self.view.view().map(Message::View),
             Panel::Plan(level) => match self.plans.get(&level) {
                 Some(plan) => plan
-                    .view(selected, self.tool.as_ref().filter(|_| !self.choosing))
+                    .view(
+                        &self.doc,
+                        selected,
+                        self.tool.as_ref().filter(|_| !self.choosing),
+                    )
                     .map(move |m| Message::Plan(level, m)),
                 None => space().into(),
             },
@@ -3416,5 +3577,52 @@ mod tests {
         let groups = ui.0.doc.color_groups(view, &ui.0.model);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].0, Some(Value::Text("Area".into())));
+    }
+
+    #[test]
+    fn plans_are_dimensioned_tagged_and_written_on() {
+        let (mut ui, [a, b]) = room();
+        let middle = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        ui.type_keys("dr");
+        ui.click(Point::new(middle.x, a.y));
+        ui.type_keys("di");
+        ui.act(|s| drop(s.click("Wall centrelines").unwrap()));
+        ui.click(Point::new(a.x, middle.y));
+        ui.click(Point::new(b.x, middle.y));
+        ui.click(Point::new(middle.x, b.y + 50.0));
+        ui.named(key::Named::Escape);
+        let of = |ui: &Ui, category| -> Vec<ElementId> {
+            let types = ui.0.doc.types_in(category).into_iter();
+            types.flat_map(|t| ui.0.doc.instances_of(t)).collect()
+        };
+        let dimension = of(&ui, Category::Dimensions)[0];
+        ui.click(Point::new(middle.x - 30.0, b.y + 50.0));
+        assert_eq!(
+            ui.0.view.selected.first(),
+            Some(&dimension),
+            "{}",
+            ui.0.status()
+        );
+
+        ui.act(|s| drop(s.click("ANNOTATE").unwrap()));
+        ui.act(|s| drop(s.click("Tag all").unwrap()));
+        assert_eq!(of(&ui, Category::Tags).len(), 1);
+        ui.0.run(Command::TagAll);
+        assert!(ui.0.status().contains("already"), "{}", ui.0.status());
+
+        ui.type_keys("tx");
+        ui.click(Point::new(a.x, b.y + 80.0));
+        // Letters that would be shortcuts, and a space.
+        ui.type_keys("wa");
+        ui.named(key::Named::Space);
+        ui.type_keys("dr");
+        ui.named(key::Named::Enter);
+        let note = of(&ui, Category::TextNotes)[0];
+        let text = ui.0.doc.parameter(note, BuiltIn::Contents).unwrap().value;
+        assert_eq!(text, Some(Value::Text("wa dr".into())));
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        ui.0.select(None);
+        ui.centre_of("Scale");
     }
 }

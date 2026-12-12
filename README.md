@@ -35,6 +35,8 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Schedules | Choose a category under New schedule in the Project Browser, or Edit schedule on an open one. Select a row, then type in its cells. |
 | Grids, sections | `GR`, or Section under DATUM, then click two points in a plan. A section looks to the left of the way it is drawn; Space turns it round. |
 | Levels | `LL`, then click in an elevation or type a height. Drag a level to move it. |
+| Dimensions | `DI`, then click parallel walls, openings or grids, and an empty place to put the string. It updates as they move. |
+| Tags, text | `TG` tags what you click, Tag all does every door and window, and `TX` writes where you click. Writing is sized by the plan's scale, in Properties. |
 | While drawing | Space flips the wall, Shift keeps it straight, Esc ends the chain, Esc again exits. |
 | Snap once to | `SE` endpoint, `SM` midpoint, `SI` intersection, `SP` perpendicular, `SC` centre, `SN` nearest, `SO` nothing |
 | Select | Click, or drag a box: rightwards takes what is inside, leftwards what it touches. Ctrl or Cmd adds, Shift removes. Tab goes to the next thing under the pointer. `MD` returns to selecting. |

@@ -81,6 +81,8 @@ categories! {
     Grids, "Grids", Annotation, true, false, [];
     Sections, "Sections", Annotation, true, false, [];
     Dimensions, "Dimensions", Annotation, true, false, [];
+    Tags, "Tags", Annotation, true, false, [];
+    TextNotes, "Text Notes", Annotation, true, false, [];
     DoorTags, "Door Tags", Annotation, false, false, [];
     TitleBlocks, "Title Blocks", Annotation, false, false, ["Thin Lines", "Wide Lines"];
     AnalyticalMembers, "Analytical Members", AnalyticalModel, true, false, [];

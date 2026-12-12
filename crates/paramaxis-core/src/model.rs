@@ -126,6 +126,34 @@ pub(crate) enum Shape {
     Room(Room),
     Separator(Separator),
     Shaft(Shaft),
+    Dimension(Dimension),
+    Tag(Tag),
+    Note(Note),
+}
+
+/// Distances between parallel things, in a string.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Dimension {
+    pub view: ElementId,
+    pub references: Vec<crate::Reference>,
+    /// A point that the line passes through.
+    pub at: Point2,
+}
+
+/// Says something about an element, beside it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Tag {
+    pub view: ElementId,
+    pub target: ElementId,
+    pub at: Point2,
+    pub leader: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Note {
+    pub view: ElementId,
+    pub at: Point2,
+    pub text: String,
 }
 
 /// A hole through every floor, ceiling and roof between two heights.
@@ -150,6 +178,24 @@ pub(crate) struct View {
     /// What rooms or areas are coloured by, if they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_by: Option<crate::ParameterId>,
+    /// How many times smaller than life it is when printed.
+    #[serde(default = "usual_scale")]
+    pub scale: u32,
+}
+
+fn usual_scale() -> u32 {
+    100
+}
+
+impl View {
+    pub fn new(kind: ViewKind) -> Self {
+        Self {
+            name: None,
+            kind,
+            color_by: None,
+            scale: usual_scale(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

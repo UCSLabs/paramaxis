@@ -3,6 +3,7 @@
 //! A host turns its input into a [`Pointer`] in model coordinates, and draws
 //! whatever the tool reports. All lengths are in millimetres.
 
+mod annotate;
 mod datum;
 mod elevation;
 mod geometry;
@@ -14,6 +15,7 @@ mod sketch;
 mod snap;
 mod wall_tool;
 
+pub use annotate::{DimensionTool, NoteTool, Prefer, can_tag, tag_place};
 pub use datum::{LevelTool, LineKind, LineTool, round_elevation};
 pub use elevation::{CutFace, Facing, Plane, cut_faces, depths, extent};
 pub use modify::{ModifySettings, ModifyTool, Op, Outcome};

@@ -11,16 +11,16 @@ use std::sync::Arc;
 use crate::document::{Change, Step, not_applicable, wrong_kind};
 use crate::formula::{Formula, Symbol, is_referable};
 use crate::model::{
-    Component, Design, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Opening,
-    OpeningSize, Record, Room, Section, Separator, Shaft, Shape, Slab, Style, Values, View,
-    ViewKind,
+    Component, Design, Dimension, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Note,
+    Opening, OpeningSize, Record, Room, Section, Separator, Shaft, Shape, Slab, Style, Tag, Values,
+    View, ViewKind,
 };
 use crate::parameter::{Binding, UserParameter};
 use crate::wall::Wall;
 use crate::{
     Boundary, BuiltIn, Category, DataType, DeletionImpact, Document, ElementId, Error, FamilyKind,
     Line2, LocationLine, Loop, NewParameter, ObjectStyle, ParameterId, ParameterScope, Point2,
-    Result, Schedule, TopConstraint, Value, WallExtent, WallPlacement, WallStructure,
+    Reference, Result, Schedule, TopConstraint, Value, WallExtent, WallPlacement, WallStructure,
 };
 
 /// Where to set a door or window.
@@ -370,11 +370,7 @@ impl<'a> Transaction<'a> {
             ViewKind::FloorPlan { level },
             ViewKind::CeilingPlan { level },
         ] {
-            self.add(Record::View(View {
-                name: None,
-                kind,
-                color_by: None,
-            }));
+            self.add(Record::View(View::new(kind)));
         }
     }
 
@@ -567,11 +563,83 @@ impl<'a> Transaction<'a> {
         for line in outline.iter().flat_map(|l| crate::slab::edges(l)) {
             self.create_boundary(level, Some(scheme), line)?;
         }
-        Ok(self.add(Record::View(View {
-            name: None,
-            kind,
-            color_by: None,
-        })))
+        Ok(self.add(Record::View(View::new(kind))))
+    }
+
+    /// Adds a string of dimensions to a view, with its line through a point.
+    pub fn create_dimension(
+        &mut self,
+        view: ElementId,
+        references: Vec<Reference>,
+        at: Point2,
+    ) -> Result<ElementId> {
+        self.view_kind(view)?;
+        check_points(&[at])?;
+        if self.measure(&references, at, None).is_none() {
+            return Err(Error::InvalidValue(
+                "a dimension needs two parallel things to measure between".into(),
+            ));
+        }
+        let shape = Shape::Dimension(Dimension {
+            view,
+            references,
+            at,
+        });
+        self.add_to(Category::Dimensions, shape)
+    }
+
+    pub fn create_tag(
+        &mut self,
+        view: ElementId,
+        target: ElementId,
+        at: Point2,
+        leader: bool,
+    ) -> Result<ElementId> {
+        self.view_kind(view)?;
+        self.instance(target)?;
+        check_points(&[at])?;
+        let shape = Shape::Tag(Tag {
+            view,
+            target,
+            at,
+            leader,
+        });
+        self.add_to(Category::Tags, shape)
+    }
+
+    pub fn create_note(&mut self, view: ElementId, at: Point2, text: &str) -> Result<ElementId> {
+        self.view_kind(view)?;
+        check_points(&[at])?;
+        check_name(text)?;
+        let shape = Shape::Note(Note {
+            view,
+            at,
+            text: text.into(),
+        });
+        self.add_to(Category::TextNotes, shape)
+    }
+
+    pub fn set_view_scale(&mut self, view: ElementId, scale: u32) -> Result<()> {
+        let Record::View(mut record) = self.record(view)?.clone() else {
+            return Err(wrong_kind(view, "view"));
+        };
+        if !(1..=100_000).contains(&scale) {
+            return Err(Error::InvalidValue("that scale is out of range".into()));
+        }
+        record.scale = scale;
+        self.write(view, Some(Record::View(record)));
+        Ok(())
+    }
+
+    /// The next unused mark for a category, counting up from 1.
+    fn next_mark(&self, category: Category) -> String {
+        let types: BTreeSet<_> = self.types_in(category).into_iter().collect();
+        let marks = self.instances().filter(|(_, i)| types.contains(&i.type_id));
+        let marks = marks.filter_map(|(_, i)| match i.values.get(&BuiltIn::Mark.into()) {
+            Some(Value::Text(mark)) => mark.parse::<u64>().ok(),
+            _ => None,
+        });
+        (marks.max().unwrap_or(0) + 1).to_string()
     }
 
     /// Colours the rooms or areas in a view by a parameter of theirs.
@@ -671,6 +739,7 @@ impl<'a> Transaction<'a> {
         self.level(p.level)?;
         check_finite(p.along, "position")?;
         check_finite(p.sill, "sill height")?;
+        let mark = self.next_mark(self.category(p.type_id)?);
         Ok(self.add(Record::Instance(Instance {
             type_id: p.type_id,
             shape: Shape::Opening(Opening {
@@ -682,7 +751,7 @@ impl<'a> Transaction<'a> {
                 hinge_far: p.hinge_far,
                 size: None,
             }),
-            values: Values::new(),
+            values: Values::from([(BuiltIn::Mark.into(), Value::Text(mark))]),
         })))
     }
 
@@ -1172,6 +1241,20 @@ impl<'a> Transaction<'a> {
                 check_name(&number)?;
                 self.update_room(target, |r| r.number = number)
             }
+            (B::Contents, Value::Text(text)) => {
+                check_name(&text)?;
+                self.note(target)?;
+                self.update_instance(target, |i| {
+                    if let Shape::Note(note) = &mut i.shape {
+                        note.text = text;
+                    }
+                })
+            }
+            (B::Leader, Value::YesNo(on)) => self.update_instance(target, |i| {
+                if let Shape::Tag(tag) = &mut i.shape {
+                    tag.leader = on;
+                }
+            }),
             (B::LimitOffset, Value::Length(v)) => self.update_room(target, |r| r.limit_offset = v),
             (B::BaseOffset, Value::Length(v)) if self.room(target).is_ok() => {
                 self.update_room(target, |r| r.base_offset = v)
