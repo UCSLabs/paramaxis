@@ -5,7 +5,7 @@
 
 use iced::widget::pane_grid::{self, Axis, Configuration, Edge, Pane, Region};
 use iced::{Point, Rectangle, Size};
-use paramaxis_core::{Document, ElementId};
+use paramaxis_core::{Document, ElementId, ViewKind};
 
 use crate::elevation::Source;
 
@@ -32,13 +32,14 @@ impl Panel {
     pub fn title(self, doc: &Document) -> String {
         let name = match self {
             Self::Plan(id) => {
-                let ceiling = doc.view_kind(id).is_ok_and(|k| k.is_ceiling());
-                let kind = if ceiling {
-                    "Ceiling Plan"
-                } else {
-                    "Floor Plan"
+                let name = doc.name(id).unwrap_or_default();
+                return match doc.view_kind(id) {
+                    Ok(ViewKind::CeilingPlan { .. }) => format!("Ceiling Plan: {name}"),
+                    Ok(ViewKind::AreaPlan { scheme, .. }) => {
+                        format!("{}: {name}", doc.name(scheme).unwrap_or_default())
+                    }
+                    _ => format!("Floor Plan: {name}"),
                 };
-                return format!("{kind}: {}", doc.name(id).unwrap_or_default());
             }
             Self::Elevation(Source::Facing(facing)) => {
                 return format!("Elevation: {}", facing.name());

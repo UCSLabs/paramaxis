@@ -1,10 +1,11 @@
 //! Project Browser: opens views and palettes.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use iced::widget::{button, column, container, pick_list, scrollable, text};
 use iced::{Element, Fill, Theme, padding};
-use paramaxis_core::{Category, CategoryKind, Document};
+use paramaxis_core::{Category, CategoryKind, Document, ElementId, ViewKind};
 
 use paramaxis_tools::Facing;
 
@@ -15,6 +16,46 @@ use crate::elevation::Source;
 pub enum Message {
     Open(Panel),
     NewSchedule(Category),
+    NewAreaPlan(AreaPlan),
+    /// Folds or unfolds the group under a heading.
+    Fold(&'static str),
+}
+
+/// Headings of the groups that are folded away.
+pub type Folded = BTreeSet<&'static str>;
+
+/// An area plan that could be made.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AreaPlan {
+    pub level: ElementId,
+    pub scheme: ElementId,
+    name: String,
+}
+
+impl fmt::Display for AreaPlan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+/// Every level and scheme that has no area plan yet.
+fn area_plans(doc: &Document) -> Vec<AreaPlan> {
+    let name = |id| doc.name(id).unwrap_or_default();
+    let schemes = doc.area_schemes().into_iter();
+    let plans = schemes.flat_map(|scheme| {
+        let levels = doc.levels().into_iter();
+        levels.map(move |level| AreaPlan {
+            level,
+            scheme,
+            name: format!("{}: {}", name(scheme), name(level)),
+        })
+    });
+    plans
+        .filter(|p| {
+            let (level, scheme) = (p.level, p.scheme);
+            doc.view_of(ViewKind::AreaPlan { level, scheme }).is_none()
+        })
+        .collect()
 }
 
 /// A category that can be scheduled.
@@ -29,7 +70,8 @@ impl fmt::Display for Scheduled {
 
 fn scheduled() -> Vec<Scheduled> {
     let categories = Category::ALL.iter().filter(|c| {
-        (c.kind() == CategoryKind::Model && **c != Category::RoomSeparation)
+        (c.kind() == CategoryKind::Model
+            && !matches!(c, Category::RoomSeparation | Category::AreaBoundaries))
             || matches!(c, Category::Levels | Category::Grids)
     });
     let mut categories: Vec<_> = categories.copied().map(Scheduled).collect();
@@ -37,8 +79,7 @@ fn scheduled() -> Vec<Scheduled> {
     categories
 }
 
-pub fn view<'a>(doc: &'a Document, dock: &Dock) -> Element<'a, Message> {
-    let heading = |label| text(label).size(12).style(text::secondary);
+pub fn view<'a>(doc: &'a Document, dock: &Dock, folded: &Folded) -> Element<'a, Message> {
     let item = |label: String, panel| {
         let visible = dock.is_visible(panel);
         button(text(label).size(12))
@@ -60,15 +101,24 @@ pub fn view<'a>(doc: &'a Document, dock: &Dock) -> Element<'a, Message> {
             .on_press(Message::Open(panel))
             .into()
     };
-    let plans = |ceiling: bool| {
+    let plans = |shown: fn(ViewKind) -> bool| {
         let views = doc.views().into_iter();
-        let views = views.filter(move |(_, kind)| kind.is_ceiling() == ceiling);
-        let items = views.map(|(id, _)| {
+        let views = views.filter(move |(_, kind)| shown(*kind));
+        let items = views.map(|(id, kind)| {
             let name = doc.name(id).unwrap_or_default();
-            item(name.to_string(), Panel::Plan(id))
+            let name = match kind.scheme() {
+                Some(scheme) => format!("{}: {name}", doc.name(scheme).unwrap_or_default()),
+                None => name.to_string(),
+            };
+            item(name, Panel::Plan(id))
         });
-        column(items)
+        items.collect::<Vec<_>>()
     };
+    let new_area_plan = pick_list(area_plans(doc), None::<AreaPlan>, Message::NewAreaPlan)
+        .placeholder("New area plan…")
+        .text_size(12)
+        .padding([2, 8])
+        .width(Fill);
     let elevations = Facing::ALL.map(|facing| {
         let panel = Panel::Elevation(Source::Facing(facing));
         item(facing.name().to_string(), panel)
@@ -89,26 +139,39 @@ pub fn view<'a>(doc: &'a Document, dock: &Dock) -> Element<'a, Message> {
     .padding([2, 8])
     .width(Fill);
     let others = [Panel::Properties, Panel::History].map(|panel| item(panel.title(doc), panel));
-    let indent = padding::left(8);
+    let group = |label: &'static str, contents: Vec<Element<'a, Message>>| {
+        let open = !folded.contains(label);
+        let mark = if open { "▾" } else { "▸" };
+        let heading = button(text(format!("{mark} {label}")).size(12))
+            .padding([2, 0])
+            .width(Fill)
+            .style(|theme: &Theme, status| {
+                let mut style = button::text(theme, status);
+                style.text_color = style.text_color.scale_alpha(0.6);
+                style
+            })
+            .on_press(Message::Fold(label));
+        column![heading].push(open.then(|| column(contents).padding(padding::left(8))))
+    };
+    let mut area = plans(|k| k.scheme().is_some());
+    area.push(container(new_area_plan).into());
+    let mut tables: Vec<_> = schedules.collect();
+    tables.push(container(new_schedule).into());
     scrollable(
         column![
-            heading("Floor Plans"),
-            plans(false).padding(indent),
-            heading("Ceiling Plans"),
-            plans(true).padding(indent),
-            heading("Elevations"),
-            column(elevations).padding(indent),
-            heading("Sections"),
-            column(sections).padding(indent),
-            heading("3D Views"),
-            column([item(Panel::View.title(doc), Panel::View)]).padding(indent),
-            heading("Schedules"),
-            column(schedules).padding(indent),
-            container(new_schedule).padding(indent),
-            heading("Palettes"),
-            column(others).padding(indent),
+            group(
+                "Floor Plans",
+                plans(|k| matches!(k, ViewKind::FloorPlan { .. }))
+            ),
+            group("Ceiling Plans", plans(ViewKind::is_ceiling)),
+            group("Area Plans", area),
+            group("Elevations", elevations.into_iter().collect()),
+            group("Sections", sections.collect()),
+            group("3D Views", vec![item(Panel::View.title(doc), Panel::View)]),
+            group("Schedules", tables),
+            group("Palettes", others.into_iter().collect()),
         ]
-        .spacing(3)
+        .spacing(2)
         .padding(8),
     )
     .width(Fill)

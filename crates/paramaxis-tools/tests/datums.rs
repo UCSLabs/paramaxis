@@ -48,7 +48,7 @@ fn grids_are_drawn_and_snapped_to() {
         (SnapKind::Intersection, Point2::new(0.0, 3000.0))
     );
 
-    let shown = lines_on(&doc, level);
+    let shown = lines_on(&doc, level, None);
     let found = pick_all(&[], &[], &shown, Point2::new(500.0, 3010.0), 50.0);
     assert_eq!(found, [grids[1].0]);
     let boxed = |crossing| {

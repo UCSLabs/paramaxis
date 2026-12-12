@@ -227,7 +227,7 @@ impl Transaction<'_> {
                 ..
             }) = &mut record
             {
-                room.number = self.next_room_number();
+                room.number = self.next_room_number(room.scheme.is_some());
             }
             if let Record::Instance(i) = &mut record
                 && i.shape.name().is_some()

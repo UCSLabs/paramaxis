@@ -73,7 +73,7 @@ fn rooms_fill_to_the_faces_of_their_walls() {
     assert_eq!(p.value(right, BuiltIn::Number), Value::Text("2".into()));
     let l1 = h.p.l1;
     assert_eq!(
-        h.model.regions_on(&h.p.doc, l1).len(),
+        h.model.regions_on(&h.p.doc, l1, None).len(),
         2,
         "not the insides of walls"
     );
@@ -176,4 +176,55 @@ fn rooms_share_names_and_number_themselves() {
     let l1 = h.p.l1;
     h.edit(|t| t.delete(l1));
     assert!(h.model.rooms().is_empty());
+}
+
+#[test]
+fn areas_belong_to_schemes_and_ignore_walls() {
+    let mut h = plan();
+    let l1 = h.p.l1;
+    let schemes = h.p.doc.area_schemes();
+    let outline = h.model.footprint(&h.p.doc, l1);
+    assert_eq!(outline.len(), 1);
+    assert_eq!(outline[0].len(), 4, "{outline:?}");
+    let view = h.edit(|t| t.create_area_plan(l1, schemes[0], &outline));
+    let middle = Point2::new(5000.0, 2000.0);
+    let area = h.edit(|t| t.create_space(l1, Some(schemes[0]), middle));
+    let other = h.edit(|t| t.create_space(l1, Some(schemes[1]), middle));
+    let room = h.room(5000.0, 1000.0);
+    assert_eq!(h.area(area), 8200.0 * 4200.0);
+    assert_eq!(
+        (h.area(other), h.area(room)),
+        (0.0, RIGHT),
+        "each to its own"
+    );
+    assert_eq!(h.p.value(room, BuiltIn::Number), Value::Text("1".into()));
+    assert_eq!(h.p.doc.category(area), Ok(Category::Areas));
+    let cut = line(3000.0, -100.0, 3000.0, 4100.0);
+    h.edit(|t| t.create_boundary(l1, Some(schemes[0]), cut));
+    assert_eq!(h.area(area), 5100.0 * 4200.0);
+    assert_eq!(h.area(room), RIGHT);
+
+    let again =
+        h.p.doc
+            .transact("Again", |t| t.create_area_plan(l1, schemes[0], &[]));
+    assert!(matches!(again, Err(Error::DuplicateName(_))));
+    h.edit(|t| t.delete(l1));
+    assert!(h.p.doc.view_kind(view).is_err());
+}
+
+#[test]
+fn views_colour_rooms_by_what_they_have_in_common() {
+    let mut h = plan();
+    let (a, b) = (h.room(1000.0, 1000.0), h.room(5000.0, 1000.0));
+    let view = h.p.doc.views()[0].0;
+    assert!(h.p.doc.color_groups(view, &h.model).is_empty());
+    let by = Some(BuiltIn::Department.into());
+    h.edit(|t| t.set_view_color(view, by));
+    let groups = |h: &Plan| h.p.doc.color_groups(view, &h.model);
+    assert_eq!(groups(&h).len(), 1);
+    h.p.set(b, BuiltIn::Department, Value::Text("Ward".into()))
+        .unwrap();
+    h.follow();
+    let found: Vec<_> = groups(&h).into_iter().map(|(_, ids)| ids).collect();
+    assert_eq!(found, [vec![a], vec![b]]);
 }

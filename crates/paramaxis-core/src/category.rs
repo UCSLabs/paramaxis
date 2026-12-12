@@ -74,6 +74,8 @@ categories! {
     Furniture, "Furniture", Model, false, false, ["Hidden Lines"];
     Rooms, "Rooms", Model, true, false, ["Interior Fill"];
     RoomSeparation, "Room Separation", Model, true, false, [];
+    Areas, "Areas", Model, true, false, ["Interior Fill"];
+    AreaBoundaries, "Area Boundaries", Model, true, false, [];
     GenericModels, "Generic Models", Model, false, true, ["Hidden Lines"];
     Levels, "Levels", Annotation, true, false, [];
     Grids, "Grids", Annotation, true, false, [];

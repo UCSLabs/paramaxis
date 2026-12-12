@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use crate::wall::WallGeometry;
 use crate::{
-    Category, Design, Document, ElementId, Enclosure, Line2, Point2, Result, ShaftShape, SlabShape,
+    Category, Design, Document, ElementId, Enclosure, Line2, Loop, Point2, Result, ShaftShape,
+    SlabShape,
 };
 
 /// How close two points must be to count as the same.
@@ -750,6 +751,8 @@ pub struct RoomShape {
     pub number: String,
     pub level: ElementId,
     pub position: Point2,
+    /// The scheme of an area. A room has none.
+    pub scheme: Option<ElementId>,
     pub space: RoomSpace,
     /// Elevations.
     pub bottom: f64,
@@ -814,9 +817,33 @@ impl BuildingModel {
         &self.rooms
     }
 
+    /// The outside of the walls on a level, as separate loops round each part.
+    pub fn footprint(&self, doc: &Document, level: ElementId) -> Vec<Loop> {
+        let Ok(elevation) = doc.elevation(level) else {
+            return vec![];
+        };
+        let height = elevation + ROOM_HEIGHT;
+        let walls = self
+            .shapes
+            .values()
+            .filter(|s| s.geometry.base_elevation <= height && height < s.geometry.top_elevation);
+        crate::cut::outsides(walls.map(WallShape::outline))
+    }
+
     /// Every region on a level that a room could fill: those enclosed by walls
-    /// and separators, but not the insides of walls.
-    pub fn regions_on(&self, doc: &Document, level: ElementId) -> Vec<Enclosure> {
+    /// and separators, but not the insides of walls. Given a scheme, the same
+    /// for its areas, which only their own boundaries enclose.
+    pub fn regions_on(
+        &self,
+        doc: &Document,
+        level: ElementId,
+        scheme: Option<ElementId>,
+    ) -> Vec<Enclosure> {
+        if scheme.is_some() {
+            let lines = doc.separators(level, scheme).into_iter();
+            let lines: Vec<_> = lines.map(|(_, line)| line).collect();
+            return crate::regions::enclosures(&lines);
+        }
         let Ok(elevation) = doc.elevation(level) else {
             return vec![];
         };
@@ -831,7 +858,11 @@ impl BuildingModel {
             .iter()
             .flat_map(|o| crate::slab::edges(o))
             .collect();
-        lines.extend(doc.separators(level).into_iter().map(|(_, line)| line));
+        lines.extend(
+            doc.separators(level, None)
+                .into_iter()
+                .map(|(_, line)| line),
+        );
         let mut found = crate::regions::enclosures(&lines);
         found.retain(|e| {
             // A point just inside its first edge, which is in a wall if it all is.
@@ -846,18 +877,25 @@ impl BuildingModel {
 
     /// Works out the rooms on some levels, or on all if `None`.
     fn refresh_rooms(&mut self, doc: &Document, levels: Option<&BTreeSet<ElementId>>) {
-        let mut by_level: BTreeMap<ElementId, Vec<ElementId>> = BTreeMap::new();
+        let mut by_level: BTreeMap<_, Vec<ElementId>> = BTreeMap::new();
         for (id, i) in doc.instances() {
             if let crate::model::Shape::Room(room) = &i.shape {
-                by_level.entry(room.level).or_default().push(id);
+                by_level
+                    .entry((room.level, room.scheme))
+                    .or_default()
+                    .push(id);
             }
         }
         self.rooms.retain(|id, _| doc.room(*id).is_ok());
-        for (level, rooms) in by_level {
+        for ((level, scheme), rooms) in by_level {
             if levels.is_some_and(|l| !l.contains(&level)) {
                 continue;
             }
-            let mut regions: Vec<_> = self.regions_on(doc, level).into_iter().map(Some).collect();
+            let mut regions: Vec<_> = self
+                .regions_on(doc, level, scheme)
+                .into_iter()
+                .map(Some)
+                .collect();
             for id in rooms {
                 let (Ok(room), Ok(elevation)) = (doc.room(id), doc.elevation(level)) else {
                     continue;
@@ -866,6 +904,7 @@ impl BuildingModel {
                     |r: &Option<Enclosure>| r.as_ref().is_some_and(|r| r.contains(room.position));
                 let held = self.rooms.values().any(|other| {
                     other.level == level
+                        && other.scheme == scheme
                         && other.id < id
                         && other.enclosure().is_some_and(|e| e.contains(room.position))
                 });
@@ -884,6 +923,7 @@ impl BuildingModel {
                     number: room.number.clone(),
                     level,
                     position: room.position,
+                    scheme,
                     space,
                     bottom: elevation + room.base_offset,
                     top: elevation + room.limit_offset,

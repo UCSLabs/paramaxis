@@ -168,9 +168,9 @@ pub struct PlanLine {
     pub line: Line2,
 }
 
-/// Every grid and section, which show in all plans, and the room separators
-/// on this level.
-pub fn lines_on(doc: &Document, level: ElementId) -> Vec<PlanLine> {
+/// Every grid and section, which show in all plans, and the lines on this level
+/// between its rooms, or between the areas of a scheme.
+pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> Vec<PlanLine> {
     let plan_line = |id, category, line| PlanLine {
         id,
         category,
@@ -183,10 +183,13 @@ pub fn lines_on(doc: &Document, level: ElementId) -> Vec<PlanLine> {
         let (line, _) = doc.section_cut(id).ok()?;
         Some(plan_line(id, Category::Sections, line))
     });
-    let separators = doc.separators(level).into_iter();
+    let separators = doc.separators(level, scheme).into_iter();
     let separators = separators.map(|(id, line)| PlanLine {
         id,
-        category: Category::RoomSeparation,
+        category: match scheme {
+            Some(_) => Category::AreaBoundaries,
+            None => Category::RoomSeparation,
+        },
         name: String::new(),
         line,
     });

@@ -19,8 +19,8 @@ use crate::parameter::{Binding, UserParameter};
 use crate::wall::Wall;
 use crate::{
     Boundary, BuiltIn, Category, DataType, DeletionImpact, Document, ElementId, Error, FamilyKind,
-    Line2, LocationLine, NewParameter, ObjectStyle, ParameterId, ParameterScope, Point2, Result,
-    Schedule, TopConstraint, Value, WallExtent, WallPlacement, WallStructure,
+    Line2, LocationLine, Loop, NewParameter, ObjectStyle, ParameterId, ParameterScope, Point2,
+    Result, Schedule, TopConstraint, Value, WallExtent, WallPlacement, WallStructure,
 };
 
 /// Where to set a door or window.
@@ -370,7 +370,11 @@ impl<'a> Transaction<'a> {
             ViewKind::FloorPlan { level },
             ViewKind::CeilingPlan { level },
         ] {
-            self.add(Record::View(View { name: None, kind }));
+            self.add(Record::View(View {
+                name: None,
+                kind,
+                color_by: None,
+            }));
         }
     }
 
@@ -487,30 +491,105 @@ impl<'a> Transaction<'a> {
     /// Adds a room to whatever region is round a point. Its number follows on
     /// from the last one's.
     pub fn create_room(&mut self, level: ElementId, position: Point2) -> Result<ElementId> {
+        self.create_space(level, None, position)
+    }
+
+    /// As for a room, but given a scheme, an area of it.
+    pub fn create_space(
+        &mut self,
+        level: ElementId,
+        scheme: Option<ElementId>,
+        position: Point2,
+    ) -> Result<ElementId> {
+        scheme.map_or(Ok(()), |s| self.area_scheme(s))?;
+        let (category, name) = match scheme {
+            Some(_) => (Category::Areas, "Area"),
+            None => (Category::Rooms, "Room"),
+        };
         self.level(level)?;
         check_points(&[position])?;
         let shape = Shape::Room(Room {
-            name: "Room".into(),
-            number: self.next_room_number(),
+            name: name.into(),
+            number: self.next_room_number(scheme.is_some()),
             level,
             position,
             base_offset: 0.0,
             limit_offset: 2700.0,
+            scheme,
         });
-        self.add_to(Category::Rooms, shape)
+        self.add_to(category, shape)
     }
 
     /// Adds a line that bounds rooms on a level as a wall would.
     pub fn create_separator(&mut self, level: ElementId, line: Line2) -> Result<ElementId> {
-        self.level(level)?;
-        check_straight(line)?;
-        let shape = Shape::Separator(Separator { level, line });
-        self.add_to(Category::RoomSeparation, shape)
+        self.create_boundary(level, None, line)
     }
 
-    pub(crate) fn next_room_number(&self) -> String {
+    /// As for a room separator, but given a scheme, a boundary of its areas.
+    pub fn create_boundary(
+        &mut self,
+        level: ElementId,
+        scheme: Option<ElementId>,
+        line: Line2,
+    ) -> Result<ElementId> {
+        scheme.map_or(Ok(()), |s| self.area_scheme(s))?;
+        self.level(level)?;
+        check_straight(line)?;
+        let shape = Shape::Separator(Separator {
+            level,
+            line,
+            scheme,
+        });
+        let category = match scheme {
+            Some(_) => Category::AreaBoundaries,
+            None => Category::RoomSeparation,
+        };
+        self.add_to(category, shape)
+    }
+
+    /// Adds a plan of the areas on a level, with boundaries along `outline`.
+    pub fn create_area_plan(
+        &mut self,
+        level: ElementId,
+        scheme: ElementId,
+        outline: &[Loop],
+    ) -> Result<ElementId> {
+        self.level(level)?;
+        self.area_scheme(scheme)?;
+        let kind = ViewKind::AreaPlan { level, scheme };
+        if self.view_of(kind).is_some() {
+            return Err(Error::DuplicateName(format!(
+                "{} area plan of {}",
+                self.name(scheme)?,
+                self.name(level)?
+            )));
+        }
+        for line in outline.iter().flat_map(|l| crate::slab::edges(l)) {
+            self.create_boundary(level, Some(scheme), line)?;
+        }
+        Ok(self.add(Record::View(View {
+            name: None,
+            kind,
+            color_by: None,
+        })))
+    }
+
+    /// Colours the rooms or areas in a view by a parameter of theirs.
+    pub fn set_view_color(&mut self, view: ElementId, by: Option<ParameterId>) -> Result<()> {
+        if let Some(ParameterId::User(id)) = by {
+            self.user_parameter(id)?;
+        }
+        let Record::View(mut record) = self.record(view)?.clone() else {
+            return Err(wrong_kind(view, "view"));
+        };
+        record.color_by = by;
+        self.write(view, Some(Record::View(record)));
+        Ok(())
+    }
+
+    pub(crate) fn next_room_number(&self, areas: bool) -> String {
         let rooms = self.instances().filter_map(|(_, i)| match &i.shape {
-            Shape::Room(room) => Some(room.number.as_str()),
+            Shape::Room(room) if room.scheme.is_some() == areas => Some(room.number.as_str()),
             _ => None,
         });
         let taken: Vec<&str> = rooms.collect();

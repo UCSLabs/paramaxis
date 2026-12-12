@@ -32,6 +32,8 @@ pub enum Tool {
 pub struct RoomTool {
     /// The free region under the pointer.
     pub region: Option<Enclosure>,
+    /// Of the plan, if it is an area plan. It then makes areas, not rooms.
+    pub scheme: Option<ElementId>,
 }
 
 /// What a click or Enter did.
@@ -46,6 +48,20 @@ pub enum Done {
 }
 
 impl Tool {
+    /// Says which scheme of areas the plan being worked in shows, if any.
+    pub fn set_scheme(&mut self, plan: Option<ElementId>) {
+        match self {
+            Self::Line(t) => t.scheme = plan,
+            Self::Room(t) if t.scheme != plan => {
+                *t = RoomTool {
+                    region: None,
+                    scheme: plan,
+                };
+            }
+            _ => {}
+        }
+    }
+
     pub fn prompt(&self) -> &'static str {
         match self {
             Self::Wall(t) => t.prompt(),
@@ -98,8 +114,10 @@ impl Tool {
             Self::Line(t) => Done::Marked(t.click(doc, level, walls, pointer)),
             Self::Hole(t, _) => Done::Marked(t.click(doc, level, walls, pointer)),
             Self::Level(_) => Done::Marked(Ok(None)),
-            Self::Room(_) => {
-                let made = doc.transact("Room", |t| t.create_room(level, pointer.at));
+            Self::Room(t) => {
+                let scheme = t.scheme;
+                let name = if scheme.is_some() { "Area" } else { "Room" };
+                let made = doc.transact(name, |t| t.create_space(level, scheme, pointer.at));
                 Done::Marked(made.map(Some))
             }
         }

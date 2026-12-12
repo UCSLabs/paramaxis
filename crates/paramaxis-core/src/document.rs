@@ -138,6 +138,11 @@ impl Document {
 
     /// Adds the built-in families that older files lack.
     pub(crate) fn add_missing_families(&mut self) {
+        if self.area_schemes().is_empty() {
+            for name in ["Gross Building", "Rentable"] {
+                self.seed(Record::AreaScheme(name.into()));
+            }
+        }
         for (category, name) in [
             (Category::Grids, "Grid"),
             (Category::Sections, "Section"),
@@ -145,6 +150,8 @@ impl Document {
             (Category::RoomSeparation, "Room Separator"),
             (Category::WallOpenings, "Rectangular Opening"),
             (Category::Shafts, "Shaft Opening"),
+            (Category::Areas, "Area"),
+            (Category::AreaBoundaries, "Area Boundary"),
         ] {
             if self.system_family(category).is_none() {
                 let family = self.seed(Record::Family(Family {
@@ -484,6 +491,7 @@ impl Document {
             Record::Parameter(p) => Ok(&p.def.name),
             Record::Global(g) => Ok(&g.name),
             Record::Schedule(s) => Ok(&s.name),
+            Record::AreaScheme(name) => Ok(name),
             Record::View(view) => match &view.name {
                 Some(name) => Ok(name),
                 None => self.name(view.kind.level()),
@@ -615,14 +623,63 @@ impl Document {
         }
     }
 
-    /// Every room separator on a level.
-    pub fn separators(&self, level: ElementId) -> Vec<(ElementId, Line2)> {
+    /// Every room separator on a level, or every boundary of areas in a scheme.
+    pub fn separators(
+        &self,
+        level: ElementId,
+        scheme: Option<ElementId>,
+    ) -> Vec<(ElementId, Line2)> {
         self.instances()
             .filter_map(|(id, i)| match &i.shape {
-                Shape::Separator(s) if s.level == level => Some((id, s.line)),
+                Shape::Separator(s) if s.level == level && s.scheme == scheme => Some((id, s.line)),
                 _ => None,
             })
             .collect()
+    }
+
+    /// Ways of dividing a building into areas.
+    pub fn area_schemes(&self) -> Vec<ElementId> {
+        let schemes = self.iter();
+        let schemes = schemes.filter(|(_, r)| matches!(r, Record::AreaScheme(_)));
+        schemes.map(|(id, _)| id).collect()
+    }
+
+    pub(crate) fn area_scheme(&self, id: ElementId) -> Result<()> {
+        match self.record(id)? {
+            Record::AreaScheme(_) => Ok(()),
+            _ => Err(wrong_kind(id, "area scheme")),
+        }
+    }
+
+    /// The parameter that a view colours rooms or areas by.
+    pub fn view_color(&self, view: ElementId) -> Option<ParameterId> {
+        match self.record(view) {
+            Ok(Record::View(view)) => view.color_by,
+            _ => None,
+        }
+    }
+
+    /// Rooms or areas of a view by what they are coloured for: each value, in
+    /// the order it first came up, with everything that has it.
+    pub fn color_groups(
+        &self,
+        view: ElementId,
+        model: &BuildingModel,
+    ) -> Vec<(Option<Value>, Vec<ElementId>)> {
+        let (Ok(kind), Some(parameter)) = (self.view_kind(view), self.view_color(view)) else {
+            return vec![];
+        };
+        let mut groups: Vec<(Option<Value>, Vec<ElementId>)> = vec![];
+        let shown = |r: &&crate::RoomShape| r.level == kind.level() && r.scheme == kind.scheme();
+        for room in model.rooms().values().filter(shown) {
+            let column = crate::Column::Parameter(parameter);
+            let value = self.schedule_value(&[room.id], column, false, model);
+            match groups.iter_mut().find(|(v, _)| *v == value) {
+                Some((_, ids)) => ids.push(room.id),
+                None => groups.push((value, vec![room.id])),
+            }
+        }
+        groups
     }
 
     pub(crate) fn slab(&self, id: ElementId) -> Result<&Slab> {
@@ -1099,7 +1156,8 @@ impl Document {
             Category::Levels => &[Elevation, Name],
             Category::Grids => &[Name],
             Category::Sections => &[Name, FarClip],
-            Category::RoomSeparation => &[],
+            Category::RoomSeparation | Category::AreaBoundaries => &[],
+            Category::Areas => &[Level, Area, Perimeter, Number, Name, Comments],
             Category::Rooms => &[
                 Level,
                 BaseOffset,
@@ -1191,6 +1249,9 @@ impl Document {
                 Shape::Grid(_) => Self::instance_built_ins(Category::Grids),
                 Shape::Section(_) => Self::instance_built_ins(Category::Sections),
                 Shape::Separator(_) => Self::instance_built_ins(Category::RoomSeparation),
+                Shape::Room(Room {
+                    scheme: Some(_), ..
+                }) => Self::instance_built_ins(Category::Areas),
                 Shape::Room(_) => Self::instance_built_ins(Category::Rooms),
                 Shape::Wall(_) => Self::instance_built_ins(Category::Walls),
                 Shape::Opening(Opening { size: None, .. }) => {
@@ -1445,7 +1506,12 @@ impl Document {
             Record::Global(g) => clear(&mut g.value),
             Record::Style(s) if gone(&s.style.material) => s.style.material = None,
             Record::Schedule(s) => s.forget(|id| deleted.contains(&id)),
-            Record::Style(_) | Record::Family(_) | Record::Material(_) | Record::View(_) => {}
+            Record::View(view) => {
+                let gone =
+                    |p: &ParameterId| matches!(p, ParameterId::User(id) if deleted.contains(id));
+                view.color_by = view.color_by.filter(|p| !gone(p));
+            }
+            Record::Style(_) | Record::Family(_) | Record::Material(_) | Record::AreaScheme(_) => {}
         }
         Ok(record)
     }
@@ -1623,7 +1689,10 @@ impl Record {
                         Shape::Shaft(s) => ids.contains(&s.level),
                     }
             }
-            Self::View(view) => ids.contains(&view.kind.level()),
+            Self::View(view) => {
+                let scheme = view.kind.scheme();
+                ids.contains(&view.kind.level()) || scheme.is_some_and(|s| ids.contains(&s))
+            }
             Self::Parameter(p) => {
                 matches!(&p.binding, Binding::Family(family) if ids.contains(family))
             }

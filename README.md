@@ -29,9 +29,11 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Plain wall openings | The Opening button, then click each side, or type a width. Height and sill are in Properties. |
 | Floors, roofs, ceilings | `FL`, `RF` or `CE`, draw or pick a closed boundary, then Finish. Loops inside it are holes. Roof lines slope unless you select them and untick it, which makes a gable. Select walls and use Attach top to take them up to the roof. |
 | Shafts | The Shaft button, then draw a boundary and Finish. It cuts every floor, ceiling and roof between its base and top. |
-| Rooms | `RM`, then click in an enclosed space, or All rooms. Room line divides a space without a wall. Pick a room by its label. |
+| Rooms | `RM`, then click in an enclosed space, or Fill every space. Boundary line divides a space without a wall. Pick a room by its label. |
+| Area plans | Choose one under New area plan in the Project Browser. It starts with a boundary round the building; the room tools then make areas. |
+| Colour fills | With nothing selected, choose what to colour rooms by in Properties. |
 | Schedules | Choose a category under New schedule in the Project Browser, or Edit schedule on an open one. Select a row, then type in its cells. |
-| Grids, sections | `GR`, or the Section button, then click two points in a plan. A section looks to the left of the way it is drawn; Space turns it round. |
+| Grids, sections | `GR`, or Section under DATUM, then click two points in a plan. A section looks to the left of the way it is drawn; Space turns it round. |
 | Levels | `LL`, then click in an elevation or type a height. Drag a level to move it. |
 | While drawing | Space flips the wall, Shift keeps it straight, Esc ends the chain, Esc again exits. |
 | Snap once to | `SE` endpoint, `SM` midpoint, `SI` intersection, `SP` perpendicular, `SC` centre, `SN` nearest, `SO` nothing |

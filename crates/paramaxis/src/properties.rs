@@ -4,13 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use iced::widget::{
-    Column, button, checkbox, column, container, mouse_area, pick_list, row, rule, scrollable,
-    text, text_input,
+    Column as Rows, button, checkbox, column, container, mouse_area, pick_list, row, rule,
+    scrollable, text, text_input,
 };
 use iced::{Element, Fill, FillPortion};
 use paramaxis_core::{
-    BuiltIn, DataType, Document, ElementId, LocationLine, Parameter, ParameterGroup, ParameterId,
-    Value,
+    BuiltIn, Category, Column, DataType, Document, ElementId, LocationLine, Parameter,
+    ParameterGroup, ParameterId, ParameterScope, Value, ViewKind,
 };
 
 const TEXT_SIZE: f32 = 12.0;
@@ -30,6 +30,8 @@ pub enum Message {
     /// Makes walls rise to the roof above them, or stops them.
     AttachTop(bool),
     TypeNamed(String),
+    /// Colours the rooms or areas of a view by a parameter.
+    ViewColor(ElementId, Option<ParameterId>),
     /// Goes back to the elements.
     Done,
 }
@@ -55,11 +57,15 @@ pub fn view<'a>(
     selected: &BTreeSet<ElementId>,
     common: &[Parameter],
     drafts: &'a Drafts,
+    plan: Option<ElementId>,
 ) -> Element<'a, Message> {
     let Some(first) = selected.first() else {
-        return container(text("Select something to see its properties.").size(TEXT_SIZE))
-            .padding(8)
-            .into();
+        return match plan.and_then(|p| Some((p, doc.view_kind(p).ok()?))) {
+            Some((view, kind)) => view_palette(doc, view, kind),
+            None => container(text("Select something to see its properties.").size(TEXT_SIZE))
+                .padding(8)
+                .into(),
+        };
     };
     let category = doc.category(*first).map_or("", |c| c.name());
     let title = format!("{category} ({})", selected.len());
@@ -88,6 +94,57 @@ pub fn view<'a>(
     mouse_area(scrollable(rows).width(Fill).height(Fill))
         .on_exit(Message::Left)
         .into()
+}
+
+/// Something to colour by.
+#[derive(Debug, Clone, PartialEq)]
+struct ColorBy(Option<ParameterId>, String);
+
+impl fmt::Display for ColorBy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+/// The palette for a plan, while nothing is selected.
+fn view_palette<'a>(doc: &'a Document, view: ElementId, kind: ViewKind) -> Element<'a, Message> {
+    let title = crate::dock::Panel::Plan(view).title(doc);
+    let rows = column![text(title).size(13).style(text::primary)]
+        .spacing(4)
+        .padding(8);
+    if kind.is_ceiling() {
+        return rows.into();
+    }
+    let (category, label) = match kind.scheme() {
+        Some(_) => (Category::Areas, "Colour areas by"),
+        None => (Category::Rooms, "Colour rooms by"),
+    };
+    let columns = doc.schedule_columns(category).into_iter();
+    let parameters = columns.filter_map(|(column, name, _)| match column {
+        Column::Parameter(id) => {
+            let of_type =
+                matches!(id, ParameterId::BuiltIn(b) if b.scope() == ParameterScope::Type);
+            (!of_type).then_some(ColorBy(Some(id), name))
+        }
+        _ => None,
+    });
+    let mut choices = vec![ColorBy(None, "(not coloured)".into())];
+    choices.extend(parameters);
+    let current = doc.view_color(view);
+    let current = choices.iter().find(|c| c.0 == current).cloned();
+    let list = pick_list(choices, current, move |c| Message::ViewColor(view, c.0))
+        .text_size(TEXT_SIZE)
+        .padding([2, 6])
+        .width(Fill);
+    rows.push(
+        row![
+            text(label).size(TEXT_SIZE).width(FillPortion(5)),
+            container(list).width(FillPortion(6)),
+        ]
+        .spacing(6)
+        .align_y(iced::Center),
+    )
+    .into()
 }
 
 /// The palette while editing a type. Changes reach everything of that type.
@@ -132,11 +189,11 @@ fn small_button<'a>(label: &'a str, message: Message) -> Element<'a, Message> {
 }
 
 fn parameter_rows<'a>(
-    mut rows: Column<'a, Message>,
+    mut rows: Rows<'a, Message>,
     doc: &'a Document,
     common: &[Parameter],
     drafts: &'a Drafts,
-) -> Column<'a, Message> {
+) -> Rows<'a, Message> {
     let mut group = None;
     for parameter in common {
         if group != Some(parameter.group) {

@@ -147,6 +147,9 @@ pub(crate) struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub kind: ViewKind,
+    /// What rooms or areas are coloured by, if they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_by: Option<crate::ParameterId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,12 +158,24 @@ pub enum ViewKind {
     FloorPlan { level: ElementId },
     /// Looking up from a little above a level, drawn as if reflected in the floor.
     CeilingPlan { level: ElementId },
+    /// The areas that a scheme divides a level into.
+    AreaPlan { level: ElementId, scheme: ElementId },
 }
 
 impl ViewKind {
     pub fn level(self) -> ElementId {
         match self {
-            Self::FloorPlan { level } | Self::CeilingPlan { level } => level,
+            Self::FloorPlan { level }
+            | Self::CeilingPlan { level }
+            | Self::AreaPlan { level, .. } => level,
+        }
+    }
+
+    /// The scheme of an area plan.
+    pub fn scheme(self) -> Option<ElementId> {
+        match self {
+            Self::AreaPlan { scheme, .. } => Some(scheme),
+            _ => None,
         }
     }
 
@@ -169,7 +184,7 @@ impl ViewKind {
     }
 }
 
-/// A use given to whatever region is round a point.
+/// A room or an area: a use given to whatever region is round a point.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Room {
     pub name: String,
@@ -179,13 +194,19 @@ pub(crate) struct Room {
     /// Height above the level of its floor and of its top.
     pub base_offset: f64,
     pub limit_offset: f64,
+    /// The area scheme it belongs to. A room has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<ElementId>,
 }
 
-/// A line that bounds rooms where there is no wall.
+/// A line that bounds rooms where there is no wall, or bounds areas.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Separator {
     pub level: ElementId,
     pub line: crate::Line2,
+    /// The area scheme it belongs to. One between rooms has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<ElementId>,
 }
 
 /// A named line to set buildings out from.
@@ -315,6 +336,8 @@ pub(crate) enum Record {
     Style(Style),
     Schedule(crate::Schedule),
     View(View),
+    /// A way of dividing a building into areas, by its name.
+    AreaScheme(String),
 }
 
 impl Record {

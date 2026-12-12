@@ -1,6 +1,6 @@
 //! Floor plan view: pan, zoom, pick, and draw.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use iced::widget::canvas::{self, Frame, LineDash, LineJoin, Path, Stroke, Text};
 use iced::{
@@ -30,6 +30,7 @@ pub const INK: Color = Color::from_rgb(0.1, 0.1, 0.12);
 pub const FAINT: Color = Color::from_rgb(0.5, 0.5, 0.55);
 pub const ACCENT: Color = Color::from_rgb(0.13, 0.42, 0.93);
 const SEPARATOR: Color = Color::from_rgb(0.1, 0.6, 0.35);
+const BOUNDARY: Color = Color::from_rgb(0.45, 0.2, 0.65);
 const FAULT: Color = Color::from_rgb(0.95, 0.5, 0.0);
 const SNAP: Color = Color::from_rgb(0.85, 0.2, 0.55);
 
@@ -161,6 +162,10 @@ pub struct Plan {
     pub lines: Vec<PlanLine>,
     pub rooms: Vec<RoomShape>,
     pub kind: ViewKind,
+    id: ElementId,
+    /// Colours for rooms or areas, by number, and what each stands for.
+    colors: BTreeMap<ElementId, usize>,
+    legend: Vec<String>,
     /// `None` until the user moves the view, which keeps everything in sight.
     view: Option<Transform>,
     /// What is under the pointer, and which of them Tab has reached.
@@ -178,6 +183,9 @@ impl Plan {
             lines: vec![],
             rooms: vec![],
             kind: doc.view_kind(view).ok()?,
+            id: view,
+            colors: BTreeMap::new(),
+            legend: vec![],
             view: None,
             candidates: vec![],
             cycle: 0,
@@ -201,15 +209,34 @@ impl Plan {
             walls.retain(|w| w.is_cut);
             self.walls = walls;
             self.slabs = ceilings_on(doc, model, level).unwrap_or_default();
-            self.lines = lines_on(doc, level);
+            self.lines = lines_on(doc, level, None);
             self.lines.retain(|l| l.category == Category::Grids);
             return;
         }
         self.walls = walls_on(doc, model.walls(), level, CUT_HEIGHT).unwrap_or_default();
         self.slabs = slabs_on(doc, model, level).unwrap_or_default();
-        self.lines = lines_on(doc, level);
+        let scheme = self.kind.scheme();
+        self.lines = lines_on(doc, level, scheme);
         let rooms = model.rooms().values();
-        self.rooms = rooms.filter(|r| r.level == level).cloned().collect();
+        let rooms = rooms.filter(|r| r.level == level && r.scheme == scheme);
+        self.rooms = rooms.cloned().collect();
+        if scheme.is_some() {
+            // Floors would only be mistaken for boundaries.
+            self.slabs.clear();
+        }
+        let groups = doc.color_groups(self.id, model);
+        self.colors = (groups.iter().enumerate())
+            .flat_map(|(i, (_, ids))| ids.iter().map(move |id| (*id, i)))
+            .collect();
+        let names = groups.iter().map(|(value, _)| {
+            let shown = crate::properties::shown(doc, value.as_ref());
+            if shown.is_empty() {
+                "(none)".into()
+            } else {
+                shown
+            }
+        });
+        self.legend = names.collect();
     }
 
     pub fn shows(&self, id: ElementId) -> bool {
@@ -423,6 +450,11 @@ impl canvas::Program<Message> for Canvas<'_> {
         let view = self.transform(size);
         let walls = self.plan.drawing.draw(renderer, size, |frame| {
             frame.fill_rectangle(Point::ORIGIN, size, SHEET);
+            for room in &self.plan.rooms {
+                if let (Some(space), Some(i)) = (room.enclosure(), self.plan.colors.get(&room.id)) {
+                    fill_region(frame, space, view, fill_color(*i));
+                }
+            }
             draw_slabs(frame, &self.plan.slabs, view);
             for room in &self.plan.rooms {
                 draw_room(frame, room, view, INK);
@@ -431,6 +463,7 @@ impl canvas::Program<Message> for Canvas<'_> {
             for line in &self.plan.lines {
                 draw_line(frame, line.category, &line.name, line.line, view, FAINT);
             }
+            draw_legend(frame, &self.plan.legend);
         });
 
         let mut overlay = Frame::new(renderer, size);
@@ -572,6 +605,37 @@ fn fill_region(frame: &mut Frame, region: &Enclosure, view: Transform, color: Co
     frame.fill(&path, color);
 }
 
+/// A light colour for the nth of a set, as different as can be from the last.
+fn fill_color(n: usize) -> Color {
+    // Steps round the colour wheel by the golden ratio never land close together.
+    let hue = (0.08 + n as f32 * 0.618_034).fract() * 6.0;
+    let part = |shift: f32| {
+        let from_peak = ((hue + shift).rem_euclid(6.0) - 3.0).abs() - 1.0;
+        1.0 - 0.24 * (1.0 - from_peak.clamp(0.0, 1.0))
+    };
+    Color::from_rgb(part(0.0), part(4.0), part(2.0))
+}
+
+/// What the colours mean, in the bottom left corner.
+fn draw_legend(frame: &mut Frame, legend: &[String]) {
+    const ROW: f32 = 18.0;
+    let bottom = frame.height() - 12.0;
+    for (i, shown) in legend.iter().enumerate() {
+        let y = bottom - (legend.len() - i) as f32 * ROW;
+        let swatch = Path::rectangle(Point::new(12.0, y), Size::new(22.0, 13.0));
+        frame.fill(&swatch, fill_color(i));
+        frame.stroke(&swatch, stroke(FAINT, 0.8));
+        frame.fill_text(Text {
+            content: shown.clone(),
+            position: Point::new(42.0, y + 6.5),
+            color: INK,
+            size: 12.0.into(),
+            align_y: alignment::Vertical::Center,
+            ..Text::default()
+        });
+    }
+}
+
 /// A room's name, number and area, at the point it was placed.
 fn draw_room(frame: &mut Frame, room: &RoomShape, view: Transform, color: Color) {
     let at = view.to_screen(room.position, frame.size());
@@ -624,6 +688,10 @@ fn draw_line(
     }
     if category == Category::RoomSeparation {
         frame.stroke(&Path::line(a, b), dashed(SEPARATOR));
+        return;
+    }
+    if category == Category::AreaBoundaries {
+        frame.stroke(&Path::line(a, b), stroke(BOUNDARY, 2.0));
         return;
     }
     // On screen y runs down, so the left of the line is this way.

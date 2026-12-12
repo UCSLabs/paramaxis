@@ -28,6 +28,8 @@ pub struct LineTool {
     typed: String,
     /// The plan being drawn on.
     level: Option<ElementId>,
+    /// Of the plan, if it is an area plan. Separators then bound its areas.
+    pub scheme: Option<ElementId>,
 }
 
 impl LineTool {
@@ -39,6 +41,7 @@ impl LineTool {
             override_next: None,
             typed: String::new(),
             level: None,
+            scheme: None,
         }
     }
 
@@ -123,7 +126,8 @@ impl LineTool {
         };
         let made = match self.kind {
             LineKind::Separator => {
-                doc.transact("Room Separator", |t| t.create_separator(level, line))
+                let scheme = self.scheme;
+                doc.transact("Boundary Line", |t| t.create_boundary(level, scheme, line))
             }
             LineKind::Grid => doc.transact("Grid", |t| t.create_grid(None, line)),
             LineKind::Section => doc.transact("Section", |t| t.create_section(line, SECTION_DEPTH)),

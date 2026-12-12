@@ -37,6 +37,28 @@ fn combine(a: &[Loop], b: &[Loop], rule: OverlayRule) -> Vec<Vec<Loop>> {
         .collect()
 }
 
+/// The outer edges of shapes merged together, without any corners too close to
+/// tell apart.
+pub(crate) fn outsides(shapes: impl Iterator<Item = Loop>) -> Vec<Loop> {
+    // All the same way round, so that where they overlap still counts as inside.
+    let shapes = shapes.map(|mut l| {
+        if signed_area(&l) < 0.0 {
+            l.reverse();
+        }
+        l
+    });
+    let shapes = contours(&shapes.collect::<Vec<_>>());
+    let nothing: Vec<Contour> = vec![];
+    let merged = shapes.overlay(&nothing, OverlayRule::Union, FillRule::NonZero);
+    let outsides = merged.into_iter().filter_map(|s| s.into_iter().next());
+    let loops = outsides.map(|c| {
+        let mut points: Loop = c.into_iter().map(|[x, y]| Point2::new(x, y)).collect();
+        points.dedup_by(|a, b| (a.x - b.x).hypot(a.y - b.y) < 2.0);
+        points
+    });
+    loops.filter(|l| l.len() >= 3).collect()
+}
+
 /// Divides a shape until none of its parts has a hole.
 fn without_holes(shape: Vec<Loop>) -> Vec<Loop> {
     let Some(hole) = shape.get(1) else {

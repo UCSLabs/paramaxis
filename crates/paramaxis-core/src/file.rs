@@ -21,9 +21,9 @@ use crate::{
 /// 2 added doors and windows, 3 floors, roofs and ceilings, 4 grids and
 /// sections, 5 sloping roofs and walls attached to them, 6 rooms, 7
 /// schedules, 8 plain wall openings and more designs of door and window, and 9
-/// shafts and ceiling plans, and 10 curved walls and edges. Earlier files open
-/// as they are.
-pub const FORMAT_VERSION: u32 = 10;
+/// shafts and ceiling plans, 10 curved walls and edges, and 11 area plans and
+/// colour fills. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 11;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -154,6 +154,8 @@ impl Document {
             Category::RoomSeparation,
             Category::WallOpenings,
             Category::Shafts,
+            Category::Areas,
+            Category::AreaBoundaries,
         ] {
             if self.types_of(only(category)?).is_empty() {
                 return bad("its built-in types are missing");
@@ -253,14 +255,28 @@ impl Document {
                             check_name(&room.number)?;
                             check_points(&[room.position])?;
                             self.level(room.level)?;
+                            let category = match room.scheme {
+                                Some(scheme) => {
+                                    self.area_scheme(scheme)?;
+                                    Category::Areas
+                                }
+                                None => Category::Rooms,
+                            };
                             room.base_offset.is_finite()
                                 && room.limit_offset.is_finite()
-                                && self.category(i.type_id)? == Category::Rooms
+                                && self.category(i.type_id)? == category
                         }
                         Shape::Separator(separator) => {
                             check_straight(separator.line)?;
                             self.level(separator.level)?;
-                            self.category(i.type_id)? == Category::RoomSeparation
+                            let category = match separator.scheme {
+                                Some(scheme) => {
+                                    self.area_scheme(scheme)?;
+                                    Category::AreaBoundaries
+                                }
+                                None => Category::RoomSeparation,
+                            };
+                            self.category(i.type_id)? == category
                         }
                         Shape::Section(Section { name, line, depth }) => {
                             unique("section".into(), name)?;
@@ -331,6 +347,10 @@ impl Document {
                 }
                 Record::View(view) => {
                     self.level(view.kind.level())?;
+                    view.kind.scheme().map_or(Ok(()), |s| self.area_scheme(s))?;
+                    if let Some(ParameterId::User(id)) = view.color_by {
+                        self.user_parameter(id)?;
+                    }
                     if let Some(name) = &view.name {
                         check_name(name)?;
                     }
@@ -339,6 +359,7 @@ impl Document {
                     s.check(self)?;
                     unique("schedule".into(), &s.name)?;
                 }
+                Record::AreaScheme(name) => unique("area scheme".into(), name)?,
                 Record::Material(name) => unique("material".into(), name)?,
                 Record::Style(s) => {
                     s.style.validate(s.category)?;

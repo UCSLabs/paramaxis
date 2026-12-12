@@ -53,11 +53,33 @@ pub enum Message {
     ScheduleOptions(schedule_options::Message),
     History(history::Message),
     Run(Command),
+    /// Shows another set of tools.
+    Tab(Tab),
     CloseMenu,
     Filter(menu::FilterMessage),
     Key(keyboard::Key, keyboard::Modifiers),
     Frame(Instant),
     Captured(window::Screenshot),
+}
+
+/// A set of tools on the toolbar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Build,
+    Rooms,
+    Datum,
+}
+
+impl Tab {
+    const ALL: [Self; 3] = [Self::Build, Self::Rooms, Self::Datum];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Build => "BUILD",
+            Self::Rooms => "ROOMS",
+            Self::Datum => "DATUM",
+        }
+    }
 }
 
 /// Something a button or a typed shortcut can do.
@@ -215,6 +237,11 @@ pub struct App {
     recent: Vec<Command>,
     /// The last selection that was not empty.
     previous: BTreeSet<ElementId>,
+    /// The plan last worked in.
+    active: Option<ElementId>,
+    /// Groups folded away in the browser.
+    folded: browser::Folded,
+    tab: Tab,
     menu: Option<Menu>,
     filter: Option<Filter>,
     bench: Option<Bench>,
@@ -284,6 +311,9 @@ impl App {
             notice: None,
             recent: vec![],
             previous: BTreeSet::new(),
+            active: None,
+            folded: BTreeSet::from(["Ceiling Plans"]),
+            tab: Tab::Build,
             menu: None,
             filter: None,
             bench: bench.then(Bench::new),
@@ -324,6 +354,13 @@ impl App {
                 let schedule = paramaxis_core::Schedule::standard(category);
                 self.add_schedule(schedule);
             }
+            Message::Browser(browser::Message::NewAreaPlan(plan)) => self.add_area_plan(&plan),
+            Message::Browser(browser::Message::Fold(group)) => {
+                if !self.folded.remove(group) {
+                    self.folded.insert(group);
+                }
+            }
+            Message::Tab(tab) => self.tab = tab,
             Message::Browser(browser::Message::Open(panel)) => {
                 self.dock.open(panel);
                 self.sync_views();
@@ -479,6 +516,34 @@ impl App {
         }
     }
 
+    /// Adds an area plan, with a boundary round the outside of the building.
+    fn add_area_plan(&mut self, plan: &browser::AreaPlan) {
+        if self.blocked_by_sketch() {
+            return;
+        }
+        self.run(Command::Select);
+        let outline = self.model.footprint(&self.doc, plan.level);
+        let mut made = None;
+        self.change("Area Plan", |t| {
+            made = Some(t.create_area_plan(plan.level, plan.scheme, &outline)?);
+            Ok(())
+        });
+        if let Some(view) = made {
+            self.dock.open(Panel::Plan(view));
+            self.active = Some(view);
+            self.tab = Tab::Rooms;
+            self.select(None);
+            self.sync_views();
+        }
+    }
+
+    /// The plan that the Properties palette describes while nothing is selected.
+    fn active_plan(&self) -> Option<ElementId> {
+        let visible = |id: &ElementId| self.dock.is_visible(Panel::Plan(*id));
+        let active = self.active.filter(visible);
+        active.or_else(|| self.plans.keys().copied().find(visible))
+    }
+
     /// Adds a schedule, under another name if its own is taken, and shows it
     /// with its settings.
     fn add_schedule(&mut self, mut schedule: paramaxis_core::Schedule) {
@@ -595,6 +660,11 @@ impl App {
             return Task::none();
         };
         let level = plan.level();
+        let scheme = plan.kind.scheme();
+        self.active = Some(id);
+        if let Some(tool) = &mut self.tool {
+            tool.set_scheme(scheme);
+        }
         match message {
             plan::Message::ViewChanged(view) => plan.set_view(Some(view)),
             plan::Message::Hovered(under) => plan.hover(under),
@@ -626,7 +696,8 @@ impl App {
                 plan.set_view(Some(view));
                 self.pointer = Some((id, pointer));
                 if let Tool::Room(tool) = tool {
-                    let mut regions = free_regions(&self.doc, &self.model, level).into_iter();
+                    let mut regions =
+                        free_regions(&self.doc, &self.model, level, scheme).into_iter();
                     if !regions.any(|r| r.contains(pointer.at)) {
                         self.notice = Some(
                             "There is no free enclosed space there. Look for gaps in the walls."
@@ -655,7 +726,7 @@ impl App {
             if let Tool::Room(tool) = tool {
                 let same = tool.region.as_ref().is_some_and(|r| r.contains(pointer.at));
                 if !same {
-                    tool.region = free_regions(&self.doc, &self.model, level)
+                    tool.region = free_regions(&self.doc, &self.model, level, tool.scheme)
                         .into_iter()
                         .find(|r| r.contains(pointer.at));
                 }
@@ -1186,7 +1257,10 @@ impl App {
             Category::Shafts => self.run(Command::Slab(category)),
             Category::Grids => self.run(Command::Line(LineKind::Grid)),
             Category::Sections => self.run(Command::Line(LineKind::Section)),
-            Category::RoomSeparation => self.run(Command::Line(LineKind::Separator)),
+            Category::Areas => self.run(Command::Room),
+            Category::RoomSeparation | Category::AreaBoundaries => {
+                self.run(Command::Line(LineKind::Separator))
+            }
             Category::Levels => self.run(Command::Level),
             Category::Rooms => self.run(Command::Room),
             _ => self.notice = Some("There is no tool for these yet.".into()),
@@ -1198,12 +1272,15 @@ impl App {
         let dock = &self.dock;
         let plans = self.plans.iter();
         let plans = plans.filter(|(view, _)| dock.is_visible(Panel::Plan(**view)));
-        let levels: BTreeSet<_> = plans.map(|(_, plan)| plan.level()).collect();
+        let levels: BTreeSet<_> = plans
+            .filter(|(_, plan)| !plan.kind.is_ceiling())
+            .map(|(_, plan)| (plan.level(), plan.kind.scheme()))
+            .collect();
         let spaces: Vec<_> = levels
             .into_iter()
-            .flat_map(|level| {
-                let regions = free_regions(&self.doc, &self.model, level);
-                regions.into_iter().map(move |r| (level, r))
+            .flat_map(|(level, scheme)| {
+                let regions = free_regions(&self.doc, &self.model, level, scheme);
+                regions.into_iter().map(move |r| ((level, scheme), r))
             })
             // Slivers between walls are not rooms.
             .filter(|(_, r)| r.area() > 0.5e6)
@@ -1216,7 +1293,8 @@ impl App {
         let count = spaces.len();
         self.change("Place Rooms", |t| {
             let mut spaces = spaces.into_iter();
-            spaces.try_for_each(|(level, at)| t.create_room(level, at).map(|_| ()))
+            spaces
+                .try_for_each(|((level, scheme), at)| t.create_space(level, scheme, at).map(|_| ()))
         });
         self.notice = Some(format!("Added {count} rooms."));
     }
@@ -1573,6 +1651,9 @@ impl App {
                 self.duplicate_type();
             }
             M::TypeNamed(name) => self.type_name = Some(name),
+            M::ViewColor(view, by) => {
+                self.change("Colour Fill", |t| t.set_view_color(view, by));
+            }
             M::Done => {
                 self.apply_drafts();
                 self.stop_editing_type();
@@ -1798,68 +1879,85 @@ impl App {
                 self.tool.is_none(),
                 Some(Message::Run(Command::Select))
             ),
-            tool("Wall", wall.is_some(), Some(Message::Run(Command::Wall))),
-            tool(
-                "Door",
-                placing(Category::Doors),
-                Some(Message::Run(Command::Opening(Category::Doors)))
-            ),
-            tool(
-                "Window",
-                placing(Category::Windows),
-                Some(Message::Run(Command::Opening(Category::Windows)))
-            ),
-            tool(
-                "Opening",
-                matches!(self.tool, Some(Tool::Hole(..))),
-                Some(Message::Run(Command::Hole))
-            ),
+            rule::vertical(1),
         ]
         .push(sketch.is_none().then(|| {
-            row([
-                Category::Floors,
-                Category::Roofs,
-                Category::Ceilings,
-                Category::Shafts,
-            ]
-            .map(|category| {
-                let command = Command::Slab(category);
-                let label = match category {
-                    Category::Shafts => "Shaft",
-                    _ => category.name().trim_end_matches('s'),
-                };
-                tool(label, false, Some(Message::Run(command))).into()
+            row(Tab::ALL.map(|tab| {
+                button(text(tab.name()).size(11))
+                    .padding([5, 6])
+                    .style(move |theme: &Theme, status| {
+                        let mut style = button::text(theme, status);
+                        if tab == self.tab {
+                            style.text_color = theme.palette().primary;
+                        }
+                        style
+                    })
+                    .on_press(Message::Tab(tab))
+                    .into()
             }))
-            .push(tool(
-                "Grid",
-                lining(LineKind::Grid),
-                Some(Message::Run(Command::Line(LineKind::Grid))),
-            ))
-            .push(tool(
-                "Room",
-                matches!(self.tool, Some(Tool::Room(_))),
-                Some(Message::Run(Command::Room)),
-            ))
-            .push(tool(
-                "Room line",
-                lining(LineKind::Separator),
-                Some(Message::Run(Command::Line(LineKind::Separator))),
-            ))
-            .push(
-                matches!(self.tool, Some(Tool::Room(_)))
-                    .then(|| tool("All rooms", false, Some(Message::Run(Command::AllRooms)))),
-            )
-            .push(tool(
-                "Section",
-                lining(LineKind::Section),
-                Some(Message::Run(Command::Line(LineKind::Section))),
-            ))
-            .push(tool(
-                "Level",
-                matches!(self.tool, Some(Tool::Level(_))),
-                Some(Message::Run(Command::Level)),
-            ))
-            .spacing(4)
+        }))
+        .push(sketch.is_none().then(|| rule::vertical(1)))
+        .push(sketch.is_none().then(|| {
+            let slab = |label, category| {
+                tool(label, false, Some(Message::Run(Command::Slab(category)))).into()
+            };
+            let line = |label, kind| {
+                let command = Command::Line(kind);
+                tool(label, lining(kind), Some(Message::Run(command))).into()
+            };
+            let tools: Vec<Element<'_, Message>> = match self.tab {
+                Tab::Build => vec![
+                    tool("Wall", wall.is_some(), Some(Message::Run(Command::Wall))).into(),
+                    tool(
+                        "Door",
+                        placing(Category::Doors),
+                        Some(Message::Run(Command::Opening(Category::Doors))),
+                    )
+                    .into(),
+                    tool(
+                        "Window",
+                        placing(Category::Windows),
+                        Some(Message::Run(Command::Opening(Category::Windows))),
+                    )
+                    .into(),
+                    tool(
+                        "Opening",
+                        matches!(self.tool, Some(Tool::Hole(..))),
+                        Some(Message::Run(Command::Hole)),
+                    )
+                    .into(),
+                    slab("Floor", Category::Floors),
+                    slab("Roof", Category::Roofs),
+                    slab("Ceiling", Category::Ceilings),
+                    slab("Shaft", Category::Shafts),
+                ],
+                Tab::Rooms => vec![
+                    tool(
+                        "Room or area",
+                        matches!(self.tool, Some(Tool::Room(_))),
+                        Some(Message::Run(Command::Room)),
+                    )
+                    .into(),
+                    line("Boundary line", LineKind::Separator),
+                    tool(
+                        "Fill every space",
+                        false,
+                        Some(Message::Run(Command::AllRooms)),
+                    )
+                    .into(),
+                ],
+                Tab::Datum => vec![
+                    line("Grid", LineKind::Grid),
+                    tool(
+                        "Level",
+                        matches!(self.tool, Some(Tool::Level(_))),
+                        Some(Message::Run(Command::Level)),
+                    )
+                    .into(),
+                    line("Section", LineKind::Section),
+                ],
+            };
+            row(tools).spacing(4)
         }))
         .height(34)
         .align_y(Center)
@@ -2000,7 +2098,9 @@ impl App {
                 }
                 None => space().into(),
             },
-            Panel::Browser => browser::view(&self.doc, &self.dock).map(Message::Browser),
+            Panel::Browser => {
+                browser::view(&self.doc, &self.dock, &self.folded).map(Message::Browser)
+            }
             Panel::Properties => match &self.tool {
                 Some(Tool::Wall(tool)) => {
                     tool_options::palette(&self.doc, &tool.settings, &self.texts)
@@ -2030,7 +2130,13 @@ impl App {
                         let name = self.type_name.as_deref();
                         properties::type_view(&self.doc, id, name, &self.common, &self.drafts)
                     }
-                    None => properties::view(&self.doc, selected, &self.common, &self.drafts),
+                    None => properties::view(
+                        &self.doc,
+                        selected,
+                        &self.common,
+                        &self.drafts,
+                        self.active_plan(),
+                    ),
                 }
                 .map(Message::Properties),
             },
@@ -2046,10 +2152,16 @@ impl App {
 }
 
 /// Enclosed spaces on a level that no room has yet.
-fn free_regions(doc: &Document, model: &BuildingModel, level: ElementId) -> Vec<Enclosure> {
-    let mut regions = model.regions_on(doc, level);
+fn free_regions(
+    doc: &Document,
+    model: &BuildingModel,
+    level: ElementId,
+    scheme: Option<ElementId>,
+) -> Vec<Enclosure> {
+    let mut regions = model.regions_on(doc, level, scheme);
     regions.retain(|region| {
-        let mut rooms = model.rooms().values().filter(|r| r.level == level);
+        let rooms = model.rooms().values();
+        let mut rooms = rooms.filter(|r| r.level == level && r.scheme == scheme);
         !rooms.any(|r| region.contains(r.position))
     });
     regions
@@ -2846,6 +2958,7 @@ mod tests {
     #[test]
     fn a_section_cuts_the_building_and_picks_what_it_cuts() {
         let (mut ui, [a, b]) = room();
+        ui.act(|s| drop(s.click("DATUM").unwrap()));
         ui.act(|s| drop(s.click("Section").unwrap()));
         let y = (a.y + b.y) / 2.0;
         ui.click(Point::new(a.x - 60.0, y));
@@ -2944,7 +3057,8 @@ mod tests {
     fn rooms_are_placed_named_and_kept_up_to_date() {
         let (mut ui, [a, b]) = room();
         // Divide it in two with a room line.
-        ui.act(|s| drop(s.click("Room line").unwrap()));
+        ui.act(|s| drop(s.click("ROOMS").unwrap()));
+        ui.act(|s| drop(s.click("Boundary line").unwrap()));
         let x = (a.x + b.x) / 2.0;
         ui.click(Point::new(x, a.y));
         ui.click(Point::new(x, b.y));
@@ -2961,7 +3075,7 @@ mod tests {
         ui.click(left);
         ui.click(left);
         assert!(ui.0.status().contains("no free"), "it is taken now");
-        ui.act(|s| drop(s.click("All rooms").unwrap()));
+        ui.act(|s| drop(s.click("Fill every space").unwrap()));
         assert!(ui.0.status().contains("Added 1 rooms"), "{}", ui.0.status());
         ui.named(key::Named::Escape);
 
@@ -3263,5 +3377,44 @@ mod tests {
         let near = |a: f64| (slab.area() - a).abs() < a * 1e-3;
         assert!(near(area) || near(wide), "{}", slab.area());
         assert_eq!(ui.0.doc.slab_boundary(slab.id).unwrap().loops[0].len(), 2);
+    }
+
+    #[test]
+    fn area_plans_are_made_filled_and_coloured() {
+        let (mut ui, _) = room();
+        let (level, scheme) = (ui.0.doc.levels()[0], ui.0.doc.area_schemes()[0]);
+        let kind = ViewKind::AreaPlan { level, scheme };
+        // As the list in the browser would send.
+        let outline = ui.0.model.footprint(&ui.0.doc, level);
+        ui.0.change("Area Plan", |t| t.create_area_plan(level, scheme, &outline));
+        let view = ui.0.doc.view_of(kind).unwrap();
+        let _ =
+            ui.0.update(Message::Browser(browser::Message::Open(Panel::Plan(view))));
+        assert_eq!(ui.0.active_plan(), Some(view));
+        let gross = |ui: &Ui| ui.0.model.rooms().values().map(|r| r.area()).sum::<f64>();
+        ui.act(|s| drop(s.click("ROOMS").unwrap()));
+        ui.act(|s| drop(s.click("Fill every space").unwrap()));
+        let walls = ui.walls();
+        let (w, h) = (walls[1].length() + 200.0, walls[0].length() + 200.0);
+        assert!(
+            (gross(&ui) - w * h).abs() < 1.0,
+            "to the outside of the walls"
+        );
+        assert!(
+            ui.0.doc
+                .types_in(Category::Rooms)
+                .iter()
+                .all(|t| { ui.0.doc.instances_of(*t).is_empty() })
+        );
+        let by = Some(BuiltIn::Name.into());
+        let _ =
+            ui.0.update(Message::Properties(properties::Message::ViewColor(
+                view, by,
+            )));
+        ui.0.select(None);
+        ui.centre_of("Colour areas by");
+        let groups = ui.0.doc.color_groups(view, &ui.0.model);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].0, Some(Value::Text("Area".into())));
     }
 }

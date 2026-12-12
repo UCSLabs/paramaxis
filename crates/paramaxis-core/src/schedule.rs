@@ -306,6 +306,13 @@ impl Schedule {
                 (Column::Parameter(B::Perimeter.into()), "Perimeter", false),
                 (Column::Parameter(B::Department.into()), "Department", false),
             ],
+            Category::Areas => vec![
+                (Column::Parameter(B::Number.into()), "Number", false),
+                (Column::Parameter(B::Name.into()), "Name", false),
+                (Column::Parameter(B::Level.into()), "Level", false),
+                (Column::Parameter(B::Area.into()), "Area", true),
+                (Column::Parameter(B::Comments.into()), "Comments", false),
+            ],
             Category::Floors | Category::Roofs | Category::Ceilings => vec![
                 (Column::Parameter(B::Mark.into()), "Mark", false),
                 (Column::Parameter(B::Level.into()), "Level", false),
