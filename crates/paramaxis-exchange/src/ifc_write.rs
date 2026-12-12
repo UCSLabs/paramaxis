@@ -799,7 +799,8 @@ impl Export<'_> {
 
     fn component(&mut self, id: ElementId, component: &ComponentShape) {
         let (category, prisms) = (component.category, &component.prisms);
-        if prisms.is_empty() {
+        // Other projects are for their own files.
+        if prisms.is_empty() || category == Category::Links {
             return;
         }
         let (kind, rest) = match category {

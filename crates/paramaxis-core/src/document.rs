@@ -68,6 +68,8 @@ pub struct Document {
     pub(crate) level_type: ElementId,
     pub(crate) working: Working,
     pub(crate) sharing: Option<crate::Sharing>,
+    /// What has been read from linked files, by where they are.
+    pub(crate) linked: BTreeMap<String, Arc<crate::Linked>>,
 }
 
 /// Where new elements go. It is how the project is being worked on, rather
@@ -104,6 +106,7 @@ impl Document {
             level_type: ElementId(0),
             working: Working::default(),
             sharing: None,
+            linked: BTreeMap::new(),
         };
         doc.add_missing_styles();
         let system = |name: &str, category| {
@@ -194,6 +197,7 @@ impl Document {
             (Category::ImportedDrawings, "Imported Drawing"),
             (Category::Topography, "Ground"),
             (Category::Mass, "Mass"),
+            (Category::Links, "Linked Project"),
             (Category::PropertyLines, "Property Line"),
             (Category::PathsOfTravel, "Path of Travel"),
         ] {
@@ -488,9 +492,9 @@ impl Document {
         let differs = |id: &&ElementId| self.records.get(id) != other.records.get(id);
         let mut changed: BTreeSet<_> = ids.filter(differs).copied().collect();
         changed.append(&mut self.changed);
-        let working = self.working;
+        let (working, linked) = (self.working, std::mem::take(&mut self.linked));
         *self = other;
-        (self.changed, self.working) = (changed, working);
+        (self.changed, self.working, self.linked) = (changed, working, linked);
     }
 
     /// Every category that something in the project is in.
@@ -742,7 +746,9 @@ impl Document {
             Record::Workset(workset) => Ok(&workset.name),
             Record::LoadCase(case) => Ok(&case.name),
             Record::Combination(combination) => Ok(&combination.name),
-            Record::Circuit(_) | Record::Load(_) => Err(wrong_kind(id, "named element")),
+            Record::Circuit(_) | Record::Load(_) | Record::Monitor(_) => {
+                Err(wrong_kind(id, "named element"))
+            }
             Record::Style(_) | Record::Project(_) => Err(wrong_kind(id, "named element")),
         }
     }
@@ -1553,6 +1559,7 @@ impl Document {
                 PhaseDemolished,
             ],
             Category::Topography => crate::site::GROUND_BUILT_INS,
+            Category::Links => crate::site::LINK_BUILT_INS,
             Category::Mass => crate::site::MASS_BUILT_INS,
             Category::PropertyLines => crate::site::PROPERTY_BUILT_INS,
             Category::PathsOfTravel => crate::site::TRAVEL_BUILT_INS,
@@ -2161,6 +2168,7 @@ impl Document {
             | Record::Workset(_)
             | Record::LoadCase(_)
             | Record::Load(_)
+            | Record::Monitor(_)
             | Record::Project(_) => {}
         }
         Ok(record)
@@ -2387,6 +2395,7 @@ impl Record {
             }
             Self::DesignOption(option) => ids.contains(&option.set),
             Self::Circuit(circuit) => ids.contains(&circuit.panel),
+            Self::Monitor(m) => ids.contains(&m.link) || ids.contains(&m.copy),
             Self::Load(load) => ids.contains(&load.member) || ids.contains(&load.case),
             Self::Group(group) => ids.contains(&group.kind) || ids.contains(&group.level),
             Self::Parameter(p) => {

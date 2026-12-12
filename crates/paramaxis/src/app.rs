@@ -2175,6 +2175,7 @@ impl App {
                 settings.type_id = type_id;
                 self.run(Command::Structure(kind));
             }
+            Category::Links => self.run(Command::Review(review::Page::Links)),
             Category::Topography => self.run(Command::Site(SiteKind::Ground)),
             Category::Mass => self.run(Command::Site(SiteKind::Mass)),
             Category::PropertyLines => self.run(Command::Site(SiteKind::Property)),
@@ -3649,6 +3650,12 @@ impl App {
                         }),
                         rule::vertical(1).into(),
                         tool("Worksharing…", false, Some(Message::Run(share))).into(),
+                        tool(
+                            "Links…",
+                            false,
+                            Some(Message::Run(Command::Review(review::Page::Links))),
+                        )
+                        .into(),
                     ]
                 }
                 Tab::Annotate => vec![

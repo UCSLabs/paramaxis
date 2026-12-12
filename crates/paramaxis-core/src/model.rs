@@ -453,6 +453,7 @@ pub(crate) enum Record {
     LoadCase(crate::LoadCase),
     Combination(crate::Combination),
     Load(crate::Load),
+    Monitor(crate::Monitor),
 }
 
 impl Record {

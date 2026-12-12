@@ -26,9 +26,9 @@ use crate::{
 /// filters, 14 sheets, 15 families made of parts, 16 stairs, railings and
 /// curtain walls, 17 imported drawings, 18 phases, design
 /// options, groups and assemblies, 19 structure, 20 building services, 21
-/// sites and worksharing, 22 masses and dug ground, and 23
-/// loads on the structure. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 23;
+/// sites and worksharing, 22 masses and dug ground, 23
+/// loads on the structure, and 24 linked projects. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 24;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -196,6 +196,7 @@ impl Document {
             Category::PropertyLines,
             Category::PathsOfTravel,
             Category::Mass,
+            Category::Links,
         ] {
             if self.types_of(only(category)?).is_empty() {
                 return bad("its built-in types are missing");
@@ -542,6 +543,7 @@ impl Document {
                     unique("combination".into(), &combination.name)?;
                 }
                 Record::Load(load) => self.check_load(load)?,
+                Record::Monitor(monitor) => self.check_monitor(monitor)?,
                 Record::Circuit(circuit) => self.check_circuit(id, circuit)?,
                 Record::Assembly(assembly) => {
                     assembly.check()?;

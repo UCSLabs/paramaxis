@@ -290,7 +290,8 @@ impl Plan {
         };
         self.tints = runs.filter_map(|c| tint(c.id)).collect();
         let ground = model.components().values();
-        let ground = ground.filter(|c| c.category == Category::Topography);
+        let ground =
+            ground.filter(|c| matches!(c.category, Category::Topography | Category::Links));
         self.tints.extend(ground.map(|c| (c.id, FAINT)));
         let settings = doc.view_settings(self.id);
         let wired = settings.is_ok_and(|s| !s.hidden.contains(&Category::Wires));

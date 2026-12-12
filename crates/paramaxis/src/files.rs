@@ -246,7 +246,10 @@ impl App {
                             }
                         }
                         self.replace_document(doc, files);
+                        let links = self.reload_links();
                         let shared = self.doc.sharing();
+                        let broken = (!links.is_empty())
+                            .then(|| format!("Links not loaded: {}", links.join("; ")));
                         let central = shared.is_some_and(|s| s.local.is_none());
                         self.notice = match notes {
                             Some(n) => Some(exchange::summary("Opened as a new project", &n)),
@@ -256,6 +259,7 @@ impl App {
                                     .into()
                             }),
                         };
+                        self.notice = broken.or(self.notice.take());
                     }
                     Ok(None) => {}
                     Err(error) => self.notice = Some(format!("Not opened: {error}")),

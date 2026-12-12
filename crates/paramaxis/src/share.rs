@@ -10,7 +10,7 @@ use paramaxis_core::{
     BuiltIn, Document, ElementId, Load, Merge, Point2, Value, boundary_from_bearings,
     outline_round, read_bearings, read_survey,
 };
-use paramaxis_exchange::timestamp;
+use paramaxis_exchange::{read_links, timestamp};
 use paramaxis_view::Camera;
 
 use crate::app::{App, Command, Message as AppMessage};
@@ -124,6 +124,41 @@ impl App {
                 // They no longer say what the list is of.
                 self.review.loads.clear();
             }
+            Message::Link => {
+                let dialog = rfd::AsyncFileDialog::new()
+                    .add_filter("Paramaxis project", &["paramaxis"])
+                    .pick_file();
+                return Task::perform(dialog, |file| {
+                    let path = file.map(|f| f.path().to_path_buf());
+                    AppMessage::Review(Message::Linked(path))
+                });
+            }
+            Message::Linked(None) => {}
+            Message::Linked(Some(path)) => self.link(&path),
+            Message::ReloadLinks => {
+                let problems = self.reload_links();
+                self.notice = Some(match problems.is_empty() {
+                    true => "Links are up to date.".into(),
+                    false => format!("Not loaded: {}", problems.join("; ")),
+                });
+            }
+            Message::CopyDatums(link) => {
+                let mut count = 0;
+                self.change("Copy and Monitor", |t| {
+                    count = t.copy_and_monitor(link)?;
+                    Ok(())
+                });
+                if self.notice.is_none() {
+                    self.notice = Some(format!("Watching {count} more levels and grids."));
+                }
+            }
+            Message::Unlink(id) => self.change("Remove Link", |t| t.delete(id)),
+            Message::Unwatch(id) => self.change("Stop Monitoring", |t| t.delete(id)),
+            Message::Accept(id) => self.change("Accept Change", |t| t.accept_drift(id)),
+            Message::AcceptAll => self.change("Accept Changes", |t| {
+                let drifts = t.drifts();
+                drifts.iter().try_for_each(|d| t.accept_drift(d.monitor))
+            }),
             Message::WorkOutLoads => self.work_out_loads(),
             Message::Frame(message) => self.update_frame(message),
             Message::ExportFrame => {
@@ -220,11 +255,52 @@ impl App {
             Page::Flows => self.review.flows = self.doc.flows(&self.model),
             Page::Loads => self.work_out_loads(),
             Page::Frame => self.review.frame.analysis = None,
+            Page::Links => {}
             // What was found may not be there any more.
             Page::Clashes => self.review.clashes = None,
             Page::Panels | Page::Worksets | Page::Bearings => {}
         }
         self.review.page = Some(page);
+    }
+
+    /// Reads linked files again. Gives what is wrong with any that cannot be.
+    pub fn reload_links(&mut self) -> Vec<String> {
+        if self.doc.links().is_empty() {
+            return vec![];
+        }
+        let path = self.files.path().map(Path::to_path_buf);
+        let problems = read_links(&mut self.doc, path.as_deref());
+        self.model_changed();
+        problems
+    }
+
+    fn link(&mut self, path: &Path) {
+        let same = |p: &Path| fs::canonicalize(p).ok();
+        if self.files.path().is_some_and(|own| same(own) == same(path)) {
+            self.notice = Some("A project cannot be linked to itself.".into());
+            return;
+        }
+        if let Err(problem) = files::read_project(path) {
+            self.notice = Some(format!("Not linked: {problem}"));
+            return;
+        }
+        // At the lowest level, so that heights in both mean the same.
+        let mut levels = self.doc.levels();
+        let height = |l: &ElementId| self.doc.elevation(*l).unwrap_or_default().abs();
+        levels.sort_by(|a, b| height(a).total_cmp(&height(b)));
+        let base = self.doc.elevation(levels[0]).unwrap_or_default();
+        let shown = path.to_string_lossy();
+        self.change("Link Project", |t| {
+            let link = t.create_link(levels[0], Point2::new(0.0, 0.0), &shown)?;
+            t.set_parameter(link, BuiltIn::HeightOffset, Value::Length(-base))
+        });
+        if self.notice.is_none() {
+            let problems = self.reload_links();
+            self.notice = Some(match problems.first() {
+                None => format!("Linked {shown}, origin to origin. It can be moved and turned."),
+                Some(problem) => problem.clone(),
+            });
+        }
     }
 
     fn update_frame(&mut self, message: FrameMessage) {
@@ -479,6 +555,8 @@ impl App {
         self.run(Command::Select);
         self.doc.replace_with(doc);
         self.model_changed();
+        // Someone else may have linked something.
+        self.reload_links();
     }
 
     pub(crate) fn look_at(&mut self, at: Point2, elevation: f64) {
@@ -584,6 +662,65 @@ mod tests {
         assert!(send(&mut ann, Message::Claim(workset, true)).contains("Bob"));
         let files: Vec<_> = fs::read_dir(&folder.0).unwrap().collect();
         assert_eq!(files.len(), 3, "no locks are left");
+    }
+
+    #[test]
+    fn projects_are_linked_watched_and_reviewed() {
+        let folder = format!("paramaxis-links-{}", std::process::id());
+        let folder = Folder(std::env::temp_dir().join(folder));
+        fs::create_dir_all(&folder.0).unwrap();
+        let (frame, hall) = (
+            folder.0.join("Frame.paramaxis"),
+            folder.0.join("Hall.paramaxis"),
+        );
+        let mut other = App::new(None, false);
+        wall(&mut other, 0.0);
+        file(&mut other, files::Message::Chosen(Some(frame.clone())));
+        let mut app = App::new(None, false);
+        file(&mut app, files::Message::Chosen(Some(hall.clone())));
+        assert!(send(&mut app, Message::Linked(Some(hall.clone()))).contains("itself"));
+        assert!(send(&mut app, Message::Linked(Some(folder.0.join("no")))).contains("Not linked"));
+        let told = send(&mut app, Message::Linked(Some(frame.clone())));
+        assert!(told.contains("origin to origin"), "{told}");
+        let link = app.doc.links()[0].0;
+        assert!(app.model.components().contains_key(&link));
+        assert!(send(&mut app, Message::CopyDatums(link)).contains("2 more"));
+        file(&mut app, files::Message::Save);
+
+        let top = other.doc.levels()[1];
+        other.change("Raise", |t| t.move_level(top, 3300.0));
+        file(&mut other, files::Message::Save);
+        assert!(app.doc.drifts().is_empty());
+        assert!(send(&mut app, Message::ReloadLinks).contains("up to date"));
+        assert_eq!(app.doc.drifts().len(), 1);
+        send(&mut app, Message::AcceptAll);
+        assert!(app.doc.drifts().is_empty());
+        assert_eq!(app.doc.elevation(app.doc.levels()[1]), Ok(3300.0));
+
+        // Both moved to another folder still find each other.
+        let moved = folder.0.join("moved");
+        fs::create_dir_all(&moved).unwrap();
+        file(&mut app, files::Message::Save);
+        for path in [&frame, &hall] {
+            fs::rename(path, moved.join(path.file_name().unwrap())).unwrap();
+        }
+        let hall = moved.join("Hall.paramaxis");
+        let opened = files::Opened {
+            doc: files::read_project(&hall).unwrap(),
+            path: hall.clone(),
+            notes: None,
+        };
+        let opened = files::Message::Loaded(Ok(Some(Box::new(opened))));
+        file(&mut app, opened.clone());
+        assert!(app.model.components().contains_key(&link));
+        assert!(
+            !app.files.is_modified(&app.doc),
+            "reading links changes nothing"
+        );
+        fs::remove_file(moved.join("Frame.paramaxis")).unwrap();
+        file(&mut app, opened);
+        assert!(app.notice.clone().unwrap().contains("Links not loaded"));
+        assert!(app.model.components().is_empty());
     }
 
     #[test]

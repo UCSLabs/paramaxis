@@ -356,11 +356,11 @@ impl Document {
         }
     }
 
-    /// Whether a record is one of those that only matter to analysis.
+    /// Whether a record only matters to analysis or watching, and not to shapes.
     pub(crate) fn is_for_analysis(&self, id: ElementId) -> bool {
         matches!(
             self.record(id),
-            Ok(Record::LoadCase(_) | Record::Combination(_) | Record::Load(_))
+            Ok(Record::LoadCase(_) | Record::Combination(_) | Record::Load(_) | Record::Monitor(_))
         )
     }
 

@@ -42,12 +42,12 @@ tested and committed before the next begins. Section numbers refer to the spec.
     from them (9.9)
 32. Heating and cooling loads for rooms (9.8)
 33. Loads, load cases and combinations, and elastic analysis of the frame (9.8)
+34. Linked projects, and levels and grids copied from them and watched (9.10)
 
 ## Next
 
 The slices above cover a working part of each section. These fill the larger gaps.
 
-34. Linked projects, Copy/Monitor and coordination review (9.10)
 35. Array, scale, pin, slanted walls and the other missing Modify tools (10.6)
 36. Schedules: calculated values, conditional formatting and export
 37. Annotation: angles, radii, spot heights, detail lines, regions and keynotes
@@ -192,7 +192,13 @@ Cloud features are excluded, as in the spec (21).
   counts what was dropped. Synchronising clears the undo history. Worksets cannot be
   hidden, greyed or renamed in the app, there is no borrowing of single elements, and no
   backups to restore. It has been tested with two copies on one computer, not over a network.
-- Files cannot be linked, so there is no Copy/Monitor or coordination review.
+- Linked projects show as one faint element, without curtain walls, rooms or links of
+  their own, and whole: their contents cannot be picked, hidden, tagged, snapped to or
+  scheduled one by one. They follow the finished building, with no choice of phase or
+  option, and are left out of IFC. There are no links to IFC, DWG or point cloud files.
+- Only levels and grids can be copied and watched, not walls, columns or floors. A change of
+  name there is not reported, and differences can be accepted or no longer watched, but not
+  put off or commented on.
 - Heating and cooling loads are a steady-state estimate for early sizing, checked only
   against sums done by hand. Outside temperatures and U-values are typed, with no weather
   data or locations, and layers of a wall do not give its U-value. The sun is one fixed

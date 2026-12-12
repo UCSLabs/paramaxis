@@ -182,6 +182,7 @@ fn everything() -> (Project, ElementId) {
                 direction: LoadDirection::North,
             })?;
             t.set_combination("Mine", "0.3 Dead + Live")?;
+            t.create_link(l1, corner(0.1 + 0.2, 0.0), "other project.paramaxis")?;
             t.create_connection(of(t, Category::Connections, 2), post, 0)?;
             t.create_pad(of(t, Category::Foundations, 0), l1, place)?;
             t.create_strip(of(t, Category::Foundations, 1), wall)?;
@@ -588,12 +589,19 @@ fn files_saved_by_format_22_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_23_still_open() {
+    let doc = Document::from_file(include_str!("data/format-23.paramaxis")).unwrap();
+    assert_eq!(doc.loads().len(), 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_23_still_open() {
-    assert_eq!(FORMAT_VERSION, 23);
-    let text = include_str!("data/format-23.paramaxis");
+fn files_saved_by_format_24_still_open() {
+    assert_eq!(FORMAT_VERSION, 24);
+    let text = include_str!("data/format-24.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

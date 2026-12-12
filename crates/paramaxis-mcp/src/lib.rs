@@ -239,7 +239,8 @@ impl Server {
             return Ok(imported.notes);
         }
         let text = String::from_utf8(bytes).map_err(|_| wrong("it is not a project".into()))?;
-        let doc = Document::from_file(&text).map_err(|e| wrong(e.to_string()))?;
+        let mut doc = Document::from_file(&text).map_err(|e| wrong(e.to_string()))?;
+        let problems = paramaxis_exchange::read_links(&mut doc, Some(&path));
         if doc.levels().is_empty() {
             return Err(wrong("it has no levels".into()));
         }
@@ -247,7 +248,7 @@ impl Server {
         project.written = written(&path);
         project.path = Some(path);
         self.project = Some(project);
-        Ok(vec![])
+        Ok(problems)
     }
 
     fn save(&mut self, args: &Args<'_>) -> Outcome {

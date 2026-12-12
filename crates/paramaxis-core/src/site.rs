@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::dig::Digger;
 use crate::document::wrong_kind;
 use crate::geometry::MIN_SIZE;
+use crate::link::Link;
 use crate::model::Shape;
 use crate::slab::{check_loops, contains, edges, signed_area};
 use crate::stair::prism;
@@ -53,6 +54,8 @@ pub(crate) struct Mass {
 pub(crate) enum Site {
     Terrain(Terrain),
     Mass(Mass),
+    /// Another project, shown as it is in its own file.
+    Link(Link),
     /// The edge of the land that belongs to the project.
     Property {
         level: ElementId,
@@ -90,6 +93,12 @@ pub(crate) const GROUND_BUILT_INS: &[BuiltIn] = &[
     BuiltIn::Comments,
     BuiltIn::PhaseCreated,
     BuiltIn::PhaseDemolished,
+];
+pub(crate) const LINK_BUILT_INS: &[BuiltIn] = &[
+    BuiltIn::Level,
+    BuiltIn::HeightOffset,
+    BuiltIn::Rotation,
+    BuiltIn::Comments,
 ];
 pub(crate) const MASS_BUILT_INS: &[BuiltIn] = &[
     BuiltIn::Level,
@@ -306,6 +315,7 @@ impl Site {
         match self {
             Self::Terrain(terrain) => terrain.level,
             Self::Mass(mass) => mass.level,
+            Self::Link(link) => link.level,
             Self::Property { level, .. } | Self::Travel { level, .. } => *level,
         }
     }
@@ -314,6 +324,7 @@ impl Site {
         match self {
             Self::Terrain(terrain) => &mut terrain.level,
             Self::Mass(mass) => &mut mass.level,
+            Self::Link(link) => &mut link.level,
             Self::Property { level, .. } | Self::Travel { level, .. } => level,
         }
     }
@@ -322,6 +333,7 @@ impl Site {
         match self {
             Self::Terrain(_) => Category::Topography,
             Self::Mass(_) => Category::Mass,
+            Self::Link(_) => Category::Links,
             Self::Property { .. } => Category::PropertyLines,
             Self::Travel { .. } => Category::PathsOfTravel,
         }
@@ -331,6 +343,7 @@ impl Site {
         match self {
             Self::Terrain(terrain) => &terrain.outline,
             Self::Mass(mass) => &mass.outline,
+            Self::Link(link) => std::slice::from_ref(&link.position),
             Self::Property { outline, .. } => outline,
             Self::Travel { points, .. } => points,
         }
@@ -343,6 +356,9 @@ impl Site {
                 for p in terrain.outline.iter_mut().chain(spots) {
                     *p = by.apply(*p);
                 }
+            }
+            Self::Link(link) => {
+                by.carry(&mut link.position, &mut link.rotation, &mut link.mirrored);
             }
             Self::Mass(Mass {
                 outline: points, ..
@@ -369,6 +385,16 @@ impl Site {
                     false => Err(Error::InvalidValue("a mass needs a height".into())),
                 }
             }
+            Self::Link(link) => {
+                check_points(&[link.position])?;
+                let sound = link.offset.is_finite() && link.rotation.is_finite();
+                match sound && !link.path.is_empty() {
+                    true => Ok(()),
+                    false => Err(Error::InvalidValue(
+                        "a link needs a file and a place".into(),
+                    )),
+                }
+            }
             Self::Property { outline, .. } => check_loops(std::slice::from_ref(outline)),
             Self::Travel { points, .. } => {
                 check_points(points)?;
@@ -385,6 +411,7 @@ impl Site {
         match self {
             Self::Terrain(terrain) => terrain.offset,
             Self::Mass(mass) => mass.offset,
+            Self::Link(link) => link.offset,
             _ => 0.0,
         }
     }
@@ -427,7 +454,7 @@ impl Document {
         });
         let lines = sites.flat_map(|(id, site)| {
             let lines: Vec<_> = match site {
-                Site::Terrain(_) | Site::Mass(_) => vec![],
+                Site::Terrain(_) | Site::Mass(_) | Site::Link(_) => vec![],
                 Site::Property { outline, .. } => edges(outline).collect(),
                 Site::Travel { points, .. } => {
                     points.windows(2).map(|w| Line2::new(w[0], w[1])).collect()
@@ -444,6 +471,10 @@ impl Document {
         id: ElementId,
         diggers: &[Digger],
     ) -> Option<(ComponentShape, f64)> {
+        if let Site::Link(link) = self.site(id).ok()? {
+            let base = self.level(link.level).ok()?.elevation;
+            return Some((link.shape(id, base, self.linked_to(id)?), 0.0));
+        }
         if let Site::Mass(mass) = self.site(id).ok()? {
             let low = self.level(mass.level).ok()?.elevation + mass.offset;
             let mut outline = mass.outline.clone();
@@ -534,6 +565,8 @@ impl Document {
             }
             (B::Volume, Site::Mass(m)) => Value::Volume(signed_area(outline()).abs() * m.height),
             (B::ContourInterval, Site::Terrain(t)) => Value::Length(t.interval),
+            (B::HeightOffset, Site::Link(l)) => Value::Length(l.offset),
+            (B::Rotation, Site::Link(l)) => Value::Angle(l.rotation),
             (B::Area, _) => Value::Area(signed_area(outline()).abs()),
             (B::Volume, Site::Terrain(t)) => Value::Volume(signed_area(outline()).abs() * t.depth),
             (B::Perimeter, _) => Value::Length(edges(outline()).map(|e| e.length()).sum()),
@@ -779,7 +812,7 @@ impl Transaction<'_> {
         }))
     }
 
-    fn add_site(&mut self, site: Site) -> Result<ElementId> {
+    pub(crate) fn add_site(&mut self, site: Site) -> Result<ElementId> {
         self.level(site.level())?;
         site.check()?;
         self.add_to(site.category(), Shape::Site(site))
@@ -886,6 +919,8 @@ impl Transaction<'_> {
             (B::Excavated, Site::Terrain(t), Value::YesNo(v)) => t.dug = *v,
             (B::HeightOffset, Site::Mass(m), Value::Length(v)) => m.offset = *v,
             (B::MassHeight, Site::Mass(m), Value::Length(v)) => m.height = *v,
+            (B::HeightOffset, Site::Link(l), Value::Length(v)) => l.offset = *v,
+            (B::Rotation, Site::Link(l), Value::Angle(v)) => l.rotation = *v,
             (B::ContourInterval, Site::Terrain(t), Value::Length(v)) => t.interval = *v,
             _ => return Ok(false),
         }

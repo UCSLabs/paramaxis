@@ -25,6 +25,8 @@ pub enum Page {
     Loads,
     /// Loads on the structure, and what they do.
     Frame,
+    /// Linked projects, and copies that no longer match them.
+    Links,
     Worksets,
     /// A property line from its sides.
     Bearings,
@@ -63,6 +65,16 @@ pub enum Message {
     WorkOutLoads,
     Frame(FrameMessage),
     ExportFrame,
+    /// Asks for a project to link.
+    Link,
+    Linked(Option<std::path::PathBuf>),
+    ReloadLinks,
+    CopyDatums(ElementId),
+    Unlink(ElementId),
+    Accept(ElementId),
+    AcceptAll,
+    /// Stops watching a copy.
+    Unwatch(ElementId),
     ExportLoads,
     /// Writes the flows found on the runs.
     SetFlows,
@@ -564,6 +576,75 @@ impl std::fmt::Display for Named {
     }
 }
 
+fn links<'a>(doc: &Document) -> Element<'a, Message> {
+    let links = doc.links();
+    let none = links.is_empty();
+    let rows = links.into_iter().map(|(id, path)| {
+        let loaded = doc.is_linked(id);
+        let watched = doc.monitors().iter().filter(|(_, m)| m.link == id).count();
+        let state = match loaded {
+            true => format!("loaded, {watched} copies watched"),
+            false => "not found".into(),
+        };
+        row![
+            cell(path.to_string(), 6),
+            cell(state, 3),
+            action("Show", Some(Message::Show(vec![id]))),
+            action(
+                "Copy levels and grids",
+                loaded.then_some(Message::CopyDatums(id))
+            ),
+            action("Remove", Some(Message::Unlink(id))),
+        ]
+        .spacing(6)
+        .align_y(Center)
+        .into()
+    });
+    let drifts = doc.drifts();
+    let any = !drifts.is_empty();
+    let summary = match any {
+        true => "These were copied from a link, and have changed there since.",
+        false => "Every watched copy matches what it was copied from.",
+    };
+    let drifts = drifts.into_iter().map(|d| {
+        row![
+            cell(d.change, 6),
+            action("Accept", Some(Message::Accept(d.monitor))),
+            action("Stop watching", Some(Message::Unwatch(d.monitor))),
+        ]
+        .spacing(6)
+        .align_y(Center)
+        .into()
+    });
+    column![
+        text("Linked Projects").size(16),
+        text(match none {
+            true =>
+                "Other projects can be shown in this one, each at its own place, and stay in \
+                 their own files.",
+            false => "Links are read again when this project is opened, or on Reload.",
+        })
+        .size(TEXT_SIZE),
+        scrollable(column(rows).spacing(4).padding([0, 14])).height(200),
+        row![
+            action("Link a project…", Some(Message::Link)),
+            action("Reload", (!none).then_some(Message::ReloadLinks)),
+        ]
+        .spacing(6),
+        rule::horizontal(1),
+        text("Changes to review").size(13).style(text::primary),
+        text(summary).size(TEXT_SIZE),
+        scrollable(column(drifts).spacing(4).padding([0, 14])).height(Fill),
+        row![
+            action("Accept all", any.then_some(Message::AcceptAll)),
+            space().width(Fill),
+            action("Done", Some(Message::Close)),
+        ],
+    ]
+    .spacing(10)
+    .into()
+}
+
 /// Text in a column of a given share of the width.
 fn cell<'a>(shown: String, share: u16) -> Element<'a, Message> {
     text(shown)
@@ -659,6 +740,7 @@ impl Review {
             Page::Panels => panels(doc),
             Page::Loads => self.loads(doc),
             Page::Frame => self.frame(doc, selected),
+            Page::Links => links(doc),
             Page::Worksets => self.worksets(doc, selected),
             Page::Bearings => self.bearings(),
         };
@@ -682,7 +764,7 @@ impl Review {
                     | Category::RoomSeparation
                     | Category::AreaBoundaries
                     | Category::PropertyLines
-            ) && c.kind() == paramaxis_core::CategoryKind::Model
+            ) && (c.kind() == paramaxis_core::CategoryKind::Model || *c == Category::Links)
         };
         let side = |i: usize, label| {
             let choices = doc
