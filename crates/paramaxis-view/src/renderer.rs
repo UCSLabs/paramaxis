@@ -1,11 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use glam::Vec2;
 use paramaxis_core::ElementId;
 use wgpu::util::DeviceExt;
 
-use crate::scene::Vertex;
+use crate::scene::{Chunk, Vertex};
 use crate::{Camera, Scene};
 
 const SAMPLES: u32 = 4;
@@ -46,21 +46,25 @@ pub struct Renderer {
     sampler: wgpu::Sampler,
     globals: wgpu::Buffer,
     globals_group: wgpu::BindGroup,
-    mesh: Option<Mesh>,
-    highlight: Option<Highlight>,
+    /// The scene on the GPU, and its chunks by key.
+    scene: Option<Arc<Scene>>,
+    meshes: BTreeMap<u64, Mesh>,
+    selected: Arc<BTreeSet<ElementId>>,
+    highlights: Vec<Highlight>,
     target: Option<Target>,
     drawn: Option<Globals>,
 }
 
 struct Mesh {
-    scene: Arc<Scene>,
+    chunk: Arc<Chunk>,
     vertices: wgpu::Buffer,
     triangles: wgpu::Buffer,
     lines: wgpu::Buffer,
 }
 
+/// Selected triangles of one chunk.
 struct Highlight {
-    selected: Arc<BTreeSet<ElementId>>,
+    chunk: u64,
     triangles: wgpu::Buffer,
     count: u32,
 }
@@ -170,8 +174,10 @@ impl Renderer {
             }),
             globals,
             globals_group,
-            mesh: None,
-            highlight: None,
+            scene: None,
+            meshes: BTreeMap::new(),
+            selected: Arc::default(),
+            highlights: vec![],
             target: None,
             drawn: None,
         }
@@ -185,24 +191,15 @@ impl Renderer {
             self.target = Some(self.create_target(device, size));
             self.drawn = None;
         }
-        let uploaded = self.mesh.as_ref().map(|m| &m.scene);
-        if uploaded.is_none_or(|scene| !Arc::ptr_eq(scene, &frame.scene)) {
-            self.mesh = Some(Mesh::new(device, frame.scene.clone()));
-            self.highlight = None;
-            self.drawn = None;
+        let uploaded = self.scene.as_ref();
+        let is_new = uploaded.is_none_or(|scene| !Arc::ptr_eq(scene, &frame.scene));
+        if is_new {
+            self.upload(device, &frame.scene);
+            self.scene = Some(frame.scene.clone());
         }
-        let highlighted = self.highlight.as_ref().map(|h| &h.selected);
-        if highlighted.is_none_or(|selected| **selected != *frame.selected) {
-            let triangles = frame.scene.triangles_of(&frame.selected);
-            self.highlight = Some(Highlight {
-                selected: frame.selected.clone(),
-                count: triangles.len() as u32,
-                triangles: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("highlight"),
-                    contents: bytemuck::cast_slice(&triangles),
-                    usage: wgpu::BufferUsages::INDEX,
-                }),
-            });
+        if is_new || self.selected != frame.selected {
+            self.selected = frame.selected.clone();
+            self.highlight(device);
             self.drawn = None;
         }
 
@@ -222,8 +219,42 @@ impl Renderer {
         }
     }
 
+    /// Sends the chunks that are not on the GPU already.
+    fn upload(&mut self, device: &wgpu::Device, scene: &Scene) {
+        self.meshes.retain(|key, mesh| {
+            let current = scene.chunks.get(key);
+            current.is_some_and(|chunk| Arc::ptr_eq(chunk, &mesh.chunk))
+        });
+        for (key, chunk) in &scene.chunks {
+            let mesh = || Mesh::new(device, chunk.clone());
+            self.meshes.entry(*key).or_insert_with(mesh);
+        }
+    }
+
+    fn highlight(&mut self, device: &wgpu::Device) {
+        self.highlights.clear();
+        if self.selected.is_empty() {
+            return;
+        }
+        for (key, mesh) in &self.meshes {
+            let triangles = mesh.chunk.triangles_of(&self.selected);
+            if triangles.is_empty() {
+                continue;
+            }
+            self.highlights.push(Highlight {
+                chunk: *key,
+                count: triangles.len() as u32,
+                triangles: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("highlight"),
+                    contents: bytemuck::cast_slice(&triangles),
+                    usage: wgpu::BufferUsages::INDEX,
+                }),
+            });
+        }
+    }
+
     fn draw_scene(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        let (Some(target), Some(mesh)) = (&self.target, &self.mesh) else {
+        let Some(target) = &self.target else {
             return;
         };
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -249,22 +280,19 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
-            if !mesh.scene.is_empty() {
-                pass.set_bind_group(0, &self.globals_group, &[]);
-                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                let count = |indices: &[u32]| indices.len() as u32;
-                let mut passes = vec![
-                    (&self.faces, &mesh.triangles, count(&mesh.scene.triangles)),
-                    (&self.edges, &mesh.lines, count(&mesh.scene.lines)),
-                ];
-                if let Some(h) = self.highlight.as_ref().filter(|h| h.count > 0) {
-                    passes.insert(1, (&self.selected_faces, &h.triangles, h.count));
-                }
-                for (pipeline, indices, count) in passes {
-                    pass.set_pipeline(pipeline);
-                    pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..count, 0, 0..1);
-                }
+            pass.set_bind_group(0, &self.globals_group, &[]);
+            pass.set_pipeline(&self.faces);
+            for mesh in self.meshes.values() {
+                mesh.draw(&mut pass, &mesh.triangles, mesh.chunk.triangles.len());
+            }
+            pass.set_pipeline(&self.selected_faces);
+            for highlight in &self.highlights {
+                let mesh = &self.meshes[&highlight.chunk];
+                mesh.draw(&mut pass, &highlight.triangles, highlight.count as usize);
+            }
+            pass.set_pipeline(&self.edges);
+            for mesh in self.meshes.values() {
+                mesh.draw(&mut pass, &mesh.lines, mesh.chunk.lines.len());
             }
         }
         queue.submit([encoder.finish()]);
@@ -329,7 +357,13 @@ impl Renderer {
 }
 
 impl Mesh {
-    fn new(device: &wgpu::Device, scene: Arc<Scene>) -> Self {
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, indices: &wgpu::Buffer, count: usize) {
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..count as u32, 0, 0..1);
+    }
+
+    fn new(device: &wgpu::Device, chunk: Arc<Chunk>) -> Self {
         let buffer = |contents: &[u8], usage| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("mesh"),
@@ -339,18 +373,18 @@ impl Mesh {
         };
         Self {
             vertices: buffer(
-                bytemuck::cast_slice(&scene.vertices),
+                bytemuck::cast_slice(&chunk.vertices),
                 wgpu::BufferUsages::VERTEX,
             ),
             triangles: buffer(
-                bytemuck::cast_slice(&scene.triangles),
+                bytemuck::cast_slice(&chunk.triangles),
                 wgpu::BufferUsages::INDEX,
             ),
             lines: buffer(
-                bytemuck::cast_slice(&scene.lines),
+                bytemuck::cast_slice(&chunk.lines),
                 wgpu::BufferUsages::INDEX,
             ),
-            scene,
+            chunk,
         }
     }
 }

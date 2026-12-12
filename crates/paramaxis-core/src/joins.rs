@@ -5,7 +5,8 @@
 //! - Where a low wall meets the end of a taller one, the low wall stops at its
 //!   face and the tall one runs past to make the corner.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use crate::wall::WallGeometry;
 use crate::{Category, Document, ElementId, Line2, Point2, Result};
@@ -255,7 +256,7 @@ impl Ray {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct Candidate {
     id: ElementId,
     g: WallGeometry,
@@ -421,64 +422,85 @@ fn shape<'a>(wall: &Candidate, near: impl Fn(Point2) -> Vec<&'a Candidate>) -> W
 }
 
 /// Walls by the parts of the plan they pass through.
-struct Index<'a> {
-    cells: HashMap<(i64, i64), Vec<Entry<'a>>>,
+#[derive(Debug, Clone, Default)]
+struct Index {
+    cells: HashMap<(i64, i64), Vec<Entry>>,
 }
 
 /// Heights sit beside the reference because most entries are on other floors,
 /// and this rules them out without fetching the wall.
-struct Entry<'a> {
+#[derive(Debug, Clone)]
+struct Entry {
     base: f64,
     top: f64,
-    wall: &'a Candidate,
+    wall: Arc<Candidate>,
 }
 
-impl<'a> Index<'a> {
+impl Index {
     fn cell(p: Point2) -> (i64, i64) {
         ((p.x / CELL).floor() as i64, (p.y / CELL).floor() as i64)
     }
 
-    fn new(walls: &'a [Candidate]) -> Self {
-        let mut cells: HashMap<_, Vec<_>> = HashMap::new();
-        for wall in walls {
-            let g = &wall.g;
-            let corners = [g.exterior_face, g.interior_face, g.location_line]
-                .map(|l| [l.start, l.end])
-                .concat();
-            let edge = |pick: fn(&Point2) -> f64, most: bool| {
-                let values = corners.iter().map(pick);
-                if most {
-                    values.fold(f64::NEG_INFINITY, f64::max) + TOLERANCE
-                } else {
-                    values.fold(f64::INFINITY, f64::min) - TOLERANCE
-                }
-            };
-            let low = Self::cell(Point2::new(edge(|p| p.x, false), edge(|p| p.y, false)));
-            let high = Self::cell(Point2::new(edge(|p| p.x, true), edge(|p| p.y, true)));
-            let centre = Ray::of(g.centerline);
-            for x in low.0..=high.0 {
-                for y in low.1..=high.1 {
-                    // Skips the empty corners around a long diagonal wall.
-                    let middle = Point2::new((x as f64 + 0.5) * CELL, (y as f64 + 0.5) * CELL);
-                    let gap = cross(centre.1, sub(middle, centre.0)).abs();
-                    if gap <= CELL * 0.71 + g.width + TOLERANCE {
-                        cells.entry((x, y)).or_default().push(Entry {
-                            base: g.base_elevation,
-                            top: g.top_elevation,
-                            wall,
-                        });
-                    }
-                }
-            }
+    /// Every cell a wall passes through.
+    fn cells_of(wall: &Candidate) -> Vec<(i64, i64)> {
+        let g = &wall.g;
+        let lines = [g.exterior_face, g.interior_face, g.location_line];
+        let corners = lines.iter().flat_map(|l| [l.start, l.end]);
+        let (mut low, mut high) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+        for p in corners {
+            low = (low.0.min(p.x - TOLERANCE), low.1.min(p.y - TOLERANCE));
+            high = (high.0.max(p.x + TOLERANCE), high.1.max(p.y + TOLERANCE));
         }
-        Self { cells }
+        let low = Self::cell(Point2::new(low.0, low.1));
+        let high = Self::cell(Point2::new(high.0, high.1));
+        let centre = Ray::of(g.centerline);
+        // Skips the empty corners around a long diagonal wall.
+        let is_near = |&(x, y): &(i64, i64)| {
+            let middle = Point2::new((x as f64 + 0.5) * CELL, (y as f64 + 0.5) * CELL);
+            let gap = cross(centre.1, sub(middle, centre.0)).abs();
+            gap <= CELL * 0.71 + g.width + TOLERANCE
+        };
+        let columns = low.0..=high.0;
+        columns
+            .flat_map(|x| (low.1..=high.1).map(move |y| (x, y)))
+            .filter(is_near)
+            .collect()
     }
 
-    fn near(&self, p: Point2, wall: &Candidate) -> Vec<&'a Candidate> {
+    fn insert(&mut self, wall: &Arc<Candidate>) {
+        for cell in Self::cells_of(wall) {
+            self.cells.entry(cell).or_default().push(Entry {
+                base: wall.g.base_elevation,
+                top: wall.g.top_elevation,
+                wall: wall.clone(),
+            });
+        }
+    }
+
+    fn remove(&mut self, wall: &Candidate) {
+        for cell in Self::cells_of(wall) {
+            if let Some(entries) = self.cells.get_mut(&cell) {
+                entries.retain(|e| e.wall.id != wall.id);
+            }
+        }
+    }
+
+    fn near(&self, p: Point2, wall: &Candidate) -> Vec<&Candidate> {
         let found = self.cells.get(&Self::cell(p)).into_iter().flatten();
         let (base, top) = (wall.g.base_elevation, wall.g.top_elevation);
         let level = found.filter(|e| e.base < top && base < e.top);
-        level.map(|e| e.wall).collect()
+        level.map(|e| &*e.wall).collect()
+    }
+
+    /// Walls that could be joined to `wall`.
+    fn around(&self, wall: &Candidate) -> impl Iterator<Item = ElementId> {
+        let cells = Self::cells_of(wall).into_iter();
+        let (base, top) = (wall.g.base_elevation, wall.g.top_elevation);
+        cells
+            .filter_map(|cell| self.cells.get(&cell))
+            .flatten()
+            .filter(move |e| e.base < top && base < e.top)
+            .map(|e| e.wall.id)
     }
 }
 
@@ -486,68 +508,172 @@ fn overlaps(a: &Candidate, b: &Candidate) -> bool {
     a.g.base_elevation < b.g.top_elevation && b.g.base_elevation < a.g.top_elevation
 }
 
-impl Document {
-    /// Every door and window, with the wall it is in.
-    fn wall_openings(&self) -> Vec<(ElementId, WallOpening)> {
-        let openings = self.openings().filter_map(|(id, o)| {
-            let size = self.opening_size(self.type_of(id).ok()?).ok()?;
-            let bottom = self.elevation(id).ok()?;
-            Some((
-                o.host,
-                WallOpening {
-                    id,
-                    category: self.category(id).ok()?,
-                    from: o.along - size.width / 2.0,
-                    to: o.along + size.width / 2.0,
-                    bottom,
-                    top: bottom + size.height,
-                    opens_out: o.opens_out,
-                    hinge_far: o.hinge_far,
-                },
-            ))
-        });
-        openings.collect()
+/// Every wall after joining, kept up to date as the document changes.
+#[derive(Debug, Clone, Default)]
+pub struct WallModel {
+    walls: BTreeMap<ElementId, Arc<Candidate>>,
+    index: Index,
+    openings: BTreeMap<ElementId, (ElementId, WallOpening)>,
+    shapes: BTreeMap<ElementId, WallShape>,
+}
+
+impl WallModel {
+    pub fn new(doc: &Document) -> Self {
+        let mut model = Self::default();
+        model.update(doc, None);
+        model
     }
 
-    fn wall_candidates(&self) -> Vec<Candidate> {
-        self.instances()
-            .filter(|(_, i)| matches!(i.shape, crate::model::Shape::Wall(_)))
-            .filter_map(|(id, _)| {
-                let g = self.wall_geometry(id).ok()?;
-                // Mid-transaction, a wall may be briefly impossible.
-                (g.length() > 0.0).then_some(Candidate { id, g })
+    pub fn shapes(&self) -> &BTreeMap<ElementId, WallShape> {
+        &self.shapes
+    }
+
+    /// Brings the model up to date and returns the walls whose shape may have
+    /// changed, including any that are gone.
+    ///
+    /// `changed` is what [`Document::take_changes`] reported, or `None` to
+    /// compare everything.
+    pub fn update(
+        &mut self,
+        doc: &Document,
+        changed: Option<&BTreeSet<ElementId>>,
+    ) -> BTreeSet<ElementId> {
+        // Levels, types and the like can reach any wall.
+        let contained = changed.filter(|ids| {
+            ids.iter().all(|id| {
+                doc.wall(*id).is_ok()
+                    || doc.opening(*id).is_ok()
+                    || (doc.record(*id).is_err()
+                        && (self.walls.contains_key(id) || self.openings.contains_key(id)))
             })
-            .collect()
+        });
+        let (walls, openings): (Vec<_>, Vec<_>) = match contained {
+            Some(ids) => (
+                ids.iter()
+                    .map(|id| (*id, doc.wall_candidate(*id)))
+                    .collect(),
+                ids.iter().map(|id| (*id, doc.wall_opening(*id))).collect(),
+            ),
+            None => {
+                let gone = self.walls.keys().filter(|id| doc.wall(**id).is_err());
+                let lost = self.openings.keys().filter(|id| doc.opening(**id).is_err());
+                let walls = doc.walls().map(|id| (id, doc.wall_candidate(id)));
+                let openings = doc.openings().map(|(id, _)| (id, doc.wall_opening(id)));
+                (
+                    walls.chain(gone.map(|id| (*id, None))).collect(),
+                    openings.chain(lost.map(|id| (*id, None))).collect(),
+                )
+            }
+        };
+
+        let mut touched = BTreeSet::new();
+        for (id, new) in walls {
+            let old = self.walls.get(&id);
+            if old.map(|w| w.g) == new.map(|w| w.g) {
+                continue;
+            }
+            touched.insert(id);
+            if let Some(old) = self.walls.remove(&id) {
+                touched.extend(self.index.around(&old));
+                self.index.remove(&old);
+            }
+            if let Some(new) = new {
+                let new = Arc::new(new);
+                self.index.insert(&new);
+                self.walls.insert(id, new);
+            }
+        }
+        // A wall that moves near others affects them too, wherever it was before.
+        let here: Vec<_> = touched.iter().filter_map(|id| self.walls.get(id)).collect();
+        if here.len() < self.walls.len() {
+            let around: BTreeSet<_> = here.iter().flat_map(|w| self.index.around(w)).collect();
+            touched.extend(around);
+        }
+        for (id, new) in openings {
+            let old = self.openings.get(&id);
+            if old == new.as_ref() {
+                continue;
+            }
+            touched.extend(old.map(|(host, _)| *host));
+            touched.extend(new.map(|(host, _)| host));
+            match new {
+                Some(new) => self.openings.insert(id, new),
+                None => self.openings.remove(&id),
+            };
+        }
+        self.reshape(&touched);
+        touched
     }
 
-    /// Every wall after joining. Use this rather than [`Self::wall_shape`] for
-    /// more than a few walls.
-    pub fn wall_shapes(&self) -> BTreeMap<ElementId, WallShape> {
-        let walls = self.wall_candidates();
-        let index = Index::new(&walls);
-        let shapes = |walls: &[Candidate]| -> Vec<_> {
-            let shape = |wall| shape(wall, |p| index.near(p, wall));
+    fn reshape(&mut self, touched: &BTreeSet<ElementId>) {
+        let walls: Vec<_> = touched.iter().filter_map(|id| self.walls.get(id)).collect();
+        let join = |walls: &[&Arc<Candidate>]| -> Vec<_> {
+            let shape = |wall: &Candidate| shape(wall, |p| self.index.near(p, wall));
             walls.iter().map(|wall| (wall.id, shape(wall))).collect()
         };
         // Each wall is worked out by itself, so large models are shared between cores.
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
         let share = walls.len().div_ceil(cores).max(500);
-        let mut shapes: BTreeMap<_, WallShape> = std::thread::scope(|scope| {
-            let parts: Vec<_> = walls
-                .chunks(share)
-                .map(|part| scope.spawn(|| shapes(part)))
-                .collect();
-            let parts = parts.into_iter();
-            parts
-                .flat_map(|p| p.join().expect("joining walls does not panic"))
-                .collect()
-        });
-        for (host, opening) in self.wall_openings() {
-            if let Some(shape) = shapes.get_mut(&host) {
-                shape.openings.push(opening);
+        let mut made: BTreeMap<_, WallShape> = if walls.len() <= share {
+            join(&walls).into_iter().collect()
+        } else {
+            std::thread::scope(|scope| {
+                let parts = walls.chunks(share).map(|part| scope.spawn(|| join(part)));
+                let parts = parts.collect::<Vec<_>>().into_iter();
+                parts
+                    .flat_map(|p| p.join().expect("joining walls does not panic"))
+                    .collect()
+            })
+        };
+        for (host, opening) in self.openings.values() {
+            if let Some(shape) = made.get_mut(host) {
+                shape.openings.push(*opening);
             }
         }
-        shapes
+        for id in touched {
+            match made.remove(id) {
+                Some(shape) => self.shapes.insert(*id, shape),
+                None => self.shapes.remove(id),
+            };
+        }
+    }
+}
+
+impl Document {
+    /// A door or window with the wall it is in.
+    fn wall_opening(&self, id: ElementId) -> Option<(ElementId, WallOpening)> {
+        let o = self.opening(id).ok()?;
+        let size = self.opening_size(self.type_of(id).ok()?).ok()?;
+        let bottom = self.elevation(id).ok()?;
+        let opening = WallOpening {
+            id,
+            category: self.category(id).ok()?,
+            from: o.along - size.width / 2.0,
+            to: o.along + size.width / 2.0,
+            bottom,
+            top: bottom + size.height,
+            opens_out: o.opens_out,
+            hinge_far: o.hinge_far,
+        };
+        Some((o.host, opening))
+    }
+
+    fn walls(&self) -> impl Iterator<Item = ElementId> {
+        self.instances()
+            .filter(|(_, i)| matches!(i.shape, crate::model::Shape::Wall(_)))
+            .map(|(id, _)| id)
+    }
+
+    fn wall_candidate(&self, id: ElementId) -> Option<Candidate> {
+        let g = self.wall_geometry(id).ok()?;
+        // Mid-transaction, a wall may be briefly impossible.
+        (g.length() > 0.0).then_some(Candidate { id, g })
+    }
+
+    /// Every wall after joining. Use this rather than [`Self::wall_shape`] for
+    /// more than a few walls, or a [`WallModel`] to follow changes.
+    pub fn wall_shapes(&self) -> BTreeMap<ElementId, WallShape> {
+        WallModel::new(self).shapes
     }
 
     /// One wall after joining its neighbours.
@@ -556,11 +682,14 @@ impl Document {
             id: wall,
             g: self.wall_geometry(wall)?,
         };
-        let mut near = self.wall_candidates();
+        let mut near: Vec<_> = self
+            .walls()
+            .filter_map(|id| self.wall_candidate(id))
+            .collect();
         near.retain(|o| overlaps(o, &wall));
         let mut shape = shape(&wall, |_| near.iter().collect());
-        let openings = self.wall_openings().into_iter();
-        let own = openings.filter(|(host, _)| *host == wall.id);
+        let own = self.openings().filter(|(_, o)| o.host == wall.id);
+        let own = own.filter_map(|(id, _)| self.wall_opening(id));
         shape.openings = own.map(|(_, opening)| opening).collect();
         Ok(shape)
     }

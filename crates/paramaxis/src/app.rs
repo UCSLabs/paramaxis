@@ -9,7 +9,9 @@ use iced::widget::{
     button, column, container, mouse_area, pane_grid, pin, row, rule, sensor, space, stack, text,
 };
 use iced::{Center, Element, Event, Fill, Subscription, Task, Theme, event, mouse, window};
-use paramaxis_core::{Category, Document, ElementId, Parameter, ParameterId, Result, Value};
+use paramaxis_core::{
+    Category, Document, ElementId, Parameter, ParameterId, Result, Value, WallModel,
+};
 use paramaxis_tools::{
     Clicked, ModifySettings, ModifyTool, Op, OpeningSettings, OpeningTool, Outcome, Pointer,
     SnapKind, SnapOverride, WallSettings, WallTool, pick, walls_in,
@@ -19,7 +21,7 @@ use paramaxis_view::{Camera, Scene};
 use crate::bench::Bench;
 use crate::dock::{self, Dock, Panel};
 use crate::files::{self, Files};
-use crate::plan::{self, Choice, Plan, Shapes};
+use crate::plan::{self, Choice, Plan};
 use crate::properties::{self, Drafts};
 use crate::schedule::{self, Schedule};
 use crate::tool::{self, Done, Tool};
@@ -98,7 +100,7 @@ pub struct App {
     /// Whether the 3D view still frames the whole model by itself.
     auto_fit: bool,
     /// Every wall after joining, kept up to date with the document.
-    pub shapes: Shapes,
+    pub walls: WallModel,
     pub plans: BTreeMap<ElementId, Plan>,
     pub schedule: Schedule,
     dock: Dock,
@@ -154,8 +156,8 @@ impl App {
     }
 
     pub fn with_document(doc: Document, bench: bool) -> Self {
-        let shapes = doc.wall_shapes();
-        let scene = Arc::new(Scene::new(&shapes));
+        let walls = WallModel::new(&doc);
+        let scene = Arc::new(Scene::new(walls.shapes()));
         let level = *doc.levels().first().expect("a project has a level");
         Self {
             view: View {
@@ -164,8 +166,8 @@ impl App {
                 selected: Arc::default(),
             },
             auto_fit: true,
-            plans: BTreeMap::from([(level, Plan::new(&doc, &shapes, level))]),
-            shapes,
+            plans: BTreeMap::from([(level, Plan::new(&doc, walls.shapes(), level))]),
+            walls,
             schedule: Schedule::new(&doc),
             dock: Dock::new(level),
             tool: None,
@@ -278,7 +280,7 @@ impl App {
         let open = self.dock.open_plans();
         self.plans.retain(|level, _| open.contains(level));
         for level in open {
-            let plan = || Plan::new(&self.doc, &self.shapes, level);
+            let plan = || Plan::new(&self.doc, self.walls.shapes(), level);
             self.plans.entry(level).or_insert_with(plan);
         }
     }
@@ -560,7 +562,8 @@ impl App {
         }
         let selected = self.view.selected.clone();
         let openings: Vec<_> = self
-            .shapes
+            .walls
+            .shapes()
             .values()
             .flat_map(|s| s.openings())
             .copied()
@@ -649,7 +652,7 @@ impl App {
     }
 
     fn refresh_common(&mut self) {
-        let shapes = Some(&self.shapes);
+        let shapes = Some(self.walls.shapes());
         let common = self.doc.common_parameters(&self.subject(), shapes);
         self.common = common.unwrap_or_default();
     }
@@ -773,15 +776,17 @@ impl App {
     }
 
     fn model_changed(&mut self) {
-        // ponytail: rebuilds every view in full; update only changed elements once models outgrow this.
-        self.shapes = self.doc.wall_shapes();
+        let changes = self.doc.take_changes();
+        let touched = self.walls.update(&self.doc, Some(&changes));
+        if !touched.is_empty() {
+            let scene = self.view.scene.updated(self.walls.shapes(), &touched);
+            self.view.scene = Arc::new(scene);
+        }
         if self.auto_fit {
             self.fit_scene();
-        } else {
-            self.view.scene = Arc::new(self.view.scene.updated(&self.shapes));
         }
         for (level, plan) in &mut self.plans {
-            plan.refresh(&self.doc, &self.shapes, *level);
+            plan.refresh(&self.doc, self.walls.shapes(), *level);
         }
         self.schedule.refresh(&self.doc);
         let gone = |id: &ElementId| self.doc.category(*id).is_err();
@@ -796,10 +801,12 @@ impl App {
     }
 
     fn fit_scene(&mut self) {
-        // A fresh origin keeps precision if the model has moved far.
-        let scene = Scene::new(&self.shapes);
+        // Far from the origin, positions lose precision, so start from a nearer one.
+        if self.view.scene.centre().length() > 1000.0 {
+            self.view.scene = Arc::new(Scene::new(self.walls.shapes()));
+        }
+        let scene = &self.view.scene;
         self.view.camera = Camera::fit(scene.centre(), scene.radius());
-        self.view.scene = Arc::new(scene);
     }
 
     fn status(&self) -> String {
@@ -1034,7 +1041,7 @@ impl App {
             },
             Panel::Schedule => self
                 .schedule
-                .view(&self.doc, &self.shapes, selected)
+                .view(&self.doc, self.walls.shapes(), selected)
                 .map(Message::Schedule),
             Panel::History => history::view(&self.doc).map(Message::History),
         }
@@ -1612,7 +1619,7 @@ mod tests {
         assert!(ui.0.tool.is_none());
 
         let openings = |ui: &Ui| -> Vec<_> {
-            let shapes = ui.0.shapes.values();
+            let shapes = ui.0.walls.shapes().values();
             shapes.flat_map(|s| s.openings()).copied().collect()
         };
         let placed = openings(&ui);

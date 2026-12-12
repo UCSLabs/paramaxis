@@ -88,6 +88,7 @@ impl<'a> Transaction<'a> {
         self.before.clear();
         if !changes.is_empty() {
             self.doc.redo.clear();
+            self.doc.changed.extend(changes.iter().map(|c| c.id));
             let name = std::mem::take(&mut self.name);
             let id = self.doc.next_step;
             self.doc.next_step += 1;

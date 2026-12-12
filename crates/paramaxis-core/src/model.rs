@@ -14,6 +14,13 @@ use crate::{Category, DataType, ObjectStyle, Point2};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ElementId(pub(crate) u64);
 
+impl ElementId {
+    /// The number shown to users. Elements created together have numbers close together.
+    pub fn number(self) -> u64 {
+        self.0
+    }
+}
+
 impl fmt::Display for ElementId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)

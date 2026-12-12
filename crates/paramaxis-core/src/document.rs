@@ -54,6 +54,8 @@ pub struct Document {
     pub(crate) next_id: u64,
     pub(crate) undo: Vec<Step>,
     pub(crate) redo: Vec<Step>,
+    /// Records changed since [`Self::take_changes`] was last called.
+    pub(crate) changed: BTreeSet<ElementId>,
     pub(crate) next_step: u64,
     /// State of the document before the oldest step that can be undone.
     pub(crate) base_state: u64,
@@ -76,6 +78,7 @@ impl Document {
             next_id: 1,
             undo: vec![],
             redo: vec![],
+            changed: BTreeSet::new(),
             next_step: 1,
             base_state: 0,
             wall_family: ElementId(0),
@@ -175,6 +178,7 @@ impl Document {
             .rev()
         {
             for change in &step.changes {
+                self.changed.insert(change.id);
                 self.restore(change.id, change.before.clone());
             }
             self.redo.push(step);
@@ -192,6 +196,7 @@ impl Document {
             .rev()
         {
             for change in &step.changes {
+                self.changed.insert(change.id);
                 self.restore(change.id, change.after.clone());
             }
             self.undo.push(step);
@@ -210,6 +215,12 @@ impl Document {
         self.base_state = self.state();
         self.undo.clear();
         self.redo.clear();
+    }
+
+    /// What has been created, changed or deleted since this was last called,
+    /// whether by editing, undoing or redoing.
+    pub fn take_changes(&mut self) -> BTreeSet<ElementId> {
+        std::mem::take(&mut self.changed)
     }
 
     pub(crate) fn restore(&mut self, id: ElementId, record: Option<Arc<Record>>) {

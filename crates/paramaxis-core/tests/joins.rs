@@ -248,3 +248,73 @@ fn joining_everything_at_once_matches_one_at_a_time() {
     }
     assert!(all.values().any(|s| s.joined() != [false, false]));
 }
+
+/// Follows a long run of varied edits, comparing with working it out afresh.
+#[test]
+fn a_wall_model_keeps_up_with_every_kind_of_change() {
+    let mut p = project();
+    let mut lines = vec![];
+    for i in 0..5 {
+        let v = f64::from(i) * 4000.0;
+        for j in 0..4 {
+            let w = f64::from(j) * 4000.0;
+            lines.push((w, v, w + 4000.0, v));
+            lines.push((v, w, v, w + 4000.0));
+        }
+    }
+    let w = walls(&mut p, &lines);
+    let mut model = WallModel::new(&p.doc);
+    p.doc.take_changes();
+    let l1 = p.l1;
+    let basic = p.doc.default_wall_type();
+    type Edit<'a> = &'a dyn Fn(&mut Transaction<'_>) -> Result<()>;
+    let one = |i: usize| std::collections::BTreeSet::from([w[i]]);
+    let edits: [(&str, usize, Edit<'_>); 8] = [
+        ("move", 30, &|t| t.move_joined(&one(12), 300.0, 400.0)),
+        ("copy", 30, &|t| {
+            t.copy(&one(3), &Transform::translation(1000.0, 2000.0))
+                .map(|_| ())
+        }),
+        ("delete", 30, &|t| t.delete(w[7]).map(|_| ())),
+        ("door", 1, &|t| {
+            let family = t.load_family("Door", Category::Doors)?;
+            let type_id = t.create_type(family, "A")?;
+            t.place_opening(&OpeningPlacement {
+                type_id,
+                host: w[20],
+                level: l1,
+                along: 2000.0,
+                sill: 0.0,
+                opens_out: false,
+                hinge_far: false,
+            })
+            .map(|_| ())
+        }),
+        ("split", 30, &|t| {
+            t.split_wall(w[20], Point2::new(1000.0, 8000.0))
+                .map(|_| ())
+                .or_else(|_| t.flip_wall(w[20]))
+        }),
+        ("level", 99, &|t| t.move_level(l1, -50.0)),
+        ("type", 99, &|t| {
+            t.set_parameter(basic, BuiltIn::Width, Value::Length(150.0))
+        }),
+        ("host", 30, &|t| t.delete(w[20]).map(|_| ())),
+    ];
+    let check = |model: &mut WallModel, doc: &mut Document, name: &str, most: usize| {
+        let changes = doc.take_changes();
+        let touched = model.update(doc, Some(&changes));
+        assert_eq!(*model.shapes(), doc.wall_shapes(), "{name}");
+        assert!(touched.len() <= most, "{name} touched {}", touched.len());
+    };
+    for (name, most, edit) in edits {
+        p.doc.transact(name, edit).unwrap();
+        check(&mut model, &mut p.doc, name, most);
+    }
+    for _ in 0..edits.len() {
+        p.doc.undo(1);
+        check(&mut model, &mut p.doc, "undo", 99);
+    }
+    p.doc.redo(3);
+    check(&mut model, &mut p.doc, "redo", 99);
+}

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 use glam::{DVec3, Vec3};
 use paramaxis_core::{Category, ElementId, Point2, WallOpening, WallPiece, WallShape};
@@ -25,20 +26,32 @@ pub(crate) enum Material {
     Glass = 3,
 }
 
+/// Walls whose numbers share this many high bits are drawn together, so that
+/// an edit sends only a small part of the model to the GPU again.
+const CHUNK_BITS: u32 = 8;
+
 /// Triangles and edges of a model, ready for the GPU, plus what picking needs.
 ///
 /// Coordinates are metres from an origin near the model, so `f32` stays precise
 /// on sites far from the survey origin.
 #[derive(Debug, Default)]
 pub struct Scene {
-    pub(crate) vertices: Vec<Vertex>,
-    pub(crate) triangles: Vec<u32>,
-    pub(crate) lines: Vec<u32>,
-    elements: Vec<Element>,
+    pub(crate) chunks: BTreeMap<u64, Arc<Chunk>>,
     /// Where the scene's origin is in the model, in metres.
     origin: DVec3,
     centre: Vec3,
     radius: f32,
+}
+
+/// Part of a scene. Never changed once made, so its address says whether it
+/// is the one already on the GPU.
+#[derive(Debug, Default)]
+pub(crate) struct Chunk {
+    pub vertices: Vec<Vertex>,
+    pub triangles: Vec<u32>,
+    pub lines: Vec<u32>,
+    elements: Vec<Element>,
+    origin: DVec3,
 }
 
 #[derive(Debug)]
@@ -69,48 +82,135 @@ fn without(low: f64, high: f64, neighbour: Option<&WallPiece>) -> Vec<(f64, f64)
     gaps
 }
 
+fn chunk_of(wall: ElementId) -> u64 {
+    wall.number() >> CHUNK_BITS
+}
+
 impl Scene {
     /// Builds a scene with its origin at the middle of the model.
     pub fn new(shapes: &BTreeMap<ElementId, WallShape>) -> Self {
-        Self::build(shapes, None)
-    }
-
-    /// Rebuilds after an edit, keeping the origin so that cameras stay put.
-    pub fn updated(&self, shapes: &BTreeMap<ElementId, WallShape>) -> Self {
-        Self::build(shapes, (!self.is_empty()).then_some(self.origin))
-    }
-
-    fn build(shapes: &BTreeMap<ElementId, WallShape>, origin: Option<DVec3>) -> Self {
         let (mut low, mut high) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
         for shape in shapes.values() {
             let g = &shape.geometry;
-            for p in shape.outline() {
+            for p in [g.location_line.start, g.location_line.end] {
                 low = low.min(DVec3::new(p.x, p.y, g.base_elevation) / MM_PER_M);
                 high = high.max(DVec3::new(p.x, p.y, g.top_elevation) / MM_PER_M);
             }
         }
-        if shapes.is_empty() {
-            return Self {
-                origin: origin.unwrap_or_default(),
-                ..Self::default()
-            };
+        let mut scene = Self::default();
+        if !shapes.is_empty() {
+            scene.origin = (low + high) / 2.0;
         }
-        let middle = (low + high) / 2.0;
-        let origin = origin.unwrap_or(middle);
+        scene.rebuild(shapes, shapes.keys().map(|id| chunk_of(*id)).collect());
+        scene
+    }
 
+    /// The scene after some walls have changed. The origin stays, so that
+    /// cameras still point at the same things.
+    pub fn updated(
+        &self,
+        shapes: &BTreeMap<ElementId, WallShape>,
+        changed: &BTreeSet<ElementId>,
+    ) -> Self {
+        if self.is_empty() {
+            return Self::new(shapes);
+        }
         let mut scene = Self {
-            origin,
-            centre: (middle - origin).as_vec3(),
-            radius: ((high - low).length() / 2.0) as f32,
+            chunks: self.chunks.clone(),
+            origin: self.origin,
             ..Self::default()
         };
-        scene.vertices.reserve(shapes.len() * 26);
-        scene.triangles.reserve(shapes.len() * 48);
-        scene.lines.reserve(shapes.len() * 24);
-        for (id, shape) in shapes {
-            scene.add(*id, shape);
-        }
+        scene.rebuild(shapes, changed.iter().map(|id| chunk_of(*id)).collect());
         scene
+    }
+
+    fn rebuild(&mut self, shapes: &BTreeMap<ElementId, WallShape>, keys: BTreeSet<u64>) {
+        let mut walls: BTreeMap<u64, Vec<(ElementId, &WallShape)>> = BTreeMap::new();
+        if keys.len() * 4 > self.chunks.len() {
+            for (id, shape) in shapes {
+                walls.entry(chunk_of(*id)).or_default().push((*id, shape));
+            }
+        } else {
+            for key in &keys {
+                let inside = shapes
+                    .iter()
+                    .filter(|(id, _)| chunk_of(**id) == *key)
+                    .map(|(id, shape)| (*id, shape));
+                walls.insert(*key, inside.collect());
+            }
+        }
+        for key in keys {
+            let mut chunk = Chunk {
+                origin: self.origin,
+                ..Chunk::default()
+            };
+            for (id, shape) in walls.get(&key).into_iter().flatten() {
+                chunk.add(*id, shape);
+            }
+            if chunk.elements.is_empty() {
+                self.chunks.remove(&key);
+            } else {
+                self.chunks.insert(key, Arc::new(chunk));
+            }
+        }
+        let (low, high) = self
+            .elements()
+            .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(a, b), (_, e)| {
+                (a.min(e.low), b.max(e.high))
+            });
+        if !self.is_empty() {
+            self.centre = (low + high) / 2.0;
+            self.radius = (high - low).length() / 2.0;
+        }
+    }
+
+    fn elements(&self) -> impl Iterator<Item = (&Chunk, &Element)> {
+        let chunks = self.chunks.values();
+        chunks.flat_map(|c| c.elements.iter().map(move |e| (&**c, e)))
+    }
+
+    pub fn len(&self) -> usize {
+        self.chunks.values().map(|c| c.elements.len()).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.chunks.is_empty()
+    }
+
+    /// Centre of a sphere that holds everything.
+    pub fn centre(&self) -> Vec3 {
+        self.centre
+    }
+
+    /// Radius of that sphere.
+    pub fn radius(&self) -> f32 {
+        self.radius
+    }
+
+    /// The nearest element the ray hits.
+    // ponytail: linear scan; add a BVH if picking or hover gets slow on large models.
+    pub fn pick(&self, ray: Ray) -> Option<ElementId> {
+        self.elements()
+            .filter(|(_, e)| enters_box(ray, e.low, e.high))
+            .filter_map(|(chunk, e)| {
+                let (corners, _) = chunk.triangles[e.triangles.clone()].as_chunks::<3>();
+                let point = |i: u32| Vec3::from_array(chunk.vertices[i as usize].position);
+                let hits = corners.iter().filter_map(|t| hit(ray, t.map(point)));
+                Some((hits.min_by(f32::total_cmp)?, e.id))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id)
+    }
+}
+
+impl Chunk {
+    /// Triangles of some of the elements.
+    pub fn triangles_of(&self, ids: &BTreeSet<ElementId>) -> Vec<u32> {
+        let chosen = self.elements.iter().filter(|e| ids.contains(&e.id));
+        chosen
+            .flat_map(|e| &self.triangles[e.triangles.clone()])
+            .copied()
+            .collect()
     }
 
     fn vertex(&mut self, position: Vec3, normal: Vec3, material: Material) -> u32 {
@@ -318,49 +418,6 @@ impl Scene {
                 self.line(under[next], over[next]);
             }
         }
-    }
-
-    pub fn len(&self) -> usize {
-        self.elements.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.elements.is_empty()
-    }
-
-    /// Centre of a sphere that holds everything.
-    pub fn centre(&self) -> Vec3 {
-        self.centre
-    }
-
-    /// Radius of that sphere.
-    pub fn radius(&self) -> f32 {
-        self.radius
-    }
-
-    /// Triangles of some of the elements.
-    pub(crate) fn triangles_of(&self, ids: &BTreeSet<ElementId>) -> Vec<u32> {
-        let chosen = self.elements.iter().filter(|e| ids.contains(&e.id));
-        chosen
-            .flat_map(|e| &self.triangles[e.triangles.clone()])
-            .copied()
-            .collect()
-    }
-
-    /// The nearest element the ray hits.
-    // ponytail: linear scan; add a BVH if picking or hover gets slow on large models.
-    pub fn pick(&self, ray: Ray) -> Option<ElementId> {
-        self.elements
-            .iter()
-            .filter(|e| enters_box(ray, e.low, e.high))
-            .filter_map(|e| {
-                let (corners, _) = self.triangles[e.triangles.clone()].as_chunks::<3>();
-                let point = |i: u32| Vec3::from_array(self.vertices[i as usize].position);
-                let hits = corners.iter().filter_map(|t| hit(ray, t.map(point)));
-                Some((hits.min_by(f32::total_cmp)?, e.id))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, id)| id)
     }
 }
 

@@ -55,7 +55,7 @@ fn an_updated_scene_keeps_the_camera_on_the_same_wall() {
         .unwrap();
     // Removing the other wall moves the middle of the model.
     doc.transact("Delete", |t| t.delete(walls[1])).unwrap();
-    let updated = scene.updated(&doc.wall_shapes());
+    let updated = scene.updated(&doc.wall_shapes(), &walls.into());
     assert_ne!(updated.centre(), scene.centre());
     assert_eq!(updated.pick(camera.ray(at, 1.0)), Some(walls[0]));
 }
