@@ -391,6 +391,7 @@ pub enum StairMessage {
     NextLevel(bool),
     Spiral(bool),
     Clockwise(bool),
+    Winders(bool),
     Typed(Field, String),
     Submitted,
 }
@@ -401,6 +402,7 @@ pub fn update_stair(settings: &mut StairSettings, texts: &mut Texts, message: St
         StairMessage::NextLevel(on) => settings.to_next_level = on,
         StairMessage::Spiral(on) => settings.spiral = on,
         StairMessage::Clockwise(on) => settings.clockwise = on,
+        StairMessage::Winders(on) => settings.winders = on,
         StairMessage::Submitted => texts.clear(),
         StairMessage::Typed(field, typed) => {
             if let Some(v) = length_of(&typed).filter(|v| *v > 0.0) {
@@ -471,6 +473,13 @@ pub fn stair_palette<'a>(
             .size(14)
             .text_size(TEXT_SIZE)
             .on_toggle(StairMessage::Spiral)
+    }))
+    .push((category == Category::Stairs && !settings.spiral).then(|| {
+        checkbox(settings.winders)
+            .label("Winders at turns")
+            .size(14)
+            .text_size(TEXT_SIZE)
+            .on_toggle(StairMessage::Winders)
     }))
     .push(settings.spiral.then(|| {
         checkbox(settings.clockwise)

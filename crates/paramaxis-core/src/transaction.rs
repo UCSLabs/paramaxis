@@ -1386,6 +1386,7 @@ impl<'a> Transaction<'a> {
                 self.update_stair(target, |s| s.width = v)
             }
             (B::HasRailings, Value::YesNo(on)) => self.update_stair(target, |s| s.railings = on),
+            (B::HasWinders, Value::YesNo(on)) => self.update_stair(target, |s| s.winders = on),
             (B::RailHeight, Value::Length(v)) => {
                 check_size(v, "rail height")?;
                 self.railing(target)?;

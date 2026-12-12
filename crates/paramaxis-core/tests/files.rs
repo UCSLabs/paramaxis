@@ -80,7 +80,8 @@ fn everything() -> (Project, ElementId) {
             let stair = t.types_in(Category::Stairs)[0];
             let up = TopConstraint::Unconnected { height: 1000.0 };
             let run = line(0.0, 0.0, 1500.0, 0.0);
-            t.create_stair(stair, l1, up, 900.0, vec![run])?;
+            let stairs = t.create_stair(stair, l1, up, 900.0, vec![run])?;
+            t.set_parameter(stairs, BuiltIn::HasWinders, Value::YesNo(true))?;
             let ends = [corner(60_000.0, 0.1), corner(61_000.0, 0.0)];
             t.create_spiral_stair(stair, l1, up, 900.0, ends, true)?;
             t.create_railing(l1, vec![corner(0.0, 0.0), corner(900.0, 0.0)])?;
@@ -713,12 +714,19 @@ fn files_saved_by_format_32_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_33_still_open() {
+    let doc = Document::from_file(include_str!("data/format-33.paramaxis")).unwrap();
+    assert_eq!(doc.hidden_on(None).len(), 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_33_still_open() {
-    assert_eq!(FORMAT_VERSION, 33);
-    let text = include_str!("data/format-33.paramaxis");
+fn files_saved_by_format_34_still_open() {
+    assert_eq!(FORMAT_VERSION, 34);
+    let text = include_str!("data/format-34.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

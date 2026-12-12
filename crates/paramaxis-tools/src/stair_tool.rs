@@ -1,7 +1,8 @@
 //! Draws stairs and ramps a run at a time, and railings along a path.
 
 use paramaxis_core::{
-    ComponentShape, Document, ElementId, Error, Line2, Point2, Result, TopConstraint, Transaction,
+    BuiltIn, ComponentShape, Document, ElementId, Error, Line2, Point2, Result, TopConstraint,
+    Transaction, Value, risers_in,
 };
 
 use crate::geometry::{point, vec};
@@ -20,6 +21,8 @@ pub struct StairSettings {
     /// Winds round a centre, and which way.
     pub spiral: bool,
     pub clockwise: bool,
+    /// Steps carry on round corners, in place of landings.
+    pub winders: bool,
 }
 
 impl StairSettings {
@@ -31,6 +34,7 @@ impl StairSettings {
             height: 3000.0,
             spiral: false,
             clockwise: false,
+            winders: false,
         }
     }
 
@@ -143,16 +147,17 @@ impl StairTool {
         self.override_next = Some(mode);
     }
 
-    /// What is still to climb: risers, or for a ramp millimetres of length.
-    fn remaining(&self, doc: &Document, level: ElementId) -> Result<f64> {
+    /// What is still to climb after some runs: risers, or for a ramp
+    /// millimetres of length.
+    fn remaining(&self, doc: &Document, level: ElementId, runs: &[Line2]) -> Result<f64> {
         let rules = doc.stair_rules(self.settings.type_id)?;
         let (_, height) = self.settings.top(doc, level);
-        let lengths = self.runs.iter().map(|r| r.length());
         Ok(if rules.is_ramp() {
+            let lengths = runs.iter().map(|r| r.length());
             height * rules.run_per_rise - lengths.sum::<f64>()
         } else {
-            let used: f64 = lengths.map(|l| (l / rules.tread).round() + 1.0).sum();
-            f64::from(rules.risers(height)) - used
+            let used = risers_in(&rules, runs, self.settings.width, self.settings.winders);
+            f64::from(rules.risers(height)) - f64::from(used)
         })
     }
 
@@ -163,18 +168,23 @@ impl StairTool {
         };
         let rules = doc.stair_rules(self.settings.type_id)?;
         let towards = vec(snap.point) - vec(from);
-        let left = self.remaining(doc, level)?;
+        let along = towards.normalize_or_zero();
+        let run = |length: f64| Line2::new(from, point(vec(from) + along * length));
+        let left = self.remaining(doc, level, &self.runs)?;
         let length = if rules.is_ramp() {
             towards.length().min(left)
         } else {
-            let treads = (towards.length() / rules.tread).round();
-            rules.tread * treads.clamp(1.0, (left - 1.0).max(1.0))
+            let treads = (towards.length() / rules.tread).round().max(1.0);
+            // Going round the corner to it may climb some of the way.
+            let mut runs = self.runs.clone();
+            runs.push(run(rules.tread));
+            let least = left - self.remaining(doc, level, &runs)?;
+            rules.tread * treads.min((left - least + 1.0).max(1.0))
         };
-        let along = towards.normalize_or_zero();
         if length < 1.0 || along.length() < 0.5 {
             return Ok(None);
         }
-        Ok(Some(Line2::new(from, point(vec(from) + along * length))))
+        Ok(Some(run(length)))
     }
 
     pub fn pointer(
@@ -208,7 +218,7 @@ impl StairTool {
         let next = self.next_run(doc, level).ok().flatten();
         let (Ok(rules), Ok(left)) = (
             doc.stair_rules(self.settings.type_id),
-            self.remaining(doc, level),
+            self.remaining(doc, level, &self.runs),
         ) else {
             return;
         };
@@ -220,7 +230,10 @@ impl StairTool {
                 format!("{:.1} m, {after:.1} m to go", run.length() / 1000.0)
             } else {
                 let risers = (run.length() / rules.tread).round() + 1.0;
-                let after = (left - risers).max(0.0);
+                let after = self
+                    .remaining(doc, level, &runs)
+                    .unwrap_or_default()
+                    .max(0.0);
                 format!("{risers:.0} risers, {after:.0} to go")
             };
             self.readout = Some((run.end, shown));
@@ -263,7 +276,7 @@ impl StairTool {
         };
         self.runs.push(run);
         self.from = None;
-        if self.remaining(doc, level)? < 1.5 {
+        if self.remaining(doc, level, &self.runs)? < 1.5 {
             return self.finish(doc);
         }
         Ok(None)
@@ -317,7 +330,11 @@ fn build(
     runs: Vec<Line2>,
 ) -> Result<ElementId> {
     let (top, _) = settings.top(t, level);
-    t.create_stair(settings.type_id, level, top, settings.width, runs)
+    let made = t.create_stair(settings.type_id, level, top, settings.width, runs)?;
+    if settings.winders {
+        t.set_parameter(made, BuiltIn::HasWinders, Value::YesNo(true))?;
+    }
+    Ok(made)
 }
 
 /// Draws a railing, a corner at a time.

@@ -31,8 +31,8 @@ use crate::{
 /// pins, 26 calculated columns and highlights, 27 drafting, 28 borrowed
 /// elements, 29 spiral stairs,
 /// 30 drafting on elevations, 31 keynotes and revisions, 32 what
-/// upright views hide, and 33 slanted walls and tapering masses. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 33;
+/// upright views hide, 33 slanted walls and tapering masses, and 34 winders on stairs. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 34;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

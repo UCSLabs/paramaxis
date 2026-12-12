@@ -241,3 +241,56 @@ fn spirals_wind_up_to_the_top() {
     });
     assert!(ramp.is_err());
 }
+
+#[test]
+fn winders_climb_round_the_corner() {
+    let mut h = Tower::new();
+    // Up to the north, then left to the west, each 1 m wide.
+    let runs = [
+        line(0.0, 0.0, 0.0, 270.0 * 6.0),
+        line(-500.0, 2120.0, -500.0 - 270.0 * 8.0, 2120.0),
+    ];
+    let stair = h.stair(Category::Stairs, &runs);
+    h.edit(|t| t.set_parameter(stair, BuiltIn::HasRailings, Value::YesNo(false)));
+    assert_eq!(h.parts(stair).len(), 6 + 1 + 8);
+    assert_eq!(h.p.value(stair, BuiltIn::RiserCount), Value::Integer(16));
+    let landing = h.parts(stair)[6].outline.clone();
+    h.edit(|t| t.set_parameter(stair, BuiltIn::HasWinders, Value::YesNo(true)));
+    // The landing becomes three steps, so two more risers.
+    assert_eq!(h.p.value(stair, BuiltIn::RiserCount), Value::Integer(18));
+    let rise = 3000.0 / 18.0;
+    let parts = h.parts(stair);
+    let tops: Vec<_> = parts.iter().map(|p| p.high / rise).collect();
+    assert_eq!(tops.len(), 6 + 3 + 8);
+    for (i, top) in tops.iter().enumerate() {
+        assert!((top - (i + 1) as f64).abs() < 1e-9, "{tops:?}");
+    }
+    let area = |l: &[Point2]| {
+        let pairs = l.iter().zip(l.iter().cycle().skip(1));
+        pairs.map(|(a, b)| a.x * b.y - b.x * a.y).sum::<f64>() / 2.0
+    };
+    let steps = &parts[6..9];
+    let sum: f64 = steps.iter().map(|p| area(&p.outline)).sum();
+    assert!((sum - area(&landing)).abs() < 1.0, "{sum}");
+    // All of them reach the inner corner, and the middle one the outer.
+    for step in steps {
+        assert!(area(&step.outline) > 0.0);
+        let inner = step.outline.iter();
+        let mut inner = inner.map(|p| (p.x + 500.0).hypot(p.y - 1620.0));
+        assert!(inner.any(|off| off < 1e-6), "{:?}", step.outline);
+    }
+    let mut middle = steps[1].outline.iter();
+    assert!(middle.any(|p| (p.x - 500.0).hypot(p.y - 2620.0) < 1e-6));
+
+    // The other way round is the mirror image.
+    let mirrored = runs.map(|r| line(-r.start.x, r.start.y, -r.end.x, r.end.y));
+    let right = h.stair(Category::Stairs, &mirrored);
+    h.edit(|t| t.set_parameter(right, BuiltIn::HasWinders, Value::YesNo(true)));
+    for (a, b) in h.parts(stair)[6..9].iter().zip(&h.parts(right)[6..9]) {
+        assert!((area(&a.outline) - area(&b.outline)).abs() < 1.0);
+    }
+    // Turning back on itself still needs a landing.
+    let back = h.stair(Category::Stairs, &dogleg());
+    h.edit(|t| t.set_parameter(back, BuiltIn::HasWinders, Value::YesNo(true)));
+    assert_eq!(h.p.value(back, BuiltIn::RiserCount), Value::Integer(18));
+}

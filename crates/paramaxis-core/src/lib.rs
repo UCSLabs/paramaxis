@@ -90,7 +90,7 @@ pub use sharing::{Local, Merge, Sharing, Synced, Workset};
 pub use sheet::{Facing, PaperSize, Placed, ProjectInfo, Sheet, Viewport, read_pairs};
 pub use site::{boundary_from_bearings, outline_round, read_bearings, read_survey};
 pub use slab::{Boundary, Loop, Region, SlabShape};
-pub use stair::{CurtainGrid, StairRules};
+pub use stair::{CurtainGrid, StairRules, risers_in};
 pub use steel::{Grade, SteelRules, SteelUse};
 pub use strength::{MemberCheck, MemberRules};
 pub use structure::{ConnectionKind, Justification, Profile, StructuralType, Stuff};

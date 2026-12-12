@@ -56,6 +56,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 45. Highlights, keynote lists and load cases where they belong
 46. Concrete and timber member checks to EN 1992-1-1 and EN 1995-1-1 (9.8)
 47. Layers of walls, floors, roofs and ceilings, edited and shown in plans (9.1)
+48. Winders on stairs (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -80,8 +81,10 @@ Cloud features are excluded, as in the spec (21).
 - Elevations always show the whole building from one of four sides, and only
   levels can be edited in them. There are no callouts, and sections cannot jog.
 - Grids are straight, and their bubbles cannot be moved or hidden.
-- Stairs have straight runs or a single spiral, and ramps straight runs only: no winders
-  or sketched runs,
+- Stairs have straight runs or a single spiral, and ramps straight runs only, with no sketched
+  runs. Winders are always three steps, at turns of about a right angle, and narrow to a point at
+  the inner corner. Building rules usually want some width there, and nothing checks for it.
+  Stairs have
   one kind of structure, and rails that stop at landings. They do not cut the
   floor above; use a shaft. Once drawn, runs can be moved but not redrawn.
   Railings on their own are level. Curtain walls have an even grid of glass, with

@@ -1565,6 +1565,7 @@ impl App {
                 let is_stair = category == Category::Stairs;
                 let settings = StairSettings {
                     spiral: settings.spiral && is_stair,
+                    winders: settings.winders && is_stair,
                     ..settings
                 };
                 self.tool = Some(Tool::Stair(StairTool::new(settings)));
