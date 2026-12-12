@@ -14,6 +14,7 @@ mod geometry;
 mod joins;
 mod model;
 mod parameter;
+mod regions;
 mod roof;
 mod slab;
 mod transaction;
@@ -25,12 +26,13 @@ pub use document::{DeletionImpact, Document};
 pub use error::{Error, Result};
 pub use file::FORMAT_VERSION;
 pub use geometry::{Line2, Point2};
-pub use joins::{BuildingModel, TopSlope, WallOpening, WallPiece, WallShape};
+pub use joins::{BuildingModel, RoomShape, RoomSpace, TopSlope, WallOpening, WallPiece, WallShape};
 pub use model::{ElementId, FamilyKind};
 pub use parameter::{
     BuiltIn, DataType, NewParameter, Parameter, ParameterGroup, ParameterId, ParameterScope,
     ParameterSource, SharedGuid, Value,
 };
+pub use regions::Enclosure;
 pub use roof::RoofFace;
 pub use slab::{Boundary, Loop, Region, SlabShape};
 pub use transaction::{OpeningPlacement, Transaction};

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::wall::WallGeometry;
-use crate::{Category, Document, ElementId, Line2, Point2, Result, SlabShape};
+use crate::{Category, Document, ElementId, Enclosure, Line2, Point2, Result, SlabShape};
 
 /// How close two points must be to count as the same.
 const TOLERANCE: f64 = 1.0;
@@ -377,6 +377,8 @@ struct Candidate {
     g: WallGeometry,
     /// What its top follows.
     attached: Option<ElementId>,
+    /// Whether rooms stop at it.
+    bounding: bool,
 }
 
 /// One end of a wall, seen looking away from that end along the wall.
@@ -634,7 +636,56 @@ pub struct BuildingModel {
     openings: BTreeMap<ElementId, (ElementId, WallOpening)>,
     shapes: BTreeMap<ElementId, WallShape>,
     slabs: BTreeMap<ElementId, SlabShape>,
+    rooms: BTreeMap<ElementId, RoomShape>,
 }
+
+/// A room as it is enclosed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoomShape {
+    pub id: ElementId,
+    pub name: String,
+    pub number: String,
+    pub level: ElementId,
+    pub position: Point2,
+    pub space: RoomSpace,
+    /// Elevations.
+    pub bottom: f64,
+    pub top: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RoomSpace {
+    Enclosed(Enclosure),
+    /// There is a gap in what surrounds it, or it is inside a wall.
+    Open,
+    /// Another room already has this space.
+    Taken,
+}
+
+impl RoomShape {
+    pub fn enclosure(&self) -> Option<&Enclosure> {
+        match &self.space {
+            RoomSpace::Enclosed(e) => Some(e),
+            _ => None,
+        }
+    }
+
+    /// Area within the faces of the walls, or nothing if it is not enclosed.
+    pub fn area(&self) -> f64 {
+        self.enclosure().map_or(0.0, Enclosure::area)
+    }
+
+    pub fn perimeter(&self) -> f64 {
+        self.enclosure().map_or(0.0, Enclosure::perimeter)
+    }
+
+    pub fn volume(&self) -> f64 {
+        self.area() * (self.top - self.bottom)
+    }
+}
+
+/// Height above its level at which rooms look for walls.
+const ROOM_HEIGHT: f64 = 100.0;
 
 impl BuildingModel {
     pub fn new(doc: &Document) -> Self {
@@ -650,6 +701,89 @@ impl BuildingModel {
     /// Floors, roofs and ceilings.
     pub fn slabs(&self) -> &BTreeMap<ElementId, SlabShape> {
         &self.slabs
+    }
+
+    pub fn rooms(&self) -> &BTreeMap<ElementId, RoomShape> {
+        &self.rooms
+    }
+
+    /// Every region on a level that a room could fill: those enclosed by walls
+    /// and separators, but not the insides of walls.
+    pub fn regions_on(&self, doc: &Document, level: ElementId) -> Vec<Enclosure> {
+        let Ok(elevation) = doc.elevation(level) else {
+            return vec![];
+        };
+        let height = elevation + ROOM_HEIGHT;
+        let walls = self.shapes.iter().filter(|(id, s)| {
+            s.geometry.base_elevation <= height
+                && height < s.geometry.top_elevation
+                && self.walls.get(id).is_some_and(|w| w.bounding)
+        });
+        let outlines: Vec<_> = walls.map(|(_, s)| s.outline()).collect();
+        let mut lines: Vec<Line2> = outlines
+            .iter()
+            .flat_map(|o| crate::slab::edges(o))
+            .collect();
+        lines.extend(doc.separators(level).into_iter().map(|(_, line)| line));
+        let mut found = crate::regions::enclosures(&lines);
+        found.retain(|e| {
+            // A point just inside its first edge, which is in a wall if it all is.
+            let edge = Line2::new(e.outline[0], e.outline[1]);
+            let middle = edge.at(edge.length() / 2.0);
+            let (dx, dy) = Ray::of(edge).1;
+            let inside = Point2::new(middle.x - dy * 2.0, middle.y + dx * 2.0);
+            !outlines.iter().any(|o| crate::slab::contains(o, inside))
+        });
+        found
+    }
+
+    /// Works out the rooms on some levels, or on all if `None`.
+    fn refresh_rooms(&mut self, doc: &Document, levels: Option<&BTreeSet<ElementId>>) {
+        let mut by_level: BTreeMap<ElementId, Vec<ElementId>> = BTreeMap::new();
+        for (id, i) in doc.instances() {
+            if let crate::model::Shape::Room(room) = &i.shape {
+                by_level.entry(room.level).or_default().push(id);
+            }
+        }
+        self.rooms.retain(|id, _| doc.room(*id).is_ok());
+        for (level, rooms) in by_level {
+            if levels.is_some_and(|l| !l.contains(&level)) {
+                continue;
+            }
+            let mut regions: Vec<_> = self.regions_on(doc, level).into_iter().map(Some).collect();
+            for id in rooms {
+                let (Ok(room), Ok(elevation)) = (doc.room(id), doc.elevation(level)) else {
+                    continue;
+                };
+                let around =
+                    |r: &Option<Enclosure>| r.as_ref().is_some_and(|r| r.contains(room.position));
+                let held = self.rooms.values().any(|other| {
+                    other.level == level
+                        && other.id < id
+                        && other.enclosure().is_some_and(|e| e.contains(room.position))
+                });
+                let space = match regions
+                    .iter_mut()
+                    .find(|r| around(r))
+                    .and_then(Option::take)
+                {
+                    Some(region) => RoomSpace::Enclosed(region),
+                    None if held => RoomSpace::Taken,
+                    None => RoomSpace::Open,
+                };
+                let shape = RoomShape {
+                    id,
+                    name: room.name.clone(),
+                    number: room.number.clone(),
+                    level,
+                    position: room.position,
+                    space,
+                    bottom: elevation + room.base_offset,
+                    top: elevation + room.limit_offset,
+                };
+                self.rooms.insert(id, shape);
+            }
+        }
     }
 
     /// The lowest roof above a wall, or failing that the lowest floor or
@@ -686,6 +820,7 @@ impl BuildingModel {
                     .is_ok_and(|i| !matches!(i.shape, crate::model::Shape::Level(_)))
                     || (doc.record(*id).is_err()
                         && (self.walls.contains_key(id)
+                            || self.rooms.contains_key(id)
                             || self.openings.contains_key(id)
                             || self.slabs.contains_key(id)))
             })
@@ -712,7 +847,7 @@ impl BuildingModel {
         let mut touched = BTreeSet::new();
         for (id, new) in walls {
             let old = self.walls.get(&id);
-            let state = |w: &Candidate| (w.g, w.attached);
+            let state = |w: &Candidate| (w.g, w.attached, w.bounding);
             if old.map(|w| state(w)) == new.as_ref().map(state) {
                 continue;
             }
@@ -767,7 +902,40 @@ impl BuildingModel {
             let under = self.walls.values().filter(|w| w.attached == Some(id));
             touched.extend(under.map(|w| w.id));
         }
+        // Where walls were, and where they are now, are both levels to look at again.
+        let heights = |model: &Self| -> Vec<(f64, f64)> {
+            let walls = touched.iter().filter_map(|id| model.shapes.get(id));
+            let range = |w: &WallShape| (w.geometry.base_elevation, w.geometry.top_elevation);
+            walls.map(range).collect()
+        };
+        let mut ranges = heights(self);
         self.reshape(&touched);
+        ranges.extend(heights(self));
+        match contained {
+            None => self.refresh_rooms(doc, None),
+            Some(ids) => {
+                let is_room = |id: &&ElementId| {
+                    self.rooms.contains_key(id)
+                        || doc.instance(**id).is_ok_and(|i| {
+                            use crate::model::Shape::{Room, Separator};
+                            matches!(i.shape, Room(_) | Separator(_))
+                        })
+                };
+                let all = ids.iter().any(|id| is_room(&id));
+                let near = |level: &ElementId| {
+                    let height = doc.elevation(*level).unwrap_or(f64::NAN) + ROOM_HEIGHT;
+                    ranges.iter().any(|(a, b)| *a <= height && height < *b)
+                };
+                let levels: BTreeSet<_> = doc
+                    .levels()
+                    .into_iter()
+                    .filter(|l| all || near(l))
+                    .collect();
+                if !levels.is_empty() {
+                    self.refresh_rooms(doc, Some(&levels));
+                }
+            }
+        }
         touched
     }
 
@@ -839,8 +1007,14 @@ impl Document {
     fn wall_candidate(&self, id: ElementId) -> Option<Candidate> {
         let g = self.wall_geometry(id).ok()?;
         // Mid-transaction, a wall may be briefly impossible.
-        let attached = self.wall(id).ok()?.attached;
-        (g.length() > 0.0).then_some(Candidate { id, g, attached })
+        let wall = self.wall(id).ok()?;
+        let (attached, bounding) = (wall.attached, wall.room_bounding);
+        (g.length() > 0.0).then_some(Candidate {
+            id,
+            g,
+            attached,
+            bounding,
+        })
     }
 
     /// Every wall after joining. Use this rather than [`Self::wall_shape`] for
@@ -855,6 +1029,7 @@ impl Document {
             id: wall,
             g: self.wall_geometry(wall)?,
             attached: self.attached_to(wall)?,
+            bounding: self.wall(wall)?.room_bounding,
         };
         let mut near: Vec<_> = self
             .walls()

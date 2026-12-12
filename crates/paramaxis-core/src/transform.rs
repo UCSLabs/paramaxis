@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use crate::document::wrong_kind;
-use crate::model::{Record, Shape};
+use crate::model::{Instance, Record, Shape};
 use crate::transaction::{Transaction, check_points};
 use crate::{BuiltIn, ElementId, Error, FamilyKind, Line2, Point2, Result};
 
@@ -157,6 +157,14 @@ impl Transaction<'_> {
                 grid.line = transform.apply_line(grid.line);
                 check_points(&ends(grid.line))?;
             }
+            Shape::Separator(separator) => {
+                separator.line = transform.apply_line(separator.line);
+                check_points(&ends(separator.line))?;
+            }
+            Shape::Room(room) => {
+                room.position = transform.apply(room.position);
+                check_points(&[room.position])?;
+            }
             Shape::Section(section) => {
                 let line = transform.apply_line(section.line);
                 // Turned round if mirrored, as it looks to the left.
@@ -218,6 +226,13 @@ impl Transaction<'_> {
 
         let mut copies = std::collections::BTreeMap::new();
         for (id, mut record) in records {
+            if let Record::Instance(Instance {
+                shape: Shape::Room(room),
+                ..
+            }) = &mut record
+            {
+                room.number = self.next_room_number();
+            }
             if let Record::Instance(i) = &mut record
                 && i.shape.name().is_some()
             {

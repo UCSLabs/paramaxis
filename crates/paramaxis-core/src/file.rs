@@ -19,9 +19,9 @@ use crate::{
 /// Raised whenever the layout of the file changes.
 ///
 /// 2 added doors and windows, 3 floors, roofs and ceilings, 4 grids and
-/// sections, and 5 sloping roofs and walls attached to them. Earlier files open
-/// as they are.
-pub const FORMAT_VERSION: u32 = 5;
+/// sections, 5 sloping roofs and walls attached to them, and 6 rooms. Earlier
+/// files open as they are.
+pub const FORMAT_VERSION: u32 = 6;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -138,6 +138,8 @@ impl Document {
             Category::Ceilings,
             Category::Grids,
             Category::Sections,
+            Category::Rooms,
+            Category::RoomSeparation,
         ] {
             if self.types_of(only(category)?).is_empty() {
                 return bad("its built-in types are missing");
@@ -230,6 +232,20 @@ impl Document {
                             unique("grid".into(), name)?;
                             check_line(*line)?;
                             self.category(i.type_id)? == Category::Grids
+                        }
+                        Shape::Room(room) => {
+                            check_name(&room.name)?;
+                            check_name(&room.number)?;
+                            check_points(&[room.position])?;
+                            self.level(room.level)?;
+                            room.base_offset.is_finite()
+                                && room.limit_offset.is_finite()
+                                && self.category(i.type_id)? == Category::Rooms
+                        }
+                        Shape::Separator(separator) => {
+                            check_line(separator.line)?;
+                            self.level(separator.level)?;
+                            self.category(i.type_id)? == Category::RoomSeparation
                         }
                         Shape::Section(Section { name, line, depth }) => {
                             unique("section".into(), name)?;

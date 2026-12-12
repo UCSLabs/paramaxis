@@ -77,6 +77,27 @@ pub(crate) enum Shape {
     Slab(Slab),
     Grid(Grid),
     Section(Section),
+    Room(Room),
+    Separator(Separator),
+}
+
+/// A use given to whatever region is round a point.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Room {
+    pub name: String,
+    pub number: String,
+    pub level: ElementId,
+    pub position: Point2,
+    /// Height above the level of its floor and of its top.
+    pub base_offset: f64,
+    pub limit_offset: f64,
+}
+
+/// A line that bounds rooms where there is no wall.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Separator {
+    pub level: ElementId,
+    pub line: crate::Line2,
 }
 
 /// A named line to set buildings out from.

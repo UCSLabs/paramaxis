@@ -10,7 +10,7 @@ use iced::widget::{
 };
 use iced::{Center, Element, Event, Fill, Subscription, Task, Theme, event, mouse, window};
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, Parameter, ParameterId, Result, Value,
+    BuildingModel, Category, Document, ElementId, Enclosure, Parameter, ParameterId, Result, Value,
 };
 use paramaxis_tools::{
     Clicked, Facing, LevelTool, LineKind, LineTool, ModifySettings, ModifyTool, Op,
@@ -27,7 +27,7 @@ use crate::plan::{self, Choice, Plan};
 use crate::properties::{self, Drafts};
 use crate::schedule::{self, Schedule};
 use crate::sketch_options;
-use crate::tool::{self, Done, Tool};
+use crate::tool::{self, Done, RoomTool, Tool};
 use crate::tool_options::{self, Texts};
 use crate::viewport::{self, View};
 use crate::{browser, history, sample};
@@ -65,6 +65,10 @@ pub enum Command {
     Line(LineKind),
     /// Adds levels in an elevation or section.
     Level,
+    /// Makes enclosed spaces into rooms.
+    Room,
+    /// Makes every enclosed space on the open plans a room.
+    AllRooms,
     /// Returns to selecting.
     Select,
     Modify(Op),
@@ -74,7 +78,7 @@ pub enum Command {
 }
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 26] = [
+const SHORTCUTS: [(&str, Command); 27] = [
     ("WA", Command::Wall),
     ("DR", Command::Opening(Category::Doors)),
     ("WN", Command::Opening(Category::Windows)),
@@ -83,6 +87,7 @@ const SHORTCUTS: [(&str, Command); 26] = [
     ("CE", Command::Slab(Category::Ceilings)),
     ("GR", Command::Line(LineKind::Grid)),
     ("LL", Command::Level),
+    ("RM", Command::Room),
     ("MD", Command::Select),
     ("MV", Command::Modify(Op::Move)),
     ("CO", Command::Modify(Op::Copy)),
@@ -399,6 +404,17 @@ impl App {
                 // Otherwise the plan would refit, and move under the pointer, as walls appear.
                 plan.set_view(Some(view));
                 self.pointer = Some((level, pointer));
+                if let Tool::Room(tool) = tool {
+                    let mut regions = free_regions(&self.doc, &self.model, level).into_iter();
+                    if !regions.any(|r| r.contains(pointer.at)) {
+                        self.notice = Some(
+                            "There is no free enclosed space there. Look for gaps in the walls."
+                                .into(),
+                        );
+                        return Task::none();
+                    }
+                    tool.region = None;
+                }
                 let selected = &self.view.selected;
                 let done = tool.click(&mut self.doc, level, &plan.walls, selected, pointer);
                 self.finish(level, done);
@@ -414,6 +430,15 @@ impl App {
             && let Some(plan) = self.plans.get(&level)
         {
             let selected = &self.view.selected;
+            if let Tool::Room(tool) = tool {
+                let same = tool.region.as_ref().is_some_and(|r| r.contains(pointer.at));
+                if !same {
+                    tool.region = free_regions(&self.doc, &self.model, level)
+                        .into_iter()
+                        .find(|r| r.contains(pointer.at));
+                }
+                return;
+            }
             tool.pointer(&mut self.doc, level, &plan.walls, selected, pointer);
         }
     }
@@ -578,6 +603,13 @@ impl App {
                     self.sync_views();
                 }
             }
+            Command::Room => {
+                self.run(Command::Select);
+                self.select(None);
+                self.tool = Some(Tool::Room(RoomTool::default()));
+                self.expect_plan();
+            }
+            Command::AllRooms => self.add_all_rooms(),
             Command::Slab(category) => {
                 self.run(Command::Select);
                 let family = self.doc.system_family(category);
@@ -634,7 +666,7 @@ impl App {
                     }
                     // Left only by finishing or cancelling.
                     Some(Tool::Sketch(_)) => {}
-                    Some(Tool::Line(_) | Tool::Level(_)) => {}
+                    Some(Tool::Line(_) | Tool::Level(_) | Tool::Room(_)) => {}
                     Some(Tool::Opening(tool)) => {
                         self.opening_settings.insert(tool.category, tool.settings);
                     }
@@ -668,6 +700,32 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Makes a room of every free space on the plans in front.
+    fn add_all_rooms(&mut self) {
+        let dock = &self.dock;
+        let levels = self.plans.keys().copied();
+        let levels = levels.filter(|l| dock.is_visible(Panel::Plan(*l)));
+        let spaces: Vec<_> = levels
+            .flat_map(|level| {
+                let regions = free_regions(&self.doc, &self.model, level);
+                regions.into_iter().map(move |r| (level, r))
+            })
+            // Slivers between walls are not rooms.
+            .filter(|(_, r)| r.area() > 0.5e6)
+            .filter_map(|(level, r)| Some((level, r.middle()?)))
+            .collect();
+        if spaces.is_empty() {
+            self.notice = Some("There are no free enclosed spaces on this plan.".into());
+            return;
+        }
+        let count = spaces.len();
+        self.change("Place Rooms", |t| {
+            let mut spaces = spaces.into_iter();
+            spaces.try_for_each(|(level, at)| t.create_room(level, at).map(|_| ()))
+        });
+        self.notice = Some(format!("Added {count} rooms."));
     }
 
     fn delete_selection(&mut self) {
@@ -905,8 +963,9 @@ impl App {
     }
 
     fn refresh_common(&mut self) {
-        let shapes = Some(self.model.walls());
-        let common = self.doc.common_parameters(&self.subject(), shapes);
+        let common = self
+            .doc
+            .common_parameters(&self.subject(), Some(&self.model));
         self.common = common.unwrap_or_default();
     }
 
@@ -1218,6 +1277,20 @@ impl App {
                 Some(Message::Run(Command::Line(LineKind::Grid))),
             ))
             .push(tool(
+                "Room",
+                matches!(self.tool, Some(Tool::Room(_))),
+                Some(Message::Run(Command::Room)),
+            ))
+            .push(tool(
+                "Room line",
+                lining(LineKind::Separator),
+                Some(Message::Run(Command::Line(LineKind::Separator))),
+            ))
+            .push(
+                matches!(self.tool, Some(Tool::Room(_)))
+                    .then(|| tool("All rooms", false, Some(Message::Run(Command::AllRooms)))),
+            )
+            .push(tool(
                 "Section",
                 lining(LineKind::Section),
                 Some(Message::Run(Command::Line(LineKind::Section))),
@@ -1393,6 +1466,16 @@ impl App {
             Panel::History => history::view(&self.doc).map(Message::History),
         }
     }
+}
+
+/// Enclosed spaces on a level that no room has yet.
+fn free_regions(doc: &Document, model: &BuildingModel, level: ElementId) -> Vec<Enclosure> {
+    let mut regions = model.regions_on(doc, level);
+    regions.retain(|region| {
+        let mut rooms = model.rooms().values().filter(|r| r.level == level);
+        !rooms.any(|r| region.contains(r.position))
+    });
+    regions
 }
 
 fn tab_style(theme: &Theme, active: bool) -> container::Style {
@@ -2278,5 +2361,50 @@ mod tests {
         ui.0.set_selection(walls);
         ui.act(|s| drop(s.click("Attach top").unwrap()));
         assert!(ui.0.status().contains("no roof"));
+    }
+
+    #[test]
+    fn rooms_are_placed_named_and_kept_up_to_date() {
+        let (mut ui, [a, b]) = room();
+        // Divide it in two with a room line.
+        ui.act(|s| drop(s.click("Room line").unwrap()));
+        let x = (a.x + b.x) / 2.0;
+        ui.click(Point::new(x, a.y));
+        ui.click(Point::new(x, b.y));
+        ui.type_keys("rm");
+        ui.click(Point::new(a.x - 60.0, a.y));
+        assert!(
+            ui.0.status().contains("no free enclosed space"),
+            "{}",
+            ui.0.status()
+        );
+        let left = Point::new(a.x + 30.0, a.y + 50.0);
+        ui.move_to(left);
+        assert!(matches!(&ui.0.tool, Some(Tool::Room(t)) if t.region.is_some()));
+        ui.click(left);
+        ui.click(left);
+        assert!(ui.0.status().contains("no free"), "it is taken now");
+        ui.act(|s| drop(s.click("All rooms").unwrap()));
+        assert!(ui.0.status().contains("Added 1 rooms"), "{}", ui.0.status());
+        ui.named(key::Named::Escape);
+
+        let areas =
+            |ui: &Ui| -> Vec<f64> { ui.0.model.rooms().values().map(|r| r.area()).collect() };
+        let before = areas(&ui);
+        assert!(before.len() == 2 && before.iter().all(|a| *a > 1e6));
+        ui.click(left);
+        ui.centre_of("Rooms (1)");
+        ui.enter("Name", "Kitchen");
+        assert_eq!(ui.0.model.rooms().values().next().unwrap().name, "Kitchen");
+        // Taking the line away leaves one space, for the first room.
+        ui.0.select(None);
+        ui.click(Point::new(x, a.y + 30.0));
+        ui.named(key::Named::Delete);
+        let after = areas(&ui);
+        assert!(
+            (after[0] - before[0] - before[1]).abs() < 1.0,
+            "{before:?} {after:?}"
+        );
+        assert_eq!(after[1], 0.0);
     }
 }

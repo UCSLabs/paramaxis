@@ -28,8 +28,12 @@ fn grids_are_drawn_and_snapped_to() {
         ((0.0, -1000.0), (0.0, 9000.0)),
         ((-1000.0, 3000.0), (9000.0, 3020.0)),
     ] {
-        assert_eq!(tool.click(&mut doc, &[], at(a.0, a.1)), Ok(None));
-        assert!(tool.click(&mut doc, &[], at(b.0, b.1)).unwrap().is_some());
+        assert_eq!(tool.click(&mut doc, level, &[], at(a.0, a.1)), Ok(None));
+        assert!(
+            tool.click(&mut doc, level, &[], at(b.0, b.1))
+                .unwrap()
+                .is_some()
+        );
     }
     let grids = doc.grids();
     assert_eq!(grids[1].1.end.y, 3000.0, "drawn level");
@@ -44,7 +48,7 @@ fn grids_are_drawn_and_snapped_to() {
         (SnapKind::Intersection, Point2::new(0.0, 3000.0))
     );
 
-    let shown = lines_on(&doc);
+    let shown = lines_on(&doc, level);
     let found = pick_all(&[], &[], &shown, Point2::new(500.0, 3010.0), 50.0);
     assert_eq!(found, [grids[1].0]);
     let boxed = |crossing| {
@@ -56,13 +60,13 @@ fn grids_are_drawn_and_snapped_to() {
 
 #[test]
 fn sections_take_a_typed_length_and_can_be_abandoned() {
-    let (mut doc, _) = document();
+    let (mut doc, level) = document();
     let mut tool = LineTool::new(LineKind::Section);
-    tool.click(&mut doc, &[], at(0.0, 0.0)).unwrap();
+    tool.click(&mut doc, level, &[], at(0.0, 0.0)).unwrap();
     assert!(tool.escape());
     assert!(!tool.escape());
-    tool.click(&mut doc, &[], at(0.0, 0.0)).unwrap();
-    tool.pointer(&doc, &[], at(900.0, 10.0));
+    tool.click(&mut doc, level, &[], at(0.0, 0.0)).unwrap();
+    tool.pointer(&doc, level, &[], at(900.0, 10.0));
     assert!("7.5m".chars().all(|c| tool.type_char(c)));
     let id = tool.enter(&mut doc).unwrap().unwrap();
     let (line, depth) = doc.section_cut(id).unwrap();

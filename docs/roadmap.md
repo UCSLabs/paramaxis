@@ -17,26 +17,27 @@ tested and committed before the next begins. Section numbers refer to the spec.
 9. Sketch mode, floors, ceilings and flat roofs; Tab to reach what overlaps (4.2, 10.3, 9.1)
 10. Elevations and sections; drawing grids and levels (9.1 Datum, 9.11)
 11. Sloping roofs with hips, valleys and gables; walls attached to them (9.1)
+12. Rooms and room separators (9.1)
 
 ## Next
 
-12. Context menu and category filter (4.9, 14)
-13. Plain wall openings, and more door and window families (9.1)
-14. Shafts and ceiling plans (9.1)
-15. Remaining draw shapes, including curved walls (10.5)
-16. Rooms and areas (9.1)
-17. Schedules with fields, filters and grouping (15.5, 15.14)
-18. Dimensions, tags and text (9.7)
-19. View properties, visibility overrides, filters and templates (2.5, 15.3, 15.11–15.13)
-20. Sheets, title blocks, printing and PDF (9.11, 15.9, 15.28)
-21. Family editor (16)
-22. Stairs, ramps, railings and curtain walls (9.1)
-23. IFC and DWG exchange (6)
-24. MCP server over the transaction layer
-25. Phases, design options, groups and assemblies (2.6, 2.7, 2.10)
-26. Structure, concrete and steel (9.2–9.4)
-27. Building services (9.5)
-28. Site, analysis and worksharing (9.8–9.10)
+13. Context menu and category filter (4.9, 14)
+14. Plain wall openings, and more door and window families (9.1)
+15. Shafts and ceiling plans (9.1)
+16. Remaining draw shapes, including curved walls (10.5)
+17. Area plans, area schemes and colour fills (9.1, 15.40, 15.41)
+18. Schedules with fields, filters and grouping (15.5, 15.14)
+19. Dimensions, tags and text (9.7)
+20. View properties, visibility overrides, filters and templates (2.5, 15.3, 15.11–15.13)
+21. Sheets, title blocks, printing and PDF (9.11, 15.9, 15.28)
+22. Family editor (16)
+23. Stairs, ramps, railings and curtain walls (9.1)
+24. IFC and DWG exchange (6)
+25. MCP server over the transaction layer
+26. Phases, design options, groups and assemblies (2.6, 2.7, 2.10)
+27. Structure, concrete and steel (9.2–9.4)
+28. Building services (9.5)
+29. Site, analysis and worksharing (9.8–9.10)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -56,6 +57,7 @@ Cloud features are excluded, as in the spec (21).
 - Elevations always show the whole building from one of four sides, and only
   levels can be edited in them. There are no callouts, and sections cannot jog.
 - Grids are straight, and their bubbles cannot be moved or hidden.
+- Room volumes are the area times the height, whatever the ceiling or roof does.
 - Array, Scale, Pin and Split with Gap are not built, and Offset has no graphical mode.
 - Moving a wall along its own length leaves its joined neighbours behind.
 - Walls cannot be slanted, hosted on other walls, or curved.

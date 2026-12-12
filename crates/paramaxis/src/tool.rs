@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use iced::widget::{button, checkbox, container, row, text};
 use iced::{Center, Element};
-use paramaxis_core::{Document, ElementId, Result};
+use paramaxis_core::{Document, ElementId, Enclosure, Result};
 use paramaxis_tools::{
     Clicked, LevelTool, LineTool, ModifySettings, ModifyTool, Op, OpeningTool, Outcome, PlanWall,
     Pointer, Sketch, SnapOverride, WallTool,
@@ -22,6 +22,14 @@ pub enum Tool {
     Line(LineTool),
     /// Used in elevations and sections, not plans.
     Level(LevelTool),
+    Room(RoomTool),
+}
+
+/// Puts rooms into enclosed regions.
+#[derive(Debug, Default)]
+pub struct RoomTool {
+    /// The free region under the pointer.
+    pub region: Option<Enclosure>,
 }
 
 /// What a click or Enter did.
@@ -44,6 +52,7 @@ impl Tool {
             Self::Sketch(t) => t.prompt(),
             Self::Line(t) => t.prompt(),
             Self::Level(t) => t.prompt(),
+            Self::Room(_) => "Click inside an enclosed space to make it a room.",
         }
     }
 
@@ -60,8 +69,9 @@ impl Tool {
             Self::Modify(t) => t.pointer(doc, walls, selection, pointer),
             Self::Opening(t) => t.pointer(doc, level, walls, pointer),
             Self::Sketch(t) => t.pointer(doc, level, walls, pointer),
-            Self::Line(t) => t.pointer(doc, walls, pointer),
-            Self::Level(_) => {}
+            Self::Line(t) => t.pointer(doc, level, walls, pointer),
+            // Handled by the app, which has the regions.
+            Self::Level(_) | Self::Room(_) => {}
         }
     }
 
@@ -78,8 +88,12 @@ impl Tool {
             Self::Modify(t) => Done::Modified(t.click(doc, walls, selection, pointer)),
             Self::Opening(t) => Done::Opened(t.click(doc, level, walls, pointer)),
             Self::Sketch(t) => Done::Sketched(t.click(doc, level, walls, pointer)),
-            Self::Line(t) => Done::Marked(t.click(doc, walls, pointer)),
+            Self::Line(t) => Done::Marked(t.click(doc, level, walls, pointer)),
             Self::Level(_) => Done::Marked(Ok(None)),
+            Self::Room(_) => {
+                let made = doc.transact("Room", |t| t.create_room(level, pointer.at));
+                Done::Marked(made.map(Some))
+            }
         }
     }
 
@@ -91,6 +105,7 @@ impl Tool {
             Self::Sketch(t) => Done::Sketched(t.enter()),
             Self::Line(t) => Done::Marked(t.enter(doc)),
             Self::Level(t) => Done::Marked(t.enter(doc)),
+            Self::Room(_) => Done::Marked(Ok(None)),
         }
     }
 
@@ -102,6 +117,7 @@ impl Tool {
             Self::Sketch(t) => t.type_char(c),
             Self::Line(t) => t.type_char(c),
             Self::Level(t) => t.type_char(c),
+            Self::Room(_) => false,
         }
     }
 
@@ -113,6 +129,7 @@ impl Tool {
             Self::Sketch(t) => t.backspace(),
             Self::Line(t) => t.backspace(),
             Self::Level(t) => t.backspace(),
+            Self::Room(_) => {}
         }
     }
 
@@ -129,6 +146,7 @@ impl Tool {
             }
             Self::Line(t) => t.escape(),
             Self::Level(t) => t.escape(),
+            Self::Room(_) => false,
         }
     }
 
@@ -139,6 +157,7 @@ impl Tool {
             Self::Opening(_) | Self::Sketch(_) => {}
             Self::Line(t) => drop(t.escape()),
             Self::Level(t) => drop(t.escape()),
+            Self::Room(_) => {}
         }
     }
 
@@ -149,7 +168,7 @@ impl Tool {
             Self::Opening(_) => {}
             Self::Sketch(t) => t.override_snap(mode),
             Self::Line(t) => t.override_snap(mode),
-            Self::Level(_) => {}
+            Self::Level(_) | Self::Room(_) => {}
         }
     }
 }

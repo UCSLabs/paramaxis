@@ -26,6 +26,7 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Draw walls | `WA`, then click points in a plan. Type a length and press Enter for an exact one. |
 | Doors, windows | `DR` or `WN`, then click a wall. Doors open towards the pointer; Space moves the hinge. |
 | Floors, roofs, ceilings | `FL`, `RF` or `CE`, draw or pick a closed boundary, then Finish. Loops inside it are holes. Roof lines slope unless you select them and untick it, which makes a gable. Select walls and use Attach top to take them up to the roof. |
+| Rooms | `RM`, then click in an enclosed space, or All rooms. Room line divides a space without a wall. Pick a room by its label. |
 | Grids, sections | `GR`, or the Section button, then click two points in a plan. A section looks to the left of the way it is drawn; Space turns it round. |
 | Levels | `LL`, then click in an elevation or type a height. Drag a level to move it. |
 | While drawing | Space flips the wall, Shift keeps it straight, Esc ends the chain, Esc again exits. |

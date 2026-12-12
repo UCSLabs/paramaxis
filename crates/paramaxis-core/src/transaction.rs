@@ -12,7 +12,7 @@ use crate::document::{Change, Step, not_applicable, wrong_kind};
 use crate::formula::{Formula, Symbol, is_referable};
 use crate::model::{
     Component, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Opening, OpeningSize,
-    Record, Section, Shape, Slab, Style, Values,
+    Record, Room, Section, Separator, Shape, Slab, Style, Values,
 };
 use crate::parameter::{Binding, UserParameter};
 use crate::wall::Wall;
@@ -355,6 +355,11 @@ impl<'a> Transaction<'a> {
     fn add_named(&mut self, category: Category, shape: Shape) -> Result<ElementId> {
         let name = shape.name().unwrap_or_default().to_string();
         self.check_unique(&name, None, same_kind(&shape))?;
+        self.add_to(category, shape)
+    }
+
+    /// Adds an element of a built-in family, with its first type.
+    fn add_to(&mut self, category: Category, shape: Shape) -> Result<ElementId> {
         let family = self.system_family(category);
         let types = family.map(|f| self.types_of(f)).unwrap_or_default();
         let type_id = *types
@@ -414,6 +419,43 @@ impl<'a> Transaction<'a> {
         let name = self.next_name(&shape);
         shape.set_name(&name);
         self.add_named(Category::Sections, shape)
+    }
+
+    /// Adds a room to whatever region is round a point. Its number follows on
+    /// from the last one's.
+    pub fn create_room(&mut self, level: ElementId, position: Point2) -> Result<ElementId> {
+        self.level(level)?;
+        check_points(&[position])?;
+        let shape = Shape::Room(Room {
+            name: "Room".into(),
+            number: self.next_room_number(),
+            level,
+            position,
+            base_offset: 0.0,
+            limit_offset: 2700.0,
+        });
+        self.add_to(Category::Rooms, shape)
+    }
+
+    /// Adds a line that bounds rooms on a level as a wall would.
+    pub fn create_separator(&mut self, level: ElementId, line: Line2) -> Result<ElementId> {
+        self.level(level)?;
+        check_line(line)?;
+        let shape = Shape::Separator(Separator { level, line });
+        self.add_to(Category::RoomSeparation, shape)
+    }
+
+    pub(crate) fn next_room_number(&self) -> String {
+        let rooms = self.instances().filter_map(|(_, i)| match &i.shape {
+            Shape::Room(room) => Some(room.number.as_str()),
+            _ => None,
+        });
+        let taken: Vec<&str> = rooms.collect();
+        let mut number = increment(taken.last().copied().unwrap_or("0"), false);
+        while taken.contains(&number.as_str()) {
+            number = increment(&number, false);
+        }
+        number
     }
 
     /// Turns a section to look the other way.
@@ -543,6 +585,12 @@ impl<'a> Transaction<'a> {
     pub fn set_slab_offset(&mut self, slab: ElementId, offset: f64) -> Result<()> {
         check_finite(offset, "offset")?;
         self.update_slab(slab, |s| s.offset = offset)
+    }
+
+    fn update_room(&mut self, id: ElementId, edit: impl FnOnce(&mut Room)) -> Result<()> {
+        let mut room = self.room(id)?.clone();
+        edit(&mut room);
+        self.update_instance(id, |i| i.shape = Shape::Room(room))
     }
 
     fn update_slab(&mut self, id: ElementId, edit: impl FnOnce(&mut Slab)) -> Result<()> {
@@ -908,6 +956,23 @@ impl<'a> Transaction<'a> {
     fn set_built_in(&mut self, target: ElementId, b: BuiltIn, value: Value) -> Result<()> {
         use BuiltIn as B;
         match (b, value) {
+            (B::Name, Value::Text(name)) if self.room(target).is_ok() => {
+                // Many rooms can share a name.
+                check_name(&name)?;
+                self.update_room(target, |r| r.name = name)
+            }
+            (B::Number, Value::Text(number)) => {
+                check_name(&number)?;
+                self.update_room(target, |r| r.number = number)
+            }
+            (B::LimitOffset, Value::Length(v)) => self.update_room(target, |r| r.limit_offset = v),
+            (B::BaseOffset, Value::Length(v)) if self.room(target).is_ok() => {
+                self.update_room(target, |r| r.base_offset = v)
+            }
+            (B::Level, Value::Element(Some(level))) if self.room(target).is_ok() => {
+                self.level(level)?;
+                self.update_room(target, |r| r.level = level)
+            }
             (B::Name, Value::Text(name)) => self.rename(target, &name),
             (B::Elevation, Value::Length(v)) => self.move_level(target, v),
             (B::FarClip, Value::Length(v)) => {
@@ -1132,7 +1197,12 @@ fn check_depth(depth: f64) -> Result<()> {
 pub(crate) fn is_stored(b: BuiltIn) -> bool {
     matches!(
         b,
-        BuiltIn::Mark | BuiltIn::Comments | BuiltIn::TypeMark | BuiltIn::TypeComments
+        BuiltIn::Mark
+            | BuiltIn::Comments
+            | BuiltIn::Department
+            | BuiltIn::Occupancy
+            | BuiltIn::TypeMark
+            | BuiltIn::TypeComments
     )
 }
 

@@ -7,7 +7,10 @@ use iced::{
     Color, Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, alignment, keyboard,
     mouse,
 };
-use paramaxis_core::{BuildingModel, Category, Document, ElementId, Line2, Point2, WallShape};
+use paramaxis_core::{
+    BuildingModel, Category, Document, ElementId, Enclosure, Line2, Point2, RoomShape, RoomSpace,
+    WallShape,
+};
 use paramaxis_tools::{
     LineKind, LineTool, ModifyTool, OpeningTool, PlanLine, PlanOpening, PlanSlab, PlanWall,
     Pointer, Sketch, Snap, SnapKind, WallTool, lines_on, pick_all, slabs_on, walls_on,
@@ -24,6 +27,7 @@ pub const CUT_FILL: Color = Color::from_rgb(0.82, 0.83, 0.85);
 pub const INK: Color = Color::from_rgb(0.1, 0.1, 0.12);
 pub const FAINT: Color = Color::from_rgb(0.5, 0.5, 0.55);
 pub const ACCENT: Color = Color::from_rgb(0.13, 0.42, 0.93);
+const SEPARATOR: Color = Color::from_rgb(0.1, 0.6, 0.35);
 const FAULT: Color = Color::from_rgb(0.95, 0.5, 0.0);
 const SNAP: Color = Color::from_rgb(0.85, 0.2, 0.55);
 
@@ -154,6 +158,7 @@ pub struct Plan {
     pub walls: Vec<PlanWall>,
     pub slabs: Vec<PlanSlab>,
     pub lines: Vec<PlanLine>,
+    pub rooms: Vec<RoomShape>,
     /// `None` until the user moves the view, which keeps everything in sight.
     view: Option<Transform>,
     /// What is under the pointer, and which of them Tab has reached.
@@ -168,6 +173,7 @@ impl Plan {
             walls: vec![],
             slabs: vec![],
             lines: vec![],
+            rooms: vec![],
             view: None,
             candidates: vec![],
             cycle: 0,
@@ -180,7 +186,9 @@ impl Plan {
     pub fn refresh(&mut self, doc: &Document, model: &BuildingModel, level: ElementId) {
         self.walls = walls_on(doc, model.walls(), level).unwrap_or_default();
         self.slabs = slabs_on(doc, model.slabs(), level).unwrap_or_default();
-        self.lines = lines_on(doc);
+        self.lines = lines_on(doc, level);
+        let rooms = model.rooms().values();
+        self.rooms = rooms.filter(|r| r.level == level).cloned().collect();
         self.hover(vec![]);
         self.drawing.clear();
     }
@@ -189,6 +197,7 @@ impl Plan {
         self.walls.iter().any(|w| w.id == id)
             || self.slabs.iter().any(|s| s.id == id)
             || self.lines.iter().any(|l| l.id == id)
+            || self.rooms.iter().any(|r| r.id == id)
     }
 
     pub fn hover(&mut self, candidates: Vec<ElementId>) {
@@ -217,13 +226,15 @@ impl Plan {
     }
 
     fn under(&self, pointer: Pointer) -> Vec<ElementId> {
-        pick_all(
-            &self.walls,
-            &self.slabs,
-            &self.lines,
-            pointer.at,
-            pointer.reach / 2.0,
-        )
+        let reach = pointer.reach / 2.0;
+        let mut found = pick_all(&self.walls, &self.slabs, &self.lines, pointer.at, reach);
+        // Rooms are picked by their label, so that the space in them stays empty.
+        let labelled = self.rooms.iter().filter(|r| {
+            let (dx, dy) = (r.position.x - pointer.at.x, r.position.y - pointer.at.y);
+            dx.abs() <= pointer.reach * 3.0 && dy.abs() <= pointer.reach * 2.0
+        });
+        found.extend(labelled.map(|r| r.id));
+        found
     }
 
     fn fitted(&self, size: Size) -> Transform {
@@ -391,6 +402,9 @@ impl canvas::Program<Message> for Canvas<'_> {
         let walls = self.plan.drawing.draw(renderer, size, |frame| {
             frame.fill_rectangle(Point::ORIGIN, size, SHEET);
             draw_slabs(frame, &self.plan.slabs, view);
+            for room in &self.plan.rooms {
+                draw_room(frame, room, view, INK);
+            }
             draw_walls(frame, &self.plan.walls, view);
             for line in &self.plan.lines {
                 draw_line(frame, line.category, &line.name, line.line, view, FAINT);
@@ -429,6 +443,20 @@ impl canvas::Program<Message> for Canvas<'_> {
                 slab.loops.iter().for_each(|l| highlight(l, strength / 2.0));
             }
         }
+        for room in &self.plan.rooms {
+            let Some(strength) = strength(&room.id) else {
+                continue;
+            };
+            if let Some(space) = room.enclosure() {
+                fill_region(
+                    &mut overlay,
+                    space,
+                    view,
+                    ACCENT.scale_alpha(strength / 2.0),
+                );
+            }
+            draw_room(&mut overlay, room, view, ACCENT);
+        }
         for line in lines {
             draw_line(
                 &mut overlay,
@@ -446,6 +474,11 @@ impl canvas::Program<Message> for Canvas<'_> {
             Some(Tool::Sketch(sketch)) => draw_sketch(&mut overlay, sketch, view),
             Some(Tool::Line(tool)) => draw_line_tool(&mut overlay, tool, view),
             Some(Tool::Level(_)) => {}
+            Some(Tool::Room(tool)) => {
+                if let Some(region) = &tool.region {
+                    fill_region(&mut overlay, region, view, ACCENT.scale_alpha(0.2));
+                }
+            }
             None => {}
         }
         if let (Some(start), Some(end)) = (state.press, cursor.position_from(bounds.position()))
@@ -500,6 +533,41 @@ fn add_outline(path: &mut canvas::path::Builder, points: &[Point]) {
     path.close();
 }
 
+fn fill_region(frame: &mut Frame, region: &Enclosure, view: Transform, color: Color) {
+    let size = frame.size();
+    // Islands run the other way round, so they are left out of the fill.
+    let path = Path::new(|path| {
+        for points in std::iter::once(&region.outline).chain(&region.islands) {
+            let mut points = points.iter().map(|p| view.to_screen(*p, size));
+            if let Some(first) = points.next() {
+                path.move_to(first);
+                points.for_each(|p| path.line_to(p));
+                path.close();
+            }
+        }
+    });
+    frame.fill(&path, color);
+}
+
+/// A room's name, number and area, at the point it was placed.
+fn draw_room(frame: &mut Frame, room: &RoomShape, view: Transform, color: Color) {
+    let at = view.to_screen(room.position, frame.size());
+    let (last, color) = match &room.space {
+        RoomSpace::Enclosed(e) => (format!("{:.1} m²", e.area() / 1e6), color),
+        RoomSpace::Open => ("not enclosed".into(), FAULT),
+        RoomSpace::Taken => ("space already used".into(), FAULT),
+    };
+    let lines = [room.name.clone(), room.number.clone(), last];
+    for (i, shown) in lines.into_iter().enumerate() {
+        label(
+            frame,
+            shown,
+            Point::new(at.x, at.y + (i as f32 - 1.0) * 15.0),
+            color,
+        );
+    }
+}
+
 /// A grid with its name in a bubble, or a section with arrows the way it looks.
 fn draw_line(
     frame: &mut Frame,
@@ -531,6 +599,10 @@ fn draw_line(
         });
         return;
     }
+    if category == Category::RoomSeparation {
+        frame.stroke(&Path::line(a, b), dashed(SEPARATOR));
+        return;
+    }
     // On screen y runs down, so the left of the line is this way.
     let left = iced::Vector::new(along.y, -along.x);
     frame.stroke(&Path::line(a, b), dashed(color));
@@ -551,6 +623,7 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
     if let Some(line) = tool.preview() {
         let category = match tool.kind {
             LineKind::Grid => Category::Grids,
+            LineKind::Separator => Category::RoomSeparation,
             LineKind::Section => Category::Sections,
         };
         draw_line(frame, category, "", line, view, ACCENT);

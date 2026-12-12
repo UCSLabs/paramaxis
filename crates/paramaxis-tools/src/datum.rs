@@ -11,6 +11,8 @@ use crate::wall_tool::{Pointer, parse_length};
 pub enum LineKind {
     Grid,
     Section,
+    /// Bounds rooms where there is no wall.
+    Separator,
 }
 
 /// How far a new section sees.
@@ -24,6 +26,8 @@ pub struct LineTool {
     snap: Option<Snap>,
     override_next: Option<SnapOverride>,
     typed: String,
+    /// The plan being drawn on.
+    level: Option<ElementId>,
 }
 
 impl LineTool {
@@ -34,6 +38,7 @@ impl LineTool {
             snap: None,
             override_next: None,
             typed: String::new(),
+            level: None,
         }
     }
 
@@ -41,6 +46,8 @@ impl LineTool {
         match (self.kind, self.from) {
             (LineKind::Grid, None) => "Click the start of the grid line.",
             (LineKind::Grid, Some(_)) => "Click the end of the grid line, or type a length.",
+            (LineKind::Separator, None) => "Click the start of the line between rooms.",
+            (LineKind::Separator, Some(_)) => "Click the end of the line, or type a length.",
             (LineKind::Section, None) => "Click where the section starts.",
             (LineKind::Section, Some(_)) => {
                 "Click where it ends. It looks to the left of the way you draw it."
@@ -66,7 +73,14 @@ impl LineTool {
         Some(Line2::new(from, point(vec(from) + towards * length)))
     }
 
-    pub fn pointer(&mut self, doc: &Document, walls: &[PlanWall], pointer: Pointer) {
+    pub fn pointer(
+        &mut self,
+        doc: &Document,
+        level: ElementId,
+        walls: &[PlanWall],
+        pointer: Pointer,
+    ) {
+        self.level = Some(level);
         let grids: Vec<_> = doc.grids().into_iter().map(|(_, line)| line).collect();
         self.snap = Some(snap(
             walls,
@@ -87,10 +101,11 @@ impl LineTool {
     pub fn click(
         &mut self,
         doc: &mut Document,
+        level: ElementId,
         walls: &[PlanWall],
         pointer: Pointer,
     ) -> Result<Option<ElementId>> {
-        self.pointer(doc, walls, pointer);
+        self.pointer(doc, level, walls, pointer);
         self.override_next = None;
         if self.from.is_some() {
             return self.place(doc);
@@ -103,7 +118,13 @@ impl LineTool {
         let Some(line) = self.preview().filter(|l| l.length() >= 1.0) else {
             return Ok(None);
         };
+        let Some(level) = self.level else {
+            return Ok(None);
+        };
         let made = match self.kind {
+            LineKind::Separator => {
+                doc.transact("Room Separator", |t| t.create_separator(level, line))
+            }
             LineKind::Grid => doc.transact("Grid", |t| t.create_grid(None, line)),
             LineKind::Section => doc.transact("Section", |t| t.create_section(line, SECTION_DEPTH)),
         }?;

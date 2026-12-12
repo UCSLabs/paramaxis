@@ -154,8 +154,9 @@ pub struct PlanLine {
     pub line: Line2,
 }
 
-/// Every grid and section, which show in all plans.
-pub fn lines_on(doc: &Document) -> Vec<PlanLine> {
+/// Every grid and section, which show in all plans, and the room separators
+/// on this level.
+pub fn lines_on(doc: &Document, level: ElementId) -> Vec<PlanLine> {
     let plan_line = |id, category, line| PlanLine {
         id,
         category,
@@ -168,7 +169,14 @@ pub fn lines_on(doc: &Document) -> Vec<PlanLine> {
         let (line, _) = doc.section_cut(id).ok()?;
         Some(plan_line(id, Category::Sections, line))
     });
-    grids.chain(sections).collect()
+    let separators = doc.separators(level).into_iter();
+    let separators = separators.map(|(id, line)| PlanLine {
+        id,
+        category: Category::RoomSeparation,
+        name: String::new(),
+        line,
+    });
+    grids.chain(sections).chain(separators).collect()
 }
 
 /// How far below its level a plan still shows things, so that steps down in a

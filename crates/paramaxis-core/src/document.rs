@@ -7,16 +7,16 @@ use std::sync::Arc;
 use crate::formula::Formula;
 use crate::geometry::MIN_SIZE;
 use crate::model::{
-    Family, FamilyType, GlobalParameter, Grid, Instance, Level, Opening, OpeningSize, Record,
-    Section, Shape, Slab, Style, Values,
+    Family, FamilyType, GlobalParameter, Grid, Instance, Level, Opening, OpeningSize, Record, Room,
+    Section, Separator, Shape, Slab, Style, Values,
 };
 use crate::parameter::{Binding, UserParameter};
 use crate::roof::roof_faces;
 use crate::wall::Wall;
 use crate::{
-    Boundary, BuiltIn, Category, DataType, ElementId, Error, FamilyKind, Line2, ObjectStyle,
-    Parameter, ParameterId, ParameterScope, ParameterSource, Result, SlabShape, TopConstraint,
-    Transaction, Value, WallGeometry, WallStructure,
+    Boundary, BuildingModel, BuiltIn, Category, DataType, ElementId, Error, FamilyKind, Line2,
+    ObjectStyle, Parameter, ParameterId, ParameterScope, ParameterSource, Result, SlabShape,
+    TopConstraint, Transaction, Value, WallGeometry, WallStructure,
 };
 
 /// One record's state on either side of a transaction.
@@ -137,7 +137,12 @@ impl Document {
 
     /// Adds the built-in families that older files lack.
     pub(crate) fn add_missing_families(&mut self) {
-        for (category, name) in [(Category::Grids, "Grid"), (Category::Sections, "Section")] {
+        for (category, name) in [
+            (Category::Grids, "Grid"),
+            (Category::Sections, "Section"),
+            (Category::Rooms, "Room"),
+            (Category::RoomSeparation, "Room Separator"),
+        ] {
             if self.system_family(category).is_none() {
                 let family = self.seed(Record::Family(Family {
                     name: name.into(),
@@ -379,10 +384,16 @@ impl Document {
             let middle = host.map(|g| g.centerline.at(opening.along));
             return middle.into_iter().collect();
         }
-        if let Ok(Shape::Grid(Grid { line, .. }) | Shape::Section(Section { line, .. })) =
-            self.instance(id).map(|i| &i.shape)
+        if let Ok(
+            Shape::Grid(Grid { line, .. })
+            | Shape::Section(Section { line, .. })
+            | Shape::Separator(Separator { line, .. }),
+        ) = self.instance(id).map(|i| &i.shape)
         {
             return vec![line.start, line.end];
+        }
+        if let Ok(room) = self.room(id) {
+            return vec![room.position];
         }
         if let Ok(slab) = self.slab(id) {
             return slab.loops.iter().flatten().copied().collect();
@@ -454,6 +465,10 @@ impl Document {
                 subcategory: Some(name),
                 ..
             }) => Ok(name),
+            Record::Instance(Instance {
+                shape: Shape::Room(room),
+                ..
+            }) => Ok(&room.name),
             Record::Instance(i) => i
                 .shape
                 .name()
@@ -558,6 +573,26 @@ impl Document {
         self.instances()
             .filter_map(|(id, i)| match &i.shape {
                 Shape::Grid(grid) => Some((id, grid.line)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn room(&self, id: ElementId) -> Result<&Room> {
+        match self.record(id)? {
+            Record::Instance(Instance {
+                shape: Shape::Room(room),
+                ..
+            }) => Ok(room),
+            _ => Err(wrong_kind(id, "room")),
+        }
+    }
+
+    /// Every room separator on a level.
+    pub fn separators(&self, level: ElementId) -> Vec<(ElementId, Line2)> {
+        self.instances()
+            .filter_map(|(id, i)| match &i.shape {
+                Shape::Separator(s) if s.level == level => Some((id, s.line)),
                 _ => None,
             })
             .collect()
@@ -692,7 +727,8 @@ impl Document {
             Shape::Component(c) => Ok(self.level(c.level)?.elevation + c.offset),
             Shape::Opening(o) => Ok(self.level(o.level)?.elevation + o.sill),
             Shape::Slab(s) => Ok(self.level(s.level)?.elevation + s.offset),
-            Shape::Grid(_) | Shape::Section(_) => {
+            Shape::Room(room) => Ok(self.level(room.level)?.elevation + room.base_offset),
+            Shape::Grid(_) | Shape::Section(_) | Shape::Separator(_) => {
                 Err(wrong_kind(instance, "element with a height"))
             }
         }
@@ -745,36 +781,31 @@ impl Document {
         target: ElementId,
         parameter: impl Into<ParameterId>,
     ) -> Result<Parameter> {
-        self.parameter_with(target, parameter.into(), &|wall| self.wall_shape(wall))
+        self.parameter_with(target, parameter.into(), &Derived::new(self, None, false))
     }
 
     /// Parameters that all the targets have, in the order of the first one's.
     ///
     /// A value is `None` where they differ, and one that is read-only on any
-    /// of them is read-only here. `shapes` saves joining the walls again if
-    /// the caller has up-to-date [`wall_shapes`](Self::wall_shapes).
+    /// of them is read-only here. `model` saves working out shapes again if
+    /// the caller has one that is up to date.
     pub fn common_parameters(
         &self,
         targets: &BTreeSet<ElementId>,
-        shapes: Option<&BTreeMap<ElementId, crate::WallShape>>,
+        model: Option<&BuildingModel>,
     ) -> Result<Vec<Parameter>> {
         let Some(first) = targets.first() else {
             return Ok(vec![]);
         };
-        // Working out every join at once is quicker past a few walls.
-        let joined = (shapes.is_none() && targets.len() > 4).then(|| self.wall_shapes());
-        let shape = |wall| match shapes.or(joined.as_ref()) {
-            Some(shapes) => shapes.get(&wall).cloned().ok_or(Error::NotFound(wall)),
-            None => self.wall_shape(wall),
-        };
+        let derived = Derived::new(self, model, targets.len() > 4);
         let mut common = vec![];
         for id in self.parameter_ids(*first)? {
-            common.push(self.parameter_with(*first, id, &shape)?);
+            common.push(self.parameter_with(*first, id, &derived)?);
         }
         for &target in targets.iter().skip(1) {
             let mut kept = Vec::with_capacity(common.len());
             for mut shared in common {
-                let own = match self.parameter_with(target, shared.id, &shape) {
+                let own = match self.parameter_with(target, shared.id, &derived) {
                     Ok(own) => own,
                     Err(Error::NotApplicable { .. }) => continue,
                     Err(error) => return Err(error),
@@ -794,7 +825,7 @@ impl Document {
         &self,
         target: ElementId,
         id: ParameterId,
-        shape: &dyn Fn(ElementId) -> Result<crate::WallShape>,
+        derived: &Derived<'_>,
     ) -> Result<Parameter> {
         match id {
             ParameterId::BuiltIn(b) => {
@@ -808,7 +839,7 @@ impl Document {
                     group: b.group(),
                     scope: b.scope(),
                     source: ParameterSource::BuiltIn,
-                    value: Some(self.built_in_value(target, b, shape)?),
+                    value: Some(self.built_in_value(target, b, derived)?),
                     read_only: self.is_read_only(target, b)?,
                 })
             }
@@ -930,6 +961,20 @@ impl Document {
                 Shape::Level(_) => &[Elevation, Name],
                 Shape::Grid(_) => &[Name],
                 Shape::Section(_) => &[Name, FarClip],
+                Shape::Separator(_) => &[],
+                Shape::Room(_) => &[
+                    Level,
+                    BaseOffset,
+                    LimitOffset,
+                    Area,
+                    Perimeter,
+                    Volume,
+                    Number,
+                    Name,
+                    Department,
+                    Occupancy,
+                    Comments,
+                ],
                 Shape::Wall(_) => &[
                     LocationLine,
                     BaseConstraint,
@@ -978,11 +1023,13 @@ impl Document {
         &self,
         target: ElementId,
         parameter: BuiltIn,
-        shape: &dyn Fn(ElementId) -> Result<crate::WallShape>,
+        derived: &Derived<'_>,
     ) -> Result<Value> {
         use BuiltIn as B;
         Ok(match parameter {
-            B::Mark | B::Comments => text_value(&self.instance(target)?.values, parameter),
+            B::Mark | B::Comments | B::Department | B::Occupancy => {
+                text_value(&self.instance(target)?.values, parameter)
+            }
             B::TypeMark | B::TypeComments => {
                 text_value(&self.type_record(target)?.values, parameter)
             }
@@ -994,9 +1041,19 @@ impl Document {
             B::Thickness => Value::Length(self.structure(target)?.width()),
             B::Level => Value::Element(Some(match self.slab(target) {
                 Ok(slab) => slab.level,
-                Err(_) => self.opening(target)?.level,
+                Err(_) => match self.room(target) {
+                    Ok(room) => room.level,
+                    Err(_) => self.opening(target)?.level,
+                },
             })),
             B::HeightOffset => Value::Length(self.slab(target)?.offset),
+            B::Area if self.room(target).is_ok() => Value::Area(derived.room(target)?.area()),
+            B::Perimeter if self.room(target).is_ok() => {
+                Value::Length(derived.room(target)?.perimeter())
+            }
+            B::Volume if self.room(target).is_ok() => Value::Volume(derived.room(target)?.volume()),
+            B::LimitOffset => Value::Length(self.room(target)?.limit_offset),
+            B::Number => Value::Text(self.room(target)?.number.clone()),
             B::Perimeter => Value::Length(self.slab_shape(target)?.perimeter()),
             B::Area if self.slab(target).is_ok() => Value::Area(self.slab_shape(target)?.area()),
             B::Volume if self.slab(target).is_ok() => {
@@ -1010,6 +1067,9 @@ impl Document {
             B::Elevation => Value::Length(self.level(target)?.elevation),
             B::Name => Value::Text(self.name(target)?.into()),
             B::FarClip => Value::Length(self.section(target)?.depth),
+            B::BaseOffset if self.room(target).is_ok() => {
+                Value::Length(self.room(target)?.base_offset)
+            }
             B::BaseConstraint | B::BaseOffset => {
                 let (level, offset) = match &self.instance(target)?.shape {
                     Shape::Wall(w) => (w.base_level, w.base_offset),
@@ -1037,8 +1097,8 @@ impl Document {
             }),
             B::UnconnectedHeight => Value::Length(self.wall_height(self.wall(target)?)?),
             B::Length => Value::Length(self.wall_geometry(target)?.length()),
-            B::Area => Value::Area(shape(target)?.area()),
-            B::Volume => Value::Volume(shape(target)?.volume()),
+            B::Area => Value::Area(derived.wall(target)?.area()),
+            B::Volume => Value::Volume(derived.wall(target)?.volume()),
         })
     }
 
@@ -1213,6 +1273,8 @@ impl Document {
                 Shape::Level(_) | Shape::Component(_) | Shape::Slab(_) => {
                     self.elevation(id)?.is_finite()
                 }
+                Shape::Room(room) => room.limit_offset > room.base_offset,
+                Shape::Separator(separator) => separator.line.length() >= MIN_SIZE,
                 Shape::Grid(Grid { line, .. }) | Shape::Section(Section { line, .. }) => {
                     line.length() >= MIN_SIZE
                 }
@@ -1271,6 +1333,45 @@ impl Document {
     }
 }
 
+/// Shapes that some parameters are measured from, worked out only if needed.
+struct Derived<'a> {
+    doc: &'a Document,
+    model: Option<&'a BuildingModel>,
+    own: std::cell::OnceCell<BuildingModel>,
+    /// Working out everything at once is quicker past a few elements.
+    many: bool,
+}
+
+impl<'a> Derived<'a> {
+    fn new(doc: &'a Document, model: Option<&'a BuildingModel>, many: bool) -> Self {
+        Self {
+            doc,
+            model,
+            own: std::cell::OnceCell::new(),
+            many,
+        }
+    }
+
+    fn model(&self) -> &BuildingModel {
+        match self.model {
+            Some(model) => model,
+            None => self.own.get_or_init(|| BuildingModel::new(self.doc)),
+        }
+    }
+
+    fn wall(&self, id: ElementId) -> Result<crate::WallShape> {
+        if self.model.is_none() && !self.many {
+            return self.doc.wall_shape(id);
+        }
+        let shape = self.model().walls().get(&id);
+        shape.cloned().ok_or(Error::NotFound(id))
+    }
+
+    fn room(&self, id: ElementId) -> Result<&crate::RoomShape> {
+        self.model().rooms().get(&id).ok_or(Error::NotFound(id))
+    }
+}
+
 impl Record {
     /// Whether this record cannot exist without one of `ids`.
     fn depends_on(&self, ids: &BTreeSet<ElementId>) -> bool {
@@ -1280,6 +1381,8 @@ impl Record {
                 ids.contains(&i.type_id)
                     || match &i.shape {
                         Shape::Level(_) | Shape::Grid(_) | Shape::Section(_) => false,
+                        Shape::Room(room) => ids.contains(&room.level),
+                        Shape::Separator(separator) => ids.contains(&separator.level),
                         Shape::Wall(w) => ids.contains(&w.base_level),
                         Shape::Component(c) => ids.contains(&c.level),
                         Shape::Opening(o) => ids.contains(&o.host) || ids.contains(&o.level),

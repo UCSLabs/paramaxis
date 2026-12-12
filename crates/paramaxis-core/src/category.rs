@@ -70,6 +70,8 @@ categories! {
     Windows, "Windows", Model, false, true, ["Frame/Mullion", "Glass", "Opening", "Sill/Head"];
     Columns, "Columns", Model, false, true, ["Hidden Lines"];
     Furniture, "Furniture", Model, false, false, ["Hidden Lines"];
+    Rooms, "Rooms", Model, true, false, ["Interior Fill"];
+    RoomSeparation, "Room Separation", Model, true, false, [];
     GenericModels, "Generic Models", Model, false, true, ["Hidden Lines"];
     Levels, "Levels", Annotation, true, false, [];
     Grids, "Grids", Annotation, true, false, [];

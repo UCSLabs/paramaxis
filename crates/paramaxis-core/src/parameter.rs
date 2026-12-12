@@ -177,6 +177,10 @@ built_ins! {
     HeadHeight, "Head Height", Length, Constraints, Instance;
     HeightOffset, "Height Offset From Level", Length, Constraints, Instance;
     FarClip, "Far Clip Offset", Length, Constraints, Instance;
+    LimitOffset, "Limit Offset", Length, Constraints, Instance;
+    Number, "Number", Text, IdentityData, Instance;
+    Department, "Department", Text, IdentityData, Instance;
+    Occupancy, "Occupancy", Text, IdentityData, Instance;
     Perimeter, "Perimeter", Length, Dimensions, Instance;
     Thickness, "Thickness", Length, Construction, Type;
     Width, "Width", Length, Construction, Type;
