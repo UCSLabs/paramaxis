@@ -494,3 +494,22 @@ fn sites_paths_and_clashes() {
     assert_eq!(overview["sharing"], Json::Null);
     assert_eq!(overview["elements"]["Topography"], 1);
 }
+
+#[test]
+fn flows_are_reported() {
+    let mut server = opened();
+    edit(
+        &mut server,
+        json!([
+            {"op": "load_family", "name": "Ceiling Diffuser", "as": "diffuser"},
+            {"op": "place_components", "type": "$diffuser", "level": "L1", "offset": 2600, "at": [[5000, 0]]},
+            {"op": "create_runs", "kind": "Duct", "level": "L1", "system": "Supply Air", "points": [[0, 0], [5000, 0]]},
+        ]),
+    )
+    .unwrap();
+    let found = call(&mut server, "get_flows", json!({})).unwrap();
+    let system = &found["systems"][0];
+    assert_eq!(system["problem"], Json::Null, "{found}");
+    assert_eq!(system["flow"], 60);
+    assert!(system["pressure_lost_pa"].as_f64().unwrap() > 0.0);
+}

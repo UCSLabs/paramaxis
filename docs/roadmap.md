@@ -36,6 +36,23 @@ tested and committed before the next begins. Section numbers refer to the spec.
 28. Building services (9.5)
 29. Ground, property lines and site components; clash and services checks, and paths
     of travel; worksharing through a central file (9.8–9.10)
+30. Services calculations: flow added up along systems, pressure lost, panel schedules
+    (9.5, 9.8)
+
+## Next
+
+The slices above cover a working part of each section. These fill the larger gaps.
+
+31. Ground dug out by floors, foundations and basements; masses and model by face (9.9)
+32. Room heating and cooling loads (9.8)
+33. Structural loads, load cases and an analytical model (9.8)
+34. Linked projects, Copy/Monitor and coordination review (9.10)
+35. Array, scale, pin, slanted walls and the other missing Modify tools (10.6)
+36. Schedules: calculated values, conditional formatting and export
+37. Annotation: angles, radii, spot heights, detail lines, regions and keynotes
+38. Worksharing: hiding worksets, borrowing elements and backups (9.10)
+
+Cloud features are excluded, as in the spec (21).
 
 ## Known gaps in finished slices
 
@@ -133,14 +150,19 @@ tested and committed before the next begins. Section numbers refer to the spec.
 - Beam systems fill a picked bay and stay as they were if its beams move. They and trusses
   are each a single element, and slab edges and foundation slabs have no types of their own.
 - Structural members imported from IFC become blocks, not editable members.
-- Building services are sized by hand: flow is typed on each run, giving a velocity, but
-  flows are not added up along a system and nothing is sized or checked for pressure.
+- Flow and pressure are worked out for branching systems with one thing driving them, not
+  for rings, and nothing is sized automatically. Friction is by Haaland's formula, taking
+  flow between smooth and turbulent as turbulent. Fittings use a few typical coefficients,
+  not tables. The height that water is raised, gas, and drainage are left out. Flows are put
+  on runs only when asked, and the method has been checked by hand and against published
+  friction factors, not against other software.
 - Fittings are drawn as simple boxes and drums that belong to the runs they join. They are
   not elements, so they cannot be picked, scheduled or changed, and there are no routing
   preferences, valves, dampers, insulation, flexible or placeholder runs, parallel runs or
   fabrication parts. Equipment has no connectors: a run is joined to whatever it reaches.
 - Circuits have a panel, a number, devices and a rating, with currents taken at 230 V single
-  phase. There are no panel schedules, phases, wire sizes or switching. Wires are straight
+  phase. Panel schedules are a list
+  and a report, not views for sheets. There are no phases, wire sizes or switching. Wires are straight
   lines in plans, from each device to the nearest.
 - The systems are a fixed set in the app, though the core can add more. Systems are not
   zoned, and there are no spaces, loads or system browser.
@@ -152,7 +174,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
   drawn.
 - Of the analysis tools there are clash checks, checks of runs and circuits, and paths of
   travel. There is no structural analytical model or loads, no spaces, zones, heating and
-  cooling loads or energy model, and no pressure-loss reports or panel schedules.
+  cooling loads or energy model.
 - Clash checks treat sloping things as short level steps and round things as the polygons
   or slices they are drawn with, so a near miss can be reported or a graze overlooked.
   Walls, beams and runs are not checked against their own kind, as they are meant to join.

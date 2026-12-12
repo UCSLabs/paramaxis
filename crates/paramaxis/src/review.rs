@@ -7,7 +7,7 @@ use iced::widget::{
     text_input,
 };
 use iced::{Center, Element, Fill, Theme};
-use paramaxis_core::{Category, Clash, Document, ElementId, Fault};
+use paramaxis_core::{Branches, Category, Clash, Document, ElementId, Fault};
 
 const TEXT_SIZE: f32 = 12.0;
 
@@ -15,6 +15,9 @@ const TEXT_SIZE: f32 = 12.0;
 pub enum Page {
     Clashes,
     Faults,
+    /// Flow and pressure in each system.
+    Flows,
+    Panels,
     Worksets,
     /// A property line from its sides.
     Bearings,
@@ -29,6 +32,7 @@ pub struct Review {
     /// `None` until it has been looked for.
     pub clashes: Option<Vec<Clash>>,
     pub faults: Vec<Fault>,
+    pub flows: Vec<Branches>,
     /// What goes in the log with the next synchronising.
     pub comment: String,
     pub user: String,
@@ -42,6 +46,10 @@ pub enum Message {
     Look,
     Show(Vec<ElementId>),
     Export,
+    ExportFlows,
+    ExportPanels,
+    /// Writes the flows found on the runs.
+    SetFlows,
     Comment(String),
     User(String),
     Workset(String),
@@ -98,41 +106,207 @@ fn grouped<'a>(
     groups
 }
 
+fn safe(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// The start of a page for a browser.
+fn page(heading: &str) -> String {
+    let heading = safe(heading);
+    format!(
+        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <title>{heading}</title><style>body{{font:14px sans-serif;margin:2em}}\
+         td,th{{border:1px solid #ccc;padding:4px 8px;text-align:left}}\
+         table{{border-collapse:collapse}}</style></head><body>\n<h1>{heading}</h1>\n"
+    )
+}
+
+fn table(headings: &[&str], rows: impl Iterator<Item = Vec<String>>) -> String {
+    let headings = headings.iter().map(|h| format!("<th>{h}</th>"));
+    let mut table = format!("<table><tr>{}</tr>\n", headings.collect::<String>());
+    for row in rows {
+        let cells = row.iter().map(|c| format!("<td>{}</td>", safe(c)));
+        table += &format!("<tr>{}</tr>\n", cells.collect::<String>());
+    }
+    table + "</table>\n"
+}
+
 /// The clashes as a page for a browser.
 pub fn report(doc: &Document, project: &str, when: &str, clashes: &[Clash]) -> String {
-    let safe = |s: &str| {
-        s.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-    };
-    let mut page = format!(
-        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>Clashes</title>\
-         <style>body{{font:14px sans-serif;margin:2em}}td,th{{border:1px solid #ccc;\
-         padding:4px 8px;text-align:left}}table{{border-collapse:collapse}}</style></head><body>\n\
-         <h1>Clashes in {}</h1>\n<p>{} found, {}.</p>\n",
-        safe(project),
-        clashes.len(),
-        safe(when),
-    );
+    let mut out = page(&format!("Clashes in {project}"));
+    out += &format!("<p>{} found, {}.</p>\n", clashes.len(), safe(when));
     for ([a, b], clashes) in grouped(doc, clashes) {
-        page += &format!(
-            "<h2>{a} and {b}</h2>\n<table><tr><th>First</th><th>Second</th><th>x (mm)</th>\
-             <th>y (mm)</th><th>Elevation (mm)</th><th>Overlap (m³)</th></tr>\n"
+        out += &format!("<h2>{a} and {b}</h2>\n");
+        let rows = clashes.into_iter().map(|clash| {
+            let [first, second] = clash.pair.map(|id| title(doc, id));
+            vec![
+                first,
+                second,
+                format!("{:.0}", clash.at.x),
+                format!("{:.0}", clash.at.y),
+                format!("{:.0}", clash.elevation),
+                format!("{:.4}", clash.volume / 1e9),
+            ]
+        });
+        out += &table(
+            &[
+                "First",
+                "Second",
+                "x (mm)",
+                "y (mm)",
+                "Elevation (mm)",
+                "Overlap (m³)",
+            ],
+            rows,
         );
-        for clash in clashes {
-            let [first, second] = clash.pair.map(|id| safe(&title(doc, id)));
-            page += &format!(
-                "<tr><td>{first}</td><td>{second}</td><td>{:.0}</td><td>{:.0}</td>\
-                 <td>{:.0}</td><td>{:.4}</td></tr>\n",
-                clash.at.x,
-                clash.at.y,
-                clash.elevation,
-                clash.volume / 1e9
+    }
+    out + "</body></html>\n"
+}
+
+/// What a set of runs is called: its system, and what drives it.
+fn branches_title(doc: &Document, branches: &Branches) -> String {
+    let system = doc.name(branches.system).unwrap_or_default();
+    match branches.source {
+        Some(source) => format!("{system} from {}", title(doc, source)),
+        None => format!("{system}, {} runs", branches.runs.len()),
+    }
+}
+
+/// Flow and pressure, with every section on the way to the worst place.
+pub fn flow_report(doc: &Document, project: &str, when: &str, flows: &[Branches]) -> String {
+    let mut out = page(&format!("Flow and pressure in {project}"));
+    out += &format!(
+        "<p>{}. Friction is by the Darcy-Weisbach formula, and fittings by typical \
+         coefficients. The height that water is raised is not included, nor is the \
+         pressure that equipment needs unless it has a Pressure Drop.</p>\n",
+        safe(when)
+    );
+    for branches in flows {
+        out += &format!("<h2>{}</h2>\n", safe(&branches_title(doc, branches)));
+        if let Some(problem) = branches.problem {
+            out += &format!("<p>Not worked out: {problem}.</p>\n");
+            continue;
+        }
+        out += &format!(
+            "<p>{:.2} L/s in all, losing {:.1} Pa on the way to the worst place.</p>\n",
+            branches.flow(),
+            branches.loss()
+        );
+        let rows = branches.terminals.iter().map(|t| {
+            vec![
+                title(doc, t.element),
+                format!("{:.2}", t.flow),
+                format!("{:.1}", t.loss),
+            ]
+        });
+        out += &table(&["Terminal", "Flow (L/s)", "Pressure lost (Pa)"], rows);
+        if let Some(worst) = branches.terminals.first() {
+            out += "<h3>The way to the worst</h3>\n";
+            let rows = branches.way_to(worst).into_iter().map(|i| {
+                let s = &branches.sections[i];
+                vec![
+                    title(doc, s.run),
+                    format!("{:.2}", s.length / 1000.0),
+                    format!("{:.2}", s.flow),
+                    format!("{:.2}", s.velocity),
+                    format!("{:.1}", s.friction),
+                    format!("{:.1}", s.fitting),
+                ]
+            });
+            out += &table(
+                &[
+                    "Run",
+                    "Length (m)",
+                    "Flow (L/s)",
+                    "Velocity (m/s)",
+                    "Friction (Pa)",
+                    "Fittings (Pa)",
+                ],
+                rows,
             );
         }
-        page += "</table>\n";
     }
-    page + "</body></html>\n"
+    out + "</body></html>\n"
+}
+
+/// What each panel feeds, as a page for a browser.
+pub fn panel_report(doc: &Document, project: &str, when: &str) -> String {
+    let mut out = page(&format!("Panel schedules for {project}"));
+    out += &format!(
+        "<p>{}. Currents are at 230 V, single phase.</p>\n",
+        safe(when)
+    );
+    for (panel, rows) in doc.panels() {
+        out += &format!("<h2>{}</h2>\n", safe(&title(doc, panel)));
+        let total: f64 = rows.iter().map(|r| r.load).sum();
+        let rows = rows.iter().map(|r| {
+            vec![
+                r.number.to_string(),
+                r.feeds.clone(),
+                format!("{:.0}", r.load),
+                format!("{:.1}", r.amps),
+                format!("{:.0}", r.rating),
+            ]
+        });
+        out += &table(
+            &["Circuit", "Feeds", "Load (VA)", "Current (A)", "Rating (A)"],
+            rows,
+        );
+        out += &format!("<p>{total:.0} VA in all, {:.1} A.</p>\n", total / 230.0);
+    }
+    out + "</body></html>\n"
+}
+
+/// Text in a column of a given share of the width.
+fn cell<'a>(shown: String, share: u16) -> Element<'a, Message> {
+    text(shown)
+        .size(TEXT_SIZE)
+        .width(iced::FillPortion(share))
+        .into()
+}
+
+fn panels<'a>(doc: &Document) -> Element<'a, Message> {
+    let panels = doc.panels();
+    let none = panels.is_empty();
+    let mut rows = column![].spacing(4);
+    for (panel, circuits) in panels {
+        let load: f64 = circuits.iter().map(|c| c.load).sum();
+        let heading = format!("{}: {load:.0} VA, {:.1} A", title(doc, panel), load / 230.0);
+        rows = rows.push(text(heading).size(13).style(text::primary));
+        for c in circuits {
+            rows = rows.push(
+                row![
+                    cell(format!("Circuit {}", c.number), 2),
+                    cell(c.feeds, 6),
+                    cell(format!("{:.0} VA", c.load), 2),
+                    cell(format!("{:.1} of {:.0} A", c.amps, c.rating), 2),
+                ]
+                .spacing(8),
+            );
+        }
+    }
+    let summary = match none {
+        true => {
+            "There are no circuits yet. Select a distribution board with devices, and press \
+                 Circuit under SERVICES."
+        }
+        false => "Currents are at 230 V, single phase.",
+    };
+    column![
+        text("Panel Schedules").size(16),
+        text(summary).size(TEXT_SIZE),
+        rule::horizontal(1),
+        scrollable(rows.width(Fill).padding([0, 14])).height(Fill),
+        row![
+            action("Save report…", (!none).then_some(Message::ExportPanels)),
+            space().width(Fill),
+            action("Done", Some(Message::Close)),
+        ],
+    ]
+    .spacing(10)
+    .into()
 }
 
 impl Review {
@@ -158,6 +332,7 @@ impl Review {
             sides: [structure.into(), services.into()],
             clashes: None,
             faults: vec![],
+            flows: vec![],
             comment: String::new(),
             user: user.into_iter().flatten().next().unwrap_or_default(),
             workset: String::new(),
@@ -169,6 +344,8 @@ impl Review {
         let contents = match self.page? {
             Page::Clashes => self.clashes(doc),
             Page::Faults => self.faults(doc),
+            Page::Flows => self.flows(doc),
+            Page::Panels => panels(doc),
             Page::Worksets => self.worksets(doc, selected),
             Page::Bearings => self.bearings(),
         };
@@ -294,6 +471,74 @@ impl Review {
             rule::horizontal(1),
             scrollable(column(rows).spacing(4).padding([0, 14])).height(Fill),
             row![space().width(Fill), action("Done", Some(Message::Close))],
+        ]
+        .spacing(10)
+        .into()
+    }
+
+    fn flows<'a>(&'a self, doc: &'a Document) -> Element<'a, Message> {
+        let mut rows = column![].spacing(4);
+        let mut left = SHOWN;
+        for branches in &self.flows {
+            let heading = branches_title(doc, branches);
+            rows = rows.push(text(heading).size(13).style(text::primary));
+            if let Some(problem) = branches.problem {
+                let runs = branches.runs.iter().copied().collect();
+                rows = rows.push(
+                    row![
+                        text(format!("Not worked out: {problem}."))
+                            .size(TEXT_SIZE)
+                            .width(Fill),
+                        action("Show", Some(Message::Show(runs))),
+                    ]
+                    .spacing(8)
+                    .align_y(Center),
+                );
+                continue;
+            }
+            let summary = format!(
+                "{:.2} L/s in all, losing {:.1} Pa on the way to the worst place.",
+                branches.flow(),
+                branches.loss()
+            );
+            rows = rows.push(text(summary).size(TEXT_SIZE));
+            for t in branches.terminals.iter().take(left) {
+                left -= 1;
+                let mut way: Vec<_> = branches.way_to(t).into_iter().collect();
+                way.dedup_by_key(|s| branches.sections[*s].run);
+                let mut ids: Vec<_> = way.iter().map(|s| branches.sections[*s].run).collect();
+                ids.insert(0, t.element);
+                rows = rows.push(
+                    row![
+                        cell(title(doc, t.element), 6),
+                        cell(format!("{:.2} L/s", t.flow), 2),
+                        cell(format!("{:.1} Pa", t.loss), 2),
+                        action("Show the way", Some(Message::Show(ids))),
+                    ]
+                    .spacing(8)
+                    .align_y(Center),
+                );
+            }
+        }
+        let summary = match self.flows.is_empty() {
+            true => "There are no ducts or pressurised pipes yet.",
+            false => {
+                "Equipment with a Flow takes that much; equipment without one drives its system."
+            }
+        };
+        let any = self.flows.iter().any(|b| !b.sections.is_empty());
+        column![
+            text("Flow and Pressure").size(16),
+            text(summary).size(TEXT_SIZE),
+            rule::horizontal(1),
+            scrollable(rows.width(Fill).padding([0, 14])).height(Fill),
+            row![
+                action("Save report…", any.then_some(Message::ExportFlows)),
+                action("Put flows on runs", any.then_some(Message::SetFlows)),
+                space().width(Fill),
+                action("Done", Some(Message::Close)),
+            ]
+            .spacing(6),
         ]
         .spacing(10)
         .into()

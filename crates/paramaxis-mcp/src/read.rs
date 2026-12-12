@@ -141,6 +141,33 @@ pub fn check(project: &mut Project, args: &Args<'_>) -> Outcome {
     Ok(Json::Object(out))
 }
 
+/// Flow and pressure along each system of ducts and pipes.
+pub fn flows(project: &mut Project) -> Outcome {
+    let doc = &project.doc;
+    let all = doc.flows(&project.model);
+    let all = all.iter().map(|b| {
+        let terminals = b.terminals.iter().map(|t| {
+            json!({"id": t.element.number(), "flow": tidy(t.flow), "pressure_lost_pa": tidy(t.loss)})
+        });
+        let sections = b.sections.iter().map(|s| {
+            json!({"run": s.run.number(), "length": tidy(s.length), "flow": tidy(s.flow),
+                   "velocity": tidy(s.velocity), "friction_pa": tidy(s.friction),
+                   "fitting_pa": tidy(s.fitting)})
+        });
+        json!({
+            "system": doc.name(b.system).unwrap_or_default(),
+            "driven_by": b.source.map(ElementId::number),
+            "problem": b.problem,
+            "runs": b.runs.iter().map(|r| r.number()).collect::<Vec<_>>(),
+            "flow": tidy(b.flow()),
+            "pressure_lost_pa": tidy(b.loss()),
+            "terminals": terminals.collect::<Vec<_>>(),
+            "sections": sections.collect::<Vec<_>>(),
+        })
+    });
+    Ok(json!({"systems": all.collect::<Vec<_>>()}))
+}
+
 /// What something is, and roughly where.
 fn brief(doc: &Document, id: ElementId, category: Category) -> Json {
     let mut out = Map::new();

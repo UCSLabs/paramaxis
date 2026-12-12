@@ -17,6 +17,14 @@
    "default": {
     "Length": 600.0
    }
+  },
+  {
+   "name": "Flow",
+   "kind": "Number",
+   "default": {
+    "Number": 0.03
+   },
+   "per_instance": true
   }
  ],
  "solids": [

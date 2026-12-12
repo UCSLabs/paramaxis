@@ -83,6 +83,10 @@ fn outcome(merge: &Merge) -> String {
     }
 }
 
+fn save_page(name: String, page: String) -> Task<AppMessage> {
+    sheet::save(name, "Web page", "html", page.into_bytes()).map(AppMessage::Exported)
+}
+
 impl App {
     pub fn update_review(&mut self, message: Message) -> Task<AppMessage> {
         self.notice = None;
@@ -103,13 +107,30 @@ impl App {
                 let found = self.review.clashes.as_deref().unwrap_or_default();
                 let (name, when) = (self.files.name(), timestamp(SystemTime::now()));
                 let page = review::report(&self.doc, &name, &when, found);
-                return sheet::save(
-                    format!("{name} clashes"),
-                    "Web page",
-                    "html",
-                    page.into_bytes(),
-                )
-                .map(AppMessage::Exported);
+                return save_page(format!("{name} clashes"), page);
+            }
+            Message::ExportFlows => {
+                let (name, when) = (self.files.name(), timestamp(SystemTime::now()));
+                let page = review::flow_report(&self.doc, &name, &when, &self.review.flows);
+                return save_page(format!("{name} flow and pressure"), page);
+            }
+            Message::ExportPanels => {
+                let (name, when) = (self.files.name(), timestamp(SystemTime::now()));
+                let page = review::panel_report(&self.doc, &name, &when);
+                return save_page(format!("{name} panel schedules"), page);
+            }
+            Message::SetFlows => {
+                let flows = std::mem::take(&mut self.review.flows);
+                let mut changed = 0;
+                self.change("Flows", |t| {
+                    changed = t.set_flows(&flows)?;
+                    Ok(())
+                });
+                self.review.flows = flows;
+                if self.notice.is_none() {
+                    self.review.page = None;
+                    self.notice = Some(format!("Changed the flow of {changed} runs."));
+                }
             }
             Message::Comment(typed) => self.review.comment = typed,
             Message::User(typed) => self.review.user = typed,
@@ -172,9 +193,10 @@ impl App {
         self.apply_drafts();
         match page {
             Page::Faults => self.review.faults = self.doc.faults(&self.model),
+            Page::Flows => self.review.flows = self.doc.flows(&self.model),
             // What was found may not be there any more.
             Page::Clashes => self.review.clashes = None,
-            Page::Worksets | Page::Bearings => {}
+            Page::Panels | Page::Worksets | Page::Bearings => {}
         }
         self.review.page = Some(page);
     }

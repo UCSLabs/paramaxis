@@ -184,6 +184,7 @@ impl Server {
             "list_types" => read::types(self.project()?, &args),
             "get_schedule" => read::schedule(self.project()?, &args),
             "check_model" => read::check(self.project()?, &args),
+            "get_flows" => read::flows(self.project()?),
             "edit" => edit::edit(self.project()?, &args),
             "undo" | "redo" => {
                 let count = args.number_or("count", 1.0)?;
@@ -427,6 +428,15 @@ fn tools() -> Vec<Json> {
                                 "description": "Categories, such as Ducts."},
                 "limit": count("How many of each to list. 100 if left out."),
             }),
+            &[],
+        ),
+        tool(
+            "get_flows",
+            "Flow in litres a second and pressure lost in pascals along each system of ducts \
+             and pressurised pipes. Equipment with a Flow parameter takes that much; equipment \
+             without one drives the system. Says what is wrong where it cannot be worked out.",
+            true,
+            json!({}),
             &[],
         ),
         tool(

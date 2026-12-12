@@ -272,3 +272,131 @@ fn circuits_add_up_and_follow_their_devices() {
     let text = p.doc.to_file();
     assert_eq!(Document::from_file(&text).unwrap().to_file(), text);
 }
+
+/// A unit feeding a main with a diffuser on a branch and another at its end.
+fn ventilation(p: &mut Project) -> [ElementId; 6] {
+    let unit = place(p, "Air Handling Unit", 0.0, 0.0, 0.0);
+    let size = [400.0, 200.0];
+    let main = duct(p, [(1200.0, 0.0, 800.0), (9200.0, 0.0, 800.0)], size);
+    let branch = duct(p, [(5200.0, 0.0, 800.0), (5200.0, 3000.0, 800.0)], size);
+    let end = duct(p, [(9200.0, 0.0, 800.0), (9200.0, 4000.0, 800.0)], size);
+    let near = place(p, "Ceiling Diffuser", 5200.0, 3000.0, 700.0);
+    let far = place(p, "Ceiling Diffuser", 9200.0, 4000.0, 700.0);
+    [unit, main, branch, end, near, far]
+}
+
+fn set_flow(p: &mut Project, id: ElementId, flow: f64) {
+    let parameters = p.doc.parameters(id).unwrap();
+    let parameter = parameters.into_iter().find(|q| q.name == "Flow").unwrap();
+    p.set(id, parameter.id, Value::Number(flow)).unwrap();
+}
+
+#[test]
+fn flow_adds_up_towards_the_plant() {
+    let mut p = project();
+    let [unit, main, branch, end, near, far] = ventilation(&mut p);
+    set_flow(&mut p, near, 200.0);
+    set_flow(&mut p, far, 300.0);
+    let model = BuildingModel::new(&p.doc);
+    let flows = p.doc.flows(&model);
+    let [found] = &flows[..] else {
+        panic!("{flows:?}");
+    };
+    assert_eq!((found.problem, found.source), (None, Some(unit)));
+    assert_eq!(found.flow(), 500.0);
+    let of = |run| -> Vec<f64> {
+        let sections = found.sections.iter().filter(|s| s.run == run);
+        sections.map(|s| s.flow).collect()
+    };
+    assert_eq!(of(main), [500.0, 300.0]);
+    assert_eq!((of(branch), of(end)), (vec![200.0], vec![300.0]));
+    // Half a cubic metre a second through 0.08 m², as by hand: 6.25 m/s, with a
+    // dynamic pressure of 23.4 Pa, over 4 m of 267 mm hydraulic diameter at a
+    // friction factor of 0.0185.
+    let first = &found.sections[0];
+    assert!((first.velocity - 6.25).abs() < 1e-9);
+    assert!((first.friction - 6.5).abs() < 0.3, "{}", first.friction);
+    assert_eq!((first.fitting, first.length), (0.0, 4000.0));
+    // The worst is the furthest, and what is lost on the way adds up to it.
+    let worst = &found.terminals[0];
+    assert_eq!(worst.element, far);
+    let way = found.way_to(worst);
+    assert_eq!(way.len(), 3);
+    let sum: f64 = way
+        .iter()
+        .map(|s| found.sections[*s].friction + found.sections[*s].fitting)
+        .sum();
+    assert!((sum - worst.loss).abs() < 1e-9 && worst.loss == found.loss());
+
+    let changed = p.doc.transact("Flows", |t| t.set_flows(&flows)).unwrap();
+    assert_eq!(changed, 3);
+    assert_eq!(number(&p, main, BuiltIn::Flow), 500.0);
+    assert_eq!(number(&p, main, BuiltIn::Velocity), 6.25);
+    let again = p.doc.transact("Flows", |t| t.set_flows(&flows)).unwrap();
+    assert_eq!(again, 0);
+}
+
+#[test]
+fn systems_that_make_no_sense_say_why() {
+    let mut p = project();
+    let problem = |p: &Project| {
+        let flows = p.doc.flows(&BuildingModel::new(&p.doc));
+        assert!(
+            flows
+                .iter()
+                .all(|f| f.problem.is_none() || f.sections.is_empty())
+        );
+        flows.into_iter().next().unwrap().problem
+    };
+    let [unit, .., near, far] = ventilation(&mut p);
+    assert_eq!(problem(&p), None);
+    // Joining the far ends makes a ring.
+    let link = duct(
+        &mut p,
+        [(9200.0, 2000.0, 800.0), (5200.0, 2000.0, 800.0)],
+        [400.0, 200.0],
+    );
+    assert_eq!(problem(&p), Some("it goes round in a loop"));
+    p.doc.transact("Delete", |t| t.delete(link)).unwrap();
+    // An open end will do for plant that is not drawn yet.
+    p.doc.transact("Delete", |t| t.delete(unit)).unwrap();
+    assert_eq!(problem(&p), None);
+    let other = place(&mut p, "Air Handling Unit", 0.0, 0.0, 0.0);
+    place(&mut p, "Air Handling Unit", 9200.0, 4600.0, 0.0);
+    assert_eq!(problem(&p), Some("more than one thing drives it"));
+    for id in [near, far, other] {
+        p.doc.transact("Delete", |t| t.delete(id)).unwrap();
+    }
+    assert_eq!(problem(&p), Some("nothing on it takes any flow"));
+    // Drains run by themselves.
+    let mut p = project();
+    let ends = [(0.0, 0.0, 100.0), (4000.0, 0.0, 0.0)];
+    run(
+        &mut p,
+        Category::Pipes,
+        SystemClass::Drainage,
+        ends,
+        [110.0; 2],
+    );
+    assert!(p.doc.flows(&BuildingModel::new(&p.doc)).is_empty());
+}
+
+#[test]
+fn panels_list_what_they_feed() {
+    let mut p = project();
+    let board = place(&mut p, "Distribution Board", 0.0, 0.0, 0.0);
+    let devices: BTreeSet<_> = ["Downlight", "Downlight", "Socket Outlet"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| place(&mut p, name, 1000.0 * (i as f64 + 1.0), 0.0, 0.0))
+        .collect();
+    p.doc
+        .transact("Circuit", |t| t.create_circuit(board, &devices, 6.0))
+        .unwrap();
+    let panels = p.doc.panels();
+    assert_eq!(panels.len(), 1);
+    let row = &panels[0].1[0];
+    assert_eq!((panels[0].0, row.number, row.load), (board, 1, 224.0));
+    assert_eq!(row.feeds, "2 × Downlight, Socket Outlet");
+    assert!((row.amps - 224.0 / 230.0).abs() < 1e-9);
+}

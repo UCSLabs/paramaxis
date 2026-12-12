@@ -224,12 +224,12 @@ pub struct Fitting {
     pub runs: Vec<ElementId>,
 }
 
-type Spot = [f64; 3];
+pub(crate) type Spot = [f64; 3];
 
 /// Ends closer than this are joined.
 const JOINED: f64 = 5.0;
 
-fn away(a: Spot, b: Spot) -> f64 {
+pub(crate) fn away(a: Spot, b: Spot) -> f64 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
 }
 
@@ -313,11 +313,12 @@ impl Run {
 
 /// Runs by where their ends are, for finding what meets.
 pub(crate) struct Network {
-    spots: BTreeMap<ElementId, [Spot; 2]>,
+    pub spots: BTreeMap<ElementId, [Spot; 2]>,
     ends: BTreeMap<[i64; 3], Vec<(ElementId, usize)>>,
     /// Runs by the squares of the plan that they pass through or near.
     lanes: BTreeMap<[i64; 2], BTreeSet<ElementId>>,
-    kinds: BTreeMap<ElementId, (RunKind, ElementId)>,
+    /// The kind and the system of each.
+    pub kinds: BTreeMap<ElementId, (RunKind, ElementId)>,
 }
 
 impl Network {
@@ -395,7 +396,7 @@ impl Network {
     }
 
     /// Everything that meets at an end of a run, itself included.
-    fn meeting(&self, id: ElementId, end: usize) -> (Vec<(ElementId, usize)>, Vec<ElementId>) {
+    pub fn meeting(&self, id: ElementId, end: usize) -> (Vec<(ElementId, usize)>, Vec<ElementId>) {
         let spot = self.spots[&id][end];
         let ends = self.at(spot).into_iter();
         let ends = ends.filter(|(other, _)| *other == id || self.alike(id, *other));
@@ -658,7 +659,7 @@ impl Document {
     }
 
     /// Whether a component reaches a place, as far as joining to it goes.
-    fn touches(shape: &ComponentShape, [x, y, z]: Spot) -> bool {
+    pub(crate) fn touches(shape: &ComponentShape, [x, y, z]: Spot) -> bool {
         const REACH: f64 = 100.0;
         shape.prisms.iter().any(|p| {
             let (low, high) = p.extent();

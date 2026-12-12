@@ -3501,6 +3501,8 @@ impl App {
                     vec![
                         open("Clashes…", review::Page::Clashes),
                         open("Services…", review::Page::Faults),
+                        open("Flow and pressure…", review::Page::Flows),
+                        open("Panels…", review::Page::Panels),
                         tool("Path of travel", walking, Some(Message::Run(walk))).into(),
                     ]
                 }
@@ -5347,6 +5349,48 @@ mod tests {
         ui.act(|s| drop(s.click("Services…").unwrap()));
         assert_eq!(ui.0.review.faults.len(), 1);
         ui.named(key::Named::Escape);
+        assert!(ui.0.review.page.is_none());
+    }
+
+    #[test]
+    fn flow_is_worked_out_and_put_on_runs() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let level = ui.0.doc.levels()[0];
+        let at = paramaxis_core::Point2::new;
+        ui.0.change("Air", |t| {
+            for (name, x, z) in [
+                ("Air Handling Unit", 0.0, 0.0),
+                ("Ceiling Diffuser", 6000.0, 700.0),
+            ] {
+                let entry = library::LIBRARY.iter().find(|e| e.name == name).unwrap();
+                let family = t.load_family_file(entry.file)?;
+                let kind = t.types_of(family)[0];
+                t.place_component(kind, level, z, at(x, 0.0))?;
+            }
+            let kind = t.types_in(Category::Ducts)[0];
+            let system = t.systems_for(RunKind::Duct)[0];
+            let ends = [(at(1200.0, 0.0), 800.0), (at(6000.0, 0.0), 800.0)];
+            t.create_run(kind, level, system, ends, [200.0, 200.0])
+        });
+        ui.act(|s| drop(s.click("CHECK").unwrap()));
+        ui.act(|s| drop(s.click("Flow and pressure…").unwrap()));
+        let flows = ui.0.review.flows.clone();
+        assert_eq!((flows.len(), flows[0].problem), (1, None));
+        let page = review::flow_report(&ui.0.doc, "Hall", "now", &flows);
+        assert!(
+            page.contains("Supply Air from") && page.contains("60.00 L/s"),
+            "{page}"
+        );
+        ui.act(|s| drop(s.click("Put flows on runs").unwrap()));
+        assert!(ui.0.status().contains("1 runs"), "{}", ui.0.status());
+        let duct = ui.0.doc.instances_of(ui.0.doc.types_in(Category::Ducts)[0])[0];
+        let velocity = ui.0.doc.parameter(duct, BuiltIn::Velocity).unwrap();
+        assert_eq!(velocity.value, Some(Value::Number(1.5)));
+        ui.act(|s| drop(s.click("Flow and pressure…").unwrap()));
+        ui.act(|s| drop(s.click("Show the way").unwrap()));
+        assert_eq!(ui.selected(), 2);
+        ui.act(|s| drop(s.click("Panels…").unwrap()));
+        ui.act(|s| drop(s.click("Done").unwrap()));
         assert!(ui.0.review.page.is_none());
     }
 
