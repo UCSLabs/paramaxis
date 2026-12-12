@@ -10,17 +10,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{Grid, Record, Section, Shape};
 use crate::parameter::Binding;
-use crate::slab::check_loops;
 use crate::transaction::{check_line, check_name, check_points, is_stored};
 use crate::{
-    Category, DataType, Document, ElementId, Error, FamilyKind, ParameterId, Result, TopConstraint,
+    Boundary, Category, DataType, Document, ElementId, Error, FamilyKind, ParameterId, Result,
+    TopConstraint,
 };
 
 /// Raised whenever the layout of the file changes.
 ///
-/// 2 added doors and windows, 3 floors, roofs and ceilings, and 4 grids and
-/// sections. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 4;
+/// 2 added doors and windows, 3 floors, roofs and ceilings, 4 grids and
+/// sections, and 5 sloping roofs and walls attached to them. Earlier files open
+/// as they are.
+pub const FORMAT_VERSION: u32 = 5;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -215,6 +216,9 @@ impl Document {
                             if let TopConstraint::Level { level, .. } = wall.top {
                                 self.level(level)?;
                             }
+                            if let Some(roof) = wall.attached {
+                                self.slab(roof)?;
+                            }
                             kind.family == self.wall_family
                         }
                         Shape::Component(c) => {
@@ -235,7 +239,11 @@ impl Document {
                                 && self.category(i.type_id)? == Category::Sections
                         }
                         Shape::Slab(slab) => {
-                            check_loops(&slab.loops)?;
+                            let boundary = Boundary {
+                                loops: slab.loops.clone(),
+                                slopes: slab.slopes.clone(),
+                            };
+                            boundary.check(self.category(i.type_id)?)?;
                             self.level(slab.level)?;
                             kind.structure.is_some() && kind.family != self.wall_family
                         }

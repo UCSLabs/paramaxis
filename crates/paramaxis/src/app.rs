@@ -504,6 +504,22 @@ impl App {
                 sketch.settings.offset = offset.unwrap_or(sketch.settings.offset);
                 self.texts.insert(tool_options::Field::SlabOffset, typed);
             }
+            M::Slopes(on) => {
+                let angle = sketch.settings.slope.unwrap_or(30f64.to_radians());
+                sketch.set_slope(on.then_some(angle));
+                self.texts.remove(&tool_options::Field::Slope);
+            }
+            M::Slope(typed) => {
+                if let Some(angle) = tool_options::angle_of(&typed) {
+                    sketch.set_slope(Some(angle));
+                }
+                self.texts.insert(tool_options::Field::Slope, typed);
+            }
+            M::Overhang(typed) => {
+                let overhang = tool_options::length_of(&typed);
+                sketch.settings.overhang = overhang.unwrap_or(sketch.settings.overhang);
+                self.texts.insert(tool_options::Field::Overhang, typed);
+            }
             M::Cancel => self.leave_sketch(),
             M::Finish => match sketch.finish(&mut self.doc) {
                 Ok(id) => {
@@ -571,14 +587,7 @@ impl App {
                 };
                 let saved = self.sketch_settings.get(&category);
                 let settings = saved.filter(|s| types.contains(&s.type_id)).cloned();
-                let settings = settings.unwrap_or(SketchSettings {
-                    type_id: usual,
-                    offset: if category == Category::Ceilings {
-                        2600.0
-                    } else {
-                        0.0
-                    },
-                });
+                let settings = settings.unwrap_or_else(|| SketchSettings::new(category, usual));
                 self.start_sketch(Sketch::new(category, settings));
             }
             Command::Opening(category) => {
@@ -908,6 +917,30 @@ impl App {
         }
     }
 
+    /// Attaches the selected walls to whatever is above each of them.
+    fn attach_tops(&mut self, on: bool) {
+        let over = |id: &ElementId| on.then(|| self.model.slab_over(*id)).flatten();
+        let walls: Vec<_> = self
+            .view
+            .selected
+            .iter()
+            .map(|id| (*id, over(id)))
+            .collect();
+        if on && walls.iter().all(|(_, to)| to.is_none()) {
+            self.notice = Some("There is no roof or floor above to attach to.".into());
+            return;
+        }
+        let name = if on { "Attach Top" } else { "Detach Top" };
+        self.change(name, |t| {
+            for (wall, to) in walls {
+                if !on || to.is_some() {
+                    t.attach_top(wall, to)?;
+                }
+            }
+            Ok(())
+        });
+    }
+
     /// Makes a copy of the type being edited, gives it to the selection, and
     /// edits that instead.
     fn duplicate_type(&mut self) {
@@ -968,6 +1001,10 @@ impl App {
                     }
                     self.start_sketch(sketch);
                 }
+            }
+            M::AttachTop(on) => {
+                self.apply_drafts();
+                self.attach_tops(on);
             }
             M::DuplicateType => {
                 self.apply_drafts();
@@ -2197,5 +2234,49 @@ mod tests {
         ui.centre_of("Grids (1)");
         ui.enter("Name", "B");
         assert_eq!(ui.0.doc.name(ui.0.doc.grids()[1].0), Ok("B"));
+    }
+
+    #[test]
+    fn a_gabled_roof_is_sketched_and_walls_rise_to_it() {
+        let (mut ui, corners) = room();
+        let [a, b] = corners;
+        ui.type_keys("rf");
+        ui.enter("SlabOffset", "3000");
+        ui.enter("Slope", "45");
+        pick_room(&mut ui, corners);
+        // The left and right become gables.
+        ui.act(|s| drop(s.click("Select lines").unwrap()));
+        let y = (a.y + b.y) / 2.0 + 20.0;
+        for x in [a.x - 12.0, b.x + 12.0] {
+            ui.click(Point::new(x, y));
+            ui.centre_of("Selected line");
+            ui.act(|s| drop(s.click("Roof slopes up from it").unwrap()));
+        }
+        ui.act(|s| drop(s.click("✓ Finish").unwrap()));
+        assert!(ui.0.tool.is_none(), "{}", ui.0.status());
+        let roof = *ui.0.view.selected.first().unwrap();
+        assert_eq!(ui.0.model.slabs()[&roof].faces.len(), 2);
+
+        let walls: BTreeSet<_> = ui.0.schedule.walls.iter().copied().collect();
+        ui.0.set_selection(walls.clone());
+        ui.act(|s| drop(s.click("Attach top").unwrap()));
+        let highest: Vec<_> = ui.0.model.walls().values().map(|w| w.highest()).collect();
+        let tallest = highest.iter().copied().fold(0.0, f64::max);
+        assert!(tallest > 4000.0, "{highest:?}");
+        assert_eq!(
+            highest
+                .iter()
+                .filter(|h| (**h - tallest).abs() < 1.0)
+                .count(),
+            2
+        );
+        ui.act(|s| drop(s.click("Detach top").unwrap()));
+        assert!(ui.0.model.walls().values().all(|w| w.highest() == 3000.0));
+
+        ui.0.select(Some(roof));
+        ui.named(key::Named::Delete);
+        ui.0.set_selection(walls);
+        ui.act(|s| drop(s.click("Attach top").unwrap()));
+        assert!(ui.0.status().contains("no roof"));
     }
 }

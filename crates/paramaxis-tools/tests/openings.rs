@@ -139,6 +139,12 @@ fn plans_divide_walls_and_pick_openings_first() {
             .copied()
     };
     assert_eq!((under(2500.0), under(500.0)), (Some(window), Some(p.wall)));
+    let beside = pick_all(&walls, &[], &[], Point2::new(2500.0, 130.0), 50.0);
+    assert_eq!(
+        beside,
+        [p.wall],
+        "just outside the window is still by the wall"
+    );
     let caught = |crossing| {
         let (a, b) = (Point2::new(1800.0, -200.0), Point2::new(3200.0, 200.0));
         elements_in(&walls, &[], &[], a, b, crossing)

@@ -27,6 +27,8 @@ pub enum Message {
     EditType(ElementId),
     DuplicateType,
     EditBoundary(ElementId),
+    /// Makes walls rise to the roof above them, or stops them.
+    AttachTop(bool),
     TypeNamed(String),
     /// Goes back to the elements.
     Done,
@@ -68,10 +70,15 @@ pub fn view<'a>(
     .push(
         shared(selected.iter().map(|id| doc.type_of(*id).ok())).map(|id| {
             let boundary = selected.len() == 1 && doc.slab_level(*first).is_ok();
+            let attached = selected.iter().map(|id| doc.attached_to(*id));
+            let walls = attached.clone().all(|a| a.is_ok());
+            let any = attached.flatten().any(|a| a.is_some());
             row![small_button("Edit type", Message::EditType(id))]
                 .push(
                     boundary.then(|| small_button("Edit boundary", Message::EditBoundary(*first))),
                 )
+                .push(walls.then(|| small_button("Attach top", Message::AttachTop(true))))
+                .push(any.then(|| small_button("Detach top", Message::AttachTop(false))))
                 .spacing(6)
         }),
     )

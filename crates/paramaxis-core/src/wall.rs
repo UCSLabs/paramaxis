@@ -250,6 +250,9 @@ pub(crate) struct Wall {
     pub top: TopConstraint,
     pub room_bounding: bool,
     pub structural: bool,
+    /// A roof that the top follows the underside of, where it passes beneath.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attached: Option<ElementId>,
 }
 
 impl Wall {

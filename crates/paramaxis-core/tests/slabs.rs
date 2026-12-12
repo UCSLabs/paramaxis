@@ -164,7 +164,7 @@ fn slabs_follow_levels_types_and_edits() {
     p.set(id, BuiltIn::Level, Value::Element(Some(l1))).unwrap();
     assert_eq!(span(&p), (-300.0, 0.0));
     p.doc
-        .transact("Edit", |t| t.set_slab_loops(id, wide))
+        .transact("Edit", |t| t.set_slab_boundary(id, wide))
         .unwrap();
     let shift = Transform::translation(0.0, 1000.0);
     p.doc

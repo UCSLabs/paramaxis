@@ -1,12 +1,53 @@
 //! Floors, ceilings and flat roofs: a boundary given some thickness.
 
 use crate::geometry::MIN_SIZE;
+use crate::roof::{RoofFace, SLOPES, roof_faces};
 use crate::{Category, ElementId, Error, Line2, Point2, Result};
 
 /// A closed outline. The last point joins back to the first.
 pub type Loop = Vec<Point2>;
 
-/// A floor, ceiling or flat roof as built.
+/// The outline of a floor, ceiling or roof, and for a roof how it slopes.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Boundary {
+    pub loops: Vec<Loop>,
+    /// The angle of each edge of each loop in radians, or `None` for a gable.
+    /// Empty if it is flat.
+    pub slopes: Vec<Vec<Option<f64>>>,
+}
+
+impl From<Vec<Loop>> for Boundary {
+    fn from(loops: Vec<Loop>) -> Self {
+        Self {
+            loops,
+            slopes: vec![],
+        }
+    }
+}
+
+impl Boundary {
+    pub(crate) fn check(&self, category: Category) -> Result<()> {
+        check_loops(&self.loops)?;
+        if self.slopes.is_empty() {
+            return Ok(());
+        }
+        let invalid = |why: &str| Err(Error::InvalidValue(why.into()));
+        if category != Category::Roofs {
+            return invalid("only roofs can slope");
+        }
+        let counts = |l: &[Vec<Option<f64>>]| l.iter().map(Vec::len).collect::<Vec<_>>();
+        if counts(&self.slopes) != self.loops.iter().map(Vec::len).collect::<Vec<_>>() {
+            return invalid("every edge of a sloping roof needs a slope or a gable");
+        }
+        let angles = self.slopes.iter().flatten().flatten();
+        if angles.clone().any(|a| !SLOPES.contains(&a.to_degrees())) {
+            return invalid("roofs slope between 1 and 80 degrees");
+        }
+        roof_faces(&self.loops, &self.slopes).map(|_| ())
+    }
+}
+
+/// A floor, ceiling or roof as built.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlabShape {
     pub id: ElementId,
@@ -16,6 +57,10 @@ pub struct SlabShape {
     /// Elevations.
     pub bottom: f64,
     pub top: f64,
+    /// The parts of a sloping roof, with heights above `bottom`. Empty if flat.
+    pub faces: Vec<RoofFace>,
+    /// Measured straight up.
+    pub thickness: f64,
 }
 
 /// One connected part of a slab.
@@ -51,10 +96,42 @@ impl SlabShape {
         self.loops.iter().filter(|l| contains(l, p)).count() % 2 == 1
     }
 
+    /// Elevation of the underside at a point in plan, if it is covered there.
+    pub fn underside(&self, p: Point2) -> Option<f64> {
+        if self.faces.is_empty() {
+            return self.covers(p).then_some(self.bottom);
+        }
+        let face = self.faces.iter().find(|f| f.covers(p))?;
+        Some(self.bottom + face.height_at(p))
+    }
+
+    /// Hips, valleys and ridges in plan. Those between two faces appear twice.
+    pub fn ridges(&self) -> Vec<Line2> {
+        let sides = self.faces.iter().flat_map(|f| {
+            let corners: Vec<_> = f.corners.iter().map(|(p, _)| *p).collect();
+            edges(&corners).collect::<Vec<_>>()
+        });
+        sides.filter(|e| !self.is_rim(*e)).collect()
+    }
+
+    /// Whether the edge of a face lies on the outline.
+    pub fn is_rim(&self, edge: Line2) -> bool {
+        let middle = edge.at(edge.length() / 2.0);
+        let outline = self.loops.iter().flat_map(|l| edges(l));
+        outline.into_iter().any(|e| {
+            let along = e.distance_along(middle);
+            side(e, middle).abs() < 1.0 && along > 0.0 && along < e.length()
+        })
+    }
+
+    /// Area of the top, measured along the slope of a roof.
     pub fn area(&self) -> f64 {
+        if !self.faces.is_empty() {
+            return self.faces.iter().map(RoofFace::area).sum();
+        }
         let region = |r: &Region<'_>| {
-            let holes: f64 = r.holes.iter().map(|h| loop_area(h).abs()).sum();
-            loop_area(r.outline).abs() - holes
+            let holes: f64 = r.holes.iter().map(|h| signed_area(h).abs()).sum();
+            signed_area(r.outline).abs() - holes
         };
         self.regions().iter().map(region).sum()
     }
@@ -66,7 +143,11 @@ impl SlabShape {
     }
 
     pub fn volume(&self) -> f64 {
-        self.area() * (self.top - self.bottom)
+        if self.faces.is_empty() {
+            return self.area() * self.thickness;
+        }
+        let plan = |f: &RoofFace| f.area() * f.pitch.atan().cos();
+        self.faces.iter().map(plan).sum::<f64>() * self.thickness
     }
 }
 
@@ -76,7 +157,7 @@ pub(crate) fn edges(points: &[Point2]) -> impl Iterator<Item = Line2> {
 }
 
 /// Area of a loop, positive if it runs anticlockwise.
-fn loop_area(points: &[Point2]) -> f64 {
+pub(crate) fn signed_area(points: &[Point2]) -> f64 {
     // Measured from the first corner, so that large coordinates lose nothing.
     let o = points[0];
     let twice: f64 = edges(points)
@@ -85,7 +166,17 @@ fn loop_area(points: &[Point2]) -> f64 {
     twice / 2.0
 }
 
-fn contains(points: &[Point2], p: Point2) -> bool {
+/// Whether a loop is a hole in those around it.
+pub(crate) fn is_hole(loops: &[Loop], i: usize) -> bool {
+    let around = loops.iter().enumerate();
+    around
+        .filter(|(j, l)| *j != i && contains(l, loops[i][0]))
+        .count()
+        % 2
+        == 1
+}
+
+pub(crate) fn contains(points: &[Point2], p: Point2) -> bool {
     let crossed = edges(points).filter(|e| {
         (e.start.y > p.y) != (e.end.y > p.y)
             && p.x < e.start.x + (e.end.x - e.start.x) * (p.y - e.start.y) / (e.end.y - e.start.y)
@@ -132,7 +223,7 @@ pub(crate) fn check_loops(loops: &[Loop]) -> Result<()> {
         if points.len() < 3 || edges(points).any(|e| e.length() < MIN_SIZE) {
             return invalid("a boundary needs at least three sides, none of them tiny");
         }
-        if loop_area(points).abs() < MIN_SIZE * MIN_SIZE {
+        if signed_area(points).abs() < MIN_SIZE * MIN_SIZE {
             return invalid("the boundary encloses nothing");
         }
     }

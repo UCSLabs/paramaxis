@@ -129,6 +129,10 @@ pub(crate) struct Slab {
     /// Height above the level of a floor's top, or a ceiling's or roof's underside.
     pub offset: f64,
     pub loops: Vec<crate::Loop>,
+    /// For a sloping roof, the angle of each edge of each loop in radians, or
+    /// `None` for a gable. Empty if the whole thing is flat.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slopes: Vec<Vec<Option<f64>>>,
 }
 
 /// Size of a door or window, and of the hole it makes.

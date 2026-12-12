@@ -28,10 +28,7 @@ fn plan() -> Plan {
         .unwrap();
     doc.clear_history();
     let type_id = doc.types_in(Category::Floors)[0];
-    let settings = SketchSettings {
-        type_id,
-        offset: 0.0,
-    };
+    let settings = SketchSettings::new(Category::Floors, type_id);
     Plan {
         sketch: Sketch::new(Category::Floors, settings),
         doc,
@@ -217,4 +214,52 @@ fn plans_show_floors_and_tab_reaches_them() {
         elements_in(&walls, &slabs, &[], a, b, crossing).contains(&id)
     };
     assert!(caught(200.0, false) && !caught(50.0, false) && !caught(-200.0, true));
+}
+
+#[test]
+fn roofs_take_slopes_from_their_lines() {
+    let mut p = plan();
+    let type_id = p.doc.types_in(Category::Roofs)[0];
+    let mut settings = SketchSettings::new(Category::Roofs, type_id);
+    settings.offset = 3000.0;
+    settings.slope = Some(std::f64::consts::FRAC_PI_4);
+    settings.overhang = 400.0;
+    p.sketch = Sketch::new(Category::Roofs, settings);
+    p.sketch.set_mode(SketchMode::PickWalls);
+    p.draw(&[
+        (2000.0, -80.0),
+        (5080.0, 2000.0),
+        (2000.0, 4080.0),
+        (-80.0, 2000.0),
+    ]);
+    // 5.2 × 4.2 m to the outside of the walls, and 400 mm more all round.
+    let id = p.sketch.finish(&mut p.doc).unwrap();
+    let roof = p.doc.slab_shape(id).unwrap();
+    assert_eq!(roof.faces.len(), 4);
+    let highest = roof.underside(Point2::new(2500.0, 2000.0)).unwrap();
+    assert!((highest - 3000.0 - 2500.0).abs() < 1.0, "{highest}");
+
+    // Make the two ends gables.
+    p.sketch = Sketch::edit(&p.doc, id).unwrap();
+    for x in [5500.0, -500.0] {
+        p.click(x, 1000.0).unwrap();
+        assert!(p.sketch.current_slope().is_some());
+        p.sketch.set_slope(None);
+        assert_eq!(p.sketch.current_slope(), None);
+    }
+    p.sketch.finish(&mut p.doc).unwrap();
+    assert_eq!(p.doc.slab_shape(id).unwrap().faces.len(), 2);
+    let model = BuildingModel::new(&p.doc);
+    let shown = slabs_on(&p.doc, model.slabs(), p.level).unwrap();
+    assert!(shown.is_empty(), "it is above this plan");
+    assert!(!model.slabs()[&id].ridges().is_empty());
+
+    // And all four, which leaves it flat.
+    p.sketch = Sketch::edit(&p.doc, id).unwrap();
+    for y in [-500.0, 4500.0] {
+        p.click(2000.0, y).unwrap();
+        p.sketch.set_slope(None);
+    }
+    p.sketch.finish(&mut p.doc).unwrap();
+    assert!(p.doc.slab_shape(id).unwrap().faces.is_empty());
 }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use glam::{DVec3, Vec3};
 use paramaxis_core::{
-    BuildingModel, Category, ElementId, Point2, SlabShape, WallOpening, WallPiece, WallShape,
+    BuildingModel, Category, ElementId, Line2, Point2, SlabShape, WallOpening, WallShape,
 };
 
 use crate::Ray;
@@ -71,11 +71,11 @@ struct Element {
 /// Width of door and window frames, in millimetres.
 const FRAME: f64 = 50.0;
 
-/// The parts of a range of heights where `neighbour` is not solid.
-fn without(low: f64, high: f64, neighbour: Option<&WallPiece>) -> Vec<(f64, f64)> {
+/// The parts of a range of heights that are in none of those `beyond`.
+fn without(low: f64, high: f64, beyond: &[(f64, f64)]) -> Vec<(f64, f64)> {
     let mut gaps = vec![];
     let mut from = low;
-    for &(a, b) in neighbour.map_or(&[][..], |n| &n.solid) {
+    for &(a, b) in beyond {
         if a > from && from < high {
             gaps.push((from, a.min(high)));
         }
@@ -295,7 +295,7 @@ impl Chunk {
 
     fn add_wall(&mut self, shape: &WallShape) {
         let pieces = shape.pieces();
-        let (base, top) = (shape.geometry.base_elevation, shape.geometry.top_elevation);
+        let base = shape.geometry.base_elevation;
         let joined = shape.joined();
         for (i, piece) in pieces.iter().enumerate() {
             let outline = piece.outline();
@@ -308,8 +308,15 @@ impl Chunk {
                 middle.1 / outline.len() as f64,
             );
             for &(low, high) in &piece.solid {
-                let ring = |z| -> Vec<Vec3> { outline.iter().map(|p| self.point(*p, z)).collect() };
-                let (under, over) = (ring(low), ring(high));
+                // The first point and those after the far end are at the near end.
+                let upper = piece.upper(high);
+                let is_far = |i: usize| (1..=piece.far.len()).contains(&i);
+                let height = |i: usize| upper[usize::from(is_far(i))];
+                let ring = |z: &dyn Fn(usize) -> f64| -> Vec<Vec3> {
+                    let points = outline.iter().enumerate();
+                    points.map(|(i, p)| self.point(*p, z(i))).collect()
+                };
+                let (under, over) = (ring(&|_| low), ring(&height));
                 let centre = self.point(middle, low);
                 self.face(&under, -Vec3::Z, Material::Wall);
                 self.face(&over, Vec3::Z, Material::Wall);
@@ -341,7 +348,14 @@ impl Chunk {
                         continue;
                     };
                     // Across the wall: shown where there is nothing beyond it.
-                    for (from, to) in without(low, high, neighbour) {
+                    let end = usize::from(is_far(e));
+                    let top = piece.top[end];
+                    // As high as the neighbour is where the two meet.
+                    let beyond: Vec<_> = neighbour.map_or(vec![], |n| {
+                        let solid = n.solid.iter();
+                        solid.map(|(a, b)| (*a, n.upper(*b)[1 - end])).collect()
+                    });
+                    for (from, to) in without(low, upper[end], &beyond) {
                         let [a, b] = [e, next].map(|i| self.point(outline[i], from));
                         let [c, d] = [next, e].map(|i| self.point(outline[i], to));
                         self.face(&[a, b, c, d], outward, Material::Wall);
@@ -377,6 +391,11 @@ impl Chunk {
             Category::Roofs => Material::Roof,
             _ => Material::Ceiling,
         };
+        if !shape.faces.is_empty() {
+            self.add_roof(shape);
+            self.finish(shape.id, first, vertex);
+            return;
+        }
         for region in shape.regions() {
             let points: Vec<_> = std::iter::once(region.outline)
                 .chain(region.holes.iter().copied())
@@ -425,10 +444,45 @@ impl Chunk {
         self.finish(shape.id, first, vertex);
     }
 
+    fn add_roof(&mut self, shape: &SlabShape) {
+        for face in &shape.faces {
+            let o = face.corners[0].0;
+            let flat = face.corners.iter().map(|(p, _)| [p.x - o.x, p.y - o.y]);
+            let mut triangles: Vec<u32> = vec![];
+            earcut::Earcut::new().earcut(flat, &[], &mut triangles);
+            let q = face.corners[1].0;
+            let along = Vec3::new((q.x - o.x) as f32, (q.y - o.y) as f32, 0.0).normalize();
+            let inwards = Vec3::Z.cross(along);
+            let up = (Vec3::Z - inwards * face.pitch as f32).normalize();
+            let heights = [shape.bottom, shape.bottom + shape.thickness];
+            for (z, normal) in heights.into_iter().zip([-up, up]) {
+                let base = self.vertices.len() as u32;
+                for (p, rise) in &face.corners {
+                    self.vertex(self.point(*p, z + rise), normal, Material::Roof);
+                }
+                self.triangles.extend(triangles.iter().map(|i| base + i));
+            }
+            for (i, (p, rise)) in face.corners.iter().enumerate() {
+                let (q, next) = face.corners[(i + 1) % face.corners.len()];
+                let corner = |p, rise, z: usize| self.point(p, heights[z] + rise);
+                let (a, b) = (corner(*p, *rise, 0), corner(q, next, 0));
+                let (c, d) = (corner(q, next, 1), corner(*p, *rise, 1));
+                self.line(a, b);
+                self.line(c, d);
+                if shape.is_rim(Line2::new(*p, q)) {
+                    // The face is on the left, so outwards is to the right.
+                    let normal = (b - a).with_z(0.0).cross(Vec3::Z).normalize_or_zero();
+                    self.face(&[a, b, c, d], normal, Material::Roof);
+                    self.line(a, d);
+                }
+            }
+        }
+    }
+
     /// Frame and leaf of a door, or frame and glass of a window.
     fn add_opening(&mut self, shape: &WallShape, o: &WallOpening) {
         let low = o.bottom.max(shape.geometry.base_elevation);
-        let high = o.top.min(shape.geometry.top_elevation);
+        let high = o.top.min(shape.highest());
         let frame = FRAME.min((o.to - o.from) / 4.0).min((high - low) / 4.0);
         let (from, to) = (o.from + frame, o.to - frame);
         let head = high - frame;

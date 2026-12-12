@@ -1,8 +1,8 @@
 //! Controls for sketch mode: the strip of drawing tools, and the palette.
 
-use iced::widget::{button, column, container, pick_list, row, text};
+use iced::widget::{button, checkbox, column, container, pick_list, row, text};
 use iced::{Center, Element, Fill, FillPortion};
-use paramaxis_core::{BuiltIn, Document, ElementId};
+use paramaxis_core::{BuiltIn, Category, Document, ElementId};
 use paramaxis_tools::{Sketch, SketchMode};
 
 use crate::properties::Choice;
@@ -17,6 +17,10 @@ pub enum Message {
     Cancel,
     Type(ElementId),
     Offset(String),
+    /// Whether the selected lines, or new ones, slope or make a gable.
+    Slopes(bool),
+    Slope(String),
+    Overhang(String),
     Submitted,
 }
 
@@ -51,6 +55,43 @@ pub fn strip(sketch: &Sketch) -> Element<'_, Message> {
     .into()
 }
 
+fn slope_options<'a>(sketch: &Sketch, texts: &Texts) -> Element<'a, Message> {
+    let slope = sketch.current_slope();
+    let title = match sketch.selected_count() {
+        0 => "New lines".to_string(),
+        1 => "Selected line".to_string(),
+        n => format!("{n} selected lines"),
+    };
+    let field = |label, input: Element<'a, Message>| {
+        let label = text(label).size(TEXT_SIZE).width(FillPortion(5));
+        row![label, container(input).width(FillPortion(6))]
+            .spacing(6)
+            .align_y(Center)
+    };
+    let angle = slope.map(|slope| {
+        let input = tool_options::angle(Field::Slope, slope, texts)
+            .on_input(Message::Slope)
+            .on_submit(Message::Submitted);
+        field("Slope", input.into())
+    });
+    let overhang = tool_options::length(Field::Overhang, sketch.settings.overhang, texts)
+        .on_input(Message::Overhang)
+        .on_submit(Message::Submitted);
+    column![
+        text(title).size(13).style(text::primary),
+        checkbox(slope.is_some())
+            .label("Roof slopes up from it")
+            .size(14)
+            .text_size(TEXT_SIZE)
+            .on_toggle(Message::Slopes),
+    ]
+    .push(angle)
+    .push(text("Picking walls").size(13).style(text::primary))
+    .push(field("Overhang", overhang.into()))
+    .spacing(4)
+    .into()
+}
+
 pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element<'a, Message> {
     let choice = |id| Choice {
         id: Some(id),
@@ -64,6 +105,7 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
     let offset = tool_options::length(Field::SlabOffset, sketch.settings.offset, texts)
         .on_input(Message::Offset)
         .on_submit(Message::Submitted);
+    let roof = sketch.category == Category::Roofs;
     let name = |b: BuiltIn| text(b.name()).size(TEXT_SIZE).width(FillPortion(5));
     let title = if sketch.editing().is_some() {
         format!("{}: editing boundary", sketch.category.name())
@@ -89,6 +131,7 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
         .spacing(6)
         .align_y(Center),
     ]
+    .push(roof.then(|| slope_options(sketch, texts)))
     .spacing(4)
     .padding(8)
     .into()

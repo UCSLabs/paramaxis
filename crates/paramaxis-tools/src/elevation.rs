@@ -103,13 +103,31 @@ impl Plane {
 }
 
 /// Part of an element where a section cuts through it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CutFace {
     pub id: ElementId,
-    /// Left and right edges, across the view.
-    pub across: (f64, f64),
-    /// Bottom and top elevations.
-    pub heights: (f64, f64),
+    /// Corners, each as a distance across the view and an elevation.
+    pub outline: Vec<(f64, f64)>,
+}
+
+impl CutFace {
+    /// A shape with upright sides. Heights are given at the left and the right.
+    fn new(id: ElementId, (a, b): (f64, f64), low: [f64; 2], high: [f64; 2]) -> Self {
+        Self {
+            id,
+            outline: vec![(a, low[0]), (b, low[1]), (b, high[1]), (a, high[0])],
+        }
+    }
+
+    pub fn contains(&self, across: f64, elevation: f64) -> bool {
+        let next = self.outline.iter().cycle().skip(1);
+        let sides = self.outline.iter().zip(next);
+        let crossed = sides.filter(|((ax, ay), (bx, by))| {
+            (*ay > elevation) != (*by > elevation)
+                && across < ax + (bx - ax) * (elevation - ay) / (by - ay)
+        });
+        crossed.count() % 2 == 1
+    }
 }
 
 /// Everything solid that a section passes through.
@@ -118,23 +136,38 @@ pub fn cut_faces(model: &BuildingModel, plane: &Plane) -> Vec<CutFace> {
     for (id, wall) in model.walls() {
         for piece in wall.pieces() {
             for across in plane.crossings(&[&piece.outline()]) {
-                let solid = piece.solid.iter();
-                faces.extend(solid.map(|heights| CutFace {
-                    id: *id,
-                    across,
-                    heights: *heights,
+                let tops = [across.0, across.1].map(|x| {
+                    let along = wall
+                        .geometry
+                        .location_line
+                        .distance_along(plane.point(x, 0.0));
+                    wall.top_at(along)
+                });
+                let highest = piece.top[0].max(piece.top[1]);
+                faces.extend(piece.solid.iter().map(|(low, high)| {
+                    let reaches = *high >= highest - 1e-6;
+                    let high = if reaches { tops } else { [*high; 2] };
+                    CutFace::new(*id, across, [*low; 2], high)
                 }));
             }
         }
     }
     for (id, slab) in model.slabs() {
+        if !slab.faces.is_empty() {
+            for face in &slab.faces {
+                let outline: Vec<_> = face.corners.iter().map(|(p, _)| *p).collect();
+                for across in plane.crossings(&[&outline]) {
+                    let low = [across.0, across.1]
+                        .map(|x| slab.bottom + face.height_at(plane.point(x, 0.0)));
+                    let high = low.map(|z| z + slab.thickness);
+                    faces.push(CutFace::new(*id, across, low, high));
+                }
+            }
+            continue;
+        }
         let loops: Vec<_> = slab.loops.iter().map(|l| &l[..]).collect();
         for across in plane.crossings(&loops) {
-            faces.push(CutFace {
-                id: *id,
-                across,
-                heights: (slab.bottom, slab.top),
-            });
+            faces.push(CutFace::new(*id, across, [slab.bottom; 2], [slab.top; 2]));
         }
     }
     faces
@@ -143,8 +176,7 @@ pub fn cut_faces(model: &BuildingModel, plane: &Plane) -> Vec<CutFace> {
 /// Left and right, then bottom and top, of everything built, as seen on a plane.
 pub fn extent(model: &BuildingModel, plane: &Plane) -> Option<[(f64, f64); 2]> {
     let walls = model.walls().values().flat_map(|w| {
-        let g = &w.geometry;
-        let heights = [g.base_elevation, g.top_elevation];
+        let heights = [w.geometry.base_elevation, w.highest()];
         w.outline().into_iter().zip(heights.into_iter().cycle())
     });
     let slabs = model.slabs().values().flat_map(|s| {
@@ -213,7 +245,13 @@ mod tests {
         let at = |x, y| Point2::new(x, y);
         let spans = |line| {
             let faces = cut_faces(&model, &Plane::section(line));
-            let mut spans: Vec<_> = faces.iter().map(|f| (f.across, f.heights)).collect();
+            let span = |f: &CutFace| {
+                let [a, _, c, _] = f.outline[..] else {
+                    panic!("four corners")
+                };
+                ((a.0, c.0), (a.1, c.1))
+            };
+            let mut spans: Vec<_> = faces.iter().map(span).collect();
             spans.sort_by(|a, b| a.0.0.total_cmp(&b.0.0).then(a.1.0.total_cmp(&b.1.0)));
             spans
         };
@@ -258,5 +296,38 @@ mod tests {
         assert_eq!(south, [(-100.0, 5100.0), (-200.0, 3000.0)]);
         let empty = BuildingModel::new(&Document::new());
         assert_eq!(extent(&empty, &Plane::facing(Facing::South)), None);
+    }
+
+    #[test]
+    fn sections_follow_slopes() {
+        let mut doc = building();
+        let (level, roofs) = (doc.levels()[0], doc.types_in(Category::Roofs)[0]);
+        let walls = doc.instances_of(doc.default_wall_type());
+        let rise = std::f64::consts::FRAC_PI_4;
+        doc.transact("Roof", |t| {
+            // A lean-to rising to the east from x = -500, at 45 degrees.
+            let corners = [
+                (-500.0, -500.0),
+                (5500.0, -500.0),
+                (5500.0, 4500.0),
+                (-500.0, 4500.0),
+            ];
+            let boundary = paramaxis_core::Boundary {
+                loops: vec![corners.map(|(x, y)| Point2::new(x, y)).to_vec()],
+                slopes: vec![vec![None, None, None, Some(rise)]],
+            };
+            let roof = t.create_slab(roofs, level, 3000.0, boundary)?;
+            walls.iter().try_for_each(|w| t.attach_top(*w, Some(roof)))
+        })
+        .unwrap();
+        let model = BuildingModel::new(&doc);
+        let line = Line2::new(Point2::new(-1000.0, 2000.0), Point2::new(6000.0, 2000.0));
+        let faces = cut_faces(&model, &Plane::section(line));
+        let roof = faces.iter().find(|f| f.contains(3500.0, 6200.0)).unwrap();
+        assert_eq!(doc.category(roof.id), Ok(Category::Roofs));
+        // The eastern wall, 6 m across, rises to the roof 5.5 m in from the eaves.
+        let wall = faces.iter().find(|f| f.id == walls[1]).unwrap();
+        assert!((wall.outline[2].1 - 8500.0).abs() < 1.0, "{wall:?}");
+        assert!(wall.contains(6000.0, 8000.0) && !wall.contains(6000.0, 8600.0));
     }
 }

@@ -2,9 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use paramaxis_core::{Category, Document, ElementId, Error, Line2, Loop, Point2, Result};
+use paramaxis_core::{Boundary, Category, Document, ElementId, Error, Line2, Point2, Result};
 
-use crate::geometry::{crossing, keep, nearest_on, point, vec};
+use crate::geometry::{crossing, direction, keep, nearest_on, point, vec};
 use crate::plan::{PlanWall, pick_wall};
 use crate::snap::{Request, Snap, SnapOverride, snap};
 use crate::wall_tool::{Pointer, parse_length};
@@ -29,6 +29,32 @@ pub struct SketchSettings {
     pub type_id: ElementId,
     /// Height above the level.
     pub offset: f64,
+    /// Angle in radians that new lines of a roof give it, or `None` for a gable.
+    pub slope: Option<f64>,
+    /// How far outside a picked wall the boundary goes.
+    pub overhang: f64,
+}
+
+impl SketchSettings {
+    pub fn new(category: Category, type_id: ElementId) -> Self {
+        let roof = category == Category::Roofs;
+        Self {
+            type_id,
+            offset: if category == Category::Ceilings {
+                2600.0
+            } else {
+                0.0
+            },
+            slope: roof.then_some(30f64.to_radians()),
+            overhang: if roof { 300.0 } else { 0.0 },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SketchLine {
+    line: Line2,
+    slope: Option<f64>,
 }
 
 #[derive(Debug)]
@@ -39,9 +65,9 @@ pub struct Sketch {
     level: Option<ElementId>,
     /// The element whose boundary this is, if it exists already.
     editing: Option<ElementId>,
-    lines: Vec<Line2>,
-    undo: Vec<Vec<Line2>>,
-    redo: Vec<Vec<Line2>>,
+    lines: Vec<SketchLine>,
+    undo: Vec<Vec<SketchLine>>,
+    redo: Vec<Vec<SketchLine>>,
     from: Option<Point2>,
     picked: Option<(usize, Point2)>,
     selected: BTreeSet<usize>,
@@ -79,12 +105,20 @@ impl Sketch {
     pub fn edit(doc: &Document, id: ElementId) -> Result<Self> {
         let shape = doc.slab_shape(id)?;
         let settings = SketchSettings {
-            type_id: doc.type_of(id)?,
             offset: doc.slab_offset(id)?,
+            ..SketchSettings::new(shape.category, doc.type_of(id)?)
         };
-        let lines = shape.loops.iter().flat_map(|l| {
+        let slopes = doc.slab_boundary(id)?.slopes;
+        let lines = shape.loops.iter().enumerate().flat_map(|(i, l)| {
             let next = l.iter().cycle().skip(1);
-            l.iter().zip(next).map(|(a, b)| Line2::new(*a, *b))
+            let slopes = slopes.get(i).cloned().unwrap_or(vec![None; l.len()]);
+            let lines = l.iter().zip(next).zip(slopes);
+            lines
+                .map(|((a, b), slope)| SketchLine {
+                    line: Line2::new(*a, *b),
+                    slope,
+                })
+                .collect::<Vec<_>>()
         });
         Ok(Self {
             mode: SketchMode::Select,
@@ -116,8 +150,44 @@ impl Sketch {
         self.mode
     }
 
-    pub fn lines(&self) -> &[Line2] {
-        &self.lines
+    pub fn lines(&self) -> Vec<Line2> {
+        self.lines.iter().map(|l| l.line).collect()
+    }
+
+    /// Angle of the roof up from a line, in radians.
+    pub fn slope(&self, line: usize) -> Option<f64> {
+        self.lines[line].slope
+    }
+
+    /// The slope that [`Self::set_slope`] would change: that of the selected
+    /// line, or of new ones.
+    pub fn current_slope(&self) -> Option<f64> {
+        let selected = self.selected.first().map(|i| self.lines[*i].slope);
+        selected.unwrap_or(self.settings.slope)
+    }
+
+    /// Sets the slope of the selected lines, or if there are none then of new ones.
+    pub fn set_slope(&mut self, slope: Option<f64>) {
+        if self.selected.is_empty() {
+            self.settings.slope = slope;
+            return;
+        }
+        self.record();
+        for i in &self.selected {
+            self.lines[*i].slope = slope;
+        }
+    }
+
+    fn sloped(&self, line: Line2) -> SketchLine {
+        let slope = self.settings.slope;
+        SketchLine {
+            line,
+            slope: slope.filter(|_| self.category == Category::Roofs),
+        }
+    }
+
+    pub fn selected_count(&self) -> usize {
+        self.selected.len()
     }
 
     pub fn is_selected(&self, line: usize) -> bool {
@@ -205,7 +275,7 @@ impl Sketch {
             SketchMode::Line | SketchMode::Rectangle => {
                 let line = self.mode == SketchMode::Line;
                 let grids = doc.grids().into_iter().map(|(_, line)| line);
-                let lines: Vec<_> = self.lines.iter().copied().chain(grids).collect();
+                let lines: Vec<_> = self.lines().into_iter().chain(grids).collect();
                 let found = snap(
                     walls,
                     &Request {
@@ -222,7 +292,10 @@ impl Sketch {
                 self.snap = Some(found);
                 self.preview = self.drawn();
             }
-            SketchMode::PickWalls => self.preview.extend(face_under(walls, pointer)),
+            SketchMode::PickWalls => {
+                self.preview
+                    .extend(face_under(walls, pointer, self.settings.overhang));
+            }
             SketchMode::Trim => {
                 if let Some(lines) = self.trimmed(pointer) {
                     self.preview.extend(lines.map(|(_, line)| line));
@@ -275,7 +348,7 @@ impl Sketch {
             }
             SketchMode::Line | SketchMode::Rectangle => self.place(),
             SketchMode::PickWalls => {
-                if let Some(line) = face_under(walls, pointer) {
+                if let Some(line) = face_under(walls, pointer, self.settings.overhang) {
                     self.record();
                     self.add_picked(line);
                 }
@@ -299,9 +372,10 @@ impl Sketch {
         // A line back to where others meet has closed the boundary.
         let closes = self.mode == SketchMode::Rectangle
             || (self.lines.iter())
-                .flat_map(|l| [l.start, l.end])
+                .flat_map(|l| [l.line.start, l.line.end])
                 .any(|p| near(p, end));
         self.record();
+        let drawn: Vec<_> = drawn.into_iter().map(|l| self.sloped(l)).collect();
         self.lines.extend(drawn);
         self.stop();
         self.from = (!closes).then_some(end);
@@ -380,7 +454,7 @@ impl Sketch {
 
     /// Adds a wall's face, running it and its neighbours together at corners.
     fn add_picked(&mut self, mut new: Line2) {
-        for line in &mut self.lines {
+        for SketchLine { line, .. } in &mut self.lines {
             let ends = [(line.start, true), (line.end, false)];
             let pairs = ends
                 .into_iter()
@@ -411,11 +485,11 @@ impl Sketch {
                 &mut new.end
             } = corner;
         }
-        self.lines.push(new);
+        self.lines.push(self.sloped(new));
     }
 
     fn line_under(&self, pointer: Pointer) -> Option<usize> {
-        let gap = |l: &Line2| nearest_on(*l, vec(pointer.at)).distance(vec(pointer.at));
+        let gap = |l: &SketchLine| nearest_on(l.line, vec(pointer.at)).distance(vec(pointer.at));
         let lines = self.lines.iter().map(gap).enumerate();
         lines
             .filter(|(_, gap)| *gap <= pointer.reach)
@@ -427,7 +501,7 @@ impl Sketch {
     fn trimmed(&self, pointer: Pointer) -> Option<[(usize, Line2); 2]> {
         let (first, first_at) = self.picked?;
         let second = self.line_under(pointer).filter(|i| *i != first)?;
-        let (a, b) = (self.lines[first], self.lines[second]);
+        let (a, b) = (self.lines[first].line, self.lines[second].line);
         let meet = crossing(a, b)?;
         Some([
             (first, keep(a, first_at, meet)),
@@ -448,7 +522,7 @@ impl Sketch {
         };
         self.record();
         for (i, line) in lines {
-            self.lines[i] = line;
+            self.lines[i].line = line;
         }
         self.picked = None;
         Ok(())
@@ -460,7 +534,7 @@ impl Sketch {
     pub fn finish(&mut self, doc: &mut Document) -> Result<ElementId> {
         self.stop();
         self.faults.clear();
-        let (loops, loose) = assemble(&self.lines);
+        let (loops, loose) = assemble(&self.lines());
         if !loose.is_empty() {
             self.faults = loose;
             return invalid("the marked lines do not form closed loops");
@@ -468,10 +542,24 @@ impl Sketch {
         let Some(level) = self.level else {
             return invalid("the boundary is empty");
         };
-        let SketchSettings { type_id, offset } = self.settings;
+        let SketchSettings {
+            type_id, offset, ..
+        } = self.settings;
+        let points = loops.iter().map(|l| l.iter().map(|(p, _)| *p).collect());
+        let slopes = loops
+            .iter()
+            .map(|l| l.iter().map(|(_, i)| self.lines[*i].slope).collect());
+        let boundary = Boundary {
+            loops: points.collect(),
+            slopes: if self.lines.iter().any(|l| l.slope.is_some()) {
+                slopes.collect()
+            } else {
+                vec![]
+            },
+        };
         if let Some(id) = self.editing {
             doc.transact("Edit Boundary", |t| {
-                t.set_slab_loops(id, loops)?;
+                t.set_slab_boundary(id, boundary)?;
                 t.change_type(id, type_id)?;
                 t.set_slab_offset(id, offset)
             })?;
@@ -482,7 +570,7 @@ impl Sketch {
             Category::Ceilings => "Ceiling",
             _ => "Floor",
         };
-        doc.transact(name, |t| t.create_slab(type_id, level, offset, loops))
+        doc.transact(name, |t| t.create_slab(type_id, level, offset, boundary))
     }
 }
 
@@ -490,9 +578,10 @@ fn near(a: Point2, b: Point2) -> bool {
     vec(a).distance(vec(b)) <= JOINED
 }
 
-/// Follows lines end to end into closed loops. Also returns the lines that
+/// Follows lines end to end into closed loops, as the start of each line and
+/// which one it is. Also returns the lines that
 /// end where no other does, or where more than two meet.
-fn assemble(lines: &[Line2]) -> (Vec<Loop>, BTreeSet<usize>) {
+fn assemble(lines: &[Line2]) -> (Vec<Vec<(Point2, usize)>>, BTreeSet<usize>) {
     let meeting = |p: Point2| {
         let touching = move |(_, l): &(usize, &Line2)| near(l.start, p) || near(l.end, p);
         lines.iter().enumerate().filter(touching).map(|(i, _)| i)
@@ -507,11 +596,11 @@ fn assemble(lines: &[Line2]) -> (Vec<Loop>, BTreeSet<usize>) {
     let mut left: BTreeSet<_> = (0..lines.len()).collect();
     let mut loops = vec![];
     while let Some(first) = left.pop_first() {
-        let mut points = vec![lines[first].start];
+        let mut points = vec![(lines[first].start, first)];
         let mut at = lines[first].end;
         while let Some(next) = meeting(at).find(|i| left.contains(i)) {
             left.remove(&next);
-            points.push(at);
+            points.push((at, next));
             let line = lines[next];
             at = if near(line.start, at) {
                 line.end
@@ -524,14 +613,21 @@ fn assemble(lines: &[Line2]) -> (Vec<Loop>, BTreeSet<usize>) {
     (loops, loose)
 }
 
-/// The face of the wall under the pointer, on the side it points to.
-fn face_under(walls: &[PlanWall], pointer: Pointer) -> Option<Line2> {
+/// The face of the wall under the pointer, on the side it points to, moved
+/// `out` from the wall.
+fn face_under(walls: &[PlanWall], pointer: Pointer, out: f64) -> Option<Line2> {
     let id = pick_wall(walls, pointer.at, pointer.reach)?;
     let wall = walls.iter().find(|w| w.id == id)?;
     let gap = |l: &Line2| nearest_on(*l, vec(pointer.at)).distance(vec(pointer.at));
-    wall.faces
-        .into_iter()
-        .min_by(|a, b| gap(a).total_cmp(&gap(b)))
+    let mut faces = wall.faces;
+    faces.sort_by(|a, b| gap(a).total_cmp(&gap(b)));
+    let [near, far] = faces;
+    // Square to the wall, on the side away from its other face.
+    let square = direction(near).perp();
+    let side = (vec(near.start) - vec(far.start)).dot(square).signum();
+    let shift = square * side * out;
+    let moved = |p| point(vec(p) + shift);
+    Some(Line2::new(moved(near.start), moved(near.end)))
 }
 
 fn invalid<T>(why: impl Into<String>) -> Result<T> {

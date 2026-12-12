@@ -40,9 +40,31 @@ pub struct WallPiece {
     pub far: Vec<Point2>,
     /// Elevations between which it is solid, from the bottom up.
     pub solid: Vec<(f64, f64)>,
+    /// Elevation of the wall's top at each end. Any solid part that reaches
+    /// the higher of these follows the slope between them.
+    pub top: [f64; 2],
+}
+
+/// Part of a wall's top where it follows a roof.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TopSlope {
+    /// Distances along the location line.
+    pub along: [f64; 2],
+    /// Elevation at each.
+    pub top: [f64; 2],
 }
 
 impl WallPiece {
+    /// Elevations at the near and far ends of the upper edge of a solid part.
+    pub fn upper(&self, high: f64) -> [f64; 2] {
+        let highest = self.top[0].max(self.top[1]);
+        if high >= highest - 1e-6 {
+            self.top
+        } else {
+            [high; 2]
+        }
+    }
+
     /// Outline in plan: along the exterior, round the far end, and back.
     pub fn outline(&self) -> Vec<Point2> {
         outline(&self.near, &self.far)
@@ -65,6 +87,8 @@ pub struct WallShape {
     ends: [Vec<Point2>; 2],
     joined: [bool; 2],
     openings: Vec<WallOpening>,
+    /// The whole top in order, if it follows a roof. Otherwise empty.
+    tops: Vec<TopSlope>,
 }
 
 impl WallShape {
@@ -77,6 +101,7 @@ impl WallShape {
             ],
             joined: [false; 2],
             openings: vec![],
+            tops: vec![],
             geometry,
         }
     }
@@ -114,8 +139,10 @@ impl WallShape {
 
     /// The wall divided at the edges of its openings, from start to end.
     pub fn pieces(&self) -> Vec<WallPiece> {
-        let (base, top) = (self.geometry.base_elevation, self.geometry.top_elevation);
-        let mut cuts: Vec<f64> = self.openings.iter().flat_map(|o| [o.from, o.to]).collect();
+        let base = self.geometry.base_elevation;
+        let openings = self.openings.iter().flat_map(|o| [o.from, o.to]);
+        let slopes = self.tops.iter().flat_map(|t| t.along);
+        let mut cuts: Vec<f64> = openings.chain(slopes).collect();
         cuts.retain(|c| *c > TOLERANCE && *c < self.geometry.length() - TOLERANCE);
         cuts.sort_by(f64::total_cmp);
         cuts.dedup_by(|a, b| *a - *b < 1e-6);
@@ -125,6 +152,8 @@ impl WallShape {
             let start = if i == 0 { 0.0 } else { cuts[i - 1] };
             let end = cuts.get(i).copied().unwrap_or(self.geometry.length());
             let middle = (start + end) / 2.0;
+            let tops = self.top_between(start, end);
+            let top = tops[0].max(tops[1]);
             let mut holes: Vec<_> = self
                 .openings
                 .iter()
@@ -153,9 +182,91 @@ impl WallShape {
                     None => self.ends[1].clone(),
                 },
                 solid,
+                top: tops,
             });
         }
         pieces
+    }
+
+    /// Elevation of the top at two places with no change of slope between them.
+    fn top_between(&self, start: f64, end: f64) -> [f64; 2] {
+        let middle = (start + end) / 2.0;
+        let part = self
+            .tops
+            .iter()
+            .find(|t| t.along[0] <= middle && middle <= t.along[1]);
+        let Some(part) = part else {
+            return [self.geometry.top_elevation; 2];
+        };
+        let [a, b] = part.along;
+        [start, end].map(|x| {
+            let share = ((x - a) / (b - a)).clamp(0.0, 1.0);
+            part.top[0] + (part.top[1] - part.top[0]) * share
+        })
+    }
+
+    /// Elevation of the top at a distance along the wall.
+    pub fn top_at(&self, along: f64) -> f64 {
+        let part = self.tops.iter().find(|t| along <= t.along[1]);
+        let Some(part) = part.or(self.tops.last()) else {
+            return self.geometry.top_elevation;
+        };
+        let [a, b] = part.along;
+        let share = ((along - a) / (b - a)).clamp(0.0, 1.0);
+        part.top[0] + (part.top[1] - part.top[0]) * share
+    }
+
+    /// Elevation of the highest point.
+    pub fn highest(&self) -> f64 {
+        let tops = self.tops.iter().flat_map(|t| t.top);
+        tops.reduce(f64::max).unwrap_or(self.geometry.top_elevation)
+    }
+
+    /// Makes the top follow the underside of a slab, judged along the middle
+    /// of the wall.
+    fn follow(&mut self, slab: &SlabShape) {
+        let g = &self.geometry;
+        let length = g.centerline.length();
+        // Everywhere the line passes from one part of the slab to another.
+        let outlines: Vec<Vec<Point2>> = if slab.faces.is_empty() {
+            slab.loops.clone()
+        } else {
+            let faces = slab.faces.iter();
+            faces
+                .map(|f| f.corners.iter().map(|(p, _)| *p).collect())
+                .collect()
+        };
+        let line = Ray::of(g.centerline);
+        let mut cuts = vec![0.0, length];
+        for edge in outlines.iter().flat_map(|o| crate::slab::edges(o)) {
+            let side = Ray::of(edge);
+            if let Some(p) = line.crossing(side) {
+                let along = dot(sub(p, line.0), line.1);
+                let on_edge = dot(sub(p, side.0), side.1);
+                if (-1.0..=edge.length() + 1.0).contains(&on_edge) && along > 0.0 && along < length
+                {
+                    cuts.push(along);
+                }
+            }
+        }
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup_by(|a, b| *a - *b < TOLERANCE);
+        for pair in cuts.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let middle = line.at((a + b) / 2.0);
+            let top = if slab.faces.is_empty() {
+                slab.covers(middle).then_some([slab.bottom; 2])
+            } else {
+                let face = slab.faces.iter().find(|f| f.covers(middle));
+                face.map(|f| [a, b].map(|x| slab.bottom + f.height_at(line.at(x))))
+            };
+            let top = top.unwrap_or([g.top_elevation; 2]);
+            self.tops.push(TopSlope {
+                along: [a, b],
+                // Never below its own foot.
+                top: top.map(|z| z.max(g.base_elevation)),
+            });
+        }
     }
 
     /// Outlines of the wall where it is cut at an elevation: one, or several
@@ -183,12 +294,16 @@ impl WallShape {
     }
 
     pub fn volume(&self) -> f64 {
-        if self.openings.is_empty() {
+        if self.openings.is_empty() && self.tops.is_empty() {
             return plan_area(&self.outline()) * self.geometry.height();
         }
         let pieces = self.pieces();
         let volume = |p: &WallPiece| {
-            let height: f64 = p.solid.iter().map(|(a, b)| b - a).sum();
+            let height = p.solid.iter().map(|(low, high)| {
+                let [a, b] = p.upper(*high);
+                (a + b) / 2.0 - low
+            });
+            let height: f64 = height.sum();
             plan_area(&p.outline()) * height
         };
         pieces.iter().map(volume).sum()
@@ -260,6 +375,8 @@ impl Ray {
 struct Candidate {
     id: ElementId,
     g: WallGeometry,
+    /// What its top follows.
+    attached: Option<ElementId>,
 }
 
 /// One end of a wall, seen looking away from that end along the wall.
@@ -535,6 +652,23 @@ impl BuildingModel {
         &self.slabs
     }
 
+    /// The lowest roof above a wall, or failing that the lowest floor or
+    /// ceiling, for its top to be attached to.
+    pub fn slab_over(&self, wall: ElementId) -> Option<ElementId> {
+        let g = &self.walls.get(&wall)?.g;
+        let points = [0.25, 0.5, 0.75].map(|part| g.centerline.at(g.length() * part));
+        let above = self.slabs.values().filter(|s| {
+            s.bottom > g.base_elevation + TOLERANCE
+                && points.iter().any(|p| s.underside(*p).is_some())
+        });
+        above
+            .min_by(|a, b| {
+                let other = |s: &SlabShape| s.category != Category::Roofs;
+                other(a).cmp(&other(b)).then(a.bottom.total_cmp(&b.bottom))
+            })
+            .map(|s| s.id)
+    }
+
     /// Brings the model up to date and returns the walls and slabs whose shape
     /// may have changed, including any that are gone.
     ///
@@ -578,7 +712,8 @@ impl BuildingModel {
         let mut touched = BTreeSet::new();
         for (id, new) in walls {
             let old = self.walls.get(&id);
-            if old.map(|w| w.g) == new.map(|w| w.g) {
+            let state = |w: &Candidate| (w.g, w.attached);
+            if old.map(|w| state(w)) == new.as_ref().map(state) {
                 continue;
             }
             touched.insert(id);
@@ -610,8 +745,6 @@ impl BuildingModel {
                 None => self.openings.remove(&id),
             };
         }
-        self.reshape(&touched);
-
         let slabs: Vec<_> = match contained {
             Some(ids) => ids.iter().copied().collect(),
             None => {
@@ -631,7 +764,10 @@ impl BuildingModel {
                 Some(new) => self.slabs.insert(id, new),
                 None => self.slabs.remove(&id),
             };
+            let under = self.walls.values().filter(|w| w.attached == Some(id));
+            touched.extend(under.map(|w| w.id));
         }
+        self.reshape(&touched);
         touched
     }
 
@@ -655,6 +791,12 @@ impl BuildingModel {
                     .collect()
             })
         };
+        for (id, shape) in &mut made {
+            let roof = self.walls[id].attached;
+            if let Some(slab) = roof.and_then(|r| self.slabs.get(&r)) {
+                shape.follow(slab);
+            }
+        }
         for (host, opening) in self.openings.values() {
             if let Some(shape) = made.get_mut(host) {
                 shape.openings.push(*opening);
@@ -697,7 +839,8 @@ impl Document {
     fn wall_candidate(&self, id: ElementId) -> Option<Candidate> {
         let g = self.wall_geometry(id).ok()?;
         // Mid-transaction, a wall may be briefly impossible.
-        (g.length() > 0.0).then_some(Candidate { id, g })
+        let attached = self.wall(id).ok()?.attached;
+        (g.length() > 0.0).then_some(Candidate { id, g, attached })
     }
 
     /// Every wall after joining. Use this rather than [`Self::wall_shape`] for
@@ -711,6 +854,7 @@ impl Document {
         let wall = Candidate {
             id: wall,
             g: self.wall_geometry(wall)?,
+            attached: self.attached_to(wall)?,
         };
         let mut near: Vec<_> = self
             .walls()
@@ -718,6 +862,9 @@ impl Document {
             .collect();
         near.retain(|o| overlaps(o, &wall));
         let mut shape = shape(&wall, |_| near.iter().collect());
+        if let Some(slab) = wall.attached.and_then(|r| self.slab_shape(r).ok()) {
+            shape.follow(&slab);
+        }
         let own = self.openings().filter(|(_, o)| o.host == wall.id);
         let own = own.filter_map(|(id, _)| self.wall_opening(id));
         shape.openings = own.map(|(_, opening)| opening).collect();

@@ -15,11 +15,10 @@ use crate::model::{
     Record, Section, Shape, Slab, Style, Values,
 };
 use crate::parameter::{Binding, UserParameter};
-use crate::slab::check_loops;
 use crate::wall::Wall;
 use crate::{
-    BuiltIn, Category, DataType, DeletionImpact, Document, ElementId, Error, FamilyKind, Line2,
-    LocationLine, Loop, NewParameter, ObjectStyle, ParameterId, ParameterScope, Point2, Result,
+    Boundary, BuiltIn, Category, DataType, DeletionImpact, Document, ElementId, Error, FamilyKind,
+    Line2, LocationLine, NewParameter, ObjectStyle, ParameterId, ParameterScope, Point2, Result,
     TopConstraint, Value, WallExtent, WallPlacement, WallStructure,
 };
 
@@ -487,37 +486,57 @@ impl<'a> Transaction<'a> {
         })))
     }
 
-    /// Adds a floor, ceiling or flat roof. `offset` is the height above the
+    /// Adds a floor, ceiling or roof. `offset` is the height above the
     /// level of a floor's top, or of the underside of the others.
     pub fn create_slab(
         &mut self,
         type_id: ElementId,
         level: ElementId,
         offset: f64,
-        loops: Vec<Loop>,
+        boundary: impl Into<Boundary>,
     ) -> Result<ElementId> {
         self.structure(type_id)?;
-        if !self.category(type_id)?.is_slab() {
+        let category = self.category(type_id)?;
+        if !category.is_slab() {
             return Err(wrong_kind(type_id, "floor, roof or ceiling type"));
         }
         self.level(level)?;
         check_finite(offset, "offset")?;
-        check_loops(&loops)?;
+        let boundary = boundary.into();
+        boundary.check(category)?;
         Ok(self.add(Record::Instance(Instance {
             type_id,
             shape: Shape::Slab(Slab {
                 level,
                 offset,
-                loops,
+                loops: boundary.loops,
+                slopes: boundary.slopes,
             }),
             values: Values::new(),
         })))
     }
 
-    /// Replaces the boundary of a floor, ceiling or flat roof.
-    pub fn set_slab_loops(&mut self, slab: ElementId, loops: Vec<Loop>) -> Result<()> {
-        check_loops(&loops)?;
-        self.update_slab(slab, |s| s.loops = loops)
+    /// Replaces the boundary of a floor, ceiling or roof.
+    pub fn set_slab_boundary(
+        &mut self,
+        slab: ElementId,
+        boundary: impl Into<Boundary>,
+    ) -> Result<()> {
+        let boundary = boundary.into();
+        boundary.check(self.category(slab)?)?;
+        self.update_slab(slab, |s| {
+            s.loops = boundary.loops;
+            s.slopes = boundary.slopes;
+        })
+    }
+
+    /// Makes a wall's top follow the underside of a roof, floor or ceiling
+    /// wherever it passes beneath, or go back to its own height.
+    pub fn attach_top(&mut self, wall: ElementId, to: Option<ElementId>) -> Result<()> {
+        if let Some(to) = to {
+            self.slab(to)?;
+        }
+        self.update_wall(wall, |w| w.attached = to)
     }
 
     /// Moves a floor, ceiling or flat roof up or down.
@@ -596,6 +615,7 @@ impl<'a> Transaction<'a> {
             top,
             room_bounding: p.room_bounding,
             structural: p.structural,
+            attached: None,
         };
         wall.line = wall.towards_exterior(p.line, p.offset);
         Ok(self.add(Record::Instance(Instance {

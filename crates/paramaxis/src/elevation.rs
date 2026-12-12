@@ -251,12 +251,8 @@ impl Overlay<'_> {
         }
         // Cut faces are on the plane itself, so nothing is in front of them.
         let height = view.to_model(at, size).y;
-        let faces = self.elevation.faces.iter().filter(|f| {
-            f.across.0 <= across
-                && across <= f.across.1
-                && f.heights.0 <= height
-                && height <= f.heights.1
-        });
+        let faces = self.elevation.faces.iter();
+        let faces = faces.filter(|f| f.contains(across, height));
         faces.map(|f| f.id).next_back().or_else(|| {
             let ndc = Vec2::new(
                 at.x / size.width * 2.0 - 1.0,
@@ -364,19 +360,22 @@ impl canvas::Program<Message> for Overlay<'_> {
         let screen = |x, z| view.to_screen(Point2::new(x, z), size);
         let mut frame = Frame::new(renderer, size);
 
-        let boxes = |faces: &[&CutFace]| {
+        let outlines = |faces: &[&CutFace]| {
             Path::new(|path| {
                 for f in faces {
-                    let a = screen(f.across.0, f.heights.1);
-                    let b = screen(f.across.1, f.heights.0);
-                    path.rectangle(a, Size::new(b.x - a.x, b.y - a.y));
+                    let mut corners = f.outline.iter().map(|(x, z)| screen(*x, *z));
+                    if let Some(first) = corners.next() {
+                        path.move_to(first);
+                        corners.for_each(|p| path.line_to(p));
+                        path.close();
+                    }
                 }
             })
         };
         let (chosen, rest): (Vec<_>, Vec<_>) =
             (self.elevation.faces.iter()).partition(|f| self.selected.contains(&f.id));
         for (faces, fill) in [(rest, CUT_FILL), (chosen, ACCENT.scale_alpha(0.5))] {
-            let path = boxes(&faces);
+            let path = outlines(&faces);
             frame.stroke(&path, stroke(INK, 3.0));
             frame.fill(&path, fill);
         }

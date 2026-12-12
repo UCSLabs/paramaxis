@@ -577,6 +577,13 @@ fn draw_slabs(frame: &mut Frame, slabs: &[PlanSlab], view: Transform) {
     for points in slabs.iter().flat_map(|s| &s.loops) {
         frame.stroke(&outline(points, view, size), stroke(INK, 1.0));
     }
+    for line in slabs.iter().flat_map(|s| &s.ridges) {
+        let ridge = Path::line(
+            view.to_screen(line.start, size),
+            view.to_screen(line.end, size),
+        );
+        frame.stroke(&ridge, stroke(INK, 1.0));
+    }
 }
 
 /// The building fades back, and the sketch is drawn over it.
@@ -594,6 +601,10 @@ fn draw_sketch(frame: &mut Frame, sketch: &Sketch, view: Transform) {
             (SNAP, 2.0)
         };
         frame.stroke(&Path::line(a, b), stroke(color, width));
+        if let Some(slope) = sketch.slope(i) {
+            let shown = format!("◺ {:.0}°", slope.to_degrees());
+            label(frame, shown, mid(a, b), color);
+        }
     }
     for line in sketch.preview() {
         let (a, b) = (screen(line.start), screen(line.end));

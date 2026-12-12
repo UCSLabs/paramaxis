@@ -11,11 +11,12 @@ use crate::model::{
     Section, Shape, Slab, Style, Values,
 };
 use crate::parameter::{Binding, UserParameter};
+use crate::roof::roof_faces;
 use crate::wall::Wall;
 use crate::{
-    BuiltIn, Category, DataType, ElementId, Error, FamilyKind, Line2, ObjectStyle, Parameter,
-    ParameterId, ParameterScope, ParameterSource, Result, SlabShape, TopConstraint, Transaction,
-    Value, WallGeometry, WallStructure,
+    Boundary, BuiltIn, Category, DataType, ElementId, Error, FamilyKind, Line2, ObjectStyle,
+    Parameter, ParameterId, ParameterScope, ParameterSource, Result, SlabShape, TopConstraint,
+    Transaction, Value, WallGeometry, WallStructure,
 };
 
 /// One record's state on either side of a transaction.
@@ -588,6 +589,23 @@ impl Document {
         let category = self.category(id)?;
         let thickness = self.structure(self.type_of(id)?)?.width();
         let at = self.elevation(id)?;
+        if !slab.slopes.is_empty() {
+            let faces = roof_faces(&slab.loops, &slab.slopes)?;
+            let steepest = faces.iter().map(|f| f.pitch).fold(0.0, f64::max);
+            let corners = faces.iter().flat_map(|f| &f.corners);
+            let ridge = corners.map(|(_, z)| *z).fold(0.0, f64::max);
+            // The same everywhere, so that the top meets at hips and ridges.
+            let thickness = thickness / steepest.atan().cos();
+            return Ok(SlabShape {
+                id,
+                category,
+                loops: slab.loops.clone(),
+                bottom: at,
+                top: at + ridge + thickness,
+                faces,
+                thickness,
+            });
+        }
         let (bottom, top) = if category == Category::Floors {
             (at - thickness, at)
         } else {
@@ -599,7 +617,23 @@ impl Document {
             loops: slab.loops.clone(),
             bottom,
             top,
+            faces: vec![],
+            thickness,
         })
+    }
+
+    /// The outline and slopes of a floor, roof or ceiling.
+    pub fn slab_boundary(&self, id: ElementId) -> Result<Boundary> {
+        let slab = self.slab(id)?;
+        Ok(Boundary {
+            loops: slab.loops.clone(),
+            slopes: slab.slopes.clone(),
+        })
+    }
+
+    /// The roof that a wall's top follows.
+    pub fn attached_to(&self, wall: ElementId) -> Result<Option<ElementId>> {
+        Ok(self.wall(wall)?.attached)
     }
 
     /// Default graphics of a category, or of one of its subcategories.
@@ -1112,6 +1146,11 @@ impl Document {
             }
             Record::Instance(i) => {
                 clear_all(&mut i.values);
+                if let Shape::Wall(wall) = &mut i.shape
+                    && gone(&wall.attached)
+                {
+                    wall.attached = None;
+                }
                 if let Shape::Wall(wall) = &mut i.shape
                     && let TopConstraint::Level { level, .. } = wall.top
                     && deleted.contains(&level)

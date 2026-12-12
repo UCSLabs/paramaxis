@@ -24,6 +24,9 @@ pub enum Field {
     TopOffset,
     Sill,
     SlabOffset,
+    /// Angle of a roof, in degrees.
+    Slope,
+    Overhang,
 }
 
 #[derive(Debug, Clone)]
@@ -58,7 +61,11 @@ pub fn update(settings: &mut WallSettings, texts: &mut Texts, message: Message) 
         Message::Typed(field, typed) => {
             if let Some(v) = length_of(&typed) {
                 match field {
-                    Field::Distance | Field::Sill | Field::SlabOffset => {}
+                    Field::Distance
+                    | Field::Sill
+                    | Field::SlabOffset
+                    | Field::Slope
+                    | Field::Overhang => {}
                     Field::Offset => settings.offset = v,
                     Field::Height if v > 0.0 => settings.unconnected_height = v,
                     Field::Height => {}
@@ -80,11 +87,36 @@ pub fn length_of(typed: &str) -> Option<f64> {
 
 /// A field for a length, outlined in red while what is typed makes no sense.
 pub fn length<'a, M: Clone + 'a>(field: Field, value: f64, texts: &Texts) -> TextInput<'a, M> {
+    number_field(field, value, " mm", texts, |t| length_of(t).is_some())
+}
+
+/// Reads an angle in degrees, as radians.
+pub fn angle_of(typed: &str) -> Option<f64> {
+    match properties::parse(DataType::Angle, typed) {
+        Some(Value::Angle(v)) if v.is_finite() => Some(v),
+        _ => None,
+    }
+}
+
+/// Like [`length`], for an angle in radians.
+pub fn angle<'a, M: Clone + 'a>(field: Field, value: f64, texts: &Texts) -> TextInput<'a, M> {
+    number_field(field, value.to_degrees(), "°", texts, |t| {
+        angle_of(t).is_some()
+    })
+}
+
+fn number_field<'a, M: Clone + 'a>(
+    field: Field,
+    value: f64,
+    unit: &str,
+    texts: &Texts,
+    is_valid: impl Fn(&str) -> bool,
+) -> TextInput<'a, M> {
     let typed = texts.get(&field);
-    let valid = typed.is_none_or(|t| length_of(t).is_some());
+    let valid = typed.is_none_or(|t| is_valid(t));
     let shown = typed
         .cloned()
-        .unwrap_or_else(|| properties::number(value, " mm"));
+        .unwrap_or_else(|| properties::number(value, unit));
     text_input("", &shown)
         .id(format!("{field:?}"))
         .size(TEXT_SIZE)
@@ -100,10 +132,10 @@ pub fn length<'a, M: Clone + 'a>(field: Field, value: f64, texts: &Texts) -> Tex
 
 fn setting<'a>(settings: &WallSettings, texts: &Texts, field: Field) -> Element<'a, Message> {
     let value = match field {
-        Field::Offset | Field::Distance | Field::Sill | Field::SlabOffset => settings.offset,
         Field::Height => settings.unconnected_height,
         Field::BaseOffset => settings.base_offset,
         Field::TopOffset => settings.top_offset,
+        _ => settings.offset,
     };
     length(field, value, texts)
         .on_input(move |typed| Message::Typed(field, typed))

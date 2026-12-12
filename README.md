@@ -3,7 +3,7 @@
 A parametric BIM authoring tool written in Rust, with planned MCP support.
 
 Early development. You can draw straight walls in floor plans, put doors and
-windows in them, sketch floors, ceilings and flat roofs, cut sections and look at elevations, edit them in the Properties palette, and see them in 3D and in a schedule, with full undo, and
+windows in them, sketch floors, ceilings and pitched roofs, cut sections and look at elevations, edit them in the Properties palette, and see them in 3D and in a schedule, with full undo, and
 save projects to file. `docs/roadmap.md` lists what is built and what comes next.
 
 ## Layout
@@ -25,7 +25,7 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | New, open, save | Cmd+N, Cmd+O, Cmd+S, and Cmd+Shift+S to save as |
 | Draw walls | `WA`, then click points in a plan. Type a length and press Enter for an exact one. |
 | Doors, windows | `DR` or `WN`, then click a wall. Doors open towards the pointer; Space moves the hinge. |
-| Floors, roofs, ceilings | `FL`, `RF` or `CE`, draw or pick a closed boundary, then Finish. Loops inside it are holes. |
+| Floors, roofs, ceilings | `FL`, `RF` or `CE`, draw or pick a closed boundary, then Finish. Loops inside it are holes. Roof lines slope unless you select them and untick it, which makes a gable. Select walls and use Attach top to take them up to the roof. |
 | Grids, sections | `GR`, or the Section button, then click two points in a plan. A section looks to the left of the way it is drawn; Space turns it round. |
 | Levels | `LL`, then click in an elevation or type a height. Drag a level to move it. |
 | While drawing | Space flips the wall, Shift keeps it straight, Esc ends the chain, Esc again exits. |

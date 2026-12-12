@@ -61,6 +61,12 @@ fn everything() -> (Project, ElementId) {
                 corner(5000.0, 0.0),
             ];
             t.create_slab(floor, l1, 0.0, vec![outline])?;
+            let roofs = t.types_in(Category::Roofs)[0];
+            let slopes = vec![vec![Some(0.5), None, Some(0.1 + 0.2), Some(0.5)]];
+            let corners = [(0.0, 0.0), (6000.0, 0.0), (6000.0, 5000.0), (0.0, 5000.0)];
+            let loops = vec![corners.map(|(x, y)| corner(x, y)).to_vec()];
+            let roof = t.create_slab(roofs, l1, 2800.0, Boundary { loops, slopes })?;
+            t.attach_top(wall, Some(roof))?;
             t.create_grid(Some("A"), line(0.0, 0.0, 0.0, 9000.0))?;
             t.create_section(line(0.0, 500.0, 9000.0, 500.0), 5000.0)?;
 
@@ -204,12 +210,19 @@ fn files_saved_by_format_3_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_4_still_open() {
+    let doc = Document::from_file(include_str!("data/format-4.paramaxis")).unwrap();
+    assert_eq!((doc.grids().len(), doc.sections().len()), (1, 1));
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_4_still_open() {
-    assert_eq!(FORMAT_VERSION, 4);
-    let text = include_str!("data/format-4.paramaxis");
+fn files_saved_by_format_5_still_open() {
+    assert_eq!(FORMAT_VERSION, 5);
+    let text = include_str!("data/format-5.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

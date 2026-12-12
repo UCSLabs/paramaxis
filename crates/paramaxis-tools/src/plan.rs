@@ -141,6 +141,8 @@ pub struct PlanSlab {
     pub id: ElementId,
     pub category: Category,
     pub loops: Vec<Vec<Point2>>,
+    /// Hips, valleys and ridges of a sloping roof.
+    pub ridges: Vec<Line2>,
 }
 
 /// A grid line or section mark in a plan.
@@ -188,6 +190,7 @@ pub fn slabs_on(
         id: s.id,
         category: s.category,
         loops: s.loops.clone(),
+        ridges: s.ridges(),
     });
     Ok(slabs.collect())
 }
@@ -232,7 +235,13 @@ fn walls_near(walls: &[PlanWall], at: Point2, tolerance: f64) -> Vec<ElementId> 
     let mut near: Vec<_> = walls
         .iter()
         .map(|wall| {
-            let gaps = wall.edges().map(|e| nearest_on(e, at).distance(at));
+            // Beside a window is still beside the wall.
+            let openings = wall.openings.iter().flat_map(|o| {
+                let [a, b, c, d] = o.outline();
+                [Line2::new(a, b), Line2::new(c, d)]
+            });
+            let edges = wall.edges().chain(openings);
+            let gaps = edges.map(|e| nearest_on(e, at).distance(at));
             let gap = gaps.fold(f64::INFINITY, f64::min);
             let mut openings = wall.openings.iter();
             let inside = wall.contains(at) || openings.any(|o| contains(&o.outline(), at));
