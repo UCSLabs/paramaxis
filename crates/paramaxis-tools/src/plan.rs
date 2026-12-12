@@ -80,6 +80,8 @@ pub struct PlanWall {
     pub location_line: Line2,
     /// Whether the cut plane passes through it, or it is seen from above.
     pub is_cut: bool,
+    /// Drawn as its panels and mullions, which are among the components.
+    pub is_curtain: bool,
 }
 
 impl PlanWall {
@@ -140,6 +142,7 @@ pub fn walls_on(
             faces: [s.exterior_face(), s.interior_face()],
             location_line: s.geometry.location_line,
             is_cut,
+            is_curtain: s.curtain.is_some(),
         }
     });
     Ok(walls.collect())
@@ -174,12 +177,17 @@ pub fn components_on(
     });
     let shown = shown.map(|c| {
         let mut parts: Vec<_> = c.prisms.iter().filter(|p| p.in_plan).collect();
+        // Only as much of a stair as is below the cut, and not far down.
+        parts.retain(|p| {
+            let (low, high) = p.extent();
+            low <= bottom + cut_height && high >= bottom - DEPTH
+        });
         parts.sort_by(|a, b| a.high.total_cmp(&b.high));
         PlanSlab {
             id: c.id,
             category: c.category,
             loops: parts.into_iter().map(|p| p.outline.clone()).collect(),
-            ridges: vec![],
+            ridges: c.symbol.clone(),
         }
     });
     // Doors and windows are drawn with their walls.

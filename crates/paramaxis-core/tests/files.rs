@@ -77,6 +77,18 @@ fn everything() -> (Project, ElementId) {
             )?;
             t.attach_top(wall, Some(roof))?;
             t.create_room(l1, corner(1.0, 2.0))?;
+            let stair = t.types_in(Category::Stairs)[0];
+            let up = TopConstraint::Unconnected { height: 1000.0 };
+            let run = line(0.0, 0.0, 1500.0, 0.0);
+            t.create_stair(stair, l1, up, 900.0, vec![run])?;
+            t.create_railing(l1, vec![corner(0.0, 0.0), corner(900.0, 0.0)])?;
+            let curtain = t.duplicate_type(t.default_wall_type(), "Curtain")?;
+            let grid = CurtainGrid {
+                width: 900.0,
+                height: 900.0,
+                mullion: 50.0,
+            };
+            t.set_curtain_grid(curtain, Some(grid))?;
             let stool = t.load_family("Stool", Category::Furniture)?;
             let seat = Solid {
                 name: "Seat".into(),
@@ -430,12 +442,19 @@ fn files_saved_by_format_14_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_15_still_open() {
+    let doc = Document::from_file(include_str!("data/format-15.paramaxis")).unwrap();
+    assert_eq!(doc.loaded_families().len(), 4);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_15_still_open() {
-    assert_eq!(FORMAT_VERSION, 15);
-    let text = include_str!("data/format-15.paramaxis");
+fn files_saved_by_format_16_still_open() {
+    assert_eq!(FORMAT_VERSION, 16);
+    let text = include_str!("data/format-16.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -9,7 +9,7 @@ use iced::widget::{
 use iced::{Center, Element, Fill, FillPortion};
 use paramaxis_core::{BuiltIn, Category, DataType, Document, ElementId, LocationLine, Value};
 use paramaxis_tools::{
-    ComponentSettings, Direction, HoleSettings, OpeningSettings, Shape, WallSettings,
+    ComponentSettings, Direction, HoleSettings, OpeningSettings, Shape, StairSettings, WallSettings,
 };
 
 use crate::library::{self, Entry, LIBRARY};
@@ -32,6 +32,8 @@ pub enum Field {
     /// Angle of a roof, in degrees.
     Slope,
     Overhang,
+    /// Width of a stair.
+    Run,
 }
 
 #[derive(Debug, Clone)]
@@ -73,7 +75,8 @@ pub fn update(settings: &mut WallSettings, texts: &mut Texts, message: Message) 
                     | Field::Sill
                     | Field::SlabOffset
                     | Field::Slope
-                    | Field::Overhang => {}
+                    | Field::Overhang
+                    | Field::Run => {}
                     Field::Offset => settings.offset = v,
                     Field::Height if v > 0.0 => settings.unconnected_height = v,
                     Field::Height => {}
@@ -375,6 +378,87 @@ pub fn opening_palette<'a>(
             .on_press(OpeningMessage::LoadFamilies)
     }))
     .spacing(4)
+    .padding(8)
+    .into()
+}
+
+#[derive(Debug, Clone)]
+pub enum StairMessage {
+    Type(ElementId),
+    NextLevel(bool),
+    Typed(Field, String),
+    Submitted,
+}
+
+pub fn update_stair(settings: &mut StairSettings, texts: &mut Texts, message: StairMessage) {
+    match message {
+        StairMessage::Type(id) => settings.type_id = id,
+        StairMessage::NextLevel(on) => settings.to_next_level = on,
+        StairMessage::Submitted => texts.clear(),
+        StairMessage::Typed(field, typed) => {
+            if let Some(v) = length_of(&typed).filter(|v| *v > 0.0) {
+                match field {
+                    Field::Run => settings.width = v,
+                    _ => settings.height = v,
+                }
+            }
+            texts.insert(field, typed);
+        }
+    }
+}
+
+/// The Properties palette while drawing stairs or ramps.
+pub fn stair_palette<'a>(
+    doc: &'a Document,
+    category: Category,
+    settings: &StairSettings,
+    texts: &Texts,
+) -> Element<'a, StairMessage> {
+    let types = doc.types_in(category).into_iter().map(|id| Choice {
+        id: Some(id),
+        name: doc.name(id).unwrap_or_default().into(),
+    });
+    let types: Vec<_> = types.collect();
+    let current = types
+        .iter()
+        .find(|c| c.id == Some(settings.type_id))
+        .cloned();
+    let field = |name: &'a str, field, value| {
+        let input = length(field, value, texts)
+            .on_input(move |typed| StairMessage::Typed(field, typed))
+            .on_submit(StairMessage::Submitted);
+        row![
+            text(name).size(TEXT_SIZE).width(FillPortion(5)),
+            container(input).width(FillPortion(6)),
+        ]
+        .spacing(6)
+        .align_y(Center)
+    };
+    let height = (!settings.to_next_level).then(|| {
+        field(
+            BuiltIn::UnconnectedHeight.name(),
+            Field::Height,
+            settings.height,
+        )
+    });
+    column![
+        text(format!("New {}", category.name()))
+            .size(13)
+            .style(text::primary),
+        pick_list(types, current, |c| {
+            StairMessage::Type(c.id.expect("types always have an id"))
+        })
+        .text_size(13)
+        .width(Fill),
+        field(BuiltIn::RunWidth.name(), Field::Run, settings.width),
+        checkbox(settings.to_next_level)
+            .label("Up to the next level")
+            .size(14)
+            .text_size(TEXT_SIZE)
+            .on_toggle(StairMessage::NextLevel),
+    ]
+    .push(height)
+    .spacing(6)
     .padding(8)
     .into()
 }

@@ -17,7 +17,7 @@ use crate::wall::Wall;
 use crate::{
     Boundary, BuildingModel, BuiltIn, Category, DataType, ElementId, Error, FamilyKind, Line2,
     ObjectStyle, Parameter, ParameterId, ParameterScope, ParameterSource, Result, ShaftShape,
-    SlabShape, TopConstraint, Transaction, Value, WallGeometry, WallStructure,
+    SlabShape, StairRules, TopConstraint, Transaction, Value, WallGeometry, WallStructure,
 };
 
 /// One record's state on either side of a transaction.
@@ -103,6 +103,8 @@ impl Document {
                 name: name.into(),
                 structure,
                 size: None,
+                stair: None,
+                curtain: None,
                 values: Values::new(),
             })
         };
@@ -171,6 +173,42 @@ impl Document {
                     name: name.into(),
                     structure: None,
                     size: None,
+                    stair: None,
+                    curtain: None,
+                    values: Values::new(),
+                }));
+            }
+        }
+        for (category, family, name, rules) in [
+            (
+                Category::Stairs,
+                "Stair",
+                "Concrete Stair",
+                Some(StairRules::STAIR),
+            ),
+            (
+                Category::Ramps,
+                "Ramp",
+                "Concrete Ramp",
+                Some(StairRules::RAMP),
+            ),
+            (Category::Railings, "Railing", "Post and Rail", None),
+        ] {
+            if self.system_family(category).is_none() {
+                let family = self.seed(Record::Family(Family {
+                    name: family.into(),
+                    category,
+                    kind: FamilyKind::System,
+                    design: None,
+                    solids: vec![],
+                }));
+                self.seed(Record::Type(FamilyType {
+                    family,
+                    name: name.into(),
+                    structure: None,
+                    size: None,
+                    stair: rules,
+                    curtain: None,
                     values: Values::new(),
                 }));
             }
@@ -201,6 +239,8 @@ impl Document {
                 name: name.into(),
                 structure: Some(structure),
                 size: None,
+                stair: None,
+                curtain: None,
                 values: Values::new(),
             }));
         }
@@ -421,6 +461,12 @@ impl Document {
         }
         if let Ok(room) = self.room(id) {
             return vec![room.position];
+        }
+        if let Ok(stair) = self.stair(id) {
+            return stair.runs.iter().flat_map(|r| [r.start, r.end]).collect();
+        }
+        if let Ok(railing) = self.railing(id) {
+            return railing.path.clone();
         }
         if let Ok(shaft) = self.shaft(id) {
             return shaft.loops.iter().flatten().copied().collect();
@@ -904,6 +950,8 @@ impl Document {
             Shape::Opening(o) => Ok(self.level(o.level)?.elevation + o.sill),
             Shape::Slab(s) => Ok(self.level(s.level)?.elevation + s.offset),
             Shape::Shaft(s) => Ok(self.level(s.level)?.elevation + s.base_offset),
+            Shape::Stair(s) => Ok(self.level(s.level)?.elevation + s.base_offset),
+            Shape::Railing(s) => Ok(self.level(s.level)?.elevation + s.offset),
             Shape::Room(room) => Ok(self.level(room.level)?.elevation + room.base_offset),
             Shape::Grid(_)
             | Shape::Section(_)
@@ -930,9 +978,10 @@ impl Document {
 
     /// What the top of a wall or shaft follows, and how far up it is.
     pub(crate) fn top_of(&self, id: ElementId) -> Result<(TopConstraint, f64)> {
-        let (level, offset, top) = match self.shaft(id) {
-            Ok(shaft) => (shaft.level, shaft.base_offset, shaft.top),
-            Err(_) => {
+        let (level, offset, top) = match &self.instance(id)?.shape {
+            Shape::Shaft(s) => (s.level, s.base_offset, s.top),
+            Shape::Stair(s) => (s.level, s.base_offset, s.top),
+            _ => {
                 let wall = self.wall(id)?;
                 (wall.base_level, wall.base_offset, wall.top)
             }
@@ -1210,6 +1259,31 @@ impl Document {
                 Mark,
                 Comments,
             ],
+            Category::Stairs => &[
+                BaseConstraint,
+                BaseOffset,
+                TopConstraint,
+                UnconnectedHeight,
+                TopOffset,
+                RunWidth,
+                RiserCount,
+                RiserHeight,
+                HasRailings,
+                Mark,
+                Comments,
+            ],
+            Category::Ramps => &[
+                BaseConstraint,
+                BaseOffset,
+                TopConstraint,
+                UnconnectedHeight,
+                TopOffset,
+                RunWidth,
+                HasRailings,
+                Mark,
+                Comments,
+            ],
+            Category::Railings => &[BaseConstraint, BaseOffset, RailHeight, Mark, Comments],
             Category::Shafts => &[
                 BaseConstraint,
                 BaseOffset,
@@ -1243,6 +1317,8 @@ impl Document {
             Category::Walls => &[Width, TypeMark, TypeComments],
             Category::Doors | Category::Windows => &[Width, Height, TypeMark, TypeComments],
             _ if category.is_slab() => &[Thickness, TypeMark, TypeComments],
+            Category::Stairs => &[MaxRiser, TreadDepth, Thickness, TypeMark, TypeComments],
+            Category::Ramps => &[RampSlope, Thickness, TypeMark, TypeComments],
             _ => &[TypeMark, TypeComments],
         };
         let instances = Self::instance_built_ins(category).iter();
@@ -1264,6 +1340,20 @@ impl Document {
     pub(crate) fn built_ins_on(&self, target: ElementId) -> Result<&'static [BuiltIn]> {
         use BuiltIn::*;
         Ok(match self.record(target)? {
+            Record::Type(t) if t.stair.is_some_and(|s| s.is_ramp()) => {
+                &[RampSlope, Thickness, TypeMark, TypeComments]
+            }
+            Record::Type(t) if t.stair.is_some() => {
+                &[MaxRiser, TreadDepth, Thickness, TypeMark, TypeComments]
+            }
+            Record::Type(t) if t.curtain.is_some() => &[
+                Width,
+                PanelWidth,
+                PanelHeight,
+                MullionWidth,
+                TypeMark,
+                TypeComments,
+            ],
             Record::Type(t) if t.family == self.wall_family => &[Width, TypeMark, TypeComments],
             Record::Type(t) if t.structure.is_some() => &[Thickness, TypeMark, TypeComments],
             Record::Type(t) if t.size.is_some() => &[Width, Height, TypeMark, TypeComments],
@@ -1284,6 +1374,8 @@ impl Document {
                 Shape::Opening(_) => Self::instance_built_ins(Category::WallOpenings),
                 Shape::Slab(_) => Self::instance_built_ins(Category::Floors),
                 Shape::Shaft(_) => Self::instance_built_ins(Category::Shafts),
+                Shape::Railing(_) => Self::instance_built_ins(Category::Railings),
+                Shape::Stair(_) => Self::instance_built_ins(self.category(target)?),
                 Shape::Dimension(_) => Self::instance_built_ins(Category::Dimensions),
                 Shape::Tag(_) => Self::instance_built_ins(Category::Tags),
                 Shape::Note(_) => Self::instance_built_ins(Category::TextNotes),
@@ -1296,7 +1388,7 @@ impl Document {
     fn is_read_only(&self, target: ElementId, parameter: BuiltIn) -> Result<bool> {
         use BuiltIn::*;
         Ok(match parameter {
-            Length | Area | Volume | Perimeter => true,
+            Length | Area | Volume | Perimeter | RiserCount | RiserHeight => true,
             // A wall type's width can be set only if it is clear which layer should change.
             Width | Thickness => {
                 let structure = self.type_record(target)?.structure.as_ref();
@@ -1333,6 +1425,26 @@ impl Document {
                 None => self.wall_structure(target)?.width(),
             }),
             B::Height => Value::Length(self.opening_size(target)?.height),
+            B::Thickness if let Ok(rules) = self.stair_rules(target) => {
+                Value::Length(rules.thickness)
+            }
+            B::MaxRiser => Value::Length(self.stair_rules(target)?.max_riser),
+            B::TreadDepth => Value::Length(self.stair_rules(target)?.tread),
+            B::RampSlope => Value::Number(self.stair_rules(target)?.run_per_rise),
+            B::PanelWidth | B::PanelHeight | B::MullionWidth => {
+                let grid = self.curtain_grid(target);
+                let grid = grid.ok_or_else(|| not_applicable(parameter.name()))?;
+                Value::Length(match parameter {
+                    B::PanelWidth => grid.width,
+                    B::PanelHeight => grid.height,
+                    _ => grid.mullion,
+                })
+            }
+            B::RunWidth => Value::Length(self.stair(target)?.width),
+            B::HasRailings => Value::YesNo(self.stair(target)?.railings),
+            B::RiserCount => Value::Integer(i64::from(self.risers(target)?.0)),
+            B::RiserHeight => Value::Length(self.risers(target)?.1),
+            B::RailHeight => Value::Length(self.railing(target)?.height),
             B::Thickness => Value::Length(self.structure(target)?.width()),
             B::Level => Value::Element(Some(match self.slab(target) {
                 Ok(slab) => slab.level,
@@ -1379,6 +1491,8 @@ impl Document {
                     Shape::Wall(w) => (w.base_level, w.base_offset),
                     Shape::Component(c) => (c.level, c.offset),
                     Shape::Shaft(s) => (s.level, s.base_offset),
+                    Shape::Stair(s) => (s.level, s.base_offset),
+                    Shape::Railing(s) => (s.level, s.offset),
                     _ => {
                         return Err(not_applicable(parameter.name()));
                     }
@@ -1528,6 +1642,13 @@ impl Document {
                     let references = &mut dimension.references;
                     references.retain(|r| !deleted.contains(&r.element));
                 }
+                if let Shape::Stair(stair) = &mut i.shape
+                    && let TopConstraint::Level { level, .. } = stair.top
+                    && deleted.contains(&level)
+                {
+                    let height = self.height_to(stair.level, stair.base_offset, stair.top)?;
+                    stair.top = TopConstraint::Unconnected { height };
+                }
                 if let Shape::Shaft(shaft) = &mut i.shape
                     && let TopConstraint::Level { level, .. } = shaft.top
                     && deleted.contains(&level)
@@ -1626,6 +1747,8 @@ impl Document {
                 }
                 Shape::Room(room) => room.limit_offset > room.base_offset,
                 Shape::Shaft(_) => self.top_of(id)?.1 >= MIN_SIZE,
+                Shape::Stair(_) => self.check_stair(id)?,
+                Shape::Railing(r) => r.height >= MIN_SIZE,
                 Shape::Dimension(_) | Shape::Tag(_) | Shape::Note(_) => true,
                 Shape::Separator(separator) => separator.line.length() >= MIN_SIZE,
                 Shape::Grid(Grid { line, .. }) | Shape::Section(Section { line, .. }) => {
@@ -1763,6 +1886,8 @@ impl Record {
                         Shape::Opening(o) => ids.contains(&o.host) || ids.contains(&o.level),
                         Shape::Slab(s) => ids.contains(&s.level),
                         Shape::Shaft(s) => ids.contains(&s.level),
+                        Shape::Stair(s) => ids.contains(&s.level),
+                        Shape::Railing(s) => ids.contains(&s.level),
                         Shape::Dimension(d) => {
                             // One end alone measures nothing.
                             let left = d.references.iter();

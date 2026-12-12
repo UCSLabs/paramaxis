@@ -8,8 +8,8 @@ use iced::{
     mouse,
 };
 use paramaxis_core::{
-    Annotation, BuildingModel, Category, Design, DimensionShape, Document, ElementId, Enclosure,
-    Line2, Point2, RoomShape, RoomSpace, ViewKind, WallShape,
+    Annotation, BuildingModel, Category, ComponentShape, Design, DimensionShape, Document,
+    ElementId, Enclosure, Line2, Point2, RoomShape, RoomSpace, ViewKind, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, HoleTool, LineKind, LineTool, ModifyTool, OpeningTool, PlanLine,
@@ -430,7 +430,8 @@ impl Plan {
             }
         }
         for (cut, fill, width) in [(false, SHEET, MEDIUM), (true, CUT_FILL, THICK * 1.5)] {
-            let walls = || self.walls.iter().filter(move |w| w.is_cut == cut);
+            let solid = self.walls.iter().filter(|w| !w.is_curtain);
+            let walls = || solid.clone().filter(move |w| w.is_cut == cut);
             // Outlines go under all the fills, so walls that meet read as one.
             for wall in walls() {
                 for outline in &wall.outlines {
@@ -1066,11 +1067,34 @@ impl canvas::Program<Message> for Canvas<'_> {
                     mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
                 }
             }
+            Some(Tool::Stair(tool)) => {
+                if let Some(shape) = tool.preview() {
+                    draw_parts(&mut overlay, shape, view);
+                }
+                if let Some((at, shown)) = tool.readout() {
+                    let at = view.to_screen(*at, size);
+                    label(
+                        &mut overlay,
+                        shown.clone(),
+                        Point::new(at.x, at.y - 22.0),
+                        ACCENT,
+                    );
+                }
+                if let Some(snap) = tool.snap() {
+                    draw_snap(&mut overlay, snap, view.to_screen(snap.point, size));
+                }
+            }
+            Some(Tool::Railing(tool)) => {
+                for line in tool.preview() {
+                    overlay.stroke(&path_of(line, view, size), stroke(ACCENT, 2.5));
+                }
+                if let Some(snap) = tool.snap() {
+                    draw_snap(&mut overlay, snap, view.to_screen(snap.point, size));
+                }
+            }
             Some(Tool::Component(tool)) => {
-                for prism in tool.preview().iter().flat_map(|c| &c.prisms) {
-                    let path = outline(&prism.outline, view, size);
-                    overlay.fill(&path, ACCENT.scale_alpha(0.12));
-                    overlay.stroke(&path, stroke(ACCENT, 1.2));
+                if let Some(shape) = tool.preview() {
+                    draw_parts(&mut overlay, shape, view);
                 }
                 if let Some(snap) = tool.snap() {
                     draw_snap(&mut overlay, snap, view.to_screen(snap.point, size));
@@ -1286,6 +1310,19 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
 }
 
 /// Floors show only their edges, so that what stands on them stays clear.
+/// Something about to be placed, as the outlines of its parts.
+fn draw_parts(frame: &mut Frame, shape: &ComponentShape, view: Transform) {
+    let size = frame.size();
+    for prism in &shape.prisms {
+        let path = outline(&prism.outline, view, size);
+        frame.fill(&path, ACCENT.scale_alpha(0.12));
+        frame.stroke(&path, stroke(ACCENT, 1.2));
+    }
+    for line in &shape.symbol {
+        frame.stroke(&path_of(*line, view, size), stroke(ACCENT, 1.2));
+    }
+}
+
 /// What fills things in a plan that are not seen through.
 fn solid_fill(category: Category) -> Option<Color> {
     match category {
@@ -1382,7 +1419,9 @@ fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
         .flat_map(|style| inks.iter().map(move |own| (*style, *own)));
     for ((cut, fill, usual, width), own) in each {
         let ink = own.unwrap_or(usual);
-        let alike = |w: &&PlanWall| w.is_cut == cut && plan.looks.get(&w.id).copied() == own;
+        let alike = |w: &&PlanWall| {
+            !w.is_curtain && w.is_cut == cut && plan.looks.get(&w.id).copied() == own
+        };
         let path = Path::new(|path| {
             for wall in walls.iter().filter(alike) {
                 for outline in &wall.outlines {

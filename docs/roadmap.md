@@ -28,10 +28,10 @@ tested and committed before the next begins. Section numbers refer to the spec.
 20. View properties, visibility, filters and templates (2.5, 15.3, 15.11–15.13)
 21. Sheets, title blocks, printing and PDF (9.11, 15.9, 15.28)
 22. Family editor, component placement and a small library (9.1, 16)
+23. Stairs, ramps, railings and curtain walls (9.1)
 
 ## Next
 
-23. Stairs, ramps, railings and curtain walls (9.1)
 24. IFC and DWG exchange (6)
 25. MCP server over the transaction layer
 26. Phases, design options, groups and assemblies (2.6, 2.7, 2.10)
@@ -59,6 +59,11 @@ Cloud features are excluded, as in the spec (21).
 - Elevations always show the whole building from one of four sides, and only
   levels can be edited in them. There are no callouts, and sections cannot jog.
 - Grids are straight, and their bubbles cannot be moved or hidden.
+- Stairs and ramps have straight runs only: no spirals, winders or sketched runs,
+  one kind of structure, and rails that stop at landings. They do not cut the
+  floor above; use a shaft. Once drawn, runs can be moved but not redrawn.
+  Railings on their own are level. Curtain walls have an even grid of glass, with
+  no way to move a line or swap a panel, and a door takes out every panel it meets.
 - Family parts are upright boxes, cylinders and extrusions typed as numbers and
   formulas. They cannot be drawn with the mouse, there are no blends, sweeps,
   revolves or voids, and no families inside families or lookup tables. A door or

@@ -17,8 +17,8 @@ use paramaxis_core::{
 use paramaxis_tools::{
     Clicked, ComponentSettings, ComponentTool, DimensionTool, Facing, HoleSettings, HoleTool,
     LevelTool, LineKind, LineTool, ModifySettings, ModifyTool, NoteTool, Op, OpeningSettings,
-    OpeningTool, Outcome, Pointer, Prefer, Sketch, SketchSettings, SnapKind, SnapOverride,
-    WallSettings, WallTool, elements_in,
+    OpeningTool, Outcome, Pointer, Prefer, RailingTool, Sketch, SketchSettings, SnapKind,
+    SnapOverride, StairSettings, StairTool, WallSettings, WallTool, elements_in,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -53,6 +53,7 @@ pub enum Message {
     OpeningOptions(tool_options::OpeningMessage),
     HoleOptions(tool_options::HoleMessage),
     ComponentOptions(tool_options::ComponentMessage),
+    StairOptions(tool_options::StairMessage),
     Family(ElementId, family::Message),
     /// A family's file was read. `None` if the user changed their mind.
     FamilyRead(std::result::Result<Option<String>, String>),
@@ -120,6 +121,9 @@ pub enum Command {
     AllRooms,
     /// Furniture, columns and the like.
     Component,
+    /// Stairs or ramps.
+    Stair(Category),
+    Railing,
     Dimension,
     Tag,
     /// Tags every door and window on the plan in front.
@@ -162,6 +166,9 @@ impl Command {
             Self::Wall => "Wall".into(),
             Self::Hole => "Wall opening".into(),
             Self::Component => "Component".into(),
+            Self::Stair(Category::Ramps) => "Ramp".into(),
+            Self::Stair(_) => "Stair".into(),
+            Self::Railing => "Railing".into(),
             Self::Opening(Category::Doors) => "Door".into(),
             Self::Opening(_) => "Window".into(),
             Self::Slab(Category::Shafts) => "Shaft".into(),
@@ -253,6 +260,7 @@ pub struct App {
     sheets: BTreeMap<ElementId, SheetView>,
     families: BTreeMap<ElementId, FamilyEditor>,
     component_settings: Option<ComponentSettings>,
+    stair_settings: HashMap<Category, StairSettings>,
     /// The sheet last worked on, unless a plan has been since.
     active_sheet: Option<ElementId>,
     sheet_texts: sheet::Texts,
@@ -349,6 +357,7 @@ impl App {
             sheets: BTreeMap::new(),
             families: BTreeMap::new(),
             component_settings: None,
+            stair_settings: HashMap::new(),
             active_sheet: None,
             sheet_texts: BTreeMap::new(),
             dock: Dock::new(plan, doc.schedules().first().copied()),
@@ -479,6 +488,11 @@ impl App {
                 }
             }
             Message::Sketch(message) => self.update_sketch(message),
+            Message::StairOptions(message) => {
+                if let Some(Tool::Stair(tool)) = &mut self.tool {
+                    tool_options::update_stair(&mut tool.settings, &mut self.texts, message);
+                }
+            }
             Message::ComponentOptions(message) => return self.component_options(message),
             Message::Family(id, message) => return self.edit_family(id, message),
             Message::FamilyRead(Ok(None)) => {}
@@ -1304,6 +1318,25 @@ impl App {
                 self.tool = Some(Tool::Hole(HoleTool::new(self.hole_settings), level));
                 self.expect_plan();
             }
+            Command::Stair(category) => {
+                self.run(Command::Select);
+                self.select(None);
+                let types = self.doc.types_in(category);
+                let Some(&usual) = types.first() else {
+                    return;
+                };
+                let saved = self.stair_settings.get(&category).copied();
+                let saved = saved.filter(|s| types.contains(&s.type_id));
+                let settings = saved.unwrap_or_else(|| StairSettings::new(usual));
+                self.tool = Some(Tool::Stair(StairTool::new(settings)));
+                self.expect_plan();
+            }
+            Command::Railing => {
+                self.run(Command::Select);
+                self.select(None);
+                self.tool = Some(Tool::Railing(RailingTool::default()));
+                self.expect_plan();
+            }
             Command::Component => {
                 self.run(Command::Select);
                 self.select(None);
@@ -1423,10 +1456,16 @@ impl App {
                         | Tool::Room(_)
                         | Tool::Dimension(_)
                         | Tool::Tag(_)
-                        | Tool::Note(_),
+                        | Tool::Note(_)
+                        | Tool::Railing(_),
                     ) => {}
                     Some(Tool::Hole(tool, _)) => self.hole_settings = tool.settings,
                     Some(Tool::Component(tool)) => self.component_settings = Some(tool.settings),
+                    Some(Tool::Stair(tool)) => {
+                        if let Ok(category) = self.doc.category(tool.settings.type_id) {
+                            self.stair_settings.insert(category, tool.settings);
+                        }
+                    }
                     Some(Tool::Opening(tool)) => {
                         self.opening_settings.insert(tool.category, tool.settings);
                     }
@@ -1837,6 +1876,15 @@ impl App {
                 self.run(Command::Slab(category));
             }
             Category::Shafts => self.run(Command::Slab(category)),
+            Category::Stairs | Category::Ramps => {
+                let settings = StairSettings {
+                    width: length(BuiltIn::RunWidth),
+                    ..StairSettings::new(type_id)
+                };
+                self.stair_settings.insert(category, settings);
+                self.run(Command::Stair(category));
+            }
+            Category::Railings => self.run(Command::Railing),
             Category::Grids => self.run(Command::Line(LineKind::Grid)),
             Category::Sections => self.run(Command::Line(LineKind::Section)),
             Category::Areas => self.run(Command::Room),
@@ -2652,6 +2700,11 @@ impl App {
             let slab = |label, category| {
                 tool(label, false, Some(Message::Run(Command::Slab(category)))).into()
             };
+            let climb = |label, category| {
+                let active = matches!(&self.tool, Some(Tool::Stair(t))
+                    if self.doc.category(t.settings.type_id) == Ok(category));
+                tool(label, active, Some(Message::Run(Command::Stair(category)))).into()
+            };
             let line = |label, kind| {
                 let command = Command::Line(kind);
                 tool(label, lining(kind), Some(Message::Run(command))).into()
@@ -2681,6 +2734,14 @@ impl App {
                     slab("Roof", Category::Roofs),
                     slab("Ceiling", Category::Ceilings),
                     slab("Shaft", Category::Shafts),
+                    climb("Stair", Category::Stairs),
+                    climb("Ramp", Category::Ramps),
+                    tool(
+                        "Railing",
+                        matches!(self.tool, Some(Tool::Railing(_))),
+                        Some(Message::Run(Command::Railing)),
+                    )
+                    .into(),
                     tool(
                         "Component",
                         matches!(self.tool, Some(Tool::Component(_))),
@@ -2932,6 +2993,12 @@ impl App {
                     !sample::missing(&self.doc, tool.category).is_empty(),
                 )
                 .map(Message::OpeningOptions),
+                Some(Tool::Stair(tool)) => {
+                    let category = self.doc.category(tool.settings.type_id);
+                    let category = category.unwrap_or(Category::Stairs);
+                    tool_options::stair_palette(&self.doc, category, &tool.settings, &self.texts)
+                        .map(Message::StairOptions)
+                }
                 Some(Tool::Component(tool)) => {
                     tool_options::component_palette(&self.doc, &tool.settings, &self.texts)
                         .map(Message::ComponentOptions)
@@ -4485,5 +4552,44 @@ mod tests {
         send(&mut ui, family::Message::Submitted);
         let (_, high) = ui.0.model.components()[&desk].extent();
         assert_eq!(high, 830.0, "{}", ui.0.status());
+    }
+
+    #[test]
+    fn stairs_and_curtain_walls_are_drawn() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        ui.act(|s| drop(s.click("Stair").unwrap()));
+        ui.enter("Run", "1200");
+        ui.click(Point::new(PLAN.x + 60.0, PLAN.y + 200.0));
+        // Far enough to take it all the way up.
+        ui.click(Point::new(PLAN.x + 60.0, PLAN.y - 120.0));
+        if ui.0.model.components().is_empty() {
+            ui.named(key::Named::Enter);
+        }
+        let stair = *ui.0.model.components().keys().next().expect("a stair");
+        assert_eq!(
+            ui.0.doc.category(stair),
+            Ok(Category::Stairs),
+            "{}",
+            ui.0.status()
+        );
+        let width = ui.0.doc.parameter(stair, BuiltIn::RunWidth).unwrap().value;
+        assert_eq!(width, Some(Value::Length(1200.0)));
+        ui.0.change("Delete", |t| t.delete(stair));
+
+        ui.type_keys("wa");
+        let types = ui.0.doc.types_of(ui.0.doc.wall_family());
+        let curtain = types
+            .into_iter()
+            .find(|t| ui.0.doc.curtain_grid(*t).is_some());
+        ui.wall_tool().settings.wall_type = curtain.expect("a curtain wall type");
+        ui.click(PLAN);
+        ui.click(Point::new(PLAN.x + 150.0, PLAN.y));
+        let wall = *ui.0.model.walls().keys().next().unwrap();
+        assert!(ui.0.model.components()[&wall].prisms.len() > 6);
+        // It is picked as a wall.
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        ui.click(Point::new(PLAN.x + 70.0, PLAN.y));
+        assert_eq!(ui.0.view.selected.first(), Some(&wall));
     }
 }

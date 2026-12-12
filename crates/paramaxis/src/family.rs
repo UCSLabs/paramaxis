@@ -159,6 +159,7 @@ impl FamilyEditor {
             category: doc.category(self.id).unwrap_or(Category::GenericModels),
             position: Point2::new(0.0, 0.0),
             prisms: prisms.unwrap_or_default(),
+            symbol: vec![],
         };
         self.view.scene = Arc::new(Scene::of_components(&[shape]));
     }

@@ -23,9 +23,9 @@ use crate::{
 /// schedules, 8 plain wall openings and more designs of door and window, and 9
 /// shafts and ceiling plans, 10 curved walls and edges, 11 area plans and
 /// colour fills, 12 dimensions, tags and text, 13 view templates and
-/// filters, 14 sheets, and 15 families made of parts. Earlier files open as
-/// they are.
-pub const FORMAT_VERSION: u32 = 15;
+/// filters, 14 sheets, 15 families made of parts, and 16 stairs, railings and
+/// curtain walls. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 16;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -123,6 +123,9 @@ impl Document {
                     t.add_plans(level);
                 }
             }
+            if header.version < 16 {
+                t.add_curtain_type()?;
+            }
             // Walls always had a schedule, before there were any others.
             if header.version < 7 {
                 t.create_schedule(Schedule::standard(Category::Walls))?;
@@ -161,6 +164,9 @@ impl Document {
             Category::Dimensions,
             Category::Tags,
             Category::TextNotes,
+            Category::Stairs,
+            Category::Ramps,
+            Category::Railings,
         ] {
             if self.types_of(only(category)?).is_empty() {
                 return bad("its built-in types are missing");
@@ -208,6 +214,14 @@ impl Document {
                     let usable = |v: f64| v.is_finite() && v > 0.0;
                     let layered = family.kind == FamilyKind::System
                         && (family.category == Category::Walls || family.category.is_slab());
+                    t.stair.map_or(Ok(()), |s| s.check())?;
+                    t.curtain.map_or(Ok(()), |c| c.check())?;
+                    let climbs = matches!(family.category, Category::Stairs | Category::Ramps);
+                    if t.stair.is_some() != climbs
+                        || t.curtain.is_some() && family.category != Category::Walls
+                    {
+                        return bad(format!("type {:?} has the wrong contents", t.name));
+                    }
                     if t.structure.is_some() != layered
                         || t.size.is_some() != sized
                         || !t.size.is_none_or(|s| usable(s.width) && usable(s.height))
@@ -309,6 +323,20 @@ impl Document {
                             check_name(&note.text)?;
                             check_points(&[note.at])?;
                             self.category(i.type_id)? == Category::TextNotes
+                        }
+                        Shape::Stair(stair) => {
+                            self.level(stair.level)?;
+                            if let TopConstraint::Level { level, .. } = stair.top {
+                                self.level(level)?;
+                            }
+                            stair.runs.iter().try_for_each(|r| check_straight(*r))?;
+                            kind.stair.is_some()
+                        }
+                        Shape::Railing(railing) => {
+                            self.level(railing.level)?;
+                            check_points(&railing.path)?;
+                            railing.path.len() >= 2
+                                && self.category(i.type_id)? == Category::Railings
                         }
                         Shape::Shaft(shaft) => {
                             let boundary = Boundary {

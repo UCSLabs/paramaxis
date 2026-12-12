@@ -70,6 +70,9 @@ categories! {
     Windows, "Windows", Model, false, true, ["Frame/Mullion", "Glass", "Opening", "Sill/Head"];
     WallOpenings, "Wall Openings", Model, true, true, [];
     Shafts, "Shaft Openings", Model, true, false, [];
+    Stairs, "Stairs", Model, true, true, [];
+    Ramps, "Ramps", Model, true, true, [];
+    Railings, "Railings", Model, true, false, [];
     Columns, "Columns", Model, false, true, ["Hidden Lines"];
     Furniture, "Furniture", Model, false, false, ["Hidden Lines"];
     Casework, "Casework", Model, false, false, [];

@@ -105,6 +105,12 @@ pub(crate) struct FamilyType {
     /// Present exactly on types of loadable door and window families.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<OpeningSize>,
+    /// Present exactly on types of stair and ramp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stair: Option<crate::StairRules>,
+    /// Only on a wall type, which is then a curtain wall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curtain: Option<crate::CurtainGrid>,
     #[serde(with = "pairs", default, skip_serializing_if = "Values::is_empty")]
     pub values: Values,
 }
@@ -132,6 +138,8 @@ pub(crate) enum Shape {
     Dimension(Dimension),
     Tag(Tag),
     Note(Note),
+    Stair(crate::stair::Stair),
+    Railing(crate::stair::Railing),
 }
 
 /// Distances between parallel things, in a string.

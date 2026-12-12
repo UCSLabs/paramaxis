@@ -179,6 +179,17 @@ built_ins! {
     OpeningHeight, "Height", Length, Dimensions, Instance;
     HeightOffset, "Height Offset From Level", Length, Constraints, Instance;
     FarClip, "Far Clip Offset", Length, Constraints, Instance;
+    RunWidth, "Run Width", Length, Dimensions, Instance;
+    HasRailings, "Railings", YesNo, Construction, Instance;
+    RiserCount, "Number of Risers", Integer, Dimensions, Instance;
+    RiserHeight, "Riser Height", Length, Dimensions, Instance;
+    RailHeight, "Rail Height", Length, Dimensions, Instance;
+    MaxRiser, "Maximum Riser Height", Length, Construction, Type;
+    TreadDepth, "Tread Depth", Length, Construction, Type;
+    RampSlope, "Length for Each Unit of Rise", Number, Construction, Type;
+    PanelWidth, "Maximum Panel Width", Length, Construction, Type;
+    PanelHeight, "Maximum Panel Height", Length, Construction, Type;
+    MullionWidth, "Mullion Width", Length, Construction, Type;
     Rotation, "Rotation", Angle, Constraints, Instance;
     Contents, "Text", Text, IdentityData, Instance;
     Leader, "Leader Line", YesNo, Graphics, Instance;

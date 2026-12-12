@@ -136,6 +136,18 @@ impl Transaction<'_> {
                 opening.along = line.distance_along(to);
                 opening.hinge_far ^= transform.is_mirrored();
             }
+            Shape::Stair(stair) => {
+                for run in &mut stair.runs {
+                    *run = transform.apply_line(*run);
+                    check_points(&ends(*run))?;
+                }
+            }
+            Shape::Railing(railing) => {
+                for point in &mut railing.path {
+                    *point = transform.apply(*point);
+                }
+                check_points(&railing.path)?;
+            }
             Shape::Shaft(shaft) => {
                 if transform.is_mirrored() {
                     for bulge in shaft.bulges.iter_mut().flatten() {

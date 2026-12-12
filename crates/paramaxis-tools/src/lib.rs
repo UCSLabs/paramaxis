@@ -14,6 +14,7 @@ mod plan;
 mod shapes;
 mod sketch;
 mod snap;
+mod stair_tool;
 mod wall_tool;
 
 pub use annotate::{DimensionTool, NoteTool, Prefer, can_tag, tag_place};
@@ -30,4 +31,5 @@ pub use plan::{
 pub use shapes::Shape;
 pub use sketch::{Sketch, SketchMode, SketchSettings};
 pub use snap::{Snap, SnapKind, SnapOverride, length_increment};
+pub use stair_tool::{RailingTool, StairSettings, StairTool};
 pub use wall_tool::{Clicked, Direction, Pointer, WallSettings, WallTool};

@@ -111,7 +111,8 @@ impl CutFace {
 /// Everything solid that a section passes through.
 pub fn cut_faces(model: &BuildingModel, plane: &Plane) -> Vec<CutFace> {
     let mut faces = vec![];
-    for (id, wall) in model.walls() {
+    let solid = model.walls().iter().filter(|(_, w)| w.curtain.is_none());
+    for (id, wall) in solid {
         for piece in wall.pieces() {
             for across in plane.crossings(&[&piece.outline()]) {
                 let tops = [across.0, across.1].map(|x| {
@@ -151,7 +152,10 @@ pub fn cut_faces(model: &BuildingModel, plane: &Plane) -> Vec<CutFace> {
     for (id, component) in model.components() {
         for prism in &component.prisms {
             for across in plane.crossings(&[&prism.outline]) {
-                faces.push(CutFace::new(*id, across, [prism.low; 2], [prism.high; 2]));
+                let rises = [across.0, across.1].map(|x| prism.rise_at(plane.point(x, 0.0)));
+                let low = rises.map(|rise| prism.low + rise);
+                let high = rises.map(|rise| prism.high + rise);
+                faces.push(CutFace::new(*id, across, low, high));
             }
         }
     }
@@ -170,7 +174,8 @@ pub fn extent(model: &BuildingModel, plane: &Plane) -> Option<[(f64, f64); 2]> {
     });
     let components = model.components().values().flat_map(|c| &c.prisms);
     let components = components.flat_map(|p| {
-        let heights = [p.low, p.high].into_iter().cycle();
+        let (low, high) = p.extent();
+        let heights = [low, high].into_iter().cycle();
         p.outline.iter().copied().zip(heights)
     });
     let built = walls.chain(slabs).chain(components);

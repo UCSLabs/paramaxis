@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use crate::wall::WallGeometry;
 use crate::{
-    Category, ComponentShape, Design, Document, ElementId, Enclosure, Line2, Loop, Point2, Result,
-    ShaftShape, SlabShape,
+    Category, ComponentShape, CurtainGrid, Design, Document, ElementId, Enclosure, Line2, Loop,
+    Point2, Result, ShaftShape, SlabShape,
 };
 
 /// How close two points must be to count as the same.
@@ -106,6 +106,8 @@ pub struct WallShape {
     openings: Vec<WallOpening>,
     /// The whole top in order, if it follows a roof. Otherwise empty.
     tops: Vec<TopSlope>,
+    /// How it is divided up, if it is a curtain wall.
+    pub curtain: Option<CurtainGrid>,
 }
 
 impl WallShape {
@@ -119,6 +121,7 @@ impl WallShape {
             joined: [false; 2],
             openings: vec![],
             tops: vec![],
+            curtain: None,
             geometry,
         }
     }
@@ -466,6 +469,7 @@ struct Candidate {
     attached: Option<ElementId>,
     /// Whether rooms stop at it.
     bounding: bool,
+    curtain: Option<CurtainGrid>,
 }
 
 /// One end of a wall, seen looking away from that end along the wall.
@@ -609,6 +613,7 @@ fn join(wall: &Candidate, i: usize, near: &[&Candidate]) -> Option<Vec<Point2>> 
 
 fn shape<'a>(wall: &Candidate, near: impl Fn(Point2) -> Vec<&'a Candidate>) -> WallShape {
     let mut shape = WallShape::unjoined(wall.g);
+    shape.curtain = wall.curtain;
     let line = wall.g.location_line;
     for (i, at) in [line.start, line.end].into_iter().enumerate() {
         let Some(mut corners) = join(wall, i, &near(at)) else {
@@ -637,7 +642,10 @@ fn shape<'a>(wall: &Candidate, near: impl Fn(Point2) -> Vec<&'a Candidate>) -> W
     if along(wall.g.exterior_face, corners(false)) <= 0.0
         || along(wall.g.interior_face, corners(true)) <= 0.0
     {
-        return WallShape::unjoined(wall.g);
+        return WallShape {
+            curtain: wall.curtain,
+            ..WallShape::unjoined(wall.g)
+        };
     }
     shape
 }
@@ -1010,7 +1018,7 @@ impl BuildingModel {
         let mut touched = BTreeSet::new();
         for (id, new) in walls {
             let old = self.walls.get(&id);
-            let state = |w: &Candidate| (w.g, w.attached, w.bounding);
+            let state = |w: &Candidate| (w.g, w.attached, w.bounding, w.curtain);
             if old.map(|w| state(w)) == new.as_ref().map(state) {
                 continue;
             }
@@ -1127,12 +1135,16 @@ impl BuildingModel {
                 let hosted =
                     openings.filter(|(_, (host, o))| o.has_parts && touched.contains(host));
                 let hosted = hosted.map(|(id, _)| *id);
-                ids.iter().copied().chain(hosted).collect()
+                let walls = touched.iter().copied();
+                ids.iter().copied().chain(hosted).chain(walls).collect()
             }
             None => {
                 let placed = doc.instances().filter(|(_, i)| {
-                    use crate::model::Shape::{Component, Opening};
-                    matches!(i.shape, Component(_) | Opening(_))
+                    use crate::model::Shape::{Component, Opening, Railing, Stair, Wall};
+                    matches!(
+                        i.shape,
+                        Component(_) | Opening(_) | Railing(_) | Stair(_) | Wall(_)
+                    )
                 });
                 let placed = placed.map(|(id, _)| id);
                 placed.chain(self.components.keys().copied()).collect()
@@ -1141,8 +1153,15 @@ impl BuildingModel {
         // Most edits touch nothing that came from a family.
         let mut built = None;
         for id in ids {
-            let built = built.get_or_insert_with(|| crate::family::Built::new(doc));
-            let new = doc.component_shape(id, built);
+            let new = match self.shapes.get(&id) {
+                Some(wall) => wall
+                    .curtain
+                    .map(|grid| crate::stair::curtain(id, wall, &grid)),
+                None => {
+                    let built = built.get_or_insert_with(|| crate::family::Built::new(doc));
+                    doc.component_shape(id, built)
+                }
+            };
             if self.components.get(&id) == new.as_ref() {
                 continue;
             }
@@ -1233,6 +1252,7 @@ impl Document {
             g,
             attached,
             bounding,
+            curtain: self.curtain_grid(self.type_of(id).ok()?),
         })
     }
 
@@ -1249,6 +1269,7 @@ impl Document {
             g: self.wall_geometry(wall)?,
             attached: self.attached_to(wall)?,
             bounding: self.wall(wall)?.room_bounding,
+            curtain: self.curtain_grid(self.type_of(wall)?),
         };
         let mut near: Vec<_> = self
             .walls()

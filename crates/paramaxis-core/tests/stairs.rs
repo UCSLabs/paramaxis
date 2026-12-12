@@ -1,0 +1,182 @@
+//! Stairs, ramps, railings and curtain walls.
+
+mod common;
+use common::*;
+use paramaxis_core::*;
+use std::collections::BTreeSet;
+
+struct Tower {
+    p: Project,
+    model: BuildingModel,
+}
+
+impl Tower {
+    /// Levels 3 m apart.
+    fn new() -> Self {
+        let mut p = project();
+        let model = BuildingModel::new(&p.doc);
+        p.doc.take_changes();
+        Self { p, model }
+    }
+
+    fn edit<T>(&mut self, edit: impl FnOnce(&mut Transaction<'_>) -> Result<T>) -> T {
+        let made = self.p.doc.transact("Edit", edit).unwrap();
+        let changes = self.p.doc.take_changes();
+        self.model.update(&self.p.doc, Some(&changes));
+        assert_eq!(
+            self.model.components(),
+            BuildingModel::new(&self.p.doc).components()
+        );
+        made
+    }
+
+    fn stair(&mut self, category: Category, runs: &[Line2]) -> ElementId {
+        let kind = self.p.doc.types_in(category)[0];
+        let (l1, l2) = (self.p.l1, self.p.l2);
+        let top = TopConstraint::Level {
+            level: l2,
+            offset: 0.0,
+        };
+        self.edit(|t| t.create_stair(kind, l1, top, 1000.0, runs.to_vec()))
+    }
+
+    fn parts(&self, id: ElementId) -> &[Prism] {
+        &self.model.components()[&id].prisms
+    }
+}
+
+/// Eight treads up, a landing, and eight back down the other side: 18 risers.
+fn dogleg() -> [Line2; 2] {
+    let length = 270.0 * 8.0;
+    [
+        line(0.0, 0.0, 0.0, length),
+        line(1200.0, length, 1200.0, 0.0),
+    ]
+}
+
+#[test]
+fn stairs_climb_evenly_and_turn_on_a_landing() {
+    let mut h = Tower::new();
+    let stair = h.stair(Category::Stairs, &dogleg());
+    assert_eq!(h.p.value(stair, BuiltIn::RiserCount), Value::Integer(18));
+    let Value::Length(riser) = h.p.value(stair, BuiltIn::RiserHeight) else {
+        panic!("not a length");
+    };
+    assert!((riser - 3000.0 / 18.0).abs() < 1e-9);
+    h.edit(|t| t.set_parameter(stair, BuiltIn::HasRailings, Value::YesNo(false)));
+    let parts = h.parts(stair);
+    assert_eq!(parts.len(), 8 + 1 + 8);
+    let tops: Vec<_> = parts
+        .iter()
+        .map(|p| (p.high / riser).round() as i32)
+        .collect();
+    let expected: Vec<_> = (1..=8).chain([9]).chain(10..=17).collect();
+    assert_eq!(tops, expected);
+    // The landing spans both runs, and is as deep as they are wide.
+    let x = || parts[8].outline.iter().map(|p| p.x);
+    let y = || parts[8].outline.iter().map(|p| p.y);
+    let range = |v: &mut dyn Iterator<Item = f64>| {
+        v.fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)))
+    };
+    assert_eq!(range(&mut x()), (-500.0, 1700.0));
+    assert_eq!(range(&mut y()), (2160.0, 3160.0));
+}
+
+#[test]
+fn stairs_follow_their_levels() {
+    let mut h = Tower::new();
+    let stair = h.stair(Category::Stairs, &dogleg());
+    let l2 = h.p.l2;
+    h.edit(|t| t.move_level(l2, 2700.0));
+    let Value::Length(riser) = h.p.value(stair, BuiltIn::RiserHeight) else {
+        panic!("not a length");
+    };
+    assert!((riser - 150.0).abs() < 1e-9);
+    h.edit(|t| t.delete(l2));
+    assert_eq!(
+        h.p.value(stair, BuiltIn::UnconnectedHeight),
+        Value::Length(2700.0)
+    );
+    let shift = Transform::translation(500.0, 0.0);
+    h.edit(|t| t.transform(&BTreeSet::from([stair]), &shift));
+    assert_eq!(h.p.doc.plan_extent(stair)[0], Point2::new(500.0, 0.0));
+    let l1 = h.p.l1;
+    h.p.doc
+        .transact("Level", |t| t.create_level(None, 9000.0))
+        .unwrap();
+    h.edit(|t| t.delete(l1));
+    assert!(h.model.components().is_empty());
+}
+
+#[test]
+fn ramps_slope_and_rest() {
+    let mut h = Tower::new();
+    let runs = [
+        line(0.0, 0.0, 18_000.0, 0.0),
+        line(19_500.0, 0.0, 37_500.0, 0.0),
+    ];
+    let ramp = h.stair(Category::Ramps, &runs);
+    h.edit(|t| t.set_parameter(ramp, BuiltIn::HasRailings, Value::YesNo(false)));
+    let parts = h.parts(ramp);
+    assert_eq!(parts.len(), 3);
+    assert!((parts[0].rise_at(Point2::new(18_000.0, 0.0)) - 1500.0).abs() < 1e-6);
+    assert_eq!((parts[1].tilt, parts[1].high), ((0.0, 0.0), 1500.0));
+    let (_, top) = h.model.components()[&ramp].extent();
+    assert!((top - 3000.0).abs() < 1e-6);
+}
+
+#[test]
+fn railings_run_along_a_path() {
+    let mut h = Tower::new();
+    let l1 = h.p.l1;
+    let path = [(0.0, 0.0), (2000.0, 0.0), (2000.0, 1500.0)];
+    let path = path.map(|(x, y)| Point2::new(x, y)).to_vec();
+    let rail = h.edit(|t| t.create_railing(l1, path));
+    assert_eq!(h.model.components()[&rail].extent(), (0.0, 1100.0));
+    h.edit(|t| t.set_parameter(rail, BuiltIn::RailHeight, Value::Length(900.0)));
+    assert_eq!(h.model.components()[&rail].extent(), (0.0, 900.0));
+    let same = vec![Point2::new(1.0, 1.0); 2];
+    assert!(
+        h.p.doc
+            .transact("None", |t| t.create_railing(l1, same))
+            .is_err()
+    );
+}
+
+#[test]
+fn curtain_walls_are_panels_and_mullions() {
+    let mut h = Tower::new();
+    let grid = CurtainGrid {
+        width: 1500.0,
+        height: 1500.0,
+        mullion: 50.0,
+    };
+    let mut placement = h.p.placement(WallExtent::Up(3000.0));
+    placement.line = line(0.0, 0.0, 6000.0, 0.0);
+    let (kind, wall) = h.edit(|t| {
+        let kind = t.duplicate_type(t.default_wall_type(), "Curtain")?;
+        t.set_curtain_grid(kind, Some(grid))?;
+        placement.wall_type = kind;
+        Ok((kind, t.create_wall(&placement)?))
+    });
+    let glass = |h: &Tower| {
+        let panes = h.parts(wall).iter();
+        // Only glass is thinner than the wall.
+        let panes = panes.filter(|p| {
+            let y = p.outline.iter().map(|p| p.y.abs()).fold(0.0, f64::max);
+            y < 50.0
+        });
+        panes.count()
+    };
+    assert_eq!(glass(&h), 4 * 2);
+    h.edit(|t| t.set_parameter(kind, BuiltIn::PanelWidth, Value::Length(1000.0)));
+    assert_eq!(glass(&h), 6 * 2);
+    // A hole takes out the panels it meets.
+    let l1 = h.p.l1;
+    h.edit(|t| t.create_wall_opening(wall, l1, 500.0, 0.0, [900.0, 2100.0]));
+    assert_eq!(glass(&h), 5 * 2);
+    let thin = Value::Length(40.0);
+    assert!(h.p.set(kind, BuiltIn::PanelWidth, thin).is_err());
+    h.edit(|t| t.set_curtain_grid(kind, None));
+    assert!(h.model.components().is_empty());
+}

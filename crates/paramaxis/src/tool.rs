@@ -7,8 +7,8 @@ use iced::{Center, Element};
 use paramaxis_core::{Document, ElementId, Enclosure, Point2, Result};
 use paramaxis_tools::{
     Clicked, ComponentTool, DimensionTool, HoleTool, LevelTool, LineTool, ModifySettings,
-    ModifyTool, NoteTool, Op, OpeningTool, Outcome, PlanWall, Pointer, Sketch, SnapOverride,
-    WallTool,
+    ModifyTool, NoteTool, Op, OpeningTool, Outcome, PlanWall, Pointer, RailingTool, Sketch,
+    SnapOverride, StairTool, WallTool,
 };
 
 use crate::tool_options::{self, Field, Texts};
@@ -30,6 +30,9 @@ pub enum Tool {
     Tag(TagTool),
     Note(NoteTool),
     Component(ComponentTool),
+    /// Draws stairs or ramps.
+    Stair(StairTool),
+    Railing(RailingTool),
 }
 
 /// Puts tags beside elements.
@@ -89,6 +92,8 @@ impl Tool {
             Self::Tag(_) => "Click an element to tag it.",
             Self::Note(t) => t.prompt(),
             Self::Component(t) => t.prompt(),
+            Self::Stair(t) => t.prompt(),
+            Self::Railing(t) => t.prompt(),
         }
     }
 
@@ -112,6 +117,8 @@ impl Tool {
             }
             Self::Dimension(t) => t.pointer(doc, walls, pointer),
             Self::Component(t) => t.pointer(doc, level, walls, pointer),
+            Self::Stair(t) => t.pointer(doc, level, walls, pointer),
+            Self::Railing(t) => t.pointer(doc, level, walls, pointer),
             // Handled by the app, which has the regions and what can be tagged.
             Self::Level(_) | Self::Room(_) | Self::Tag(_) | Self::Note(_) => {}
         }
@@ -135,6 +142,8 @@ impl Tool {
             Self::Dimension(t) => Done::Marked(t.click(doc, view, walls, pointer)),
             Self::Note(t) => Done::Marked(t.click(doc, view, pointer.at)),
             Self::Component(t) => Done::Marked(t.click(doc, level, walls, pointer)),
+            Self::Stair(t) => Done::Marked(t.click(doc, level, walls, pointer)),
+            Self::Railing(t) => Done::Marked(t.click(doc, level, walls, pointer)),
             Self::Tag(t) => {
                 let Some((target, at)) = t.target.take() else {
                     return Done::Marked(Ok(None));
@@ -169,6 +178,8 @@ impl Tool {
             Self::Hole(t, level) => Done::Marked(t.enter(doc, *level)),
             Self::Room(_) | Self::Tag(_) | Self::Component(_) => Done::Marked(Ok(None)),
             Self::Dimension(t) => Done::Marked(t.place(doc, view)),
+            Self::Stair(t) => Done::Marked(t.finish(doc)),
+            Self::Railing(t) => Done::Marked(t.finish(doc)),
             Self::Note(t) => Done::Marked(t.enter(doc, view)),
         }
     }
@@ -182,7 +193,11 @@ impl Tool {
             Self::Line(t) => t.type_char(c),
             Self::Level(t) => t.type_char(c),
             Self::Note(t) => t.type_char(c),
-            Self::Dimension(_) | Self::Tag(_) | Self::Component(_) => false,
+            Self::Dimension(_)
+            | Self::Tag(_)
+            | Self::Component(_)
+            | Self::Stair(_)
+            | Self::Railing(_) => false,
             Self::Hole(t, level) => {
                 let used = t.type_char(c);
                 t.refresh(doc, *level);
@@ -201,7 +216,11 @@ impl Tool {
             Self::Line(t) => t.backspace(),
             Self::Level(t) => t.backspace(),
             Self::Note(t) => t.backspace(),
-            Self::Dimension(_) | Self::Tag(_) | Self::Component(_) => {}
+            Self::Dimension(_)
+            | Self::Tag(_)
+            | Self::Component(_)
+            | Self::Stair(_)
+            | Self::Railing(_) => {}
             Self::Hole(t, level) => {
                 t.backspace();
                 t.refresh(doc, *level);
@@ -225,6 +244,8 @@ impl Tool {
             Self::Level(t) => t.escape(),
             Self::Note(t) => t.escape(),
             Self::Dimension(t) => t.escape(),
+            Self::Stair(t) => t.escape(),
+            Self::Railing(t) => t.escape(),
             Self::Tag(_) | Self::Component(_) => false,
             Self::Hole(t, _) => t.escape(),
             Self::Room(_) => false,
@@ -240,6 +261,8 @@ impl Tool {
             Self::Level(t) => drop(t.escape()),
             Self::Note(t) => drop(t.escape()),
             Self::Dimension(t) => drop(t.escape()),
+            Self::Stair(t) => drop(t.escape()),
+            Self::Railing(t) => drop(t.escape()),
             Self::Tag(_) | Self::Component(_) => {}
             Self::Hole(t, _) => drop(t.escape()),
             Self::Room(_) => {}
@@ -254,6 +277,8 @@ impl Tool {
             Self::Sketch(t) => t.override_snap(mode),
             Self::Line(t) => t.override_snap(mode),
             Self::Component(t) => t.override_snap(mode),
+            Self::Stair(t) => t.override_snap(mode),
+            Self::Railing(t) => t.override_snap(mode),
             Self::Level(_)
             | Self::Room(_)
             | Self::Hole(..)

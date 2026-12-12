@@ -1,0 +1,589 @@
+//! Stairs, ramps, railings and the insides of curtain walls. All are built from
+//! [`Prism`]s, like things from families.
+
+use serde::{Deserialize, Serialize};
+
+use crate::document::wrong_kind;
+use crate::geometry::MIN_SIZE;
+use crate::joins::WallShape;
+use crate::model::{Record, Shape};
+use crate::slab::signed_area;
+use crate::transaction::{Transaction, check_points, check_straight};
+use crate::{
+    Category, Color, ComponentShape, Document, ElementId, Error, Line2, Loop, Point2, Prism,
+    Result, TopConstraint,
+};
+
+const CONCRETE: Color = Color {
+    r: 203,
+    g: 200,
+    b: 193,
+};
+const STEEL: Color = Color {
+    r: 110,
+    g: 114,
+    b: 120,
+};
+const GLASS: Color = Color {
+    r: 168,
+    g: 206,
+    b: 226,
+};
+
+/// What every stair or ramp of a type keeps to.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct StairRules {
+    /// The tallest a riser may be. A ramp has none.
+    pub max_riser: f64,
+    /// From the front of one tread to the next.
+    pub tread: f64,
+    /// Length along the ground for each unit of height, for a ramp.
+    pub run_per_rise: f64,
+    /// Of the structure underneath.
+    pub thickness: f64,
+}
+
+impl StairRules {
+    pub(crate) const STAIR: Self = Self {
+        max_riser: 180.0,
+        tread: 270.0,
+        run_per_rise: 0.0,
+        thickness: 150.0,
+    };
+    pub(crate) const RAMP: Self = Self {
+        max_riser: 0.0,
+        tread: 0.0,
+        run_per_rise: 12.0,
+        thickness: 150.0,
+    };
+
+    pub fn is_ramp(&self) -> bool {
+        self.run_per_rise > 0.0
+    }
+
+    /// The fewest risers that climb a height.
+    pub fn risers(&self, height: f64) -> u32 {
+        (height / self.max_riser - 1e-6).ceil().clamp(2.0, 1000.0) as u32
+    }
+
+    pub(crate) fn check(&self) -> Result<()> {
+        let usable = |v: f64| v.is_finite() && v >= MIN_SIZE;
+        let sized = match self.is_ramp() {
+            true => self.run_per_rise.is_finite(),
+            false => usable(self.max_riser) && usable(self.tread),
+        };
+        if sized && usable(self.thickness) {
+            return Ok(());
+        }
+        Err(Error::InvalidValue("stairs need sizes above zero".into()))
+    }
+}
+
+/// A stair or a ramp.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Stair {
+    pub level: ElementId,
+    pub base_offset: f64,
+    pub top: TopConstraint,
+    pub width: f64,
+    /// Along the middle of each run, going up. A landing joins each to the next.
+    pub runs: Vec<Line2>,
+    /// Whether it has a rail on each side.
+    pub railings: bool,
+}
+
+/// A rail along a path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Railing {
+    pub level: ElementId,
+    pub offset: f64,
+    pub height: f64,
+    pub path: Vec<Point2>,
+}
+
+/// How the panels of a curtain wall are laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CurtainGrid {
+    /// The widest and tallest that panels may be. They are all made the same.
+    pub width: f64,
+    pub height: f64,
+    /// Width of the mullions between them, as seen from the front.
+    pub mullion: f64,
+}
+
+impl CurtainGrid {
+    pub(crate) fn check(&self) -> Result<()> {
+        let usable = |v: f64| v.is_finite() && v >= MIN_SIZE;
+        let room = self.width.min(self.height) > self.mullion * 2.0;
+        if usable(self.width) && usable(self.height) && usable(self.mullion) && room {
+            return Ok(());
+        }
+        Err(Error::InvalidValue(
+            "curtain panels have to be wider than their mullions".into(),
+        ))
+    }
+}
+
+/// Where a run has got to.
+#[derive(Clone, Copy)]
+struct Frame {
+    line: Line2,
+    along: (f64, f64),
+}
+
+impl Frame {
+    fn new(line: Line2) -> Self {
+        Self {
+            line,
+            along: line.direction_at(0.0),
+        }
+    }
+
+    /// A point some way along, and to the left of, the run.
+    fn at(&self, along: f64, left: f64) -> Point2 {
+        let (dx, dy) = self.along;
+        Point2::new(
+            self.line.start.x + dx * along - dy * left,
+            self.line.start.y + dy * along + dx * left,
+        )
+    }
+
+    /// Across the run between two distances along it, anticlockwise.
+    fn strip(&self, from: f64, to: f64, half: f64) -> Loop {
+        vec![
+            self.at(from, -half),
+            self.at(to, -half),
+            self.at(to, half),
+            self.at(from, half),
+        ]
+    }
+}
+
+fn prism(outline: Loop, low: f64, high: f64, color: Color) -> Prism {
+    Prism {
+        outline,
+        low,
+        high,
+        tilt: (0.0, 0.0),
+        color,
+        in_plan: true,
+        is_round: false,
+    }
+}
+
+/// The smallest outline with no dents that holds some points.
+fn hull(mut points: Vec<Point2>) -> Loop {
+    points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    let turn =
+        |o: Point2, a: Point2, b: Point2| (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    let half = |points: &mut dyn Iterator<Item = Point2>| {
+        let mut side: Loop = vec![];
+        for p in points {
+            while side.len() >= 2 && turn(side[side.len() - 2], side[side.len() - 1], p) <= 1e-6 {
+                side.pop();
+            }
+            side.push(p);
+        }
+        side.pop();
+        side
+    };
+    let mut outline = half(&mut points.iter().copied());
+    outline.extend(half(&mut points.iter().rev().copied()));
+    outline
+}
+
+/// The landing between two runs.
+fn landing(from: Frame, to: Frame, width: f64) -> Loop {
+    let (end, half) = (from.line.length(), width / 2.0);
+    let mut points = vec![
+        from.at(end, -half),
+        from.at(end, half),
+        to.at(0.0, -half),
+        to.at(0.0, half),
+    ];
+    let same_way = from.along.0 * to.along.0 + from.along.1 * to.along.1 > 0.999;
+    if !same_way {
+        // As deep as the stair is wide, so that there is room to turn.
+        points.extend([from.at(end + width, -half), from.at(end + width, half)]);
+        points.extend([to.at(-width, -half), to.at(-width, half)]);
+    }
+    hull(points)
+}
+
+impl Stair {
+    /// Heights at the foot and the head of each run, above the base.
+    fn climbs(&self, rules: &StairRules, height: f64) -> Vec<(f64, f64)> {
+        let shares: Vec<f64> = match rules.is_ramp() {
+            true => self.runs.iter().map(|r| r.length()).collect(),
+            false => {
+                let risers = self.runs.iter().map(|r| f64::from(run_risers(*r, rules)));
+                risers.collect()
+            }
+        };
+        let total: f64 = shares.iter().sum();
+        let mut at = 0.0;
+        let climb = |share: &f64| {
+            let from = at;
+            at += height * share / total;
+            (from, at)
+        };
+        shares.iter().map(climb).collect()
+    }
+
+    fn prisms(&self, rules: &StairRules, base: f64, height: f64) -> (Vec<Prism>, Vec<Line2>) {
+        let half = self.width / 2.0;
+        let frames: Vec<_> = self.runs.iter().map(|r| Frame::new(*r)).collect();
+        let climbs = self.climbs(rules, height);
+        let mut prisms = vec![];
+        let mut symbol = vec![];
+        for (i, (frame, (from, to))) in frames.iter().zip(&climbs).enumerate() {
+            let length = frame.line.length();
+            if rules.is_ramp() {
+                let slope = (to - from) / length;
+                let outline = frame.strip(0.0, length, half);
+                prisms.push(Prism {
+                    tilt: (frame.along.0 * slope, frame.along.1 * slope),
+                    ..prism(
+                        outline,
+                        base + from - rules.thickness,
+                        base + from,
+                        CONCRETE,
+                    )
+                });
+            } else {
+                let risers = run_risers(frame.line, rules);
+                let rise = (to - from) / f64::from(risers);
+                let going = length / f64::from(risers - 1);
+                for step in 0..risers - 1 {
+                    let along = going * f64::from(step);
+                    let high = base + from + rise * f64::from(step + 1);
+                    let low = (high - rise - rules.thickness).max(base);
+                    let outline = frame.strip(along, along + going, half);
+                    prisms.push(prism(outline, low, high, CONCRETE));
+                }
+            }
+            symbol.push(frame.line);
+            if let Some(next) = frames.get(i + 1) {
+                let outline = landing(*frame, *next, self.width);
+                let high = base + to;
+                prisms.push(prism(outline, high - rules.thickness, high, CONCRETE));
+                symbol.push(Line2::new(frame.line.end, next.line.start));
+            }
+        }
+        // An arrow at the top, as plans always show the way up.
+        if let Some(last) = frames.last() {
+            let (end, barb) = (last.line.length(), self.width * 0.15);
+            for side in [-barb, barb] {
+                symbol.push(Line2::new(
+                    last.at(end, 0.0),
+                    last.at(end - barb * 1.5, side),
+                ));
+            }
+        }
+        if self.railings {
+            for (frame, (from, to)) in frames.iter().zip(&climbs) {
+                let length = frame.line.length();
+                for side in [-half + 40.0, half - 40.0] {
+                    let ends = [0.0, length].map(|along| frame.at(along, side));
+                    // Over the nosings, which are a riser up at the foot of a run.
+                    let lift = match rules.is_ramp() {
+                        true => 0.0,
+                        false => (to - from) / f64::from(run_risers(frame.line, rules)),
+                    };
+                    let heights = [base + from + lift, base + to];
+                    prisms.extend(rail(ends, heights, 900.0));
+                }
+            }
+        }
+        (prisms, symbol)
+    }
+}
+
+/// How many risers a run has. The last one is up to the landing or the floor.
+fn run_risers(run: Line2, rules: &StairRules) -> u32 {
+    (run.length() / rules.tread).round().clamp(1.0, 1000.0) as u32 + 1
+}
+
+/// A handrail between two points at different heights, on posts.
+fn rail([a, b]: [Point2; 2], [from, to]: [f64; 2], height: f64) -> Vec<Prism> {
+    let frame = Frame::new(Line2::new(a, b));
+    let length = frame.line.length();
+    let slope = (to - from) / length;
+    let posts = (length / 1000.0).ceil().max(1.0);
+    let mut prisms: Vec<_> = (0..=posts as u32)
+        .map(|i| {
+            let along = (length * f64::from(i) / posts).clamp(20.0, (length - 20.0).max(20.0));
+            let at = from + slope * along;
+            prism(
+                frame.strip(along - 20.0, along + 20.0, 20.0),
+                at,
+                at + height - 40.0,
+                STEEL,
+            )
+        })
+        .collect();
+    let tilt = (frame.along.0 * slope, frame.along.1 * slope);
+    for (low, high, half) in [
+        (height - 40.0, height, 25.0),
+        (height * 0.45, height * 0.45 + 20.0, 10.0),
+    ] {
+        prisms.push(Prism {
+            tilt,
+            ..prism(
+                frame.strip(0.0, length, half),
+                from + low,
+                from + high,
+                STEEL,
+            )
+        });
+    }
+    prisms
+}
+
+/// The mullions and panels that a curtain wall is made of.
+pub(crate) fn curtain(id: ElementId, wall: &WallShape, grid: &CurtainGrid) -> ComponentShape {
+    let g = &wall.geometry;
+    let (length, base) = (g.length(), g.base_elevation);
+    let count = |size: f64, most: f64| (size / most - 1e-6).ceil().max(1.0);
+    let columns = count(length, grid.width);
+    let rows = count(wall.highest() - base, grid.height);
+    let half = grid.mullion / 2.0;
+    let mut prisms = vec![];
+    // Part of the wall between distances along it, through part of its thickness.
+    let part = |from: f64, to: f64, depth: [f64; 2]| -> Loop {
+        let corner = |along: f64, t: f64| {
+            let [a, b] = wall.across(along.clamp(0.0, length));
+            Point2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+        };
+        let mut outline = vec![
+            corner(from, depth[0]),
+            corner(to, depth[0]),
+            corner(to, depth[1]),
+            corner(from, depth[1]),
+        ];
+        if signed_area(&outline) < 0.0 {
+            outline.reverse();
+        }
+        outline
+    };
+    let opens = |from: f64, to: f64, low: f64, high: f64| {
+        let mut openings = wall.openings().iter();
+        openings.any(|o| o.from < to && from < o.to && o.bottom < high && low < o.top)
+    };
+    let mut add = |from: f64, to: f64, low: f64, high: f64, glass: bool| {
+        if to - from < MIN_SIZE || high - low < MIN_SIZE || opens(from, to, low, high) {
+            return;
+        }
+        let (depth, color) = match glass {
+            true => ([0.4, 0.6], GLASS),
+            false => ([0.0, 1.0], STEEL),
+        };
+        prisms.push(prism(part(from, to, depth), low, high, color));
+    };
+    let step = length / columns;
+    let x = |i: f64| step * i;
+    for i in 0..=columns as u32 {
+        let i = f64::from(i);
+        let (from, to) = ((x(i) - half).max(0.0), (x(i) + half).min(length));
+        add(from, to, base, wall.top_at(x(i)), false);
+    }
+    for i in 0..columns as u32 {
+        let (from, to) = (x(f64::from(i)) + half, x(f64::from(i) + 1.0) - half);
+        // Under a sloping roof, each panel stops at its lower corner.
+        let top = wall.top_at(from).min(wall.top_at(to));
+        let rise = (top - base) / rows;
+        for j in 0..rows as u32 {
+            let (low, high) = (
+                base + rise * f64::from(j),
+                base + rise * (f64::from(j) + 1.0),
+            );
+            add(from, to, low, (low + grid.mullion).min(high), false);
+            let head = if j + 1 == rows as u32 {
+                grid.mullion
+            } else {
+                0.0
+            };
+            add(from, to, low + grid.mullion, high - head, true);
+            add(from, to, high - head, high, false);
+        }
+    }
+    ComponentShape {
+        id,
+        category: Category::Walls,
+        position: g.location_line.start,
+        prisms,
+        symbol: vec![],
+    }
+}
+
+impl Document {
+    pub(crate) fn stair(&self, id: ElementId) -> Result<&Stair> {
+        match &self.instance(id)?.shape {
+            Shape::Stair(stair) => Ok(stair),
+            _ => Err(wrong_kind(id, "stair or ramp")),
+        }
+    }
+
+    pub(crate) fn railing(&self, id: ElementId) -> Result<&Railing> {
+        match &self.instance(id)?.shape {
+            Shape::Railing(railing) => Ok(railing),
+            _ => Err(wrong_kind(id, "railing")),
+        }
+    }
+
+    pub fn stair_rules(&self, type_id: ElementId) -> Result<StairRules> {
+        let rules = self.type_record(type_id)?.stair;
+        rules.ok_or_else(|| wrong_kind(type_id, "stair or ramp type"))
+    }
+
+    pub fn curtain_grid(&self, type_id: ElementId) -> Option<CurtainGrid> {
+        self.type_record(type_id).ok()?.curtain
+    }
+
+    /// Number of risers in a stair, and the height of each.
+    pub(crate) fn risers(&self, id: ElementId) -> Result<(u32, f64)> {
+        let rules = self.stair_rules(self.type_of(id)?)?;
+        let count = self
+            .stair(id)?
+            .runs
+            .iter()
+            .map(|r| run_risers(*r, &rules))
+            .sum();
+        Ok((count, self.top_of(id)?.1 / f64::from(count)))
+    }
+
+    /// Stairs, ramps and railings, as built.
+    pub(crate) fn stair_shape(&self, id: ElementId) -> Option<ComponentShape> {
+        let base = self.elevation(id).ok()?;
+        let (prisms, symbol, position) = match &self.instance(id).ok()?.shape {
+            Shape::Stair(stair) => {
+                let rules = self.stair_rules(self.type_of(id).ok()?).ok()?;
+                let height = self.top_of(id).ok()?.1;
+                let (prisms, symbol) = stair.prisms(&rules, base, height);
+                (prisms, symbol, stair.runs.first()?.start)
+            }
+            Shape::Railing(railing) => {
+                let pairs = railing.path.windows(2);
+                let prisms = pairs.flat_map(|p| rail([p[0], p[1]], [base; 2], railing.height));
+                (prisms.collect(), vec![], *railing.path.first()?)
+            }
+            _ => return None,
+        };
+        Some(ComponentShape {
+            id,
+            category: self.category(id).ok()?,
+            position,
+            prisms,
+            symbol,
+        })
+    }
+
+    pub(crate) fn check_stair(&self, id: ElementId) -> Result<bool> {
+        let stair = self.stair(id)?;
+        self.stair_rules(self.type_of(id)?)?.check()?;
+        Ok(!stair.runs.is_empty()
+            && stair.width >= MIN_SIZE
+            && self.top_of(id)?.1 >= MIN_SIZE
+            && stair.runs.iter().all(|r| r.length() >= MIN_SIZE))
+    }
+}
+
+impl Transaction<'_> {
+    /// Adds a stair or a ramp, according to its type. `runs` go up in order,
+    /// with a landing between each and the next.
+    pub fn create_stair(
+        &mut self,
+        type_id: ElementId,
+        level: ElementId,
+        top: TopConstraint,
+        width: f64,
+        runs: Vec<Line2>,
+    ) -> Result<ElementId> {
+        self.stair_rules(type_id)?;
+        self.level(level)?;
+        self.check_top(top)?;
+        runs.iter().try_for_each(|r| check_straight(*r))?;
+        if runs.is_empty() || !(width.is_finite() && width >= MIN_SIZE) {
+            return Err(Error::InvalidValue(
+                "a stair needs a width and a run".into(),
+            ));
+        }
+        let shape = Shape::Stair(Stair {
+            level,
+            base_offset: 0.0,
+            top,
+            width,
+            runs,
+            railings: true,
+        });
+        Ok(self.add_instance(type_id, shape))
+    }
+
+    pub fn create_railing(&mut self, level: ElementId, path: Vec<Point2>) -> Result<ElementId> {
+        self.level(level)?;
+        check_points(&path)?;
+        let short = path
+            .windows(2)
+            .any(|p| Line2::new(p[0], p[1]).length() < MIN_SIZE);
+        if path.len() < 2 || short {
+            return Err(Error::InvalidValue("a railing needs some length".into()));
+        }
+        let shape = Shape::Railing(Railing {
+            level,
+            offset: 0.0,
+            height: 1100.0,
+            path,
+        });
+        self.add_to(Category::Railings, shape)
+    }
+
+    /// Adds the usual curtain wall type, unless there is one of that name.
+    pub fn add_curtain_type(&mut self) -> Result<()> {
+        let name = "Curtain Wall";
+        let types = self.types_of(self.wall_family());
+        if types.iter().any(|t| self.name(*t) == Ok(name)) {
+            return Ok(());
+        }
+        let id = self.duplicate_type(self.default_wall_type(), name)?;
+        self.set_structure(id, crate::WallStructure::single(100.0)?)?;
+        let grid = CurtainGrid {
+            width: 1500.0,
+            height: 1500.0,
+            mullion: 50.0,
+        };
+        self.set_curtain_grid(id, Some(grid))
+    }
+
+    /// Makes a wall type a curtain wall, or a solid one again.
+    pub fn set_curtain_grid(
+        &mut self,
+        type_id: ElementId,
+        grid: Option<CurtainGrid>,
+    ) -> Result<()> {
+        self.wall_structure(type_id)?;
+        grid.map_or(Ok(()), |g| g.check())?;
+        let mut record = self.type_record(type_id)?.clone();
+        record.curtain = grid;
+        self.write(type_id, Some(Record::Type(record)));
+        Ok(())
+    }
+
+    pub(crate) fn set_stair_rules(&mut self, type_id: ElementId, rules: StairRules) -> Result<()> {
+        rules.check()?;
+        self.stair_rules(type_id)?;
+        let mut record = self.type_record(type_id)?.clone();
+        record.stair = Some(rules);
+        self.write(type_id, Some(Record::Type(record)));
+        Ok(())
+    }
+
+    pub(crate) fn update_stair(
+        &mut self,
+        id: ElementId,
+        edit: impl FnOnce(&mut Stair),
+    ) -> Result<()> {
+        let mut stair = self.stair(id)?.clone();
+        edit(&mut stair);
+        self.update_instance(id, |i| i.shape = Shape::Stair(stair))
+    }
+}

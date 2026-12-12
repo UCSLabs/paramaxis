@@ -124,7 +124,10 @@ impl Scene {
         let (mut low, mut high) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
         let components = model.components().values().flat_map(|c| {
             let prisms = c.prisms.iter();
-            prisms.flat_map(|p| p.outline.iter().map(|q| (*q, p.low, p.high)))
+            prisms.flat_map(|p| {
+                let (low, high) = p.extent();
+                p.outline.iter().map(move |q| (*q, low, high))
+            })
         });
         for (p, bottom, top) in walls.chain(slabs).chain(components) {
             low = low.min(DVec3::new(p.x, p.y, bottom) / MM_PER_M);
@@ -335,8 +338,11 @@ impl Chunk {
 
     fn add(&mut self, id: ElementId, shape: &WallShape) {
         let (first, vertex) = (self.triangles.len(), self.vertices.len());
-        self.add_wall(shape);
-        self.finish(id, first, vertex);
+        // A curtain wall is drawn as the parts it is made of.
+        if shape.curtain.is_none() {
+            self.add_wall(shape);
+            self.finish(id, first, vertex);
+        }
         // A plain opening is only the hole in the wall.
         for opening in shape
             .openings()
@@ -509,19 +515,20 @@ impl Chunk {
             let flat = points.iter().map(|p| [p.x - o.x, p.y - o.y]);
             let mut triangles: Vec<u32> = vec![];
             earcut::Earcut::new().earcut(flat, &[], &mut triangles);
-            for (z, normal) in [(prism.low, -Vec3::Z), (prism.high, Vec3::Z)] {
+            let up = Vec3::new(-prism.tilt.0 as f32, -prism.tilt.1 as f32, 1.0).normalize();
+            for (z, normal) in [(prism.low, -up), (prism.high, up)] {
                 let base = self.vertices.len() as u32;
                 for p in points {
-                    self.vertex(self.point(*p, z), normal, material);
+                    self.vertex(self.point(*p, z + prism.rise_at(*p)), normal, material);
                 }
                 self.triangles.extend(triangles.iter().map(|i| base + i));
             }
             for (i, p) in points.iter().enumerate() {
                 let q = points[(i + 1) % points.len()];
-                let [a, b] = [*p, q].map(|p| self.point(p, prism.low));
-                let [c, d] = [q, *p].map(|p| self.point(p, prism.high));
+                let [a, b] = [*p, q].map(|p| self.point(p, prism.low + prism.rise_at(p)));
+                let [c, d] = [q, *p].map(|p| self.point(p, prism.high + prism.rise_at(p)));
                 // Outlines run anticlockwise, so outwards is to the right.
-                let normal = (b - a).cross(Vec3::Z).normalize_or_zero();
+                let normal = (b - a).with_z(0.0).cross(Vec3::Z).normalize_or_zero();
                 self.face(&[a, b, c, d], normal, material);
                 self.line(a, b);
                 self.line(c, d);

@@ -434,8 +434,16 @@ impl<'a> Transaction<'a> {
         self.add_to(category, shape)
     }
 
+    pub(crate) fn add_instance(&mut self, type_id: ElementId, shape: Shape) -> ElementId {
+        self.add(Record::Instance(Instance {
+            type_id,
+            shape,
+            values: Values::new(),
+        }))
+    }
+
     /// Adds an element of a built-in family, with its first type.
-    fn add_to(&mut self, category: Category, shape: Shape) -> Result<ElementId> {
+    pub(crate) fn add_to(&mut self, category: Category, shape: Shape) -> Result<ElementId> {
         let family = self.system_family(category);
         let types = family.map(|f| self.types_of(f)).unwrap_or_default();
         let type_id = *types
@@ -1010,6 +1018,7 @@ impl<'a> Transaction<'a> {
         self.update_instance(wall, |i| match &mut i.shape {
             Shape::Wall(w) => w.top = top,
             Shape::Shaft(s) => s.top = top,
+            Shape::Stair(s) => s.top = top,
             _ => {}
         })
     }
@@ -1276,6 +1285,50 @@ impl<'a> Transaction<'a> {
                 check_name(&number)?;
                 self.update_room(target, |r| r.number = number)
             }
+            (B::RunWidth, Value::Length(v)) => {
+                check_size(v, "run width")?;
+                self.update_stair(target, |s| s.width = v)
+            }
+            (B::HasRailings, Value::YesNo(on)) => self.update_stair(target, |s| s.railings = on),
+            (B::RailHeight, Value::Length(v)) => {
+                check_size(v, "rail height")?;
+                self.railing(target)?;
+                self.update_instance(target, |i| {
+                    if let Shape::Railing(railing) = &mut i.shape {
+                        railing.height = v;
+                    }
+                })
+            }
+            (B::MaxRiser | B::TreadDepth | B::Thickness, Value::Length(v))
+                if let Ok(mut rules) = self.stair_rules(target) =>
+            {
+                match b {
+                    B::MaxRiser => rules.max_riser = v,
+                    B::TreadDepth => rules.tread = v,
+                    _ => rules.thickness = v,
+                }
+                self.set_stair_rules(target, rules)
+            }
+            (B::RampSlope, Value::Number(v)) => {
+                let mut rules = self.stair_rules(target)?;
+                if !(v.is_finite() && v >= 1.0) {
+                    return Err(Error::InvalidValue(
+                        "a ramp needs to be longer than that".into(),
+                    ));
+                }
+                rules.run_per_rise = v;
+                self.set_stair_rules(target, rules)
+            }
+            (B::PanelWidth | B::PanelHeight | B::MullionWidth, Value::Length(v)) => {
+                let grid = self.curtain_grid(target);
+                let mut grid = grid.ok_or_else(|| not_applicable(b.name()))?;
+                match b {
+                    B::PanelWidth => grid.width = v,
+                    B::PanelHeight => grid.height = v,
+                    _ => grid.mullion = v,
+                }
+                self.set_curtain_grid(target, Some(grid))
+            }
             (B::Rotation, Value::Angle(v)) => self.set_rotation(target, v),
             (B::Contents, Value::Text(text)) => {
                 check_name(&text)?;
@@ -1315,6 +1368,8 @@ impl<'a> Transaction<'a> {
                     Shape::Wall(w) => w.base_level = level,
                     Shape::Component(c) => c.level = level,
                     Shape::Shaft(s) => s.level = level,
+                    Shape::Stair(s) => s.level = level,
+                    Shape::Railing(s) => s.level = level,
                     _ => {}
                 })
             }
@@ -1326,6 +1381,8 @@ impl<'a> Transaction<'a> {
                     Shape::Wall(w) => w.base_offset = v,
                     Shape::Component(c) => c.offset = v,
                     Shape::Shaft(s) => s.base_offset = v,
+                    Shape::Stair(s) => s.base_offset = v,
+                    Shape::Railing(s) => s.offset = v,
                     _ => {}
                 })
             }
@@ -1466,6 +1523,8 @@ fn new_type(family: ElementId, name: &str, structure: Option<WallStructure>) -> 
         name: name.into(),
         structure,
         size: None,
+        stair: None,
+        curtain: None,
         values: Values::new(),
     })
 }

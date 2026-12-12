@@ -55,32 +55,54 @@ pub enum SolidShape {
     },
 }
 
-/// An upright solid with the same outline all the way up.
+/// An upright solid with the same outline all the way up. Its bottom and top
+/// may slope, both alike.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Prism {
     pub outline: Loop,
+    /// Heights of the bottom and top at the first corner.
     pub low: f64,
     pub high: f64,
+    /// How much both rise for each millimetre east and north.
+    pub tilt: (f64, f64),
     pub color: Color,
     pub in_plan: bool,
     /// Its sides stand for a curve, so the edges between them are not shown.
     pub is_round: bool,
 }
 
-/// Something placed from a family, as built.
+impl Prism {
+    /// How much higher a point in plan is than the first corner.
+    pub fn rise_at(&self, p: Point2) -> f64 {
+        let from = self.outline[0];
+        self.tilt.0 * (p.x - from.x) + self.tilt.1 * (p.y - from.y)
+    }
+
+    /// Elevations of its lowest and highest points.
+    pub fn extent(&self) -> (f64, f64) {
+        let rises = || self.outline.iter().map(|p| self.rise_at(*p));
+        let least = rises().fold(f64::INFINITY, f64::min);
+        let most = rises().fold(f64::NEG_INFINITY, f64::max);
+        (self.low + least, self.high + most)
+    }
+}
+
+/// Something made of parts, as built: from a family, or a stair and the like.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComponentShape {
     pub id: ElementId,
     pub category: Category,
     pub position: Point2,
     pub prisms: Vec<Prism>,
+    /// Lines that plans show on top, such as the way up a stair.
+    pub symbol: Vec<Line2>,
 }
 
 impl ComponentShape {
     /// Elevations of its lowest and highest points.
     pub fn extent(&self) -> (f64, f64) {
-        let low = self.prisms.iter().map(|p| p.low);
-        let high = self.prisms.iter().map(|p| p.high);
+        let low = self.prisms.iter().map(|p| p.extent().0);
+        let high = self.prisms.iter().map(|p| p.extent().1);
         (
             low.fold(f64::INFINITY, f64::min),
             high.fold(f64::NEG_INFINITY, f64::max),
@@ -308,6 +330,7 @@ impl Document {
                 outline,
                 low,
                 high,
+                tilt: (0.0, 0.0),
                 color: solid.color,
                 in_plan: solid.in_plan,
                 is_round: matches!(solid.shape, SolidShape::Cylinder { .. }),
@@ -349,6 +372,9 @@ impl Document {
         built: &mut Built,
     ) -> Option<ComponentShape> {
         let instance = self.instance(id).ok()?;
+        if matches!(instance.shape, Shape::Stair(_) | Shape::Railing(_)) {
+            return self.stair_shape(id);
+        }
         let family = self.family_of(id).ok()?;
         if self.solids(family).ok()?.is_empty() {
             return None;
@@ -424,6 +450,7 @@ impl Document {
             category: self.category(id).ok()?,
             position,
             prisms: prisms.collect(),
+            symbol: vec![],
         })
     }
 

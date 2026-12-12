@@ -22,6 +22,7 @@ mod roof;
 mod schedule;
 mod sheet;
 mod slab;
+mod stair;
 mod transaction;
 mod transform;
 mod view;
@@ -48,6 +49,7 @@ pub use schedule::{
 };
 pub use sheet::{Facing, PaperSize, Placed, ProjectInfo, Sheet, Viewport};
 pub use slab::{Boundary, Loop, Region, SlabShape};
+pub use stair::{CurtainGrid, StairRules};
 pub use transaction::{OpeningPlacement, Transaction};
 pub use transform::Transform;
 pub use view::{FilterUse, Graphics, Look, ViewFilter, ViewSettings, ViewTemplate};

@@ -1,0 +1,357 @@
+//! Draws stairs and ramps a run at a time, and railings along a path.
+
+use paramaxis_core::{
+    ComponentShape, Document, ElementId, Error, Line2, Point2, Result, TopConstraint, Transaction,
+};
+
+use crate::geometry::{point, vec};
+use crate::plan::PlanWall;
+use crate::snap::{Request, Snap, SnapOverride, snap};
+use crate::wall_tool::Pointer;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StairSettings {
+    pub type_id: ElementId,
+    pub width: f64,
+    /// Go up to the next level, if there is one.
+    pub to_next_level: bool,
+    /// How far up to go otherwise.
+    pub height: f64,
+}
+
+impl StairSettings {
+    pub fn new(type_id: ElementId) -> Self {
+        Self {
+            type_id,
+            width: 1000.0,
+            to_next_level: true,
+            height: 3000.0,
+        }
+    }
+
+    /// What the top follows, and how high it is.
+    fn top(&self, doc: &Document, level: ElementId) -> (TopConstraint, f64) {
+        let here = doc.elevation(level).unwrap_or_default();
+        let levels = doc.levels().into_iter();
+        let heights = levels.filter_map(|l| Some((l, doc.elevation(l).ok()? - here)));
+        let next = heights
+            .filter(|(_, up)| *up > 1.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        match next.filter(|_| self.to_next_level) {
+            Some((level, up)) => (TopConstraint::Level { level, offset: 0.0 }, up),
+            None => (
+                TopConstraint::Unconnected {
+                    height: self.height,
+                },
+                self.height,
+            ),
+        }
+    }
+}
+
+fn find_snap(
+    doc: &Document,
+    walls: &[PlanWall],
+    pointer: Pointer,
+    from: Option<Point2>,
+    mode: Option<SnapOverride>,
+) -> Snap {
+    let grids: Vec<_> = doc.grids().into_iter().map(|(_, line)| line).collect();
+    snap(
+        walls,
+        &Request {
+            at: pointer.at,
+            from,
+            tolerance: pointer.reach,
+            orthogonal: pointer.orthogonal,
+            rectangle: false,
+            mode,
+            points: &[],
+            lines: &grids,
+        },
+    )
+}
+
+#[derive(Debug)]
+pub struct StairTool {
+    pub settings: StairSettings,
+    level: Option<ElementId>,
+    runs: Vec<Line2>,
+    from: Option<Point2>,
+    snap: Option<Snap>,
+    override_next: Option<SnapOverride>,
+    preview: Option<ComponentShape>,
+    readout: Option<(Point2, String)>,
+}
+
+impl StairTool {
+    pub fn new(settings: StairSettings) -> Self {
+        Self {
+            settings,
+            level: None,
+            runs: vec![],
+            from: None,
+            snap: None,
+            override_next: None,
+            preview: None,
+            readout: None,
+        }
+    }
+
+    pub fn prompt(&self) -> &'static str {
+        match (self.from, self.runs.len()) {
+            (Some(_), _) => "Click the top of the run.",
+            (None, 0) => "Click the foot of the first run.",
+            (None, _) => {
+                "Click the foot of the next run; a landing joins them. Enter finishes early."
+            }
+        }
+    }
+
+    pub fn preview(&self) -> Option<&ComponentShape> {
+        self.preview.as_ref()
+    }
+
+    pub fn snap(&self) -> Option<Snap> {
+        self.snap
+    }
+
+    /// How far there is to go, and where to say so.
+    pub fn readout(&self) -> Option<&(Point2, String)> {
+        self.readout.as_ref()
+    }
+
+    pub fn override_snap(&mut self, mode: SnapOverride) {
+        self.override_next = Some(mode);
+    }
+
+    /// What is still to climb: risers, or for a ramp millimetres of length.
+    fn remaining(&self, doc: &Document, level: ElementId) -> Result<f64> {
+        let rules = doc.stair_rules(self.settings.type_id)?;
+        let (_, height) = self.settings.top(doc, level);
+        let lengths = self.runs.iter().map(|r| r.length());
+        Ok(if rules.is_ramp() {
+            height * rules.run_per_rise - lengths.sum::<f64>()
+        } else {
+            let used: f64 = lengths.map(|l| (l / rules.tread).round() + 1.0).sum();
+            f64::from(rules.risers(height)) - used
+        })
+    }
+
+    /// The run that a click would add, a whole number of treads long.
+    fn next_run(&self, doc: &Document, level: ElementId) -> Result<Option<Line2>> {
+        let (Some(from), Some(snap)) = (self.from, self.snap) else {
+            return Ok(None);
+        };
+        let rules = doc.stair_rules(self.settings.type_id)?;
+        let towards = vec(snap.point) - vec(from);
+        let left = self.remaining(doc, level)?;
+        let length = if rules.is_ramp() {
+            towards.length().min(left)
+        } else {
+            let treads = (towards.length() / rules.tread).round();
+            rules.tread * treads.clamp(1.0, (left - 1.0).max(1.0))
+        };
+        let along = towards.normalize_or_zero();
+        if length < 1.0 || along.length() < 0.5 {
+            return Ok(None);
+        }
+        Ok(Some(Line2::new(from, point(vec(from) + along * length))))
+    }
+
+    pub fn pointer(
+        &mut self,
+        doc: &mut Document,
+        level: ElementId,
+        walls: &[PlanWall],
+        pointer: Pointer,
+    ) {
+        if self.level.is_some_and(|l| l != level) {
+            return;
+        }
+        self.snap = Some(find_snap(
+            doc,
+            walls,
+            pointer,
+            self.from,
+            self.override_next,
+        ));
+        self.preview = None;
+        self.readout = None;
+        let next = self.next_run(doc, level).ok().flatten();
+        let (Ok(rules), Ok(left)) = (
+            doc.stair_rules(self.settings.type_id),
+            self.remaining(doc, level),
+        ) else {
+            return;
+        };
+        let mut runs = self.runs.clone();
+        runs.extend(next);
+        if let Some(run) = next {
+            let shown = if rules.is_ramp() {
+                let after = (left - run.length()) / 1000.0;
+                format!("{:.1} m, {after:.1} m to go", run.length() / 1000.0)
+            } else {
+                let risers = (run.length() / rules.tread).round() + 1.0;
+                let after = (left - risers).max(0.0);
+                format!("{risers:.0} risers, {after:.0} to go")
+            };
+            self.readout = Some((run.end, shown));
+        }
+        if !runs.is_empty() {
+            let settings = self.settings;
+            let mut t = doc.begin("Preview");
+            let made = build(&mut t, &settings, level, runs);
+            self.preview = made.ok().and_then(|id| t.component_as_built(id));
+        }
+    }
+
+    /// Returns the stair once it reaches its top.
+    pub fn click(
+        &mut self,
+        doc: &mut Document,
+        level: ElementId,
+        walls: &[PlanWall],
+        pointer: Pointer,
+    ) -> Result<Option<ElementId>> {
+        if self.level.is_some_and(|l| l != level) {
+            return Err(Error::InvalidValue(
+                "this stair was started on another plan".into(),
+            ));
+        }
+        self.pointer(doc, level, walls, pointer);
+        self.override_next = None;
+        self.level = Some(level);
+        if self.from.is_none() {
+            self.from = self.snap.map(|s| s.point);
+            return Ok(None);
+        }
+        let Some(run) = self.next_run(doc, level)? else {
+            return Ok(None);
+        };
+        self.runs.push(run);
+        self.from = None;
+        if self.remaining(doc, level)? < 1.5 {
+            return self.finish(doc);
+        }
+        Ok(None)
+    }
+
+    /// Makes the stair from the runs there are. Its risers are as tall as they
+    /// need to be to reach the top.
+    pub fn finish(&mut self, doc: &mut Document) -> Result<Option<ElementId>> {
+        let Some(level) = self.level.filter(|_| !self.runs.is_empty()) else {
+            return Ok(None);
+        };
+        let (settings, runs) = (self.settings, std::mem::take(&mut self.runs));
+        self.escape();
+        let name = match doc.stair_rules(settings.type_id)?.is_ramp() {
+            true => "Ramp",
+            false => "Stair",
+        };
+        let made = doc.transact(name, |t| build(t, &settings, level, runs))?;
+        Ok(Some(made))
+    }
+
+    /// Forgets what has been drawn. Returns false if there was nothing.
+    pub fn escape(&mut self) -> bool {
+        let busy = self.from.is_some() || !self.runs.is_empty();
+        *self = Self::new(self.settings);
+        busy
+    }
+}
+
+fn build(
+    t: &mut Transaction<'_>,
+    settings: &StairSettings,
+    level: ElementId,
+    runs: Vec<Line2>,
+) -> Result<ElementId> {
+    let (top, _) = settings.top(t, level);
+    t.create_stair(settings.type_id, level, top, settings.width, runs)
+}
+
+/// Draws a railing, a corner at a time.
+#[derive(Debug, Default)]
+pub struct RailingTool {
+    level: Option<ElementId>,
+    path: Vec<Point2>,
+    snap: Option<Snap>,
+    override_next: Option<SnapOverride>,
+}
+
+impl RailingTool {
+    pub fn prompt(&self) -> &'static str {
+        match self.path.len() {
+            0 => "Click the start of the railing.",
+            1 => "Click the next corner.",
+            _ => "Click the next corner, or press Enter to finish.",
+        }
+    }
+
+    pub fn snap(&self) -> Option<Snap> {
+        self.snap
+    }
+
+    /// The path so far, and on to the pointer.
+    pub fn preview(&self) -> Vec<Line2> {
+        let next = self.snap.map(|s| s.point).filter(|_| !self.path.is_empty());
+        let points: Vec<_> = self.path.iter().copied().chain(next).collect();
+        points.windows(2).map(|p| Line2::new(p[0], p[1])).collect()
+    }
+
+    pub fn override_snap(&mut self, mode: SnapOverride) {
+        self.override_next = Some(mode);
+    }
+
+    pub fn pointer(
+        &mut self,
+        doc: &Document,
+        level: ElementId,
+        walls: &[PlanWall],
+        pointer: Pointer,
+    ) {
+        if self.level.is_none_or(|l| l == level) {
+            let from = self.path.last().copied();
+            self.snap = Some(find_snap(doc, walls, pointer, from, self.override_next));
+        }
+    }
+
+    pub fn click(
+        &mut self,
+        doc: &mut Document,
+        level: ElementId,
+        walls: &[PlanWall],
+        pointer: Pointer,
+    ) -> Result<Option<ElementId>> {
+        self.pointer(doc, level, walls, pointer);
+        self.override_next = None;
+        self.level = Some(self.level.unwrap_or(level));
+        if let Some(snap) = self.snap {
+            let last = self.path.last();
+            // Clicking the last corner again finishes too.
+            if last.is_some_and(|p| vec(*p).distance(vec(snap.point)) < 1.0) {
+                return self.finish(doc);
+            }
+            self.path.push(snap.point);
+        }
+        Ok(None)
+    }
+
+    pub fn finish(&mut self, doc: &mut Document) -> Result<Option<ElementId>> {
+        let Some(level) = self.level.filter(|_| self.path.len() > 1) else {
+            return Ok(None);
+        };
+        let path = std::mem::take(&mut self.path);
+        self.escape();
+        doc.transact("Railing", |t| t.create_railing(level, path))
+            .map(Some)
+    }
+
+    /// Forgets what has been drawn. Returns false if there was nothing.
+    pub fn escape(&mut self) -> bool {
+        let busy = !self.path.is_empty();
+        *self = Self::default();
+        busy
+    }
+}
