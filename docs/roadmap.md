@@ -117,6 +117,7 @@ Cloud features are excluded, as in the spec (21).
   goes by a typed number, not two clicks. Pinned things have no marker in views, and can
   still be changed in Properties. Offset has no graphical mode.
 - Moving a wall along its own length leaves its joined neighbours behind.
+- Walls cannot be hosted on other walls.
 - Curved walls, curtain walls and walls attached to a roof cannot slant, and no wall tapers.
   A slanted wall's thickness is measured level. Where it meets walls, only corners of two and
   walls ending on its side are followed; three or more at a point may leave gaps. Its length
