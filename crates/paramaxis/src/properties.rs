@@ -275,7 +275,12 @@ pub fn number(v: f64, unit: &str) -> String {
 }
 
 fn display(doc: &Document, p: &Parameter) -> String {
-    match &p.value {
+    shown(doc, p.value.as_ref())
+}
+
+/// A value as text, with its unit.
+pub fn shown(doc: &Document, value: Option<&Value>) -> String {
+    match value {
         None | Some(Value::Element(None) | Value::Material(None)) => String::new(),
         Some(Value::Length(v)) => number(*v, " mm"),
         Some(Value::Area(v)) => number(v / 1e6, " m²"),

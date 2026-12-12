@@ -18,15 +18,15 @@ tested and committed before the next begins. Section numbers refer to the spec.
 10. Elevations and sections; drawing grids and levels (9.1 Datum, 9.11)
 11. Sloping roofs with hips, valleys and gables; walls attached to them (9.1)
 12. Rooms and room separators (9.1)
+13. Schedules with chosen fields, filters, sorting, grouping and totals, and editable cells (15.5, 17.4)
 
 ## Next
 
-13. Context menu and category filter (4.9, 14)
-14. Plain wall openings, and more door and window families (9.1)
-15. Shafts and ceiling plans (9.1)
-16. Remaining draw shapes, including curved walls (10.5)
-17. Area plans, area schemes and colour fills (9.1, 15.40, 15.41)
-18. Schedules with fields, filters and grouping (15.5, 15.14)
+14. Context menu and category filter (4.9, 14)
+15. Plain wall openings, and more door and window families (9.1)
+16. Shafts and ceiling plans (9.1)
+17. Remaining draw shapes, including curved walls (10.5)
+18. Area plans, area schemes and colour fills (9.1, 15.40, 15.41)
 19. Dimensions, tags and text (9.7)
 20. View properties, visibility overrides, filters and templates (2.5, 15.3, 15.11–15.13)
 21. Sheets, title blocks, printing and PDF (9.11, 15.9, 15.28)
@@ -47,7 +47,6 @@ Cloud features are excluded, as in the spec (21).
   or to stop two walls joining, and walls that cross mid-length simply overlap.
 - Doors and windows come in one design each, with a fixed frame. Their sizes are
   editable, but nothing else about them is until the family editor exists.
-- The schedule lists walls only.
 - Floors picked from walls do not follow them when they move. There are
   no ceiling plans to see ceilings in.
 - Roofs are by footprint only: no extruded roofs, slope arrows, soffits, fascias
@@ -57,6 +56,7 @@ Cloud features are excluded, as in the spec (21).
 - Elevations always show the whole building from one of four sides, and only
   levels can be edited in them. There are no callouts, and sections cannot jog.
 - Grids are straight, and their bubbles cannot be moved or hidden.
+- Schedules have no calculated values, combined fields, conditional formatting, blank lines, manual column widths or export, and cells showing type parameters, levels, choices or yes/no values cannot be edited in the table.
 - Room volumes are the area times the height, whatever the ceiling or roof does.
 - Array, Scale, Pin and Split with Gap are not built, and Offset has no graphical mode.
 - Moving a wall along its own length leaves its joined neighbours behind.

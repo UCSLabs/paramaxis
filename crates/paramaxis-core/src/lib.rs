@@ -16,6 +16,7 @@ mod model;
 mod parameter;
 mod regions;
 mod roof;
+mod schedule;
 mod slab;
 mod transaction;
 mod transform;
@@ -34,6 +35,9 @@ pub use parameter::{
 };
 pub use regions::Enclosure;
 pub use roof::RoofFace;
+pub use schedule::{
+    Column, Schedule, ScheduleField, ScheduleFilter, ScheduleRow, ScheduleSort, Test,
+};
 pub use slab::{Boundary, Loop, Region, SlabShape};
 pub use transaction::{OpeningPlacement, Transaction};
 pub use transform::Transform;

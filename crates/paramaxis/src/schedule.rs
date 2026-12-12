@@ -1,15 +1,19 @@
-//! Wall schedule: a table of every wall that only builds the rows on screen.
+//! A schedule as a table, which only builds the rows on screen.
 
 use std::collections::BTreeSet;
 
 use iced::widget::scrollable::{AbsoluteOffset, Viewport};
 use iced::widget::{
     Id, button, column, container, operation, responsive, row, rule, scrollable, space, text,
+    text_input,
 };
-use iced::{Element, Fill, Padding, Right, Size, Task, Theme};
-use paramaxis_core::{BuiltIn, Document, ElementId, Value};
+use iced::{Center, Element, Fill, FillPortion, Padding, Right, Size, Task, Theme};
+use paramaxis_core::{
+    BuildingModel, Column, DataType, Document, ElementId, ParameterId, ParameterScope, ScheduleRow,
+    Value,
+};
 
-use crate::plan::Shapes;
+use crate::properties;
 
 const ROW_HEIGHT: f32 = 22.0;
 const TEXT_SIZE: f32 = 12.0;
@@ -20,46 +24,93 @@ const ROW_PADDING: Padding = Padding {
     left: 8.0,
     right: 18.0,
 };
-const COLUMNS: [(&str, u16); 7] = [
-    ("Mark", 3),
-    ("Base level", 3),
-    ("Type", 5),
-    ("Length (mm)", 3),
-    ("Height (mm)", 3),
-    ("Area (m²)", 3),
-    ("Volume (m³)", 3),
-];
 
 #[derive(Debug, Clone)]
 pub enum Message {
     Scrolled(Viewport),
-    Selected(ElementId),
+    /// Selects everything that a row stands for.
+    Selected(usize),
+    /// Something was typed in a cell, given by row and field.
+    Typed(usize, usize, String),
+    Submitted,
+    /// Shows the schedule's settings.
+    Edit,
+}
+
+/// A cell being typed in.
+#[derive(Debug, Clone)]
+pub struct Draft {
+    pub elements: Vec<ElementId>,
+    pub parameter: ParameterId,
+    pub kind: DataType,
+    pub typed: String,
+    row: usize,
+    field: usize,
 }
 
 pub struct Schedule {
-    pub walls: Vec<ElementId>,
+    id: ElementId,
+    pub rows: Vec<ScheduleRow>,
+    /// What each field holds.
+    kinds: Vec<DataType>,
+    /// Whether the model has changed since the rows were worked out.
+    pub stale: bool,
+    pub draft: Option<Draft>,
     /// Kept here because iced forgets a scrollable's position when its tab is hidden.
     offset: f32,
     height: f32,
 }
 
 impl Schedule {
-    pub fn new(doc: &Document) -> Self {
-        let mut schedule = Self {
-            walls: vec![],
+    pub fn new(id: ElementId) -> Self {
+        Self {
+            id,
+            rows: vec![],
+            kinds: vec![],
+            stale: true,
+            draft: None,
             offset: 0.0,
             height: 300.0,
-        };
-        schedule.refresh(doc);
-        schedule
+        }
     }
 
-    pub fn refresh(&mut self, doc: &Document) {
-        self.walls = doc
-            .types_of(doc.wall_family())
-            .into_iter()
-            .flat_map(|t| doc.instances_of(t))
-            .collect();
+    pub fn refresh(&mut self, doc: &Document, model: &BuildingModel) {
+        self.rows = doc.schedule_rows(self.id, model).unwrap_or_default();
+        if let Ok(schedule) = doc.schedule(self.id) {
+            let columns = doc.schedule_columns(schedule.category);
+            let kind = |column| {
+                let found = columns.iter().find(|(c, _, _)| *c == column);
+                found.map_or(DataType::Text, |(_, _, kind)| *kind)
+            };
+            self.kinds = schedule.fields.iter().map(|f| kind(f.column)).collect();
+        }
+        self.stale = false;
+    }
+
+    pub fn elements(&self, row: usize) -> &[ElementId] {
+        match self.rows.get(row) {
+            Some(ScheduleRow::Elements(ids)) => ids,
+            _ => &[],
+        }
+    }
+
+    pub fn is_typing(&self, row: usize, field: usize) -> bool {
+        let cell = self.draft.as_ref().map(|d| (d.row, d.field));
+        cell.is_none_or(|c| c == (row, field))
+    }
+
+    pub fn typed(&mut self, doc: &Document, row: usize, field: usize, typed: String) {
+        let column = doc.schedule(self.id).ok().and_then(|s| s.fields.get(field));
+        if let Some(Column::Parameter(parameter)) = column.map(|f| f.column) {
+            self.draft = Some(Draft {
+                elements: self.elements(row).to_vec(),
+                parameter,
+                kind: self.kinds[field],
+                typed,
+                row,
+                field,
+            });
+        }
     }
 
     pub fn scrolled(&mut self, viewport: Viewport) {
@@ -67,8 +118,12 @@ impl Schedule {
         self.height = viewport.bounds().height;
     }
 
+    fn scroll_id(&self) -> Id {
+        Id::from(format!("{:?}", self.id))
+    }
+
     pub fn scroll_to<T>(&self, y: f32) -> Task<T> {
-        operation::scroll_to(Id::new("schedule"), AbsoluteOffset { x: 0.0, y })
+        operation::scroll_to(self.scroll_id(), AbsoluteOffset { x: 0.0, y })
     }
 
     /// Puts the scroll position back after the table has been rebuilt.
@@ -77,12 +132,15 @@ impl Schedule {
     }
 
     pub fn max_offset(&self) -> f32 {
-        (self.walls.len() as f32 * ROW_HEIGHT - self.height).max(0.0)
+        (self.rows.len() as f32 * ROW_HEIGHT - self.height).max(0.0)
     }
 
-    /// Scrolls to a wall unless it is already on screen.
-    pub fn reveal<T>(&self, wall: ElementId) -> Task<T> {
-        let Some(i) = self.walls.iter().position(|w| *w == wall) else {
+    /// Scrolls to an element unless it is already on screen.
+    pub fn reveal<T>(&self, id: ElementId) -> Task<T> {
+        let mut rows = self.rows.iter();
+        let Some(i) =
+            rows.position(|r| matches!(r, ScheduleRow::Elements(ids) if ids.contains(&id)))
+        else {
             return Task::none();
         };
         let top = i as f32 * ROW_HEIGHT;
@@ -95,26 +153,48 @@ impl Schedule {
     pub fn view<'a>(
         &'a self,
         doc: &'a Document,
-        shapes: &'a Shapes,
+        model: &'a BuildingModel,
         selected: &'a BTreeSet<ElementId>,
     ) -> Element<'a, Message> {
-        let header = row(COLUMNS
-            .iter()
-            .enumerate()
-            .map(|(i, (title, width))| cell(i, title.to_string(), *width)))
+        let Ok(schedule) = doc.schedule(self.id) else {
+            return space().into();
+        };
+        let count = match self.rows.len() {
+            1 => "1 row".to_string(),
+            n => format!("{n} rows"),
+        };
+        let strip = row![
+            button(text("Edit schedule").size(TEXT_SIZE))
+                .padding([2, 8])
+                .style(button::subtle)
+                .on_press(Message::Edit),
+            text(count).size(TEXT_SIZE).style(text::secondary),
+        ]
+        .align_y(Center)
+        .spacing(8)
+        .padding([2, 0]);
+        let headings = schedule.fields.iter().zip(&self.kinds);
+        let header = row(headings.map(|(field, kind)| {
+            let unit = unit(*kind);
+            let heading = match unit.is_empty() {
+                true => field.heading.clone(),
+                false => format!("{} ({unit})", field.heading),
+            };
+            cell(*kind, label(heading, true))
+        }))
         .padding(ROW_PADDING.top(4).bottom(4));
-        let body = responsive(move |size| self.rows(doc, shapes, selected, size));
-        column![header, rule::horizontal(1), body].into()
+        let body = responsive(move |size| self.table(doc, model, selected, size));
+        column![strip, header, rule::horizontal(1), body].into()
     }
 
-    fn rows<'a>(
+    fn table<'a>(
         &'a self,
         doc: &'a Document,
-        shapes: &'a Shapes,
+        model: &'a BuildingModel,
         selected: &'a BTreeSet<ElementId>,
         size: Size,
     ) -> Element<'a, Message> {
-        let count = self.walls.len();
+        let count = self.rows.len();
         // A couple of spare rows either side hide the frame it takes to catch up.
         let first = ((self.offset / ROW_HEIGHT) as usize)
             .saturating_sub(2)
@@ -122,80 +202,194 @@ impl Schedule {
         let shown = (size.height / ROW_HEIGHT) as usize + 5;
         let last = (first + shown).min(count);
         let blank = |rows: usize| space().height(rows as f32 * ROW_HEIGHT);
-        let rows = self.walls[first..last]
-            .iter()
-            .map(|&wall| table_row(doc, shapes, wall, selected.contains(&wall)));
+        let rows = (first..last).map(|i| match &self.rows[i] {
+            ScheduleRow::Elements(ids) => self.elements_row(doc, model, selected, i, ids),
+            ScheduleRow::Header(title) => {
+                let title = if title.is_empty() { "(none)" } else { title };
+                container(label(title.into(), true))
+                    .padding(ROW_PADDING)
+                    .height(ROW_HEIGHT)
+                    .into()
+            }
+            ScheduleRow::Footer {
+                title,
+                count,
+                totals,
+            } => self.footer(title, *count, totals),
+        });
         scrollable(column![blank(first), column(rows), blank(count - last)])
-            .id(Id::new("schedule"))
+            .id(self.scroll_id())
             .on_scroll(Message::Scrolled)
             .width(Fill)
             .height(Fill)
             .into()
     }
-}
 
-fn table_row<'a>(
-    doc: &'a Document,
-    shapes: &Shapes,
-    wall: ElementId,
-    selected: bool,
-) -> Element<'a, Message> {
-    let number = |v: f64, places| format!("{v:.places$}");
-    let mark = match doc.parameter(wall, BuiltIn::Mark).map(|p| p.value) {
-        Ok(Some(Value::Text(mark))) => mark,
-        _ => String::new(),
-    };
-    let name = |id| doc.name(id).unwrap_or_default().to_string();
-    let base = match doc
-        .parameter(wall, BuiltIn::BaseConstraint)
-        .map(|p| p.value)
-    {
-        Ok(Some(Value::Element(Some(level)))) => name(level),
-        _ => String::new(),
-    };
-    let kind = doc.type_of(wall).map(name).unwrap_or_default();
-    let cells = match shapes.get(&wall) {
-        Some(s) => [
-            mark,
-            base,
-            kind,
-            number(s.geometry.length(), 0),
-            number(s.geometry.height(), 0),
-            number(s.area() / 1e6, 2),
-            number(s.volume() / 1e9, 3),
-        ],
-        None => Default::default(),
-    };
-    let cells = cells
-        .into_iter()
-        .enumerate()
-        .map(|(i, value)| cell(i, value, COLUMNS[i].1));
-    button(row(cells))
-        .padding(ROW_PADDING)
-        .height(ROW_HEIGHT)
-        .width(Fill)
-        .style(move |theme: &Theme, status| {
-            let palette = theme.extended_palette();
-            let pair = match (selected, status) {
-                (true, _) => palette.primary.weak,
-                (false, button::Status::Hovered) => palette.background.weak,
-                _ => palette.background.base,
-            };
-            button::Style {
-                background: Some(pair.color.into()),
-                text_color: pair.text,
-                ..Default::default()
+    fn elements_row<'a>(
+        &'a self,
+        doc: &'a Document,
+        model: &BuildingModel,
+        selected: &BTreeSet<ElementId>,
+        index: usize,
+        ids: &[ElementId],
+    ) -> Element<'a, Message> {
+        let is_selected = ids.iter().any(|id| selected.contains(id));
+        // Cells can be typed in once their row, and nothing else, is selected.
+        let editing = selected.len() == ids.len() && ids.iter().all(|id| selected.contains(id));
+        let fields = doc.schedule(self.id).map_or(&[][..], |s| &s.fields);
+        let cells = fields.iter().zip(&self.kinds).enumerate();
+        let cells = cells.map(|(i, (field, kind))| {
+            let value = doc.schedule_value(ids, field.column, field.total, model);
+            if editing && is_editable(doc, ids, field.column, *kind) {
+                let draft = self.draft.as_ref();
+                let draft = draft.filter(|d| (d.row, d.field) == (index, i));
+                let shown = draft.map_or_else(
+                    || properties::shown(doc, value.as_ref()),
+                    |d| d.typed.clone(),
+                );
+                let input = text_input("", &shown)
+                    .id(format!("{} cell", field.heading))
+                    .size(TEXT_SIZE)
+                    .padding([0, 4])
+                    .on_input(move |typed| Message::Typed(index, i, typed))
+                    .on_submit(Message::Submitted);
+                return container(input).width(portion(*kind)).into();
             }
-        })
-        .on_press(Message::Selected(wall))
-        .into()
+            // Elements in a shared row may differ.
+            let shown = match &value {
+                None if ids.len() > 1 => "varies".into(),
+                value => in_cell(doc, value.as_ref()),
+            };
+            cell(*kind, label(shown, false))
+        });
+        button(row(cells))
+            .padding(ROW_PADDING)
+            .height(ROW_HEIGHT)
+            .width(Fill)
+            .style(move |theme: &Theme, status| {
+                let palette = theme.extended_palette();
+                let pair = match (is_selected, status) {
+                    (true, _) => palette.primary.weak,
+                    (false, button::Status::Hovered) => palette.background.weak,
+                    _ => palette.background.base,
+                };
+                button::Style {
+                    background: Some(pair.color.into()),
+                    text_color: pair.text,
+                    ..Default::default()
+                }
+            })
+            .on_press(Message::Selected(index))
+            .into()
+    }
+
+    fn footer<'a>(
+        &'a self,
+        title: &str,
+        count: usize,
+        totals: &[Option<Value>],
+    ) -> Element<'a, Message> {
+        let title = if title.is_empty() { "(none)" } else { title };
+        let mut title = Some(format!("{title}: {count}"));
+        let cells = totals.iter().zip(&self.kinds).map(|(total, kind)| {
+            let shown = match total {
+                Some(v) => number_in_cell(v),
+                // The title goes in the first cell that has room for it.
+                None => title.take().unwrap_or_default(),
+            };
+            cell(*kind, label(shown, true))
+        });
+        container(row(cells))
+            .padding(ROW_PADDING)
+            .height(ROW_HEIGHT)
+            .width(Fill)
+            .style(|theme: &Theme| {
+                container::background(theme.extended_palette().background.weakest.color)
+            })
+            .into()
+    }
 }
 
-fn cell<'a>(index: usize, value: String, width: u16) -> Element<'a, Message> {
+/// Whether a cell can be typed in. Type parameters are left to Edit Type, as
+/// changing one reaches further than the row.
+fn is_editable(doc: &Document, ids: &[ElementId], column: Column, kind: DataType) -> bool {
+    let Column::Parameter(parameter) = column else {
+        return false;
+    };
+    let typed = !matches!(
+        kind,
+        DataType::YesNo | DataType::Element | DataType::Material | DataType::Choice
+    );
+    let of_instances = match parameter {
+        ParameterId::BuiltIn(b) => b.scope() == ParameterScope::Instance,
+        ParameterId::User(_) => true,
+    };
+    typed
+        && of_instances
+        && ids.iter().all(|id| {
+            let parameter = doc.parameter(*id, parameter);
+            parameter.is_ok_and(|p| !p.read_only)
+        })
+}
+
+fn unit(kind: DataType) -> &'static str {
+    match kind {
+        DataType::Length => "mm",
+        DataType::Area => "m²",
+        DataType::Volume => "m³",
+        DataType::Angle => "°",
+        _ => "",
+    }
+}
+
+fn is_number(kind: DataType) -> bool {
+    !unit(kind).is_empty()
+        || matches!(
+            kind,
+            DataType::Number | DataType::Integer | DataType::Currency
+        )
+}
+
+/// A value without its unit, which the heading gives.
+fn in_cell(doc: &Document, value: Option<&Value>) -> String {
+    match value {
+        Some(v) if is_number(v.data_type()) => number_in_cell(v),
+        value => properties::shown(doc, value),
+    }
+}
+
+/// Numbers in a column have as many places as each other, so they line up.
+fn number_in_cell(value: &Value) -> String {
+    match value {
+        Value::Length(v) => format!("{v:.0}"),
+        Value::Area(v) => format!("{:.2}", v / 1e6),
+        Value::Volume(v) => format!("{:.3}", v / 1e9),
+        Value::Angle(v) => format!("{:.2}", v.to_degrees()),
+        Value::Currency(v) => format!("{v:.2}"),
+        Value::Number(v) => properties::number(*v, ""),
+        Value::Integer(v) => v.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn label<'a>(value: String, heading: bool) -> text::Text<'a> {
     let label = text(value).size(TEXT_SIZE).wrapping(text::Wrapping::None);
-    let cell = container(label).width(iced::FillPortion(width)).clip(true);
+    // The bundled font has no bold, so headings and totals are coloured.
+    if heading {
+        label.style(text::primary)
+    } else {
+        label
+    }
+}
+
+fn portion(kind: DataType) -> iced::Length {
+    FillPortion(if is_number(kind) { 3 } else { 4 })
+}
+
+fn cell<'a>(kind: DataType, label: text::Text<'a>) -> Element<'a, Message> {
+    let cell = container(label).width(portion(kind)).clip(true);
     // Numbers line up on the right.
-    if index >= 3 {
+    if is_number(kind) {
         cell.align_x(Right)
     } else {
         cell

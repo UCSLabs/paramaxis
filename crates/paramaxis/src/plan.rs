@@ -1,6 +1,6 @@
 //! Floor plan view: pan, zoom, pick, and draw.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use iced::widget::canvas::{self, Frame, LineDash, LineJoin, Path, Stroke, Text};
 use iced::{
@@ -9,7 +9,6 @@ use iced::{
 };
 use paramaxis_core::{
     BuildingModel, Category, Document, ElementId, Enclosure, Line2, Point2, RoomShape, RoomSpace,
-    WallShape,
 };
 use paramaxis_tools::{
     LineKind, LineTool, ModifyTool, OpeningTool, PlanLine, PlanOpening, PlanSlab, PlanWall,
@@ -150,9 +149,6 @@ impl Transform {
         }
     }
 }
-
-/// Every wall in the document after joining.
-pub type Shapes = BTreeMap<ElementId, WallShape>;
 
 pub struct Plan {
     pub walls: Vec<PlanWall>,

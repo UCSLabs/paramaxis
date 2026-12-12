@@ -413,7 +413,7 @@ mod tests {
         let mut other = App::new(None, false);
         send(&mut other, Message::Loaded(Ok(Some((opened, doc)))));
         assert_eq!(other.title(), "House - Paramaxis");
-        assert_eq!(other.schedule.walls.len(), 512);
+        assert_eq!(other.model.walls().len(), 512);
     }
 
     #[test]
@@ -428,7 +428,7 @@ mod tests {
 
         send(&mut app, Message::New);
         send(&mut app, Message::Answered(Answer::Discard));
-        assert!(app.schedule.walls.is_empty());
+        assert!(app.model.walls().is_empty());
         // Nothing to lose this time, so nothing to ask.
         send(&mut app, Message::New);
         assert!(!app.files.is_blocking());
@@ -444,12 +444,12 @@ mod tests {
         send(&mut app, Message::Answered(Answer::Save));
         // Cancelling the save dialog abandons the whole thing.
         send(&mut app, Message::Chosen(None));
-        assert!(!app.schedule.walls.is_empty());
+        assert!(!app.model.walls().is_empty());
 
         send(&mut app, Message::New);
         send(&mut app, Message::Answered(Answer::Save));
         send(&mut app, Message::Chosen(Some(path.clone())));
-        assert!(app.schedule.walls.is_empty());
+        assert!(app.model.walls().is_empty());
         assert!(load(path).is_ok());
     }
 
@@ -463,7 +463,7 @@ mod tests {
         let missing = folder.0.join("missing/A.paramaxis");
         send(&mut app, Message::Chosen(Some(missing)));
         assert!(app.files.is_modified(&app.doc));
-        assert!(!app.schedule.walls.is_empty());
+        assert!(!app.model.walls().is_empty());
         assert!(app.notice.as_ref().unwrap().starts_with("Not saved"));
     }
 
@@ -476,7 +476,7 @@ mod tests {
         let error = load(path).unwrap_err();
         send(&mut app, Message::Loaded(Err(error)));
         assert!(app.notice.as_ref().unwrap().starts_with("Not opened"));
-        assert_eq!(app.schedule.walls.len(), 512);
+        assert_eq!(app.model.walls().len(), 512);
     }
 
     #[test]

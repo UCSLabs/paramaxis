@@ -2,8 +2,8 @@
 //! performance problems.
 
 use paramaxis_core::{
-    BuiltIn, Category, Document, ElementId, Line2, Point2, Result, Transaction, Value, WallExtent,
-    WallPlacement,
+    BuiltIn, Category, Document, ElementId, Line2, Point2, Result, Schedule, Transaction, Value,
+    WallExtent, WallPlacement,
 };
 
 /// Twenty floors make 10,240 walls.
@@ -13,15 +13,24 @@ const ROWS: usize = 12;
 const ROOM: f64 = 4000.0;
 const STOREY: f64 = 3200.0;
 
-/// A building of 4 m rooms, with 512 walls on each floor.
-/// What a new project starts with: two levels and nothing on them.
+/// What a new project starts with: two levels with nothing on them, and the
+/// usual schedules.
 pub fn empty() -> Result<Document> {
     let mut doc = Document::new();
     doc.transact("Create project", |t| {
         t.create_level(None, 0.0)?;
         t.create_level(None, 3000.0)?;
         load_family(t, Category::Doors)?;
-        load_family(t, Category::Windows)
+        load_family(t, Category::Windows)?;
+        for category in [
+            Category::Walls,
+            Category::Doors,
+            Category::Windows,
+            Category::Rooms,
+        ] {
+            t.create_schedule(Schedule::standard(category))?;
+        }
+        Ok(())
     })?;
     doc.clear_history();
     Ok(doc)
@@ -48,6 +57,7 @@ pub fn load_family(t: &mut Transaction<'_>, category: Category) -> Result<Elemen
     Ok(family)
 }
 
+/// A building of 4 m rooms, with 512 walls on each floor.
 pub fn floors(count: usize) -> Result<Document> {
     let mut doc = Document::new();
     let basic = doc.default_wall_type();
@@ -67,7 +77,7 @@ pub fn floors(count: usize) -> Result<Document> {
                 t.create_wall(&WallPlacement::new(basic, pair[0], line, up))?;
             }
         }
-        Ok(())
+        t.create_schedule(Schedule::standard(Category::Walls))
     })?;
     doc.clear_history();
     Ok(doc)

@@ -13,15 +13,15 @@ use crate::parameter::Binding;
 use crate::transaction::{check_line, check_name, check_points, is_stored};
 use crate::{
     Boundary, Category, DataType, Document, ElementId, Error, FamilyKind, ParameterId, Result,
-    TopConstraint,
+    Schedule, TopConstraint,
 };
 
 /// Raised whenever the layout of the file changes.
 ///
 /// 2 added doors and windows, 3 floors, roofs and ceilings, 4 grids and
-/// sections, 5 sloping roofs and walls attached to them, and 6 rooms. Earlier
-/// files open as they are.
-pub const FORMAT_VERSION: u32 = 6;
+/// sections, 5 sloping roofs and walls attached to them, 6 rooms, and 7
+/// schedules. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 7;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -112,6 +112,10 @@ impl Document {
         doc.transact("Open", |t| {
             for (id, text) in &formulas {
                 t.set_formula(*id, Some(text))?;
+            }
+            // Walls always had a schedule, before there were any others.
+            if header.version < 7 {
+                t.create_schedule(Schedule::standard(Category::Walls))?;
             }
             Ok(())
         })
@@ -293,6 +297,10 @@ impl Document {
                 Record::Global(g) => {
                     self.check_value(&g.value, g.data_type, &g.name)?;
                     unique("global".into(), &g.name)?;
+                }
+                Record::Schedule(s) => {
+                    s.check(self)?;
+                    unique("schedule".into(), &s.name)?;
                 }
                 Record::Material(name) => unique("material".into(), name)?,
                 Record::Style(s) => {

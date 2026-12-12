@@ -24,7 +24,7 @@ pub enum Panel {
     Elevation(Source),
     Browser,
     Properties,
-    Schedule,
+    Schedule(ElementId),
     History,
 }
 
@@ -40,10 +40,10 @@ impl Panel {
             Self::Elevation(Source::Section(id)) => {
                 return format!("Section: {}", doc.name(id).unwrap_or_default());
             }
+            Self::Schedule(id) => return doc.name(id).unwrap_or_default().into(),
             Self::Browser => "Project Browser",
             Self::View => "3D View",
             Self::Properties => "Properties",
-            Self::Schedule => "Wall Schedule",
             Self::History => "History",
         };
         name.into()
@@ -97,9 +97,9 @@ pub struct Dock {
 }
 
 impl Dock {
-    /// Palettes on the left, `plan` beside the 3D view, and the schedule below.
-    pub fn new(plan: ElementId) -> Self {
-        let pane = |panels| Box::new(Configuration::Pane(Tabs::new(panels)));
+    /// Palettes on the left, `plan` beside the 3D view, and any schedule below.
+    pub fn new(plan: ElementId, schedule: Option<ElementId>) -> Self {
+        let pane = |panels: &[Panel]| Box::new(Configuration::Pane(Tabs::new(panels)));
         let split = |axis, ratio, a, b| Box::new(Configuration::Split { axis, ratio, a, b });
         let left = split(
             Axis::Horizontal,
@@ -107,17 +107,16 @@ impl Dock {
             pane(&[Panel::Properties]),
             pane(&[Panel::Browser, Panel::History]),
         );
-        let right = split(
-            Axis::Horizontal,
-            0.75,
-            split(
-                Axis::Vertical,
-                0.58,
-                pane(&[Panel::Plan(plan)]),
-                pane(&[Panel::View]),
-            ),
-            pane(&[Panel::Schedule]),
+        let views = split(
+            Axis::Vertical,
+            0.58,
+            pane(&[Panel::Plan(plan)]),
+            pane(&[Panel::View]),
         );
+        let right = match schedule {
+            Some(id) => split(Axis::Horizontal, 0.75, views, pane(&[Panel::Schedule(id)])),
+            None => views,
+        };
         Self {
             panes: pane_grid::State::with_configuration(*split(Axis::Vertical, 0.22, left, right)),
             drag: None,
@@ -193,7 +192,11 @@ impl Dock {
                 .find(|(_, t)| t.panels.iter().any(test))
                 .map(|(p, _)| *p)
         };
-        let home = holds(|p| matches!(p, Panel::Plan(_)))
+        let schedule = matches!(panel, Panel::Schedule(_));
+        let beside = schedule.then(|| holds(|p| matches!(p, Panel::Schedule(_))));
+        let home = beside
+            .flatten()
+            .or_else(|| holds(|p| matches!(p, Panel::Plan(_))))
             .or_else(|| holds(|p| *p == Panel::View))
             .or_else(|| self.panes.iter().next().map(|(p, _)| *p));
         if let Some(tabs) = home.and_then(|pane| self.panes.get_mut(pane)) {
@@ -223,7 +226,9 @@ impl Dock {
     /// Closes views of things that no longer exist.
     pub fn close_missing(&mut self, doc: &Document) {
         let missing = |panel: &Panel| match panel {
-            Panel::Plan(id) | Panel::Elevation(Source::Section(id)) => doc.name(*id).is_err(),
+            Panel::Plan(id) | Panel::Schedule(id) | Panel::Elevation(Source::Section(id)) => {
+                doc.name(*id).is_err()
+            }
             _ => false,
         };
         let panels = self.panes.iter().flat_map(|(_, t)| &t.panels);
@@ -239,6 +244,17 @@ impl Dock {
         panels
             .filter_map(|p| match p {
                 Panel::Elevation(source) => Some(*source),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Schedules with a tab, whether or not in front.
+    pub fn open_schedules(&self) -> Vec<ElementId> {
+        let panels = self.panes.iter().flat_map(|(_, t)| &t.panels);
+        panels
+            .filter_map(|p| match p {
+                Panel::Schedule(id) => Some(*id),
                 _ => None,
             })
             .collect()
@@ -354,13 +370,27 @@ fn region_at(area: Rectangle, point: Point) -> Region {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paramaxis_core::{Category, Schedule};
+
+    fn document() -> Document {
+        let mut doc = Document::new();
+        let walls = Schedule::standard(Category::Walls);
+        doc.transact("Start", |t| {
+            t.create_level(None, 0.0)?;
+            t.create_schedule(walls)
+        })
+        .unwrap();
+        doc
+    }
+
+    fn schedule() -> Panel {
+        Panel::Schedule(document().schedules()[0])
+    }
 
     fn dock() -> Dock {
-        let mut doc = Document::new();
-        let plan = doc
-            .transact("Level", |t| t.create_level(None, 0.0))
-            .unwrap();
-        let mut dock = Dock::new(plan);
+        let doc = document();
+        let plan = doc.levels()[0];
+        let mut dock = Dock::new(plan, Some(doc.schedules()[0]));
         // Start from four panes with one tab each.
         dock.close(Panel::Plan(plan));
         dock.close(Panel::Browser);
@@ -405,8 +435,8 @@ mod tests {
     fn dropping_on_an_edge_docks_on_that_side() {
         for (x, y) in [(0.05, 0.5), (0.95, 0.5), (0.5, 0.05), (0.5, 0.95)] {
             let mut dock = dock();
-            drag(&mut dock, Panel::Schedule, Panel::View, x, y);
-            let (_, moved) = find(&dock, Panel::Schedule);
+            drag(&mut dock, schedule(), Panel::View, x, y);
+            let (_, moved) = find(&dock, schedule());
             let (_, view) = find(&dock, Panel::View);
             let offset = moved.center() - view.center();
             let expected = if x == 0.5 {
@@ -438,12 +468,7 @@ mod tests {
         assert!(dock.find(Panel::History).is_none());
         dock.open(Panel::History);
         assert_eq!(find(&dock, Panel::History).0, find(&dock, Panel::View).0);
-        for panel in [
-            Panel::History,
-            Panel::Schedule,
-            Panel::Properties,
-            Panel::View,
-        ] {
+        for panel in [Panel::History, schedule(), Panel::Properties, Panel::View] {
             dock.close(panel);
         }
         assert!(

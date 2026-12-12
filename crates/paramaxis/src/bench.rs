@@ -65,7 +65,7 @@ impl Bench {
     }
 
     fn report(&self, app: &App) {
-        println!("{} walls, {FRAMES} frames each", app.schedule.walls.len());
+        println!("{} walls, {FRAMES} frames each", app.model.walls().len());
         println!(
             "{:28}{:>9}{:>9}{:>9}{:>9}",
             "ms", "median", "p95", "p99", "worst"
@@ -113,10 +113,15 @@ fn act(phase: usize, step: usize, app: &mut App) -> Task<Message> {
             }
             app.start_wall(level, pointer);
         }
-        3 => return app.schedule.scroll_to(app.schedule.max_offset() * progress),
+        3 => {
+            let schedules = app.schedules.values();
+            return Task::batch(schedules.map(|s| s.scroll_to(s.max_offset() * progress)));
+        }
         4 => {
             app.run(Command::Select);
-            let wall = app.schedule.walls[5000.min(app.schedule.walls.len() - 1)];
+            let walls = app.model.walls();
+            let wall = walls.keys().nth(5000.min(walls.len() - 1));
+            let wall = *wall.expect("the sample has walls");
             app.select(Some(wall));
             app.change("Change Base Offset", |t| {
                 let value = paramaxis_core::Value::Length(100.0 * (there_and_back + 1.0));

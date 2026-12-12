@@ -26,6 +26,7 @@ use crate::files::{self, Files};
 use crate::plan::{self, Choice, Plan};
 use crate::properties::{self, Drafts};
 use crate::schedule::{self, Schedule};
+use crate::schedule_options;
 use crate::sketch_options;
 use crate::tool::{self, Done, RoomTool, Tool};
 use crate::tool_options::{self, Texts};
@@ -36,7 +37,7 @@ use crate::{browser, history, sample};
 pub enum Message {
     Dock(dock::Message),
     File(files::Message),
-    Open(browser::Open),
+    Browser(browser::Message),
     View(viewport::Message),
     Plan(ElementId, plan::Message),
     Elevation(Source, elevation::Message),
@@ -45,7 +46,8 @@ pub enum Message {
     OpeningOptions(tool_options::OpeningMessage),
     Sketch(sketch_options::Message),
     Properties(properties::Message),
-    Schedule(schedule::Message),
+    Schedule(ElementId, schedule::Message),
+    ScheduleOptions(schedule_options::Message),
     History(history::Message),
     Run(Command),
     Key(keyboard::Key, keyboard::Modifiers),
@@ -124,7 +126,7 @@ pub struct App {
     pub model: BuildingModel,
     pub plans: BTreeMap<ElementId, Plan>,
     elevations: BTreeMap<Source, Elevation>,
-    pub schedule: Schedule,
+    pub schedules: BTreeMap<ElementId, Schedule>,
     dock: Dock,
     /// The active tool, if not simply selecting.
     pub tool: Option<Tool>,
@@ -140,6 +142,10 @@ pub struct App {
     /// The type being edited in place of the selection, and any new name typed for it.
     editing_type: Option<ElementId>,
     type_name: Option<String>,
+    /// The schedule whose settings are in the Properties palette, and what is
+    /// typed there.
+    editing_schedule: Option<ElementId>,
+    schedule_texts: schedule_options::Texts,
     /// The wall tool's options while it is not active.
     settings: WallSettings,
     texts: Texts,
@@ -182,7 +188,7 @@ impl App {
         let model = BuildingModel::new(&doc);
         let scene = Arc::new(Scene::new(&model));
         let level = *doc.levels().first().expect("a project has a level");
-        Self {
+        let mut app = Self {
             view: View {
                 camera: Camera::fit(scene.centre(), scene.radius()),
                 scene,
@@ -192,8 +198,8 @@ impl App {
             plans: BTreeMap::from([(level, Plan::new(&doc, &model, level))]),
             model,
             elevations: BTreeMap::new(),
-            schedule: Schedule::new(&doc),
-            dock: Dock::new(level),
+            schedules: BTreeMap::new(),
+            dock: Dock::new(level, doc.schedules().first().copied()),
             tool: None,
             choosing: false,
             pointer: None,
@@ -203,6 +209,8 @@ impl App {
             sketch_settings: HashMap::new(),
             editing_type: None,
             type_name: None,
+            editing_schedule: None,
+            schedule_texts: BTreeMap::new(),
             settings: WallSettings::new(doc.default_wall_type()),
             texts: Texts::new(),
             drafts: Drafts::new(),
@@ -211,7 +219,9 @@ impl App {
             bench: bench.then(Bench::new),
             files: Files::new(&doc),
             doc,
-        }
+        };
+        app.sync_views();
+        app
     }
 
     pub fn title(&self) -> String {
@@ -237,13 +247,17 @@ impl App {
             Message::Dock(message) => {
                 if self.dock.update(message) {
                     self.sync_views();
-                    return self.schedule.restore();
+                    return self.restore_schedules();
                 }
             }
-            Message::Open(browser::Open(panel)) => {
+            Message::Browser(browser::Message::NewSchedule(category)) => {
+                let schedule = paramaxis_core::Schedule::standard(category);
+                self.add_schedule(schedule);
+            }
+            Message::Browser(browser::Message::Open(panel)) => {
                 self.dock.open(panel);
                 self.sync_views();
-                return self.schedule.restore();
+                return self.restore_schedules();
             }
             Message::View(message) => {
                 self.auto_fit &= matches!(message, viewport::Message::Pick { .. });
@@ -272,11 +286,8 @@ impl App {
                     tool_options::update_opening(&mut tool.settings, &mut self.texts, message);
                 }
             }
-            Message::Schedule(schedule::Message::Scrolled(v)) => self.schedule.scrolled(v),
-            Message::Schedule(schedule::Message::Selected(id)) => {
-                self.run(Command::Select);
-                self.select(Some(id));
-            }
+            Message::Schedule(id, message) => self.update_schedule(id, message),
+            Message::ScheduleOptions(message) => self.edit_schedule(message),
             Message::Properties(message) => self.edit_properties(message),
             Message::History(message) => self.travel(message),
             Message::Run(command) => self.run(command),
@@ -305,7 +316,17 @@ impl App {
     }
 
     /// Keeps a drawing for each plan and elevation that has a tab, and no others.
+    /// Schedules are only worked out while they can be seen.
     fn sync_views(&mut self) {
+        let open = self.dock.open_schedules();
+        self.schedules.retain(|id, _| open.contains(id));
+        for id in open {
+            let schedule = self.schedules.entry(id);
+            let schedule = schedule.or_insert_with(|| Schedule::new(id));
+            if schedule.stale && self.dock.is_visible(Panel::Schedule(id)) {
+                schedule.refresh(&self.doc, &self.model);
+            }
+        }
         let open = self.dock.open_plans();
         self.plans.retain(|level, _| open.contains(level));
         for level in open {
@@ -320,6 +341,100 @@ impl App {
             {
                 self.elevations.insert(source, view);
             }
+        }
+    }
+
+    fn restore_schedules(&self) -> Task<Message> {
+        Task::batch(self.schedules.values().map(Schedule::restore))
+    }
+
+    fn update_schedule(&mut self, id: ElementId, message: schedule::Message) {
+        let Some(schedule) = self.schedules.get_mut(&id) else {
+            return;
+        };
+        match message {
+            schedule::Message::Scrolled(viewport) => schedule.scrolled(viewport),
+            schedule::Message::Selected(row) => {
+                let elements = schedule.elements(row).iter().copied().collect();
+                self.run(Command::Select);
+                self.set_selection(elements);
+            }
+            schedule::Message::Typed(row, field, typed) => {
+                // Moving to another cell applies the one before.
+                if !schedule.is_typing(row, field) {
+                    self.apply_drafts();
+                }
+                if let Some(schedule) = self.schedules.get_mut(&id) {
+                    schedule.typed(&self.doc, row, field, typed);
+                }
+            }
+            schedule::Message::Submitted => self.apply_drafts(),
+            schedule::Message::Edit => {
+                if !self.blocked_by_sketch() {
+                    self.run(Command::Select);
+                    self.show_schedule_options(id);
+                }
+            }
+        }
+    }
+
+    /// Adds a schedule, under another name if its own is taken, and shows it
+    /// with its settings.
+    fn add_schedule(&mut self, mut schedule: paramaxis_core::Schedule) {
+        if self.blocked_by_sketch() {
+            return;
+        }
+        self.run(Command::Select);
+        let ids = self.doc.schedules().into_iter();
+        let taken: Vec<_> = ids.filter_map(|id| self.doc.name(id).ok()).collect();
+        let name = schedule.name.clone();
+        let mut names = std::iter::once(name.clone()).chain((2..).map(|n| format!("{name} {n}")));
+        let free = names.find(|n| !taken.contains(&n.as_str()));
+        schedule.name = free.expect("there is always another number");
+        let mut made = None;
+        self.change("New Schedule", |t| {
+            made = Some(t.create_schedule(schedule)?);
+            Ok(())
+        });
+        if let Some(id) = made {
+            self.dock.open(Panel::Schedule(id));
+            self.sync_views();
+            self.show_schedule_options(id);
+        }
+    }
+
+    fn show_schedule_options(&mut self, id: ElementId) {
+        self.select(None);
+        self.editing_schedule = Some(id);
+        self.dock.open(Panel::Properties);
+        self.sync_views();
+    }
+
+    fn edit_schedule(&mut self, message: schedule_options::Message) {
+        use schedule_options::Message as M;
+        let Some(id) = self.editing_schedule else {
+            return;
+        };
+        if let M::Typed(slot, typed) = message {
+            self.schedule_texts.insert(slot, typed);
+            return;
+        }
+        self.apply_drafts();
+        match message {
+            M::Typed(..) | M::Submitted | M::Left => {}
+            M::Change(change) => {
+                if let Ok(mut schedule) = self.doc.schedule(id).cloned() {
+                    schedule_options::apply(&mut schedule, change);
+                    self.change("Edit Schedule", |t| t.set_schedule(id, schedule));
+                }
+            }
+            M::Duplicate => {
+                if let Ok(schedule) = self.doc.schedule(id).cloned() {
+                    self.add_schedule(schedule);
+                }
+            }
+            M::Delete => self.change("Delete Schedule", |t| t.delete(id)),
+            M::Done => self.editing_schedule = None,
         }
     }
 
@@ -925,7 +1040,9 @@ impl App {
         self.notice = None;
         self.choose(picked.into_iter().collect(), choice);
         match picked {
-            Some(wall) if choice != Choice::Remove => self.schedule.reveal(wall),
+            Some(id) if choice != Choice::Remove => {
+                Task::batch(self.schedules.values().map(|s| s.reveal(id)))
+            }
             _ => Task::none(),
         }
     }
@@ -948,6 +1065,7 @@ impl App {
         // Anything half-typed belongs to the old selection.
         self.apply_drafts();
         self.stop_editing_type();
+        self.editing_schedule = None;
         if selected != *self.view.selected {
             self.view.selected = Arc::new(selected);
             self.refresh_common();
@@ -1090,6 +1208,21 @@ impl App {
 
     /// Applies each edited field as its own undo step.
     pub fn apply_drafts(&mut self) {
+        let texts = std::mem::take(&mut self.schedule_texts);
+        if let Some(id) = self.editing_schedule
+            && let Ok(current) = self.doc.schedule(id)
+        {
+            let mut schedule = current.clone();
+            if let Err(problem) = schedule_options::apply_texts(&mut schedule, texts) {
+                self.notice = Some(problem);
+            } else if schedule != *current {
+                self.change("Edit Schedule", |t| t.set_schedule(id, schedule));
+            }
+        }
+        let typed = self.schedules.values_mut().find_map(|s| s.draft.take());
+        if let Some(cell) = typed {
+            self.apply_cell(cell);
+        }
         if let (Some(id), Some(name)) = (self.editing_type, self.type_name.take())
             && self.doc.name(id) != Ok(&name)
         {
@@ -1108,6 +1241,25 @@ impl App {
                     let name = parameter.name;
                     self.notice = Some(format!("{typed:?} is not a valid {name}"));
                 }
+            }
+        }
+    }
+
+    /// Sets what was typed in a schedule on the elements of its row.
+    fn apply_cell(&mut self, cell: schedule::Draft) {
+        let first = cell.elements.first();
+        let current = first.and_then(|id| self.doc.parameter(*id, cell.parameter).ok());
+        let Some(current) = current else {
+            return;
+        };
+        match properties::parse(cell.kind, &cell.typed) {
+            Some(value) => self.change(&format!("Change {}", current.name), |t| {
+                let mut elements = cell.elements.iter();
+                elements.try_for_each(|e| t.set_parameter(*e, cell.parameter, value.clone()))
+            }),
+            None => {
+                let (typed, name) = (cell.typed, current.name);
+                self.notice = Some(format!("{typed:?} is not a valid {name}"));
             }
         }
     }
@@ -1140,8 +1292,16 @@ impl App {
         self.dock.close_missing(&self.doc);
         let (doc, model) = (&self.doc, &self.model);
         self.elevations.retain(|_, e| e.refresh(doc, model));
+        for schedule in self.schedules.values_mut() {
+            schedule.stale = true;
+            // Rows may have moved from under it.
+            schedule.draft = None;
+        }
         self.sync_views();
-        self.schedule.refresh(&self.doc);
+        let schedule = self.editing_schedule;
+        if schedule.is_some_and(|id| self.doc.schedule(id).is_err()) {
+            self.editing_schedule = None;
+        }
         let gone = |id: &ElementId| self.doc.category(*id).is_err();
         if self.editing_type.as_ref().is_some_and(gone) {
             self.editing_type = None;
@@ -1342,7 +1502,7 @@ impl App {
             text(self.status()).size(12),
             space().width(Fill),
             text(chosen).size(12),
-            text(format!("{} walls", self.schedule.walls.len())).size(12),
+            text(format!("{} walls", self.model.walls().len())).size(12),
         ]
         .spacing(16)
         .padding([4, 10]);
@@ -1434,7 +1594,7 @@ impl App {
                 }
                 None => space().into(),
             },
-            Panel::Browser => browser::view(&self.doc, &self.dock).map(Message::Open),
+            Panel::Browser => browser::view(&self.doc, &self.dock).map(Message::Browser),
             Panel::Properties => match &self.tool {
                 Some(Tool::Wall(tool)) => {
                     tool_options::palette(&self.doc, &tool.settings, &self.texts)
@@ -1450,6 +1610,10 @@ impl App {
                     &self.texts,
                 )
                 .map(Message::OpeningOptions),
+                _ if let Some(id) = self.editing_schedule => {
+                    schedule_options::palette(&self.doc, id, &self.schedule_texts)
+                        .map(Message::ScheduleOptions)
+                }
                 _ => match self.editing_type {
                     Some(id) => {
                         let name = self.type_name.as_deref();
@@ -1459,10 +1623,12 @@ impl App {
                 }
                 .map(Message::Properties),
             },
-            Panel::Schedule => self
-                .schedule
-                .view(&self.doc, self.model.walls(), selected)
-                .map(Message::Schedule),
+            Panel::Schedule(id) => match self.schedules.get(&id) {
+                Some(schedule) => schedule
+                    .view(&self.doc, &self.model, selected)
+                    .map(move |m| Message::Schedule(id, m)),
+                None => space().into(),
+            },
             Panel::History => history::view(&self.doc).map(Message::History),
         }
     }
@@ -1629,10 +1795,8 @@ mod tests {
         }
 
         fn walls(&self) -> Vec<paramaxis_core::WallGeometry> {
-            let walls = self.0.schedule.walls.iter();
-            walls
-                .map(|w| self.0.doc.wall_geometry(*w).unwrap())
-                .collect()
+            let walls = self.0.model.walls().values();
+            walls.map(|w| w.geometry).collect()
         }
 
         fn centre_of(&mut self, label: &str) -> Point {
@@ -1654,10 +1818,11 @@ mod tests {
         }
 
         fn select_first_wall(&mut self) -> ElementId {
-            let wall = self.0.schedule.walls[0];
-            let _ = self
-                .0
-                .update(Message::Schedule(schedule::Message::Selected(wall)));
+            let wall = *self.0.model.walls().keys().next().unwrap();
+            let schedule = self.0.doc.schedules()[0];
+            let message = schedule::Message::Selected(0);
+            let _ = self.0.update(Message::Schedule(schedule, message));
+            assert!(self.0.view.selected.contains(&wall));
             wall
         }
 
@@ -1907,7 +2072,7 @@ mod tests {
         assert!(
             (5..60).contains(&rows),
             "{rows} of {}",
-            ui.0.schedule.walls.len()
+            ui.0.model.walls().len()
         );
     }
 
@@ -1953,7 +2118,7 @@ mod tests {
     #[test]
     fn properties_edit_everything_selected_in_one_step() {
         let (mut ui, _) = room();
-        let walls: BTreeSet<_> = ui.0.schedule.walls.iter().copied().collect();
+        let walls: BTreeSet<_> = ui.0.model.walls().keys().copied().collect();
         ui.0.set_selection(walls);
         ui.centre_of("Walls (4)");
         let steps = ui.0.doc.undo_names().count();
@@ -1961,7 +2126,7 @@ mod tests {
         assert!(ui.walls().iter().all(|g| g.height() == 2400.0));
         assert_eq!(ui.0.doc.undo_names().count(), steps + 1);
         // Differing values show blank, and passing through leaves them alone.
-        let first = ui.0.schedule.walls[0];
+        let first = *ui.0.model.walls().keys().next().unwrap();
         ui.0.change("One", |t| {
             t.set_parameter(first, BuiltIn::UnconnectedHeight, Value::Length(2000.0))
         });
@@ -2000,7 +2165,7 @@ mod tests {
     #[test]
     fn copies_end_up_selected_and_settings_persist() {
         let (mut ui, [a, _]) = room();
-        let walls: BTreeSet<_> = ui.0.schedule.walls.iter().copied().collect();
+        let walls: BTreeSet<_> = ui.0.model.walls().keys().copied().collect();
         ui.0.set_selection(walls.clone());
         ui.type_keys("co");
         ui.act(|s| drop(s.click("Constrain").unwrap()));
@@ -2082,7 +2247,7 @@ mod tests {
     #[test]
     fn types_are_edited_and_duplicated_from_properties() {
         let (mut ui, _) = room();
-        let walls = ui.0.schedule.walls.clone();
+        let walls: Vec<_> = ui.0.model.walls().keys().copied().collect();
         ui.0.select(Some(walls[0]));
         ui.act(|s| drop(s.click("Edit type").unwrap()));
         ui.centre_of("Type, used by 4");
@@ -2340,7 +2505,7 @@ mod tests {
         let roof = *ui.0.view.selected.first().unwrap();
         assert_eq!(ui.0.model.slabs()[&roof].faces.len(), 2);
 
-        let walls: BTreeSet<_> = ui.0.schedule.walls.iter().copied().collect();
+        let walls: BTreeSet<_> = ui.0.model.walls().keys().copied().collect();
         ui.0.set_selection(walls.clone());
         ui.act(|s| drop(s.click("Attach top").unwrap()));
         let highest: Vec<_> = ui.0.model.walls().values().map(|w| w.highest()).collect();
@@ -2406,5 +2571,65 @@ mod tests {
             "{before:?} {after:?}"
         );
         assert_eq!(after[1], 0.0);
+    }
+
+    #[test]
+    fn schedules_are_made_set_up_and_edited() {
+        let mut ui = Ui::new();
+        let _ = ui.0.update(Message::Browser(browser::Message::NewSchedule(
+            Category::Walls,
+        )));
+        let id = *ui.0.doc.schedules().last().unwrap();
+        assert_eq!(ui.0.doc.name(id), Ok("Wall Schedule 2"));
+        ui.enter("Schedule Name", "Long walls");
+        ui.enter("Heading 4", "Run");
+        ui.centre_of("Long walls");
+        ui.centre_of("Run (mm)");
+        ui.act(|s| drop(s.click("Add a filter").unwrap()));
+        let change = |ui: &mut Ui, change| {
+            let message = schedule_options::Message::Change(change);
+            let _ = ui.0.update(Message::ScheduleOptions(message));
+        };
+        use schedule_options::Change;
+        change(
+            &mut ui,
+            Change::FilterTest(0, paramaxis_core::Test::DoesNotEqual),
+        );
+        ui.enter("Filter 1", "Generic - 200mm");
+        assert!(ui.0.schedules[&id].rows.is_empty());
+        change(&mut ui, Change::RemoveFilter(0));
+        ui.act(|s| drop(s.click("Grand totals").unwrap()));
+        let rows = ui.0.schedules[&id].rows.len();
+        assert_eq!(rows, ui.0.model.walls().len() + 1);
+
+        ui.act(|s| drop(s.click("Delete").unwrap()));
+        assert_eq!(ui.0.doc.schedules().len(), 1);
+        assert!(ui.0.editing_schedule.is_none() && ui.0.schedules.len() == 1);
+        ui.key("z", keyboard::Modifiers::COMMAND);
+        assert_eq!(ui.0.doc.name(id), Ok("Long walls"));
+    }
+
+    #[test]
+    fn schedule_cells_edit_the_model() {
+        let mut ui = Ui::new();
+        let wall = ui.select_first_wall();
+        let mark = |ui: &Ui| ui.0.doc.parameter(wall, BuiltIn::Mark).unwrap().value;
+        ui.enter("Mark cell", "W1");
+        assert_eq!(mark(&ui), Some(Value::Text("W1".into())));
+        assert!(ui.0.view.selected.contains(&wall), "the row stays selected");
+        // Leaving a cell applies it too, and nonsense changes nothing.
+        ui.act(|s| {
+            s.click(Id::new("Mark cell")).unwrap();
+            s.typewrite("2");
+        });
+        ui.0.select(None);
+        assert_eq!(mark(&ui), Some(Value::Text("W12".into())));
+        ui.select_first_wall();
+        let height = |ui: &Ui| ui.0.doc.wall_geometry(wall).unwrap().height();
+        let before = height(&ui);
+        ui.act(|s| assert!(s.find(Id::new("Height cell")).is_err(), "set by a level"));
+        assert_eq!(height(&ui), before);
+        ui.key("z", keyboard::Modifiers::COMMAND);
+        assert_eq!(mark(&ui), Some(Value::Text("W1".into())));
     }
 }

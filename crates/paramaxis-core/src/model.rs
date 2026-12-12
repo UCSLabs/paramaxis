@@ -218,6 +218,16 @@ pub(crate) enum Record {
     Global(GlobalParameter),
     Material(String),
     Style(Style),
+    Schedule(crate::Schedule),
+}
+
+impl Record {
+    pub fn as_schedule(&self) -> Option<&crate::Schedule> {
+        match self {
+            Self::Schedule(schedule) => Some(schedule),
+            _ => None,
+        }
+    }
 }
 
 /// Stores a parameter table as a list of pairs, since JSON keys must be text.

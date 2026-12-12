@@ -19,7 +19,7 @@ use crate::wall::Wall;
 use crate::{
     Boundary, BuiltIn, Category, DataType, DeletionImpact, Document, ElementId, Error, FamilyKind,
     Line2, LocationLine, NewParameter, ObjectStyle, ParameterId, ParameterScope, Point2, Result,
-    TopConstraint, Value, WallExtent, WallPlacement, WallStructure,
+    Schedule, TopConstraint, Value, WallExtent, WallPlacement, WallStructure,
 };
 
 /// Where to set a door or window.
@@ -456,6 +456,21 @@ impl<'a> Transaction<'a> {
             number = increment(&number, false);
         }
         number
+    }
+
+    pub fn create_schedule(&mut self, schedule: Schedule) -> Result<ElementId> {
+        self.check_unique(&schedule.name, None, |r| r.as_schedule().is_some())?;
+        schedule.check(self)?;
+        Ok(self.add(Record::Schedule(schedule)))
+    }
+
+    /// Replaces a schedule's settings.
+    pub fn set_schedule(&mut self, id: ElementId, schedule: Schedule) -> Result<()> {
+        self.schedule(id)?;
+        self.check_unique(&schedule.name, Some(id), |r| r.as_schedule().is_some())?;
+        schedule.check(self)?;
+        self.write(id, Some(Record::Schedule(schedule)));
+        Ok(())
     }
 
     /// Turns a section to look the other way.

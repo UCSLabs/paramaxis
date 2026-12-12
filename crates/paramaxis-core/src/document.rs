@@ -461,6 +461,7 @@ impl Document {
             Record::Material(name) => Ok(name),
             Record::Parameter(p) => Ok(&p.def.name),
             Record::Global(g) => Ok(&g.name),
+            Record::Schedule(s) => Ok(&s.name),
             Record::Style(Style {
                 subcategory: Some(name),
                 ..
@@ -869,6 +870,29 @@ impl Document {
             .collect()
     }
 
+    pub fn schedule(&self, id: ElementId) -> Result<&crate::Schedule> {
+        let schedule = self.record(id)?.as_schedule();
+        schedule.ok_or_else(|| wrong_kind(id, "schedule"))
+    }
+
+    /// A parameter's value alone, which is quicker than [`Self::parameter`].
+    pub(crate) fn value_with(
+        &self,
+        target: ElementId,
+        parameter: ParameterId,
+        derived: &Derived<'_>,
+    ) -> Result<Option<Value>> {
+        match parameter {
+            ParameterId::BuiltIn(b) => self.built_in_value(target, b, derived).map(Some),
+            ParameterId::User(id) => {
+                if !self.applies_to(self.user_parameter(id)?, target)? {
+                    return Ok(None);
+                }
+                self.user_value(target, id, &RefCell::default())
+            }
+        }
+    }
+
     /// Current value of a global parameter, computed if it has a formula.
     pub fn global_value(&self, global: ElementId) -> Result<Value> {
         self.cached_global_value(global, &RefCell::default())
@@ -950,6 +974,75 @@ impl Document {
             })
     }
 
+    /// Built-in parameters of the elements in a category.
+    fn instance_built_ins(category: Category) -> &'static [BuiltIn] {
+        use BuiltIn::*;
+        match category {
+            Category::Levels => &[Elevation, Name],
+            Category::Grids => &[Name],
+            Category::Sections => &[Name, FarClip],
+            Category::RoomSeparation => &[],
+            Category::Rooms => &[
+                Level,
+                BaseOffset,
+                LimitOffset,
+                Area,
+                Perimeter,
+                Volume,
+                Number,
+                Name,
+                Department,
+                Occupancy,
+                Comments,
+            ],
+            Category::Walls => &[
+                LocationLine,
+                BaseConstraint,
+                BaseOffset,
+                TopConstraint,
+                UnconnectedHeight,
+                TopOffset,
+                RoomBounding,
+                Structural,
+                Length,
+                Area,
+                Volume,
+                Mark,
+                Comments,
+            ],
+            Category::Doors | Category::Windows => &[Level, SillHeight, HeadHeight, Mark, Comments],
+            Category::Floors | Category::Roofs | Category::Ceilings => {
+                &[Level, HeightOffset, Perimeter, Area, Volume, Mark, Comments]
+            }
+            _ => &[BaseConstraint, BaseOffset, Mark, Comments],
+        }
+    }
+
+    /// Built-in parameters of a category's elements and of their types.
+    pub(crate) fn built_ins_of(category: Category) -> impl Iterator<Item = BuiltIn> {
+        use BuiltIn::*;
+        let types: &[BuiltIn] = match category {
+            Category::Walls => &[Width, TypeMark, TypeComments],
+            Category::Doors | Category::Windows => &[Width, Height, TypeMark, TypeComments],
+            _ if category.is_slab() => &[Thickness, TypeMark, TypeComments],
+            _ => &[TypeMark, TypeComments],
+        };
+        let instances = Self::instance_built_ins(category).iter();
+        instances.chain(types).copied()
+    }
+
+    /// Project parameters on a category, and those of its families.
+    pub(crate) fn parameters_of(
+        &self,
+        category: Category,
+    ) -> impl Iterator<Item = (ElementId, &UserParameter)> {
+        self.user_parameters()
+            .filter(move |(_, p)| match &p.binding {
+                Binding::Categories(categories) => categories.contains(&category),
+                Binding::Family(family) => self.category(*family) == Ok(category),
+            })
+    }
+
     pub(crate) fn built_ins_on(&self, target: ElementId) -> Result<&'static [BuiltIn]> {
         use BuiltIn::*;
         Ok(match self.record(target)? {
@@ -958,41 +1051,15 @@ impl Document {
             Record::Type(t) if t.size.is_some() => &[Width, Height, TypeMark, TypeComments],
             Record::Type(_) => &[TypeMark, TypeComments],
             Record::Instance(i) => match i.shape {
-                Shape::Level(_) => &[Elevation, Name],
-                Shape::Grid(_) => &[Name],
-                Shape::Section(_) => &[Name, FarClip],
-                Shape::Separator(_) => &[],
-                Shape::Room(_) => &[
-                    Level,
-                    BaseOffset,
-                    LimitOffset,
-                    Area,
-                    Perimeter,
-                    Volume,
-                    Number,
-                    Name,
-                    Department,
-                    Occupancy,
-                    Comments,
-                ],
-                Shape::Wall(_) => &[
-                    LocationLine,
-                    BaseConstraint,
-                    BaseOffset,
-                    TopConstraint,
-                    UnconnectedHeight,
-                    TopOffset,
-                    RoomBounding,
-                    Structural,
-                    Length,
-                    Area,
-                    Volume,
-                    Mark,
-                    Comments,
-                ],
-                Shape::Component(_) => &[BaseConstraint, BaseOffset, Mark, Comments],
-                Shape::Opening(_) => &[Level, SillHeight, HeadHeight, Mark, Comments],
-                Shape::Slab(_) => &[Level, HeightOffset, Perimeter, Area, Volume, Mark, Comments],
+                Shape::Level(_) => Self::instance_built_ins(Category::Levels),
+                Shape::Grid(_) => Self::instance_built_ins(Category::Grids),
+                Shape::Section(_) => Self::instance_built_ins(Category::Sections),
+                Shape::Separator(_) => Self::instance_built_ins(Category::RoomSeparation),
+                Shape::Room(_) => Self::instance_built_ins(Category::Rooms),
+                Shape::Wall(_) => Self::instance_built_ins(Category::Walls),
+                Shape::Opening(_) => Self::instance_built_ins(Category::Doors),
+                Shape::Slab(_) => Self::instance_built_ins(Category::Floors),
+                Shape::Component(_) => Self::instance_built_ins(Category::GenericModels),
             },
             _ => return Err(wrong_kind(target, "type or instance")),
         })
@@ -1054,11 +1121,9 @@ impl Document {
             B::Volume if self.room(target).is_ok() => Value::Volume(derived.room(target)?.volume()),
             B::LimitOffset => Value::Length(self.room(target)?.limit_offset),
             B::Number => Value::Text(self.room(target)?.number.clone()),
-            B::Perimeter => Value::Length(self.slab_shape(target)?.perimeter()),
-            B::Area if self.slab(target).is_ok() => Value::Area(self.slab_shape(target)?.area()),
-            B::Volume if self.slab(target).is_ok() => {
-                Value::Volume(self.slab_shape(target)?.volume())
-            }
+            B::Perimeter => Value::Length(derived.slab(target)?.perimeter()),
+            B::Area if self.slab(target).is_ok() => Value::Area(derived.slab(target)?.area()),
+            B::Volume if self.slab(target).is_ok() => Value::Volume(derived.slab(target)?.volume()),
             B::SillHeight => Value::Length(self.opening(target)?.sill),
             B::HeadHeight => {
                 let size = self.opening_size(self.type_of(target)?)?;
@@ -1223,6 +1288,7 @@ impl Document {
             Record::Parameter(p) => p.default.iter_mut().for_each(clear),
             Record::Global(g) => clear(&mut g.value),
             Record::Style(s) if gone(&s.style.material) => s.style.material = None,
+            Record::Schedule(s) => s.forget(|id| deleted.contains(&id)),
             Record::Style(_) | Record::Family(_) | Record::Material(_) => {}
         }
         Ok(record)
@@ -1334,7 +1400,7 @@ impl Document {
 }
 
 /// Shapes that some parameters are measured from, worked out only if needed.
-struct Derived<'a> {
+pub(crate) struct Derived<'a> {
     doc: &'a Document,
     model: Option<&'a BuildingModel>,
     own: std::cell::OnceCell<BuildingModel>,
@@ -1343,7 +1409,7 @@ struct Derived<'a> {
 }
 
 impl<'a> Derived<'a> {
-    fn new(doc: &'a Document, model: Option<&'a BuildingModel>, many: bool) -> Self {
+    pub(crate) fn new(doc: &'a Document, model: Option<&'a BuildingModel>, many: bool) -> Self {
         Self {
             doc,
             model,
@@ -1365,6 +1431,13 @@ impl<'a> Derived<'a> {
         }
         let shape = self.model().walls().get(&id);
         shape.cloned().ok_or(Error::NotFound(id))
+    }
+
+    fn slab(&self, id: ElementId) -> Result<SlabShape> {
+        match self.model.and_then(|m| m.slabs().get(&id)) {
+            Some(slab) => Ok(slab.clone()),
+            None => self.doc.slab_shape(id),
+        }
     }
 
     fn room(&self, id: ElementId) -> Result<&crate::RoomShape> {
