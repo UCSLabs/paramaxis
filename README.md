@@ -24,6 +24,7 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 |---|---|
 | New, open, save | Cmd+N, Cmd+O, Cmd+S, and Cmd+Shift+S to save as |
 | Draw walls | `WA`, then click points in a plan. Type a length and press Enter for an exact one. |
+| Other shapes | Walls and boundaries can also be circles, arcs and polygons, from the second toolbar row. Fillet rounds the corner between two straight walls. |
 | Doors, windows | `DR` or `WN`, then click a wall. Doors open towards the pointer; Space moves the hinge. |
 | Plain wall openings | The Opening button, then click each side, or type a width. Height and sill are in Properties. |
 | Floors, roofs, ceilings | `FL`, `RF` or `CE`, draw or pick a closed boundary, then Finish. Loops inside it are holes. Roof lines slope unless you select them and untick it, which makes a gable. Select walls and use Attach top to take them up to the roof. |
@@ -33,7 +34,7 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Grids, sections | `GR`, or the Section button, then click two points in a plan. A section looks to the left of the way it is drawn; Space turns it round. |
 | Levels | `LL`, then click in an elevation or type a height. Drag a level to move it. |
 | While drawing | Space flips the wall, Shift keeps it straight, Esc ends the chain, Esc again exits. |
-| Snap once to | `SE` endpoint, `SM` midpoint, `SI` intersection, `SP` perpendicular, `SN` nearest, `SO` nothing |
+| Snap once to | `SE` endpoint, `SM` midpoint, `SI` intersection, `SP` perpendicular, `SC` centre, `SN` nearest, `SO` nothing |
 | Select | Click, or drag a box: rightwards takes what is inside, leftwards what it touches. Ctrl or Cmd adds, Shift removes. Tab goes to the next thing under the pointer. `MD` returns to selecting. |
 | Right-click | Opens a menu for what was clicked. `CS` draws more like the selection, `SA` selects everything of its type, and `RC` or Enter repeats the last tool. Click the count in the status bar to narrow a selection by category. |
 | Change walls | `MV` move, `CO` copy, `RO` rotate, `MM` and `DM` mirror, `OF` offset, `AL` align, `TR` trim to corner, `SL` split, Delete or `DE`. Space flips what is selected. |

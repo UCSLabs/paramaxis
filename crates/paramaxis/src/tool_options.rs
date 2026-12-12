@@ -18,6 +18,8 @@ const TEXT_SIZE: f32 = 12.0;
 pub enum Field {
     /// How far the Offset tool moves a wall.
     Distance,
+    /// Of the corners that Fillet makes.
+    Radius,
     Offset,
     Height,
     BaseOffset,
@@ -32,6 +34,7 @@ pub enum Field {
 #[derive(Debug, Clone)]
 pub enum Message {
     Shape(Shape),
+    Sides(u32),
     Chain(bool),
     Direction(Direction),
     ToLevel(Option<ElementId>),
@@ -50,6 +53,7 @@ pub type Texts = BTreeMap<Field, String>;
 pub fn update(settings: &mut WallSettings, texts: &mut Texts, message: Message) {
     match message {
         Message::Shape(shape) => settings.shape = shape,
+        Message::Sides(sides) => settings.sides = sides,
         Message::Chain(chain) => settings.chain = chain,
         Message::Direction(direction) => settings.direction = direction,
         Message::ToLevel(level) => settings.to_level = level,
@@ -62,6 +66,7 @@ pub fn update(settings: &mut WallSettings, texts: &mut Texts, message: Message) 
             if let Some(v) = length_of(&typed) {
                 match field {
                     Field::Distance
+                    | Field::Radius
                     | Field::Sill
                     | Field::SlabOffset
                     | Field::Slope
@@ -143,21 +148,60 @@ fn setting<'a>(settings: &WallSettings, texts: &Texts, field: Field) -> Element<
         .into()
 }
 
+/// Buttons for the usual shapes to draw, and a list of the rest. `current` is
+/// `None` if nothing is being drawn.
+pub fn shapes<'a, M: Clone + 'a>(
+    current: Option<Shape>,
+    sides: u32,
+    shape: fn(Shape) -> M,
+    change_sides: fn(u32) -> M,
+) -> Element<'a, M> {
+    let usual = [Shape::Line, Shape::Rectangle, Shape::Circle];
+    let buttons = usual.map(|s| {
+        button(text(s.name()).size(TEXT_SIZE))
+            .padding([4, 10])
+            .style(if current == Some(s) {
+                button::primary
+            } else {
+                button::subtle
+            })
+            .on_press(shape(s))
+            .into()
+    });
+    let names = |s: Shape| s.name().to_string();
+    let others = Shape::ALL.into_iter().filter(|s| !usual.contains(s));
+    let others: Vec<_> = others.map(names).collect();
+    let chosen = current.filter(|s| !usual.contains(s)).map(names);
+    let others = pick_list(others, chosen, move |name| {
+        let found = Shape::ALL.into_iter().find(|s| s.name() == name);
+        shape(found.unwrap_or(Shape::Line))
+    })
+    .placeholder("Arcs and polygons")
+    .text_size(TEXT_SIZE)
+    .padding([2, 6]);
+    let polygon = current.is_some_and(Shape::is_polygon);
+    let sides = polygon.then(|| {
+        let counts: Vec<u32> = (3..=24).collect();
+        let list = pick_list(counts, Some(sides), change_sides)
+            .text_size(TEXT_SIZE)
+            .padding([2, 6]);
+        row![text("Sides").size(TEXT_SIZE), list]
+            .spacing(6)
+            .align_y(Center)
+    });
+    row(buttons)
+        .push(others)
+        .push(sides)
+        .spacing(8)
+        .align_y(Center)
+        .into()
+}
+
 pub fn strip<'a>(
     doc: &'a Document,
     settings: &WallSettings,
     texts: &Texts,
 ) -> Element<'a, Message> {
-    let shape = |label, shape| {
-        button(text(label).size(TEXT_SIZE))
-            .padding([4, 10])
-            .style(if settings.shape == shape {
-                button::primary
-            } else {
-                button::subtle
-            })
-            .on_press(Message::Shape(shape))
-    };
     let label = |label| text(label).size(TEXT_SIZE);
     let direction = |d| match d {
         Direction::Height => "Height".to_string(),
@@ -167,8 +211,12 @@ pub fn strip<'a>(
     let levels = properties::levels(doc, true);
     let to = levels.iter().find(|c| c.id == settings.to_level).cloned();
     let mut strip = row![
-        shape("Line", Shape::Line),
-        shape("Rectangle", Shape::Rectangle),
+        shapes(
+            Some(settings.shape),
+            settings.sides,
+            Message::Shape,
+            Message::Sides,
+        ),
         checkbox(settings.chain)
             .label("Chain")
             .size(14)

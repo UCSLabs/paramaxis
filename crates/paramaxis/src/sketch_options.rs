@@ -13,6 +13,7 @@ const TEXT_SIZE: f32 = 12.0;
 #[derive(Debug, Clone)]
 pub enum Message {
     Mode(SketchMode),
+    Sides(u32),
     Finish,
     Cancel,
     Type(ElementId),
@@ -40,8 +41,15 @@ pub fn strip(sketch: &Sketch) -> Element<'_, Message> {
     };
     row![
         mode("Select lines", SketchMode::Select),
-        mode("Line", SketchMode::Line),
-        mode("Rectangle", SketchMode::Rectangle),
+        tool_options::shapes(
+            match sketch.mode() {
+                SketchMode::Draw(shape) => Some(shape),
+                _ => None,
+            },
+            sketch.settings.sides,
+            |shape| Message::Mode(SketchMode::Draw(shape)),
+            Message::Sides,
+        ),
         mode("Pick walls", SketchMode::PickWalls),
         mode("Trim", SketchMode::Trim),
         button(text("✓ Finish").size(TEXT_SIZE))

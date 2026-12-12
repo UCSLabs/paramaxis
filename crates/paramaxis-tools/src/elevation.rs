@@ -313,6 +313,7 @@ mod tests {
                 (-500.0, 4500.0),
             ];
             let boundary = paramaxis_core::Boundary {
+                bulges: vec![],
                 loops: vec![corners.map(|(x, y)| Point2::new(x, y)).to_vec()],
                 slopes: vec![vec![None, None, None, Some(rise)]],
             };

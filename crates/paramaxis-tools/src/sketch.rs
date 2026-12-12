@@ -7,8 +7,9 @@ use paramaxis_core::{
     Value,
 };
 
-use crate::geometry::{crossing, direction, keep, nearest_on, point, vec};
+use crate::geometry::{keep, nearest_on, point, vec};
 use crate::plan::{PlanWall, pick_wall};
+use crate::shapes::{Drawn, Shape, tangent_at};
 use crate::snap::{Request, Snap, SnapOverride, snap};
 use crate::wall_tool::{Pointer, parse_length};
 
@@ -20,8 +21,7 @@ const CORNER_REACH: f64 = 600.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SketchMode {
     Select,
-    Line,
-    Rectangle,
+    Draw(Shape),
     /// Takes the face of a wall on the side pointed at.
     PickWalls,
     Trim,
@@ -39,6 +39,8 @@ pub struct SketchSettings {
     /// How far up a shaft goes: to a level, or else by a height.
     pub to_level: Option<ElementId>,
     pub height: f64,
+    /// Number of sides of a polygon.
+    pub sides: u32,
 }
 
 impl SketchSettings {
@@ -55,6 +57,7 @@ impl SketchSettings {
             overhang: if roof { 300.0 } else { 0.0 },
             to_level: None,
             height: 6000.0,
+            sides: 6,
         }
     }
 
@@ -86,6 +89,8 @@ pub struct Sketch {
     undo: Vec<Vec<SketchLine>>,
     redo: Vec<Vec<SketchLine>>,
     from: Option<Point2>,
+    /// The second click of a shape that takes three.
+    second: Option<Point2>,
     picked: Option<(usize, Point2)>,
     selected: BTreeSet<usize>,
     /// Lines that stopped the sketch from being finished.
@@ -101,13 +106,14 @@ impl Sketch {
         Self {
             category,
             settings,
-            mode: SketchMode::Line,
+            mode: SketchMode::Draw(Shape::Line),
             level: None,
             editing: None,
             lines: vec![],
             undo: vec![],
             redo: vec![],
             from: None,
+            second: None,
             picked: None,
             selected: BTreeSet::new(),
             faults: BTreeSet::new(),
@@ -121,7 +127,11 @@ impl Sketch {
     /// Reopens the boundary of something already built.
     pub fn edit(doc: &Document, id: ElementId) -> Result<Self> {
         let category = doc.category(id)?;
-        let Boundary { loops, slopes } = doc.slab_boundary(id)?;
+        let Boundary {
+            loops,
+            slopes,
+            bulges,
+        } = doc.slab_boundary(id)?;
         let mut settings = SketchSettings::new(category, doc.type_of(id)?);
         if category == Category::Shafts {
             let number = |parameter| match doc.parameter(id, parameter).ok()?.value? {
@@ -139,10 +149,11 @@ impl Sketch {
         let lines = loops.iter().enumerate().flat_map(|(i, l)| {
             let next = l.iter().cycle().skip(1);
             let slopes = slopes.get(i).cloned().unwrap_or(vec![None; l.len()]);
-            let lines = l.iter().zip(next).zip(slopes);
+            let bulges = bulges.get(i).cloned().unwrap_or(vec![0.0; l.len()]);
+            let lines = l.iter().zip(next).zip(slopes).zip(bulges);
             lines
-                .map(|((a, b), slope)| SketchLine {
-                    line: Line2::new(*a, *b),
+                .map(|(((a, b), slope), bulge)| SketchLine {
+                    line: Line2::arc(*a, *b, bulge),
                     slope,
                 })
                 .collect::<Vec<_>>()
@@ -163,10 +174,10 @@ impl Sketch {
             (SketchMode::Select, _) => {
                 "Click a line to select it. Finish when the boundary is closed."
             }
-            (SketchMode::Line, false) => "Click the start of a line.",
-            (SketchMode::Line, true) => "Click the end of the line, or type a length.",
-            (SketchMode::Rectangle, false) => "Click the first corner.",
-            (SketchMode::Rectangle, true) => "Click the opposite corner.",
+            (SketchMode::Draw(shape), _) => {
+                let clicks = [self.from.is_some(), self.second.is_some()];
+                shape.prompt(clicks.into_iter().filter(|c| *c).count())
+            }
             (SketchMode::PickWalls, _) => "Point to one side of a wall and click.",
             (SketchMode::Trim, false) => "Click the part of the first line to keep.",
             (SketchMode::Trim, true) => "Click the part of the second line to keep.",
@@ -268,6 +279,7 @@ impl Sketch {
     /// Forgets what is half drawn.
     fn stop(&mut self) {
         self.from = None;
+        self.second = None;
         self.picked = None;
         self.snap = None;
         self.override_next = None;
@@ -299,15 +311,16 @@ impl Sketch {
             return;
         }
         match self.mode {
-            SketchMode::Line | SketchMode::Rectangle => {
-                let line = self.mode == SketchMode::Line;
+            SketchMode::Draw(shape) => {
+                let line = shape != Shape::Rectangle;
+                let bending = shape == Shape::EndsArc && self.second.is_some();
                 let grids = doc.grids().into_iter().map(|(_, line)| line);
                 let lines: Vec<_> = self.lines().into_iter().chain(grids).collect();
                 let found = snap(
                     walls,
                     &Request {
                         at: pointer.at,
-                        from: self.from,
+                        from: self.from.filter(|_| !bending),
                         tolerance: pointer.reach,
                         orthogonal: pointer.orthogonal && line,
                         rectangle: !line,
@@ -317,7 +330,7 @@ impl Sketch {
                     },
                 );
                 self.snap = Some(found);
-                self.preview = self.drawn();
+                self.preview = self.drawn().map_or(vec![], |d| d.lines());
             }
             SketchMode::PickWalls => {
                 self.preview
@@ -332,28 +345,29 @@ impl Sketch {
         }
     }
 
-    /// The lines that a click would add, in the drawing modes.
-    fn drawn(&self) -> Vec<Line2> {
-        let (Some(from), Some(snap)) = (self.from, self.snap) else {
-            return vec![];
+    /// What is being drawn, with the pointer as its last point.
+    fn drawn(&self) -> Option<Drawn> {
+        let (SketchMode::Draw(shape), Some(from)) = (self.mode, self.from) else {
+            return None;
         };
-        let mut to = snap.point;
-        if self.mode == SketchMode::Rectangle {
-            let corners = [
-                from,
-                Point2::new(to.x, from.y),
-                to,
-                Point2::new(from.x, to.y),
-            ];
-            return (0..4)
-                .map(|i| Line2::new(corners[i], corners[(i + 1) % 4]))
-                .collect();
+        let lines = self.lines.iter();
+        Some(Drawn {
+            shape,
+            from,
+            second: self.second,
+            to: self.snap?.point,
+            sides: self.settings.sides,
+            typed: parse_length(&self.typed),
+            tangent: lines.rev().find_map(|l| tangent_at(l.line, from)),
+        })
+    }
+
+    /// The size of what is being drawn, or what has been typed for it.
+    pub fn size(&self) -> Option<String> {
+        if !self.typed.is_empty() {
+            return Some(format!("{}|", self.typed));
         }
-        if let Some(length) = parse_length(&self.typed) {
-            let towards = (vec(to) - vec(from)).normalize_or_zero();
-            to = point(vec(from) + towards * length);
-        }
-        vec![Line2::new(from, to)]
+        Some(self.drawn()?.size())
     }
 
     pub fn click(
@@ -370,10 +384,10 @@ impl Sketch {
         self.pointer(doc, level, walls, pointer);
         self.override_next = None;
         match self.mode {
-            SketchMode::Line | SketchMode::Rectangle if self.from.is_none() => {
+            SketchMode::Draw(_) if self.from.is_none() => {
                 self.from = self.snap.map(|s| s.point);
             }
-            SketchMode::Line | SketchMode::Rectangle => self.place(),
+            SketchMode::Draw(_) => self.place(),
             SketchMode::PickWalls => {
                 if let Some(line) = face_under(walls, pointer, self.settings.overhang) {
                     self.record();
@@ -391,18 +405,26 @@ impl Sketch {
 
     /// Adds what is being drawn.
     fn place(&mut self) {
-        let drawn = self.drawn();
-        if drawn.is_empty() || drawn.iter().any(|l| l.length() < JOINED) {
+        let Some(drawn) = self.drawn() else {
+            return;
+        };
+        let lines = drawn.lines();
+        if lines.iter().any(|l| l.length() < JOINED) {
             return;
         }
-        let end = drawn[0].end;
+        if !drawn.is_last() {
+            self.second = Some(drawn.target());
+            self.typed.clear();
+            return;
+        }
+        let end = lines[0].end;
         // A line back to where others meet has closed the boundary.
-        let closes = self.mode == SketchMode::Rectangle
+        let closes = !drawn.shape.chains()
             || (self.lines.iter())
                 .flat_map(|l| [l.line.start, l.line.end])
                 .any(|p| near(p, end));
         self.record();
-        let drawn: Vec<_> = drawn.into_iter().map(|l| self.sloped(l)).collect();
+        let drawn: Vec<_> = lines.into_iter().map(|l| self.sloped(l)).collect();
         self.lines.extend(drawn);
         self.stop();
         self.from = (!closes).then_some(end);
@@ -422,7 +444,7 @@ impl Sketch {
     }
 
     pub fn type_char(&mut self, c: char) -> bool {
-        let drawing = self.mode == SketchMode::Line && self.from.is_some();
+        let drawing = self.drawn().is_some_and(|d| d.shape != Shape::Rectangle);
         let unit = c == 'm' && !self.typed.is_empty();
         let used = drawing && (c.is_ascii_digit() || c == '.' || unit);
         if used {
@@ -494,23 +516,15 @@ impl Sketch {
             let Some(((p, p_start), (q, q_start))) = nearest else {
                 continue;
             };
-            let Some(corner) = crossing(*line, new) else {
+            let Some(corner) = line.crossing(new, p).map(vec) else {
                 continue;
             };
             if corner.distance(vec(p)) > CORNER_REACH || corner.distance(vec(q)) > CORNER_REACH {
                 continue;
             }
             let corner = point(corner);
-            *if p_start {
-                &mut line.start
-            } else {
-                &mut line.end
-            } = corner;
-            *if q_start {
-                &mut new.start
-            } else {
-                &mut new.end
-            } = corner;
+            *line = line.with_end(usize::from(!p_start), corner);
+            new = new.with_end(usize::from(!q_start), corner);
         }
         self.lines.push(self.sloped(new));
     }
@@ -529,7 +543,7 @@ impl Sketch {
         let (first, first_at) = self.picked?;
         let second = self.line_under(pointer).filter(|i| *i != first)?;
         let (a, b) = (self.lines[first].line, self.lines[second].line);
-        let meet = crossing(a, b)?;
+        let meet = vec(a.crossing(b, pointer.at)?);
         Some([
             (first, keep(a, first_at, meet)),
             (second, keep(b, pointer.at, meet)),
@@ -576,7 +590,21 @@ impl Sketch {
         let slopes = loops
             .iter()
             .map(|l| l.iter().map(|(_, i)| self.lines[*i].slope).collect());
+        let bend = |(p, i): &(Point2, usize)| {
+            let line = self.lines[*i].line;
+            // It may have been drawn the other way round from the loop.
+            if near(line.start, *p) {
+                line.bulge
+            } else {
+                -line.bulge
+            }
+        };
+        let bulges = loops.iter().map(|l| l.iter().map(bend).collect());
         let boundary = Boundary {
+            bulges: match self.lines.iter().any(|l| l.line.is_arc()) {
+                true => bulges.collect(),
+                false => vec![],
+            },
             loops: points.collect(),
             slopes: if self.lines.iter().any(|l| l.slope.is_some()) {
                 slopes.collect()
@@ -585,15 +613,15 @@ impl Sketch {
             },
         };
         if self.category == Category::Shafts {
-            let (top, loops) = (self.settings.top(), boundary.loops);
+            let top = self.settings.top();
             let Some(id) = self.editing else {
                 return doc.transact("Shaft Opening", |t| {
-                    t.create_shaft(level, offset, top, loops)
+                    t.create_shaft(level, offset, top, boundary)
                 });
             };
             let old = doc.wall_top(id)?;
             doc.transact("Edit Boundary", |t| {
-                t.set_shaft_boundary(id, loops)?;
+                t.set_shaft_boundary(id, boundary)?;
                 t.set_parameter(id, BuiltIn::BaseOffset, Value::Length(offset))?;
                 // Keeps any offset from a level that has not changed.
                 let level = |top| match top {
@@ -672,12 +700,9 @@ fn face_under(walls: &[PlanWall], pointer: Pointer, out: f64) -> Option<Line2> {
     let mut faces = wall.faces;
     faces.sort_by(|a, b| gap(a).total_cmp(&gap(b)));
     let [near, far] = faces;
-    // Square to the wall, on the side away from its other face.
-    let square = direction(near).perp();
-    let side = (vec(near.start) - vec(far.start)).dot(square).signum();
-    let shift = square * side * out;
-    let moved = |p| point(vec(p) + shift);
-    Some(Line2::new(moved(near.start), moved(near.end)))
+    // On the side away from its other face.
+    let side = -near.left_of(far.start).signum();
+    Some(near.offset_left(side * out))
 }
 
 fn invalid<T>(why: impl Into<String>) -> Result<T> {

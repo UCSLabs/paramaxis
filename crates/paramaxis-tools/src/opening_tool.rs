@@ -5,7 +5,6 @@ use paramaxis_core::{
     WallShape,
 };
 
-use crate::geometry::{direction, vec};
 use crate::plan::{PlanWall, pick_wall};
 use crate::snap::length_increment;
 use crate::wall_tool::Pointer;
@@ -119,10 +118,8 @@ impl OpeningTool {
             }
         };
         // Openings swing towards the side the pointer is on.
-        let exterior = vec(wall.faces[0].start) - vec(wall.faces[1].start);
-        let side = vec(pointer.at) - vec(line.start);
-        let across = direction(line).perp();
-        let opens_out = side.dot(across) * exterior.dot(across) > 0.0;
+        let exterior = line.left_of(wall.faces[0].start);
+        let opens_out = line.left_of(pointer.at) * exterior > 0.0;
         Some(OpeningPlacement {
             type_id: self.settings.type_id,
             host,

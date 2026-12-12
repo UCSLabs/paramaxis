@@ -96,8 +96,8 @@ impl Scene {
     pub fn new(model: &BuildingModel) -> Self {
         let walls = model.walls().values().flat_map(|w| {
             let g = &w.geometry;
-            let line = [g.location_line.start, g.location_line.end];
-            line.map(|p| (p, g.base_elevation, g.top_elevation))
+            let points = g.location_line.points().into_iter();
+            points.map(|p| (p, g.base_elevation, g.top_elevation))
         });
         let slabs = model.slabs().values().flat_map(|s| {
             let points = s.loops.iter().flatten();

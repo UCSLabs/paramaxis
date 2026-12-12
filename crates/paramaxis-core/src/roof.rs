@@ -30,7 +30,9 @@ impl RoofFace {
 
     /// Height above the eaves at a point in plan, as if the face went on for ever.
     pub fn height_at(&self, p: Point2) -> f64 {
-        let Line2 { start: a, end: b } = self.edge;
+        let Line2 {
+            start: a, end: b, ..
+        } = self.edge;
         let length = distance(a, b);
         ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / length * self.pitch
     }

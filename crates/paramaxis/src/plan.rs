@@ -258,7 +258,7 @@ impl Plan {
 
     fn fitted(&self, size: Size) -> Transform {
         let walls = self.walls.iter().flat_map(|w| w.faces);
-        let walls = walls.flat_map(|f| [f.start, f.end]);
+        let walls = walls.flat_map(|f| f.points());
         let slabs = self.slabs.iter().flat_map(|s| &s.loops).flatten().copied();
         let lines = self.lines.iter().flat_map(|l| [l.line.start, l.line.end]);
         Transform::fit(&walls.chain(slabs).chain(lines).collect::<Vec<_>>(), size)
@@ -684,6 +684,17 @@ fn draw_slabs(frame: &mut Frame, slabs: &[PlanSlab], view: Transform) {
     }
 }
 
+/// A straight or curved line.
+fn path_of(line: Line2, view: Transform, size: Size) -> Path {
+    Path::new(|path| {
+        let mut points = line.points().into_iter().map(|p| view.to_screen(p, size));
+        if let Some(first) = points.next() {
+            path.move_to(first);
+            points.for_each(|p| path.line_to(p));
+        }
+    })
+}
+
 /// The building fades back, and the sketch is drawn over it.
 fn draw_sketch(frame: &mut Frame, sketch: &Sketch, view: Transform) {
     let size = frame.size();
@@ -698,21 +709,17 @@ fn draw_sketch(frame: &mut Frame, sketch: &Sketch, view: Transform) {
         } else {
             (SNAP, 2.0)
         };
-        frame.stroke(&Path::line(a, b), stroke(color, width));
+        frame.stroke(&path_of(*line, view, size), stroke(color, width));
         if let Some(slope) = sketch.slope(i) {
             let shown = format!("◺ {:.0}°", slope.to_degrees());
             label(frame, shown, mid(a, b), color);
         }
     }
     for line in sketch.preview() {
-        let (a, b) = (screen(line.start), screen(line.end));
-        frame.stroke(&Path::line(a, b), stroke(ACCENT, 2.0));
-        let shown = if sketch.typed().is_empty() {
-            format!("{:.0} mm", line.length())
-        } else {
-            format!("{}|", sketch.typed())
-        };
-        let middle = mid(a, b);
+        frame.stroke(&path_of(*line, view, size), stroke(ACCENT, 2.0));
+    }
+    if let (Some(line), Some(shown)) = (sketch.preview().first(), sketch.size()) {
+        let middle = screen(line.at(line.length() / 2.0));
         label(frame, shown, Point::new(middle.x, middle.y - 14.0), ACCENT);
     }
     if let Some(snap) = sketch.snap() {
@@ -858,8 +865,7 @@ fn draw_wall_tool(frame: &mut Frame, tool: &WallTool, view: Transform) {
         frame.fill(&body, ACCENT.scale_alpha(0.2));
         frame.stroke(&body, stroke(FAINT, 1.0));
         // The exterior face is the heavier one, so it is clear which way Space turns it.
-        let exterior = wall.exterior_face();
-        let face = Path::line(screen(exterior.start), screen(exterior.end));
+        let face = path_of(wall.exterior_face(), view, size);
         frame.stroke(&face, stroke(ACCENT, 2.5));
     }
     if let (Some(start), Some(target)) = (tool.start(), tool.target()) {
@@ -868,8 +874,7 @@ fn draw_wall_tool(frame: &mut Frame, tool: &WallTool, view: Transform) {
         if tool.settings.shape == paramaxis_tools::Shape::Line {
             draw_dimension(frame, tool, Line2::new(start, target), a, b);
         } else {
-            let (w, h) = ((target.x - start.x).abs(), (target.y - start.y).abs());
-            label(frame, format!("{w:.0} × {h:.0} mm"), mid(a, b), ACCENT);
+            label(frame, tool.size().unwrap_or_default(), mid(a, b), ACCENT);
         }
     }
     if let Some(snap) = tool.snap() {
@@ -916,12 +921,10 @@ fn draw_modify(frame: &mut Frame, tool: &ModifyTool, view: Transform) {
     frame.fill(&body, ACCENT.scale_alpha(0.2));
     frame.stroke(&body, stroke(ACCENT, 1.5));
     for line in tool.preview_lines() {
-        let line = Path::line(screen(line.start), screen(line.end));
-        frame.stroke(&line, stroke(ACCENT, 1.5));
+        frame.stroke(&path_of(*line, view, size), stroke(ACCENT, 1.5));
     }
     for guide in tool.guides() {
-        let line = Path::line(screen(guide.start), screen(guide.end));
-        frame.stroke(&line, dashed(SNAP));
+        frame.stroke(&path_of(*guide, view, size), dashed(SNAP));
     }
     if let Some(centre) = tool.centre() {
         frame.stroke(&Path::circle(screen(centre), 6.0), stroke(SNAP, 2.0));
@@ -994,6 +997,7 @@ fn draw_snap(frame: &mut Frame, snap: Snap, at: Point) {
             return;
         }
         SnapKind::Endpoint => Path::rectangle(offset(-1.0, -1.0), Size::new(2.0 * r, 2.0 * r)),
+        SnapKind::Centre => Path::circle(at, r),
         SnapKind::Midpoint => lines(&[
             (-1.0, 0.8),
             (1.0, 0.8),

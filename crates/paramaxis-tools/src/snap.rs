@@ -3,7 +3,7 @@
 use glam::DVec2;
 use paramaxis_core::{ElementId, Line2, Point2};
 
-use crate::geometry::{crossing, is_within, nearest_on, offset_left, point, vec};
+use crate::geometry::{is_within, nearest_on, point, vec};
 use crate::plan::PlanWall;
 
 /// What the pointer has snapped to, strongest first.
@@ -12,6 +12,8 @@ pub enum SnapKind {
     Endpoint,
     Intersection,
     Midpoint,
+    /// Of an arc.
+    Centre,
     Perpendicular,
     Nearest,
     /// A round angle from the start point, or a forced horizontal or vertical.
@@ -25,6 +27,7 @@ impl SnapKind {
             Self::Endpoint => "Endpoint",
             Self::Intersection => "Intersection",
             Self::Midpoint => "Midpoint",
+            Self::Centre => "Centre",
             Self::Perpendicular => "Perpendicular",
             Self::Nearest => "Nearest",
             Self::Angle => "Angle",
@@ -200,6 +203,11 @@ fn object_snap(walls: &[PlanWall], request: &Request<'_>) -> Option<Snap> {
             .take(lines)
             .enumerate()
         {
+            if i == 0
+                && let Some((centre, _)) = line.circle()
+            {
+                offer(vec(centre), SnapKind::Centre, id);
+            }
             let closest = nearest_on(line, at);
             if closest.distance(at) > request.tolerance {
                 continue;
@@ -207,13 +215,13 @@ fn object_snap(walls: &[PlanWall], request: &Request<'_>) -> Option<Snap> {
             offer(vec(line.start), SnapKind::Endpoint, id);
             offer(vec(line.end), SnapKind::Endpoint, id);
             if i == 0 {
-                let middle = (vec(line.start) + vec(line.end)) / 2.0;
+                let middle = vec(line.at(line.length() / 2.0));
                 offer(middle, SnapKind::Midpoint, id);
                 near.push((line, id));
             }
-            if let Some(from) = request.from.map(vec) {
+            if let Some(from) = request.from.map(vec).filter(|_| !line.is_arc()) {
                 // The foot of the perpendicular from the start point.
-                let across = offset_left(line, 1.0);
+                let across = line.offset_left(1.0);
                 let normal = vec(across.start) - vec(line.start);
                 let foot = from - normal * (from - vec(line.start)).dot(normal);
                 if is_within(line, foot) {
@@ -225,7 +233,7 @@ fn object_snap(walls: &[PlanWall], request: &Request<'_>) -> Option<Snap> {
     }
     for (i, (a, id)) in near.iter().enumerate() {
         for (b, _) in &near[i + 1..] {
-            if let Some(cross) = crossing(*a, *b)
+            if let Some(cross) = a.crossing(*b, request.at).map(vec)
                 && is_within(*a, cross)
                 && is_within(*b, cross)
             {

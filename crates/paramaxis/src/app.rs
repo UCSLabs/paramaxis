@@ -132,7 +132,7 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 30] = [
+const SHORTCUTS: [(&str, Command); 31] = [
     ("WA", Command::Wall),
     ("DR", Command::Opening(Category::Doors)),
     ("WN", Command::Opening(Category::Windows)),
@@ -168,6 +168,7 @@ const SHORTCUTS: [(&str, Command); 30] = [
         Command::Snap(SnapOverride::Only(SnapKind::Perpendicular)),
     ),
     ("SN", Command::Snap(SnapOverride::Only(SnapKind::Nearest))),
+    ("SC", Command::Snap(SnapOverride::Only(SnapKind::Centre))),
     ("SO", Command::Snap(SnapOverride::Off)),
 ];
 
@@ -744,6 +745,7 @@ impl App {
         };
         match message {
             M::Mode(mode) => sketch.set_mode(mode),
+            M::Sides(sides) => sketch.settings.sides = sides,
             M::Type(id) => sketch.settings.type_id = id,
             M::Submitted => self.texts.clear(),
             M::Offset(typed) => {
@@ -3215,5 +3217,51 @@ mod tests {
         assert!(after < before && after > 0.5 * before, "{before} {after}");
         ui.named(key::Named::Delete);
         assert_eq!(ui.0.model.slabs()[&ceiling].area(), before);
+    }
+
+    #[test]
+    fn round_rooms_are_drawn_and_floored() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        ui.type_keys("wa");
+        ui.act(|s| drop(s.click("Circle").unwrap()));
+        let centre = Point::new(PLAN.x + 80.0, PLAN.y + 80.0);
+        ui.click(centre);
+        ui.move_to(Point::new(centre.x + 100.0, centre.y));
+        for key in "3000".chars() {
+            ui.key(&key.to_string(), keyboard::Modifiers::empty());
+        }
+        ui.named(key::Named::Enter);
+        assert_eq!(ui.walls().len(), 2, "{}", ui.0.status());
+        assert!(ui.walls().iter().all(|g| g.location_line.is_arc()));
+        // Its face, picked twice, encloses a floor.
+        ui.type_keys("fl");
+        ui.act(|s| drop(s.click("Pick walls").unwrap()));
+        let edge = {
+            let plan = ui.0.plans.values().next().unwrap();
+            let face = plan.walls[0].faces[1];
+            let other = plan.walls[1].faces[1];
+            [face, other].map(|f| f.at(f.length() / 2.0))
+        };
+        let Some(Tool::Sketch(sketch)) = &mut ui.0.tool else {
+            panic!("no sketch");
+        };
+        let plan = ui.0.plans.values().next().unwrap();
+        for at in edge {
+            let pointer = Pointer {
+                at,
+                reach: 50.0,
+                orthogonal: false,
+            };
+            sketch
+                .click(&ui.0.doc, plan.level(), &plan.walls, pointer)
+                .unwrap();
+        }
+        ui.act(|s| drop(s.click("✓ Finish").unwrap()));
+        let slab = ui.0.model.slabs().values().next().expect("a floor");
+        let area = std::f64::consts::PI * 2900.0 * 2900.0;
+        let wide = std::f64::consts::PI * 3100.0 * 3100.0;
+        let near = |a: f64| (slab.area() - a).abs() < a * 1e-3;
+        assert!(near(area) || near(wide), "{}", slab.area());
+        assert_eq!(ui.0.doc.slab_boundary(slab.id).unwrap().loops[0].len(), 2);
     }
 }

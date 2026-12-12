@@ -407,7 +407,7 @@ impl Document {
             return slab.loops.iter().flatten().copied().collect();
         }
         let wall = self.wall_geometry(id).map(|g| g.centerline);
-        wall.map_or(vec![], |line| vec![line.start, line.end])
+        wall.map_or(vec![], Line2::points)
     }
 
     /// Size of a door or window type.
@@ -670,7 +670,10 @@ impl Document {
         let bottom = self.elevation(id)?;
         Ok(ShaftShape {
             id,
-            loops: self.shaft(id)?.loops.clone(),
+            loops: {
+                let shaft = self.shaft(id)?;
+                crate::slab::flatten(&shaft.loops, &shaft.bulges)
+            },
             bottom,
             top: bottom + self.top_of(id)?.1,
         })
@@ -724,7 +727,7 @@ impl Document {
             return Ok(SlabShape {
                 id,
                 category,
-                loops: slab.loops.clone(),
+                loops: crate::slab::flatten(&slab.loops, &slab.bulges),
                 bottom: at,
                 top: at + ridge + thickness,
                 faces,
@@ -739,7 +742,7 @@ impl Document {
         Ok(SlabShape {
             id,
             category,
-            loops: slab.loops.clone(),
+            loops: crate::slab::flatten(&slab.loops, &slab.bulges),
             bottom,
             top,
             faces: vec![],
@@ -750,12 +753,17 @@ impl Document {
     /// The outline and slopes of a floor, roof or ceiling.
     pub fn slab_boundary(&self, id: ElementId) -> Result<Boundary> {
         if let Ok(shaft) = self.shaft(id) {
-            return Ok(shaft.loops.clone().into());
+            return Ok(Boundary {
+                loops: shaft.loops.clone(),
+                bulges: shaft.bulges.clone(),
+                slopes: vec![],
+            });
         }
         let slab = self.slab(id)?;
         Ok(Boundary {
             loops: slab.loops.clone(),
             slopes: slab.slopes.clone(),
+            bulges: slab.bulges.clone(),
         })
     }
 
@@ -1254,7 +1262,8 @@ impl Document {
             B::LimitOffset => Value::Length(self.room(target)?.limit_offset),
             B::Number => Value::Text(self.room(target)?.number.clone()),
             B::Perimeter if self.shaft(target).is_ok() => {
-                let edges = self.shaft(target)?.loops.iter();
+                let shape = self.shaft_shape(target)?;
+                let edges = shape.loops.iter();
                 let edges = edges.flat_map(|l| crate::slab::edges(l));
                 Value::Length(edges.map(|e| e.length()).sum())
             }
@@ -1480,7 +1489,10 @@ impl Document {
                 Shape::Wall(_) => {
                     let g = self.wall_geometry(id)?;
                     let (length, height) = (g.length(), g.height());
-                    length >= MIN_SIZE && height >= MIN_SIZE && g.volume().is_finite()
+                    // An arc can be too tight for the thickness of the wall.
+                    let faces = [g.exterior_face, g.interior_face];
+                    let fits = faces.iter().all(|f| f.length() >= MIN_SIZE);
+                    length >= MIN_SIZE && height >= MIN_SIZE && fits && g.volume().is_finite()
                 }
                 Shape::Opening(_) => self.opening_fits(id)?,
                 Shape::Level(_) | Shape::Component(_) | Shape::Slab(_) => {

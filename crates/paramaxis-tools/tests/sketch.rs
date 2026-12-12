@@ -89,7 +89,7 @@ fn lines_close_into_a_boundary() {
 #[test]
 fn rectangles_make_outlines_and_holes() {
     let mut p = plan();
-    p.sketch.set_mode(SketchMode::Rectangle);
+    p.sketch.set_mode(SketchMode::Draw(Shape::Rectangle));
     p.draw(&[(8000.0, 0.0), (12_000.0, 3000.0)]);
     p.draw(&[(9000.0, 1000.0), (10_000.0, 2000.0)]);
     let floor = p.finish().unwrap();
@@ -124,7 +124,7 @@ fn an_open_boundary_is_explained_and_can_be_trimmed_shut() {
     ] {
         p.draw(&points);
         p.sketch.escape();
-        p.sketch.set_mode(SketchMode::Line);
+        p.sketch.set_mode(SketchMode::Draw(Shape::Line));
     }
     assert!(p.finish().is_err());
     assert!((0..4).all(|i| p.sketch.is_fault(i)));
@@ -144,7 +144,7 @@ fn an_open_boundary_is_explained_and_can_be_trimmed_shut() {
 #[test]
 fn crossing_boundaries_are_refused_and_the_sketch_survives() {
     let mut p = plan();
-    p.sketch.set_mode(SketchMode::Rectangle);
+    p.sketch.set_mode(SketchMode::Draw(Shape::Rectangle));
     p.draw(&[(8000.0, 0.0), (12_000.0, 3000.0)]);
     p.draw(&[(10_000.0, 1000.0), (14_000.0, 2000.0)]);
     assert!(p.finish().is_err());
@@ -178,12 +178,12 @@ fn typed_lengths_and_deleting_lines() {
 #[test]
 fn a_finished_boundary_can_be_edited() {
     let mut p = plan();
-    p.sketch.set_mode(SketchMode::Rectangle);
+    p.sketch.set_mode(SketchMode::Draw(Shape::Rectangle));
     p.draw(&[(8000.0, 0.0), (12_000.0, 3000.0)]);
     let id = p.sketch.finish(&mut p.doc).unwrap();
     p.sketch = Sketch::edit(&p.doc, id).unwrap();
     assert_eq!(p.sketch.lines().len(), 4);
-    p.sketch.set_mode(SketchMode::Rectangle);
+    p.sketch.set_mode(SketchMode::Draw(Shape::Rectangle));
     p.draw(&[(9000.0, 1000.0), (10_000.0, 2000.0)]);
     p.sketch.settings.offset = -50.0;
     assert_eq!(p.sketch.finish(&mut p.doc), Ok(id));

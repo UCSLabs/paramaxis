@@ -345,3 +345,50 @@ fn boxes_catch_walls() {
     let within = corners(2500.0, -10.0, 2600.0, 10.0);
     assert_eq!(caught(within, true), [p.walls[0]]);
 }
+
+#[test]
+fn corners_are_rounded() {
+    let mut doc = Document::new();
+    let wall_type = doc.default_wall_type();
+    let p = Point2::new;
+    let (level, a, b) = doc
+        .transact("Corner", |t| {
+            let level = t.create_level(None, 0.0)?;
+            let mut wall = |from, to| {
+                let up = WallExtent::Up(3000.0);
+                t.create_wall(&WallPlacement::new(
+                    wall_type,
+                    level,
+                    Line2::new(from, to),
+                    up,
+                ))
+            };
+            let a = wall(p(0.0, 0.0), p(5000.0, 0.0))?;
+            let b = wall(p(5000.0, 0.0), p(5000.0, 4000.0))?;
+            Ok((level, a, b))
+        })
+        .unwrap();
+    let walls = walls_on(&doc, &doc.wall_shapes(), level, CUT_HEIGHT).unwrap();
+    let mut tool = ModifyTool::new(Op::Fillet);
+    let at = |x, y| Pointer {
+        at: p(x, y),
+        reach: 100.0,
+        orthogonal: false,
+    };
+    let none = Default::default();
+    tool.click(&mut doc, &walls, &none, at(1000.0, 0.0))
+        .unwrap();
+    tool.click(&mut doc, &walls, &none, at(5000.0, 3000.0))
+        .unwrap();
+    let line = |id| doc.wall_geometry(id).unwrap().location_line;
+    assert_eq!(line(a), Line2::new(p(0.0, 0.0), p(4000.0, 0.0)));
+    assert!((line(b).start.y - 1000.0).abs() < 1e-6 && line(b).end == p(5000.0, 4000.0));
+    let all = doc.instances_of(wall_type);
+    assert_eq!(all.len(), 3);
+    let arc = line(all[2]);
+    let (centre, radius) = arc.circle().unwrap();
+    assert!((centre.x - 4000.0).abs() < 1e-6 && (centre.y - 1000.0).abs() < 1e-6);
+    assert!((radius - 1000.0).abs() < 1e-6);
+    let shapes = doc.wall_shapes();
+    assert!(all.iter().all(|w| shapes[w].joined().contains(&true)));
+}

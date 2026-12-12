@@ -22,10 +22,10 @@ tested and committed before the next begins. Section numbers refer to the spec.
 14. Right-click menu, repeat, create similar and the category filter (4.7, 4.9, 14)
 15. Plain wall openings, and more door and window families (9.1)
 16. Shafts and ceiling plans (9.1)
+17. Circles, arcs, polygons and fillets; curved walls and edges (10.5)
 
 ## Next
 
-17. Remaining draw shapes, including curved walls (10.5)
 18. Area plans, area schemes and colour fills (9.1, 15.40, 15.41)
 19. Dimensions, tags and text (9.7)
 20. View properties, visibility overrides, filters and templates (2.5, 15.3, 15.11–15.13)
@@ -59,6 +59,10 @@ Cloud features are excluded, as in the spec (21).
 - Elevations always show the whole building from one of four sides, and only
   levels can be edited in them. There are no callouts, and sections cannot jog.
 - Grids are straight, and their bubbles cannot be moved or hidden.
+- Splines, ellipses and Pick Lines cannot be drawn, and Fillet works on walls but
+  not in sketches. Curves are built from short straight parts, so their areas are
+  a fraction of a percent out. Doors and windows in them are straight. Sloping
+  roofs, grids, sections and room lines cannot curve.
 - The right-click menu has no zoom to a region, previous zoom, or Find in Project Browser.
 - Schedules have no calculated values, combined fields, conditional formatting, blank lines, manual column widths or export, and cells showing type parameters, levels, choices or yes/no values cannot be edited in the table.
 - Room volumes are the area times the height, whatever the ceiling or roof does.

@@ -214,10 +214,14 @@ pub fn update(tool: &mut ModifyTool, texts: &mut Texts, message: Message) {
         Message::PlaceCentre => tool.place_centre(),
         Message::Submitted => texts.clear(),
         Message::Typed(typed) => {
-            if let Some(v) = tool_options::length_of(&typed).filter(|v| *v != 0.0) {
-                settings.distance = v;
+            let v = tool_options::length_of(&typed).filter(|v| *v != 0.0);
+            if tool.op == Op::Fillet {
+                settings.radius = v.filter(|v| *v > 0.0).unwrap_or(settings.radius);
+                texts.insert(Field::Radius, typed);
+            } else {
+                settings.distance = v.unwrap_or(settings.distance);
+                texts.insert(Field::Distance, typed);
             }
-            texts.insert(Field::Distance, typed);
         }
     }
 }
@@ -245,6 +249,13 @@ pub fn strip<'a>(op: Op, settings: &ModifySettings, texts: &Texts) -> Element<'a
         .push((op == Op::Offset).then(|| text("Distance").size(12)))
         .push((op == Op::Offset).then(|| {
             let input = tool_options::length(Field::Distance, settings.distance, texts)
+                .on_input(Message::Typed)
+                .on_submit(Message::Submitted);
+            container(input).width(90)
+        }))
+        .push((op == Op::Fillet).then(|| text("Radius").size(12)))
+        .push((op == Op::Fillet).then(|| {
+            let input = tool_options::length(Field::Radius, settings.radius, texts)
                 .on_input(Message::Typed)
                 .on_submit(Message::Submitted);
             container(input).width(90)

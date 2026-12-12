@@ -91,6 +91,7 @@ fn sloping_roofs_keep_their_slopes_round_a_shaft() {
     let pitch = 30f64.to_radians();
     let roof = h.edit(|t| {
         let boundary = Boundary {
+            bulges: vec![],
             loops: vec![square(0.0, 0.0, 10_000.0)],
             slopes: vec![vec![Some(pitch); 4]],
         };

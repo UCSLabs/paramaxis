@@ -135,6 +135,9 @@ pub(crate) struct Shaft {
     pub base_offset: f64,
     pub top: crate::TopConstraint,
     pub loops: Vec<crate::Loop>,
+    /// How each edge curves, as [`crate::Line2::bulge`]. Empty if all are straight.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bulges: Vec<Vec<f64>>,
 }
 
 /// A way of looking at the model.
@@ -239,6 +242,9 @@ pub(crate) struct Slab {
     /// `None` for a gable. Empty if the whole thing is flat.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slopes: Vec<Vec<Option<f64>>>,
+    /// How each edge curves, as [`crate::Line2::bulge`]. Empty if all are straight.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bulges: Vec<Vec<f64>>,
 }
 
 /// Size of a door or window, and of the hole it makes.

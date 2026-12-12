@@ -10,7 +10,7 @@ use paramaxis_core::{
     Document, ElementId, Error, Line2, Point2, Result, SlabShape, Transaction, Transform, WallShape,
 };
 
-use crate::geometry::{crossing, direction, keep, nearest_on, offset_left, point, vec};
+use crate::geometry::{crossing, direction, keep, nearest_on, point, vec};
 use crate::plan::{PlanWall, pick_wall};
 use crate::snap::{Request, Snap, SnapKind, SnapOverride, snap};
 use crate::wall_tool::{Pointer, parse_length};
@@ -28,10 +28,12 @@ pub enum Op {
     TrimSingle,
     TrimMultiple,
     Split,
+    /// Rounds the corner between two walls.
+    Fillet,
 }
 
 impl Op {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Move,
         Self::Copy,
         Self::Rotate,
@@ -43,6 +45,7 @@ impl Op {
         Self::TrimSingle,
         Self::TrimMultiple,
         Self::Split,
+        Self::Fillet,
     ];
 
     /// Also the name of the undo step.
@@ -59,6 +62,7 @@ impl Op {
             Self::TrimSingle => "Trim/Extend Single",
             Self::TrimMultiple => "Trim/Extend Multiple",
             Self::Split => "Split Element",
+            Self::Fillet => "Fillet",
         }
     }
 
@@ -91,6 +95,8 @@ pub struct ModifySettings {
     pub multiple: bool,
     /// How far Offset moves a wall.
     pub distance: f64,
+    /// Radius of the corners that Fillet makes.
+    pub radius: f64,
 }
 
 impl ModifySettings {
@@ -101,6 +107,7 @@ impl ModifySettings {
             disjoin: false,
             multiple: false,
             distance: 1000.0,
+            radius: 1000.0,
         }
     }
 }
@@ -124,6 +131,14 @@ enum Action {
     },
     Trim(Vec<(ElementId, Line2)>),
     Split(ElementId, Point2),
+    /// Replaces a wall's line, or makes another like it along a line.
+    Relay {
+        wall: ElementId,
+        line: Line2,
+        copy: bool,
+    },
+    /// New lines for two walls, and an arc to join them.
+    Fillet([(ElementId, Line2); 2], Line2),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -205,8 +220,10 @@ impl ModifyTool {
             Op::Offset => "Point to one side of a wall and click.",
             Op::Align if self.reference.is_none() => "Click the line to align to.",
             Op::Align => "Click the line to move into place.",
-            Op::TrimCorner if self.picked.is_none() => "Click the part of the first wall to keep.",
-            Op::TrimCorner => "Click the part of the second wall to keep.",
+            Op::TrimCorner | Op::Fillet if self.picked.is_none() => {
+                "Click the part of the first wall to keep."
+            }
+            Op::TrimCorner | Op::Fillet => "Click the part of the second wall to keep.",
             Op::TrimSingle | Op::TrimMultiple if self.picked.is_none() => {
                 "Click the wall to trim or extend to."
             }
@@ -358,7 +375,10 @@ impl ModifyTool {
     }
 
     fn pick_first(&mut self, walls: &[PlanWall], pointer: Pointer) -> Result<Outcome> {
-        let trimming = matches!(self.op, Op::TrimCorner | Op::TrimSingle | Op::TrimMultiple);
+        let trimming = matches!(
+            self.op,
+            Op::TrimCorner | Op::TrimSingle | Op::TrimMultiple | Op::Fillet
+        );
         let Some(wall) = under(walls, pointer) else {
             return Ok(Outcome::Nothing);
         };
@@ -518,6 +538,9 @@ impl ModifyTool {
             }
             Op::MirrorPick => {
                 let axis = under(walls, pointer)?.location_line;
+                if axis.is_arc() {
+                    return None;
+                }
                 self.mirror(axis)
             }
             Op::MirrorDraw => self.mirror(Line2::new(self.from?, target)),
@@ -533,11 +556,17 @@ impl ModifyTool {
                     },
                 )?;
                 let line = wall.location_line;
-                let across = direction(line).perp();
-                let side = (vec(pointer.at) - vec(line.start)).dot(across).signum();
-                let by = across * side * self.settings.distance;
-                self.guides
-                    .push(offset_left(line, side * self.settings.distance));
+                let side = line.left_of(pointer.at).signum();
+                let moved = line.offset_left(side * self.settings.distance);
+                self.guides.push(moved);
+                if line.is_arc() {
+                    return (moved.length() > 1.0).then_some(Action::Relay {
+                        wall: wall.id,
+                        line: moved,
+                        copy: self.settings.copy,
+                    });
+                }
+                let by = direction(line).perp() * side * self.settings.distance;
                 Some(Action::Offset {
                     wall: wall.id,
                     by,
@@ -551,14 +580,15 @@ impl ModifyTool {
                 let line = line_near(wall, pointer.at);
                 self.guides.push(line);
                 let reference = reference?;
-                if crossing(reference, line).is_some() {
+                let curved = reference.is_arc() || line.is_arc();
+                if curved || crossing(reference, line).is_some() {
                     return None;
                 }
                 let across = direction(reference).perp();
                 let by = across * (vec(reference.start) - vec(line.start)).dot(across);
                 (by.length() > 1e-6).then_some(Action::Align { wall: wall.id, by })
             }
-            Op::TrimCorner | Op::TrimSingle | Op::TrimMultiple => {
+            Op::TrimCorner | Op::TrimSingle | Op::TrimMultiple | Op::Fillet => {
                 let wall = under(walls, pointer)?;
                 let Some((first, first_at)) = self.picked else {
                     self.guides.push(wall.location_line);
@@ -569,7 +599,13 @@ impl ModifyTool {
                 if wall.id == first {
                     return None;
                 }
-                let meet = crossing(first_line, wall.location_line)?;
+                let second = wall.location_line;
+                let meet = vec(first_line.crossing(second, pointer.at)?);
+                if self.op == Op::Fillet {
+                    let kept = [(first_line, first_at), (second, pointer.at)];
+                    let ([a, b], arc) = fillet(kept, meet, self.settings.radius)?;
+                    return Some(Action::Fillet([(first, a), (wall.id, b)], arc));
+                }
                 let mut lines = vec![(wall.id, keep(wall.location_line, pointer.at, meet))];
                 if self.op == Op::TrimCorner {
                     lines.push((first, keep(first_line, first_at, meet)));
@@ -579,7 +615,9 @@ impl ModifyTool {
             Op::Split => {
                 let wall = under(walls, pointer)?;
                 let at = nearest_on(wall.location_line, vec(target));
-                let across = direction(wall.location_line).perp() * 200.0;
+                let line = wall.location_line;
+                let (x, y) = line.direction_at(line.distance_along(point(at)));
+                let across = DVec2::new(x, y).perp() * 200.0;
                 self.guides
                     .push(Line2::new(point(at - across), point(at + across)));
                 Some(Action::Split(wall.id, point(at)))
@@ -676,12 +714,56 @@ impl ModifyTool {
                 }
                 Ok(lines.iter().map(|(wall, _)| *wall).collect())
             }
+            Action::Relay { wall, line, copy } => {
+                if *copy {
+                    return t.create_wall_like(*wall, *line).map(|id| vec![id]);
+                }
+                t.set_wall_line(*wall, *line)?;
+                Ok(vec![*wall])
+            }
+            Action::Fillet(lines, arc) => {
+                for (wall, line) in lines {
+                    t.set_wall_line(*wall, *line)?;
+                }
+                let corner = t.create_wall_like(lines[0].0, *arc)?;
+                Ok(vec![lines[0].0, lines[1].0, corner])
+            }
             Action::Split(wall, at) => {
                 let rest = t.split_wall(*wall, *at)?;
                 Ok(vec![*wall, rest])
             }
         }
     }
+}
+
+/// Two straight lines cut back from where they meet, and the arc of some radius
+/// between them. `None` if there is no room for it.
+fn fillet(
+    [(a, a_at), (b, b_at)]: [(Line2, Point2); 2],
+    meet: DVec2,
+    radius: f64,
+) -> Option<([Line2; 2], Line2)> {
+    if a.is_arc() || b.is_arc() {
+        return None;
+    }
+    let lines = [keep(a, a_at, meet), keep(b, b_at, meet)];
+    // Each line's far end, and whether it starts at the corner.
+    let sides = lines.map(|l| {
+        let starts = vec(l.start).distance(meet) < vec(l.end).distance(meet);
+        (starts, vec(if starts { l.end } else { l.start }) - meet)
+    });
+    let [u, v] = sides.map(|(_, side)| side.normalize_or_zero());
+    let angle = u.angle_to(v).abs();
+    let back = radius / (angle / 2.0).tan();
+    if sides.iter().any(|(_, side)| side.length() <= back + 1.0) {
+        return None;
+    }
+    let [p, q] = [u, v].map(|way| point(meet + way * back));
+    let turn = (-u).perp_dot(v).signum() * (std::f64::consts::PI - angle);
+    let arc = Line2::arc(p, q, (turn / 4.0).tan());
+    let cut = |line: Line2, starts: bool, to| line.with_end(usize::from(!starts), to);
+    let [a, b] = lines;
+    Some(([cut(a, sides[0].0, p), cut(b, sides[1].0, q)], arc))
 }
 
 fn invalid<T>(why: impl Into<String>) -> Result<T> {

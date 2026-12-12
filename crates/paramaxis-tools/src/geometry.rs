@@ -14,14 +14,11 @@ pub(crate) fn direction(line: Line2) -> DVec2 {
     (vec(line.end) - vec(line.start)).normalize_or_zero()
 }
 
-/// The parallel line `distance` to the left.
-pub(crate) fn offset_left(line: Line2, distance: f64) -> Line2 {
-    let shift = direction(line).perp() * distance;
-    Line2::new(point(vec(line.start) + shift), point(vec(line.end) + shift))
-}
-
-/// Where two lines cross if extended for ever. `None` if nearly parallel.
+/// Where two straight lines cross if extended for ever. `None` if nearly parallel.
 pub(crate) fn crossing(a: Line2, b: Line2) -> Option<DVec2> {
+    if a.is_arc() || b.is_arc() {
+        return None;
+    }
     let (u, v) = (direction(a), direction(b));
     let sine = u.perp_dot(v);
     if sine.abs() < 1e-6 {
@@ -33,6 +30,9 @@ pub(crate) fn crossing(a: Line2, b: Line2) -> Option<DVec2> {
 
 /// The closest point to `at` on the segment itself.
 pub(crate) fn nearest_on(line: Line2, at: DVec2) -> DVec2 {
+    if line.is_arc() {
+        return vec(line.nearest(point(at)));
+    }
     let start = vec(line.start);
     let side = vec(line.end) - start;
     let length = side.length_squared();
@@ -49,6 +49,10 @@ pub(crate) fn is_within(line: Line2, at: DVec2) -> bool {
 
 /// `line` from `meet` to its end on the side of `kept`, in its own direction.
 pub(crate) fn keep(line: Line2, kept: Point2, meet: DVec2) -> Line2 {
+    if line.is_arc() {
+        let forward = line.distance_along(kept) > line.distance_along(point(meet));
+        return line.with_end(if forward { 0 } else { 1 }, point(meet));
+    }
     let along = direction(line);
     let forward = (vec(kept) - meet).dot(along) > 0.0;
     if forward {

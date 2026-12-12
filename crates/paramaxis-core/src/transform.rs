@@ -74,24 +74,16 @@ impl Transform {
     }
 
     fn apply_line(&self, line: Line2) -> Line2 {
-        Line2::new(self.apply(line.start), self.apply(line.end))
+        let bulge = match self.is_mirrored() {
+            true => -line.bulge,
+            false => line.bulge,
+        };
+        Line2::arc(self.apply(line.start), self.apply(line.end), bulge)
     }
 
     fn is_mirrored(&self) -> bool {
         self.x.0 * self.y.1 - self.x.1 * self.y.0 < 0.0
     }
-}
-
-/// Where two endless lines cross, unless nearly parallel.
-fn crossing(a: Line2, b: Line2) -> Option<Point2> {
-    let (ax, ay) = (a.end.x - a.start.x, a.end.y - a.start.y);
-    let (bx, by) = (b.end.x - b.start.x, b.end.y - b.start.y);
-    let cross = ax * by - ay * bx;
-    if cross.abs() < 1e-6 * a.length() * b.length() {
-        return None;
-    }
-    let along = ((b.start.x - a.start.x) * by - (b.start.y - a.start.y) * bx) / cross;
-    Some(Point2::new(a.start.x + ax * along, a.start.y + ay * along))
 }
 
 fn near(a: Point2, b: Point2) -> bool {
@@ -100,23 +92,11 @@ fn near(a: Point2, b: Point2) -> bool {
 
 /// Distance of a point from a segment.
 fn gap(line: Line2, p: Point2) -> f64 {
-    let (dx, dy) = (line.end.x - line.start.x, line.end.y - line.start.y);
-    let along = ((p.x - line.start.x) * dx + (p.y - line.start.y) * dy) / (dx * dx + dy * dy);
-    let along = along.clamp(0.0, 1.0);
-    let foot = Point2::new(line.start.x + dx * along, line.start.y + dy * along);
-    Line2::new(foot, p).length()
+    Line2::new(line.nearest(p), p).length()
 }
 
 fn ends(line: Line2) -> [Point2; 2] {
     [line.start, line.end]
-}
-
-fn with_end(line: Line2, end: usize, to: Point2) -> Line2 {
-    if end == 0 {
-        Line2::new(to, line.end)
-    } else {
-        Line2::new(line.start, to)
-    }
 }
 
 fn unmarked(mut record: Record) -> Record {
@@ -148,12 +128,22 @@ impl Transaction<'_> {
                 opening.hinge_far ^= transform.is_mirrored();
             }
             Shape::Shaft(shaft) => {
+                if transform.is_mirrored() {
+                    for bulge in shaft.bulges.iter_mut().flatten() {
+                        *bulge = -*bulge;
+                    }
+                }
                 for point in shaft.loops.iter_mut().flatten() {
                     *point = transform.apply(*point);
                     check_points(&[*point])?;
                 }
             }
             Shape::Slab(slab) => {
+                if transform.is_mirrored() {
+                    for bulge in slab.bulges.iter_mut().flatten() {
+                        *bulge = -*bulge;
+                    }
+                }
                 for point in slab.loops.iter_mut().flatten() {
                     *point = transform.apply(*point);
                     check_points(&[*point])?;
@@ -279,7 +269,11 @@ impl Transaction<'_> {
             let moved = transform.apply_line(*old);
             let across = |line: Line2| {
                 let (x, y) = (line.end.x - line.start.x, line.end.y - line.start.y);
-                (x * dy - y * dx).abs() / line.length()
+                // An arc always moves across itself somewhere.
+                match line.is_arc() {
+                    true => f64::INFINITY,
+                    false => (x * dy - y * dx).abs() / line.length(),
+                }
             };
             let mut line = moved;
             for (end, at) in ends(*old).into_iter().enumerate() {
@@ -298,18 +292,21 @@ impl Transaction<'_> {
                     .map(|(i, (mate, l, _))| (mate, l, i % 2))
                     .collect();
                 if let Some((_, first, _)) = mates.first() {
-                    let corner = crossing(moved, *first);
-                    let straight = mates.iter().all(|(_, l, _)| crossing(*l, *first).is_none());
+                    let corner = moved.crossing(*first, at);
+                    let in_line = |l: &Line2| {
+                        !l.is_arc() && !first.is_arc() && l.crossing(*first, at).is_none()
+                    };
+                    let straight = mates.len() == 1 || mates.iter().all(|(_, l, _)| in_line(l));
                     if let Some(corner) = corner.filter(|_| straight) {
-                        line = with_end(line, end, corner);
+                        line = line.with_end(end, corner);
                         for (mate, _, mate_end) in &mates {
                             self.move_wall_end(*mate, *mate_end, corner)?;
                         }
                     }
                 } else if let Some((_, host)) = still.iter().find(|(_, l)| gap(*l, at) <= 1.0) {
                     // It ran into the side of a wall that is staying put.
-                    let meet = crossing(moved, *host).filter(|p| gap(*host, *p) <= 1.0);
-                    line = meet.map_or(line, |p| with_end(line, end, p));
+                    let meet = moved.crossing(*host, at).filter(|p| gap(*host, *p) <= 1.0);
+                    line = meet.map_or(line, |p| line.with_end(end, p));
                 }
             }
             if line != moved {
@@ -321,7 +318,7 @@ impl Transaction<'_> {
                     let at_corner = ends(*old).iter().any(|e| near(*e, at));
                     if !at_corner
                         && gap(*old, at) <= 1.0
-                        && let Some(meet) = crossing(*l, line).filter(|p| gap(line, *p) <= 1.0)
+                        && let Some(meet) = l.crossing(line, at).filter(|p| gap(line, *p) <= 1.0)
                     {
                         self.move_wall_end(*mate, end, meet)?;
                     }
@@ -333,7 +330,20 @@ impl Transaction<'_> {
 
     fn move_wall_end(&mut self, wall: ElementId, end: usize, to: Point2) -> Result<()> {
         let line = self.wall(wall)?.line;
-        self.set_wall_line(wall, with_end(line, end, to))
+        self.set_wall_line(wall, line.with_end(end, to))
+    }
+
+    /// Adds a wall like another, but along another line and with nothing in it.
+    pub fn create_wall_like(&mut self, wall: ElementId, line: Line2) -> Result<ElementId> {
+        crate::transaction::check_line(line)?;
+        self.wall(wall)?;
+        let mut record = unmarked(self.record(wall)?.clone());
+        if let Record::Instance(i) = &mut record
+            && let Shape::Wall(w) = &mut i.shape
+        {
+            w.line = line;
+        }
+        Ok(self.add(record))
     }
 
     /// Cuts a wall in two at the point of its location line nearest to `at`.
@@ -341,15 +351,13 @@ impl Transaction<'_> {
     pub fn split_wall(&mut self, wall: ElementId, at: Point2) -> Result<ElementId> {
         let line = self.wall(wall)?.line;
         check_points(&[at])?;
-        let (dx, dy) = (line.end.x - line.start.x, line.end.y - line.start.y);
-        let along = ((at.x - line.start.x) * dx + (at.y - line.start.y) * dy) / (dx * dx + dy * dy);
-        let at = Point2::new(line.start.x + dx * along, line.start.y + dy * along);
-        if !(0.0..=1.0).contains(&along) || near(at, line.start) || near(at, line.end) {
+        let cut = line.distance_along(at);
+        let at = line.at(cut);
+        if !(0.0..=line.length()).contains(&cut) || near(at, line.start) || near(at, line.end) {
             return Err(Error::InvalidValue(
                 "a wall can only be split between its ends".into(),
             ));
         }
-        let cut = line.distance_along(at);
         let mut beyond = vec![];
         for (id, o) in self.openings().filter(|(_, o)| o.host == wall) {
             let half = self.size_of(id)?.width / 2.0;
@@ -362,20 +370,14 @@ impl Transaction<'_> {
                 beyond.push(id);
             }
         }
-        let mut record = unmarked(self.record(wall)?.clone());
-        if let Record::Instance(i) = &mut record
-            && let Shape::Wall(w) = &mut i.shape
-        {
-            w.line = Line2::new(at, line.end);
-        }
-        let rest = self.add(record);
+        let rest = self.create_wall_like(wall, line.with_end(0, at))?;
         for id in beyond {
             self.update_opening(id, |o| {
                 o.host = rest;
                 o.along -= cut;
             })?;
         }
-        self.set_wall_line(wall, Line2::new(line.start, at))?;
+        self.set_wall_line(wall, line.with_end(1, at))?;
         Ok(rest)
     }
 }

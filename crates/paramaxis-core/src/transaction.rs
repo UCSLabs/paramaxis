@@ -16,12 +16,11 @@ use crate::model::{
     ViewKind,
 };
 use crate::parameter::{Binding, UserParameter};
-use crate::slab::check_loops;
 use crate::wall::Wall;
 use crate::{
     Boundary, BuiltIn, Category, DataType, DeletionImpact, Document, ElementId, Error, FamilyKind,
-    Line2, LocationLine, Loop, NewParameter, ObjectStyle, ParameterId, ParameterScope, Point2,
-    Result, Schedule, TopConstraint, Value, WallExtent, WallPlacement, WallStructure,
+    Line2, LocationLine, NewParameter, ObjectStyle, ParameterId, ParameterScope, Point2, Result,
+    Schedule, TopConstraint, Value, WallExtent, WallPlacement, WallStructure,
 };
 
 /// Where to set a door or window.
@@ -382,27 +381,35 @@ impl<'a> Transaction<'a> {
         level: ElementId,
         base_offset: f64,
         top: TopConstraint,
-        loops: Vec<Loop>,
+        boundary: impl Into<Boundary>,
     ) -> Result<ElementId> {
+        let boundary = boundary.into();
         self.level(level)?;
         check_finite(base_offset, "base offset")?;
         self.check_top(top)?;
-        check_loops(&loops)?;
+        boundary.check_edges()?;
         let shape = Shape::Shaft(Shaft {
             level,
             base_offset,
             top,
-            loops,
+            loops: boundary.loops,
+            bulges: boundary.bulges,
         });
         self.add_to(Category::Shafts, shape)
     }
 
-    pub fn set_shaft_boundary(&mut self, shaft: ElementId, loops: Vec<Loop>) -> Result<()> {
+    pub fn set_shaft_boundary(
+        &mut self,
+        shaft: ElementId,
+        boundary: impl Into<Boundary>,
+    ) -> Result<()> {
+        let boundary = boundary.into();
         self.shaft(shaft)?;
-        check_loops(&loops)?;
+        boundary.check_edges()?;
         self.update_instance(shaft, |i| {
             if let Shape::Shaft(shaft) = &mut i.shape {
-                shaft.loops = loops;
+                shaft.loops = boundary.loops;
+                shaft.bulges = boundary.bulges;
             }
         })
     }
@@ -453,7 +460,7 @@ impl<'a> Transaction<'a> {
 
     /// Adds a grid line. Without a name, it follows on from the last one.
     pub fn create_grid(&mut self, name: Option<&str>, line: Line2) -> Result<ElementId> {
-        check_line(line)?;
+        check_straight(line)?;
         let mut shape = Shape::Grid(Grid {
             name: String::new(),
             line,
@@ -465,7 +472,7 @@ impl<'a> Transaction<'a> {
 
     /// Adds a section looking to the left of `line`, as far as `depth` beyond it.
     pub fn create_section(&mut self, line: Line2, depth: f64) -> Result<ElementId> {
-        check_line(line)?;
+        check_straight(line)?;
         check_depth(depth)?;
         let mut shape = Shape::Section(Section {
             name: String::new(),
@@ -496,7 +503,7 @@ impl<'a> Transaction<'a> {
     /// Adds a line that bounds rooms on a level as a wall would.
     pub fn create_separator(&mut self, level: ElementId, line: Line2) -> Result<ElementId> {
         self.level(level)?;
-        check_line(line)?;
+        check_straight(line)?;
         let shape = Shape::Separator(Separator { level, line });
         self.add_to(Category::RoomSeparation, shape)
     }
@@ -653,6 +660,7 @@ impl<'a> Transaction<'a> {
                 offset,
                 loops: boundary.loops,
                 slopes: boundary.slopes,
+                bulges: boundary.bulges,
             }),
             values: Values::new(),
         })))
@@ -669,6 +677,7 @@ impl<'a> Transaction<'a> {
         self.update_slab(slab, |s| {
             s.loops = boundary.loops;
             s.slopes = boundary.slopes;
+            s.bulges = boundary.bulges;
         })
     }
 
@@ -719,7 +728,7 @@ impl<'a> Transaction<'a> {
         self.update_opening(opening, |o| o.hinge_far = !o.hinge_far)
     }
 
-    /// Draws one straight wall segment.
+    /// Draws one wall, straight or curved.
     pub fn create_wall(&mut self, p: &WallPlacement) -> Result<ElementId> {
         self.wall_structure(p.wall_type)?;
         self.level(p.level)?;
@@ -781,6 +790,16 @@ impl<'a> Transaction<'a> {
         check_line(line)?;
         let old = self.wall(wall)?.line;
         self.update_wall(wall, |w| w.line = line)?;
+        if let (Some((a, r)), Some((b, s))) = (old.circle(), line.circle()) {
+            let same = Line2::new(a, b).length() < 1e-3 && (r - s).abs() < 1e-3;
+            if !same || old.bulge.signum() != line.bulge.signum() {
+                return Ok(());
+            }
+            return self.slide_openings(wall, old.distance_along(line.start));
+        }
+        if old.is_arc() || line.is_arc() {
+            return Ok(());
+        }
         let (dx, dy) = (old.end.x - old.start.x, old.end.y - old.start.y);
         let (sx, sy) = (line.start.x - old.start.x, line.start.y - old.start.y);
         let (ex, ey) = (line.end.x - old.start.x, line.end.y - old.start.y);
@@ -790,7 +809,11 @@ impl<'a> Transaction<'a> {
         if strays(sx, sy) || strays(ex, ey) || reversed {
             return Ok(());
         }
-        let shift = (sx * dx + sy * dy) / length;
+        self.slide_openings(wall, (sx * dx + sy * dy) / length)
+    }
+
+    /// Keeps openings where they are after the start of their wall moves along it.
+    fn slide_openings(&mut self, wall: ElementId, shift: f64) -> Result<()> {
         if shift != 0.0 {
             let hosted = self.openings().filter(|(_, o)| o.host == wall);
             for id in hosted.map(|(id, _)| id).collect::<Vec<_>>() {
@@ -1351,8 +1374,19 @@ pub(crate) fn check_points(points: &[Point2]) -> Result<()> {
 
 pub(crate) fn check_line(line: Line2) -> Result<()> {
     check_points(&[line.start, line.end])?;
+    if !(line.bulge.is_finite() && line.bulge.abs() <= crate::geometry::MAX_BULGE) {
+        return Err(Error::InvalidValue("an arc turns too far".into()));
+    }
     if line.length() < crate::geometry::MIN_SIZE {
         return Err(Error::InvalidValue("the line is too short".into()));
     }
     Ok(())
+}
+
+/// For elements that cannot curve.
+pub(crate) fn check_straight(line: Line2) -> Result<()> {
+    if line.is_arc() {
+        return Err(Error::InvalidValue("this has to be a straight line".into()));
+    }
+    check_line(line)
 }

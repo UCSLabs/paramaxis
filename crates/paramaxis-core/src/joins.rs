@@ -75,6 +75,16 @@ impl WallPiece {
     }
 }
 
+/// An outline with points on both faces between its ends.
+fn bent_outline(near: &[Point2], sides: Vec<[Point2; 2]>, far: &[Point2]) -> Vec<Point2> {
+    let mut points = vec![near[0]];
+    points.extend(sides.iter().map(|[exterior, _]| *exterior));
+    points.extend(far);
+    points.extend(sides.iter().rev().map(|[_, interior]| *interior));
+    points.extend(near[1..].iter().rev());
+    points
+}
+
 fn outline(near: &[Point2], far: &[Point2]) -> Vec<Point2> {
     let back = near[1..].iter().rev();
     let (first, round) = (&near[..1], far.iter());
@@ -112,18 +122,54 @@ impl WallShape {
 
     /// Exterior face between its joins.
     pub fn exterior_face(&self) -> Line2 {
-        Line2::new(self.ends[0][0], self.ends[1][0])
+        self.face(
+            self.geometry.exterior_face,
+            self.ends[0][0],
+            self.ends[1][0],
+        )
+    }
+
+    /// The part of a face between two corners.
+    fn face(&self, whole: Line2, from: Point2, to: Point2) -> Line2 {
+        if !whole.is_arc() {
+            return Line2::new(from, to);
+        }
+        let part = whole.part(whole.distance_along(from), whole.distance_along(to));
+        Line2::arc(from, to, part.bulge)
+    }
+
+    /// Where to divide it so that each part is nearly straight, as distances
+    /// along the location line. None if it is straight, and none within its joins.
+    fn facets(&self) -> Vec<f64> {
+        let line = self.geometry.location_line;
+        let g = &self.geometry;
+        let end = |i: usize, longest: fn(f64, f64) -> f64| {
+            let corners = [
+                (g.exterior_face, self.ends[i][0]),
+                (g.interior_face, self.ends[i][self.ends[i].len() - 1]),
+            ];
+            let shares = corners.map(|(f, p)| f.distance_along(p) / f.length());
+            longest(shares[0], shares[1]) * line.length()
+        };
+        let mut facets = line.facets();
+        if !facets.is_empty() {
+            let (from, to) = (end(0, f64::max), end(1, f64::min));
+            facets.retain(|f| *f > from + TOLERANCE && *f < to - TOLERANCE);
+        }
+        facets
     }
 
     /// Interior face between its joins, in the same direction.
     pub fn interior_face(&self) -> Line2 {
         let last = |end: &Vec<Point2>| end[end.len() - 1];
-        Line2::new(last(&self.ends[0]), last(&self.ends[1]))
+        let (from, to) = (last(&self.ends[0]), last(&self.ends[1]));
+        self.face(self.geometry.interior_face, from, to)
     }
 
     /// Outline in plan, ignoring openings.
     pub fn outline(&self) -> Vec<Point2> {
-        outline(&self.ends[0], &self.ends[1])
+        let sides = self.facets().into_iter().map(|f| self.across(f));
+        bent_outline(&self.ends[0], sides.collect(), &self.ends[1])
     }
 
     pub fn openings(&self) -> &[WallOpening] {
@@ -133,6 +179,18 @@ impl WallShape {
     /// Points on the exterior and interior faces, a distance along the
     /// location line from its start.
     pub fn across(&self, along: f64) -> [Point2; 2] {
+        if self.geometry.location_line.is_arc() {
+            let g = &self.geometry;
+            let share = along / g.length();
+            let faces = [
+                (g.exterior_face, self.exterior_face()),
+                (g.interior_face, self.interior_face()),
+            ];
+            return faces.map(|(whole, face)| {
+                let limits = [face.start, face.end].map(|p| whole.distance_along(p));
+                whole.at((whole.length() * share).clamp(limits[0], limits[1].max(limits[0])))
+            });
+        }
         let at = Ray::of(self.geometry.location_line).at(along);
         [self.exterior_face(), self.interior_face()].map(|face| {
             // Kept on the face, in case an opening reaches into a join.
@@ -146,7 +204,7 @@ impl WallShape {
         let base = self.geometry.base_elevation;
         let openings = self.openings.iter().flat_map(|o| [o.from, o.to]);
         let slopes = self.tops.iter().flat_map(|t| t.along);
-        let mut cuts: Vec<f64> = openings.chain(slopes).collect();
+        let mut cuts: Vec<f64> = openings.chain(slopes).chain(self.facets()).collect();
         cuts.retain(|c| *c > TOLERANCE && *c < self.geometry.length() - TOLERANCE);
         cuts.sort_by(f64::total_cmp);
         cuts.dedup_by(|a, b| *a - *b < 1e-6);
@@ -240,33 +298,44 @@ impl WallShape {
                 .map(|f| f.corners.iter().map(|(p, _)| *p).collect())
                 .collect()
         };
-        let line = Ray::of(g.centerline);
-        let mut cuts = vec![0.0, length];
-        for edge in outlines.iter().flat_map(|o| crate::slab::edges(o)) {
-            let side = Ray::of(edge);
-            if let Some(p) = line.crossing(side) {
-                let along = dot(sub(p, line.0), line.1);
-                let on_edge = dot(sub(p, side.0), side.1);
-                if (-1.0..=edge.length() + 1.0).contains(&on_edge) && along > 0.0 && along < length
-                {
-                    cuts.push(along);
+        // An arc is judged as the straight parts it is built from.
+        let mut bends = vec![0.0];
+        bends.extend(g.centerline.facets());
+        bends.push(length);
+        let mut cuts = bends.clone();
+        for bend in bends.windows(2) {
+            let (from, to) = (g.centerline.at(bend[0]), g.centerline.at(bend[1]));
+            let line = Ray::of(Line2::new(from, to));
+            for edge in outlines.iter().flat_map(|o| crate::slab::edges(o)) {
+                let side = Ray::of(edge);
+                if let Some(p) = line.crossing(side) {
+                    let along = bend[0] + dot(sub(p, line.0), line.1);
+                    let on_edge = dot(sub(p, side.0), side.1);
+                    if (-1.0..=edge.length() + 1.0).contains(&on_edge)
+                        && along > bend[0]
+                        && along < bend[1]
+                    {
+                        cuts.push(along);
+                    }
                 }
             }
         }
         cuts.sort_by(f64::total_cmp);
         cuts.dedup_by(|a, b| *a - *b < TOLERANCE);
+        // Its middle and its location line differ in length if it bends.
+        let scale = g.length() / length;
         for pair in cuts.windows(2) {
             let (a, b) = (pair[0], pair[1]);
-            let middle = line.at((a + b) / 2.0);
+            let middle = g.centerline.at((a + b) / 2.0);
             let top = if slab.faces.is_empty() {
                 slab.covers(middle).then_some([slab.bottom; 2])
             } else {
                 let face = slab.faces.iter().find(|f| f.covers(middle));
-                face.map(|f| [a, b].map(|x| slab.bottom + f.height_at(line.at(x))))
+                face.map(|f| [a, b].map(|x| slab.bottom + f.height_at(g.centerline.at(x))))
             };
             let top = top.unwrap_or([g.top_elevation; 2]);
             self.tops.push(TopSlope {
-                along: [a, b],
+                along: [a * scale, b * scale],
                 // Never below its own foot.
                 top: top.map(|z| z.max(g.base_elevation)),
             });
@@ -286,7 +355,10 @@ impl WallShape {
             if let ([first, ..], [.., last]) = (run, run)
                 && is_solid(first)
             {
-                outlines.push(outline(&first.near, &last.far));
+                let bends = self.geometry.location_line.is_arc();
+                let between = run[1..].iter().filter(|_| bends);
+                let sides = between.map(|p| [p.near[0], p.near[p.near.len() - 1]]);
+                outlines.push(bent_outline(&first.near, sides.collect(), &last.far));
             }
         }
         outlines
@@ -361,6 +433,14 @@ impl Ray {
         Self(line.start, (d.0 / length, d.1 / length))
     }
 
+    /// Along a line as it is at some distance from its start.
+    fn tangent(line: Line2, along: f64) -> Self {
+        match line.is_arc() {
+            true => Self(line.at(along), line.direction_at(along)),
+            false => Self::of(line),
+        }
+    }
+
     fn at(self, along: f64) -> Point2 {
         Point2::new(self.0.x + self.1.0 * along, self.0.y + self.1.1 * along)
     }
@@ -398,13 +478,14 @@ struct End {
 impl Candidate {
     fn end(&self, i: usize) -> End {
         let g = &self.g;
-        let direction = Ray::of(g.location_line).1;
+        let end_of = |line: Line2| Ray::tangent(line, if i == 0 { 0.0 } else { line.length() });
+        let direction = end_of(g.location_line).1;
         let (at, away) = if i == 0 {
             (g.location_line.start, direction)
         } else {
             (g.location_line.end, (-direction.0, -direction.1))
         };
-        let (a, b) = (Ray::of(g.exterior_face), Ray::of(g.interior_face));
+        let (a, b) = (end_of(g.exterior_face), end_of(g.interior_face));
         let exterior_is_left = cross(away, sub(a.0, b.0)) > 0.0;
         let (left, right) = if exterior_is_left { (a, b) } else { (b, a) };
         End {
@@ -416,6 +497,11 @@ impl Candidate {
         }
     }
 
+    fn direction_by(&self, p: Point2) -> Vector {
+        let line = self.g.centerline;
+        Ray::tangent(line, line.distance_along(p)).1
+    }
+
     fn contains_height_of(&self, other: &Self) -> bool {
         self.g.base_elevation <= other.g.base_elevation + TOLERANCE
             && self.g.top_elevation >= other.g.top_elevation - TOLERANCE
@@ -423,19 +509,20 @@ impl Candidate {
 
     /// Whether `p` is within the wall's body, clear of its ends.
     fn holds(&self, p: Point2) -> bool {
-        let centre = Ray::of(self.g.centerline);
-        let offset = sub(p, centre.0);
-        let along = dot(offset, centre.1);
-        cross(centre.1, offset).abs() <= self.g.width / 2.0 + TOLERANCE
+        let centre = self.g.centerline;
+        let along = centre.distance_along(p);
+        centre.left_of(p).abs() <= self.g.width / 2.0 + TOLERANCE
             && along > TOLERANCE
             && along < self.g.centerline.length() - TOLERANCE
             && distance(p, self.g.location_line.start) > TOLERANCE
             && distance(p, self.g.location_line.end) > TOLERANCE
     }
 
-    /// The face turned towards `direction`, or the one turned away from it.
-    fn face(&self, direction: Vector, towards: bool) -> Ray {
-        let (a, b) = (Ray::of(self.g.exterior_face), Ray::of(self.g.interior_face));
+    /// The face turned towards `direction`, or the one turned away from it,
+    /// as it is beside a point.
+    fn face(&self, direction: Vector, towards: bool, by: Point2) -> Ray {
+        let beside = |line: Line2| Ray::tangent(line, line.distance_along(by));
+        let (a, b) = (beside(self.g.exterior_face), beside(self.g.interior_face));
         let exterior_faces_it = dot(sub(a.0, b.0), direction) > 0.0;
         if exterior_faces_it == towards { a } else { b }
     }
@@ -461,10 +548,10 @@ fn join(wall: &Candidate, i: usize, near: &[&Candidate]) -> Option<Vec<Point2>> 
     // Running into the side of another wall.
     let host = others()
         .filter(|o| o.contains_height_of(wall) && o.holds(end.at))
-        .filter(|o| is_steep(end.away, Ray::of(o.g.centerline).1))
+        .filter(|o| is_steep(end.away, o.direction_by(end.at)))
         .min_by_key(|o| o.id);
     if let Some(host) = host {
-        return cut(&end, host.face(end.away, true));
+        return cut(&end, host.face(end.away, true, end.at));
     }
 
     let mates: Vec<(&Candidate, End)> = others()
@@ -481,9 +568,9 @@ fn join(wall: &Candidate, i: usize, near: &[&Candidate]) -> Option<Vec<Point2>> 
             return None;
         };
         return if mate.contains_height_of(wall) {
-            cut(&end, mate.face(end.away, true))
+            cut(&end, mate.face(end.away, true, end.at))
         } else if wall.contains_height_of(mate) {
-            cut(&end, mate.face(end.away, false))
+            cut(&end, mate.face(end.away, false, end.at))
         } else {
             None
         };
@@ -526,19 +613,27 @@ fn shape<'a>(wall: &Candidate, near: impl Fn(Point2) -> Vec<&'a Candidate>) -> W
         };
         // Stored exterior first, which is on the left only from one end.
         let end = wall.end(i);
-        let exterior = sub(wall.g.exterior_face.start, wall.g.interior_face.start);
+        let faces = [wall.g.exterior_face, wall.g.interior_face];
+        let [a, b] = faces.map(|f| if i == 0 { f.start } else { f.end });
+        let exterior = sub(a, b);
         if cross(end.away, exterior) < 0.0 {
             corners.reverse();
         }
         shape.ends[i] = corners;
         shape.joined[i] = true;
     }
-    let along = |face: Line2| {
-        let direction = Ray::of(line).1;
-        dot(sub(face.end, face.start), direction)
+    let along = |whole: Line2, ends: [Point2; 2]| match whole.is_arc() {
+        true => whole.distance_along(ends[1]) - whole.distance_along(ends[0]),
+        false => dot(sub(ends[1], ends[0]), Ray::of(line).1),
+    };
+    let corners = |last: bool| {
+        let corner = |end: &Vec<Point2>| end[if last { end.len() - 1 } else { 0 }];
+        [corner(&shape.ends[0]), corner(&shape.ends[1])]
     };
     // A wall too short for its joins would turn inside out.
-    if along(shape.exterior_face()) <= 0.0 || along(shape.interior_face()) <= 0.0 {
+    if along(wall.g.exterior_face, corners(false)) <= 0.0
+        || along(wall.g.interior_face, corners(true)) <= 0.0
+    {
         return WallShape::unjoined(wall.g);
     }
     shape
@@ -568,7 +663,7 @@ impl Index {
     fn cells_of(wall: &Candidate) -> Vec<(i64, i64)> {
         let g = &wall.g;
         let lines = [g.exterior_face, g.interior_face, g.location_line];
-        let corners = lines.iter().flat_map(|l| [l.start, l.end]);
+        let corners = lines.iter().flat_map(|l| l.points());
         let (mut low, mut high) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
         for p in corners {
             low = (low.0.min(p.x - TOLERANCE), low.1.min(p.y - TOLERANCE));
@@ -579,6 +674,9 @@ impl Index {
         let centre = Ray::of(g.centerline);
         // Skips the empty corners around a long diagonal wall.
         let is_near = |&(x, y): &(i64, i64)| {
+            if g.centerline.is_arc() {
+                return true;
+            }
             let middle = Point2::new((x as f64 + 0.5) * CELL, (y as f64 + 0.5) * CELL);
             let gap = cross(centre.1, sub(middle, centre.0)).abs();
             gap <= CELL * 0.71 + g.width + TOLERANCE

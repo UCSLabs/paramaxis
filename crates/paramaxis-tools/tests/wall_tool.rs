@@ -314,3 +314,51 @@ fn a_plan_shows_walls_from_its_level_to_the_cut_plane() {
     assert_eq!(pick(2500.0, 1000.0), Some(low));
     assert_eq!(pick(2500.0, 500.0), None);
 }
+
+#[test]
+fn chains_run_smoothly_from_lines_into_arcs() {
+    let mut p = plan();
+    p.tool.settings.offset = 200.0;
+    p.click(0.0, 0.0);
+    p.click(4000.0, 0.0);
+    p.tool.settings.shape = Shape::TangentArc;
+    p.tool.override_snap(SnapOverride::Off);
+    assert!(matches!(p.click(7000.0, 3000.0), Clicked::Placed(_)));
+    p.tool.settings.shape = Shape::Line;
+    p.click(7000.0, 6000.0);
+    let walls = p.walls();
+    let arc = walls[1].location_line;
+    // Drawn at 3 m, and moved 200 mm in by the offset.
+    assert!((arc.circle().unwrap().1 - 2800.0).abs() < 1e-6);
+    for pair in walls.windows(2) {
+        let (a, b) = (pair[0].location_line.end, pair[1].location_line.start);
+        assert!((a.x - b.x).hypot(a.y - b.y) < 1e-6, "{a:?} {b:?}");
+    }
+    let shapes = p.doc.wall_shapes();
+    assert_eq!(shapes.values().nth(1).unwrap().joined(), [true, true]);
+}
+
+#[test]
+fn arcs_take_three_clicks_and_typed_radii() {
+    let mut p = plan();
+    p.tool.settings.shape = Shape::EndsArc;
+    assert_eq!(p.click(0.0, 0.0), Clicked::Started);
+    assert_eq!(p.click(4000.0, 0.0), Clicked::Started);
+    p.hover(at(2000.0, -300.0));
+    for c in "2500".chars() {
+        assert!(p.tool.type_char(&mut p.doc, c));
+    }
+    assert!(matches!(p.tool.enter(&mut p.doc), Ok(Clicked::Placed(_))));
+    let arc = p.walls()[0].location_line;
+    assert!((arc.circle().unwrap().1 - 2500.0).abs() < 1e-6 && arc.bulge > 0.0);
+    assert_eq!(p.tool.start(), Some(Point2::new(4000.0, 0.0)), "it chains");
+
+    p.tool.escape();
+    p.tool.settings.shape = Shape::InscribedPolygon;
+    p.tool.settings.sides = 5;
+    p.click(20_000.0, 0.0);
+    p.click(23_000.0, 0.0);
+    assert_eq!(p.walls().len(), 6);
+    assert_eq!(p.undo_names()[0], "Wall - Polygon to corner");
+    assert_eq!(p.tool.start(), None);
+}

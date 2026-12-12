@@ -65,9 +65,32 @@ fn everything() -> (Project, ElementId) {
             let slopes = vec![vec![Some(0.5), None, Some(0.1 + 0.2), Some(0.5)]];
             let corners = [(0.0, 0.0), (6000.0, 0.0), (6000.0, 5000.0), (0.0, 5000.0)];
             let loops = vec![corners.map(|(x, y)| corner(x, y)).to_vec()];
-            let roof = t.create_slab(roofs, l1, 2800.0, Boundary { loops, slopes })?;
+            let roof = t.create_slab(
+                roofs,
+                l1,
+                2800.0,
+                Boundary {
+                    loops,
+                    slopes,
+                    bulges: vec![],
+                },
+            )?;
             t.attach_top(wall, Some(roof))?;
             t.create_room(l1, corner(1.0, 2.0))?;
+            let arc = Line2::arc(corner(0.0, 9000.0), corner(3000.0, 9000.0), 0.25);
+            let up = WallExtent::Up(2500.0);
+            t.create_wall(&WallPlacement::new(t.default_wall_type(), l1, arc, up))?;
+            let floor = t.types_in(Category::Floors)[0];
+            let half = Boundary {
+                loops: vec![vec![
+                    corner(0.0, 0.0),
+                    corner(900.0, 0.0),
+                    corner(900.0, 900.0),
+                ]],
+                bulges: vec![vec![0.0, 0.0, 0.5]],
+                slopes: vec![],
+            };
+            t.create_slab(floor, l1, 0.0, half)?;
             let well = vec![
                 corner(100.0, 100.0),
                 corner(300.0, 100.0),
@@ -279,12 +302,19 @@ fn files_saved_by_format_8_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_9_still_open() {
+    let doc = Document::from_file(include_str!("data/format-9.paramaxis")).unwrap();
+    assert_eq!(BuildingModel::new(&doc).shafts().len(), 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_9_still_open() {
-    assert_eq!(FORMAT_VERSION, 9);
-    let text = include_str!("data/format-9.paramaxis");
+fn files_saved_by_format_10_still_open() {
+    assert_eq!(FORMAT_VERSION, 10);
+    let text = include_str!("data/format-10.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

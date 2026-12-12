@@ -1,6 +1,6 @@
 //! Floors, ceilings and flat roofs: a boundary given some thickness.
 
-use crate::geometry::MIN_SIZE;
+use crate::geometry::{MAX_BULGE, MIN_SIZE};
 use crate::roof::{RoofFace, SLOPES, roof_faces};
 use crate::{Category, ElementId, Error, Line2, Point2, Result};
 
@@ -14,6 +14,25 @@ pub struct Boundary {
     /// The angle of each edge of each loop in radians, or `None` for a gable.
     /// Empty if it is flat.
     pub slopes: Vec<Vec<Option<f64>>>,
+    /// How each edge curves, as [`Line2::bulge`]. Empty if all are straight.
+    pub bulges: Vec<Vec<f64>>,
+}
+
+/// Loops with their curved edges divided into nearly straight ones.
+pub(crate) fn flatten(loops: &[Loop], bulges: &[Vec<f64>]) -> Vec<Loop> {
+    if bulges.is_empty() {
+        return loops.to_vec();
+    }
+    let flat = |(points, bulges): (&Loop, &Vec<f64>)| {
+        let edges = edges(points).zip(bulges);
+        let points = edges.flat_map(|(e, bulge)| {
+            let mut points = Line2::arc(e.start, e.end, *bulge).points();
+            points.pop();
+            points
+        });
+        points.collect()
+    };
+    loops.iter().zip(bulges).map(flat).collect()
 }
 
 impl From<Vec<Loop>> for Boundary {
@@ -21,19 +40,41 @@ impl From<Vec<Loop>> for Boundary {
         Self {
             loops,
             slopes: vec![],
+            bulges: vec![],
         }
     }
 }
 
 impl Boundary {
+    /// Checks the loops alone, curves and all.
+    pub(crate) fn check_edges(&self) -> Result<()> {
+        if self.bulges.is_empty() {
+            return check_loops(&self.loops);
+        }
+        let counts = self.bulges.iter().map(Vec::len);
+        if !counts.eq(self.loops.iter().map(Vec::len)) {
+            return Err(Error::InvalidValue(
+                "every edge needs to be straight or a curve".into(),
+            ));
+        }
+        let mut bulges = self.bulges.iter().flatten();
+        if bulges.any(|b| !(b.is_finite() && b.abs() <= MAX_BULGE)) {
+            return Err(Error::InvalidValue("an arc turns too far".into()));
+        }
+        check_loops(&flatten(&self.loops, &self.bulges))
+    }
+
     pub(crate) fn check(&self, category: Category) -> Result<()> {
-        check_loops(&self.loops)?;
+        self.check_edges()?;
         if self.slopes.is_empty() {
             return Ok(());
         }
         let invalid = |why: &str| Err(Error::InvalidValue(why.into()));
         if category != Category::Roofs {
             return invalid("only roofs can slope");
+        }
+        if self.bulges.iter().flatten().any(|b| *b != 0.0) {
+            return invalid("a sloping roof cannot have curved edges");
         }
         let counts = |l: &[Vec<Option<f64>>]| l.iter().map(Vec::len).collect::<Vec<_>>();
         if counts(&self.slopes) != self.loops.iter().map(Vec::len).collect::<Vec<_>>() {

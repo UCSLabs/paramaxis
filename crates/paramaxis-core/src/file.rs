@@ -10,8 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{Grid, OpeningSize, Record, Section, Shape};
 use crate::parameter::Binding;
-use crate::slab::check_loops;
-use crate::transaction::{check_line, check_name, check_points, is_stored};
+use crate::transaction::{check_line, check_name, check_points, check_straight, is_stored};
 use crate::{
     Boundary, Category, DataType, Document, ElementId, Error, FamilyKind, ParameterId, Result,
     Schedule, TopConstraint,
@@ -22,8 +21,9 @@ use crate::{
 /// 2 added doors and windows, 3 floors, roofs and ceilings, 4 grids and
 /// sections, 5 sloping roofs and walls attached to them, 6 rooms, 7
 /// schedules, 8 plain wall openings and more designs of door and window, and 9
-/// shafts and ceiling plans. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 9;
+/// shafts and ceiling plans, and 10 curved walls and edges. Earlier files open
+/// as they are.
+pub const FORMAT_VERSION: u32 = 10;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -245,7 +245,7 @@ impl Document {
                         }
                         Shape::Grid(Grid { name, line }) => {
                             unique("grid".into(), name)?;
-                            check_line(*line)?;
+                            check_straight(*line)?;
                             self.category(i.type_id)? == Category::Grids
                         }
                         Shape::Room(room) => {
@@ -258,19 +258,24 @@ impl Document {
                                 && self.category(i.type_id)? == Category::Rooms
                         }
                         Shape::Separator(separator) => {
-                            check_line(separator.line)?;
+                            check_straight(separator.line)?;
                             self.level(separator.level)?;
                             self.category(i.type_id)? == Category::RoomSeparation
                         }
                         Shape::Section(Section { name, line, depth }) => {
                             unique("section".into(), name)?;
-                            check_line(*line)?;
+                            check_straight(*line)?;
                             depth.is_finite()
                                 && *depth > 0.0
                                 && self.category(i.type_id)? == Category::Sections
                         }
                         Shape::Shaft(shaft) => {
-                            check_loops(&shaft.loops)?;
+                            let boundary = Boundary {
+                                loops: shaft.loops.clone(),
+                                bulges: shaft.bulges.clone(),
+                                slopes: vec![],
+                            };
+                            boundary.check_edges()?;
                             self.level(shaft.level)?;
                             if let TopConstraint::Level { level, .. } = shaft.top {
                                 self.level(level)?;
@@ -281,6 +286,7 @@ impl Document {
                         Shape::Slab(slab) => {
                             let boundary = Boundary {
                                 loops: slab.loops.clone(),
+                                bulges: slab.bulges.clone(),
                                 slopes: slab.slopes.clone(),
                             };
                             boundary.check(self.category(i.type_id)?)?;

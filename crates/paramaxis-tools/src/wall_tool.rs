@@ -1,22 +1,17 @@
-//! The wall tool: straight segments, chains and rectangles.
+//! The wall tool: chains of straight and curved segments, and closed shapes.
 
 use paramaxis_core::{
     Document, ElementId, Error, Line2, LocationLine, Point2, Result, Transaction, WallExtent,
     WallPlacement, WallShape,
 };
 
-use crate::geometry::{crossing, direction, offset_left, point, vec};
+use crate::geometry::vec;
 use crate::plan::PlanWall;
+use crate::shapes::{Drawn, Shape, offset_loop, tangent_at};
 use crate::snap::{Request, Snap, SnapOverride, snap};
 
 /// Shortest segment the tool draws.
 const MIN_LENGTH: f64 = 1.0;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shape {
-    Line,
-    Rectangle,
-}
 
 /// Which way a wall runs from the level it is drawn on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +25,8 @@ pub enum Direction {
 pub struct WallSettings {
     pub wall_type: ElementId,
     pub shape: Shape,
+    /// Number of sides of a polygon.
+    pub sides: u32,
     /// Start each segment where the last one ended.
     pub chain: bool,
     /// Distance from the drawn line to the location line, positive towards the exterior.
@@ -51,6 +48,7 @@ impl WallSettings {
         Self {
             wall_type,
             shape: Shape::Line,
+            sides: 6,
             chain: true,
             offset: 0.0,
             direction: Direction::Height,
@@ -116,6 +114,10 @@ struct Chain {
     level: ElementId,
     /// Where the next segment starts.
     from: Point2,
+    /// The second click of a shape that takes three.
+    second: Option<Point2>,
+    /// Which way to carry on from `from`, for a tangent arc.
+    tangent: Option<(f64, f64)>,
     segments: Vec<Segment>,
 }
 
@@ -149,11 +151,11 @@ impl WallTool {
     pub fn prompt(&self) -> &'static str {
         match (&self.chain, self.settings.shape) {
             (None, Shape::Line) => "Click the start of the wall. Esc exits the tool.",
-            (None, Shape::Rectangle) => "Click the first corner. Esc exits the tool.",
             (Some(_), Shape::Line) => {
                 "Click the end of the wall, or type a length and press Enter. Space flips it."
             }
-            (Some(_), Shape::Rectangle) => "Click the opposite corner. Space flips the walls.",
+            (None, shape) => shape.prompt(0),
+            (Some(chain), shape) => shape.prompt(1 + usize::from(chain.second.is_some())),
         }
     }
 
@@ -166,14 +168,30 @@ impl WallTool {
         self.chain.as_ref().map(|c| c.from)
     }
 
-    /// Where the next click would end the segment.
+    /// What is being drawn, with the pointer as its last point.
+    fn drawn(&self, chain: &Chain) -> Option<Drawn> {
+        Some(Drawn {
+            shape: self.settings.shape,
+            from: chain.from,
+            second: chain.second,
+            to: self.snap?.point,
+            sides: self.settings.sides,
+            typed: parse_length(&self.typed),
+            tangent: chain.tangent,
+        })
+    }
+
+    /// Where the next click would be.
     pub fn target(&self) -> Option<Point2> {
-        let (from, snap) = (self.start()?, self.snap?.point);
-        let Some(length) = parse_length(&self.typed) else {
-            return Some(snap);
-        };
-        let towards = direction(Line2::new(from, snap));
-        Some(point(vec(from) + towards * length))
+        Some(self.drawn(self.chain.as_ref()?)?.target())
+    }
+
+    /// The size of what is being drawn, or what has been typed for it.
+    pub fn size(&self) -> Option<String> {
+        if !self.typed.is_empty() {
+            return Some(format!("{}|", self.typed));
+        }
+        Some(self.drawn(self.chain.as_ref()?)?.size())
     }
 
     pub fn preview(&self) -> &[WallShape] {
@@ -210,14 +228,18 @@ impl WallTool {
             .filter_map(|c| c.segments.first().map(|s| s.drawn.start))
             .collect::<Vec<_>>();
         let grids: Vec<_> = doc.grids().into_iter().map(|(_, line)| line).collect();
+        // The last click of an arc between two ends only says how far it bends.
+        let shape = self.settings.shape;
+        let second = self.chain.as_ref().and_then(|c| c.second);
+        let bending = shape == Shape::EndsArc && second.is_some();
         self.snap = Some(snap(
             walls,
             &Request {
                 at: pointer.at,
-                from: self.start(),
+                from: self.start().filter(|_| !bending),
                 tolerance: pointer.reach,
                 // Shift would flatten a rectangle.
-                orthogonal: pointer.orthogonal && self.settings.shape == Shape::Line,
+                orthogonal: pointer.orthogonal && shape != Shape::Rectangle,
                 rectangle: self.settings.shape == Shape::Rectangle,
                 mode: self.override_next,
                 points: &first,
@@ -230,13 +252,17 @@ impl WallTool {
     /// Recomputes the preview, as after a setting changes.
     pub fn refresh_preview(&mut self, doc: &mut Document) {
         self.preview.clear();
-        let (Some(chain), Some(target)) = (&self.chain, self.target()) else {
+        let Some((chain, drawn)) = self.chain.as_ref().and_then(|c| Some((c, self.drawn(c)?)))
+        else {
             return;
         };
+        if !drawn.is_last() {
+            return;
+        }
         // Built for real, measured, then rolled back when `t` is dropped, so
         // the preview cannot differ from the result.
         let mut t = doc.begin("Preview");
-        if let Ok(ids) = self.build(&mut t, chain, target) {
+        if let Ok(ids) = self.build(&mut t, chain, &drawn.lines()) {
             let walls = ids.iter().map(|id| t.wall_shape(*id));
             self.preview = walls.filter_map(Result::ok).collect();
         }
@@ -261,6 +287,10 @@ impl WallTool {
         self.chain = Some(Chain {
             level,
             from: snap.point,
+            second: None,
+            tangent: walls
+                .iter()
+                .find_map(|w| tangent_at(w.location_line, snap.point)),
             segments: vec![],
         });
         Ok(Clicked::Started)
@@ -280,7 +310,7 @@ impl WallTool {
 
     /// Adds to the typed length. Returns whether the character was used.
     pub fn type_char(&mut self, doc: &mut Document, c: char) -> bool {
-        let drawing = self.chain.is_some() && self.settings.shape == Shape::Line;
+        let drawing = self.chain.is_some() && self.settings.shape != Shape::Rectangle;
         let unit = c == 'm' && !self.typed.is_empty();
         if !drawing || !(c.is_ascii_digit() || c == '.' || unit) {
             return false;
@@ -325,34 +355,37 @@ impl WallTool {
     // ---- Building ----
 
     fn commit(&mut self, doc: &mut Document) -> Result<Clicked> {
-        let (Some(chain), Some(target)) = (&self.chain, self.target()) else {
+        let Some((chain, drawn)) = self.chain.as_ref().and_then(|c| Some((c, self.drawn(c)?)))
+        else {
             return Ok(Clicked::Ignored);
         };
-        let drawn = Line2::new(chain.from, target);
-        let too_short = match self.settings.shape {
-            Shape::Line => drawn.length() < MIN_LENGTH,
-            Shape::Rectangle => {
-                let size = (vec(target) - vec(chain.from)).abs();
-                size.min_element() < MIN_LENGTH
-            }
-        };
-        if too_short {
+        let lines = drawn.lines();
+        if lines.iter().any(|l| l.length() < MIN_LENGTH) {
             return Ok(Clicked::Ignored);
         }
-        let name = match self.settings.shape {
-            Shape::Line => "Wall - Line",
-            Shape::Rectangle => "Wall - Rectangle",
-        };
-        let ids = doc.transact(name, |t| self.build(t, chain, target))?;
+        if !drawn.is_last() {
+            let second = drawn.target();
+            if let Some(chain) = &mut self.chain {
+                chain.second = Some(second);
+            }
+            self.override_next = None;
+            self.typed.clear();
+            return Ok(Clicked::Started);
+        }
+        let name = format!("Wall - {}", drawn.shape.name());
+        let ids = doc.transact(&name, |t| self.build(t, chain, &lines))?;
 
-        let closed = chain.closes_at(target);
-        if self.settings.shape == Shape::Rectangle || !self.settings.chain || closed {
+        let line = lines[lines.len() - 1];
+        let closed = chain.closes_at(line.end);
+        if !drawn.shape.chains() || !self.settings.chain || closed {
             self.restart();
         } else if let Some(chain) = &mut self.chain {
-            chain.from = target;
+            chain.from = line.end;
+            chain.second = None;
+            chain.tangent = Some(line.direction_at(line.length()));
             chain.segments.push(Segment {
                 wall: ids[0],
-                drawn,
+                drawn: line,
                 flipped: self.flipped,
             });
             self.override_next = None;
@@ -366,19 +399,18 @@ impl WallTool {
         &self,
         t: &mut Transaction<'_>,
         chain: &Chain,
-        target: Point2,
+        lines: &[Line2],
     ) -> Result<Vec<ElementId>> {
-        let drawn = Line2::new(chain.from, target);
-        match self.settings.shape {
-            Shape::Line => self.build_segment(t, chain, drawn).map(|id| vec![id]),
-            Shape::Rectangle => rectangle(drawn, self.outward())
-                .into_iter()
-                .map(|line| {
-                    let placement = self.settings.placement(chain.level, line, self.flipped);
-                    t.create_wall(&placement)
-                })
-                .collect(),
+        if let ([line], false) = (lines, self.settings.shape.is_closed()) {
+            return self.build_segment(t, chain, *line).map(|id| vec![id]);
         }
+        offset_loop(lines, self.outward())
+            .into_iter()
+            .map(|line| {
+                let placement = self.settings.placement(chain.level, line, self.flipped);
+                t.create_wall(&placement)
+            })
+            .collect()
     }
 
     /// The offset as a distance to the left of the drawing direction.
@@ -394,16 +426,16 @@ impl WallTool {
         chain: &Chain,
         drawn: Line2,
     ) -> Result<ElementId> {
-        let mut line = offset_left(drawn, self.outward());
+        let mut line = drawn.offset_left(self.outward());
         let offset_of = |s: &Segment| {
             let offset = left_offset(self.settings.offset, s.flipped);
-            offset_left(s.drawn, offset)
+            s.drawn.offset_left(offset)
         };
         if self.settings.offset != 0.0 {
             if let Some(last) = chain.segments.last()
                 && let Some(corner) = corner(offset_of(last), line, drawn.start)
             {
-                line.start = corner;
+                line = line.with_end(0, corner);
                 move_end(t, last.wall, End::Finish, corner)?;
             }
             if let Some(first) = chain
@@ -412,7 +444,7 @@ impl WallTool {
                 .filter(|_| chain.closes_at(drawn.end))
                 && let Some(corner) = corner(line, offset_of(first), drawn.end)
             {
-                line.end = corner;
+                line = line.with_end(1, corner);
                 move_end(t, first.wall, End::Start, corner)?;
             }
         }
@@ -434,12 +466,12 @@ enum End {
 }
 
 fn move_end(t: &mut Transaction<'_>, wall: ElementId, end: End, to: Point2) -> Result<()> {
-    let mut line = t.wall_geometry(wall)?.location_line;
-    match end {
-        End::Start => line.start = to,
-        End::Finish => line.end = to,
-    }
-    t.set_wall_line(wall, line)
+    let line = t.wall_geometry(wall)?.location_line;
+    let end = match end {
+        End::Start => 0,
+        End::Finish => 1,
+    };
+    t.set_wall_line(wall, line.with_end(end, to))
 }
 
 fn left_offset(offset: f64, flipped: bool) -> f64 {
@@ -452,23 +484,8 @@ fn corner(a: Line2, b: Line2, drawn: Point2) -> Option<Point2> {
     let shift = vec(a.end)
         .distance(vec(drawn))
         .max(vec(b.start).distance(vec(drawn)));
-    let meet = crossing(a, b)?;
-    (meet.distance(vec(drawn)) <= shift * 10.0).then(|| point(meet))
-}
-
-/// The four sides of a rectangle, clockwise so that its left is the outside,
-/// grown by `outward` on every side.
-fn rectangle(diagonal: Line2, outward: f64) -> [Line2; 4] {
-    let (a, b) = (vec(diagonal.start), vec(diagonal.end));
-    let low = a.min(b) - outward;
-    let high = a.max(b) + outward;
-    let corners = [
-        Point2::new(low.x, low.y),
-        Point2::new(low.x, high.y),
-        Point2::new(high.x, high.y),
-        Point2::new(high.x, low.y),
-    ];
-    std::array::from_fn(|i| Line2::new(corners[i], corners[(i + 1) % 4]))
+    let meet = a.crossing(b, drawn)?;
+    (vec(meet).distance(vec(drawn)) <= shift * 10.0).then_some(meet)
 }
 
 /// Reads a typed length: millimetres unless it ends in `m`.

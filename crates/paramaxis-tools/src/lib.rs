@@ -9,6 +9,7 @@ mod geometry;
 mod modify;
 mod opening_tool;
 mod plan;
+mod shapes;
 mod sketch;
 mod snap;
 mod wall_tool;
@@ -21,6 +22,7 @@ pub use plan::{
     CEILING_CUT, CUT_HEIGHT, PlanLine, PlanOpening, PlanSlab, PlanWall, ceilings_on, elements_in,
     lines_on, pick_all, slabs_on, walls_on,
 };
+pub use shapes::Shape;
 pub use sketch::{Sketch, SketchMode, SketchSettings};
 pub use snap::{Snap, SnapKind, SnapOverride, length_increment};
-pub use wall_tool::{Clicked, Direction, Pointer, Shape, WallSettings, WallTool};
+pub use wall_tool::{Clicked, Direction, Pointer, WallSettings, WallTool};
