@@ -1,7 +1,8 @@
 //! Tools for writing on plans: dimensions, tags and text.
 
 use paramaxis_core::{
-    Category, DimensionShape, Document, ElementId, Line2, Part, Point2, Reference, Result,
+    Category, DimensionShape, Document, Draft, ElementId, Line2, Part, Point2, Reference, Result,
+    Side,
 };
 
 use crate::geometry::{nearest_on, vec};
@@ -223,6 +224,8 @@ pub fn tag_place(
 pub struct NoteTool {
     at: Option<Point2>,
     typed: String,
+    /// The upright view it is on, if not a plan.
+    side: Option<Side>,
 }
 
 impl NoteTool {
@@ -247,9 +250,28 @@ impl NoteTool {
     ) -> Result<Option<ElementId>> {
         let made = self.enter(doc, view)?;
         if made.is_none() {
-            self.at = Some(at);
+            (self.at, self.side) = (Some(at), None);
         }
         Ok(made)
+    }
+
+    /// The same on an elevation or a section, at a place across and up.
+    pub fn side_click(
+        &mut self,
+        doc: &mut Document,
+        side: Side,
+        at: Point2,
+    ) -> Result<Option<ElementId>> {
+        let none = doc.views()[0].0;
+        let made = self.enter(doc, none)?;
+        if made.is_none() {
+            (self.at, self.side) = (Some(at), Some(side));
+        }
+        Ok(made)
+    }
+
+    pub fn side(&self) -> Option<Side> {
+        self.side
     }
 
     pub fn enter(&mut self, doc: &mut Document, view: ElementId) -> Result<Option<ElementId>> {
@@ -257,7 +279,15 @@ impl NoteTool {
         let Some(at) = self.at.filter(|_| !text.is_empty()) else {
             return Ok(None);
         };
+        let side = self.side;
         self.escape();
+        if let Some(side) = side {
+            return doc
+                .transact("Text", |t| {
+                    t.create_draft_on(side, Draft::Text { at, text })
+                })
+                .map(Some);
+        }
         doc.transact("Text", |t| t.create_note(view, at, &text))
             .map(Some)
     }

@@ -189,7 +189,7 @@ impl Document {
                     }
                 }
                 Shape::Drafting(d)
-                    if d.view == view
+                    if d.view == Some(view)
                         && d.kind.needs().iter().all(|n| model.includes(self, *n)) =>
                 {
                     let drawn = self.drawn(view, &d.kind, Some(model))?;

@@ -708,11 +708,18 @@ impl<'a> Transaction<'a> {
             .instances()
             .filter_map(|(_, i)| {
                 let mut copy = i.clone();
+                if let Shape::Drafting(d) = &mut copy.shape {
+                    if d.view != Some(from) {
+                        return None;
+                    }
+                    d.view = Some(to);
+                    copy.values = i.values.clone();
+                    return Some(copy);
+                }
                 let view = match &mut copy.shape {
                     Shape::Dimension(d) => &mut d.view,
                     Shape::Tag(t) => &mut t.view,
                     Shape::Note(n) => &mut n.view,
-                    Shape::Drafting(d) => &mut d.view,
                     _ => return None,
                 };
                 if *view != from {

@@ -48,13 +48,14 @@ tested and committed before the next begins. Section numbers refer to the spec.
 37. Annotation: angles, radii, spot heights, detail lines and hatched regions
 38. Worksharing: closing worksets, borrowing elements and backups (9.10)
 39. Links to IFC files, and spiral stairs (9.1, 9.8)
+40. Measuring, text, lines and hatching on elevations and sections (9.7)
 
 ## Next
 
-40. Writing on elevations and sections, and settings for what they show (9.11, 9.7)
 41. Slanted walls and tapering masses (9.1, 9.9)
 42. Steel member checks to a design code (9.8)
 43. Keynotes, symbols and revisions (9.7)
+44. Settings for what elevations, sections and 3D views show (9.11)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -88,13 +89,14 @@ Cloud features are excluded, as in the spec (21).
   window with parts of its own still shows its usual symbol in plans.
 - Sheets have one built-in title block, and no revisions, guide grids, cropping or
   matchlines. Print opens a PDF to print from rather than a print dialog. Text in
-  PDFs is Helvetica, with no letters beyond western European ones. Elevations and
-  sections on sheets cannot be dimensioned or tagged.
+  PDFs is Helvetica, with no letters beyond western European ones.
 - View settings, filters and templates are for plans only, not elevations, sections
   or 3D. They change colours and fading but not line weights, patterns or detail
   level, and there are no crop regions or underlays.
-- Dimensions, angles, radii, spot heights, detail lines and regions are for plans only, not
-  sections or elevations. Typing a new value does not move anything. Angles are between
+- Dimensions that follow walls, angles, radii, spot heights and tags are for plans only.
+  Elevations and sections take measurements between two points, text, lines and regions,
+  which stay where they are when the model moves, and cannot be moved but only redrawn.
+  Typing a new value does not move anything. Angles are between
   straight walls and grids. Spot heights read floors, then ground, and are measured from
   zero. Regions have one kind of hatching, and there are no arcs in detail lines. Tags say
   the mark, or the type of a wall or floor. Text is a single line in one size. There are no

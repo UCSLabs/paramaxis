@@ -620,7 +620,7 @@ impl Plan {
 const PAPER_TEXT: f64 = 2.5;
 
 /// Something written on a plan.
-enum Mark {
+pub enum Mark {
     Dimension(DimensionShape),
     Tag {
         at: Point2,
@@ -665,7 +665,7 @@ fn opening_lines(opening: &PlanOpening) -> Vec<Vec<Point2>> {
 }
 
 impl Mark {
-    fn layer(&self) -> &'static str {
+    pub fn layer(&self) -> &'static str {
         match self {
             Self::Dimension(_) => Category::Dimensions,
             Self::Tag { .. } => Category::Tags,
@@ -676,7 +676,7 @@ impl Mark {
     }
 
     /// Puts it on paper, at a scale.
-    fn add_to(&self, d: &mut Drawing, scale: f64, color: Color) {
+    pub fn add_to(&self, d: &mut Drawing, scale: f64, color: Color) {
         let paper = |q: &Point2| p(q.x / scale, q.y / scale);
         match self {
             Self::Dimension(shape) => {
@@ -775,7 +775,7 @@ impl Mark {
     }
 
     /// Whether a point is on it, for writing of some height.
-    fn is_at(&self, p: Point2, text_height: f64, reach: f64) -> bool {
+    pub fn is_at(&self, p: Point2, text_height: f64, reach: f64) -> bool {
         let within = |at: Point2, left: f64, right: f64| {
             let (x, y) = (p.x - at.x, p.y - at.y);
             x >= left - reach && x <= right + reach && y.abs() <= text_height + reach
@@ -802,7 +802,7 @@ impl Mark {
         }
     }
 
-    fn draw(&self, frame: &mut Frame, view: Transform, scale: u32, color: Color) {
+    pub fn draw(&self, frame: &mut Frame, view: Transform, scale: u32, color: Color) {
         let size = frame.size();
         let height = (PAPER_TEXT * f64::from(scale) / view.scale) as f32;
         let screen = |p| view.to_screen(p, size);
@@ -1213,7 +1213,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                 }
             }
             Some(Tool::Note(tool)) => {
-                if let Some((at, text)) = tool.writing() {
+                if let Some((at, text)) = tool.writing().filter(|_| tool.side().is_none()) {
                     let text = format!("{text}|");
                     let mark = Mark::Note { at, text };
                     mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
@@ -1223,7 +1223,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                 for line in tool.picked() {
                     overlay.stroke(&path_of(line, view, size), stroke(ACCENT, 3.0));
                 }
-                if let Some(drawn) = tool.preview() {
+                if let Some(drawn) = tool.preview().filter(|_| tool.side().is_none()) {
                     let mark = Mark::Drawn(Category::DetailLines, drawn.clone());
                     mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
                 }

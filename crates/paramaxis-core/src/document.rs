@@ -601,7 +601,8 @@ impl Document {
             return vec![*at];
         }
         if let Ok(Shape::Drafting(d)) = self.instance(id).map(|i| &i.shape) {
-            return d.kind.points().to_vec();
+            // Those on upright views are nowhere in plan.
+            return d.view.map_or(vec![], |_| d.kind.points());
         }
         if let Ok(component) = self.component(id) {
             return vec![component.position];
@@ -2407,7 +2408,12 @@ impl Record {
                         Shape::Tag(t) => ids.contains(&t.view) || ids.contains(&t.target),
                         Shape::Note(n) => ids.contains(&n.view),
                         Shape::Drafting(d) => {
-                            ids.contains(&d.view) || d.kind.needs().iter().any(|n| ids.contains(n))
+                            let section = match d.side {
+                                Some(crate::Side::Section(id)) => Some(id),
+                                _ => None,
+                            };
+                            let on = [d.view, section].into_iter().flatten();
+                            on.chain(d.kind.needs()).any(|n| ids.contains(&n))
                         }
                         Shape::Import(i) => ids.contains(&i.level),
                     }

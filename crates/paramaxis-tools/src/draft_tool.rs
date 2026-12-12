@@ -1,7 +1,7 @@
 //! Draws angles, radii, spot heights, detail lines and hatched regions.
 
 use paramaxis_core::{
-    BuildingModel, Document, Draft, Drawn, ElementId, Line2, Point2, Reference, Result,
+    BuildingModel, Document, Draft, Drawn, ElementId, Error, Line2, Point2, Reference, Result, Side,
 };
 
 use crate::annotate::straight_under;
@@ -17,6 +17,8 @@ pub enum DraftKind {
     Spot,
     Line,
     Region,
+    /// Between any two points.
+    Measure,
 }
 
 impl DraftKind {
@@ -27,8 +29,18 @@ impl DraftKind {
             Self::Spot => "Spot height",
             Self::Line => "Detail line",
             Self::Region => "Hatched region",
+            Self::Measure => "Measure",
         }
     }
+
+    /// Whether it can go on elevations and sections too.
+    pub fn is_flat(self) -> bool {
+        matches!(self, Self::Line | Self::Region | Self::Measure)
+    }
+}
+
+fn started_elsewhere() -> Error {
+    Error::InvalidValue("this was started on another view".into())
 }
 
 #[derive(Debug)]
@@ -43,6 +55,8 @@ pub struct DraftTool {
     override_next: Option<SnapOverride>,
     preview: Option<Drawn>,
     under: Option<Line2>,
+    /// The upright view it was started on, if not a plan.
+    side: Option<Side>,
 }
 
 impl DraftTool {
@@ -57,6 +71,7 @@ impl DraftTool {
             override_next: None,
             preview: None,
             under: None,
+            side: None,
         }
     }
 
@@ -68,6 +83,8 @@ impl DraftTool {
             (DraftKind::Radius, ..) if self.wall.is_none() => "Click a curved wall.",
             (DraftKind::Radius, ..) => "Click where to write it.",
             (DraftKind::Spot, ..) => "Click a place on a floor or the ground.",
+            (DraftKind::Measure, _, 1) => "Click the point to measure to.",
+            (DraftKind::Measure, _, 2..) => "Click where the dimension goes.",
             (_, _, 0) => "Click the first point.",
             (DraftKind::Line, ..) => "Click the next point, or press Enter to finish.",
             (DraftKind::Region, ..) => "Click the next corner, or press Enter to close it.",
@@ -116,6 +133,14 @@ impl DraftTool {
                 at,
             },
             DraftKind::Spot => Draft::Spot { at },
+            DraftKind::Measure => match self.points[..] {
+                [from, to] => Draft::Length { from, to, at },
+                [from] if Line2::new(from, at).length() >= 1.0 => Draft::Line {
+                    points: vec![from, at],
+                    dashed: false,
+                },
+                _ => return None,
+            },
             DraftKind::Region if points.len() > 2 => Draft::Region { outline: points },
             DraftKind::Line | DraftKind::Region if points.len() > 1 => Draft::Line {
                 points,
@@ -183,27 +208,77 @@ impl DraftTool {
                 self.wall = wall.filter(curved);
                 Ok(None)
             }
-            DraftKind::Line | DraftKind::Region => {
+            DraftKind::Line | DraftKind::Region | DraftKind::Measure => {
+                if self.side.is_some() && !self.points.is_empty() {
+                    return Err(started_elsewhere());
+                }
+                self.side = None;
                 let at = self.snap.map_or(pointer.at, |s| s.point);
-                let near = |p: &Point2| Line2::new(*p, at).length() <= pointer.reach;
-                let closes = self.points.len() > 2 && near(&self.points[0]);
-                if closes && self.kind == DraftKind::Region {
-                    return self.finish(doc, view);
-                }
-                let again = self
-                    .points
-                    .last()
-                    .is_some_and(|p| Line2::new(*p, at).length() < 1.0);
-                if !again {
-                    self.points.push(at);
-                }
-                Ok(None)
+                self.add(doc, view, at, pointer.reach)
             }
             _ => {
                 let at = self.snap.map_or(pointer.at, |s| s.point);
                 self.place(doc, view, at)
             }
         }
+    }
+
+    /// Takes another point of a line, a region or a measurement.
+    fn add(
+        &mut self,
+        doc: &mut Document,
+        view: ElementId,
+        at: Point2,
+        reach: f64,
+    ) -> Result<Option<ElementId>> {
+        if self.kind == DraftKind::Measure && self.points.len() == 2 {
+            return self.place(doc, view, at);
+        }
+        let near = |p: &Point2| Line2::new(*p, at).length() <= reach;
+        let closes = self.points.len() > 2 && near(&self.points[0]);
+        if closes && self.kind == DraftKind::Region {
+            return self.finish(doc, view);
+        }
+        let again = self.points.last();
+        if !again.is_some_and(|p| Line2::new(*p, at).length() < 1.0) {
+            self.points.push(at);
+        }
+        Ok(None)
+    }
+
+    /// The pointer has moved over an upright view, to a place across and up.
+    pub fn side_pointer(&mut self, side: Side, at: Point2) {
+        let here = self.points.is_empty() || self.side == Some(side);
+        self.preview = match here && self.kind.is_flat() {
+            true => self.draft(at).and_then(|d| d.plainly(100.0)),
+            false => None,
+        };
+    }
+
+    /// Where it is being drawn, if that is an upright view.
+    pub fn side(&self) -> Option<Side> {
+        self.side
+    }
+
+    pub fn side_click(
+        &mut self,
+        doc: &mut Document,
+        side: Side,
+        at: Point2,
+        reach: f64,
+    ) -> Result<Option<ElementId>> {
+        if !self.kind.is_flat() {
+            return Err(Error::InvalidValue("that can only go on a plan".into()));
+        }
+        if !self.points.is_empty() && self.side != Some(side) {
+            return Err(started_elsewhere());
+        }
+        self.side = Some(side);
+        // No plan has to do with it.
+        let none = doc.views()[0].0;
+        let made = self.add(doc, none, at, reach);
+        self.side_pointer(side, at);
+        made
     }
 
     fn place(
@@ -215,6 +290,13 @@ impl DraftTool {
         let Some(draft) = self.draft(at) else {
             return Ok(None);
         };
+        if let Some(side) = self.side {
+            let name = self.kind.name();
+            self.escape();
+            return doc
+                .transact(name, |t| t.create_draft_on(side, draft))
+                .map(Some);
+        }
         // Nothing is left behind that could not be shown.
         let model = (self.kind == DraftKind::Spot).then(|| BuildingModel::new(doc));
         if doc.drawn(view, &draft, model.as_ref()).is_none() {

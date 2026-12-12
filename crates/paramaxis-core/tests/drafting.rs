@@ -163,3 +163,51 @@ fn regions_are_hatched_inside_only() {
     let again = Document::from_file(&p.doc.to_file()).unwrap();
     assert!(again.same_contents(&p.doc));
 }
+
+#[test]
+fn elevations_and_sections_can_be_written_on() {
+    let mut p = project();
+    let section = p
+        .doc
+        .transact("Section", |t| {
+            t.create_section(line(0.0, 0.0, 9000.0, 0.0), 5000.0)
+        })
+        .unwrap();
+    let south = Side::Facing(Facing::South);
+    let cut = Side::Section(section);
+    let length = Draft::Length {
+        from: at(1000.0, 0.0),
+        to: at(1000.0, 2700.0),
+        at: at(400.0, 1000.0),
+    };
+    let text = Draft::Text {
+        at: at(0.0, 500.0),
+        text: "Brick".into(),
+    };
+    p.doc
+        .transact("Write", |t| {
+            t.create_draft_on(south, length)?;
+            t.create_draft_on(cut, text)
+        })
+        .unwrap();
+    let found = p.doc.drawn_on(south);
+    assert_eq!(found.len(), 1);
+    let (place, says) = found[0].2.label.clone().unwrap();
+    assert_eq!(says, "2700");
+    assert!(
+        (place.y - 1350.0).abs() < 1e-6 && place.x < 400.0,
+        "{place:?}"
+    );
+    assert_eq!(p.doc.drawn_on(Side::Facing(Facing::North)).len(), 0);
+    let model = BuildingModel::new(&p.doc);
+    assert!(p.doc.annotations(view(&p), &model).is_empty());
+    let again = Document::from_file(&p.doc.to_file()).unwrap();
+    assert_eq!(again.drawn_on(cut).len(), 1);
+    // What needs a plan is refused, and what is on a section goes with it.
+    let spot = Draft::Spot { at: at(0.0, 0.0) };
+    let refused = p.doc.transact("No", |t| t.create_draft_on(south, spot));
+    assert!(refused.is_err());
+    p.doc.transact("Delete", |t| t.delete(section)).unwrap();
+    assert_eq!(p.doc.drawn_on(cut).len(), 0);
+    assert_eq!(p.doc.drawn_on(south).len(), 1);
+}

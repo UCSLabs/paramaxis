@@ -1179,6 +1179,24 @@ impl App {
                 self.notice = None;
                 self.change("Move Level", |t| t.move_level(level, to));
             }
+            M::Drawing(at) => {
+                let side = self.elevations.get(&source).map(Elevation::side);
+                if let (Some(Tool::Draft(tool, _)), Some(side)) = (&mut self.tool, side) {
+                    tool.side_pointer(side, at);
+                }
+            }
+            M::Drew(at, reach) => {
+                self.notice = None;
+                let Some(side) = self.elevations.get(&source).map(Elevation::side) else {
+                    return Task::none();
+                };
+                let made = match &mut self.tool {
+                    Some(Tool::Draft(tool, _)) => tool.side_click(&mut self.doc, side, at, reach),
+                    Some(Tool::Note(tool)) => tool.side_click(&mut self.doc, side, at),
+                    _ => Ok(None),
+                };
+                self.marked(made);
+            }
             M::Pointer(z, reach) => {
                 if let Some(Tool::Level(tool)) = &mut self.tool {
                     tool.pointer(z, reach);
@@ -1647,13 +1665,13 @@ impl App {
                 self.run(Command::Select);
                 self.select(None);
                 self.tool = Some(Tool::Note(NoteTool::default()));
-                self.expect_plan();
+                self.expect_view(true);
             }
             Command::Draft(kind) => {
                 self.run(Command::Select);
                 self.select(None);
                 self.tool = Some(Tool::Draft(DraftTool::new(kind), None));
-                self.expect_plan();
+                self.expect_view(kind.is_flat());
             }
             Command::AllRooms => self.add_all_rooms(),
             Command::Slab(category) => {
@@ -2379,6 +2397,15 @@ impl App {
         if let Some(view) = self.doc.view_of(kind) {
             self.dock.open(Panel::Plan(view));
             self.sync_views();
+        }
+    }
+
+    /// Says so if nothing is open to draw on.
+    fn expect_view(&mut self, upright_will_do: bool) {
+        let open = self.dock.open_elevations();
+        let mut open = open.into_iter();
+        if !upright_will_do || !open.any(|s| self.dock.is_visible(Panel::Elevation(s))) {
+            self.expect_plan();
         }
     }
 
@@ -3762,6 +3789,7 @@ impl App {
                         draft("Angle", DraftKind::Angle),
                         draft("Radius", DraftKind::Radius),
                         draft("Spot height", DraftKind::Spot),
+                        draft("Measure", DraftKind::Measure),
                         draft("Detail line", DraftKind::Line),
                         draft("Hatched region", DraftKind::Region),
                     ]
@@ -3960,10 +3988,17 @@ impl App {
                         Some(Tool::Level(tool)) => Some(tool),
                         _ => None,
                     };
+                    let draws = match &self.tool {
+                        Some(Tool::Draft(tool, _)) if tool.kind.is_flat() => {
+                            Some(elevation::Draws::Draft(tool))
+                        }
+                        Some(Tool::Note(tool)) => Some(elevation::Draws::Note(tool)),
+                        _ => None,
+                    };
                     let picking = self.tool.is_none() || self.choosing;
                     let selected = &self.view.selected;
                     elevation
-                        .view(&self.view.scene, selected, level_tool, picking)
+                        .view(&self.view.scene, selected, level_tool, draws, picking)
                         .map(move |m| Message::Elevation(source, m))
                 }
                 None => space().into(),
@@ -5297,6 +5332,42 @@ mod tests {
         assert_eq!(ui.selected(), 1);
         ui.named(key::Named::Delete);
         assert!(of(&ui, Category::DetailLines).is_empty());
+    }
+
+    #[test]
+    fn elevations_are_measured_and_written_on() {
+        let mut ui = Ui::with(sample::floors(1).unwrap());
+        let source = Source::Facing(Facing::South);
+        let _ =
+            ui.0.update(Message::Browser(browser::Message::Open(Panel::Elevation(
+                source,
+            ))));
+        ui.choose("ANNOTATE");
+        ui.choose("Measure");
+        // Where a height in the elevation is on screen depends on the layout, so
+        // these go in as the view would send them.
+        let at = paramaxis_core::Point2::new;
+        let send = |ui: &mut Ui, message| drop(ui.0.update(Message::Elevation(source, message)));
+        for p in [at(0.0, 0.0), at(0.0, 3200.0), at(-800.0, 1000.0)] {
+            send(&mut ui, elevation::Message::Drawing(p));
+            send(&mut ui, elevation::Message::Drew(p, 50.0));
+        }
+        let side = paramaxis_core::Side::Facing(Facing::South);
+        let found = ui.0.doc.drawn_on(side);
+        assert_eq!(found.len(), 1, "{}", ui.0.status());
+        assert_eq!(found[0].2.label.as_ref().unwrap().1, "3200");
+        ui.choose("Text");
+        send(&mut ui, elevation::Message::Drew(at(2000.0, 1500.0), 50.0));
+        ui.type_keys("render");
+        ui.named(key::Named::Enter);
+        let found = ui.0.doc.drawn_on(side);
+        assert_eq!(found.len(), 2, "{}", ui.0.status());
+        ui.choose("Angle");
+        assert!(matches!(ui.0.tool, Some(Tool::Draft(..))));
+        ui.named(key::Named::Escape);
+        // A click in the middle of the view picks something without trouble.
+        let here = ui.centre_of("ANNOTATE");
+        ui.click(Point::new(here.x, 500.0));
     }
 
     #[test]

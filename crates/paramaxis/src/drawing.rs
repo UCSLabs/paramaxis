@@ -4,7 +4,7 @@
 use glam::Vec3;
 use iced::Color;
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, Facing, Line2, Placed, Point2, ScheduleRow,
+    BuildingModel, Category, Document, ElementId, Facing, Line2, Placed, Point2, ScheduleRow, Side,
     Viewport,
 };
 use paramaxis_tools::{Plane, cut_faces, depths, extent};
@@ -331,6 +331,14 @@ fn elevation(
         drawing.circle(bubble, 4.0, MEDIUM, INK);
         let name = doc.name(id).unwrap_or_default();
         drawing.text(bubble, TEXT, name, INK, Align::Centre);
+    }
+    let side = match source {
+        Source::Facing(facing) => Side::Facing(facing),
+        Source::Section(id) => Side::Section(id),
+    };
+    for (_, category, drawn) in doc.drawn_on(side) {
+        drawing.layer = category.name();
+        crate::plan::Mark::Drawn(category, drawn).add_to(&mut drawing, scale, INK);
     }
     drawing
 }

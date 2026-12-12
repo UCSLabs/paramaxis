@@ -123,6 +123,11 @@ fn everything() -> (Project, ElementId) {
             });
             t.create_dimension(plan, ends.to_vec(), corner(0.0, 100.0))?;
             t.create_tag(plan, wall, corner(0.0, 200.0), true)?;
+            let note = Draft::Text {
+                at: corner(0.1 + 0.2, 0.0),
+                text: "Upright".into(),
+            };
+            t.create_draft_on(Side::Facing(Facing::West), note)?;
             for draft in [
                 Draft::Spot {
                     at: corner(0.1 + 0.2, 0.0),
@@ -667,12 +672,19 @@ fn files_saved_by_format_28_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_29_still_open() {
+    let doc = Document::from_file(include_str!("data/format-29.paramaxis")).unwrap();
+    assert_eq!(doc.levels().len(), 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_29_still_open() {
-    assert_eq!(FORMAT_VERSION, 29);
-    let text = include_str!("data/format-29.paramaxis");
+fn files_saved_by_format_30_still_open() {
+    assert_eq!(FORMAT_VERSION, 30);
+    let text = include_str!("data/format-30.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

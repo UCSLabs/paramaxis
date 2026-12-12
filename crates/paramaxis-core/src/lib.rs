@@ -54,7 +54,7 @@ pub use category::{Category, CategoryKind, Color, ObjectStyle};
 pub use check::{Clash, Fault};
 pub use cut::ShaftShape;
 pub use document::{DeletionImpact, Document};
-pub use drafting::{Draft, Drawn};
+pub use drafting::{Draft, Drawn, Side};
 pub use error::{Error, Result};
 pub use family::{ComponentShape, Prism, Solid, SolidShape};
 pub use file::FORMAT_VERSION;

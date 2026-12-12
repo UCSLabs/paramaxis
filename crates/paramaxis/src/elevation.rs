@@ -8,15 +8,16 @@ use glam::{Vec2, Vec3};
 use iced::widget::canvas::{self, Frame, Path};
 use iced::widget::{shader, stack};
 use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
-use paramaxis_core::{BuildingModel, Document, ElementId, Point2};
+use paramaxis_core::{BuildingModel, Category, Document, Drawn, ElementId, Line2, Point2, Side};
 use paramaxis_tools::{
-    CutFace, Facing, LevelTool, Plane, cut_faces, depths, extent, round_elevation,
+    CutFace, DraftTool, Facing, LevelTool, NoteTool, Plane, cut_faces, depths, extent,
+    round_elevation,
 };
 use paramaxis_view::{FlatView, Projection, Scene};
 
 use crate::menu::Drag;
 use crate::plan::{
-    ACCENT, CUT_FILL, Choice, FAINT, INK, REACH, SHEET, Transform, dashed, label, stroke,
+    ACCENT, CUT_FILL, Choice, FAINT, INK, Mark, REACH, SHEET, Transform, dashed, label, stroke,
 };
 use crate::viewport;
 
@@ -48,6 +49,9 @@ pub enum Message {
     /// The pointer's elevation, and how far 10 pixels is.
     Pointer(f64, f64),
     Clicked(f64, f64),
+    /// The same while drawing, with a place across and up.
+    Drawing(Point2),
+    Drew(Point2, f64),
     /// A right click on something, and where in the window.
     Menu(Option<ElementId>, Point),
 }
@@ -72,6 +76,16 @@ pub struct Elevation {
     levels: Vec<Datum>,
     grids: Vec<Datum>,
     view: Option<Transform>,
+    /// What is drawn on it.
+    marks: Vec<(ElementId, Mark)>,
+    /// Places that drawing snaps to, across and up.
+    corners: Vec<Point2>,
+}
+
+/// What drawing on it would do.
+pub enum Draws<'a> {
+    Draft(&'a DraftTool),
+    Note(&'a NoteTool),
 }
 
 impl Elevation {
@@ -87,6 +101,8 @@ impl Elevation {
             levels: vec![],
             grids: vec![],
             view: None,
+            marks: vec![],
+            corners: vec![],
         };
         elevation.refresh(doc, model).then_some(elevation)
     }
@@ -132,7 +148,55 @@ impl Elevation {
             })
         });
         self.grids = grids.collect();
+        let marks = doc.drawn_on(self.side()).into_iter();
+        let marks = marks.map(|(id, category, drawn)| (id, Mark::Drawn(category, drawn)));
+        self.marks = marks.collect();
+        self.corners = self
+            .faces
+            .iter()
+            .flat_map(|f| &f.outline)
+            .map(|(x, z)| Point2::new(*x, *z))
+            .collect();
+        let edges = model.walls().values().flat_map(|w| {
+            let g = &w.geometry;
+            let ends = [g.exterior_face, g.interior_face].map(|f| [f.start, f.end]);
+            let heights = [g.base_elevation, g.top_elevation];
+            let ends: Vec<_> = ends.into_iter().flatten().map(|p| (p, heights)).collect();
+            let openings = w.openings().iter().flat_map(|o| {
+                let sides = [o.from, o.to].map(|x| g.centerline.at(x));
+                sides.map(|p| (p, [o.bottom, o.top]))
+            });
+            ends.into_iter().chain(openings).collect::<Vec<_>>()
+        });
+        let edges = edges.flat_map(|(p, heights)| {
+            let x = self.plane.across(p);
+            heights.map(|z| Point2::new(x, z))
+        });
+        let edges: Vec<_> = edges.collect();
+        self.corners.extend(edges);
         true
+    }
+
+    pub fn side(&self) -> Side {
+        match self.source {
+            Source::Facing(facing) => Side::Facing(facing),
+            Source::Section(id) => Side::Section(id),
+        }
+    }
+
+    /// The nearest corner to a place, or else the level or grid it is on.
+    fn snapped(&self, at: Point2, reach: f64) -> Point2 {
+        let gap = |p: &Point2| Line2::new(*p, at).length();
+        let corner = self.corners.iter().min_by(|a, b| gap(a).total_cmp(&gap(b)));
+        if let Some(corner) = corner.filter(|p| gap(p) <= reach) {
+            return *corner;
+        }
+        let onto = |data: &[Datum], v: f64| {
+            let near = data.iter().map(|d| d.at).filter(|d| (d - v).abs() <= reach);
+            near.min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
+                .unwrap_or(v)
+        };
+        Point2::new(onto(&self.grids, at.x), onto(&self.levels, at.y))
     }
 
     pub fn set_view(&mut self, view: Option<Transform>) {
@@ -172,6 +236,7 @@ impl Elevation {
         scene: &'a Arc<Scene>,
         selected: &'a Arc<BTreeSet<ElementId>>,
         tool: Option<&'a LevelTool>,
+        draws: Option<Draws<'a>>,
         picking: bool,
     ) -> Element<'a, Message> {
         let model = shader(Model {
@@ -184,6 +249,7 @@ impl Elevation {
             scene,
             selected,
             tool,
+            draws,
             picking,
         });
         stack![
@@ -222,6 +288,7 @@ struct Overlay<'a> {
     scene: &'a Arc<Scene>,
     selected: &'a Arc<BTreeSet<ElementId>>,
     tool: Option<&'a LevelTool>,
+    draws: Option<Draws<'a>>,
     /// Whether a click selects. Other tools have no use for this view.
     picking: bool,
 }
@@ -247,7 +314,13 @@ impl Overlay<'_> {
 
     fn pick(&self, at: Point, size: Size) -> Option<ElementId> {
         let view = self.elevation.transform(size);
-        let across = view.to_model(at, size).x;
+        let here = view.to_model(at, size);
+        let across = here.x;
+        let reach = f64::from(REACH) / 2.0 * view.scale();
+        let mut marks = self.elevation.marks.iter().rev();
+        if let Some((id, _)) = marks.find(|(_, m)| m.is_at(here, 250.0, reach)) {
+            return Some(*id);
+        }
         let crop = self.elevation.crop;
         if crop.is_some_and(|(a, b)| across < a || across > b) {
             return None;
@@ -299,6 +372,10 @@ impl canvas::Program<Message> for Overlay<'_> {
                     let z = view.to_model(at, size).y;
                     return publish(Message::Clicked(z, reach)).map(canvas::Action::and_capture);
                 }
+                if self.draws.is_some() {
+                    let at = self.elevation.snapped(view.to_model(at, size), reach);
+                    return publish(Message::Drew(at, reach)).map(canvas::Action::and_capture);
+                }
                 if !self.picking {
                     return None;
                 }
@@ -342,6 +419,10 @@ impl canvas::Program<Message> for Overlay<'_> {
                     let at = cursor.position_from(bounds.position())?;
                     *moved |= start.distance(at) > DRAG_THRESHOLD;
                     return Some(canvas::Action::request_redraw());
+                }
+                if self.draws.is_some() {
+                    let at = self.elevation.snapped(view.to_model(inside?, size), reach);
+                    return publish(Message::Drawing(at));
                 }
                 self.tool?;
                 publish(Message::Pointer(view.to_model(inside?, size).y, reach))
@@ -422,6 +503,34 @@ impl canvas::Program<Message> for Overlay<'_> {
                 }
             }
         }
+        for (id, mark) in &self.elevation.marks {
+            let chosen = self.selected.contains(id);
+            let color = if chosen { ACCENT } else { INK };
+            mark.draw(&mut frame, view, 100, color);
+        }
+        let side = Some(self.elevation.side());
+        match &self.draws {
+            Some(Draws::Draft(tool)) if tool.side().is_none() || tool.side() == side => {
+                if let Some(drawn) = tool.preview().filter(|_| tool.side().is_some()) {
+                    let mark = Mark::Drawn(Category::DetailLines, drawn.clone());
+                    mark.draw(&mut frame, view, 100, ACCENT);
+                }
+            }
+            Some(Draws::Note(tool)) if tool.side() == side => {
+                if let Some((at, text)) = tool.writing() {
+                    let label = Some((at, format!("{text}|")));
+                    let mark = Mark::Drawn(
+                        Category::TextNotes,
+                        Drawn {
+                            lines: vec![],
+                            label,
+                        },
+                    );
+                    mark.draw(&mut frame, view, 100, ACCENT);
+                }
+            }
+            _ => {}
+        }
         if let Some(tool) = self.tool
             && let Some(at) = tool.at()
         {
@@ -446,7 +555,7 @@ impl canvas::Program<Message> for Overlay<'_> {
         };
         if state.pan.is_some() {
             mouse::Interaction::Grabbing
-        } else if self.tool.is_some() {
+        } else if self.tool.is_some() || self.draws.is_some() {
             mouse::Interaction::Crosshair
         } else if self.picking && self.level_under(at, bounds.size()).is_some() {
             mouse::Interaction::ResizingVertically

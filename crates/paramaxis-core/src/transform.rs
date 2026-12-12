@@ -263,8 +263,11 @@ impl Transaction<'_> {
                 check_points(&[*at])?;
             }
             Shape::Drafting(drafting) => {
+                if drafting.side.is_some() {
+                    return Err(wrong_kind(id, "element that can move in plan"));
+                }
                 drafting.kind.transform(transform);
-                check_points(drafting.kind.points())?;
+                check_points(&drafting.kind.points())?;
             }
             Shape::Separator(separator) => {
                 separator.line = transform.apply_line(separator.line);
