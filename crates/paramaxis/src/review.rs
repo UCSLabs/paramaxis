@@ -9,7 +9,7 @@ use iced::widget::{
 use iced::{Center, Element, Fill, Theme};
 use paramaxis_core::{
     Analysis, Branches, Category, Clash, Climate, Document, ElementId, Fault, Grade, Joints,
-    LoadDirection, LoadKind, RoomLoad, SteelRules, Unsound,
+    LoadDirection, LoadKind, RoomLoad, Side, SteelRules, Unsound,
 };
 
 const TEXT_SIZE: f32 = 12.0;
@@ -25,6 +25,8 @@ pub enum Page {
     Loads,
     /// Loads on the structure, and what they do.
     Frame,
+    /// What elevations, sections and the 3D view show.
+    Shown,
     /// Linked projects, and copies that no longer match them.
     Links,
     Worksets,
@@ -44,6 +46,8 @@ pub struct Review {
     pub clashes: Option<Vec<Clash>>,
     pub faults: Vec<Fault>,
     pub flows: Vec<Branches>,
+    /// The view whose categories are being chosen. `None` is the 3D view.
+    pub shown: Option<Side>,
     /// What is typed for the climate, in the order of [`FIELDS`].
     pub climate: Vec<String>,
     pub loads: Vec<RoomLoad>,
@@ -68,6 +72,11 @@ pub enum Message {
     WorkOutLoads,
     Frame(FrameMessage),
     ExportFrame,
+    /// Chooses which view to set up.
+    Choose(Option<Side>),
+    ShowCategory(Category, bool),
+    /// Gives every upright view what the chosen one has.
+    SameEverywhere,
     /// Asks for a project to link.
     Link,
     Linked(Option<std::path::PathBuf>),
@@ -604,6 +613,31 @@ fn steel_text(
     Some(format!("{:.0}% {by}", share * 100.0))
 }
 
+/// An upright view, or the 3D view, by name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UprightView(pub Option<Side>, String);
+
+impl std::fmt::Display for UprightView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+pub fn uprights(doc: &Document) -> Vec<UprightView> {
+    let sides = paramaxis_core::Facing::ALL.into_iter();
+    let sides =
+        sides.map(|f| UprightView(Some(Side::Facing(f)), format!("{} elevation", f.name())));
+    let sections = doc.sections().into_iter().map(|id| {
+        let name = doc.name(id).unwrap_or_default().to_string();
+        UprightView(Some(Side::Section(id)), name)
+    });
+    let model = UprightView(None, "3D view".into());
+    std::iter::once(model)
+        .chain(sides)
+        .chain(sections)
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Named(ElementId, String);
 
@@ -756,6 +790,7 @@ impl Review {
             clashes: None,
             faults: vec![],
             flows: vec![],
+            shown: None,
             climate: FIELDS
                 .iter()
                 .map(|(_, f)| f(&mut Climate::default()).to_string())
@@ -779,6 +814,7 @@ impl Review {
             Page::Loads => self.loads(doc),
             Page::Frame => self.frame(doc, selected),
             Page::Links => links(doc),
+            Page::Shown => self.shown(doc),
             Page::Worksets => self.worksets(doc, selected),
             Page::Bearings => self.bearings(),
             Page::Backups => self.backups(),
@@ -1274,6 +1310,56 @@ impl Review {
             text(summary).size(TEXT_SIZE),
             scrollable(column(rows).spacing(4).padding([0, 14])).height(Fill),
             faint("One opens on its own, apart from the shared project, which is left as it is."),
+            row![space().width(Fill), action("Done", Some(Message::Close))],
+        ]
+        .spacing(10)
+        .into()
+    }
+
+    fn shown<'a>(&'a self, doc: &'a Document) -> Element<'a, Message> {
+        let views = uprights(doc);
+        let current = views.iter().find(|v| v.0 == self.shown).cloned();
+        let picker = pick_list(views, current, |v| Message::Choose(v.0))
+            .text_size(TEXT_SIZE)
+            .padding([4, 8])
+            .width(260);
+        let hidden = doc.hidden_on(self.shown);
+        let solid = |c: &Category| {
+            let usual = c.kind() == paramaxis_core::CategoryKind::Model || *c == Category::Links;
+            let flat = matches!(
+                c,
+                Category::Rooms
+                    | Category::Areas
+                    | Category::RoomSeparation
+                    | Category::AreaBoundaries
+                    | Category::PropertyLines
+                    | Category::Shafts
+                    | Category::WallOpenings
+            );
+            usual && !flat
+        };
+        let mut used = doc.categories_used();
+        // Even if nothing is left of them, so that they can be shown again.
+        used.extend(&hidden);
+        let rows = used.into_iter().filter(solid).map(move |c| {
+            checkbox(!hidden.contains(&c))
+                .label(c.name())
+                .size(14)
+                .text_size(TEXT_SIZE)
+                .on_toggle(move |on| Message::ShowCategory(c, on))
+                .into()
+        });
+        column![
+            text("What Views Show").size(16),
+            row![
+                picker,
+                space().width(Fill),
+                action("Same in every view here", Some(Message::SameEverywhere)),
+            ]
+            .align_y(Center),
+            faint("For elevations, sections and 3D. Plans have their own, under Visibility."),
+            rule::horizontal(1),
+            scrollable(column(rows).spacing(6).width(Fill)).height(Fill),
             row![space().width(Fill), action("Done", Some(Message::Close))],
         ]
         .spacing(10)

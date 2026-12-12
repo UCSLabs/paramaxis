@@ -359,6 +359,10 @@ pub struct App {
     pub model: BuildingModel,
     pub plans: BTreeMap<ElementId, Plan>,
     elevations: BTreeMap<Source, Elevation>,
+    /// The whole building in 3D, whatever the 3D view leaves out.
+    scene: Arc<Scene>,
+    /// The building as open views that leave something out show it.
+    partial: BTreeMap<Source, (BuildingModel, Arc<Scene>)>,
     pub schedules: BTreeMap<ElementId, Schedule>,
     sheets: BTreeMap<ElementId, SheetView>,
     families: BTreeMap<ElementId, FamilyEditor>,
@@ -456,6 +460,8 @@ impl App {
         let plan = doc.view_of(ViewKind::FloorPlan { level });
         let plan = plan.expect("every level has a plan");
         let mut app = Self {
+            scene: scene.clone(),
+            partial: BTreeMap::new(),
             view: View {
                 key: 0,
                 camera: Camera::fit(scene.centre(), scene.radius()),
@@ -512,6 +518,7 @@ impl App {
             doc,
         };
         app.sync_views();
+        app.refresh_partial();
         app
     }
 
@@ -764,7 +771,7 @@ impl App {
         for id in open {
             let sheet = self.sheets.entry(id).or_insert_with(|| SheetView::new(id));
             if sheet.stale && self.dock.is_visible(Panel::Sheet(id)) {
-                sheet.refresh(&self.doc, &self.model, &self.view.scene);
+                sheet.refresh(&self.doc, &self.model, &self.scene);
             }
         }
         let open = self.dock.open_plans();
@@ -785,8 +792,12 @@ impl App {
         let open = self.dock.open_elevations();
         self.elevations.retain(|source, _| open.contains(source));
         for source in open {
+            if !self.elevations.contains_key(&source) {
+                self.hide_on(source);
+            }
+            let model = self.partial.get(&source).map_or(&self.model, |(m, _)| m);
             if !self.elevations.contains_key(&source)
-                && let Some(view) = Elevation::new(&self.doc, &self.model, source)
+                && let Some(view) = Elevation::new(&self.doc, model, source)
             {
                 self.elevations.insert(source, view);
             }
@@ -1053,16 +1064,16 @@ impl App {
                 } else {
                     format!("{} {}", sheet.number, sheet.name)
                 };
-                let bytes = sheet::pdf(&self.doc, &self.model, &self.view.scene, &ids);
+                let bytes = sheet::pdf(&self.doc, &self.model, &self.scene, &ids);
                 return sheet::save(name, "PDF", "pdf", bytes).map(Message::Exported);
             }
             M::Cad(format) => {
                 let name = format!("{} {}", sheet.number, sheet.name);
-                let drawing = sheet::drawing(&self.doc, &self.model, &self.view.scene, id);
+                let drawing = sheet::drawing(&self.doc, &self.model, &self.scene, id);
                 return exchange::save_cad(name, &drawing, 1.0, format).map(Message::Exported);
             }
             M::Print => {
-                let bytes = sheet::pdf(&self.doc, &self.model, &self.view.scene, &[id]);
+                let bytes = sheet::pdf(&self.doc, &self.model, &self.scene, &[id]);
                 match sheet::print(&sheet.number, &bytes) {
                     Ok(()) => self.notice = Some("Opened as a PDF. Print it from there.".into()),
                     Err(problem) => self.notice = Some(format!("Not printed: {problem}")),
@@ -1819,7 +1830,11 @@ impl App {
                 self.set_selection(left.collect());
             }
             Command::Visibility => {
-                if let Some(view) = self.active_plan() {
+                let plan = self.active_plan();
+                if plan.is_none() {
+                    self.open_review(review::Page::Shown);
+                }
+                if let Some(view) = plan {
                     let target = self.doc.template_of(view).unwrap_or(view);
                     self.visibility = Some(Visibility::new(target));
                 }
@@ -2973,9 +2988,9 @@ impl App {
             }
         }
         if !touched.is_empty() {
-            let scene = self.view.scene.updated(&self.model, &touched);
-            self.view.scene = Arc::new(scene);
+            self.scene = Arc::new(self.scene.updated(&self.model, &touched));
         }
+        self.refresh_partial();
         if self.auto_fit {
             self.fit_scene();
         }
@@ -2990,7 +3005,11 @@ impl App {
             self.editing_group = None;
         }
         let (doc, model) = (&self.doc, &self.model);
-        self.elevations.retain(|_, e| e.refresh(doc, model));
+        let partial = &self.partial;
+        self.elevations.retain(|source, e| {
+            let model = partial.get(source).map_or(model, |(m, _)| m);
+            e.refresh(doc, model)
+        });
         for family in self.families.values_mut() {
             family.refresh(&self.doc);
         }
@@ -3391,10 +3410,36 @@ impl App {
         }
     }
 
+    /// Works out again what every view that leaves something out shows.
+    fn refresh_partial(&mut self) {
+        let hidden = self.doc.hidden_on(None);
+        self.view.scene = match hidden.is_empty() {
+            true => self.scene.clone(),
+            false => {
+                let (model, gone) = self.model.hiding(&self.doc, &hidden);
+                Arc::new(self.scene.updated(&model, &gone))
+            }
+        };
+        self.partial.clear();
+        for source in self.dock.open_elevations() {
+            self.hide_on(source);
+        }
+    }
+
+    fn hide_on(&mut self, source: Source) {
+        let hidden = self.doc.hidden_on(Some(source.side()));
+        if !hidden.is_empty() {
+            let (model, gone) = self.model.hiding(&self.doc, &hidden);
+            let scene = Arc::new(self.scene.updated(&model, &gone));
+            self.partial.insert(source, (model, scene));
+        }
+    }
+
     fn fit_scene(&mut self) {
         // Far from the origin, positions lose precision, so start from a nearer one.
         if self.view.scene.centre().length() > 1000.0 {
-            self.view.scene = Arc::new(Scene::new(&self.model));
+            self.scene = Arc::new(Scene::new(&self.model));
+            self.refresh_partial();
         }
         let scene = &self.view.scene;
         self.view.camera = Camera::fit(scene.centre(), scene.radius());
@@ -3725,6 +3770,7 @@ impl App {
                     .text_size(12)
                     .padding([4, 8]);
                     vec![
+                        run("What views show…", Command::Review(review::Page::Shown)),
                         run("Phases…", Command::Manage(manage::Page::Phases)),
                         on_selection("Demolish", Command::Demolish),
                         run("Design options…", Command::Manage(manage::Page::Options)),
@@ -4003,7 +4049,13 @@ impl App {
                     let picking = self.tool.is_none() || self.choosing;
                     let selected = &self.view.selected;
                     elevation
-                        .view(&self.view.scene, selected, level_tool, draws, picking)
+                        .view(
+                            self.partial.get(&source).map_or(&self.scene, |(_, s)| s),
+                            selected,
+                            level_tool,
+                            draws,
+                            picking,
+                        )
                         .map(move |m| Message::Elevation(source, m))
                 }
                 None => space().into(),
@@ -5411,6 +5463,38 @@ mod tests {
             "{}",
             ui.0.status()
         );
+    }
+
+    #[test]
+    fn upright_views_can_leave_things_out() {
+        let mut ui = Ui::with(sample::floors(1).unwrap());
+        let source = Source::Facing(Facing::South);
+        let _ =
+            ui.0.update(Message::Browser(browser::Message::Open(Panel::Elevation(
+                source,
+            ))));
+        let all = ui.0.view.scene.len();
+        let camera = ui.0.view.camera;
+        ui.choose("MANAGE");
+        ui.choose("What views show…");
+        ui.choose("Walls");
+        assert!(ui.0.view.scene.is_empty(), "{}", ui.0.status());
+        assert!(!ui.0.model.walls().is_empty(), "they are only hidden");
+        assert!(ui.0.partial.is_empty(), "the elevation still has them");
+        ui.choose("Same in every view here");
+        assert!(ui.0.partial[&source].1.is_empty());
+        // New walls stay out of sight too, and all come back in place.
+        let id = ui.0.doc.levels()[0];
+        ui.0.change("Delete", |t| t.delete(id));
+        let _ = ui.0.update(Message::History(history::Message::Undo(1)));
+        assert!(ui.0.view.scene.is_empty());
+        ui.choose("Walls");
+        assert_eq!(ui.0.view.scene.len(), all);
+        assert_eq!(ui.0.view.scene.centre(), ui.0.scene.centre());
+        assert_eq!(format!("{:?}", ui.0.view.camera), format!("{camera:?}"));
+        let again = Document::from_file(&ui.0.doc.to_file()).unwrap();
+        let side = Some(source.side());
+        assert!(again.hidden_on(side).contains(&Category::Walls));
     }
 
     #[test]

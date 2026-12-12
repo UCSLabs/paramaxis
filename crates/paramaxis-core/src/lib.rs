@@ -43,6 +43,7 @@ mod steel;
 mod structure;
 mod transaction;
 mod transform;
+mod upright;
 mod view;
 mod wall;
 
@@ -89,6 +90,7 @@ pub use steel::{Grade, SteelRules, SteelUse};
 pub use structure::{ConnectionKind, Justification, Profile, StructuralType, Stuff};
 pub use transaction::{OpeningPlacement, Transaction};
 pub use transform::Transform;
+pub use upright::Upright;
 pub use view::{FilterUse, Graphics, Look, ViewFilter, ViewSettings, ViewTemplate};
 pub use wall::{
     Layer, LayerFunction, LocationLine, TopConstraint, WallExtent, WallGeometry, WallPlacement,

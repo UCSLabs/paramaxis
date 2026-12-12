@@ -360,7 +360,11 @@ impl Document {
     pub(crate) fn is_for_analysis(&self, id: ElementId) -> bool {
         matches!(
             self.record(id),
-            Ok(Record::LoadCase(_) | Record::Combination(_) | Record::Load(_) | Record::Monitor(_))
+            Ok(Record::LoadCase(_)
+                | Record::Combination(_)
+                | Record::Load(_)
+                | Record::Monitor(_)
+                | Record::Upright(_))
         )
     }
 

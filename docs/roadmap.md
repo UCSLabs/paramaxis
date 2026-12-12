@@ -51,11 +51,11 @@ tested and committed before the next begins. Section numbers refer to the spec.
 40. Measuring, text, lines and hatching on elevations and sections (9.7)
 42. Steel member checks to EN 1993-1-1 with the UK annex (9.8)
 43. Keynotes, revision clouds and tables, and north arrows (9.7)
+44. Categories hidden in elevations, sections and 3D (9.11)
 
 ## Next
 
 41. Slanted walls and tapering masses (9.1, 9.9)
-44. Settings for what elevations, sections and 3D views show (9.11)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -91,8 +91,8 @@ Cloud features are excluded, as in the spec (21).
   not tied to them. There are no guide grids, cropping or
   matchlines. Print opens a PDF to print from rather than a print dialog. Text in
   PDFs is Helvetica, with no letters beyond western European ones.
-- View settings, filters and templates are for plans only, not elevations, sections
-  or 3D. They change colours and fading but not line weights, patterns or detail
+- Elevations, sections and the one 3D view can hide whole categories, on sheets too, but
+  single elements, colours, filters and templates are for plans only. They change colours and fading but not line weights, patterns or detail
   level, and there are no crop regions or underlays.
 - Dimensions that follow walls, angles, radii, spot heights and tags are for plans only.
   Elevations and sections take measurements between two points, text, lines and regions,

@@ -758,7 +758,7 @@ impl Document {
             Record::Workset(workset) => Ok(&workset.name),
             Record::LoadCase(case) => Ok(&case.name),
             Record::Combination(combination) => Ok(&combination.name),
-            Record::Circuit(_) | Record::Load(_) | Record::Monitor(_) => {
+            Record::Circuit(_) | Record::Load(_) | Record::Monitor(_) | Record::Upright(_) => {
                 Err(wrong_kind(id, "named element"))
             }
             Record::Style(_) | Record::Project(_) => Err(wrong_kind(id, "named element")),
@@ -2186,6 +2186,7 @@ impl Document {
             | Record::LoadCase(_)
             | Record::Load(_)
             | Record::Monitor(_)
+            | Record::Upright(_)
             | Record::Project(_) => {}
         }
         Ok(record)
@@ -2424,6 +2425,7 @@ impl Record {
             }
             Self::DesignOption(option) => ids.contains(&option.set),
             Self::Circuit(circuit) => ids.contains(&circuit.panel),
+            Self::Upright(u) => u.section().is_some_and(|id| ids.contains(&id)),
             Self::Monitor(m) => ids.contains(&m.link) || ids.contains(&m.copy),
             Self::Load(load) => ids.contains(&load.member) || ids.contains(&load.case),
             Self::Group(group) => ids.contains(&group.kind) || ids.contains(&group.level),

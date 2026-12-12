@@ -32,6 +32,13 @@ pub enum Source {
 }
 
 impl Source {
+    pub fn side(self) -> Side {
+        match self {
+            Self::Facing(facing) => Side::Facing(facing),
+            Self::Section(id) => Side::Section(id),
+        }
+    }
+
     /// A number that no other view of the model has. The 3D view is 0.
     fn key(self) -> u64 {
         match self {
@@ -178,10 +185,7 @@ impl Elevation {
     }
 
     pub fn side(&self) -> Side {
-        match self.source {
-            Source::Facing(facing) => Side::Facing(facing),
-            Source::Section(id) => Side::Section(id),
-        }
+        self.source.side()
     }
 
     /// The nearest corner to a place, or else the level or grid it is on.

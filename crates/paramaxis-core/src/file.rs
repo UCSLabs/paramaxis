@@ -30,8 +30,9 @@ use crate::{
 /// loads on the structure, 24 linked projects, 25
 /// pins, 26 calculated columns and highlights, 27 drafting, 28 borrowed
 /// elements, 29 spiral stairs,
-/// 30 drafting on elevations, and 31 keynotes and revisions. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 31;
+/// 30 drafting on elevations, 31 keynotes and revisions, and
+/// 32 what upright views hide. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 32;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -554,6 +555,10 @@ impl Document {
                 }
                 Record::Load(load) => self.check_load(load)?,
                 Record::Monitor(monitor) => self.check_monitor(monitor)?,
+                Record::Upright(upright) => {
+                    self.check_upright(upright)?;
+                    unique("upright view".into(), &format!("{:?}", upright.on))?;
+                }
                 Record::Circuit(circuit) => self.check_circuit(id, circuit)?,
                 Record::Assembly(assembly) => {
                     assembly.check()?;

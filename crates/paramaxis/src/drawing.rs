@@ -207,6 +207,19 @@ pub fn width_of(text: &str, height: f64) -> f64 {
 /// Draws whatever a viewport looks at, on paper but not yet in place on it.
 pub fn of(doc: &Document, model: &BuildingModel, scene: &Scene, viewport: &Viewport) -> Drawing {
     let scale = f64::from(viewport.scale);
+    let side = match viewport.view {
+        Placed::Elevation(facing) => Some(Some(Side::Facing(facing))),
+        Placed::Section(id) => Some(Some(Side::Section(id))),
+        Placed::Model => Some(None),
+        _ => None,
+    };
+    let hidden = side.map(|s| doc.hidden_on(s)).unwrap_or_default();
+    let without = (!hidden.is_empty()).then(|| {
+        let (model, gone) = model.hiding(doc, &hidden);
+        let scene = scene.updated(&model, &gone);
+        (model, scene)
+    });
+    let (model, scene) = without.as_ref().map_or((model, scene), |(m, s)| (m, s));
     match viewport.view {
         Placed::Plan(view) => {
             // As it is in the phase that the plan shows.

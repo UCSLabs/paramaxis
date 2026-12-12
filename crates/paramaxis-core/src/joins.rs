@@ -1324,6 +1324,32 @@ impl BuildingModel {
         }
     }
 
+    /// Takes out whatever is to be hidden, noting what that was.
+    pub(crate) fn leave_out(
+        &mut self,
+        hides: &dyn Fn(&ElementId) -> bool,
+        gone: &mut BTreeSet<ElementId>,
+    ) {
+        let mut keep = |id: &ElementId| {
+            let hidden = hides(id);
+            if hidden {
+                gone.insert(*id);
+            }
+            !hidden
+        };
+        self.shapes.retain(|id, _| keep(id));
+        self.slabs.retain(|id, _| keep(id));
+        self.components.retain(|id, _| keep(id));
+        for (id, wall) in &mut self.shapes {
+            for opening in wall.openings.iter_mut().filter(|o| hides(&o.id)) {
+                // The hole stays, with nothing in it.
+                if opening.design.take().is_some() {
+                    gone.insert(*id);
+                }
+            }
+        }
+    }
+
     /// How much of some ground was dug out, in cubic millimetres.
     pub fn dug_from(&self, terrain: ElementId) -> f64 {
         self.dug.get(&terrain).copied().unwrap_or_default()

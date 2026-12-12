@@ -196,6 +196,24 @@ impl App {
                 let drifts = t.drifts();
                 drifts.iter().try_for_each(|d| t.accept_drift(d.monitor))
             }),
+            Message::Choose(view) => self.review.shown = view,
+            Message::ShowCategory(category, on) => {
+                let view = self.review.shown;
+                let mut hidden = self.doc.hidden_on(view);
+                match on {
+                    true => hidden.remove(&category),
+                    false => hidden.insert(category),
+                };
+                self.change("Visibility", |t| t.set_hidden_on(view, hidden));
+            }
+            Message::SameEverywhere => {
+                let hidden = self.doc.hidden_on(self.review.shown);
+                let views = review::uprights(&self.doc);
+                self.change("Visibility", |t| {
+                    let mut views = views.iter();
+                    views.try_for_each(|v| t.set_hidden_on(v.0, hidden.clone()))
+                });
+            }
             Message::WorkOutLoads => self.work_out_loads(),
             Message::Frame(message) => self.update_frame(message),
             Message::ExportFrame => {
@@ -335,7 +353,7 @@ impl App {
             Page::Flows => self.review.flows = self.doc.flows(&self.model),
             Page::Loads => self.work_out_loads(),
             Page::Frame => self.review.frame.analysis = None,
-            Page::Links => {}
+            Page::Links | Page::Shown => {}
             // What was found may not be there any more.
             Page::Clashes => self.review.clashes = None,
             Page::Panels | Page::Worksets | Page::Bearings | Page::Backups => {}
