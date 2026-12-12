@@ -37,6 +37,22 @@ impl Line2 {
         (self.end.x - self.start.x).hypot(self.end.y - self.start.y)
     }
 
+    /// The point a distance along the line from its start.
+    pub fn at(self, distance: f64) -> Point2 {
+        let part = distance / self.length();
+        Point2::new(
+            self.start.x + (self.end.x - self.start.x) * part,
+            self.start.y + (self.end.y - self.start.y) * part,
+        )
+    }
+
+    /// How far along the line the nearest point to `p` is, from its start.
+    /// Negative before the start.
+    pub fn distance_along(self, p: Point2) -> f64 {
+        let (dx, dy) = (self.end.x - self.start.x, self.end.y - self.start.y);
+        ((p.x - self.start.x) * dx + (p.y - self.start.y) * dy) / self.length()
+    }
+
     /// The parallel line `distance` to the left of the direction of travel.
     /// The line must not be degenerate.
     pub(crate) fn offset_left(self, distance: f64) -> Self {

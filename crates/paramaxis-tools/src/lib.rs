@@ -5,11 +5,13 @@
 
 mod geometry;
 mod modify;
+mod opening_tool;
 mod plan;
 mod snap;
 mod wall_tool;
 
 pub use modify::{ModifySettings, ModifyTool, Op, Outcome};
-pub use plan::{CUT_HEIGHT, PlanWall, pick, walls_in, walls_on};
+pub use opening_tool::{OpeningSettings, OpeningTool};
+pub use plan::{CUT_HEIGHT, PlanOpening, PlanWall, pick, walls_in, walls_on};
 pub use snap::{Snap, SnapKind, SnapOverride, length_increment};
 pub use wall_tool::{Clicked, Direction, Pointer, Shape, WallSettings, WallTool};

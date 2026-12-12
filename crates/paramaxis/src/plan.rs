@@ -7,8 +7,11 @@ use iced::{
     Color, Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, alignment, keyboard,
     mouse,
 };
-use paramaxis_core::{Document, ElementId, Line2, Point2, WallShape};
-use paramaxis_tools::{ModifyTool, PlanWall, Pointer, Snap, SnapKind, WallTool, pick, walls_on};
+use paramaxis_core::{Category, Document, ElementId, Line2, Point2, WallShape};
+use paramaxis_tools::{
+    ModifyTool, OpeningTool, PlanOpening, PlanWall, Pointer, Snap, SnapKind, WallTool, pick,
+    walls_on,
+};
 
 use crate::tool::Tool;
 
@@ -70,7 +73,12 @@ pub struct Transform {
 
 impl Transform {
     fn fit(walls: &[PlanWall], size: Size) -> Self {
-        let points = || walls.iter().flat_map(|w| w.outline.iter().copied());
+        let points = || {
+            walls
+                .iter()
+                .flat_map(|w| w.faces)
+                .flat_map(|f| [f.start, f.end])
+        };
         let fold = |pick: fn(Point2) -> f64| {
             points()
                 .map(pick)
@@ -319,21 +327,34 @@ impl canvas::Program<Message> for Canvas<'_> {
         });
 
         let mut overlay = Frame::new(renderer, size);
-        for wall in &self.plan.walls {
-            let strength = if self.selected.contains(&wall.id) {
-                0.4
-            } else if self.plan.hovered == Some(wall.id) && self.tool.is_none() {
-                0.15
+        let strength = |id: &ElementId| {
+            if self.selected.contains(id) {
+                Some(0.4)
+            } else if self.plan.hovered == Some(*id) && self.tool.is_none() {
+                Some(0.15)
             } else {
-                continue;
-            };
-            let outline = outline(&wall.outline, view, size);
+                None
+            }
+        };
+        let mut highlight = |points: &[Point2], strength| {
+            let outline = outline(points, view, size);
             overlay.fill(&outline, ACCENT.scale_alpha(strength));
             overlay.stroke(&outline, stroke(ACCENT, 1.5));
+        };
+        for wall in &self.plan.walls {
+            if let Some(strength) = strength(&wall.id) {
+                wall.outlines.iter().for_each(|o| highlight(o, strength));
+            }
+            for opening in &wall.openings {
+                if let Some(strength) = strength(&opening.id) {
+                    highlight(&opening.outline(), strength);
+                }
+            }
         }
         match self.tool {
             Some(Tool::Wall(tool)) => draw_wall_tool(&mut overlay, tool, view),
             Some(Tool::Modify(tool)) => draw_modify(&mut overlay, tool, view),
+            Some(Tool::Opening(tool)) => draw_opening_tool(&mut overlay, tool, view),
             None => {}
         }
         if let (Some(start), Some(end)) = (state.press, cursor.position_from(bounds.position()))
@@ -405,15 +426,80 @@ fn draw_walls(frame: &mut Frame, walls: &[PlanWall], view: Transform) {
     ] {
         let path = Path::new(|path| {
             for wall in walls.iter().filter(|w| w.is_cut == cut) {
-                let outline = wall.outline.iter();
-                let points: Vec<_> = outline.map(|p| view.to_screen(*p, size)).collect();
-                if visible(&points) {
-                    add_outline(path, &points);
+                for outline in &wall.outlines {
+                    let points: Vec<_> = outline.iter().map(|p| view.to_screen(*p, size)).collect();
+                    if visible(&points) {
+                        add_outline(path, &points);
+                    }
                 }
             }
         });
         frame.stroke(&path, stroke(ink, width));
         frame.fill(&path, fill);
+    }
+    for opening in walls.iter().flat_map(|w| &w.openings) {
+        let points = opening.outline().map(|p| view.to_screen(p, size));
+        if opening.is_cut && visible(&points) {
+            draw_opening(frame, opening, view, INK);
+        }
+    }
+}
+
+/// A door as its open leaf and swing, or a window as its sill lines and glass.
+fn draw_opening(frame: &mut Frame, opening: &PlanOpening, view: Transform, ink: Color) {
+    let size = frame.size();
+    let screen = |p| view.to_screen(p, size);
+    let line = |a, b| Path::line(a, b);
+    let [near, far] = opening.ends.map(|end| end.map(screen));
+    let thin = stroke(ink, 1.0);
+    if opening.category == Category::Doors {
+        let [hinge, tip, shut] = opening.swing().map(screen);
+        frame.stroke(&line(hinge, tip), stroke(ink, 2.5));
+        let swing = Path::new(|path| {
+            path.move_to(tip);
+            // A quarter circle, as a curve close enough that the eye cannot tell.
+            const K: f32 = 0.5523;
+            let pull = |from: Point, to: Point| {
+                Point::new(from.x + (to.x - hinge.x) * K, from.y + (to.y - hinge.y) * K)
+            };
+            path.bezier_curve_to(pull(tip, shut), pull(shut, tip), shut);
+        });
+        frame.stroke(&swing, stroke(ink, 0.8));
+        // The threshold, so the opening reads as one even when shut off from the room.
+        frame.stroke(&line(near[0], far[0]), stroke(FAINT, 0.5));
+        frame.stroke(&line(near[1], far[1]), stroke(FAINT, 0.5));
+    } else {
+        frame.stroke(&line(near[0], far[0]), thin);
+        frame.stroke(&line(near[1], far[1]), thin);
+        frame.stroke(&line(mid(near[0], near[1]), mid(far[0], far[1])), thin);
+    }
+}
+
+fn draw_opening_tool(frame: &mut Frame, tool: &OpeningTool, view: Transform) {
+    let size = frame.size();
+    let Some(shape) = tool.preview() else {
+        return;
+    };
+    let Some(opening) = shape.openings().last() else {
+        return;
+    };
+    // Shown as cut whatever its height, since this is where it will go.
+    let shown = PlanOpening {
+        is_cut: true,
+        ..PlanOpening::new(shape, opening, opening.bottom)
+    };
+    let body = outline(&shown.outline(), view, size);
+    frame.fill(&body, SHEET);
+    frame.fill(&body, ACCENT.scale_alpha(0.2));
+    draw_opening(frame, &shown, view, ACCENT);
+    for (at, gap) in tool.clearances().into_iter().flatten() {
+        let at = view.to_screen(at, size);
+        label(
+            frame,
+            format!("{gap:.0}"),
+            Point::new(at.x, at.y - 22.0),
+            ACCENT,
+        );
     }
 }
 

@@ -3,18 +3,65 @@
 use std::collections::BTreeMap;
 
 use glam::DVec2;
-use paramaxis_core::{Document, ElementId, Line2, Point2, Result, WallShape};
+use paramaxis_core::{
+    Category, Document, ElementId, Line2, Point2, Result, WallOpening, WallShape,
+};
 
-use crate::geometry::{nearest_on, vec};
+use crate::geometry::{nearest_on, point, vec};
 
 /// Height above the level at which a plan cuts through the model.
 pub const CUT_HEIGHT: f64 = 1200.0;
+
+/// A door or window as it appears in a plan.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlanOpening {
+    pub id: ElementId,
+    pub category: Category,
+    /// Across the wall at its near end, then at its far end: each exterior first.
+    pub ends: [[Point2; 2]; 2],
+    /// Whether the cut plane passes through it.
+    pub is_cut: bool,
+    pub opens_out: bool,
+    pub hinge_far: bool,
+}
+
+impl PlanOpening {
+    /// An opening in `shape`, in a plan cut at an elevation.
+    pub fn new(shape: &WallShape, o: &WallOpening, cut: f64) -> Self {
+        Self {
+            id: o.id,
+            category: o.category,
+            ends: [shape.across(o.from), shape.across(o.to)],
+            is_cut: o.bottom <= cut && cut < o.top,
+            opens_out: o.opens_out,
+            hinge_far: o.hinge_far,
+        }
+    }
+
+    pub fn outline(&self) -> [Point2; 4] {
+        let [near, far] = self.ends;
+        [near[0], far[0], far[1], near[1]]
+    }
+
+    /// A door's hinge, the tip of its open leaf, and where the leaf closes to.
+    pub fn swing(&self) -> [Point2; 3] {
+        let side = usize::from(!self.opens_out);
+        let (hinged, free) = if self.hinge_far { (1, 0) } else { (0, 1) };
+        let hinge = vec(self.ends[hinged][side]);
+        let shut = vec(self.ends[free][side]);
+        let outwards = (hinge - vec(self.ends[hinged][1 - side])).normalize_or_zero();
+        let tip = hinge + outwards * hinge.distance(shut);
+        [hinge, tip, shut].map(point)
+    }
+}
 
 /// A wall as it appears in a plan.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanWall {
     pub id: ElementId,
-    pub outline: Vec<Point2>,
+    /// Its outline, or several where openings divide it.
+    pub outlines: Vec<Vec<Point2>>,
+    pub openings: Vec<PlanOpening>,
     /// Exterior and interior faces, as far as their joins.
     pub faces: [Line2; 2],
     pub location_line: Line2,
@@ -24,24 +71,29 @@ pub struct PlanWall {
 
 impl PlanWall {
     fn edges(&self) -> impl Iterator<Item = Line2> {
-        let next = self.outline.iter().cycle().skip(1);
-        self.outline
-            .iter()
-            .zip(next)
-            .map(|(a, b)| Line2::new(*a, *b))
+        self.outlines.iter().flat_map(|outline| edges(outline))
     }
 
     pub(crate) fn contains(&self, at: DVec2) -> bool {
-        // Counts how many edges a line running right from the point crosses.
-        let crossings = self.edges().filter(|e| {
-            let (a, b) = (vec(e.start), vec(e.end));
-            (a.y > at.y) != (b.y > at.y) && {
-                let along = (at.y - a.y) / (b.y - a.y);
-                at.x < a.x + (b.x - a.x) * along
-            }
-        });
-        crossings.count() % 2 == 1
+        self.outlines.iter().any(|outline| contains(outline, at))
     }
+}
+
+fn edges(outline: &[Point2]) -> impl Iterator<Item = Line2> {
+    let next = outline.iter().cycle().skip(1);
+    outline.iter().zip(next).map(|(a, b)| Line2::new(*a, *b))
+}
+
+fn contains(outline: &[Point2], at: DVec2) -> bool {
+    // Counts how many edges a line running right from the point crosses.
+    let crossings = edges(outline).filter(|e| {
+        let (a, b) = (vec(e.start), vec(e.end));
+        (a.y > at.y) != (b.y > at.y) && {
+            let along = (at.y - a.y) / (b.y - a.y);
+            at.x < a.x + (b.x - a.x) * along
+        }
+    });
+    crossings.count() % 2 == 1
 }
 
 /// Walls between `level` and the cut plane above it, out of all the document's
@@ -56,26 +108,53 @@ pub fn walls_on(
     let shown = shapes
         .iter()
         .filter(|(_, s)| s.geometry.base_elevation <= cut && s.geometry.top_elevation > bottom);
-    Ok(shown
-        .map(|(id, s)| PlanWall {
+    let walls = shown.map(|(id, s)| {
+        let is_cut = s.geometry.top_elevation > cut;
+        PlanWall {
             id: *id,
-            outline: s.outline(),
+            // A wall below the cut is seen from above, so as a whole.
+            outlines: if is_cut {
+                s.outlines_at(cut.max(s.geometry.base_elevation))
+            } else {
+                vec![s.outline()]
+            },
+            openings: s
+                .openings()
+                .iter()
+                .map(|o| PlanOpening::new(s, o, cut))
+                .collect(),
             faces: [s.exterior_face(), s.interior_face()],
             location_line: s.geometry.location_line,
-            is_cut: s.geometry.top_elevation > cut,
-        })
-        .collect())
+            is_cut,
+        }
+    });
+    Ok(walls.collect())
+}
+
+fn cut_openings(walls: &[PlanWall]) -> impl Iterator<Item = &PlanOpening> {
+    walls.iter().flat_map(|w| &w.openings).filter(|o| o.is_cut)
+}
+
+/// The door, window or wall under `at`, or failing that the nearest wall
+/// within `tolerance`.
+pub fn pick(walls: &[PlanWall], at: Point2, tolerance: f64) -> Option<ElementId> {
+    let under = cut_openings(walls).filter(|o| contains(&o.outline(), vec(at)));
+    let newest = under.map(|o| o.id).max();
+    newest.or_else(|| pick_wall(walls, at, tolerance))
 }
 
 /// The wall under `at`, or failing that the nearest within `tolerance`.
-pub fn pick(walls: &[PlanWall], at: Point2, tolerance: f64) -> Option<ElementId> {
+/// Points in a doorway count as under its wall.
+pub(crate) fn pick_wall(walls: &[PlanWall], at: Point2, tolerance: f64) -> Option<ElementId> {
     let at = vec(at);
     walls
         .iter()
         .map(|wall| {
-            let gap = wall.edges().map(|e| nearest_on(e, at).distance(at));
-            let gap = gap.fold(f64::INFINITY, f64::min);
-            (if wall.contains(at) { 0.0 } else { gap }, wall)
+            let gaps = wall.edges().map(|e| nearest_on(e, at).distance(at));
+            let gap = gaps.fold(f64::INFINITY, f64::min);
+            let inside =
+                wall.contains(at) || wall.openings.iter().any(|o| contains(&o.outline(), at));
+            (if inside { 0.0 } else { gap }, wall)
         })
         .filter(|(gap, _)| *gap <= tolerance)
         // Where walls overlap, a cut one is drawn on top, and then the newest.
@@ -87,19 +166,29 @@ pub fn pick(walls: &[PlanWall], at: Point2, tolerance: f64) -> Option<ElementId>
         .map(|(_, wall)| wall.id)
 }
 
-/// Walls caught by a box: entirely inside it, or also `crossing` its edge.
+/// Walls, doors and windows caught by a box: entirely inside it, or also
+/// `crossing` its edge.
 pub fn walls_in(walls: &[PlanWall], a: Point2, b: Point2, crossing: bool) -> Vec<ElementId> {
     let (low, high) = (vec(a).min(vec(b)), vec(a).max(vec(b)));
-    let inside = |p: DVec2| p.cmpge(low).all() && p.cmple(high).all();
-    let caught = walls.iter().filter(|wall| {
-        if !crossing {
-            return wall.outline.iter().all(|p| inside(vec(*p)));
+    let inside = |p: &Point2| vec(*p).cmpge(low).all() && vec(*p).cmple(high).all();
+    let caught = |outline: &[Point2]| {
+        if crossing {
+            edges(outline).any(|e| meets_box(vec(e.start), vec(e.end), low, high))
+                || contains(outline, (low + high) / 2.0)
+        } else {
+            outline.iter().all(inside)
         }
-        wall.edges()
-            .any(|e| meets_box(vec(e.start), vec(e.end), low, high))
-            || wall.contains((low + high) / 2.0)
+    };
+    let whole = walls.iter().filter(|w| {
+        let mut outlines = w.outlines.iter();
+        if crossing {
+            outlines.any(|o| caught(o))
+        } else {
+            !w.outlines.is_empty() && outlines.all(|o| caught(o))
+        }
     });
-    caught.map(|w| w.id).collect()
+    let openings = cut_openings(walls).filter(|o| caught(&o.outline()));
+    whole.map(|w| w.id).chain(openings.map(|o| o.id)).collect()
 }
 
 /// Whether a segment passes through a box, by clipping it to each side in turn.

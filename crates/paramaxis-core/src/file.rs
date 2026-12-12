@@ -16,7 +16,9 @@ use crate::{
 };
 
 /// Raised whenever the layout of the file changes.
-pub const FORMAT_VERSION: u32 = 1;
+///
+/// 2 added doors and windows. Files in format 1 open as they are.
+pub const FORMAT_VERSION: u32 = 2;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -161,8 +163,13 @@ impl Document {
                     unique(format!("family {:?}", f.category), &f.name)?;
                 }
                 Record::Type(t) => {
-                    self.family_record(t.family)?;
-                    if t.structure.is_some() != (t.family == self.wall_family) {
+                    let family = self.family_record(t.family)?;
+                    let sized = family.category.is_hosted() && family.kind == FamilyKind::Loadable;
+                    let usable = |v: f64| v.is_finite() && v > 0.0;
+                    if t.structure.is_some() != (t.family == self.wall_family)
+                        || t.size.is_some() != sized
+                        || !t.size.is_none_or(|s| usable(s.width) && usable(s.height))
+                    {
                         return bad(format!("type {:?} has the wrong contents", t.name));
                     }
                     for layers in t
@@ -196,7 +203,12 @@ impl Document {
                         Shape::Component(c) => {
                             check_points(&[c.position])?;
                             self.level(c.level)?;
-                            !system
+                            !system && kind.size.is_none()
+                        }
+                        Shape::Opening(o) => {
+                            self.wall(o.host)?;
+                            self.level(o.level)?;
+                            kind.size.is_some()
                         }
                     };
                     if !fits {

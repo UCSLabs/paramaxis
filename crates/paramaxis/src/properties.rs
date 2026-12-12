@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use iced::widget::{
-    checkbox, column, container, mouse_area, pick_list, row, rule, scrollable, text, text_input,
+    Column, button, checkbox, column, container, mouse_area, pick_list, row, rule, scrollable,
+    text, text_input,
 };
 use iced::{Element, Fill, FillPortion};
 use paramaxis_core::{
@@ -22,6 +23,12 @@ pub enum Message {
     Left,
     Chose(ParameterId, Value),
     TypeChose(ElementId),
+    /// Shows the selected elements' type instead of the elements.
+    EditType(ElementId),
+    DuplicateType,
+    TypeNamed(String),
+    /// Goes back to the elements.
+    Done,
 }
 
 /// Text typed but not yet applied.
@@ -53,12 +60,69 @@ pub fn view<'a>(
     };
     let category = doc.category(*first).map_or("", |c| c.name());
     let title = format!("{category} ({})", selected.len());
-    let mut rows = column![
+    let rows = column![
         text(title).size(TEXT_SIZE).style(text::secondary),
         type_selector(doc, selected)
     ]
+    .push(
+        shared(selected.iter().map(|id| doc.type_of(*id).ok()))
+            .map(|id| small_button("Edit type", Message::EditType(id))),
+    )
     .spacing(3)
     .padding(8);
+    let rows = parameter_rows(rows, doc, common, drafts);
+    mouse_area(scrollable(rows).width(Fill).height(Fill))
+        .on_exit(Message::Left)
+        .into()
+}
+
+/// The palette while editing a type. Changes reach everything of that type.
+pub fn type_view<'a>(
+    doc: &'a Document,
+    type_id: ElementId,
+    name: Option<&'a str>,
+    common: &[Parameter],
+    drafts: &'a Drafts,
+) -> Element<'a, Message> {
+    let count = doc.instances_of(type_id).len();
+    let current = doc.name(type_id).unwrap_or_default();
+    let rows = column![
+        text(format!("Type, used by {count}"))
+            .size(TEXT_SIZE)
+            .style(text::secondary),
+        text_input("Type name", name.unwrap_or(current))
+            .id("Type Name")
+            .size(13)
+            .on_input(Message::TypeNamed)
+            .on_submit(Message::Submitted),
+        row![
+            small_button("Duplicate", Message::DuplicateType),
+            small_button("Done", Message::Done),
+        ]
+        .spacing(6),
+    ]
+    .spacing(4)
+    .padding(8);
+    let rows = parameter_rows(rows, doc, common, drafts);
+    mouse_area(scrollable(rows).width(Fill).height(Fill))
+        .on_exit(Message::Left)
+        .into()
+}
+
+fn small_button<'a>(label: &'a str, message: Message) -> Element<'a, Message> {
+    button(text(label).size(TEXT_SIZE))
+        .padding([3, 8])
+        .style(button::secondary)
+        .on_press(message)
+        .into()
+}
+
+fn parameter_rows<'a>(
+    mut rows: Column<'a, Message>,
+    doc: &'a Document,
+    common: &[Parameter],
+    drafts: &'a Drafts,
+) -> Column<'a, Message> {
     let mut group = None;
     for parameter in common {
         if group != Some(parameter.group) {
@@ -76,9 +140,7 @@ pub fn view<'a>(
             .align_y(iced::Center),
         );
     }
-    mouse_area(scrollable(rows).width(Fill).height(Fill))
-        .on_exit(Message::Left)
-        .into()
+    rows
 }
 
 fn heading(group: ParameterGroup) -> &'static str {

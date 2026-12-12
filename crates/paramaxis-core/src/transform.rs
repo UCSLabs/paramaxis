@@ -119,6 +119,13 @@ fn with_end(line: Line2, end: usize, to: Point2) -> Line2 {
     }
 }
 
+fn unmarked(mut record: Record) -> Record {
+    if let Record::Instance(instance) = &mut record {
+        instance.values.remove(&BuiltIn::Mark.into());
+    }
+    record
+}
+
 impl Transaction<'_> {
     fn transformed(&self, id: ElementId, transform: &Transform) -> Result<Record> {
         let mut instance = self.instance(id)?.clone();
@@ -132,6 +139,14 @@ impl Transaction<'_> {
                 c.position = transform.apply(c.position);
                 check_points(&[c.position])?;
             }
+            Shape::Opening(opening) => {
+                // It can only slide along its wall, to the nearest place.
+                let line = self.wall(opening.host)?.line;
+                let to = transform.apply(line.at(opening.along));
+                check_points(&[to])?;
+                opening.along = line.distance_along(to);
+                opening.hinge_far ^= transform.is_mirrored();
+            }
             Shape::Level(_) => return Err(wrong_kind(id, "element that can move in plan")),
         }
         Ok(Record::Instance(instance))
@@ -139,33 +154,62 @@ impl Transaction<'_> {
 
     /// Moves elements, without regard to what they were joined to.
     pub fn transform(&mut self, ids: &BTreeSet<ElementId>, transform: &Transform) -> Result<()> {
-        let records = ids.iter().map(|id| self.transformed(*id, transform));
-        let records = records.collect::<Result<Vec<_>>>()?;
-        for (id, record) in ids.iter().zip(records) {
-            self.write(*id, Some(record));
+        let mut records = vec![];
+        for id in ids {
+            // What is set into a moving wall goes with it.
+            if !self.host_of(*id).is_ok_and(|host| ids.contains(&host)) {
+                records.push((*id, self.transformed(*id, transform)?));
+            }
+        }
+        for (id, record) in records {
+            self.write(id, Some(record));
         }
         Ok(())
     }
 
-    /// Places copies of elements. Copies keep every value except their mark,
-    /// which is meant to identify one element.
+    /// Places copies of elements. Walls bring their doors and windows with them.
+    ///
+    /// Copies keep every value except their mark, which is meant to identify
+    /// one element.
     pub fn copy(
         &mut self,
         ids: &BTreeSet<ElementId>,
         transform: &Transform,
     ) -> Result<Vec<ElementId>> {
+        let hosted: Vec<_> = self
+            .openings()
+            .filter(|(_, o)| ids.contains(&o.host))
+            .map(|(id, o)| (id, o.host))
+            .collect();
+        let alone = ids
+            .iter()
+            .filter(|id| !hosted.iter().any(|(h, _)| h == *id));
         let mut records = vec![];
-        for id in ids {
-            let mut record = self.transformed(*id, transform)?;
+        for id in alone {
             if self.family_kind(self.family_of(*id)?)? == FamilyKind::InPlace {
                 return Err(Error::Locked("an in-place family's single instance".into()));
             }
-            if let Record::Instance(instance) = &mut record {
-                instance.values.remove(&BuiltIn::Mark.into());
-            }
-            records.push(record);
+            records.push((*id, unmarked(self.transformed(*id, transform)?)));
         }
-        Ok(records.into_iter().map(|r| self.add(r)).collect())
+        let hosted = hosted
+            .into_iter()
+            .map(|(id, host)| Ok((host, unmarked(self.record(id)?.clone()))))
+            .collect::<Result<Vec<_>>>()?;
+
+        let mut copies = std::collections::BTreeMap::new();
+        for (id, record) in records {
+            copies.insert(id, self.add(record));
+        }
+        let mut all: Vec<_> = copies.values().copied().collect();
+        for (host, mut record) in hosted {
+            if let Record::Instance(i) = &mut record
+                && let Shape::Opening(opening) = &mut i.shape
+            {
+                opening.host = copies[&host];
+            }
+            all.push(self.add(record));
+        }
+        Ok(all)
     }
 
     /// Moves elements, with the walls joined to them following.
@@ -258,9 +302,32 @@ impl Transaction<'_> {
                 "a wall can only be split between its ends".into(),
             ));
         }
-        let here = Transform::translation(0.0, 0.0);
-        let rest = self.copy(&BTreeSet::from([wall]), &here)?[0];
-        self.set_wall_line(rest, Line2::new(at, line.end))?;
+        let cut = line.distance_along(at);
+        let mut beyond = vec![];
+        for (id, o) in self.openings().filter(|(_, o)| o.host == wall) {
+            let half = self.opening_size(self.type_of(id)?)?.width / 2.0;
+            if (o.along - cut).abs() < half {
+                return Err(Error::InvalidValue(
+                    "a wall cannot be split through a door or window".into(),
+                ));
+            }
+            if o.along > cut {
+                beyond.push(id);
+            }
+        }
+        let mut record = unmarked(self.record(wall)?.clone());
+        if let Record::Instance(i) = &mut record
+            && let Shape::Wall(w) = &mut i.shape
+        {
+            w.line = Line2::new(at, line.end);
+        }
+        let rest = self.add(record);
+        for id in beyond {
+            self.update_opening(id, |o| {
+                o.host = rest;
+                o.along -= cut;
+            })?;
+        }
         self.set_wall_line(wall, Line2::new(line.start, at))?;
         Ok(rest)
     }

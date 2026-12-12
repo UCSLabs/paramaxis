@@ -172,7 +172,11 @@ built_ins! {
     Name, "Name", Text, IdentityData, Instance;
     Mark, "Mark", Text, IdentityData, Instance;
     Comments, "Comments", Text, IdentityData, Instance;
+    Level, "Level", Element, Constraints, Instance;
+    SillHeight, "Sill Height", Length, Constraints, Instance;
+    HeadHeight, "Head Height", Length, Constraints, Instance;
     Width, "Width", Length, Construction, Type;
+    Height, "Height", Length, Construction, Type;
     TypeMark, "Type Mark", Text, IdentityData, Type;
     TypeComments, "Type Comments", Text, IdentityData, Type;
 }

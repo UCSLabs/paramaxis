@@ -42,6 +42,11 @@ macro_rules! categories {
                 match self { $(Self::$variant => $cut),* }
             }
 
+            /// Whether elements of this category are set into walls.
+            pub fn is_hosted(self) -> bool {
+                matches!(self, Self::Doors | Self::Windows)
+            }
+
             /// Subcategories every document starts with.
             pub fn built_in_subcategories(self) -> &'static [&'static str] {
                 match self { $(Self::$variant => &[$($sub),*]),* }

@@ -45,6 +45,9 @@ pub(crate) struct FamilyType {
     pub name: String,
     /// Present exactly on types of the built-in wall family.
     pub structure: Option<WallStructure>,
+    /// Present exactly on types of loadable door and window families.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<OpeningSize>,
     #[serde(with = "pairs", default, skip_serializing_if = "Values::is_empty")]
     pub values: Values,
 }
@@ -62,6 +65,29 @@ pub(crate) enum Shape {
     Level(Level),
     Wall(Wall),
     Component(Component),
+    Opening(Opening),
+}
+
+/// Size of a door or window, and of the hole it makes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) struct OpeningSize {
+    pub width: f64,
+    pub height: f64,
+}
+
+/// A door or window set into a wall.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Opening {
+    pub host: ElementId,
+    pub level: ElementId,
+    /// Distance of its middle from the start of the host's location line.
+    pub along: f64,
+    /// Height of its underside above the level.
+    pub sill: f64,
+    /// It opens towards the host's exterior rather than its interior.
+    pub opens_out: bool,
+    /// Its hinge is at the end further from the start of the host.
+    pub hinge_far: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

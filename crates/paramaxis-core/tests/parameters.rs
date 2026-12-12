@@ -221,12 +221,10 @@ fn names_are_unique_per_element() {
 fn computed_parameters_are_read_only() {
     let mut p = project();
     let wall = p.wall_to_l2();
-    let ty = p.doc.default_wall_type();
     for (target, parameter, value) in [
         (wall, BuiltIn::Length, Value::Length(5000.0)),
         (wall, BuiltIn::Area, Value::Area(15_000_000.0)),
         (wall, BuiltIn::Volume, Value::Volume(3_000_000_000.0)),
-        (ty, BuiltIn::Width, Value::Length(200.0)),
     ] {
         assert!(p.doc.parameter(target, parameter).unwrap().read_only);
         assert_eq!(p.value(target, parameter), value);

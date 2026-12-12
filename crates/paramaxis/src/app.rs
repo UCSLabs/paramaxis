@@ -9,10 +9,10 @@ use iced::widget::{
     button, column, container, mouse_area, pane_grid, pin, row, rule, sensor, space, stack, text,
 };
 use iced::{Center, Element, Event, Fill, Subscription, Task, Theme, event, mouse, window};
-use paramaxis_core::{Document, ElementId, Parameter, ParameterId, Result, Value};
+use paramaxis_core::{Category, Document, ElementId, Parameter, ParameterId, Result, Value};
 use paramaxis_tools::{
-    Clicked, ModifySettings, ModifyTool, Op, Outcome, Pointer, SnapKind, SnapOverride,
-    WallSettings, WallTool, pick, walls_in,
+    Clicked, ModifySettings, ModifyTool, Op, OpeningSettings, OpeningTool, Outcome, Pointer,
+    SnapKind, SnapOverride, WallSettings, WallTool, pick, walls_in,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -36,6 +36,7 @@ pub enum Message {
     Plan(ElementId, plan::Message),
     ToolOptions(tool_options::Message),
     ModifyOptions(tool::Message),
+    OpeningOptions(tool_options::OpeningMessage),
     Properties(properties::Message),
     Schedule(schedule::Message),
     History(history::Message),
@@ -49,6 +50,8 @@ pub enum Message {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Command {
     Wall,
+    /// Doors or windows.
+    Opening(Category),
     /// Returns to selecting.
     Select,
     Modify(Op),
@@ -58,8 +61,10 @@ pub enum Command {
 }
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 19] = [
+const SHORTCUTS: [(&str, Command); 21] = [
     ("WA", Command::Wall),
+    ("DR", Command::Opening(Category::Doors)),
+    ("WN", Command::Opening(Category::Windows)),
     ("MD", Command::Select),
     ("MV", Command::Modify(Op::Move)),
     ("CO", Command::Modify(Op::Copy)),
@@ -106,6 +111,10 @@ pub struct App {
     /// Parameters shared by everything selected.
     common: Vec<Parameter>,
     modify_settings: HashMap<Op, ModifySettings>,
+    opening_settings: HashMap<Category, OpeningSettings>,
+    /// The type being edited in place of the selection, and any new name typed for it.
+    editing_type: Option<ElementId>,
+    type_name: Option<String>,
     /// The wall tool's options while it is not active.
     settings: WallSettings,
     texts: Texts,
@@ -164,6 +173,9 @@ impl App {
             pointer: None,
             common: vec![],
             modify_settings: HashMap::new(),
+            opening_settings: HashMap::new(),
+            editing_type: None,
+            type_name: None,
             settings: WallSettings::new(doc.default_wall_type()),
             texts: Texts::new(),
             drafts: Drafts::new(),
@@ -222,6 +234,11 @@ impl App {
             Message::ModifyOptions(message) => {
                 if let Some(Tool::Modify(tool)) = &mut self.tool {
                     tool::update(tool, &mut self.texts, message);
+                }
+            }
+            Message::OpeningOptions(message) => {
+                if let Some(Tool::Opening(tool)) = &mut self.tool {
+                    tool_options::update_opening(&mut tool.settings, &mut self.texts, message);
                 }
             }
             Message::Schedule(schedule::Message::Scrolled(v)) => self.schedule.scrolled(v),
@@ -338,8 +355,11 @@ impl App {
                 }
                 self.model_changed();
             }
-            Done::Modified(Ok(Outcome::Nothing | Outcome::Picked)) => {}
-            Done::Modified(Err(error)) => self.notice = Some(format!("Not changed: {error}")),
+            Done::Modified(Ok(Outcome::Nothing | Outcome::Picked)) | Done::Opened(Ok(None)) => {}
+            Done::Opened(Ok(Some(_))) => self.model_changed(),
+            Done::Modified(Err(error)) | Done::Opened(Err(error)) => {
+                self.notice = Some(format!("Not changed: {error}"))
+            }
         }
     }
 
@@ -372,6 +392,30 @@ impl App {
                 self.tool = Some(Tool::Wall(WallTool::new(self.settings.clone())));
                 self.expect_plan();
             }
+            Command::Opening(category) => {
+                self.run(Command::Select);
+                self.select(None);
+                if self.doc.types_in(category).is_empty() {
+                    // As in a project from before there were any.
+                    self.change("Load Family", |t| sample::load_family(t, category));
+                }
+                let types = self.doc.types_in(category);
+                let Some(&usual) = types.get(1).or(types.first()) else {
+                    return;
+                };
+                let saved = self.opening_settings.get(&category);
+                let settings = saved.filter(|s| types.contains(&s.type_id)).cloned();
+                let settings = settings.unwrap_or(OpeningSettings {
+                    type_id: usual,
+                    sill: if category == Category::Doors {
+                        0.0
+                    } else {
+                        900.0
+                    },
+                });
+                self.tool = Some(Tool::Opening(OpeningTool::new(category, settings)));
+                self.expect_plan();
+            }
             Command::Modify(op) => {
                 self.run(Command::Select);
                 self.apply_drafts();
@@ -389,6 +433,9 @@ impl App {
                     Some(Tool::Wall(tool)) => self.settings = tool.settings,
                     Some(Tool::Modify(tool)) => {
                         self.modify_settings.insert(tool.op, tool.settings);
+                    }
+                    Some(Tool::Opening(tool)) => {
+                        self.opening_settings.insert(tool.category, tool.settings);
                     }
                     None => {}
                 }
@@ -481,9 +528,13 @@ impl App {
                 }
             }
             Key::Named(Named::Space) => {
-                if let Some(Tool::Wall(tool)) = &mut self.tool {
-                    tool.flip(&mut self.doc);
+                match &mut self.tool {
+                    Some(Tool::Wall(tool)) => tool.flip(&mut self.doc),
+                    Some(Tool::Opening(tool)) => tool.flip(),
+                    Some(Tool::Modify(_)) => {}
+                    None => self.flip_selection(),
                 }
+                self.refresh_tool();
             }
             Key::Named(Named::Backspace) if self.tool.is_some() && !self.choosing => {
                 if let Some(tool) = &mut self.tool {
@@ -499,6 +550,35 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Turns walls round, and takes doors and windows to the next of the four
+    /// ways they can open.
+    fn flip_selection(&mut self) {
+        if self.view.selected.is_empty() {
+            return;
+        }
+        let selected = self.view.selected.clone();
+        let openings: Vec<_> = self
+            .shapes
+            .values()
+            .flat_map(|s| s.openings())
+            .copied()
+            .collect();
+        self.change("Flip", |t| {
+            for id in selected.iter() {
+                match openings.iter().find(|o| o.id == *id) {
+                    Some(opening) => {
+                        t.flip_hand(*id)?;
+                        if opening.hinge_far {
+                            t.flip_facing(*id)?;
+                        }
+                    }
+                    None => t.flip_wall(*id)?,
+                }
+            }
+            Ok(())
+        });
     }
 
     fn character(&mut self, c: char) {
@@ -553,16 +633,64 @@ impl App {
     fn set_selection(&mut self, selected: BTreeSet<ElementId>) {
         // Anything half-typed belongs to the old selection.
         self.apply_drafts();
+        self.stop_editing_type();
         if selected != *self.view.selected {
             self.view.selected = Arc::new(selected);
             self.refresh_common();
         }
     }
 
+    /// What the Properties palette is about: the selection, or a type.
+    fn subject(&self) -> Arc<BTreeSet<ElementId>> {
+        match self.editing_type {
+            Some(id) => Arc::new(BTreeSet::from([id])),
+            None => self.view.selected.clone(),
+        }
+    }
+
     fn refresh_common(&mut self) {
         let shapes = Some(&self.shapes);
-        let common = self.doc.common_parameters(&self.view.selected, shapes);
+        let common = self.doc.common_parameters(&self.subject(), shapes);
         self.common = common.unwrap_or_default();
+    }
+
+    fn stop_editing_type(&mut self) {
+        self.type_name = None;
+        if self.editing_type.take().is_some() {
+            self.refresh_common();
+        }
+    }
+
+    /// Makes a copy of the type being edited, gives it to the selection, and
+    /// edits that instead.
+    fn duplicate_type(&mut self) {
+        let Some(source) = self.editing_type else {
+            return;
+        };
+        let name = self.doc.name(source).unwrap_or_default().to_string();
+        let taken: Vec<_> = self
+            .doc
+            .family_of(source)
+            .map(|f| self.doc.types_of(f))
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|id| self.doc.name(*id).ok().map(String::from))
+            .collect();
+        let name = (2..)
+            .map(|n| format!("{name} {n}"))
+            .find(|n| !taken.contains(n))
+            .expect("there is always another number");
+        let selected = self.view.selected.clone();
+        let mut made = None;
+        self.change("Duplicate Type", |t| {
+            let copy = t.duplicate_type(source, &name)?;
+            made = Some(copy);
+            selected.iter().try_for_each(|e| t.change_type(*e, copy))
+        });
+        if made.is_some_and(|id| self.doc.name(id).is_ok()) {
+            self.editing_type = made;
+            self.refresh_common();
+        }
     }
 
     fn edit_properties(&mut self, message: properties::Message) {
@@ -580,12 +708,26 @@ impl App {
             M::TypeChose(id) => self.change("Change type", |t| {
                 selected.iter().try_for_each(|e| t.change_type(*e, id))
             }),
+            M::EditType(id) => {
+                self.apply_drafts();
+                self.editing_type = Some(id);
+                self.refresh_common();
+            }
+            M::DuplicateType => {
+                self.apply_drafts();
+                self.duplicate_type();
+            }
+            M::TypeNamed(name) => self.type_name = Some(name),
+            M::Done => {
+                self.apply_drafts();
+                self.stop_editing_type();
+            }
         }
     }
 
     /// Sets a parameter on everything selected, as one undo step.
     fn set_all(&mut self, id: ParameterId, value: Value) {
-        let selected = self.view.selected.clone();
+        let selected = self.subject();
         let name = self.common.iter().find(|p| p.id == id);
         let name = format!("Change {}", name.map_or("", |p| &p.name));
         self.change(&name, |t| {
@@ -596,6 +738,11 @@ impl App {
 
     /// Applies each edited field as its own undo step.
     pub fn apply_drafts(&mut self) {
+        if let (Some(id), Some(name)) = (self.editing_type, self.type_name.take())
+            && self.doc.name(id) != Ok(&name)
+        {
+            self.change("Rename Type", |t| t.rename(id, name.trim()));
+        }
         for (id, typed) in std::mem::take(&mut self.drafts) {
             let Some(parameter) = self.common.iter().find(|p| p.id == id).cloned() else {
                 continue;
@@ -638,6 +785,9 @@ impl App {
         }
         self.schedule.refresh(&self.doc);
         let gone = |id: &ElementId| self.doc.category(*id).is_err();
+        if self.editing_type.as_ref().is_some_and(gone) {
+            self.editing_type = None;
+        }
         if self.view.selected.iter().any(gone) {
             let left = self.view.selected.iter().filter(|id| !gone(id));
             self.view.selected = Arc::new(left.copied().collect());
@@ -701,6 +851,8 @@ impl App {
             Some(Tool::Wall(tool)) => Some(tool),
             _ => None,
         };
+        let placing =
+            |category| matches!(&self.tool, Some(Tool::Opening(tool)) if tool.category == category);
         let modify = match &self.tool {
             Some(Tool::Modify(tool)) => Some(tool),
             _ => None,
@@ -731,6 +883,16 @@ impl App {
                 Some(Message::Run(Command::Select))
             ),
             tool("Wall", wall.is_some(), Some(Message::Run(Command::Wall))),
+            tool(
+                "Door",
+                placing(Category::Doors),
+                Some(Message::Run(Command::Opening(Category::Doors)))
+            ),
+            tool(
+                "Window",
+                placing(Category::Windows),
+                Some(Message::Run(Command::Opening(Category::Windows)))
+            ),
         ]
         .push(wall.map(|_| rule::vertical(1)))
         .push(wall.map(|tool| {
@@ -854,8 +1016,21 @@ impl App {
                     tool_options::palette(&self.doc, &tool.settings, &self.texts)
                         .map(Message::ToolOptions)
                 }
-                _ => properties::view(&self.doc, selected, &self.common, &self.drafts)
-                    .map(Message::Properties),
+                Some(Tool::Opening(tool)) => tool_options::opening_palette(
+                    &self.doc,
+                    tool.category,
+                    &tool.settings,
+                    &self.texts,
+                )
+                .map(Message::OpeningOptions),
+                _ => match self.editing_type {
+                    Some(id) => {
+                        let name = self.type_name.as_deref();
+                        properties::type_view(&self.doc, id, name, &self.common, &self.drafts)
+                    }
+                    None => properties::view(&self.doc, selected, &self.common, &self.drafts),
+                }
+                .map(Message::Properties),
             },
             Panel::Schedule => self
                 .schedule
@@ -1417,5 +1592,89 @@ mod tests {
         ui.click(Point::new(b.x + 8.0, (a.y + b.y) / 2.0));
         assert_eq!(ui.walls().len(), 6);
         assert!(ui.0.tool.is_some(), "Offset is ready to go again");
+    }
+
+    #[test]
+    fn doors_and_windows_are_placed_and_turned() {
+        let (mut ui, [a, b]) = room();
+        ui.type_keys("dr");
+        ui.centre_of("New Doors");
+        let top = Point::new(a.x + 60.0, a.y - 6.0);
+        ui.move_to(top);
+        assert!(matches!(&ui.0.tool, Some(Tool::Opening(t)) if t.preview().is_some()));
+        ui.click(top);
+        // Clicking away from any wall does nothing.
+        ui.click(Point::new(a.x + 60.0, a.y + 60.0));
+        ui.type_keys("wn");
+        ui.enter("Sill", "1000");
+        ui.click(Point::new(b.x, (a.y + b.y) / 2.0));
+        ui.named(key::Named::Escape);
+        assert!(ui.0.tool.is_none());
+
+        let openings = |ui: &Ui| -> Vec<_> {
+            let shapes = ui.0.shapes.values();
+            shapes.flat_map(|s| s.openings()).copied().collect()
+        };
+        let placed = openings(&ui);
+        assert_eq!(placed.len(), 2);
+        assert_eq!(
+            (placed[0].category, placed[0].bottom),
+            (Category::Doors, 0.0)
+        );
+        assert_eq!(
+            (placed[1].category, placed[1].bottom),
+            (Category::Windows, 1000.0)
+        );
+        assert!(placed[0].opens_out, "the pointer was outside the room");
+
+        // Space takes a door through all four ways to open, and back.
+        ui.click(Point::new(a.x + 60.0, a.y));
+        assert_eq!(ui.0.view.selected.first(), Some(&placed[0].id));
+        let ways: Vec<_> = (0..4)
+            .map(|_| {
+                ui.named(key::Named::Space);
+                (openings(&ui)[0].opens_out, openings(&ui)[0].hinge_far)
+            })
+            .collect();
+        assert_eq!(
+            ways,
+            [(true, true), (false, false), (false, true), (true, false)]
+        );
+    }
+
+    #[test]
+    fn types_are_edited_and_duplicated_from_properties() {
+        let (mut ui, _) = room();
+        let walls = ui.0.schedule.walls.clone();
+        ui.0.select(Some(walls[0]));
+        ui.act(|s| drop(s.click("Edit type").unwrap()));
+        ui.centre_of("Type, used by 4");
+        ui.enter("Width", "300");
+        assert!(ui.walls().iter().all(|g| g.width == 300.0));
+
+        // The copy goes to the selected wall alone.
+        ui.act(|s| drop(s.click("Duplicate").unwrap()));
+        ui.centre_of("Type, used by 1");
+        ui.enter("Type Name", "Thin");
+        ui.enter("Width", "100");
+        let widths: Vec<_> = ui.walls().iter().map(|g| g.width).collect();
+        assert_eq!(widths.iter().filter(|w| **w == 100.0).count(), 1);
+        let kind = ui.0.doc.type_of(walls[0]).unwrap();
+        assert_eq!(ui.0.doc.name(kind), Ok("Thin"));
+        ui.act(|s| drop(s.click("Done").unwrap()));
+        ui.centre_of("Walls (1)");
+        // Undoing past the copy leaves nothing pointing at it.
+        for _ in 0..4 {
+            ui.key("z", keyboard::Modifiers::COMMAND);
+        }
+        assert!(ui.walls().iter().all(|g| g.width == 200.0));
+    }
+
+    #[test]
+    fn projects_without_door_families_get_one() {
+        let mut ui = Ui::with(sample::floors(1).unwrap());
+        assert!(ui.0.doc.types_in(Category::Doors).is_empty());
+        ui.type_keys("dr");
+        assert_eq!(ui.0.doc.types_in(Category::Doors).len(), 3);
     }
 }

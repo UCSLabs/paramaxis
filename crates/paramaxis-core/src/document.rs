@@ -7,7 +7,8 @@ use std::sync::Arc;
 use crate::formula::Formula;
 use crate::geometry::MIN_SIZE;
 use crate::model::{
-    Family, FamilyType, GlobalParameter, Instance, Level, Record, Shape, Style, Values,
+    Family, FamilyType, GlobalParameter, Instance, Level, Opening, OpeningSize, Record, Shape,
+    Style, Values,
 };
 use crate::parameter::{Binding, UserParameter};
 use crate::wall::Wall;
@@ -106,6 +107,7 @@ impl Document {
                 family,
                 name: name.into(),
                 structure,
+                size: None,
                 values: Values::new(),
             })
         };
@@ -272,6 +274,46 @@ impl Document {
         }
     }
 
+    pub(crate) fn opening(&self, id: ElementId) -> Result<&Opening> {
+        match self.record(id)? {
+            Record::Instance(Instance {
+                shape: Shape::Opening(opening),
+                ..
+            }) => Ok(opening),
+            _ => Err(wrong_kind(id, "door or window")),
+        }
+    }
+
+    /// The wall that a door or window is set into.
+    pub fn host_of(&self, opening: ElementId) -> Result<ElementId> {
+        Ok(self.opening(opening)?.host)
+    }
+
+    pub(crate) fn openings(&self) -> impl Iterator<Item = (ElementId, &Opening)> {
+        self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Opening(opening) => Some((id, opening)),
+            _ => None,
+        })
+    }
+
+    /// Points that mark where an element is in plan: the ends of a wall, or
+    /// the middle of a door or window.
+    pub fn plan_extent(&self, id: ElementId) -> Vec<crate::Point2> {
+        if let Ok(opening) = self.opening(id) {
+            let host = self.wall_geometry(opening.host);
+            let middle = host.map(|g| g.centerline.at(opening.along));
+            return middle.into_iter().collect();
+        }
+        let wall = self.wall_geometry(id).map(|g| g.centerline);
+        wall.map_or(vec![], |line| vec![line.start, line.end])
+    }
+
+    /// Size of a door or window type.
+    pub(crate) fn opening_size(&self, type_id: ElementId) -> Result<OpeningSize> {
+        let size = self.type_record(type_id)?.size;
+        size.ok_or_else(|| wrong_kind(type_id, "door or window type"))
+    }
+
     pub(crate) fn user_parameter(&self, id: ElementId) -> Result<&UserParameter> {
         match self.record(id)? {
             Record::Parameter(p) => Ok(p),
@@ -378,6 +420,14 @@ impl Document {
             .collect()
     }
 
+    /// Types of every family in a category.
+    pub fn types_in(&self, category: Category) -> Vec<ElementId> {
+        self.iter()
+            .filter(|(id, r)| matches!(r, Record::Type(_)) && self.category(*id) == Ok(category))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     pub fn instances_of(&self, type_id: ElementId) -> Vec<ElementId> {
         self.instances()
             .filter(|(_, i)| i.type_id == type_id)
@@ -447,6 +497,7 @@ impl Document {
             Shape::Level(level) => Ok(level.elevation),
             Shape::Wall(w) => Ok(self.level(w.base_level)?.elevation + w.base_offset),
             Shape::Component(c) => Ok(self.level(c.level)?.elevation + c.offset),
+            Shape::Opening(o) => Ok(self.level(o.level)?.elevation + o.sill),
         }
     }
 
@@ -675,6 +726,7 @@ impl Document {
         use BuiltIn::*;
         Ok(match self.record(target)? {
             Record::Type(t) if t.structure.is_some() => &[Width, TypeMark, TypeComments],
+            Record::Type(t) if t.size.is_some() => &[Width, Height, TypeMark, TypeComments],
             Record::Type(_) => &[TypeMark, TypeComments],
             Record::Instance(i) => match i.shape {
                 Shape::Level(_) => &[Elevation, Name],
@@ -694,6 +746,7 @@ impl Document {
                     Comments,
                 ],
                 Shape::Component(_) => &[BaseConstraint, BaseOffset, Mark, Comments],
+                Shape::Opening(_) => &[Level, SillHeight, HeadHeight, Mark, Comments],
             },
             _ => return Err(wrong_kind(target, "type or instance")),
         })
@@ -702,7 +755,12 @@ impl Document {
     fn is_read_only(&self, target: ElementId, parameter: BuiltIn) -> Result<bool> {
         use BuiltIn::*;
         Ok(match parameter {
-            Length | Area | Volume | Width => true,
+            Length | Area | Volume => true,
+            // A wall type's width can be set only if it is clear which layer should change.
+            Width => {
+                let structure = self.type_record(target)?.structure.as_ref();
+                structure.is_some_and(|s| s.single_layer().is_none())
+            }
             UnconnectedHeight => {
                 matches!(self.wall(target)?.top, crate::TopConstraint::Level { .. })
             }
@@ -727,14 +785,26 @@ impl Document {
             B::TypeMark | B::TypeComments => {
                 text_value(&self.type_record(target)?.values, parameter)
             }
-            B::Width => Value::Length(self.wall_structure(target)?.width()),
+            B::Width => Value::Length(match self.type_record(target)?.size {
+                Some(size) => size.width,
+                None => self.wall_structure(target)?.width(),
+            }),
+            B::Height => Value::Length(self.opening_size(target)?.height),
+            B::Level => Value::Element(Some(self.opening(target)?.level)),
+            B::SillHeight => Value::Length(self.opening(target)?.sill),
+            B::HeadHeight => {
+                let size = self.opening_size(self.type_of(target)?)?;
+                Value::Length(self.opening(target)?.sill + size.height)
+            }
             B::Elevation => Value::Length(self.level(target)?.elevation),
             B::Name => Value::Text(self.level(target)?.name.clone()),
             B::BaseConstraint | B::BaseOffset => {
                 let (level, offset) = match &self.instance(target)?.shape {
                     Shape::Wall(w) => (w.base_level, w.base_offset),
                     Shape::Component(c) => (c.level, c.offset),
-                    Shape::Level(_) => return Err(not_applicable(parameter.name())),
+                    Shape::Level(_) | Shape::Opening(_) => {
+                        return Err(not_applicable(parameter.name()));
+                    }
                 };
                 if parameter == B::BaseConstraint {
                     Value::Element(Some(level))
@@ -885,8 +955,8 @@ impl Document {
 
     /// Confirms that everything `changes` could have affected can still be built.
     pub(crate) fn validate(&self, changes: &[Change]) -> Result<()> {
-        // Only walls and components have no dependants; any other change can
-        // reach elements that the transaction never touched.
+        // Walls and what stands in them have no dependants but each other; any
+        // other change can reach elements that the transaction never touched.
         let contained = changes.iter().all(|c| {
             let leaf = |r: &Option<Arc<Record>>| match r.as_deref() {
                 Some(Record::Instance(i)) => !matches!(i.shape, Shape::Level(_)),
@@ -899,7 +969,12 @@ impl Document {
             return self.validate_everything();
         }
         let live = |id: &ElementId| self.records.contains_key(id);
-        let instances: Vec<_> = changes.iter().map(|c| c.id).filter(live).collect();
+        let mut instances: Vec<_> = changes.iter().map(|c| c.id).filter(live).collect();
+        let touched: BTreeSet<_> = instances.iter().copied().collect();
+        let hosted = self
+            .openings()
+            .filter(|(id, o)| touched.contains(&o.host) && !touched.contains(id));
+        instances.extend(hosted.map(|(id, _)| id));
         self.validate_instances(&instances, false)
     }
 
@@ -911,12 +986,14 @@ impl Document {
     fn validate_instances(&self, instances: &[ElementId], all: bool) -> Result<()> {
         let mut bad = vec![];
         for &id in instances {
-            let ok = if matches!(self.instance(id)?.shape, Shape::Wall(_)) {
-                let g = self.wall_geometry(id)?;
-                let (length, height) = (g.length(), g.height());
-                length >= MIN_SIZE && height >= MIN_SIZE && g.volume().is_finite()
-            } else {
-                self.elevation(id)?.is_finite()
+            let ok = match &self.instance(id)?.shape {
+                Shape::Wall(_) => {
+                    let g = self.wall_geometry(id)?;
+                    let (length, height) = (g.length(), g.height());
+                    length >= MIN_SIZE && height >= MIN_SIZE && g.volume().is_finite()
+                }
+                Shape::Opening(_) => self.opening_fits(id)?,
+                Shape::Level(_) | Shape::Component(_) => self.elevation(id)?.is_finite(),
             };
             if !ok {
                 bad.push(id);
@@ -925,10 +1002,25 @@ impl Document {
         if !bad.is_empty() {
             return Err(Error::Unsatisfiable {
                 elements: bad,
-                reason: "these elements would have no valid length or height".into(),
+                reason: "these elements would have no valid size, or no longer fit in their wall"
+                    .into(),
             });
         }
         self.validate_formulas(instances, all)
+    }
+
+    /// Whether a door or window is between the ends of its wall, and at least
+    /// partly between its top and bottom.
+    fn opening_fits(&self, id: ElementId) -> Result<bool> {
+        let opening = self.opening(id)?;
+        let size = self.opening_size(self.type_of(id)?)?;
+        let wall = self.wall_geometry(opening.host)?;
+        let half = size.width / 2.0;
+        let bottom = self.elevation(id)?;
+        Ok(opening.along - half >= -1e-6
+            && opening.along + half <= wall.length() + 1e-6
+            && bottom < wall.top_elevation - MIN_SIZE
+            && bottom + size.height > wall.base_elevation + MIN_SIZE)
     }
 
     fn validate_formulas(&self, instances: &[ElementId], all: bool) -> Result<()> {
@@ -968,6 +1060,7 @@ impl Record {
                         Shape::Level(_) => false,
                         Shape::Wall(w) => ids.contains(&w.base_level),
                         Shape::Component(c) => ids.contains(&c.level),
+                        Shape::Opening(o) => ids.contains(&o.host) || ids.contains(&o.level),
                     }
             }
             Self::Parameter(p) => {

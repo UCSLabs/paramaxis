@@ -184,3 +184,35 @@ fn read(device: &wgpu::Device, queue: &wgpu::Queue, renderer: &Renderer) -> Vec<
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     buffer.slice(..).get_mapped_range().to_vec()
 }
+
+#[test]
+fn openings_are_holes_with_something_in_them() {
+    let (mut doc, walls) = model();
+    let door = doc
+        .transact("Door", |t| {
+            let family = t.load_family("Door", Category::Doors)?;
+            let type_id = t.create_type(family, "A")?;
+            t.place_opening(&OpeningPlacement {
+                type_id,
+                host: walls[0],
+                level: t.levels()[0],
+                along: 3000.0,
+                sill: 0.0,
+                opens_out: false,
+                hinge_far: false,
+            })
+        })
+        .unwrap();
+    let scene = Scene::new(&doc.wall_shapes());
+    assert_eq!(scene.len(), 3);
+    let camera = Camera::fit(scene.centre(), scene.radius());
+    let hits: Vec<_> = (-40..=40)
+        .flat_map(|x| (-40..=40).map(move |y| Vec2::new(x as f32, y as f32) / 40.0))
+        .filter_map(|at| scene.pick(camera.ray(at, 1.0)))
+        .collect();
+    let count = |id| hits.iter().filter(|h| **h == id).count();
+    assert!(count(door) > 20, "{}", count(door));
+    // The door is 0.926 × 2.04 m of a wall 6 × 3 m.
+    let share = count(door) as f64 / (count(door) + count(walls[0])) as f64;
+    assert!((0.05..0.2).contains(&share), "{share}");
+}

@@ -23,13 +23,13 @@ pub use document::{DeletionImpact, Document};
 pub use error::{Error, Result};
 pub use file::FORMAT_VERSION;
 pub use geometry::{Line2, Point2};
-pub use joins::WallShape;
+pub use joins::{WallOpening, WallPiece, WallShape};
 pub use model::{ElementId, FamilyKind};
 pub use parameter::{
     BuiltIn, DataType, NewParameter, Parameter, ParameterGroup, ParameterId, ParameterScope,
     ParameterSource, SharedGuid, Value,
 };
-pub use transaction::Transaction;
+pub use transaction::{OpeningPlacement, Transaction};
 pub use transform::Transform;
 pub use wall::{
     Layer, LayerFunction, LocationLine, TopConstraint, WallExtent, WallGeometry, WallPlacement,

@@ -8,12 +8,14 @@ struct Globals {
 struct Vertex {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
+    @location(2) material: u32,
 }
 
 struct Fragment {
     @builtin(position) clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) world: vec3<f32>,
+    @location(2) @interpolate(flat) material: u32,
 }
 
 fn project(in: Vertex) -> Fragment {
@@ -21,6 +23,7 @@ fn project(in: Vertex) -> Fragment {
     out.clip = globals.view_projection * vec4(in.position, 1.0);
     out.normal = in.normal;
     out.world = in.position;
+    out.material = in.material;
     return out;
 }
 
@@ -38,7 +41,13 @@ fn lit(base: vec3<f32>, in: Fragment) -> vec4<f32> {
 
 @fragment
 fn face(in: Fragment) -> @location(0) vec4<f32> {
-    return lit(vec3(0.90, 0.89, 0.86), in);
+    var colours = array(
+        vec3(0.90, 0.89, 0.86), // wall
+        vec3(0.97, 0.97, 0.97), // frame
+        vec3(0.72, 0.53, 0.36), // leaf
+        vec3(0.62, 0.80, 0.90), // glass
+    );
+    return lit(colours[min(in.material, 3u)], in);
 }
 
 @fragment

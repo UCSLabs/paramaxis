@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use glam::{DVec3, Vec3};
-use paramaxis_core::{ElementId, Point2, WallShape};
+use paramaxis_core::{Category, ElementId, Point2, WallOpening, WallPiece, WallShape};
 
 use crate::Ray;
 
@@ -13,6 +13,16 @@ const MM_PER_M: f64 = 1000.0;
 pub(crate) struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
+    pub material: u32,
+}
+
+/// What a face is made of. The numbers are known to the shader.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Material {
+    Wall = 0,
+    Frame = 1,
+    Leaf = 2,
+    Glass = 3,
 }
 
 /// Triangles and edges of a model, ready for the GPU, plus what picking needs.
@@ -38,6 +48,25 @@ struct Element {
     triangles: Range<usize>,
     low: Vec3,
     high: Vec3,
+}
+
+/// Width of door and window frames, in millimetres.
+const FRAME: f64 = 50.0;
+
+/// The parts of a range of heights where `neighbour` is not solid.
+fn without(low: f64, high: f64, neighbour: Option<&WallPiece>) -> Vec<(f64, f64)> {
+    let mut gaps = vec![];
+    let mut from = low;
+    for &(a, b) in neighbour.map_or(&[][..], |n| &n.solid) {
+        if a > from && from < high {
+            gaps.push((from, a.min(high)));
+        }
+        from = from.max(b);
+    }
+    if from < high {
+        gaps.push((from, high));
+    }
+    gaps
 }
 
 impl Scene {
@@ -84,75 +113,211 @@ impl Scene {
         scene
     }
 
-    fn vertex(&mut self, position: Vec3, normal: Vec3) -> u32 {
+    fn vertex(&mut self, position: Vec3, normal: Vec3, material: Material) -> u32 {
         self.vertices.push(Vertex {
             position: position.to_array(),
             normal: normal.to_array(),
+            material: material as u32,
         });
         self.vertices.len() as u32 - 1
     }
 
-    /// Adds a wall as an upright prism.
-    fn add(&mut self, id: ElementId, shape: &WallShape) {
-        let g = &shape.geometry;
-        let outline = shape.outline();
-        let ring = |z: f64| -> Vec<Vec3> {
-            let at = |p: &Point2| (DVec3::new(p.x, p.y, z) / MM_PER_M - self.origin).as_vec3();
-            outline.iter().map(at).collect()
-        };
-        let (base, top) = (ring(g.base_elevation), ring(g.top_elevation));
-        let first = self.triangles.len();
-        let count = base.len();
-        // Edges run along the exterior, round the far end, back along the
-        // interior, then round the near end.
-        let far = shape.end_points();
-        let [near_joined, far_joined] = shape.joined();
-        let hidden = |edge: usize| match edge {
-            0 => false,
-            e if e < far => far_joined,
-            e if e == far => false,
-            _ => near_joined,
-        };
+    /// Adds a flat face with the given corners, facing `normal`.
+    fn face(&mut self, corners: &[Vec3], normal: Vec3, material: Material) {
+        // A fan from the middle copes with wall ends that are not convex.
+        let middle = corners.iter().sum::<Vec3>() / corners.len() as f32;
+        let rim: Vec<_> = corners
+            .iter()
+            .map(|p| self.vertex(*p, normal, material))
+            .collect();
+        if let [a, b, c, d] = rim[..] {
+            self.triangles.extend([a, b, c, a, c, d]);
+            return;
+        }
+        let hub = self.vertex(middle, normal, material);
+        for (i, corner) in rim.iter().enumerate() {
+            self.triangles
+                .extend([hub, *corner, rim[(i + 1) % rim.len()]]);
+        }
+    }
 
-        for (points, normal) in [(&base, -Vec3::Z), (&top, Vec3::Z)] {
-            // A fan from the middle copes with ends that are not convex.
-            let middle = points.iter().sum::<Vec3>() / count as f32;
-            let hub = self.vertex(middle, normal);
-            let rim: Vec<_> = points.iter().map(|p| self.vertex(*p, normal)).collect();
-            for i in 0..count {
-                let next = (i + 1) % count;
-                self.triangles.extend([hub, rim[i], rim[next]]);
-                // Joined walls read as one, so the cut between them is not drawn.
-                if !hidden(i) {
-                    self.lines.extend([rim[i], rim[next]]);
+    fn line(&mut self, a: Vec3, b: Vec3) {
+        let ends = [a, b].map(|p| self.vertex(p, Vec3::Z, Material::Wall));
+        self.lines.extend(ends);
+    }
+
+    fn point(&self, p: Point2, z: f64) -> Vec3 {
+        (DVec3::new(p.x, p.y, z) / MM_PER_M - self.origin).as_vec3()
+    }
+
+    /// Everything since `first` in `triangles` and `vertex` in `vertices` is one element.
+    fn finish(&mut self, id: ElementId, first: usize, vertex: usize) {
+        let points = || {
+            self.vertices[vertex..]
+                .iter()
+                .map(|v| Vec3::from(v.position))
+        };
+        self.elements.push(Element {
+            id,
+            triangles: first..self.triangles.len(),
+            low: points().fold(Vec3::INFINITY, Vec3::min),
+            high: points().fold(Vec3::NEG_INFINITY, Vec3::max),
+        });
+    }
+
+    fn add(&mut self, id: ElementId, shape: &WallShape) {
+        let (first, vertex) = (self.triangles.len(), self.vertices.len());
+        self.add_wall(shape);
+        self.finish(id, first, vertex);
+        for opening in shape.openings() {
+            let (first, vertex) = (self.triangles.len(), self.vertices.len());
+            self.add_opening(shape, opening);
+            self.finish(opening.id, first, vertex);
+        }
+    }
+
+    fn add_wall(&mut self, shape: &WallShape) {
+        let pieces = shape.pieces();
+        let (base, top) = (shape.geometry.base_elevation, shape.geometry.top_elevation);
+        let joined = shape.joined();
+        for (i, piece) in pieces.iter().enumerate() {
+            let outline = piece.outline();
+            let last = outline.len() - 1;
+            let middle = outline
+                .iter()
+                .fold((0.0, 0.0), |m, p| (m.0 + p.x, m.1 + p.y));
+            let middle = Point2::new(
+                middle.0 / outline.len() as f64,
+                middle.1 / outline.len() as f64,
+            );
+            for &(low, high) in &piece.solid {
+                let ring = |z| -> Vec<Vec3> { outline.iter().map(|p| self.point(*p, z)).collect() };
+                let (under, over) = (ring(low), ring(high));
+                let centre = self.point(middle, low);
+                self.face(&under, -Vec3::Z, Material::Wall);
+                self.face(&over, Vec3::Z, Material::Wall);
+                for e in 0..=last {
+                    let next = (e + 1) % outline.len();
+                    // Edges run along the exterior, round the far end, back
+                    // along the interior, then round the near end.
+                    let side = if e == 0 || e == piece.far.len() {
+                        None
+                    } else if e < piece.far.len() {
+                        Some((pieces.get(i + 1), joined[1]))
+                    } else {
+                        Some((i.checked_sub(1).map(|i| &pieces[i]), joined[0]))
+                    };
+                    let normal = (under[next] - under[e]).cross(Vec3::Z).normalize_or_zero();
+                    let outward = if normal.dot(under[e] - centre) < 0.0 {
+                        -normal
+                    } else {
+                        normal
+                    };
+                    let Some((neighbour, joined)) = side else {
+                        self.face(
+                            &[under[e], under[next], over[next], over[e]],
+                            outward,
+                            Material::Wall,
+                        );
+                        self.line(under[e], under[next]);
+                        self.line(over[e], over[next]);
+                        continue;
+                    };
+                    // Across the wall: shown where there is nothing beyond it.
+                    for (from, to) in without(low, high, neighbour) {
+                        let [a, b] = [e, next].map(|i| self.point(outline[i], from));
+                        let [c, d] = [next, e].map(|i| self.point(outline[i], to));
+                        self.face(&[a, b, c, d], outward, Material::Wall);
+                        // The cut between joined walls is not an edge of either,
+                        // but the corners on their faces are.
+                        let (starts, ends) = match e < piece.far.len() {
+                            true => (e == 1, next == piece.far.len()),
+                            false => (e == piece.far.len() + 1, next == 0),
+                        };
+                        if !joined || neighbour.is_some() || starts {
+                            self.line(a, d);
+                        }
+                        if !joined || neighbour.is_some() || ends {
+                            self.line(b, c);
+                        }
+                        let is_end = neighbour.is_none() && !joined;
+                        if is_end || (neighbour.is_some() && from > base) {
+                            self.line(a, b);
+                        }
+                        if is_end || (neighbour.is_some() && to < top) {
+                            self.line(c, d);
+                        }
+                    }
                 }
             }
         }
-        let middle = base.iter().sum::<Vec3>() / count as f32;
-        for i in 0..count {
-            let next = (i + 1) % count;
-            let side = base[next] - base[i];
-            let normal = side.cross(Vec3::Z).normalize_or_zero();
-            let outward = if normal.dot(base[i] - middle) < 0.0 {
+    }
+
+    /// Frame and leaf of a door, or frame and glass of a window.
+    fn add_opening(&mut self, shape: &WallShape, o: &WallOpening) {
+        let low = o.bottom.max(shape.geometry.base_elevation);
+        let high = o.top.min(shape.geometry.top_elevation);
+        let frame = FRAME.min((o.to - o.from) / 4.0).min((high - low) / 4.0);
+        let (from, to) = (o.from + frame, o.to - frame);
+        let head = high - frame;
+        let mut part = |from, to, low, high, depth: [f64; 2], material| {
+            self.block(shape, [from, to], [low, high], depth, material);
+        };
+        let around = [0.2, 0.8];
+        part(o.from, from, low, high, around, Material::Frame);
+        part(to, o.to, low, high, around, Material::Frame);
+        part(from, to, head, high, around, Material::Frame);
+        if o.category == Category::Doors {
+            // The leaf sits towards the face it opens from.
+            let leaf = if o.opens_out { [0.2, 0.4] } else { [0.6, 0.8] };
+            part(from, to, low, head, leaf, Material::Leaf);
+        } else {
+            part(from, to, low, low + frame, around, Material::Frame);
+            part(from, to, low + frame, head, [0.45, 0.55], Material::Glass);
+        }
+    }
+
+    /// A box within a wall: a range along it, a range of heights, and a range
+    /// of its thickness from the exterior face to the interior.
+    fn block(
+        &mut self,
+        shape: &WallShape,
+        along: [f64; 2],
+        heights: [f64; 2],
+        depth: [f64; 2],
+        material: Material,
+    ) {
+        let corner = |along: f64, depth: f64| {
+            let [a, b] = shape.across(along);
+            Point2::new(a.x + (b.x - a.x) * depth, a.y + (b.y - a.y) * depth)
+        };
+        let plan = [
+            corner(along[0], depth[0]),
+            corner(along[1], depth[0]),
+            corner(along[1], depth[1]),
+            corner(along[0], depth[1]),
+        ];
+        let [under, over] = heights.map(|z| plan.map(|p| self.point(p, z)));
+        self.face(&under, -Vec3::Z, material);
+        self.face(&over, Vec3::Z, material);
+        let centre = under.iter().sum::<Vec3>() / 4.0;
+        for i in 0..4 {
+            let next = (i + 1) % 4;
+            let normal = (under[next] - under[i]).cross(Vec3::Z).normalize_or_zero();
+            let outward = if normal.dot(under[i] - centre) < 0.0 {
                 -normal
             } else {
                 normal
             };
-            let [a, b, c, d] =
-                [base[i], base[next], top[next], top[i]].map(|p| self.vertex(p, outward));
-            self.triangles.extend([a, b, c, a, c, d]);
-            // A corner inside a join is not an edge of either wall.
-            if !(hidden(i) && hidden((i + count - 1) % count)) {
-                self.lines.extend([a, d]);
+            let side = [under[i], under[next], over[next], over[i]];
+            self.face(&side, outward, material);
+            if i % 2 == 0 {
+                self.line(under[i], under[next]);
+                self.line(over[i], over[next]);
+                self.line(under[i], over[i]);
+                self.line(under[next], over[next]);
             }
         }
-        let all = || base.iter().chain(&top);
-        self.elements.push(Element {
-            id,
-            triangles: first..self.triangles.len(),
-            low: all().copied().fold(Vec3::INFINITY, Vec3::min),
-            high: all().copied().fold(Vec3::NEG_INFINITY, Vec3::max),
-        });
     }
 
     pub fn len(&self) -> usize {

@@ -1,7 +1,10 @@
 //! Starting models: an empty project, and a building big enough to show up
 //! performance problems.
 
-use paramaxis_core::{Document, Line2, Point2, Result, WallExtent, WallPlacement};
+use paramaxis_core::{
+    BuiltIn, Category, Document, ElementId, Line2, Point2, Result, Transaction, Value, WallExtent,
+    WallPlacement,
+};
 
 /// Twenty floors make 10,240 walls.
 pub const FLOORS: usize = 20;
@@ -16,10 +19,33 @@ pub fn empty() -> Result<Document> {
     let mut doc = Document::new();
     doc.transact("Create project", |t| {
         t.create_level(None, 0.0)?;
-        t.create_level(None, 3000.0)
+        t.create_level(None, 3000.0)?;
+        load_family(t, Category::Doors)?;
+        load_family(t, Category::Windows)
     })?;
     doc.clear_history();
     Ok(doc)
+}
+
+/// Loads the standard door or window family, in common sizes.
+pub fn load_family(t: &mut Transaction<'_>, category: Category) -> Result<ElementId> {
+    let (name, sizes): (_, &[(f64, f64)]) = match category {
+        Category::Doors => (
+            "Single Door",
+            &[(726.0, 2040.0), (826.0, 2040.0), (926.0, 2040.0)],
+        ),
+        _ => (
+            "Fixed Window",
+            &[(600.0, 1200.0), (1200.0, 1200.0), (1800.0, 1200.0)],
+        ),
+    };
+    let family = t.load_family(name, category)?;
+    for (width, height) in sizes {
+        let kind = t.create_type(family, &format!("{width} × {height} mm"))?;
+        t.set_parameter(kind, BuiltIn::Width, Value::Length(*width))?;
+        t.set_parameter(kind, BuiltIn::Height, Value::Length(*height))?;
+    }
+    Ok(family)
 }
 
 pub fn floors(count: usize) -> Result<Document> {

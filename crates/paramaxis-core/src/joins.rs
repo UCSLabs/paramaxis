@@ -8,13 +8,51 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::wall::WallGeometry;
-use crate::{Document, ElementId, Line2, Point2, Result};
+use crate::{Category, Document, ElementId, Line2, Point2, Result};
 
 /// How close two points must be to count as the same.
 const TOLERANCE: f64 = 1.0;
 /// Walls meeting at less than this angle are left as they are.
 const MIN_ANGLE: f64 = 15.0;
 const CELL: f64 = 5_000.0;
+
+/// A door or window in a wall.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WallOpening {
+    pub id: ElementId,
+    pub category: Category,
+    /// Where it starts and ends, along the wall's location line from its start.
+    pub from: f64,
+    pub to: f64,
+    /// Elevations.
+    pub bottom: f64,
+    pub top: f64,
+    pub opens_out: bool,
+    pub hinge_far: bool,
+}
+
+/// A length of wall between the edges of its openings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WallPiece {
+    /// Points across the wall at each end, from the exterior to the interior.
+    pub near: Vec<Point2>,
+    pub far: Vec<Point2>,
+    /// Elevations between which it is solid, from the bottom up.
+    pub solid: Vec<(f64, f64)>,
+}
+
+impl WallPiece {
+    /// Outline in plan: along the exterior, round the far end, and back.
+    pub fn outline(&self) -> Vec<Point2> {
+        outline(&self.near, &self.far)
+    }
+}
+
+fn outline(near: &[Point2], far: &[Point2]) -> Vec<Point2> {
+    let back = near[1..].iter().rev();
+    let (first, round) = (&near[..1], far.iter());
+    first.iter().chain(round).chain(back).copied().collect()
+}
 
 /// A wall's body after joining its neighbours.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +63,7 @@ pub struct WallShape {
     /// points, or three where several walls meet at the middle one.
     ends: [Vec<Point2>; 2],
     joined: [bool; 2],
+    openings: Vec<WallOpening>,
 }
 
 impl WallShape {
@@ -36,6 +75,7 @@ impl WallShape {
                 vec![g.exterior_face.end, g.interior_face.end],
             ],
             joined: [false; 2],
+            openings: vec![],
             geometry,
         }
     }
@@ -51,18 +91,89 @@ impl WallShape {
         Line2::new(last(&self.ends[0]), last(&self.ends[1]))
     }
 
-    /// Outline in plan: along the exterior, round the end, and back.
+    /// Outline in plan, ignoring openings.
     pub fn outline(&self) -> Vec<Point2> {
-        let back = self.ends[0].iter().rev();
-        std::iter::once(self.ends[0][0])
-            .chain(self.ends[1].iter().copied())
-            .chain(back.copied().take(self.ends[0].len() - 1))
-            .collect()
+        outline(&self.ends[0], &self.ends[1])
     }
 
-    /// Number of outline points that belong to the far end. They follow the first point.
-    pub fn end_points(&self) -> usize {
-        self.ends[1].len()
+    pub fn openings(&self) -> &[WallOpening] {
+        &self.openings
+    }
+
+    /// Points on the exterior and interior faces, a distance along the
+    /// location line from its start.
+    pub fn across(&self, along: f64) -> [Point2; 2] {
+        let at = Ray::of(self.geometry.location_line).at(along);
+        [self.exterior_face(), self.interior_face()].map(|face| {
+            // Kept on the face, in case an opening reaches into a join.
+            let ray = Ray::of(face);
+            ray.at(dot(sub(at, ray.0), ray.1).clamp(0.0, face.length()))
+        })
+    }
+
+    /// The wall divided at the edges of its openings, from start to end.
+    pub fn pieces(&self) -> Vec<WallPiece> {
+        let (base, top) = (self.geometry.base_elevation, self.geometry.top_elevation);
+        let mut cuts: Vec<f64> = self.openings.iter().flat_map(|o| [o.from, o.to]).collect();
+        cuts.retain(|c| *c > TOLERANCE && *c < self.geometry.length() - TOLERANCE);
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup_by(|a, b| *a - *b < 1e-6);
+
+        let mut pieces = vec![];
+        for i in 0..=cuts.len() {
+            let start = if i == 0 { 0.0 } else { cuts[i - 1] };
+            let end = cuts.get(i).copied().unwrap_or(self.geometry.length());
+            let middle = (start + end) / 2.0;
+            let mut holes: Vec<_> = self
+                .openings
+                .iter()
+                .filter(|o| o.from < middle && middle < o.to)
+                .map(|o| (o.bottom, o.top))
+                .collect();
+            holes.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut solid = vec![];
+            let mut from = base;
+            for (bottom, head) in holes {
+                if bottom > from {
+                    solid.push((from, bottom.min(top)));
+                }
+                from = from.max(head);
+            }
+            if from < top {
+                solid.push((from, top));
+            }
+            pieces.push(WallPiece {
+                near: match i {
+                    0 => self.ends[0].clone(),
+                    _ => self.across(start).to_vec(),
+                },
+                far: match cuts.get(i) {
+                    Some(cut) => self.across(*cut).to_vec(),
+                    None => self.ends[1].clone(),
+                },
+                solid,
+            });
+        }
+        pieces
+    }
+
+    /// Outlines of the wall where it is cut at an elevation: one, or several
+    /// if openings divide it there.
+    pub fn outlines_at(&self, elevation: f64) -> Vec<Vec<Point2>> {
+        let pieces = self.pieces();
+        let is_solid = |p: &WallPiece| {
+            let mut ranges = p.solid.iter();
+            ranges.any(|(a, b)| *a <= elevation && elevation < *b)
+        };
+        let mut outlines = vec![];
+        for run in pieces.chunk_by(|a, b| is_solid(a) == is_solid(b)) {
+            if let ([first, ..], [.., last]) = (run, run)
+                && is_solid(first)
+            {
+                outlines.push(outline(&first.near, &last.far));
+            }
+        }
+        outlines
     }
 
     /// Whether the start and the end meet another wall.
@@ -71,10 +182,18 @@ impl WallShape {
     }
 
     pub fn volume(&self) -> f64 {
-        plan_area(&self.outline()) * self.geometry.height()
+        if self.openings.is_empty() {
+            return plan_area(&self.outline()) * self.geometry.height();
+        }
+        let pieces = self.pieces();
+        let volume = |p: &WallPiece| {
+            let height: f64 = p.solid.iter().map(|(a, b)| b - a).sum();
+            plan_area(&p.outline()) * height
+        };
+        pieces.iter().map(volume).sum()
     }
 
-    /// Face area: the volume over the thickness, so both faces count equally.
+    /// Face area, less openings: the volume over the thickness, so both faces count equally.
     pub fn area(&self) -> f64 {
         self.volume() / self.geometry.width
     }
@@ -368,6 +487,28 @@ fn overlaps(a: &Candidate, b: &Candidate) -> bool {
 }
 
 impl Document {
+    /// Every door and window, with the wall it is in.
+    fn wall_openings(&self) -> Vec<(ElementId, WallOpening)> {
+        let openings = self.openings().filter_map(|(id, o)| {
+            let size = self.opening_size(self.type_of(id).ok()?).ok()?;
+            let bottom = self.elevation(id).ok()?;
+            Some((
+                o.host,
+                WallOpening {
+                    id,
+                    category: self.category(id).ok()?,
+                    from: o.along - size.width / 2.0,
+                    to: o.along + size.width / 2.0,
+                    bottom,
+                    top: bottom + size.height,
+                    opens_out: o.opens_out,
+                    hinge_far: o.hinge_far,
+                },
+            ))
+        });
+        openings.collect()
+    }
+
     fn wall_candidates(&self) -> Vec<Candidate> {
         self.instances()
             .filter(|(_, i)| matches!(i.shape, crate::model::Shape::Wall(_)))
@@ -391,7 +532,7 @@ impl Document {
         // Each wall is worked out by itself, so large models are shared between cores.
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
         let share = walls.len().div_ceil(cores).max(500);
-        std::thread::scope(|scope| {
+        let mut shapes: BTreeMap<_, WallShape> = std::thread::scope(|scope| {
             let parts: Vec<_> = walls
                 .chunks(share)
                 .map(|part| scope.spawn(|| shapes(part)))
@@ -400,7 +541,13 @@ impl Document {
             parts
                 .flat_map(|p| p.join().expect("joining walls does not panic"))
                 .collect()
-        })
+        });
+        for (host, opening) in self.wall_openings() {
+            if let Some(shape) = shapes.get_mut(&host) {
+                shape.openings.push(opening);
+            }
+        }
+        shapes
     }
 
     /// One wall after joining its neighbours.
@@ -411,6 +558,10 @@ impl Document {
         };
         let mut near = self.wall_candidates();
         near.retain(|o| overlaps(o, &wall));
-        Ok(shape(&wall, |_| near.iter().collect()))
+        let mut shape = shape(&wall, |_| near.iter().collect());
+        let openings = self.wall_openings().into_iter();
+        let own = openings.filter(|(host, _)| *host == wall.id);
+        shape.openings = own.map(|(_, opening)| opening).collect();
+        Ok(shape)
     }
 }

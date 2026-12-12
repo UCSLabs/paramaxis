@@ -79,7 +79,7 @@ impl Renderer {
         let mesh_layout = [wgpu::VertexBufferLayout {
             array_stride: size_of::<Vertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32],
         }];
         // Shared by both scene pipelines, so one bind group serves them.
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

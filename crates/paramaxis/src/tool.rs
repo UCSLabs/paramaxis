@@ -6,7 +6,8 @@ use iced::widget::{button, checkbox, container, row, text};
 use iced::{Center, Element};
 use paramaxis_core::{Document, ElementId, Result};
 use paramaxis_tools::{
-    Clicked, ModifySettings, ModifyTool, Op, Outcome, PlanWall, Pointer, SnapOverride, WallTool,
+    Clicked, ModifySettings, ModifyTool, Op, OpeningTool, Outcome, PlanWall, Pointer, SnapOverride,
+    WallTool,
 };
 
 use crate::tool_options::{self, Field, Texts};
@@ -15,12 +16,15 @@ use crate::tool_options::{self, Field, Texts};
 pub enum Tool {
     Wall(WallTool),
     Modify(ModifyTool),
+    Opening(OpeningTool),
 }
 
 /// What a click or Enter did.
 pub enum Done {
     Drew(Result<Clicked>),
     Modified(Result<Outcome>),
+    /// A door or window was placed, if there was a wall to put it in.
+    Opened(Result<Option<ElementId>>),
 }
 
 impl Tool {
@@ -28,6 +32,7 @@ impl Tool {
         match self {
             Self::Wall(t) => t.prompt(),
             Self::Modify(t) => t.prompt(),
+            Self::Opening(t) => t.prompt(),
         }
     }
 
@@ -42,6 +47,7 @@ impl Tool {
         match self {
             Self::Wall(t) => t.pointer(doc, level, walls, pointer),
             Self::Modify(t) => t.pointer(doc, walls, selection, pointer),
+            Self::Opening(t) => t.pointer(doc, level, walls, pointer),
         }
     }
 
@@ -56,6 +62,7 @@ impl Tool {
         match self {
             Self::Wall(t) => Done::Drew(t.click(doc, level, walls, pointer)),
             Self::Modify(t) => Done::Modified(t.click(doc, walls, selection, pointer)),
+            Self::Opening(t) => Done::Opened(t.click(doc, level, walls, pointer)),
         }
     }
 
@@ -63,6 +70,7 @@ impl Tool {
         match self {
             Self::Wall(t) => Done::Drew(t.enter(doc)),
             Self::Modify(t) => Done::Modified(t.enter(doc, selection)),
+            Self::Opening(_) => Done::Opened(Ok(None)),
         }
     }
 
@@ -70,6 +78,7 @@ impl Tool {
         match self {
             Self::Wall(t) => t.type_char(doc, c),
             Self::Modify(t) => t.type_char(c),
+            Self::Opening(_) => false,
         }
     }
 
@@ -77,6 +86,7 @@ impl Tool {
         match self {
             Self::Wall(t) => t.backspace(doc),
             Self::Modify(t) => t.backspace(),
+            Self::Opening(_) => {}
         }
     }
 
@@ -84,6 +94,8 @@ impl Tool {
         match self {
             Self::Wall(t) => t.escape(),
             Self::Modify(t) => t.escape(),
+            // Every click is complete in itself, so there is nothing to step back from.
+            Self::Opening(_) => false,
         }
     }
 
@@ -91,6 +103,7 @@ impl Tool {
         match self {
             Self::Wall(t) => t.restart(),
             Self::Modify(t) => t.restart(),
+            Self::Opening(_) => {}
         }
     }
 
@@ -98,6 +111,7 @@ impl Tool {
         match self {
             Self::Wall(t) => t.override_snap(mode),
             Self::Modify(t) => t.override_snap(mode),
+            Self::Opening(_) => {}
         }
     }
 }

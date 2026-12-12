@@ -11,7 +11,8 @@ use std::sync::Arc;
 use crate::document::{Change, Step, not_applicable, wrong_kind};
 use crate::formula::{Formula, Symbol, is_referable};
 use crate::model::{
-    Component, Family, FamilyType, GlobalParameter, Instance, Level, Record, Shape, Style, Values,
+    Component, Family, FamilyType, GlobalParameter, Instance, Level, Opening, OpeningSize, Record,
+    Shape, Style, Values,
 };
 use crate::parameter::{Binding, UserParameter};
 use crate::wall::Wall;
@@ -20,6 +21,18 @@ use crate::{
     LocationLine, NewParameter, ObjectStyle, ParameterId, ParameterScope, Point2, Result,
     TopConstraint, Value, WallExtent, WallPlacement, WallStructure,
 };
+
+/// Where to set a door or window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpeningPlacement {
+    pub type_id: ElementId,
+    pub host: ElementId,
+    pub level: ElementId,
+    pub along: f64,
+    pub sill: f64,
+    pub opens_out: bool,
+    pub hinge_far: bool,
+}
 
 /// An open change to a [`Document`]. Derefs to the document for reading.
 ///
@@ -212,13 +225,19 @@ impl<'a> Transaction<'a> {
     }
 
     /// Adds a type to a loadable family. System types are made by duplicating one.
+    /// Door and window types start at a common size, set by their Width and Height.
     pub fn create_type(&mut self, family: ElementId, name: &str) -> Result<ElementId> {
         let record = self.family_record(family)?;
         if record.kind != FamilyKind::Loadable {
             return Err(Error::Locked(format!("family {:?}", record.name)));
         }
+        let category = record.category;
         self.check_type_name(family, name, None)?;
-        Ok(self.add(new_type(family, name, None)))
+        let mut record = new_type(family, name, None);
+        if let Record::Type(t) = &mut record {
+            t.size = default_size(category);
+        }
+        Ok(self.add(record))
     }
 
     /// Copies a type, with all its parameter values, under a new name.
@@ -381,6 +400,9 @@ impl<'a> Transaction<'a> {
         if self.family_kind(self.type_record(type_id)?.family)? == FamilyKind::System {
             return Err(wrong_kind(type_id, "loadable or in-place type"));
         }
+        if self.type_record(type_id)?.size.is_some() {
+            return Err(wrong_kind(type_id, "type that stands by itself"));
+        }
         self.check_in_place_is_free(type_id)?;
         Ok(self.add(Record::Instance(Instance {
             type_id,
@@ -391,6 +413,49 @@ impl<'a> Transaction<'a> {
             }),
             values: Values::new(),
         })))
+    }
+
+    /// Sets a door or window into a wall. `along` is how far its middle is
+    /// from the start of the wall's location line.
+    pub fn place_opening(&mut self, placement: &OpeningPlacement) -> Result<ElementId> {
+        let p = placement;
+        self.opening_size(p.type_id)?;
+        self.wall(p.host)?;
+        self.level(p.level)?;
+        check_finite(p.along, "position")?;
+        check_finite(p.sill, "sill height")?;
+        Ok(self.add(Record::Instance(Instance {
+            type_id: p.type_id,
+            shape: Shape::Opening(Opening {
+                host: p.host,
+                level: p.level,
+                along: p.along,
+                sill: p.sill,
+                opens_out: p.opens_out,
+                hinge_far: p.hinge_far,
+            }),
+            values: Values::new(),
+        })))
+    }
+
+    pub(crate) fn update_opening(
+        &mut self,
+        id: ElementId,
+        edit: impl FnOnce(&mut Opening),
+    ) -> Result<()> {
+        let mut opening = self.opening(id)?.clone();
+        edit(&mut opening);
+        self.update_instance(id, |i| i.shape = Shape::Opening(opening))
+    }
+
+    /// Turns a door or window to open on the other side of its wall.
+    pub fn flip_facing(&mut self, opening: ElementId) -> Result<()> {
+        self.update_opening(opening, |o| o.opens_out = !o.opens_out)
+    }
+
+    /// Moves a door's hinge to its other side.
+    pub fn flip_hand(&mut self, opening: ElementId) -> Result<()> {
+        self.update_opening(opening, |o| o.hinge_far = !o.hinge_far)
     }
 
     /// Draws one straight wall segment.
@@ -447,9 +512,30 @@ impl<'a> Transaction<'a> {
     }
 
     /// Moves a wall's location line.
+    ///
+    /// If the wall only grows or shrinks, doors and windows in it stay where
+    /// they are. Otherwise they keep their distance from its start.
     pub fn set_wall_line(&mut self, wall: ElementId, line: Line2) -> Result<()> {
         check_line(line)?;
-        self.update_wall(wall, |w| w.line = line)
+        let old = self.wall(wall)?.line;
+        self.update_wall(wall, |w| w.line = line)?;
+        let (dx, dy) = (old.end.x - old.start.x, old.end.y - old.start.y);
+        let (sx, sy) = (line.start.x - old.start.x, line.start.y - old.start.y);
+        let (ex, ey) = (line.end.x - old.start.x, line.end.y - old.start.y);
+        let length = old.length();
+        let strays = |x: f64, y: f64| (x * dy - y * dx).abs() / length > 1e-3;
+        let reversed = (ex - sx) * dx + (ey - sy) * dy < 0.0;
+        if strays(sx, sy) || strays(ex, ey) || reversed {
+            return Ok(());
+        }
+        let shift = (sx * dx + sy * dy) / length;
+        if shift != 0.0 {
+            let hosted = self.openings().filter(|(_, o)| o.host == wall);
+            for id in hosted.map(|(id, _)| id).collect::<Vec<_>>() {
+                self.update_opening(id, |o| o.along -= shift)?;
+            }
+        }
+        Ok(())
     }
 
     /// Swaps a wall's exterior and interior sides about its location line.
@@ -715,7 +801,7 @@ impl<'a> Transaction<'a> {
                 self.update_instance(target, |i| match &mut i.shape {
                     Shape::Wall(w) => w.base_level = level,
                     Shape::Component(c) => c.level = level,
-                    Shape::Level(_) => {}
+                    Shape::Level(_) | Shape::Opening(_) => {}
                 })
             }
             (B::BaseConstraint, _) => Err(Error::InvalidValue(
@@ -725,7 +811,7 @@ impl<'a> Transaction<'a> {
                 self.update_instance(target, |i| match &mut i.shape {
                     Shape::Wall(w) => w.base_offset = v,
                     Shape::Component(c) => c.offset = v,
-                    Shape::Level(_) => {}
+                    Shape::Level(_) | Shape::Opening(_) => {}
                 })
             }
             (B::TopConstraint, Value::Element(Some(level))) => {
@@ -753,6 +839,44 @@ impl<'a> Transaction<'a> {
                 Some(line) => self.set_location_line(target, line),
                 None => Err(Error::InvalidValue(format!("no location line {name:?}"))),
             },
+            (B::Level, Value::Element(Some(level))) => {
+                self.level(level)?;
+                self.update_opening(target, |o| o.level = level)
+            }
+            (B::Level, _) => Err(Error::InvalidValue("a door or window needs a level".into())),
+            (B::SillHeight, Value::Length(v)) => self.update_opening(target, |o| o.sill = v),
+            (B::HeadHeight, Value::Length(v)) => {
+                let height = self.opening_size(self.type_of(target)?)?.height;
+                self.update_opening(target, |o| o.sill = v - height)
+            }
+            (B::Width, Value::Length(v)) if self.type_record(target)?.size.is_none() => {
+                let mut structure = self.wall_structure(target)?.clone();
+                for layer in structure.layers_mut() {
+                    layer.thickness = v;
+                }
+                // Built again, so that the new thickness is checked.
+                let layers = |l: &[crate::Layer]| l.to_vec();
+                let structure = WallStructure::new(
+                    layers(structure.exterior()),
+                    layers(structure.core()),
+                    layers(structure.interior()),
+                )?;
+                self.set_wall_structure(target, structure)
+            }
+            (B::Width | B::Height, Value::Length(v)) => {
+                let mut size = self.opening_size(target)?;
+                if v < crate::geometry::MIN_SIZE {
+                    return Err(Error::InvalidValue(format!(
+                        "{} must be positive",
+                        b.name().to_lowercase()
+                    )));
+                }
+                match b {
+                    B::Width => size.width = v,
+                    _ => size.height = v,
+                }
+                self.update_type(target, |t| t.size = Some(size))
+            }
             (B::RoomBounding, Value::YesNo(v)) => self.update_wall(target, |w| w.room_bounding = v),
             (B::Structural, Value::YesNo(v)) => self.update_wall(target, |w| w.structural = v),
             _ => Err(not_applicable(b.name())),
@@ -816,8 +940,19 @@ fn new_type(family: ElementId, name: &str, structure: Option<WallStructure>) -> 
         family,
         name: name.into(),
         structure,
+        size: None,
         values: Values::new(),
     })
+}
+
+/// Doors and windows have a size from the start, since they cannot be placed without one.
+fn default_size(category: Category) -> Option<OpeningSize> {
+    let (width, height) = match category {
+        Category::Doors => (926.0, 2040.0),
+        Category::Windows => (1200.0, 1200.0),
+        _ => return None,
+    };
+    Some(OpeningSize { width, height })
 }
 
 fn is_level(record: &Record) -> bool {

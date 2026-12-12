@@ -11,7 +11,7 @@ use paramaxis_core::{
 };
 
 use crate::geometry::{crossing, direction, nearest_on, offset_left, point, vec};
-use crate::plan::{PlanWall, pick};
+use crate::plan::{PlanWall, pick_wall};
 use crate::snap::{Request, Snap, SnapKind, SnapOverride, snap};
 use crate::wall_tool::{Pointer, parse_length};
 
@@ -288,6 +288,11 @@ impl ModifyTool {
         let Ok(changed) = self.carry_out(&mut t, action, selection) else {
             return;
         };
+        // Doors and windows show as part of their walls.
+        let changed: BTreeSet<_> = changed
+            .into_iter()
+            .map(|id| t.host_of(id).unwrap_or(id))
+            .collect();
         // Joining everything at once is quicker than one by one past a few walls.
         self.preview = if changed.len() > 4 {
             let mut all = t.wall_shapes();
@@ -657,7 +662,7 @@ fn invalid<T>(why: impl Into<String>) -> Result<T> {
 }
 
 fn under(walls: &[PlanWall], pointer: Pointer) -> Option<&PlanWall> {
-    let id = pick(walls, pointer.at, pointer.reach)?;
+    let id = pick_wall(walls, pointer.at, pointer.reach)?;
     walls.iter().find(|w| w.id == id)
 }
 
@@ -684,8 +689,7 @@ fn keep(line: Line2, kept: Point2, meet: DVec2) -> Line2 {
 
 /// Middle of the walls' extent, which is where Rotate turns about by default.
 fn middle(doc: &Document, ids: &BTreeSet<ElementId>) -> Option<Point2> {
-    let lines = ids.iter().filter_map(|id| doc.wall_geometry(*id).ok());
-    let ends = lines.flat_map(|g| [g.centerline.start, g.centerline.end].map(vec));
+    let ends = ids.iter().flat_map(|id| doc.plan_extent(*id)).map(vec);
     let (low, high) = ends.fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(a, b), p| {
         (a.min(p), b.max(p))
     });

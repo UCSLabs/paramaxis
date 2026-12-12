@@ -109,6 +109,14 @@ impl WallStructure {
         thickness(&self.exterior) + thickness(&self.core) + thickness(&self.interior)
     }
 
+    /// Thickness of the only layer, if there is just one.
+    pub(crate) fn single_layer(&self) -> Option<f64> {
+        match (&self.exterior[..], &self.core[..], &self.interior[..]) {
+            ([], [only], []) => Some(only.thickness),
+            _ => None,
+        }
+    }
+
     pub(crate) fn layers_mut(&mut self) -> impl Iterator<Item = &mut Layer> {
         self.exterior
             .iter_mut()

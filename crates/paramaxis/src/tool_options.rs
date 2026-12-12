@@ -7,8 +7,8 @@ use iced::widget::{
     TextInput, button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
 };
 use iced::{Center, Element, Fill, FillPortion};
-use paramaxis_core::{BuiltIn, DataType, Document, ElementId, LocationLine, Value};
-use paramaxis_tools::{Direction, Shape, WallSettings};
+use paramaxis_core::{BuiltIn, Category, DataType, Document, ElementId, LocationLine, Value};
+use paramaxis_tools::{Direction, OpeningSettings, Shape, WallSettings};
 
 use crate::properties::{self, Choice};
 
@@ -22,6 +22,7 @@ pub enum Field {
     Height,
     BaseOffset,
     TopOffset,
+    Sill,
 }
 
 #[derive(Debug, Clone)]
@@ -56,7 +57,7 @@ pub fn update(settings: &mut WallSettings, texts: &mut Texts, message: Message) 
         Message::Typed(field, typed) => {
             if let Some(v) = length_of(&typed) {
                 match field {
-                    Field::Distance => {}
+                    Field::Distance | Field::Sill => {}
                     Field::Offset => settings.offset = v,
                     Field::Height if v > 0.0 => settings.unconnected_height = v,
                     Field::Height => {}
@@ -98,7 +99,7 @@ pub fn length<'a, M: Clone + 'a>(field: Field, value: f64, texts: &Texts) -> Tex
 
 fn setting<'a>(settings: &WallSettings, texts: &Texts, field: Field) -> Element<'a, Message> {
     let value = match field {
-        Field::Offset | Field::Distance => settings.offset,
+        Field::Offset | Field::Distance | Field::Sill => settings.offset,
         Field::Height => settings.unconnected_height,
         Field::BaseOffset => settings.base_offset,
         Field::TopOffset => settings.top_offset,
@@ -224,4 +225,61 @@ pub fn palette<'a>(
             check(settings.structural, Message::Structural),
         ));
     scrollable(rows).width(Fill).height(Fill).into()
+}
+
+#[derive(Debug, Clone)]
+pub enum OpeningMessage {
+    Type(ElementId),
+    Sill(String),
+    Submitted,
+}
+
+pub fn update_opening(settings: &mut OpeningSettings, texts: &mut Texts, message: OpeningMessage) {
+    match message {
+        OpeningMessage::Type(id) => settings.type_id = id,
+        OpeningMessage::Submitted => texts.clear(),
+        OpeningMessage::Sill(typed) => {
+            settings.sill = length_of(&typed).unwrap_or(settings.sill);
+            texts.insert(Field::Sill, typed);
+        }
+    }
+}
+
+/// The Properties palette while placing doors or windows.
+pub fn opening_palette<'a>(
+    doc: &'a Document,
+    category: Category,
+    settings: &OpeningSettings,
+    texts: &Texts,
+) -> Element<'a, OpeningMessage> {
+    let name = |id| doc.name(id).unwrap_or_default();
+    let choice = |id| Choice {
+        id: Some(id),
+        name: format!("{} : {}", doc.family_of(id).map_or("", name), name(id)),
+    };
+    let types: Vec<_> = doc.types_in(category).into_iter().map(choice).collect();
+    let sill = length(Field::Sill, settings.sill, texts)
+        .on_input(OpeningMessage::Sill)
+        .on_submit(OpeningMessage::Submitted);
+    column![
+        text(format!("New {}", category.name()))
+            .size(13)
+            .style(text::primary),
+        pick_list(types, Some(choice(settings.type_id)), |c| {
+            OpeningMessage::Type(c.id.expect("types always have an id"))
+        })
+        .text_size(13)
+        .width(Fill),
+        row![
+            text(BuiltIn::SillHeight.name())
+                .size(TEXT_SIZE)
+                .width(FillPortion(5)),
+            container(sill).width(FillPortion(6)),
+        ]
+        .spacing(6)
+        .align_y(Center),
+    ]
+    .spacing(4)
+    .padding(8)
+    .into()
 }

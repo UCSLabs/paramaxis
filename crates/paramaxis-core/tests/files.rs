@@ -41,6 +41,17 @@ fn everything() -> (Project, ElementId) {
             t.set_parameter(desk_type, depth, Value::Length(750.0))?;
             t.place_component(desk_type, l1, 10.0, Point2::new(1.0, 2.0))?;
             t.create_in_place_family("Plinth", Category::GenericModels)?;
+            let doors = t.load_family("Door", Category::Doors)?;
+            let door = t.create_type(doors, "926")?;
+            t.place_opening(&OpeningPlacement {
+                type_id: door,
+                host: wall,
+                level: l1,
+                along: 1500.0,
+                sill: 0.0,
+                opens_out: true,
+                hinge_far: false,
+            })?;
 
             let bay = t.add_global_parameter("Bay", Value::Length(6000.0))?;
             let double = t.add_global_parameter("Two Bays", Value::Length(0.0))?;
@@ -155,11 +166,20 @@ fn tampered_files_are_refused() {
     }
 }
 
+/// Files from every earlier format still open.
+#[test]
+fn files_saved_by_format_1_still_open() {
+    let doc = Document::from_file(include_str!("data/format-1.paramaxis")).unwrap();
+    assert_eq!(doc.instances_of(doc.default_wall_type()).len(), 1);
+    assert_eq!(doc.global_parameters().len(), 2);
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_1_still_open() {
-    let text = include_str!("data/format-1.paramaxis");
+fn files_saved_by_format_2_still_open() {
+    assert_eq!(FORMAT_VERSION, 2);
+    let text = include_str!("data/format-2.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }
