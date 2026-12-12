@@ -1,0 +1,265 @@
+//! What is drawn on one view besides the model: angles, radii, spot heights,
+//! lines and hatched regions. What they say is worked out from the model.
+
+use std::f64::consts::{FRAC_PI_4, TAU};
+
+use serde::{Deserialize, Serialize};
+
+use crate::annotation::Reference;
+use crate::geometry::MIN_SIZE;
+use crate::model::Shape;
+use crate::slab::check_loops;
+use crate::transaction::{Transaction, check_points};
+use crate::{
+    BuildingModel, Category, Document, ElementId, Error, Line2, Loop, Point2, Result, Transform,
+};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Drafting {
+    pub view: ElementId,
+    pub kind: Draft,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Draft {
+    /// Between two straight things, in whichever of the four corners between
+    /// them a point is.
+    Angle {
+        references: [Reference; 2],
+        at: Point2,
+    },
+    /// Of a curved wall, written at a point.
+    Radius {
+        wall: ElementId,
+        at: Point2,
+    },
+    /// How high the floor or the ground is at a point.
+    Spot {
+        at: Point2,
+    },
+    Line {
+        points: Vec<Point2>,
+        dashed: bool,
+    },
+    /// An area hatched at 45 degrees.
+    Region {
+        outline: Loop,
+    },
+}
+
+/// Lines and writing to show on a plan.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Drawn {
+    /// Each with whether it is dashed.
+    pub lines: Vec<(Vec<Point2>, bool)>,
+    /// Written with its middle at a point.
+    pub label: Option<(Point2, String)>,
+}
+
+fn away(a: Point2, b: Point2) -> f64 {
+    Line2::new(a, b).length()
+}
+
+fn arc(centre: Point2, radius: f64, from: f64, to: f64) -> Vec<Point2> {
+    let steps = ((to - from).abs() / TAU * 72.0).ceil().max(2.0);
+    (0..=steps as u32)
+        .map(|i| {
+            let (sin, cos) = (from + (to - from) * f64::from(i) / steps).sin_cos();
+            Point2::new(centre.x + cos * radius, centre.y + sin * radius)
+        })
+        .collect()
+}
+
+impl Draft {
+    pub fn category(&self) -> Category {
+        match self {
+            Self::Angle { .. } | Self::Radius { .. } => Category::Dimensions,
+            Self::Spot { .. } => Category::SpotElevations,
+            Self::Line { .. } => Category::DetailLines,
+            Self::Region { .. } => Category::FilledRegions,
+        }
+    }
+
+    pub(crate) fn points(&self) -> &[Point2] {
+        match self {
+            Self::Angle { at, .. } | Self::Radius { at, .. } | Self::Spot { at } => {
+                std::slice::from_ref(at)
+            }
+            Self::Line { points, .. } | Self::Region { outline: points } => points,
+        }
+    }
+
+    pub(crate) fn transform(&mut self, by: &Transform) {
+        match self {
+            Self::Angle { at, .. } | Self::Radius { at, .. } | Self::Spot { at } => {
+                *at = by.apply(*at);
+            }
+            Self::Line { points, .. } | Self::Region { outline: points } => {
+                points.iter_mut().for_each(|p| *p = by.apply(*p));
+            }
+        }
+    }
+
+    /// Elements that it is about, and cannot do without.
+    pub(crate) fn needs(&self) -> Vec<ElementId> {
+        match self {
+            Self::Angle { references, .. } => references.map(|r| r.element).to_vec(),
+            Self::Radius { wall, .. } => vec![*wall],
+            _ => vec![],
+        }
+    }
+
+    pub(crate) fn check(&self) -> Result<()> {
+        check_points(self.points())?;
+        match self {
+            Self::Line { points, .. } => {
+                let long = points.windows(2).all(|w| away(w[0], w[1]) >= MIN_SIZE);
+                match points.len() >= 2 && long {
+                    true => Ok(()),
+                    false => Err(Error::InvalidValue("that line has no length".into())),
+                }
+            }
+            Self::Region { outline } => check_loops(std::slice::from_ref(outline)),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Document {
+    pub(crate) fn check_drafting(&self, drafting: &Drafting) -> Result<()> {
+        self.view_kind(drafting.view)?;
+        for id in drafting.kind.needs() {
+            self.instance(id)?;
+        }
+        drafting.kind.check()
+    }
+
+    /// How high the top of the highest floor is at a point, up to somewhat
+    /// above a level, or of the ground where there is no floor.
+    fn surface_at(&self, level: ElementId, at: Point2, model: &BuildingModel) -> Option<f64> {
+        let most = self.elevation(level).ok()? + 1200.0;
+        let floors = model.slabs().values();
+        let floors = floors.filter(|s| s.category == Category::Floors && s.covers(at));
+        let tops = floors.map(|s| s.top).filter(|z| *z <= most);
+        let top = tops.fold(f64::MIN, f64::max);
+        if top > f64::MIN {
+            return Some(top);
+        }
+        let here = |id: &ElementId| model.includes(self, *id);
+        let ground = self.ground_under(at).filter(here)?;
+        self.ground_at(ground, at).filter(|z| *z <= most)
+    }
+
+    /// What something drawn on a view looks like now. `None` if what it is
+    /// about has changed so that it means nothing.
+    pub fn drawn(
+        &self,
+        view: ElementId,
+        draft: &Draft,
+        model: Option<&BuildingModel>,
+    ) -> Option<Drawn> {
+        // Millimetres on paper.
+        let paper = f64::from(self.view_scale(view).unwrap_or(100));
+        Some(match draft {
+            Draft::Angle { references, at } => {
+                let [a, b] = references.map(|r| self.reference_line(r, model));
+                let (a, b) = (a?, b?);
+                let corner = a.crossing(b, *at)?;
+                let radius = away(corner, *at).max(paper * 3.0);
+                let angle = |(x, y): (f64, f64)| y.atan2(x).rem_euclid(TAU);
+                let turned = |l: Line2| {
+                    let (x, y) = l.direction_at(0.0);
+                    [angle((x, y)), angle((-x, -y))]
+                };
+                let mut ways: Vec<_> = turned(a).into_iter().chain(turned(b)).collect();
+                ways.sort_by(f64::total_cmp);
+                let here = angle((at.x - corner.x, at.y - corner.y));
+                let after = ways.iter().position(|w| *w > here).unwrap_or(0);
+                let (mut from, to) = (ways[(after + 3) % 4], ways[after]);
+                if from > to {
+                    from -= TAU;
+                }
+                let mut lines = vec![(arc(corner, radius, from, to), false)];
+                for way in [from, to] {
+                    let end = arc(corner, radius + paper * 2.0, way, way)[0];
+                    // From the nearer end of whichever line goes that way.
+                    let reach = [a, b].into_iter().flat_map(|l| [l.start, l.end]);
+                    let on = |p: &Point2| {
+                        let off = angle((p.x - corner.x, p.y - corner.y)) - way;
+                        away(corner, *p) > 1.0 && off.sin().abs() < 1e-6 && off.cos() > 0.0
+                    };
+                    let far = reach
+                        .filter(on)
+                        .map(|p| away(corner, p))
+                        .fold(0.0, f64::max);
+                    if far < radius {
+                        let start = arc(corner, far, way, way)[0];
+                        lines.push((vec![start, end], false));
+                    }
+                }
+                let label = arc(corner, radius + paper * 7.0, (from + to) / 2.0, to)[0];
+                let text = format!("{:.1}°", (to - from).to_degrees());
+                Drawn {
+                    lines,
+                    label: Some((label, text.replace(".0°", "°"))),
+                }
+            }
+            Draft::Radius { wall, at } => {
+                let line = self.wall_geometry(*wall).ok()?.location_line;
+                let (centre, radius) = line.circle()?;
+                let on = line.nearest(*at);
+                // Short of the writing.
+                let out = Line2::new(on, *at);
+                let short = out.length() - paper * 7.0;
+                let mut lines = vec![(vec![centre, on], false)];
+                if short > MIN_SIZE {
+                    lines.push((vec![on, out.at(short)], false));
+                }
+                Drawn {
+                    lines,
+                    label: Some((*at, format!("R {radius:.0}"))),
+                }
+            }
+            Draft::Spot { at } => {
+                let level = self.view_kind(view).ok()?.level();
+                let height = self.surface_at(level, *at, model?);
+                let arm = paper * 1.5;
+                let line = |dx: f64, dy: f64| {
+                    let end = |by: f64| Point2::new(at.x + dx * by, at.y + dy * by);
+                    (vec![end(-arm), end(arm)], false)
+                };
+                let text = height.map_or("?".into(), |z| format!("{:+.3}", z / 1000.0));
+                Drawn {
+                    lines: vec![line(1.0, 0.0), line(0.0, 1.0)],
+                    label: Some((Point2::new(at.x, at.y + paper * 4.0), text)),
+                }
+            }
+            Draft::Line { points, dashed } => Drawn {
+                lines: vec![(points.clone(), *dashed)],
+                label: None,
+            },
+            Draft::Region { outline } => {
+                let mut edge = outline.clone();
+                edge.push(outline[0]);
+                let rows = crate::structure::rows(outline, FRAC_PI_4, paper * 3.0, 0.0);
+                let hatch = rows.into_iter().flat_map(|row| {
+                    let spans = crate::structure::inside(row, &[outline]).into_iter();
+                    spans.map(move |[a, b]| (vec![row.at(a), row.at(b)], false))
+                });
+                let mut lines: Vec<_> = hatch.collect();
+                lines.push((edge, false));
+                Drawn { lines, label: None }
+            }
+        })
+    }
+}
+
+impl Transaction<'_> {
+    /// Draws something on one view.
+    pub fn create_draft(&mut self, view: ElementId, kind: Draft) -> Result<ElementId> {
+        let category = kind.category();
+        let drafting = Drafting { view, kind };
+        self.check_drafting(&drafting)?;
+        self.add_to(category, Shape::Drafting(drafting))
+    }
+}

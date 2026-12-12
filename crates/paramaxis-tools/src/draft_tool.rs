@@ -1,0 +1,250 @@
+//! Draws angles, radii, spot heights, detail lines and hatched regions.
+
+use paramaxis_core::{
+    BuildingModel, Document, Draft, Drawn, ElementId, Line2, Point2, Reference, Result,
+};
+
+use crate::annotate::straight_under;
+use crate::plan::{PlanWall, pick_wall};
+use crate::snap::{Snap, SnapOverride};
+use crate::stair_tool::find_snap;
+use crate::wall_tool::Pointer;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftKind {
+    Angle,
+    Radius,
+    Spot,
+    Line,
+    Region,
+}
+
+impl DraftKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Angle => "Angle",
+            Self::Radius => "Radius",
+            Self::Spot => "Spot height",
+            Self::Line => "Detail line",
+            Self::Region => "Hatched region",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct DraftTool {
+    pub kind: DraftKind,
+    /// Of detail lines.
+    pub dashed: bool,
+    references: Vec<(Reference, Line2)>,
+    wall: Option<ElementId>,
+    points: Vec<Point2>,
+    snap: Option<Snap>,
+    override_next: Option<SnapOverride>,
+    preview: Option<Drawn>,
+    under: Option<Line2>,
+}
+
+impl DraftTool {
+    pub fn new(kind: DraftKind) -> Self {
+        Self {
+            kind,
+            dashed: false,
+            references: vec![],
+            wall: None,
+            points: vec![],
+            snap: None,
+            override_next: None,
+            preview: None,
+            under: None,
+        }
+    }
+
+    pub fn prompt(&self) -> &'static str {
+        match (self.kind, self.references.len(), self.points.len()) {
+            (DraftKind::Angle, 0, _) => "Click the first wall or grid.",
+            (DraftKind::Angle, 1, _) => "Click another at an angle to it.",
+            (DraftKind::Angle, ..) => "Click in the corner to measure.",
+            (DraftKind::Radius, ..) if self.wall.is_none() => "Click a curved wall.",
+            (DraftKind::Radius, ..) => "Click where to write it.",
+            (DraftKind::Spot, ..) => "Click a place on a floor or the ground.",
+            (_, _, 0) => "Click the first point.",
+            (DraftKind::Line, ..) => "Click the next point, or press Enter to finish.",
+            (DraftKind::Region, ..) => "Click the next corner, or press Enter to close it.",
+        }
+    }
+
+    pub fn preview(&self) -> Option<&Drawn> {
+        self.preview.as_ref()
+    }
+
+    /// What a click would pick, and what has been.
+    pub fn picked(&self) -> Vec<Line2> {
+        let picked = self.references.iter().map(|(_, line)| *line);
+        picked.chain(self.under).collect()
+    }
+
+    pub fn snap(&self) -> Option<Snap> {
+        self.snap
+    }
+
+    pub fn override_snap(&mut self, mode: SnapOverride) {
+        self.override_next = Some(mode);
+    }
+
+    /// What there would be with a click at a point.
+    fn draft(&self, at: Point2) -> Option<Draft> {
+        let mut points = self.points.clone();
+        if points
+            .last()
+            .is_none_or(|p| Line2::new(*p, at).length() >= 1.0)
+        {
+            points.push(at);
+        }
+        Some(match self.kind {
+            DraftKind::Angle => {
+                let [(a, _), (b, _)] = self.references[..] else {
+                    return None;
+                };
+                Draft::Angle {
+                    references: [a, b],
+                    at,
+                }
+            }
+            DraftKind::Radius => Draft::Radius {
+                wall: self.wall?,
+                at,
+            },
+            DraftKind::Spot => Draft::Spot { at },
+            DraftKind::Region if points.len() > 2 => Draft::Region { outline: points },
+            DraftKind::Line | DraftKind::Region if points.len() > 1 => Draft::Line {
+                points,
+                dashed: self.dashed && self.kind == DraftKind::Line,
+            },
+            DraftKind::Line | DraftKind::Region => return None,
+        })
+    }
+
+    pub fn pointer(
+        &mut self,
+        doc: &Document,
+        (view, level): (ElementId, ElementId),
+        walls: &[PlanWall],
+        pointer: Pointer,
+    ) {
+        self.under = None;
+        self.snap = None;
+        let mut at = pointer.at;
+        match self.kind {
+            DraftKind::Angle if self.references.len() < 2 => {
+                let found = straight_under(doc, walls, pointer, |line| {
+                    self.references.iter().all(|(_, first)| {
+                        let (a, b) = (first.direction_at(0.0), line.direction_at(0.0));
+                        (a.0 * b.1 - a.1 * b.0).abs() > 1e-3
+                    })
+                });
+                self.under = found.map(|(_, line)| line);
+            }
+            DraftKind::Angle | DraftKind::Radius => {}
+            _ => {
+                let from = self.points.last().copied();
+                let snap = find_snap(doc, level, walls, pointer, from, self.override_next);
+                at = snap.point;
+                self.snap = Some(snap);
+            }
+        }
+        let draft = self.draft(at);
+        // Heights need the whole model, so they are left until the click.
+        self.preview = draft.and_then(|d| doc.drawn(view, &d, None));
+    }
+
+    pub fn click(
+        &mut self,
+        doc: &mut Document,
+        (view, level): (ElementId, ElementId),
+        walls: &[PlanWall],
+        pointer: Pointer,
+    ) -> Result<Option<ElementId>> {
+        self.pointer(doc, (view, level), walls, pointer);
+        self.override_next = None;
+        match self.kind {
+            DraftKind::Angle if self.references.len() < 2 => {
+                let fits = |line: &Line2| Some(*line) == self.under;
+                let found = straight_under(doc, walls, pointer, fits);
+                self.references.extend(found);
+                Ok(None)
+            }
+            DraftKind::Radius if self.wall.is_none() => {
+                let wall = pick_wall(walls, pointer.at, pointer.reach);
+                let curved = |id: &ElementId| {
+                    doc.wall_geometry(*id)
+                        .is_ok_and(|g| g.location_line.is_arc())
+                };
+                self.wall = wall.filter(curved);
+                Ok(None)
+            }
+            DraftKind::Line | DraftKind::Region => {
+                let at = self.snap.map_or(pointer.at, |s| s.point);
+                let near = |p: &Point2| Line2::new(*p, at).length() <= pointer.reach;
+                let closes = self.points.len() > 2 && near(&self.points[0]);
+                if closes && self.kind == DraftKind::Region {
+                    return self.finish(doc, view);
+                }
+                let again = self
+                    .points
+                    .last()
+                    .is_some_and(|p| Line2::new(*p, at).length() < 1.0);
+                if !again {
+                    self.points.push(at);
+                }
+                Ok(None)
+            }
+            _ => {
+                let at = self.snap.map_or(pointer.at, |s| s.point);
+                self.place(doc, view, at)
+            }
+        }
+    }
+
+    fn place(
+        &mut self,
+        doc: &mut Document,
+        view: ElementId,
+        at: Point2,
+    ) -> Result<Option<ElementId>> {
+        let Some(draft) = self.draft(at) else {
+            return Ok(None);
+        };
+        // Nothing is left behind that could not be shown.
+        let model = (self.kind == DraftKind::Spot).then(|| BuildingModel::new(doc));
+        if doc.drawn(view, &draft, model.as_ref()).is_none() {
+            return Ok(None);
+        }
+        self.escape();
+        doc.transact(self.kind.name(), |t| t.create_draft(view, draft))
+            .map(Some)
+    }
+
+    /// Ends a line, or closes a region.
+    pub fn finish(&mut self, doc: &mut Document, view: ElementId) -> Result<Option<ElementId>> {
+        let least = match self.kind {
+            DraftKind::Line => 2,
+            DraftKind::Region => 3,
+            _ => return Ok(None),
+        };
+        match self.points.last() {
+            Some(last) if self.points.len() >= least => self.place(doc, view, *last),
+            _ => Ok(None),
+        }
+    }
+
+    /// Forgets what has been started. Returns false if nothing was.
+    pub fn escape(&mut self) -> bool {
+        let busy = !self.references.is_empty() || self.wall.is_some() || !self.points.is_empty();
+        *self = Self {
+            dashed: self.dashed,
+            ..Self::new(self.kind)
+        };
+        busy
+    }
+}

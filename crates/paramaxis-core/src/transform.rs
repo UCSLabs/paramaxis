@@ -257,6 +257,10 @@ impl Transaction<'_> {
                 *at = transform.apply(*at);
                 check_points(&[*at])?;
             }
+            Shape::Drafting(drafting) => {
+                drafting.kind.transform(transform);
+                check_points(drafting.kind.points())?;
+            }
             Shape::Separator(separator) => {
                 separator.line = transform.apply_line(separator.line);
                 check_points(&ends(separator.line))?;

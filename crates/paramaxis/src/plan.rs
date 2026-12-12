@@ -8,7 +8,7 @@ use iced::{
     mouse,
 };
 use paramaxis_core::{
-    Annotation, BuildingModel, Category, ComponentShape, Design, DimensionShape, Document,
+    Annotation, BuildingModel, Category, ComponentShape, Design, DimensionShape, Document, Drawn,
     ElementId, Enclosure, ImportedPath, ImportedText, Line2, PlacedDrawing, Point2, RoomShape,
     RoomSpace, ViewKind, WallShape,
 };
@@ -437,6 +437,10 @@ impl Plan {
         let marks = self.marks.iter().flat_map(|(_, mark)| match mark {
             Mark::Dimension(d) => d.points.clone(),
             Mark::Tag { at, .. } | Mark::Note { at, .. } => vec![*at],
+            Mark::Drawn(_, d) => {
+                let lines = d.lines.iter().flat_map(|(points, _)| points.clone());
+                lines.chain(d.label.iter().map(|(at, _)| *at)).collect()
+            }
         });
         let marks = marks.flat_map(|p| {
             let around = [(-margin, -margin), (margin, margin)];
@@ -629,6 +633,7 @@ enum Mark {
         at: Point2,
         text: String,
     },
+    Drawn(Category, Drawn),
 }
 
 /// The lines that show an opening: its edges, and what is in it.
@@ -665,6 +670,7 @@ impl Mark {
             Self::Dimension(_) => Category::Dimensions,
             Self::Tag { .. } => Category::Tags,
             Self::Note { .. } => Category::TextNotes,
+            Self::Drawn(category, _) => *category,
         }
         .name()
     }
@@ -730,6 +736,18 @@ impl Mark {
                 d.text(at, TEXT, text, color, Align::Centre);
             }
             Self::Note { at, text } => d.text(paper(at), TEXT, text, color, Align::Left),
+            Self::Drawn(_, drawn) => {
+                for (points, dashed) in &drawn.lines {
+                    let points: Vec<_> = points.iter().map(paper).collect();
+                    match dashed {
+                        true => d.dashed(points, THIN, color),
+                        false => d.line(points, THIN, color),
+                    }
+                }
+                if let Some((at, text)) = &drawn.label {
+                    d.text(paper(at), TEXT, text, color, Align::Centre);
+                }
+            }
         }
     }
 
@@ -752,6 +770,7 @@ impl Mark {
                 }
             }
             Annotation::Note { at, text } => Self::Note { at, text },
+            Annotation::Drawn(category, drawn) => Self::Drawn(category, drawn),
         }
     }
 
@@ -772,6 +791,14 @@ impl Mark {
                 within(*at, -half, half)
             }
             Self::Note { at, text } => within(*at, 0.0, width(text)),
+            Self::Drawn(_, d) => {
+                let lines = d.lines.iter().flat_map(|(points, _)| points.windows(2));
+                let mut lines = lines.map(|w| Line2::new(w[0], w[1]));
+                lines.any(|l| Line2::new(l.nearest(p), p).length() <= reach)
+                    || d.label.as_ref().is_some_and(|(at, text)| {
+                        within(*at, -width(text) / 2.0, width(text) / 2.0)
+                    })
+            }
         }
     }
 
@@ -806,6 +833,22 @@ impl Mark {
             }
             Self::Note { at, text } => {
                 write(frame, text, screen(*at), 0.0, height, color, false);
+            }
+            Self::Drawn(_, d) => {
+                for (points, is_dashed) in &d.lines {
+                    let path = Path::new(|path| {
+                        path.move_to(screen(points[0]));
+                        points[1..].iter().for_each(|p| path.line_to(screen(*p)));
+                    });
+                    let style = match is_dashed {
+                        true => dashed(color),
+                        false => stroke(color, 0.8),
+                    };
+                    frame.stroke(&path, style);
+                }
+                if let Some((at, text)) = &d.label {
+                    write(frame, text, screen(*at), 0.0, height, color, true);
+                }
             }
         }
     }
@@ -1174,6 +1217,18 @@ impl canvas::Program<Message> for Canvas<'_> {
                     let text = format!("{text}|");
                     let mark = Mark::Note { at, text };
                     mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
+                }
+            }
+            Some(Tool::Draft(tool, _)) => {
+                for line in tool.picked() {
+                    overlay.stroke(&path_of(line, view, size), stroke(ACCENT, 3.0));
+                }
+                if let Some(drawn) = tool.preview() {
+                    let mark = Mark::Drawn(Category::DetailLines, drawn.clone());
+                    mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
+                }
+                if let Some(snap) = tool.snap() {
+                    draw_snap(&mut overlay, snap, view.to_screen(snap.point, size));
                 }
             }
             Some(Tool::Stair(tool)) => {

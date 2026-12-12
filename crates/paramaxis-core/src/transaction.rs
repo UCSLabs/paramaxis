@@ -712,6 +712,7 @@ impl<'a> Transaction<'a> {
                     Shape::Dimension(d) => &mut d.view,
                     Shape::Tag(t) => &mut t.view,
                     Shape::Note(n) => &mut n.view,
+                    Shape::Drafting(d) => &mut d.view,
                     _ => return None,
                 };
                 if *view != from {

@@ -559,7 +559,10 @@ fn set_name_in(record: &mut Record, to: &str) -> bool {
 
 /// Whether worksets hold a kind of element. The rest is written in views.
 pub(crate) fn is_shared(shape: &Shape) -> bool {
-    !matches!(shape, Shape::Dimension(_) | Shape::Tag(_) | Shape::Note(_))
+    !matches!(
+        shape,
+        Shape::Dimension(_) | Shape::Tag(_) | Shape::Note(_) | Shape::Drafting(_)
+    )
 }
 
 impl Transaction<'_> {

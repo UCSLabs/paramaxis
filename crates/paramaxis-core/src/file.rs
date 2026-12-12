@@ -28,8 +28,8 @@ use crate::{
 /// options, groups and assemblies, 19 structure, 20 building services, 21
 /// sites and worksharing, 22 masses and dug ground, 23
 /// loads on the structure, 24 linked projects, 25
-/// pins, and 26 calculated columns and highlights. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 26;
+/// pins, 26 calculated columns and highlights, and 27 drafting. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 27;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -178,6 +178,9 @@ impl Document {
             Category::Dimensions,
             Category::Tags,
             Category::TextNotes,
+            Category::SpotElevations,
+            Category::DetailLines,
+            Category::FilledRegions,
             Category::ImportedDrawings,
             Category::Stairs,
             Category::Ramps,
@@ -382,6 +385,10 @@ impl Document {
                             check_name(&note.text)?;
                             check_points(&[note.at])?;
                             self.category(i.type_id)? == Category::TextNotes
+                        }
+                        Shape::Drafting(drafting) => {
+                            self.check_drafting(drafting)?;
+                            self.category(i.type_id)? == drafting.kind.category()
                         }
                         Shape::Import(import) => {
                             self.level(import.level)?;

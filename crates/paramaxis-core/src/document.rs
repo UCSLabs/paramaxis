@@ -194,6 +194,9 @@ impl Document {
             (Category::Dimensions, "Linear Dimension"),
             (Category::Tags, "Tag"),
             (Category::TextNotes, "Text"),
+            (Category::SpotElevations, "Spot Elevation"),
+            (Category::DetailLines, "Detail Line"),
+            (Category::FilledRegions, "Hatched Region"),
             (Category::ImportedDrawings, "Imported Drawing"),
             (Category::Topography, "Ground"),
             (Category::Mass, "Mass"),
@@ -591,6 +594,9 @@ impl Document {
         ) = self.instance(id).map(|i| &i.shape)
         {
             return vec![*at];
+        }
+        if let Ok(Shape::Drafting(d)) = self.instance(id).map(|i| &i.shape) {
+            return d.kind.points().to_vec();
         }
         if let Ok(component) = self.component(id) {
             return vec![component.position];
@@ -1150,6 +1156,7 @@ impl Document {
             | Shape::Separator(_)
             | Shape::Dimension(_)
             | Shape::Tag(_)
+            | Shape::Drafting(_)
             | Shape::Note(_) => Err(wrong_kind(instance, "element with a height")),
         }
     }
@@ -1443,7 +1450,10 @@ impl Document {
             Category::Grids => &[Name],
             Category::Sections => &[Name, FarClip],
             Category::RoomSeparation | Category::AreaBoundaries => &[],
-            Category::Dimensions => &[Comments],
+            Category::Dimensions
+            | Category::SpotElevations
+            | Category::DetailLines
+            | Category::FilledRegions => &[Comments],
             Category::Tags => &[Leader],
             Category::TextNotes => &[Contents],
             Category::ImportedDrawings => &[Level, Comments],
@@ -1714,6 +1724,7 @@ impl Document {
                 Shape::Dimension(_) => Self::instance_built_ins(Category::Dimensions),
                 Shape::Tag(_) => Self::instance_built_ins(Category::Tags),
                 Shape::Note(_) => Self::instance_built_ins(Category::TextNotes),
+                Shape::Drafting(_) => Self::instance_built_ins(Category::DetailLines),
                 Shape::Import(_) => Self::instance_built_ins(Category::ImportedDrawings),
                 Shape::Structural(ref s) => s.built_ins(),
                 Shape::Site(ref s) => Self::instance_built_ins(s.category()),
@@ -2229,7 +2240,11 @@ impl Document {
                 Shape::Structural(_) => self.check_structural(id)?,
                 Shape::Run(run) => run.check().is_ok(),
                 Shape::Site(site) => site.check().is_ok(),
-                Shape::Dimension(_) | Shape::Tag(_) | Shape::Note(_) | Shape::Import(_) => true,
+                Shape::Dimension(_)
+                | Shape::Tag(_)
+                | Shape::Note(_)
+                | Shape::Drafting(_)
+                | Shape::Import(_) => true,
                 Shape::Separator(separator) => separator.line.length() >= MIN_SIZE,
                 Shape::Grid(Grid { line, .. }) | Shape::Section(Section { line, .. }) => {
                     line.length() >= MIN_SIZE
@@ -2386,6 +2401,9 @@ impl Record {
                         }
                         Shape::Tag(t) => ids.contains(&t.view) || ids.contains(&t.target),
                         Shape::Note(n) => ids.contains(&n.view),
+                        Shape::Drafting(d) => {
+                            ids.contains(&d.view) || d.kind.needs().iter().any(|n| ids.contains(n))
+                        }
                         Shape::Import(i) => ids.contains(&i.level),
                     }
             }

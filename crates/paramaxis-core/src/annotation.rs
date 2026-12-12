@@ -56,6 +56,8 @@ pub enum Annotation {
         at: Point2,
         text: String,
     },
+    /// Lines and writing, with the category they belong to.
+    Drawn(Category, crate::Drawn),
 }
 
 /// What a tag says about a category of element.
@@ -185,6 +187,13 @@ impl Document {
                         target: self.anchor(tag.target)?,
                         leader: tag.leader,
                     }
+                }
+                Shape::Drafting(d)
+                    if d.view == view
+                        && d.kind.needs().iter().all(|n| model.includes(self, *n)) =>
+                {
+                    let drawn = self.drawn(view, &d.kind, Some(model))?;
+                    Annotation::Drawn(d.kind.category(), drawn)
                 }
                 Shape::Note(note) if note.view == view => Annotation::Note {
                     at: note.at,

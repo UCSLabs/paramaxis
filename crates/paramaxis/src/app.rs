@@ -16,11 +16,11 @@ use paramaxis_core::{
     TopConstraint, Transaction, Value, ViewFilter, ViewKind,
 };
 use paramaxis_tools::{
-    Clicked, ComponentSettings, ComponentTool, DimensionTool, Facing, HoleSettings, HoleTool,
-    LevelTool, LineKind, LineTool, ModifySettings, ModifyTool, NoteTool, Op, OpeningSettings,
-    OpeningTool, Outcome, Pointer, Prefer, RailingTool, RunSettings, RunTool, SiteKind, SiteTool,
-    Sketch, SketchSettings, SnapKind, SnapOverride, StairSettings, StairTool, StructureKind,
-    StructureSettings, StructureTool, WallSettings, WallTool, elements_in,
+    Clicked, ComponentSettings, ComponentTool, DimensionTool, DraftKind, DraftTool, Facing,
+    HoleSettings, HoleTool, LevelTool, LineKind, LineTool, ModifySettings, ModifyTool, NoteTool,
+    Op, OpeningSettings, OpeningTool, Outcome, Pointer, Prefer, RailingTool, RunSettings, RunTool,
+    SiteKind, SiteTool, Sketch, SketchSettings, SnapKind, SnapOverride, StairSettings, StairTool,
+    StructureKind, StructureSettings, StructureTool, WallSettings, WallTool, elements_in,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -81,6 +81,8 @@ pub enum Message {
     /// Whether dimensions measure to the faces or the middles of walls.
     Prefer(Prefer),
     TagLeader(bool),
+    /// Whether detail lines are dashed.
+    Dashed(bool),
     Visibility(visibility::Message),
     Manage(manage::Message),
     Review(review::Message),
@@ -183,6 +185,8 @@ pub enum Command {
     /// Tags every door and window on the plan in front.
     TagAll,
     Note,
+    /// Angles, radii, spot heights, lines and hatching.
+    Draft(DraftKind),
     /// Returns to selecting.
     Select,
     /// What Esc does: ends a chain, then the tool, then the selection.
@@ -268,6 +272,7 @@ impl Command {
             Self::Tag => "Tag".into(),
             Self::TagAll => "Tag all".into(),
             Self::Note => "Text".into(),
+            Self::Draft(kind) => kind.name().into(),
             Self::Room => "Room".into(),
             Self::AllRooms => "All rooms".into(),
             Self::Modify(op) => op.name().into(),
@@ -552,6 +557,11 @@ impl App {
                 self.prefer = prefer;
                 if let Some(Tool::Dimension(tool)) = &mut self.tool {
                     tool.prefer = prefer;
+                }
+            }
+            Message::Dashed(on) => {
+                if let Some(Tool::Draft(tool, _)) = &mut self.tool {
+                    tool.dashed = on;
                 }
             }
             Message::TagLeader(on) => {
@@ -1284,6 +1294,9 @@ impl App {
                 tool.target = plan.taggable(&self.doc, pointer);
                 return;
             }
+            if let Tool::Draft(_, on) = tool {
+                *on = Some(view);
+            }
             if let Tool::Room(tool) = tool {
                 let same = tool.region.as_ref().is_some_and(|r| r.contains(pointer.at));
                 if !same {
@@ -1626,6 +1639,12 @@ impl App {
                 self.tool = Some(Tool::Note(NoteTool::default()));
                 self.expect_plan();
             }
+            Command::Draft(kind) => {
+                self.run(Command::Select);
+                self.select(None);
+                self.tool = Some(Tool::Draft(DraftTool::new(kind), None));
+                self.expect_plan();
+            }
             Command::AllRooms => self.add_all_rooms(),
             Command::Slab(category) => {
                 self.run(Command::Select);
@@ -1700,6 +1719,7 @@ impl App {
                         | Tool::Dimension(_)
                         | Tool::Tag(_)
                         | Tool::Note(_)
+                        | Tool::Draft(..)
                         | Tool::Site(_)
                         | Tool::Railing(_),
                     ) => {}
@@ -2223,6 +2243,9 @@ impl App {
             Category::Dimensions => self.run(Command::Dimension),
             Category::Tags => self.run(Command::Tag),
             Category::TextNotes => self.run(Command::Note),
+            Category::SpotElevations => self.run(Command::Draft(DraftKind::Spot)),
+            Category::DetailLines => self.run(Command::Draft(DraftKind::Line)),
+            Category::FilledRegions => self.run(Command::Draft(DraftKind::Region)),
             Category::Levels => self.run(Command::Level),
             Category::Rooms => self.run(Command::Room),
             _ if self.doc.component_as_built(id).is_some() => {
@@ -3693,27 +3716,40 @@ impl App {
                         .into(),
                     ]
                 }
-                Tab::Annotate => vec![
-                    tool(
-                        "Dimension",
-                        matches!(self.tool, Some(Tool::Dimension(_))),
-                        Some(Message::Run(Command::Dimension)),
-                    )
-                    .into(),
-                    tool(
-                        "Tag",
-                        matches!(self.tool, Some(Tool::Tag(_))),
-                        Some(Message::Run(Command::Tag)),
-                    )
-                    .into(),
-                    tool("Tag all", false, Some(Message::Run(Command::TagAll))).into(),
-                    tool(
-                        "Text",
-                        matches!(self.tool, Some(Tool::Note(_))),
-                        Some(Message::Run(Command::Note)),
-                    )
-                    .into(),
-                ],
+                Tab::Annotate => {
+                    let draft = |label, kind| {
+                        let active =
+                            matches!(&self.tool, Some(Tool::Draft(t, _)) if t.kind == kind);
+                        let command = Command::Draft(kind);
+                        tool(label, active, Some(Message::Run(command))).into()
+                    };
+                    vec![
+                        tool(
+                            "Dimension",
+                            matches!(self.tool, Some(Tool::Dimension(_))),
+                            Some(Message::Run(Command::Dimension)),
+                        )
+                        .into(),
+                        tool(
+                            "Tag",
+                            matches!(self.tool, Some(Tool::Tag(_))),
+                            Some(Message::Run(Command::Tag)),
+                        )
+                        .into(),
+                        tool("Tag all", false, Some(Message::Run(Command::TagAll))).into(),
+                        tool(
+                            "Text",
+                            matches!(self.tool, Some(Tool::Note(_))),
+                            Some(Message::Run(Command::Note)),
+                        )
+                        .into(),
+                        draft("Angle", DraftKind::Angle),
+                        draft("Radius", DraftKind::Radius),
+                        draft("Spot height", DraftKind::Spot),
+                        draft("Detail line", DraftKind::Line),
+                        draft("Hatched region", DraftKind::Region),
+                    ]
+                }
             };
             row(tools).height(34).align_y(Center).padding(4).spacing(4)
         });
@@ -3749,6 +3785,18 @@ impl App {
                         Some(Message::Prefer(Prefer::Centrelines))
                     ),
                 ]),
+                Some(Tool::Draft(draft, _)) if draft.kind == DraftKind::Line => Some(
+                    row![
+                        rule::vertical(1),
+                        checkbox(draft.dashed)
+                            .label("Dashed")
+                            .size(14)
+                            .text_size(12)
+                            .on_toggle(Message::Dashed)
+                    ]
+                    .spacing(8)
+                    .align_y(Center),
+                ),
                 Some(Tool::Tag(tag)) => Some(
                     row![
                         rule::vertical(1),
@@ -5182,6 +5230,57 @@ mod tests {
             (number(field - 1) - number(field - 3) * 2.0).abs() < 0.011,
             "{first:?}"
         );
+    }
+
+    #[test]
+    fn angles_lines_and_heights_are_drawn_on_plans() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let of = |ui: &Ui, category| -> Vec<ElementId> {
+            let types = ui.0.doc.types_in(category).into_iter();
+            types.flat_map(|t| ui.0.doc.instances_of(t)).collect()
+        };
+        ui.choose("ANNOTATE");
+        ui.choose("Angle");
+        ui.click(Point::new((a.x + b.x) / 2.0, a.y));
+        ui.click(Point::new(a.x, (a.y + b.y) / 2.0));
+        ui.click(Point::new(a.x + 25.0, a.y + 25.0));
+        let angles = of(&ui, Category::Dimensions);
+        assert_eq!(angles.len(), 1, "{}", ui.0.status());
+        let view = ui.0.front_plan().unwrap();
+        let written = ui.0.doc.annotations(view, &ui.0.model);
+        let paramaxis_core::Annotation::Drawn(_, drawn) = &written[0].1 else {
+            panic!("{written:?}");
+        };
+        assert_eq!(drawn.label.as_ref().unwrap().1, "90°");
+
+        ui.choose("Detail line");
+        ui.choose("Dashed");
+        ui.click(Point::new(a.x - 30.0, a.y - 30.0));
+        ui.click(Point::new(b.x + 30.0, a.y - 30.0));
+        ui.named(key::Named::Enter);
+        assert_eq!(of(&ui, Category::DetailLines).len(), 1, "{}", ui.0.status());
+        ui.choose("Hatched region");
+        for (x, y) in [(20.0, 20.0), (60.0, 20.0), (60.0, 60.0)] {
+            ui.click(Point::new(a.x + x, a.y + y));
+        }
+        ui.named(key::Named::Enter);
+        assert_eq!(
+            of(&ui, Category::FilledRegions).len(),
+            1,
+            "{}",
+            ui.0.status()
+        );
+        ui.choose("Spot height");
+        ui.click(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
+        assert_eq!(of(&ui, Category::SpotElevations).len(), 1);
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        ui.click(Point::new((a.x + b.x) / 2.0, a.y - 30.0));
+        assert_eq!(ui.selected(), 1);
+        ui.named(key::Named::Delete);
+        assert!(of(&ui, Category::DetailLines).is_empty());
     }
 
     #[test]

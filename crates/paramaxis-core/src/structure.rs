@@ -761,7 +761,7 @@ pub(crate) fn upright(
 
 /// The parts of a line inside an outline and outside its holes, as distances
 /// along it.
-fn inside(line: Line2, loops: &[&[Point2]]) -> Vec<[f64; 2]> {
+pub(crate) fn inside(line: Line2, loops: &[&[Point2]]) -> Vec<[f64; 2]> {
     let mut at: Vec<f64> = loops
         .iter()
         .flat_map(|l| edges(l))
@@ -783,7 +783,7 @@ fn inside(line: Line2, loops: &[&[Point2]]) -> Vec<[f64; 2]> {
 
 /// Lines all across an outline in one direction, no further apart than
 /// `spacing` and `edge` in from the sides.
-fn rows(outline: &[Point2], direction: f64, spacing: f64, edge: f64) -> Vec<Line2> {
+pub(crate) fn rows(outline: &[Point2], direction: f64, spacing: f64, edge: f64) -> Vec<Line2> {
     let (sin, cos) = direction.sin_cos();
     let across = |p: &Point2| p.y * cos - p.x * sin;
     let along = |p: &Point2| p.x * cos + p.y * sin;

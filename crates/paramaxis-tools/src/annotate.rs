@@ -15,6 +15,33 @@ pub enum Prefer {
     Centrelines,
 }
 
+/// The nearest straight wall face or grid to a point that will do.
+pub(crate) fn straight_under(
+    doc: &Document,
+    walls: &[PlanWall],
+    pointer: Pointer,
+    fits: impl Fn(&Line2) -> bool,
+) -> Option<(Reference, Line2)> {
+    let at = vec(pointer.at);
+    let wall = pick_wall(walls, pointer.at, pointer.reach);
+    let wall = walls.iter().filter(|w| Some(w.id) == wall);
+    let faces = wall.flat_map(|w| {
+        let parts = [Part::Exterior, Part::Interior];
+        parts.into_iter().zip(w.faces).map(|(part, line)| {
+            let element = w.id;
+            (Reference { element, part }, line)
+        })
+    });
+    let grids = doc.grids().into_iter().map(|(element, line)| {
+        let part = Part::Centre;
+        (Reference { element, part }, line)
+    });
+    let gap = |line: &Line2| nearest_on(*line, at).distance(at);
+    let all = faces.chain(grids);
+    let good = all.filter(|(_, l)| !l.is_arc() && fits(l) && gap(l) <= pointer.reach * 4.0);
+    good.min_by(|a, b| gap(&a.1).total_cmp(&gap(&b.1)))
+}
+
 /// Measures between parallel things, clicked in turn.
 #[derive(Debug)]
 pub struct DimensionTool {

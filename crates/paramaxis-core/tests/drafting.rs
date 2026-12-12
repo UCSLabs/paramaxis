@@ -1,0 +1,165 @@
+mod common;
+
+use std::collections::BTreeSet;
+
+use common::{Project, line, project};
+use paramaxis_core::*;
+
+fn at(x: f64, y: f64) -> Point2 {
+    Point2::new(x, y)
+}
+
+fn view(p: &Project) -> ElementId {
+    p.doc.view_of(ViewKind::FloorPlan { level: p.l1 }).unwrap()
+}
+
+fn draw(p: &mut Project, draft: Draft) -> Result<ElementId> {
+    let view = view(p);
+    p.doc.transact("Draw", |t| t.create_draft(view, draft))
+}
+
+fn shown(p: &Project, id: ElementId) -> Option<Drawn> {
+    let model = BuildingModel::new(&p.doc);
+    let all = p.doc.annotations(view(p), &model).into_iter();
+    let mut found = all.filter(|(other, _)| *other == id);
+    found.next().map(|(_, a)| match a {
+        Annotation::Drawn(_, drawn) => drawn,
+        other => panic!("{other:?}"),
+    })
+}
+
+fn says(p: &Project, id: ElementId) -> String {
+    shown(p, id).unwrap().label.unwrap().1
+}
+
+fn centre(element: ElementId) -> Reference {
+    Reference {
+        element,
+        part: Part::Centre,
+    }
+}
+
+#[test]
+fn angles_are_of_the_corner_they_are_in() {
+    let mut p = project();
+    let (a, b) = p
+        .doc
+        .transact("Grids", |t| {
+            let a = t.create_grid(None, line(0.0, 0.0, 8000.0, 0.0))?;
+            let b = t.create_grid(None, line(0.0, 0.0, 4000.0, 4000.0))?;
+            Ok((a, b))
+        })
+        .unwrap();
+    let references = [centre(a), centre(b)];
+    let mut angle = |x, y| {
+        let at = at(x, y);
+        draw(&mut p, Draft::Angle { references, at }).unwrap()
+    };
+    let ids = [
+        angle(3000.0, 1000.0),
+        angle(0.0, 3000.0),
+        angle(-3000.0, -1000.0),
+        angle(3000.0, -1000.0),
+    ];
+    let all = ids.map(|id| says(&p, id));
+    assert_eq!(all, ["45°", "135°", "45°", "135°"]);
+    // It follows what it measures, and goes when that does.
+    p.doc
+        .transact("Turn", |t| {
+            let turn = Transform::rotation(at(0.0, 0.0), 0.261_799_4);
+            t.transform(&BTreeSet::from([b]), &turn)
+        })
+        .unwrap();
+    assert_eq!(says(&p, ids[0]), "60°");
+    p.doc.transact("Delete", |t| t.delete(b)).unwrap();
+    assert!(p.doc.category(ids[0]).is_err());
+}
+
+#[test]
+fn radii_follow_curved_walls() {
+    let mut p = project();
+    let mut placement = p.placement(WallExtent::Up(3000.0));
+    placement.line = Line2::arc(
+        at(2500.0, 0.0),
+        at(0.0, 2500.0),
+        (0.25 * std::f64::consts::FRAC_PI_2).tan(),
+    );
+    let wall = p.wall(&placement);
+    let place = at(3000.0, 3000.0);
+    let id = draw(&mut p, Draft::Radius { wall, at: place }).unwrap();
+    assert_eq!(says(&p, id), "R 2500");
+    let drawn = shown(&p, id).unwrap();
+    assert!(
+        drawn.lines[0].0[0].x.abs() < 1e-6,
+        "it starts at the centre"
+    );
+    p.doc
+        .transact("Straighten", |t| {
+            t.set_wall_line(wall, line(0.0, 0.0, 5000.0, 0.0))
+        })
+        .unwrap();
+    assert_eq!(shown(&p, id), None);
+}
+
+#[test]
+fn spot_heights_say_how_high_the_floor_is() {
+    let mut p = project();
+    let (l1, floor) = (p.l1, p.doc.types_in(Category::Floors)[0]);
+    let square = |x: f64, size: f64| {
+        vec![
+            at(x, 0.0),
+            at(x + size, 0.0),
+            at(x + size, size),
+            at(x, size),
+        ]
+    };
+    let spots = square(0.0, 20_000.0)
+        .into_iter()
+        .map(|p| (p, -450.0))
+        .collect();
+    p.doc
+        .transact("Site", |t| {
+            t.create_terrain(l1, square(0.0, 20_000.0), spots)?;
+            t.create_slab(floor, l1, 150.0, vec![square(0.0, 5000.0)])
+        })
+        .unwrap();
+    let mut spot = |x, y| draw(&mut p, Draft::Spot { at: at(x, y) }).unwrap();
+    let ids = [
+        spot(1000.0, 1000.0),
+        spot(9000.0, 9000.0),
+        spot(-9000.0, 0.0),
+    ];
+    assert_eq!(ids.map(|id| says(&p, id)), ["+0.150", "-0.450", "?"]);
+}
+
+#[test]
+fn regions_are_hatched_inside_only() {
+    let mut p = project();
+    let outline = vec![at(0.0, 0.0), at(4000.0, 0.0), at(4000.0, 4000.0)];
+    let id = draw(&mut p, Draft::Region { outline }).unwrap();
+    let drawn = shown(&p, id).unwrap();
+    assert!(drawn.lines.len() > 5);
+    for (points, _) in &drawn.lines {
+        for q in points {
+            assert!(
+                q.x >= -1e-6 && q.x <= 4000.0 + 1e-6 && q.y <= q.x + 1e-3,
+                "{q:?}"
+            );
+        }
+    }
+    let bad = Draft::Line {
+        points: vec![at(0.0, 0.0)],
+        dashed: true,
+    };
+    assert!(draw(&mut p, bad).is_err());
+    // It belongs to one view, and goes along with a copy of that.
+    let from = view(&p);
+    let copy = p
+        .doc
+        .transact("Copy", |t| t.duplicate_view(from, "Copy", true))
+        .unwrap();
+    let model = BuildingModel::new(&p.doc);
+    assert_eq!(p.doc.annotations(copy, &model).len(), 1);
+    let again = Document::from_file(&p.doc.to_file()).unwrap();
+    assert!(again.same_contents(&p.doc));
+}

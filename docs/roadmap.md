@@ -45,12 +45,12 @@ tested and committed before the next begins. Section numbers refer to the spec.
 34. Linked projects, and levels and grids copied from them and watched (9.10)
 35. Array, scale, pin and split with a gap (10.6)
 36. Schedules: calculated and combined columns, highlighting and export
+37. Annotation: angles, radii, spot heights, detail lines and hatched regions
 
 ## Next
 
 The slices above cover a working part of each section. These fill the larger gaps.
 
-37. Annotation: angles, radii, spot heights, detail lines, regions and keynotes
 38. Worksharing: hiding worksets, borrowing elements and backups (9.10)
 
 Cloud features are excluded, as in the spec (21).
@@ -89,10 +89,12 @@ Cloud features are excluded, as in the spec (21).
 - View settings, filters and templates are for plans only, not elevations, sections
   or 3D. They change colours and fading but not line weights, patterns or detail
   level, and there are no crop regions or underlays.
-- Dimensions are straight and between parallel things, in plans only: no angles,
-  radii or spot heights, and typing a new value does not move anything. Tags say
-  the mark, or the type of a wall or floor. Text is a single line in one size.
-  There are no detail lines, filled regions, symbols or keynotes.
+- Dimensions, angles, radii, spot heights, detail lines and regions are for plans only, not
+  sections or elevations. Typing a new value does not move anything. Angles are between
+  straight walls and grids. Spot heights read floors, then ground, and are measured from
+  zero. Regions have one kind of hatching, and there are no arcs in detail lines. Tags say
+  the mark, or the type of a wall or floor. Text is a single line in one size. There are no
+  keynotes, symbols, revision clouds or detail components.
 - There are two area schemes, Gross Building and Rentable, with no way to add
   more, and area boundaries do not follow walls that move. Colour fills use
   colours of their own choosing, one for each value rather than for ranges.
