@@ -179,6 +179,7 @@ built_ins! {
     OpeningHeight, "Height", Length, Dimensions, Instance;
     HeightOffset, "Height Offset From Level", Length, Constraints, Instance;
     FarClip, "Far Clip Offset", Length, Constraints, Instance;
+    Rotation, "Rotation", Angle, Constraints, Instance;
     Contents, "Text", Text, IdentityData, Instance;
     Leader, "Leader Line", YesNo, Graphics, Instance;
     LimitOffset, "Limit Offset", Length, Constraints, Instance;

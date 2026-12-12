@@ -1,0 +1,141 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Bed",
+ "category": "Furniture",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 1350.0
+   }
+  },
+  {
+   "name": "Bed Length",
+   "kind": "Length",
+   "default": {
+    "Length": 1900.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Base",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-Bed Length/2",
+      "60"
+     ],
+     "to": [
+      "Width/2",
+      "Bed Length/2",
+      "300"
+     ]
+    }
+   },
+   "color": {
+    "r": 120,
+    "g": 86,
+    "b": 58
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Mattress",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2 + 10",
+      "-Bed Length/2 + 10",
+      "300"
+     ],
+     "to": [
+      "Width/2 - 10",
+      "Bed Length/2 - 10",
+      "520"
+     ]
+    }
+   },
+   "color": {
+    "r": 244,
+    "g": 244,
+    "b": 242
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Headboard",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "Bed Length/2",
+      "0"
+     ],
+     "to": [
+      "Width/2",
+      "Bed Length/2 + 60",
+      "1000"
+     ]
+    }
+   },
+   "color": {
+    "r": 120,
+    "g": 86,
+    "b": 58
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Pillow",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2 + 80",
+      "Bed Length/2 - 420",
+      "520"
+     ],
+     "to": [
+      "Width/2 - 80",
+      "Bed Length/2 - 60",
+      "600"
+     ]
+    }
+   },
+   "color": {
+    "r": 244,
+    "g": 244,
+    "b": 242
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "Double",
+   "values": {}
+  },
+  {
+   "name": "Single",
+   "values": {
+    "Width": {
+     "Length": 900.0
+    }
+   }
+  },
+  {
+   "name": "King",
+   "values": {
+    "Width": {
+     "Length": 1500.0
+    },
+    "Bed Length": {
+     "Length": 2000.0
+    }
+   }
+  }
+ ]
+}

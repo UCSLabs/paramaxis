@@ -58,6 +58,7 @@ impl From<String> for Formula {
 }
 
 /// A parameter the formula may refer to.
+#[derive(Debug, Clone)]
 pub(crate) struct Symbol {
     pub id: ElementId,
     pub name: String,
@@ -149,6 +150,21 @@ pub(crate) fn is_referable(name: &str) -> bool {
 
 impl Formula {
     pub fn parse(text: &str, symbols: &[Symbol], target: DataType) -> Result<Self> {
+        Self::parse_with(text, symbols, target, false)
+    }
+
+    /// As [`Self::parse`], but a number without a unit next to a length is in
+    /// millimetres.
+    pub fn parse_in_family(text: &str, symbols: &[Symbol], target: DataType) -> Result<Self> {
+        Self::parse_with(text, symbols, target, true)
+    }
+
+    fn parse_with(
+        text: &str,
+        symbols: &[Symbol],
+        target: DataType,
+        millimetres: bool,
+    ) -> Result<Self> {
         if text.len() > MAX_LENGTH {
             return error("the formula is too long");
         }
@@ -156,11 +172,15 @@ impl Formula {
             rest: text,
             symbols,
             depth: 0,
+            millimetres,
         };
-        let expr = parser.comparison()?;
+        let mut expr = parser.comparison()?;
         parser.skip_space();
         if !parser.rest.is_empty() {
             return error(format!("unexpected {:?}", parser.rest));
+        }
+        if millimetres && target == DataType::Length {
+            expr = expr.in_millimetres();
         }
         if Some(expr.kind()?) != kind_of(target) {
             return error(format!("the result is not a {target:?}"));
@@ -209,6 +229,8 @@ struct Parser<'a> {
     rest: &'a str,
     symbols: &'a [Symbol],
     depth: usize,
+    /// Numbers without a unit can stand for lengths.
+    millimetres: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -245,15 +267,30 @@ impl<'a> Parser<'a> {
     fn comparison(&mut self) -> Result<Expr> {
         let left = self.sum()?;
         match self.operator("<>=") {
-            Some(op) => Ok(Expr::Binary(op, Box::new(left), Box::new(self.sum()?))),
+            Some(op) => {
+                let right = self.sum()?;
+                Ok(self.binary(op, left, right))
+            }
             None => Ok(left),
         }
+    }
+
+    /// Puts two values together that need the same units.
+    fn binary(&self, op: char, mut left: Expr, mut right: Expr) -> Expr {
+        let is_length = |e: &Expr| e.kind().is_ok_and(|k| k == Kind::Number(LENGTH));
+        if self.millimetres && is_length(&left) {
+            right = right.in_millimetres();
+        } else if self.millimetres && is_length(&right) {
+            left = left.in_millimetres();
+        }
+        Expr::Binary(op, Box::new(left), Box::new(right))
     }
 
     fn sum(&mut self) -> Result<Expr> {
         let mut left = self.product()?;
         while let Some(op) = self.operator("+-") {
-            left = Expr::Binary(op, Box::new(left), Box::new(self.product()?));
+            let right = self.product()?;
+            left = self.binary(op, left, right);
         }
         Ok(left)
     }
@@ -379,6 +416,25 @@ impl<'a> Parser<'a> {
 }
 
 impl Expr {
+    /// Takes plain numbers to be lengths, leaving anything else alone.
+    fn in_millimetres(self) -> Self {
+        match self {
+            Self::Number(v, dim) if dim == SCALAR => Self::Number(v, LENGTH),
+            Self::Negate(inner) => Self::Negate(Box::new(inner.in_millimetres())),
+            Self::Binary(op @ ('+' | '-'), a, b) => Self::Binary(
+                op,
+                Box::new(a.in_millimetres()),
+                Box::new(b.in_millimetres()),
+            ),
+            Self::Call(name @ "if", mut args) if args.len() == 3 => {
+                let last = args.split_off(1).into_iter().map(Self::in_millimetres);
+                args.extend(last);
+                Self::Call(name, args)
+            }
+            other => other,
+        }
+    }
+
     /// Infers the result kind, rejecting inconsistent units.
     fn kind(&self) -> Result<Kind> {
         match self {

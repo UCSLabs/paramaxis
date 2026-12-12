@@ -27,10 +27,10 @@ tested and committed before the next begins. Section numbers refer to the spec.
 19. Dimensions, tags and text; plan scales (9.7)
 20. View properties, visibility, filters and templates (2.5, 15.3, 15.11–15.13)
 21. Sheets, title blocks, printing and PDF (9.11, 15.9, 15.28)
+22. Family editor, component placement and a small library (9.1, 16)
 
 ## Next
 
-22. Family editor (16)
 23. Stairs, ramps, railings and curtain walls (9.1)
 24. IFC and DWG exchange (6)
 25. MCP server over the transaction layer
@@ -47,7 +47,7 @@ Cloud features are excluded, as in the spec (21).
   or to stop two walls joining, and walls that cross mid-length simply overlap.
 - Doors and windows come in seven built-in designs, with a fixed frame. Plain
   openings are drawn in plans only, and do not highlight in 3D. Their sizes are
-  editable, but nothing else about them is until the family editor exists.
+  editable, and parts made in the family editor replace the built-in look.
 - Floors picked from walls do not follow them when they move. A shaft
   that stops part way through a floor still cuts all of it, and shafts are not
   shown in 3D or elevations. There are no openings by face or dormers, and
@@ -59,6 +59,10 @@ Cloud features are excluded, as in the spec (21).
 - Elevations always show the whole building from one of four sides, and only
   levels can be edited in them. There are no callouts, and sections cannot jog.
 - Grids are straight, and their bubbles cannot be moved or hidden.
+- Family parts are upright boxes, cylinders and extrusions typed as numbers and
+  formulas. They cannot be drawn with the mouse, there are no blends, sweeps,
+  revolves or voids, and no families inside families or lookup tables. A door or
+  window with parts of its own still shows its usual symbol in plans.
 - Sheets have one built-in title block, and no revisions, guide grids, cropping or
   matchlines. Print opens a PDF to print from rather than a print dialog. Text in
   PDFs is Helvetica, with no letters beyond western European ones. Elevations and

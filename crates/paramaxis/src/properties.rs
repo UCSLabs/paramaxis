@@ -27,6 +27,8 @@ pub enum Message {
     EditType(ElementId),
     DuplicateType,
     EditBoundary(ElementId),
+    /// Opens the editor of a family.
+    EditFamily(ElementId),
     /// Makes walls rise to the roof above them, or stops them.
     AttachTop(bool),
     TypeNamed(String),
@@ -89,6 +91,9 @@ pub fn view<'a>(
     .push(
         shared(selected.iter().map(|id| doc.type_of(*id).ok())).map(|id| {
             let boundary = selected.len() == 1 && doc.slab_level(*first).is_ok();
+            let family = doc.family_of(*first).ok();
+            let loaded = doc.loaded_families();
+            let editable = family.filter(|f| loaded.iter().any(|(id, _)| id == f));
             let attached = selected.iter().map(|id| doc.attached_to(*id));
             let walls = attached.clone().all(|a| a.is_ok());
             let any = attached.flatten().any(|a| a.is_some());
@@ -96,6 +101,7 @@ pub fn view<'a>(
                 .push(
                     boundary.then(|| small_button("Edit boundary", Message::EditBoundary(*first))),
                 )
+                .push(editable.map(|f| small_button("Edit family", Message::EditFamily(f))))
                 .push(walls.then(|| small_button("Attach top", Message::AttachTop(true))))
                 .push(any.then(|| small_button("Detach top", Message::AttachTop(false))))
                 .spacing(6)

@@ -1,0 +1,106 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Round Table",
+ "category": "Furniture",
+ "parameters": [
+  {
+   "name": "Diameter",
+   "kind": "Length",
+   "default": {
+    "Length": 1200.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 730.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Foot",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "radius": "Diameter/4",
+     "from": "0",
+     "to": "30"
+    }
+   },
+   "color": {
+    "r": 150,
+    "g": 153,
+    "b": 158
+   },
+   "in_plan": false
+  },
+  {
+   "name": "Stem",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "radius": "45",
+     "from": "30",
+     "to": "Height - 30"
+    }
+   },
+   "color": {
+    "r": 150,
+    "g": 153,
+    "b": 158
+   },
+   "in_plan": false
+  },
+  {
+   "name": "Top",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "radius": "Diameter/2",
+     "from": "Height - 30",
+     "to": "Height"
+    }
+   },
+   "color": {
+    "r": 176,
+    "g": 137,
+    "b": 92
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "1200 mm",
+   "values": {}
+  },
+  {
+   "name": "900 mm",
+   "values": {
+    "Diameter": {
+     "Length": 900.0
+    }
+   }
+  },
+  {
+   "name": "1500 mm",
+   "values": {
+    "Diameter": {
+     "Length": 1500.0
+    }
+   }
+  }
+ ]
+}

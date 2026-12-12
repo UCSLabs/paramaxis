@@ -119,7 +119,11 @@ impl<'a> Transaction<'a> {
         Ok(())
     }
 
-    fn update_instance(&mut self, id: ElementId, edit: impl FnOnce(&mut Instance)) -> Result<()> {
+    pub(crate) fn update_instance(
+        &mut self,
+        id: ElementId,
+        edit: impl FnOnce(&mut Instance),
+    ) -> Result<()> {
         let mut record = self.instance(id)?.clone();
         edit(&mut record);
         self.write(id, Some(Record::Instance(record)));
@@ -233,6 +237,7 @@ impl<'a> Transaction<'a> {
             category,
             kind,
             design: None,
+            solids: vec![],
         })))
     }
 
@@ -745,6 +750,8 @@ impl<'a> Transaction<'a> {
                 level,
                 offset,
                 position,
+                rotation: 0.0,
+                mirrored: false,
             }),
             values: Values::new(),
         })))
@@ -1078,7 +1085,15 @@ impl<'a> Transaction<'a> {
                 "only built-in parameters can be a choice".into(),
             ));
         }
-        if BuiltIn::ALL.iter().any(|b| b.name() == def.name) {
+        let taken = match &binding {
+            // A desk can have a width of its own, where a door already has one.
+            Binding::Family(family) => {
+                let category = self.category(*family)?;
+                Document::built_ins_of(category).any(|b| b.name() == def.name)
+            }
+            Binding::Categories(_) => BuiltIn::ALL.iter().any(|b| b.name() == def.name),
+        };
+        if taken {
             return Err(Error::DuplicateName(def.name));
         }
         for (_, other) in self.user_parameters() {
@@ -1261,6 +1276,7 @@ impl<'a> Transaction<'a> {
                 check_name(&number)?;
                 self.update_room(target, |r| r.number = number)
             }
+            (B::Rotation, Value::Angle(v)) => self.set_rotation(target, v),
             (B::Contents, Value::Text(text)) => {
                 check_name(&text)?;
                 self.note(target)?;

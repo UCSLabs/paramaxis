@@ -55,6 +55,10 @@ fn face(in: Fragment) -> @location(0) vec4<f32> {
         // Glass keeps a tint, so that windows read at a glance.
         return vec4(select(vec3(1.0), vec3(0.87, 0.93, 0.97), in.material == 3u), 1.0);
     }
+    if (in.material & 0x80000000u) != 0u {
+        let parts = vec3(in.material >> 16u, in.material >> 8u, in.material) & vec3(0xffu);
+        return lit(pow(vec3<f32>(parts) / 255.0, vec3(0.9)), in);
+    }
     return lit(colours[min(in.material, 6u)], in);
 }
 

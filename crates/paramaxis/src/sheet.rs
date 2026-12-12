@@ -717,12 +717,17 @@ pub fn pdf(doc: &Document, model: &BuildingModel, scene: &Scene, ids: &[ElementI
     crate::pdf::write(title, &pages)
 }
 
-/// Asks where to save a PDF and writes it. Gives where it went, or `None` if
+/// Asks where to save something and writes it. Gives where it went, or `None` if
 /// the user thought better of it.
-pub fn save(name: String, bytes: Vec<u8>) -> Task<Result<Option<PathBuf>, String>> {
+pub fn save(
+    name: String,
+    kind: &str,
+    extension: &str,
+    bytes: Vec<u8>,
+) -> Task<Result<Option<PathBuf>, String>> {
     let dialog = rfd::AsyncFileDialog::new()
-        .add_filter("PDF", &["pdf"])
-        .set_file_name(format!("{name}.pdf"));
+        .add_filter(kind, &[extension])
+        .set_file_name(format!("{name}.{extension}"));
     Task::future(async move {
         let Some(file) = dialog.save_file().await else {
             return Ok(None);

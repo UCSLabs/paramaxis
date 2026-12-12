@@ -36,6 +36,8 @@ pub enum Message {
 
 #[derive(Debug, Clone)]
 pub struct View {
+    /// A number that no other view has.
+    pub key: u64,
     pub scene: Arc<Scene>,
     pub camera: Camera,
     pub selected: Arc<BTreeSet<ElementId>>,
@@ -147,7 +149,7 @@ impl shader::Program<Message> for &View {
 
     fn draw(&self, _state: &State, _cursor: mouse::Cursor, _bounds: Rectangle) -> Primitive {
         Primitive {
-            key: 0,
+            key: self.key,
             scene: self.scene.clone(),
             projection: Projection::Perspective(self.camera),
             selected: self.selected.clone(),

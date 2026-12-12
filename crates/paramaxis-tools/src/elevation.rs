@@ -148,6 +148,13 @@ pub fn cut_faces(model: &BuildingModel, plane: &Plane) -> Vec<CutFace> {
             faces.push(CutFace::new(*id, across, [slab.bottom; 2], [slab.top; 2]));
         }
     }
+    for (id, component) in model.components() {
+        for prism in &component.prisms {
+            for across in plane.crossings(&[&prism.outline]) {
+                faces.push(CutFace::new(*id, across, [prism.low; 2], [prism.high; 2]));
+            }
+        }
+    }
     faces
 }
 
@@ -161,7 +168,13 @@ pub fn extent(model: &BuildingModel, plane: &Plane) -> Option<[(f64, f64); 2]> {
         let points = s.loops.iter().flatten().copied();
         points.zip([s.bottom, s.top].into_iter().cycle())
     });
-    walls.chain(slabs).fold(None, |extent, (p, z)| {
+    let components = model.components().values().flat_map(|c| &c.prisms);
+    let components = components.flat_map(|p| {
+        let heights = [p.low, p.high].into_iter().cycle();
+        p.outline.iter().copied().zip(heights)
+    });
+    let built = walls.chain(slabs).chain(components);
+    built.fold(None, |extent, (p, z)| {
         let x = plane.across(p);
         Some(match extent {
             None => [(x, x), (z, z)],
@@ -174,7 +187,9 @@ pub fn extent(model: &BuildingModel, plane: &Plane) -> Option<[(f64, f64); 2]> {
 pub fn depths(model: &BuildingModel, plane: &Plane) -> Option<(f64, f64)> {
     let walls = model.walls().values().flat_map(|w| w.outline());
     let slabs = model.slabs().values().flat_map(|s| &s.loops);
-    let points = walls.chain(slabs.flatten().copied());
+    let components = model.components().values().flat_map(|c| &c.prisms);
+    let components = components.flat_map(|p| p.outline.iter().copied());
+    let points = walls.chain(slabs.flatten().copied()).chain(components);
     points.map(|p| plane.beyond(p)).fold(None, |range, d| {
         let (a, b) = range.unwrap_or((d, d));
         Some((a.min(d), b.max(d)))

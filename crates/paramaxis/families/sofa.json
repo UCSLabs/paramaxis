@@ -1,0 +1,130 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Sofa",
+ "category": "Furniture",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 1900.0
+   }
+  },
+  {
+   "name": "Depth",
+   "kind": "Length",
+   "default": {
+    "Length": 880.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Seat",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2 + 180",
+      "-Depth/2",
+      "100"
+     ],
+     "to": [
+      "Width/2 - 180",
+      "Depth/2 - 220",
+      "430"
+     ]
+    }
+   },
+   "color": {
+    "r": 96,
+    "g": 124,
+    "b": 160
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Back",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "Depth/2 - 220",
+      "100"
+     ],
+     "to": [
+      "Width/2",
+      "Depth/2",
+      "820"
+     ]
+    }
+   },
+   "color": {
+    "r": 96,
+    "g": 124,
+    "b": 160
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Left arm",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-Depth/2",
+      "100"
+     ],
+     "to": [
+      "-Width/2 + 180",
+      "Depth/2 - 220",
+      "600"
+     ]
+    }
+   },
+   "color": {
+    "r": 96,
+    "g": 124,
+    "b": 160
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Right arm",
+   "shape": {
+    "Box": {
+     "from": [
+      "Width/2 - 180",
+      "-Depth/2",
+      "100"
+     ],
+     "to": [
+      "Width/2",
+      "Depth/2 - 220",
+      "600"
+     ]
+    }
+   },
+   "color": {
+    "r": 96,
+    "g": 124,
+    "b": 160
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "Three seats",
+   "values": {}
+  },
+  {
+   "name": "Two seats",
+   "values": {
+    "Width": {
+     "Length": 1500.0
+    }
+   }
+  }
+ ]
+}

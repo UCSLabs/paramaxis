@@ -4,6 +4,7 @@
 //! whatever the tool reports. All lengths are in millimetres.
 
 mod annotate;
+mod component_tool;
 mod datum;
 mod elevation;
 mod geometry;
@@ -16,14 +17,15 @@ mod snap;
 mod wall_tool;
 
 pub use annotate::{DimensionTool, NoteTool, Prefer, can_tag, tag_place};
+pub use component_tool::{ComponentSettings, ComponentTool};
 pub use datum::{LevelTool, LineKind, LineTool, round_elevation};
 pub use elevation::{CutFace, Plane, cut_faces, depths, extent};
 pub use modify::{ModifySettings, ModifyTool, Op, Outcome};
 pub use opening_tool::{HoleSettings, HoleTool, OpeningSettings, OpeningTool};
 pub use paramaxis_core::Facing;
 pub use plan::{
-    CEILING_CUT, CUT_HEIGHT, PlanLine, PlanOpening, PlanSlab, PlanWall, ceilings_on, elements_in,
-    lines_on, pick_all, slabs_on, walls_on,
+    CEILING_CUT, CUT_HEIGHT, PlanLine, PlanOpening, PlanSlab, PlanWall, ceilings_on, components_on,
+    elements_in, lines_on, pick_all, slabs_on, walls_on,
 };
 pub use shapes::Shape;
 pub use sketch::{Sketch, SketchMode, SketchSettings};

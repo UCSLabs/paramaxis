@@ -15,15 +15,17 @@ use paramaxis_core::{
     LocationLine, Parameter, ParameterId, Result, Value, ViewFilter, ViewKind,
 };
 use paramaxis_tools::{
-    Clicked, DimensionTool, Facing, HoleSettings, HoleTool, LevelTool, LineKind, LineTool,
-    ModifySettings, ModifyTool, NoteTool, Op, OpeningSettings, OpeningTool, Outcome, Pointer,
-    Prefer, Sketch, SketchSettings, SnapKind, SnapOverride, WallSettings, WallTool, elements_in,
+    Clicked, ComponentSettings, ComponentTool, DimensionTool, Facing, HoleSettings, HoleTool,
+    LevelTool, LineKind, LineTool, ModifySettings, ModifyTool, NoteTool, Op, OpeningSettings,
+    OpeningTool, Outcome, Pointer, Prefer, Sketch, SketchSettings, SnapKind, SnapOverride,
+    WallSettings, WallTool, elements_in,
 };
 use paramaxis_view::{Camera, Scene};
 
 use crate::bench::Bench;
 use crate::dock::{self, Dock, Panel};
 use crate::elevation::{self, Elevation, Source};
+use crate::family::{self, FamilyEditor};
 use crate::files::{self, Files};
 use crate::menu::{self, Filter, Item, Menu};
 use crate::plan::{self, Choice, Plan};
@@ -36,7 +38,7 @@ use crate::tool::{self, Done, RoomTool, TagTool, Tool};
 use crate::tool_options::{self, Texts};
 use crate::viewport::{self, View};
 use crate::visibility::{self, Visibility};
-use crate::{browser, history, sample};
+use crate::{browser, history, library, sample};
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -50,6 +52,10 @@ pub enum Message {
     ModifyOptions(tool::Message),
     OpeningOptions(tool_options::OpeningMessage),
     HoleOptions(tool_options::HoleMessage),
+    ComponentOptions(tool_options::ComponentMessage),
+    Family(ElementId, family::Message),
+    /// A family's file was read. `None` if the user changed their mind.
+    FamilyRead(std::result::Result<Option<String>, String>),
     Sketch(sketch_options::Message),
     Properties(properties::Message),
     Schedule(ElementId, schedule::Message),
@@ -112,6 +118,8 @@ pub enum Command {
     Room,
     /// Makes every enclosed space on the open plans a room.
     AllRooms,
+    /// Furniture, columns and the like.
+    Component,
     Dimension,
     Tag,
     /// Tags every door and window on the plan in front.
@@ -153,6 +161,7 @@ impl Command {
         Some(match self {
             Self::Wall => "Wall".into(),
             Self::Hole => "Wall opening".into(),
+            Self::Component => "Component".into(),
             Self::Opening(Category::Doors) => "Door".into(),
             Self::Opening(_) => "Window".into(),
             Self::Slab(Category::Shafts) => "Shaft".into(),
@@ -182,7 +191,7 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 38] = [
+const SHORTCUTS: [(&str, Command); 39] = [
     ("WA", Command::Wall),
     ("DR", Command::Opening(Category::Doors)),
     ("WN", Command::Opening(Category::Windows)),
@@ -192,6 +201,7 @@ const SHORTCUTS: [(&str, Command); 38] = [
     ("GR", Command::Line(LineKind::Grid)),
     ("LL", Command::Level),
     ("RM", Command::Room),
+    ("CM", Command::Component),
     ("DI", Command::Dimension),
     ("VG", Command::Visibility),
     ("EH", Command::HideSelection(true)),
@@ -241,6 +251,8 @@ pub struct App {
     elevations: BTreeMap<Source, Elevation>,
     pub schedules: BTreeMap<ElementId, Schedule>,
     sheets: BTreeMap<ElementId, SheetView>,
+    families: BTreeMap<ElementId, FamilyEditor>,
+    component_settings: Option<ComponentSettings>,
     /// The sheet last worked on, unless a plan has been since.
     active_sheet: Option<ElementId>,
     sheet_texts: sheet::Texts,
@@ -324,6 +336,7 @@ impl App {
         let plan = plan.expect("every level has a plan");
         let mut app = Self {
             view: View {
+                key: 0,
                 camera: Camera::fit(scene.centre(), scene.radius()),
                 scene,
                 selected: Arc::default(),
@@ -334,6 +347,8 @@ impl App {
             elevations: BTreeMap::new(),
             schedules: BTreeMap::new(),
             sheets: BTreeMap::new(),
+            families: BTreeMap::new(),
+            component_settings: None,
             active_sheet: None,
             sheet_texts: BTreeMap::new(),
             dock: Dock::new(plan, doc.schedules().first().copied()),
@@ -464,6 +479,13 @@ impl App {
                 }
             }
             Message::Sketch(message) => self.update_sketch(message),
+            Message::ComponentOptions(message) => return self.component_options(message),
+            Message::Family(id, message) => return self.edit_family(id, message),
+            Message::FamilyRead(Ok(None)) => {}
+            Message::FamilyRead(Ok(Some(text))) => self.load_family(&text),
+            Message::FamilyRead(Err(problem)) => {
+                self.notice = Some(format!("Not loaded: {problem}"));
+            }
             Message::HoleOptions(message) => {
                 if let Some(Tool::Hole(tool, _)) = &mut self.tool {
                     tool_options::update_hole(&mut tool.settings, &mut self.texts, message);
@@ -545,6 +567,12 @@ impl App {
                 schedule.refresh(&self.doc, &self.model);
             }
         }
+        let open = self.dock.open_families();
+        self.families.retain(|id, _| open.contains(id));
+        for id in open {
+            let editor = || FamilyEditor::new(&self.doc, id);
+            self.families.entry(id).or_insert_with(editor);
+        }
         let open = self.dock.open_sheets();
         self.sheets.retain(|id, _| open.contains(id));
         for id in open {
@@ -605,6 +633,113 @@ impl App {
                 }
             }
         }
+    }
+
+    fn component_options(&mut self, message: tool_options::ComponentMessage) -> Task<Message> {
+        use tool_options::ComponentMessage as M;
+        let Some(Tool::Component(tool)) = &mut self.tool else {
+            return Task::none();
+        };
+        match message {
+            M::Type(id) => tool.settings.type_id = id,
+            M::Submitted => self.texts.clear(),
+            M::Offset(typed) => {
+                let offset = tool_options::length_of(&typed);
+                tool.settings.offset = offset.unwrap_or(tool.settings.offset);
+                self.texts.insert(tool_options::Field::BaseOffset, typed);
+            }
+            M::Library(entry) => self.load_family(entry.file),
+            M::FromFile => {
+                let dialog = rfd::AsyncFileDialog::new().add_filter("Paramaxis family", &["json"]);
+                let read = async move {
+                    let Some(file) = dialog.pick_file().await else {
+                        return Ok(None);
+                    };
+                    let text = std::fs::read_to_string(file.path());
+                    text.map(Some).map_err(|e| e.to_string())
+                };
+                return Task::perform(read, Message::FamilyRead);
+            }
+            M::Edit => {
+                let family = self.doc.family_of(tool.settings.type_id);
+                if let Ok(family) = family {
+                    self.open_family(family);
+                }
+            }
+            M::New(category) => {
+                let families = self.doc.loaded_families().into_iter();
+                let names: Vec<_> = families.map(|(id, _)| id).collect();
+                let name = self.free_name("New family", &names);
+                let mut made = None;
+                self.change("New Family", |t| {
+                    made = Some(library::create(t, &name, category)?);
+                    Ok(())
+                });
+                if let Some(family) = made {
+                    self.place_family(family);
+                    self.open_family(family);
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn load_family(&mut self, text: &str) {
+        let mut loaded = None;
+        self.change("Load Family", |t| {
+            loaded = Some(t.load_family_file(text)?);
+            Ok(())
+        });
+        if let Some(family) = loaded {
+            self.place_family(family);
+        }
+    }
+
+    /// Makes the Component tool place a family from now on.
+    fn place_family(&mut self, family: ElementId) {
+        let hosted = self.doc.category(family).is_ok_and(Category::is_hosted);
+        if let Some(Tool::Component(tool)) = &mut self.tool
+            && let Some(kind) = self.doc.types_of(family).first().filter(|_| !hosted)
+        {
+            tool.settings.type_id = *kind;
+        }
+    }
+
+    fn open_family(&mut self, family: ElementId) {
+        self.run(Command::Select);
+        self.dock.open(Panel::Family(family));
+        self.sync_views();
+    }
+
+    fn edit_family(&mut self, id: ElementId, message: family::Message) -> Task<Message> {
+        let Some(editor) = self.families.get_mut(&id) else {
+            return Task::none();
+        };
+        if editor.look(&self.doc, &message) {
+            return Task::none();
+        }
+        self.notice = None;
+        // What was typed goes first, as a button may depend on it.
+        if let Some(typed) = editor.typed() {
+            self.change("Edit Family", typed);
+        }
+        if let family::Message::Save = message {
+            let name = self.doc.name(id).unwrap_or_default().to_string();
+            return match self.doc.family_to_file(id) {
+                Ok(text) => sheet::save(name, "Paramaxis family", "json", text.into_bytes())
+                    .map(Message::Exported),
+                Err(_) => Task::none(),
+            };
+        }
+        if self.notice.is_none()
+            && !matches!(message, family::Message::Submitted)
+            && let Some(mut editor) = self.families.remove(&id)
+        {
+            self.change("Edit Family", |t| editor.act(t, &message));
+            editor.refresh(&self.doc);
+            self.families.insert(id, editor);
+        }
+        Task::none()
     }
 
     fn add_sheet(&mut self) {
@@ -725,7 +860,7 @@ impl App {
                     format!("{} {}", sheet.number, sheet.name)
                 };
                 let bytes = sheet::pdf(&self.doc, &self.model, &self.view.scene, &ids);
-                return sheet::save(name, bytes).map(Message::Exported);
+                return sheet::save(name, "PDF", "pdf", bytes).map(Message::Exported);
             }
             M::Print => {
                 let bytes = sheet::pdf(&self.doc, &self.model, &self.view.scene, &[id]);
@@ -1169,6 +1304,33 @@ impl App {
                 self.tool = Some(Tool::Hole(HoleTool::new(self.hole_settings), level));
                 self.expect_plan();
             }
+            Command::Component => {
+                self.run(Command::Select);
+                self.select(None);
+                let usual = |doc: &Document| {
+                    let mut families = doc.loaded_families().into_iter();
+                    let usable = |category: Category| !category.is_hosted();
+                    families
+                        .find_map(|(f, c)| doc.types_of(f).first().copied().filter(|_| usable(c)))
+                };
+                if usual(&self.doc).is_none() {
+                    let first = library::LIBRARY[0];
+                    self.change("Load Family", |t| t.load_family_file(first.file));
+                }
+                let saved = self.component_settings;
+                let saved = saved.filter(|s| self.doc.family_of(s.type_id).is_ok());
+                let settings = saved.or_else(|| {
+                    Some(ComponentSettings {
+                        type_id: usual(&self.doc)?,
+                        offset: 0.0,
+                        rotation: 0.0,
+                    })
+                });
+                if let Some(settings) = settings {
+                    self.tool = Some(Tool::Component(ComponentTool::new(settings)));
+                    self.expect_plan();
+                }
+            }
             Command::Dimension => {
                 self.run(Command::Select);
                 self.select(None);
@@ -1264,6 +1426,7 @@ impl App {
                         | Tool::Note(_),
                     ) => {}
                     Some(Tool::Hole(tool, _)) => self.hole_settings = tool.settings,
+                    Some(Tool::Component(tool)) => self.component_settings = Some(tool.settings),
                     Some(Tool::Opening(tool)) => {
                         self.opening_settings.insert(tool.category, tool.settings);
                     }
@@ -1685,6 +1848,17 @@ impl App {
             Category::TextNotes => self.run(Command::Note),
             Category::Levels => self.run(Command::Level),
             Category::Rooms => self.run(Command::Room),
+            _ if self.doc.component_as_built(id).is_some() => {
+                self.component_settings = Some(ComponentSettings {
+                    type_id,
+                    offset: length(BuiltIn::BaseOffset),
+                    rotation: match value(BuiltIn::Rotation) {
+                        Some(Value::Angle(v)) => v,
+                        _ => 0.0,
+                    },
+                });
+                self.run(Command::Component);
+            }
             _ => self.notice = Some("There is no tool for these yet.".into()),
         }
     }
@@ -1862,6 +2036,7 @@ impl App {
                 match &mut self.tool {
                     Some(Tool::Wall(tool)) => tool.flip(&mut self.doc),
                     Some(Tool::Opening(tool)) => tool.flip(),
+                    Some(Tool::Component(tool)) => tool.turn(),
                     Some(Tool::Note(tool)) => drop(tool.type_char(' ')),
                     Some(_) => {}
                     None => self.flip_selection(),
@@ -1919,6 +2094,13 @@ impl App {
                     }
                     None if t.category(*id) == Ok(Category::Walls) => t.flip_wall(*id)?,
                     None if t.category(*id) == Ok(Category::Sections) => t.flip_section(*id)?,
+                    None if let Ok(Parameter {
+                        value: Some(Value::Angle(turn)),
+                        ..
+                    }) = t.parameter(*id, BuiltIn::Rotation) =>
+                    {
+                        t.set_rotation(*id, turn + std::f64::consts::FRAC_PI_2)?;
+                    }
                     // Floors and the like have no other way round.
                     None => {}
                 }
@@ -2090,6 +2272,7 @@ impl App {
                 self.editing_type = Some(id);
                 self.refresh_common();
             }
+            M::EditFamily(id) => self.open_family(id),
             M::EditBoundary(id) => {
                 if let Ok(sketch) = Sketch::edit(&self.doc, id) {
                     if let Some(level) = sketch.level() {
@@ -2320,6 +2503,9 @@ impl App {
         }
         let (doc, model) = (&self.doc, &self.model);
         self.elevations.retain(|_, e| e.refresh(doc, model));
+        for family in self.families.values_mut() {
+            family.refresh(&self.doc);
+        }
         for sheet in self.sheets.values_mut() {
             sheet.stale = true;
             sheet.outdated |= !only_sheets;
@@ -2495,6 +2681,12 @@ impl App {
                     slab("Roof", Category::Roofs),
                     slab("Ceiling", Category::Ceilings),
                     slab("Shaft", Category::Shafts),
+                    tool(
+                        "Component",
+                        matches!(self.tool, Some(Tool::Component(_))),
+                        Some(Message::Run(Command::Component)),
+                    )
+                    .into(),
                 ],
                 Tab::Rooms => vec![
                     tool(
@@ -2740,6 +2932,10 @@ impl App {
                     !sample::missing(&self.doc, tool.category).is_empty(),
                 )
                 .map(Message::OpeningOptions),
+                Some(Tool::Component(tool)) => {
+                    tool_options::component_palette(&self.doc, &tool.settings, &self.texts)
+                        .map(Message::ComponentOptions)
+                }
                 Some(Tool::Hole(tool, _)) => {
                     tool_options::hole_palette(&tool.settings, &self.texts)
                         .map(Message::HoleOptions)
@@ -2775,6 +2971,10 @@ impl App {
                 Some(schedule) => schedule
                     .view(&self.doc, &self.model, selected)
                     .map(move |m| Message::Schedule(id, m)),
+                None => space().into(),
+            },
+            Panel::Family(id) => match self.families.get(&id) {
+                Some(editor) => editor.view(&self.doc).map(move |m| Message::Family(id, m)),
                 None => space().into(),
             },
             Panel::Sheet(id) => match self.sheets.get(&id) {
@@ -4232,5 +4432,58 @@ mod tests {
         );
         ui.act(|s| drop(s.click("Delete this sheet").unwrap()));
         assert!(ui.0.doc.sheets().is_empty() && ui.0.sheets.is_empty());
+    }
+
+    #[test]
+    fn furniture_is_placed_turned_and_its_family_edited() {
+        let (mut ui, [a, b]) = room();
+        ui.type_keys("cm");
+        ui.centre_of("New Components");
+        let middle = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        ui.click(middle);
+        ui.named(key::Named::Escape);
+        let desk = *ui.0.model.components().keys().next().expect("a desk");
+        ui.click(middle);
+        assert_eq!(ui.0.view.selected.first(), Some(&desk), "{}", ui.0.status());
+        ui.named(key::Named::Space);
+        let turn = ui.0.doc.parameter(desk, BuiltIn::Rotation).unwrap().value;
+        assert_eq!(turn, Some(Value::Angle(std::f64::consts::FRAC_PI_2)));
+
+        ui.act(|s| drop(s.click("Edit family").unwrap()));
+        let family = ui.0.doc.family_of(desk).unwrap();
+        assert!(ui.0.dock.is_visible(Panel::Family(family)));
+        ui.enter("Width value", "2000");
+        let outline = |ui: &Ui| {
+            let outline = &ui.0.model.components()[&desk].prisms[0].outline;
+            let y = || outline.iter().map(|p| p.y);
+            (y().fold(f64::MIN, f64::max) - y().fold(f64::MAX, f64::min)).round()
+        };
+        assert_eq!(outline(&ui), 2000.0, "turned, so its width runs north");
+        // A size that makes no sense changes nothing, and says why.
+        ui.enter("Width value", "0");
+        assert_eq!(outline(&ui), 2000.0);
+        assert!(ui.0.status().contains("no size"), "{}", ui.0.status());
+
+        let send = |ui: &mut Ui, message| {
+            let _ = ui.0.update(Message::Family(family, message));
+        };
+        let parts = ui.0.doc.solids(family).unwrap().len();
+        send(
+            &mut ui,
+            family::Message::AddPart(family::PartKind::Cylinder),
+        );
+        assert_eq!(ui.0.doc.solids(family).unwrap().len(), parts + 1);
+        assert_eq!(ui.0.model.components()[&desk].prisms.len(), parts + 1);
+        send(
+            &mut ui,
+            family::Message::Typed(family::Slot::NewName, "Lift".into()),
+        );
+        send(&mut ui, family::Message::AddParameter);
+        assert_eq!(ui.0.doc.family_parameters(family).len(), 5);
+        let top = family::Slot::Part(parts, 4);
+        send(&mut ui, family::Message::Typed(top, "Height + Lift".into()));
+        send(&mut ui, family::Message::Submitted);
+        let (_, high) = ui.0.model.components()[&desk].extent();
+        assert_eq!(high, 830.0, "{}", ui.0.status());
     }
 }

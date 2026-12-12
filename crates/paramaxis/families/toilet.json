@@ -1,0 +1,99 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Toilet",
+ "category": "PlumbingFixtures",
+ "parameters": [
+  {
+   "name": "Seat Height",
+   "kind": "Length",
+   "default": {
+    "Length": 420.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Cistern",
+   "shape": {
+    "Box": {
+     "from": [
+      "-190",
+      "170",
+      "380"
+     ],
+     "to": [
+      "190",
+      "340",
+      "800"
+     ]
+    }
+   },
+   "color": {
+    "r": 244,
+    "g": 244,
+    "b": 242
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Bowl",
+   "shape": {
+    "Extrusion": {
+     "corners": [
+      [
+       "-180",
+       "170"
+      ],
+      [
+       "-180",
+       "-180"
+      ],
+      [
+       "-120",
+       "-300"
+      ],
+      [
+       "0",
+       "-340"
+      ],
+      [
+       "120",
+       "-300"
+      ],
+      [
+       "180",
+       "-180"
+      ],
+      [
+       "180",
+       "170"
+      ]
+     ],
+     "from": "0",
+     "to": "Seat Height"
+    }
+   },
+   "color": {
+    "r": 244,
+    "g": 244,
+    "b": 242
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "Standard",
+   "values": {}
+  },
+  {
+   "name": "Raised",
+   "values": {
+    "Seat Height": {
+     "Length": 480.0
+    }
+   }
+  }
+ ]
+}

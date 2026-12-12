@@ -1,0 +1,130 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Base Cabinet",
+ "category": "Casework",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 600.0
+   }
+  },
+  {
+   "name": "Depth",
+   "kind": "Length",
+   "default": {
+    "Length": 600.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 900.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Plinth",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-Depth/2 + 60",
+      "0"
+     ],
+     "to": [
+      "Width/2",
+      "Depth/2",
+      "100"
+     ]
+    }
+   },
+   "color": {
+    "r": 92,
+    "g": 98,
+    "b": 110
+   },
+   "in_plan": false
+  },
+  {
+   "name": "Body",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-Depth/2 + 20",
+      "100"
+     ],
+     "to": [
+      "Width/2",
+      "Depth/2",
+      "Height - 40"
+     ]
+    }
+   },
+   "color": {
+    "r": 244,
+    "g": 244,
+    "b": 242
+   },
+   "in_plan": false
+  },
+  {
+   "name": "Worktop",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-Depth/2",
+      "Height - 40"
+     ],
+     "to": [
+      "Width/2",
+      "Depth/2",
+      "Height"
+     ]
+    }
+   },
+   "color": {
+    "r": 205,
+    "g": 205,
+    "b": 200
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "600 mm",
+   "values": {}
+  },
+  {
+   "name": "300 mm",
+   "values": {
+    "Width": {
+     "Length": 300.0
+    }
+   }
+  },
+  {
+   "name": "900 mm",
+   "values": {
+    "Width": {
+     "Length": 900.0
+    }
+   }
+  },
+  {
+   "name": "1200 mm",
+   "values": {
+    "Width": {
+     "Length": 1200.0
+    }
+   }
+  }
+ ]
+}

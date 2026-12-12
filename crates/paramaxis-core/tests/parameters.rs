@@ -275,8 +275,9 @@ fn desk(p: &mut Project) -> (ElementId, [ElementId; 5], ElementId) {
             let mut add = |name, data_type, scope, default| {
                 t.add_family_parameter(family, def(name, data_type, scope), default)
             };
-            let width = add("Width", D::Length, Type, Value::Length(0.0));
-            assert_eq!(width, Err(Error::DuplicateName("Width".into())));
+            // Furniture has a mark already, but no width.
+            let mark = add("Mark", D::Length, Type, Value::Length(0.0));
+            assert_eq!(mark, Err(Error::DuplicateName("Mark".into())));
             let width = add("Desk Width", D::Length, Type, Value::Length(1200.0))?;
             let depth = add("Desk Depth", D::Length, Type, Value::Length(600.0))?;
             let area = add("Top Area", D::Area, Type, Value::Area(0.0))?;

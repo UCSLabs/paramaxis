@@ -1,0 +1,114 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Basin",
+ "category": "PlumbingFixtures",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 550.0
+   }
+  },
+  {
+   "name": "Depth",
+   "kind": "Length",
+   "default": {
+    "Length": 430.0
+   }
+  },
+  {
+   "name": "Rim Height",
+   "kind": "Length",
+   "default": {
+    "Length": 850.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Pedestal",
+   "shape": {
+    "Box": {
+     "from": [
+      "-90",
+      "Depth/2 - 220",
+      "0"
+     ],
+     "to": [
+      "90",
+      "Depth/2 - 40",
+      "Rim Height - 180"
+     ]
+    }
+   },
+   "color": {
+    "r": 244,
+    "g": 244,
+    "b": 242
+   },
+   "in_plan": false
+  },
+  {
+   "name": "Bowl",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-Depth/2",
+      "Rim Height - 180"
+     ],
+     "to": [
+      "Width/2",
+      "Depth/2",
+      "Rim Height"
+     ]
+    }
+   },
+   "color": {
+    "r": 244,
+    "g": 244,
+    "b": 242
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Tap",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "Depth/2 - 60"
+     ],
+     "radius": "20",
+     "from": "Rim Height",
+     "to": "Rim Height + 120"
+    }
+   },
+   "color": {
+    "r": 150,
+    "g": 153,
+    "b": 158
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "550 mm",
+   "values": {}
+  },
+  {
+   "name": "400 mm",
+   "values": {
+    "Width": {
+     "Length": 400.0
+    },
+    "Depth": {
+     "Length": 320.0
+    }
+   }
+  }
+ ]
+}

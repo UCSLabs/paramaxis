@@ -164,6 +164,10 @@ pub fn view<'a>(doc: &'a Document, dock: &Dock, folded: &Folded) -> Element<'a, 
     };
     let mut area = plans(|k| k.scheme().is_some());
     area.push(container(new_area_plan).into());
+    let families = doc.loaded_families().into_iter().map(|(id, category)| {
+        let name = doc.name(id).unwrap_or_default();
+        item(format!("{}: {name}", category.name()), Panel::Family(id))
+    });
     let sheets = doc.sheets().into_iter();
     let mut sheets: Vec<_> = sheets
         .map(|id| item(Panel::Sheet(id).title(doc), Panel::Sheet(id)))
@@ -188,6 +192,7 @@ pub fn view<'a>(doc: &'a Document, dock: &Dock, folded: &Folded) -> Element<'a, 
             group("3D Views", vec![item(Panel::View.title(doc), Panel::View)]),
             group("Schedules", tables),
             group("Sheets", sheets),
+            group("Families", families.collect()),
             group("Palettes", others.into_iter().collect()),
         ]
         .spacing(2)

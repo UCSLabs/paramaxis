@@ -1,0 +1,203 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Desk",
+ "category": "Furniture",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 1600.0
+   }
+  },
+  {
+   "name": "Depth",
+   "kind": "Length",
+   "default": {
+    "Length": 800.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 730.0
+   }
+  },
+  {
+   "name": "Drawers",
+   "kind": "YesNo",
+   "default": {
+    "YesNo": true
+   },
+   "per_instance": true
+  }
+ ],
+ "solids": [
+  {
+   "name": "Top",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-Depth/2",
+      "Height - 30"
+     ],
+     "to": [
+      "Width/2",
+      "Depth/2",
+      "Height"
+     ]
+    }
+   },
+   "color": {
+    "r": 176,
+    "g": 137,
+    "b": 92
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Leg 1",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2 + 30",
+      "-Depth/2 + 30",
+      "0"
+     ],
+     "to": [
+      "-Width/2 + 30 + 50",
+      "-Depth/2 + 30 + 50",
+      "Height - 30"
+     ]
+    }
+   },
+   "color": {
+    "r": 150,
+    "g": 153,
+    "b": 158
+   },
+   "in_plan": false
+  },
+  {
+   "name": "Leg 2",
+   "shape": {
+    "Box": {
+     "from": [
+      "Width/2 - 80",
+      "-Depth/2 + 30",
+      "0"
+     ],
+     "to": [
+      "Width/2 - 80 + 50",
+      "-Depth/2 + 30 + 50",
+      "Height - 30"
+     ]
+    }
+   },
+   "color": {
+    "r": 150,
+    "g": 153,
+    "b": 158
+   },
+   "in_plan": false
+  },
+  {
+   "name": "Leg 3",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2 + 30",
+      "Depth/2 - 80",
+      "0"
+     ],
+     "to": [
+      "-Width/2 + 30 + 50",
+      "Depth/2 - 80 + 50",
+      "Height - 30"
+     ]
+    }
+   },
+   "color": {
+    "r": 150,
+    "g": 153,
+    "b": 158
+   },
+   "in_plan": false
+  },
+  {
+   "name": "Leg 4",
+   "shape": {
+    "Box": {
+     "from": [
+      "Width/2 - 80",
+      "Depth/2 - 80",
+      "0"
+     ],
+     "to": [
+      "Width/2 - 80 + 50",
+      "Depth/2 - 80 + 50",
+      "Height - 30"
+     ]
+    }
+   },
+   "color": {
+    "r": 150,
+    "g": 153,
+    "b": 158
+   },
+   "in_plan": false
+  },
+  {
+   "name": "Drawer unit",
+   "shape": {
+    "Box": {
+     "from": [
+      "Width/2 - 480",
+      "-Depth/2 + 40",
+      "60"
+     ],
+     "to": [
+      "Width/2 - 80",
+      "Depth/2 - 40",
+      "Height - 60"
+     ]
+    }
+   },
+   "color": {
+    "r": 244,
+    "g": 244,
+    "b": 242
+   },
+   "in_plan": false,
+   "visible": "Drawers"
+  }
+ ],
+ "types": [
+  {
+   "name": "1600 \u00d7 800 mm",
+   "values": {}
+  },
+  {
+   "name": "1400 \u00d7 700 mm",
+   "values": {
+    "Width": {
+     "Length": 1400.0
+    },
+    "Depth": {
+     "Length": 700.0
+    }
+   }
+  },
+  {
+   "name": "1800 \u00d7 800 mm",
+   "values": {
+    "Width": {
+     "Length": 1800.0
+    }
+   }
+  }
+ ]
+}

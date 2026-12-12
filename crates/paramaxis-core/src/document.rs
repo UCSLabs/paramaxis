@@ -94,6 +94,7 @@ impl Document {
                 category,
                 kind: FamilyKind::System,
                 design: None,
+                solids: vec![],
             })
         };
         let system_type = |family, name: &str, structure| {
@@ -163,6 +164,7 @@ impl Document {
                     category,
                     kind: FamilyKind::System,
                     design: None,
+                    solids: vec![],
                 }));
                 self.seed(Record::Type(FamilyType {
                     family,
@@ -191,6 +193,7 @@ impl Document {
                 category,
                 kind: FamilyKind::System,
                 design: None,
+                solids: vec![],
             }));
             let structure = WallStructure::single(thickness).expect("a valid default slab");
             self.seed(Record::Type(FamilyType {
@@ -1124,7 +1127,7 @@ impl Document {
 
     /// Value of a user parameter seen from `target`. Instances can see their
     /// type's parameters, which is what lets instance formulas refer to them.
-    fn user_value(
+    pub(crate) fn user_value(
         &self,
         target: ElementId,
         id: ElementId,
@@ -1229,7 +1232,7 @@ impl Document {
             Category::Floors | Category::Roofs | Category::Ceilings => {
                 &[Level, HeightOffset, Perimeter, Area, Volume, Mark, Comments]
             }
-            _ => &[BaseConstraint, BaseOffset, Mark, Comments],
+            _ => &[BaseConstraint, BaseOffset, Rotation, Mark, Comments],
         }
     }
 
@@ -1346,6 +1349,7 @@ impl Document {
             B::Volume if self.room(target).is_ok() => Value::Volume(derived.room(target)?.volume()),
             B::Contents => Value::Text(self.note(target)?.text.clone()),
             B::Leader => Value::YesNo(self.tag(target)?.leader),
+            B::Rotation => Value::Angle(self.component(target)?.rotation),
             B::LimitOffset => Value::Length(self.room(target)?.limit_offset),
             B::Number => Value::Text(self.room(target)?.number.clone()),
             B::Perimeter if self.shaft(target).is_ok() => {
@@ -1473,6 +1477,14 @@ impl Document {
             if formula.is_some_and(|f| !f.references().is_disjoint(&deleted)) {
                 return Err(Error::InUse(format!(
                     "the formula for {:?} refers to it",
+                    self.name(id)?
+                )));
+            }
+            if matches!(record, Record::Family(f) if !f.solids.is_empty())
+                && deleted.iter().any(|gone| self.solids_use(id, *gone))
+            {
+                return Err(Error::InUse(format!(
+                    "parts of {:?} refer to it",
                     self.name(id)?
                 )));
             }
@@ -1649,6 +1661,21 @@ impl Document {
     }
 
     fn validate_formulas(&self, instances: &[ElementId], all: bool) -> Result<()> {
+        if all {
+            for (family, _) in self.loaded_families() {
+                self.check_family(family)?;
+            }
+        }
+        // Those of a type alone have been checked already. Worked out once, as
+        // it looks through the whole project.
+        let varying = self.varying_families();
+        if !varying.is_empty() {
+            for &id in instances {
+                if varying.contains(&self.family_of(id)?) {
+                    self.prisms(self.type_of(id)?, Some(id), 200.0)?;
+                }
+            }
+        }
         let driven: Vec<_> = self
             .user_parameters()
             .filter(|(_, p)| p.formula.is_some())

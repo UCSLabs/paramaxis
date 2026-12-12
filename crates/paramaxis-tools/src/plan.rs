@@ -159,6 +159,40 @@ pub struct PlanSlab {
     pub ridges: Vec<Line2>,
 }
 
+/// What has been placed from families, as a plan cut at a height shows it: the
+/// outlines of its parts, lowest first.
+pub fn components_on(
+    doc: &Document,
+    model: &BuildingModel,
+    level: ElementId,
+    cut_height: f64,
+) -> Result<Vec<PlanSlab>> {
+    let bottom = doc.elevation(level)?;
+    let shown = model.components().values().filter(|c| {
+        let (low, high) = c.extent();
+        low <= bottom + cut_height && high >= bottom - DEPTH
+    });
+    let shown = shown.map(|c| {
+        let mut parts: Vec<_> = c.prisms.iter().filter(|p| p.in_plan).collect();
+        parts.sort_by(|a, b| a.high.total_cmp(&b.high));
+        PlanSlab {
+            id: c.id,
+            category: c.category,
+            loops: parts.into_iter().map(|p| p.outline.clone()).collect(),
+            ridges: vec![],
+        }
+    });
+    // Doors and windows are drawn with their walls.
+    Ok(shown
+        .filter(|c| !c.category.is_hosted() && !c.loops.is_empty())
+        .collect())
+}
+
+/// Whether something in a plan is solid, and not just seen by its edges.
+fn is_solid(slab: &PlanSlab) -> bool {
+    !slab.category.is_slab() && slab.category != Category::Shafts
+}
+
 /// A grid line or section mark in a plan.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanLine {
@@ -290,12 +324,15 @@ pub fn pick_all(
     found.extend(walls_near(walls, at, tolerance));
     let near = |l: &&PlanLine| nearest_on(l.line, vec(at)).distance(vec(at)) <= tolerance;
     found.extend(lines.iter().filter(near).map(|l| l.id));
+    let on = |s: &&PlanSlab| is_solid(s) && s.loops.iter().any(|l| contains(l, vec(at)));
+    found.extend(slabs.iter().rev().filter(on).map(|s| s.id));
+    let slabs = slabs.iter().filter(|s| !on(s));
     let gap = |slab: &PlanSlab| {
         let edges = slab.loops.iter().flat_map(|l| edges(l));
         let gaps = edges.map(|e| nearest_on(e, vec(at)).distance(vec(at)));
         gaps.fold(f64::INFINITY, f64::min)
     };
-    let mut near: Vec<_> = slabs.iter().map(|s| (gap(s), s.id)).collect();
+    let mut near: Vec<_> = slabs.map(|s| (gap(s), s.id)).collect();
     near.retain(|(gap, _)| *gap <= tolerance);
     near.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
     found.extend(near.into_iter().map(|(_, id)| id));

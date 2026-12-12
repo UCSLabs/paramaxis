@@ -26,6 +26,8 @@ pub enum Panel {
     Properties,
     Schedule(ElementId),
     Sheet(ElementId),
+    /// The editor of a family.
+    Family(ElementId),
     History,
 }
 
@@ -54,6 +56,9 @@ impl Panel {
                     Ok(sheet) => format!("{}: {}", sheet.number, sheet.name),
                     Err(_) => String::new(),
                 };
+            }
+            Self::Family(id) => {
+                return format!("Family: {}", doc.name(id).unwrap_or_default());
             }
             Self::Browser => "Project Browser",
             Self::View => "3D View",
@@ -247,6 +252,7 @@ impl Dock {
             Panel::Plan(id)
             | Panel::Schedule(id)
             | Panel::Sheet(id)
+            | Panel::Family(id)
             | Panel::Elevation(Source::Section(id)) => doc.name(*id).is_err(),
             _ => false,
         };
@@ -263,6 +269,17 @@ impl Dock {
         panels
             .filter_map(|p| match p {
                 Panel::Elevation(source) => Some(*source),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Families with a tab, whether or not in front.
+    pub fn open_families(&self) -> Vec<ElementId> {
+        let panels = self.panes.iter().flat_map(|(_, t)| &t.panels);
+        panels
+            .filter_map(|p| match p {
+                Panel::Family(id) => Some(*id),
                 _ => None,
             })
             .collect()

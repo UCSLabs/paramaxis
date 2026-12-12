@@ -1,0 +1,114 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Wardrobe",
+ "category": "Casework",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 1000.0
+   }
+  },
+  {
+   "name": "Depth",
+   "kind": "Length",
+   "default": {
+    "Length": 600.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 2100.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Body",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-Depth/2 + 20",
+      "0"
+     ],
+     "to": [
+      "Width/2",
+      "Depth/2",
+      "Height"
+     ]
+    }
+   },
+   "color": {
+    "r": 244,
+    "g": 244,
+    "b": 242
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Left door",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-Depth/2",
+      "60"
+     ],
+     "to": [
+      "-2",
+      "-Depth/2 + 20",
+      "Height"
+     ]
+    }
+   },
+   "color": {
+    "r": 176,
+    "g": 137,
+    "b": 92
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Right door",
+   "shape": {
+    "Box": {
+     "from": [
+      "2",
+      "-Depth/2",
+      "60"
+     ],
+     "to": [
+      "Width/2",
+      "-Depth/2 + 20",
+      "Height"
+     ]
+    }
+   },
+   "color": {
+    "r": 176,
+    "g": 137,
+    "b": 92
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "1000 mm",
+   "values": {}
+  },
+  {
+   "name": "1500 mm",
+   "values": {
+    "Width": {
+     "Length": 1500.0
+    }
+   }
+  }
+ ]
+}

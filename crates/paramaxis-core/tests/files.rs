@@ -77,6 +77,23 @@ fn everything() -> (Project, ElementId) {
             )?;
             t.attach_top(wall, Some(roof))?;
             t.create_room(l1, corner(1.0, 2.0))?;
+            let stool = t.load_family("Stool", Category::Furniture)?;
+            let seat = Solid {
+                name: "Seat".into(),
+                shape: SolidShape::Cylinder {
+                    centre: ["0".into(), "0".into()],
+                    radius: "200".into(),
+                    from: "400".into(),
+                    to: "450".into(),
+                },
+                color: Color { r: 9, g: 9, b: 9 },
+                visible: "1 < 2".into(),
+                in_plan: true,
+            };
+            t.set_solids(stool, vec![seat])?;
+            let stool = t.create_type(stool, "Stool")?;
+            let stool = t.place_component(stool, l1, 0.0, corner(9.0, 9.0))?;
+            t.set_rotation(stool, 0.5)?;
             let scheme = t.area_schemes()[0];
             let plot = [vec![
                 corner(0.0, 0.0),
@@ -406,12 +423,19 @@ fn files_saved_by_format_13_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_14_still_open() {
+    let doc = Document::from_file(include_str!("data/format-14.paramaxis")).unwrap();
+    assert_eq!(doc.sheets().len(), 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_14_still_open() {
-    assert_eq!(FORMAT_VERSION, 14);
-    let text = include_str!("data/format-14.paramaxis");
+fn files_saved_by_format_15_still_open() {
+    assert_eq!(FORMAT_VERSION, 15);
+    let text = include_str!("data/format-15.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

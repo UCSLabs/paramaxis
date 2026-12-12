@@ -72,6 +72,10 @@ categories! {
     Shafts, "Shaft Openings", Model, true, false, [];
     Columns, "Columns", Model, false, true, ["Hidden Lines"];
     Furniture, "Furniture", Model, false, false, ["Hidden Lines"];
+    Casework, "Casework", Model, false, false, [];
+    PlumbingFixtures, "Plumbing Fixtures", Model, false, false, [];
+    LightingFixtures, "Lighting Fixtures", Model, false, false, [];
+    Equipment, "Specialty Equipment", Model, false, false, [];
     Rooms, "Rooms", Model, true, false, ["Interior Fill"];
     RoomSeparation, "Room Separation", Model, true, false, [];
     Areas, "Areas", Model, true, false, ["Interior Fill"];

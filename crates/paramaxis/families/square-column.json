@@ -1,0 +1,72 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Square Column",
+ "category": "Columns",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 300.0
+   }
+  },
+  {
+   "name": "Depth",
+   "kind": "Length",
+   "default": {
+    "Length": 300.0
+   }
+  },
+  {
+   "name": "Column Height",
+   "kind": "Length",
+   "default": {
+    "Length": 3000.0
+   },
+   "per_instance": true
+  }
+ ],
+ "solids": [
+  {
+   "name": "Shaft",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-Depth/2",
+      "0"
+     ],
+     "to": [
+      "Width/2",
+      "Depth/2",
+      "Column Height"
+     ]
+    }
+   },
+   "color": {
+    "r": 205,
+    "g": 205,
+    "b": 200
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "300 \u00d7 300 mm",
+   "values": {}
+  },
+  {
+   "name": "450 \u00d7 450 mm",
+   "values": {
+    "Width": {
+     "Length": 450.0
+    },
+    "Depth": {
+     "Length": 450.0
+    }
+   }
+  }
+ ]
+}

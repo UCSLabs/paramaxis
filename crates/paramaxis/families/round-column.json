@@ -1,0 +1,59 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Round Column",
+ "category": "Columns",
+ "parameters": [
+  {
+   "name": "Diameter",
+   "kind": "Length",
+   "default": {
+    "Length": 300.0
+   }
+  },
+  {
+   "name": "Column Height",
+   "kind": "Length",
+   "default": {
+    "Length": 3000.0
+   },
+   "per_instance": true
+  }
+ ],
+ "solids": [
+  {
+   "name": "Shaft",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "radius": "Diameter/2",
+     "from": "0",
+     "to": "Column Height"
+    }
+   },
+   "color": {
+    "r": 205,
+    "g": 205,
+    "b": 200
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "300 mm",
+   "values": {}
+  },
+  {
+   "name": "450 mm",
+   "values": {
+    "Diameter": {
+     "Length": 450.0
+    }
+   }
+  }
+ ]
+}

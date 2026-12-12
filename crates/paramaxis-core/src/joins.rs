@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use crate::wall::WallGeometry;
 use crate::{
-    Category, Design, Document, ElementId, Enclosure, Line2, Loop, Point2, Result, ShaftShape,
-    SlabShape,
+    Category, ComponentShape, Design, Document, ElementId, Enclosure, Line2, Loop, Point2, Result,
+    ShaftShape, SlabShape,
 };
 
 /// How close two points must be to count as the same.
@@ -35,6 +35,8 @@ pub struct WallOpening {
     pub top: f64,
     pub opens_out: bool,
     pub hinge_far: bool,
+    /// Its family has parts of its own, which are among the components.
+    pub has_parts: bool,
 }
 
 /// A length of wall between the edges of its openings.
@@ -741,6 +743,7 @@ pub struct BuildingModel {
     slabs: BTreeMap<ElementId, SlabShape>,
     rooms: BTreeMap<ElementId, RoomShape>,
     shafts: BTreeMap<ElementId, ShaftShape>,
+    components: BTreeMap<ElementId, ComponentShape>,
 }
 
 /// A room as it is enclosed.
@@ -805,6 +808,11 @@ impl BuildingModel {
     }
 
     /// Floors, roofs and ceilings.
+    /// Everything placed from a family with parts, doors and windows included.
+    pub fn components(&self) -> &BTreeMap<ElementId, ComponentShape> {
+        &self.components
+    }
+
     pub fn shafts(&self) -> &BTreeMap<ElementId, ShaftShape> {
         &self.shafts
     }
@@ -975,6 +983,7 @@ impl BuildingModel {
                         && (self.walls.contains_key(id)
                             || self.rooms.contains_key(id)
                             || self.shafts.contains_key(id)
+                            || self.components.contains_key(id)
                             || self.openings.contains_key(id)
                             || self.slabs.contains_key(id)))
             })
@@ -1074,6 +1083,7 @@ impl BuildingModel {
         let mut ranges = heights(self);
         self.reshape(&touched);
         ranges.extend(heights(self));
+        self.refresh_components(doc, contained, &mut touched);
         match contained {
             None => self.refresh_rooms(doc, None),
             Some(ids) => {
@@ -1100,6 +1110,48 @@ impl BuildingModel {
             }
         }
         touched
+    }
+
+    /// Works out what has been placed from families again, adding what differs
+    /// to `touched`.
+    fn refresh_components(
+        &mut self,
+        doc: &Document,
+        changed: Option<&BTreeSet<ElementId>>,
+        touched: &mut BTreeSet<ElementId>,
+    ) {
+        let ids: Vec<_> = match changed {
+            Some(ids) => {
+                // Doors and windows go with their walls.
+                let openings = self.openings.iter();
+                let hosted =
+                    openings.filter(|(_, (host, o))| o.has_parts && touched.contains(host));
+                let hosted = hosted.map(|(id, _)| *id);
+                ids.iter().copied().chain(hosted).collect()
+            }
+            None => {
+                let placed = doc.instances().filter(|(_, i)| {
+                    use crate::model::Shape::{Component, Opening};
+                    matches!(i.shape, Component(_) | Opening(_))
+                });
+                let placed = placed.map(|(id, _)| id);
+                placed.chain(self.components.keys().copied()).collect()
+            }
+        };
+        // Most edits touch nothing that came from a family.
+        let mut built = None;
+        for id in ids {
+            let built = built.get_or_insert_with(|| crate::family::Built::new(doc));
+            let new = doc.component_shape(id, built);
+            if self.components.get(&id) == new.as_ref() {
+                continue;
+            }
+            touched.insert(id);
+            match new {
+                Some(new) => self.components.insert(id, new),
+                None => self.components.remove(&id),
+            };
+        }
     }
 
     fn reshape(&mut self, touched: &BTreeSet<ElementId>) {
@@ -1158,6 +1210,9 @@ impl Document {
             top: bottom + size.height,
             opens_out: o.opens_out,
             hinge_far: o.hinge_far,
+            has_parts: self
+                .solids(self.family_of(id).ok()?)
+                .is_ok_and(|s| !s.is_empty()),
         };
         Some((o.host, opening))
     }

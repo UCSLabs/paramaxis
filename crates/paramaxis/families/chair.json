@@ -1,0 +1,109 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Office Chair",
+ "category": "Furniture",
+ "parameters": [
+  {
+   "name": "Seat Height",
+   "kind": "Length",
+   "default": {
+    "Length": 450.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Base",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "radius": "300",
+     "from": "20",
+     "to": "60"
+    }
+   },
+   "color": {
+    "r": 92,
+    "g": 98,
+    "b": 110
+   },
+   "in_plan": false
+  },
+  {
+   "name": "Stem",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "radius": "30",
+     "from": "60",
+     "to": "Seat Height - 60"
+    }
+   },
+   "color": {
+    "r": 150,
+    "g": 153,
+    "b": 158
+   },
+   "in_plan": false
+  },
+  {
+   "name": "Seat",
+   "shape": {
+    "Box": {
+     "from": [
+      "-240",
+      "-240",
+      "Seat Height - 60"
+     ],
+     "to": [
+      "240",
+      "240",
+      "Seat Height"
+     ]
+    }
+   },
+   "color": {
+    "r": 96,
+    "g": 124,
+    "b": 160
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Back",
+   "shape": {
+    "Box": {
+     "from": [
+      "-220",
+      "190",
+      "Seat Height + 80"
+     ],
+     "to": [
+      "220",
+      "250",
+      "Seat Height + 520"
+     ]
+    }
+   },
+   "color": {
+    "r": 96,
+    "g": 124,
+    "b": 160
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "Standard",
+   "values": {}
+  }
+ ]
+}

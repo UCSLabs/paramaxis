@@ -47,6 +47,9 @@ pub(crate) struct Family {
     /// What a door or window family looks like. Older files do not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub design: Option<Design>,
+    /// What it is made of. Doors and windows without any use their design.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub solids: Vec<crate::Solid>,
 }
 
 /// What fills an opening in a wall.
@@ -354,6 +357,16 @@ pub(crate) struct Component {
     pub level: ElementId,
     pub offset: f64,
     pub position: Point2,
+    /// Anticlockwise, in radians.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotation: f64,
+    /// Left and right are swapped, before any turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mirrored: bool,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

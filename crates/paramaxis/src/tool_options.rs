@@ -8,8 +8,11 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill, FillPortion};
 use paramaxis_core::{BuiltIn, Category, DataType, Document, ElementId, LocationLine, Value};
-use paramaxis_tools::{Direction, HoleSettings, OpeningSettings, Shape, WallSettings};
+use paramaxis_tools::{
+    ComponentSettings, Direction, HoleSettings, OpeningSettings, Shape, WallSettings,
+};
 
+use crate::library::{self, Entry, LIBRARY};
 use crate::properties::{self, Choice};
 
 const TEXT_SIZE: f32 = 12.0;
@@ -372,6 +375,93 @@ pub fn opening_palette<'a>(
             .on_press(OpeningMessage::LoadFamilies)
     }))
     .spacing(4)
+    .padding(8)
+    .into()
+}
+
+#[derive(Debug, Clone)]
+pub enum ComponentMessage {
+    Type(ElementId),
+    Offset(String),
+    Submitted,
+    /// Loads a family that comes with the program.
+    Library(Entry),
+    FromFile,
+    Edit,
+    New(Category),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Named(Category);
+
+impl std::fmt::Display for Named {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0.name())
+    }
+}
+
+/// The Properties palette while placing components.
+pub fn component_palette<'a>(
+    doc: &'a Document,
+    settings: &ComponentSettings,
+    texts: &Texts,
+) -> Element<'a, ComponentMessage> {
+    let name = |id| doc.name(id).unwrap_or_default();
+    let families = doc.loaded_families().into_iter();
+    let families = families.filter(|(_, category)| !category.is_hosted());
+    let types: Vec<_> = families
+        .flat_map(|(family, _)| doc.types_of(family).into_iter().map(move |t| (family, t)))
+        .map(|(family, id)| Choice {
+            id: Some(id),
+            name: format!("{} : {}", name(family), name(id)),
+        })
+        .collect();
+    let current = types
+        .iter()
+        .find(|c| c.id == Some(settings.type_id))
+        .cloned();
+    let offset = length(Field::BaseOffset, settings.offset, texts)
+        .on_input(ComponentMessage::Offset)
+        .on_submit(ComponentMessage::Submitted);
+    let list = |placeholder: &str| placeholder.to_string();
+    let small = |label, message| {
+        button(text(label).size(TEXT_SIZE))
+            .padding([3, 8])
+            .style(button::subtle)
+            .on_press(message)
+    };
+    column![
+        text("New Components").size(13).style(text::primary),
+        pick_list(types, current, |c| {
+            ComponentMessage::Type(c.id.expect("types always have an id"))
+        })
+        .text_size(13)
+        .width(Fill),
+        row![
+            text(BuiltIn::BaseOffset.name())
+                .size(TEXT_SIZE)
+                .width(FillPortion(5)),
+            container(offset).width(FillPortion(6)),
+        ]
+        .spacing(6)
+        .align_y(Center),
+        small("Edit this family", ComponentMessage::Edit),
+        text("More families").size(13).style(text::primary),
+        pick_list(LIBRARY, None::<Entry>, ComponentMessage::Library)
+            .placeholder(list("Load from the library…"))
+            .text_size(TEXT_SIZE)
+            .padding([3, 8])
+            .width(Fill),
+        pick_list(library::CATEGORIES.map(Named), None::<Named>, |c| {
+            ComponentMessage::New(c.0)
+        })
+        .placeholder(list("Make a new family of…"))
+        .text_size(TEXT_SIZE)
+        .padding([3, 8])
+        .width(Fill),
+        small("Load from a file…", ComponentMessage::FromFile),
+    ]
+    .spacing(6)
     .padding(8)
     .into()
 }

@@ -23,8 +23,9 @@ use crate::{
 /// schedules, 8 plain wall openings and more designs of door and window, and 9
 /// shafts and ceiling plans, 10 curved walls and edges, 11 area plans and
 /// colour fills, 12 dimensions, tags and text, 13 view templates and
-/// filters, and 14 sheets. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 14;
+/// filters, 14 sheets, and 15 families made of parts. Earlier files open as
+/// they are.
+pub const FORMAT_VERSION: u32 = 15;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

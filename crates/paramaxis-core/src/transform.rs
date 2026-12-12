@@ -117,6 +117,15 @@ impl Transaction<'_> {
             }
             Shape::Component(c) => {
                 c.position = transform.apply(c.position);
+                // Turned as the way it faces is. Mirroring swaps only left and right.
+                let (sin, cos) = c.rotation.sin_cos();
+                let y = (-sin, cos);
+                let turned = (
+                    transform.x.0 * y.0 + transform.y.0 * y.1,
+                    transform.x.1 * y.0 + transform.y.1 * y.1,
+                );
+                c.mirrored ^= transform.is_mirrored();
+                c.rotation = (-turned.0).atan2(turned.1);
                 check_points(&[c.position])?;
             }
             Shape::Opening(opening) => {

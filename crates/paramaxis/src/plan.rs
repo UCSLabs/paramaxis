@@ -14,7 +14,7 @@ use paramaxis_core::{
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, HoleTool, LineKind, LineTool, ModifyTool, OpeningTool, PlanLine,
     PlanOpening, PlanSlab, PlanWall, Pointer, Sketch, Snap, SnapKind, WallTool, can_tag,
-    ceilings_on, lines_on, pick_all, slabs_on, tag_place, walls_on,
+    ceilings_on, components_on, lines_on, pick_all, slabs_on, tag_place, walls_on,
 };
 
 use crate::drawing::{
@@ -286,6 +286,8 @@ impl Plan {
         self.walls =
             walls_on(doc, model.walls(), level, cut.unwrap_or(CUT_HEIGHT)).unwrap_or_default();
         self.slabs = slabs_on(doc, model, level, cut.unwrap_or(CUT_HEIGHT)).unwrap_or_default();
+        let placed = components_on(doc, model, level, cut.unwrap_or(CUT_HEIGHT));
+        self.slabs.extend(placed.unwrap_or_default());
         let scheme = self.kind.scheme();
         self.lines = lines_on(doc, level, scheme);
         let rooms = model.rooms().values();
@@ -418,6 +420,9 @@ impl Plan {
         for slab in &self.slabs {
             let ink = self.ink(slab.id, INK);
             for outline in &slab.loops {
+                if let Some(fill) = solid_fill(slab.category) {
+                    d.fill(vec![path(outline)], fill);
+                }
                 d.outline(path(outline), THIN, ink);
             }
             for ridge in &slab.ridges {
@@ -1061,6 +1066,16 @@ impl canvas::Program<Message> for Canvas<'_> {
                     mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
                 }
             }
+            Some(Tool::Component(tool)) => {
+                for prism in tool.preview().iter().flat_map(|c| &c.prisms) {
+                    let path = outline(&prism.outline, view, size);
+                    overlay.fill(&path, ACCENT.scale_alpha(0.12));
+                    overlay.stroke(&path, stroke(ACCENT, 1.2));
+                }
+                if let Some(snap) = tool.snap() {
+                    draw_snap(&mut overlay, snap, view.to_screen(snap.point, size));
+                }
+            }
             Some(Tool::Hole(tool, _)) => draw_hole_tool(&mut overlay, tool, view),
             Some(Tool::Sketch(sketch)) => draw_sketch(&mut overlay, sketch, view),
             Some(Tool::Line(tool)) => draw_line_tool(&mut overlay, tool, view),
@@ -1271,10 +1286,25 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
 }
 
 /// Floors show only their edges, so that what stands on them stays clear.
+/// What fills things in a plan that are not seen through.
+fn solid_fill(category: Category) -> Option<Color> {
+    match category {
+        Category::Columns => Some(CUT_FILL),
+        Category::Shafts => None,
+        _ if category.is_slab() => None,
+        _ => Some(SHEET),
+    }
+}
+
 fn draw_slab(frame: &mut Frame, slab: &PlanSlab, view: Transform, ink: Color) {
     let size = frame.size();
+    let fill = solid_fill(slab.category);
     for points in &slab.loops {
-        frame.stroke(&outline(points, view, size), stroke(ink, 1.0));
+        let path = outline(points, view, size);
+        if let Some(fill) = fill {
+            frame.fill(&path, fill);
+        }
+        frame.stroke(&path, stroke(ink, 1.0));
     }
     for ridge in &slab.ridges {
         frame.stroke(&path_of(*ridge, view, size), stroke(ink, 1.0));

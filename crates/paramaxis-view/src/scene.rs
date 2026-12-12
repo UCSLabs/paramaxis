@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use glam::{DVec3, Vec3};
 use paramaxis_core::{
-    BuildingModel, Category, Design, ElementId, Line2, Point2, SlabShape, WallOpening, WallShape,
+    BuildingModel, Category, Color, ComponentShape, Design, ElementId, Line2, Point2, SlabShape,
+    WallOpening, WallShape,
 };
 
 use crate::Ray;
@@ -22,13 +23,30 @@ pub(crate) struct Vertex {
 /// What a face is made of. The numbers are known to the shader.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Material {
-    Wall = 0,
-    Frame = 1,
-    Leaf = 2,
-    Glass = 3,
-    Floor = 4,
-    Roof = 5,
-    Ceiling = 6,
+    Wall,
+    Frame,
+    Leaf,
+    Glass,
+    Floor,
+    Roof,
+    Ceiling,
+    /// A colour of its own.
+    Plain(Color),
+}
+
+impl Material {
+    fn code(self) -> u32 {
+        match self {
+            Self::Wall => 0,
+            Self::Frame => 1,
+            Self::Leaf => 2,
+            Self::Glass => 3,
+            Self::Floor => 4,
+            Self::Roof => 5,
+            Self::Ceiling => 6,
+            Self::Plain(c) => 1 << 31 | u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b),
+        }
+    }
 }
 
 /// Walls whose numbers share this many high bits are drawn together, so that
@@ -104,7 +122,11 @@ impl Scene {
             points.map(|p| (*p, s.bottom, s.top))
         });
         let (mut low, mut high) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
-        for (p, bottom, top) in walls.chain(slabs) {
+        let components = model.components().values().flat_map(|c| {
+            let prisms = c.prisms.iter();
+            prisms.flat_map(|p| p.outline.iter().map(|q| (*q, p.low, p.high)))
+        });
+        for (p, bottom, top) in walls.chain(slabs).chain(components) {
             low = low.min(DVec3::new(p.x, p.y, bottom) / MM_PER_M);
             high = high.max(DVec3::new(p.x, p.y, top) / MM_PER_M);
         }
@@ -113,6 +135,7 @@ impl Scene {
             scene.origin = (low + high) / 2.0;
         }
         let ids = model.walls().keys().chain(model.slabs().keys());
+        let ids = ids.chain(model.components().keys());
         scene.rebuild(model, ids.map(|id| chunk_of(*id)).collect());
         scene
     }
@@ -147,6 +170,13 @@ impl Scene {
                 slabs.entry(key).or_default().push(shape);
             }
         }
+        let mut components: BTreeMap<u64, Vec<&ComponentShape>> = BTreeMap::new();
+        for (id, shape) in model.components() {
+            let key = chunk_of(*id);
+            if keys.contains(&key) {
+                components.entry(key).or_default().push(shape);
+            }
+        }
         for key in keys {
             let mut chunk = Chunk {
                 origin: self.origin,
@@ -158,12 +188,33 @@ impl Scene {
             for shape in slabs.get(&key).into_iter().flatten() {
                 chunk.add_slab(shape);
             }
+            for shape in components.get(&key).into_iter().flatten() {
+                chunk.add_component(shape);
+            }
             if chunk.elements.is_empty() {
                 self.chunks.remove(&key);
             } else {
                 self.chunks.insert(key, Arc::new(chunk));
             }
         }
+        self.measure();
+    }
+
+    /// A scene of some things by themselves, such as a family being edited.
+    pub fn of_components(shapes: &[ComponentShape]) -> Self {
+        let mut chunk = Chunk::default();
+        for shape in shapes {
+            chunk.add_component(shape);
+        }
+        let mut scene = Self::default();
+        if !chunk.elements.is_empty() {
+            scene.chunks.insert(0, Arc::new(chunk));
+        }
+        scene.measure();
+        scene
+    }
+
+    fn measure(&mut self) {
         let (low, high) = self
             .elements()
             .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(a, b), (_, e)| {
@@ -234,7 +285,7 @@ impl Chunk {
         self.vertices.push(Vertex {
             position: position.to_array(),
             normal: normal.to_array(),
-            material: material as u32,
+            material: material.code(),
         });
         self.vertices.len() as u32 - 1
     }
@@ -287,7 +338,11 @@ impl Chunk {
         self.add_wall(shape);
         self.finish(id, first, vertex);
         // A plain opening is only the hole in the wall.
-        for opening in shape.openings().iter().filter(|o| o.design.is_some()) {
+        for opening in shape
+            .openings()
+            .iter()
+            .filter(|o| o.design.is_some() && !o.has_parts)
+        {
             let (first, vertex) = (self.triangles.len(), self.vertices.len());
             self.add_opening(shape, opening);
             self.finish(opening.id, first, vertex);
@@ -440,6 +495,39 @@ impl Chunk {
                 self.line(a, b);
                 self.line(c, d);
                 self.line(a, d);
+            }
+        }
+        self.finish(shape.id, first, vertex);
+    }
+
+    fn add_component(&mut self, shape: &ComponentShape) {
+        let (first, vertex) = (self.triangles.len(), self.vertices.len());
+        for prism in &shape.prisms {
+            let material = Material::Plain(prism.color);
+            let points = &prism.outline;
+            let o = points[0];
+            let flat = points.iter().map(|p| [p.x - o.x, p.y - o.y]);
+            let mut triangles: Vec<u32> = vec![];
+            earcut::Earcut::new().earcut(flat, &[], &mut triangles);
+            for (z, normal) in [(prism.low, -Vec3::Z), (prism.high, Vec3::Z)] {
+                let base = self.vertices.len() as u32;
+                for p in points {
+                    self.vertex(self.point(*p, z), normal, material);
+                }
+                self.triangles.extend(triangles.iter().map(|i| base + i));
+            }
+            for (i, p) in points.iter().enumerate() {
+                let q = points[(i + 1) % points.len()];
+                let [a, b] = [*p, q].map(|p| self.point(p, prism.low));
+                let [c, d] = [q, *p].map(|p| self.point(p, prism.high));
+                // Outlines run anticlockwise, so outwards is to the right.
+                let normal = (b - a).cross(Vec3::Z).normalize_or_zero();
+                self.face(&[a, b, c, d], normal, material);
+                self.line(a, b);
+                self.line(c, d);
+                if !prism.is_round {
+                    self.line(a, d);
+                }
             }
         }
         self.finish(shape.id, first, vertex);

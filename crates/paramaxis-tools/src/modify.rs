@@ -330,6 +330,12 @@ impl ModifyTool {
         let cuts = sections.filter_map(|id| Some((id, t.section_cut(id).ok()?.0)));
         let lines = grids.chain(cuts).filter(|(id, _)| changed.contains(id));
         self.lines = lines.map(|(_, line)| line).collect();
+        let components = changed.iter().filter_map(|id| t.component_as_built(*id));
+        for prism in components.flat_map(|c| c.prisms) {
+            let next = prism.outline.iter().cycle().skip(1);
+            let edges = prism.outline.iter().zip(next);
+            self.lines.extend(edges.map(|(a, b)| Line2::new(*a, *b)));
+        }
         // Doors and windows show as part of their walls.
         let changed: BTreeSet<_> = changed
             .into_iter()
