@@ -1,31 +1,9 @@
 //! Elevations and sections: what lies on their planes, and levels in them.
 
 use glam::DVec2;
-use paramaxis_core::{BuildingModel, ElementId, Line2, Point2};
+use paramaxis_core::{BuildingModel, ElementId, Facing, Line2, Point2};
 
 use crate::geometry::{direction, point, vec};
-
-/// A direction the whole building is seen from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Facing {
-    North,
-    East,
-    South,
-    West,
-}
-
-impl Facing {
-    pub const ALL: [Self; 4] = [Self::North, Self::East, Self::South, Self::West];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::North => "North",
-            Self::East => "East",
-            Self::South => "South",
-            Self::West => "West",
-        }
-    }
-}
 
 /// An upright plane that a view is drawn on.
 #[derive(Debug, Clone, Copy, PartialEq)]

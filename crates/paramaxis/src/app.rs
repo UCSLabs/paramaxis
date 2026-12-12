@@ -30,6 +30,7 @@ use crate::plan::{self, Choice, Plan};
 use crate::properties::{self, Drafts, ViewDraft};
 use crate::schedule::{self, Schedule};
 use crate::schedule_options;
+use crate::sheet::{self, SheetView};
 use crate::sketch_options;
 use crate::tool::{self, Done, RoomTool, TagTool, Tool};
 use crate::tool_options::{self, Texts};
@@ -53,6 +54,9 @@ pub enum Message {
     Properties(properties::Message),
     Schedule(ElementId, schedule::Message),
     ScheduleOptions(schedule_options::Message),
+    Sheet(ElementId, sheet::Message),
+    SheetOptions(sheet::Edit),
+    Exported(std::result::Result<Option<std::path::PathBuf>, String>),
     History(history::Message),
     Run(Command),
     /// Shows another set of tools.
@@ -236,6 +240,10 @@ pub struct App {
     pub plans: BTreeMap<ElementId, Plan>,
     elevations: BTreeMap<Source, Elevation>,
     pub schedules: BTreeMap<ElementId, Schedule>,
+    sheets: BTreeMap<ElementId, SheetView>,
+    /// The sheet last worked on, unless a plan has been since.
+    active_sheet: Option<ElementId>,
+    sheet_texts: sheet::Texts,
     dock: Dock,
     /// The active tool, if not simply selecting.
     pub tool: Option<Tool>,
@@ -325,6 +333,9 @@ impl App {
             model,
             elevations: BTreeMap::new(),
             schedules: BTreeMap::new(),
+            sheets: BTreeMap::new(),
+            active_sheet: None,
+            sheet_texts: BTreeMap::new(),
             dock: Dock::new(plan, doc.schedules().first().copied()),
             tool: None,
             choosing: false,
@@ -392,6 +403,7 @@ impl App {
                 self.add_schedule(schedule);
             }
             Message::Browser(browser::Message::NewAreaPlan(plan)) => self.add_area_plan(&plan),
+            Message::Browser(browser::Message::NewSheet) => self.add_sheet(),
             Message::Browser(browser::Message::Fold(group)) => {
                 if !self.folded.remove(group) {
                     self.folded.insert(group);
@@ -410,6 +422,15 @@ impl App {
                 }
             }
             Message::Browser(browser::Message::Open(panel)) => {
+                self.apply_drafts();
+                match panel {
+                    Panel::Sheet(id) => self.active_sheet = Some(id),
+                    Panel::Plan(id) => {
+                        self.active = Some(id);
+                        self.active_sheet = None;
+                    }
+                    _ => {}
+                }
                 self.dock.open(panel);
                 self.sync_views();
                 return self.restore_schedules();
@@ -461,6 +482,15 @@ impl App {
             }
             Message::Schedule(id, message) => self.update_schedule(id, message),
             Message::ScheduleOptions(message) => self.edit_schedule(message),
+            Message::Sheet(id, message) => self.update_sheet(id, message),
+            Message::SheetOptions(edit) => return self.edit_sheet(edit),
+            Message::Exported(result) => {
+                self.notice = match result {
+                    Ok(None) => None,
+                    Ok(Some(path)) => Some(format!("Saved {}", path.display())),
+                    Err(problem) => Some(format!("Not saved: {problem}")),
+                };
+            }
             Message::Properties(message) => self.edit_properties(message),
             Message::History(message) => self.travel(message),
             Message::Run(command) => self.run(command),
@@ -515,6 +545,14 @@ impl App {
                 schedule.refresh(&self.doc, &self.model);
             }
         }
+        let open = self.dock.open_sheets();
+        self.sheets.retain(|id, _| open.contains(id));
+        for id in open {
+            let sheet = self.sheets.entry(id).or_insert_with(|| SheetView::new(id));
+            if sheet.stale && self.dock.is_visible(Panel::Sheet(id)) {
+                sheet.refresh(&self.doc, &self.model, &self.view.scene);
+            }
+        }
         let open = self.dock.open_plans();
         self.plans.retain(|view, _| open.contains(view));
         for view in open {
@@ -567,6 +605,137 @@ impl App {
                 }
             }
         }
+    }
+
+    fn add_sheet(&mut self) {
+        if self.blocked_by_sketch() {
+            return;
+        }
+        self.run(Command::Select);
+        // A new sheet is likely to be like the last one.
+        let last = self
+            .doc
+            .sheets()
+            .last()
+            .and_then(|id| self.doc.sheet(*id).ok().cloned());
+        let sheet = paramaxis_core::Sheet {
+            number: self.doc.next_sheet_number(),
+            name: "Unnamed".into(),
+            viewports: vec![],
+            ..last.unwrap_or_default()
+        };
+        let mut made = None;
+        self.change("New Sheet", |t| {
+            made = Some(t.create_sheet(sheet)?);
+            Ok(())
+        });
+        if let Some(id) = made {
+            self.select(None);
+            self.active_sheet = Some(id);
+            self.dock.open(Panel::Sheet(id));
+            self.sync_views();
+        }
+    }
+
+    fn update_sheet(&mut self, id: ElementId, message: sheet::Message) {
+        self.apply_drafts();
+        self.active_sheet = Some(id);
+        let Some(view) = self.sheets.get_mut(&id) else {
+            return;
+        };
+        match message {
+            sheet::Message::ViewChanged(to) => view.set_view(Some(to)),
+            sheet::Message::Picked(i) => {
+                view.selected = i;
+                self.notice = None;
+                if self.tool.is_none() {
+                    self.select(None);
+                }
+            }
+            sheet::Message::Moved(i, x, y) => {
+                if let Ok(mut sheet) = self.doc.sheet(id).cloned()
+                    && let Some(viewport) = sheet.viewports.get_mut(i)
+                {
+                    viewport.at.x += x;
+                    viewport.at.y += y;
+                    self.change("Move View", |t| t.set_sheet(id, sheet));
+                }
+            }
+        }
+    }
+
+    /// The sheet that the Properties palette describes, if one is in front.
+    fn sheet_in_hand(&self) -> Option<ElementId> {
+        let visible = |id: &ElementId| self.dock.is_visible(Panel::Sheet(*id));
+        self.active_sheet.filter(visible)
+    }
+
+    fn edit_sheet(&mut self, edit: sheet::Edit) -> Task<Message> {
+        use sheet::Edit as M;
+        if let M::Typed(field, typed) = edit {
+            self.sheet_texts.insert(field, typed);
+            return Task::none();
+        }
+        self.apply_drafts();
+        let Some(id) = self.sheet_in_hand() else {
+            return Task::none();
+        };
+        let Ok(mut sheet) = self.doc.sheet(id).cloned() else {
+            return Task::none();
+        };
+        let selected = self.sheets.get(&id).and_then(|s| s.selected);
+        match edit {
+            M::Typed(..) | M::Submitted | M::Left => {}
+            M::Size(size) => {
+                sheet.size = size;
+                self.change("Paper Size", |t| t.set_sheet(id, sheet));
+            }
+            M::Place(choice) => {
+                let (w, h) = sheet.size.size();
+                sheet.viewports.push(paramaxis_core::Viewport {
+                    view: choice.view,
+                    // Clear of the title block, at the bottom right.
+                    at: paramaxis_core::Point2::new(w / 2.0, h / 2.0 + 20.0),
+                    scale: 100,
+                });
+                let last = sheet.viewports.len() - 1;
+                self.change("Place View", |t| t.set_sheet(id, sheet));
+                if let Some(view) = self.sheets.get_mut(&id) {
+                    view.selected = Some(last);
+                }
+            }
+            M::Scale(scale) => {
+                if let Some(viewport) = selected.and_then(|i| sheet.viewports.get_mut(i)) {
+                    viewport.scale = scale;
+                    self.change("View Scale", |t| t.set_sheet(id, sheet));
+                }
+            }
+            M::Remove => {
+                if let Some(i) = selected.filter(|i| *i < sheet.viewports.len()) {
+                    sheet.viewports.remove(i);
+                    self.change("Remove View", |t| t.set_sheet(id, sheet));
+                }
+            }
+            M::DeleteSheet => self.change("Delete Sheet", |t| t.delete(id)),
+            M::Export(all) => {
+                let ids = if all { self.doc.sheets() } else { vec![id] };
+                let name = if all {
+                    self.files.name().to_string()
+                } else {
+                    format!("{} {}", sheet.number, sheet.name)
+                };
+                let bytes = sheet::pdf(&self.doc, &self.model, &self.view.scene, &ids);
+                return sheet::save(name, bytes).map(Message::Exported);
+            }
+            M::Print => {
+                let bytes = sheet::pdf(&self.doc, &self.model, &self.view.scene, &[id]);
+                match sheet::print(&sheet.number, &bytes) {
+                    Ok(()) => self.notice = Some("Opened as a PDF. Print it from there.".into()),
+                    Err(problem) => self.notice = Some(format!("Not printed: {problem}")),
+                }
+            }
+        }
+        Task::none()
     }
 
     /// Adds an area plan, with a boundary round the outside of the building.
@@ -715,6 +884,9 @@ impl App {
         let level = plan.level();
         let scheme = plan.kind.scheme();
         self.active = Some(id);
+        if !matches!(message, plan::Message::Hovered(_)) {
+            self.active_sheet = None;
+        }
         if let Some(tool) = &mut self.tool {
             tool.set_scheme(scheme);
         }
@@ -1117,6 +1289,9 @@ impl App {
                 }
                 for elevation in self.elevations.values_mut() {
                     elevation.set_view(None);
+                }
+                for sheet in self.sheets.values_mut() {
+                    sheet.set_view(None);
                 }
             }
             Command::Delete => {
@@ -2039,6 +2214,25 @@ impl App {
 
     pub fn apply_drafts(&mut self) {
         self.apply_view_draft();
+        let texts = std::mem::take(&mut self.sheet_texts);
+        if let Some(id) = self.sheet_in_hand().filter(|_| !texts.is_empty())
+            && let Ok(current) = self.doc.sheet(id).cloned()
+        {
+            let (mut sheet, old) = (current.clone(), self.doc.project());
+            let mut project = old.clone();
+            sheet::apply_texts(&mut sheet, &mut project, texts);
+            if sheet != current || project != old {
+                self.change("Edit Sheet", |t| {
+                    t.set_project(project)?;
+                    t.set_sheet(id, sheet)
+                });
+                // Title blocks on every sheet name the project.
+                for sheet in self.sheets.values_mut() {
+                    sheet.stale = true;
+                }
+                self.sync_views();
+            }
+        }
         let texts = std::mem::take(&mut self.schedule_texts);
         if let Some(id) = self.editing_schedule
             && let Ok(current) = self.doc.schedule(id)
@@ -2109,6 +2303,8 @@ impl App {
 
     fn model_changed(&mut self) {
         let changes = self.doc.take_changes();
+        // Rearranging a sheet changes nothing that is drawn on it.
+        let only_sheets = changes.iter().all(|id| self.doc.sheet(*id).is_ok());
         let touched = self.model.update(&self.doc, Some(&changes));
         if !touched.is_empty() {
             let scene = self.view.scene.updated(&self.model, &touched);
@@ -2124,6 +2320,10 @@ impl App {
         }
         let (doc, model) = (&self.doc, &self.model);
         self.elevations.retain(|_, e| e.refresh(doc, model));
+        for sheet in self.sheets.values_mut() {
+            sheet.stale = true;
+            sheet.outdated |= !only_sheets;
+        }
         for schedule in self.schedules.values_mut() {
             schedule.stale = true;
             // Rows may have moved from under it.
@@ -2548,6 +2748,13 @@ impl App {
                     schedule_options::palette(&self.doc, id, &self.schedule_texts)
                         .map(Message::ScheduleOptions)
                 }
+                _ if selected.is_empty()
+                    && let Some(id) = self.sheet_in_hand() =>
+                {
+                    let chosen = self.sheets.get(&id).and_then(|s| s.selected);
+                    sheet::palette(&self.doc, id, chosen, &self.sheet_texts)
+                        .map(Message::SheetOptions)
+                }
                 _ => match self.editing_type {
                     Some(id) => {
                         let name = self.type_name.as_deref();
@@ -2568,6 +2775,10 @@ impl App {
                 Some(schedule) => schedule
                     .view(&self.doc, &self.model, selected)
                     .map(move |m| Message::Schedule(id, m)),
+                None => space().into(),
+            },
+            Panel::Sheet(id) => match self.sheets.get(&id) {
+                Some(sheet) => sheet.view().map(move |m| Message::Sheet(id, m)),
                 None => space().into(),
             },
             Panel::History => history::view(&self.doc).map(Message::History),
@@ -3963,5 +4174,63 @@ mod tests {
         ui.0.active = None;
         ui.act(|s| drop(s.click("Delete").unwrap()));
         assert!(ui.0.status().contains("at least one"), "{}", ui.0.status());
+    }
+
+    #[test]
+    fn sheets_are_made_filled_and_printed() {
+        let (mut ui, _) = room();
+        ui.0.folded
+            .extend(["Floor Plans", "Area Plans", "Elevations", "Schedules"]);
+        ui.act(|s| drop(s.click("New sheet").unwrap()));
+        let id = ui.0.doc.sheets()[0];
+        ui.centre_of("A101: Unnamed");
+        ui.enter("Sheet Name", "Ground floor");
+        ui.enter("Project Name", "Clinic");
+        assert_eq!(ui.0.doc.project().name, "Clinic");
+        let place = |ui: &mut Ui, i: usize| {
+            let choice = sheet::choices(&ui.0.doc, ui.0.doc.sheet(id).unwrap()).remove(i);
+            let _ = ui.0.edit_sheet(sheet::Edit::Place(choice));
+        };
+        // The first plan, then the south elevation, then the model.
+        place(&mut ui, 0);
+        let names = sheet::choices(&ui.0.doc, ui.0.doc.sheet(id).unwrap());
+        let find = |name: &str| names.iter().position(|c| c.to_string() == name).unwrap();
+        let (south, model) = (find("South Elevation"), find("Isometric"));
+        place(&mut ui, south);
+        place(&mut ui, model - 1);
+        assert_eq!(
+            ui.0.doc.sheet(id).unwrap().viewports.len(),
+            3,
+            "{}",
+            ui.0.status()
+        );
+        let _ = ui.0.edit_sheet(sheet::Edit::Scale(50));
+        assert_eq!(ui.0.doc.sheet(id).unwrap().viewports[2].scale, 50);
+
+        // All three are in the middle. Dragging takes the one on top.
+        let middle = Point::new(700.0, 400.0);
+        let before = ui.0.doc.sheet(id).unwrap().viewports[2].at;
+        ui.drag(
+            middle,
+            Point::new(800.0, 350.0),
+            keyboard::Modifiers::empty(),
+        );
+        let after = ui.0.doc.sheet(id).unwrap().viewports[2].at;
+        assert!(
+            after.x > before.x + 10.0 && after.y > before.y + 5.0,
+            "{after:?}"
+        );
+
+        let bytes = sheet::pdf(&ui.0.doc, &ui.0.model, &ui.0.view.scene, &[id]);
+        let text = String::from_utf8_lossy(&bytes);
+        for shown in ["(Clinic)", "(Ground floor)", "(A101)", "(1 : 100)"] {
+            assert!(text.contains(shown), "{shown}");
+        }
+        assert!(
+            text.matches(" l\n").count() > 60,
+            "the views are there as lines"
+        );
+        ui.act(|s| drop(s.click("Delete this sheet").unwrap()));
+        assert!(ui.0.doc.sheets().is_empty() && ui.0.sheets.is_empty());
     }
 }

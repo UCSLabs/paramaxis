@@ -1479,7 +1479,7 @@ fn same_kind(shape: &Shape) -> impl Fn(&Record) -> bool + use<> {
 
 /// The name after `name`: L1 to L2, 09 to 10, Roof to Roof2, and if `letters`
 /// then A to B and Z to AA.
-fn increment(name: &str, letters: bool) -> String {
+pub(crate) fn increment(name: &str, letters: bool) -> String {
     let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
     let digits = &name[stem.len()..];
     if letters

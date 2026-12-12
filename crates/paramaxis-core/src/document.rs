@@ -506,6 +506,7 @@ impl Document {
             Record::AreaScheme(name) => Ok(name),
             Record::Template(template) => Ok(&template.name),
             Record::Filter(filter) => Ok(&filter.name),
+            Record::Sheet(sheet) => Ok(&sheet.number),
             Record::View(view) => match &view.name {
                 Some(name) => Ok(name),
                 None => self.name(view.kind.level()),
@@ -522,7 +523,7 @@ impl Document {
                 .shape
                 .name()
                 .ok_or_else(|| wrong_kind(id, "named element")),
-            Record::Style(_) => Err(wrong_kind(id, "named element")),
+            Record::Style(_) | Record::Project(_) => Err(wrong_kind(id, "named element")),
         }
     }
 
@@ -1549,11 +1550,16 @@ impl Document {
                 }
             }
             Record::Template(t) => t.settings.forget(|id| deleted.contains(&id)),
+            Record::Sheet(s) => s.forget(|id| deleted.contains(&id)),
             Record::Filter(f) => f.rules.retain(|rule| {
                 let column = rule.column;
                 !matches!(column, crate::Column::Parameter(ParameterId::User(id)) if deleted.contains(&id))
             }),
-            Record::Style(_) | Record::Family(_) | Record::Material(_) | Record::AreaScheme(_) => {}
+            Record::Style(_)
+            | Record::Family(_)
+            | Record::Material(_)
+            | Record::AreaScheme(_)
+            | Record::Project(_) => {}
         }
         Ok(record)
     }

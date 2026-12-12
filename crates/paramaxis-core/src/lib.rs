@@ -19,6 +19,7 @@ mod parameter;
 mod regions;
 mod roof;
 mod schedule;
+mod sheet;
 mod slab;
 mod transaction;
 mod transform;
@@ -43,6 +44,7 @@ pub use roof::RoofFace;
 pub use schedule::{
     Column, Schedule, ScheduleField, ScheduleFilter, ScheduleRow, ScheduleSort, Test,
 };
+pub use sheet::{Facing, PaperSize, Placed, ProjectInfo, Sheet, Viewport};
 pub use slab::{Boundary, Loop, Region, SlabShape};
 pub use transaction::{OpeningPlacement, Transaction};
 pub use transform::Transform;

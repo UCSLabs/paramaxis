@@ -966,6 +966,7 @@ impl BuildingModel {
                 doc.schedule(*id).is_ok()
                     || doc.view_kind(*id).is_ok()
                     || doc.template(*id).is_ok()
+                    || doc.sheet(*id).is_ok()
                     || doc.filter(*id).is_ok()
                     || doc
                         .instance(*id)

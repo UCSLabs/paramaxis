@@ -1,0 +1,73 @@
+//! Line drawings with hidden lines removed.
+
+use glam::{Vec2, Vec3};
+use paramaxis_core::{BuildingModel, Document, Line2, Point2, WallExtent, WallPlacement};
+use paramaxis_view::{Scene, Viewpoint};
+
+/// Walls running east, 200 mm thick, given as start, length, distance north
+/// and height in metres.
+fn lines(walls: &[(f64, f64, f64, f64)], start: f64, depth: f32) -> Vec<[Vec2; 2]> {
+    let mut doc = Document::new();
+    let wall_type = doc.default_wall_type();
+    doc.transact("Walls", |t| {
+        let level = t.create_level(None, 0.0)?;
+        for &(x, length, y, height) in walls {
+            let p = |x: f64| Point2::new(x * 1000.0, y * 1000.0);
+            let up = WallExtent::Up(height * 1000.0);
+            let line = Line2::new(p(x), p(x + length));
+            t.create_wall(&WallPlacement::new(wall_type, level, line, up))?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let scene = Scene::new(&BuildingModel::new(&doc));
+    scene.outline(&Viewpoint {
+        origin: scene.locate(Point2::new(0.0, start * 1000.0), 0.0),
+        forward: Vec3::Y,
+        up: Vec3::Z,
+        depth,
+        crop: None,
+    })
+}
+
+/// Total length of the level lines at a height.
+fn at_height(lines: &[[Vec2; 2]], height: f32) -> f32 {
+    let level = lines
+        .iter()
+        .filter(|l| l.iter().all(|p| (p.y - height).abs() < 0.01));
+    // Edges behind one another are drawn twice, so count places and not lines.
+    let mut spans: Vec<_> = level.map(|[a, b]| (a.x.min(b.x), a.x.max(b.x))).collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut end = f32::NEG_INFINITY;
+    spans.into_iter().fold(0.0, |sum, (a, b)| {
+        let seen = (b - a.max(end)).max(0.0);
+        end = end.max(b);
+        sum + seen
+    })
+}
+
+#[test]
+fn walls_hide_what_is_behind_them() {
+    // A low wall in front of the middle of a tall one.
+    let drawn = lines(&[(2.0, 3.0, 0.0, 2.0), (0.0, 8.0, 5.0, 3.0)], -1.0, 50.0);
+    assert!((at_height(&drawn, 3.0) - 8.0).abs() < 0.02);
+    assert!((at_height(&drawn, 2.0) - 3.0).abs() < 0.02);
+    // Along the ground, the two make one line between them.
+    assert!((at_height(&drawn, 0.0) - 8.0).abs() < 0.05);
+    // Lower walls behind are out of sight altogether.
+    let drawn = lines(&[(0.0, 8.0, 0.0, 3.0), (2.0, 3.0, 5.0, 2.0)], -1.0, 50.0);
+    assert!(at_height(&drawn, 2.0) < 0.02, "{}", at_height(&drawn, 2.0));
+}
+
+#[test]
+fn sections_leave_out_what_is_nearer_or_too_far() {
+    let walls = [
+        (0.0, 4.0, 0.0, 2.0),
+        (0.0, 4.0, 5.0, 2.5),
+        (0.0, 4.0, 20.0, 3.0),
+    ];
+    let drawn = lines(&walls, 2.0, 10.0);
+    assert_eq!(at_height(&drawn, 2.0), 0.0);
+    assert!((at_height(&drawn, 2.5) - 4.0).abs() < 0.02);
+    assert_eq!(at_height(&drawn, 3.0), 0.0);
+}

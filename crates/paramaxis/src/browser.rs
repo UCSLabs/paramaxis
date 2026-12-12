@@ -17,6 +17,7 @@ pub enum Message {
     Open(Panel),
     NewSchedule(Category),
     NewAreaPlan(AreaPlan),
+    NewSheet,
     /// Folds or unfolds the group under a heading.
     Fold(&'static str),
 }
@@ -163,6 +164,15 @@ pub fn view<'a>(doc: &'a Document, dock: &Dock, folded: &Folded) -> Element<'a, 
     };
     let mut area = plans(|k| k.scheme().is_some());
     area.push(container(new_area_plan).into());
+    let sheets = doc.sheets().into_iter();
+    let mut sheets: Vec<_> = sheets
+        .map(|id| item(Panel::Sheet(id).title(doc), Panel::Sheet(id)))
+        .collect();
+    let new_sheet = button(text("New sheet").size(12))
+        .padding([2, 8])
+        .style(button::subtle)
+        .on_press(Message::NewSheet);
+    sheets.push(new_sheet.into());
     let mut tables: Vec<_> = schedules.collect();
     tables.push(container(new_schedule).into());
     scrollable(
@@ -177,6 +187,7 @@ pub fn view<'a>(doc: &'a Document, dock: &Dock, folded: &Folded) -> Element<'a, 
             group("Sections", sections.collect()),
             group("3D Views", vec![item(Panel::View.title(doc), Panel::View)]),
             group("Schedules", tables),
+            group("Sheets", sheets),
             group("Palettes", others.into_iter().collect()),
         ]
         .spacing(2)

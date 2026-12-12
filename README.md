@@ -38,6 +38,7 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Dimensions | `DI`, then click parallel walls, openings or grids, and an empty place to put the string. It updates as they move. |
 | Tags, text | `TG` tags what you click, Tag all does every door and window, and `TX` writes where you click. Writing is sized by the plan's scale, in Properties. |
 | What a plan shows | With nothing selected, Properties has the plan's name, scale, cut height and template. `VG` opens its categories and filters, `EH` hides the selection, `VH` its category, and `RH` reveals what is hidden. |
+| Sheets | New sheet in the Project Browser, then place plans, elevations, sections, schedules and an isometric from Properties, and drag them about. PDF and Print are there too. |
 | While drawing | Space flips the wall, Shift keeps it straight, Esc ends the chain, Esc again exits. |
 | Snap once to | `SE` endpoint, `SM` midpoint, `SI` intersection, `SP` perpendicular, `SC` centre, `SN` nearest, `SO` nothing |
 | Select | Click, or drag a box: rightwards takes what is inside, leftwards what it touches. Ctrl or Cmd adds, Shift removes. Tab goes to the next thing under the pointer. `MD` returns to selecting. |

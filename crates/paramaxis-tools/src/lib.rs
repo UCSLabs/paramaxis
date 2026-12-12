@@ -17,9 +17,10 @@ mod wall_tool;
 
 pub use annotate::{DimensionTool, NoteTool, Prefer, can_tag, tag_place};
 pub use datum::{LevelTool, LineKind, LineTool, round_elevation};
-pub use elevation::{CutFace, Facing, Plane, cut_faces, depths, extent};
+pub use elevation::{CutFace, Plane, cut_faces, depths, extent};
 pub use modify::{ModifySettings, ModifyTool, Op, Outcome};
 pub use opening_tool::{HoleSettings, HoleTool, OpeningSettings, OpeningTool};
+pub use paramaxis_core::Facing;
 pub use plan::{
     CEILING_CUT, CUT_HEIGHT, PlanLine, PlanOpening, PlanSlab, PlanWall, ceilings_on, elements_in,
     lines_on, pick_all, slabs_on, walls_on,

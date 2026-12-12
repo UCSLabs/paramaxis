@@ -1,0 +1,240 @@
+//! Sheets: pieces of paper with views on them and a title block.
+
+use serde::{Deserialize, Serialize};
+
+use crate::document::wrong_kind;
+use crate::geometry::MIN_SIZE;
+use crate::model::Record;
+use crate::transaction::{Transaction, check_name, check_points, increment};
+use crate::{Document, ElementId, Error, Point2, Result};
+
+/// A direction the whole building is seen from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Facing {
+    North,
+    East,
+    South,
+    West,
+}
+
+impl Facing {
+    pub const ALL: [Self; 4] = [Self::North, Self::East, Self::South, Self::West];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::North => "North",
+            Self::East => "East",
+            Self::South => "South",
+            Self::West => "West",
+        }
+    }
+}
+
+/// A paper size, always with its long side across.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PaperSize {
+    A0,
+    #[default]
+    A1,
+    A2,
+    A3,
+    A4,
+}
+
+impl PaperSize {
+    pub const ALL: [Self; 5] = [Self::A0, Self::A1, Self::A2, Self::A3, Self::A4];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::A0 => "A0",
+            Self::A1 => "A1",
+            Self::A2 => "A2",
+            Self::A3 => "A3",
+            Self::A4 => "A4",
+        }
+    }
+
+    /// Width and height in millimetres.
+    pub fn size(self) -> (f64, f64) {
+        match self {
+            Self::A0 => (1189.0, 841.0),
+            Self::A1 => (841.0, 594.0),
+            Self::A2 => (594.0, 420.0),
+            Self::A3 => (420.0, 297.0),
+            Self::A4 => (297.0, 210.0),
+        }
+    }
+}
+
+/// What a viewport looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Placed {
+    Plan(ElementId),
+    Elevation(Facing),
+    Section(ElementId),
+    Schedule(ElementId),
+    /// The whole model from above one corner.
+    Model,
+}
+
+impl Placed {
+    fn element(self) -> Option<ElementId> {
+        match self {
+            Self::Plan(id) | Self::Section(id) | Self::Schedule(id) => Some(id),
+            Self::Elevation(_) | Self::Model => None,
+        }
+    }
+
+    /// Whether it can be on several sheets at once.
+    fn repeats(self) -> bool {
+        matches!(self, Self::Schedule(_) | Self::Model)
+    }
+
+    /// Whether the viewport says how large to draw it. Plans have a scale of
+    /// their own, and schedules have none.
+    pub fn is_scaled_here(self) -> bool {
+        !matches!(self, Self::Plan(_) | Self::Schedule(_))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Viewport {
+    pub view: Placed,
+    /// Its middle, in millimetres from the bottom left corner of the sheet.
+    pub at: Point2,
+    /// Used only if [`Placed::is_scaled_here`].
+    pub scale: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Sheet {
+    pub number: String,
+    pub name: String,
+    pub size: PaperSize,
+    pub drawn_by: String,
+    pub checked_by: String,
+    pub date: String,
+    pub viewports: Vec<Viewport>,
+}
+
+/// What every title block says about the project.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ProjectInfo {
+    pub name: String,
+    pub number: String,
+    pub client: String,
+    pub address: String,
+    pub status: String,
+}
+
+impl Sheet {
+    /// Takes off views of things that have gone.
+    pub(crate) fn forget(&mut self, gone: impl Fn(ElementId) -> bool) {
+        self.viewports
+            .retain(|v| !v.view.element().is_some_and(&gone));
+    }
+
+    pub(crate) fn check(&self, doc: &Document) -> Result<()> {
+        check_name(&self.number)?;
+        check_name(&self.name)?;
+        for viewport in &self.viewports {
+            check_points(&[viewport.at])?;
+            if viewport.scale < MIN_SIZE as u32 {
+                return Err(Error::InvalidValue("that scale is out of range".into()));
+            }
+            match viewport.view {
+                Placed::Plan(id) => drop(doc.view_kind(id)?),
+                Placed::Section(id) => drop(doc.section_cut(id)?),
+                Placed::Schedule(id) => drop(doc.schedule(id)?.name.len()),
+                Placed::Elevation(_) | Placed::Model => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Document {
+    pub fn sheet(&self, id: ElementId) -> Result<&Sheet> {
+        match self.record(id)? {
+            Record::Sheet(sheet) => Ok(sheet),
+            _ => Err(wrong_kind(id, "sheet")),
+        }
+    }
+
+    /// Every sheet, in order of their numbers.
+    pub fn sheets(&self) -> Vec<ElementId> {
+        let sheets = self.iter().filter_map(|(id, r)| match r {
+            Record::Sheet(sheet) => Some((id, &sheet.number)),
+            _ => None,
+        });
+        let mut sheets: Vec<_> = sheets.collect();
+        sheets.sort_by(|a, b| crate::schedule::natural(a.1, b.1));
+        sheets.into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// The sheet that a view is already on, if it can only be on one.
+    pub fn sheet_of(&self, view: Placed) -> Option<ElementId> {
+        let mut sheets = self.sheets().into_iter();
+        sheets.find(|id| {
+            let sheet = self.sheet(*id);
+            !view.repeats() && sheet.is_ok_and(|s| s.viewports.iter().any(|v| v.view == view))
+        })
+    }
+
+    pub fn project(&self) -> ProjectInfo {
+        let mut records = self.iter();
+        let found = records.find_map(|(_, r)| match r {
+            Record::Project(project) => Some(project.clone()),
+            _ => None,
+        });
+        found.unwrap_or_default()
+    }
+
+    /// The number after that of the last sheet.
+    pub fn next_sheet_number(&self) -> String {
+        let last = self.sheets().last().and_then(|id| self.sheet(*id).ok());
+        last.map_or("A101".into(), |s| increment(&s.number, false))
+    }
+}
+
+impl Transaction<'_> {
+    fn check_sheet(&self, sheet: &Sheet, own: Option<ElementId>) -> Result<()> {
+        sheet.check(self)?;
+        self.check_unique(&sheet.number, own, |r| matches!(r, Record::Sheet(_)))?;
+        for (i, viewport) in sheet.viewports.iter().enumerate() {
+            let view = viewport.view;
+            let twice = sheet.viewports[..i].iter().any(|v| v.view == view);
+            let elsewhere = self.sheet_of(view).is_some_and(|id| Some(id) != own);
+            if !view.repeats() && (twice || elsewhere) {
+                return Err(Error::InvalidValue(
+                    "that view is already on a sheet".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn create_sheet(&mut self, sheet: Sheet) -> Result<ElementId> {
+        self.check_sheet(&sheet, None)?;
+        Ok(self.add(Record::Sheet(sheet)))
+    }
+
+    pub fn set_sheet(&mut self, id: ElementId, sheet: Sheet) -> Result<()> {
+        self.sheet(id)?;
+        self.check_sheet(&sheet, Some(id))?;
+        self.write(id, Some(Record::Sheet(sheet)));
+        Ok(())
+    }
+
+    pub fn set_project(&mut self, project: ProjectInfo) -> Result<()> {
+        let id = {
+            let mut records = self.iter();
+            records.find_map(|(id, r)| matches!(r, Record::Project(_)).then_some(id))
+        };
+        match id {
+            Some(id) => self.write(id, Some(Record::Project(project))),
+            None => drop(self.add(Record::Project(project))),
+        }
+        Ok(())
+    }
+}

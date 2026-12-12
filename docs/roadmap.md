@@ -26,10 +26,10 @@ tested and committed before the next begins. Section numbers refer to the spec.
 18. Area plans and colour fills; toolbar tabs (9.1, 15.40, 15.41)
 19. Dimensions, tags and text; plan scales (9.7)
 20. View properties, visibility, filters and templates (2.5, 15.3, 15.11–15.13)
+21. Sheets, title blocks, printing and PDF (9.11, 15.9, 15.28)
 
 ## Next
 
-21. Sheets, title blocks, printing and PDF (9.11, 15.9, 15.28)
 22. Family editor (16)
 23. Stairs, ramps, railings and curtain walls (9.1)
 24. IFC and DWG exchange (6)
@@ -59,6 +59,10 @@ Cloud features are excluded, as in the spec (21).
 - Elevations always show the whole building from one of four sides, and only
   levels can be edited in them. There are no callouts, and sections cannot jog.
 - Grids are straight, and their bubbles cannot be moved or hidden.
+- Sheets have one built-in title block, and no revisions, guide grids, cropping or
+  matchlines. Print opens a PDF to print from rather than a print dialog. Text in
+  PDFs is Helvetica, with no letters beyond western European ones. Elevations and
+  sections on sheets cannot be dimensioned or tagged.
 - View settings, filters and templates are for plans only, not elevations, sections
   or 3D. They change colours and fading but not line weights, patterns or detail
   level, and there are no crop regions or underlays.

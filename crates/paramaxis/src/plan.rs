@@ -17,6 +17,9 @@ use paramaxis_tools::{
     ceilings_on, lines_on, pick_all, slabs_on, tag_place, walls_on,
 };
 
+use crate::drawing::{
+    Align, Drawing, Item, MEDIUM, TEXT, THICK, THIN, circle, is_round, on_paper, p,
+};
 use crate::menu::Drag;
 use crate::tool::Tool;
 
@@ -399,6 +402,105 @@ impl Plan {
         Transform::fit(&built.chain(marks).collect::<Vec<_>>(), size)
     }
 
+    /// The plan on paper, at its own scale.
+    pub fn drawing(&self) -> Drawing {
+        let scale = f64::from(self.scale);
+        let paper = |q: Point2| p(q.x / scale, q.y / scale);
+        let path = |points: &[Point2]| points.iter().map(|q| paper(*q)).collect::<Vec<_>>();
+        let line = |l: Line2| on_paper(l, scale);
+        let mut d = Drawing::default();
+        for room in &self.rooms {
+            if let (Some(space), Some(i)) = (room.enclosure(), self.colors.get(&room.id)) {
+                let loops = std::iter::once(&space.outline).chain(&space.islands);
+                d.fill(loops.map(|l| path(l)).collect(), fill_color(*i));
+            }
+        }
+        for slab in &self.slabs {
+            let ink = self.ink(slab.id, INK);
+            for outline in &slab.loops {
+                d.outline(path(outline), THIN, ink);
+            }
+            for ridge in &slab.ridges {
+                d.line(line(*ridge), THIN, ink);
+            }
+        }
+        for (cut, fill, width) in [(false, SHEET, MEDIUM), (true, CUT_FILL, THICK * 1.5)] {
+            let walls = || self.walls.iter().filter(move |w| w.is_cut == cut);
+            // Outlines go under all the fills, so walls that meet read as one.
+            for wall in walls() {
+                for outline in &wall.outlines {
+                    d.outline(path(outline), width, self.ink(wall.id, INK));
+                }
+            }
+            for wall in walls() {
+                d.fill(wall.outlines.iter().map(|o| path(o)).collect(), fill);
+            }
+        }
+        for opening in self.walls.iter().flat_map(|w| &w.openings) {
+            if opening.is_cut {
+                let ink = self.ink(opening.id, INK);
+                for points in opening_lines(opening) {
+                    d.line(path(&points), THIN, ink);
+                }
+            }
+        }
+        for mark in &self.lines {
+            let ink = self.ink(mark.id, INK);
+            let points = line(mark.line);
+            let (start, end) = (points[0], points[points.len() - 1]);
+            let (x, y) = mark.line.direction_at(0.0);
+            match mark.category {
+                Category::AreaBoundaries => d.line(points, MEDIUM, ink),
+                Category::Grids => {
+                    let bubble = p(end.x + x * 4.0, end.y + y * 4.0);
+                    d.dashed(points, THIN, ink);
+                    d.circle(bubble, 4.0, MEDIUM, ink);
+                    d.text(bubble, TEXT, &mark.name, ink, Align::Centre);
+                }
+                Category::Sections => {
+                    d.dashed(points, MEDIUM, ink);
+                    for at in [start, end] {
+                        let arrow = [
+                            p(at.x + x * 2.5, at.y + y * 2.5),
+                            p(at.x - y * 4.0, at.y + x * 4.0),
+                            p(at.x - x * 2.5, at.y - y * 2.5),
+                        ];
+                        d.fill(vec![arrow.to_vec()], ink);
+                    }
+                    let name = p(start.x - x * 4.0, start.y - y * 4.0);
+                    let align = if x >= 0.0 { Align::Right } else { Align::Left };
+                    d.text(name, TEXT, &mark.name, ink, align);
+                }
+                // Room lines are for working with, not for showing.
+                _ => {}
+            }
+        }
+        for room in &self.rooms {
+            let at = paper(room.position);
+            let area = format!("{:.1} m²", room.area() / 1e6);
+            let shown = [&room.name, &room.number, &area];
+            let ink = self.ink(room.id, INK);
+            for (i, shown) in shown.into_iter().enumerate() {
+                let at = p(at.x, at.y + (1.0 - i as f64) * TEXT * 1.6);
+                d.text(at, TEXT, shown, ink, Align::Centre);
+            }
+        }
+        for (id, mark) in &self.marks {
+            mark.add_to(&mut d, scale, self.ink(*id, INK));
+        }
+        if let Some((low, _)) = d.bounds().filter(|_| !self.legend.is_empty()) {
+            for (i, shown) in self.legend.iter().enumerate() {
+                let y = low.y - 8.0 - i as f64 * 5.0;
+                let swatch = [(0.0, -1.7), (6.0, -1.7), (6.0, 1.7), (0.0, 1.7)];
+                let swatch = swatch.map(|(dx, dy)| p(low.x + dx, y + dy)).to_vec();
+                d.fill(vec![swatch.clone()], fill_color(i));
+                d.outline(swatch, THIN, INK);
+                d.text(p(low.x + 8.0, y), TEXT, shown, INK, Align::Left);
+            }
+        }
+        d
+    }
+
     pub fn set_view(&mut self, view: Option<Transform>) {
         self.view = view;
         self.drawing.clear();
@@ -449,7 +551,99 @@ enum Mark {
     },
 }
 
+/// The lines that show an opening: its edges, and what is in it.
+fn opening_lines(opening: &PlanOpening) -> Vec<Vec<Point2>> {
+    let [near, far] = opening.ends;
+    let between = |a: Point2, b: Point2, t: f64| p(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+    let along = |from: f64, to: f64, depth: f64| {
+        let ends = [near, far].map(|[a, b]| between(a, b, depth));
+        vec![
+            between(ends[0], ends[1], from),
+            between(ends[0], ends[1], to),
+        ]
+    };
+    let mut lines = vec![along(0.0, 1.0, 0.0), along(0.0, 1.0, 1.0)];
+    for [hinge, tip, shut] in opening.swings() {
+        lines.push(vec![hinge, tip]);
+        let left = Line2::new(hinge, tip).left_of(shut) > 0.0;
+        lines.push(Line2::around(hinge, tip, shut, left).points());
+    }
+    match opening.design {
+        Some(Design::FixedWindow | Design::CasementWindow) => lines.push(along(0.0, 1.0, 0.5)),
+        Some(Design::SlidingDoor | Design::SlidingWindow) => {
+            lines.push(along(0.0, 0.53, 0.4));
+            lines.push(along(0.47, 1.0, 0.6));
+        }
+        _ => {}
+    }
+    lines
+}
+
 impl Mark {
+    /// Puts it on paper, at a scale.
+    fn add_to(&self, d: &mut Drawing, scale: f64, color: Color) {
+        let paper = |q: &Point2| p(q.x / scale, q.y / scale);
+        match self {
+            Self::Dimension(shape) => {
+                let points: Vec<_> = shape.points.iter().map(paper).collect();
+                let (first, last) = (points[0], points[points.len() - 1]);
+                let (x, y) = Line2::new(first, last).direction_at(0.0);
+                let beyond = |q: Point2, by: f64| p(q.x + x * by, q.y + y * by);
+                d.line(vec![beyond(first, -2.0), beyond(last, 2.0)], THIN, color);
+                for (at, witness) in points.iter().zip(&shape.witnesses) {
+                    let foot = paper(&witness.start);
+                    let gap = (at.x - foot.x).hypot(at.y - foot.y);
+                    if gap > 2.0 {
+                        let (wx, wy) = ((at.x - foot.x) / gap, (at.y - foot.y) / gap);
+                        let from = p(foot.x + wx * 1.5, foot.y + wy * 1.5);
+                        d.line(vec![from, p(at.x + wx * 2.0, at.y + wy * 2.0)], THIN, color);
+                    }
+                    let slant = ((x - y) * 1.2, (y + x) * 1.2);
+                    let tick = [-1.0, 1.0].map(|s| p(at.x + slant.0 * s, at.y + slant.1 * s));
+                    d.line(tick.to_vec(), THICK, color);
+                }
+                for (pair, length) in points.windows(2).zip(&shape.lengths) {
+                    let above = TEXT * 1.1;
+                    let middle = p(
+                        (pair[0].x + pair[1].x) / 2.0 - y * above,
+                        (pair[0].y + pair[1].y) / 2.0 + x * above,
+                    );
+                    d.items.push(Item::Text {
+                        at: middle,
+                        angle: y.atan2(x),
+                        height: TEXT,
+                        text: format!("{length:.0}"),
+                        color,
+                        align: Align::Centre,
+                    });
+                }
+            }
+            Self::Tag {
+                at,
+                text,
+                category,
+                leader,
+            } => {
+                let at = paper(at);
+                if let Some(target) = leader {
+                    d.line(vec![at, paper(target)], THIN, color);
+                }
+                let half = (crate::drawing::width_of(text, TEXT) / 2.0).max(TEXT / 2.0) + 1.2;
+                let shape = if is_round(*category) {
+                    circle(at, half.max(TEXT))
+                } else {
+                    let h = TEXT;
+                    let corners = [(-half, -h), (half, -h), (half, h), (-half, h)];
+                    corners.map(|(x, y)| p(at.x + x, at.y + y)).to_vec()
+                };
+                d.fill(vec![shape.clone()], SHEET);
+                d.outline(shape, THIN, color);
+                d.text(at, TEXT, text, color, Align::Centre);
+            }
+            Self::Note { at, text } => d.text(paper(at), TEXT, text, color, Align::Left),
+        }
+    }
+
     fn new(doc: &Document, annotation: Annotation) -> Self {
         match annotation {
             Annotation::Dimension(shape) => Self::Dimension(shape),

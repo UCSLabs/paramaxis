@@ -93,6 +93,29 @@ fn everything() -> (Project, ElementId) {
             t.create_dimension(plan, ends.to_vec(), corner(0.0, 100.0))?;
             t.create_tag(plan, wall, corner(0.0, 200.0), true)?;
             t.create_note(plan, corner(0.0, 300.0), "A note")?;
+            let sheet = t.create_sheet(Sheet {
+                number: "A101".into(),
+                name: "Plans".into(),
+                drawn_by: "A".into(),
+                viewports: vec![
+                    Viewport {
+                        view: Placed::Plan(plan),
+                        at: corner(400.0, 300.0),
+                        scale: 100,
+                    },
+                    Viewport {
+                        view: Placed::Elevation(Facing::South),
+                        at: corner(200.0, 100.0),
+                        scale: 50,
+                    },
+                ],
+                ..Default::default()
+            })?;
+            assert!(t.sheet(sheet).is_ok());
+            t.set_project(ProjectInfo {
+                name: "A building".into(),
+                ..Default::default()
+            })?;
             let filter = t.create_filter(ViewFilter {
                 name: "Marked".into(),
                 category: Category::Walls,
@@ -376,12 +399,19 @@ fn files_saved_by_format_12_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_13_still_open() {
+    let doc = Document::from_file(include_str!("data/format-13.paramaxis")).unwrap();
+    assert!(doc.sheets().is_empty() && doc.templates().len() == 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_13_still_open() {
-    assert_eq!(FORMAT_VERSION, 13);
-    let text = include_str!("data/format-13.paramaxis");
+fn files_saved_by_format_14_still_open() {
+    assert_eq!(FORMAT_VERSION, 14);
+    let text = include_str!("data/format-14.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

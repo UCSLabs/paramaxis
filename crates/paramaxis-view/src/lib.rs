@@ -4,9 +4,11 @@
 //! device and render pass, and turns its own input into [`Camera`] calls.
 
 mod camera;
+mod outline;
 mod renderer;
 mod scene;
 
 pub use camera::{Camera, FlatView, Projection, Ray};
+pub use outline::Viewpoint;
 pub use renderer::{Frame, Renderer};
 pub use scene::Scene;

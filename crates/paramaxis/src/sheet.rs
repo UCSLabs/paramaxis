@@ -1,0 +1,758 @@
+//! A sheet on screen, its settings in the Properties palette, and its PDF.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::PathBuf;
+
+use iced::widget::canvas::{self, Frame, Path, Text};
+use iced::widget::{
+    button, column, container, mouse_area, pick_list, row, rule, scrollable, text, text_input,
+};
+use iced::{
+    Center, Element, Event, Fill, FillPortion, Point, Rectangle, Renderer, Size, Task, Theme,
+    alignment, mouse,
+};
+use paramaxis_core::{
+    BuildingModel, Document, ElementId, Facing, PaperSize, Placed, Point2, ProjectInfo, Sheet,
+    Viewport,
+};
+use paramaxis_view::Scene;
+
+use crate::drawing::{self, Align, Drawing, Item, MEDIUM, TEXT, THICK, THIN, p};
+use crate::plan::{ACCENT, INK, SHEET, Transform, stroke};
+
+const TEXT_SIZE: f32 = 12.0;
+/// From the edge of the paper to the border.
+const MARGIN: f64 = 10.0;
+/// How far the pointer must move to drag a view, in pixels.
+const THRESHOLD: f32 = 4.0;
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    ViewChanged(Transform),
+    Picked(Option<usize>),
+    /// A viewport was dragged by so many millimetres.
+    Moved(usize, f64, f64),
+}
+
+/// A sheet that has a tab.
+pub struct SheetView {
+    pub id: ElementId,
+    /// Whether the sheet or anything on it may have changed.
+    pub stale: bool,
+    /// Whether the model itself may have, so that its drawings are out of date.
+    pub outdated: bool,
+    size: (f64, f64),
+    frame: Drawing,
+    parts: Vec<(Viewport, Drawing)>,
+    pub selected: Option<usize>,
+    view: Option<Transform>,
+    cache: canvas::Cache,
+}
+
+impl SheetView {
+    pub fn new(id: ElementId) -> Self {
+        Self {
+            id,
+            stale: true,
+            outdated: true,
+            size: PaperSize::A1.size(),
+            frame: Drawing::default(),
+            parts: vec![],
+            selected: None,
+            view: None,
+            cache: canvas::Cache::new(),
+        }
+    }
+
+    pub fn refresh(&mut self, doc: &Document, model: &BuildingModel, scene: &Scene) {
+        let Ok(sheet) = doc.sheet(self.id) else {
+            return;
+        };
+        let old = std::mem::take(&mut self.parts);
+        let parts = sheet.viewports.iter().map(|viewport| {
+            // Moving a view on the sheet does not change the drawing of it.
+            let same = |(v, _): &&(Viewport, Drawing)| {
+                v.view == viewport.view && v.scale == viewport.scale && !self.outdated
+            };
+            let drawing = match old.iter().find(same) {
+                Some((_, drawing)) => drawing.clone(),
+                None => centred(doc, drawing::of(doc, model, scene, viewport), viewport),
+            };
+            (*viewport, drawing)
+        });
+        self.parts = parts.collect();
+        self.size = sheet.size.size();
+        self.frame = title_block(doc, sheet);
+        self.selected = self.selected.filter(|i| *i < self.parts.len());
+        self.stale = false;
+        self.outdated = false;
+        self.cache.clear();
+    }
+
+    pub fn set_view(&mut self, view: Option<Transform>) {
+        self.view = view;
+        self.cache.clear();
+    }
+
+    /// The whole sheet as one drawing.
+    fn whole(&self) -> Drawing {
+        let mut whole = self.frame.clone();
+        for (viewport, part) in &self.parts {
+            let mut part = part.clone();
+            part.shift(viewport.at.x, viewport.at.y);
+            whole.items.extend(part.items);
+        }
+        whole
+    }
+
+    fn transform(&self, size: Size) -> Transform {
+        self.view.unwrap_or_else(|| {
+            let (w, h) = self.size;
+            Transform::fit(&[p(-5.0, -5.0), p(w + 5.0, h + 5.0)], size)
+        })
+    }
+
+    /// Corners of a viewport on the sheet.
+    fn corners(&self, i: usize) -> Option<(Point2, Point2)> {
+        let (viewport, drawing) = self.parts.get(i)?;
+        let (a, b) = drawing.bounds()?;
+        let at = viewport.at;
+        Some((p(at.x + a.x, at.y + a.y), p(at.x + b.x, at.y + b.y)))
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        canvas::Canvas::new(Paper(self))
+            .width(Fill)
+            .height(Fill)
+            .into()
+    }
+}
+
+/// Moves a drawing to have its middle at zero, with its title underneath.
+fn centred(doc: &Document, mut drawing: Drawing, viewport: &Viewport) -> Drawing {
+    let Some((a, b)) = drawing.bounds() else {
+        drawing.text(p(0.0, 0.0), TEXT, "(nothing to show)", INK, Align::Centre);
+        return drawing;
+    };
+    drawing.shift(-(a.x + b.x) / 2.0, -(a.y + b.y) / 2.0);
+    let (left, bottom) = ((a.x - b.x) / 2.0, (a.y - b.y) / 2.0 - 8.0);
+    if let Placed::Schedule(_) = viewport.view {
+        return drawing;
+    }
+    let (name, scale) = drawing::title(doc, viewport);
+    let shown = match scale {
+        Some(scale) => format!("{name}    1 : {scale}"),
+        None => name,
+    };
+    let width = drawing::width_of(&shown, TEXT * 1.4);
+    drawing.text(p(left, bottom), TEXT * 1.4, &shown, INK, Align::Left);
+    let under = bottom - 3.5;
+    drawing.line(vec![p(left, under), p(left + width, under)], MEDIUM, INK);
+    drawing
+}
+
+/// The border, and what it says in the corner.
+fn title_block(doc: &Document, sheet: &Sheet) -> Drawing {
+    let mut drawing = Drawing::default();
+    let (w, h) = sheet.size.size();
+    let rectangle =
+        |x0: f64, y0: f64, x1: f64, y1: f64| vec![p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)];
+    drawing.outline(
+        rectangle(MARGIN, MARGIN, w - MARGIN, h - MARGIN),
+        THICK,
+        INK,
+    );
+    let (right, bottom) = (w - MARGIN, MARGIN);
+    let (left, top) = (right - 170.0, bottom + 50.0);
+    drawing.fill(vec![rectangle(left, bottom, right, top)], SHEET);
+    drawing.outline(rectangle(left, bottom, right, top), THICK, INK);
+
+    let project = doc.project();
+    let mut scales: Vec<u32> = sheet
+        .viewports
+        .iter()
+        .filter_map(|v| drawing::title(doc, v).1)
+        .collect();
+    scales.dedup();
+    let scale = match scales[..] {
+        [] => String::new(),
+        [scale] => format!("1 : {scale}"),
+        _ => "As shown".into(),
+    };
+    let mut cell = |x0: f64, y0: f64, x1: f64, y1: f64, label: &str, value: &str, height: f64| {
+        drawing.outline(rectangle(x0, y0, x1, y1), THIN, INK);
+        drawing.text(p(x0 + 1.5, y1 - 2.2), 1.6, label, INK, Align::Left);
+        // Long names are written smaller rather than run over the edge.
+        let room = x1 - x0 - 3.0;
+        let fit = room / drawing::width_of(value, 1.0).max(1e-6);
+        let at = p(x0 + 1.5, (y0 + y1) / 2.0 - 1.2);
+        drawing.text(at, height.min(fit), value, INK, Align::Left);
+    };
+    let wide = left + 120.0;
+    cell(left, top - 14.0, right, top, "Project", &project.name, 4.0);
+    let client = match (&project.client[..], &project.address[..]) {
+        ("", address) => address.to_string(),
+        (client, "") => client.to_string(),
+        (client, address) => format!("{client}, {address}"),
+    };
+    cell(left, top - 24.0, right, top - 14.0, "Client", &client, TEXT);
+    cell(
+        left,
+        top - 38.0,
+        wide,
+        top - 24.0,
+        "Drawing",
+        &sheet.name,
+        4.0,
+    );
+    cell(
+        wide,
+        top - 38.0,
+        right,
+        top - 24.0,
+        "Number",
+        &sheet.number,
+        5.0,
+    );
+    let fields = [
+        ("Scale", &scale),
+        ("Date", &sheet.date),
+        ("Drawn", &sheet.drawn_by),
+        ("Checked", &sheet.checked_by),
+        ("Status", &project.status),
+        ("Project no.", &project.number),
+    ];
+    let step = (right - left) / fields.len() as f64;
+    for (i, (label, value)) in fields.into_iter().enumerate() {
+        let x = left + step * i as f64;
+        cell(x, bottom, x + step, top - 38.0, label, value, TEXT);
+    }
+    drawing
+}
+
+fn draw(frame: &mut Frame, drawing: &Drawing, view: Transform, (dx, dy): (f64, f64)) {
+    let size = frame.size();
+    let screen = |q: &Point2| view.to_screen(p(q.x + dx, q.y + dy), size);
+    let zoom = 1.0 / view.scale();
+    let follow = |points: &[Point2], closed: bool| {
+        Path::new(|path| {
+            let mut points = points.iter().map(screen);
+            if let Some(first) = points.next() {
+                path.move_to(first);
+                points.for_each(|p| path.line_to(p));
+            }
+            if closed {
+                path.close();
+            }
+        })
+    };
+    for item in &drawing.items {
+        match item {
+            Item::Line {
+                points,
+                closed,
+                width,
+                color,
+                dashed,
+            } => {
+                let mut pen = stroke(*color, ((width * zoom) as f32).max(0.5));
+                if *dashed {
+                    pen.line_dash = canvas::LineDash {
+                        segments: &[5.0, 3.0],
+                        offset: 0,
+                    };
+                }
+                frame.stroke(&follow(points, *closed), pen);
+            }
+            Item::Fill { loops, color } => {
+                let path = Path::new(|path| {
+                    for points in loops {
+                        let mut points = points.iter().map(screen);
+                        if let Some(first) = points.next() {
+                            path.move_to(first);
+                            points.for_each(|p| path.line_to(p));
+                            path.close();
+                        }
+                    }
+                });
+                let fill = canvas::Fill {
+                    rule: canvas::fill::Rule::EvenOdd,
+                    ..(*color).into()
+                };
+                frame.fill(&path, fill);
+            }
+            Item::Text {
+                at,
+                angle,
+                height,
+                text,
+                color,
+                align,
+            } => {
+                let height = (height * zoom) as f32;
+                // Too small to read.
+                if height < 1.5 {
+                    continue;
+                }
+                frame.with_save(|frame| {
+                    frame.translate(screen(at) - Point::ORIGIN);
+                    if *angle != 0.0 {
+                        frame.rotate(-*angle as f32);
+                    }
+                    frame.fill_text(Text {
+                        content: text.clone(),
+                        position: Point::ORIGIN,
+                        color: *color,
+                        size: (height / 0.7).into(),
+                        align_x: match align {
+                            Align::Left => iced::widget::text::Alignment::Left,
+                            Align::Centre => iced::widget::text::Alignment::Center,
+                            Align::Right => iced::widget::text::Alignment::Right,
+                        },
+                        align_y: alignment::Vertical::Center,
+                        ..Text::default()
+                    });
+                });
+            }
+        }
+    }
+}
+
+struct Paper<'a>(&'a SheetView);
+
+#[derive(Default)]
+struct State {
+    pan: Option<(mouse::Button, Point)>,
+    /// A viewport being dragged: where the pointer started and is, and whether
+    /// it has gone far enough to mean it.
+    drag: Option<(usize, Point, Point, bool)>,
+}
+
+impl State {
+    /// How far the viewport being dragged has gone, in pixels.
+    fn moved(&self, i: usize) -> iced::Vector {
+        match self.drag {
+            Some((held, from, to, true)) if held == i => to - from,
+            _ => iced::Vector::ZERO,
+        }
+    }
+}
+
+impl canvas::Program<Message> for Paper<'_> {
+    type State = State;
+
+    fn update(
+        &self,
+        state: &mut State,
+        event: &Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<canvas::Action<Message>> {
+        let size = bounds.size();
+        let view = self.0.transform(size);
+        let publish = |message| Some(canvas::Action::publish(message));
+        match *event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let at = cursor.position_in(bounds)?;
+                let on = view.to_model(at, size);
+                let under = (0..self.0.parts.len()).rev().find(|i| {
+                    let corners = self.0.corners(*i);
+                    corners.is_some_and(|(a, b)| {
+                        a.x <= on.x && on.x <= b.x && a.y <= on.y && on.y <= b.y
+                    })
+                });
+                state.drag = under.map(|i| (i, at, at, false));
+                publish(Message::Picked(under)).map(canvas::Action::and_capture)
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(button)) => {
+                cursor.position_in(bounds)?;
+                state.pan = Some((button, cursor.position()?));
+                Some(canvas::Action::capture())
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(button)) => {
+                if state.pan.is_some_and(|(held, _)| held == button) {
+                    state.pan = None;
+                    return Some(canvas::Action::capture());
+                }
+                let (i, from, to, moved) = state.drag.take()?;
+                let by = to - from;
+                let (x, y) = (f64::from(by.x), f64::from(-by.y));
+                moved
+                    .then(|| publish(Message::Moved(i, x * view.scale(), y * view.scale())))
+                    .flatten()
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                if let Some((_, last)) = &mut state.pan {
+                    let moved = position - *last;
+                    *last = position;
+                    return publish(Message::ViewChanged(view.panned(moved)));
+                }
+                let (_, from, to, moved) = state.drag.as_mut()?;
+                *to = cursor.position_from(bounds.position())?;
+                *moved |= from.distance(*to) > THRESHOLD;
+                Some(canvas::Action::request_redraw())
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                let view = view.scrolled(delta, cursor.position_in(bounds)?, size);
+                publish(Message::ViewChanged(view)).map(canvas::Action::and_capture)
+            }
+            _ => None,
+        }
+    }
+
+    fn draw(
+        &self,
+        state: &State,
+        renderer: &Renderer,
+        theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let size = bounds.size();
+        let view = self.0.transform(size);
+        let sheet = self.0;
+        let dragging = state.drag.filter(|(.., moved)| *moved).map(|(i, ..)| i);
+        let paint = |frame: &mut Frame| {
+            frame.fill_rectangle(
+                Point::ORIGIN,
+                size,
+                theme.extended_palette().background.weak.color,
+            );
+            let (w, h) = sheet.size;
+            let corner = view.to_screen(p(0.0, h), size);
+            let paper = Size::new((w / view.scale()) as f32, (h / view.scale()) as f32);
+            frame.fill_rectangle(corner, paper, SHEET);
+            draw(frame, &sheet.frame, view, (0.0, 0.0));
+            for (i, (viewport, part)) in sheet.parts.iter().enumerate() {
+                if dragging != Some(i) {
+                    draw(frame, part, view, (viewport.at.x, viewport.at.y));
+                }
+            }
+        };
+        let still = if dragging.is_some() {
+            let mut frame = Frame::new(renderer, size);
+            paint(&mut frame);
+            frame.into_geometry()
+        } else {
+            sheet.cache.draw(renderer, size, paint)
+        };
+        let mut overlay = Frame::new(renderer, size);
+        if let Some(i) = sheet.selected
+            && let Some((a, b)) = sheet.corners(i)
+        {
+            let by = state.moved(i);
+            let corner = view.to_screen(p(a.x, b.y), size) + by;
+            let other = view.to_screen(p(b.x, a.y), size) + by;
+            if let Some((viewport, part)) = sheet.parts.get(i)
+                && dragging == Some(i)
+            {
+                let mm = (
+                    f64::from(by.x) * view.scale(),
+                    f64::from(-by.y) * view.scale(),
+                );
+                let at = (viewport.at.x + mm.0, viewport.at.y + mm.1);
+                draw(&mut overlay, part, view, at);
+            }
+            let frame = Path::rectangle(
+                corner - iced::Vector::new(4.0, 4.0),
+                Size::new(other.x - corner.x + 8.0, other.y - corner.y + 8.0),
+            );
+            overlay.stroke(&frame, stroke(ACCENT, 1.5));
+        }
+        vec![still, overlay.into_geometry()]
+    }
+
+    fn mouse_interaction(
+        &self,
+        state: &State,
+        _bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        if state.pan.is_some() || state.drag.is_some_and(|(.., moved)| moved) {
+            mouse::Interaction::Grabbing
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+}
+
+// ---- Settings ----
+
+/// A field that is typed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Field {
+    Number,
+    Name,
+    Date,
+    Drawn,
+    Checked,
+    Project,
+    ProjectNumber,
+    Client,
+    Address,
+    Status,
+}
+
+impl Field {
+    const SHEET: [(Self, &'static str); 5] = [
+        (Self::Number, "Sheet Number"),
+        (Self::Name, "Sheet Name"),
+        (Self::Date, "Date"),
+        (Self::Drawn, "Drawn By"),
+        (Self::Checked, "Checked By"),
+    ];
+    const PROJECT: [(Self, &'static str); 5] = [
+        (Self::Project, "Project Name"),
+        (Self::ProjectNumber, "Project Number"),
+        (Self::Client, "Client"),
+        (Self::Address, "Address"),
+        (Self::Status, "Status"),
+    ];
+
+    /// Where its text is kept.
+    fn of<'a>(self, sheet: &'a mut Sheet, project: &'a mut ProjectInfo) -> &'a mut String {
+        match self {
+            Self::Number => &mut sheet.number,
+            Self::Name => &mut sheet.name,
+            Self::Date => &mut sheet.date,
+            Self::Drawn => &mut sheet.drawn_by,
+            Self::Checked => &mut sheet.checked_by,
+            Self::Project => &mut project.name,
+            Self::ProjectNumber => &mut project.number,
+            Self::Client => &mut project.client,
+            Self::Address => &mut project.address,
+            Self::Status => &mut project.status,
+        }
+    }
+}
+
+/// Text typed but not yet applied.
+pub type Texts = BTreeMap<Field, String>;
+
+pub fn apply_texts(sheet: &mut Sheet, project: &mut ProjectInfo, texts: Texts) {
+    for (field, typed) in texts {
+        *field.of(sheet, project) = typed.trim().into();
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Edit {
+    Typed(Field, String),
+    Submitted,
+    Left,
+    Size(PaperSize),
+    Place(Choice),
+    Scale(u32),
+    /// Takes the selected view off the sheet.
+    Remove,
+    DeleteSheet,
+    /// Saves this sheet, or all of them, as a PDF.
+    Export(bool),
+    /// Opens it as a PDF to print from.
+    Print,
+}
+
+/// A view that could go on the sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    pub view: Placed,
+    name: String,
+}
+
+impl fmt::Display for Choice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Named<T>(T, &'static str);
+
+impl<T> fmt::Display for Named<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.1)
+    }
+}
+
+/// Every view that is not on a sheet yet, or can be on several.
+pub fn choices(doc: &Document, sheet: &Sheet) -> Vec<Choice> {
+    let views = doc.views().into_iter().map(|(id, _)| Placed::Plan(id));
+    let views = views
+        .chain(Facing::ALL.map(Placed::Elevation))
+        .chain(doc.sections().into_iter().map(Placed::Section))
+        .chain([Placed::Model])
+        .chain(doc.schedules().into_iter().map(Placed::Schedule));
+    let free = views.filter(|view| {
+        doc.sheet_of(*view).is_none() && !sheet.viewports.iter().any(|v| v.view == *view)
+    });
+    free.map(|view| Choice {
+        view,
+        name: drawing::title(
+            doc,
+            &Viewport {
+                view,
+                at: p(0.0, 0.0),
+                scale: 100,
+            },
+        )
+        .0,
+    })
+    .collect()
+}
+
+pub fn palette<'a>(
+    doc: &'a Document,
+    id: ElementId,
+    selected: Option<usize>,
+    texts: &Texts,
+) -> Element<'a, Edit> {
+    let Ok(sheet) = doc.sheet(id) else {
+        return text("This sheet has gone.").size(TEXT_SIZE).into();
+    };
+    let field = |label: &'a str, input: Element<'a, Edit>| {
+        row![
+            text(label).size(TEXT_SIZE).width(FillPortion(5)),
+            container(input).width(FillPortion(6)),
+        ]
+        .spacing(6)
+        .align_y(Center)
+        .into()
+    };
+    let (mut own, mut project) = (sheet.clone(), doc.project());
+    let mut typed = |(which, label): (Field, &'static str)| {
+        let current = which.of(&mut own, &mut project).clone();
+        let shown = texts.get(&which).cloned().unwrap_or(current);
+        let input = text_input("", &shown)
+            .id(label)
+            .size(TEXT_SIZE)
+            .padding([2, 6])
+            .on_input(move |typed| Edit::Typed(which, typed))
+            .on_submit(Edit::Submitted);
+        field(label, input.into())
+    };
+    let small = |label: &'a str, message: Edit| {
+        button(text(label).size(TEXT_SIZE))
+            .padding([3, 8])
+            .style(button::subtle)
+            .on_press(message)
+    };
+    let heading = |title: &'a str| {
+        let title = text(title).size(13).style(text::primary);
+        column![title, rule::horizontal(1)].spacing(2)
+    };
+    let sizes = PaperSize::ALL.map(|s| Named(s, s.name()));
+    let sizes = pick_list(sizes, Some(Named(sheet.size, sheet.size.name())), |s| {
+        Edit::Size(s.0)
+    })
+    .text_size(TEXT_SIZE)
+    .padding([2, 6])
+    .width(Fill);
+    let place = pick_list(choices(doc, sheet), None::<Choice>, Edit::Place)
+        .placeholder("Place a view…")
+        .text_size(TEXT_SIZE)
+        .padding([3, 8])
+        .width(Fill);
+    let chosen = selected.and_then(|i| sheet.viewports.get(i)).map(|v| {
+        let name = drawing::title(doc, v).0;
+        let scale = v.view.is_scaled_here().then(|| {
+            let scales: Vec<u32> = vec![5, 10, 20, 50, 100, 200, 500];
+            let scales = pick_list(scales, Some(v.scale), Edit::Scale)
+                .text_size(TEXT_SIZE)
+                .padding([2, 6])
+                .width(Fill);
+            field("Scale 1 :", scales.into())
+        });
+        column![heading("Selected view"), text(name).size(TEXT_SIZE)]
+            .push(scale)
+            .push(small("Take off the sheet", Edit::Remove))
+            .spacing(4)
+    });
+    let sheet_fields: Vec<_> = Field::SHEET.into_iter().map(&mut typed).collect();
+    let project_fields: Vec<_> = Field::PROJECT.into_iter().map(&mut typed).collect();
+    let rows = column![
+        heading("Sheet"),
+        column(sheet_fields).spacing(4),
+        field("Size", sizes.into()),
+        place,
+    ]
+    .push(chosen)
+    .push(heading("Project"))
+    .push(column(project_fields).spacing(4))
+    .push(heading("Output"))
+    .push(
+        row![
+            small("PDF…", Edit::Export(false)),
+            small("All sheets…", Edit::Export(true)),
+            small("Print…", Edit::Print),
+        ]
+        .spacing(4),
+    )
+    .push(small("Delete this sheet", Edit::DeleteSheet))
+    .spacing(6)
+    .padding(8);
+    mouse_area(scrollable(rows).width(Fill).height(Fill))
+        .on_exit(Edit::Left)
+        .into()
+}
+
+// ---- Output ----
+
+/// Some sheets as a PDF, a page each.
+pub fn pdf(doc: &Document, model: &BuildingModel, scene: &Scene, ids: &[ElementId]) -> Vec<u8> {
+    let pages: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            let mut view = SheetView::new(*id);
+            view.refresh(doc, model, scene);
+            (view.size, view.whole())
+        })
+        .collect();
+    let project = doc.project().name;
+    let title = if project.is_empty() {
+        "Sheets"
+    } else {
+        &project
+    };
+    crate::pdf::write(title, &pages)
+}
+
+/// Asks where to save a PDF and writes it. Gives where it went, or `None` if
+/// the user thought better of it.
+pub fn save(name: String, bytes: Vec<u8>) -> Task<Result<Option<PathBuf>, String>> {
+    let dialog = rfd::AsyncFileDialog::new()
+        .add_filter("PDF", &["pdf"])
+        .set_file_name(format!("{name}.pdf"));
+    Task::future(async move {
+        let Some(file) = dialog.save_file().await else {
+            return Ok(None);
+        };
+        let path = file.path().to_path_buf();
+        match std::fs::write(&path, bytes) {
+            Ok(()) => Ok(Some(path)),
+            Err(error) => Err(format!("{}: {error}", path.display())),
+        }
+    })
+}
+
+/// Opens a PDF in whatever the computer usually reads them with, which can
+/// print it on any printer.
+pub fn print(name: &str, bytes: &[u8]) -> Result<(), String> {
+    let safe: String = name
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect();
+    let path = std::env::temp_dir().join(format!("paramaxis-{safe}.pdf"));
+    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut command = if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else if cfg!(target_os = "windows") {
+        std::process::Command::new("explorer")
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    let opened = command.arg(&path).spawn();
+    opened
+        .map(drop)
+        .map_err(|e| format!("could not open {}: {e}", path.display()))
+}

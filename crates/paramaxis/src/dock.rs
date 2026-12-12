@@ -25,6 +25,7 @@ pub enum Panel {
     Browser,
     Properties,
     Schedule(ElementId),
+    Sheet(ElementId),
     History,
 }
 
@@ -48,6 +49,12 @@ impl Panel {
                 return format!("Section: {}", doc.name(id).unwrap_or_default());
             }
             Self::Schedule(id) => return doc.name(id).unwrap_or_default().into(),
+            Self::Sheet(id) => {
+                return match doc.sheet(id) {
+                    Ok(sheet) => format!("{}: {}", sheet.number, sheet.name),
+                    Err(_) => String::new(),
+                };
+            }
             Self::Browser => "Project Browser",
             Self::View => "3D View",
             Self::Properties => "Properties",
@@ -237,9 +244,10 @@ impl Dock {
     /// Closes views of things that no longer exist.
     pub fn close_missing(&mut self, doc: &Document) {
         let missing = |panel: &Panel| match panel {
-            Panel::Plan(id) | Panel::Schedule(id) | Panel::Elevation(Source::Section(id)) => {
-                doc.name(*id).is_err()
-            }
+            Panel::Plan(id)
+            | Panel::Schedule(id)
+            | Panel::Sheet(id)
+            | Panel::Elevation(Source::Section(id)) => doc.name(*id).is_err(),
             _ => false,
         };
         let panels = self.panes.iter().flat_map(|(_, t)| &t.panels);
@@ -255,6 +263,17 @@ impl Dock {
         panels
             .filter_map(|p| match p {
                 Panel::Elevation(source) => Some(*source),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Sheets with a tab, whether or not in front.
+    pub fn open_sheets(&self) -> Vec<ElementId> {
+        let panels = self.panes.iter().flat_map(|(_, t)| &t.panels);
+        panels
+            .filter_map(|p| match p {
+                Panel::Sheet(id) => Some(*id),
                 _ => None,
             })
             .collect()

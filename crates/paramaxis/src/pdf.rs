@@ -1,0 +1,200 @@
+//! Writes drawings to a PDF, as lines and text rather than pictures.
+
+use iced::Color;
+use paramaxis_core::Point2;
+use pdf_writer::types::{LineCapStyle, LineJoinStyle};
+use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref, Str};
+
+use crate::drawing::{Align, Drawing, Item, width_of};
+
+/// Points in a millimetre.
+const POINTS: f64 = 72.0 / 25.4;
+/// How tall capitals are in Helvetica, as a share of its size.
+pub const CAPITALS: f64 = 0.718;
+
+/// Widths of the characters from space to tilde, in thousandths of the size.
+/// Every PDF reader has the font, so it need not be in the file.
+const WIDTHS: [u16; 95] = [
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
+    611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+    667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500,
+    222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+];
+
+pub fn width(c: char) -> u16 {
+    match c {
+        ' '..='~' => WIDTHS[c as usize - 32],
+        '²' | '³' | '¹' => 333,
+        '°' => 400,
+        '×' => 584,
+        '–' => 556,
+        '—' | '…' => 1000,
+        '‘' | '’' => 222,
+        '“' | '”' => 333,
+        _ => 556,
+    }
+}
+
+/// Text in the encoding that the font uses. What it lacks becomes a question mark.
+fn encode(text: &str) -> Vec<u8> {
+    let byte = |c: char| match c {
+        '–' => 150,
+        '—' => 151,
+        '‘' => 145,
+        '’' => 146,
+        '“' => 147,
+        '”' => 148,
+        '…' => 133,
+        '•' => 149,
+        '€' => 128,
+        // Elsewhere it is the same as the start of Unicode.
+        ' '..='~' | '\u{a0}'..='\u{ff}' => c as u32 as u8,
+        _ => b'?',
+    };
+    text.chars().map(byte).collect()
+}
+
+fn points(v: f64) -> f32 {
+    (v * POINTS) as f32
+}
+
+/// One page for each drawing, of the width and height given in millimetres.
+pub fn write(title: &str, pages: &[((f64, f64), Drawing)]) -> Vec<u8> {
+    let mut pdf = Pdf::new();
+    let mut next = 1;
+    let mut reference = || {
+        next += 1;
+        Ref::new(next - 1)
+    };
+    let (catalog, tree, font, info) = (reference(), reference(), reference(), reference());
+    let ids: Vec<_> = pages.iter().map(|_| (reference(), reference())).collect();
+    pdf.catalog(catalog).pages(tree);
+    pdf.pages(tree)
+        .kids(ids.iter().map(|(page, _)| *page))
+        .count(ids.len() as i32);
+    pdf.type1_font(font)
+        .base_font(Name(b"Helvetica"))
+        .encoding_predefined(Name(b"WinAnsiEncoding"));
+    pdf.document_info(info)
+        .title(pdf_writer::TextStr(title))
+        .producer(pdf_writer::TextStr(paramaxis_core::APP_NAME));
+    for (((width, height), drawing), (page, contents)) in pages.iter().zip(&ids) {
+        let mut written = pdf.page(*page);
+        written
+            .parent(tree)
+            .media_box(Rect::new(0.0, 0.0, points(*width), points(*height)))
+            .contents(*contents);
+        written.resources().fonts().pair(Name(b"F1"), font);
+        written.finish();
+        pdf.stream(*contents, &draw(drawing));
+    }
+    pdf.finish()
+}
+
+fn follow(content: &mut Content, path: &[Point2]) {
+    for (i, at) in path.iter().enumerate() {
+        let (x, y) = (points(at.x), points(at.y));
+        if i == 0 {
+            content.move_to(x, y);
+        } else {
+            content.line_to(x, y);
+        }
+    }
+}
+
+fn draw(drawing: &Drawing) -> Vec<u8> {
+    let mut content = Content::new();
+    content.set_line_cap(LineCapStyle::RoundCap);
+    content.set_line_join(LineJoinStyle::RoundJoin);
+    for item in &drawing.items {
+        match item {
+            Item::Line {
+                points: path,
+                closed,
+                width,
+                color: Color { r, g, b, .. },
+                dashed,
+            } => {
+                content.set_stroke_rgb(*r, *g, *b);
+                content.set_line_width(points(*width));
+                let dashes: &[f32] = if *dashed { &[6.0, 3.0] } else { &[] };
+                content.set_dash_pattern(dashes.iter().copied(), 0.0);
+                follow(&mut content, path);
+                if *closed {
+                    content.close_path();
+                }
+                content.stroke();
+            }
+            Item::Fill {
+                loops,
+                color: Color { r, g, b, .. },
+            } => {
+                content.set_fill_rgb(*r, *g, *b);
+                for path in loops {
+                    follow(&mut content, path);
+                    content.close_path();
+                }
+                content.fill_even_odd();
+            }
+            Item::Text {
+                at,
+                angle,
+                height,
+                text,
+                color: Color { r, g, b, .. },
+                align,
+            } => {
+                let back = match align {
+                    Align::Left => 0.0,
+                    Align::Centre => width_of(text, *height) / 2.0,
+                    Align::Right => width_of(text, *height),
+                };
+                let (sin, cos) = angle.sin_cos();
+                // From the middle of the capitals to where the text starts.
+                let x = at.x - back * cos + height / 2.0 * sin;
+                let y = at.y - back * sin - height / 2.0 * cos;
+                content.begin_text();
+                content.set_fill_rgb(*r, *g, *b);
+                content.set_font(Name(b"F1"), points(height / CAPITALS));
+                let (sin, cos) = (sin as f32, cos as f32);
+                content.set_text_matrix([cos, sin, -sin, cos, points(x), points(y)]);
+                content.show(Str(&encode(text)));
+                content.end_text();
+            }
+        }
+    }
+    content.finish().to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drawing::p;
+
+    #[test]
+    fn pages_have_their_size_and_contents() {
+        let mut drawing = Drawing::default();
+        let black = Color::BLACK;
+        drawing.line(vec![p(0.0, 0.0), p(25.4, 0.0)], 0.5, black);
+        drawing.text(p(10.0, 10.0), 2.5, "12.5 m² (total)", black, Align::Centre);
+        let bytes = write(
+            "Test",
+            &[((841.0, 594.0), drawing.clone()), ((420.0, 297.0), drawing)],
+        );
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.starts_with("%PDF-1."));
+        assert_eq!(text.matches("/Type /Page\n").count(), 2);
+        assert!(text.contains("2383.937"), "A1 is 841 mm wide");
+        assert!(text.contains("72 0 l"), "an inch is 72 points");
+        // Written as numbers, because of the superscript: "m²".
+        assert!(text.contains("6DB2"), "{text}");
+    }
+
+    #[test]
+    fn text_is_measured() {
+        assert_eq!(width_of("", 2.5), 0.0);
+        assert!((width_of("MM", 0.718) - 1.666).abs() < 1e-9);
+        assert_eq!(encode("£5 – ✓"), [163, b'5', b' ', 150, b' ', b'?']);
+    }
+}

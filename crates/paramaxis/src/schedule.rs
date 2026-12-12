@@ -350,6 +350,62 @@ fn is_number(kind: DataType) -> bool {
         )
 }
 
+/// A column as it is headed, for printing.
+pub struct Heading {
+    pub heading: String,
+    pub is_number: bool,
+}
+
+pub fn columns(doc: &Document, schedule: &paramaxis_core::Schedule) -> Vec<Heading> {
+    let columns = doc.schedule_columns(schedule.category);
+    let fields = schedule.fields.iter().map(|field| {
+        let found = columns.iter().find(|(c, _, _)| *c == field.column);
+        let kind = found.map_or(DataType::Text, |(_, _, kind)| *kind);
+        Heading {
+            heading: match unit(kind) {
+                "" => field.heading.clone(),
+                unit => format!("{} ({unit})", field.heading),
+            },
+            is_number: is_number(kind),
+        }
+    });
+    fields.collect()
+}
+
+/// What each column says in a row.
+pub fn cells(
+    doc: &Document,
+    model: &BuildingModel,
+    schedule: &paramaxis_core::Schedule,
+    row: &ScheduleRow,
+) -> Vec<String> {
+    match row {
+        ScheduleRow::Elements(ids) => {
+            let fields = schedule.fields.iter().map(|f| {
+                let value = doc.schedule_value(ids, f.column, f.total, model);
+                match &value {
+                    None if ids.len() > 1 => "varies".into(),
+                    value => in_cell(doc, value.as_ref()),
+                }
+            });
+            fields.collect()
+        }
+        ScheduleRow::Footer {
+            title,
+            count,
+            totals,
+        } => {
+            let mut title = Some(format!("{title}: {count}"));
+            let cells = totals.iter().map(|total| match total {
+                Some(v) => number_in_cell(v),
+                None => title.take().unwrap_or_default(),
+            });
+            cells.collect()
+        }
+        ScheduleRow::Header(title) => vec![title.clone()],
+    }
+}
+
 /// A value without its unit, which the heading gives.
 fn in_cell(doc: &Document, value: Option<&Value>) -> String {
     match value {

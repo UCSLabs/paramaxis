@@ -209,7 +209,7 @@ fn compare(a: &Value, b: &Value) -> Ordering {
 }
 
 /// Compares text so that 2 comes before 10, ignoring case.
-fn natural(a: &str, b: &str) -> Ordering {
+pub(crate) fn natural(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
     let digits = |chars: &mut std::iter::Peekable<std::str::Chars<'_>>| {
         let mut found = String::new();

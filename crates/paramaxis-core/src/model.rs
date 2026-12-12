@@ -388,6 +388,8 @@ pub(crate) enum Record {
     AreaScheme(String),
     Template(crate::ViewTemplate),
     Filter(crate::ViewFilter),
+    Sheet(crate::Sheet),
+    Project(crate::ProjectInfo),
 }
 
 impl Record {

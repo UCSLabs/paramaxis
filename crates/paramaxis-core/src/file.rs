@@ -22,9 +22,9 @@ use crate::{
 /// sections, 5 sloping roofs and walls attached to them, 6 rooms, 7
 /// schedules, 8 plain wall openings and more designs of door and window, and 9
 /// shafts and ceiling plans, 10 curved walls and edges, 11 area plans and
-/// colour fills, 12 dimensions, tags and text, and 13 view templates and
-/// filters. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 13;
+/// colour fills, 12 dimensions, tags and text, 13 view templates and
+/// filters, and 14 sheets. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 14;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -387,6 +387,11 @@ impl Document {
                     s.check(self)?;
                     unique("schedule".into(), &s.name)?;
                 }
+                Record::Sheet(sheet) => {
+                    sheet.check(self)?;
+                    unique("sheet".into(), &sheet.number)?;
+                }
+                Record::Project(_) => {}
                 Record::Template(template) => {
                     template.settings.check(self)?;
                     unique("view template".into(), &template.name)?;
