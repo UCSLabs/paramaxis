@@ -16,7 +16,7 @@ mod wall_tool;
 pub use datum::{LevelTool, LineKind, LineTool, round_elevation};
 pub use elevation::{CutFace, Facing, Plane, cut_faces, depths, extent};
 pub use modify::{ModifySettings, ModifyTool, Op, Outcome};
-pub use opening_tool::{OpeningSettings, OpeningTool};
+pub use opening_tool::{HoleSettings, HoleTool, OpeningSettings, OpeningTool};
 pub use plan::{
     CUT_HEIGHT, PlanLine, PlanOpening, PlanSlab, PlanWall, elements_in, lines_on, pick_all,
     slabs_on, walls_on,

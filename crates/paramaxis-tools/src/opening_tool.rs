@@ -1,7 +1,8 @@
 //! The door and window tools.
 
 use paramaxis_core::{
-    BuiltIn, Category, Document, ElementId, OpeningPlacement, Point2, Result, Value, WallShape,
+    BuiltIn, Category, Document, ElementId, OpeningPlacement, Point2, Result, Transaction, Value,
+    WallShape,
 };
 
 use crate::geometry::{direction, vec};
@@ -153,4 +154,196 @@ impl OpeningTool {
         doc.transact(name, |t| t.place_opening(&placement))
             .map(Some)
     }
+}
+
+/// Cuts plain rectangular openings, with a click at each side.
+#[derive(Debug)]
+pub struct HoleTool {
+    pub settings: HoleSettings,
+    /// The wall, and how far along it the first side is.
+    from: Option<(ElementId, f64)>,
+    to: f64,
+    typed: String,
+    preview: Option<WallShape>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HoleSettings {
+    /// Height above the level.
+    pub sill: f64,
+    pub height: f64,
+}
+
+impl Default for HoleSettings {
+    fn default() -> Self {
+        Self {
+            sill: 0.0,
+            height: 2100.0,
+        }
+    }
+}
+
+/// A plain opening about to be made.
+struct Hole {
+    host: ElementId,
+    along: f64,
+    width: f64,
+}
+
+impl HoleTool {
+    pub fn new(settings: HoleSettings) -> Self {
+        Self {
+            settings,
+            from: None,
+            to: 0.0,
+            typed: String::new(),
+            preview: None,
+        }
+    }
+
+    pub fn prompt(&self) -> &'static str {
+        match self.from {
+            None => "Click a wall at one side of the opening.",
+            Some(_) => "Click the other side, or type a width.",
+        }
+    }
+
+    pub fn typed(&self) -> &str {
+        &self.typed
+    }
+
+    /// The wall as it would be, with the new opening last.
+    pub fn preview(&self) -> Option<&WallShape> {
+        self.preview.as_ref()
+    }
+
+    pub fn is_drawing(&self) -> bool {
+        self.from.is_some()
+    }
+
+    pub fn pointer(
+        &mut self,
+        doc: &mut Document,
+        level: ElementId,
+        walls: &[PlanWall],
+        pointer: Pointer,
+    ) {
+        if let Some((host, _)) = self.from
+            && let Some(wall) = walls.iter().find(|w| w.id == host)
+        {
+            self.to = place_along(wall, pointer);
+        }
+        self.refresh(doc, level);
+    }
+
+    /// Brings the preview up to date with what has been clicked and typed.
+    pub fn refresh(&mut self, doc: &mut Document, level: ElementId) {
+        self.preview = None;
+        if let Some(hole) = self.hole(doc) {
+            let mut t = doc.begin("Preview");
+            if cut(&mut t, level, &hole, self.settings).is_ok() {
+                self.preview = t.wall_shape(hole.host).ok();
+            }
+        }
+    }
+
+    fn hole(&self, doc: &Document) -> Option<Hole> {
+        let (host, from) = self.from?;
+        let length = doc.wall_geometry(host).ok()?.location_line.length();
+        let mut to = self.to;
+        if let Some(width) = crate::wall_tool::parse_length(&self.typed) {
+            to = if to < from {
+                from - width
+            } else {
+                from + width
+            };
+        }
+        let to = to.clamp(0.0, length);
+        Some(Hole {
+            host,
+            along: (from + to) / 2.0,
+            width: (to - from).abs(),
+        })
+    }
+
+    /// Returns the new opening once both sides are set.
+    pub fn click(
+        &mut self,
+        doc: &mut Document,
+        level: ElementId,
+        walls: &[PlanWall],
+        pointer: Pointer,
+    ) -> Result<Option<ElementId>> {
+        if self.from.is_none() {
+            let host = pick_wall(walls, pointer.at, pointer.reach * 1.5);
+            if let Some(wall) = walls.iter().find(|w| Some(w.id) == host) {
+                self.to = place_along(wall, pointer);
+                self.from = Some((wall.id, self.to));
+            }
+            return Ok(None);
+        }
+        self.pointer(doc, level, walls, pointer);
+        self.place(doc, level)
+    }
+
+    fn place(&mut self, doc: &mut Document, level: ElementId) -> Result<Option<ElementId>> {
+        let Some(hole) = self.hole(doc).filter(|h| h.width >= 1.0) else {
+            return Ok(None);
+        };
+        let settings = self.settings;
+        let made = doc.transact("Wall Opening", |t| cut(t, level, &hole, settings))?;
+        self.escape();
+        Ok(Some(made))
+    }
+
+    pub fn enter(&mut self, doc: &mut Document, level: ElementId) -> Result<Option<ElementId>> {
+        if self.typed.is_empty() {
+            return Ok(None);
+        }
+        self.place(doc, level)
+    }
+
+    pub fn type_char(&mut self, c: char) -> bool {
+        let unit = c == 'm' && !self.typed.is_empty();
+        let used = self.from.is_some() && (c.is_ascii_digit() || c == '.' || unit);
+        if used {
+            self.typed.push(c);
+        }
+        used
+    }
+
+    pub fn backspace(&mut self) {
+        self.typed.pop();
+    }
+
+    /// Forgets the first side. Returns false if there was none.
+    pub fn escape(&mut self) -> bool {
+        self.typed.clear();
+        self.preview = None;
+        self.from.take().is_some()
+    }
+}
+
+fn cut(
+    t: &mut Transaction<'_>,
+    level: ElementId,
+    hole: &Hole,
+    settings: HoleSettings,
+) -> Result<ElementId> {
+    let size = [hole.width, settings.height];
+    t.create_wall_opening(hole.host, level, hole.along, settings.sill, size)
+}
+
+/// How far along a wall the pointer is, a round distance from the nearer end.
+fn place_along(wall: &PlanWall, pointer: Pointer) -> f64 {
+    let length = wall.location_line.length();
+    let at = wall.location_line.distance_along(pointer.at);
+    let step = length_increment(pointer.reach);
+    let round = |v: f64| (v / step).round() * step;
+    let along = if at < length / 2.0 {
+        round(at)
+    } else {
+        length - round(length - at)
+    };
+    along.clamp(0.0, length)
 }

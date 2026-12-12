@@ -7,8 +7,8 @@ use std::sync::Arc;
 use crate::formula::Formula;
 use crate::geometry::MIN_SIZE;
 use crate::model::{
-    Family, FamilyType, GlobalParameter, Grid, Instance, Level, Opening, OpeningSize, Record, Room,
-    Section, Separator, Shape, Slab, Style, Values,
+    Design, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Opening, OpeningSize,
+    Record, Room, Section, Separator, Shape, Slab, Style, Values,
 };
 use crate::parameter::{Binding, UserParameter};
 use crate::roof::roof_faces;
@@ -92,6 +92,7 @@ impl Document {
                 name: name.into(),
                 category,
                 kind: FamilyKind::System,
+                design: None,
             })
         };
         let system_type = |family, name: &str, structure| {
@@ -142,12 +143,14 @@ impl Document {
             (Category::Sections, "Section"),
             (Category::Rooms, "Room"),
             (Category::RoomSeparation, "Room Separator"),
+            (Category::WallOpenings, "Rectangular Opening"),
         ] {
             if self.system_family(category).is_none() {
                 let family = self.seed(Record::Family(Family {
                     name: name.into(),
                     category,
                     kind: FamilyKind::System,
+                    design: None,
                 }));
                 self.seed(Record::Type(FamilyType {
                     family,
@@ -175,6 +178,7 @@ impl Document {
                 name: family.into(),
                 category,
                 kind: FamilyKind::System,
+                design: None,
             }));
             let structure = WallStructure::single(thickness).expect("a valid default slab");
             self.seed(Record::Type(FamilyType {
@@ -406,6 +410,20 @@ impl Document {
     pub(crate) fn opening_size(&self, type_id: ElementId) -> Result<OpeningSize> {
         let size = self.type_record(type_id)?.size;
         size.ok_or_else(|| wrong_kind(type_id, "door or window type"))
+    }
+
+    /// Size of a door, window or plain opening.
+    pub(crate) fn size_of(&self, id: ElementId) -> Result<OpeningSize> {
+        match self.opening(id)?.size {
+            Some(size) => Ok(size),
+            None => self.opening_size(self.type_of(id)?),
+        }
+    }
+
+    /// What a door or window family looks like. `None` for anything else.
+    pub fn design_of(&self, family: ElementId) -> Option<Design> {
+        let family = self.family_record(family).ok()?;
+        family.design.or_else(|| Design::usual(family.category))
     }
 
     pub(crate) fn user_parameter(&self, id: ElementId) -> Result<&UserParameter> {
@@ -1011,6 +1029,15 @@ impl Document {
                 Comments,
             ],
             Category::Doors | Category::Windows => &[Level, SillHeight, HeadHeight, Mark, Comments],
+            Category::WallOpenings => &[
+                Level,
+                SillHeight,
+                HeadHeight,
+                OpeningWidth,
+                OpeningHeight,
+                Mark,
+                Comments,
+            ],
             Category::Floors | Category::Roofs | Category::Ceilings => {
                 &[Level, HeightOffset, Perimeter, Area, Volume, Mark, Comments]
             }
@@ -1057,7 +1084,10 @@ impl Document {
                 Shape::Separator(_) => Self::instance_built_ins(Category::RoomSeparation),
                 Shape::Room(_) => Self::instance_built_ins(Category::Rooms),
                 Shape::Wall(_) => Self::instance_built_ins(Category::Walls),
-                Shape::Opening(_) => Self::instance_built_ins(Category::Doors),
+                Shape::Opening(Opening { size: None, .. }) => {
+                    Self::instance_built_ins(Category::Doors)
+                }
+                Shape::Opening(_) => Self::instance_built_ins(Category::WallOpenings),
                 Shape::Slab(_) => Self::instance_built_ins(Category::Floors),
                 Shape::Component(_) => Self::instance_built_ins(Category::GenericModels),
             },
@@ -1124,9 +1154,11 @@ impl Document {
             B::Perimeter => Value::Length(derived.slab(target)?.perimeter()),
             B::Area if self.slab(target).is_ok() => Value::Area(derived.slab(target)?.area()),
             B::Volume if self.slab(target).is_ok() => Value::Volume(derived.slab(target)?.volume()),
+            B::OpeningWidth => Value::Length(self.size_of(target)?.width),
+            B::OpeningHeight => Value::Length(self.size_of(target)?.height),
             B::SillHeight => Value::Length(self.opening(target)?.sill),
             B::HeadHeight => {
-                let size = self.opening_size(self.type_of(target)?)?;
+                let size = self.size_of(target)?;
                 Value::Length(self.opening(target)?.sill + size.height)
             }
             B::Elevation => Value::Length(self.level(target)?.elevation),
@@ -1363,7 +1395,7 @@ impl Document {
     /// partly between its top and bottom.
     fn opening_fits(&self, id: ElementId) -> Result<bool> {
         let opening = self.opening(id)?;
-        let size = self.opening_size(self.type_of(id)?)?;
+        let size = self.size_of(id)?;
         let wall = self.wall_geometry(opening.host)?;
         let half = size.width / 2.0;
         let bottom = self.elevation(id)?;

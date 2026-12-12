@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use glam::DVec2;
 use paramaxis_core::{
-    Category, Document, ElementId, Line2, Point2, Result, SlabShape, WallOpening, WallShape,
+    Category, Design, Document, ElementId, Line2, Point2, Result, SlabShape, WallOpening, WallShape,
 };
 
 use crate::geometry::{nearest_on, point, vec};
@@ -17,6 +17,7 @@ pub const CUT_HEIGHT: f64 = 1200.0;
 pub struct PlanOpening {
     pub id: ElementId,
     pub category: Category,
+    pub design: Option<Design>,
     /// Across the wall at its near end, then at its far end: each exterior first.
     pub ends: [[Point2; 2]; 2],
     /// Whether the cut plane passes through it.
@@ -31,6 +32,7 @@ impl PlanOpening {
         Self {
             id: o.id,
             category: o.category,
+            design: o.design,
             ends: [shape.across(o.from), shape.across(o.to)],
             is_cut: o.bottom <= cut && cut < o.top,
             opens_out: o.opens_out,
@@ -43,15 +45,25 @@ impl PlanOpening {
         [near[0], far[0], far[1], near[1]]
     }
 
-    /// A door's hinge, the tip of its open leaf, and where the leaf closes to.
-    pub fn swing(&self) -> [Point2; 3] {
+    /// For each leaf of a door that swings: its hinge, its tip when open, and
+    /// where the tip closes to.
+    pub fn swings(&self) -> Vec<[Point2; 3]> {
         let side = usize::from(!self.opens_out);
-        let (hinged, free) = if self.hinge_far { (1, 0) } else { (0, 1) };
-        let hinge = vec(self.ends[hinged][side]);
-        let shut = vec(self.ends[free][side]);
-        let outwards = (hinge - vec(self.ends[hinged][1 - side])).normalize_or_zero();
-        let tip = hinge + outwards * hinge.distance(shut);
-        [hinge, tip, shut].map(point)
+        let ends = [vec(self.ends[0][side]), vec(self.ends[1][side])];
+        let outwards = (ends[0] - vec(self.ends[0][1 - side])).normalize_or_zero();
+        let leaf = |hinge: DVec2, shut: DVec2| {
+            let tip = hinge + outwards * hinge.distance(shut);
+            [hinge, tip, shut].map(point)
+        };
+        match self.design {
+            Some(Design::SingleDoor) if self.hinge_far => vec![leaf(ends[1], ends[0])],
+            Some(Design::SingleDoor) => vec![leaf(ends[0], ends[1])],
+            Some(Design::DoubleDoor) => {
+                let middle = (ends[0] + ends[1]) / 2.0;
+                vec![leaf(ends[0], middle), leaf(ends[1], middle)]
+            }
+            _ => vec![],
+        }
     }
 }
 

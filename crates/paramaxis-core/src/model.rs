@@ -44,6 +44,52 @@ pub(crate) struct Family {
     pub name: String,
     pub category: Category,
     pub kind: FamilyKind,
+    /// What a door or window family looks like. Older files do not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design: Option<Design>,
+}
+
+/// What fills an opening in a wall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Design {
+    SingleDoor,
+    DoubleDoor,
+    SlidingDoor,
+    /// A frame with nothing in it.
+    Doorway,
+    FixedWindow,
+    CasementWindow,
+    SlidingWindow,
+}
+
+impl Design {
+    pub const ALL: [Self; 7] = [
+        Self::SingleDoor,
+        Self::DoubleDoor,
+        Self::SlidingDoor,
+        Self::Doorway,
+        Self::FixedWindow,
+        Self::CasementWindow,
+        Self::SlidingWindow,
+    ];
+
+    pub fn category(self) -> Category {
+        match self {
+            Self::SingleDoor | Self::DoubleDoor | Self::SlidingDoor | Self::Doorway => {
+                Category::Doors
+            }
+            Self::FixedWindow | Self::CasementWindow | Self::SlidingWindow => Category::Windows,
+        }
+    }
+
+    /// What a family that does not say is taken to be.
+    pub(crate) fn usual(category: Category) -> Option<Self> {
+        match category {
+            Category::Doors => Some(Self::SingleDoor),
+            Category::Windows => Some(Self::FixedWindow),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -176,6 +222,10 @@ pub(crate) struct Opening {
     pub opens_out: bool,
     /// Its hinge is at the end further from the start of the host.
     pub hinge_far: bool,
+    /// Present exactly on plain openings. Doors and windows get theirs from
+    /// their type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<OpeningSize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

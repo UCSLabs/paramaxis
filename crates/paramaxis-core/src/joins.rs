@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::wall::WallGeometry;
-use crate::{Category, Document, ElementId, Enclosure, Line2, Point2, Result, SlabShape};
+use crate::{Category, Design, Document, ElementId, Enclosure, Line2, Point2, Result, SlabShape};
 
 /// How close two points must be to count as the same.
 const TOLERANCE: f64 = 1.0;
@@ -22,6 +22,8 @@ const CELL: f64 = 5_000.0;
 pub struct WallOpening {
     pub id: ElementId,
     pub category: Category,
+    /// What is in it, if anything.
+    pub design: Option<Design>,
     /// Where it starts and ends, along the wall's location line from its start.
     pub from: f64,
     pub to: f64,
@@ -985,11 +987,12 @@ impl Document {
     /// A door or window with the wall it is in.
     fn wall_opening(&self, id: ElementId) -> Option<(ElementId, WallOpening)> {
         let o = self.opening(id).ok()?;
-        let size = self.opening_size(self.type_of(id).ok()?).ok()?;
+        let size = self.size_of(id).ok()?;
         let bottom = self.elevation(id).ok()?;
         let opening = WallOpening {
             id,
             category: self.category(id).ok()?,
+            design: self.design_of(self.family_of(id).ok()?),
             from: o.along - size.width / 2.0,
             to: o.along + size.width / 2.0,
             bottom,

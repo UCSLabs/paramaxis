@@ -110,7 +110,7 @@ fn doors_open_towards_the_pointer() {
         let walls = p.shown();
         let door = walls[0].openings[0];
         assert_eq!(door.opens_out, up);
-        let [hinge, tip, shut] = door.swing();
+        let [hinge, tip, shut] = door.swings()[0];
         let face = if up { 100.0 } else { -100.0 };
         assert_eq!(
             (hinge, shut),
@@ -120,7 +120,7 @@ fn doors_open_towards_the_pointer() {
         p.tool.flip();
         p.click(3500.0, y);
         assert_eq!(
-            p.shown()[0].openings[1].swing()[0],
+            p.shown()[0].openings[1].swings()[0][0],
             Point2::new(4000.0, face)
         );
     }

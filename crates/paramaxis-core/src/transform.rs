@@ -346,10 +346,10 @@ impl Transaction<'_> {
         let cut = line.distance_along(at);
         let mut beyond = vec![];
         for (id, o) in self.openings().filter(|(_, o)| o.host == wall) {
-            let half = self.opening_size(self.type_of(id)?)?.width / 2.0;
+            let half = self.size_of(id)?.width / 2.0;
             if (o.along - cut).abs() < half {
                 return Err(Error::InvalidValue(
-                    "a wall cannot be split through a door or window".into(),
+                    "a wall cannot be split through an opening".into(),
                 ));
             }
             if o.along > cut {

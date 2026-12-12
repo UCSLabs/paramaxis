@@ -8,7 +8,7 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill, FillPortion};
 use paramaxis_core::{BuiltIn, Category, DataType, Document, ElementId, LocationLine, Value};
-use paramaxis_tools::{Direction, OpeningSettings, Shape, WallSettings};
+use paramaxis_tools::{Direction, HoleSettings, OpeningSettings, Shape, WallSettings};
 
 use crate::properties::{self, Choice};
 
@@ -265,12 +265,16 @@ pub enum OpeningMessage {
     Type(ElementId),
     Sill(String),
     Submitted,
+    /// Loads the standard families that the project lacks.
+    LoadFamilies,
 }
 
 pub fn update_opening(settings: &mut OpeningSettings, texts: &mut Texts, message: OpeningMessage) {
     match message {
         OpeningMessage::Type(id) => settings.type_id = id,
         OpeningMessage::Submitted => texts.clear(),
+        // Done by the app, as it changes the document.
+        OpeningMessage::LoadFamilies => {}
         OpeningMessage::Sill(typed) => {
             settings.sill = length_of(&typed).unwrap_or(settings.sill);
             texts.insert(Field::Sill, typed);
@@ -284,6 +288,7 @@ pub fn opening_palette<'a>(
     category: Category,
     settings: &OpeningSettings,
     texts: &Texts,
+    can_load: bool,
 ) -> Element<'a, OpeningMessage> {
     let name = |id| doc.name(id).unwrap_or_default();
     let choice = |id| Choice {
@@ -311,6 +316,59 @@ pub fn opening_palette<'a>(
         ]
         .spacing(6)
         .align_y(Center),
+    ]
+    .push(can_load.then(|| {
+        button(text("Load more designs").size(TEXT_SIZE))
+            .padding([3, 8])
+            .style(button::subtle)
+            .on_press(OpeningMessage::LoadFamilies)
+    }))
+    .spacing(4)
+    .padding(8)
+    .into()
+}
+
+#[derive(Debug, Clone)]
+pub enum HoleMessage {
+    Typed(Field, String),
+    Submitted,
+}
+
+pub fn update_hole(settings: &mut HoleSettings, texts: &mut Texts, message: HoleMessage) {
+    match message {
+        HoleMessage::Submitted => texts.clear(),
+        HoleMessage::Typed(field, typed) => {
+            match (field, length_of(&typed)) {
+                (Field::Sill, Some(v)) => settings.sill = v,
+                (Field::Height, Some(v)) if v > 0.0 => settings.height = v,
+                _ => {}
+            }
+            texts.insert(field, typed);
+        }
+    }
+}
+
+/// The Properties palette while cutting plain openings.
+pub fn hole_palette<'a>(settings: &HoleSettings, texts: &Texts) -> Element<'a, HoleMessage> {
+    let field = |name: &'a str, field, value| {
+        let input = length(field, value, texts)
+            .on_input(move |typed| HoleMessage::Typed(field, typed))
+            .on_submit(HoleMessage::Submitted);
+        row![
+            text(name).size(TEXT_SIZE).width(FillPortion(5)),
+            container(input).width(FillPortion(6)),
+        ]
+        .spacing(6)
+        .align_y(Center)
+    };
+    column![
+        text("New Wall Openings").size(13).style(text::primary),
+        field(BuiltIn::SillHeight.name(), Field::Sill, settings.sill),
+        field(
+            BuiltIn::OpeningHeight.name(),
+            Field::Height,
+            settings.height
+        ),
     ]
     .spacing(4)
     .padding(8)

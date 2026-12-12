@@ -44,7 +44,7 @@ macro_rules! categories {
 
             /// Whether elements of this category are set into walls.
             pub fn is_hosted(self) -> bool {
-                matches!(self, Self::Doors | Self::Windows)
+                matches!(self, Self::Doors | Self::Windows | Self::WallOpenings)
             }
 
             /// Whether elements of this category have a boundary and a thickness.
@@ -68,6 +68,7 @@ categories! {
     Ceilings, "Ceilings", Model, true, true, ["Common Edges", "Hidden Lines"];
     Doors, "Doors", Model, false, true, ["Frame/Mullion", "Glass", "Opening", "Panel"];
     Windows, "Windows", Model, false, true, ["Frame/Mullion", "Glass", "Opening", "Sill/Head"];
+    WallOpenings, "Wall Openings", Model, true, true, [];
     Columns, "Columns", Model, false, true, ["Hidden Lines"];
     Furniture, "Furniture", Model, false, false, ["Hidden Lines"];
     Rooms, "Rooms", Model, true, false, ["Interior Fill"];

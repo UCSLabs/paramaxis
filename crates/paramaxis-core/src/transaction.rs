@@ -11,8 +11,8 @@ use std::sync::Arc;
 use crate::document::{Change, Step, not_applicable, wrong_kind};
 use crate::formula::{Formula, Symbol, is_referable};
 use crate::model::{
-    Component, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Opening, OpeningSize,
-    Record, Room, Section, Separator, Shape, Slab, Style, Values,
+    Component, Design, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Opening,
+    OpeningSize, Record, Room, Section, Separator, Shape, Slab, Style, Values,
 };
 use crate::parameter::{Binding, UserParameter};
 use crate::wall::Wall;
@@ -191,6 +191,15 @@ impl<'a> Transaction<'a> {
         self.add_family(name, category, FamilyKind::Loadable)
     }
 
+    /// Adds a door or window family that looks a certain way.
+    pub fn load_design(&mut self, name: &str, design: Design) -> Result<ElementId> {
+        let id = self.load_family(name, design.category())?;
+        let mut family = self.family_record(id)?.clone();
+        family.design = Some(design);
+        self.write(id, Some(Record::Family(family)));
+        Ok(id)
+    }
+
     /// Creates a one-off family inside the project. Returns the family and its only type.
     pub fn create_in_place_family(
         &mut self,
@@ -222,6 +231,7 @@ impl<'a> Transaction<'a> {
             name: name.into(),
             category,
             kind,
+            design: None,
         })))
     }
 
@@ -538,9 +548,38 @@ impl<'a> Transaction<'a> {
                 sill: p.sill,
                 opens_out: p.opens_out,
                 hinge_far: p.hinge_far,
+                size: None,
             }),
             values: Values::new(),
         })))
+    }
+
+    /// Cuts a plain rectangular opening in a wall. `along` is how far its
+    /// middle is from the start of the wall, and `sill` its height above the level.
+    pub fn create_wall_opening(
+        &mut self,
+        host: ElementId,
+        level: ElementId,
+        along: f64,
+        sill: f64,
+        [width, height]: [f64; 2],
+    ) -> Result<ElementId> {
+        self.wall(host)?;
+        self.level(level)?;
+        check_finite(along, "position")?;
+        check_finite(sill, "sill height")?;
+        check_size(width, "width")?;
+        check_size(height, "height")?;
+        let shape = Shape::Opening(Opening {
+            host,
+            level,
+            along,
+            sill,
+            opens_out: false,
+            hinge_far: false,
+            size: Some(OpeningSize { width, height }),
+        });
+        self.add_to(Category::WallOpenings, shape)
     }
 
     /// Adds a floor, ceiling or roof. `offset` is the height above the
@@ -1050,9 +1089,18 @@ impl<'a> Transaction<'a> {
                 self.update_opening(target, |o| o.level = level)
             }
             (B::Level, _) => Err(Error::InvalidValue("this needs a level".into())),
+            (B::OpeningWidth | B::OpeningHeight, Value::Length(v)) => {
+                let mut size = self.size_of(target)?;
+                check_size(v, &b.name().to_lowercase())?;
+                match b {
+                    B::OpeningWidth => size.width = v,
+                    _ => size.height = v,
+                }
+                self.update_opening(target, |o| o.size = Some(size))
+            }
             (B::SillHeight, Value::Length(v)) => self.update_opening(target, |o| o.sill = v),
             (B::HeadHeight, Value::Length(v)) => {
-                let height = self.opening_size(self.type_of(target)?)?.height;
+                let height = self.size_of(target)?.height;
                 self.update_opening(target, |o| o.sill = v - height)
             }
             (B::Width | B::Thickness, Value::Length(v))
@@ -1073,12 +1121,7 @@ impl<'a> Transaction<'a> {
             }
             (B::Width | B::Height, Value::Length(v)) => {
                 let mut size = self.opening_size(target)?;
-                if v < crate::geometry::MIN_SIZE {
-                    return Err(Error::InvalidValue(format!(
-                        "{} must be positive",
-                        b.name().to_lowercase()
-                    )));
-                }
+                check_size(v, &b.name().to_lowercase())?;
                 match b {
                     B::Width => size.width = v,
                     _ => size.height = v,
@@ -1151,6 +1194,13 @@ fn new_type(family: ElementId, name: &str, structure: Option<WallStructure>) -> 
         size: None,
         values: Values::new(),
     })
+}
+
+fn check_size(v: f64, what: &str) -> Result<()> {
+    if v.is_finite() && v >= crate::geometry::MIN_SIZE {
+        return Ok(());
+    }
+    Err(Error::InvalidValue(format!("{what} must be positive")))
 }
 
 /// Doors and windows have a size from the start, since they cannot be placed without one.

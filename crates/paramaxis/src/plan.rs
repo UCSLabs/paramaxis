@@ -8,11 +8,12 @@ use iced::{
     mouse,
 };
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, Enclosure, Line2, Point2, RoomShape, RoomSpace,
+    BuildingModel, Category, Design, Document, ElementId, Enclosure, Line2, Point2, RoomShape,
+    RoomSpace, WallShape,
 };
 use paramaxis_tools::{
-    LineKind, LineTool, ModifyTool, OpeningTool, PlanLine, PlanOpening, PlanSlab, PlanWall,
-    Pointer, Sketch, Snap, SnapKind, WallTool, lines_on, pick_all, slabs_on, walls_on,
+    HoleTool, LineKind, LineTool, ModifyTool, OpeningTool, PlanLine, PlanOpening, PlanSlab,
+    PlanWall, Pointer, Sketch, Snap, SnapKind, WallTool, lines_on, pick_all, slabs_on, walls_on,
 };
 
 use crate::menu::Drag;
@@ -473,6 +474,7 @@ impl canvas::Program<Message> for Canvas<'_> {
             Some(Tool::Wall(tool)) => draw_wall_tool(&mut overlay, tool, view),
             Some(Tool::Modify(tool)) => draw_modify(&mut overlay, tool, view),
             Some(Tool::Opening(tool)) => draw_opening_tool(&mut overlay, tool, view),
+            Some(Tool::Hole(tool, _)) => draw_hole_tool(&mut overlay, tool, view),
             Some(Tool::Sketch(sketch)) => draw_sketch(&mut overlay, sketch, view),
             Some(Tool::Line(tool)) => draw_line_tool(&mut overlay, tool, view),
             Some(Tool::Level(_)) => {}
@@ -740,8 +742,8 @@ fn draw_opening(frame: &mut Frame, opening: &PlanOpening, view: Transform, ink: 
     let line = |a, b| Path::line(a, b);
     let [near, far] = opening.ends.map(|end| end.map(screen));
     let thin = stroke(ink, 1.0);
-    if opening.category == Category::Doors {
-        let [hinge, tip, shut] = opening.swing().map(screen);
+    for [hinge, tip, shut] in opening.swings() {
+        let [hinge, tip, shut] = [hinge, tip, shut].map(screen);
         frame.stroke(&line(hinge, tip), stroke(ink, 2.5));
         let swing = Path::new(|path| {
             path.move_to(tip);
@@ -753,21 +755,66 @@ fn draw_opening(frame: &mut Frame, opening: &PlanOpening, view: Transform, ink: 
             path.bezier_curve_to(pull(tip, shut), pull(shut, tip), shut);
         });
         frame.stroke(&swing, stroke(ink, 0.8));
-        // The threshold, so the opening reads as one even when shut off from the room.
-        frame.stroke(&line(near[0], far[0]), stroke(FAINT, 0.5));
-        frame.stroke(&line(near[1], far[1]), stroke(FAINT, 0.5));
-    } else {
-        frame.stroke(&line(near[0], far[0]), thin);
-        frame.stroke(&line(near[1], far[1]), thin);
-        frame.stroke(&line(mid(near[0], near[1]), mid(far[0], far[1])), thin);
+    }
+    // The edges, so that a door reads as one even when shut off from the room.
+    let edge = match opening.category {
+        Category::Windows => thin,
+        _ => stroke(FAINT, 0.5),
+    };
+    frame.stroke(&line(near[0], far[0]), edge);
+    frame.stroke(&line(near[1], far[1]), edge);
+    let along = |a: f32, b: f32, depth: f32| {
+        let at = |t: f32| {
+            let across = |end: [Point; 2]| end[0] + (end[1] - end[0]) * depth;
+            let (near, far) = (across(near), across(far));
+            near + (far - near) * t
+        };
+        line(at(a), at(b))
+    };
+    match opening.design {
+        Some(Design::FixedWindow | Design::CasementWindow) => {
+            frame.stroke(&along(0.0, 1.0, 0.5), thin);
+        }
+        Some(Design::SlidingDoor | Design::SlidingWindow) => {
+            frame.stroke(&along(0.0, 0.53, 0.4), thin);
+            frame.stroke(&along(0.47, 1.0, 0.6), thin);
+        }
+        _ => {}
     }
 }
 
 fn draw_opening_tool(frame: &mut Frame, tool: &OpeningTool, view: Transform) {
-    let size = frame.size();
     let Some(shape) = tool.preview() else {
         return;
     };
+    draw_new_opening(frame, shape, view);
+    for (at, gap) in tool.clearances().into_iter().flatten() {
+        let at = view.to_screen(at, frame.size());
+        let at = Point::new(at.x, at.y - 22.0);
+        label(frame, format!("{gap:.0}"), at, ACCENT);
+    }
+}
+
+fn draw_hole_tool(frame: &mut Frame, tool: &HoleTool, view: Transform) {
+    let Some(shape) = tool.preview() else {
+        return;
+    };
+    draw_new_opening(frame, shape, view);
+    if let Some(opening) = shape.openings().last() {
+        let width = opening.to - opening.from;
+        let middle = shape.geometry.location_line.at(opening.from + width / 2.0);
+        let at = view.to_screen(middle, frame.size());
+        let shown = match tool.typed() {
+            "" => format!("{width:.0}"),
+            typed => typed.into(),
+        };
+        label(frame, shown, Point::new(at.x, at.y - 22.0), ACCENT);
+    }
+}
+
+/// The last opening in a wall, shown as about to be made.
+fn draw_new_opening(frame: &mut Frame, shape: &WallShape, view: Transform) {
+    let size = frame.size();
     let Some(opening) = shape.openings().last() else {
         return;
     };
@@ -780,15 +827,6 @@ fn draw_opening_tool(frame: &mut Frame, tool: &OpeningTool, view: Transform) {
     frame.fill(&body, SHEET);
     frame.fill(&body, ACCENT.scale_alpha(0.2));
     draw_opening(frame, &shown, view, ACCENT);
-    for (at, gap) in tool.clearances().into_iter().flatten() {
-        let at = view.to_screen(at, size);
-        label(
-            frame,
-            format!("{gap:.0}"),
-            Point::new(at.x, at.y - 22.0),
-            ACCENT,
-        );
-    }
 }
 
 fn draw_wall_tool(frame: &mut Frame, tool: &WallTool, view: Transform) {

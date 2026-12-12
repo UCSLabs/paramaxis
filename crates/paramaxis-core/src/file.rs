@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Grid, Record, Section, Shape};
+use crate::model::{Grid, OpeningSize, Record, Section, Shape};
 use crate::parameter::Binding;
 use crate::transaction::{check_line, check_name, check_points, is_stored};
 use crate::{
@@ -19,9 +19,10 @@ use crate::{
 /// Raised whenever the layout of the file changes.
 ///
 /// 2 added doors and windows, 3 floors, roofs and ceilings, 4 grids and
-/// sections, 5 sloping roofs and walls attached to them, 6 rooms, and 7
-/// schedules. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 7;
+/// sections, 5 sloping roofs and walls attached to them, 6 rooms, 7
+/// schedules, and 8 plain wall openings and more designs of door and window.
+/// Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 8;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -144,6 +145,7 @@ impl Document {
             Category::Sections,
             Category::Rooms,
             Category::RoomSeparation,
+            Category::WallOpenings,
         ] {
             if self.types_of(only(category)?).is_empty() {
                 return bad("its built-in types are missing");
@@ -179,7 +181,8 @@ impl Document {
                         FamilyKind::Loadable => !f.category.is_system(),
                         FamilyKind::InPlace => self.types_of(id).len() == 1,
                     };
-                    if !fits {
+                    let suits = f.design.is_none_or(|d| d.category() == f.category);
+                    if !fits || !suits {
                         return bad(format!("family {:?} is of the wrong kind", f.name));
                     }
                     unique(format!("family {:?}", f.category), &f.name)?;
@@ -270,7 +273,12 @@ impl Document {
                         Shape::Opening(o) => {
                             self.wall(o.host)?;
                             self.level(o.level)?;
-                            kind.size.is_some()
+                            let usable = |v: f64| v.is_finite() && v > 0.0;
+                            let sized = |s: OpeningSize| usable(s.width) && usable(s.height);
+                            let plain = self.category(i.type_id)? == Category::WallOpenings;
+                            kind.size.is_some() != plain
+                                && o.size.is_some() == plain
+                                && o.size.is_none_or(sized)
                         }
                     };
                     if !fits {

@@ -175,6 +175,8 @@ built_ins! {
     Level, "Level", Element, Constraints, Instance;
     SillHeight, "Sill Height", Length, Constraints, Instance;
     HeadHeight, "Head Height", Length, Constraints, Instance;
+    OpeningWidth, "Width", Length, Dimensions, Instance;
+    OpeningHeight, "Height", Length, Dimensions, Instance;
     HeightOffset, "Height Offset From Level", Length, Constraints, Instance;
     FarClip, "Far Clip Offset", Length, Constraints, Instance;
     LimitOffset, "Limit Offset", Length, Constraints, Instance;

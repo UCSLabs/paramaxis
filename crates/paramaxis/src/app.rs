@@ -14,9 +14,9 @@ use paramaxis_core::{
     ParameterId, Result, Value,
 };
 use paramaxis_tools::{
-    Clicked, Facing, LevelTool, LineKind, LineTool, ModifySettings, ModifyTool, Op,
-    OpeningSettings, OpeningTool, Outcome, Pointer, Sketch, SketchSettings, SnapKind, SnapOverride,
-    WallSettings, WallTool, elements_in,
+    Clicked, Facing, HoleSettings, HoleTool, LevelTool, LineKind, LineTool, ModifySettings,
+    ModifyTool, Op, OpeningSettings, OpeningTool, Outcome, Pointer, Sketch, SketchSettings,
+    SnapKind, SnapOverride, WallSettings, WallTool, elements_in,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -46,6 +46,7 @@ pub enum Message {
     ToolOptions(tool_options::Message),
     ModifyOptions(tool::Message),
     OpeningOptions(tool_options::OpeningMessage),
+    HoleOptions(tool_options::HoleMessage),
     Sketch(sketch_options::Message),
     Properties(properties::Message),
     Schedule(ElementId, schedule::Message),
@@ -65,6 +66,8 @@ pub enum Command {
     Wall,
     /// Doors or windows.
     Opening(Category),
+    /// Plain openings in walls.
+    Hole,
     /// Sketches a floor, roof or ceiling.
     Slab(Category),
     /// Draws grids or sections in a plan.
@@ -103,6 +106,7 @@ impl Command {
     fn repeatable(self) -> Option<String> {
         Some(match self {
             Self::Wall => "Wall".into(),
+            Self::Hole => "Wall opening".into(),
             Self::Opening(Category::Doors) => "Door".into(),
             Self::Opening(_) => "Window".into(),
             Self::Slab(c) => c.name().trim_end_matches('s').into(),
@@ -188,6 +192,7 @@ pub struct App {
     common: Vec<Parameter>,
     modify_settings: HashMap<Op, ModifySettings>,
     opening_settings: HashMap<Category, OpeningSettings>,
+    hole_settings: HoleSettings,
     sketch_settings: HashMap<Category, SketchSettings>,
     /// The type being edited in place of the selection, and any new name typed for it.
     editing_type: Option<ElementId>,
@@ -262,6 +267,7 @@ impl App {
             common: vec![],
             modify_settings: HashMap::new(),
             opening_settings: HashMap::new(),
+            hole_settings: HoleSettings::default(),
             sketch_settings: HashMap::new(),
             editing_type: None,
             type_name: None,
@@ -347,6 +353,17 @@ impl App {
                 }
             }
             Message::Sketch(message) => self.update_sketch(message),
+            Message::HoleOptions(message) => {
+                if let Some(Tool::Hole(tool, _)) = &mut self.tool {
+                    tool_options::update_hole(&mut tool.settings, &mut self.texts, message);
+                }
+            }
+            Message::OpeningOptions(tool_options::OpeningMessage::LoadFamilies) => {
+                if let Some(Tool::Opening(tool)) = &self.tool {
+                    let category = tool.category;
+                    self.change("Load Families", |t| sample::load_families(t, category));
+                }
+            }
             Message::OpeningOptions(message) => {
                 if let Some(Tool::Opening(tool)) = &mut self.tool {
                     tool_options::update_opening(&mut tool.settings, &mut self.texts, message);
@@ -818,6 +835,13 @@ impl App {
                 self.tool = Some(Tool::Room(RoomTool::default()));
                 self.expect_plan();
             }
+            Command::Hole => {
+                self.run(Command::Select);
+                self.select(None);
+                let level = *self.doc.levels().first().expect("a project has a level");
+                self.tool = Some(Tool::Hole(HoleTool::new(self.hole_settings), level));
+                self.expect_plan();
+            }
             Command::AllRooms => self.add_all_rooms(),
             Command::Slab(category) => {
                 self.run(Command::Select);
@@ -836,7 +860,7 @@ impl App {
                 self.select(None);
                 if self.doc.types_in(category).is_empty() {
                     // As in a project from before there were any.
-                    self.change("Load Family", |t| sample::load_family(t, category));
+                    self.change("Load Family", |t| sample::load_families(t, category));
                 }
                 let types = self.doc.types_in(category);
                 let Some(&usual) = types.get(1).or(types.first()) else {
@@ -876,6 +900,7 @@ impl App {
                     // Left only by finishing or cancelling.
                     Some(Tool::Sketch(_)) => {}
                     Some(Tool::Line(_) | Tool::Level(_) | Tool::Room(_)) => {}
+                    Some(Tool::Hole(tool, _)) => self.hole_settings = tool.settings,
                     Some(Tool::Opening(tool)) => {
                         self.opening_settings.insert(tool.category, tool.settings);
                     }
@@ -1114,6 +1139,13 @@ impl App {
                 let settings = OpeningSettings { type_id, sill };
                 self.opening_settings.insert(category, settings);
                 self.run(Command::Opening(category));
+            }
+            Category::WallOpenings => {
+                self.hole_settings = HoleSettings {
+                    sill: length(BuiltIn::SillHeight),
+                    height: length(BuiltIn::OpeningHeight),
+                };
+                self.run(Command::Hole);
             }
             Category::Floors | Category::Roofs | Category::Ceilings => {
                 let settings = SketchSettings {
@@ -1734,6 +1766,11 @@ impl App {
                 placing(Category::Windows),
                 Some(Message::Run(Command::Opening(Category::Windows)))
             ),
+            tool(
+                "Opening",
+                matches!(self.tool, Some(Tool::Hole(..))),
+                Some(Message::Run(Command::Hole))
+            ),
         ]
         .push(sketch.is_none().then(|| {
             row(
@@ -1773,12 +1810,6 @@ impl App {
             ))
             .spacing(4)
         }))
-        .push(sketch.map(|_| rule::vertical(1)))
-        .push(sketch.map(|sketch| sketch_options::strip(sketch).map(Message::Sketch)))
-        .push(wall.map(|_| rule::vertical(1)))
-        .push(wall.map(|tool| {
-            tool_options::strip(&self.doc, &tool.settings, &self.texts).map(Message::ToolOptions)
-        }))
         .height(34)
         .align_y(Center)
         .padding(4)
@@ -1800,6 +1831,13 @@ impl App {
             .push(modify.map(|_| rule::vertical(1)))
             .push(modify.map(|tool| {
                 tool::strip(tool.op, &tool.settings, &self.texts).map(Message::ModifyOptions)
+            }))
+            .push(sketch.map(|_| rule::vertical(1)))
+            .push(sketch.map(|sketch| sketch_options::strip(sketch).map(Message::Sketch)))
+            .push(wall.map(|_| rule::vertical(1)))
+            .push(wall.map(|tool| {
+                tool_options::strip(&self.doc, &tool.settings, &self.texts)
+                    .map(Message::ToolOptions)
             }))
             .height(34)
             .align_y(Center)
@@ -1925,8 +1963,13 @@ impl App {
                     tool.category,
                     &tool.settings,
                     &self.texts,
+                    !sample::missing(&self.doc, tool.category).is_empty(),
                 )
                 .map(Message::OpeningOptions),
+                Some(Tool::Hole(tool, _)) => {
+                    tool_options::hole_palette(&tool.settings, &self.texts)
+                        .map(Message::HoleOptions)
+                }
                 _ if let Some(id) = self.editing_schedule => {
                     schedule_options::palette(&self.doc, id, &self.schedule_texts)
                         .map(Message::ScheduleOptions)
@@ -2593,7 +2636,7 @@ mod tests {
         let mut ui = Ui::with(sample::floors(1).unwrap());
         assert!(ui.0.doc.types_in(Category::Doors).is_empty());
         ui.type_keys("dr");
-        assert_eq!(ui.0.doc.types_in(Category::Doors).len(), 3);
+        assert!(sample::missing(&ui.0.doc, Category::Doors).is_empty());
     }
 
     /// Picks the outside faces of all four walls of [`room`].
@@ -3052,5 +3095,25 @@ mod tests {
         assert!(!ui.0.dock.is_open(Panel::Properties));
         ui.0.run(Command::Toggle(Panel::Properties));
         assert!(ui.0.dock.is_open(Panel::Properties));
+    }
+
+    #[test]
+    fn plain_openings_are_cut_with_two_clicks() {
+        let (mut ui, [a, _]) = room();
+        ui.act(|s| drop(s.click("Opening").unwrap()));
+        ui.enter("Height", "2400");
+        ui.click(Point::new(a.x + 40.0, a.y));
+        ui.move_to(Point::new(a.x + 90.0, a.y));
+        assert!(matches!(&ui.0.tool, Some(Tool::Hole(t, _)) if t.preview().is_some()));
+        for key in "1200".chars() {
+            ui.key(&key.to_string(), keyboard::Modifiers::empty());
+        }
+        ui.named(key::Named::Enter);
+        let made: Vec<_> = ui.0.doc.types_in(Category::WallOpenings);
+        let made = ui.0.doc.instances_of(made[0]);
+        assert_eq!(made.len(), 1, "{}", ui.0.status());
+        let value = |p| ui.0.doc.parameter(made[0], p).unwrap().value;
+        assert_eq!(value(BuiltIn::OpeningWidth), Some(Value::Length(1200.0)));
+        assert_eq!(value(BuiltIn::OpeningHeight), Some(Value::Length(2400.0)));
     }
 }

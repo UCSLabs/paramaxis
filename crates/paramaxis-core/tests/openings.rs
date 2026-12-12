@@ -336,3 +336,58 @@ fn files_keep_openings() {
         ));
     }
 }
+
+#[test]
+fn plain_openings_have_their_own_size() {
+    let mut p = project();
+    let wall = p.wall(&p.placement(WallExtent::Up(3000.0)));
+    let l1 = p.l1;
+    let length = p.doc.wall_geometry(wall).unwrap().length();
+    let solid = p.doc.wall_shape(wall).unwrap().area();
+    let hole = p
+        .doc
+        .transact("Hole", |t| {
+            t.create_wall_opening(wall, l1, length / 2.0, 0.0, [800.0, 2000.0])
+        })
+        .unwrap();
+    assert_eq!(p.doc.category(hole), Ok(Category::WallOpenings));
+    assert_eq!(
+        p.doc.wall_shape(wall).unwrap().area(),
+        solid - 800.0 * 2000.0
+    );
+    assert_eq!(p.doc.wall_shape(wall).unwrap().openings()[0].design, None);
+    p.set(hole, BuiltIn::OpeningWidth, Value::Length(1000.0))
+        .unwrap();
+    p.set(hole, BuiltIn::OpeningHeight, Value::Length(1000.0))
+        .unwrap();
+    p.set(hole, BuiltIn::HeadHeight, Value::Length(2500.0))
+        .unwrap();
+    assert_eq!(p.value(hole, BuiltIn::SillHeight), Value::Length(1500.0));
+    assert_eq!(p.doc.wall_shape(wall).unwrap().area(), solid - 1e6);
+    assert!(
+        p.set(hole, BuiltIn::OpeningWidth, Value::Length(length * 2.0))
+            .is_err()
+    );
+    assert!(
+        p.set(hole, BuiltIn::OpeningWidth, Value::Length(0.0))
+            .is_err()
+    );
+    p.doc.transact("Delete", |t| t.delete(wall)).unwrap();
+    assert!(p.doc.category(hole).is_err());
+}
+
+#[test]
+fn families_say_what_they_look_like() {
+    let mut p = project();
+    let load = |t: &mut Transaction<'_>| {
+        Ok([
+            t.load_design("Pair", Design::DoubleDoor)?,
+            t.load_family("Plain", Category::Windows)?,
+        ])
+    };
+    let [pair, plain] = p.doc.transact("Load", load).unwrap();
+    assert_eq!(p.doc.category(pair), Ok(Category::Doors));
+    assert_eq!(p.doc.design_of(pair), Some(Design::DoubleDoor));
+    assert_eq!(p.doc.design_of(plain), Some(Design::FixedWindow));
+    assert_eq!(p.doc.design_of(p.doc.wall_family()), None);
+}

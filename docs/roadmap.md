@@ -20,10 +20,10 @@ tested and committed before the next begins. Section numbers refer to the spec.
 12. Rooms and room separators (9.1)
 13. Schedules with chosen fields, filters, sorting, grouping and totals, and editable cells (15.5, 17.4)
 14. Right-click menu, repeat, create similar and the category filter (4.7, 4.9, 14)
+15. Plain wall openings, and more door and window families (9.1)
 
 ## Next
 
-15. Plain wall openings, and more door and window families (9.1)
 16. Shafts and ceiling plans (9.1)
 17. Remaining draw shapes, including curved walls (10.5)
 18. Area plans, area schemes and colour fills (9.1, 15.40, 15.41)
@@ -45,7 +45,8 @@ Cloud features are excluded, as in the spec (21).
 
 - Wall joins are automatic. There is no way yet to choose butt or square ends,
   or to stop two walls joining, and walls that cross mid-length simply overlap.
-- Doors and windows come in one design each, with a fixed frame. Their sizes are
+- Doors and windows come in seven built-in designs, with a fixed frame. Plain
+  openings are drawn in plans only, and do not highlight in 3D. Their sizes are
   editable, but nothing else about them is until the family editor exists.
 - Floors picked from walls do not follow them when they move. There are
   no ceiling plans to see ceilings in.

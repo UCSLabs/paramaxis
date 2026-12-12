@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use glam::{DVec3, Vec3};
 use paramaxis_core::{
-    BuildingModel, Category, ElementId, Line2, Point2, SlabShape, WallOpening, WallShape,
+    BuildingModel, Category, Design, ElementId, Line2, Point2, SlabShape, WallOpening, WallShape,
 };
 
 use crate::Ray;
@@ -286,7 +286,8 @@ impl Chunk {
         let (first, vertex) = (self.triangles.len(), self.vertices.len());
         self.add_wall(shape);
         self.finish(id, first, vertex);
-        for opening in shape.openings() {
+        // A plain opening is only the hole in the wall.
+        for opening in shape.openings().iter().filter(|o| o.design.is_some()) {
             let (first, vertex) = (self.triangles.len(), self.vertices.len());
             self.add_opening(shape, opening);
             self.finish(opening.id, first, vertex);
@@ -493,13 +494,76 @@ impl Chunk {
         part(o.from, from, low, high, around, Material::Frame);
         part(to, o.to, low, high, around, Material::Frame);
         part(from, to, head, high, around, Material::Frame);
-        if o.category == Category::Doors {
-            // The leaf sits towards the face it opens from.
-            let leaf = if o.opens_out { [0.2, 0.4] } else { [0.6, 0.8] };
-            part(from, to, low, head, leaf, Material::Leaf);
-        } else {
-            part(from, to, low, low + frame, around, Material::Frame);
-            part(from, to, low + frame, head, [0.45, 0.55], Material::Glass);
+        let middle = (from + to) / 2.0;
+        let width = to - from;
+        // Doors reach the floor, and windows have a frame under them.
+        let foot = match o.category {
+            Category::Doors => low,
+            _ => {
+                part(from, to, low, low + frame, around, Material::Frame);
+                low + frame
+            }
+        };
+        // A pane in a thin frame of its own.
+        let mut sash = |from: f64, to: f64, depth: [f64; 2]| {
+            let edge = (frame * 0.8)
+                .min((to - from) / 4.0)
+                .min((head - foot) / 4.0);
+            let glass = {
+                let (a, b) = (
+                    depth[0] * 0.6 + depth[1] * 0.4,
+                    depth[0] * 0.4 + depth[1] * 0.6,
+                );
+                [a, b]
+            };
+            part(from, from + edge, foot, head, depth, Material::Leaf);
+            part(to - edge, to, foot, head, depth, Material::Leaf);
+            part(
+                from + edge,
+                to - edge,
+                foot,
+                foot + edge,
+                depth,
+                Material::Leaf,
+            );
+            part(
+                from + edge,
+                to - edge,
+                head - edge,
+                head,
+                depth,
+                Material::Leaf,
+            );
+            part(
+                from + edge,
+                to - edge,
+                foot + edge,
+                head - edge,
+                glass,
+                Material::Glass,
+            );
+        };
+        // Leaves sit towards the face they open from.
+        let leaf = if o.opens_out { [0.2, 0.4] } else { [0.6, 0.8] };
+        match o.design {
+            None | Some(Design::Doorway) => {}
+            Some(Design::SingleDoor) => part(from, to, foot, head, leaf, Material::Leaf),
+            Some(Design::DoubleDoor) => {
+                // Far enough apart to see where they meet.
+                let gap = 2.0;
+                part(from, middle - gap, foot, head, leaf, Material::Leaf);
+                part(middle + gap, to, foot, head, leaf, Material::Leaf);
+            }
+            Some(Design::FixedWindow) => {
+                part(from, to, foot, head, [0.45, 0.55], Material::Glass);
+            }
+            Some(Design::CasementWindow) => sash(from, to, leaf),
+            Some(Design::SlidingDoor | Design::SlidingWindow) => {
+                // The halves overlap a little, one in front of the other.
+                let lap = width * 0.03;
+                sash(from, middle + lap, [0.3, 0.48]);
+                sash(middle - lap, to, [0.52, 0.7]);
+            }
         }
     }
 
