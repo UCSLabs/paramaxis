@@ -1,0 +1,163 @@
+//! Draws a real image on the GPU and checks what can be seen and picked.
+
+use std::sync::Arc;
+
+use glam::Vec2;
+use paramaxis_core::*;
+use paramaxis_view::{Camera, Frame, Renderer, Scene};
+
+const SIZE: (u32, u32) = (256, 256);
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+fn model() -> (Document, [ElementId; 2]) {
+    let mut doc = Document::new();
+    let wall_type = doc.default_wall_type();
+    let walls = doc
+        .transact("Walls", |t| {
+            let level = t.create_level(None, 0.0)?;
+            let mut wall = |y: f64| {
+                // Far from the origin, where f32 millimetres would be too coarse.
+                let at = |x: f64| Point2::new(500_000_000.0 + x, 180_000_000.0 + y);
+                let line = Line2::new(at(0.0), at(6000.0));
+                let up = WallExtent::Up(3000.0);
+                t.create_wall(&WallPlacement::new(wall_type, level, line, up))
+            };
+            Ok([wall(0.0)?, wall(4000.0)?])
+        })
+        .unwrap();
+    (doc, walls)
+}
+
+#[test]
+fn picking_returns_the_nearest_wall_or_nothing() {
+    let (doc, walls) = model();
+    let scene = Scene::new(&doc);
+    assert_eq!(scene.len(), 2);
+    let camera = Camera::fit(scene.radius());
+    let pick = |x, y| scene.pick(camera.ray(Vec2::new(x, y), 1.0));
+    assert_eq!(pick(-0.98, 0.98), None);
+    // Every wall can be reached from somewhere in the default view.
+    let hits: Vec<_> = (-20..=20)
+        .flat_map(|x| (-20..=20).map(move |y| (x as f32 / 20.0, y as f32 / 20.0)))
+        .filter_map(|(x, y)| pick(x, y))
+        .collect();
+    assert!(walls.iter().all(|w| hits.contains(w)));
+}
+
+#[test]
+fn the_image_shows_walls_and_highlights_the_one_picked() {
+    let instance = wgpu::Instance::default();
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        eprintln!("skipped: no GPU available");
+        return;
+    };
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&Default::default())).expect("a device");
+    let (doc, walls) = model();
+    let scene = Arc::new(Scene::new(&doc));
+    let camera = Camera::fit(scene.radius());
+    let mut renderer = Renderer::new(&device, FORMAT);
+    let mut image = |selected| {
+        let frame = Frame {
+            scene: scene.clone(),
+            camera,
+            selected,
+            size: SIZE,
+        };
+        renderer.prepare(&device, &queue, &frame);
+        read(&device, &queue, &renderer)
+    };
+
+    let plain = image(None);
+    let picked = image(Some(walls[1]));
+    let pixel = |image: &[u8], x: u32, y: u32| -> [u8; 3] {
+        let i = ((y * SIZE.0 + x) * 4) as usize;
+        [image[i], image[i + 1], image[i + 2]]
+    };
+    let blue = |p: [u8; 3]| i32::from(p[2]) - i32::from(p[0]) > 60;
+
+    let (mut agreed, mut empty) = (0, 0);
+    for y in (2..SIZE.1).step_by(5) {
+        for x in (2..SIZE.0).step_by(5) {
+            let ndc = |v: u32, size: u32| (v as f32 + 0.5) / size as f32 * 2.0 - 1.0;
+            let at = Vec2::new(ndc(x, SIZE.0), -ndc(y, SIZE.1));
+            let hit = scene.pick(camera.ray(at, 1.0));
+            assert!(!blue(pixel(&plain, x, y)));
+            // What is drawn blue must be what picking finds there, edges aside.
+            if blue(pixel(&picked, x, y)) {
+                assert_eq!(hit, Some(walls[1]), "at {x},{y}");
+                agreed += 1;
+            }
+            // An outline covers about a pixel either side of the silhouette.
+            let near = 2.0 * 2.0 / SIZE.0 as f32;
+            let clear = [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (0.0, 0.0)]
+                .iter()
+                .all(|&(dx, dy)| {
+                    let at = at + Vec2::new(dx, dy) * near;
+                    scene.pick(camera.ray(at, 1.0)).is_none()
+                });
+            if clear {
+                assert_eq!(pixel(&plain, x, y), pixel(&plain, 0, 0), "at {x},{y}");
+                empty += 1;
+            }
+        }
+    }
+    assert!(empty > 20, "only {empty} background samples");
+    assert!(agreed > 20, "only {agreed} highlighted samples");
+}
+
+/// Copies the renderer's image through a host pass, as a UI would, and reads it.
+fn read(device: &wgpu::Device, queue: &wgpu::Queue, renderer: &Renderer) -> Vec<u8> {
+    let extent = wgpu::Extent3d {
+        width: SIZE.0,
+        height: SIZE.1,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: extent,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(SIZE.0 * SIZE.1 * 4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &texture.create_view(&Default::default()),
+                depth_slice: None,
+                resolve_target: None,
+                ops: Default::default(),
+            })],
+            ..Default::default()
+        });
+        renderer.draw(&mut pass);
+    }
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(SIZE.0 * 4),
+                rows_per_image: None,
+            },
+        },
+        extent,
+    );
+    queue.submit([encoder.finish()]);
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    buffer.slice(..).get_mapped_range().to_vec()
+}

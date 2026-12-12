@@ -1,0 +1,80 @@
+struct Globals {
+    view_projection: mat4x4<f32>,
+    eye: vec3<f32>,
+    selected: u32,
+}
+
+@group(0) @binding(0) var<uniform> globals: Globals;
+
+struct Vertex {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) element: u32,
+}
+
+struct Fragment {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) normal: vec3<f32>,
+    @location(1) world: vec3<f32>,
+    @location(2) @interpolate(flat) element: u32,
+}
+
+fn project(in: Vertex) -> Fragment {
+    var out: Fragment;
+    out.clip = globals.view_projection * vec4(in.position, 1.0);
+    out.normal = in.normal;
+    out.world = in.position;
+    out.element = in.element;
+    return out;
+}
+
+@vertex
+fn vertex(in: Vertex) -> Fragment {
+    return project(in);
+}
+
+@fragment
+fn face(in: Fragment) -> @location(0) vec4<f32> {
+    let to_eye = normalize(globals.eye - in.world);
+    let sun = max(dot(in.normal, normalize(vec3(-0.4, -0.7, 0.9))), 0.0);
+    let light = 0.55 + 0.3 * sun + 0.15 * abs(dot(in.normal, to_eye));
+    var base = vec3(0.90, 0.89, 0.86);
+    if in.element == globals.selected {
+        base = vec3(0.35, 0.62, 0.98);
+    }
+    return vec4(base * light, 1.0);
+}
+
+@vertex
+fn edge_vertex(in: Vertex) -> Fragment {
+    var out = project(in);
+    // Depth is reversed, so this pulls edges just in front of their own faces.
+    out.clip.z *= 1.0005;
+    return out;
+}
+
+@fragment
+fn edge(in: Fragment) -> @location(0) vec4<f32> {
+    return vec4(0.23, 0.25, 0.28, 1.0);
+}
+
+// Copies the finished image into the host's render pass.
+
+@group(0) @binding(0) var image: texture_2d<f32>;
+@group(0) @binding(1) var image_sampler: sampler;
+
+struct Copy {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn copy_vertex(@builtin(vertex_index) i: u32) -> Copy {
+    let corner = vec2(f32((i << 1u) & 2u), f32(i & 2u));
+    return Copy(vec4(corner * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0), corner);
+}
+
+@fragment
+fn copy(in: Copy) -> @location(0) vec4<f32> {
+    return textureSample(image, image_sampler, in.uv);
+}

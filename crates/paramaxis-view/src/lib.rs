@@ -1,0 +1,12 @@
+//! 3D view of a Paramaxis model.
+//!
+//! This crate knows nothing about the user interface. A host supplies a wgpu
+//! device and render pass, and turns its own input into [`Camera`] calls.
+
+mod camera;
+mod renderer;
+mod scene;
+
+pub use camera::{Camera, Ray};
+pub use renderer::{Frame, Renderer};
+pub use scene::Scene;

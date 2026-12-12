@@ -1,0 +1,17 @@
+[package]
+name = "paramaxis-view"
+description = "3D view of a Paramaxis model: scene, camera, picking and wgpu renderer"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+glam.workspace = true
+paramaxis-core.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+pollster.workspace = true
+wgpu = { workspace = true, features = ["metal", "vulkan", "dx12"] }

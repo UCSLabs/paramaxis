@@ -1,0 +1,186 @@
+//! Hosts the 3D view in an iced shader widget and turns pointer input into camera moves.
+
+use std::sync::Arc;
+
+use glam::Vec2;
+use iced::widget::shader::{self, Viewport};
+use iced::{Element, Event, Fill, Point, Rectangle, keyboard, mouse, wgpu};
+use paramaxis_core::ElementId;
+use paramaxis_view::{Camera, Frame, Renderer, Scene};
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Orbit(Vec2),
+    Pan(Vec2, f32),
+    Zoom { factor: f32, at: Vec2, aspect: f32 },
+    Pick { at: Vec2, aspect: f32 },
+}
+
+#[derive(Debug, Clone)]
+pub struct View {
+    pub scene: Arc<Scene>,
+    pub camera: Camera,
+    pub selected: Option<ElementId>,
+}
+
+impl View {
+    /// Applies a camera move, or returns what a pick found.
+    pub fn update(&mut self, message: Message) -> Option<Option<ElementId>> {
+        match message {
+            Message::Orbit(delta) => self.camera.orbit(delta),
+            Message::Pan(delta, height) => self.camera.pan(delta, height),
+            Message::Zoom { factor, at, aspect } => self.camera.zoom(factor, at, aspect),
+            Message::Pick { at, aspect } => {
+                return Some(self.scene.pick(self.camera.ray(at, aspect)));
+            }
+        }
+        None
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        iced::widget::shader(self).width(Fill).height(Fill).into()
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct State {
+    drag: Option<(mouse::Button, Point)>,
+    modifiers: keyboard::Modifiers,
+}
+
+/// Pointer position as normalised device coordinates, Y up.
+fn normalised(point: Point, bounds: Rectangle) -> Vec2 {
+    Vec2::new(
+        point.x / bounds.width * 2.0 - 1.0,
+        1.0 - point.y / bounds.height * 2.0,
+    )
+}
+
+impl shader::Program<Message> for &View {
+    type State = State;
+    type Primitive = Primitive;
+
+    fn update(
+        &self,
+        state: &mut State,
+        event: &Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<shader::Action<Message>> {
+        let publish = |message| Some(shader::Action::publish(message).and_capture());
+        let aspect = bounds.width / bounds.height;
+        match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+                state.modifiers = *modifiers;
+                None
+            }
+            Event::Mouse(event) => match *event {
+                mouse::Event::ButtonPressed(button) => {
+                    let at = cursor.position_in(bounds)?;
+                    if button == mouse::Button::Left {
+                        let at = normalised(at, bounds);
+                        return publish(Message::Pick { at, aspect });
+                    }
+                    state.drag = Some((button, cursor.position()?));
+                    Some(shader::Action::capture())
+                }
+                mouse::Event::ButtonReleased(button)
+                    if state.drag.is_some_and(|(held, _)| held == button) =>
+                {
+                    state.drag = None;
+                    Some(shader::Action::capture())
+                }
+                mouse::Event::CursorMoved { position } => {
+                    let (button, last) = state.drag.as_mut()?;
+                    let moved = position - *last;
+                    *last = position;
+                    let delta = Vec2::new(moved.x, moved.y);
+                    // Middle pans and Shift+middle orbits. Right also orbits, for trackpads.
+                    let pan = *button == mouse::Button::Middle && !state.modifiers.shift();
+                    publish(if pan {
+                        Message::Pan(delta, bounds.height)
+                    } else {
+                        Message::Orbit(delta)
+                    })
+                }
+                mouse::Event::WheelScrolled { delta } => {
+                    let at = normalised(cursor.position_in(bounds)?, bounds);
+                    let steps = match delta {
+                        mouse::ScrollDelta::Lines { y, .. } => y,
+                        mouse::ScrollDelta::Pixels { y, .. } => y / 50.0,
+                    };
+                    let factor = 0.88f32.powf(steps);
+                    publish(Message::Zoom { factor, at, aspect })
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn draw(&self, _state: &State, _cursor: mouse::Cursor, _bounds: Rectangle) -> Primitive {
+        Primitive {
+            scene: self.scene.clone(),
+            camera: self.camera,
+            selected: self.selected,
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        state: &State,
+        _bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        if state.drag.is_some() {
+            mouse::Interaction::Grabbing
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Primitive {
+    scene: Arc<Scene>,
+    camera: Camera,
+    selected: Option<ElementId>,
+}
+
+pub struct Pipeline(Renderer);
+
+impl shader::Pipeline for Pipeline {
+    fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        Self(Renderer::new(device, format))
+    }
+}
+
+impl shader::Primitive for Primitive {
+    type Pipeline = Pipeline;
+
+    fn prepare(
+        &self,
+        pipeline: &mut Pipeline,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        bounds: &Rectangle,
+        viewport: &Viewport,
+    ) {
+        let scale = viewport.scale_factor();
+        let frame = Frame {
+            scene: self.scene.clone(),
+            camera: self.camera,
+            selected: self.selected,
+            size: (
+                (bounds.width * scale).round() as u32,
+                (bounds.height * scale).round() as u32,
+            ),
+        };
+        pipeline.0.prepare(device, queue, &frame);
+    }
+
+    fn draw(&self, pipeline: &Pipeline, pass: &mut wgpu::RenderPass<'_>) -> bool {
+        pipeline.0.draw(pass);
+        true
+    }
+}

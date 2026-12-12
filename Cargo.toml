@@ -11,3 +11,14 @@ publish = false
 
 [workspace.dependencies]
 paramaxis-core = { path = "crates/paramaxis-core" }
+paramaxis-view = { path = "crates/paramaxis-view" }
+# Pinned: iced is pre-1.0, and wgpu must be the version iced uses so both share one GPU device.
+iced = "=0.14.0"
+wgpu = { version = "27.0", default-features = false, features = ["std", "wgsl"] }
+bytemuck = { version = "1", features = ["derive"] }
+glam = "0.30"
+pollster = "0.4"
+
+# The app is unusable unoptimised with large models; our own crates stay debuggable.
+[profile.dev.package."*"]
+opt-level = 2
