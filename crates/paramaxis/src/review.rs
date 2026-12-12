@@ -7,7 +7,7 @@ use iced::widget::{
     text_input,
 };
 use iced::{Center, Element, Fill, Theme};
-use paramaxis_core::{Branches, Category, Clash, Document, ElementId, Fault};
+use paramaxis_core::{Branches, Category, Clash, Climate, Document, ElementId, Fault, RoomLoad};
 
 const TEXT_SIZE: f32 = 12.0;
 
@@ -18,6 +18,8 @@ pub enum Page {
     /// Flow and pressure in each system.
     Flows,
     Panels,
+    /// Heating and cooling for each room.
+    Loads,
     Worksets,
     /// A property line from its sides.
     Bearings,
@@ -33,6 +35,9 @@ pub struct Review {
     pub clashes: Option<Vec<Clash>>,
     pub faults: Vec<Fault>,
     pub flows: Vec<Branches>,
+    /// What is typed for the climate, in the order of [`FIELDS`].
+    pub climate: Vec<String>,
+    pub loads: Vec<RoomLoad>,
     /// What goes in the log with the next synchronising.
     pub comment: String,
     pub user: String,
@@ -48,6 +53,9 @@ pub enum Message {
     Export,
     ExportFlows,
     ExportPanels,
+    Climate(usize, String),
+    WorkOutLoads,
+    ExportLoads,
     /// Writes the flows found on the runs.
     SetFlows,
     Comment(String),
@@ -259,6 +267,113 @@ pub fn panel_report(doc: &Document, project: &str, when: &str) -> String {
     out + "</body></html>\n"
 }
 
+/// A name for a number in a [`Climate`], and where it is.
+type Field = (&'static str, fn(&mut Climate) -> &mut f64);
+
+/// What the user can change about the climate.
+pub const FIELDS: [Field; 12] = [
+    ("Winter outside, °C", |c| &mut c.winter_outside),
+    ("Winter inside, °C", |c| &mut c.winter_inside),
+    ("Summer outside, °C", |c| &mut c.summer_outside),
+    ("Summer inside, °C", |c| &mut c.summer_inside),
+    ("Air changes an hour", |c| &mut c.air_changes),
+    ("People and equipment, W/m²", |c| &mut c.gains),
+    ("Wall U-value, W/m²K", |c| &mut c.wall),
+    ("Window U-value, W/m²K", |c| &mut c.window),
+    ("Door U-value, W/m²K", |c| &mut c.door),
+    ("Roof U-value, W/m²K", |c| &mut c.roof),
+    ("Ground floor U-value, W/m²K", |c| &mut c.floor),
+    ("Share of sun through glass", |c| &mut c.solar_share),
+];
+
+/// What a room is called, with its number.
+fn room_title(doc: &Document, load: &RoomLoad) -> String {
+    let value = |b| {
+        let room = load.room?;
+        match doc.parameter(room, b).ok()?.value? {
+            paramaxis_core::Value::Text(text) => Some(text),
+            _ => None,
+        }
+    };
+    let [number, name] = [
+        paramaxis_core::BuiltIn::Number,
+        paramaxis_core::BuiltIn::Name,
+    ]
+    .map(value);
+    format!(
+        "{} {}",
+        number.unwrap_or_default(),
+        name.unwrap_or_default()
+    )
+}
+
+/// Heating and cooling for each room, as a page for a browser.
+pub fn load_report(
+    doc: &Document,
+    project: &str,
+    when: &str,
+    climate: &Climate,
+    loads: &[RoomLoad],
+) -> String {
+    let mut out = page(&format!("Heating and cooling in {project}"));
+    out += &format!(
+        "<p>{}. A steady-state estimate, for early sizing only: nothing warms up or cools \
+         down, every room has its most sun at once, and neither thermal bridges nor \
+         unheated neighbours are counted.</p>\n",
+        safe(when)
+    );
+    let mut climate = *climate;
+    let settings = FIELDS
+        .iter()
+        .map(|(name, field)| vec![(*name).to_string(), field(&mut climate).to_string()]);
+    out += &table(&["Assumed", "Value"], settings);
+    out += "<h2>Rooms</h2>\n";
+    let whole = |v: f64| format!("{v:.0}");
+    let rows = loads.iter().map(|l| {
+        let areas = [l.area, l.walls, l.windows, l.doors, l.roof, l.floor];
+        let watts = [
+            l.fabric,
+            l.air,
+            l.heating(),
+            l.warm_fabric,
+            l.warm_air,
+            l.sun,
+            l.gains,
+            l.cooling(),
+        ];
+        let areas = areas.map(|v| format!("{v:.1}")).into_iter();
+        let cells = areas.chain(watts.map(whole));
+        std::iter::once(room_title(doc, l)).chain(cells).collect()
+    });
+    out += &table(
+        &[
+            "Room",
+            "Area (m²)",
+            "Outside wall (m²)",
+            "Window (m²)",
+            "Door (m²)",
+            "Roof (m²)",
+            "Ground floor (m²)",
+            "Fabric loss (W)",
+            "Air loss (W)",
+            "Heating (W)",
+            "Fabric gain (W)",
+            "Air gain (W)",
+            "Sun (W)",
+            "Inside gains (W)",
+            "Cooling (W)",
+        ],
+        rows,
+    );
+    let total = |of: fn(&RoomLoad) -> f64| loads.iter().map(of).sum::<f64>() / 1000.0;
+    out += &format!(
+        "<p>In all: heating {:.1} kW, cooling {:.1} kW.</p>\n",
+        total(RoomLoad::heating),
+        total(RoomLoad::cooling)
+    );
+    out + "</body></html>\n"
+}
+
 /// Text in a column of a given share of the width.
 fn cell<'a>(shown: String, share: u16) -> Element<'a, Message> {
     text(shown)
@@ -333,6 +448,11 @@ impl Review {
             clashes: None,
             faults: vec![],
             flows: vec![],
+            climate: FIELDS
+                .iter()
+                .map(|(_, f)| f(&mut Climate::default()).to_string())
+                .collect(),
+            loads: vec![],
             comment: String::new(),
             user: user.into_iter().flatten().next().unwrap_or_default(),
             workset: String::new(),
@@ -346,6 +466,7 @@ impl Review {
             Page::Faults => self.faults(doc),
             Page::Flows => self.flows(doc),
             Page::Panels => panels(doc),
+            Page::Loads => self.loads(doc),
             Page::Worksets => self.worksets(doc, selected),
             Page::Bearings => self.bearings(),
         };
@@ -539,6 +660,91 @@ impl Review {
                 action("Done", Some(Message::Close)),
             ]
             .spacing(6),
+        ]
+        .spacing(10)
+        .into()
+    }
+
+    /// The climate as typed.
+    pub fn climate(&self) -> Result<Climate, String> {
+        let mut climate = Climate::default();
+        for ((name, field), typed) in FIELDS.iter().zip(&self.climate) {
+            let typed = typed.trim();
+            let value = typed.parse::<f64>().ok().filter(|v| v.is_finite());
+            *field(&mut climate) =
+                value.ok_or_else(|| format!("{typed:?} is no use as {name:?}"))?;
+        }
+        match climate.problem() {
+            Some(problem) => Err(problem.into()),
+            None => Ok(climate),
+        }
+    }
+
+    fn loads<'a>(&'a self, doc: &'a Document) -> Element<'a, Message> {
+        let fields = FIELDS.iter().zip(&self.climate).enumerate();
+        let fields: Vec<_> = fields
+            .map(|(i, ((name, _), typed))| {
+                let input = text_input("", typed)
+                    .id(*name)
+                    .size(TEXT_SIZE)
+                    .width(70)
+                    .padding([3, 6])
+                    .on_input(move |t| Message::Climate(i, t))
+                    .on_submit(Message::WorkOutLoads);
+                row![text(*name).size(TEXT_SIZE).width(Fill), input]
+                    .spacing(6)
+                    .align_y(Center)
+                    .into()
+            })
+            .collect();
+        let mut columns = vec![vec![], vec![]];
+        for (i, field) in fields.into_iter().enumerate() {
+            columns[i / 6].push(field);
+        }
+        let columns = columns
+            .into_iter()
+            .map(|c: Vec<Element<'a, Message>>| column(c).spacing(4).width(Fill).into());
+        let rows = self.loads.iter().take(SHOWN).map(|l| {
+            row![
+                cell(room_title(doc, l), 5),
+                cell(format!("{:.1} m²", l.area), 2),
+                cell(format!("heating {:.0} W", l.heating()), 3),
+                cell(format!("cooling {:.0} W", l.cooling()), 3),
+                action("Show", Some(Message::Show(l.room.into_iter().collect()))),
+            ]
+            .spacing(8)
+            .align_y(Center)
+            .into()
+        });
+        let total = |of: fn(&RoomLoad) -> f64| self.loads.iter().map(of).sum::<f64>() / 1000.0;
+        let summary = match self.loads.is_empty() {
+            true => "There are no enclosed rooms yet.".into(),
+            false => format!(
+                "In all: heating {:.1} kW, cooling {:.1} kW. An estimate for early sizing.",
+                total(RoomLoad::heating),
+                total(RoomLoad::cooling)
+            ),
+        };
+        column![
+            text("Heating and Cooling").size(16),
+            row(columns).spacing(24),
+            faint("A type with a number parameter called U-Value uses its own."),
+            row![
+                action("Work out", Some(Message::WorkOutLoads)),
+                text(summary).size(TEXT_SIZE),
+            ]
+            .spacing(10)
+            .align_y(Center),
+            rule::horizontal(1),
+            scrollable(column(rows).spacing(4).padding([0, 14])).height(Fill),
+            row![
+                action(
+                    "Save report…",
+                    (!self.loads.is_empty()).then_some(Message::ExportLoads)
+                ),
+                space().width(Fill),
+                action("Done", Some(Message::Close)),
+            ],
         ]
         .spacing(10)
         .into()

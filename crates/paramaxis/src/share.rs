@@ -119,6 +119,21 @@ impl App {
                 let page = review::panel_report(&self.doc, &name, &when);
                 return save_page(format!("{name} panel schedules"), page);
             }
+            Message::Climate(i, typed) => {
+                self.review.climate[i] = typed;
+                // They no longer say what the list is of.
+                self.review.loads.clear();
+            }
+            Message::WorkOutLoads => self.work_out_loads(),
+            Message::ExportLoads => match self.review.climate() {
+                Ok(climate) => {
+                    let (name, when) = (self.files.name(), timestamp(SystemTime::now()));
+                    let loads = &self.review.loads;
+                    let page = review::load_report(&self.doc, &name, &when, &climate, loads);
+                    return save_page(format!("{name} heating and cooling"), page);
+                }
+                Err(problem) => self.notice = Some(problem),
+            },
             Message::SetFlows => {
                 let flows = std::mem::take(&mut self.review.flows);
                 let mut changed = 0;
@@ -194,11 +209,22 @@ impl App {
         match page {
             Page::Faults => self.review.faults = self.doc.faults(&self.model),
             Page::Flows => self.review.flows = self.doc.flows(&self.model),
+            Page::Loads => self.work_out_loads(),
             // What was found may not be there any more.
             Page::Clashes => self.review.clashes = None,
             Page::Panels | Page::Worksets | Page::Bearings => {}
         }
         self.review.page = Some(page);
+    }
+
+    fn work_out_loads(&mut self) {
+        match self.review.climate() {
+            Ok(climate) => self.review.loads = self.doc.room_loads(&self.model, &climate),
+            Err(problem) => {
+                self.review.loads.clear();
+                self.notice = Some(problem);
+            }
+        }
     }
 
     /// Closes the dialog to say how something went, which it would cover.
@@ -216,6 +242,9 @@ impl App {
         let clash = clashes.into_iter().find(|c| c.pair == *ids);
         let found = clash.map(|c| (c.at, c.elevation));
         let found = found.or_else(|| {
+            if let Some(room) = self.model.rooms().get(&ids[0]) {
+                return Some((room.position, (room.bottom + room.top) / 2.0));
+            }
             let place = self.model.components().get(&ids[0])?;
             let points = self.doc.plan_extent(ids[0]);
             let (low, high) = place.extent();

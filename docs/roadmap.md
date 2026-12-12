@@ -40,12 +40,12 @@ tested and committed before the next begins. Section numbers refer to the spec.
     (9.5, 9.8)
 31. Ground dug out for floors and foundations; masses, and floors, roofs and walls made
     from them (9.9)
+32. Heating and cooling loads for rooms (9.8)
 
 ## Next
 
 The slices above cover a working part of each section. These fill the larger gaps.
 
-32. Room heating and cooling loads (9.8)
 33. Structural loads, load cases and an analytical model (9.8)
 34. Linked projects, Copy/Monitor and coordination review (9.10)
 35. Array, scale, pin, slanted walls and the other missing Modify tools (10.6)
@@ -176,8 +176,7 @@ Cloud features are excluded, as in the spec (21).
   is made from one covers all its floors, sides or top, and does not follow it afterwards.
 - Property lines have no table of bearings once drawn.
 - Of the analysis tools there are clash checks, checks of runs and circuits, and paths of
-  travel. There is no structural analytical model or loads, no spaces, zones, heating and
-  cooling loads or energy model.
+  travel. There is no structural analytical model or loads, no spaces, zones or energy model.
 - Clash checks treat sloping things as short level steps and round things as the polygons
   or slices they are drawn with, so a near miss can be reported or a graze overlooked.
   Walls, beams and runs are not checked against their own kind, as they are meant to join.
@@ -189,3 +188,9 @@ Cloud features are excluded, as in the spec (21).
   hidden, greyed or renamed in the app, there is no borrowing of single elements, and no
   backups to restore. It has been tested with two copies on one computer, not over a network.
 - Files cannot be linked, so there is no Copy/Monitor or coordination review.
+- Heating and cooling loads are a steady-state estimate for early sizing, checked only
+  against sums done by hand. Outside temperatures and U-values are typed, with no weather
+  data or locations, and layers of a wall do not give its U-value. The sun is one fixed
+  figure for each direction, for the northern half of the world and with plan north taken
+  as true north, with every room at its worst at once. Thermal bridges, shading, rooflights
+  and unheated neighbours are not counted. The settings are not saved with the project.

@@ -184,6 +184,7 @@ impl Server {
             "list_types" => read::types(self.project()?, &args),
             "get_schedule" => read::schedule(self.project()?, &args),
             "check_model" => read::check(self.project()?, &args),
+            "get_room_loads" => read::loads(self.project()?, &args),
             "get_flows" => read::flows(self.project()?),
             "edit" => edit::edit(self.project()?, &args),
             "undo" | "redo" => {
@@ -325,6 +326,7 @@ fn tools() -> Vec<Json> {
     let text = |about: &str| json!({"type": "string", "description": about});
     let flag = |about: &str| json!({"type": "boolean", "description": about});
     let count = |about: &str| json!({"type": "integer", "minimum": 0, "description": about});
+    let number = |about: &str| json!({"type": "number", "description": about});
     let discard = flag("Lose any unsaved changes to the project now open. Ask the user first.");
     let overwrite = flag("Replace a file that is already there. Ask the user first.");
     vec![
@@ -427,6 +429,27 @@ fn tools() -> Vec<Json> {
                 "with_any_of": {"type": "array", "items": {"type": "string"},
                                 "description": "Categories, such as Ducts."},
                 "limit": count("How many of each to list. 100 if left out."),
+            }),
+            &[],
+        ),
+        tool(
+            "get_room_loads",
+            "A steady-state estimate of the heating and cooling that each enclosed room needs, \
+             in watts, with areas in square metres. For early sizing only. Types with a number \
+             parameter called U-Value use that. Anything left out has a usual value.",
+            true,
+            json!({
+                "winter_outside": number("In °C, as are the next three."),
+                "winter_inside": number(""),
+                "summer_outside": number(""),
+                "summer_inside": number(""),
+                "air_changes": number("An hour."),
+                "gains": number("People and equipment, in W/m²."),
+                "wall_u": number("In W/m²K, as are the next four."),
+                "window_u": number(""),
+                "door_u": number(""),
+                "roof_u": number(""),
+                "floor_u": number("Of floors on the ground."),
             }),
             &[],
         ),

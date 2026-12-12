@@ -3569,6 +3569,7 @@ impl App {
                         open("Services…", review::Page::Faults),
                         open("Flow and pressure…", review::Page::Flows),
                         open("Panels…", review::Page::Panels),
+                        open("Heating and cooling…", review::Page::Loads),
                         tool("Path of travel", walking, Some(Message::Run(walk))).into(),
                     ]
                 }
@@ -5490,6 +5491,32 @@ mod tests {
         ui.act(|s| drop(s.click("Panels…").unwrap()));
         ui.act(|s| drop(s.click("Done").unwrap()));
         assert!(ui.0.review.page.is_none());
+    }
+
+    #[test]
+    fn rooms_have_heating_and_cooling() {
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        ui.act(|s| drop(s.click("ROOMS").unwrap()));
+        ui.act(|s| drop(s.click("Fill every space").unwrap()));
+        ui.act(|s| drop(s.click("CHECK").unwrap()));
+        ui.act(|s| drop(s.click("Heating and cooling…").unwrap()));
+        let loads = ui.0.review.loads.clone();
+        assert_eq!(loads.len(), 1, "{}", ui.0.status());
+        assert!(loads[0].walls > 0.0 && loads[0].heating() > 0.0);
+        ui.enter("Winter outside, °C", "-27");
+        let colder = ui.0.review.loads[0].heating();
+        assert!((colder / loads[0].heating() - 2.0).abs() < 1e-9);
+        ui.enter("Winter outside, °C", "cold");
+        assert!(ui.0.review.loads.is_empty());
+        assert!(ui.0.status().contains("cold"), "{}", ui.0.status());
+        ui.enter("Winter outside, °C", "-3");
+        let climate = ui.0.review.climate().unwrap();
+        let page = review::load_report(&ui.0.doc, "Hut", "now", &climate, &ui.0.review.loads);
+        assert!(page.contains("Heating (W)") && page.contains("steady-state"));
+        ui.act(|s| drop(s.click("Show").unwrap()));
+        assert_eq!(ui.selected(), 1);
     }
 
     #[test]

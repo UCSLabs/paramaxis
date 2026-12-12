@@ -513,3 +513,21 @@ fn flows_are_reported() {
     assert_eq!(system["flow"], 60);
     assert!(system["pressure_lost_pa"].as_f64().unwrap() > 0.0);
 }
+
+#[test]
+fn room_loads_are_reported() {
+    let mut server = opened();
+    edit(
+        &mut server,
+        json!([
+            {"op": "create_walls", "level": "L1", "points": [[0, 0], [6000, 0], [6000, 4000], [0, 4000], [0, 0]]},
+            {"op": "create_room", "level": "L1", "at": [3000, 2000]},
+        ]),
+    )
+    .unwrap();
+    let mild = call(&mut server, "get_room_loads", json!({"winter_outside": 9})).unwrap();
+    let cold = call(&mut server, "get_room_loads", json!({"winter_outside": -3})).unwrap();
+    let heating = |v: &Json| v["rooms"][0]["heating_w"].as_f64().unwrap();
+    assert!((heating(&cold) / heating(&mild) - 2.0).abs() < 1e-3);
+    assert!(call(&mut server, "get_room_loads", json!({"wall_u": -1})).is_err());
+}

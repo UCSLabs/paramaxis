@@ -20,6 +20,7 @@ mod geometry;
 mod group;
 mod import;
 mod joins;
+mod loads;
 mod model;
 mod option;
 mod parameter;
@@ -53,6 +54,7 @@ pub use geometry::{Line2, Point2};
 pub use group::{Assembly, Group};
 pub use import::{ImportedDrawing, ImportedPath, ImportedText, PlacedDrawing};
 pub use joins::{BuildingModel, RoomShape, RoomSpace, TopSlope, WallOpening, WallPiece, WallShape};
+pub use loads::{Climate, RoomLoad};
 pub use model::{Design, ElementId, FamilyKind, ViewKind};
 pub use option::{DesignOption, OptionSet};
 pub use parameter::{

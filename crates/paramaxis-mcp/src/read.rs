@@ -168,6 +168,40 @@ pub fn flows(project: &mut Project) -> Outcome {
     Ok(json!({"systems": all.collect::<Vec<_>>()}))
 }
 
+/// Steady-state heating and cooling for each room.
+pub fn loads(project: &mut Project, args: &Args<'_>) -> Outcome {
+    let mut climate = paramaxis_core::Climate::default();
+    for (key, field) in [
+        ("winter_outside", &mut climate.winter_outside),
+        ("winter_inside", &mut climate.winter_inside),
+        ("summer_outside", &mut climate.summer_outside),
+        ("summer_inside", &mut climate.summer_inside),
+        ("air_changes", &mut climate.air_changes),
+        ("gains", &mut climate.gains),
+        ("wall_u", &mut climate.wall),
+        ("window_u", &mut climate.window),
+        ("door_u", &mut climate.door),
+        ("roof_u", &mut climate.roof),
+        ("floor_u", &mut climate.floor),
+    ] {
+        *field = args.number_or(key, *field)?;
+    }
+    if let Some(problem) = climate.problem() {
+        return Err(problem.into());
+    }
+    let loads = project.doc.room_loads(&project.model, &climate);
+    let rooms = loads.iter().map(|l| {
+        json!({
+            "room": l.room.map(ElementId::number), "area": tidy(l.area),
+            "outside_wall": tidy(l.walls), "window": tidy(l.windows), "door": tidy(l.doors),
+            "roof": tidy(l.roof), "ground_floor": tidy(l.floor),
+            "heating_w": tidy(l.heating()), "cooling_w": tidy(l.cooling()),
+            "sun_w": tidy(l.sun),
+        })
+    });
+    Ok(json!({"rooms": rooms.collect::<Vec<_>>()}))
+}
+
 /// What something is, and roughly where.
 fn brief(doc: &Document, id: ElementId, category: Category) -> Json {
     let mut out = Map::new();
