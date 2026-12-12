@@ -26,6 +26,7 @@ pub enum Message {
     /// Shows the selected elements' type instead of the elements.
     EditType(ElementId),
     DuplicateType,
+    EditBoundary(ElementId),
     TypeNamed(String),
     /// Goes back to the elements.
     Done,
@@ -65,8 +66,14 @@ pub fn view<'a>(
         type_selector(doc, selected)
     ]
     .push(
-        shared(selected.iter().map(|id| doc.type_of(*id).ok()))
-            .map(|id| small_button("Edit type", Message::EditType(id))),
+        shared(selected.iter().map(|id| doc.type_of(*id).ok())).map(|id| {
+            let boundary = selected.len() == 1 && doc.slab_level(*first).is_ok();
+            row![small_button("Edit type", Message::EditType(id))]
+                .push(
+                    boundary.then(|| small_button("Edit boundary", Message::EditBoundary(*first))),
+                )
+                .spacing(6)
+        }),
     )
     .spacing(3)
     .padding(8);
@@ -112,7 +119,7 @@ pub fn type_view<'a>(
 fn small_button<'a>(label: &'a str, message: Message) -> Element<'a, Message> {
     button(text(label).size(TEXT_SIZE))
         .padding([3, 8])
-        .style(button::secondary)
+        .style(button::subtle)
         .on_press(message)
         .into()
 }

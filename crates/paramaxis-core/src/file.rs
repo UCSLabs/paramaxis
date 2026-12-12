@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{Record, Shape};
 use crate::parameter::Binding;
+use crate::slab::check_loops;
 use crate::transaction::{check_line, check_name, check_points, is_stored};
 use crate::{
     Category, DataType, Document, ElementId, Error, FamilyKind, ParameterId, Result, TopConstraint,
@@ -17,8 +18,9 @@ use crate::{
 
 /// Raised whenever the layout of the file changes.
 ///
-/// 2 added doors and windows. Files in format 1 open as they are.
-pub const FORMAT_VERSION: u32 = 2;
+/// 2 added doors and windows, and 3 added floors, roofs and ceilings. Earlier
+/// files open as they are.
+pub const FORMAT_VERSION: u32 = 3;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -102,6 +104,7 @@ impl Document {
         doc.next_id = opened.next_id;
         doc.wall_type = opened.default_wall_type;
 
+        doc.add_slab_families();
         doc.find_system_families()?;
         doc.check_records().or_else(bad)?;
         doc.transact("Open", |t| {
@@ -127,6 +130,11 @@ impl Document {
                 _ => bad("its built-in families are missing or repeated"),
             }
         };
+        for category in [Category::Floors, Category::Roofs, Category::Ceilings] {
+            if self.types_of(only(category)?).is_empty() {
+                return bad("its built-in types are missing");
+            }
+        }
         let (walls, levels) = (only(Category::Walls)?, only(Category::Levels)?);
         let level_type = self.types_of(levels).first().copied();
         self.wall_family = walls;
@@ -166,7 +174,9 @@ impl Document {
                     let family = self.family_record(t.family)?;
                     let sized = family.category.is_hosted() && family.kind == FamilyKind::Loadable;
                     let usable = |v: f64| v.is_finite() && v > 0.0;
-                    if t.structure.is_some() != (t.family == self.wall_family)
+                    let layered = family.kind == FamilyKind::System
+                        && (family.category == Category::Walls || family.category.is_slab());
+                    if t.structure.is_some() != layered
                         || t.size.is_some() != sized
                         || !t.size.is_none_or(|s| usable(s.width) && usable(s.height))
                     {
@@ -198,12 +208,17 @@ impl Document {
                             if let TopConstraint::Level { level, .. } = wall.top {
                                 self.level(level)?;
                             }
-                            kind.structure.is_some()
+                            kind.family == self.wall_family
                         }
                         Shape::Component(c) => {
                             check_points(&[c.position])?;
                             self.level(c.level)?;
                             !system && kind.size.is_none()
+                        }
+                        Shape::Slab(slab) => {
+                            check_loops(&slab.loops)?;
+                            self.level(slab.level)?;
+                            kind.structure.is_some() && kind.family != self.wall_family
                         }
                         Shape::Opening(o) => {
                             self.wall(o.host)?;

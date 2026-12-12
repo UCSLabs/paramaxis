@@ -31,7 +31,7 @@ fn model() -> (Document, [ElementId; 2]) {
 #[test]
 fn picking_returns_the_nearest_wall_or_nothing() {
     let (doc, walls) = model();
-    let scene = Scene::new(&doc.wall_shapes());
+    let scene = Scene::new(&BuildingModel::new(&doc));
     assert_eq!(scene.len(), 2);
     let camera = Camera::fit(scene.centre(), scene.radius());
     let pick = |x, y| scene.pick(camera.ray(Vec2::new(x, y), 1.0));
@@ -47,7 +47,7 @@ fn picking_returns_the_nearest_wall_or_nothing() {
 #[test]
 fn an_updated_scene_keeps_the_camera_on_the_same_wall() {
     let (mut doc, walls) = model();
-    let scene = Scene::new(&doc.wall_shapes());
+    let scene = Scene::new(&BuildingModel::new(&doc));
     let camera = Camera::fit(scene.centre(), scene.radius());
     let at = (-20..=20)
         .flat_map(|x| (-20..=20).map(move |y| Vec2::new(x as f32, y as f32) / 20.0))
@@ -55,7 +55,7 @@ fn an_updated_scene_keeps_the_camera_on_the_same_wall() {
         .unwrap();
     // Removing the other wall moves the middle of the model.
     doc.transact("Delete", |t| t.delete(walls[1])).unwrap();
-    let updated = scene.updated(&doc.wall_shapes(), &walls.into());
+    let updated = scene.updated(&BuildingModel::new(&doc), &walls.into());
     assert_ne!(updated.centre(), scene.centre());
     assert_eq!(updated.pick(camera.ray(at, 1.0)), Some(walls[0]));
 }
@@ -70,7 +70,7 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
     let (device, queue) =
         pollster::block_on(adapter.request_device(&Default::default())).expect("a device");
     let (doc, walls) = model();
-    let scene = Arc::new(Scene::new(&doc.wall_shapes()));
+    let scene = Arc::new(Scene::new(&BuildingModel::new(&doc)));
     let camera = Camera::fit(scene.centre(), scene.radius());
     let mut renderer = Renderer::new(&device, FORMAT);
     let mut image = |selected: &[ElementId]| {
@@ -203,7 +203,7 @@ fn openings_are_holes_with_something_in_them() {
             })
         })
         .unwrap();
-    let scene = Scene::new(&doc.wall_shapes());
+    let scene = Scene::new(&BuildingModel::new(&doc));
     assert_eq!(scene.len(), 3);
     let camera = Camera::fit(scene.centre(), scene.radius());
     let hits: Vec<_> = (-40..=40)
@@ -215,4 +215,30 @@ fn openings_are_holes_with_something_in_them() {
     // The door is 0.926 × 2.04 m of a wall 6 × 3 m.
     let share = count(door) as f64 / (count(door) + count(walls[0])) as f64;
     assert!((0.05..0.2).contains(&share), "{share}");
+}
+
+#[test]
+fn slabs_have_holes_that_can_be_seen_through() {
+    let (mut doc, walls) = model();
+    let square = |x: f64, y: f64, size: f64| -> Loop {
+        let at = |dx, dy| Point2::new(500_000_000.0 + x + dx, 180_000_000.0 + y + dy);
+        vec![at(0.0, 0.0), at(size, 0.0), at(size, size), at(0.0, size)]
+    };
+    let floor = doc
+        .transact("Floor", |t| {
+            for wall in walls {
+                t.delete(wall)?;
+            }
+            let type_id = t.types_in(Category::Floors)[0];
+            let loops = vec![square(0.0, 0.0, 6000.0), square(2000.0, 2000.0, 2000.0)];
+            t.create_slab(type_id, t.levels()[0], 0.0, loops)
+        })
+        .unwrap();
+    let scene = Scene::new(&BuildingModel::new(&doc));
+    let mut camera = Camera::fit(scene.centre(), scene.radius());
+    camera.orbit(Vec2::new(0.0, 200.0)); // looking almost straight down
+    let pick = |x: f32, y: f32| scene.pick(camera.ray(Vec2::new(x, y), 1.0));
+    assert_eq!(pick(0.0, 0.0), None, "through the hole");
+    assert_eq!(pick(0.38, 0.0), Some(floor));
+    assert_eq!(pick(0.0, -0.38), Some(floor));
 }

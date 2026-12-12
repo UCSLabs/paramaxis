@@ -335,7 +335,7 @@ fn boxes_catch_walls() {
     );
     let walls = p.shown();
     let corners = |a, b, c, d| (Point2::new(a, b), Point2::new(c, d));
-    let caught = |(a, b), crossing| walls_in(&walls, a, b, crossing);
+    let caught = |(a, b), crossing| elements_in(&walls, &[], a, b, crossing);
     let around_one = corners(800.0, 800.0, 2200.0, 1200.0);
     assert_eq!(caught(around_one, false), [p.walls[2]]);
     let clipping = corners(1500.0, 1500.0, 500.0, -500.0);

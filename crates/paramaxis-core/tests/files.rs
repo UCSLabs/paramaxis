@@ -19,7 +19,7 @@ fn everything() -> (Project, ElementId) {
             let brick = t.add_material("Brick \"red\"\n".trim())?;
             let mut layer = Layer::new(LayerFunction::Structure, 215.0);
             layer.material = Some(brick);
-            t.set_wall_structure(ty, WallStructure::new(vec![], vec![layer], vec![])?)?;
+            t.set_structure(ty, WallStructure::new(vec![], vec![layer], vec![])?)?;
             t.add_subcategory(Category::Walls, "Trim")?;
             let shared = NewParameter {
                 shared: Some(SharedGuid(u128::MAX - 7)),
@@ -52,6 +52,15 @@ fn everything() -> (Project, ElementId) {
                 opens_out: true,
                 hinge_far: false,
             })?;
+            let floors = t.system_family(Category::Floors).unwrap();
+            let floor = t.types_of(floors)[0];
+            let corner = |x, y| Point2::new(x, y);
+            let outline = vec![
+                corner(0.0, 0.0),
+                corner(0.1 + 0.2, 4000.0),
+                corner(5000.0, 0.0),
+            ];
+            t.create_slab(floor, l1, 0.0, vec![outline])?;
 
             let bay = t.add_global_parameter("Bay", Value::Length(6000.0))?;
             let double = t.add_global_parameter("Two Bays", Value::Length(0.0))?;
@@ -174,12 +183,22 @@ fn files_saved_by_format_1_still_open() {
     assert_eq!(doc.global_parameters().len(), 2);
 }
 
+#[test]
+fn files_saved_by_format_2_still_open() {
+    let doc = Document::from_file(include_str!("data/format-2.paramaxis")).unwrap();
+    let door = doc.types_in(Category::Doors)[0];
+    assert_eq!(doc.instances_of(door).len(), 1);
+    // Built-in families that did not exist then are there now.
+    assert_eq!(doc.types_in(Category::Floors).len(), 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_2_still_open() {
-    assert_eq!(FORMAT_VERSION, 2);
-    let text = include_str!("data/format-2.paramaxis");
+fn files_saved_by_format_3_still_open() {
+    assert_eq!(FORMAT_VERSION, 3);
+    let text = include_str!("data/format-3.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -3,7 +3,7 @@
 A parametric BIM authoring tool written in Rust, with planned MCP support.
 
 Early development. You can draw straight walls in floor plans, put doors and
-windows in them, edit them in the Properties palette, and see them in 3D and in a schedule, with full undo, and
+windows in them, sketch floors, ceilings and flat roofs, edit them in the Properties palette, and see them in 3D and in a schedule, with full undo, and
 save projects to file. `docs/roadmap.md` lists what is built and what comes next.
 
 ## Layout
@@ -25,9 +25,10 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | New, open, save | Cmd+N, Cmd+O, Cmd+S, and Cmd+Shift+S to save as |
 | Draw walls | `WA`, then click points in a plan. Type a length and press Enter for an exact one. |
 | Doors, windows | `DR` or `WN`, then click a wall. Doors open towards the pointer; Space moves the hinge. |
+| Floors, roofs, ceilings | `FL`, `RF` or `CE`, draw or pick a closed boundary, then Finish. Loops inside it are holes. |
 | While drawing | Space flips the wall, Shift keeps it straight, Esc ends the chain, Esc again exits. |
 | Snap once to | `SE` endpoint, `SM` midpoint, `SI` intersection, `SP` perpendicular, `SN` nearest, `SO` nothing |
-| Select | Click, or drag a box: rightwards takes what is inside, leftwards what it touches. Ctrl or Cmd adds, Shift removes. `MD` returns to selecting. |
+| Select | Click, or drag a box: rightwards takes what is inside, leftwards what it touches. Ctrl or Cmd adds, Shift removes. Tab goes to the next thing under the pointer. `MD` returns to selecting. |
 | Change walls | `MV` move, `CO` copy, `RO` rotate, `MM` and `DM` mirror, `OF` offset, `AL` align, `TR` trim to corner, `SL` split, Delete or `DE`. Space flips what is selected. |
 | Undo, redo | Cmd+Z, Cmd+Shift+Z (Ctrl on Windows and Linux) |
 | Move around | Scroll to zoom, drag the middle or right button to pan a plan. In 3D, drag the right button to orbit and the middle button to pan. `ZF` fits everything. |

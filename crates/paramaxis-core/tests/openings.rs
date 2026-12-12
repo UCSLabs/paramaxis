@@ -305,7 +305,7 @@ fn single_layer_wall_types_take_a_width() {
         .transact("Layers", |t| {
             let finish = Layer::new(LayerFunction::Finish, 10.0);
             let core = Layer::new(LayerFunction::Structure, 100.0);
-            t.set_wall_structure(ty, WallStructure::new(vec![finish], vec![core], vec![])?)
+            t.set_structure(ty, WallStructure::new(vec![finish], vec![core], vec![])?)
         })
         .unwrap();
     assert!(h.p.doc.parameter(ty, BuiltIn::Width).unwrap().read_only);

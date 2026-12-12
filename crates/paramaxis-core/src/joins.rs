@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::wall::WallGeometry;
-use crate::{Category, Document, ElementId, Line2, Point2, Result};
+use crate::{Category, Document, ElementId, Line2, Point2, Result, SlabShape};
 
 /// How close two points must be to count as the same.
 const TOLERANCE: f64 = 1.0;
@@ -508,28 +508,35 @@ fn overlaps(a: &Candidate, b: &Candidate) -> bool {
     a.g.base_elevation < b.g.top_elevation && b.g.base_elevation < a.g.top_elevation
 }
 
-/// Every wall after joining, kept up to date as the document changes.
+/// Everything built, worked out from the document and kept up to date as it
+/// changes: walls after joining, with their openings, and slabs.
 #[derive(Debug, Clone, Default)]
-pub struct WallModel {
+pub struct BuildingModel {
     walls: BTreeMap<ElementId, Arc<Candidate>>,
     index: Index,
     openings: BTreeMap<ElementId, (ElementId, WallOpening)>,
     shapes: BTreeMap<ElementId, WallShape>,
+    slabs: BTreeMap<ElementId, SlabShape>,
 }
 
-impl WallModel {
+impl BuildingModel {
     pub fn new(doc: &Document) -> Self {
         let mut model = Self::default();
         model.update(doc, None);
         model
     }
 
-    pub fn shapes(&self) -> &BTreeMap<ElementId, WallShape> {
+    pub fn walls(&self) -> &BTreeMap<ElementId, WallShape> {
         &self.shapes
     }
 
-    /// Brings the model up to date and returns the walls whose shape may have
-    /// changed, including any that are gone.
+    /// Floors, roofs and ceilings.
+    pub fn slabs(&self) -> &BTreeMap<ElementId, SlabShape> {
+        &self.slabs
+    }
+
+    /// Brings the model up to date and returns the walls and slabs whose shape
+    /// may have changed, including any that are gone.
     ///
     /// `changed` is what [`Document::take_changes`] reported, or `None` to
     /// compare everything.
@@ -543,8 +550,11 @@ impl WallModel {
             ids.iter().all(|id| {
                 doc.wall(*id).is_ok()
                     || doc.opening(*id).is_ok()
+                    || doc.slab(*id).is_ok()
                     || (doc.record(*id).is_err()
-                        && (self.walls.contains_key(id) || self.openings.contains_key(id)))
+                        && (self.walls.contains_key(id)
+                            || self.openings.contains_key(id)
+                            || self.slabs.contains_key(id)))
             })
         });
         let (walls, openings): (Vec<_>, Vec<_>) = match contained {
@@ -602,6 +612,27 @@ impl WallModel {
             };
         }
         self.reshape(&touched);
+
+        let slabs: Vec<_> = match contained {
+            Some(ids) => ids.iter().copied().collect(),
+            None => {
+                let now = doc.instances().map(|(id, _)| id);
+                now.filter(|id| doc.slab(*id).is_ok())
+                    .chain(self.slabs.keys().copied())
+                    .collect()
+            }
+        };
+        for id in slabs {
+            let new = doc.slab_shape(id).ok();
+            if self.slabs.get(&id) == new.as_ref() {
+                continue;
+            }
+            touched.insert(id);
+            match new {
+                Some(new) => self.slabs.insert(id, new),
+                None => self.slabs.remove(&id),
+            };
+        }
         touched
     }
 
@@ -671,9 +702,9 @@ impl Document {
     }
 
     /// Every wall after joining. Use this rather than [`Self::wall_shape`] for
-    /// more than a few walls, or a [`WallModel`] to follow changes.
+    /// more than a few walls, or a [`BuildingModel`] to follow changes.
     pub fn wall_shapes(&self) -> BTreeMap<ElementId, WallShape> {
-        WallModel::new(self).shapes
+        BuildingModel::new(self).shapes
     }
 
     /// One wall after joining its neighbours.

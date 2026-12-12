@@ -162,7 +162,7 @@ fn changing_a_type_parameter_affects_every_instance() {
     p.doc
         .transact("Type", |t| {
             t.change_type(c, other)?;
-            t.set_wall_structure(ty, WallStructure::single(300.0)?)
+            t.set_structure(ty, WallStructure::single(300.0)?)
         })
         .unwrap();
     let width = |id| p.doc.wall_geometry(id).unwrap().width;

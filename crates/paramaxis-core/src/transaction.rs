@@ -12,13 +12,14 @@ use crate::document::{Change, Step, not_applicable, wrong_kind};
 use crate::formula::{Formula, Symbol, is_referable};
 use crate::model::{
     Component, Family, FamilyType, GlobalParameter, Instance, Level, Opening, OpeningSize, Record,
-    Shape, Style, Values,
+    Shape, Slab, Style, Values,
 };
 use crate::parameter::{Binding, UserParameter};
+use crate::slab::check_loops;
 use crate::wall::Wall;
 use crate::{
     BuiltIn, Category, DataType, DeletionImpact, Document, ElementId, Error, FamilyKind, Line2,
-    LocationLine, NewParameter, ObjectStyle, ParameterId, ParameterScope, Point2, Result,
+    LocationLine, Loop, NewParameter, ObjectStyle, ParameterId, ParameterScope, Point2, Result,
     TopConstraint, Value, WallExtent, WallPlacement, WallStructure,
 };
 
@@ -327,18 +328,15 @@ impl<'a> Transaction<'a> {
         Ok(())
     }
 
-    /// Replaces a wall type's layers. Every wall of the type follows.
-    pub fn set_wall_structure(
-        &mut self,
-        wall_type: ElementId,
-        structure: WallStructure,
-    ) -> Result<()> {
-        self.wall_structure(wall_type)?;
+    /// Replaces the layers of a wall, floor, roof or ceiling type. Everything
+    /// of the type follows.
+    pub fn set_structure(&mut self, type_id: ElementId, structure: WallStructure) -> Result<()> {
+        self.structure(type_id)?;
         let layers = [structure.exterior(), structure.core(), structure.interior()];
         for layer in layers.into_iter().flatten() {
             self.check_material(layer.material)?;
         }
-        self.update_type(wall_type, |t| t.structure = Some(structure))
+        self.update_type(type_id, |t| t.structure = Some(structure))
     }
 
     // ---- Levels ----
@@ -437,6 +435,51 @@ impl<'a> Transaction<'a> {
             }),
             values: Values::new(),
         })))
+    }
+
+    /// Adds a floor, ceiling or flat roof. `offset` is the height above the
+    /// level of a floor's top, or of the underside of the others.
+    pub fn create_slab(
+        &mut self,
+        type_id: ElementId,
+        level: ElementId,
+        offset: f64,
+        loops: Vec<Loop>,
+    ) -> Result<ElementId> {
+        self.structure(type_id)?;
+        if !self.category(type_id)?.is_slab() {
+            return Err(wrong_kind(type_id, "floor, roof or ceiling type"));
+        }
+        self.level(level)?;
+        check_finite(offset, "offset")?;
+        check_loops(&loops)?;
+        Ok(self.add(Record::Instance(Instance {
+            type_id,
+            shape: Shape::Slab(Slab {
+                level,
+                offset,
+                loops,
+            }),
+            values: Values::new(),
+        })))
+    }
+
+    /// Replaces the boundary of a floor, ceiling or flat roof.
+    pub fn set_slab_loops(&mut self, slab: ElementId, loops: Vec<Loop>) -> Result<()> {
+        check_loops(&loops)?;
+        self.update_slab(slab, |s| s.loops = loops)
+    }
+
+    /// Moves a floor, ceiling or flat roof up or down.
+    pub fn set_slab_offset(&mut self, slab: ElementId, offset: f64) -> Result<()> {
+        check_finite(offset, "offset")?;
+        self.update_slab(slab, |s| s.offset = offset)
+    }
+
+    fn update_slab(&mut self, id: ElementId, edit: impl FnOnce(&mut Slab)) -> Result<()> {
+        let mut slab = self.slab(id)?.clone();
+        edit(&mut slab);
+        self.update_instance(id, |i| i.shape = Shape::Slab(slab))
     }
 
     pub(crate) fn update_opening(
@@ -802,7 +845,7 @@ impl<'a> Transaction<'a> {
                 self.update_instance(target, |i| match &mut i.shape {
                     Shape::Wall(w) => w.base_level = level,
                     Shape::Component(c) => c.level = level,
-                    Shape::Level(_) | Shape::Opening(_) => {}
+                    Shape::Level(_) | Shape::Opening(_) | Shape::Slab(_) => {}
                 })
             }
             (B::BaseConstraint, _) => Err(Error::InvalidValue(
@@ -812,7 +855,7 @@ impl<'a> Transaction<'a> {
                 self.update_instance(target, |i| match &mut i.shape {
                     Shape::Wall(w) => w.base_offset = v,
                     Shape::Component(c) => c.offset = v,
-                    Shape::Level(_) | Shape::Opening(_) => {}
+                    Shape::Level(_) | Shape::Opening(_) | Shape::Slab(_) => {}
                 })
             }
             (B::TopConstraint, Value::Element(Some(level))) => {
@@ -840,18 +883,24 @@ impl<'a> Transaction<'a> {
                 Some(line) => self.set_location_line(target, line),
                 None => Err(Error::InvalidValue(format!("no location line {name:?}"))),
             },
+            (B::HeightOffset, Value::Length(v)) => self.update_slab(target, |s| s.offset = v),
             (B::Level, Value::Element(Some(level))) => {
                 self.level(level)?;
+                if self.slab(target).is_ok() {
+                    return self.update_slab(target, |s| s.level = level);
+                }
                 self.update_opening(target, |o| o.level = level)
             }
-            (B::Level, _) => Err(Error::InvalidValue("a door or window needs a level".into())),
+            (B::Level, _) => Err(Error::InvalidValue("this needs a level".into())),
             (B::SillHeight, Value::Length(v)) => self.update_opening(target, |o| o.sill = v),
             (B::HeadHeight, Value::Length(v)) => {
                 let height = self.opening_size(self.type_of(target)?)?.height;
                 self.update_opening(target, |o| o.sill = v - height)
             }
-            (B::Width, Value::Length(v)) if self.type_record(target)?.size.is_none() => {
-                let mut structure = self.wall_structure(target)?.clone();
+            (B::Width | B::Thickness, Value::Length(v))
+                if self.type_record(target)?.size.is_none() =>
+            {
+                let mut structure = self.structure(target)?.clone();
                 for layer in structure.layers_mut() {
                     layer.thickness = v;
                 }
@@ -862,7 +911,7 @@ impl<'a> Transaction<'a> {
                     layers(structure.core()),
                     layers(structure.interior()),
                 )?;
-                self.set_wall_structure(target, structure)
+                self.set_structure(target, structure)
             }
             (B::Width | B::Height, Value::Length(v)) => {
                 let mut size = self.opening_size(target)?;

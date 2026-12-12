@@ -220,6 +220,7 @@ impl WallTool {
                 rectangle: self.settings.shape == Shape::Rectangle,
                 mode: self.override_next,
                 points: &first,
+                lines: &[],
             },
         ));
         self.refresh_preview(doc);

@@ -175,6 +175,9 @@ built_ins! {
     Level, "Level", Element, Constraints, Instance;
     SillHeight, "Sill Height", Length, Constraints, Instance;
     HeadHeight, "Head Height", Length, Constraints, Instance;
+    HeightOffset, "Height Offset From Level", Length, Constraints, Instance;
+    Perimeter, "Perimeter", Length, Dimensions, Instance;
+    Thickness, "Thickness", Length, Construction, Type;
     Width, "Width", Length, Construction, Type;
     Height, "Height", Length, Construction, Type;
     TypeMark, "Type Mark", Text, IdentityData, Type;

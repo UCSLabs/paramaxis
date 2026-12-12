@@ -51,7 +51,7 @@ impl fmt::Display for Error {
             Self::WrongKind { id, expected } => write!(f, "element {id} is not a {expected}"),
             Self::InvalidName(name) => write!(f, "{name:?} is not a valid name"),
             Self::DuplicateName(name) => write!(f, "the name {name:?} is already in use"),
-            Self::InvalidValue(why) => write!(f, "invalid value: {why}"),
+            Self::InvalidValue(why) => f.write_str(why),
             Self::TypeMismatch { parameter } => {
                 write!(f, "the value has the wrong data type for {parameter:?}")
             }

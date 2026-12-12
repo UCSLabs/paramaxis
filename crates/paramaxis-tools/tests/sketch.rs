@@ -1,0 +1,220 @@
+//! Sketch mode, against a real document.
+
+use paramaxis_core::*;
+use paramaxis_tools::*;
+
+struct Plan {
+    doc: Document,
+    level: ElementId,
+    sketch: Sketch,
+}
+
+/// A room 5 × 4 m to wall centrelines, with walls 200 mm thick.
+fn plan() -> Plan {
+    let mut doc = Document::new();
+    let wall_type = doc.default_wall_type();
+    let level = doc
+        .transact("Room", |t| {
+            let level = t.create_level(None, 0.0)?;
+            let corners = [(0.0, 0.0), (5000.0, 0.0), (5000.0, 4000.0), (0.0, 4000.0)]
+                .map(|(x, y)| Point2::new(x, y));
+            for i in 0..4 {
+                let line = Line2::new(corners[i], corners[(i + 1) % 4]);
+                let up = WallExtent::Up(3000.0);
+                t.create_wall(&WallPlacement::new(wall_type, level, line, up))?;
+            }
+            Ok(level)
+        })
+        .unwrap();
+    doc.clear_history();
+    let type_id = doc.types_in(Category::Floors)[0];
+    let settings = SketchSettings {
+        type_id,
+        offset: 0.0,
+    };
+    Plan {
+        sketch: Sketch::new(Category::Floors, settings),
+        doc,
+        level,
+    }
+}
+
+fn at(x: f64, y: f64) -> Pointer {
+    Pointer {
+        at: Point2::new(x, y),
+        reach: 60.0,
+        orthogonal: false,
+    }
+}
+
+impl Plan {
+    fn shown(&self) -> Vec<PlanWall> {
+        walls_on(&self.doc, &self.doc.wall_shapes(), self.level).unwrap()
+    }
+
+    fn click(&mut self, x: f64, y: f64) -> Result<()> {
+        let walls = self.shown();
+        self.sketch.click(self.level, &walls, at(x, y))
+    }
+
+    fn draw(&mut self, points: &[(f64, f64)]) {
+        for &(x, y) in points {
+            self.click(x, y).unwrap();
+        }
+    }
+
+    fn finish(&mut self) -> Result<SlabShape> {
+        let id = self.sketch.finish(&mut self.doc)?;
+        self.doc.slab_shape(id)
+    }
+}
+
+#[test]
+fn lines_close_into_a_boundary() {
+    let mut p = plan();
+    p.draw(&[
+        (8000.0, 0.0),
+        (11_000.0, 0.0),
+        (11_000.0, 2000.0),
+        (8000.0, 2000.0),
+        (8010.0, 10.0), // snaps shut
+    ]);
+    assert_eq!(p.sketch.lines().len(), 4);
+    assert!(
+        p.sketch.prompt().contains("start"),
+        "closing it ends the chain"
+    );
+    let floor = p.finish().unwrap();
+    assert_eq!(floor.area(), 6_000_000.0);
+    assert_eq!(p.doc.undo_names().collect::<Vec<_>>(), ["Floor"]);
+}
+
+#[test]
+fn rectangles_make_outlines_and_holes() {
+    let mut p = plan();
+    p.sketch.set_mode(SketchMode::Rectangle);
+    p.draw(&[(8000.0, 0.0), (12_000.0, 3000.0)]);
+    p.draw(&[(9000.0, 1000.0), (10_000.0, 2000.0)]);
+    let floor = p.finish().unwrap();
+    assert_eq!(floor.area(), 12e6 - 1e6);
+}
+
+#[test]
+fn picked_walls_meet_at_their_corners() {
+    for (inside, area) in [(false, 5200.0 * 4200.0), (true, 4800.0 * 3800.0)] {
+        let mut p = plan();
+        p.sketch.set_mode(SketchMode::PickWalls);
+        let d = if inside { -80.0 } else { 80.0 };
+        p.draw(&[
+            (2000.0, -d),
+            (5000.0 + d, 2000.0),
+            (2000.0, 4000.0 + d),
+            (-d, 2000.0),
+        ]);
+        assert!((p.finish().unwrap().area() - area).abs() < 1.0, "{inside}");
+    }
+}
+
+#[test]
+fn an_open_boundary_is_explained_and_can_be_trimmed_shut() {
+    let mut p = plan();
+    // Two long lines crossing two others, like a hash.
+    for points in [
+        [(8000.0, 1000.0), (12_000.0, 1000.0)],
+        [(8000.0, 3000.0), (12_000.0, 3000.0)],
+        [(9000.0, 200.0), (9000.0, 3800.0)],
+        [(11_000.0, 200.0), (11_000.0, 3800.0)],
+    ] {
+        p.draw(&points);
+        p.sketch.escape();
+        p.sketch.set_mode(SketchMode::Line);
+    }
+    assert!(p.finish().is_err());
+    assert!((0..4).all(|i| p.sketch.is_fault(i)));
+    assert!(p.doc.undo_names().next().is_none());
+
+    p.sketch.set_mode(SketchMode::Trim);
+    let (s, n, w, e) = (
+        (10_000.0, 1000.0),
+        (10_000.0, 3000.0),
+        (9000.0, 2000.0),
+        (11_000.0, 2000.0),
+    );
+    p.draw(&[s, w, w, n, n, e, e, s]);
+    assert_eq!(p.finish().unwrap().area(), 4e6);
+}
+
+#[test]
+fn crossing_boundaries_are_refused_and_the_sketch_survives() {
+    let mut p = plan();
+    p.sketch.set_mode(SketchMode::Rectangle);
+    p.draw(&[(8000.0, 0.0), (12_000.0, 3000.0)]);
+    p.draw(&[(10_000.0, 1000.0), (14_000.0, 2000.0)]);
+    assert!(p.finish().is_err());
+    assert_eq!(p.sketch.lines().len(), 8);
+    p.sketch.undo();
+    assert_eq!(p.sketch.lines().len(), 4);
+    p.sketch.redo();
+    p.sketch.undo();
+    assert!(p.finish().is_ok());
+}
+
+#[test]
+fn typed_lengths_and_deleting_lines() {
+    let mut p = plan();
+    p.click(8000.0, 0.0).unwrap();
+    let walls = p.shown();
+    p.sketch.pointer(p.level, &walls, at(9000.0, 20.0));
+    assert!("1.25m".chars().all(|c| p.sketch.type_char(c)));
+    p.sketch.enter().unwrap();
+    assert_eq!(p.sketch.lines()[0].end, Point2::new(9250.0, 0.0));
+    p.sketch.escape();
+    p.sketch.escape();
+    assert_eq!(p.sketch.mode(), SketchMode::Select);
+    p.click(8500.0, 10.0).unwrap();
+    assert!(p.sketch.is_selected(0));
+    p.sketch.delete_selected();
+    assert!(p.sketch.lines().is_empty());
+    assert!(p.finish().is_err());
+}
+
+#[test]
+fn a_finished_boundary_can_be_edited() {
+    let mut p = plan();
+    p.sketch.set_mode(SketchMode::Rectangle);
+    p.draw(&[(8000.0, 0.0), (12_000.0, 3000.0)]);
+    let id = p.sketch.finish(&mut p.doc).unwrap();
+    p.sketch = Sketch::edit(&p.doc, id).unwrap();
+    assert_eq!(p.sketch.lines().len(), 4);
+    p.sketch.set_mode(SketchMode::Rectangle);
+    p.draw(&[(9000.0, 1000.0), (10_000.0, 2000.0)]);
+    p.sketch.settings.offset = -50.0;
+    assert_eq!(p.sketch.finish(&mut p.doc), Ok(id));
+    let floor = p.doc.slab_shape(id).unwrap();
+    assert_eq!((floor.area(), floor.top), (11e6, -50.0));
+    assert_eq!(p.doc.undo_names().next(), Some("Edit Boundary"));
+}
+
+#[test]
+fn plans_show_floors_and_tab_reaches_them() {
+    let mut p = plan();
+    p.sketch.set_mode(SketchMode::PickWalls);
+    p.draw(&[
+        (2000.0, -80.0),
+        (5080.0, 2000.0),
+        (2000.0, 4080.0),
+        (-80.0, 2000.0),
+    ]);
+    let id = p.sketch.finish(&mut p.doc).unwrap();
+    let model = BuildingModel::new(&p.doc);
+    let slabs = slabs_on(&p.doc, model.slabs(), p.level).unwrap();
+    let walls = p.shown();
+    let found = pick_all(&walls, &slabs, Point2::new(2000.0, -90.0), 50.0);
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[1], id, "the wall comes first");
+    let caught = |d: f64, crossing| {
+        let (a, b) = (Point2::new(-d, -d), Point2::new(5000.0 + d, 4000.0 + d));
+        elements_in(&walls, &slabs, a, b, crossing).contains(&id)
+    };
+    assert!(caught(200.0, false) && !caught(50.0, false) && !caught(-200.0, true));
+}

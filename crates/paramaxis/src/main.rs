@@ -10,6 +10,7 @@ mod plan;
 mod properties;
 mod sample;
 mod schedule;
+mod sketch_options;
 mod tool;
 mod tool_options;
 mod viewport;

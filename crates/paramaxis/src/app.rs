@@ -10,11 +10,11 @@ use iced::widget::{
 };
 use iced::{Center, Element, Event, Fill, Subscription, Task, Theme, event, mouse, window};
 use paramaxis_core::{
-    Category, Document, ElementId, Parameter, ParameterId, Result, Value, WallModel,
+    BuildingModel, Category, Document, ElementId, Parameter, ParameterId, Result, Value,
 };
 use paramaxis_tools::{
     Clicked, ModifySettings, ModifyTool, Op, OpeningSettings, OpeningTool, Outcome, Pointer,
-    SnapKind, SnapOverride, WallSettings, WallTool, pick, walls_in,
+    Sketch, SketchSettings, SnapKind, SnapOverride, WallSettings, WallTool, elements_in,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -24,6 +24,7 @@ use crate::files::{self, Files};
 use crate::plan::{self, Choice, Plan};
 use crate::properties::{self, Drafts};
 use crate::schedule::{self, Schedule};
+use crate::sketch_options;
 use crate::tool::{self, Done, Tool};
 use crate::tool_options::{self, Texts};
 use crate::viewport::{self, View};
@@ -39,6 +40,7 @@ pub enum Message {
     ToolOptions(tool_options::Message),
     ModifyOptions(tool::Message),
     OpeningOptions(tool_options::OpeningMessage),
+    Sketch(sketch_options::Message),
     Properties(properties::Message),
     Schedule(schedule::Message),
     History(history::Message),
@@ -54,6 +56,8 @@ pub enum Command {
     Wall,
     /// Doors or windows.
     Opening(Category),
+    /// Sketches a floor, roof or ceiling.
+    Slab(Category),
     /// Returns to selecting.
     Select,
     Modify(Op),
@@ -63,10 +67,13 @@ pub enum Command {
 }
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 21] = [
+const SHORTCUTS: [(&str, Command); 24] = [
     ("WA", Command::Wall),
     ("DR", Command::Opening(Category::Doors)),
     ("WN", Command::Opening(Category::Windows)),
+    ("FL", Command::Slab(Category::Floors)),
+    ("RF", Command::Slab(Category::Roofs)),
+    ("CE", Command::Slab(Category::Ceilings)),
     ("MD", Command::Select),
     ("MV", Command::Modify(Op::Move)),
     ("CO", Command::Modify(Op::Copy)),
@@ -100,7 +107,7 @@ pub struct App {
     /// Whether the 3D view still frames the whole model by itself.
     auto_fit: bool,
     /// Every wall after joining, kept up to date with the document.
-    pub walls: WallModel,
+    pub model: BuildingModel,
     pub plans: BTreeMap<ElementId, Plan>,
     pub schedule: Schedule,
     dock: Dock,
@@ -114,6 +121,7 @@ pub struct App {
     common: Vec<Parameter>,
     modify_settings: HashMap<Op, ModifySettings>,
     opening_settings: HashMap<Category, OpeningSettings>,
+    sketch_settings: HashMap<Category, SketchSettings>,
     /// The type being edited in place of the selection, and any new name typed for it.
     editing_type: Option<ElementId>,
     type_name: Option<String>,
@@ -156,8 +164,8 @@ impl App {
     }
 
     pub fn with_document(doc: Document, bench: bool) -> Self {
-        let walls = WallModel::new(&doc);
-        let scene = Arc::new(Scene::new(walls.shapes()));
+        let model = BuildingModel::new(&doc);
+        let scene = Arc::new(Scene::new(&model));
         let level = *doc.levels().first().expect("a project has a level");
         Self {
             view: View {
@@ -166,8 +174,8 @@ impl App {
                 selected: Arc::default(),
             },
             auto_fit: true,
-            plans: BTreeMap::from([(level, Plan::new(&doc, walls.shapes(), level))]),
-            walls,
+            plans: BTreeMap::from([(level, Plan::new(&doc, &model, level))]),
+            model,
             schedule: Schedule::new(&doc),
             dock: Dock::new(level),
             tool: None,
@@ -176,6 +184,7 @@ impl App {
             common: vec![],
             modify_settings: HashMap::new(),
             opening_settings: HashMap::new(),
+            sketch_settings: HashMap::new(),
             editing_type: None,
             type_name: None,
             settings: WallSettings::new(doc.default_wall_type()),
@@ -238,6 +247,7 @@ impl App {
                     tool::update(tool, &mut self.texts, message);
                 }
             }
+            Message::Sketch(message) => self.update_sketch(message),
             Message::OpeningOptions(message) => {
                 if let Some(Tool::Opening(tool)) = &mut self.tool {
                     tool_options::update_opening(&mut tool.settings, &mut self.texts, message);
@@ -280,7 +290,7 @@ impl App {
         let open = self.dock.open_plans();
         self.plans.retain(|level, _| open.contains(level));
         for level in open {
-            let plan = || Plan::new(&self.doc, self.walls.shapes(), level);
+            let plan = || Plan::new(&self.doc, &self.model, level);
             self.plans.entry(level).or_insert_with(plan);
         }
     }
@@ -291,7 +301,7 @@ impl App {
         };
         match message {
             plan::Message::ViewChanged(view) => plan.set_view(Some(view)),
-            plan::Message::Hovered(id) => plan.hovered = id,
+            plan::Message::Hovered(under) => plan.hover(under),
             plan::Message::Pointer(pointer) => {
                 self.pointer = Some((level, pointer));
                 self.refresh_tool();
@@ -302,7 +312,7 @@ impl App {
                 crossing,
                 choice,
             } => {
-                let caught = walls_in(&plan.walls, from, to, crossing);
+                let caught = elements_in(&plan.walls, &plan.slabs, from, to, crossing);
                 self.notice = None;
                 self.choose(caught, choice);
             }
@@ -310,7 +320,7 @@ impl App {
                 self.notice = None;
                 self.keys.clear();
                 let Some(tool) = self.tool.as_mut().filter(|_| !self.choosing) else {
-                    let picked = pick(&plan.walls, pointer.at, pointer.reach / 2.0);
+                    let picked = plan.pick(pointer);
                     return self.pick(picked, choice);
                 };
                 // Otherwise the plan would refit, and move under the pointer, as walls appear.
@@ -359,6 +369,8 @@ impl App {
             }
             Done::Modified(Ok(Outcome::Nothing | Outcome::Picked)) | Done::Opened(Ok(None)) => {}
             Done::Opened(Ok(Some(_))) => self.model_changed(),
+            Done::Sketched(Ok(())) => {}
+            Done::Sketched(Err(error)) => self.notice = Some(format!("Not drawn: {error}")),
             Done::Modified(Err(error)) | Done::Opened(Err(error)) => {
                 self.notice = Some(format!("Not changed: {error}"))
             }
@@ -370,11 +382,8 @@ impl App {
         match result {
             Ok(Clicked::Placed(ids)) => {
                 self.model_changed();
-                let shown = |id| {
-                    self.plans
-                        .get(&level)
-                        .is_some_and(|p| p.walls.iter().any(|w| w.id == id))
-                };
+                let plan = self.plans.get(&level);
+                let shown = |id| plan.is_some_and(|p| p.shows(id));
                 if !ids.iter().any(|id| shown(*id)) {
                     self.notice = Some("The new wall is outside the range this plan shows.".into());
                 }
@@ -384,7 +393,74 @@ impl App {
         }
     }
 
+    fn sketch(&mut self) -> Option<&mut Sketch> {
+        match &mut self.tool {
+            Some(Tool::Sketch(sketch)) => Some(sketch),
+            _ => None,
+        }
+    }
+
+    /// Whether a sketch is open. If so, also says that it must be dealt with first.
+    pub fn blocked_by_sketch(&mut self) -> bool {
+        let sketching = self.sketch().is_some();
+        if sketching {
+            self.notice = Some("Finish or cancel the sketch first.".into());
+        }
+        sketching
+    }
+
+    fn start_sketch(&mut self, sketch: Sketch) {
+        self.select(None);
+        self.tool = Some(Tool::Sketch(Box::new(sketch)));
+        self.expect_plan();
+    }
+
+    fn update_sketch(&mut self, message: sketch_options::Message) {
+        use sketch_options::Message as M;
+        self.notice = None;
+        let Some(Tool::Sketch(sketch)) = &mut self.tool else {
+            return;
+        };
+        match message {
+            M::Mode(mode) => sketch.set_mode(mode),
+            M::Type(id) => sketch.settings.type_id = id,
+            M::Submitted => self.texts.clear(),
+            M::Offset(typed) => {
+                let offset = tool_options::length_of(&typed);
+                sketch.settings.offset = offset.unwrap_or(sketch.settings.offset);
+                self.texts.insert(tool_options::Field::SlabOffset, typed);
+            }
+            M::Cancel => self.leave_sketch(),
+            M::Finish => match sketch.finish(&mut self.doc) {
+                Ok(id) => {
+                    let level = sketch.level();
+                    self.leave_sketch();
+                    self.model_changed();
+                    self.select(Some(id));
+                    let plan = level.and_then(|l| self.plans.get(&l));
+                    if !plan.is_some_and(|p| p.shows(id)) {
+                        self.notice =
+                            Some("It is above what this plan shows. See the 3D view.".into());
+                    }
+                }
+                Err(error) => self.notice = Some(format!("Not finished: {error}")),
+            },
+        }
+    }
+
+    fn leave_sketch(&mut self) {
+        if let Some(Tool::Sketch(sketch)) = self.tool.take() {
+            self.sketch_settings
+                .insert(sketch.category, sketch.settings);
+        }
+        self.texts.clear();
+    }
+
     pub fn run(&mut self, command: Command) {
+        let allowed = matches!(command, Command::Snap(_) | Command::Fit | Command::Delete);
+        if !allowed && self.blocked_by_sketch() {
+            return;
+        }
         self.notice = None;
         self.keys.clear();
         match command {
@@ -393,6 +469,25 @@ impl App {
                 self.select(None);
                 self.tool = Some(Tool::Wall(WallTool::new(self.settings.clone())));
                 self.expect_plan();
+            }
+            Command::Slab(category) => {
+                self.run(Command::Select);
+                let family = self.doc.system_family(category);
+                let types = family.map(|f| self.doc.types_of(f)).unwrap_or_default();
+                let Some(&usual) = types.first() else {
+                    return;
+                };
+                let saved = self.sketch_settings.get(&category);
+                let settings = saved.filter(|s| types.contains(&s.type_id)).cloned();
+                let settings = settings.unwrap_or(SketchSettings {
+                    type_id: usual,
+                    offset: if category == Category::Ceilings {
+                        2600.0
+                    } else {
+                        0.0
+                    },
+                });
+                self.start_sketch(Sketch::new(category, settings));
             }
             Command::Opening(category) => {
                 self.run(Command::Select);
@@ -436,6 +531,8 @@ impl App {
                     Some(Tool::Modify(tool)) => {
                         self.modify_settings.insert(tool.op, tool.settings);
                     }
+                    // Left only by finishing or cancelling.
+                    Some(Tool::Sketch(_)) => {}
                     Some(Tool::Opening(tool)) => {
                         self.opening_settings.insert(tool.category, tool.settings);
                     }
@@ -452,6 +549,10 @@ impl App {
                 }
             }
             Command::Delete => {
+                if let Some(sketch) = self.sketch() {
+                    sketch.delete_selected();
+                    return;
+                }
                 if !self.view.selected.is_empty() && (self.tool.is_none() || self.choosing) {
                     // Edits still being typed go with the elements.
                     self.drafts.clear();
@@ -483,6 +584,14 @@ impl App {
     }
 
     fn travel(&mut self, message: history::Message) {
+        // A sketch has a history of its own.
+        if let Some(sketch) = self.sketch() {
+            match message {
+                history::Message::Undo(_) => sketch.undo(),
+                history::Message::Redo(_) => sketch.redo(),
+            }
+            return;
+        }
         self.notice = None;
         self.drafts.clear();
         match message {
@@ -517,6 +626,14 @@ impl App {
                     None => self.select(None),
                 }
             }
+            Key::Named(Named::Tab) => {
+                let mut plans = self.plans.values_mut();
+                if let Some(plan) = plans.find(|p| p.hovered().is_some())
+                    && !plan.next_candidate()
+                {
+                    self.notice = Some("There is nothing else under the pointer.".into());
+                }
+            }
             Key::Named(Named::Enter) if self.choosing => {
                 self.choosing = self.view.selected.is_empty();
             }
@@ -533,12 +650,12 @@ impl App {
                 match &mut self.tool {
                     Some(Tool::Wall(tool)) => tool.flip(&mut self.doc),
                     Some(Tool::Opening(tool)) => tool.flip(),
-                    Some(Tool::Modify(_)) => {}
+                    Some(Tool::Modify(_) | Tool::Sketch(_)) => {}
                     None => self.flip_selection(),
                 }
                 self.refresh_tool();
             }
-            Key::Named(Named::Backspace) if self.tool.is_some() && !self.choosing => {
+            Key::Named(Named::Backspace) if self.uses_backspace() => {
                 if let Some(tool) = &mut self.tool {
                     tool.backspace(&mut self.doc);
                 }
@@ -554,6 +671,15 @@ impl App {
         }
     }
 
+    /// Whether Backspace edits what is being typed, rather than deleting elements.
+    fn uses_backspace(&self) -> bool {
+        match &self.tool {
+            Some(Tool::Sketch(sketch)) => !sketch.typed().is_empty(),
+            Some(_) => !self.choosing,
+            None => false,
+        }
+    }
+
     /// Turns walls round, and takes doors and windows to the next of the four
     /// ways they can open.
     fn flip_selection(&mut self) {
@@ -562,8 +688,8 @@ impl App {
         }
         let selected = self.view.selected.clone();
         let openings: Vec<_> = self
-            .walls
-            .shapes()
+            .model
+            .walls()
             .values()
             .flat_map(|s| s.openings())
             .copied()
@@ -577,7 +703,9 @@ impl App {
                             t.flip_facing(*id)?;
                         }
                     }
-                    None => t.flip_wall(*id)?,
+                    None if t.category(*id) == Ok(Category::Walls) => t.flip_wall(*id)?,
+                    // Floors have no other way round.
+                    None => {}
                 }
             }
             Ok(())
@@ -652,7 +780,7 @@ impl App {
     }
 
     fn refresh_common(&mut self) {
-        let shapes = Some(self.walls.shapes());
+        let shapes = Some(self.model.walls());
         let common = self.doc.common_parameters(&self.subject(), shapes);
         self.common = common.unwrap_or_default();
     }
@@ -716,6 +844,15 @@ impl App {
                 self.editing_type = Some(id);
                 self.refresh_common();
             }
+            M::EditBoundary(id) => {
+                if let Ok(sketch) = Sketch::edit(&self.doc, id) {
+                    if let Some(level) = sketch.level() {
+                        self.dock.open(Panel::Plan(level));
+                        self.sync_plans();
+                    }
+                    self.start_sketch(sketch);
+                }
+            }
             M::DuplicateType => {
                 self.apply_drafts();
                 self.duplicate_type();
@@ -777,16 +914,16 @@ impl App {
 
     fn model_changed(&mut self) {
         let changes = self.doc.take_changes();
-        let touched = self.walls.update(&self.doc, Some(&changes));
+        let touched = self.model.update(&self.doc, Some(&changes));
         if !touched.is_empty() {
-            let scene = self.view.scene.updated(self.walls.shapes(), &touched);
+            let scene = self.view.scene.updated(&self.model, &touched);
             self.view.scene = Arc::new(scene);
         }
         if self.auto_fit {
             self.fit_scene();
         }
         for (level, plan) in &mut self.plans {
-            plan.refresh(&self.doc, self.walls.shapes(), *level);
+            plan.refresh(&self.doc, &self.model, *level);
         }
         self.schedule.refresh(&self.doc);
         let gone = |id: &ElementId| self.doc.category(*id).is_err();
@@ -803,7 +940,7 @@ impl App {
     fn fit_scene(&mut self) {
         // Far from the origin, positions lose precision, so start from a nearer one.
         if self.view.scene.centre().length() > 1000.0 {
-            self.view.scene = Arc::new(Scene::new(self.walls.shapes()));
+            self.view.scene = Arc::new(Scene::new(&self.model));
         }
         let scene = &self.view.scene;
         self.view.camera = Camera::fit(scene.centre(), scene.radius());
@@ -819,7 +956,7 @@ impl App {
         if let Some(tool) = &self.tool {
             return tool.prompt().into();
         }
-        let hovered = self.plans.values().find_map(|p| p.hovered);
+        let hovered = self.plans.values().find_map(Plan::hovered);
         hovered
             .and_then(|id| self.describe(id))
             .unwrap_or_else(|| "Ready".into())
@@ -864,8 +1001,17 @@ impl App {
             Some(Tool::Modify(tool)) => Some(tool),
             _ => None,
         };
-        let can_undo = self.doc.undo_names().next().is_some();
-        let can_redo = self.doc.redo_names().next().is_some();
+        let sketch = match &self.tool {
+            Some(Tool::Sketch(sketch)) => Some(sketch),
+            _ => None,
+        };
+        let (can_undo, can_redo) = match sketch {
+            Some(sketch) => (sketch.can_undo(), sketch.can_redo()),
+            None => (
+                self.doc.undo_names().next().is_some(),
+                self.doc.redo_names().next().is_some(),
+            ),
+        };
         let file = |message| Some(Message::File(message));
         let toolbar = row![
             tool("New", false, file(files::Message::New)),
@@ -901,6 +1047,17 @@ impl App {
                 Some(Message::Run(Command::Opening(Category::Windows)))
             ),
         ]
+        .push(sketch.is_none().then(|| {
+            row(
+                [Category::Floors, Category::Roofs, Category::Ceilings].map(|category| {
+                    let label = category.name().trim_end_matches('s');
+                    tool(label, false, Some(Message::Run(Command::Slab(category)))).into()
+                }),
+            )
+            .spacing(4)
+        }))
+        .push(sketch.map(|_| rule::vertical(1)))
+        .push(sketch.map(|sketch| sketch_options::strip(sketch).map(Message::Sketch)))
         .push(wall.map(|_| rule::vertical(1)))
         .push(wall.map(|tool| {
             tool_options::strip(&self.doc, &tool.settings, &self.texts).map(Message::ToolOptions)
@@ -1023,6 +1180,9 @@ impl App {
                     tool_options::palette(&self.doc, &tool.settings, &self.texts)
                         .map(Message::ToolOptions)
                 }
+                Some(Tool::Sketch(sketch)) => {
+                    sketch_options::palette(&self.doc, sketch, &self.texts).map(Message::Sketch)
+                }
                 Some(Tool::Opening(tool)) => tool_options::opening_palette(
                     &self.doc,
                     tool.category,
@@ -1041,7 +1201,7 @@ impl App {
             },
             Panel::Schedule => self
                 .schedule
-                .view(&self.doc, self.walls.shapes(), selected)
+                .view(&self.doc, self.model.walls(), selected)
                 .map(Message::Schedule),
             Panel::History => history::view(&self.doc).map(Message::History),
         }
@@ -1314,7 +1474,7 @@ mod tests {
             .map(|i| Point::new(PLAN.x + i as f32 * 2.0, PLAN.y + 7.0))
             .find(|at| {
                 ui.move_to(*at);
-                ui.0.plans.values().any(|p| p.hovered.is_some())
+                ui.0.plans.values().any(|p| p.hovered().is_some())
             })
             .expect("a wall within a room's width");
         assert_eq!(ui.0.status(), "Walls : Basic Wall : Generic - 200mm");
@@ -1619,7 +1779,7 @@ mod tests {
         assert!(ui.0.tool.is_none());
 
         let openings = |ui: &Ui| -> Vec<_> {
-            let shapes = ui.0.walls.shapes().values();
+            let shapes = ui.0.model.walls().values();
             shapes.flat_map(|s| s.openings()).copied().collect()
         };
         let placed = openings(&ui);
@@ -1683,5 +1843,97 @@ mod tests {
         assert!(ui.0.doc.types_in(Category::Doors).is_empty());
         ui.type_keys("dr");
         assert_eq!(ui.0.doc.types_in(Category::Doors).len(), 3);
+    }
+
+    /// Picks the outside faces of all four walls of [`room`].
+    fn pick_room(ui: &mut Ui, [a, b]: [Point; 2]) {
+        ui.act(|s| drop(s.click("Pick walls").unwrap()));
+        let (x, y) = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        for at in [
+            (x, a.y - 8.0),
+            (b.x + 8.0, y),
+            (x, b.y + 8.0),
+            (a.x - 8.0, y),
+        ] {
+            ui.click(Point::new(at.0, at.1));
+        }
+    }
+
+    #[test]
+    fn a_floor_is_sketched_from_walls_and_edited() {
+        let (mut ui, corners) = room();
+        ui.type_keys("fl");
+        ui.centre_of("New Floors");
+        pick_room(&mut ui, corners);
+        ui.act(|s| drop(s.click("✓ Finish").unwrap()));
+        assert!(ui.0.tool.is_none(), "{}", ui.0.status());
+        let floor = *ui.0.view.selected.first().unwrap();
+        let outside: f64 = {
+            let g = ui.walls();
+            (g[0].length() + 200.0) * (g[1].length() + 200.0)
+        };
+        let area = |ui: &Ui| ui.0.doc.slab_shape(floor).unwrap().area();
+        assert!((area(&ui) - outside).abs() < 1.0);
+        ui.centre_of("Floors (1)");
+        ui.enter("Height Offset From Level", "-50");
+        assert_eq!(ui.0.doc.slab_offset(floor), Ok(-50.0));
+
+        // Cut a hole in it.
+        ui.act(|s| drop(s.click("Edit boundary").unwrap()));
+        ui.act(|s| drop(s.click("Rectangle").unwrap()));
+        let [a, b] = corners;
+        ui.click(Point::new(a.x + 40.0, a.y + 40.0));
+        ui.click(Point::new(b.x - 40.0, b.y - 40.0));
+        ui.act(|s| drop(s.click("✓ Finish").unwrap()));
+        assert!(area(&ui) < outside);
+        assert_eq!(ui.0.doc.undo_names().next(), Some("Edit Boundary"));
+    }
+
+    #[test]
+    fn sketches_are_left_only_on_purpose() {
+        let (mut ui, [a, _]) = room();
+        let before = ui.0.doc.clone();
+        ui.type_keys("rf");
+        ui.click(Point::new(a.x - 100.0, a.y));
+        ui.click(Point::new(a.x - 100.0, a.y + 60.0));
+        // Neither Esc, nor another tool, nor a new project throws it away.
+        for _ in 0..3 {
+            ui.named(key::Named::Escape);
+        }
+        ui.type_keys("wa");
+        let _ = ui.0.update(Message::File(files::Message::New));
+        assert!(matches!(&ui.0.tool, Some(Tool::Sketch(s)) if s.lines().len() == 1));
+        assert!(ui.0.status().contains("sketch"));
+        // Undo belongs to the sketch while it is open.
+        ui.key("z", keyboard::Modifiers::COMMAND);
+        assert!(matches!(&ui.0.tool, Some(Tool::Sketch(s)) if s.lines().is_empty()));
+        ui.key(
+            "z",
+            keyboard::Modifiers::COMMAND | keyboard::Modifiers::SHIFT,
+        );
+        ui.act(|s| drop(s.click("✓ Finish").unwrap()));
+        assert!(ui.0.status().contains("closed loops"), "{}", ui.0.status());
+        ui.act(|s| drop(s.click("✗ Cancel").unwrap()));
+        assert!(ui.0.tool.is_none());
+        assert!(ui.0.doc.same_contents(&before));
+    }
+
+    #[test]
+    fn tab_steps_through_what_overlaps() {
+        let (mut ui, corners) = room();
+        ui.type_keys("fl");
+        pick_room(&mut ui, corners);
+        ui.act(|s| drop(s.click("✓ Finish").unwrap()));
+        let floor = *ui.0.view.selected.first().unwrap();
+        ui.0.select(None);
+        // On the outside face, where the wall and the floor's edge coincide.
+        let [a, b] = corners;
+        let edge = Point::new((a.x + b.x) / 2.0, a.y - 4.0);
+        ui.move_to(edge);
+        assert!(ui.0.status().starts_with("Walls"));
+        ui.named(key::Named::Tab);
+        assert!(ui.0.status().starts_with("Floors"), "{}", ui.0.status());
+        ui.click(edge);
+        assert_eq!(ui.0.view.selected.first(), Some(&floor));
     }
 }

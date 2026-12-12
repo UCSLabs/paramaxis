@@ -21,7 +21,7 @@ fn layered_project() -> Project {
     let mut p = project();
     let ty = p.doc.default_wall_type();
     p.doc
-        .transact("Structure", |t| t.set_wall_structure(ty, layered()))
+        .transact("Structure", |t| t.set_structure(ty, layered()))
         .unwrap();
     p
 }
@@ -128,7 +128,7 @@ fn the_location_line_stays_put_when_the_type_changes() {
     assert_eq!(faces(&p, wall), (0.0, -200.0));
     let ty = p.doc.default_wall_type();
     p.doc
-        .transact("Structure", |t| t.set_wall_structure(ty, layered()))
+        .transact("Structure", |t| t.set_structure(ty, layered()))
         .unwrap();
     assert_eq!(faces(&p, wall), (0.0, -320.0));
 }

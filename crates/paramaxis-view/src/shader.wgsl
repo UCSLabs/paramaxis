@@ -46,8 +46,11 @@ fn face(in: Fragment) -> @location(0) vec4<f32> {
         vec3(0.97, 0.97, 0.97), // frame
         vec3(0.72, 0.53, 0.36), // leaf
         vec3(0.62, 0.80, 0.90), // glass
+        vec3(0.80, 0.78, 0.74), // floor
+        vec3(0.66, 0.48, 0.42), // roof
+        vec3(0.95, 0.95, 0.93), // ceiling
     );
-    return lit(colours[min(in.material, 3u)], in);
+    return lit(colours[min(in.material, 6u)], in);
 }
 
 @fragment

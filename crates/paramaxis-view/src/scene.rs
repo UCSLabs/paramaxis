@@ -3,7 +3,9 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use glam::{DVec3, Vec3};
-use paramaxis_core::{Category, ElementId, Point2, WallOpening, WallPiece, WallShape};
+use paramaxis_core::{
+    BuildingModel, Category, ElementId, Point2, SlabShape, WallOpening, WallPiece, WallShape,
+};
 
 use crate::Ray;
 
@@ -24,6 +26,9 @@ pub(crate) enum Material {
     Frame = 1,
     Leaf = 2,
     Glass = 3,
+    Floor = 4,
+    Roof = 5,
+    Ceiling = 6,
 }
 
 /// Walls whose numbers share this many high bits are drawn together, so that
@@ -88,55 +93,58 @@ fn chunk_of(wall: ElementId) -> u64 {
 
 impl Scene {
     /// Builds a scene with its origin at the middle of the model.
-    pub fn new(shapes: &BTreeMap<ElementId, WallShape>) -> Self {
+    pub fn new(model: &BuildingModel) -> Self {
+        let walls = model.walls().values().flat_map(|w| {
+            let g = &w.geometry;
+            let line = [g.location_line.start, g.location_line.end];
+            line.map(|p| (p, g.base_elevation, g.top_elevation))
+        });
+        let slabs = model.slabs().values().flat_map(|s| {
+            let points = s.loops.iter().flatten();
+            points.map(|p| (*p, s.bottom, s.top))
+        });
         let (mut low, mut high) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
-        for shape in shapes.values() {
-            let g = &shape.geometry;
-            for p in [g.location_line.start, g.location_line.end] {
-                low = low.min(DVec3::new(p.x, p.y, g.base_elevation) / MM_PER_M);
-                high = high.max(DVec3::new(p.x, p.y, g.top_elevation) / MM_PER_M);
-            }
+        for (p, bottom, top) in walls.chain(slabs) {
+            low = low.min(DVec3::new(p.x, p.y, bottom) / MM_PER_M);
+            high = high.max(DVec3::new(p.x, p.y, top) / MM_PER_M);
         }
         let mut scene = Self::default();
-        if !shapes.is_empty() {
+        if low.x <= high.x {
             scene.origin = (low + high) / 2.0;
         }
-        scene.rebuild(shapes, shapes.keys().map(|id| chunk_of(*id)).collect());
+        let ids = model.walls().keys().chain(model.slabs().keys());
+        scene.rebuild(model, ids.map(|id| chunk_of(*id)).collect());
         scene
     }
 
-    /// The scene after some walls have changed. The origin stays, so that
-    /// cameras still point at the same things.
-    pub fn updated(
-        &self,
-        shapes: &BTreeMap<ElementId, WallShape>,
-        changed: &BTreeSet<ElementId>,
-    ) -> Self {
+    /// The scene after some walls and slabs have changed. The origin stays, so
+    /// that cameras still point at the same things.
+    pub fn updated(&self, model: &BuildingModel, changed: &BTreeSet<ElementId>) -> Self {
         if self.is_empty() {
-            return Self::new(shapes);
+            return Self::new(model);
         }
         let mut scene = Self {
             chunks: self.chunks.clone(),
             origin: self.origin,
             ..Self::default()
         };
-        scene.rebuild(shapes, changed.iter().map(|id| chunk_of(*id)).collect());
+        scene.rebuild(model, changed.iter().map(|id| chunk_of(*id)).collect());
         scene
     }
 
-    fn rebuild(&mut self, shapes: &BTreeMap<ElementId, WallShape>, keys: BTreeSet<u64>) {
+    fn rebuild(&mut self, model: &BuildingModel, keys: BTreeSet<u64>) {
         let mut walls: BTreeMap<u64, Vec<(ElementId, &WallShape)>> = BTreeMap::new();
-        if keys.len() * 4 > self.chunks.len() {
-            for (id, shape) in shapes {
-                walls.entry(chunk_of(*id)).or_default().push((*id, shape));
+        for (id, shape) in model.walls() {
+            let key = chunk_of(*id);
+            if keys.contains(&key) {
+                walls.entry(key).or_default().push((*id, shape));
             }
-        } else {
-            for key in &keys {
-                let inside = shapes
-                    .iter()
-                    .filter(|(id, _)| chunk_of(**id) == *key)
-                    .map(|(id, shape)| (*id, shape));
-                walls.insert(*key, inside.collect());
+        }
+        let mut slabs: BTreeMap<u64, Vec<&SlabShape>> = BTreeMap::new();
+        for (id, shape) in model.slabs() {
+            let key = chunk_of(*id);
+            if keys.contains(&key) {
+                slabs.entry(key).or_default().push(shape);
             }
         }
         for key in keys {
@@ -146,6 +154,9 @@ impl Scene {
             };
             for (id, shape) in walls.get(&key).into_iter().flatten() {
                 chunk.add(*id, shape);
+            }
+            for shape in slabs.get(&key).into_iter().flatten() {
+                chunk.add_slab(shape);
             }
             if chunk.elements.is_empty() {
                 self.chunks.remove(&key);
@@ -351,6 +362,61 @@ impl Chunk {
                 }
             }
         }
+    }
+
+    fn add_slab(&mut self, shape: &SlabShape) {
+        let (first, vertex) = (self.triangles.len(), self.vertices.len());
+        let material = match shape.category {
+            Category::Floors => Material::Floor,
+            Category::Roofs => Material::Roof,
+            _ => Material::Ceiling,
+        };
+        for region in shape.regions() {
+            let points: Vec<_> = std::iter::once(region.outline)
+                .chain(region.holes.iter().copied())
+                .flatten()
+                .copied()
+                .collect();
+            let mut starts = vec![];
+            let mut count = region.outline.len();
+            for hole in &region.holes {
+                starts.push(count as u32);
+                count += hole.len();
+            }
+            // Cut up near the origin, where there is precision to spare.
+            let o = points[0];
+            let flat = points.iter().map(|p| [p.x - o.x, p.y - o.y]);
+            let mut triangles: Vec<u32> = vec![];
+            earcut::Earcut::new().earcut(flat, &starts, &mut triangles);
+            for (z, normal) in [(shape.bottom, -Vec3::Z), (shape.top, Vec3::Z)] {
+                let base = self.vertices.len() as u32;
+                for p in &points {
+                    self.vertex(self.point(*p, z), normal, material);
+                }
+                self.triangles.extend(triangles.iter().map(|i| base + i));
+            }
+        }
+        for points in &shape.loops {
+            for (i, p) in points.iter().enumerate() {
+                let q = points[(i + 1) % points.len()];
+                let [a, b] = [*p, q].map(|p| self.point(p, shape.bottom));
+                let [c, d] = [q, *p].map(|p| self.point(p, shape.top));
+                let normal = (b - a).cross(Vec3::Z).normalize_or_zero();
+                // Outwards is whichever side the slab does not cover.
+                let step = normal.as_dvec3() * 5.0;
+                let beside = Point2::new((p.x + q.x) / 2.0 + step.x, (p.y + q.y) / 2.0 + step.y);
+                let normal = if shape.covers(beside) {
+                    -normal
+                } else {
+                    normal
+                };
+                self.face(&[a, b, c, d], normal, material);
+                self.line(a, b);
+                self.line(c, d);
+                self.line(a, d);
+            }
+        }
+        self.finish(shape.id, first, vertex);
     }
 
     /// Frame and leaf of a door, or frame and glass of a window.

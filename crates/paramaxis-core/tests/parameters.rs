@@ -432,7 +432,7 @@ fn deleting_a_parameter_or_material_clears_what_used_it() {
             t.set_parameter(wall, skin, Value::Material(Some(brick)))?;
             let mut layer = Layer::new(LayerFunction::Structure, 200.0);
             layer.material = Some(brick);
-            t.set_wall_structure(ty, WallStructure::new(vec![], vec![layer], vec![])?)?;
+            t.set_structure(ty, WallStructure::new(vec![], vec![layer], vec![])?)?;
             Ok((brick, skin))
         })
         .unwrap();

@@ -304,7 +304,11 @@ fn a_plan_shows_walls_from_its_level_to_the_cut_plane() {
     assert!(!seen(l1).iter().any(|(id, _)| *id == basement));
 
     let walls = walls_on(&p.doc, &p.doc.wall_shapes(), l1).unwrap();
-    let pick = |x, y| pick(&walls, Point2::new(x, y), 50.0);
+    let pick = |x, y| {
+        pick_all(&walls, &[], Point2::new(x, y), 50.0)
+            .first()
+            .copied()
+    };
     assert_eq!(pick(2500.0, 60.0), Some(full));
     assert_eq!(pick(2500.0, 140.0), Some(full));
     assert_eq!(pick(2500.0, 1000.0), Some(low));

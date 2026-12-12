@@ -1,0 +1,525 @@
+//! Sketch mode: drawing the boundary of a floor, ceiling or roof.
+
+use std::collections::BTreeSet;
+
+use paramaxis_core::{Category, Document, ElementId, Error, Line2, Loop, Point2, Result};
+
+use crate::geometry::{crossing, keep, nearest_on, point, vec};
+use crate::plan::{PlanWall, pick_wall};
+use crate::snap::{Request, Snap, SnapOverride, snap};
+use crate::wall_tool::{Pointer, parse_length};
+
+/// How far apart two ends may be and still count as joined.
+const JOINED: f64 = 1.0;
+/// Picked lines that stop within this of a corner are run together.
+const CORNER_REACH: f64 = 600.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SketchMode {
+    Select,
+    Line,
+    Rectangle,
+    /// Takes the face of a wall on the side pointed at.
+    PickWalls,
+    Trim,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SketchSettings {
+    pub type_id: ElementId,
+    /// Height above the level.
+    pub offset: f64,
+}
+
+#[derive(Debug)]
+pub struct Sketch {
+    pub category: Category,
+    pub settings: SketchSettings,
+    mode: SketchMode,
+    level: Option<ElementId>,
+    /// The element whose boundary this is, if it exists already.
+    editing: Option<ElementId>,
+    lines: Vec<Line2>,
+    undo: Vec<Vec<Line2>>,
+    redo: Vec<Vec<Line2>>,
+    from: Option<Point2>,
+    picked: Option<(usize, Point2)>,
+    selected: BTreeSet<usize>,
+    /// Lines that stopped the sketch from being finished.
+    faults: BTreeSet<usize>,
+    snap: Option<Snap>,
+    override_next: Option<SnapOverride>,
+    typed: String,
+    preview: Vec<Line2>,
+}
+
+impl Sketch {
+    pub fn new(category: Category, settings: SketchSettings) -> Self {
+        Self {
+            category,
+            settings,
+            mode: SketchMode::Line,
+            level: None,
+            editing: None,
+            lines: vec![],
+            undo: vec![],
+            redo: vec![],
+            from: None,
+            picked: None,
+            selected: BTreeSet::new(),
+            faults: BTreeSet::new(),
+            snap: None,
+            override_next: None,
+            typed: String::new(),
+            preview: vec![],
+        }
+    }
+
+    /// Reopens the boundary of something already built.
+    pub fn edit(doc: &Document, id: ElementId) -> Result<Self> {
+        let shape = doc.slab_shape(id)?;
+        let settings = SketchSettings {
+            type_id: doc.type_of(id)?,
+            offset: doc.slab_offset(id)?,
+        };
+        let lines = shape.loops.iter().flat_map(|l| {
+            let next = l.iter().cycle().skip(1);
+            l.iter().zip(next).map(|(a, b)| Line2::new(*a, *b))
+        });
+        Ok(Self {
+            mode: SketchMode::Select,
+            level: Some(doc.slab_level(id)?),
+            editing: Some(id),
+            lines: lines.collect(),
+            ..Self::new(shape.category, settings)
+        })
+    }
+
+    // ---- What to show ----
+
+    pub fn prompt(&self) -> &'static str {
+        match (self.mode, self.from.is_some() || self.picked.is_some()) {
+            (SketchMode::Select, _) => {
+                "Click a line to select it. Finish when the boundary is closed."
+            }
+            (SketchMode::Line, false) => "Click the start of a line.",
+            (SketchMode::Line, true) => "Click the end of the line, or type a length.",
+            (SketchMode::Rectangle, false) => "Click the first corner.",
+            (SketchMode::Rectangle, true) => "Click the opposite corner.",
+            (SketchMode::PickWalls, _) => "Point to one side of a wall and click.",
+            (SketchMode::Trim, false) => "Click the part of the first line to keep.",
+            (SketchMode::Trim, true) => "Click the part of the second line to keep.",
+        }
+    }
+
+    pub fn mode(&self) -> SketchMode {
+        self.mode
+    }
+
+    pub fn lines(&self) -> &[Line2] {
+        &self.lines
+    }
+
+    pub fn is_selected(&self, line: usize) -> bool {
+        self.selected.contains(&line)
+    }
+
+    pub fn is_fault(&self, line: usize) -> bool {
+        self.faults.contains(&line)
+    }
+
+    pub fn preview(&self) -> &[Line2] {
+        &self.preview
+    }
+
+    pub fn snap(&self) -> Option<Snap> {
+        self.snap
+    }
+
+    pub fn typed(&self) -> &str {
+        &self.typed
+    }
+
+    pub fn level(&self) -> Option<ElementId> {
+        self.level
+    }
+
+    pub fn editing(&self) -> Option<ElementId> {
+        self.editing
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    // ---- Input ----
+
+    pub fn set_mode(&mut self, mode: SketchMode) {
+        self.stop();
+        self.mode = mode;
+        self.selected.clear();
+    }
+
+    pub fn override_snap(&mut self, mode: SnapOverride) {
+        self.override_next = Some(mode);
+    }
+
+    /// Forgets what is half drawn.
+    fn stop(&mut self) {
+        self.from = None;
+        self.picked = None;
+        self.snap = None;
+        self.override_next = None;
+        self.typed.clear();
+        self.preview.clear();
+    }
+
+    /// Steps back, but never out of the sketch, which only finishing or
+    /// cancelling leaves.
+    pub fn escape(&mut self) {
+        let busy = self.from.is_some() || self.picked.is_some();
+        self.stop();
+        if !busy {
+            self.mode = SketchMode::Select;
+            self.selected.clear();
+        }
+    }
+
+    pub fn pointer(&mut self, level: ElementId, walls: &[PlanWall], pointer: Pointer) {
+        self.preview.clear();
+        self.snap = None;
+        if self.level.is_some_and(|l| l != level) {
+            return;
+        }
+        match self.mode {
+            SketchMode::Line | SketchMode::Rectangle => {
+                let line = self.mode == SketchMode::Line;
+                let found = snap(
+                    walls,
+                    &Request {
+                        at: pointer.at,
+                        from: self.from,
+                        tolerance: pointer.reach,
+                        orthogonal: pointer.orthogonal && line,
+                        rectangle: !line,
+                        mode: self.override_next,
+                        points: &[],
+                        lines: &self.lines,
+                    },
+                );
+                self.snap = Some(found);
+                self.preview = self.drawn();
+            }
+            SketchMode::PickWalls => self.preview.extend(face_under(walls, pointer)),
+            SketchMode::Trim => {
+                if let Some(lines) = self.trimmed(pointer) {
+                    self.preview.extend(lines.map(|(_, line)| line));
+                }
+            }
+            SketchMode::Select => {}
+        }
+    }
+
+    /// The lines that a click would add, in the drawing modes.
+    fn drawn(&self) -> Vec<Line2> {
+        let (Some(from), Some(snap)) = (self.from, self.snap) else {
+            return vec![];
+        };
+        let mut to = snap.point;
+        if self.mode == SketchMode::Rectangle {
+            let corners = [
+                from,
+                Point2::new(to.x, from.y),
+                to,
+                Point2::new(from.x, to.y),
+            ];
+            return (0..4)
+                .map(|i| Line2::new(corners[i], corners[(i + 1) % 4]))
+                .collect();
+        }
+        if let Some(length) = parse_length(&self.typed) {
+            let towards = (vec(to) - vec(from)).normalize_or_zero();
+            to = point(vec(from) + towards * length);
+        }
+        vec![Line2::new(from, to)]
+    }
+
+    pub fn click(&mut self, level: ElementId, walls: &[PlanWall], pointer: Pointer) -> Result<()> {
+        if self.level.is_some_and(|l| l != level) {
+            return invalid("this sketch belongs to another floor plan");
+        }
+        self.level = Some(level);
+        self.pointer(level, walls, pointer);
+        self.override_next = None;
+        match self.mode {
+            SketchMode::Line | SketchMode::Rectangle if self.from.is_none() => {
+                self.from = self.snap.map(|s| s.point);
+            }
+            SketchMode::Line | SketchMode::Rectangle => self.place(),
+            SketchMode::PickWalls => {
+                if let Some(line) = face_under(walls, pointer) {
+                    self.record();
+                    self.add_picked(line);
+                }
+            }
+            SketchMode::Trim => self.trim(pointer)?,
+            SketchMode::Select => {
+                self.selected = self.line_under(pointer).into_iter().collect();
+            }
+        }
+        self.preview.clear();
+        Ok(())
+    }
+
+    /// Adds what is being drawn.
+    fn place(&mut self) {
+        let drawn = self.drawn();
+        if drawn.is_empty() || drawn.iter().any(|l| l.length() < JOINED) {
+            return;
+        }
+        let end = drawn[0].end;
+        // A line back to where others meet has closed the boundary.
+        let closes = self.mode == SketchMode::Rectangle
+            || (self.lines.iter())
+                .flat_map(|l| [l.start, l.end])
+                .any(|p| near(p, end));
+        self.record();
+        self.lines.extend(drawn);
+        self.stop();
+        self.from = (!closes).then_some(end);
+    }
+
+    /// Enter: draws a line of the typed length.
+    pub fn enter(&mut self) -> Result<()> {
+        if self.typed.is_empty() {
+            return Ok(());
+        }
+        if parse_length(&self.typed).is_none() {
+            let typed = std::mem::take(&mut self.typed);
+            return invalid(format!("{typed:?} is not a length"));
+        }
+        self.place();
+        Ok(())
+    }
+
+    pub fn type_char(&mut self, c: char) -> bool {
+        let drawing = self.mode == SketchMode::Line && self.from.is_some();
+        let unit = c == 'm' && !self.typed.is_empty();
+        let used = drawing && (c.is_ascii_digit() || c == '.' || unit);
+        if used {
+            self.typed.push(c);
+        }
+        used
+    }
+
+    pub fn backspace(&mut self) {
+        self.typed.pop();
+    }
+
+    pub fn delete_selected(&mut self) {
+        if self.selected.is_empty() {
+            return;
+        }
+        self.record();
+        let gone = std::mem::take(&mut self.selected);
+        let mut i = 0;
+        self.lines.retain(|_| {
+            i += 1;
+            !gone.contains(&(i - 1))
+        });
+    }
+
+    // ---- The sketch's own history ----
+
+    /// Remembers the lines as they are, before a change.
+    fn record(&mut self) {
+        self.undo.push(self.lines.clone());
+        self.redo.clear();
+        self.faults.clear();
+    }
+
+    pub fn undo(&mut self) {
+        if let Some(lines) = self.undo.pop() {
+            self.redo.push(std::mem::replace(&mut self.lines, lines));
+            self.moved_in_history();
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if let Some(lines) = self.redo.pop() {
+            self.undo.push(std::mem::replace(&mut self.lines, lines));
+            self.moved_in_history();
+        }
+    }
+
+    fn moved_in_history(&mut self) {
+        self.stop();
+        self.selected.clear();
+        self.faults.clear();
+    }
+
+    // ---- Picking and trimming ----
+
+    /// Adds a wall's face, running it and its neighbours together at corners.
+    fn add_picked(&mut self, mut new: Line2) {
+        for line in &mut self.lines {
+            let ends = [(line.start, true), (line.end, false)];
+            let pairs = ends
+                .into_iter()
+                .flat_map(|a| [(a, (new.start, true)), (a, (new.end, false))]);
+            let nearest = pairs.min_by(|a, b| {
+                let gap =
+                    |((p, _), (q, _)): &((Point2, bool), (Point2, bool))| vec(*p).distance(vec(*q));
+                gap(a).total_cmp(&gap(b))
+            });
+            let Some(((p, p_start), (q, q_start))) = nearest else {
+                continue;
+            };
+            let Some(corner) = crossing(*line, new) else {
+                continue;
+            };
+            if corner.distance(vec(p)) > CORNER_REACH || corner.distance(vec(q)) > CORNER_REACH {
+                continue;
+            }
+            let corner = point(corner);
+            *if p_start {
+                &mut line.start
+            } else {
+                &mut line.end
+            } = corner;
+            *if q_start {
+                &mut new.start
+            } else {
+                &mut new.end
+            } = corner;
+        }
+        self.lines.push(new);
+    }
+
+    fn line_under(&self, pointer: Pointer) -> Option<usize> {
+        let gap = |l: &Line2| nearest_on(*l, vec(pointer.at)).distance(vec(pointer.at));
+        let lines = self.lines.iter().map(gap).enumerate();
+        lines
+            .filter(|(_, gap)| *gap <= pointer.reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+
+    /// Both lines as trimming would leave them, once the first is picked.
+    fn trimmed(&self, pointer: Pointer) -> Option<[(usize, Line2); 2]> {
+        let (first, first_at) = self.picked?;
+        let second = self.line_under(pointer).filter(|i| *i != first)?;
+        let (a, b) = (self.lines[first], self.lines[second]);
+        let meet = crossing(a, b)?;
+        Some([
+            (first, keep(a, first_at, meet)),
+            (second, keep(b, pointer.at, meet)),
+        ])
+    }
+
+    fn trim(&mut self, pointer: Pointer) -> Result<()> {
+        let Some(under) = self.line_under(pointer) else {
+            return Ok(());
+        };
+        if self.picked.is_none() {
+            self.picked = Some((under, pointer.at));
+            return Ok(());
+        }
+        let Some(lines) = self.trimmed(pointer) else {
+            return invalid("those lines have no corner to meet at");
+        };
+        self.record();
+        for (i, line) in lines {
+            self.lines[i] = line;
+        }
+        self.picked = None;
+        Ok(())
+    }
+
+    // ---- Finishing ----
+
+    /// Builds the element, or says what is wrong and marks the lines at fault.
+    pub fn finish(&mut self, doc: &mut Document) -> Result<ElementId> {
+        self.stop();
+        self.faults.clear();
+        let (loops, loose) = assemble(&self.lines);
+        if !loose.is_empty() {
+            self.faults = loose;
+            return invalid("the marked lines do not form closed loops");
+        }
+        let Some(level) = self.level else {
+            return invalid("the boundary is empty");
+        };
+        let SketchSettings { type_id, offset } = self.settings;
+        if let Some(id) = self.editing {
+            doc.transact("Edit Boundary", |t| {
+                t.set_slab_loops(id, loops)?;
+                t.change_type(id, type_id)?;
+                t.set_slab_offset(id, offset)
+            })?;
+            return Ok(id);
+        }
+        let name = match self.category {
+            Category::Roofs => "Roof",
+            Category::Ceilings => "Ceiling",
+            _ => "Floor",
+        };
+        doc.transact(name, |t| t.create_slab(type_id, level, offset, loops))
+    }
+}
+
+fn near(a: Point2, b: Point2) -> bool {
+    vec(a).distance(vec(b)) <= JOINED
+}
+
+/// Follows lines end to end into closed loops. Also returns the lines that
+/// end where no other does, or where more than two meet.
+fn assemble(lines: &[Line2]) -> (Vec<Loop>, BTreeSet<usize>) {
+    let meeting = |p: Point2| {
+        let touching = move |(_, l): &(usize, &Line2)| near(l.start, p) || near(l.end, p);
+        lines.iter().enumerate().filter(touching).map(|(i, _)| i)
+    };
+    let loose: BTreeSet<_> = (lines.iter().enumerate())
+        .filter(|(_, l)| [l.start, l.end].iter().any(|p| meeting(*p).count() != 2))
+        .map(|(i, _)| i)
+        .collect();
+    if !loose.is_empty() {
+        return (vec![], loose);
+    }
+    let mut left: BTreeSet<_> = (0..lines.len()).collect();
+    let mut loops = vec![];
+    while let Some(first) = left.pop_first() {
+        let mut points = vec![lines[first].start];
+        let mut at = lines[first].end;
+        while let Some(next) = meeting(at).find(|i| left.contains(i)) {
+            left.remove(&next);
+            points.push(at);
+            let line = lines[next];
+            at = if near(line.start, at) {
+                line.end
+            } else {
+                line.start
+            };
+        }
+        loops.push(points);
+    }
+    (loops, loose)
+}
+
+/// The face of the wall under the pointer, on the side it points to.
+fn face_under(walls: &[PlanWall], pointer: Pointer) -> Option<Line2> {
+    let id = pick_wall(walls, pointer.at, pointer.reach)?;
+    let wall = walls.iter().find(|w| w.id == id)?;
+    let gap = |l: &Line2| nearest_on(*l, vec(pointer.at)).distance(vec(pointer.at));
+    wall.faces
+        .into_iter()
+        .min_by(|a, b| gap(a).total_cmp(&gap(b)))
+}
+
+fn invalid<T>(why: impl Into<String>) -> Result<T> {
+    Err(Error::InvalidValue(why.into()))
+}

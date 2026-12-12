@@ -61,6 +61,8 @@ pub(crate) struct Request<'a> {
     pub mode: Option<SnapOverride>,
     /// Further endpoints, such as the start of the chain.
     pub points: &'a [Point2],
+    /// Further lines to snap to, such as those of a sketch.
+    pub lines: &'a [Line2],
 }
 
 /// Angles that a segment is drawn towards, and how close it must be.
@@ -185,10 +187,10 @@ fn object_snap(walls: &[PlanWall], request: &Request<'_>) -> Option<Snap> {
     for p in request.points {
         offer(vec(*p), SnapKind::Endpoint, None);
     }
-    let mut near: Vec<(Line2, ElementId)> = vec![];
-    for wall in walls {
-        let line = wall.location_line;
-        let [exterior, interior] = wall.faces;
+    let mut near: Vec<(Line2, Option<ElementId>)> = vec![];
+    let walls = walls.iter().map(|w| (w.location_line, w.faces, Some(w.id)));
+    let lines = request.lines.iter().map(|l| (*l, [*l; 2], None));
+    for (line, [exterior, interior], id) in walls.chain(lines) {
         // Faces only count once zoomed in enough to tell them from the location line.
         let across = vec(interior.start) - nearest_on(exterior, vec(interior.start));
         let width = across.length();
@@ -202,13 +204,12 @@ fn object_snap(walls: &[PlanWall], request: &Request<'_>) -> Option<Snap> {
             if closest.distance(at) > request.tolerance {
                 continue;
             }
-            let id = Some(wall.id);
             offer(vec(line.start), SnapKind::Endpoint, id);
             offer(vec(line.end), SnapKind::Endpoint, id);
             if i == 0 {
                 let middle = (vec(line.start) + vec(line.end)) / 2.0;
                 offer(middle, SnapKind::Midpoint, id);
-                near.push((line, wall.id));
+                near.push((line, id));
             }
             if let Some(from) = request.from.map(vec) {
                 // The foot of the perpendicular from the start point.
@@ -228,7 +229,7 @@ fn object_snap(walls: &[PlanWall], request: &Request<'_>) -> Option<Snap> {
                 && is_within(*a, cross)
                 && is_within(*b, cross)
             {
-                offer(cross, SnapKind::Intersection, Some(*id));
+                offer(cross, SnapKind::Intersection, *id);
             }
         }
     }
@@ -267,6 +268,7 @@ mod tests {
             rectangle: false,
             mode: None,
             points: &[],
+            lines: &[],
         }
     }
 

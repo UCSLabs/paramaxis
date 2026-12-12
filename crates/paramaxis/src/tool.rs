@@ -6,8 +6,8 @@ use iced::widget::{button, checkbox, container, row, text};
 use iced::{Center, Element};
 use paramaxis_core::{Document, ElementId, Result};
 use paramaxis_tools::{
-    Clicked, ModifySettings, ModifyTool, Op, OpeningTool, Outcome, PlanWall, Pointer, SnapOverride,
-    WallTool,
+    Clicked, ModifySettings, ModifyTool, Op, OpeningTool, Outcome, PlanWall, Pointer, Sketch,
+    SnapOverride, WallTool,
 };
 
 use crate::tool_options::{self, Field, Texts};
@@ -17,6 +17,7 @@ pub enum Tool {
     Wall(WallTool),
     Modify(ModifyTool),
     Opening(OpeningTool),
+    Sketch(Box<Sketch>),
 }
 
 /// What a click or Enter did.
@@ -25,6 +26,7 @@ pub enum Done {
     Modified(Result<Outcome>),
     /// A door or window was placed, if there was a wall to put it in.
     Opened(Result<Option<ElementId>>),
+    Sketched(Result<()>),
 }
 
 impl Tool {
@@ -33,6 +35,7 @@ impl Tool {
             Self::Wall(t) => t.prompt(),
             Self::Modify(t) => t.prompt(),
             Self::Opening(t) => t.prompt(),
+            Self::Sketch(t) => t.prompt(),
         }
     }
 
@@ -48,6 +51,7 @@ impl Tool {
             Self::Wall(t) => t.pointer(doc, level, walls, pointer),
             Self::Modify(t) => t.pointer(doc, walls, selection, pointer),
             Self::Opening(t) => t.pointer(doc, level, walls, pointer),
+            Self::Sketch(t) => t.pointer(level, walls, pointer),
         }
     }
 
@@ -63,6 +67,7 @@ impl Tool {
             Self::Wall(t) => Done::Drew(t.click(doc, level, walls, pointer)),
             Self::Modify(t) => Done::Modified(t.click(doc, walls, selection, pointer)),
             Self::Opening(t) => Done::Opened(t.click(doc, level, walls, pointer)),
+            Self::Sketch(t) => Done::Sketched(t.click(level, walls, pointer)),
         }
     }
 
@@ -71,6 +76,7 @@ impl Tool {
             Self::Wall(t) => Done::Drew(t.enter(doc)),
             Self::Modify(t) => Done::Modified(t.enter(doc, selection)),
             Self::Opening(_) => Done::Opened(Ok(None)),
+            Self::Sketch(t) => Done::Sketched(t.enter()),
         }
     }
 
@@ -79,6 +85,7 @@ impl Tool {
             Self::Wall(t) => t.type_char(doc, c),
             Self::Modify(t) => t.type_char(c),
             Self::Opening(_) => false,
+            Self::Sketch(t) => t.type_char(c),
         }
     }
 
@@ -87,6 +94,7 @@ impl Tool {
             Self::Wall(t) => t.backspace(doc),
             Self::Modify(t) => t.backspace(),
             Self::Opening(_) => {}
+            Self::Sketch(t) => t.backspace(),
         }
     }
 
@@ -96,6 +104,11 @@ impl Tool {
             Self::Modify(t) => t.escape(),
             // Every click is complete in itself, so there is nothing to step back from.
             Self::Opening(_) => false,
+            // Esc never leaves a sketch, only Finish or Cancel.
+            Self::Sketch(t) => {
+                t.escape();
+                true
+            }
         }
     }
 
@@ -103,7 +116,7 @@ impl Tool {
         match self {
             Self::Wall(t) => t.restart(),
             Self::Modify(t) => t.restart(),
-            Self::Opening(_) => {}
+            Self::Opening(_) | Self::Sketch(_) => {}
         }
     }
 
@@ -112,6 +125,7 @@ impl Tool {
             Self::Wall(t) => t.override_snap(mode),
             Self::Modify(t) => t.override_snap(mode),
             Self::Opening(_) => {}
+            Self::Sketch(t) => t.override_snap(mode),
         }
     }
 }

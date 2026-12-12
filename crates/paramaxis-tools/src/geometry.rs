@@ -46,3 +46,14 @@ pub(crate) fn nearest_on(line: Line2, at: DVec2) -> DVec2 {
 pub(crate) fn is_within(line: Line2, at: DVec2) -> bool {
     nearest_on(line, at).distance(at) < 1e-3
 }
+
+/// `line` from `meet` to its end on the side of `kept`, in its own direction.
+pub(crate) fn keep(line: Line2, kept: Point2, meet: DVec2) -> Line2 {
+    let along = direction(line);
+    let forward = (vec(kept) - meet).dot(along) > 0.0;
+    if forward {
+        Line2::new(point(meet), line.end)
+    } else {
+        Line2::new(line.start, point(meet))
+    }
+}

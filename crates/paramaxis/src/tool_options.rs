@@ -23,6 +23,7 @@ pub enum Field {
     BaseOffset,
     TopOffset,
     Sill,
+    SlabOffset,
 }
 
 #[derive(Debug, Clone)]
@@ -57,7 +58,7 @@ pub fn update(settings: &mut WallSettings, texts: &mut Texts, message: Message) 
         Message::Typed(field, typed) => {
             if let Some(v) = length_of(&typed) {
                 match field {
-                    Field::Distance | Field::Sill => {}
+                    Field::Distance | Field::Sill | Field::SlabOffset => {}
                     Field::Offset => settings.offset = v,
                     Field::Height if v > 0.0 => settings.unconnected_height = v,
                     Field::Height => {}
@@ -99,7 +100,7 @@ pub fn length<'a, M: Clone + 'a>(field: Field, value: f64, texts: &Texts) -> Tex
 
 fn setting<'a>(settings: &WallSettings, texts: &Texts, field: Field) -> Element<'a, Message> {
     let value = match field {
-        Field::Offset | Field::Distance | Field::Sill => settings.offset,
+        Field::Offset | Field::Distance | Field::Sill | Field::SlabOffset => settings.offset,
         Field::Height => settings.unconnected_height,
         Field::BaseOffset => settings.base_offset,
         Field::TopOffset => settings.top_offset,

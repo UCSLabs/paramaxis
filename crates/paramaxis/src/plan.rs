@@ -7,10 +7,10 @@ use iced::{
     Color, Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, alignment, keyboard,
     mouse,
 };
-use paramaxis_core::{Category, Document, ElementId, Line2, Point2, WallShape};
+use paramaxis_core::{BuildingModel, Category, Document, ElementId, Line2, Point2, WallShape};
 use paramaxis_tools::{
-    ModifyTool, OpeningTool, PlanOpening, PlanWall, Pointer, Snap, SnapKind, WallTool, pick,
-    walls_on,
+    ModifyTool, OpeningTool, PlanOpening, PlanSlab, PlanWall, Pointer, Sketch, Snap, SnapKind,
+    WallTool, pick_all, slabs_on, walls_on,
 };
 
 use crate::tool::Tool;
@@ -24,12 +24,14 @@ const CUT_FILL: Color = Color::from_rgb(0.82, 0.83, 0.85);
 const INK: Color = Color::from_rgb(0.1, 0.1, 0.12);
 const FAINT: Color = Color::from_rgb(0.5, 0.5, 0.55);
 const ACCENT: Color = Color::from_rgb(0.13, 0.42, 0.93);
+const FAULT: Color = Color::from_rgb(0.95, 0.5, 0.0);
 const SNAP: Color = Color::from_rgb(0.85, 0.2, 0.55);
 
 #[derive(Debug, Clone)]
 pub enum Message {
     ViewChanged(Transform),
-    Hovered(Option<ElementId>),
+    /// What is under the pointer now, best match first.
+    Hovered(Vec<ElementId>),
     Pointer(Pointer),
     /// A click, with the view it was made in.
     Clicked(Pointer, Transform, Choice),
@@ -72,13 +74,8 @@ pub struct Transform {
 }
 
 impl Transform {
-    fn fit(walls: &[PlanWall], size: Size) -> Self {
-        let points = || {
-            walls
-                .iter()
-                .flat_map(|w| w.faces)
-                .flat_map(|f| [f.start, f.end])
-        };
+    fn fit(points: &[Point2], size: Size) -> Self {
+        let points = || points.iter().copied();
         let fold = |pick: fn(Point2) -> f64| {
             points()
                 .map(pick)
@@ -87,7 +84,7 @@ impl Transform {
                 })
         };
         // An empty plan shows 15 m around the origin.
-        let ((x0, x1), (y0, y1)) = if walls.is_empty() {
+        let ((x0, x1), (y0, y1)) = if points().next().is_none() {
             ((-7500.0, 7500.0), (-5000.0, 5000.0))
         } else {
             (fold(|p| p.x), fold(|p| p.y))
@@ -134,28 +131,74 @@ pub type Shapes = BTreeMap<ElementId, WallShape>;
 
 pub struct Plan {
     pub walls: Vec<PlanWall>,
+    pub slabs: Vec<PlanSlab>,
     /// `None` until the user moves the view, which keeps everything in sight.
     view: Option<Transform>,
-    pub hovered: Option<ElementId>,
+    /// What is under the pointer, and which of them Tab has reached.
+    candidates: Vec<ElementId>,
+    cycle: usize,
     drawing: canvas::Cache,
 }
 
 impl Plan {
-    pub fn new(doc: &Document, shapes: &Shapes, level: ElementId) -> Self {
+    pub fn new(doc: &Document, model: &BuildingModel, level: ElementId) -> Self {
         let mut plan = Self {
             walls: vec![],
+            slabs: vec![],
             view: None,
-            hovered: None,
+            candidates: vec![],
+            cycle: 0,
             drawing: canvas::Cache::new(),
         };
-        plan.refresh(doc, shapes, level);
+        plan.refresh(doc, model, level);
         plan
     }
 
-    pub fn refresh(&mut self, doc: &Document, shapes: &Shapes, level: ElementId) {
-        self.walls = walls_on(doc, shapes, level).unwrap_or_default();
-        self.hovered = None;
+    pub fn refresh(&mut self, doc: &Document, model: &BuildingModel, level: ElementId) {
+        self.walls = walls_on(doc, model.walls(), level).unwrap_or_default();
+        self.slabs = slabs_on(doc, model.slabs(), level).unwrap_or_default();
+        self.hover(vec![]);
         self.drawing.clear();
+    }
+
+    pub fn shows(&self, id: ElementId) -> bool {
+        self.walls.iter().any(|w| w.id == id) || self.slabs.iter().any(|s| s.id == id)
+    }
+
+    pub fn hover(&mut self, candidates: Vec<ElementId>) {
+        self.candidates = candidates;
+        self.cycle = 0;
+    }
+
+    /// What a click would pick.
+    pub fn hovered(&self) -> Option<ElementId> {
+        self.candidates.get(self.cycle).copied()
+    }
+
+    /// Moves on to the next thing under the pointer. Returns whether there is one.
+    pub fn next_candidate(&mut self) -> bool {
+        self.cycle = (self.cycle + 1) % self.candidates.len().max(1);
+        self.candidates.len() > 1
+    }
+
+    /// What is at a point, allowing for any steps made with Tab.
+    pub fn pick(&self, pointer: Pointer) -> Option<ElementId> {
+        let under = self.under(pointer);
+        if under == self.candidates {
+            return self.hovered();
+        }
+        under.first().copied()
+    }
+
+    fn under(&self, pointer: Pointer) -> Vec<ElementId> {
+        pick_all(&self.walls, &self.slabs, pointer.at, pointer.reach / 2.0)
+    }
+
+    fn fitted(&self, size: Size) -> Transform {
+        let walls = self.walls.iter().flat_map(|w| w.faces);
+        let walls = walls.flat_map(|f| [f.start, f.end]);
+        let slabs = self.slabs.iter().flat_map(|s| &s.loops).flatten().copied();
+        Transform::fit(&walls.chain(slabs).collect::<Vec<_>>(), size)
     }
 
     pub fn set_view(&mut self, view: Option<Transform>) {
@@ -165,7 +208,7 @@ impl Plan {
 
     /// Pans by a number of pixels, for benchmarking.
     pub fn pan(&mut self, dx: f64, size: Size) {
-        let fit = || Transform::fit(&self.walls, size);
+        let fit = || self.fitted(size);
         let mut view = self.view.unwrap_or_else(fit);
         view.centre.x += dx * view.scale;
         self.set_view(Some(view));
@@ -203,7 +246,7 @@ struct State {
 
 impl Canvas<'_> {
     fn transform(&self, size: Size) -> Transform {
-        let fit = || Transform::fit(&self.plan.walls, size);
+        let fit = || self.plan.fitted(size);
         self.plan.view.unwrap_or_else(fit)
     }
 
@@ -291,12 +334,10 @@ impl canvas::Program<Message> for Canvas<'_> {
                 if self.tool.is_some() {
                     return publish(Message::Pointer(self.pointer(state, inside?, size)));
                 }
-                let hovered = inside.and_then(|at| {
-                    let p = self.pointer(state, at, size);
-                    pick(&self.plan.walls, p.at, p.reach / 2.0)
-                });
-                (hovered != self.plan.hovered)
-                    .then(|| canvas::Action::publish(Message::Hovered(hovered)))
+                let under = inside.map(|at| self.plan.under(self.pointer(state, at, size)));
+                let under = under.unwrap_or_default();
+                (under != self.plan.candidates)
+                    .then(|| canvas::Action::publish(Message::Hovered(under)))
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 let steps = match delta {
@@ -323,6 +364,7 @@ impl canvas::Program<Message> for Canvas<'_> {
         let view = self.transform(size);
         let walls = self.plan.drawing.draw(renderer, size, |frame| {
             frame.fill_rectangle(Point::ORIGIN, size, SHEET);
+            draw_slabs(frame, &self.plan.slabs, view);
             draw_walls(frame, &self.plan.walls, view);
         });
 
@@ -330,7 +372,7 @@ impl canvas::Program<Message> for Canvas<'_> {
         let strength = |id: &ElementId| {
             if self.selected.contains(id) {
                 Some(0.4)
-            } else if self.plan.hovered == Some(*id) && self.tool.is_none() {
+            } else if self.plan.hovered() == Some(*id) && self.tool.is_none() {
                 Some(0.15)
             } else {
                 None
@@ -351,10 +393,16 @@ impl canvas::Program<Message> for Canvas<'_> {
                 }
             }
         }
+        for slab in &self.plan.slabs {
+            if let Some(strength) = strength(&slab.id) {
+                slab.loops.iter().for_each(|l| highlight(l, strength / 2.0));
+            }
+        }
         match self.tool {
             Some(Tool::Wall(tool)) => draw_wall_tool(&mut overlay, tool, view),
             Some(Tool::Modify(tool)) => draw_modify(&mut overlay, tool, view),
             Some(Tool::Opening(tool)) => draw_opening_tool(&mut overlay, tool, view),
+            Some(Tool::Sketch(sketch)) => draw_sketch(&mut overlay, sketch, view),
             None => {}
         }
         if let (Some(start), Some(end)) = (state.press, cursor.position_from(bounds.position()))
@@ -407,6 +455,46 @@ fn add_outline(path: &mut canvas::path::Builder, points: &[Point]) {
         points[1..].iter().rev().for_each(|p| path.line_to(*p));
     }
     path.close();
+}
+
+/// Floors show only their edges, so that what stands on them stays clear.
+fn draw_slabs(frame: &mut Frame, slabs: &[PlanSlab], view: Transform) {
+    let size = frame.size();
+    for points in slabs.iter().flat_map(|s| &s.loops) {
+        frame.stroke(&outline(points, view, size), stroke(INK, 1.0));
+    }
+}
+
+/// The building fades back, and the sketch is drawn over it.
+fn draw_sketch(frame: &mut Frame, sketch: &Sketch, view: Transform) {
+    let size = frame.size();
+    let screen = |p| view.to_screen(p, size);
+    frame.fill_rectangle(Point::ORIGIN, size, SHEET.scale_alpha(0.6));
+    for (i, line) in sketch.lines().iter().enumerate() {
+        let (a, b) = (screen(line.start), screen(line.end));
+        let (color, width) = if sketch.is_fault(i) {
+            (FAULT, 4.0)
+        } else if sketch.is_selected(i) {
+            (ACCENT, 4.0)
+        } else {
+            (SNAP, 2.0)
+        };
+        frame.stroke(&Path::line(a, b), stroke(color, width));
+    }
+    for line in sketch.preview() {
+        let (a, b) = (screen(line.start), screen(line.end));
+        frame.stroke(&Path::line(a, b), stroke(ACCENT, 2.0));
+        let shown = if sketch.typed().is_empty() {
+            format!("{:.0} mm", line.length())
+        } else {
+            format!("{}|", sketch.typed())
+        };
+        let middle = mid(a, b);
+        label(frame, shown, Point::new(middle.x, middle.y - 14.0), ACCENT);
+    }
+    if let Some(snap) = sketch.snap() {
+        draw_snap(frame, snap, screen(snap.point));
+    }
 }
 
 /// Draws walls seen from above, then cut ones over them. Outlines go under
@@ -557,6 +645,10 @@ fn draw_modify(frame: &mut Frame, tool: &ModifyTool, view: Transform) {
     let size = frame.size();
     let screen = |p| view.to_screen(p, size);
     let body = Path::new(|path| {
+        for points in tool.preview_slabs().iter().flat_map(|s| &s.loops) {
+            let points: Vec<_> = points.iter().map(|p| screen(*p)).collect();
+            add_outline(path, &points);
+        }
         for wall in tool.preview() {
             let points: Vec<_> = wall.outline().into_iter().map(screen).collect();
             add_outline(path, &points);

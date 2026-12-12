@@ -8,14 +8,14 @@ use crate::formula::Formula;
 use crate::geometry::MIN_SIZE;
 use crate::model::{
     Family, FamilyType, GlobalParameter, Instance, Level, Opening, OpeningSize, Record, Shape,
-    Style, Values,
+    Slab, Style, Values,
 };
 use crate::parameter::{Binding, UserParameter};
 use crate::wall::Wall;
 use crate::{
     BuiltIn, Category, DataType, ElementId, Error, FamilyKind, ObjectStyle, Parameter, ParameterId,
-    ParameterScope, ParameterSource, Result, TopConstraint, Transaction, Value, WallGeometry,
-    WallStructure,
+    ParameterScope, ParameterSource, Result, SlabShape, TopConstraint, Transaction, Value,
+    WallGeometry, WallStructure,
 };
 
 /// One record's state on either side of a transaction.
@@ -123,7 +123,48 @@ impl Document {
         ));
         let level_family = doc.seed(system("Level", Category::Levels));
         doc.level_type = doc.seed(system_type(level_family, "Level", None));
+        doc.add_slab_families();
         doc
+    }
+
+    /// Adds the built-in floor, roof and ceiling families if they are missing,
+    /// as they are from older files.
+    pub(crate) fn add_slab_families(&mut self) {
+        for (category, family, name, thickness) in [
+            (Category::Floors, "Floor", "Generic - 200mm", 200.0),
+            (Category::Roofs, "Basic Roof", "Generic - 250mm", 250.0),
+            (
+                Category::Ceilings,
+                "Compound Ceiling",
+                "Generic - 50mm",
+                50.0,
+            ),
+        ] {
+            if self.system_family(category).is_some() {
+                continue;
+            }
+            let family = self.seed(Record::Family(Family {
+                name: family.into(),
+                category,
+                kind: FamilyKind::System,
+            }));
+            let structure = WallStructure::single(thickness).expect("a valid default slab");
+            self.seed(Record::Type(FamilyType {
+                family,
+                name: name.into(),
+                structure: Some(structure),
+                size: None,
+                values: Values::new(),
+            }));
+        }
+    }
+
+    /// The built-in family of a category, if it has one.
+    pub fn system_family(&self, category: Category) -> Option<ElementId> {
+        self.iter().find_map(|(id, r)| match r {
+            Record::Family(f) if f.kind == FamilyKind::System && f.category == category => Some(id),
+            _ => None,
+        })
     }
 
     fn seed(&mut self, record: Record) -> ElementId {
@@ -315,6 +356,9 @@ impl Document {
             let middle = host.map(|g| g.centerline.at(opening.along));
             return middle.into_iter().collect();
         }
+        if let Ok(slab) = self.slab(id) {
+            return slab.loops.iter().flatten().copied().collect();
+        }
         let wall = self.wall_geometry(id).map(|g| g.centerline);
         wall.map_or(vec![], |line| vec![line.start, line.end])
     }
@@ -448,10 +492,58 @@ impl Document {
 
     /// Layers of a wall type.
     pub fn wall_structure(&self, wall_type: ElementId) -> Result<&WallStructure> {
-        self.type_record(wall_type)?
-            .structure
-            .as_ref()
-            .ok_or_else(|| wrong_kind(wall_type, "wall type"))
+        let structure = self.structure(wall_type)?;
+        if self.type_record(wall_type)?.family != self.wall_family {
+            return Err(wrong_kind(wall_type, "wall type"));
+        }
+        Ok(structure)
+    }
+
+    /// Layers of a wall, floor, roof or ceiling type. For all but walls the
+    /// exterior is the top.
+    pub fn structure(&self, type_id: ElementId) -> Result<&WallStructure> {
+        let structure = self.type_record(type_id)?.structure.as_ref();
+        structure.ok_or_else(|| wrong_kind(type_id, "type with layers"))
+    }
+
+    pub(crate) fn slab(&self, id: ElementId) -> Result<&Slab> {
+        match self.record(id)? {
+            Record::Instance(Instance {
+                shape: Shape::Slab(slab),
+                ..
+            }) => Ok(slab),
+            _ => Err(wrong_kind(id, "floor, roof or ceiling")),
+        }
+    }
+
+    /// The level a floor, roof or ceiling is on.
+    pub fn slab_level(&self, id: ElementId) -> Result<ElementId> {
+        Ok(self.slab(id)?.level)
+    }
+
+    /// How far a floor, roof or ceiling is above its level.
+    pub fn slab_offset(&self, id: ElementId) -> Result<f64> {
+        Ok(self.slab(id)?.offset)
+    }
+
+    /// A floor, roof or ceiling as built.
+    pub fn slab_shape(&self, id: ElementId) -> Result<SlabShape> {
+        let slab = self.slab(id)?;
+        let category = self.category(id)?;
+        let thickness = self.structure(self.type_of(id)?)?.width();
+        let at = self.elevation(id)?;
+        let (bottom, top) = if category == Category::Floors {
+            (at - thickness, at)
+        } else {
+            (at, at + thickness)
+        };
+        Ok(SlabShape {
+            id,
+            category,
+            loops: slab.loops.clone(),
+            bottom,
+            top,
+        })
     }
 
     /// Default graphics of a category, or of one of its subcategories.
@@ -509,6 +601,7 @@ impl Document {
             Shape::Wall(w) => Ok(self.level(w.base_level)?.elevation + w.base_offset),
             Shape::Component(c) => Ok(self.level(c.level)?.elevation + c.offset),
             Shape::Opening(o) => Ok(self.level(o.level)?.elevation + o.sill),
+            Shape::Slab(s) => Ok(self.level(s.level)?.elevation + s.offset),
         }
     }
 
@@ -736,7 +829,8 @@ impl Document {
     pub(crate) fn built_ins_on(&self, target: ElementId) -> Result<&'static [BuiltIn]> {
         use BuiltIn::*;
         Ok(match self.record(target)? {
-            Record::Type(t) if t.structure.is_some() => &[Width, TypeMark, TypeComments],
+            Record::Type(t) if t.family == self.wall_family => &[Width, TypeMark, TypeComments],
+            Record::Type(t) if t.structure.is_some() => &[Thickness, TypeMark, TypeComments],
             Record::Type(t) if t.size.is_some() => &[Width, Height, TypeMark, TypeComments],
             Record::Type(_) => &[TypeMark, TypeComments],
             Record::Instance(i) => match i.shape {
@@ -758,6 +852,7 @@ impl Document {
                 ],
                 Shape::Component(_) => &[BaseConstraint, BaseOffset, Mark, Comments],
                 Shape::Opening(_) => &[Level, SillHeight, HeadHeight, Mark, Comments],
+                Shape::Slab(_) => &[Level, HeightOffset, Perimeter, Area, Volume, Mark, Comments],
             },
             _ => return Err(wrong_kind(target, "type or instance")),
         })
@@ -766,9 +861,9 @@ impl Document {
     fn is_read_only(&self, target: ElementId, parameter: BuiltIn) -> Result<bool> {
         use BuiltIn::*;
         Ok(match parameter {
-            Length | Area | Volume => true,
+            Length | Area | Volume | Perimeter => true,
             // A wall type's width can be set only if it is clear which layer should change.
-            Width => {
+            Width | Thickness => {
                 let structure = self.type_record(target)?.structure.as_ref();
                 structure.is_some_and(|s| s.single_layer().is_none())
             }
@@ -801,7 +896,17 @@ impl Document {
                 None => self.wall_structure(target)?.width(),
             }),
             B::Height => Value::Length(self.opening_size(target)?.height),
-            B::Level => Value::Element(Some(self.opening(target)?.level)),
+            B::Thickness => Value::Length(self.structure(target)?.width()),
+            B::Level => Value::Element(Some(match self.slab(target) {
+                Ok(slab) => slab.level,
+                Err(_) => self.opening(target)?.level,
+            })),
+            B::HeightOffset => Value::Length(self.slab(target)?.offset),
+            B::Perimeter => Value::Length(self.slab_shape(target)?.perimeter()),
+            B::Area if self.slab(target).is_ok() => Value::Area(self.slab_shape(target)?.area()),
+            B::Volume if self.slab(target).is_ok() => {
+                Value::Volume(self.slab_shape(target)?.volume())
+            }
             B::SillHeight => Value::Length(self.opening(target)?.sill),
             B::HeadHeight => {
                 let size = self.opening_size(self.type_of(target)?)?;
@@ -813,7 +918,7 @@ impl Document {
                 let (level, offset) = match &self.instance(target)?.shape {
                     Shape::Wall(w) => (w.base_level, w.base_offset),
                     Shape::Component(c) => (c.level, c.offset),
-                    Shape::Level(_) | Shape::Opening(_) => {
+                    Shape::Level(_) | Shape::Opening(_) | Shape::Slab(_) => {
                         return Err(not_applicable(parameter.name()));
                     }
                 };
@@ -1004,7 +1109,9 @@ impl Document {
                     length >= MIN_SIZE && height >= MIN_SIZE && g.volume().is_finite()
                 }
                 Shape::Opening(_) => self.opening_fits(id)?,
-                Shape::Level(_) | Shape::Component(_) => self.elevation(id)?.is_finite(),
+                Shape::Level(_) | Shape::Component(_) | Shape::Slab(_) => {
+                    self.elevation(id)?.is_finite()
+                }
             };
             if !ok {
                 bad.push(id);
@@ -1072,6 +1179,7 @@ impl Record {
                         Shape::Wall(w) => ids.contains(&w.base_level),
                         Shape::Component(c) => ids.contains(&c.level),
                         Shape::Opening(o) => ids.contains(&o.host) || ids.contains(&o.level),
+                        Shape::Slab(s) => ids.contains(&s.level),
                     }
             }
             Self::Parameter(p) => {

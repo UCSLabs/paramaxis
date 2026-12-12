@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use glam::DVec2;
 use paramaxis_core::{
-    Category, Document, ElementId, Line2, Point2, Result, WallOpening, WallShape,
+    Category, Document, ElementId, Line2, Point2, Result, SlabShape, WallOpening, WallShape,
 };
 
 use crate::geometry::{nearest_on, point, vec};
@@ -135,40 +135,99 @@ fn cut_openings(walls: &[PlanWall]) -> impl Iterator<Item = &PlanOpening> {
     walls.iter().flat_map(|w| &w.openings).filter(|o| o.is_cut)
 }
 
-/// The door, window or wall under `at`, or failing that the nearest wall
-/// within `tolerance`.
-pub fn pick(walls: &[PlanWall], at: Point2, tolerance: f64) -> Option<ElementId> {
+/// The edges of a floor, ceiling or roof as they appear in a plan.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanSlab {
+    pub id: ElementId,
+    pub category: Category,
+    pub loops: Vec<Vec<Point2>>,
+}
+
+/// How far below its level a plan still shows things, so that steps down in a
+/// floor appear.
+const DEPTH: f64 = 600.0;
+
+/// Floors, and any ceilings or roofs, between just under `level` and the cut
+/// plane above it.
+pub fn slabs_on(
+    doc: &Document,
+    slabs: &BTreeMap<ElementId, SlabShape>,
+    level: ElementId,
+) -> Result<Vec<PlanSlab>> {
+    let bottom = doc.elevation(level)?;
+    let shown = slabs
+        .values()
+        .filter(|s| s.bottom <= bottom + CUT_HEIGHT && s.top >= bottom - DEPTH);
+    let slabs = shown.map(|s| PlanSlab {
+        id: s.id,
+        category: s.category,
+        loops: s.loops.clone(),
+    });
+    Ok(slabs.collect())
+}
+
+/// Everything under `at`, or within `tolerance` of it, in the order that
+/// pressing Tab should go through them: doors and windows, then walls, then
+/// the edges of floors.
+pub fn pick_all(
+    walls: &[PlanWall],
+    slabs: &[PlanSlab],
+    at: Point2,
+    tolerance: f64,
+) -> Vec<ElementId> {
     let under = cut_openings(walls).filter(|o| contains(&o.outline(), vec(at)));
-    let newest = under.map(|o| o.id).max();
-    newest.or_else(|| pick_wall(walls, at, tolerance))
+    let mut found: Vec<_> = under.map(|o| o.id).collect();
+    found.reverse();
+    found.extend(walls_near(walls, at, tolerance));
+    let gap = |slab: &PlanSlab| {
+        let edges = slab.loops.iter().flat_map(|l| edges(l));
+        let gaps = edges.map(|e| nearest_on(e, vec(at)).distance(vec(at)));
+        gaps.fold(f64::INFINITY, f64::min)
+    };
+    let mut near: Vec<_> = slabs.iter().map(|s| (gap(s), s.id)).collect();
+    near.retain(|(gap, _)| *gap <= tolerance);
+    near.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)));
+    found.extend(near.into_iter().map(|(_, id)| id));
+    found
 }
 
 /// The wall under `at`, or failing that the nearest within `tolerance`.
-/// Points in a doorway count as under its wall.
 pub(crate) fn pick_wall(walls: &[PlanWall], at: Point2, tolerance: f64) -> Option<ElementId> {
+    walls_near(walls, at, tolerance).first().copied()
+}
+
+/// Walls under `at` or within `tolerance`, the best match first. Points in a
+/// doorway count as under its wall.
+fn walls_near(walls: &[PlanWall], at: Point2, tolerance: f64) -> Vec<ElementId> {
     let at = vec(at);
-    walls
+    let mut near: Vec<_> = walls
         .iter()
         .map(|wall| {
             let gaps = wall.edges().map(|e| nearest_on(e, at).distance(at));
             let gap = gaps.fold(f64::INFINITY, f64::min);
-            let inside =
-                wall.contains(at) || wall.openings.iter().any(|o| contains(&o.outline(), at));
+            let mut openings = wall.openings.iter();
+            let inside = wall.contains(at) || openings.any(|o| contains(&o.outline(), at));
             (if inside { 0.0 } else { gap }, wall)
         })
         .filter(|(gap, _)| *gap <= tolerance)
-        // Where walls overlap, a cut one is drawn on top, and then the newest.
-        .min_by(|(a, x), (b, y)| {
-            (a.total_cmp(b))
-                .then(y.is_cut.cmp(&x.is_cut))
-                .then(y.id.cmp(&x.id))
-        })
-        .map(|(_, wall)| wall.id)
+        .collect();
+    // Where walls overlap, a cut one is drawn on top, and then the newest.
+    near.sort_by(|(a, x), (b, y)| {
+        (a.total_cmp(b))
+            .then(y.is_cut.cmp(&x.is_cut))
+            .then(y.id.cmp(&x.id))
+    });
+    near.into_iter().map(|(_, wall)| wall.id).collect()
 }
 
-/// Walls, doors and windows caught by a box: entirely inside it, or also
-/// `crossing` its edge.
-pub fn walls_in(walls: &[PlanWall], a: Point2, b: Point2, crossing: bool) -> Vec<ElementId> {
+/// Everything caught by a box: entirely inside it, or also `crossing` its edge.
+pub fn elements_in(
+    walls: &[PlanWall],
+    slabs: &[PlanSlab],
+    a: Point2,
+    b: Point2,
+    crossing: bool,
+) -> Vec<ElementId> {
     let (low, high) = (vec(a).min(vec(b)), vec(a).max(vec(b)));
     let inside = |p: &Point2| vec(*p).cmpge(low).all() && vec(*p).cmple(high).all();
     let caught = |outline: &[Point2]| {
@@ -188,7 +247,17 @@ pub fn walls_in(walls: &[PlanWall], a: Point2, b: Point2, crossing: bool) -> Vec
         }
     });
     let openings = cut_openings(walls).filter(|o| caught(&o.outline()));
-    whole.map(|w| w.id).chain(openings.map(|o| o.id)).collect()
+    let floors = slabs.iter().filter(|s| {
+        let mut loops = s.loops.iter();
+        if crossing {
+            // Only the edges count, or every box inside a room would take the floor.
+            loops.any(|l| edges(l).any(|e| meets_box(vec(e.start), vec(e.end), low, high)))
+        } else {
+            loops.all(|l| caught(l))
+        }
+    });
+    let walls = whole.map(|w| w.id).chain(openings.map(|o| o.id));
+    walls.chain(floors.map(|s| s.id)).collect()
 }
 
 /// Whether a segment passes through a box, by clipping it to each side in turn.

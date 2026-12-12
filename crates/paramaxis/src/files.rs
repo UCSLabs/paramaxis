@@ -200,7 +200,7 @@ impl App {
 
     /// Leaves the document, first asking about any unsaved changes.
     fn leave(&mut self, leaving: Leaving) -> Task<Message> {
-        if self.files.is_blocking() {
+        if self.files.is_blocking() || self.blocked_by_sketch() {
             return Task::none();
         }
         if self.files.is_modified(&self.doc) {

@@ -17,6 +17,7 @@ paramaxis-view = { path = "crates/paramaxis-view" }
 iced = { version = "=0.14.0", features = ["canvas"] }
 wgpu = { version = "27.0", default-features = false, features = ["std", "wgsl"] }
 bytemuck = { version = "1", features = ["derive"] }
+earcut = "0.4"
 glam = "0.30"
 pollster = "0.4"
 rfd = "0.18"

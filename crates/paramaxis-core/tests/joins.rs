@@ -122,7 +122,7 @@ fn different_thicknesses_and_angles_still_fit() {
     p.doc
         .transact("Thick", |t| {
             let thick = t.duplicate_type(basic, "Thick")?;
-            t.set_wall_structure(thick, WallStructure::single(400.0)?)?;
+            t.set_structure(thick, WallStructure::single(400.0)?)?;
             t.change_type(w[1], thick)
         })
         .unwrap();
@@ -263,7 +263,7 @@ fn a_wall_model_keeps_up_with_every_kind_of_change() {
         }
     }
     let w = walls(&mut p, &lines);
-    let mut model = WallModel::new(&p.doc);
+    let mut model = BuildingModel::new(&p.doc);
     p.doc.take_changes();
     let l1 = p.l1;
     let basic = p.doc.default_wall_type();
@@ -301,10 +301,10 @@ fn a_wall_model_keeps_up_with_every_kind_of_change() {
         }),
         ("host", 30, &|t| t.delete(w[20]).map(|_| ())),
     ];
-    let check = |model: &mut WallModel, doc: &mut Document, name: &str, most: usize| {
+    let check = |model: &mut BuildingModel, doc: &mut Document, name: &str, most: usize| {
         let changes = doc.take_changes();
         let touched = model.update(doc, Some(&changes));
-        assert_eq!(*model.shapes(), doc.wall_shapes(), "{name}");
+        assert_eq!(*model.walls(), doc.wall_shapes(), "{name}");
         assert!(touched.len() <= most, "{name} touched {}", touched.len());
     };
     for (name, most, edit) in edits {

@@ -7,10 +7,10 @@ use std::collections::BTreeSet;
 
 use glam::DVec2;
 use paramaxis_core::{
-    Document, ElementId, Error, Line2, Point2, Result, Transaction, Transform, WallShape,
+    Document, ElementId, Error, Line2, Point2, Result, SlabShape, Transaction, Transform, WallShape,
 };
 
-use crate::geometry::{crossing, direction, nearest_on, offset_left, point, vec};
+use crate::geometry::{crossing, direction, keep, nearest_on, offset_left, point, vec};
 use crate::plan::{PlanWall, pick_wall};
 use crate::snap::{Request, Snap, SnapKind, SnapOverride, snap};
 use crate::wall_tool::{Pointer, parse_length};
@@ -157,6 +157,8 @@ pub struct ModifyTool {
     typed: String,
     action: Option<Action>,
     preview: Vec<WallShape>,
+    /// Boundaries of the floors, ceilings and roofs that would change.
+    slabs: Vec<SlabShape>,
     guides: Vec<Line2>,
     readout: Option<(Point2, String)>,
 }
@@ -176,6 +178,7 @@ impl ModifyTool {
             typed: String::new(),
             action: None,
             preview: vec![],
+            slabs: vec![],
             guides: vec![],
             readout: None,
         }
@@ -215,6 +218,10 @@ impl ModifyTool {
 
     pub fn preview(&self) -> &[WallShape] {
         &self.preview
+    }
+
+    pub fn preview_slabs(&self) -> &[SlabShape] {
+        &self.slabs
     }
 
     /// Construction lines to draw, such as the mirror axis.
@@ -266,6 +273,7 @@ impl ModifyTool {
                 rectangle: false,
                 mode: self.override_next,
                 points: &[],
+                lines: &[],
             },
         );
         // The rest pick whole walls, where a snap marker would mislead.
@@ -281,6 +289,7 @@ impl ModifyTool {
 
     fn refresh_preview(&mut self, doc: &mut Document, selection: &BTreeSet<ElementId>) {
         self.preview.clear();
+        self.slabs.clear();
         let Some(action) = &self.action else {
             return;
         };
@@ -288,6 +297,8 @@ impl ModifyTool {
         let Ok(changed) = self.carry_out(&mut t, action, selection) else {
             return;
         };
+        let slabs = changed.iter().filter_map(|id| t.slab_shape(*id).ok());
+        self.slabs = slabs.collect();
         // Doors and windows show as part of their walls.
         let changed: BTreeSet<_> = changed
             .into_iter()
@@ -587,6 +598,7 @@ impl ModifyTool {
         let changed = doc.transact(name, |t| self.carry_out(t, &action, selection))?;
         self.typed.clear();
         self.preview.clear();
+        self.slabs.clear();
         let finished = match self.op {
             Op::Copy => !self.settings.multiple,
             op => op.needs_selection(),
@@ -674,17 +686,6 @@ fn line_near(wall: &PlanWall, at: Point2) -> Line2 {
         .into_iter()
         .min_by(|a, b| gap(a).total_cmp(&gap(b)))
         .unwrap_or(wall.location_line)
-}
-
-/// `line` from `meet` to its end on the side of `kept`, in its own direction.
-fn keep(line: Line2, kept: Point2, meet: DVec2) -> Line2 {
-    let along = direction(line);
-    let forward = (vec(kept) - meet).dot(along) > 0.0;
-    if forward {
-        Line2::new(point(meet), line.end)
-    } else {
-        Line2::new(line.start, point(meet))
-    }
 }
 
 /// Middle of the walls' extent, which is where Rotate turns about by default.

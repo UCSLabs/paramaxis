@@ -47,6 +47,11 @@ macro_rules! categories {
                 matches!(self, Self::Doors | Self::Windows)
             }
 
+            /// Whether elements of this category have a boundary and a thickness.
+            pub fn is_slab(self) -> bool {
+                matches!(self, Self::Floors | Self::Roofs | Self::Ceilings)
+            }
+
             /// Subcategories every document starts with.
             pub fn built_in_subcategories(self) -> &'static [&'static str] {
                 match self { $(Self::$variant => &[$($sub),*]),* }

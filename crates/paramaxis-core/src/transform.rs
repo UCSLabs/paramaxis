@@ -147,6 +147,12 @@ impl Transaction<'_> {
                 opening.along = line.distance_along(to);
                 opening.hinge_far ^= transform.is_mirrored();
             }
+            Shape::Slab(slab) => {
+                for point in slab.loops.iter_mut().flatten() {
+                    *point = transform.apply(*point);
+                    check_points(&[*point])?;
+                }
+            }
             Shape::Level(_) => return Err(wrong_kind(id, "element that can move in plan")),
         }
         Ok(Record::Instance(instance))

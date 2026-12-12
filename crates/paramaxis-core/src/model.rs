@@ -50,7 +50,8 @@ pub(crate) struct Family {
 pub(crate) struct FamilyType {
     pub family: ElementId,
     pub name: String,
-    /// Present exactly on types of the built-in wall family.
+    /// Present exactly on types of the built-in wall, floor, roof and ceiling
+    /// families. For the last three, the exterior is the top.
     pub structure: Option<WallStructure>,
     /// Present exactly on types of loadable door and window families.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -73,6 +74,16 @@ pub(crate) enum Shape {
     Wall(Wall),
     Component(Component),
     Opening(Opening),
+    Slab(Slab),
+}
+
+/// A floor, ceiling or flat roof.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Slab {
+    pub level: ElementId,
+    /// Height above the level of a floor's top, or a ceiling's or roof's underside.
+    pub offset: f64,
+    pub loops: Vec<crate::Loop>,
 }
 
 /// Size of a door or window, and of the hole it makes.
