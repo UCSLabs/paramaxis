@@ -965,6 +965,8 @@ impl BuildingModel {
             ids.iter().all(|id| {
                 doc.schedule(*id).is_ok()
                     || doc.view_kind(*id).is_ok()
+                    || doc.template(*id).is_ok()
+                    || doc.filter(*id).is_ok()
                     || doc
                         .instance(*id)
                         .is_ok_and(|i| !matches!(i.shape, crate::model::Shape::Level(_)))

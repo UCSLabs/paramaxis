@@ -504,6 +504,8 @@ impl Document {
             Record::Global(g) => Ok(&g.name),
             Record::Schedule(s) => Ok(&s.name),
             Record::AreaScheme(name) => Ok(name),
+            Record::Template(template) => Ok(&template.name),
+            Record::Filter(filter) => Ok(&filter.name),
             Record::View(view) => match &view.name {
                 Some(name) => Ok(name),
                 None => self.name(view.kind.level()),
@@ -1537,7 +1539,20 @@ impl Document {
                 let gone =
                     |p: &ParameterId| matches!(p, ParameterId::User(id) if deleted.contains(id));
                 view.color_by = view.color_by.filter(|p| !gone(p));
+                view.hidden_elements.retain(|id| !deleted.contains(id));
+                view.settings.forget(|id| deleted.contains(&id));
+                if let Some(template) = view.template.filter(|t| deleted.contains(t)) {
+                    // Looks the same without it.
+                    view.settings = self.template(template)?.settings.clone();
+                    view.settings.forget(|id| deleted.contains(&id));
+                    view.template = None;
+                }
             }
+            Record::Template(t) => t.settings.forget(|id| deleted.contains(&id)),
+            Record::Filter(f) => f.rules.retain(|rule| {
+                let column = rule.column;
+                !matches!(column, crate::Column::Parameter(ParameterId::User(id)) if deleted.contains(&id))
+            }),
             Record::Style(_) | Record::Family(_) | Record::Material(_) | Record::AreaScheme(_) => {}
         }
         Ok(record)

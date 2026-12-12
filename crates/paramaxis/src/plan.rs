@@ -1,6 +1,6 @@
 //! Floor plan view: pan, zoom, pick, and draw.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use iced::widget::canvas::{self, Frame, LineDash, LineJoin, Path, Stroke, Text};
 use iced::{
@@ -30,6 +30,8 @@ pub const INK: Color = Color::from_rgb(0.1, 0.1, 0.12);
 pub const FAINT: Color = Color::from_rgb(0.5, 0.5, 0.55);
 pub const ACCENT: Color = Color::from_rgb(0.13, 0.42, 0.93);
 const SEPARATOR: Color = Color::from_rgb(0.1, 0.6, 0.35);
+/// What a view hides, while it is being revealed.
+const HIDDEN: Color = Color::from_rgb(0.8, 0.1, 0.55);
 const BOUNDARY: Color = Color::from_rgb(0.45, 0.2, 0.65);
 const FAULT: Color = Color::from_rgb(0.95, 0.5, 0.0);
 const SNAP: Color = Color::from_rgb(0.85, 0.2, 0.55);
@@ -167,6 +169,10 @@ pub struct Plan {
     colors: BTreeMap<ElementId, usize>,
     legend: Vec<String>,
     marks: Vec<(ElementId, Mark)>,
+    /// How things are drawn, where that is not the usual way.
+    looks: HashMap<ElementId, Color>,
+    /// Show what is hidden too, so that it can be shown again.
+    pub reveal: bool,
     /// How many times smaller than life it is when printed.
     pub scale: u32,
     /// `None` until the user moves the view, which keeps everything in sight.
@@ -190,6 +196,8 @@ impl Plan {
             colors: BTreeMap::new(),
             legend: vec![],
             marks: vec![],
+            looks: HashMap::new(),
+            reveal: false,
             scale: 100,
             view: None,
             candidates: vec![],
@@ -205,24 +213,76 @@ impl Plan {
     }
 
     pub fn refresh(&mut self, doc: &Document, model: &BuildingModel) {
+        self.gather(doc, model);
+        self.apply_look(doc, model);
+    }
+
+    /// Takes out what the view hides, and notes how to draw the rest.
+    fn apply_look(&mut self, doc: &Document, model: &BuildingModel) {
+        self.looks.clear();
+        let Ok(look) = doc.look(self.id, model) else {
+            return;
+        };
+        if look.is_plain() {
+            return;
+        }
+        let (reveal, looks) = (self.reveal, &mut self.looks);
+        let mut shown = |id: ElementId| match look.of(id) {
+            None if reveal => {
+                looks.insert(id, HIDDEN);
+                true
+            }
+            None => false,
+            Some(graphics) => {
+                let color = graphics.color.map(|c| Color::from_rgb8(c.r, c.g, c.b));
+                let faded = graphics.halftone;
+                if color.is_some() || faded {
+                    let color = color.unwrap_or(INK);
+                    let fade = |v: f32| if faded { 1.0 - (1.0 - v) * 0.35 } else { v };
+                    let color = Color::from_rgb(fade(color.r), fade(color.g), fade(color.b));
+                    looks.insert(id, color);
+                }
+                true
+            }
+        };
+        self.walls.retain_mut(|w| {
+            w.openings.retain(|o| shown(o.id));
+            shown(w.id)
+        });
+        self.slabs.retain(|s| shown(s.id));
+        self.lines.retain(|l| shown(l.id));
+        self.rooms.retain(|r| shown(r.id));
+        self.marks.retain(|(id, _)| shown(*id));
+    }
+
+    /// The colour to draw something in, usually `ink`.
+    fn ink(&self, id: ElementId, ink: Color) -> Color {
+        self.looks.get(&id).copied().unwrap_or(ink)
+    }
+
+    fn gather(&mut self, doc: &Document, model: &BuildingModel) {
         let level = self.level();
+        let cut = doc.view_settings(self.id).ok().and_then(|s| s.cut_height);
         self.scale = doc.view_scale(self.id).unwrap_or(100);
         let marks = doc.annotations(self.id, model).into_iter();
         self.marks = marks.map(|(id, a)| (id, Mark::new(doc, a))).collect();
         self.hover(vec![]);
         self.drawing.clear();
         if self.kind.is_ceiling() {
-            let mut walls = walls_on(doc, model.walls(), level, CEILING_CUT).unwrap_or_default();
+            let mut walls =
+                walls_on(doc, model.walls(), level, cut.unwrap_or(CEILING_CUT)).unwrap_or_default();
             // Looking up, anything that stops below the cut is out of sight.
             walls.retain(|w| w.is_cut);
             self.walls = walls;
-            self.slabs = ceilings_on(doc, model, level).unwrap_or_default();
+            self.slabs =
+                ceilings_on(doc, model, level, cut.unwrap_or(CEILING_CUT)).unwrap_or_default();
             self.lines = lines_on(doc, level, None);
             self.lines.retain(|l| l.category == Category::Grids);
             return;
         }
-        self.walls = walls_on(doc, model.walls(), level, CUT_HEIGHT).unwrap_or_default();
-        self.slabs = slabs_on(doc, model, level).unwrap_or_default();
+        self.walls =
+            walls_on(doc, model.walls(), level, cut.unwrap_or(CUT_HEIGHT)).unwrap_or_default();
+        self.slabs = slabs_on(doc, model, level, cut.unwrap_or(CUT_HEIGHT)).unwrap_or_default();
         let scheme = self.kind.scheme();
         self.lines = lines_on(doc, level, scheme);
         let rooms = model.rooms().values();
@@ -692,16 +752,25 @@ impl canvas::Program<Message> for Canvas<'_> {
                     fill_region(frame, space, view, fill_color(*i));
                 }
             }
-            draw_slabs(frame, &self.plan.slabs, view);
-            for room in &self.plan.rooms {
-                draw_room(frame, room, view, INK);
+            let plan = self.plan;
+            for slab in &plan.slabs {
+                draw_slab(frame, slab, view, plan.ink(slab.id, INK));
             }
-            draw_walls(frame, &self.plan.walls, view);
-            for line in &self.plan.lines {
-                draw_line(frame, line.category, &line.name, line.line, view, FAINT);
+            for room in &plan.rooms {
+                draw_room(frame, room, view, plan.ink(room.id, INK));
             }
-            for (_, mark) in &self.plan.marks {
-                mark.draw(frame, view, self.plan.scale, INK);
+            draw_walls(frame, plan, view);
+            for line in &plan.lines {
+                let color = match line.category {
+                    Category::RoomSeparation => SEPARATOR,
+                    Category::AreaBoundaries => BOUNDARY,
+                    _ => FAINT,
+                };
+                let color = plan.ink(line.id, color);
+                draw_line(frame, line.category, &line.name, line.line, view, color);
+            }
+            for (id, mark) in &plan.marks {
+                mark.draw(frame, view, plan.scale, plan.ink(*id, INK));
             }
             draw_legend(frame, &self.plan.legend);
         });
@@ -959,11 +1028,11 @@ fn draw_line(
         return;
     }
     if category == Category::RoomSeparation {
-        frame.stroke(&Path::line(a, b), dashed(SEPARATOR));
+        frame.stroke(&Path::line(a, b), dashed(color));
         return;
     }
     if category == Category::AreaBoundaries {
-        frame.stroke(&Path::line(a, b), stroke(BOUNDARY, 2.0));
+        frame.stroke(&Path::line(a, b), stroke(color, 2.0));
         return;
     }
     // On screen y runs down, so the left of the line is this way.
@@ -1008,19 +1077,13 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
 }
 
 /// Floors show only their edges, so that what stands on them stays clear.
-fn draw_slabs(frame: &mut Frame, slabs: &[PlanSlab], view: Transform) {
+fn draw_slab(frame: &mut Frame, slab: &PlanSlab, view: Transform, ink: Color) {
     let size = frame.size();
-    for slab in slabs {
-        for points in &slab.loops {
-            frame.stroke(&outline(points, view, size), stroke(INK, 1.0));
-        }
+    for points in &slab.loops {
+        frame.stroke(&outline(points, view, size), stroke(ink, 1.0));
     }
-    for line in slabs.iter().flat_map(|s| &s.ridges) {
-        let ridge = Path::line(
-            view.to_screen(line.start, size),
-            view.to_screen(line.end, size),
-        );
-        frame.stroke(&ridge, stroke(INK, 1.0));
+    for ridge in &slab.ridges {
+        frame.stroke(&path_of(*ridge, view, size), stroke(ink, 1.0));
     }
 }
 
@@ -1069,21 +1132,35 @@ fn draw_sketch(frame: &mut Frame, sketch: &Sketch, view: Transform) {
 
 /// Draws walls seen from above, then cut ones over them. Outlines go under
 /// the fills, so where walls overlap they read as one shape.
-fn draw_walls(frame: &mut Frame, walls: &[PlanWall], view: Transform) {
+fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
     let size = frame.size();
+    // Walls drawn alike merge where they meet, so each colour goes separately.
+    let mut inks: Vec<Option<Color>> = vec![None];
+    for ink in plan.walls.iter().filter_map(|w| plan.looks.get(&w.id)) {
+        if !inks.contains(&Some(*ink)) {
+            inks.push(Some(*ink));
+        }
+    }
+    let walls = &plan.walls;
     let visible = |points: &[Point]| {
         let reaches = |v: fn(&Point) -> f32, limit: f32| {
             points.iter().any(|p| v(p) >= 0.0) && points.iter().any(|p| v(p) <= limit)
         };
         reaches(|p| p.x, size.width) && reaches(|p| p.y, size.height)
     };
-    for (cut, fill, ink, width) in [
+    let styles = [
         (false, SHEET, FAINT, 2.0),
         // Half of each line is hidden by the fill.
         (true, CUT_FILL, INK, 3.0),
-    ] {
+    ];
+    let each = styles
+        .iter()
+        .flat_map(|style| inks.iter().map(move |own| (*style, *own)));
+    for ((cut, fill, usual, width), own) in each {
+        let ink = own.unwrap_or(usual);
+        let alike = |w: &&PlanWall| w.is_cut == cut && plan.looks.get(&w.id).copied() == own;
         let path = Path::new(|path| {
-            for wall in walls.iter().filter(|w| w.is_cut == cut) {
+            for wall in walls.iter().filter(alike) {
                 for outline in &wall.outlines {
                     let points: Vec<_> = outline.iter().map(|p| view.to_screen(*p, size)).collect();
                     if visible(&points) {
@@ -1098,7 +1175,7 @@ fn draw_walls(frame: &mut Frame, walls: &[PlanWall], view: Transform) {
     for opening in walls.iter().flat_map(|w| &w.openings) {
         let points = opening.outline().map(|p| view.to_screen(p, size));
         if opening.is_cut && visible(&points) {
-            draw_opening(frame, opening, view, INK);
+            draw_opening(frame, opening, view, plan.ink(opening.id, INK));
         }
     }
 }

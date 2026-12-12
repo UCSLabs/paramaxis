@@ -226,33 +226,7 @@ pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'
     ));
 
     rows = heading(rows, "Filters");
-    for (i, filter) in schedule.filters.iter().enumerate() {
-        let current = columns.iter().find(|c| c.column == filter.column).cloned();
-        let picker = column_picker(columns.clone(), current, "", move |c| {
-            Change::FilterColumn(i, c)
-        });
-        let tests = Test::ALL.map(TestChoice);
-        let test = pick_list(tests, Some(TestChoice(filter.test)), move |t| {
-            Message::Change(Change::FilterTest(i, t.0))
-        })
-        .text_size(TEXT_SIZE)
-        .padding([2, 6])
-        .width(Fill);
-        let slot = Slot::FilterValue(i);
-        let value = filter.test.needs_value().then(|| match filter.value {
-            Value::YesNo(on) => check("Yes", on, move |on| Change::FilterYesNo(i, on)),
-            ref value => input(
-                format!("Filter {}", i + 1),
-                slot,
-                typed(slot, properties::shown(doc, Some(value))),
-            ),
-        });
-        let remove = change_button("×", Change::RemoveFilter(i));
-        rows = rows
-            .push(row![picker, remove].spacing(4).align_y(Center))
-            .push(row![test].push(value).spacing(4).align_y(Center));
-    }
-    rows = rows.push(change_button("Add a filter", Change::AddFilter));
+    rows = rows.push(rules(doc, schedule, texts));
 
     rows = heading(rows, "Sorting and grouping");
     for (i, sort) in schedule.sorting.iter().enumerate() {
@@ -294,6 +268,41 @@ pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'
     mouse_area(scrollable(rows).width(Fill).height(Fill))
         .on_exit(Message::Left)
         .into()
+}
+
+/// The filters of a schedule, to edit.
+pub fn rules<'a>(doc: &Document, schedule: &Schedule, texts: &Texts) -> Element<'a, Message> {
+    let columns = choices(doc, schedule);
+    let typed = |slot: Slot, current: String| texts.get(&slot).cloned().unwrap_or(current);
+    let mut rows = Rows::new().spacing(4);
+    for (i, filter) in schedule.filters.iter().enumerate() {
+        let current = columns.iter().find(|c| c.column == filter.column).cloned();
+        let picker = column_picker(columns.clone(), current, "", move |c| {
+            Change::FilterColumn(i, c)
+        });
+        let tests = Test::ALL.map(TestChoice);
+        let test = pick_list(tests, Some(TestChoice(filter.test)), move |t| {
+            Message::Change(Change::FilterTest(i, t.0))
+        })
+        .text_size(TEXT_SIZE)
+        .padding([2, 6])
+        .width(Fill);
+        let slot = Slot::FilterValue(i);
+        let value = filter.test.needs_value().then(|| match filter.value {
+            Value::YesNo(on) => check("Yes", on, move |on| Change::FilterYesNo(i, on)),
+            ref value => input(
+                format!("Filter {}", i + 1),
+                slot,
+                typed(slot, properties::shown(doc, Some(value))),
+            ),
+        });
+        let remove = change_button("×", Change::RemoveFilter(i));
+        rows = rows
+            .push(row![picker, remove].spacing(4).align_y(Center))
+            .push(row![test].push(value).spacing(4).align_y(Center));
+    }
+    rows = rows.push(change_button("Add a filter", Change::AddFilter));
+    rows.into()
 }
 
 fn adds_up(kind: DataType) -> bool {

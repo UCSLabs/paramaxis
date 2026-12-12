@@ -34,6 +34,16 @@ pub enum Message {
     ViewColor(ElementId, Option<ParameterId>),
     /// Sets how many times smaller than life a view prints.
     ViewScale(ElementId, u32),
+    ViewNamed(String),
+    ViewCut(String),
+    ViewTemplate(ElementId, Option<ElementId>),
+    /// Makes a template from how a view is set up.
+    SaveTemplate(ElementId),
+    /// Opens the dialog for what a view shows.
+    Visibility,
+    /// Copies a view, with or without what is written in it.
+    DuplicateView(ElementId, bool),
+    DeleteView(ElementId),
     /// Goes back to the elements.
     Done,
 }
@@ -60,10 +70,11 @@ pub fn view<'a>(
     common: &[Parameter],
     drafts: &'a Drafts,
     plan: Option<ElementId>,
+    typed: &ViewDraft,
 ) -> Element<'a, Message> {
     let Some(first) = selected.first() else {
         return match plan.and_then(|p| Some((p, doc.view_kind(p).ok()?))) {
-            Some((view, kind)) => view_palette(doc, view, kind),
+            Some((view, kind)) => view_palette(doc, view, kind, typed),
             None => container(text("Select something to see its properties.").size(TEXT_SIZE))
                 .padding(8)
                 .into(),
@@ -108,6 +119,13 @@ impl fmt::Display for ColorBy {
     }
 }
 
+/// What is typed for a view but not yet applied.
+#[derive(Debug, Clone, Default)]
+pub struct ViewDraft {
+    pub name: Option<String>,
+    pub cut: Option<String>,
+}
+
 /// How many times smaller than life something is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Scale(u32);
@@ -119,27 +137,96 @@ impl fmt::Display for Scale {
 }
 
 /// The palette for a plan, while nothing is selected.
-fn view_palette<'a>(doc: &'a Document, view: ElementId, kind: ViewKind) -> Element<'a, Message> {
-    let title = crate::dock::Panel::Plan(view).title(doc);
-    let rows = column![text(title).size(13).style(text::primary)]
-        .spacing(4)
-        .padding(8);
-    let scales = [5, 10, 20, 50, 100, 200, 500, 1000].map(Scale);
-    let scale = doc.view_scale(view).ok().map(Scale);
-    let scales = pick_list(scales, scale, move |s| Message::ViewScale(view, s.0))
+fn view_palette<'a>(
+    doc: &'a Document,
+    view: ElementId,
+    kind: ViewKind,
+    typed: &ViewDraft,
+) -> Element<'a, Message> {
+    let field = |label: &'a str, input: Element<'a, Message>| {
+        row![
+            text(label).size(TEXT_SIZE).width(FillPortion(5)),
+            container(input).width(FillPortion(6)),
+        ]
+        .spacing(6)
+        .align_y(iced::Center)
+    };
+    let template = doc.template_of(view);
+    let settings = doc.view_settings(view).cloned().unwrap_or_default();
+    let name = doc.name(view).unwrap_or_default();
+    let name = text_input("", typed.name.as_deref().unwrap_or(name))
+        .id("View Name")
+        .size(13)
+        .on_input(Message::ViewNamed)
+        .on_submit(Message::Submitted);
+
+    let mut templates = vec![Choice {
+        id: None,
+        name: "(its own settings)".into(),
+    }];
+    templates.extend(doc.templates().into_iter().map(|id| Choice {
+        id: Some(id),
+        name: doc.name(id).unwrap_or_default().into(),
+    }));
+    let current = templates.iter().find(|c| c.id == template).cloned();
+    let templates = pick_list(templates, current, move |c| {
+        Message::ViewTemplate(view, c.id)
+    })
+    .text_size(TEXT_SIZE)
+    .padding([2, 6])
+    .width(Fill);
+
+    let usual = if kind.is_ceiling() {
+        paramaxis_tools::CEILING_CUT
+    } else {
+        paramaxis_tools::CUT_HEIGHT
+    };
+    let cut = number(settings.cut_height.unwrap_or(usual), " mm");
+    // Settings that come from a template are changed there.
+    let (scale, cut): (Element<'a, Message>, Element<'a, Message>) = if template.is_some() {
+        let plain = |shown: String| text(shown).size(TEXT_SIZE).style(text::secondary);
+        (
+            plain(Scale(settings.scale).to_string()).into(),
+            plain(cut).into(),
+        )
+    } else {
+        let scales = [5, 10, 20, 50, 100, 200, 500, 1000].map(Scale);
+        let scales = pick_list(scales, Some(Scale(settings.scale)), move |s| {
+            Message::ViewScale(view, s.0)
+        })
         .text_size(TEXT_SIZE)
         .padding([2, 6])
         .width(Fill);
-    let rows = rows.push(
+        let cut = text_input("", typed.cut.as_deref().unwrap_or(&cut))
+            .id("Cut Height")
+            .size(TEXT_SIZE)
+            .padding([2, 6])
+            .on_input(Message::ViewCut)
+            .on_submit(Message::Submitted);
+        (scales.into(), cut.into())
+    };
+    let title = crate::dock::Panel::Plan(view).title(doc);
+    let rows = column![
+        text(title).size(TEXT_SIZE).style(text::secondary),
+        name,
         row![
-            text("Scale").size(TEXT_SIZE).width(FillPortion(5)),
-            container(scales).width(FillPortion(6)),
-        ]
-        .spacing(6)
-        .align_y(iced::Center),
-    );
+            small_button("Duplicate", Message::DuplicateView(view, false)),
+            small_button("with writing", Message::DuplicateView(view, true)),
+            small_button("Delete", Message::DeleteView(view)),
+        ],
+        field("Template", templates.into()),
+        field("Scale", scale),
+        field("Cut height", cut),
+        row![
+            small_button("Visibility…", Message::Visibility),
+            small_button("Save as template", Message::SaveTemplate(view)),
+        ],
+    ]
+    .spacing(4)
+    .padding(8);
+    let palette = |rows: Rows<'a, Message>| mouse_area(rows).on_exit(Message::Left).into();
     if kind.is_ceiling() {
-        return rows.into();
+        return palette(rows);
     }
     let (category, label) = match kind.scheme() {
         Some(_) => (Category::Areas, "Colour areas by"),
@@ -162,15 +249,7 @@ fn view_palette<'a>(doc: &'a Document, view: ElementId, kind: ViewKind) -> Eleme
         .text_size(TEXT_SIZE)
         .padding([2, 6])
         .width(Fill);
-    rows.push(
-        row![
-            text(label).size(TEXT_SIZE).width(FillPortion(5)),
-            container(list).width(FillPortion(6)),
-        ]
-        .spacing(6)
-        .align_y(iced::Center),
-    )
-    .into()
+    palette(rows.push(field(label, list.into())))
 }
 
 /// The palette while editing a type. Changes reach everything of that type.

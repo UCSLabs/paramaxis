@@ -1,6 +1,6 @@
 //! The records a document stores. Every one is keyed by an [`ElementId`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -178,13 +178,13 @@ pub(crate) struct View {
     /// What rooms or areas are coloured by, if they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_by: Option<crate::ParameterId>,
-    /// How many times smaller than life it is when printed.
-    #[serde(default = "usual_scale")]
-    pub scale: u32,
-}
-
-fn usual_scale() -> u32 {
-    100
+    /// Where its settings come from, if not its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<ElementId>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub hidden_elements: BTreeSet<ElementId>,
+    #[serde(flatten)]
+    pub settings: crate::ViewSettings,
 }
 
 impl View {
@@ -193,7 +193,9 @@ impl View {
             name: None,
             kind,
             color_by: None,
-            scale: usual_scale(),
+            template: None,
+            hidden_elements: BTreeSet::new(),
+            settings: Default::default(),
         }
     }
 }
@@ -384,6 +386,8 @@ pub(crate) enum Record {
     View(View),
     /// A way of dividing a building into areas, by its name.
     AreaScheme(String),
+    Template(crate::ViewTemplate),
+    Filter(crate::ViewFilter),
 }
 
 impl Record {

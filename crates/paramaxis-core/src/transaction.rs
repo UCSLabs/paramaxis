@@ -291,6 +291,14 @@ impl<'a> Transaction<'a> {
                 self.check_unique(name, Some(id), same_kind(&i.shape))?;
                 i.shape.set_name(name);
             }
+            Record::View(view) => {
+                self.check_view_name(view.kind, name, Some(id))?;
+                view.name = Some(name.into());
+            }
+            Record::Template(template) => {
+                self.check_unique(name, Some(id), |r| matches!(r, Record::Template(_)))?;
+                template.name = name.into();
+            }
             _ => return Err(wrong_kind(id, "element with a name of its own")),
         }
         self.write(id, Some(record));
@@ -619,16 +627,28 @@ impl<'a> Transaction<'a> {
         self.add_to(Category::TextNotes, shape)
     }
 
-    pub fn set_view_scale(&mut self, view: ElementId, scale: u32) -> Result<()> {
-        let Record::View(mut record) = self.record(view)?.clone() else {
-            return Err(wrong_kind(view, "view"));
-        };
-        if !(1..=100_000).contains(&scale) {
-            return Err(Error::InvalidValue("that scale is out of range".into()));
+    /// Gives one view everything that is written in another.
+    pub(crate) fn copy_annotations(&mut self, from: ElementId, to: ElementId) {
+        let copies: Vec<_> = self
+            .instances()
+            .filter_map(|(_, i)| {
+                let mut copy = i.clone();
+                let view = match &mut copy.shape {
+                    Shape::Dimension(d) => &mut d.view,
+                    Shape::Tag(t) => &mut t.view,
+                    Shape::Note(n) => &mut n.view,
+                    _ => return None,
+                };
+                if *view != from {
+                    return None;
+                }
+                *view = to;
+                Some(copy)
+            })
+            .collect();
+        for copy in copies {
+            self.add(Record::Instance(copy));
         }
-        record.scale = scale;
-        self.write(view, Some(Record::View(record)));
-        Ok(())
     }
 
     /// The next unused mark for a category, counting up from 1.
@@ -1407,7 +1427,7 @@ impl<'a> Transaction<'a> {
     }
 
     /// Checks that `name` is usable and that no other record in `scope` has it.
-    fn check_unique(
+    pub(crate) fn check_unique(
         &self,
         name: &str,
         except: Option<ElementId>,

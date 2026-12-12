@@ -25,10 +25,10 @@ tested and committed before the next begins. Section numbers refer to the spec.
 17. Circles, arcs, polygons and fillets; curved walls and edges (10.5)
 18. Area plans and colour fills; toolbar tabs (9.1, 15.40, 15.41)
 19. Dimensions, tags and text; plan scales (9.7)
+20. View properties, visibility, filters and templates (2.5, 15.3, 15.11–15.13)
 
 ## Next
 
-20. View properties, visibility overrides, filters and templates (2.5, 15.3, 15.11–15.13)
 21. Sheets, title blocks, printing and PDF (9.11, 15.9, 15.28)
 22. Family editor (16)
 23. Stairs, ramps, railings and curtain walls (9.1)
@@ -59,6 +59,9 @@ Cloud features are excluded, as in the spec (21).
 - Elevations always show the whole building from one of four sides, and only
   levels can be edited in them. There are no callouts, and sections cannot jog.
 - Grids are straight, and their bubbles cannot be moved or hidden.
+- View settings, filters and templates are for plans only, not elevations, sections
+  or 3D. They change colours and fading but not line weights, patterns or detail
+  level, and there are no crop regions or underlays.
 - Dimensions are straight and between parallel things, in plans only: no angles,
   radii or spot heights, and typing a new value does not move anything. Tags say
   the mark, or the type of a wall or floor. Text is a single line in one size.

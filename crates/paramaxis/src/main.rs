@@ -17,6 +17,7 @@ mod sketch_options;
 mod tool;
 mod tool_options;
 mod viewport;
+mod visibility;
 
 use app::App;
 

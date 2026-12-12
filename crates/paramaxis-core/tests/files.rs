@@ -93,6 +93,31 @@ fn everything() -> (Project, ElementId) {
             t.create_dimension(plan, ends.to_vec(), corner(0.0, 100.0))?;
             t.create_tag(plan, wall, corner(0.0, 200.0), true)?;
             t.create_note(plan, corner(0.0, 300.0), "A note")?;
+            let filter = t.create_filter(ViewFilter {
+                name: "Marked".into(),
+                category: Category::Walls,
+                rules: vec![],
+            })?;
+            let mut settings = ViewSettings {
+                scale: 50,
+                cut_height: Some(1500.0),
+                hidden: [Category::Grids].into(),
+                filters: vec![FilterUse {
+                    filter,
+                    visible: true,
+                    graphics: Graphics::default(),
+                }],
+                ..Default::default()
+            };
+            let faded = Graphics {
+                color: Some(Color { r: 1, g: 2, b: 3 }),
+                halftone: true,
+            };
+            settings.set_graphics(Category::Walls, faded);
+            t.set_view_settings(plan, settings)?;
+            let template = t.create_template("Template", plan)?;
+            t.set_view_template(plan, Some(template))?;
+            t.set_hidden(plan, &[wall].into(), true)?;
             t.set_view_color(plan, Some(BuiltIn::Number.into()))?;
             let arc = Line2::arc(corner(0.0, 9000.0), corner(3000.0, 9000.0), 0.25);
             let up = WallExtent::Up(2500.0);
@@ -344,12 +369,19 @@ fn files_saved_by_format_11_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_12_still_open() {
+    let doc = Document::from_file(include_str!("data/format-12.paramaxis")).unwrap();
+    assert!(doc.templates().is_empty() && doc.filters().is_empty());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_12_still_open() {
-    assert_eq!(FORMAT_VERSION, 12);
-    let text = include_str!("data/format-12.paramaxis");
+fn files_saved_by_format_13_still_open() {
+    assert_eq!(FORMAT_VERSION, 13);
+    let text = include_str!("data/format-13.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -11,8 +11,8 @@ use iced::widget::{
 };
 use iced::{Center, Element, Event, Fill, Point, Subscription, Task, Theme, event, mouse, window};
 use paramaxis_core::{
-    BuildingModel, BuiltIn, Category, Document, ElementId, Enclosure, LocationLine, Parameter,
-    ParameterId, Result, Value, ViewKind,
+    BuildingModel, BuiltIn, Category, Document, ElementId, Enclosure, FilterUse, Graphics,
+    LocationLine, Parameter, ParameterId, Result, Value, ViewFilter, ViewKind,
 };
 use paramaxis_tools::{
     Clicked, DimensionTool, Facing, HoleSettings, HoleTool, LevelTool, LineKind, LineTool,
@@ -27,13 +27,14 @@ use crate::elevation::{self, Elevation, Source};
 use crate::files::{self, Files};
 use crate::menu::{self, Filter, Item, Menu};
 use crate::plan::{self, Choice, Plan};
-use crate::properties::{self, Drafts};
+use crate::properties::{self, Drafts, ViewDraft};
 use crate::schedule::{self, Schedule};
 use crate::schedule_options;
 use crate::sketch_options;
 use crate::tool::{self, Done, RoomTool, TagTool, Tool};
 use crate::tool_options::{self, Texts};
 use crate::viewport::{self, View};
+use crate::visibility::{self, Visibility};
 use crate::{browser, history, sample};
 
 #[derive(Debug, Clone)]
@@ -61,6 +62,7 @@ pub enum Message {
     /// Whether dimensions measure to the faces or the middles of walls.
     Prefer(Prefer),
     TagLeader(bool),
+    Visibility(visibility::Message),
     Key(keyboard::Key, keyboard::Modifiers),
     Frame(Instant),
     Captured(window::Screenshot),
@@ -132,6 +134,13 @@ pub enum Command {
     Filter,
     /// Shows or hides a palette.
     Toggle(Panel),
+    /// Opens the dialog for what the active plan shows.
+    Visibility,
+    /// Hides the selection in the active plan, or shows it again.
+    HideSelection(bool),
+    HideCategory,
+    /// Shows what the active plan hides, or stops.
+    Reveal,
 }
 
 impl Command {
@@ -169,7 +178,7 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 34] = [
+const SHORTCUTS: [(&str, Command); 38] = [
     ("WA", Command::Wall),
     ("DR", Command::Opening(Category::Doors)),
     ("WN", Command::Opening(Category::Windows)),
@@ -180,6 +189,10 @@ const SHORTCUTS: [(&str, Command); 34] = [
     ("LL", Command::Level),
     ("RM", Command::Room),
     ("DI", Command::Dimension),
+    ("VG", Command::Visibility),
+    ("EH", Command::HideSelection(true)),
+    ("VH", Command::HideCategory),
+    ("RH", Command::Reveal),
     ("TG", Command::Tag),
     ("TX", Command::Note),
     ("MD", Command::Select),
@@ -263,6 +276,8 @@ pub struct App {
     tab: Tab,
     menu: Option<Menu>,
     filter: Option<Filter>,
+    visibility: Option<Visibility>,
+    view_draft: ViewDraft,
     bench: Option<Bench>,
 }
 
@@ -336,6 +351,8 @@ impl App {
             tab: Tab::Build,
             menu: None,
             filter: None,
+            visibility: None,
+            view_draft: ViewDraft::default(),
             bench: bench.then(Bench::new),
             files: Files::new(&doc),
             doc,
@@ -403,6 +420,7 @@ impl App {
             }
             Message::CloseMenu => self.menu = None,
             Message::Filter(message) => self.update_filter(message),
+            Message::Visibility(message) => self.update_visibility(message),
             Message::View(message) => {
                 self.auto_fit &= matches!(message, viewport::Message::Pick { .. });
                 if let Some((picked, choice)) = self.view.update(message) {
@@ -454,7 +472,11 @@ impl App {
                 if self.files.is_blocking() {
                     return Task::none();
                 }
-                if self.filter.is_some() {
+                if self.visibility.is_some() {
+                    if matches!(key, key::Key::Named(key::Named::Escape)) {
+                        self.update_visibility(visibility::Message::Close);
+                    }
+                } else if self.filter.is_some() {
                     match key {
                         key::Key::Named(key::Named::Escape) => self.filter = None,
                         key::Key::Named(key::Named::Enter) => {
@@ -923,6 +945,8 @@ impl App {
                 | Command::Delete
                 | Command::Cancel
                 | Command::Toggle(_)
+                | Command::Visibility
+                | Command::Reveal
         );
         if !allowed && self.blocked_by_sketch() {
             return;
@@ -1117,6 +1141,45 @@ impl App {
                 let left = previous.filter(|id| self.doc.category(*id).is_ok());
                 self.set_selection(left.collect());
             }
+            Command::Visibility => {
+                if let Some(view) = self.active_plan() {
+                    let target = self.doc.template_of(view).unwrap_or(view);
+                    self.visibility = Some(Visibility::new(target));
+                }
+            }
+            Command::HideSelection(hidden) => {
+                let selected = self.view.selected.clone();
+                if let Some(view) = self.active_plan().filter(|_| !selected.is_empty()) {
+                    let name = if hidden {
+                        "Hide in View"
+                    } else {
+                        "Unhide in View"
+                    };
+                    self.change(name, |t| t.set_hidden(view, &selected, hidden));
+                    self.select(None);
+                }
+            }
+            Command::HideCategory => {
+                let selected = self.view.selected.iter();
+                let hidden: Vec<_> = selected
+                    .filter_map(|id| self.doc.category(*id).ok())
+                    .collect();
+                if let Some(view) = self.active_plan().filter(|_| !hidden.is_empty())
+                    && let Ok(mut settings) = self.doc.view_settings(view).cloned()
+                {
+                    settings.hidden.extend(hidden);
+                    self.change("Hide Category", |t| t.set_view_settings(view, settings));
+                    self.select(None);
+                }
+            }
+            Command::Reveal => {
+                if let Some(plan) = self.active_plan().and_then(|v| self.plans.get_mut(&v)) {
+                    plan.reveal = !plan.reveal;
+                    plan.refresh(&self.doc, &self.model);
+                    let shown = "Hidden things are shown in pink. Type RH again to stop.";
+                    self.notice = plan.reveal.then(|| shown.into());
+                }
+            }
             Command::Flip => self.flip_selection(),
             Command::Filter => {
                 if !self.view.selected.is_empty() {
@@ -1142,6 +1205,9 @@ impl App {
     /// Opens the menu, selecting what was clicked unless it already is.
     fn open_menu(&mut self, panel: Panel, under: Option<ElementId>, at: Point) {
         self.keys.clear();
+        if let Panel::Plan(view) = panel {
+            self.active = Some(view);
+        }
         if self.tool.is_none()
             && let Some(id) = under
             && !self.view.selected.contains(&id)
@@ -1200,6 +1266,20 @@ impl App {
             let everywhere = Command::SelectAll(None);
             items.push(action("Select all like this in project", everywhere, any));
             items.push(action("Filter selection…", Command::Filter, any));
+            if let Panel::Plan(view) = menu.panel {
+                let hidden = self.doc.hidden_in(view);
+                if hidden.is_ok_and(|h| selected.iter().any(|id| h.contains(id))) {
+                    items.push(action(
+                        "Show in view again",
+                        Command::HideSelection(false),
+                        any,
+                    ));
+                } else {
+                    items.push(action("Hide in view", Command::HideSelection(true), any));
+                }
+                items.push(action("Hide category in view", Command::HideCategory, any));
+                items.push(action("Reveal hidden", Command::Reveal, true));
+            }
             items.push(action("Delete", Command::Delete, any));
             items.push(Item::Rule);
         }
@@ -1214,6 +1294,102 @@ impl App {
             ));
         }
         items
+    }
+
+    fn update_visibility(&mut self, message: visibility::Message) {
+        use visibility::Message as M;
+        let Some(dialog) = &mut self.visibility else {
+            return;
+        };
+        let target = dialog.target;
+        let settings = match self.doc.template(target) {
+            Ok(template) => Ok(template.settings.clone()),
+            Err(_) => self.doc.view_settings(target).cloned(),
+        };
+        let Ok(mut settings) = settings else {
+            self.visibility = None;
+            return;
+        };
+        match message {
+            M::EditFilter(id) => dialog.filter = Some(id),
+            M::Rules(schedule_options::Message::Typed(slot, typed)) => {
+                dialog.texts.insert(slot, typed);
+            }
+            M::Rules(message) => {
+                let change = match message {
+                    schedule_options::Message::Change(change) => Some(change),
+                    _ => None,
+                };
+                self.apply_rules(change);
+            }
+            M::Back => {
+                self.apply_rules(None);
+                if let Some(dialog) = &mut self.visibility {
+                    dialog.filter = None;
+                }
+            }
+            M::Close => {
+                self.apply_rules(None);
+                self.visibility = None;
+            }
+            M::AddFilter(choice) => {
+                let mut made = None;
+                self.change("Add Filter", |t| {
+                    let filter = match choice {
+                        visibility::FilterChoice::Existing(id, _) => id,
+                        visibility::FilterChoice::New(category) => {
+                            let id = t.create_filter(new_filter(t, category))?;
+                            made = Some(id);
+                            id
+                        }
+                    };
+                    settings.filters.push(FilterUse {
+                        filter,
+                        visible: true,
+                        graphics: Graphics::default(),
+                    });
+                    t.set_view_settings(target, settings)
+                });
+                if let Some(dialog) = &mut self.visibility {
+                    dialog.filter = made;
+                }
+            }
+            change => {
+                visibility::apply(&mut settings, &change);
+                self.change("Visibility", |t| t.set_view_settings(target, settings));
+            }
+        }
+    }
+
+    /// Applies what has been typed for the filter being edited, and any change
+    /// made with a button.
+    fn apply_rules(&mut self, change: Option<schedule_options::Change>) {
+        let Some(dialog) = &mut self.visibility else {
+            return;
+        };
+        let texts = std::mem::take(&mut dialog.texts);
+        let Some((id, filter)) = dialog
+            .filter
+            .and_then(|id| Some((id, self.doc.filter(id).ok()?)))
+        else {
+            return;
+        };
+        let mut schedule = visibility::as_schedule(filter);
+        if let Err(problem) = schedule_options::apply_texts(&mut schedule, texts) {
+            self.notice = Some(problem);
+            return;
+        }
+        if let Some(change) = change {
+            schedule_options::apply(&mut schedule, change);
+        }
+        let edited = ViewFilter {
+            name: schedule.name,
+            category: filter.category,
+            rules: schedule.filters,
+        };
+        if edited != *filter {
+            self.change("Edit Filter", |t| t.set_filter(id, edited));
+        }
     }
 
     fn update_filter(&mut self, message: menu::FilterMessage) {
@@ -1756,6 +1932,50 @@ impl App {
                 self.duplicate_type();
             }
             M::TypeNamed(name) => self.type_name = Some(name),
+            M::ViewNamed(name) => self.view_draft.name = Some(name),
+            M::ViewCut(typed) => self.view_draft.cut = Some(typed),
+            M::ViewTemplate(view, template) => {
+                self.change("View Template", |t| t.set_view_template(view, template));
+            }
+            M::Visibility => self.run(Command::Visibility),
+            M::SaveTemplate(view) => {
+                let taken = self.doc.templates();
+                let name = format!("{} template", self.doc.name(view).unwrap_or_default());
+                let name = self.free_name(&name, &taken);
+                self.change("View Template", |t| {
+                    let template = t.create_template(&name, view)?;
+                    t.set_view_template(view, Some(template))
+                });
+            }
+            M::DuplicateView(view, detailing) => {
+                self.apply_drafts();
+                let views: Vec<_> = self.doc.views().into_iter().map(|(id, _)| id).collect();
+                let name = self.doc.name(view).unwrap_or_default().to_string();
+                let name = self.free_name(&name, &views);
+                let mut made = None;
+                self.change("Duplicate View", |t| {
+                    made = Some(t.duplicate_view(view, &name, detailing)?);
+                    Ok(())
+                });
+                if let Some(view) = made {
+                    self.active = Some(view);
+                    self.dock.open(Panel::Plan(view));
+                    self.sync_views();
+                }
+            }
+            M::DeleteView(view) => {
+                let kind = self.doc.view_kind(view);
+                let alike = self.doc.views().into_iter();
+                // Tools rely on every level having a plan to open.
+                if alike.filter(|(_, k)| Ok(*k) == kind).count() < 2
+                    && kind.is_ok_and(|k| k.scheme().is_none())
+                {
+                    self.notice = Some("A level keeps at least one plan of each kind.".into());
+                } else {
+                    self.view_draft = ViewDraft::default();
+                    self.change("Delete View", |t| t.delete(view));
+                }
+            }
             M::ViewScale(view, scale) => {
                 self.change("View Scale", |t| t.set_view_scale(view, scale));
             }
@@ -1781,7 +2001,44 @@ impl App {
     }
 
     /// Applies each edited field as its own undo step.
+    /// A name that none of some elements has: the one given, or that with a number.
+    fn free_name(&self, name: &str, among: &[ElementId]) -> String {
+        let taken: Vec<_> = among
+            .iter()
+            .filter_map(|id| self.doc.name(*id).ok())
+            .collect();
+        let numbered = (2..).map(|n| format!("{name} {n}"));
+        let mut names = std::iter::once(name.to_string()).chain(numbered);
+        let free = names.find(|n| !taken.contains(&n.as_str()));
+        free.expect("there is always another number")
+    }
+
+    /// Applies what has been typed about the active plan.
+    fn apply_view_draft(&mut self) {
+        let draft = std::mem::take(&mut self.view_draft);
+        let Some(view) = self.active_plan() else {
+            return;
+        };
+        if let Some(name) = draft.name
+            && self.doc.name(view) != Ok(name.trim())
+        {
+            self.change("Rename View", |t| t.rename(view, name.trim()));
+        }
+        if let Some(typed) = draft.cut
+            && let Ok(mut settings) = self.doc.view_settings(view).cloned()
+        {
+            match tool_options::length_of(&typed) {
+                Some(height) => {
+                    settings.cut_height = Some(height);
+                    self.change("Cut Height", |t| t.set_view_settings(view, settings));
+                }
+                None => self.notice = Some(format!("{typed:?} is not a height")),
+            }
+        }
+    }
+
     pub fn apply_drafts(&mut self) {
+        self.apply_view_draft();
         let texts = std::mem::take(&mut self.schedule_texts);
         if let Some(id) = self.editing_schedule
             && let Ok(current) = self.doc.schedule(id)
@@ -2175,6 +2432,11 @@ impl App {
         stack![page]
             .push(menu)
             .push(filter)
+            .push(
+                self.visibility
+                    .as_ref()
+                    .map(|v| v.view(&self.doc).map(Message::Visibility)),
+            )
             .push(self.files.overlay().map(|o| o.map(Message::File)))
             .into()
     }
@@ -2297,6 +2559,7 @@ impl App {
                         &self.common,
                         &self.drafts,
                         self.active_plan(),
+                        &self.view_draft,
                     ),
                 }
                 .map(Message::Properties),
@@ -2309,6 +2572,19 @@ impl App {
             },
             Panel::History => history::view(&self.doc).map(Message::History),
         }
+    }
+}
+
+/// A filter of a category that finds all of it, until it is given rules.
+fn new_filter(doc: &Document, category: Category) -> ViewFilter {
+    let filters = doc.filters().into_iter();
+    let taken: Vec<_> = filters.filter_map(|id| doc.name(id).ok()).collect();
+    let mut names = (1..).map(|n| format!("{} {n}", category.name()));
+    let name = names.find(|n| !taken.contains(&n.as_str()));
+    ViewFilter {
+        name: name.expect("there is always another number"),
+        category,
+        rules: vec![],
     }
 }
 
@@ -3624,5 +3900,68 @@ mod tests {
         ui.named(key::Named::Escape);
         ui.0.select(None);
         ui.centre_of("Scale");
+    }
+
+    #[test]
+    fn views_hide_reveal_and_filter() {
+        let (mut ui, [a, b]) = room();
+        let middle = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        let view = ui.0.active_plan().unwrap();
+        let shown = |ui: &Ui| ui.0.plans[&view].walls.len();
+        ui.click(Point::new(middle.x, a.y));
+        let wall = *ui.0.view.selected.first().unwrap();
+        ui.type_keys("eh");
+        assert_eq!((shown(&ui), ui.selected()), (3, 0));
+        ui.type_keys("rh");
+        assert_eq!(shown(&ui), 4);
+        ui.right_click(Point::new(middle.x, a.y));
+        ui.choose("Show in view again");
+        ui.type_keys("rh");
+        assert_eq!(shown(&ui), 4);
+
+        ui.0.change("Mark", |t| {
+            t.set_parameter(wall, BuiltIn::Mark, Value::Text("X".into()))
+        });
+        ui.type_keys("vg");
+        ui.centre_of("Visibility in L1");
+        let add = visibility::FilterChoice::New(Category::Walls);
+        let _ =
+            ui.0.update(Message::Visibility(visibility::Message::AddFilter(add)));
+        ui.enter("Filter Name", "Marked");
+        ui.act(|s| drop(s.click("Add a filter").unwrap()));
+        let filter = ui.0.doc.filters()[0];
+        assert_eq!(ui.0.doc.filter(filter).unwrap().rules.len(), 1);
+        assert_eq!(ui.0.doc.name(filter), Ok("Marked"));
+        let mut rules = ui.0.doc.filter(filter).unwrap().clone();
+        rules.rules[0].column = paramaxis_core::Column::Parameter(BuiltIn::Mark.into());
+        ui.0.change("Rules", |t| t.set_filter(filter, rules));
+        ui.act(|s| drop(s.click("Back").unwrap()));
+        let hide = visibility::Message::ShowFilter(0, false);
+        let _ = ui.0.update(Message::Visibility(hide));
+        assert_eq!(shown(&ui), 3);
+        ui.named(key::Named::Escape);
+        assert!(ui.0.visibility.is_none());
+    }
+
+    #[test]
+    fn views_are_copied_renamed_and_templated() {
+        let (mut ui, _) = room();
+        ui.0.select(None);
+        ui.act(|s| drop(s.click("Duplicate").unwrap()));
+        let copy = ui.0.active_plan().unwrap();
+        assert_eq!(ui.0.doc.name(copy), Ok("L1 2"));
+        ui.enter("View Name", "Fire plan");
+        assert_eq!(ui.0.doc.name(copy), Ok("Fire plan"));
+        // Below the cut the walls are only seen from above.
+        ui.enter("Cut Height", "3500");
+        assert!(ui.0.plans[&copy].walls.iter().all(|w| !w.is_cut));
+        ui.act(|s| drop(s.click("Save as template").unwrap()));
+        assert_eq!(ui.0.doc.templates().len(), 1);
+        assert_eq!(ui.0.doc.template_of(copy), Some(ui.0.doc.templates()[0]));
+        ui.act(|s| drop(s.click("Delete").unwrap()));
+        assert!(ui.0.doc.view_kind(copy).is_err());
+        ui.0.active = None;
+        ui.act(|s| drop(s.click("Delete").unwrap()));
+        assert!(ui.0.status().contains("at least one"), "{}", ui.0.status());
     }
 }

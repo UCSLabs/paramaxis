@@ -22,8 +22,9 @@ use crate::{
 /// sections, 5 sloping roofs and walls attached to them, 6 rooms, 7
 /// schedules, 8 plain wall openings and more designs of door and window, and 9
 /// shafts and ceiling plans, 10 curved walls and edges, 11 area plans and
-/// colour fills, and 12 dimensions, tags and text. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 12;
+/// colour fills, 12 dimensions, tags and text, and 13 view templates and
+/// filters. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 13;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -370,8 +371,9 @@ impl Document {
                 }
                 Record::View(view) => {
                     self.level(view.kind.level())?;
-                    if view.scale == 0 {
-                        return bad("a view has no scale");
+                    view.settings.check(self)?;
+                    if let Some(template) = view.template {
+                        self.template(template)?;
                     }
                     view.kind.scheme().map_or(Ok(()), |s| self.area_scheme(s))?;
                     if let Some(ParameterId::User(id)) = view.color_by {
@@ -384,6 +386,14 @@ impl Document {
                 Record::Schedule(s) => {
                     s.check(self)?;
                     unique("schedule".into(), &s.name)?;
+                }
+                Record::Template(template) => {
+                    template.settings.check(self)?;
+                    unique("view template".into(), &template.name)?;
+                }
+                Record::Filter(filter) => {
+                    filter.check(self)?;
+                    unique("filter".into(), &filter.name)?;
                 }
                 Record::AreaScheme(name) => unique("area scheme".into(), name)?,
                 Record::Material(name) => unique("material".into(), name)?,

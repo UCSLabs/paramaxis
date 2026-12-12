@@ -361,6 +361,7 @@ impl Schedule {
 
     pub(crate) fn check(&self, doc: &Document) -> Result<()> {
         check_name(&self.name)?;
+        check_rules(doc, &self.filters)?;
         if self.filters.len() > MAX_RULES || self.sorting.len() > MAX_RULES {
             return Err(Error::InvalidValue(format!(
                 "a schedule can have up to {MAX_RULES} filters, and as many levels of sorting"
@@ -371,12 +372,21 @@ impl Schedule {
                 doc.user_parameter(id)?;
             }
         }
-        for filter in self.filters.iter().filter(|f| f.test.needs_value()) {
-            // Fails only for NaN and the like, as the value is of its own type.
-            filter.value.check(filter.value.data_type(), "filter")?;
-        }
         Ok(())
     }
+}
+
+pub(crate) fn check_rules(doc: &Document, rules: &[ScheduleFilter]) -> Result<()> {
+    for rule in rules {
+        if let Column::Parameter(ParameterId::User(id)) = rule.column {
+            doc.user_parameter(id)?;
+        }
+        if rule.test.needs_value() {
+            // Fails only for NaN and the like, as the value is of its own type.
+            rule.value.check(rule.value.data_type(), "filter")?;
+        }
+    }
+    Ok(())
 }
 
 impl Document {
@@ -470,18 +480,25 @@ impl Document {
         }
     }
 
+    pub(crate) fn passes(
+        &self,
+        id: ElementId,
+        rules: &[ScheduleFilter],
+        derived: &Derived<'_>,
+    ) -> bool {
+        rules.iter().all(|f| {
+            let value = self.named(self.value_in(id, f.column, derived));
+            f.test.passes(value.as_ref(), &f.value)
+        })
+    }
+
     /// The rows of a schedule.
     pub fn schedule_rows(&self, id: ElementId, model: &BuildingModel) -> Result<Vec<ScheduleRow>> {
         let schedule = self.schedule(id)?;
         let derived = Derived::new(self, Some(model), false);
         let types: HashSet<_> = self.types_in(schedule.category).into_iter().collect();
         let instances = self.instances().filter(|(_, i)| types.contains(&i.type_id));
-        let passes = |id: &ElementId| {
-            schedule.filters.iter().all(|f| {
-                let value = self.named(self.value_in(*id, f.column, &derived));
-                f.test.passes(value.as_ref(), &f.value)
-            })
-        };
+        let passes = |id: &ElementId| self.passes(*id, &schedule.filters, &derived);
         let elements: Vec<_> = instances.map(|(id, _)| id).filter(passes).collect();
 
         // Values to sort by are worked out once each, not at every comparison.

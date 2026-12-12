@@ -1,0 +1,369 @@
+//! What views show, and how: scale, cut height, hidden things and colours.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::document::{Derived, wrong_kind};
+use crate::model::{Record, View, ViewKind};
+use crate::transaction::{Transaction, check_name};
+use crate::{BuildingModel, Category, Color, Document, ElementId, Error, Result, ScheduleFilter};
+
+/// How something is drawn, where that differs from usual.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Graphics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Color>,
+    /// Faded into the background.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub halftone: bool,
+}
+
+impl Graphics {
+    fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Takes what `over` says in place of its own. Anything singled out is no
+    /// longer faded, unless that is how it is singled out.
+    fn under(self, over: Self) -> Self {
+        if over.is_usual() {
+            return self;
+        }
+        Self {
+            color: over.color.or(self.color),
+            halftone: over.halftone,
+        }
+    }
+}
+
+/// A filter as one view uses it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FilterUse {
+    pub filter: ElementId,
+    /// Whether what it finds is shown.
+    pub visible: bool,
+    #[serde(default, skip_serializing_if = "Graphics::is_usual")]
+    pub graphics: Graphics,
+}
+
+/// The settings that a template can share between views.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ViewSettings {
+    /// How many times smaller than life it is when printed.
+    #[serde(default = "usual_scale")]
+    pub scale: u32,
+    /// Height of the cut above the level, if not the usual one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut_height: Option<f64>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub hidden: BTreeSet<Category>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub graphics: BTreeMap<Category, Graphics>,
+    /// The first has the last word.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<FilterUse>,
+}
+
+fn usual_scale() -> u32 {
+    100
+}
+
+impl Default for ViewSettings {
+    fn default() -> Self {
+        Self {
+            scale: usual_scale(),
+            cut_height: None,
+            hidden: BTreeSet::new(),
+            graphics: BTreeMap::new(),
+            filters: vec![],
+        }
+    }
+}
+
+impl ViewSettings {
+    /// Sets how a category is drawn, forgetting it if that is the usual way.
+    pub fn set_graphics(&mut self, category: Category, graphics: Graphics) {
+        if graphics.is_usual() {
+            self.graphics.remove(&category);
+        } else {
+            self.graphics.insert(category, graphics);
+        }
+    }
+
+    pub(crate) fn check(&self, doc: &Document) -> Result<()> {
+        if !(1..=100_000).contains(&self.scale) {
+            return Err(Error::InvalidValue("that scale is out of range".into()));
+        }
+        if self.cut_height.is_some_and(|h| !(h.is_finite() && h > 0.0)) {
+            return Err(Error::InvalidValue(
+                "a plan is cut somewhere above its level".into(),
+            ));
+        }
+        self.filters
+            .iter()
+            .try_for_each(|f| doc.filter(f.filter).map(|_| ()))
+    }
+
+    /// Stops using filters that have gone.
+    pub(crate) fn forget(&mut self, gone: impl Fn(ElementId) -> bool) {
+        self.filters.retain(|f| !gone(f.filter));
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ViewTemplate {
+    pub name: String,
+    pub settings: ViewSettings,
+}
+
+/// Finds elements by category and by what their parameters hold.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ViewFilter {
+    pub name: String,
+    pub category: Category,
+    /// All must pass.
+    pub rules: Vec<ScheduleFilter>,
+}
+
+/// How a view shows things, with its template and filters taken into account.
+pub struct Look<'a> {
+    doc: &'a Document,
+    settings: &'a ViewSettings,
+    hidden: &'a BTreeSet<ElementId>,
+    filters: Vec<(&'a FilterUse, &'a ViewFilter)>,
+    derived: Derived<'a>,
+}
+
+impl Look<'_> {
+    /// How an element is drawn, or `None` if it is hidden.
+    pub fn of(&self, id: ElementId) -> Option<Graphics> {
+        let category = self.doc.category(id).ok()?;
+        if self.hidden.contains(&id) || self.settings.hidden.contains(&category) {
+            return None;
+        }
+        let mut graphics = self.settings.graphics.get(&category).copied();
+        for (used, filter) in self.filters.iter().rev() {
+            if filter.category == category && self.doc.passes(id, &filter.rules, &self.derived) {
+                if !used.visible {
+                    return None;
+                }
+                graphics = Some(graphics.unwrap_or_default().under(used.graphics));
+            }
+        }
+        Some(graphics.unwrap_or_default())
+    }
+
+    /// Whether everything is shown in the usual way.
+    pub fn is_plain(&self) -> bool {
+        self.hidden.is_empty()
+            && self.filters.is_empty()
+            && self.settings.hidden.is_empty()
+            && self.settings.graphics.is_empty()
+    }
+}
+
+impl Document {
+    pub(crate) fn view(&self, id: ElementId) -> Result<&View> {
+        match self.record(id)? {
+            Record::View(view) => Ok(view),
+            _ => Err(wrong_kind(id, "view")),
+        }
+    }
+
+    pub fn filter(&self, id: ElementId) -> Result<&ViewFilter> {
+        match self.record(id)? {
+            Record::Filter(filter) => Ok(filter),
+            _ => Err(wrong_kind(id, "filter")),
+        }
+    }
+
+    pub fn filters(&self) -> Vec<ElementId> {
+        let filters = self.iter().filter(|(_, r)| matches!(r, Record::Filter(_)));
+        filters.map(|(id, _)| id).collect()
+    }
+
+    pub fn template(&self, id: ElementId) -> Result<&ViewTemplate> {
+        match self.record(id)? {
+            Record::Template(template) => Ok(template),
+            _ => Err(wrong_kind(id, "view template")),
+        }
+    }
+
+    pub fn templates(&self) -> Vec<ElementId> {
+        let templates = self
+            .iter()
+            .filter(|(_, r)| matches!(r, Record::Template(_)));
+        templates.map(|(id, _)| id).collect()
+    }
+
+    /// The template that a view takes its settings from.
+    pub fn template_of(&self, view: ElementId) -> Option<ElementId> {
+        self.view(view).ok()?.template
+    }
+
+    /// The settings a view uses: its template's if it has one, or else its own.
+    pub fn view_settings(&self, view: ElementId) -> Result<&ViewSettings> {
+        let view = self.view(view)?;
+        match view.template {
+            Some(template) => Ok(&self.template(template)?.settings),
+            None => Ok(&view.settings),
+        }
+    }
+
+    /// How many times smaller than life a view is when printed.
+    pub fn view_scale(&self, view: ElementId) -> Result<u32> {
+        Ok(self.view_settings(view)?.scale)
+    }
+
+    /// Elements hidden one by one in a view.
+    pub fn hidden_in(&self, view: ElementId) -> Result<&BTreeSet<ElementId>> {
+        Ok(&self.view(view)?.hidden_elements)
+    }
+
+    pub fn look<'a>(&'a self, view: ElementId, model: &'a BuildingModel) -> Result<Look<'a>> {
+        let settings = self.view_settings(view)?;
+        let filters = settings.filters.iter();
+        Ok(Look {
+            doc: self,
+            settings,
+            hidden: self.hidden_in(view)?,
+            filters: filters
+                .map(|used| Ok((used, self.filter(used.filter)?)))
+                .collect::<Result<_>>()?,
+            derived: Derived::new(self, Some(model), false),
+        })
+    }
+}
+
+impl Transaction<'_> {
+    fn update_view(&mut self, id: ElementId, edit: impl FnOnce(&mut View)) -> Result<()> {
+        let mut view = self.view(id)?.clone();
+        edit(&mut view);
+        self.write(id, Some(Record::View(view)));
+        Ok(())
+    }
+
+    /// Changes a view's settings, or those of a template. A view with a
+    /// template has none of its own to change.
+    pub fn set_view_settings(&mut self, id: ElementId, settings: ViewSettings) -> Result<()> {
+        settings.check(self)?;
+        if let Ok(template) = self.template(id) {
+            let template = ViewTemplate {
+                settings,
+                ..template.clone()
+            };
+            self.write(id, Some(Record::Template(template)));
+            return Ok(());
+        }
+        if let Some(template) = self.template_of(id) {
+            return Err(Error::Locked(format!(
+                "this view, which follows the template {:?},",
+                self.name(template)?
+            )));
+        }
+        self.update_view(id, |v| v.settings = settings)
+    }
+
+    pub fn set_view_scale(&mut self, view: ElementId, scale: u32) -> Result<()> {
+        let settings = ViewSettings {
+            scale,
+            ..self.view_settings(view)?.clone()
+        };
+        self.set_view_settings(view, settings)
+    }
+
+    /// Makes a view follow a template, or go back to settings of its own.
+    pub fn set_view_template(&mut self, view: ElementId, to: Option<ElementId>) -> Result<()> {
+        to.map_or(Ok(()), |t| self.template(t).map(|_| ()))?;
+        self.update_view(view, |v| v.template = to)
+    }
+
+    /// Makes a template from the settings that a view has now.
+    pub fn create_template(&mut self, name: &str, like: ElementId) -> Result<ElementId> {
+        let settings = self.view_settings(like)?.clone();
+        self.check_unique(name, None, |r| matches!(r, Record::Template(_)))?;
+        Ok(self.add(Record::Template(ViewTemplate {
+            name: name.into(),
+            settings,
+        })))
+    }
+
+    /// Hides elements in one view, or shows them again.
+    pub fn set_hidden(
+        &mut self,
+        view: ElementId,
+        ids: &BTreeSet<ElementId>,
+        hidden: bool,
+    ) -> Result<()> {
+        for id in ids {
+            self.instance(*id)?;
+        }
+        self.update_view(view, |v| {
+            if hidden {
+                v.hidden_elements.extend(ids);
+            } else {
+                v.hidden_elements.retain(|id| !ids.contains(id));
+            }
+        })
+    }
+
+    /// Copies a view under another name, with what is written in it if `detailing`.
+    pub fn duplicate_view(
+        &mut self,
+        view: ElementId,
+        name: &str,
+        detailing: bool,
+    ) -> Result<ElementId> {
+        self.check_view_name(self.view(view)?.kind, name, None)?;
+        let mut copy = self.view(view)?.clone();
+        copy.name = Some(name.into());
+        let copy = self.add(Record::View(copy));
+        if detailing {
+            self.copy_annotations(view, copy);
+        }
+        Ok(copy)
+    }
+
+    /// Plans of one kind cannot share a name.
+    pub(crate) fn check_view_name(
+        &self,
+        kind: ViewKind,
+        name: &str,
+        own: Option<ElementId>,
+    ) -> Result<()> {
+        check_name(name)?;
+        let alike = |other: ViewKind| {
+            std::mem::discriminant(&other) == std::mem::discriminant(&kind)
+                && other.scheme() == kind.scheme()
+        };
+        let mut views = self.views().into_iter();
+        let taken = views
+            .any(|(id, k)| Some(id) != own && alike(k) && self.name(id).is_ok_and(|n| n == name));
+        if taken {
+            return Err(Error::DuplicateName(name.into()));
+        }
+        Ok(())
+    }
+
+    pub fn create_filter(&mut self, filter: ViewFilter) -> Result<ElementId> {
+        self.check_unique(&filter.name, None, |r| matches!(r, Record::Filter(_)))?;
+        filter.check(self)?;
+        Ok(self.add(Record::Filter(filter)))
+    }
+
+    pub fn set_filter(&mut self, id: ElementId, filter: ViewFilter) -> Result<()> {
+        self.filter(id)?;
+        self.check_unique(&filter.name, Some(id), |r| matches!(r, Record::Filter(_)))?;
+        filter.check(self)?;
+        self.write(id, Some(Record::Filter(filter)));
+        Ok(())
+    }
+}
+
+impl ViewFilter {
+    pub(crate) fn check(&self, doc: &Document) -> Result<()> {
+        check_name(&self.name)?;
+        crate::schedule::check_rules(doc, &self.rules)
+    }
+}

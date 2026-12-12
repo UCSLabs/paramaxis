@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::document::wrong_kind;
-use crate::model::{Note, Record, Shape, Tag};
+use crate::model::{Note, Shape, Tag};
 use crate::{
     BuildingModel, BuiltIn, Category, Column, Document, ElementId, Line2, Point2, Result, Value,
 };
@@ -214,14 +214,6 @@ impl Document {
         match &self.instance(id)?.shape {
             Shape::Tag(tag) => Ok(tag),
             _ => Err(wrong_kind(id, "tag")),
-        }
-    }
-
-    /// How many times smaller than life a view is when printed.
-    pub fn view_scale(&self, view: ElementId) -> Result<u32> {
-        match self.record(view)? {
-            Record::View(view) => Ok(view.scale),
-            _ => Err(wrong_kind(view, "view")),
         }
     }
 }

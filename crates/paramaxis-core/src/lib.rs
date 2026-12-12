@@ -22,6 +22,7 @@ mod schedule;
 mod slab;
 mod transaction;
 mod transform;
+mod view;
 mod wall;
 
 pub use annotation::{Annotation, DimensionShape, Part, Reference};
@@ -45,6 +46,7 @@ pub use schedule::{
 pub use slab::{Boundary, Loop, Region, SlabShape};
 pub use transaction::{OpeningPlacement, Transaction};
 pub use transform::Transform;
+pub use view::{FilterUse, Graphics, Look, ViewFilter, ViewSettings, ViewTemplate};
 pub use wall::{
     Layer, LayerFunction, LocationLine, TopConstraint, WallExtent, WallGeometry, WallPlacement,
     WallStructure,

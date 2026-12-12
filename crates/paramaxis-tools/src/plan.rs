@@ -231,6 +231,7 @@ pub fn ceilings_on(
     doc: &Document,
     model: &BuildingModel,
     level: ElementId,
+    cut_height: f64,
 ) -> Result<Vec<PlanSlab>> {
     let bottom = doc.elevation(level)?;
     let levels = doc.levels().into_iter();
@@ -241,7 +242,7 @@ pub fn ceilings_on(
         .values()
         .filter(|s| s.category == Category::Ceilings && s.bottom >= bottom && s.bottom < top);
     let ceilings = ceilings.map(plan_slab);
-    let cut = bottom + CEILING_CUT;
+    let cut = bottom + cut_height;
     Ok(ceilings
         .chain(shafts_between(model.shafts(), cut, cut))
         .collect())
@@ -258,13 +259,18 @@ fn plan_slab(s: &SlabShape) -> PlanSlab {
 
 /// Floors, and any ceilings or roofs, between just under `level` and the cut
 /// plane above it.
-pub fn slabs_on(doc: &Document, model: &BuildingModel, level: ElementId) -> Result<Vec<PlanSlab>> {
+pub fn slabs_on(
+    doc: &Document,
+    model: &BuildingModel,
+    level: ElementId,
+    cut_height: f64,
+) -> Result<Vec<PlanSlab>> {
     let bottom = doc.elevation(level)?;
     let shown = model
         .slabs()
         .values()
-        .filter(|s| s.bottom <= bottom + CUT_HEIGHT && s.top >= bottom - DEPTH);
-    let shafts = shafts_between(model.shafts(), bottom, bottom + CUT_HEIGHT);
+        .filter(|s| s.bottom <= bottom + cut_height && s.top >= bottom - DEPTH);
+    let shafts = shafts_between(model.shafts(), bottom, bottom + cut_height);
     Ok(shown.map(plan_slab).chain(shafts).collect())
 }
 
