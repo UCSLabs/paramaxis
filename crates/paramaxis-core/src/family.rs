@@ -65,6 +65,9 @@ pub struct Prism {
     pub high: f64,
     /// How much both rise for each millimetre east and north.
     pub tilt: (f64, f64),
+    /// Corners of the top, each over the same one of the outline, if it leans
+    /// or tapers. Its bottom and top are then level.
+    pub top: Option<Loop>,
     pub color: Color,
     pub in_plan: bool,
     /// Its sides stand for a curve, so the edges between them are not shown.
@@ -76,6 +79,23 @@ impl Prism {
     pub fn rise_at(&self, p: Point2) -> f64 {
         let from = self.outline[0];
         self.tilt.0 * (p.x - from.x) + self.tilt.1 * (p.y - from.y)
+    }
+
+    /// Corners of the top as seen from above.
+    pub fn top_outline(&self) -> &[Point2] {
+        self.top.as_deref().unwrap_or(&self.outline)
+    }
+
+    /// Its outline at an elevation between its bottom and its top.
+    pub fn outline_at(&self, elevation: f64) -> Loop {
+        let Some(top) = &self.top else {
+            return self.outline.clone();
+        };
+        let t = ((elevation - self.low) / (self.high - self.low).max(1e-9)).clamp(0.0, 1.0);
+        let pairs = self.outline.iter().zip(top);
+        pairs
+            .map(|(a, b)| Point2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t))
+            .collect()
     }
 
     /// Elevations of its lowest and highest points.
@@ -327,6 +347,7 @@ impl Document {
                 )));
             }
             prisms.push(Prism {
+                top: None,
                 outline,
                 low,
                 high,

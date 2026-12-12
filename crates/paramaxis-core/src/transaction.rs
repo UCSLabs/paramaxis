@@ -1020,6 +1020,7 @@ impl<'a> Transaction<'a> {
         }
 
         let mut wall = Wall {
+            slant: 0.0,
             line: p.line,
             location_line: p.location_line,
             flipped: p.flipped,
@@ -1555,6 +1556,15 @@ impl<'a> Transaction<'a> {
                 self.update_type(target, |t| t.size = Some(size))
             }
             (B::RoomBounding, Value::YesNo(v)) => self.update_wall(target, |w| w.room_bounding = v),
+            (B::Slant, Value::Angle(v)) => {
+                // More than this is a roof.
+                if v.abs() > 60.0_f64.to_radians() {
+                    return Err(Error::InvalidValue(
+                        "a wall can slant by up to 60 degrees".into(),
+                    ));
+                }
+                self.update_wall(target, |w| w.slant = v)
+            }
             (B::Structural, Value::YesNo(v)) => self.update_wall(target, |w| w.structural = v),
             _ => Err(not_applicable(b.name())),
         }

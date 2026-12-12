@@ -35,7 +35,10 @@ impl PlanOpening {
             id: o.id,
             category: o.category,
             design: o.design,
-            ends: [shape.across(o.from), shape.across(o.to)],
+            ends: [shape.across(o.from), shape.across(o.to)].map(|side| {
+                let (x, y) = shape.lean_at(cut);
+                side.map(|p| Point2::new(p.x + x, p.y + y))
+            }),
             is_cut: o.bottom <= cut && cut < o.top,
             opens_out: o.opens_out,
             hinge_far: o.hinge_far,

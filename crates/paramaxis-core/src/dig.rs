@@ -87,6 +87,11 @@ pub(crate) fn split(line: Line2, diggers: &[Digger]) -> Vec<Line2> {
     parts.map(|w| line.part(w[0], w[1])).collect()
 }
 
+/// The middle of a closed shape, by its area.
+pub(crate) fn centre(points: &[Point2]) -> Point2 {
+    middle(points)
+}
+
 /// The middle of a shape, by its area.
 fn middle(points: &[Point2]) -> Point2 {
     let o = points[0];

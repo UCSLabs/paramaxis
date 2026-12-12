@@ -268,7 +268,13 @@ fn everything() -> (Project, ElementId) {
             t.set_parameter(ground, BuiltIn::ContourInterval, Value::Length(250.0))?;
             let block = [(0.0, 0.0), (100.1, 0.0), (0.0, 0.1 + 99.0)];
             let block = block.map(|(x, y)| corner(x, y - 120_000.0)).to_vec();
-            t.create_mass(l1, block, 1000.0 / 3.0)?;
+            let mass = t.create_mass(l1, block, 1000.0 / 3.0)?;
+            t.set_parameter(mass, BuiltIn::TopSize, Value::Number(100.0 / 3.0))?;
+            let kind = t.default_wall_type();
+            let leaning = line(0.0, -150_000.0, 3000.0, -150_000.0);
+            let leaning = WallPlacement::new(kind, l1, leaning, WallExtent::Up(900.0));
+            let leaning = t.create_wall(&leaning)?;
+            t.set_parameter(leaning, BuiltIn::Slant, Value::Angle(0.1 + 0.2))?;
             let sets = t.create_option_set("Desk")?;
             let other = t.create_option(sets)?;
             t.assign_option(&[stool].into(), Some(other))?;
@@ -700,12 +706,19 @@ fn files_saved_by_format_31_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_32_still_open() {
+    let doc = Document::from_file(include_str!("data/format-32.paramaxis")).unwrap();
+    assert_eq!(doc.hidden_on(None).len(), 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_32_still_open() {
-    assert_eq!(FORMAT_VERSION, 32);
-    let text = include_str!("data/format-32.paramaxis");
+fn files_saved_by_format_33_still_open() {
+    assert_eq!(FORMAT_VERSION, 33);
+    let text = include_str!("data/format-33.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

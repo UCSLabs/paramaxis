@@ -108,6 +108,10 @@ pub struct WallShape {
     tops: Vec<TopSlope>,
     /// How it is divided up, if it is a curtain wall.
     pub curtain: Option<CurtainGrid>,
+    /// How far it leans towards its exterior for each millimetre of height.
+    pub slant: f64,
+    /// The same for the corners at each end, which follow what they meet.
+    pub(crate) leans: [(f64, f64); 2],
 }
 
 impl WallShape {
@@ -122,6 +126,8 @@ impl WallShape {
             openings: vec![],
             tops: vec![],
             curtain: None,
+            slant: 0.0,
+            leans: [(0.0, 0.0); 2],
             geometry,
         }
     }
@@ -351,6 +357,9 @@ impl WallShape {
     /// Outlines of the wall where it is cut at an elevation: one, or several
     /// if openings divide it there.
     pub fn outlines_at(&self, elevation: f64) -> Vec<Vec<Point2>> {
+        if self.is_leaning() {
+            return self.leaning_outlines(elevation);
+        }
         let pieces = self.pieces();
         let is_solid = |p: &WallPiece| {
             let mut ranges = p.solid.iter();
@@ -368,6 +377,30 @@ impl WallShape {
             }
         }
         outlines
+    }
+
+    /// The same for a wall that leans, a piece at a time.
+    fn leaning_outlines(&self, elevation: f64) -> Vec<Vec<Point2>> {
+        let up = elevation - self.geometry.base_elevation;
+        let pieces = self.pieces();
+        let count = pieces.len();
+        let solid = pieces.iter().enumerate().filter(|(_, p)| {
+            let mut ranges = p.solid.iter();
+            ranges.any(|(a, b)| *a <= elevation && elevation < *b)
+        });
+        let outlines = solid.map(|(i, p)| {
+            let leans = self.leans(i, count, [p.near.len(), p.far.len()]);
+            let corners = p.outline().into_iter().zip(leans);
+            corners
+                .map(|(q, l)| Point2::new(q.x + l.0 * up, q.y + l.1 * up))
+                .collect()
+        });
+        outlines.collect()
+    }
+
+    /// Whether its top follows a roof.
+    pub(crate) fn has_sloping_top(&self) -> bool {
+        !self.tops.is_empty()
     }
 
     /// Whether the start and the end meet another wall.
@@ -393,7 +426,8 @@ impl WallShape {
 
     /// Face area, less openings: the volume over the thickness, so both faces count equally.
     pub fn area(&self) -> f64 {
-        self.volume() / self.geometry.width
+        // A face that leans is longer than it is high.
+        self.volume() / self.geometry.width * self.slant.hypot(1.0)
     }
 }
 
@@ -470,12 +504,52 @@ struct Candidate {
     /// Whether rooms stop at it.
     bounding: bool,
     curtain: Option<CurtainGrid>,
+    /// The tangent of its slant.
+    slant: f64,
     /// Whether it is taken down, or only put up, in the phase being shown.
     leaving: bool,
     arriving: bool,
 }
 
 impl Candidate {
+    /// Towards the exterior.
+    fn normal(&self) -> Vector {
+        let g = &self.g;
+        let across = sub(g.exterior_face.start, g.interior_face.start);
+        let length = across.0.hypot(across.1).max(1e-9);
+        (across.0 / length, across.1 / length)
+    }
+
+    fn leaning(&self) -> Vector {
+        let (x, y) = self.normal();
+        (x * self.slant, y * self.slant)
+    }
+
+    /// How the corners at an end lean, to stay on the wall that it meets.
+    fn lean<'a>(&self, i: usize, near: &impl Fn(Point2) -> Vec<&'a Candidate>) -> Vector {
+        let line = self.g.location_line;
+        let at = if i == 0 { line.start } else { line.end };
+        // Nearly every wall is upright, and so is all that it meets.
+        let others = near(at);
+        if self.slant == 0.0 && others.iter().all(|o| o.slant == 0.0) {
+            return (0.0, 0.0);
+        }
+        let others = others
+            .into_iter()
+            .filter(|o| o.id != self.id && !o.g.location_line.is_arc());
+        let meets = |o: &&Candidate| {
+            let ends = [o.g.location_line.start, o.g.location_line.end];
+            ends.iter().any(|e| distance(*e, at) <= TOLERANCE) || o.holds(at)
+        };
+        let mut met: Vec<_> = others.filter(meets).collect();
+        match (met.pop(), met.is_empty()) {
+            (Some(other), true) => {
+                crate::slant::corner([(self.normal(), self.slant), (other.normal(), other.slant)])
+            }
+            _ => self.leaning(),
+        }
+    }
+
     /// Whether another wall shapes the ends of this one. What stays is shaped
     /// as if what is taken down had gone, but not the other way about.
     fn heeds(&self, other: &Self) -> bool {
@@ -628,6 +702,8 @@ fn join(wall: &Candidate, i: usize, near: &[&Candidate]) -> Option<Vec<Point2>> 
 fn shape<'a>(wall: &Candidate, near: impl Fn(Point2) -> Vec<&'a Candidate>) -> WallShape {
     let mut shape = WallShape::unjoined(wall.g);
     shape.curtain = wall.curtain;
+    shape.slant = wall.slant;
+    shape.leans = [0, 1].map(|i| wall.lean(i, &near));
     let line = wall.g.location_line;
     for (i, at) in [line.start, line.end].into_iter().enumerate() {
         let Some(mut corners) = join(wall, i, &near(at)) else {
@@ -658,6 +734,8 @@ fn shape<'a>(wall: &Candidate, near: impl Fn(Point2) -> Vec<&'a Candidate>) -> W
     {
         return WallShape {
             curtain: wall.curtain,
+            slant: wall.slant,
+            leans: [wall.leaning(); 2],
             ..WallShape::unjoined(wall.g)
         };
     }
@@ -1085,7 +1163,12 @@ impl BuildingModel {
             let old = self.walls.get(&id);
             let state = |w: &Candidate| {
                 (
-                    w.g, w.attached, w.bounding, w.curtain, w.leaving, w.arriving,
+                    (w.g, w.slant),
+                    w.attached,
+                    w.bounding,
+                    w.curtain,
+                    w.leaving,
+                    w.arriving,
                 )
             };
             if old.map(|w| state(w)) == new.as_ref().map(state) {
@@ -1203,8 +1286,7 @@ impl BuildingModel {
             Some(ids) => {
                 // Doors and windows go with their walls.
                 let openings = self.openings.iter();
-                let hosted =
-                    openings.filter(|(_, (host, o))| o.has_parts && touched.contains(host));
+                let hosted = openings.filter(|(_, (host, _))| touched.contains(host));
                 let hosted = hosted.map(|(id, _)| *id);
                 let walls = touched.iter().copied();
                 let mut all: BTreeSet<_> = ids.iter().copied().chain(hosted).chain(walls).collect();
@@ -1272,9 +1354,16 @@ impl BuildingModel {
                     let there = self.era.includes(doc, id);
                     there.then(|| doc.run_shape(id, network)).flatten()
                 }
+                Some(wall) if wall.is_leaning() => Some(crate::slant::slanted(id, wall)),
                 Some(wall) => wall
                     .curtain
                     .map(|grid| crate::stair::curtain(id, wall, &grid)),
+                None if let Some((host, o)) = self.openings.get(&id)
+                    && !o.has_parts =>
+                {
+                    let wall = self.shapes.get(host).filter(|w| w.is_leaning());
+                    wall.and_then(|w| crate::slant::filling(w, o))
+                }
                 None => {
                     let built = built.get_or_insert_with(|| crate::family::Built::new(doc));
                     let there = self.era.includes(doc, id);
@@ -1435,6 +1524,7 @@ impl Document {
             attached,
             bounding,
             curtain: self.curtain_grid(self.type_of(id).ok()?),
+            slant: wall.slant.tan(),
             leaving: false,
             arriving: false,
         })
@@ -1454,6 +1544,7 @@ impl Document {
             attached: self.attached_to(wall)?,
             bounding: self.wall(wall)?.room_bounding,
             curtain: self.curtain_grid(self.type_of(wall)?),
+            slant: self.wall(wall)?.slant.tan(),
             leaving: false,
             arriving: false,
         };

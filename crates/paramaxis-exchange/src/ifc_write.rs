@@ -584,13 +584,16 @@ impl Export<'_> {
         let g = &wall.geometry;
         let level = self.level_at(g.base_elevation);
         let axis = self.wall_axis(g.centerline);
-        if wall.curtain.is_some() {
+        if wall.is_in_parts() {
             let model = self.model;
             let parts = model.components().get(&id).map(|c| bodies(&c.prisms));
             let parts = parts.unwrap_or_default();
             if !parts.is_empty() {
                 let element = self.element(
-                    ["IFCCURTAINWALL", ",.NOTDEFINED."],
+                    match wall.curtain.is_some() {
+                        true => ["IFCCURTAINWALL", ",.NOTDEFINED."],
+                        false => ["IFCWALL", ",.NOTDEFINED."],
+                    },
                     id,
                     level,
                     &parts,
@@ -598,6 +601,10 @@ impl Export<'_> {
                     None,
                 );
                 self.contain(level, element);
+            }
+            // Its body has the holes already, so there is nothing to cut.
+            for o in wall.openings().iter().filter(|o| o.design.is_some()) {
+                self.filling(wall, o, level);
             }
             return;
         }
@@ -669,6 +676,22 @@ impl Export<'_> {
         ))
     }
 
+    /// Where an opening is: at one jamb, with y towards the side it opens on.
+    /// Seen looking that way, hinges at x = 0 are on the left.
+    fn jamb(wall: &WallShape, o: &WallOpening) -> Place {
+        let line = wall.geometry.centerline;
+        let (from, to) = match o.opens_out {
+            true => (o.from, o.to),
+            false => (o.to, o.from),
+        };
+        let (a, b) = (line.at(from), line.at(to));
+        Place {
+            at: a,
+            elevation: o.bottom,
+            angle: (b.y - a.y).atan2(b.x - a.x),
+        }
+    }
+
     fn opening(&mut self, wall: &WallShape, host: Ref, o: &WallOpening, level: ElementId) {
         let ends = [o.from, o.to].map(|x| wall.across(x));
         let hole = anticlockwise(vec![ends[0][0], ends[1][0], ends[1][1], ends[0][1]]);
@@ -679,20 +702,7 @@ impl Export<'_> {
             high,
         };
         let (_, elevation, _, storey) = self.storey(level);
-        // It starts at one jamb, with y towards the side it opens on. Seen
-        // looking that way, hinges at x = 0 are on the left.
-        let line = wall.geometry.centerline;
-        let (from, to) = match o.opens_out {
-            true => (o.from, o.to),
-            false => (o.to, o.from),
-        };
-        let (a, b) = (line.at(from), line.at(to));
-        let frame = Place {
-            at: a,
-            elevation: o.bottom,
-            angle: (b.y - a.y).atan2(b.x - a.x),
-        };
-        let left = o.opens_out != o.hinge_far;
+        let frame = Self::jamb(wall, o);
         let shape = self.shape(&[(body(o.bottom, o.top), None)], None, frame);
         let place = self.placement(storey, elevation, frame);
         let root = self.root("hole", o.id.number(), "Opening");
@@ -702,9 +712,18 @@ impl Export<'_> {
         let root = self.root("cuts", o.id.number(), "");
         self.w
             .add(format!("IFCRELVOIDSELEMENT({root},{host},{hole})"));
-        let Some(design) = o.design else {
-            return;
-        };
+        if let Some(filling) = self.filling(wall, o, level) {
+            let root = self.root("fills", o.id.number(), "");
+            self.w
+                .add(format!("IFCRELFILLSELEMENT({root},{hole},{filling})"));
+        }
+    }
+
+    /// What is in an opening, if anything.
+    fn filling(&mut self, wall: &WallShape, o: &WallOpening, level: ElementId) -> Option<Ref> {
+        let design = o.design?;
+        let frame = Self::jamb(wall, o);
+        let left = o.opens_out != o.hinge_far;
         let model = self.model;
         let own = model.components().get(&o.id).map(|c| bodies(&c.prisms));
         let parts = own.unwrap_or_else(|| panel(wall, o, design));
@@ -728,9 +747,7 @@ impl Export<'_> {
         };
         let filling = self.element([kind, &rest], o.id, level, &parts, None, Some(frame));
         self.contain(level, filling);
-        let root = self.root("fills", o.id.number(), "");
-        self.w
-            .add(format!("IFCRELFILLSELEMENT({root},{hole},{filling})"));
+        Some(filling)
     }
 
     /// The layers that walls of one type are made of, from the exterior in.
@@ -994,6 +1011,10 @@ fn sides(count: usize, points: Vec<[f64; 3]>) -> Body {
 
 fn bodies(prisms: &[Prism]) -> Vec<(Body, Option<Color>)> {
     let body = |p: &Prism| {
+        if let Some(top) = &p.top {
+            let at = |l: &[Point2], z: f64| l.iter().map(|q| [q.x, q.y, z]).collect::<Vec<_>>();
+            return sides(top.len(), [at(&p.outline, p.low), at(top, p.high)].concat());
+        }
         if p.tilt == (0.0, 0.0) {
             Body::Extrusion {
                 outline: p.outline.clone(),

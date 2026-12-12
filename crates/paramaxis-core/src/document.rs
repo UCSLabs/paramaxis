@@ -1485,6 +1485,7 @@ impl Document {
                 TopConstraint,
                 UnconnectedHeight,
                 TopOffset,
+                Slant,
                 RoomBounding,
                 Structural,
                 Length,
@@ -1884,6 +1885,7 @@ impl Document {
             | B::Excavated
             | B::Excavation
             | B::MassHeight
+            | B::TopSize
             | B::GrossFloorArea
             | B::ContourInterval
             | B::WalkingTime
@@ -1931,6 +1933,7 @@ impl Document {
             }
             B::LocationLine => Value::Choice(self.wall(target)?.location_line.name().into()),
             B::RoomBounding => Value::YesNo(self.wall(target)?.room_bounding),
+            B::Slant => Value::Angle(self.wall(target)?.slant),
             B::Structural => Value::YesNo(self.wall(target)?.structural),
             B::TopConstraint => Value::Element(match self.top_of(target)?.0 {
                 TopConstraint::Level { level, .. } => Some(level),
@@ -2234,6 +2237,17 @@ impl Document {
                     // An arc can be too tight for the thickness of the wall.
                     let faces = [g.exterior_face, g.interior_face];
                     let fits = faces.iter().all(|f| f.length() >= MIN_SIZE);
+                    let wall = self.wall(id)?;
+                    if wall.slant != 0.0
+                        && (wall.line.is_arc()
+                            || wall.attached.is_some()
+                            || self.curtain_grid(self.type_of(id)?).is_some())
+                    {
+                        return Err(Error::InvalidValue(
+                            "curved walls, curtain walls and walls attached to a roof cannot slant"
+                                .into(),
+                        ));
+                    }
                     length >= MIN_SIZE && height >= MIN_SIZE && fits && g.volume().is_finite()
                 }
                 Shape::Opening(_) => self.opening_fits(id)?,

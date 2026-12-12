@@ -1,7 +1,7 @@
 //! Elevations and sections: what lies on their planes, and levels in them.
 
 use glam::DVec2;
-use paramaxis_core::{BuildingModel, ElementId, Facing, Line2, Point2};
+use paramaxis_core::{BuildingModel, ElementId, Facing, Line2, Point2, Prism};
 
 use crate::geometry::{direction, point, vec};
 
@@ -111,7 +111,7 @@ impl CutFace {
 /// Everything solid that a section passes through.
 pub fn cut_faces(model: &BuildingModel, plane: &Plane) -> Vec<CutFace> {
     let mut faces = vec![];
-    let solid = model.walls().iter().filter(|(_, w)| w.curtain.is_none());
+    let solid = model.walls().iter().filter(|(_, w)| !w.is_in_parts());
     for (id, wall) in solid {
         for piece in wall.pieces() {
             for across in plane.crossings(&[&piece.outline()]) {
@@ -151,6 +151,10 @@ pub fn cut_faces(model: &BuildingModel, plane: &Plane) -> Vec<CutFace> {
     }
     for (id, component) in model.components() {
         for prism in &component.prisms {
+            if prism.top.is_some() {
+                faces.extend(leaning_faces(*id, prism, plane));
+                continue;
+            }
             for across in plane.crossings(&[&prism.outline]) {
                 let rises = [across.0, across.1].map(|x| prism.rise_at(plane.point(x, 0.0)));
                 let low = rises.map(|rise| prism.low + rise);
@@ -160,6 +164,31 @@ pub fn cut_faces(model: &BuildingModel, plane: &Plane) -> Vec<CutFace> {
         }
     }
     faces
+}
+
+/// Where a section cuts something that leans or tapers, a slice at a time.
+fn leaning_faces(id: ElementId, prism: &Prism, plane: &Plane) -> Vec<CutFace> {
+    const SLICES: u32 = 12;
+    let height = |i: u32| prism.low + (prism.high - prism.low) * f64::from(i) / f64::from(SLICES);
+    let spans = (0..=SLICES).map(|i| {
+        let at = height(i);
+        (at, plane.crossings(&[&prism.outline_at(at)]))
+    });
+    let spans: Vec<_> = spans.collect();
+    let slices = spans.windows(2).flat_map(|w| {
+        let [(low, under), (high, over)] = [&w[0], &w[1]];
+        // Where it comes or goes between two heights, that slice is left out.
+        let pairs = match under.len() == over.len() {
+            true => under.iter().zip(over).collect(),
+            false => vec![],
+        };
+        let face = |((a, b), (c, d)): (&(f64, f64), &(f64, f64))| CutFace {
+            id,
+            outline: vec![(*a, *low), (*b, *low), (*d, *high), (*c, *high)],
+        };
+        pairs.into_iter().map(face).collect::<Vec<_>>()
+    });
+    slices.collect()
 }
 
 /// Left and right, then bottom and top, of everything built, as seen on a plane.
@@ -176,7 +205,8 @@ pub fn extent(model: &BuildingModel, plane: &Plane) -> Option<[(f64, f64); 2]> {
     let components = components.flat_map(|p| {
         let (low, high) = p.extent();
         let heights = [low, high].into_iter().cycle();
-        p.outline.iter().copied().zip(heights)
+        let points = p.outline.iter().chain(p.top_outline());
+        points.copied().zip(heights)
     });
     let built = walls.chain(slabs).chain(components);
     built.fold(None, |extent, (p, z)| {
@@ -193,7 +223,7 @@ pub fn depths(model: &BuildingModel, plane: &Plane) -> Option<(f64, f64)> {
     let walls = model.walls().values().flat_map(|w| w.outline());
     let slabs = model.slabs().values().flat_map(|s| &s.loops);
     let components = model.components().values().flat_map(|c| &c.prisms);
-    let components = components.flat_map(|p| p.outline.iter().copied());
+    let components = components.flat_map(|p| p.outline.iter().chain(p.top_outline()).copied());
     let points = walls.chain(slabs.flatten().copied()).chain(components);
     points.map(|p| plane.beyond(p)).fold(None, |range, d| {
         let (a, b) = range.unwrap_or((d, d));

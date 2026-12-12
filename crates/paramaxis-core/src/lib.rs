@@ -36,6 +36,7 @@ mod sharing;
 mod sheet;
 mod site;
 mod slab;
+mod slant;
 mod solver;
 mod stair;
 pub mod starter;

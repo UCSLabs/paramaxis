@@ -48,6 +48,32 @@ pub(crate) struct Mass {
     pub offset: f64,
     pub outline: Loop,
     pub height: f64,
+    /// How wide the top is beside the bottom, about the middle.
+    #[serde(default = "whole", skip_serializing_if = "is_whole")]
+    pub top: f64,
+}
+
+fn whole() -> f64 {
+    1.0
+}
+
+fn is_whole(top: &f64) -> bool {
+    *top == 1.0
+}
+
+impl Mass {
+    /// Its outline some way up, from 0 at the foot to 1 at the top.
+    fn outline_at(&self, share: f64) -> Loop {
+        let o = crate::dig::centre(&self.outline);
+        let by = 1.0 + (self.top - 1.0) * share.clamp(0.0, 1.0);
+        let scaled = |p: &Point2| Point2::new(o.x + (p.x - o.x) * by, o.y + (p.y - o.y) * by);
+        self.outline.iter().map(scaled).collect()
+    }
+
+    fn volume(&self) -> f64 {
+        let area = signed_area(&self.outline).abs();
+        area * self.height * (1.0 + self.top + self.top * self.top) / 3.0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -104,6 +130,7 @@ pub(crate) const MASS_BUILT_INS: &[BuiltIn] = &[
     BuiltIn::Level,
     BuiltIn::HeightOffset,
     BuiltIn::MassHeight,
+    BuiltIn::TopSize,
     BuiltIn::Area,
     BuiltIn::GrossFloorArea,
     BuiltIn::Volume,
@@ -379,6 +406,11 @@ impl Site {
             Self::Terrain(terrain) => terrain.check(),
             Self::Mass(mass) => {
                 check_loops(std::slice::from_ref(&mass.outline))?;
+                if !(0.01..=10.0).contains(&mass.top) {
+                    return Err(Error::InvalidValue(
+                        "the top must be from 1% to 1000%".into(),
+                    ));
+                }
                 match mass.offset.is_finite() && mass.height.is_finite() && mass.height >= MIN_SIZE
                 {
                     true => Ok(()),
@@ -477,15 +509,20 @@ impl Document {
         }
         if let Site::Mass(mass) = self.site(id).ok()? {
             let low = self.level(mass.level).ok()?.elevation + mass.offset;
-            let mut outline = mass.outline.clone();
+            let (mut outline, mut top) = (mass.outline.clone(), mass.outline_at(1.0));
             if signed_area(&outline) < 0.0 {
                 outline.reverse();
+                top.reverse();
             }
+            let top = (mass.top != 1.0).then_some(top);
             let shape = ComponentShape {
                 id,
                 category: Category::Mass,
                 position: outline[0],
-                prisms: vec![prism(outline, low, low + mass.height, BLOCK)],
+                prisms: vec![Prism {
+                    top,
+                    ..prism(outline, low, low + mass.height, BLOCK)
+                }],
                 symbol: vec![],
             };
             return Some((shape, 0.0));
@@ -560,10 +597,11 @@ impl Document {
             (B::HeightOffset, Site::Mass(m)) => Value::Length(m.offset),
             (B::MassHeight, Site::Mass(m)) => Value::Length(m.height),
             (B::GrossFloorArea, Site::Mass(_)) => {
-                let floors = self.mass_levels(id)?.len() as f64;
-                Value::Area(signed_area(outline()).abs() * floors)
+                let floors = self.mass_floors(id)?.into_iter();
+                Value::Area(floors.map(|(_, o)| signed_area(&o).abs()).sum())
             }
-            (B::Volume, Site::Mass(m)) => Value::Volume(signed_area(outline()).abs() * m.height),
+            (B::TopSize, Site::Mass(m)) => Value::Number(m.top * 100.0),
+            (B::Volume, Site::Mass(m)) => Value::Volume(m.volume()),
             (B::ContourInterval, Site::Terrain(t)) => Value::Length(t.interval),
             (B::HeightOffset, Site::Link(l)) => Value::Length(l.offset),
             (B::Rotation, Site::Link(l)) => Value::Angle(l.rotation),
@@ -595,6 +633,20 @@ impl Document {
             at >= low - 1.0 && at < low + m.height - MIN_SIZE
         });
         Ok(levels)
+    }
+
+    /// Those levels with the outline of the mass at each.
+    fn mass_floors(&self, mass: ElementId) -> Result<Vec<(ElementId, Loop)>> {
+        let Site::Mass(m) = self.site(mass)? else {
+            return Err(wrong_kind(mass, "mass"));
+        };
+        let low = self.level(m.level)?.elevation + m.offset;
+        let levels = self.mass_levels(mass)?.into_iter();
+        let floors = levels.map(|l| {
+            let up = self.elevation(l)? - low;
+            Ok((l, m.outline_at(up / m.height)))
+        });
+        floors.collect()
     }
 
     /// Whether masses are left out of everything. Not part of the project.
@@ -843,6 +895,7 @@ impl Transaction<'_> {
             offset: 0.0,
             outline,
             height,
+            top: 1.0,
         }))
     }
 
@@ -853,18 +906,18 @@ impl Transaction<'_> {
         mass: ElementId,
         type_id: ElementId,
     ) -> Result<Vec<ElementId>> {
-        let levels = self.mass_levels(mass)?;
+        let floors = self.mass_floors(mass)?;
         let Site::Mass(m) = self.site(mass)?.clone() else {
             return Err(wrong_kind(mass, "mass"));
         };
         if self.category(type_id)? == Category::Roofs {
             let offset = m.offset + m.height;
-            let roof = self.create_slab(type_id, m.level, offset, vec![m.outline])?;
+            let roof = self.create_slab(type_id, m.level, offset, vec![m.outline_at(1.0)])?;
             return Ok(vec![roof]);
         }
-        let floors = levels.into_iter();
+        let floors = floors.into_iter();
         floors
-            .map(|level| self.create_slab(type_id, level, 0.0, vec![m.outline.clone()]))
+            .map(|(level, outline)| self.create_slab(type_id, level, 0.0, vec![outline]))
             .collect()
     }
 
@@ -887,7 +940,14 @@ impl Transaction<'_> {
                 WallPlacement::new(type_id, m.level, side, WallExtent::Up(m.height));
             placement.base_offset = m.offset;
             placement.location_line = LocationLine::FinishFaceExterior;
-            self.create_wall(&placement)
+            let wall = self.create_wall(&placement)?;
+            if m.top != 1.0 {
+                // The exterior is on the left, and the middle on the right.
+                let out = -side.left_of(crate::dig::centre(&m.outline));
+                let slant = (out * (m.top - 1.0) / m.height).atan();
+                self.set_parameter(wall, BuiltIn::Slant, Value::Angle(slant))?;
+            }
+            Ok(wall)
         });
         walls.collect()
     }
@@ -919,6 +979,7 @@ impl Transaction<'_> {
             (B::Excavated, Site::Terrain(t), Value::YesNo(v)) => t.dug = *v,
             (B::HeightOffset, Site::Mass(m), Value::Length(v)) => m.offset = *v,
             (B::MassHeight, Site::Mass(m), Value::Length(v)) => m.height = *v,
+            (B::TopSize, Site::Mass(m), Value::Number(v)) => m.top = v / 100.0,
             (B::HeightOffset, Site::Link(l), Value::Length(v)) => l.offset = *v,
             (B::Rotation, Site::Link(l), Value::Angle(v)) => l.rotation = *v,
             (B::ContourInterval, Site::Terrain(t), Value::Length(v)) => t.interval = *v,

@@ -1237,8 +1237,8 @@ impl Document {
             Shape::Wall(_) => {
                 let wall = self.wall_shape(host)?;
                 let g = &wall.geometry;
-                if wall.curtain.is_some() {
-                    return unsuitable("is a curtain wall, which has no concrete");
+                if wall.is_in_parts() {
+                    return unsuitable("is a curtain wall, which has no concrete, or leans");
                 }
                 if g.width < inset * 2.0 + diameter * 2.0 {
                     return unsuitable("is too thin for bars and their cover");

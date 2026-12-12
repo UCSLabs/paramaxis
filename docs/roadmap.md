@@ -49,13 +49,10 @@ tested and committed before the next begins. Section numbers refer to the spec.
 38. Worksharing: closing worksets, borrowing elements and backups (9.10)
 39. Links to IFC files, and spiral stairs (9.1, 9.8)
 40. Measuring, text, lines and hatching on elevations and sections (9.7)
+41. Slanted walls, and tapering masses (9.1, 9.9)
 42. Steel member checks to EN 1993-1-1 with the UK annex (9.8)
 43. Keynotes, revision clouds and tables, and north arrows (9.7)
 44. Categories hidden in elevations, sections and 3D (9.11)
-
-## Next
-
-41. Slanted walls and tapering masses (9.1, 9.9)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -120,7 +117,12 @@ Cloud features are excluded, as in the spec (21).
   goes by a typed number, not two clicks. Pinned things have no marker in views, and can
   still be changed in Properties. Offset has no graphical mode.
 - Moving a wall along its own length leaves its joined neighbours behind.
-- Walls cannot be slanted, hosted on other walls, or curved.
+- Curved walls, curtain walls and walls attached to a roof cannot slant, and no wall tapers.
+  A slanted wall's thickness is measured level. Where it meets walls, only corners of two and
+  walls ending on its side are followed; three or more at a point may leave gaps. Its length
+  and volume in schedules are those at its foot. Rooms, floors and heat loads take walls at
+  their foot too. Doors and windows in it lean as plain panels without frames, and families
+  with parts of their own stay upright. IFC import brings slanted walls in as blocks.
 - Global parameters hold values but do not drive geometry.
 - Formulas lack `size_lookup`, and there are no discipline-specific units.
 - IFC import makes native levels, grids, walls, floors, ceilings, roofs, doors,
@@ -198,7 +200,8 @@ Cloud features are excluded, as in the spec (21).
   foundation below its surface, straight down, with no sloped sides or working space. Cut and
   fill is taken from 22,500 sample points, so it is an estimate, and shows only in the
   status bar. Surveys are read as metres.
-- Masses are upright blocks with one outline, with no tapers, curves or mass families. What
+- Masses have one outline, which can taper evenly to the top, with no curves, other shapes
+  or mass families. What
   is made from one covers all its floors, sides or top, and does not follow it afterwards.
 - Property lines have no table of bearings once drawn.
 - Of the analysis tools there are clash checks, checks of runs and circuits, and paths of

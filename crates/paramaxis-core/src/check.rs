@@ -54,7 +54,7 @@ impl BuildingModel {
     /// What something is made of. Where it slopes, short lengths stand in for it.
     fn blocks(&self, id: ElementId) -> Vec<Block> {
         if let Some(wall) = self.walls().get(&id)
-            && wall.curtain.is_none()
+            && !wall.is_in_parts()
         {
             let pieces = wall.pieces();
             let blocks = pieces.iter().flat_map(|piece| {
@@ -82,7 +82,19 @@ impl BuildingModel {
         let Some(component) = self.components().get(&id) else {
             return vec![];
         };
-        let blocks = component.prisms.iter().flat_map(|prism| {
+        let slices = |p: &crate::Prism| -> Vec<Block> {
+            let count = ((p.high - p.low) / 250.0).ceil().clamp(1.0, 40.0);
+            let step = (p.high - p.low) / count;
+            let slice = |i: u32| {
+                let low = p.low + step * f64::from(i);
+                Block::new(vec![p.outline_at(low + step / 2.0)], low, low + step)
+            };
+            (0..count as u32).filter_map(slice).collect()
+        };
+        let (leaning, plain): (Vec<_>, Vec<_>) =
+            component.prisms.iter().partition(|p| p.top.is_some());
+        let leaning: Vec<_> = leaning.into_iter().flat_map(slices).collect();
+        let blocks = plain.into_iter().flat_map(|prism| {
             let (low, high) = prism.extent();
             let rise = (high - low) - (prism.high - prism.low);
             // A sloping length is cut up, so that each part is nearly level.
@@ -114,7 +126,7 @@ impl BuildingModel {
                 Block::new(vec![part], prism.low + middle, prism.high + middle)
             })
         });
-        blocks.collect()
+        blocks.chain(leaning).collect()
     }
 
     /// Everything in one set of categories that runs into something in another.

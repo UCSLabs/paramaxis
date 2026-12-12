@@ -217,6 +217,8 @@ built_ins! {
     Excavated, "Dug Out by Floors", YesNo, Construction, Instance;
     Excavation, "Dug Out", Volume, Dimensions, Instance;
     MassHeight, "Mass Height", Length, Dimensions, Instance;
+    TopSize, "Size at Top (%)", Number, Dimensions, Instance;
+    Slant, "Slant", Angle, Constraints, Instance;
     GrossFloorArea, "Gross Floor Area", Area, Dimensions, Instance;
     ContourInterval, "Contour Interval", Length, Graphics, Instance;
     WalkingTime, "Walking Time (s)", Number, Dimensions, Instance;

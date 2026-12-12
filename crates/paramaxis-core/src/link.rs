@@ -72,7 +72,7 @@ impl Linked {
         let model = BuildingModel::new(doc);
         let grey = |v| Color { r: v, g: v, b: v };
         let mut prisms = vec![];
-        for wall in model.walls().values().filter(|w| w.curtain.is_none()) {
+        for wall in model.walls().values().filter(|w| !w.is_in_parts()) {
             for piece in wall.pieces() {
                 let solid = piece.solid.iter();
                 let blocks = solid.map(|(a, b)| prism(piece.outline(), *a, *b, grey(215)));
@@ -135,16 +135,22 @@ impl Link {
     pub fn shape(&self, id: ElementId, base: f64, linked: &Linked) -> ComponentShape {
         let up = base + self.offset;
         let prisms = linked.prisms.iter().map(|p| {
-            let mut outline: Loop = p.outline.iter().map(|q| self.place(*q)).collect();
+            let placed = |l: &Loop| -> Loop { l.iter().map(|q| self.place(*q)).collect() };
+            let mut outline = placed(&p.outline);
+            let mut top = p.top.as_ref().map(placed);
             let (sin, cos) = self.rotation.sin_cos();
             let east = if self.mirrored { -p.tilt.0 } else { p.tilt.0 };
             let tilt = (east * cos - p.tilt.1 * sin, east * sin + p.tilt.1 * cos);
             if self.mirrored {
                 // The other way round again, keeping the corner that heights go by.
                 outline[1..].reverse();
+                if let Some(top) = &mut top {
+                    top[1..].reverse();
+                }
             }
             Prism {
                 outline,
+                top,
                 low: p.low + up,
                 high: p.high + up,
                 tilt,

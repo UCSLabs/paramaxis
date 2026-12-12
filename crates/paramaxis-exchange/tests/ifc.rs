@@ -580,3 +580,36 @@ fn an_empty_model_can_be_written() {
     assert!(text.contains("IFCPROJECT"));
     assert_eq!(imported.doc.levels().len(), 1);
 }
+
+#[test]
+fn slanted_walls_go_out_as_they_lean() {
+    let mut doc = Document::new();
+    doc.transact("Wall", |t| {
+        let level = t.create_level(None, 0.0)?;
+        let kind = t.default_wall_type();
+        let line = Line2::new(Point2::new(0.0, 0.0), Point2::new(5000.0, 0.0));
+        let wall = WallPlacement::new(kind, level, line, WallExtent::Up(3000.0));
+        let wall = t.create_wall(&wall)?;
+        starter::load_families(t, Category::Doors)?;
+        t.place_opening(&OpeningPlacement {
+            type_id: t.types_in(Category::Doors)[0],
+            host: wall,
+            level,
+            along: 2000.0,
+            sill: 0.0,
+            opens_out: true,
+            hinge_far: false,
+        })?;
+        t.set_parameter(wall, BuiltIn::Slant, Value::Angle(0.1_f64.atan()))
+    })
+    .unwrap();
+    let text = write_ifc(&doc, &BuildingModel::new(&doc), "Lean", "now");
+    assert!(text.contains("IFCWALL(") && text.contains("IFCDOOR("));
+    // The reader has no slanted walls, so it keeps the block that holds it.
+    let back = read_ifc(&text).unwrap();
+    let model = BuildingModel::new(&back.doc);
+    let heights = model.walls().values().map(|w| w.highest());
+    let parts = model.components().values().map(|c| c.extent().1);
+    let top = heights.chain(parts).fold(f64::MIN, f64::max);
+    assert!((top - 3000.0).abs() < 1.0, "{top}");
+}
