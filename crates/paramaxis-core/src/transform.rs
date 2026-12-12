@@ -218,6 +218,11 @@ impl Transaction<'_> {
                     *run = transform.apply_line(*run);
                     check_points(&ends(*run))?;
                 }
+                if transform.is_mirrored()
+                    && let Some(sweep) = &mut stair.sweep
+                {
+                    *sweep = -*sweep;
+                }
             }
             Shape::Railing(railing) => {
                 for point in &mut railing.path {

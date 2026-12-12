@@ -628,7 +628,12 @@ impl App {
             Message::Sketch(message) => self.update_sketch(message),
             Message::StairOptions(message) => {
                 if let Some(Tool::Stair(tool)) = &mut self.tool {
+                    let spiral = tool.settings.spiral;
                     tool_options::update_stair(&mut tool.settings, &mut self.texts, message);
+                    if tool.settings.spiral != spiral {
+                        // What was clicked meant something else.
+                        tool.escape();
+                    }
                 }
             }
             Message::RunOptions(message) => {
@@ -1519,6 +1524,11 @@ impl App {
                 let saved = self.stair_settings.get(&category).copied();
                 let saved = saved.filter(|s| types.contains(&s.type_id));
                 let settings = saved.unwrap_or_else(|| StairSettings::new(usual));
+                let is_stair = category == Category::Stairs;
+                let settings = StairSettings {
+                    spiral: settings.spiral && is_stair,
+                    ..settings
+                };
                 self.tool = Some(Tool::Stair(StairTool::new(settings)));
                 self.expect_plan();
             }

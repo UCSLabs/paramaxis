@@ -49,7 +49,8 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Arrays and pins | Select, then `AR` for a row or ring of copies, or `RE` to scale by a number. `PN` pins the selection so that it cannot be moved or deleted, and `UP` lets it go. Split takes a gap. |
 | Schedule columns | Under Edit schedule, add a calculated field and type a formula such as `Area * 2`, or `{Mark} {Type}` to join text. `!` beside a field picks out cells that pass a test. Export saves the table for a spreadsheet. |
 | Detailing | Under ANNOTATE: Angle and Radius measure walls, Spot height reads the floor or the ground, and Detail line and Hatched region draw on one plan only. Enter finishes a line or closes a region. |
-| Links | Links, under SHARE, shows other projects in this one. Copy levels and grids keeps copies of theirs, and Links lists any that have changed there since, to accept or stop watching. Clashes can compare against linked projects. |
+| Spiral stairs | With the Stair tool, tick Spiral in Properties. Click the centre, then the foot on the middle of its width. |
+| Links | Links, under SHARE, shows other projects, or IFC models, in this one. Copy levels and grids keeps copies of theirs, and Links lists any that have changed there since, to accept or stop watching. Clashes can compare against linked projects. |
 | Phases | Phases, under MANAGE, lists the stages of the work. A plan's phase and phase filter are in Properties, and what is drawn in it is built in that phase. Demolish takes down the selection: red in the plan, gone from 3D. |
 | Design options | Click Main Model in the status bar. While an option is being edited, new elements go in it and views show it instead of the primary one. |
 | Groups, assemblies | `GP` groups the selection, and Place group, under MANAGE, puts down more. Edit group, then Finish group, changes every copy. Assembly gives the selection a plan and a sheet of its own. |

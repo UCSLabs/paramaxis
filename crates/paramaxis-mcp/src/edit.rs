@@ -421,6 +421,26 @@ const OPERATIONS: &[Operation] = &[
         optional: &[],
     },
     Operation {
+        name: "create_spiral_stair",
+        about: "Adds a stair that winds up round a centre to the next level, or by a height.",
+        required: &[
+            LEVEL,
+            ("centre", Point, ""),
+            (
+                "foot",
+                Point,
+                "On the middle of its width. Sets how far out it is.",
+            ),
+        ],
+        optional: &[
+            ("width", Number, "900 if left out."),
+            ("clockwise", Flag, "Going up, as seen from above."),
+            TOP_LEVEL,
+            HEIGHT,
+            ("type", Id, "Of the category Stairs."),
+        ],
+    },
+    Operation {
         name: "create_railing",
         about: "Adds a railing along a path.",
         required: &[LEVEL, ("path", Points, "")],
@@ -1162,6 +1182,28 @@ fn run(
             let model = paramaxis_core::BuildingModel::new(t);
             let way = t.way_between(&model, level, [a.point("from")?, a.point("to")?]);
             one(t.create_travel(level, way.ok_or("there is no way through")?)?)
+        }
+        "create_spiral_stair" => {
+            let level = a.level(t, names, "level")?;
+            let given = kind_of(t, names, a, |c| c == Category::Stairs)?;
+            let kind = given.or_else(|| t.types_in(Category::Stairs).first().copied());
+            let kind = kind.ok_or("there are no stair types")?;
+            let here = t.elevation(level)?;
+            let next = || {
+                let mut above = t.levels().into_iter();
+                above.find(|l| t.elevation(*l).is_ok_and(|z| z > here + 1.0))
+            };
+            let top = match top(t, names, a)? {
+                Some(top) => top,
+                None => TopConstraint::Level {
+                    level: next().ok_or("give top_level or height")?,
+                    offset: 0.0,
+                },
+            };
+            let ends = [a.point("foot")?, a.point("centre")?];
+            let clockwise = a.flag("clockwise")?;
+            let width = a.number_or("width", 900.0)?;
+            one(t.create_spiral_stair(kind, level, top, width, ends, clockwise)?)
         }
         "create_railing" => {
             let level = a.level(t, names, "level")?;

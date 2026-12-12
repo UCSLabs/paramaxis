@@ -17,6 +17,9 @@ pub struct StairSettings {
     pub to_next_level: bool,
     /// How far up to go otherwise.
     pub height: f64,
+    /// Winds round a centre, and which way.
+    pub spiral: bool,
+    pub clockwise: bool,
 }
 
 impl StairSettings {
@@ -26,6 +29,8 @@ impl StairSettings {
             width: 1000.0,
             to_next_level: true,
             height: 3000.0,
+            spiral: false,
+            clockwise: false,
         }
     }
 
@@ -106,6 +111,12 @@ impl StairTool {
     }
 
     pub fn prompt(&self) -> &'static str {
+        if self.settings.spiral {
+            return match self.from {
+                None => "Click the centre of the spiral.",
+                Some(_) => "Click the foot of the stair, on the middle of its width.",
+            };
+        }
         match (self.from, self.runs.len()) {
             (Some(_), _) => "Click the top of the run.",
             (None, 0) => "Click the foot of the first run.",
@@ -186,6 +197,14 @@ impl StairTool {
         ));
         self.preview = None;
         self.readout = None;
+        if self.settings.spiral {
+            if let Some(ends) = self.spiral_ends() {
+                let mut t = doc.begin("Preview");
+                let made = self.wind(&mut t, level, ends);
+                self.preview = made.ok().and_then(|id| t.component_as_built(id));
+            }
+            return;
+        }
         let next = self.next_run(doc, level).ok().flatten();
         let (Ok(rules), Ok(left)) = (
             doc.stair_rules(self.settings.type_id),
@@ -234,6 +253,11 @@ impl StairTool {
             self.from = self.snap.map(|s| s.point);
             return Ok(None);
         }
+        if let Some(ends) = self.spiral_ends().filter(|_| self.settings.spiral) {
+            let made = doc.transact("Stair", |t| self.wind(t, level, ends))?;
+            self.escape();
+            return Ok(Some(made));
+        }
         let Some(run) = self.next_run(doc, level)? else {
             return Ok(None);
         };
@@ -243,6 +267,23 @@ impl StairTool {
             return self.finish(doc);
         }
         Ok(None)
+    }
+
+    /// The foot and the centre of a spiral, once there are both.
+    fn spiral_ends(&self) -> Option<[Point2; 2]> {
+        Some([self.snap?.point, self.from?])
+    }
+
+    fn wind(
+        &self,
+        t: &mut Transaction<'_>,
+        level: ElementId,
+        ends: [Point2; 2],
+    ) -> Result<ElementId> {
+        let settings = &self.settings;
+        let (top, _) = settings.top(t, level);
+        let (kind, width) = (settings.type_id, settings.width);
+        t.create_spiral_stair(kind, level, top, width, ends, settings.clockwise)
     }
 
     /// Makes the stair from the runs there are. Its risers are as tall as they

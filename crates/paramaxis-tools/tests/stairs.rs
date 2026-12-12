@@ -71,3 +71,25 @@ fn railings_take_any_number_of_corners() {
     let made = tool.finish(&mut doc).unwrap().unwrap();
     assert_eq!(doc.plan_extent(made).len(), 3);
 }
+
+#[test]
+fn a_spiral_takes_two_clicks() {
+    let (mut doc, level) = document();
+    let kind = doc.types_in(Category::Stairs)[0];
+    let mut tool = StairTool::new(StairSettings {
+        spiral: true,
+        ..StairSettings::new(kind)
+    });
+    assert_eq!(tool.click(&mut doc, level, &[], at(0.0, 0.0)), Ok(None));
+    tool.pointer(&mut doc, level, &[], at(900.0, 0.0));
+    assert!(tool.preview().is_some());
+    let made = tool.click(&mut doc, level, &[], at(900.0, 0.0)).unwrap();
+    let count = doc
+        .parameter(made.unwrap(), BuiltIn::RiserCount)
+        .unwrap()
+        .value;
+    assert_eq!(count, Some(Value::Integer(17)));
+    // Too close to the centre for its width.
+    tool.click(&mut doc, level, &[], at(5000.0, 0.0)).unwrap();
+    assert!(tool.click(&mut doc, level, &[], at(5200.0, 0.0)).is_err());
+}

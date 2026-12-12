@@ -389,6 +389,8 @@ pub fn opening_palette<'a>(
 pub enum StairMessage {
     Type(ElementId),
     NextLevel(bool),
+    Spiral(bool),
+    Clockwise(bool),
     Typed(Field, String),
     Submitted,
 }
@@ -397,6 +399,8 @@ pub fn update_stair(settings: &mut StairSettings, texts: &mut Texts, message: St
     match message {
         StairMessage::Type(id) => settings.type_id = id,
         StairMessage::NextLevel(on) => settings.to_next_level = on,
+        StairMessage::Spiral(on) => settings.spiral = on,
+        StairMessage::Clockwise(on) => settings.clockwise = on,
         StairMessage::Submitted => texts.clear(),
         StairMessage::Typed(field, typed) => {
             if let Some(v) = length_of(&typed).filter(|v| *v > 0.0) {
@@ -461,6 +465,20 @@ pub fn stair_palette<'a>(
             .on_toggle(StairMessage::NextLevel),
     ]
     .push(height)
+    .push((category == Category::Stairs).then(|| {
+        checkbox(settings.spiral)
+            .label("Spiral")
+            .size(14)
+            .text_size(TEXT_SIZE)
+            .on_toggle(StairMessage::Spiral)
+    }))
+    .push(settings.spiral.then(|| {
+        checkbox(settings.clockwise)
+            .label("Clockwise going up")
+            .size(14)
+            .text_size(TEXT_SIZE)
+            .on_toggle(StairMessage::Clockwise)
+    }))
     .spacing(6)
     .padding(8)
     .into()

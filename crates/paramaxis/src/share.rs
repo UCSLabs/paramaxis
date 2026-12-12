@@ -163,7 +163,7 @@ impl App {
             }
             Message::Link => {
                 let dialog = rfd::AsyncFileDialog::new()
-                    .add_filter("Paramaxis project", &["paramaxis"])
+                    .add_filter("Projects and IFC models", &["paramaxis", "ifc"])
                     .pick_file();
                 return Task::perform(dialog, |file| {
                     let path = file.map(|f| f.path().to_path_buf());
@@ -779,6 +779,16 @@ mod tests {
         send(&mut app, Message::AcceptAll);
         assert!(app.doc.drifts().is_empty());
         assert_eq!(app.doc.elevation(app.doc.levels()[1]), Ok(3300.0));
+
+        // IFC files can be linked just as well.
+        let text = paramaxis_exchange::write_ifc(&other.doc, &other.model, "Frame", "now");
+        let model = folder.0.join("Frame.ifc");
+        fs::write(&model, text).unwrap();
+        assert!(send(&mut app, Message::Linked(Some(model))).contains("origin to origin"));
+        let second = app.doc.links()[1].0;
+        let walls = |id| app.model.components()[&id].prisms.len();
+        assert_eq!(walls(second), walls(link));
+        app.change("Unlink", |t| t.delete(second));
 
         // Both moved to another folder still find each other.
         let moved = folder.0.join("moved");

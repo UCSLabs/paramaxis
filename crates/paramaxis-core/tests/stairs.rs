@@ -180,3 +180,64 @@ fn curtain_walls_are_panels_and_mullions() {
     h.edit(|t| t.set_curtain_grid(kind, None));
     assert!(h.model.components().is_empty());
 }
+
+#[test]
+fn spirals_wind_up_to_the_top() {
+    let mut t = Tower::new();
+    let kind = t.p.doc.types_in(Category::Stairs)[0];
+    let (l1, l2) = (t.p.l1, t.p.l2);
+    let top = TopConstraint::Level {
+        level: l2,
+        offset: 0.0,
+    };
+    let (foot, centre) = (Point2::new(700.0, 0.0), Point2::new(0.0, 0.0));
+    let wind = |t: &mut Transaction<'_>, clockwise| {
+        t.create_spiral_stair(kind, l1, top, 1000.0, [foot, centre], clockwise)
+    };
+    let id = t.edit(|t| wind(t, false));
+    // 3 m in risers of at most 180 takes 17, so 16 treads.
+    assert_eq!(t.p.value(id, BuiltIn::RiserCount), Value::Integer(17));
+    let treads = |t: &Tower, id| -> Vec<Prism> {
+        let all = t.parts(id).iter();
+        all.filter(|p| p.outline.len() == 7).cloned().collect()
+    };
+    let found = treads(&t, id);
+    assert_eq!(found.len(), 16);
+    let rise = 3000.0 / 17.0;
+    for (i, tread) in found.iter().enumerate() {
+        assert!((tread.high - rise * (i as f64 + 1.0)).abs() < 1e-6);
+        for q in &tread.outline {
+            let r = q.x.hypot(q.y);
+            assert!((r - 200.0).abs() < 1e-6 || (r - 1200.0).abs() < 1e-6, "{r}");
+        }
+    }
+    // 270 mm a tread at 700 mm from the centre, going anticlockwise.
+    let angle = |p: &Prism| {
+        p.outline
+            .iter()
+            .map(|q| q.y.atan2(q.x))
+            .fold(f64::MIN, f64::max)
+    };
+    assert!((angle(&found[0]) - 270.0 / 700.0).abs() < 1e-6);
+
+    // A mirror image winds the other way.
+    let axis = Line2::new(Point2::new(0.0, 0.0), Point2::new(1000.0, 0.0));
+    let other = t.edit(|t| wind(t, true));
+    let clockwise = t.parts(other).to_vec();
+    t.edit(|t| t.transform(&BTreeSet::from([other]), &Transform::mirror(axis)?));
+    let heights = |p: &[Prism]| p.iter().map(|p| p.high.round()).collect::<Vec<_>>();
+    assert_eq!(heights(t.parts(other)), heights(t.parts(id)));
+    assert_ne!(clockwise[0].outline, t.parts(id)[0].outline);
+    let first = treads(&t, other);
+    assert!((angle(&first[0]) - 270.0 / 700.0).abs() < 1e-6);
+
+    let tight = t.p.doc.transact("No", |t| {
+        t.create_spiral_stair(kind, l1, top, 1600.0, [foot, centre], false)
+    });
+    assert!(tight.is_err());
+    let ramp = t.p.doc.types_in(Category::Ramps)[0];
+    let ramp = t.p.doc.transact("No", |t| {
+        t.create_spiral_stair(ramp, l1, top, 1000.0, [foot, centre], false)
+    });
+    assert!(ramp.is_err());
+}

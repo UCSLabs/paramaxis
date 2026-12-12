@@ -47,8 +47,16 @@ tested and committed before the next begins. Section numbers refer to the spec.
 36. Schedules: calculated and combined columns, highlighting and export
 37. Annotation: angles, radii, spot heights, detail lines and hatched regions
 38. Worksharing: closing worksets, borrowing elements and backups (9.10)
+39. Links to IFC files, and spiral stairs (9.1, 9.8)
 
-Cloud features are excluded, as in the spec (21). What follows is what is still missing.
+## Next
+
+40. Writing on elevations and sections, and settings for what they show (9.11, 9.7)
+41. Slanted walls and tapering masses (9.1, 9.9)
+42. Steel member checks to a design code (9.8)
+43. Keynotes, symbols and revisions (9.7)
+
+Cloud features are excluded, as in the spec (21).
 
 ## Known gaps in finished slices
 
@@ -68,7 +76,8 @@ Cloud features are excluded, as in the spec (21). What follows is what is still 
 - Elevations always show the whole building from one of four sides, and only
   levels can be edited in them. There are no callouts, and sections cannot jog.
 - Grids are straight, and their bubbles cannot be moved or hidden.
-- Stairs and ramps have straight runs only: no spirals, winders or sketched runs,
+- Stairs have straight runs or a single spiral, and ramps straight runs only: no winders
+  or sketched runs,
   one kind of structure, and rails that stop at landings. They do not cut the
   floor above; use a shaft. Once drawn, runs can be moved but not redrawn.
   Railings on their own are level. Curtain walls have an even grid of glass, with
@@ -198,7 +207,8 @@ Cloud features are excluded, as in the spec (21). What follows is what is still 
 - Linked projects show as one faint element, without curtain walls, rooms or links of
   their own, and whole: their contents cannot be picked, hidden, tagged, snapped to or
   scheduled one by one. They follow the finished building, with no choice of phase or
-  option, and are left out of IFC. There are no links to IFC, DWG or point cloud files.
+  option, and are left out of IFC. IFC files can be linked, as well as
+  the importer reads them, but not DWG or point cloud files.
 - Only levels and grids can be copied and watched, not walls, columns or floors. A change of
   name there is not reported, and differences can be accepted or no longer watched, but not
   put off or commented on.
