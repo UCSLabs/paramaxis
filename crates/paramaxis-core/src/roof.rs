@@ -14,10 +14,12 @@ pub struct RoofFace {
     pub corners: Vec<(Point2, f64)>,
     /// Height gained per unit of distance in from the edge.
     pub pitch: f64,
+    /// The edge it rises from, with the face on its left.
+    pub edge: Line2,
 }
 
 impl RoofFace {
-    fn outline(&self) -> Loop {
+    pub(crate) fn outline(&self) -> Loop {
         self.corners.iter().map(|(p, _)| *p).collect()
     }
 
@@ -28,7 +30,7 @@ impl RoofFace {
 
     /// Height above the eaves at a point in plan, as if the face went on for ever.
     pub fn height_at(&self, p: Point2) -> f64 {
-        let (a, b) = (self.corners[0].0, self.corners[1].0);
+        let Line2 { start: a, end: b } = self.edge;
         let length = distance(a, b);
         ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / length * self.pitch
     }
@@ -505,6 +507,7 @@ pub(crate) fn roof_faces(loops: &[Loop], slopes: &[Vec<Option<f64>>]) -> Result<
             return too_complicated();
         };
         faces.push(RoofFace {
+            edge: Line2::new(corners[0].0, corners[1].0),
             corners,
             pitch: 1.0 / edge.speed,
         });

@@ -8,15 +8,15 @@ use crate::formula::Formula;
 use crate::geometry::MIN_SIZE;
 use crate::model::{
     Design, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Opening, OpeningSize,
-    Record, Room, Section, Separator, Shape, Slab, Style, Values,
+    Record, Room, Section, Separator, Shaft, Shape, Slab, Style, Values, ViewKind,
 };
 use crate::parameter::{Binding, UserParameter};
 use crate::roof::roof_faces;
 use crate::wall::Wall;
 use crate::{
     Boundary, BuildingModel, BuiltIn, Category, DataType, ElementId, Error, FamilyKind, Line2,
-    ObjectStyle, Parameter, ParameterId, ParameterScope, ParameterSource, Result, SlabShape,
-    TopConstraint, Transaction, Value, WallGeometry, WallStructure,
+    ObjectStyle, Parameter, ParameterId, ParameterScope, ParameterSource, Result, ShaftShape,
+    SlabShape, TopConstraint, Transaction, Value, WallGeometry, WallStructure,
 };
 
 /// One record's state on either side of a transaction.
@@ -144,6 +144,7 @@ impl Document {
             (Category::Rooms, "Room"),
             (Category::RoomSeparation, "Room Separator"),
             (Category::WallOpenings, "Rectangular Opening"),
+            (Category::Shafts, "Shaft Opening"),
         ] {
             if self.system_family(category).is_none() {
                 let family = self.seed(Record::Family(Family {
@@ -399,6 +400,9 @@ impl Document {
         if let Ok(room) = self.room(id) {
             return vec![room.position];
         }
+        if let Ok(shaft) = self.shaft(id) {
+            return shaft.loops.iter().flatten().copied().collect();
+        }
         if let Ok(slab) = self.slab(id) {
             return slab.loops.iter().flatten().copied().collect();
         }
@@ -480,6 +484,10 @@ impl Document {
             Record::Parameter(p) => Ok(&p.def.name),
             Record::Global(g) => Ok(&g.name),
             Record::Schedule(s) => Ok(&s.name),
+            Record::View(view) => match &view.name {
+                Some(name) => Ok(name),
+                None => self.name(view.kind.level()),
+            },
             Record::Style(Style {
                 subcategory: Some(name),
                 ..
@@ -629,6 +637,9 @@ impl Document {
 
     /// The level a floor, roof or ceiling is on.
     pub fn slab_level(&self, id: ElementId) -> Result<ElementId> {
+        if let Ok(shaft) = self.shaft(id) {
+            return Ok(shaft.level);
+        }
         Ok(self.slab(id)?.level)
     }
 
@@ -639,6 +650,66 @@ impl Document {
 
     /// A floor, roof or ceiling as built.
     pub fn slab_shape(&self, id: ElementId) -> Result<SlabShape> {
+        let shafts: Vec<_> = self.shafts().collect();
+        let mut shape = self.uncut_slab(id)?;
+        shape.cut(&shafts);
+        Ok(shape)
+    }
+
+    pub(crate) fn shaft(&self, id: ElementId) -> Result<&Shaft> {
+        match self.record(id)? {
+            Record::Instance(Instance {
+                shape: Shape::Shaft(shaft),
+                ..
+            }) => Ok(shaft),
+            _ => Err(wrong_kind(id, "shaft")),
+        }
+    }
+
+    pub fn shaft_shape(&self, id: ElementId) -> Result<ShaftShape> {
+        let bottom = self.elevation(id)?;
+        Ok(ShaftShape {
+            id,
+            loops: self.shaft(id)?.loops.clone(),
+            bottom,
+            top: bottom + self.top_of(id)?.1,
+        })
+    }
+
+    pub(crate) fn shafts(&self) -> impl Iterator<Item = ShaftShape> {
+        let shafts = self
+            .instances()
+            .filter(|(_, i)| matches!(i.shape, Shape::Shaft(_)));
+        shafts.filter_map(|(id, _)| self.shaft_shape(id).ok())
+    }
+
+    /// Every plan, from the lowest level up.
+    pub fn views(&self) -> Vec<(ElementId, ViewKind)> {
+        let views = self.iter().filter_map(|(id, r)| match r {
+            Record::View(view) => Some((id, view.kind)),
+            _ => None,
+        });
+        let mut views: Vec<_> = views.collect();
+        let height = |kind: ViewKind| self.elevation(kind.level()).unwrap_or_default();
+        views.sort_by(|a, b| height(a.1).total_cmp(&height(b.1)));
+        views
+    }
+
+    pub fn view_kind(&self, view: ElementId) -> Result<ViewKind> {
+        match self.record(view)? {
+            Record::View(view) => Ok(view.kind),
+            _ => Err(wrong_kind(view, "view")),
+        }
+    }
+
+    /// The first view of a kind.
+    pub fn view_of(&self, kind: ViewKind) -> Option<ElementId> {
+        let mut views = self.views().into_iter();
+        views.find(|(_, k)| *k == kind).map(|(id, _)| id)
+    }
+
+    /// A floor, ceiling or roof before any shafts are taken out.
+    pub(crate) fn uncut_slab(&self, id: ElementId) -> Result<SlabShape> {
         let slab = self.slab(id)?;
         let category = self.category(id)?;
         let thickness = self.structure(self.type_of(id)?)?.width();
@@ -678,6 +749,9 @@ impl Document {
 
     /// The outline and slopes of a floor, roof or ceiling.
     pub fn slab_boundary(&self, id: ElementId) -> Result<Boundary> {
+        if let Ok(shaft) = self.shaft(id) {
+            return Ok(shaft.loops.clone().into());
+        }
         let slab = self.slab(id)?;
         Ok(Boundary {
             loops: slab.loops.clone(),
@@ -746,6 +820,7 @@ impl Document {
             Shape::Component(c) => Ok(self.level(c.level)?.elevation + c.offset),
             Shape::Opening(o) => Ok(self.level(o.level)?.elevation + o.sill),
             Shape::Slab(s) => Ok(self.level(s.level)?.elevation + s.offset),
+            Shape::Shaft(s) => Ok(self.level(s.level)?.elevation + s.base_offset),
             Shape::Room(room) => Ok(self.level(room.level)?.elevation + room.base_offset),
             Shape::Grid(_) | Shape::Section(_) | Shape::Separator(_) => {
                 Err(wrong_kind(instance, "element with a height"))
@@ -754,13 +829,29 @@ impl Document {
     }
 
     pub(crate) fn wall_height(&self, wall: &Wall) -> Result<f64> {
-        match wall.top {
+        self.height_to(wall.base_level, wall.base_offset, wall.top)
+    }
+
+    fn height_to(&self, level: ElementId, offset: f64, top: TopConstraint) -> Result<f64> {
+        let base = self.level(level)?.elevation + offset;
+        match top {
             TopConstraint::Unconnected { height } => Ok(height),
             TopConstraint::Level { level, offset } => {
-                let base = self.level(wall.base_level)?.elevation + wall.base_offset;
                 Ok(self.level(level)?.elevation + offset - base)
             }
         }
+    }
+
+    /// What the top of a wall or shaft follows, and how far up it is.
+    pub(crate) fn top_of(&self, id: ElementId) -> Result<(TopConstraint, f64)> {
+        let (level, offset, top) = match self.shaft(id) {
+            Ok(shaft) => (shaft.level, shaft.base_offset, shaft.top),
+            Err(_) => {
+                let wall = self.wall(id)?;
+                (wall.base_level, wall.base_offset, wall.top)
+            }
+        };
+        Ok((top, self.height_to(level, offset, top)?))
     }
 
     /// Where a wall is, worked out from its type, levels and location line.
@@ -772,8 +863,9 @@ impl Document {
         Ok(WallGeometry::resolve(data, structure, base, top))
     }
 
+    /// What the top of a wall or shaft follows.
     pub fn wall_top(&self, wall: ElementId) -> Result<TopConstraint> {
-        Ok(self.wall(wall)?.top)
+        Ok(self.top_of(wall)?.0)
     }
 
     // ---- Parameters ----
@@ -1028,6 +1120,15 @@ impl Document {
                 Mark,
                 Comments,
             ],
+            Category::Shafts => &[
+                BaseConstraint,
+                BaseOffset,
+                TopConstraint,
+                UnconnectedHeight,
+                TopOffset,
+                Perimeter,
+                Comments,
+            ],
             Category::Doors | Category::Windows => &[Level, SillHeight, HeadHeight, Mark, Comments],
             Category::WallOpenings => &[
                 Level,
@@ -1089,6 +1190,7 @@ impl Document {
                 }
                 Shape::Opening(_) => Self::instance_built_ins(Category::WallOpenings),
                 Shape::Slab(_) => Self::instance_built_ins(Category::Floors),
+                Shape::Shaft(_) => Self::instance_built_ins(Category::Shafts),
                 Shape::Component(_) => Self::instance_built_ins(Category::GenericModels),
             },
             _ => return Err(wrong_kind(target, "type or instance")),
@@ -1105,10 +1207,10 @@ impl Document {
                 structure.is_some_and(|s| s.single_layer().is_none())
             }
             UnconnectedHeight => {
-                matches!(self.wall(target)?.top, crate::TopConstraint::Level { .. })
+                matches!(self.top_of(target)?.0, crate::TopConstraint::Level { .. })
             }
             TopOffset => matches!(
-                self.wall(target)?.top,
+                self.top_of(target)?.0,
                 crate::TopConstraint::Unconnected { .. }
             ),
             _ => false,
@@ -1151,6 +1253,11 @@ impl Document {
             B::Volume if self.room(target).is_ok() => Value::Volume(derived.room(target)?.volume()),
             B::LimitOffset => Value::Length(self.room(target)?.limit_offset),
             B::Number => Value::Text(self.room(target)?.number.clone()),
+            B::Perimeter if self.shaft(target).is_ok() => {
+                let edges = self.shaft(target)?.loops.iter();
+                let edges = edges.flat_map(|l| crate::slab::edges(l));
+                Value::Length(edges.map(|e| e.length()).sum())
+            }
             B::Perimeter => Value::Length(derived.slab(target)?.perimeter()),
             B::Area if self.slab(target).is_ok() => Value::Area(derived.slab(target)?.area()),
             B::Volume if self.slab(target).is_ok() => Value::Volume(derived.slab(target)?.volume()),
@@ -1171,6 +1278,7 @@ impl Document {
                 let (level, offset) = match &self.instance(target)?.shape {
                     Shape::Wall(w) => (w.base_level, w.base_offset),
                     Shape::Component(c) => (c.level, c.offset),
+                    Shape::Shaft(s) => (s.level, s.base_offset),
                     _ => {
                         return Err(not_applicable(parameter.name()));
                     }
@@ -1184,15 +1292,15 @@ impl Document {
             B::LocationLine => Value::Choice(self.wall(target)?.location_line.name().into()),
             B::RoomBounding => Value::YesNo(self.wall(target)?.room_bounding),
             B::Structural => Value::YesNo(self.wall(target)?.structural),
-            B::TopConstraint => Value::Element(match self.wall(target)?.top {
+            B::TopConstraint => Value::Element(match self.top_of(target)?.0 {
                 TopConstraint::Level { level, .. } => Some(level),
                 TopConstraint::Unconnected { .. } => None,
             }),
-            B::TopOffset => Value::Length(match self.wall(target)?.top {
+            B::TopOffset => Value::Length(match self.top_of(target)?.0 {
                 TopConstraint::Level { offset, .. } => offset,
                 TopConstraint::Unconnected { .. } => 0.0,
             }),
-            B::UnconnectedHeight => Value::Length(self.wall_height(self.wall(target)?)?),
+            B::UnconnectedHeight => Value::Length(self.top_of(target)?.1),
             B::Length => Value::Length(self.wall_geometry(target)?.length()),
             B::Area => Value::Area(derived.wall(target)?.area()),
             B::Volume => Value::Volume(derived.wall(target)?.volume()),
@@ -1308,6 +1416,13 @@ impl Document {
                 {
                     wall.attached = None;
                 }
+                if let Shape::Shaft(shaft) = &mut i.shape
+                    && let TopConstraint::Level { level, .. } = shaft.top
+                    && deleted.contains(&level)
+                {
+                    let height = self.height_to(shaft.level, shaft.base_offset, shaft.top)?;
+                    shaft.top = TopConstraint::Unconnected { height };
+                }
                 if let Shape::Wall(wall) = &mut i.shape
                     && let TopConstraint::Level { level, .. } = wall.top
                     && deleted.contains(&level)
@@ -1321,7 +1436,7 @@ impl Document {
             Record::Global(g) => clear(&mut g.value),
             Record::Style(s) if gone(&s.style.material) => s.style.material = None,
             Record::Schedule(s) => s.forget(|id| deleted.contains(&id)),
-            Record::Style(_) | Record::Family(_) | Record::Material(_) => {}
+            Record::Style(_) | Record::Family(_) | Record::Material(_) | Record::View(_) => {}
         }
         Ok(record)
     }
@@ -1372,6 +1487,7 @@ impl Document {
                     self.elevation(id)?.is_finite()
                 }
                 Shape::Room(room) => room.limit_offset > room.base_offset,
+                Shape::Shaft(_) => self.top_of(id)?.1 >= MIN_SIZE,
                 Shape::Separator(separator) => separator.line.length() >= MIN_SIZE,
                 Shape::Grid(Grid { line, .. }) | Shape::Section(Section { line, .. }) => {
                     line.length() >= MIN_SIZE
@@ -1492,8 +1608,10 @@ impl Record {
                         Shape::Component(c) => ids.contains(&c.level),
                         Shape::Opening(o) => ids.contains(&o.host) || ids.contains(&o.level),
                         Shape::Slab(s) => ids.contains(&s.level),
+                        Shape::Shaft(s) => ids.contains(&s.level),
                     }
             }
+            Self::View(view) => ids.contains(&view.kind.level()),
             Self::Parameter(p) => {
                 matches!(&p.binding, Binding::Family(family) if ids.contains(family))
             }

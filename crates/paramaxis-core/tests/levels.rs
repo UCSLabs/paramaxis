@@ -121,7 +121,12 @@ fn deleting_a_level_takes_what_stands_on_it_and_frees_what_reaches_it() {
     let before = p.doc.clone();
 
     let impact = p.doc.deletion_impact(l2).unwrap();
-    assert_eq!(impact.deleted, [l2, upper]);
+    let plans = [
+        ViewKind::FloorPlan { level: l2 },
+        ViewKind::CeilingPlan { level: l2 },
+    ];
+    let [plan, ceiling] = plans.map(|kind| p.doc.view_of(kind).unwrap());
+    assert_eq!(impact.deleted, [l2, plan, ceiling, upper]);
     assert_eq!(impact.changed, [spanning]);
     assert!(
         p.doc.same_contents(&before),

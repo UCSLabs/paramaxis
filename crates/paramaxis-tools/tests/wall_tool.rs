@@ -32,7 +32,7 @@ fn at(x: f64, y: f64) -> Pointer {
 
 impl Plan {
     fn try_click(&mut self, x: f64, y: f64) -> Result<Clicked> {
-        let walls = walls_on(&self.doc, &self.doc.wall_shapes(), self.l1).unwrap();
+        let walls = walls_on(&self.doc, &self.doc.wall_shapes(), self.l1, CUT_HEIGHT).unwrap();
         self.tool.click(&mut self.doc, self.l1, &walls, at(x, y))
     }
 
@@ -41,7 +41,7 @@ impl Plan {
     }
 
     fn hover(&mut self, pointer: Pointer) {
-        let walls = walls_on(&self.doc, &self.doc.wall_shapes(), self.l1).unwrap();
+        let walls = walls_on(&self.doc, &self.doc.wall_shapes(), self.l1, CUT_HEIGHT).unwrap();
         self.tool.pointer(&mut self.doc, self.l1, &walls, pointer);
     }
 
@@ -296,14 +296,14 @@ fn a_plan_shows_walls_from_its_level_to_the_cut_plane() {
     let basement = add(l1, 2000.0, WallExtent::Down(2500.0));
     let upper = add(l2, 3000.0, WallExtent::Up(2500.0));
     let seen = |level| -> Vec<_> {
-        let walls = walls_on(&p.doc, &p.doc.wall_shapes(), level).unwrap();
+        let walls = walls_on(&p.doc, &p.doc.wall_shapes(), level, CUT_HEIGHT).unwrap();
         walls.iter().map(|w| (w.id, w.is_cut)).collect()
     };
     assert_eq!(seen(l1), [(full, true), (low, false)]);
     assert_eq!(seen(l2), [(upper, true)]);
     assert!(!seen(l1).iter().any(|(id, _)| *id == basement));
 
-    let walls = walls_on(&p.doc, &p.doc.wall_shapes(), l1).unwrap();
+    let walls = walls_on(&p.doc, &p.doc.wall_shapes(), l1, CUT_HEIGHT).unwrap();
     let pick = |x, y| {
         pick_all(&walls, &[], &[], Point2::new(x, y), 50.0)
             .first()

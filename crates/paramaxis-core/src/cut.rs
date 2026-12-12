@@ -1,0 +1,134 @@
+//! Taking shafts out of floors, ceilings and roofs.
+
+use i_overlay::core::fill_rule::FillRule;
+use i_overlay::core::overlay_rule::OverlayRule;
+use i_overlay::float::single::SingleFloatOverlay;
+
+use crate::roof::RoofFace;
+use crate::slab::signed_area;
+use crate::{ElementId, Loop, Point2, SlabShape};
+
+/// A shaft as built: a hole through every floor, ceiling and roof it meets.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShaftShape {
+    pub id: ElementId,
+    pub loops: Vec<Loop>,
+    /// Elevations.
+    pub bottom: f64,
+    pub top: f64,
+}
+
+type Contour = Vec<[f64; 2]>;
+
+fn contours(loops: &[Loop]) -> Vec<Contour> {
+    let contour = |l: &Loop| l.iter().map(|p| [p.x, p.y]).collect();
+    loops.iter().map(contour).collect()
+}
+
+/// Combines two sets of loops, in each of which one inside another is a hole.
+/// Returns separate shapes, each an outline and then any holes in it.
+fn combine(a: &[Loop], b: &[Loop], rule: OverlayRule) -> Vec<Vec<Loop>> {
+    let shapes = contours(a).overlay(&contours(b), rule, FillRule::EvenOdd);
+    let back = |c: Contour| c.into_iter().map(|[x, y]| Point2::new(x, y)).collect();
+    let shapes = shapes.into_iter();
+    shapes
+        .map(|s| s.into_iter().map(back).collect::<Vec<Loop>>())
+        .filter(|s: &Vec<Loop>| s.first().is_some_and(|l| signed_area(l).abs() > 1.0))
+        .collect()
+}
+
+/// Divides a shape until none of its parts has a hole.
+fn without_holes(shape: Vec<Loop>) -> Vec<Loop> {
+    let Some(hole) = shape.get(1) else {
+        return shape;
+    };
+    let range = |points: &Loop, of: fn(&Point2) -> f64| {
+        let low = points.iter().map(of).fold(f64::INFINITY, f64::min);
+        (low, points.iter().map(of).fold(f64::NEG_INFINITY, f64::max))
+    };
+    let (left, right) = range(hole, |p| p.x);
+    let middle = (left + right) / 2.0;
+    let (x0, x1) = range(&shape[0], |p| p.x);
+    let (y0, y1) = range(&shape[0], |p| p.y);
+    let half = |a: f64, b: f64| {
+        let corners = [(a, y0 - 1.0), (b, y0 - 1.0), (b, y1 + 1.0), (a, y1 + 1.0)];
+        vec![corners.map(|(x, y)| Point2::new(x, y)).to_vec()]
+    };
+    [half(x0 - 1.0, middle), half(middle, x1 + 1.0)]
+        .iter()
+        .flat_map(|half| combine(&shape, half, OverlayRule::Intersect))
+        .flat_map(without_holes)
+        .collect()
+}
+
+impl SlabShape {
+    /// Takes out whichever shafts pass through it.
+    pub(crate) fn cut<'a>(&mut self, shafts: impl IntoIterator<Item = &'a ShaftShape>) {
+        for shaft in shafts {
+            // One that only comes up to its surface does not break through.
+            if shaft.bottom >= self.top - 0.1 || shaft.top <= self.bottom + 0.1 {
+                continue;
+            }
+            let less = |loops: &[Loop]| combine(loops, &shaft.loops, OverlayRule::Difference);
+            if combine(&self.loops, &shaft.loops, OverlayRule::Intersect).is_empty() {
+                continue;
+            }
+            self.loops = less(&self.loops).into_iter().flatten().collect();
+            let faces = std::mem::take(&mut self.faces).into_iter();
+            self.faces = faces
+                .flat_map(|face| {
+                    let left = less(&[face.outline()]).into_iter().flat_map(without_holes);
+                    left.map(|mut outline| {
+                        if signed_area(&outline) < 0.0 {
+                            outline.reverse();
+                        }
+                        let corners = outline.into_iter().map(|p| (p, face.height_at(p)));
+                        RoofFace {
+                            corners: corners.collect(),
+                            ..face.clone()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                })
+                .collect();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn square(x: f64, y: f64, size: f64) -> Loop {
+        let corners = [(x, y), (x + size, y), (x + size, y + size), (x, y + size)];
+        corners.map(|(x, y)| Point2::new(x, y)).to_vec()
+    }
+
+    #[test]
+    fn parts_without_holes_add_up() {
+        let far = 1e6;
+        let holes = [
+            square(far + 100.0, 100.0, 100.0),
+            square(far + 600.0, 500.0, 200.0),
+        ];
+        let mut shape = vec![square(far, 0.0, 1000.0)];
+        shape.extend(holes);
+        let parts = without_holes(shape);
+        let area: f64 = parts.iter().map(|l| signed_area(l).abs()).sum();
+        assert!((area - 950_000.0).abs() < 1.0, "{area}");
+    }
+
+    #[test]
+    fn a_hole_over_another_stays_empty() {
+        let slab = [square(0.0, 0.0, 1000.0), square(200.0, 200.0, 300.0)];
+        let shaft = [square(300.0, 300.0, 400.0)];
+        let left = combine(&slab, &shaft, OverlayRule::Difference);
+        let area = |l: &Loop| signed_area(l).abs();
+        let holes: f64 = left[0][1..].iter().map(area).sum();
+        assert_eq!(left.len(), 1);
+        assert!(
+            (holes - (90_000.0 + 160_000.0 - 40_000.0)).abs() < 1.0,
+            "{holes}"
+        );
+    }
+}

@@ -69,6 +69,7 @@ categories! {
     Doors, "Doors", Model, false, true, ["Frame/Mullion", "Glass", "Opening", "Panel"];
     Windows, "Windows", Model, false, true, ["Frame/Mullion", "Glass", "Opening", "Sill/Head"];
     WallOpenings, "Wall Openings", Model, true, true, [];
+    Shafts, "Shaft Openings", Model, true, false, [];
     Columns, "Columns", Model, false, true, ["Hidden Lines"];
     Furniture, "Furniture", Model, false, false, ["Hidden Lines"];
     Rooms, "Rooms", Model, true, false, ["Interior Fill"];

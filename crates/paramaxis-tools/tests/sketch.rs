@@ -46,7 +46,7 @@ fn at(x: f64, y: f64) -> Pointer {
 
 impl Plan {
     fn shown(&self) -> Vec<PlanWall> {
-        walls_on(&self.doc, &self.doc.wall_shapes(), self.level).unwrap()
+        walls_on(&self.doc, &self.doc.wall_shapes(), self.level, CUT_HEIGHT).unwrap()
     }
 
     fn click(&mut self, x: f64, y: f64) -> Result<()> {
@@ -204,7 +204,7 @@ fn plans_show_floors_and_tab_reaches_them() {
     ]);
     let id = p.sketch.finish(&mut p.doc).unwrap();
     let model = BuildingModel::new(&p.doc);
-    let slabs = slabs_on(&p.doc, model.slabs(), p.level).unwrap();
+    let slabs = slabs_on(&p.doc, &model, p.level).unwrap();
     let walls = p.shown();
     let found = pick_all(&walls, &slabs, &[], Point2::new(2000.0, -90.0), 50.0);
     assert_eq!(found.len(), 2);
@@ -250,7 +250,7 @@ fn roofs_take_slopes_from_their_lines() {
     p.sketch.finish(&mut p.doc).unwrap();
     assert_eq!(p.doc.slab_shape(id).unwrap().faces.len(), 2);
     let model = BuildingModel::new(&p.doc);
-    let shown = slabs_on(&p.doc, model.slabs(), p.level).unwrap();
+    let shown = slabs_on(&p.doc, &model, p.level).unwrap();
     assert!(shown.is_empty(), "it is above this plan");
     assert!(!model.slabs()[&id].ridges().is_empty());
 

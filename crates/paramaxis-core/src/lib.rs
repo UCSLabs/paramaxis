@@ -6,6 +6,7 @@
 //! Internal units are millimetres (and mm², mm³) and radians.
 
 mod category;
+mod cut;
 mod document;
 mod error;
 mod file;
@@ -23,12 +24,13 @@ mod transform;
 mod wall;
 
 pub use category::{Category, CategoryKind, Color, ObjectStyle};
+pub use cut::ShaftShape;
 pub use document::{DeletionImpact, Document};
 pub use error::{Error, Result};
 pub use file::FORMAT_VERSION;
 pub use geometry::{Line2, Point2};
 pub use joins::{BuildingModel, RoomShape, RoomSpace, TopSlope, WallOpening, WallPiece, WallShape};
-pub use model::{Design, ElementId, FamilyKind};
+pub use model::{Design, ElementId, FamilyKind, ViewKind};
 pub use parameter::{
     BuiltIn, DataType, NewParameter, Parameter, ParameterGroup, ParameterId, ParameterScope,
     ParameterSource, SharedGuid, Value,

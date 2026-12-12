@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::wall::WallGeometry;
-use crate::{Category, Design, Document, ElementId, Enclosure, Line2, Point2, Result, SlabShape};
+use crate::{
+    Category, Design, Document, ElementId, Enclosure, Line2, Point2, Result, ShaftShape, SlabShape,
+};
 
 /// How close two points must be to count as the same.
 const TOLERANCE: f64 = 1.0;
@@ -639,6 +641,7 @@ pub struct BuildingModel {
     shapes: BTreeMap<ElementId, WallShape>,
     slabs: BTreeMap<ElementId, SlabShape>,
     rooms: BTreeMap<ElementId, RoomShape>,
+    shafts: BTreeMap<ElementId, ShaftShape>,
 }
 
 /// A room as it is enclosed.
@@ -701,6 +704,10 @@ impl BuildingModel {
     }
 
     /// Floors, roofs and ceilings.
+    pub fn shafts(&self) -> &BTreeMap<ElementId, ShaftShape> {
+        &self.shafts
+    }
+
     pub fn slabs(&self) -> &BTreeMap<ElementId, SlabShape> {
         &self.slabs
     }
@@ -819,12 +826,14 @@ impl BuildingModel {
         let contained = changed.filter(|ids| {
             ids.iter().all(|id| {
                 doc.schedule(*id).is_ok()
+                    || doc.view_kind(*id).is_ok()
                     || doc
                         .instance(*id)
                         .is_ok_and(|i| !matches!(i.shape, crate::model::Shape::Level(_)))
                     || (doc.record(*id).is_err()
                         && (self.walls.contains_key(id)
                             || self.rooms.contains_key(id)
+                            || self.shafts.contains_key(id)
                             || self.openings.contains_key(id)
                             || self.slabs.contains_key(id)))
             })
@@ -884,9 +893,15 @@ impl BuildingModel {
                 None => self.openings.remove(&id),
             };
         }
+        // A shaft can reach any slab.
+        let is_shaft = |id: &ElementId| self.shafts.contains_key(id) || doc.shaft(*id).is_ok();
+        let holed = contained.is_none_or(|ids| ids.iter().any(is_shaft));
+        if holed {
+            self.shafts = doc.shafts().map(|s| (s.id, s)).collect();
+        }
         let slabs: Vec<_> = match contained {
-            Some(ids) => ids.iter().copied().collect(),
-            None => {
+            Some(ids) if !holed => ids.iter().copied().collect(),
+            _ => {
                 let now = doc.instances().map(|(id, _)| id);
                 now.filter(|id| doc.slab(*id).is_ok())
                     .chain(self.slabs.keys().copied())
@@ -894,7 +909,10 @@ impl BuildingModel {
             }
         };
         for id in slabs {
-            let new = doc.slab_shape(id).ok();
+            let mut new = doc.uncut_slab(id).ok();
+            if let Some(slab) = &mut new {
+                slab.cut(self.shafts.values());
+            }
             if self.slabs.get(&id) == new.as_ref() {
                 continue;
             }

@@ -125,6 +125,45 @@ pub(crate) enum Shape {
     Section(Section),
     Room(Room),
     Separator(Separator),
+    Shaft(Shaft),
+}
+
+/// A hole through every floor, ceiling and roof between two heights.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Shaft {
+    pub level: ElementId,
+    pub base_offset: f64,
+    pub top: crate::TopConstraint,
+    pub loops: Vec<crate::Loop>,
+}
+
+/// A way of looking at the model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct View {
+    /// If absent, it goes by the name of its level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub kind: ViewKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ViewKind {
+    /// Looking down from a little above a level.
+    FloorPlan { level: ElementId },
+    /// Looking up from a little above a level, drawn as if reflected in the floor.
+    CeilingPlan { level: ElementId },
+}
+
+impl ViewKind {
+    pub fn level(self) -> ElementId {
+        match self {
+            Self::FloorPlan { level } | Self::CeilingPlan { level } => level,
+        }
+    }
+
+    pub fn is_ceiling(self) -> bool {
+        matches!(self, Self::CeilingPlan { .. })
+    }
 }
 
 /// A use given to whatever region is round a point.
@@ -269,6 +308,7 @@ pub(crate) enum Record {
     Material(String),
     Style(Style),
     Schedule(crate::Schedule),
+    View(View),
 }
 
 impl Record {

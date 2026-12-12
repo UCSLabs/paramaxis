@@ -12,14 +12,16 @@ use crate::document::{Change, Step, not_applicable, wrong_kind};
 use crate::formula::{Formula, Symbol, is_referable};
 use crate::model::{
     Component, Design, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Opening,
-    OpeningSize, Record, Room, Section, Separator, Shape, Slab, Style, Values,
+    OpeningSize, Record, Room, Section, Separator, Shaft, Shape, Slab, Style, Values, View,
+    ViewKind,
 };
 use crate::parameter::{Binding, UserParameter};
+use crate::slab::check_loops;
 use crate::wall::Wall;
 use crate::{
     Boundary, BuiltIn, Category, DataType, DeletionImpact, Document, ElementId, Error, FamilyKind,
-    Line2, LocationLine, NewParameter, ObjectStyle, ParameterId, ParameterScope, Point2, Result,
-    Schedule, TopConstraint, Value, WallExtent, WallPlacement, WallStructure,
+    Line2, LocationLine, Loop, NewParameter, ObjectStyle, ParameterId, ParameterScope, Point2,
+    Result, Schedule, TopConstraint, Value, WallExtent, WallPlacement, WallStructure,
 };
 
 /// Where to set a door or window.
@@ -358,7 +360,51 @@ impl<'a> Transaction<'a> {
             })),
         };
         let shape = Shape::Level(Level { name, elevation });
-        self.add_named(Category::Levels, shape)
+        let level = self.add_named(Category::Levels, shape)?;
+        self.add_plans(level);
+        Ok(level)
+    }
+
+    /// Gives a level its floor plan and ceiling plan.
+    pub(crate) fn add_plans(&mut self, level: ElementId) {
+        for kind in [
+            ViewKind::FloorPlan { level },
+            ViewKind::CeilingPlan { level },
+        ] {
+            self.add(Record::View(View { name: None, kind }));
+        }
+    }
+
+    /// Cuts a hole through every floor, ceiling and roof from `base_offset`
+    /// above a level up to `top`.
+    pub fn create_shaft(
+        &mut self,
+        level: ElementId,
+        base_offset: f64,
+        top: TopConstraint,
+        loops: Vec<Loop>,
+    ) -> Result<ElementId> {
+        self.level(level)?;
+        check_finite(base_offset, "base offset")?;
+        self.check_top(top)?;
+        check_loops(&loops)?;
+        let shape = Shape::Shaft(Shaft {
+            level,
+            base_offset,
+            top,
+            loops,
+        });
+        self.add_to(Category::Shafts, shape)
+    }
+
+    pub fn set_shaft_boundary(&mut self, shaft: ElementId, loops: Vec<Loop>) -> Result<()> {
+        self.shaft(shaft)?;
+        check_loops(&loops)?;
+        self.update_instance(shaft, |i| {
+            if let Shape::Shaft(shaft) = &mut i.shape {
+                shaft.loops = loops;
+            }
+        })
     }
 
     /// Adds an element that is known by its name, which must be unused.
@@ -759,10 +805,15 @@ impl<'a> Transaction<'a> {
         self.update_wall(wall, |w| w.flipped = !w.flipped)
     }
 
+    /// Sets what the top of a wall or shaft follows.
     pub fn set_wall_top(&mut self, wall: ElementId, top: TopConstraint) -> Result<()> {
-        self.wall(wall)?;
+        self.top_of(wall)?;
         self.check_top(top)?;
-        self.update_wall(wall, |w| w.top = top)
+        self.update_instance(wall, |i| match &mut i.shape {
+            Shape::Wall(w) => w.top = top,
+            Shape::Shaft(s) => s.top = top,
+            _ => {}
+        })
     }
 
     pub(crate) fn check_top(&self, top: TopConstraint) -> Result<()> {
@@ -1042,6 +1093,7 @@ impl<'a> Transaction<'a> {
                 self.update_instance(target, |i| match &mut i.shape {
                     Shape::Wall(w) => w.base_level = level,
                     Shape::Component(c) => c.level = level,
+                    Shape::Shaft(s) => s.level = level,
                     _ => {}
                 })
             }
@@ -1052,11 +1104,12 @@ impl<'a> Transaction<'a> {
                 self.update_instance(target, |i| match &mut i.shape {
                     Shape::Wall(w) => w.base_offset = v,
                     Shape::Component(c) => c.offset = v,
+                    Shape::Shaft(s) => s.base_offset = v,
                     _ => {}
                 })
             }
             (B::TopConstraint, Value::Element(Some(level))) => {
-                let offset = match self.wall(target)?.top {
+                let offset = match self.top_of(target)?.0 {
                     TopConstraint::Level { offset, .. } => offset,
                     TopConstraint::Unconnected { .. } => 0.0,
                 };
@@ -1064,10 +1117,10 @@ impl<'a> Transaction<'a> {
             }
             // Disconnecting keeps the wall at its present height.
             (B::TopConstraint, _) => {
-                let height = self.wall_height(self.wall(target)?)?;
+                let height = self.top_of(target)?.1;
                 self.set_wall_top(target, TopConstraint::Unconnected { height })
             }
-            (B::TopOffset, Value::Length(offset)) => match self.wall(target)?.top {
+            (B::TopOffset, Value::Length(offset)) => match self.top_of(target)?.0 {
                 TopConstraint::Level { level, .. } => {
                     self.set_wall_top(target, TopConstraint::Level { level, offset })
                 }

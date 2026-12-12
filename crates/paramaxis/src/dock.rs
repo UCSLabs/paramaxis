@@ -18,7 +18,7 @@ const DRAG_THRESHOLD: f32 = 6.0;
 pub enum Panel {
     /// The 3D view.
     View,
-    /// The floor plan of a level.
+    /// A floor plan or ceiling plan.
     Plan(ElementId),
     /// An elevation or a section.
     Elevation(Source),
@@ -31,8 +31,14 @@ pub enum Panel {
 impl Panel {
     pub fn title(self, doc: &Document) -> String {
         let name = match self {
-            Self::Plan(level) => {
-                return format!("Floor Plan: {}", doc.name(level).unwrap_or_default());
+            Self::Plan(id) => {
+                let ceiling = doc.view_kind(id).is_ok_and(|k| k.is_ceiling());
+                let kind = if ceiling {
+                    "Ceiling Plan"
+                } else {
+                    "Floor Plan"
+                };
+                return format!("{kind}: {}", doc.name(id).unwrap_or_default());
             }
             Self::Elevation(Source::Facing(facing)) => {
                 return format!("Elevation: {}", facing.name());
@@ -269,7 +275,7 @@ impl Dock {
         let panels = self.panes.iter().flat_map(|(_, t)| &t.panels);
         panels
             .filter_map(|p| match p {
-                Panel::Plan(level) => Some(*level),
+                Panel::Plan(view) => Some(*view),
                 _ => None,
             })
             .collect()
@@ -393,7 +399,7 @@ mod tests {
 
     fn dock() -> Dock {
         let doc = document();
-        let plan = doc.levels()[0];
+        let plan = doc.views()[0].0;
         let mut dock = Dock::new(plan, Some(doc.schedules()[0]));
         // Start from four panes with one tab each.
         dock.close(Panel::Plan(plan));

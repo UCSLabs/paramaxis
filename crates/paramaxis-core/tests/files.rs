@@ -68,6 +68,20 @@ fn everything() -> (Project, ElementId) {
             let roof = t.create_slab(roofs, l1, 2800.0, Boundary { loops, slopes })?;
             t.attach_top(wall, Some(roof))?;
             t.create_room(l1, corner(1.0, 2.0))?;
+            let well = vec![
+                corner(100.0, 100.0),
+                corner(300.0, 100.0),
+                corner(200.0, 300.0),
+            ];
+            t.create_shaft(
+                l1,
+                100.0,
+                TopConstraint::Level {
+                    level: l1,
+                    offset: 2000.0,
+                },
+                vec![well],
+            )?;
             t.load_design("Slider", Design::SlidingWindow)?;
             t.create_wall_opening(wall, l1, 300.0, 0.0, [200.0, 500.0])?;
             let mark = Column::Parameter(BuiltIn::Mark.into());
@@ -258,12 +272,19 @@ fn files_saved_by_format_7_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_8_still_open() {
+    let doc = Document::from_file(include_str!("data/format-8.paramaxis")).unwrap();
+    assert_eq!(doc.views().len(), 2 * doc.levels().len());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_8_still_open() {
-    assert_eq!(FORMAT_VERSION, 8);
-    let text = include_str!("data/format-8.paramaxis");
+fn files_saved_by_format_9_still_open() {
+    assert_eq!(FORMAT_VERSION, 9);
+    let text = include_str!("data/format-9.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

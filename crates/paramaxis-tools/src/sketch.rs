@@ -1,8 +1,11 @@
-//! Sketch mode: drawing the boundary of a floor, ceiling or roof.
+//! Sketch mode: drawing the boundary of a floor, ceiling, roof or shaft.
 
 use std::collections::BTreeSet;
 
-use paramaxis_core::{Boundary, Category, Document, ElementId, Error, Line2, Point2, Result};
+use paramaxis_core::{
+    Boundary, BuiltIn, Category, Document, ElementId, Error, Line2, Point2, Result, TopConstraint,
+    Value,
+};
 
 use crate::geometry::{crossing, direction, keep, nearest_on, point, vec};
 use crate::plan::{PlanWall, pick_wall};
@@ -33,6 +36,9 @@ pub struct SketchSettings {
     pub slope: Option<f64>,
     /// How far outside a picked wall the boundary goes.
     pub overhang: f64,
+    /// How far up a shaft goes: to a level, or else by a height.
+    pub to_level: Option<ElementId>,
+    pub height: f64,
 }
 
 impl SketchSettings {
@@ -47,6 +53,17 @@ impl SketchSettings {
             },
             slope: roof.then_some(30f64.to_radians()),
             overhang: if roof { 300.0 } else { 0.0 },
+            to_level: None,
+            height: 6000.0,
+        }
+    }
+
+    fn top(&self) -> TopConstraint {
+        match self.to_level {
+            Some(level) => TopConstraint::Level { level, offset: 0.0 },
+            None => TopConstraint::Unconnected {
+                height: self.height,
+            },
         }
     }
 }
@@ -103,13 +120,23 @@ impl Sketch {
 
     /// Reopens the boundary of something already built.
     pub fn edit(doc: &Document, id: ElementId) -> Result<Self> {
-        let shape = doc.slab_shape(id)?;
-        let settings = SketchSettings {
-            offset: doc.slab_offset(id)?,
-            ..SketchSettings::new(shape.category, doc.type_of(id)?)
-        };
-        let slopes = doc.slab_boundary(id)?.slopes;
-        let lines = shape.loops.iter().enumerate().flat_map(|(i, l)| {
+        let category = doc.category(id)?;
+        let Boundary { loops, slopes } = doc.slab_boundary(id)?;
+        let mut settings = SketchSettings::new(category, doc.type_of(id)?);
+        if category == Category::Shafts {
+            let number = |parameter| match doc.parameter(id, parameter).ok()?.value? {
+                Value::Length(v) => Some(v),
+                _ => None,
+            };
+            settings.offset = number(BuiltIn::BaseOffset).unwrap_or(0.0);
+            settings.height = number(BuiltIn::UnconnectedHeight).unwrap_or(settings.height);
+            if let TopConstraint::Level { level, .. } = doc.wall_top(id)? {
+                settings.to_level = Some(level);
+            }
+        } else {
+            settings.offset = doc.slab_offset(id)?;
+        }
+        let lines = loops.iter().enumerate().flat_map(|(i, l)| {
             let next = l.iter().cycle().skip(1);
             let slopes = slopes.get(i).cloned().unwrap_or(vec![None; l.len()]);
             let lines = l.iter().zip(next).zip(slopes);
@@ -125,7 +152,7 @@ impl Sketch {
             level: Some(doc.slab_level(id)?),
             editing: Some(id),
             lines: lines.collect(),
-            ..Self::new(shape.category, settings)
+            ..Self::new(category, settings)
         })
     }
 
@@ -557,6 +584,29 @@ impl Sketch {
                 vec![]
             },
         };
+        if self.category == Category::Shafts {
+            let (top, loops) = (self.settings.top(), boundary.loops);
+            let Some(id) = self.editing else {
+                return doc.transact("Shaft Opening", |t| {
+                    t.create_shaft(level, offset, top, loops)
+                });
+            };
+            let old = doc.wall_top(id)?;
+            doc.transact("Edit Boundary", |t| {
+                t.set_shaft_boundary(id, loops)?;
+                t.set_parameter(id, BuiltIn::BaseOffset, Value::Length(offset))?;
+                // Keeps any offset from a level that has not changed.
+                let level = |top| match top {
+                    TopConstraint::Level { level, .. } => Some(level),
+                    TopConstraint::Unconnected { .. } => None,
+                };
+                match level(top).is_some() && level(top) == level(old) {
+                    true => Ok(()),
+                    false => t.set_wall_top(id, top),
+                }
+            })?;
+            return Ok(id);
+        }
         if let Some(id) = self.editing {
             doc.transact("Edit Boundary", |t| {
                 t.set_slab_boundary(id, boundary)?;

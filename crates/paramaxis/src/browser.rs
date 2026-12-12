@@ -60,10 +60,15 @@ pub fn view<'a>(doc: &'a Document, dock: &Dock) -> Element<'a, Message> {
             .on_press(Message::Open(panel))
             .into()
     };
-    let plans = doc.levels().into_iter().map(|level| {
-        let name = doc.name(level).unwrap_or_default();
-        item(name.to_string(), Panel::Plan(level))
-    });
+    let plans = |ceiling: bool| {
+        let views = doc.views().into_iter();
+        let views = views.filter(move |(_, kind)| kind.is_ceiling() == ceiling);
+        let items = views.map(|(id, _)| {
+            let name = doc.name(id).unwrap_or_default();
+            item(name.to_string(), Panel::Plan(id))
+        });
+        column(items)
+    };
     let elevations = Facing::ALL.map(|facing| {
         let panel = Panel::Elevation(Source::Facing(facing));
         item(facing.name().to_string(), panel)
@@ -88,7 +93,9 @@ pub fn view<'a>(doc: &'a Document, dock: &Dock) -> Element<'a, Message> {
     scrollable(
         column![
             heading("Floor Plans"),
-            column(plans).padding(indent),
+            plans(false).padding(indent),
+            heading("Ceiling Plans"),
+            plans(true).padding(indent),
             heading("Elevations"),
             column(elevations).padding(indent),
             heading("Sections"),

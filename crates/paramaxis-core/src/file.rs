@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{Grid, OpeningSize, Record, Section, Shape};
 use crate::parameter::Binding;
+use crate::slab::check_loops;
 use crate::transaction::{check_line, check_name, check_points, is_stored};
 use crate::{
     Boundary, Category, DataType, Document, ElementId, Error, FamilyKind, ParameterId, Result,
@@ -20,9 +21,9 @@ use crate::{
 ///
 /// 2 added doors and windows, 3 floors, roofs and ceilings, 4 grids and
 /// sections, 5 sloping roofs and walls attached to them, 6 rooms, 7
-/// schedules, and 8 plain wall openings and more designs of door and window.
-/// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 8;
+/// schedules, 8 plain wall openings and more designs of door and window, and 9
+/// shafts and ceiling plans. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 9;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -114,6 +115,12 @@ impl Document {
             for (id, text) in &formulas {
                 t.set_formula(*id, Some(text))?;
             }
+            // Every level had a plan, though it was not written down.
+            if header.version < 9 {
+                for level in t.levels() {
+                    t.add_plans(level);
+                }
+            }
             // Walls always had a schedule, before there were any others.
             if header.version < 7 {
                 t.create_schedule(Schedule::standard(Category::Walls))?;
@@ -146,6 +153,7 @@ impl Document {
             Category::Rooms,
             Category::RoomSeparation,
             Category::WallOpenings,
+            Category::Shafts,
         ] {
             if self.types_of(only(category)?).is_empty() {
                 return bad("its built-in types are missing");
@@ -261,6 +269,15 @@ impl Document {
                                 && *depth > 0.0
                                 && self.category(i.type_id)? == Category::Sections
                         }
+                        Shape::Shaft(shaft) => {
+                            check_loops(&shaft.loops)?;
+                            self.level(shaft.level)?;
+                            if let TopConstraint::Level { level, .. } = shaft.top {
+                                self.level(level)?;
+                            }
+                            shaft.base_offset.is_finite()
+                                && self.category(i.type_id)? == Category::Shafts
+                        }
                         Shape::Slab(slab) => {
                             let boundary = Boundary {
                                 loops: slab.loops.clone(),
@@ -305,6 +322,12 @@ impl Document {
                 Record::Global(g) => {
                     self.check_value(&g.value, g.data_type, &g.name)?;
                     unique("global".into(), &g.name)?;
+                }
+                Record::View(view) => {
+                    self.level(view.kind.level())?;
+                    if let Some(name) = &view.name {
+                        check_name(name)?;
+                    }
                 }
                 Record::Schedule(s) => {
                     s.check(self)?;

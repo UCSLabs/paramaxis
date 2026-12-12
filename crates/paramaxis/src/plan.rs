@@ -9,11 +9,12 @@ use iced::{
 };
 use paramaxis_core::{
     BuildingModel, Category, Design, Document, ElementId, Enclosure, Line2, Point2, RoomShape,
-    RoomSpace, WallShape,
+    RoomSpace, ViewKind, WallShape,
 };
 use paramaxis_tools::{
-    HoleTool, LineKind, LineTool, ModifyTool, OpeningTool, PlanLine, PlanOpening, PlanSlab,
-    PlanWall, Pointer, Sketch, Snap, SnapKind, WallTool, lines_on, pick_all, slabs_on, walls_on,
+    CEILING_CUT, CUT_HEIGHT, HoleTool, LineKind, LineTool, ModifyTool, OpeningTool, PlanLine,
+    PlanOpening, PlanSlab, PlanWall, Pointer, Sketch, Snap, SnapKind, WallTool, ceilings_on,
+    lines_on, pick_all, slabs_on, walls_on,
 };
 
 use crate::menu::Drag;
@@ -159,6 +160,7 @@ pub struct Plan {
     pub slabs: Vec<PlanSlab>,
     pub lines: Vec<PlanLine>,
     pub rooms: Vec<RoomShape>,
+    pub kind: ViewKind,
     /// `None` until the user moves the view, which keeps everything in sight.
     view: Option<Transform>,
     /// What is under the pointer, and which of them Tab has reached.
@@ -168,29 +170,46 @@ pub struct Plan {
 }
 
 impl Plan {
-    pub fn new(doc: &Document, model: &BuildingModel, level: ElementId) -> Self {
+    /// `None` if the view has gone.
+    pub fn new(doc: &Document, model: &BuildingModel, view: ElementId) -> Option<Self> {
         let mut plan = Self {
             walls: vec![],
             slabs: vec![],
             lines: vec![],
             rooms: vec![],
+            kind: doc.view_kind(view).ok()?,
             view: None,
             candidates: vec![],
             cycle: 0,
             drawing: canvas::Cache::new(),
         };
-        plan.refresh(doc, model, level);
-        plan
+        plan.refresh(doc, model);
+        Some(plan)
     }
 
-    pub fn refresh(&mut self, doc: &Document, model: &BuildingModel, level: ElementId) {
-        self.walls = walls_on(doc, model.walls(), level).unwrap_or_default();
-        self.slabs = slabs_on(doc, model.slabs(), level).unwrap_or_default();
+    pub fn level(&self) -> ElementId {
+        self.kind.level()
+    }
+
+    pub fn refresh(&mut self, doc: &Document, model: &BuildingModel) {
+        let level = self.level();
+        self.hover(vec![]);
+        self.drawing.clear();
+        if self.kind.is_ceiling() {
+            let mut walls = walls_on(doc, model.walls(), level, CEILING_CUT).unwrap_or_default();
+            // Looking up, anything that stops below the cut is out of sight.
+            walls.retain(|w| w.is_cut);
+            self.walls = walls;
+            self.slabs = ceilings_on(doc, model, level).unwrap_or_default();
+            self.lines = lines_on(doc, level);
+            self.lines.retain(|l| l.category == Category::Grids);
+            return;
+        }
+        self.walls = walls_on(doc, model.walls(), level, CUT_HEIGHT).unwrap_or_default();
+        self.slabs = slabs_on(doc, model, level).unwrap_or_default();
         self.lines = lines_on(doc, level);
         let rooms = model.rooms().values();
         self.rooms = rooms.filter(|r| r.level == level).cloned().collect();
-        self.hover(vec![]);
-        self.drawing.clear();
     }
 
     pub fn shows(&self, id: ElementId) -> bool {
@@ -651,8 +670,10 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
 /// Floors show only their edges, so that what stands on them stays clear.
 fn draw_slabs(frame: &mut Frame, slabs: &[PlanSlab], view: Transform) {
     let size = frame.size();
-    for points in slabs.iter().flat_map(|s| &s.loops) {
-        frame.stroke(&outline(points, view, size), stroke(INK, 1.0));
+    for slab in slabs {
+        for points in &slab.loops {
+            frame.stroke(&outline(points, view, size), stroke(INK, 1.0));
+        }
     }
     for line in slabs.iter().flat_map(|s| &s.ridges) {
         let ridge = Path::line(

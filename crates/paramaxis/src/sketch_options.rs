@@ -5,7 +5,7 @@ use iced::{Center, Element, Fill, FillPortion};
 use paramaxis_core::{BuiltIn, Category, Document, ElementId};
 use paramaxis_tools::{Sketch, SketchMode};
 
-use crate::properties::Choice;
+use crate::properties::{self, Choice};
 use crate::tool_options::{self, Field, Texts};
 
 const TEXT_SIZE: f32 = 12.0;
@@ -21,6 +21,9 @@ pub enum Message {
     Slopes(bool),
     Slope(String),
     Overhang(String),
+    /// How far up a shaft goes.
+    ToLevel(Option<ElementId>),
+    Height(String),
     Submitted,
 }
 
@@ -106,6 +109,30 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
         .on_input(Message::Offset)
         .on_submit(Message::Submitted);
     let roof = sketch.category == Category::Roofs;
+    let shaft = (sketch.category == Category::Shafts).then(|| {
+        let levels = properties::levels(doc, true);
+        let to = sketch.settings.to_level;
+        let current = levels.iter().find(|c| c.id == to).cloned();
+        let field = |b: BuiltIn, input: Element<'a, Message>| {
+            let label = text(b.name()).size(TEXT_SIZE).width(FillPortion(5));
+            row![label, container(input).width(FillPortion(6))]
+                .spacing(6)
+                .align_y(Center)
+        };
+        let top = pick_list(levels, current, |c| Message::ToLevel(c.id))
+            .text_size(TEXT_SIZE)
+            .padding([2, 6])
+            .width(Fill);
+        let height = to.is_none().then(|| {
+            let input = tool_options::length(Field::Height, sketch.settings.height, texts)
+                .on_input(Message::Height)
+                .on_submit(Message::Submitted);
+            field(BuiltIn::UnconnectedHeight, input.into())
+        });
+        column![field(BuiltIn::TopConstraint, top.into())]
+            .push(height)
+            .spacing(4)
+    });
     let name = |b: BuiltIn| text(b.name()).size(TEXT_SIZE).width(FillPortion(5));
     let title = if sketch.editing().is_some() {
         format!("{}: editing boundary", sketch.category.name())
@@ -131,6 +158,7 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
         .spacing(6)
         .align_y(Center),
     ]
+    .push(shaft)
     .push(roof.then(|| slope_options(sketch, texts)))
     .spacing(4)
     .padding(8)

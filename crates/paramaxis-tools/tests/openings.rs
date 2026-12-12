@@ -55,7 +55,7 @@ fn at(x: f64, y: f64) -> Pointer {
 
 impl Plan {
     fn shown(&self) -> Vec<PlanWall> {
-        walls_on(&self.doc, &self.doc.wall_shapes(), self.level).unwrap()
+        walls_on(&self.doc, &self.doc.wall_shapes(), self.level, CUT_HEIGHT).unwrap()
     }
 
     fn click(&mut self, x: f64, y: f64) -> Option<ElementId> {

@@ -111,7 +111,25 @@ impl SlabShape {
             let corners: Vec<_> = f.corners.iter().map(|(p, _)| *p).collect();
             edges(&corners).collect::<Vec<_>>()
         });
-        sides.filter(|e| !self.is_rim(*e)).collect()
+        sides
+            .filter(|e| !self.is_rim(*e) && !self.is_seam(*e))
+            .collect()
+    }
+
+    /// Whether the edge of a face only divides it for convenience, with more of
+    /// the same slope on the other side.
+    pub fn is_seam(&self, edge: Line2) -> bool {
+        let middle = edge.at(edge.length() / 2.0);
+        let (dx, dy) = (edge.end.x - edge.start.x, edge.end.y - edge.start.y);
+        let (x, y) = (-dy / edge.length(), dx / edge.length());
+        let beside = |by: f64| {
+            let p = Point2::new(middle.x + x * by, middle.y + y * by);
+            self.faces.iter().find(|f| f.covers(p))
+        };
+        match (beside(1.0), beside(-1.0)) {
+            (Some(a), Some(b)) => a.edge == b.edge && a.pitch == b.pitch,
+            _ => false,
+        }
     }
 
     /// Whether the edge of a face lies on the outline.

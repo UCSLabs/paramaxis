@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use glam::DVec2;
 use paramaxis_core::{
-    Category, Design, Document, ElementId, Line2, Point2, Result, SlabShape, WallOpening, WallShape,
+    BuildingModel, Category, Design, Document, ElementId, Line2, Point2, Result, ShaftShape,
+    SlabShape, WallOpening, WallShape,
 };
 
 use crate::geometry::{nearest_on, point, vec};
@@ -108,15 +109,16 @@ fn contains(outline: &[Point2], at: DVec2) -> bool {
     crossings.count() % 2 == 1
 }
 
-/// Walls between `level` and the cut plane above it, out of all the document's
+/// Walls between `level` and a cut plane above it, out of all the document's
 /// [`wall_shapes`](Document::wall_shapes).
 pub fn walls_on(
     doc: &Document,
     shapes: &BTreeMap<ElementId, WallShape>,
     level: ElementId,
+    cut_height: f64,
 ) -> Result<Vec<PlanWall>> {
     let bottom = doc.elevation(level)?;
-    let cut = bottom + CUT_HEIGHT;
+    let cut = bottom + cut_height;
     let shown = shapes
         .iter()
         .filter(|(_, s)| s.geometry.base_elevation <= cut && s.geometry.top_elevation > bottom);
@@ -195,24 +197,72 @@ pub fn lines_on(doc: &Document, level: ElementId) -> Vec<PlanLine> {
 /// floor appear.
 const DEPTH: f64 = 600.0;
 
-/// Floors, and any ceilings or roofs, between just under `level` and the cut
-/// plane above it.
-pub fn slabs_on(
+/// Height above a level that its ceiling plan looks up from.
+pub const CEILING_CUT: f64 = 2300.0;
+
+/// Shafts that pass a range of heights, crossed through if they have four sides.
+fn shafts_between(
+    shafts: &BTreeMap<ElementId, ShaftShape>,
+    low: f64,
+    high: f64,
+) -> impl Iterator<Item = PlanSlab> {
+    let shown = shafts
+        .values()
+        .filter(move |s| s.bottom <= high && s.top >= low);
+    shown.map(|s| PlanSlab {
+        id: s.id,
+        category: Category::Shafts,
+        loops: s.loops.clone(),
+        ridges: s
+            .loops
+            .iter()
+            .filter_map(|l| <[Point2; 4]>::try_from(l.clone()).ok())
+            .flat_map(|[a, b, c, d]| [Line2::new(a, c), Line2::new(b, d)])
+            .collect(),
+    })
+}
+
+/// What a ceiling plan shows above its cut plane: the ceilings and shafts below
+/// the next level up.
+pub fn ceilings_on(
     doc: &Document,
-    slabs: &BTreeMap<ElementId, SlabShape>,
+    model: &BuildingModel,
     level: ElementId,
 ) -> Result<Vec<PlanSlab>> {
     let bottom = doc.elevation(level)?;
-    let shown = slabs
+    let levels = doc.levels().into_iter();
+    let above = levels.filter_map(|l| doc.elevation(l).ok().filter(|z| *z > bottom + 1.0));
+    let top = above.fold(f64::INFINITY, f64::min);
+    let ceilings = model
+        .slabs()
         .values()
-        .filter(|s| s.bottom <= bottom + CUT_HEIGHT && s.top >= bottom - DEPTH);
-    let slabs = shown.map(|s| PlanSlab {
+        .filter(|s| s.category == Category::Ceilings && s.bottom >= bottom && s.bottom < top);
+    let ceilings = ceilings.map(plan_slab);
+    let cut = bottom + CEILING_CUT;
+    Ok(ceilings
+        .chain(shafts_between(model.shafts(), cut, cut))
+        .collect())
+}
+
+fn plan_slab(s: &SlabShape) -> PlanSlab {
+    PlanSlab {
         id: s.id,
         category: s.category,
         loops: s.loops.clone(),
         ridges: s.ridges(),
-    });
-    Ok(slabs.collect())
+    }
+}
+
+/// Floors, and any ceilings or roofs, between just under `level` and the cut
+/// plane above it.
+pub fn slabs_on(doc: &Document, model: &BuildingModel, level: ElementId) -> Result<Vec<PlanSlab>> {
+    let bottom = doc.elevation(level)?;
+    let shown = model
+        .slabs()
+        .values()
+        .filter(|s| s.bottom <= bottom + CUT_HEIGHT && s.top >= bottom - DEPTH);
+    let shafts = shafts_between(model.shafts(), bottom, bottom + CUT_HEIGHT);
+    Ok(shown.map(plan_slab).chain(shafts).collect())
 }
 
 /// Everything under `at`, or within `tolerance` of it, in the order that

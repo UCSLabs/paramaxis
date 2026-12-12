@@ -102,16 +102,16 @@ fn act(phase: usize, step: usize, app: &mut App) -> Task<Message> {
             if step == 0 {
                 app.run(Command::Wall);
             }
-            let level = app.doc.levels()[0];
+            let view = *app.plans.keys().next().expect("a plan is open");
             let pointer = Pointer {
                 at: Point2::new(1500.0 + f64::from(step as u32) * 200.0, 2100.0),
                 reach: 1000.0,
                 orthogonal: false,
             };
             if step > 0 {
-                return app.update(Message::Plan(level, plan::Message::Pointer(pointer)));
+                return app.update(Message::Plan(view, plan::Message::Pointer(pointer)));
             }
-            app.start_wall(level, pointer);
+            app.start_wall(view, pointer);
         }
         3 => {
             let schedules = app.schedules.values();

@@ -18,8 +18,8 @@ pub use elevation::{CutFace, Facing, Plane, cut_faces, depths, extent};
 pub use modify::{ModifySettings, ModifyTool, Op, Outcome};
 pub use opening_tool::{HoleSettings, HoleTool, OpeningSettings, OpeningTool};
 pub use plan::{
-    CUT_HEIGHT, PlanLine, PlanOpening, PlanSlab, PlanWall, elements_in, lines_on, pick_all,
-    slabs_on, walls_on,
+    CEILING_CUT, CUT_HEIGHT, PlanLine, PlanOpening, PlanSlab, PlanWall, ceilings_on, elements_in,
+    lines_on, pick_all, slabs_on, walls_on,
 };
 pub use sketch::{Sketch, SketchMode, SketchSettings};
 pub use snap::{Snap, SnapKind, SnapOverride, length_increment};

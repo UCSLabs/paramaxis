@@ -11,7 +11,7 @@ use iced::widget::{
 use iced::{Center, Element, Event, Fill, Point, Subscription, Task, Theme, event, mouse, window};
 use paramaxis_core::{
     BuildingModel, BuiltIn, Category, Document, ElementId, Enclosure, LocationLine, Parameter,
-    ParameterId, Result, Value,
+    ParameterId, Result, Value, ViewKind,
 };
 use paramaxis_tools::{
     Clicked, Facing, HoleSettings, HoleTool, LevelTool, LineKind, LineTool, ModifySettings,
@@ -109,6 +109,7 @@ impl Command {
             Self::Hole => "Wall opening".into(),
             Self::Opening(Category::Doors) => "Door".into(),
             Self::Opening(_) => "Window".into(),
+            Self::Slab(Category::Shafts) => "Shaft".into(),
             Self::Slab(c) => c.name().trim_end_matches('s').into(),
             Self::Line(LineKind::Grid) => "Grid".into(),
             Self::Line(LineKind::Section) => "Section".into(),
@@ -249,6 +250,8 @@ impl App {
         let model = BuildingModel::new(&doc);
         let scene = Arc::new(Scene::new(&model));
         let level = *doc.levels().first().expect("a project has a level");
+        let plan = doc.view_of(ViewKind::FloorPlan { level });
+        let plan = plan.expect("every level has a plan");
         let mut app = Self {
             view: View {
                 camera: Camera::fit(scene.centre(), scene.radius()),
@@ -256,11 +259,11 @@ impl App {
                 selected: Arc::default(),
             },
             auto_fit: true,
-            plans: BTreeMap::from([(level, Plan::new(&doc, &model, level))]),
+            plans: BTreeMap::new(),
             model,
             elevations: BTreeMap::new(),
             schedules: BTreeMap::new(),
-            dock: Dock::new(level, doc.schedules().first().copied()),
+            dock: Dock::new(plan, doc.schedules().first().copied()),
             tool: None,
             choosing: false,
             pointer: None,
@@ -422,10 +425,13 @@ impl App {
             }
         }
         let open = self.dock.open_plans();
-        self.plans.retain(|level, _| open.contains(level));
-        for level in open {
-            let plan = || Plan::new(&self.doc, &self.model, level);
-            self.plans.entry(level).or_insert_with(plan);
+        self.plans.retain(|view, _| open.contains(view));
+        for view in open {
+            if !self.plans.contains_key(&view)
+                && let Some(plan) = Plan::new(&self.doc, &self.model, view)
+            {
+                self.plans.insert(view, plan);
+            }
         }
         let open = self.dock.open_elevations();
         self.elevations.retain(|source, _| open.contains(source));
@@ -583,15 +589,16 @@ impl App {
         }
     }
 
-    fn update_plan(&mut self, level: ElementId, message: plan::Message) -> Task<Message> {
-        let Some(plan) = self.plans.get_mut(&level) else {
+    fn update_plan(&mut self, id: ElementId, message: plan::Message) -> Task<Message> {
+        let Some(plan) = self.plans.get_mut(&id) else {
             return Task::none();
         };
+        let level = plan.level();
         match message {
             plan::Message::ViewChanged(view) => plan.set_view(Some(view)),
             plan::Message::Hovered(under) => plan.hover(under),
             plan::Message::Pointer(pointer) => {
-                self.pointer = Some((level, pointer));
+                self.pointer = Some((id, pointer));
                 self.refresh_tool();
             }
             plan::Message::Boxed {
@@ -605,7 +612,7 @@ impl App {
                 self.choose(caught, choice);
             }
             plan::Message::Menu(under, at) => {
-                self.open_menu(Panel::Plan(level), under, at);
+                self.open_menu(Panel::Plan(id), under, at);
             }
             plan::Message::Clicked(pointer, view, choice) => {
                 self.notice = None;
@@ -616,7 +623,7 @@ impl App {
                 };
                 // Otherwise the plan would refit, and move under the pointer, as walls appear.
                 plan.set_view(Some(view));
-                self.pointer = Some((level, pointer));
+                self.pointer = Some((id, pointer));
                 if let Tool::Room(tool) = tool {
                     let mut regions = free_regions(&self.doc, &self.model, level).into_iter();
                     if !regions.any(|r| r.contains(pointer.at)) {
@@ -630,7 +637,7 @@ impl App {
                 }
                 let selected = &self.view.selected;
                 let done = tool.click(&mut self.doc, level, &plan.walls, selected, pointer);
-                self.finish(level, done);
+                self.finish(id, done);
             }
         }
         Task::none()
@@ -639,9 +646,10 @@ impl App {
     /// Brings the active tool's snap and preview up to date.
     fn refresh_tool(&mut self) {
         if let Some(tool) = self.tool.as_mut().filter(|_| !self.choosing)
-            && let Some((level, pointer)) = self.pointer
-            && let Some(plan) = self.plans.get(&level)
+            && let Some((view, pointer)) = self.pointer
+            && let Some(plan) = self.plans.get(&view)
         {
+            let level = plan.level();
             let selected = &self.view.selected;
             if let Tool::Room(tool) = tool {
                 let same = tool.region.as_ref().is_some_and(|r| r.contains(pointer.at));
@@ -657,18 +665,19 @@ impl App {
     }
 
     /// Starts drawing at a point, for benchmarking.
-    pub fn start_wall(&mut self, level: ElementId, pointer: Pointer) {
-        if let (Some(tool), Some(plan)) = (&mut self.tool, self.plans.get(&level)) {
+    pub fn start_wall(&mut self, view: ElementId, pointer: Pointer) {
+        if let (Some(tool), Some(plan)) = (&mut self.tool, self.plans.get(&view)) {
+            let level = plan.level();
             let selected = &self.view.selected;
             let done = tool.click(&mut self.doc, level, &plan.walls, selected, pointer);
-            self.finish(level, done);
+            self.finish(view, done);
         }
     }
 
     /// Follows up whatever a click or Enter did.
-    fn finish(&mut self, level: ElementId, done: Done) {
+    fn finish(&mut self, view: ElementId, done: Done) {
         match done {
-            Done::Drew(result) => self.drawn(level, result),
+            Done::Drew(result) => self.drawn(view, result),
             Done::Modified(Ok(Outcome::Changed { select, finished })) => {
                 if finished {
                     self.run(Command::Select);
@@ -690,11 +699,11 @@ impl App {
     }
 
     /// Follows up a click or Enter in the wall tool.
-    fn drawn(&mut self, level: ElementId, result: Result<Clicked>) {
+    fn drawn(&mut self, view: ElementId, result: Result<Clicked>) {
         match result {
             Ok(Clicked::Placed(ids)) => {
                 self.model_changed();
-                let plan = self.plans.get(&level);
+                let plan = self.plans.get(&view);
                 let shown = |id| plan.is_some_and(|p| p.shows(id));
                 if !ids.iter().any(|id| shown(*id)) {
                     self.notice = Some("The new wall is outside the range this plan shows.".into());
@@ -758,17 +767,24 @@ impl App {
                 sketch.settings.overhang = overhang.unwrap_or(sketch.settings.overhang);
                 self.texts.insert(tool_options::Field::Overhang, typed);
             }
+            M::ToLevel(level) => sketch.settings.to_level = level,
+            M::Height(typed) => {
+                let height = tool_options::length_of(&typed).filter(|v| *v > 0.0);
+                sketch.settings.height = height.unwrap_or(sketch.settings.height);
+                self.texts.insert(tool_options::Field::Height, typed);
+            }
             M::Cancel => self.leave_sketch(),
             M::Finish => match sketch.finish(&mut self.doc) {
                 Ok(id) => {
-                    let level = sketch.level();
                     self.leave_sketch();
                     self.model_changed();
                     self.select(Some(id));
-                    let plan = level.and_then(|l| self.plans.get(&l));
-                    if !plan.is_some_and(|p| p.shows(id)) {
+                    let seen = |(view, plan): (&ElementId, &Plan)| {
+                        self.dock.is_visible(Panel::Plan(*view)) && plan.shows(id)
+                    };
+                    if !self.plans.iter().any(seen) {
                         self.notice =
-                            Some("It is above what this plan shows. See the 3D view.".into());
+                            Some("It is out of range of the open plans. See the 3D view.".into());
                     }
                 }
                 Err(error) => self.notice = Some(format!("Not finished: {error}")),
@@ -853,6 +869,16 @@ impl App {
                 let saved = self.sketch_settings.get(&category);
                 let settings = saved.filter(|s| types.contains(&s.type_id)).cloned();
                 let settings = settings.unwrap_or_else(|| SketchSettings::new(category, usual));
+                if category == Category::Ceilings {
+                    // Of the level being looked at, if there is one.
+                    let mut plans = self.plans.iter();
+                    let shown = plans.find(|(v, _)| self.dock.is_visible(Panel::Plan(**v)));
+                    let level = shown.map(|(_, plan)| plan.level());
+                    let level = level.or_else(|| self.doc.levels().first().copied());
+                    if let Some(level) = level {
+                        self.open_plan_for(category, level);
+                    }
+                }
                 self.start_sketch(Sketch::new(category, settings));
             }
             Command::Opening(category) => {
@@ -1155,6 +1181,7 @@ impl App {
                 self.sketch_settings.insert(category, settings);
                 self.run(Command::Slab(category));
             }
+            Category::Shafts => self.run(Command::Slab(category)),
             Category::Grids => self.run(Command::Line(LineKind::Grid)),
             Category::Sections => self.run(Command::Line(LineKind::Section)),
             Category::RoomSeparation => self.run(Command::Line(LineKind::Separator)),
@@ -1167,9 +1194,11 @@ impl App {
     /// Makes a room of every free space on the plans in front.
     fn add_all_rooms(&mut self) {
         let dock = &self.dock;
-        let levels = self.plans.keys().copied();
-        let levels = levels.filter(|l| dock.is_visible(Panel::Plan(*l)));
+        let plans = self.plans.iter();
+        let plans = plans.filter(|(view, _)| dock.is_visible(Panel::Plan(**view)));
+        let levels: BTreeSet<_> = plans.map(|(_, plan)| plan.level()).collect();
         let spaces: Vec<_> = levels
+            .into_iter()
             .flat_map(|level| {
                 let regions = free_regions(&self.doc, &self.model, level);
                 regions.into_iter().map(move |r| (level, r))
@@ -1198,6 +1227,8 @@ impl App {
             self.notice = Some("A project needs at least one level.".into());
             return;
         }
+        // A level takes its plans with it, which goes without saying.
+        let views: BTreeSet<_> = self.doc.views().into_iter().map(|(id, _)| id).collect();
         let mut deleted = BTreeSet::new();
         self.change("Delete Selection", |t| {
             for id in selected.iter() {
@@ -1208,11 +1239,24 @@ impl App {
             }
             Ok(())
         });
-        let others = deleted.difference(&selected).count();
+        let others = deleted.difference(&selected);
+        let others = others.filter(|id| !views.contains(id)).count();
         if others > 0 && self.notice.is_none() {
             self.notice = Some(format!(
                 "Also deleted {others} elements that depended on it. Undo brings them back."
             ));
+        }
+    }
+
+    /// Opens the plan of a level that shows a kind of element, unless one is open.
+    fn open_plan_for(&mut self, category: Category, level: ElementId) {
+        let kind = match category {
+            Category::Ceilings => ViewKind::CeilingPlan { level },
+            _ => ViewKind::FloorPlan { level },
+        };
+        if let Some(view) = self.doc.view_of(kind) {
+            self.dock.open(Panel::Plan(view));
+            self.sync_views();
         }
     }
 
@@ -1271,16 +1315,13 @@ impl App {
             }
             Key::Named(Named::Enter) if self.tool.is_none() => self.run(Command::Repeat),
             Key::Named(Named::Enter) => {
-                if let Some(tool) = &mut self.tool
-                    && let Some(level) = match self.pointer {
-                        Some((level, _)) => Some(level),
-                        // Levels are typed in elevations, where there is no plan.
-                        None => self.doc.levels().first().copied(),
-                    }
-                {
+                if let Some(tool) = &mut self.tool {
+                    // Levels are typed in elevations, where there is no plan.
+                    let view = self.pointer.map(|(view, _)| view);
+                    let view = view.unwrap_or_else(|| self.doc.views()[0].0);
                     let done = tool.enter(&mut self.doc, &self.view.selected);
                     self.notice = None;
-                    self.finish(level, done);
+                    self.finish(view, done);
                 }
             }
             Key::Named(Named::Space) => {
@@ -1516,8 +1557,7 @@ impl App {
             M::EditBoundary(id) => {
                 if let Ok(sketch) = Sketch::edit(&self.doc, id) {
                     if let Some(level) = sketch.level() {
-                        self.dock.open(Panel::Plan(level));
-                        self.sync_views();
+                        self.open_plan_for(sketch.category, level);
                     }
                     self.start_sketch(sketch);
                 }
@@ -1629,10 +1669,11 @@ impl App {
         if self.auto_fit {
             self.fit_scene();
         }
-        for (level, plan) in &mut self.plans {
-            plan.refresh(&self.doc, &self.model, *level);
-        }
         self.dock.close_missing(&self.doc);
+        self.plans.retain(|id, _| self.doc.view_kind(*id).is_ok());
+        for plan in self.plans.values_mut() {
+            plan.refresh(&self.doc, &self.model);
+        }
         let (doc, model) = (&self.doc, &self.model);
         self.elevations.retain(|_, e| e.refresh(doc, model));
         for schedule in self.schedules.values_mut() {
@@ -1773,12 +1814,20 @@ impl App {
             ),
         ]
         .push(sketch.is_none().then(|| {
-            row(
-                [Category::Floors, Category::Roofs, Category::Ceilings].map(|category| {
-                    let label = category.name().trim_end_matches('s');
-                    tool(label, false, Some(Message::Run(Command::Slab(category)))).into()
-                }),
-            )
+            row([
+                Category::Floors,
+                Category::Roofs,
+                Category::Ceilings,
+                Category::Shafts,
+            ]
+            .map(|category| {
+                let command = Command::Slab(category);
+                let label = match category {
+                    Category::Shafts => "Shaft",
+                    _ => category.name().trim_end_matches('s'),
+                };
+                tool(label, false, Some(Message::Run(command))).into()
+            }))
             .push(tool(
                 "Grid",
                 lining(LineKind::Grid),
@@ -2392,7 +2441,9 @@ mod tests {
         assert_eq!(ui.0.plans.len(), 2);
         ui.centre_of("Floor Plan: L2");
         let l2 = ui.0.doc.levels()[1];
-        let closed = dock::Message::Closed(Panel::Plan(l2));
+        let closed = dock::Message::Closed(Panel::Plan(
+            ui.0.doc.view_of(ViewKind::FloorPlan { level: l2 }).unwrap(),
+        ));
         let _ = ui.0.update(Message::Dock(closed));
         assert_eq!(ui.0.plans.len(), 1);
     }
@@ -3115,5 +3166,54 @@ mod tests {
         let value = |p| ui.0.doc.parameter(made[0], p).unwrap().value;
         assert_eq!(value(BuiltIn::OpeningWidth), Some(Value::Length(1200.0)));
         assert_eq!(value(BuiltIn::OpeningHeight), Some(Value::Length(2400.0)));
+    }
+
+    #[test]
+    fn shafts_cut_floors_and_ceilings_have_their_own_plans() {
+        let (mut ui, [a, b]) = room();
+        // A ceiling is drawn in a ceiling plan, which opens by itself.
+        ui.type_keys("ce");
+        let (view, plan) =
+            ui.0.plans
+                .iter()
+                .find(|(_, p)| p.kind.is_ceiling())
+                .unwrap();
+        assert!(ui.0.dock.is_visible(Panel::Plan(*view)) && plan.slabs.is_empty());
+        let draw = |ui: &mut Ui, [a, b]: [Point; 2]| {
+            ui.act(|s| drop(s.click("Rectangle").unwrap()));
+            ui.click(a);
+            ui.click(b);
+            ui.act(|s| drop(s.click("✓ Finish").unwrap()));
+        };
+        draw(&mut ui, [a, b].map(|p| Point::new(p.x + 20.0, p.y + 20.0)));
+        assert_eq!(ui.selected(), 1, "{}", ui.0.status());
+        assert_eq!(ui.0.status(), "Ready");
+        let ceiling = *ui.0.view.selected.first().unwrap();
+        let shows = |ui: &Ui, ceiling_plan: bool, id| {
+            let mut plans = ui.0.plans.values();
+            plans.any(|p| p.kind.is_ceiling() == ceiling_plan && p.shows(id))
+        };
+        assert!(shows(&ui, true, ceiling) && !shows(&ui, false, ceiling));
+        let before = ui.0.model.slabs()[&ceiling].area();
+
+        ui.act(|s| drop(s.click("Shaft").unwrap()));
+        draw(
+            &mut ui,
+            [
+                Point::new(a.x + 40.0, a.y + 40.0),
+                Point::new(a.x + 60.0, a.y + 60.0),
+            ],
+        );
+        let shaft = *ui.0.view.selected.first().unwrap();
+        assert_eq!(
+            ui.0.doc.category(shaft),
+            Ok(Category::Shafts),
+            "{}",
+            ui.0.status()
+        );
+        let after = ui.0.model.slabs()[&ceiling].area();
+        assert!(after < before && after > 0.5 * before, "{before} {after}");
+        ui.named(key::Named::Delete);
+        assert_eq!(ui.0.model.slabs()[&ceiling].area(), before);
     }
 }

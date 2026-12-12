@@ -147,6 +147,12 @@ impl Transaction<'_> {
                 opening.along = line.distance_along(to);
                 opening.hinge_far ^= transform.is_mirrored();
             }
+            Shape::Shaft(shaft) => {
+                for point in shaft.loops.iter_mut().flatten() {
+                    *point = transform.apply(*point);
+                    check_points(&[*point])?;
+                }
+            }
             Shape::Slab(slab) => {
                 for point in slab.loops.iter_mut().flatten() {
                     *point = transform.apply(*point);

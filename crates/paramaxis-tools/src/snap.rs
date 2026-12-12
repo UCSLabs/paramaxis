@@ -256,7 +256,7 @@ mod tests {
                 Ok(level)
             })
             .unwrap();
-        crate::walls_on(&doc, &doc.wall_shapes(), level).unwrap()
+        crate::walls_on(&doc, &doc.wall_shapes(), level, crate::CUT_HEIGHT).unwrap()
     }
 
     fn request(x: f64, y: f64) -> Request<'static> {
