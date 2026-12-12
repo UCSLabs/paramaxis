@@ -3,9 +3,10 @@
 use std::collections::BTreeSet;
 
 use paramaxis_core::{
-    Boundary, BuildingModel, BuiltIn, Category, DataType, ElementId, Error, Layer, LayerFunction,
-    Line2, Loop, OpeningPlacement, ParameterGroup, Point2, TopConstraint, Transaction, Transform,
-    Value, WallExtent, WallPlacement, WallStructure, starter,
+    Boundary, BuildingModel, BuiltIn, Category, ConnectionKind, DataType, ElementId, Error, Layer,
+    LayerFunction, Line2, Loop, OpeningPlacement, ParameterGroup, Point2, StructuralType,
+    TopConstraint, Transaction, Transform, Value, WallExtent, WallPlacement, WallStructure,
+    starter,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -214,6 +215,95 @@ const OPERATIONS: &[Operation] = &[
                 "A stair or ramp type. The usual stair if left out.",
             ),
         ],
+    },
+    Operation {
+        name: "create_beams",
+        about: "Adds structural beams along a line through some points, one between each and \
+                the next. Their tops are at the level.",
+        required: &[LEVEL, ("points", Points, "At least two.")],
+        optional: &[
+            (
+                "type",
+                Id,
+                "Of the category Structural Framing. The first if left out.",
+            ),
+            (
+                "start_offset",
+                Number,
+                "Height of the start above the level.",
+            ),
+            (
+                "end_offset",
+                Number,
+                "Height of the end above the level. With one that differs from the start, a single beam is a brace or a rafter.",
+            ),
+        ],
+    },
+    Operation {
+        name: "create_structural_columns",
+        about: "Adds columns that carry load, all of one type.",
+        required: &[LEVEL, ("at", Points, "")],
+        optional: &[
+            (
+                "type",
+                Id,
+                "Of the category Structural Columns. The first if left out.",
+            ),
+            TOP_LEVEL,
+            HEIGHT,
+            ("rotation", Number, "Degrees anticlockwise."),
+        ],
+    },
+    Operation {
+        name: "create_beam_system",
+        about: "Fills a bay that has beams or walls all round with beams.",
+        required: &[LEVEL, ("at", Point, "Anywhere inside the bay.")],
+        optional: &[
+            ("type", Id, "Of the category Structural Beam Systems."),
+            (
+                "spacing",
+                Number,
+                "The furthest apart they may be. 400 if left out.",
+            ),
+            ("direction", Number, "The way they run, in degrees."),
+        ],
+    },
+    Operation {
+        name: "create_footings",
+        about: "Adds isolated footings with their tops at a level, or a strip footing under \
+                each of some walls.",
+        required: &[],
+        optional: &[
+            LEVEL,
+            ("at", Points, "Where isolated ones go, with level."),
+            ("walls", Ids, "Walls to put strip footings under."),
+            ("type", Id, "Of the category Structural Foundations."),
+        ],
+    },
+    Operation {
+        name: "create_rebar",
+        about: "Puts bars in concrete: walls, level slabs, footings, and concrete beams and \
+                columns.",
+        required: &[("ids", Ids, "")],
+        optional: &[
+            (
+                "type",
+                Id,
+                "A size of bar, of the category Structural Rebar.",
+            ),
+            ("spacing", Number, "200 if left out."),
+            (
+                "cover",
+                Number,
+                "From the faces to the bars. 35 if left out.",
+            ),
+        ],
+    },
+    Operation {
+        name: "create_connections",
+        about: "Adds plates and bolts at both ends of steel beams, and under the feet of columns.",
+        required: &[("ids", Ids, "Beams and structural columns.")],
+        optional: &[],
     },
     Operation {
         name: "create_railing",
@@ -536,6 +626,20 @@ fn kind_of(
     }
 }
 
+/// The type that was asked for, or the first of a category.
+fn first_kind(
+    t: &Transaction<'_>,
+    names: &Names,
+    a: &Args<'_>,
+    category: Category,
+) -> Result<ElementId, Problem> {
+    let given = kind_of(t, names, a, |c| c == category)?;
+    let first = || t.types_in(category).first().copied();
+    given
+        .or_else(first)
+        .ok_or_else(|| format!("there are no types of {}", category.name()).into())
+}
+
 /// Where a point is along a wall.
 fn along(t: &Transaction<'_>, wall: ElementId, at: Point2) -> Result<f64, Problem> {
     let line = t.wall_geometry(wall)?.centerline;
@@ -686,6 +790,101 @@ fn run(
             });
             let runs = runs.collect::<Result<Vec<_>, _>>()?;
             one(t.create_stair(kind, level, top, a.number("width")?, runs)?)
+        }
+        "create_beams" => {
+            let level = a.level(t, names, "level")?;
+            let kind = first_kind(t, names, a, Category::StructuralFraming)?;
+            let start = a.number_or("start_offset", 0.0)?;
+            let ends = [start, a.number_or("end_offset", start)?];
+            let points = a.points("points")?;
+            if points.len() < 2 {
+                return Err("beams need at least two points".into());
+            }
+            let lines = points.windows(2).map(|w| Line2::new(w[0], w[1]));
+            let beams = lines.map(|line| t.create_beam(kind, level, line, ends));
+            Ok(beams.collect::<Result<_, _>>()?)
+        }
+        "create_structural_columns" => {
+            let level = a.level(t, names, "level")?;
+            let kind = first_kind(t, names, a, Category::StructuralColumns)?;
+            let top = match (top(t, names, a)?, next_level(t, level)) {
+                (Some(top), _) => top,
+                (None, Some(level)) => TopConstraint::Level { level, offset: 0.0 },
+                (None, None) => TopConstraint::Unconnected { height: 3000.0 },
+            };
+            let rotation = a.number_or("rotation", 0.0)?.to_radians();
+            let posts = a.points("at")?.into_iter();
+            let posts = posts.map(|at| t.create_post(kind, level, top, at, rotation));
+            Ok(posts.collect::<Result<_, _>>()?)
+        }
+        "create_beam_system" => {
+            let level = a.level(t, names, "level")?;
+            let kind = first_kind(t, names, a, Category::BeamSystems)?;
+            let direction = a.number_or("direction", 0.0)?.to_radians();
+            let spacing = a.number_or("spacing", 400.0)?;
+            one(t.create_beam_system(kind, level, a.point("at")?, direction, spacing)?)
+        }
+        "create_footings" => {
+            let wanted = |t: &Transaction<'_>, strip: bool| {
+                let given = kind_of(t, names, a, |c| c == Category::Foundations)?;
+                let mut all = t.types_in(Category::Foundations).into_iter();
+                let suits = |k: &ElementId| {
+                    let kind = t.structural_type(*k);
+                    matches!(kind, Some(StructuralType::Strip { .. })) == strip
+                };
+                let found = given.or_else(|| all.find(suits));
+                found.ok_or(Problem::from("there is no type of footing for that"))
+            };
+            let mut made = vec![];
+            if a.get("at").is_some() {
+                let (kind, level) = (wanted(t, false)?, a.level(t, names, "level")?);
+                for at in a.points("at")? {
+                    made.push(t.create_pad(kind, level, at)?);
+                }
+            }
+            if a.get("walls").is_some() {
+                let kind = wanted(t, true)?;
+                for wall in a.ids(t, names, "walls")? {
+                    made.push(t.create_strip(kind, wall)?);
+                }
+            }
+            match made.is_empty() {
+                true => Err("give at, with level, or walls".into()),
+                false => Ok(made),
+            }
+        }
+        "create_rebar" => {
+            let kind = first_kind(t, names, a, Category::Rebar)?;
+            let (spacing, cover) = (a.number_or("spacing", 200.0)?, a.number_or("cover", 35.0)?);
+            let hosts = a.ids(t, names, "ids")?.into_iter();
+            let bars = hosts.map(|host| t.create_rebar(kind, host, spacing, cover));
+            Ok(bars.collect::<Result<_, _>>()?)
+        }
+        "create_connections" => {
+            let kinds = t.types_in(Category::Connections);
+            let of = |wanted| {
+                let mut kinds = kinds.iter().copied();
+                let found = kinds.find(|k| {
+                    matches!(t.structural_type(*k), Some(StructuralType::Connection { kind, .. }) if kind == wanted)
+                });
+                found.ok_or(Problem::from("there is no type of connection for that"))
+            };
+            let (end, base) = (
+                of(ConnectionKind::EndPlate)?,
+                of(ConnectionKind::BasePlate)?,
+            );
+            let mut made = vec![];
+            for id in a.ids(t, names, "ids")? {
+                match t.category(id)? {
+                    Category::StructuralColumns => made.push(t.create_connection(base, id, 0)?),
+                    _ => {
+                        for which in 0..2 {
+                            made.push(t.create_connection(end, id, which)?);
+                        }
+                    }
+                }
+            }
+            Ok(made)
         }
         "create_railing" => {
             let level = a.level(t, names, "level")?;

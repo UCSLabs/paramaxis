@@ -1049,6 +1049,7 @@ impl<'a> Transaction<'a> {
             Shape::Wall(w) => w.top = top,
             Shape::Shaft(s) => s.top = top,
             Shape::Stair(s) => s.top = top,
+            Shape::Structural(crate::structure::Structural::Post(p)) => p.top = top,
             _ => {}
         })
     }
@@ -1305,6 +1306,15 @@ impl<'a> Transaction<'a> {
     /// has checked that it applies, is writable and has the right type.
     fn set_built_in(&mut self, target: ElementId, b: BuiltIn, value: Value) -> Result<()> {
         use BuiltIn as B;
+        if self.structural(target).is_ok() && self.set_structural_value(target, b, &value)? {
+            return Ok(());
+        }
+        if let Some(kind) = self.structural_type(target) {
+            let kind = kind.with(b, &value);
+            let kind = kind
+                .ok_or_else(|| Error::InvalidValue(format!("that is no use as {:?}", b.name())))?;
+            return self.set_structural_type(target, kind);
+        }
         match (b, value) {
             (B::Name, Value::Text(name)) if self.room(target).is_ok() => {
                 // Many rooms can share a name.
@@ -1564,6 +1574,7 @@ fn new_type(family: ElementId, name: &str, structure: Option<WallStructure>) -> 
         size: None,
         stair: None,
         curtain: None,
+        structural: None,
         values: Values::new(),
     })
 }

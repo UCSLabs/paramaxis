@@ -53,6 +53,8 @@ type DeletionPlan = (BTreeSet<ElementId>, Vec<(ElementId, Record)>);
 #[derive(Debug, Clone)]
 pub struct Document {
     pub(crate) records: BTreeMap<ElementId, Arc<Record>>,
+    /// Those that are not elements, such as types and views.
+    pub(crate) others: BTreeSet<ElementId>,
     pub(crate) next_id: u64,
     pub(crate) undo: Vec<Step>,
     pub(crate) redo: Vec<Step>,
@@ -86,6 +88,7 @@ impl Document {
     pub fn new() -> Self {
         let mut doc = Self {
             records: BTreeMap::new(),
+            others: BTreeSet::new(),
             next_id: 1,
             undo: vec![],
             redo: vec![],
@@ -115,6 +118,7 @@ impl Document {
                 size: None,
                 stair: None,
                 curtain: None,
+                structural: None,
                 values: Values::new(),
             })
         };
@@ -198,6 +202,7 @@ impl Document {
                     size: None,
                     stair: None,
                     curtain: None,
+                    structural: None,
                     values: Values::new(),
                 }));
             }
@@ -232,6 +237,31 @@ impl Document {
                     size: None,
                     stair: rules,
                     curtain: None,
+                    structural: None,
+                    values: Values::new(),
+                }));
+            }
+        }
+        for (category, family, types) in crate::structure::usual_types() {
+            if self.system_family(category).is_some() {
+                continue;
+            }
+            let family = self.seed(Record::Family(Family {
+                name: family.into(),
+                category,
+                kind: FamilyKind::System,
+                design: None,
+                solids: vec![],
+            }));
+            for (name, structural) in types {
+                self.seed(Record::Type(FamilyType {
+                    family,
+                    name: name.into(),
+                    structure: None,
+                    size: None,
+                    stair: None,
+                    curtain: None,
+                    structural: Some(structural),
                     values: Values::new(),
                 }));
             }
@@ -264,6 +294,7 @@ impl Document {
                 size: None,
                 stair: None,
                 curtain: None,
+                structural: None,
                 values: Values::new(),
             }));
         }
@@ -271,7 +302,7 @@ impl Document {
 
     /// The built-in family of a category, if it has one.
     pub fn system_family(&self, category: Category) -> Option<ElementId> {
-        self.iter().find_map(|(id, r)| match r {
+        self.others().find_map(|(id, r)| match r {
             Record::Family(f) if f.kind == FamilyKind::System && f.category == category => Some(id),
             _ => None,
         })
@@ -279,7 +310,7 @@ impl Document {
 
     pub(crate) fn seed(&mut self, record: Record) -> ElementId {
         let id = self.allocate();
-        self.records.insert(id, Arc::new(record));
+        self.put(id, Arc::new(record));
         id
     }
 
@@ -376,9 +407,27 @@ impl Document {
 
     pub(crate) fn restore(&mut self, id: ElementId, record: Option<Arc<Record>>) {
         match record {
-            Some(record) => self.records.insert(id, record),
-            None => self.records.remove(&id),
+            Some(record) => self.put(id, record),
+            None => {
+                self.records.remove(&id);
+                self.others.remove(&id);
+            }
+        }
+    }
+
+    /// Every record is written here, to keep count of what is not an element.
+    pub(crate) fn put(&mut self, id: ElementId, record: Arc<Record>) {
+        match *record {
+            Record::Instance(_) => self.others.remove(&id),
+            _ => self.others.insert(id),
         };
+        self.records.insert(id, record);
+    }
+
+    /// Every record but the elements, of which there are far fewer.
+    pub(crate) fn others(&self) -> impl Iterator<Item = (ElementId, &Record)> {
+        let others = self.others.iter();
+        others.filter_map(|id| Some((*id, &**self.records.get(id)?)))
     }
 
     /// Whether both documents hold the same elements, ignoring undo history.
@@ -472,6 +521,12 @@ impl Document {
         if let Ok(component) = self.component(id) {
             return vec![component.position];
         }
+        if let Ok(structural) = self.structural(id) {
+            return match structural.host() {
+                Some(host) => self.plan_extent(host),
+                None => structural.points(),
+            };
+        }
         if let Ok(import) = self.placed_drawing(id) {
             return import.extent();
         }
@@ -554,7 +609,7 @@ impl Document {
     }
 
     pub(crate) fn user_parameters(&self) -> impl Iterator<Item = (ElementId, &UserParameter)> {
-        self.iter().filter_map(|(id, r)| match r {
+        self.others().filter_map(|(id, r)| match r {
             Record::Parameter(p) => Some((id, p)),
             _ => None,
         })
@@ -635,21 +690,21 @@ impl Document {
     }
 
     pub fn families(&self) -> Vec<ElementId> {
-        self.iter()
+        self.others()
             .filter(|(_, r)| matches!(r, Record::Family(_)))
             .map(|(id, _)| id)
             .collect()
     }
 
     pub fn materials(&self) -> Vec<ElementId> {
-        let all = self.iter();
+        let all = self.others();
         all.filter(|(_, r)| matches!(r, Record::Material(_)))
             .map(|(id, _)| id)
             .collect()
     }
 
     pub fn types_of(&self, family: ElementId) -> Vec<ElementId> {
-        self.iter()
+        self.others()
             .filter(|(_, r)| matches!(r, Record::Type(t) if t.family == family))
             .map(|(id, _)| id)
             .collect()
@@ -657,7 +712,7 @@ impl Document {
 
     /// Types of every family in a category.
     pub fn types_in(&self, category: Category) -> Vec<ElementId> {
-        self.iter()
+        self.others()
             .filter(|(id, r)| matches!(r, Record::Type(_)) && self.category(*id) == Ok(category))
             .map(|(id, _)| id)
             .collect()
@@ -745,7 +800,7 @@ impl Document {
 
     /// Ways of dividing a building into areas.
     pub fn area_schemes(&self) -> Vec<ElementId> {
-        let schemes = self.iter();
+        let schemes = self.others();
         let schemes = schemes.filter(|(_, r)| matches!(r, Record::AreaScheme(_)));
         schemes.map(|(id, _)| id).collect()
     }
@@ -851,7 +906,7 @@ impl Document {
 
     /// Every plan, from the lowest level up.
     pub fn views(&self) -> Vec<(ElementId, ViewKind)> {
-        let views = self.iter().filter_map(|(id, r)| match r {
+        let views = self.others().filter_map(|(id, r)| match r {
             Record::View(view) => Some((id, view.kind)),
             _ => None,
         });
@@ -949,7 +1004,7 @@ impl Document {
         category: Category,
         subcategory: Option<&str>,
     ) -> Option<(ElementId, &Style)> {
-        self.iter().find_map(|(id, r)| match r {
+        self.others().find_map(|(id, r)| match r {
             Record::Style(s)
                 if s.category == category && s.subcategory.as_deref() == subcategory =>
             {
@@ -960,7 +1015,7 @@ impl Document {
     }
 
     pub fn subcategories(&self, category: Category) -> Vec<&str> {
-        self.iter()
+        self.others()
             .filter_map(|(_, r)| match r {
                 Record::Style(s) if s.category == category => s.subcategory.as_deref(),
                 _ => None,
@@ -988,6 +1043,11 @@ impl Document {
         match &self.instance(instance)?.shape {
             Shape::Level(level) => Ok(level.elevation),
             Shape::Import(i) => Ok(self.level(i.level)?.elevation),
+            Shape::Structural(s) => match (s.host(), s.level()) {
+                (Some(host), _) => self.elevation(host),
+                (None, Some(level)) => Ok(self.level(level)?.elevation + s.offset()),
+                (None, None) => Err(wrong_kind(instance, "element with a height")),
+            },
             Shape::Wall(w) => Ok(self.level(w.base_level)?.elevation + w.base_offset),
             Shape::Component(c) => Ok(self.level(c.level)?.elevation + c.offset),
             Shape::Opening(o) => Ok(self.level(o.level)?.elevation + o.sill),
@@ -1016,6 +1076,10 @@ impl Document {
             Shape::Stair(s) => Some(s.level),
             Shape::Railing(r) => Some(r.level),
             Shape::Room(r) => Some(r.level),
+            Shape::Structural(s) => match s.host() {
+                Some(host) => self.base_level(host),
+                None => s.level(),
+            },
             _ => None,
         }
     }
@@ -1039,6 +1103,9 @@ impl Document {
         let (level, offset, top) = match &self.instance(id)?.shape {
             Shape::Shaft(s) => (s.level, s.base_offset, s.top),
             Shape::Stair(s) => (s.level, s.base_offset, s.top),
+            Shape::Structural(crate::structure::Structural::Post(p)) => {
+                (p.level, p.base_offset, p.top)
+            }
             _ => {
                 let wall = self.wall(id)?;
                 (wall.base_level, wall.base_offset, wall.top)
@@ -1167,7 +1234,7 @@ impl Document {
     }
 
     pub fn global_parameters(&self) -> Vec<ElementId> {
-        self.iter()
+        self.others()
             .filter(|(_, r)| matches!(r, Record::Global(_)))
             .map(|(id, _)| id)
             .collect()
@@ -1400,6 +1467,66 @@ impl Document {
                 PhaseCreated,
                 PhaseDemolished,
             ],
+            Category::StructuralFraming => &[
+                Level,
+                StartOffset,
+                EndOffset,
+                Length,
+                Volume,
+                Weight,
+                Mark,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
+            Category::StructuralColumns => &[
+                BaseConstraint,
+                BaseOffset,
+                TopConstraint,
+                TopOffset,
+                Length,
+                Volume,
+                Weight,
+                Mark,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
+            Category::BeamSystems => &[
+                Level,
+                Spacing,
+                Quantity,
+                TotalLength,
+                Volume,
+                Weight,
+                Mark,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
+            Category::Trusses => &[
+                Level,
+                Length,
+                Volume,
+                Weight,
+                Mark,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
+            Category::Foundations => &[Volume, Mark, Comments, PhaseCreated, PhaseDemolished],
+            Category::Rebar => &[
+                Spacing,
+                Cover,
+                Quantity,
+                TotalLength,
+                Weight,
+                Mark,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
+            Category::Connections => &[Weight, Mark, Comments, PhaseCreated, PhaseDemolished],
             _ => &[
                 BaseConstraint,
                 BaseOffset,
@@ -1421,6 +1548,13 @@ impl Document {
             _ if category.is_slab() => &[Thickness, TypeMark, TypeComments],
             Category::Stairs => &[MaxRiser, TreadDepth, Thickness, TypeMark, TypeComments],
             Category::Ramps => &[RampSlope, Thickness, TypeMark, TypeComments],
+            Category::StructuralFraming | Category::StructuralColumns | Category::BeamSystems => {
+                &[Width, Height, StructuralMaterial, TypeMark, TypeComments]
+            }
+            Category::Trusses => &[Height, Panels, TypeMark, TypeComments],
+            Category::Foundations => &[Width, PlanLength, Thickness, TypeMark, TypeComments],
+            Category::Rebar => &[Diameter, TypeMark, TypeComments],
+            Category::Connections => &[Thickness, Diameter, TypeMark, TypeComments],
             _ => &[TypeMark, TypeComments],
         };
         let instances = Self::instance_built_ins(category).iter();
@@ -1459,6 +1593,7 @@ impl Document {
             Record::Type(t) if t.family == self.wall_family => &[Width, TypeMark, TypeComments],
             Record::Type(t) if t.structure.is_some() => &[Thickness, TypeMark, TypeComments],
             Record::Type(t) if t.size.is_some() => &[Width, Height, TypeMark, TypeComments],
+            Record::Type(t) if let Some(structural) = &t.structural => structural.built_ins(),
             Record::Type(_) => &[TypeMark, TypeComments],
             Record::Instance(i) => match i.shape {
                 Shape::Level(_) => Self::instance_built_ins(Category::Levels),
@@ -1482,6 +1617,7 @@ impl Document {
                 Shape::Tag(_) => Self::instance_built_ins(Category::Tags),
                 Shape::Note(_) => Self::instance_built_ins(Category::TextNotes),
                 Shape::Import(_) => Self::instance_built_ins(Category::ImportedDrawings),
+                Shape::Structural(ref s) => s.built_ins(),
                 Shape::Component(_) => Self::instance_built_ins(Category::GenericModels),
             },
             _ => return Err(wrong_kind(target, "type or instance")),
@@ -1490,7 +1626,14 @@ impl Document {
 
     fn is_read_only(&self, target: ElementId, parameter: BuiltIn) -> Result<bool> {
         use BuiltIn::*;
+        if self
+            .type_record(target)
+            .is_ok_and(|t| t.structural.is_some())
+        {
+            return Ok(false);
+        }
         Ok(match parameter {
+            Quantity | TotalLength | Weight => true,
             Length | Area | Volume | Perimeter | RiserCount | RiserHeight => true,
             Level if self.import(target).is_ok() => true,
             // A wall type's width can be set only if it is clear which layer should change.
@@ -1517,6 +1660,17 @@ impl Document {
         derived: &Derived<'_>,
     ) -> Result<Value> {
         use BuiltIn as B;
+        if self.structural(target).is_ok()
+            && let Some(value) = self.structural_value(target, parameter)?
+        {
+            return Ok(value);
+        }
+        if let Some(value) = self
+            .structural_type(target)
+            .and_then(|t| t.value(parameter))
+        {
+            return Ok(value);
+        }
         Ok(match parameter {
             B::Mark | B::Comments | B::Department | B::Occupancy => {
                 text_value(&self.instance(target)?.values, parameter)
@@ -1591,6 +1745,23 @@ impl Document {
             }
             B::Elevation => Value::Length(self.level(target)?.elevation),
             B::Name => Value::Text(self.name(target)?.into()),
+            // Only structural elements and types have these.
+            B::StartOffset
+            | B::EndOffset
+            | B::ZJustification
+            | B::StartExtension
+            | B::EndExtension
+            | B::Spacing
+            | B::Cover
+            | B::Quantity
+            | B::TotalLength
+            | B::Weight
+            | B::PlanLength
+            | B::Diameter
+            | B::WebThickness
+            | B::FlangeThickness
+            | B::Panels
+            | B::StructuralMaterial => return Err(not_applicable(parameter.name())),
             B::FarClip => Value::Length(self.section(target)?.depth),
             B::BaseOffset if self.room(target).is_ok() => {
                 Value::Length(self.room(target)?.base_offset)
@@ -1731,7 +1902,7 @@ impl Document {
     /// Collections that are left with nothing in them.
     fn emptied(&self, deleted: &BTreeSet<ElementId>) -> Vec<ElementId> {
         let all_gone = |ids: &BTreeSet<ElementId>| !ids.is_empty() && ids.is_subset(deleted);
-        let emptied = self.iter().filter(|(id, r)| {
+        let emptied = self.others().filter(|(id, r)| {
             let empty = match r {
                 Record::Group(group) => all_gone(group.members()),
                 Record::Assembly(assembly) => all_gone(assembly.members()),
@@ -1781,6 +1952,13 @@ impl Document {
                 {
                     let height = self.height_to(stair.level, stair.base_offset, stair.top)?;
                     stair.top = TopConstraint::Unconnected { height };
+                }
+                if let Shape::Structural(crate::structure::Structural::Post(post)) = &mut i.shape
+                    && let TopConstraint::Level { level, .. } = post.top
+                    && deleted.contains(&level)
+                {
+                    let height = self.height_to(post.level, post.base_offset, post.top)?;
+                    post.top = TopConstraint::Unconnected { height };
                 }
                 if let Shape::Shaft(shaft) = &mut i.shape
                     && let TopConstraint::Level { level, .. } = shaft.top
@@ -1888,6 +2066,7 @@ impl Document {
                 Shape::Shaft(_) => self.top_of(id)?.1 >= MIN_SIZE,
                 Shape::Stair(_) => self.check_stair(id)?,
                 Shape::Railing(r) => r.height >= MIN_SIZE,
+                Shape::Structural(_) => self.check_structural(id)?,
                 Shape::Dimension(_) | Shape::Tag(_) | Shape::Note(_) | Shape::Import(_) => true,
                 Shape::Separator(separator) => separator.line.length() >= MIN_SIZE,
                 Shape::Grid(Grid { line, .. }) | Shape::Section(Section { line, .. }) => {
@@ -1955,7 +2134,10 @@ impl Document {
         }
         if all {
             let cache = RefCell::default();
-            for (id, _) in self.iter().filter(|(_, r)| matches!(r, Record::Global(_))) {
+            for (id, _) in self
+                .others()
+                .filter(|(_, r)| matches!(r, Record::Global(_)))
+            {
                 self.cached_global_value(id, &cache)?;
             }
         }
@@ -2028,6 +2210,10 @@ impl Record {
                         Shape::Shaft(s) => ids.contains(&s.level),
                         Shape::Stair(s) => ids.contains(&s.level),
                         Shape::Railing(s) => ids.contains(&s.level),
+                        Shape::Structural(s) => {
+                            let needs = [s.host(), s.level()];
+                            needs.into_iter().flatten().any(|id| ids.contains(&id))
+                        }
                         Shape::Dimension(d) => {
                             // One end alone measures nothing.
                             let left = d.references.iter();

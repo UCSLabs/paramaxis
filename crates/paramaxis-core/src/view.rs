@@ -207,7 +207,9 @@ impl Document {
     }
 
     pub fn filters(&self) -> Vec<ElementId> {
-        let filters = self.iter().filter(|(_, r)| matches!(r, Record::Filter(_)));
+        let filters = self
+            .others()
+            .filter(|(_, r)| matches!(r, Record::Filter(_)));
         filters.map(|(id, _)| id).collect()
     }
 
@@ -220,7 +222,7 @@ impl Document {
 
     pub fn templates(&self) -> Vec<ElementId> {
         let templates = self
-            .iter()
+            .others()
             .filter(|(_, r)| matches!(r, Record::Template(_)));
         templates.map(|(id, _)| id).collect()
     }

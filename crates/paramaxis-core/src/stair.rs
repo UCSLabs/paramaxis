@@ -126,13 +126,13 @@ impl CurtainGrid {
 
 /// Where a run has got to.
 #[derive(Clone, Copy)]
-struct Frame {
-    line: Line2,
-    along: (f64, f64),
+pub(crate) struct Frame {
+    pub line: Line2,
+    pub along: (f64, f64),
 }
 
 impl Frame {
-    fn new(line: Line2) -> Self {
+    pub fn new(line: Line2) -> Self {
         Self {
             line,
             along: line.direction_at(0.0),
@@ -140,7 +140,7 @@ impl Frame {
     }
 
     /// A point some way along, and to the left of, the run.
-    fn at(&self, along: f64, left: f64) -> Point2 {
+    pub fn at(&self, along: f64, left: f64) -> Point2 {
         let (dx, dy) = self.along;
         Point2::new(
             self.line.start.x + dx * along - dy * left,
@@ -159,7 +159,7 @@ impl Frame {
     }
 }
 
-fn prism(outline: Loop, low: f64, high: f64, color: Color) -> Prism {
+pub(crate) fn prism(outline: Loop, low: f64, high: f64, color: Color) -> Prism {
     Prism {
         outline,
         low,

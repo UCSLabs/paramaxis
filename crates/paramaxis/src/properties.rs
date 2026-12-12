@@ -9,8 +9,8 @@ use iced::widget::{
 };
 use iced::{Element, Fill, FillPortion};
 use paramaxis_core::{
-    BuiltIn, Category, Column, DataType, Document, ElementId, LocationLine, Parameter,
-    ParameterGroup, ParameterId, ParameterScope, PhaseFilter, Value, ViewKind,
+    BuiltIn, Category, Column, DataType, Document, ElementId, Parameter, ParameterGroup,
+    ParameterId, ParameterScope, PhaseFilter, Value, ViewKind,
 };
 
 const TEXT_SIZE: f32 = 12.0;
@@ -418,7 +418,11 @@ fn editor<'a>(doc: &Document, p: &Parameter, drafts: &Drafts) -> Element<'a, Mes
             row![toggle].push(varies).spacing(6).into()
         }
         DataType::Choice => {
-            let options = LocationLine::ALL.map(|l| l.name().to_string());
+            let options = match id {
+                ParameterId::BuiltIn(b) => doc.choices(b),
+                ParameterId::User(_) => vec![],
+            };
+            let options: Vec<_> = options.into_iter().map(String::from).collect();
             let current = match &p.value {
                 Some(Value::Choice(name)) => Some(name.clone()),
                 _ => None,

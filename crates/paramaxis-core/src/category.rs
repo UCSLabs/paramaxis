@@ -73,6 +73,13 @@ categories! {
     Stairs, "Stairs", Model, true, true, [];
     Ramps, "Ramps", Model, true, true, [];
     Railings, "Railings", Model, true, false, [];
+    StructuralFraming, "Structural Framing", Model, true, true, [];
+    StructuralColumns, "Structural Columns", Model, true, true, [];
+    BeamSystems, "Structural Beam Systems", Model, true, true, [];
+    Trusses, "Structural Trusses", Model, true, true, [];
+    Foundations, "Structural Foundations", Model, true, true, [];
+    Rebar, "Structural Rebar", Model, true, true, [];
+    Connections, "Structural Connections", Model, true, true, [];
     Columns, "Columns", Model, false, true, ["Hidden Lines"];
     Furniture, "Furniture", Model, false, false, ["Hidden Lines"];
     Casework, "Casework", Model, false, false, [];

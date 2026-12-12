@@ -788,7 +788,13 @@ impl Export<'_> {
             return;
         }
         let (kind, rest) = match category {
-            Category::Columns => ("IFCCOLUMN", ",.COLUMN."),
+            Category::Columns | Category::StructuralColumns => ("IFCCOLUMN", ",.COLUMN."),
+            Category::StructuralFraming => ("IFCBEAM", ",.BEAM."),
+            Category::Trusses => ("IFCELEMENTASSEMBLY", ",$,.TRUSS."),
+            Category::BeamSystems => ("IFCELEMENTASSEMBLY", ",$,.BEAM_GRID."),
+            Category::Foundations => ("IFCFOOTING", ",.NOTDEFINED."),
+            Category::Rebar => ("IFCREINFORCINGBAR", ",$,$,$,$,.NOTDEFINED.,$"),
+            Category::Connections => ("IFCDISCRETEACCESSORY", ",.NOTDEFINED."),
             Category::Stairs => ("IFCSTAIR", ",.NOTDEFINED."),
             Category::Ramps => ("IFCRAMP", ",.NOTDEFINED."),
             Category::Railings => ("IFCRAILING", ",.NOTDEFINED."),

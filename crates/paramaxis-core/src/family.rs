@@ -375,6 +375,9 @@ impl Document {
         if matches!(instance.shape, Shape::Stair(_) | Shape::Railing(_)) {
             return self.stair_shape(id);
         }
+        if matches!(instance.shape, Shape::Structural(_)) {
+            return self.structural_shape(id);
+        }
         let family = self.family_of(id).ok()?;
         if self.solids(family).ok()?.is_empty() {
             return None;

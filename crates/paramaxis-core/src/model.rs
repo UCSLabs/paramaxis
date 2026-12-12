@@ -111,6 +111,9 @@ pub(crate) struct FamilyType {
     /// Only on a wall type, which is then a curtain wall.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curtain: Option<crate::CurtainGrid>,
+    /// Present exactly on types of structural families.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structural: Option<crate::StructuralType>,
     #[serde(with = "pairs", default, skip_serializing_if = "Values::is_empty")]
     pub values: Values,
 }
@@ -149,6 +152,7 @@ pub(crate) enum Shape {
     Stair(crate::stair::Stair),
     Railing(crate::stair::Railing),
     Import(crate::import::Import),
+    Structural(crate::structure::Structural),
 }
 
 /// Distances between parallel things, in a string.

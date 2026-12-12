@@ -280,6 +280,31 @@ fn things_are_demolished_and_grouped() {
     assert_eq!(listed.filter(|r| r["cells"].is_array()).count(), 7);
 }
 
+#[test]
+fn a_frame_can_be_built() {
+    let mut server = opened();
+    let concrete = type_like(&mut server, "Structural Columns", "Concrete 400");
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_beams", "level": "L2", "as": "ring",
+             "points": [[0, 0], [6000, 0], [6000, 5000], [0, 5000], [0, 0]]},
+            {"op": "create_beam_system", "level": "L2", "at": [3000, 2500], "spacing": 500},
+            {"op": "create_structural_columns", "level": "L1", "type": concrete, "as": "posts",
+             "at": [[0, 0], [6000, 0], [6000, 5000], [0, 5000]]},
+            {"op": "create_rebar", "ids": "$posts"},
+            {"op": "create_footings", "level": "L1", "at": [[0, 0], [6000, 0]]},
+            {"op": "create_connections", "ids": "$ring"},
+        ]),
+    )
+    .unwrap();
+    let ids = |i: usize| made["results"][i]["ids"].as_array().unwrap().len();
+    assert_eq!([0, 1, 2, 3, 4, 5].map(ids), [4, 1, 4, 4, 2, 8]);
+    let beam = &made["results"][0]["ids"][0];
+    let bars = edit(&mut server, json!([{"op": "create_rebar", "ids": [beam]}]));
+    assert!(bars.unwrap_err().contains("concrete"));
+}
+
 /// The smallest thing that fits a schema, with ids all the same.
 fn example(schema: &Json, id: &Json) -> Json {
     if let Some(only) = schema.get("const") {

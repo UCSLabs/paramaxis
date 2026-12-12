@@ -392,7 +392,7 @@ pub(crate) fn check_rules(doc: &Document, rules: &[ScheduleFilter]) -> Result<()
 impl Document {
     /// Every schedule, in order of creation.
     pub fn schedules(&self) -> Vec<ElementId> {
-        let schedules = self.iter().filter(|(_, r)| r.as_schedule().is_some());
+        let schedules = self.others().filter(|(_, r)| r.as_schedule().is_some());
         schedules.map(|(id, _)| id).collect()
     }
 
@@ -498,7 +498,7 @@ impl Document {
         let derived = Derived::new(self, Some(model), false);
         let types: HashSet<_> = self.types_in(schedule.category).into_iter().collect();
         let instances = self.instances().filter(|(_, i)| types.contains(&i.type_id));
-        let instances = instances.filter(|(id, _)| model.includes(self, *id));
+        let instances = instances.filter(|(id, i)| model.includes_instance(self, *id, i));
         let passes = |id: &ElementId| self.passes(*id, &schedule.filters, &derived);
         let elements: Vec<_> = instances.map(|(id, _)| id).filter(passes).collect();
 

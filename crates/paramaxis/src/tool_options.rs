@@ -9,7 +9,8 @@ use iced::widget::{
 use iced::{Center, Element, Fill, FillPortion};
 use paramaxis_core::{BuiltIn, Category, DataType, Document, ElementId, LocationLine, Value};
 use paramaxis_tools::{
-    ComponentSettings, Direction, HoleSettings, OpeningSettings, Shape, StairSettings, WallSettings,
+    ComponentSettings, Direction, HoleSettings, OpeningSettings, Shape, StairSettings,
+    StructureKind, StructureSettings, WallSettings,
 };
 
 use crate::library::{self, Entry, LIBRARY};
@@ -458,6 +459,117 @@ pub fn stair_palette<'a>(
             .on_toggle(StairMessage::NextLevel),
     ]
     .push(height)
+    .spacing(6)
+    .padding(8)
+    .into()
+}
+
+#[derive(Debug, Clone)]
+pub enum StructureMessage {
+    Type(ElementId),
+    NextLevel(bool),
+    Chain(bool),
+    Typed(Field, String),
+    Submitted,
+}
+
+pub fn update_structure(
+    settings: &mut StructureSettings,
+    texts: &mut Texts,
+    message: StructureMessage,
+) {
+    match message {
+        StructureMessage::Type(id) => settings.type_id = id,
+        StructureMessage::NextLevel(on) => settings.to_next_level = on,
+        StructureMessage::Chain(on) => settings.chain = on,
+        StructureMessage::Submitted => texts.clear(),
+        StructureMessage::Typed(field, typed) => {
+            if let Some(v) = length_of(&typed) {
+                match field {
+                    Field::Distance if v >= 10.0 => settings.spacing = v,
+                    Field::Height if v >= 1.0 => settings.height = v,
+                    Field::BaseOffset => settings.offset = v,
+                    _ => {}
+                }
+            }
+            texts.insert(field, typed);
+        }
+    }
+}
+
+/// The Properties palette while placing structure.
+pub fn structure_palette<'a>(
+    doc: &'a Document,
+    kind: StructureKind,
+    settings: &StructureSettings,
+    texts: &Texts,
+) -> Element<'a, StructureMessage> {
+    let types = kind.types(doc).into_iter().map(|id| Choice {
+        id: Some(id),
+        name: doc.name(id).unwrap_or_default().into(),
+    });
+    let types: Vec<_> = types.collect();
+    let current = types.iter().find(|c| c.id == Some(settings.type_id));
+    let current = current.cloned();
+    let field = |name: &'a str, field, value| {
+        let input = length(field, value, texts)
+            .on_input(move |typed| StructureMessage::Typed(field, typed))
+            .on_submit(StructureMessage::Submitted);
+        row![
+            text(name).size(TEXT_SIZE).width(FillPortion(5)),
+            container(input).width(FillPortion(6)),
+        ]
+        .spacing(6)
+        .align_y(Center)
+    };
+    let tick = |on, label, message: fn(bool) -> StructureMessage| {
+        checkbox(on)
+            .label(label)
+            .size(14)
+            .text_size(TEXT_SIZE)
+            .on_toggle(message)
+    };
+    let rises = matches!(kind, StructureKind::Column | StructureKind::Brace);
+    let line = matches!(
+        kind,
+        StructureKind::Beam | StructureKind::Brace | StructureKind::Truss
+    );
+    column![
+        text(format!("New {}", kind.name().to_lowercase()))
+            .size(13)
+            .style(text::primary),
+        pick_list(types, current, |c| {
+            StructureMessage::Type(c.id.expect("types always have an id"))
+        })
+        .text_size(13)
+        .width(Fill),
+    ]
+    .push((kind != StructureKind::Column).then(|| {
+        let name = match kind {
+            StructureKind::Brace => "Start offset",
+            _ => "Height offset",
+        };
+        field(name, Field::BaseOffset, settings.offset)
+    }))
+    .push(
+        (kind == StructureKind::System)
+            .then(|| field("Spacing, at most", Field::Distance, settings.spacing)),
+    )
+    .push(rises.then(|| {
+        tick(
+            settings.to_next_level,
+            "Up to the next level",
+            StructureMessage::NextLevel,
+        )
+    }))
+    .push((rises && !settings.to_next_level).then(|| {
+        field(
+            BuiltIn::UnconnectedHeight.name(),
+            Field::Height,
+            settings.height,
+        )
+    }))
+    .push(line.then(|| tick(settings.chain, "Chain", StructureMessage::Chain)))
     .spacing(6)
     .padding(8)
     .into()

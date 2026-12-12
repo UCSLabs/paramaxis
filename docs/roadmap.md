@@ -32,10 +32,10 @@ tested and committed before the next begins. Section numbers refer to the spec.
 24. IFC open and export, and DWG and DXF import and export
 25. MCP server over the transaction layer
 26. Phases, design options, groups and assemblies (2.6, 2.7, 2.10)
+27. Structure, concrete and steel (9.2–9.4)
 
 ## Next
 
-27. Structure, concrete and steel (9.2–9.4)
 28. Building services (9.5)
 29. Site, analysis and worksharing (9.8–9.10)
 
@@ -124,3 +124,16 @@ Cloud features are excluded, as in the spec (21).
   cannot be saved to a file. Arrays do not make groups, as there are no arrays.
 - Assemblies get one plan and one sheet, with no 3D, section or parts-list views, and
   alike ones are not recognised as the same type. Parts are not built.
+- Structure does no calculation: there are no loads, analytical model or design checks.
+  Section sizes are nominal, without root radii, and there is no table of sections to
+  choose from beyond the few types built in.
+- Beams are not cut back where they meet columns or each other; use Start and End
+  Extension. There are no copes, mitres, welds, contour cuts, loose plates, or fabric
+  sheets, and nothing for precast. Connections are end, fin and base plates only, and
+  Connections adds end plates: change the type for fin plates.
+- Reinforcement is one regular layout for each thing it is in, of straight bars: no laps,
+  hooks, bends, bending schedules or bar marks. It cannot go in sloping slabs or curved
+  beams. Being inside concrete, it shows in sections but not in 3D.
+- Beam systems fill a picked bay and stay as they were if its beams move. They and trusses
+  are each a single element, and slab edges and foundation slabs have no types of their own.
+- Structural members imported from IFC become blocks, not editable members.

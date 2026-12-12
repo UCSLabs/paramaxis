@@ -142,6 +142,7 @@ pub(crate) struct Era {
     orders: BTreeMap<ElementId, u32>,
     /// The phase it is, by its order, if the project has any.
     at: Option<u32>,
+    phase: Option<ElementId>,
     demolition: bool,
     /// Options that stand in for their sets.
     options: std::collections::BTreeSet<ElementId>,
@@ -149,15 +150,18 @@ pub(crate) struct Era {
 
 impl Era {
     pub fn new(doc: &Document, moment: Option<Moment>) -> Self {
-        let phases = doc.iter().filter_map(|(id, r)| match r {
+        let phases = doc.others().filter_map(|(id, r)| match r {
             Record::Phase(phase) => Some((id, phase.order)),
             _ => None,
         });
         let orders: BTreeMap<_, _> = phases.collect();
         let last = orders.values().max().copied();
         let given = moment.and_then(|m| orders.get(&m.phase).copied());
+        let at = given.or(last);
+        let mut phase = orders.iter();
         Self {
-            at: given.or(last),
+            at,
+            phase: phase.find(|(_, o)| Some(**o) == at).map(|(id, _)| *id),
             demolition: moment.is_some_and(|m| m.demolition),
             orders,
             options: doc.standing_options(),
@@ -168,12 +172,12 @@ impl Era {
         let i = doc.instance(id).ok()?;
         let order = |id: Option<ElementId>| id.and_then(|id| self.orders.get(&id).copied());
         let (mut from, mut to) = (order(i.created)?, order(i.demolished));
-        if let Shape::Opening(opening) = &i.shape
-            && let Ok(host) = doc.instance(opening.host)
+        if let Some(host) = doc.support_of(id)
+            && let Some((built, gone)) = self.life(doc, host)
         {
-            // It cannot outlive its wall, nor come before it.
-            from = from.max(order(host.created).unwrap_or(from));
-            to = [to, order(host.demolished)].into_iter().flatten().min();
+            // It cannot outlive what it depends on, nor come before it.
+            from = from.max(built);
+            to = [to, gone].into_iter().flatten().min();
         }
         Some((from, to))
     }
@@ -195,9 +199,17 @@ impl Era {
 
     /// Whether an element is part of the building at all.
     pub fn includes(&self, doc: &Document, id: ElementId) -> bool {
-        let Ok(i) = doc.instance(id) else {
-            return false;
-        };
+        let found = doc.instance(id);
+        found.is_ok_and(|i| self.includes_instance(doc, id, i))
+    }
+
+    pub fn includes_instance(&self, doc: &Document, id: ElementId, i: &Instance) -> bool {
+        // Nearly everything is new and in the main model, which is soon seen.
+        let alone = !matches!(i.shape, Shape::Opening(_) | Shape::Structural(_));
+        let usual = i.option.is_none() && i.demolished.is_none() && i.created == self.phase;
+        if alone && usual && self.phase.is_some() {
+            return true;
+        }
         if doc
             .option_of(id)
             .is_some_and(|option| !self.options.contains(&option))
@@ -226,6 +238,7 @@ pub(crate) fn is_phased(shape: &Shape) -> bool {
         | Shape::Slab(_)
         | Shape::Shaft(_)
         | Shape::Stair(_)
+        | Shape::Structural(_)
         | Shape::Railing(_) => true,
         Shape::Room(room) => room.scheme.is_none(),
         _ => false,
@@ -235,7 +248,7 @@ pub(crate) fn is_phased(shape: &Shape) -> bool {
 impl Document {
     /// Every phase, the earliest first.
     pub fn phases(&self) -> Vec<ElementId> {
-        let phases = self.iter().filter_map(|(id, r)| match r {
+        let phases = self.others().filter_map(|(id, r)| match r {
             Record::Phase(phase) => Some((phase.order, id)),
             _ => None,
         });
@@ -272,7 +285,7 @@ impl Document {
                 created: last,
                 ..instance
             });
-            self.records.insert(id, std::sync::Arc::new(record));
+            self.put(id, std::sync::Arc::new(record));
         }
     }
 

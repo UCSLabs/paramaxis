@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::document::wrong_kind;
-use crate::model::{Record, Shape};
+use crate::model::Record;
 use crate::phase::is_phased;
 use crate::transaction::{Transaction, check_name};
 use crate::{Document, ElementId, Error, Result, Transform};
@@ -27,7 +27,7 @@ pub struct DesignOption {
 impl Document {
     pub fn option_sets(&self) -> Vec<ElementId> {
         let sets = self
-            .iter()
+            .others()
             .filter(|(_, r)| matches!(r, Record::OptionSet(_)));
         sets.map(|(id, _)| id).collect()
     }
@@ -48,7 +48,7 @@ impl Document {
 
     pub fn options_in(&self, set: ElementId) -> Vec<ElementId> {
         let options = self
-            .iter()
+            .others()
             .filter(|(_, r)| matches!(r, Record::DesignOption(o) if o.set == set));
         options.map(|(id, _)| id).collect()
     }
@@ -56,10 +56,9 @@ impl Document {
     /// The option that an element is part of, if not of the main model. Doors
     /// and windows go with their walls.
     pub fn option_of(&self, id: ElementId) -> Option<ElementId> {
-        let instance = self.instance(id).ok()?;
-        match &instance.shape {
-            Shape::Opening(opening) => self.instance(opening.host).ok()?.option,
-            _ => instance.option,
+        match self.support_of(id) {
+            Some(host) => self.option_of(host),
+            None => self.instance(id).ok()?.option,
         }
     }
 
@@ -82,7 +81,7 @@ impl Document {
         let set = active
             .and_then(|o| self.design_option(o).ok())
             .map(|o| o.set);
-        let standing = self.iter().filter_map(|(id, r)| match r {
+        let standing = self.others().filter_map(|(id, r)| match r {
             Record::OptionSet(_) if Some(id) == set => active,
             Record::OptionSet(s) => Some(s.primary),
             _ => None,
@@ -129,7 +128,7 @@ impl Transaction<'_> {
         let elements = self.elements_in(option);
         let phases: Vec<_> = {
             // Doors and windows come along with their walls.
-            let alone = elements.iter().filter(|id| self.host_of(**id).is_err());
+            let alone = elements.iter().filter(|id| self.support_of(**id).is_none());
             alone.copied().collect()
         };
         let made = self.copy(
@@ -162,7 +161,7 @@ impl Transaction<'_> {
         for id in ids {
             // What is in a wall goes where the wall does.
             let instance = self.instance(*id)?;
-            if matches!(instance.shape, Shape::Opening(_)) {
+            if self.support_of(*id).is_some() {
                 continue;
             }
             if !is_phased(&instance.shape) {

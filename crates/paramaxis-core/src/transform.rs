@@ -118,7 +118,7 @@ impl Transform {
         )
     }
 
-    fn apply_line(&self, line: Line2) -> Line2 {
+    pub(crate) fn apply_line(&self, line: Line2) -> Line2 {
         let bulge = match self.is_mirrored() {
             true => -line.bulge,
             false => line.bulge,
@@ -175,6 +175,10 @@ impl Transaction<'_> {
                 check_points(&[to])?;
                 opening.along = line.distance_along(to);
                 opening.hinge_far ^= transform.is_mirrored();
+            }
+            Shape::Structural(structural) => {
+                structural.transform(transform);
+                check_points(&structural.points())?;
             }
             Shape::Stair(stair) => {
                 for run in &mut stair.runs {
@@ -293,9 +297,28 @@ impl Transaction<'_> {
             .filter(|(_, o)| ids.contains(&o.host))
             .map(|(id, o)| (id, o.host))
             .collect();
-        let alone = ids
-            .iter()
-            .filter(|id| !hosted.iter().any(|(h, _)| h == *id));
+        // Footings, bars and plates come along with what they belong to too,
+        // however far removed.
+        let mut resting = vec![];
+        let mut carried: BTreeSet<_> = ids.iter().copied().collect();
+        let supported: Vec<_> = self.supported().collect();
+        loop {
+            let before = resting.len();
+            for (id, host) in &supported {
+                if carried.contains(host) && !resting.contains(&(*id, *host)) {
+                    resting.push((*id, *host));
+                    carried.insert(*id);
+                }
+            }
+            if resting.len() == before {
+                break;
+            }
+        }
+        let alone = ids.iter().filter(|id| {
+            !hosted.iter().any(|(h, _)| h == *id)
+                // By itself, it would be there twice.
+                && !supported.iter().any(|(s, _)| s == *id)
+        });
         let mut records = vec![];
         for id in alone {
             if self.family_kind(self.family_of(*id)?)? == FamilyKind::InPlace {
@@ -341,6 +364,16 @@ impl Transaction<'_> {
                 && let Shape::Opening(opening) = &mut i.shape
             {
                 opening.host = copies[&host];
+            }
+            copies.insert(id, self.add(record));
+        }
+        for (id, host) in resting {
+            let mut record = unmarked(self.record(id)?.clone());
+            fresh(&mut record);
+            if let Record::Instance(i) = &mut record
+                && let Shape::Structural(structural) = &mut i.shape
+            {
+                structural.set_host(copies[&host]);
             }
             copies.insert(id, self.add(record));
         }

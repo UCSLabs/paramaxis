@@ -11,14 +11,16 @@ use iced::widget::{
 };
 use iced::{Center, Element, Event, Fill, Point, Subscription, Task, Theme, event, mouse, window};
 use paramaxis_core::{
-    BuildingModel, BuiltIn, Category, Document, ElementId, Enclosure, FilterUse, Graphics,
-    LocationLine, Moment, Parameter, ParameterId, Result, Value, ViewFilter, ViewKind,
+    BuildingModel, BuiltIn, Category, ConnectionKind, Document, ElementId, Enclosure, FilterUse,
+    Graphics, LocationLine, Moment, Parameter, ParameterId, Result, StructuralType, TopConstraint,
+    Transaction, Value, ViewFilter, ViewKind,
 };
 use paramaxis_tools::{
     Clicked, ComponentSettings, ComponentTool, DimensionTool, Facing, HoleSettings, HoleTool,
     LevelTool, LineKind, LineTool, ModifySettings, ModifyTool, NoteTool, Op, OpeningSettings,
     OpeningTool, Outcome, Pointer, Prefer, RailingTool, Sketch, SketchSettings, SnapKind,
-    SnapOverride, StairSettings, StairTool, WallSettings, WallTool, elements_in,
+    SnapOverride, StairSettings, StairTool, StructureKind, StructureSettings, StructureTool,
+    WallSettings, WallTool, elements_in,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -55,6 +57,7 @@ pub enum Message {
     HoleOptions(tool_options::HoleMessage),
     ComponentOptions(tool_options::ComponentMessage),
     StairOptions(tool_options::StairMessage),
+    StructureOptions(tool_options::StructureMessage),
     Family(ElementId, family::Message),
     /// A family's file was read. `None` if the user changed their mind.
     FamilyRead(std::result::Result<Option<String>, String>),
@@ -88,6 +91,7 @@ pub enum Message {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Build,
+    Structure,
     Rooms,
     Datum,
     Annotate,
@@ -96,8 +100,9 @@ pub enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Build,
+        Self::Structure,
         Self::Rooms,
         Self::Datum,
         Self::Annotate,
@@ -108,6 +113,7 @@ impl Tab {
     fn name(self) -> &'static str {
         match self {
             Self::Build => "BUILD",
+            Self::Structure => "STRUCTURE",
             Self::Rooms => "ROOMS",
             Self::Datum => "DATUM",
             Self::Annotate => "ANNOTATE",
@@ -140,6 +146,9 @@ pub enum Command {
     /// Stairs or ramps.
     Stair(Category),
     Railing,
+    Structure(StructureKind),
+    /// Adds structure that follows from what is selected.
+    Support(Support),
     Dimension,
     Tag,
     /// Tags every door and window on the plan in front.
@@ -187,6 +196,21 @@ pub enum Command {
     Disassemble,
 }
 
+/// Structure made from what is selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Support {
+    /// Columns where the grid lines cross.
+    ColumnsAtGrids,
+    /// Beams along the grid lines.
+    BeamsOnGrids,
+    /// Footings under walls.
+    WallFootings,
+    /// Bars in concrete.
+    Rebar,
+    /// Plates at the ends of beams and the feet of columns.
+    Connections,
+}
+
 impl Command {
     /// What to call it when offering to repeat it. Not everything is worth that.
     fn repeatable(self) -> Option<String> {
@@ -197,6 +221,7 @@ impl Command {
             Self::Stair(Category::Ramps) => "Ramp".into(),
             Self::Stair(_) => "Stair".into(),
             Self::Railing => "Railing".into(),
+            Self::Structure(kind) => kind.name().into(),
             Self::Opening(Category::Doors) => "Door".into(),
             Self::Opening(_) => "Window".into(),
             Self::Slab(Category::Shafts) => "Shaft".into(),
@@ -226,7 +251,9 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 40] = [
+const SHORTCUTS: [(&str, Command); 42] = [
+    ("BM", Command::Structure(StructureKind::Beam)),
+    ("CL", Command::Structure(StructureKind::Column)),
     ("GP", Command::Group),
     ("WA", Command::Wall),
     ("DR", Command::Opening(Category::Doors)),
@@ -290,6 +317,7 @@ pub struct App {
     families: BTreeMap<ElementId, FamilyEditor>,
     component_settings: Option<ComponentSettings>,
     stair_settings: HashMap<Category, StairSettings>,
+    structure_settings: HashMap<StructureKind, StructureSettings>,
     /// The sheet last worked on, unless a plan has been since.
     active_sheet: Option<ElementId>,
     sheet_texts: sheet::Texts,
@@ -394,6 +422,7 @@ impl App {
             families: BTreeMap::new(),
             component_settings: None,
             stair_settings: HashMap::new(),
+            structure_settings: HashMap::new(),
             active_sheet: None,
             sheet_texts: BTreeMap::new(),
             dock: Dock::new(plan, doc.schedules().first().copied()),
@@ -538,6 +567,11 @@ impl App {
             Message::StairOptions(message) => {
                 if let Some(Tool::Stair(tool)) = &mut self.tool {
                     tool_options::update_stair(&mut tool.settings, &mut self.texts, message);
+                }
+            }
+            Message::StructureOptions(message) => {
+                if let Some(Tool::Structure(tool)) = &mut self.tool {
+                    tool_options::update_structure(&mut tool.settings, &mut self.texts, message);
                 }
             }
             Message::ComponentOptions(message) => return self.component_options(message),
@@ -1402,6 +1436,20 @@ impl App {
                 self.tool = Some(Tool::Stair(StairTool::new(settings)));
                 self.expect_plan();
             }
+            Command::Structure(kind) => {
+                self.run(Command::Select);
+                self.select(None);
+                let types = kind.types(&self.doc);
+                let Some(&usual) = types.first() else {
+                    return;
+                };
+                let saved = self.structure_settings.get(&kind).copied();
+                let saved = saved.filter(|s| types.contains(&s.type_id));
+                let settings = saved.unwrap_or_else(|| StructureSettings::new(usual));
+                self.tool = Some(Tool::Structure(StructureTool::new(kind, settings)));
+                self.expect_plan();
+            }
+            Command::Support(support) => self.support(support),
             Command::Railing => {
                 self.run(Command::Select);
                 self.select(None);
@@ -1532,6 +1580,9 @@ impl App {
                     ) => {}
                     Some(Tool::Hole(tool, _)) => self.hole_settings = tool.settings,
                     Some(Tool::Component(tool)) => self.component_settings = Some(tool.settings),
+                    Some(Tool::Structure(tool)) => {
+                        self.structure_settings.insert(tool.kind, tool.settings);
+                    }
                     Some(Tool::Stair(tool)) => {
                         if let Ok(category) = self.doc.category(tool.settings.type_id) {
                             self.stair_settings.insert(category, tool.settings);
@@ -1973,6 +2024,22 @@ impl App {
                 self.run(Command::Stair(category));
             }
             Category::Railings => self.run(Command::Railing),
+            Category::StructuralFraming
+            | Category::StructuralColumns
+            | Category::BeamSystems
+            | Category::Trusses
+            | Category::Foundations => {
+                let mut kinds = StructureKind::ALL.into_iter();
+                let kind = kinds.find(|k| k.types(&self.doc).contains(&type_id));
+                let Some(kind) = kind else {
+                    self.notice = Some("Select walls, then use Wall footings.".into());
+                    return;
+                };
+                let usual = || StructureSettings::new(type_id);
+                let settings = self.structure_settings.entry(kind).or_insert_with(usual);
+                settings.type_id = type_id;
+                self.run(Command::Structure(kind));
+            }
             Category::Grids => self.run(Command::Line(LineKind::Grid)),
             Category::Sections => self.run(Command::Line(LineKind::Section)),
             Category::Areas => self.run(Command::Room),
@@ -2177,6 +2244,7 @@ impl App {
                     Some(Tool::Wall(tool)) => tool.flip(&mut self.doc),
                     Some(Tool::Opening(tool)) => tool.flip(),
                     Some(Tool::Component(tool)) => tool.turn(),
+                    Some(Tool::Structure(tool)) => tool.turn(),
                     Some(Tool::Note(tool)) => drop(tool.type_char(' ')),
                     Some(_) => {}
                     None => self.flip_selection(),
@@ -2786,6 +2854,127 @@ impl App {
         }
     }
 
+    /// Adds the structure that follows from what is selected.
+    fn support(&mut self, support: Support) {
+        if self.blocked_by_sketch() {
+            return;
+        }
+        let selected = self.view.selected.clone();
+        let of = |category| self.doc.types_in(category);
+        let connection = |wanted: ConnectionKind| {
+            of(Category::Connections).into_iter().find(|t| {
+                let kind = self.doc.structural_type(*t);
+                matches!(kind, Some(StructuralType::Connection { kind, .. }) if kind == wanted)
+            })
+        };
+        let strip = of(Category::Foundations).into_iter().find(|t| {
+            matches!(
+                self.doc.structural_type(*t),
+                Some(StructuralType::Strip { .. })
+            )
+        });
+        let plan = self.active_plan().and_then(|v| self.plans.get(&v));
+        let level = plan.map(Plan::level).unwrap_or(self.doc.levels()[0]);
+        let saved = |kind| -> ElementId {
+            let saved = self.structure_settings.get(&kind).map(|s| s.type_id);
+            saved.unwrap_or_else(|| kind.types(&self.doc)[0])
+        };
+        let (column, beam) = (saved(StructureKind::Column), saved(StructureKind::Beam));
+        let bar = of(Category::Rebar)[0];
+        let (end, base) = (
+            connection(ConnectionKind::EndPlate),
+            connection(ConnectionKind::BasePlate),
+        );
+        let category = |t: &Transaction<'_>, id: ElementId| t.category(id).ok();
+        let (mut made, mut problem) = (0, None);
+        // Whatever of the selection can take it does, and the rest is left.
+        let mut attempt = |result: Result<ElementId>| match result {
+            Ok(_) => made += 1,
+            Err(error) => problem = Some(error.to_string()),
+        };
+        let name = match support {
+            Support::ColumnsAtGrids => "Columns at Grids",
+            Support::BeamsOnGrids => "Beams on Grids",
+            Support::WallFootings => "Wall Footings",
+            Support::Rebar => "Rebar",
+            Support::Connections => "Connections",
+        };
+        let result = self.doc.transact(name, |t| {
+            match support {
+                Support::ColumnsAtGrids => {
+                    let top = match next_level(t, level) {
+                        Some(level) => TopConstraint::Level { level, offset: 0.0 },
+                        None => TopConstraint::Unconnected { height: 3000.0 },
+                    };
+                    let posts = t.create_posts_at_grids(column, level, top, &selected)?;
+                    posts.into_iter().for_each(|p| attempt(Ok(p)));
+                }
+                Support::BeamsOnGrids => {
+                    let beams = t.create_beams_on_grids(beam, level, &selected)?;
+                    beams.into_iter().for_each(|b| attempt(Ok(b)));
+                }
+                Support::WallFootings => {
+                    for id in selected.iter() {
+                        if let Some(strip) = strip
+                            && category(t, *id) == Some(Category::Walls)
+                        {
+                            attempt(t.create_strip(strip, *id));
+                        }
+                    }
+                }
+                Support::Rebar => {
+                    for id in selected.iter() {
+                        // Found out at once, rather than spoiling the rest at the end.
+                        let made = t.create_rebar(bar, *id, 200.0, 35.0);
+                        let checked = made.and_then(|made| match t.component_as_built(made) {
+                            Some(_) => Ok(made),
+                            None => {
+                                t.delete(made)?;
+                                Err(paramaxis_core::Error::InvalidValue(format!(
+                                    "element {id} cannot have bars: it has to be concrete, \
+                                     level, and thick enough for them"
+                                )))
+                            }
+                        });
+                        attempt(checked);
+                    }
+                }
+                Support::Connections => {
+                    for id in selected.iter() {
+                        match (category(t, *id), end, base) {
+                            (Some(Category::StructuralFraming), Some(end), _) => {
+                                attempt(t.create_connection(end, *id, 0));
+                                attempt(t.create_connection(end, *id, 1));
+                            }
+                            (Some(Category::StructuralColumns), _, Some(base)) => {
+                                attempt(t.create_connection(base, *id, 0));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            Ok(())
+        });
+        self.notice = Some(match (result, made, problem) {
+            (Err(error), ..) => format!("Not changed: {error}"),
+            (_, 0, Some(problem)) => format!("Nothing added: {problem}."),
+            (_, 0, None) => match support {
+                Support::ColumnsAtGrids | Support::BeamsOnGrids => {
+                    "Select grid lines that cross first.".into()
+                }
+                Support::WallFootings => "Select walls first.".into(),
+                Support::Connections => "Select beams or structural columns first.".into(),
+                Support::Rebar => "Select something of concrete first.".into(),
+            },
+            (_, n, None) => format!("Added {n}."),
+            (_, n, Some(problem)) => format!("Added {n}. One could not be: {problem}."),
+        });
+        if made > 0 {
+            self.model_changed();
+        }
+    }
+
     /// Runs the commands for phases, groups and assemblies.
     fn organise(&mut self, command: Command) {
         if self.blocked_by_sketch() {
@@ -3007,8 +3196,12 @@ impl App {
                     .into()
             }))
         }))
-        .push(sketch.is_none().then(|| rule::vertical(1)))
-        .push(sketch.is_none().then(|| {
+        .height(34)
+        .align_y(Center)
+        .padding(4)
+        .spacing(4);
+        // The tools of the tab that is open, in a row of their own.
+        let tab_bar = sketch.is_none().then(|| {
             let slab = |label, category| {
                 tool(label, false, Some(Message::Run(Command::Slab(category)))).into()
             };
@@ -3061,6 +3254,32 @@ impl App {
                     )
                     .into(),
                 ],
+                Tab::Structure => {
+                    let place = |label, kind| {
+                        let active =
+                            matches!(&self.tool, Some(Tool::Structure(t)) if t.kind == kind);
+                        let command = Command::Structure(kind);
+                        tool(label, active, Some(Message::Run(command))).into()
+                    };
+                    let any = !self.view.selected.is_empty();
+                    let follow = |label, support| {
+                        let command = Command::Support(support);
+                        tool(label, false, any.then_some(Message::Run(command))).into()
+                    };
+                    vec![
+                        place("Beam", StructureKind::Beam),
+                        place("Column", StructureKind::Column),
+                        place("Brace", StructureKind::Brace),
+                        place("Truss", StructureKind::Truss),
+                        place("Beam system", StructureKind::System),
+                        place("Footing", StructureKind::Footing),
+                        follow("Columns at grids", Support::ColumnsAtGrids),
+                        follow("Beams on grids", Support::BeamsOnGrids),
+                        follow("Wall footings", Support::WallFootings),
+                        follow("Rebar", Support::Rebar),
+                        follow("Connections", Support::Connections),
+                    ]
+                }
                 Tab::Rooms => vec![
                     tool(
                         "Room or area",
@@ -3153,12 +3372,8 @@ impl App {
                     .into(),
                 ],
             };
-            row(tools).spacing(4)
-        }))
-        .height(34)
-        .align_y(Center)
-        .padding(4)
-        .spacing(4);
+            row(tools).height(34).align_y(Center).padding(4).spacing(4)
+        });
         let ops = Op::ALL.map(|op| {
             let label = match op {
                 Op::MirrorPick => "Mirror",
@@ -3234,13 +3449,13 @@ impl App {
             )
             .spacing(16)
             .padding([4, 10]);
-        let page = column![
-            toolbar,
-            modify_bar,
-            rule::horizontal(1),
-            self.dock_area(),
-            status
-        ];
+        let page = column![toolbar]
+            // As tall while a sketch hides them, so that plans stay put.
+            .push(container(tab_bar).height(34))
+            .push(modify_bar)
+            .push(rule::horizontal(1))
+            .push(self.dock_area())
+            .push(status);
         let menu = self.menu.as_ref();
         let menu = menu.map(|m| menu::overlay(m.at, || self.menu_items(m), Message::CloseMenu));
         let filter = self.filter.as_ref();
@@ -3366,6 +3581,13 @@ impl App {
                     tool_options::stair_palette(&self.doc, category, &tool.settings, &self.texts)
                         .map(Message::StairOptions)
                 }
+                Some(Tool::Structure(tool)) => tool_options::structure_palette(
+                    &self.doc,
+                    tool.kind,
+                    &tool.settings,
+                    &self.texts,
+                )
+                .map(Message::StructureOptions),
                 Some(Tool::Component(tool)) => {
                     tool_options::component_palette(&self.doc, &tool.settings, &self.texts)
                         .map(Message::ComponentOptions)
@@ -3443,6 +3665,13 @@ fn model_in<'a>(
 ) -> &'a BuildingModel {
     let other = doc.moment_of(view).and_then(|m| moments.get(&m));
     other.unwrap_or(finished)
+}
+
+/// The level above another.
+fn next_level(doc: &Document, level: ElementId) -> Option<ElementId> {
+    let from = doc.elevation(level).ok()?;
+    let mut above = doc.levels().into_iter();
+    above.find(|l| doc.elevation(*l).is_ok_and(|e| e > from + 1.0))
 }
 
 /// Enclosed spaces on a level that no room has yet.
@@ -3714,7 +3943,7 @@ mod tests {
         let mut ui = Ui::new();
         ui.press(VIEW_3D, mouse::Button::Left);
         assert_eq!(ui.selected(), 1);
-        ui.press(Point::new(1100.0, 110.0), mouse::Button::Left);
+        ui.press(Point::new(1100.0, 145.0), mouse::Button::Left);
         assert_eq!(ui.selected(), 0);
     }
 
@@ -4193,7 +4422,7 @@ mod tests {
     /// Finds the height on screen where clicking picks an element, in the pane
     /// that plans and elevations share.
     fn height_of(ui: &mut Ui, id: ElementId) -> f32 {
-        (100..730)
+        (135..730)
             .step_by(3)
             .map(|y| y as f32)
             .find(|y| {
@@ -4710,6 +4939,90 @@ mod tests {
         let groups = ui.0.doc.color_groups(view, &ui.0.model);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].0, Some(Value::Text("Area".into())));
+    }
+
+    #[test]
+    fn a_frame_is_set_out_from_grids_and_drawn() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let p = paramaxis_core::Point2::new;
+        let grid = paramaxis_core::Line2::new;
+        ui.0.change("Grids", |t| {
+            for x in [0.0, 6000.0] {
+                t.create_grid(None, grid(p(x, -1000.0), p(x, 6000.0)))?;
+            }
+            for y in [0.0, 5000.0] {
+                t.create_grid(None, grid(p(-1000.0, y), p(7000.0, y)))?;
+            }
+            Ok(())
+        });
+        ui.act(|s| drop(s.click("STRUCTURE").unwrap()));
+        let grids: BTreeSet<_> = ui.0.doc.grids().into_iter().map(|(id, _)| id).collect();
+        ui.0.set_selection(grids);
+        ui.act(|s| drop(s.click("Columns at grids").unwrap()));
+        assert_eq!(ui.0.status(), "Added 4.");
+        ui.act(|s| drop(s.click("Beams on grids").unwrap()));
+        assert_eq!(ui.0.status(), "Added 4.");
+        let of = |ui: &Ui, category| -> Vec<ElementId> {
+            let types = ui.0.doc.types_in(category).into_iter();
+            types.flat_map(|t| ui.0.doc.instances_of(t)).collect()
+        };
+
+        // A bay is filled with one click, its beams turned by Space.
+        let view = *ui.0.plans.keys().next().unwrap();
+        ui.named(key::Named::Escape);
+        let middle = Point::new(700.0, 420.0);
+        ui.act(|s| drop(s.click("Beam system").unwrap()));
+        ui.enter("Distance", "600");
+        ui.click(middle);
+        let system = of(&ui, Category::BeamSystems)[0];
+        let count = |ui: &Ui, id| ui.0.doc.parameter(id, BuiltIn::Quantity).unwrap().value;
+        assert_eq!(count(&ui, system), Some(Value::Integer(8)));
+
+        // Beams are drawn between two clicks.
+        ui.type_keys("bm");
+        ui.click(Point::new(600.0, 200.0));
+        ui.click(Point::new(800.0, 200.0));
+        assert_eq!(
+            of(&ui, Category::StructuralFraming).len(),
+            5,
+            "{}",
+            ui.0.status()
+        );
+        ui.named(key::Named::Escape);
+
+        let frame = of(&ui, Category::StructuralFraming);
+        let frame = frame
+            .into_iter()
+            .chain(of(&ui, Category::StructuralColumns));
+        let frame: BTreeSet<_> = frame.collect();
+        ui.0.set_selection(frame);
+        ui.act(|s| drop(s.click("Connections").unwrap()));
+        assert_eq!(ui.0.status(), "Added 14.");
+        // Steel takes no bars, and says so.
+        ui.act(|s| drop(s.click("Rebar").unwrap()));
+        assert!(ui.0.status().contains("concrete"), "{}", ui.0.status());
+        assert!(ui.0.plans[&view].shows(system));
+    }
+
+    #[test]
+    fn walls_are_given_footings_and_bars() {
+        let (mut ui, _) = room();
+        ui.act(|s| drop(s.click("STRUCTURE").unwrap()));
+        let walls: BTreeSet<_> = ui.0.model.walls().keys().copied().collect();
+        ui.0.set_selection(walls.clone());
+        ui.act(|s| drop(s.click("Wall footings").unwrap()));
+        assert_eq!(ui.0.status(), "Added 4.");
+        ui.act(|s| drop(s.click("Wall footings").unwrap()));
+        assert!(
+            ui.0.status().contains("has one already"),
+            "{}",
+            ui.0.status()
+        );
+        ui.act(|s| drop(s.click("Rebar").unwrap()));
+        assert_eq!(ui.0.status(), "Added 4.");
+        assert_eq!(ui.0.model.components().len(), 8);
+        ui.0.run(Command::Delete);
+        assert!(ui.0.model.components().is_empty());
     }
 
     #[test]

@@ -31,25 +31,31 @@ impl StairSettings {
 
     /// What the top follows, and how high it is.
     fn top(&self, doc: &Document, level: ElementId) -> (TopConstraint, f64) {
-        let here = doc.elevation(level).unwrap_or_default();
-        let levels = doc.levels().into_iter();
-        let heights = levels.filter_map(|l| Some((l, doc.elevation(l).ok()? - here)));
-        let next = heights
-            .filter(|(_, up)| *up > 1.0)
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        match next.filter(|_| self.to_next_level) {
-            Some((level, up)) => (TopConstraint::Level { level, offset: 0.0 }, up),
-            None => (
-                TopConstraint::Unconnected {
-                    height: self.height,
-                },
-                self.height,
-            ),
-        }
+        top_of(doc, level, self.to_next_level, self.height)
     }
 }
 
-fn find_snap(
+/// What something on a level goes up to, and how high that is: the next level
+/// if that is wanted and there is one, or else a height.
+pub(crate) fn top_of(
+    doc: &Document,
+    level: ElementId,
+    to_next_level: bool,
+    height: f64,
+) -> (TopConstraint, f64) {
+    let here = doc.elevation(level).unwrap_or_default();
+    let levels = doc.levels().into_iter();
+    let heights = levels.filter_map(|l| Some((l, doc.elevation(l).ok()? - here)));
+    let next = heights
+        .filter(|(_, up)| *up > 1.0)
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    match next.filter(|_| to_next_level) {
+        Some((level, up)) => (TopConstraint::Level { level, offset: 0.0 }, up),
+        None => (TopConstraint::Unconnected { height }, height),
+    }
+}
+
+pub(crate) fn find_snap(
     doc: &Document,
     level: ElementId,
     walls: &[PlanWall],

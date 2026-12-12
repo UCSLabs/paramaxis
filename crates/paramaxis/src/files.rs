@@ -24,7 +24,7 @@ pub enum Message {
     SaveAs,
     Close,
     /// A file was read. `None` if the user changed their mind.
-    Loaded(Result<Option<Opened>, String>),
+    Loaded(Result<Option<Box<Opened>>, String>),
     /// Where to save was chosen, or not.
     Chosen(Option<PathBuf>),
     Answered(Answer),
@@ -212,7 +212,8 @@ impl App {
             Message::Loaded(result) => {
                 self.files.busy = false;
                 match result {
-                    Ok(Some(Opened { path, doc, notes })) => {
+                    Ok(Some(opened)) => {
+                        let Opened { path, doc, notes } = *opened;
                         let mut files = Files::new(&doc);
                         match &notes {
                             None => {
@@ -356,7 +357,10 @@ fn with_extension(path: &Path) -> PathBuf {
 
 /// Opens a file away from the interface thread.
 pub fn read(path: PathBuf) -> Task<Message> {
-    Task::perform(async move { load(path).map(Some) }, Message::Loaded)
+    Task::perform(
+        async move { load(path).map(|o| Some(Box::new(o))) },
+        Message::Loaded,
+    )
 }
 
 fn load(path: PathBuf) -> Result<Opened, String> {
@@ -478,7 +482,7 @@ mod tests {
         assert_eq!(opened.path, path);
         assert!(opened.doc.same_contents(&app.doc));
         let mut other = App::new(None, false);
-        send(&mut other, Message::Loaded(Ok(Some(opened))));
+        send(&mut other, Message::Loaded(Ok(Some(Box::new(opened)))));
         assert_eq!(other.title(), "House - Paramaxis");
         assert_eq!(other.model.walls().len(), 512);
     }
@@ -543,7 +547,7 @@ mod tests {
         fs::write(&path, text).unwrap();
         let mut other = App::new(None, false);
         let opened = load(path.clone()).unwrap();
-        send(&mut other, Message::Loaded(Ok(Some(opened))));
+        send(&mut other, Message::Loaded(Ok(Some(Box::new(opened)))));
         assert_eq!(other.model.walls().len(), 512);
         assert_eq!(other.title(), "Office* - Paramaxis");
         assert!(

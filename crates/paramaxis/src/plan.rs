@@ -1140,6 +1140,19 @@ impl canvas::Program<Message> for Canvas<'_> {
                     draw_snap(&mut overlay, snap, view.to_screen(snap.point, size));
                 }
             }
+            Some(Tool::Structure(tool)) => {
+                if let Some(shape) = tool.preview() {
+                    draw_parts(&mut overlay, shape, view);
+                }
+                if let Some((at, shown)) = tool.readout() {
+                    let at = view.to_screen(*at, size);
+                    let at = Point::new(at.x, at.y - 22.0);
+                    label(&mut overlay, shown.clone(), at, ACCENT);
+                }
+                if let Some(snap) = tool.snap() {
+                    draw_snap(&mut overlay, snap, view.to_screen(snap.point, size));
+                }
+            }
             Some(Tool::Railing(tool)) => {
                 for line in tool.preview() {
                     overlay.stroke(&path_of(line, view, size), stroke(ACCENT, 2.5));
@@ -1398,7 +1411,7 @@ fn draw_parts(frame: &mut Frame, shape: &ComponentShape, view: Transform) {
 /// What fills things in a plan that are not seen through.
 fn solid_fill(category: Category) -> Option<Color> {
     match category {
-        Category::Columns => Some(CUT_FILL),
+        Category::Columns | Category::StructuralColumns => Some(CUT_FILL),
         Category::Shafts => None,
         _ if category.is_slab() => None,
         _ => Some(SHEET),

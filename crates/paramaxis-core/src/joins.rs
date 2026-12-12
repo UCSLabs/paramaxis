@@ -767,6 +767,8 @@ pub struct BuildingModel {
     rooms: BTreeMap<ElementId, RoomShape>,
     shafts: BTreeMap<ElementId, ShaftShape>,
     components: BTreeMap<ElementId, ComponentShape>,
+    /// What each footing, bar and plate that depends on something depends on.
+    supports: BTreeMap<ElementId, ElementId>,
     moment: Option<crate::Moment>,
     era: crate::phase::Era,
 }
@@ -838,6 +840,16 @@ impl BuildingModel {
     /// Whether an element is there at all, in this phase and these options.
     pub fn includes(&self, doc: &Document, id: ElementId) -> bool {
         self.era.includes(doc, id)
+    }
+
+    /// The same for one that is already to hand.
+    pub(crate) fn includes_instance(
+        &self,
+        doc: &Document,
+        id: ElementId,
+        instance: &crate::model::Instance,
+    ) -> bool {
+        self.era.includes_instance(doc, id, instance)
     }
 
     pub fn walls(&self) -> &BTreeMap<ElementId, WallShape> {
@@ -1188,14 +1200,37 @@ impl BuildingModel {
                     openings.filter(|(_, (host, o))| o.has_parts && touched.contains(host));
                 let hosted = hosted.map(|(id, _)| *id);
                 let walls = touched.iter().copied();
-                ids.iter().copied().chain(hosted).chain(walls).collect()
+                let mut all: BTreeSet<_> = ids.iter().copied().chain(hosted).chain(walls).collect();
+                for id in ids {
+                    let structural = doc.structural(*id).ok();
+                    match structural.and_then(|s| s.host()) {
+                        Some(host) => self.supports.insert(*id, host),
+                        None => self.supports.remove(id),
+                    };
+                }
+                if !self.supports.is_empty() {
+                    loop {
+                        let resting = self.supports.iter();
+                        let resting =
+                            resting.filter(|(id, h)| all.contains(h) && !all.contains(id));
+                        let more: Vec<_> = resting.map(|(id, _)| *id).collect();
+                        if more.is_empty() {
+                            break;
+                        }
+                        all.extend(more);
+                    }
+                }
+                all.into_iter().collect()
             }
             None => {
+                self.supports = doc.supported().collect();
                 let placed = doc.instances().filter(|(_, i)| {
-                    use crate::model::Shape::{Component, Opening, Railing, Stair, Wall};
+                    use crate::model::Shape::{
+                        Component, Opening, Railing, Stair, Structural, Wall,
+                    };
                     matches!(
                         i.shape,
-                        Component(_) | Opening(_) | Railing(_) | Stair(_) | Wall(_)
+                        Component(_) | Opening(_) | Railing(_) | Stair(_) | Structural(_) | Wall(_)
                     )
                 });
                 let placed = placed.map(|(id, _)| id);

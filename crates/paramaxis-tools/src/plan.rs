@@ -192,9 +192,14 @@ pub fn components_on(
         }
     });
     // Doors and windows are drawn with their walls.
-    Ok(shown
-        .filter(|c| !c.category.is_hosted() && !c.loops.is_empty())
-        .collect())
+    let shown = shown.filter(|c| !c.category.is_hosted() && !c.loops.is_empty());
+    let mut shown: Vec<_> = shown.collect();
+    // What is higher up covers what is lower, as a column does its footing.
+    shown.sort_by(|a, b| {
+        let top = |c: &PlanSlab| model.components()[&c.id].extent().1;
+        top(a).total_cmp(&top(b))
+    });
+    Ok(shown)
 }
 
 /// Whether something in a plan is solid, and not just seen by its edges.
@@ -243,6 +248,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
 /// the pointer.
 pub(crate) fn guides(doc: &Document, level: Option<ElementId>, pointer: Pointer) -> Vec<Line2> {
     let mut lines: Vec<_> = doc.grids().into_iter().map(|(_, line)| line).collect();
+    lines.extend(level.map(|l| doc.beam_lines(l)).unwrap_or_default());
     for drawing in level.map(|l| doc.drawings_on(l)).unwrap_or_default() {
         lines.extend(drawing.lines_near(pointer.at, pointer.reach));
     }

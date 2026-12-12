@@ -163,7 +163,7 @@ impl Document {
 
     /// Every sheet, in order of their numbers.
     pub fn sheets(&self) -> Vec<ElementId> {
-        let sheets = self.iter().filter_map(|(id, r)| match r {
+        let sheets = self.others().filter_map(|(id, r)| match r {
             Record::Sheet(sheet) => Some((id, &sheet.number)),
             _ => None,
         });
@@ -182,7 +182,7 @@ impl Document {
     }
 
     pub fn project(&self) -> ProjectInfo {
-        let mut records = self.iter();
+        let mut records = self.others();
         let found = records.find_map(|(_, r)| match r {
             Record::Project(project) => Some(project.clone()),
             _ => None,
@@ -228,7 +228,7 @@ impl Transaction<'_> {
 
     pub fn set_project(&mut self, project: ProjectInfo) -> Result<()> {
         let id = {
-            let mut records = self.iter();
+            let mut records = self.others();
             records.find_map(|(id, r)| matches!(r, Record::Project(_)).then_some(id))
         };
         match id {

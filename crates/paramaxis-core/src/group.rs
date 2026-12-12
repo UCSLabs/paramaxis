@@ -54,7 +54,7 @@ impl Assembly {
 
 impl Document {
     pub fn groups(&self) -> impl Iterator<Item = (ElementId, &Group)> {
-        self.iter().filter_map(|(id, r)| match r {
+        self.others().filter_map(|(id, r)| match r {
             Record::Group(group) => Some((id, group)),
             _ => None,
         })
@@ -70,7 +70,7 @@ impl Document {
     /// What groups there are copies of.
     pub fn group_kinds(&self) -> Vec<ElementId> {
         let kinds = self
-            .iter()
+            .others()
             .filter(|(_, r)| matches!(r, Record::GroupKind(_)));
         kinds.map(|(id, _)| id).collect()
     }
@@ -92,7 +92,7 @@ impl Document {
     /// Elements numbered from `first` on that a group could take in and none has.
     pub fn loose_since(&self, first: u64) -> Vec<ElementId> {
         let new = self.instances().filter(|(id, i)| {
-            let alone = !matches!(i.shape, Shape::Opening(_));
+            let alone = self.support_of(*id).is_none();
             id.number() >= first && alone && is_phased(&i.shape)
         });
         new.map(|(id, _)| id)
@@ -102,7 +102,7 @@ impl Document {
 
     pub fn assemblies(&self) -> Vec<ElementId> {
         let all = self
-            .iter()
+            .others()
             .filter(|(_, r)| matches!(r, Record::Assembly(_)));
         all.map(|(id, _)| id).collect()
     }
@@ -131,20 +131,36 @@ impl Document {
                     "element {id} cannot be collected with others"
                 )));
             }
-            if let Shape::Opening(o) = shape
-                && !ids.contains(&o.host)
+            if self
+                .support_of(*id)
+                .is_some_and(|host| !ids.contains(&host))
             {
-                return Err(Error::InvalidValue(
-                    "a door or window can only be collected with its wall".into(),
-                ));
+                let what = match shape {
+                    Shape::Opening(_) => "a door or window can only be collected with its wall",
+                    _ => {
+                        "bars, plates and wall footings can only be collected with what they belong to"
+                    }
+                };
+                return Err(Error::InvalidValue(what.into()));
             }
         }
         if ids.is_empty() {
             return Err(Error::InvalidValue("there is nothing to collect".into()));
         }
+        let mut all = ids.clone();
         let hosted = self.openings().filter(|(_, o)| ids.contains(&o.host));
-        let hosted: Vec<_> = hosted.map(|(id, _)| id).collect();
-        Ok(ids.iter().copied().chain(hosted).collect())
+        all.extend(hosted.map(|(id, _)| id));
+        loop {
+            let more: Vec<_> = self
+                .supported()
+                .filter(|(id, host)| all.contains(host) && !all.contains(id))
+                .map(|(id, _)| id)
+                .collect();
+            if more.is_empty() {
+                return Ok(all);
+            }
+            all.extend(more);
+        }
     }
 
     /// Checks that members exist and that no other collection has them.
@@ -153,7 +169,7 @@ impl Document {
             self.instance(*member)?;
         }
         let in_group = matches!(self.record(id), Ok(Record::Group(_)));
-        let clash = self.iter().any(|(other, r)| match r {
+        let clash = self.others().any(|(other, r)| match r {
             Record::Group(g) => in_group && other != id && !g.members.is_disjoint(members),
             Record::Assembly(a) => !in_group && other != id && !a.members.is_disjoint(members),
             _ => false,
@@ -221,7 +237,10 @@ impl Transaction<'_> {
     /// Copies what is in a group to where another copy of it is.
     fn copy_members(&mut self, from: ElementId, to: &Group) -> Result<BTreeSet<ElementId>> {
         let source = self.group(from)?.clone();
-        let hosted = |id: &ElementId| self.host_of(*id).is_ok_and(|h| source.members.contains(&h));
+        let hosted = |id: &ElementId| {
+            self.support_of(*id)
+                .is_some_and(|h| source.members.contains(&h))
+        };
         let alone: BTreeSet<_> = source
             .members
             .iter()
@@ -260,6 +279,13 @@ impl Transaction<'_> {
             Shape::Slab(s) => (&mut s.level, None),
             Shape::Railing(r) => (&mut r.level, None),
             Shape::Room(r) => (&mut r.level, None),
+            Shape::Structural(crate::structure::Structural::Post(p)) => {
+                (&mut p.level, Some(&mut p.top))
+            }
+            Shape::Structural(s) => match s.level_mut() {
+                Some(level) => (level, None),
+                None => return Ok(()),
+            },
             _ => return Ok(()),
         };
         *base = shifted(*base).ok_or(Error::InvalidValue(
@@ -367,7 +393,14 @@ impl Transaction<'_> {
     pub(crate) fn carry_groups(&mut self, ids: &BTreeSet<ElementId>, transform: &Transform) {
         let alone = |m: &ElementId| {
             // Doors go with their walls without being asked to.
-            ids.contains(m) || self.host_of(*m).is_ok_and(|h| ids.contains(&h))
+            let mut at = Some(*m);
+            while let Some(id) = at {
+                if ids.contains(&id) {
+                    return true;
+                }
+                at = self.support_of(id);
+            }
+            false
         };
         let moved = self.groups().filter(|(_, g)| g.members.iter().all(alone));
         let moved: Vec<_> = moved.map(|(id, g)| (id, g.clone())).collect();

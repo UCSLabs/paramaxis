@@ -165,6 +165,26 @@ fn everything() -> (Project, ElementId) {
                 name: "A building".into(),
                 ..Default::default()
             })?;
+            let of = |t: &Transaction<'_>, category, i: usize| t.types_in(category)[i];
+            let up = TopConstraint::Unconnected { height: 2000.0 };
+            let place = corner(20_000.0, 0.1 + 0.2);
+            let post = of(t, Category::StructuralColumns, 3);
+            let post = t.create_post(post, l1, up, place, 0.1)?;
+            t.create_rebar(of(t, Category::Rebar, 0), post, 200.0, 40.0)?;
+            t.create_connection(of(t, Category::Connections, 2), post, 0)?;
+            t.create_pad(of(t, Category::Foundations, 0), l1, place)?;
+            t.create_strip(of(t, Category::Foundations, 1), wall)?;
+            let framing = of(t, Category::StructuralFraming, 0);
+            let bay = [(0.0, 0.0), (4000.0, 0.0), (4000.0, 3000.0), (0.0, 3000.0)];
+            for i in 0..4 {
+                let ((a, b), (c, d)) = (bay[i], bay[(i + 1) % 4]);
+                let side = line(a + 30_000.0, b, c + 30_000.0, d);
+                t.create_beam(framing, l1, side, [0.0, 10.0])?;
+            }
+            let inside = corner(32_000.0, 1000.0);
+            t.create_beam_system(of(t, Category::BeamSystems, 0), l1, inside, 0.5, 400.0)?;
+            let along = line(40_000.0, 0.0, 50_000.0, 0.0);
+            t.create_truss(of(t, Category::Trusses, 0), l1, along)?;
             let sets = t.create_option_set("Desk")?;
             let other = t.create_option(sets)?;
             t.assign_option(&[stool].into(), Some(other))?;
@@ -494,12 +514,19 @@ fn files_saved_by_format_17_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_18_still_open() {
+    let doc = Document::from_file(include_str!("data/format-18.paramaxis")).unwrap();
+    assert!(!doc.types_in(Category::StructuralFraming).is_empty());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_18_still_open() {
-    assert_eq!(FORMAT_VERSION, 18);
-    let text = include_str!("data/format-18.paramaxis");
+fn files_saved_by_format_19_still_open() {
+    assert_eq!(FORMAT_VERSION, 19);
+    let text = include_str!("data/format-19.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -24,9 +24,9 @@ use crate::{
 /// shafts and ceiling plans, 10 curved walls and edges, 11 area plans and
 /// colour fills, 12 dimensions, tags and text, 13 view templates and
 /// filters, 14 sheets, 15 families made of parts, 16 stairs, railings and
-/// curtain walls, 17 imported drawings, and 18 phases, design
-/// options, groups and assemblies. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 18;
+/// curtain walls, 17 imported drawings, 18 phases, design
+/// options, groups and assemblies, and 19 structure. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 19;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -90,6 +90,7 @@ impl Document {
         let count = opened.records.len();
         let mut formulas = vec![];
         doc.records = BTreeMap::new();
+        doc.others = BTreeSet::new();
         for (id, mut record) in opened.records {
             let formula = match &mut record {
                 Record::Parameter(p) => p.formula.take(),
@@ -97,7 +98,7 @@ impl Document {
                 _ => None,
             };
             formulas.extend(formula.map(|f| (id, f.text)));
-            doc.records.insert(id, Arc::new(record));
+            doc.put(id, Arc::new(record));
         }
         let highest = doc.records.keys().last().map_or(0, |id| id.0);
         if doc.records.len() != count || opened.next_id <= highest {
@@ -170,6 +171,13 @@ impl Document {
             Category::Stairs,
             Category::Ramps,
             Category::Railings,
+            Category::StructuralFraming,
+            Category::StructuralColumns,
+            Category::BeamSystems,
+            Category::Trusses,
+            Category::Foundations,
+            Category::Rebar,
+            Category::Connections,
         ] {
             if self.types_of(only(category)?).is_empty() {
                 return bad("its built-in types are missing");
@@ -219,6 +227,14 @@ impl Document {
                         && (family.category == Category::Walls || family.category.is_slab());
                     t.stair.map_or(Ok(()), |s| s.check())?;
                     t.curtain.map_or(Ok(()), |c| c.check())?;
+                    t.structural.map_or(Ok(()), |s| s.check())?;
+                    let structural = crate::structure::usual_types();
+                    let structural = structural.iter().any(|(c, ..)| *c == family.category);
+                    if t.structural.is_some() != structural
+                        || !t.structural.is_none_or(|s| s.suits(family.category))
+                    {
+                        return bad(format!("type {:?} has the wrong contents", t.name));
+                    }
                     let climbs = matches!(family.category, Category::Stairs | Category::Ramps);
                     if t.stair.is_some() != climbs
                         || t.curtain.is_some() && family.category != Category::Walls
@@ -355,6 +371,11 @@ impl Document {
                             }
                             stair.runs.iter().try_for_each(|r| check_straight(*r))?;
                             kind.stair.is_some()
+                        }
+                        Shape::Structural(structural) => {
+                            self.check_structural_record(structural)?;
+                            let category = self.category(i.type_id)?;
+                            kind.structural.is_some() && structural.belongs_in(category)
                         }
                         Shape::Railing(railing) => {
                             self.level(railing.level)?;
