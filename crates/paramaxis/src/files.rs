@@ -89,6 +89,15 @@ impl Files {
         name.unwrap_or("Untitled".into())
     }
 
+    /// For something that has not been saved as itself yet.
+    pub fn unsaved(doc: &Document, title: String) -> Self {
+        Self {
+            title: Some(title),
+            saved: u64::MAX,
+            ..Self::new(doc)
+        }
+    }
+
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }

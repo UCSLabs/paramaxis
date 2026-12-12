@@ -68,6 +68,8 @@ pub struct Document {
     pub(crate) level_type: ElementId,
     pub(crate) working: Working,
     pub(crate) sharing: Option<crate::Sharing>,
+    /// Worksets that are left out of everything while working.
+    pub(crate) closed: BTreeSet<ElementId>,
     /// What has been read from linked files, by where they are.
     pub(crate) linked: BTreeMap<String, Arc<crate::Linked>>,
 }
@@ -106,6 +108,7 @@ impl Document {
             level_type: ElementId(0),
             working: Working::default(),
             sharing: None,
+            closed: BTreeSet::new(),
             linked: BTreeMap::new(),
         };
         doc.add_missing_styles();
@@ -496,7 +499,9 @@ impl Document {
         let mut changed: BTreeSet<_> = ids.filter(differs).copied().collect();
         changed.append(&mut self.changed);
         let (working, linked) = (self.working, std::mem::take(&mut self.linked));
+        let closed = std::mem::take(&mut self.closed);
         *self = other;
+        self.closed = closed;
         (self.changed, self.working, self.linked) = (changed, working, linked);
     }
 

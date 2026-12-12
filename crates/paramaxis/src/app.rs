@@ -2987,7 +2987,13 @@ impl App {
         let option = option.unwrap_or("Main Model");
         let workset = self.doc.working_workset();
         match workset.and_then(|w| self.doc.name(w).ok()) {
-            Some(workset) => format!("{option} · {workset}"),
+            Some(workset) => {
+                let all = self.doc.worksets().into_iter();
+                match all.filter(|w| self.doc.is_closed(*w)).count() {
+                    0 => format!("{option} · {workset}"),
+                    n => format!("{option} · {workset} · {n} closed"),
+                }
+            }
             None => option.into(),
         }
     }

@@ -28,8 +28,9 @@ use crate::{
 /// options, groups and assemblies, 19 structure, 20 building services, 21
 /// sites and worksharing, 22 masses and dug ground, 23
 /// loads on the structure, 24 linked projects, 25
-/// pins, 26 calculated columns and highlights, and 27 drafting. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 27;
+/// pins, 26 calculated columns and highlights, 27 drafting, and 28 borrowed
+/// elements. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 28;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

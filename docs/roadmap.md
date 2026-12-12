@@ -46,14 +46,9 @@ tested and committed before the next begins. Section numbers refer to the spec.
 35. Array, scale, pin and split with a gap (10.6)
 36. Schedules: calculated and combined columns, highlighting and export
 37. Annotation: angles, radii, spot heights, detail lines and hatched regions
+38. Worksharing: closing worksets, borrowing elements and backups (9.10)
 
-## Next
-
-The slices above cover a working part of each section. These fill the larger gaps.
-
-38. Worksharing: hiding worksets, borrowing elements and backups (9.10)
-
-Cloud features are excluded, as in the spec (21).
+Cloud features are excluded, as in the spec (21). What follows is what is still missing.
 
 ## Known gaps in finished slices
 
@@ -195,9 +190,11 @@ Cloud features are excluded, as in the spec (21).
   only, and do not follow the building when it changes.
 - Worksharing needs a folder that everyone can reach; there is no server. Both people's
   changes to one element are not merged: the central version stays, and the notice only
-  counts what was dropped. Synchronising clears the undo history. Worksets cannot be
-  hidden, greyed or renamed in the app, there is no borrowing of single elements, and no
-  backups to restore. It has been tested with two copies on one computer, not over a network.
+  counts what was dropped. Synchronising clears the undo history. Closing a
+  workset leaves it out everywhere, exports included, until it is opened or the project is
+  opened again; it cannot be greyed or hidden in one view, or renamed in the app. Elements
+  are borrowed by asking, not by editing them. A backup opens as a project of its own, and
+  cannot replace the central file. It has been tested with two copies on one computer, not over a network.
 - Linked projects show as one faint element, without curtain walls, rooms or links of
   their own, and whole: their contents cannot be picked, hidden, tagged, snapped to or
   scheduled one by one. They follow the finished building, with no choice of phase or

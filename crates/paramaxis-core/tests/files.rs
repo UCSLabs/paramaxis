@@ -348,7 +348,9 @@ fn everything() -> (Project, ElementId) {
         })
         .unwrap();
     p.doc.share().unwrap();
-    p.doc = p.doc.make_local("Ann", "central.paramaxis").unwrap();
+    let mut ann = p.doc.make_local("Ann", "central.paramaxis").unwrap();
+    ann.borrow_elements(&mut p.doc, &[wall].into()).unwrap();
+    p.doc = ann;
     (p, wall)
 }
 
@@ -649,12 +651,19 @@ fn files_saved_by_format_26_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_27_still_open() {
+    let doc = Document::from_file(include_str!("data/format-27.paramaxis")).unwrap();
+    assert!(doc.user().is_some());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_27_still_open() {
-    assert_eq!(FORMAT_VERSION, 27);
-    let text = include_str!("data/format-27.paramaxis");
+fn files_saved_by_format_28_still_open() {
+    assert_eq!(FORMAT_VERSION, 28);
+    let text = include_str!("data/format-28.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

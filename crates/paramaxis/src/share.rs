@@ -52,6 +52,43 @@ impl Drop for Lock {
     }
 }
 
+/// How many earlier versions of a central file are kept.
+const BACKUPS: usize = 20;
+
+fn backup_folder(central: &Path) -> PathBuf {
+    let stem = central.file_stem().unwrap_or_default().to_string_lossy();
+    central.with_file_name(format!("{stem} backups"))
+}
+
+/// Every backup of a central file, the latest first.
+fn backups_of(central: &Path) -> Vec<PathBuf> {
+    let files = fs::read_dir(backup_folder(central)).into_iter().flatten();
+    let files = files.filter_map(|f| Some(f.ok()?.path()));
+    let mut files: Vec<_> = files
+        .filter(|p| p.extension().is_some_and(|e| e == "paramaxis"))
+        .collect();
+    files.sort();
+    files.reverse();
+    files
+}
+
+/// Keeps a copy of the central file as it is, and lets go of the oldest.
+fn back_up(central: &Path) -> Result<(), String> {
+    let folder = backup_folder(central);
+    let wrong = |e: std::io::Error| format!("{}: {e}", folder.display());
+    fs::create_dir_all(&folder).map_err(wrong)?;
+    let when = timestamp(SystemTime::now()).replace(':', "-");
+    // Always with a number, so that they sort by age.
+    let name = |n: u32| format!("{when} {n:02}.paramaxis");
+    let free = (1..).map(|n| folder.join(name(n))).find(|p| !p.exists());
+    fs::copy(central, free.unwrap_or_default()).map_err(wrong)?;
+    for old in backups_of(central).into_iter().skip(BACKUPS) {
+        // One too many is no reason to stop.
+        let _ = fs::remove_file(old);
+    }
+    Ok(())
+}
+
 /// The folder and name of somebody's own copy.
 fn copy_of(central: &Path, user: &str) -> PathBuf {
     let safe = |c: char| match c.is_alphanumeric() || "-_. ".contains(c) {
@@ -227,6 +264,8 @@ impl App {
             Message::Synchronise => {
                 let (when, comment) = (timestamp(SystemTime::now()), self.review.comment.clone());
                 let done = self.with_central(|app, central| {
+                    let local = app.doc.sharing().and_then(|s| s.local.as_ref());
+                    back_up(Path::new(local.map_or("", |l| l.central.as_str())))?;
                     let both = app.doc.synchronise(central, &when, comment.trim());
                     let (central, copy, merge) = both.map_err(|e| e.to_string())?;
                     Ok((Some(central), copy, merge))
@@ -235,6 +274,47 @@ impl App {
                     self.review.comment.clear();
                 }
                 self.tell(done.map(|merge| format!("Synchronised: {}.", outcome(&merge))));
+            }
+            Message::Borrow => {
+                let ids = self.view.selected.as_ref().clone();
+                let count = ids.len();
+                let done = self.with_central(|app, central| {
+                    let mut doc = app.doc.clone();
+                    doc.borrow_elements(central, &ids)
+                        .map_err(|e| e.to_string())?;
+                    Ok((Some(central.clone()), doc, ()))
+                });
+                self.tell(done.map(|()| format!("Borrowed {count} until you next synchronise.")));
+            }
+            Message::CloseWorkset(workset, closed) => {
+                self.doc.close_workset(workset, closed);
+                self.model_changed();
+            }
+            Message::ListBackups => {
+                let local = self.doc.sharing().and_then(|s| s.local.as_ref());
+                let central = local.map(|l| PathBuf::from(&l.central));
+                let central = central.or_else(|| self.files.path().map(Path::to_path_buf));
+                self.review.backups = central.map(|c| backups_of(&c)).unwrap_or_default();
+                self.review.page = Some(Page::Backups);
+            }
+            Message::OpenBackup(path) => {
+                if self.files.is_modified(&self.doc) {
+                    self.tell(Err("save your own work first".into()));
+                    return Task::none();
+                }
+                let opened = files::read_project(&path)
+                    .and_then(|doc| doc.unshared().map_err(|e| e.to_string()));
+                match opened {
+                    Ok(doc) => {
+                        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+                        let files = files::Files::unsaved(&doc, format!("Backup {name}"));
+                        self.replace_document(doc, files);
+                        self.reload_links();
+                        self.notice =
+                            Some("This is a project of its own now. Save it to keep it.".into());
+                    }
+                    Err(problem) => self.tell(Err(problem)),
+                }
             }
             Message::Reload => {
                 let done = self.with_central(|app, central| {
@@ -258,7 +338,7 @@ impl App {
             Page::Links => {}
             // What was found may not be there any more.
             Page::Clashes => self.review.clashes = None,
-            Page::Panels | Page::Worksets | Page::Bearings => {}
+            Page::Panels | Page::Worksets | Page::Bearings | Page::Backups => {}
         }
         self.review.page = Some(page);
     }
@@ -569,6 +649,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use paramaxis_core::{BuildingModel, Line2, WallExtent, WallPlacement};
 
@@ -661,7 +743,8 @@ mod tests {
         assert!(send(&mut bob, Message::Claim(workset, true)).contains("yours alone"));
         assert!(send(&mut ann, Message::Claim(workset, true)).contains("Bob"));
         let files: Vec<_> = fs::read_dir(&folder.0).unwrap().collect();
-        assert_eq!(files.len(), 3, "no locks are left");
+        // The three projects, and the backups.
+        assert_eq!(files.len(), 4, "no locks are left");
     }
 
     #[test]
@@ -721,6 +804,51 @@ mod tests {
         file(&mut app, opened);
         assert!(app.notice.clone().unwrap().contains("Links not loaded"));
         assert!(app.model.components().is_empty());
+    }
+
+    #[test]
+    fn things_are_borrowed_closed_and_brought_back() {
+        let (_folder, central, mut ann, mut bob) = start("extras");
+        wall(&mut ann, 0.0);
+        send(&mut ann, Message::Synchronise);
+        send(&mut bob, Message::Synchronise);
+        assert_eq!(bob.model.walls().len(), 1);
+        let shared: BTreeSet<_> = bob.model.walls().keys().copied().collect();
+        ann.set_selection(shared.clone());
+        assert!(send(&mut ann, Message::Borrow).contains("Borrowed 1"));
+        bob.set_selection(shared.clone());
+        assert!(send(&mut bob, Message::Borrow).contains("Ann"));
+        // Told on reloading, and let go when Ann synchronises.
+        send(&mut bob, Message::Reload);
+        bob.change("Delete", |t| t.delete(*shared.first().unwrap()));
+        assert!(bob.notice.clone().unwrap().contains("Ann has borrowed"));
+        send(&mut ann, Message::Synchronise);
+        send(&mut bob, Message::Reload);
+        bob.notice = None;
+        bob.change("Delete", |t| t.delete(*shared.first().unwrap()));
+        assert_eq!(bob.notice, None);
+        send(&mut bob, Message::Synchronise);
+
+        let workset = ann.doc.worksets()[1];
+        send(&mut ann, Message::CloseWorkset(workset, true));
+        assert!(ann.model.walls().is_empty());
+        send(&mut ann, Message::CloseWorkset(workset, false));
+        assert_eq!(ann.model.walls().len(), 1);
+
+        // Bob deleted the wall, but a backup still has it.
+        let count = backups_of(&central).len();
+        assert_eq!(count, 4);
+        send(&mut ann, Message::ListBackups);
+        let latest = ann.review.backups[0].clone();
+        assert!(send(&mut ann, Message::OpenBackup(latest)).contains("of its own"));
+        assert_eq!(ann.model.walls().len(), 1);
+        assert!(ann.doc.sharing().is_none() && ann.doc.worksets().is_empty());
+        assert!(ann.files.is_modified(&ann.doc) && ann.files.path().is_none());
+        assert!(Document::from_file(&ann.doc.to_file()).is_ok());
+        for _ in 0..BACKUPS {
+            back_up(&central).unwrap();
+        }
+        assert_eq!(backups_of(&central).len(), BACKUPS);
     }
 
     #[test]

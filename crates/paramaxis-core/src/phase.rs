@@ -147,6 +147,7 @@ pub(crate) struct Era {
     /// Options that stand in for their sets.
     options: std::collections::BTreeSet<ElementId>,
     hides_masses: bool,
+    closed: std::collections::BTreeSet<ElementId>,
 }
 
 impl Era {
@@ -167,6 +168,7 @@ impl Era {
             orders,
             options: doc.standing_options(),
             hides_masses: doc.working.hides_masses,
+            closed: doc.closed.clone(),
         }
     }
 
@@ -207,6 +209,9 @@ impl Era {
 
     pub fn includes_instance(&self, doc: &Document, id: ElementId, i: &Instance) -> bool {
         if self.hides_masses && matches!(i.shape, Shape::Site(crate::site::Site::Mass(_))) {
+            return false;
+        }
+        if !self.closed.is_empty() && i.workset.is_some_and(|w| self.closed.contains(&w)) {
             return false;
         }
         // Nearly everything is new and in the main model, which is soon seen.

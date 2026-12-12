@@ -325,3 +325,35 @@ fn everyone_ends_up_with_the_same_project() {
         assert!(team.ann.same_contents(&team.central), "seed {seed}");
     }
 }
+
+#[test]
+fn borrowed_elements_are_refused_to_others_until_returned() {
+    let mut team = team();
+    let only = BTreeSet::from([team.wall]);
+    team.ann.borrow_elements(&mut team.central, &only).unwrap();
+    assert_eq!(team.central.borrower(team.wall), Some("Ann"));
+    // Bob has not heard, so his change is refused when it gets there.
+    comment(&mut team.bob, team.wall, "Bob's").unwrap();
+    assert_eq!(team.sync("Bob").refused, vec![team.wall]);
+    assert!(comment(&mut team.bob, team.wall, "Bob's").is_err());
+    comment(&mut team.ann, team.wall, "Ann's").unwrap();
+    assert_eq!(team.sync("Ann").sent, 1);
+    assert_eq!(team.central.borrower(team.wall), None);
+    // What has changed since cannot be borrowed until it is reloaded.
+    let stale = team.bob.borrow_elements(&mut team.central, &only);
+    assert!(stale.unwrap_err().to_string().contains("reload"), "stale");
+    team.sync("Bob");
+    team.bob.borrow_elements(&mut team.central, &only).unwrap();
+}
+
+#[test]
+fn closed_worksets_are_left_out() {
+    let mut team = team();
+    let workset = team.ann.workset_of(team.wall).unwrap();
+    team.ann.close_workset(workset, true);
+    assert!(walls(&team.ann).is_empty());
+    assert!(Document::from_file(&team.ann.to_file()).is_ok_and(|d| !d.is_closed(workset)));
+    assert_eq!(team.sync("Ann").sent, 0, "nothing is lost by closing one");
+    assert_eq!(walls(&team.bob).len(), 1);
+    assert!(team.ann.is_closed(workset));
+}

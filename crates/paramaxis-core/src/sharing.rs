@@ -40,6 +40,10 @@ pub struct Sharing {
     /// The latest last.
     #[serde(default)]
     pub log: Vec<Synced>,
+    /// Single elements that somebody has to themselves until they next
+    /// synchronise.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub borrowed: BTreeMap<ElementId, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -119,10 +123,15 @@ impl Document {
     /// of their own for new elements. The central file has to be saved after.
     pub fn make_local(&mut self, user: &str, central: &str) -> Result<Self> {
         check_name(user)?;
-        let Some(Sharing { local: None, log }) = &self.sharing else {
+        let Some(Sharing {
+            local: None,
+            log,
+            borrowed,
+        }) = &self.sharing
+        else {
             return Err(Error::InvalidValue("this is not a central file".into()));
         };
-        let log = log.clone();
+        let (log, borrowed) = (log.clone(), borrowed.clone());
         let first = self.next_id;
         self.next_id += BLOCK;
         let mut copy = self.clone();
@@ -135,6 +144,7 @@ impl Document {
                 base: self.fingerprints(),
             }),
             log,
+            borrowed,
         });
         copy.clear_history();
         Ok(copy)
@@ -180,6 +190,82 @@ impl Document {
         self.working.workset = workset;
     }
 
+    /// Who has borrowed an element, as of the last time this was synchronised.
+    pub fn borrower(&self, id: ElementId) -> Option<&str> {
+        let sharing = self.sharing.as_ref()?;
+        sharing.borrowed.get(&id).map(String::as_str)
+    }
+
+    /// Keeps elements for the user of this copy until they next synchronise.
+    /// The central file has to be saved after.
+    pub fn borrow_elements(&mut self, central: &mut Self, ids: &BTreeSet<ElementId>) -> Result<()> {
+        let user = self.user().ok_or_else(not_a_copy)?.to_string();
+        for id in ids {
+            let record = central.record(*id).map_err(|_| {
+                Error::InvalidValue("synchronise first, as some of those are new".into())
+            })?;
+            if let Some(owner) = central.held_by_other(*id, record, &user) {
+                return Err(Error::Locked(format!("{owner} has element {id}, so it")));
+            }
+            let mine = self.sharing.as_ref().and_then(|s| s.local.as_ref());
+            let base = mine.and_then(|l| l.base.get(id));
+            if base != Some(&fingerprint(record)) {
+                return Err(Error::InvalidValue(format!(
+                    "element {id} has changed since; reload first"
+                )));
+            }
+        }
+        for doc in [self, central] {
+            if let Some(sharing) = &mut doc.sharing {
+                let mine = ids.iter().map(|id| (*id, user.clone()));
+                sharing.borrowed.extend(mine);
+            }
+        }
+        Ok(())
+    }
+
+    /// Who else has an element, by itself or with its workset.
+    fn held_by_other(&self, id: ElementId, record: &Record, user: &str) -> Option<String> {
+        let borrower = self.borrower(id).filter(|b| *b != user);
+        let borrower = borrower.map(String::from);
+        borrower.or_else(|| self.owned_by_other(record, user))
+    }
+
+    /// Worksets that are left out of everything here. Not part of the project.
+    pub fn is_closed(&self, workset: ElementId) -> bool {
+        self.closed.contains(&workset)
+    }
+
+    /// Leaves a workset out of plans, 3D and everything else, or brings it back.
+    pub fn close_workset(&mut self, workset: ElementId, closed: bool) {
+        match closed {
+            true => self.closed.insert(workset),
+            false => self.closed.remove(&workset),
+        };
+    }
+
+    /// The same project on its own, with nothing to do with any other file.
+    pub fn unshared(mut self) -> Result<Self> {
+        self.sharing = None;
+        for (id, record) in self.records.clone() {
+            let mut record = (*record).clone();
+            match &mut record {
+                Record::Instance(i) if i.workset.is_some() => i.workset = None,
+                Record::Workset(_) => {
+                    self.restore(id, None);
+                    continue;
+                }
+                _ => continue,
+            }
+            self.put(id, Arc::new(record));
+        }
+        // Past every number that anyone was given.
+        let last = self.records.keys().last().map_or(0, |id| id.0);
+        self.next_id = self.next_id.max(last + 1);
+        self.clear_history();
+        Ok(self)
+    }
+
     /// Who else has a record to themselves.
     fn owned_by_other(&self, record: &Record, user: &str) -> Option<String> {
         let workset = match record {
@@ -195,7 +281,13 @@ impl Document {
         let Some(user) = self.user() else {
             return Ok(());
         };
-        for record in changes.iter().flat_map(|c| [&c.before, &c.after]).flatten() {
+        let all = changes.iter();
+        for (id, record) in all.flat_map(|c| [(c.id, &c.before), (c.id, &c.after)]) {
+            let Some(record) = record else { continue };
+            if self.borrower(id).is_some_and(|b| b != user) {
+                let owner = self.borrower(id).unwrap_or_default();
+                return Err(Error::Locked(format!("{owner} has borrowed that, so it")));
+            }
             if let Some(owner) = self.owned_by_other(record, user) {
                 return Err(Error::Locked(format!(
                     "{owner} has that workset to themselves, so it"
@@ -265,9 +357,13 @@ impl Document {
             joined.next_id += BLOCK;
             last = joined.next_id;
         }
+        // What was borrowed goes back with the changes to it.
+        let mut borrowed = central.sharing.clone().unwrap_or_default().borrowed;
+        borrowed.retain(|id, by| *by != own.user && joined.records.contains_key(id));
         joined.sharing = Some(Sharing {
             local: None,
             log: log.clone(),
+            borrowed: borrowed.clone(),
         });
         joined.base_state = joined.next_step;
         joined.next_step += 1;
@@ -282,6 +378,7 @@ impl Document {
             Sharing {
                 local: Some(local),
                 log,
+                borrowed,
             },
         );
         Ok((joined, copy, merge))
@@ -297,10 +394,11 @@ impl Document {
             base: central.fingerprints(),
             ..own.clone()
         };
-        let log = central.sharing.clone().unwrap_or_default().log;
+        let Sharing { log, borrowed, .. } = central.sharing.clone().unwrap_or_default();
         let sharing = Sharing {
             local: Some(local),
             log,
+            borrowed,
         };
         merge.sent = 0;
         Ok((self.refreshed(&joined, self.next_id, sharing), merge))
@@ -312,6 +410,7 @@ impl Document {
         copy.next_id = next_id;
         copy.sharing = Some(sharing);
         copy.working = self.working;
+        copy.closed = self.closed.clone();
         copy.base_state = self.next_step;
         copy.next_step = self.next_step + 1;
         copy
@@ -366,7 +465,7 @@ impl Document {
         for id in &ids {
             let (a, b, base) = (mine.get(id), theirs.get(id), own.base.get(id));
             let records = [self.records.get(id), central.records.get(id)];
-            let owned = |r: &Arc<Record>| central.owned_by_other(r, &own.user).is_some();
+            let owned = |r: &Arc<Record>| central.held_by_other(*id, r, &own.user).is_some();
             if a == base || a == b {
                 merge.received += usize::from(b != base);
             } else if records.into_iter().flatten().any(owned) {

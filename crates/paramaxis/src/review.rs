@@ -28,6 +28,8 @@ pub enum Page {
     /// Linked projects, and copies that no longer match them.
     Links,
     Worksets,
+    /// Earlier versions of the central file.
+    Backups,
     /// A property line from its sides.
     Bearings,
 }
@@ -50,6 +52,7 @@ pub struct Review {
     pub comment: String,
     pub user: String,
     pub workset: String,
+    pub backups: Vec<std::path::PathBuf>,
     pub bearings: String,
 }
 
@@ -92,6 +95,12 @@ pub enum Message {
     Share,
     Copy,
     Synchronise,
+    /// Keeps what is selected until the next synchronising.
+    Borrow,
+    /// Leaves a workset out of everything shown, or brings it back.
+    CloseWorkset(ElementId, bool),
+    ListBackups,
+    OpenBackup(std::path::PathBuf),
     Reload,
     Close,
 }
@@ -728,6 +737,7 @@ impl Review {
             comment: String::new(),
             user: user.into_iter().flatten().next().unwrap_or_default(),
             workset: String::new(),
+            backups: vec![],
             bearings: String::new(),
         }
     }
@@ -743,6 +753,7 @@ impl Review {
             Page::Links => links(doc),
             Page::Worksets => self.worksets(doc, selected),
             Page::Bearings => self.bearings(),
+            Page::Backups => self.backups(),
         };
         let card = container(contents)
             .width(820)
@@ -1190,6 +1201,35 @@ impl Review {
         .into()
     }
 
+    fn backups(&self) -> Element<'_, Message> {
+        let rows = self.backups.iter().map(|path| {
+            let name = path.file_stem().unwrap_or_default();
+            row![
+                cell(name.to_string_lossy().into_owned(), 6),
+                action(
+                    "Open as a new project",
+                    Some(Message::OpenBackup(path.clone()))
+                ),
+            ]
+            .spacing(6)
+            .align_y(Center)
+            .into()
+        });
+        let summary = match self.backups.is_empty() {
+            true => "There are none yet. One is kept each time somebody synchronises.",
+            false => "The central file as it was before each synchronising, in universal time.",
+        };
+        column![
+            text("Backups").size(16),
+            text(summary).size(TEXT_SIZE),
+            scrollable(column(rows).spacing(4).padding([0, 14])).height(Fill),
+            faint("One opens on its own, apart from the shared project, which is left as it is."),
+            row![space().width(Fill), action("Done", Some(Message::Close))],
+        ]
+        .spacing(10)
+        .into()
+    }
+
     fn bearings(&self) -> Element<'_, Message> {
         column![
             text("Property Line from Bearings").size(16),
@@ -1265,7 +1305,7 @@ impl Review {
             Some(
                 row![
                     text(&workset.name).size(TEXT_SIZE).width(Fill),
-                    text(owner).size(TEXT_SIZE).width(140),
+                    text(owner).size(TEXT_SIZE).width(120),
                     container(action(
                         if active { "Active" } else { "Make active" },
                         (!active).then_some(Message::Work(id))
@@ -1274,6 +1314,10 @@ impl Review {
                     action(
                         "Put selection in",
                         (selected > 0).then_some(Message::Assign(id))
+                    ),
+                    action(
+                        if doc.is_closed(id) { "Open" } else { "Close" },
+                        Some(Message::CloseWorkset(id, !doc.is_closed(id)))
                     ),
                     container(action(
                         if mine { "Give up" } else { "Keep to myself" },
@@ -1341,13 +1385,21 @@ impl Review {
                     .on_input(Message::Workset)
                     .on_submit(Message::AddWorkset),
                 action("Add", Some(Message::AddWorkset)),
+                action(
+                    "Borrow selection",
+                    (local.is_some() && selected > 0).then_some(Message::Borrow)
+                ),
             ]
             .spacing(6)
             .align_y(Center),
             rule::horizontal(1),
             faint("HISTORY"),
             scrollable(column(log).spacing(3).width(Fill)).height(Fill),
-            row![space().width(Fill), action("Done", Some(Message::Close))],
+            row![
+                action("Backups…", Some(Message::ListBackups)),
+                space().width(Fill),
+                action("Done", Some(Message::Close))
+            ],
         ]
         .spacing(8)
         .into()
