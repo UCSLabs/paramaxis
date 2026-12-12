@@ -1,9 +1,11 @@
 //! Plan geometry. Coordinates are in millimetres.
 
+use serde::{Deserialize, Serialize};
+
 /// Shortest wall, in plan or in height, that the model accepts.
 pub(crate) const MIN_SIZE: f64 = 1.0;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Point2 {
     pub x: f64,
     pub y: f64,
@@ -20,7 +22,7 @@ impl Point2 {
 }
 
 /// A directed straight segment in plan.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Line2 {
     pub start: Point2,
     pub end: Point2,

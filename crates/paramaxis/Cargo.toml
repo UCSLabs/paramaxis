@@ -12,6 +12,7 @@ iced.workspace = true
 paramaxis-core.workspace = true
 paramaxis-tools.workspace = true
 paramaxis-view.workspace = true
+rfd.workspace = true
 
 [dev-dependencies]
 iced_test = "=0.14.0"

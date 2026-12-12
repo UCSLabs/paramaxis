@@ -76,7 +76,9 @@ impl<'a> Transaction<'a> {
         if !changes.is_empty() {
             self.doc.redo.clear();
             let name = std::mem::take(&mut self.name);
-            self.doc.undo.push(Step { name, changes });
+            let id = self.doc.next_step;
+            self.doc.next_step += 1;
+            self.doc.undo.push(Step { id, name, changes });
         }
         Ok(())
     }
@@ -461,7 +463,7 @@ impl<'a> Transaction<'a> {
         self.update_wall(wall, |w| w.top = top)
     }
 
-    fn check_top(&self, top: TopConstraint) -> Result<()> {
+    pub(crate) fn check_top(&self, top: TopConstraint) -> Result<()> {
         match top {
             TopConstraint::Level { level, offset } => {
                 self.level(level)?;
@@ -823,14 +825,14 @@ fn is_level(record: &Record) -> bool {
 }
 
 /// Built-ins kept in the element's value table rather than in its own fields.
-fn is_stored(b: BuiltIn) -> bool {
+pub(crate) fn is_stored(b: BuiltIn) -> bool {
     matches!(
         b,
         BuiltIn::Mark | BuiltIn::Comments | BuiltIn::TypeMark | BuiltIn::TypeComments
     )
 }
 
-fn check_name(name: &str) -> Result<()> {
+pub(crate) fn check_name(name: &str) -> Result<()> {
     if name.is_empty() || name.trim() != name || name.contains(char::is_control) {
         return Err(Error::InvalidName(name.into()));
     }
@@ -847,7 +849,7 @@ fn check_finite(value: f64, what: &str) -> Result<()> {
     }
 }
 
-fn check_points(points: &[Point2]) -> Result<()> {
+pub(crate) fn check_points(points: &[Point2]) -> Result<()> {
     if points.iter().all(|p| p.is_finite()) {
         Ok(())
     } else {
@@ -855,7 +857,7 @@ fn check_points(points: &[Point2]) -> Result<()> {
     }
 }
 
-fn check_line(line: Line2) -> Result<()> {
+pub(crate) fn check_line(line: Line2) -> Result<()> {
     check_points(&[line.start, line.end])?;
     if line.length() < crate::geometry::MIN_SIZE {
         return Err(Error::InvalidValue("the line is too short".into()));

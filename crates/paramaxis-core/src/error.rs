@@ -32,6 +32,10 @@ pub enum Error {
     /// Something else still relies on this and cannot adapt.
     InUse(String),
     Formula(String),
+    /// The file is damaged, or was not written by this program.
+    BadFile(String),
+    /// The file was saved by a later version, whose format is unknown.
+    NewerFormat(u32),
     CircularReference(String),
     /// The elements cannot be built as constrained. The transaction rolls back.
     Unsatisfiable {
@@ -58,6 +62,11 @@ impl fmt::Display for Error {
             Self::Locked(what) => write!(f, "{what} cannot be changed"),
             Self::InUse(what) => write!(f, "still in use: {what}"),
             Self::Formula(why) => write!(f, "formula error: {why}"),
+            Self::BadFile(why) => write!(f, "this is not a usable Paramaxis file: {why}"),
+            Self::NewerFormat(version) => write!(
+                f,
+                "this file was saved by a newer version of Paramaxis (format {version})"
+            ),
             Self::CircularReference(name) => {
                 write!(f, "the formula for {name:?} refers back to itself")
             }

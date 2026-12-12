@@ -5,6 +5,8 @@
 
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
+
 use crate::{DataType, ElementId, Error, Result, Value};
 
 const MAX_LENGTH: usize = 2_000;
@@ -31,10 +33,28 @@ const FUNCTIONS: [&str; 18] = [
     "not",
 ];
 
-#[derive(Debug, Clone, PartialEq)]
+/// Saved as its text alone, and parsed again on opening.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(into = "String", from = "String")]
 pub(crate) struct Formula {
     pub text: String,
     expr: Expr,
+}
+
+impl From<Formula> for String {
+    fn from(formula: Formula) -> Self {
+        formula.text
+    }
+}
+
+impl From<String> for Formula {
+    /// Only carries the text: opening a document replaces it with a parsed one.
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            expr: Expr::Text(String::new()),
+        }
+    }
 }
 
 /// A parameter the formula may refer to.

@@ -15,6 +15,7 @@ use paramaxis_view::{Camera, Scene};
 
 use crate::bench::Bench;
 use crate::dock::{self, Dock, Panel};
+use crate::files::{self, Files};
 use crate::plan::{self, Plan};
 use crate::properties::{self, Drafts};
 use crate::schedule::{self, Schedule};
@@ -25,6 +26,7 @@ use crate::{browser, history, sample};
 #[derive(Debug, Clone)]
 pub enum Message {
     Dock(dock::Message),
+    File(files::Message),
     Open(browser::Open),
     View(viewport::Message),
     Plan(ElementId, plan::Message),
@@ -70,6 +72,7 @@ const SHORTCUTS: [(&str, Command); 10] = [
 
 pub struct App {
     pub doc: Document,
+    pub files: Files,
     pub view: View,
     /// Whether the 3D view still frames the whole model by itself.
     auto_fit: bool,
@@ -85,7 +88,7 @@ pub struct App {
     /// The start of a typed shortcut.
     keys: String,
     /// Something to tell the user, until they do something else.
-    notice: Option<String>,
+    pub notice: Option<String>,
     bench: Option<Bench>,
 }
 
@@ -97,6 +100,23 @@ impl App {
             None => sample::empty(),
         };
         Self::with_document(doc.expect("the starting model is valid"), bench)
+    }
+
+    /// Starts with a file if one is given, and otherwise as [`Self::new`].
+    pub fn start(
+        floors: Option<usize>,
+        file: Option<std::path::PathBuf>,
+        bench: bool,
+    ) -> (Self, Task<Message>) {
+        let app = Self::new(floors, bench);
+        let task = file.map_or_else(Task::none, |path| files::read(path).map(Message::File));
+        (app, task)
+    }
+
+    /// Replaces the document, keeping only the window itself.
+    pub fn replace_document(&mut self, doc: Document, files: Files) {
+        *self = Self::with_document(doc, false);
+        self.files = files;
     }
 
     pub fn with_document(doc: Document, bench: bool) -> Self {
@@ -119,12 +139,22 @@ impl App {
             keys: String::new(),
             notice: None,
             bench: bench.then(Bench::new),
+            files: Files::new(&doc),
             doc,
         }
     }
 
     pub fn title(&self) -> String {
-        paramaxis_core::APP_NAME.into()
+        let changed = if self.files.is_modified(&self.doc) {
+            "*"
+        } else {
+            ""
+        };
+        format!(
+            "{}{changed} - {}",
+            self.files.name(),
+            paramaxis_core::APP_NAME
+        )
     }
 
     pub fn theme(&self) -> Theme {
@@ -133,6 +163,7 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::File(message) => return self.update_file(message).map(Message::File),
             Message::Dock(message) => {
                 if self.dock.update(message) {
                     self.sync_plans();
@@ -165,7 +196,15 @@ impl App {
             Message::Properties(message) => self.edit_properties(message),
             Message::History(message) => self.travel(message),
             Message::Run(command) => self.run(command),
-            Message::Key(key, modifiers) => self.key(&key, modifiers),
+            Message::Key(key, modifiers) => {
+                if let Some(message) = files::shortcut(&key, modifiers, &self.files) {
+                    return self.update(Message::File(message));
+                }
+                // Nothing behind a prompt responds.
+                if !self.files.is_blocking() {
+                    self.key(&key, modifiers);
+                }
+            }
             Message::Frame(now) => {
                 if let Some(mut bench) = self.bench.take() {
                     let task = bench.frame(now, self);
@@ -414,7 +453,7 @@ impl App {
     }
 
     /// Applies each edited field as its own undo step.
-    fn apply_drafts(&mut self) {
+    pub fn apply_drafts(&mut self) {
         let Some(element) = self.view.selected else {
             return;
         };
@@ -494,7 +533,8 @@ impl App {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let input = event::listen_with(global_input);
+        let close = window::close_requests().map(|_| Message::File(files::Message::Close));
+        let input = Subscription::batch([event::listen_with(global_input), close]);
         if self.bench.is_some() {
             Subscription::batch([input, window::frames().map(Message::Frame)])
         } else {
@@ -516,7 +556,12 @@ impl App {
         let drawing = self.tool.is_some();
         let can_undo = self.doc.undo_names().next().is_some();
         let can_redo = self.doc.redo_names().next().is_some();
+        let file = |message| Some(Message::File(message));
         let toolbar = row![
+            tool("New", false, file(files::Message::New)),
+            tool("Open", false, file(files::Message::Open)),
+            tool("Save", false, file(files::Message::Save)),
+            rule::vertical(1),
             tool(
                 "Undo",
                 false,
@@ -546,7 +591,10 @@ impl App {
             text(format!("{} walls", self.schedule.walls.len())).size(12),
         ]
         .padding([4, 10]);
-        column![toolbar, rule::horizontal(1), self.dock_area(), status].into()
+        let page = column![toolbar, rule::horizontal(1), self.dock_area(), status];
+        stack![page]
+            .push(self.files.overlay().map(|o| o.map(Message::File)))
+            .into()
     }
 
     fn dock_area(&self) -> Element<'_, Message> {

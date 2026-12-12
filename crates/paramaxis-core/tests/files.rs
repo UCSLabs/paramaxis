@@ -1,0 +1,165 @@
+//! Saving and opening.
+
+mod common;
+use common::*;
+use paramaxis_core::*;
+
+/// A document with at least one of every kind of record.
+fn everything() -> (Project, ElementId) {
+    let mut p = project();
+    let mut placement = p.placement(WallExtent::UpToLevel(p.l2));
+    // Numbers with no exact short decimal form.
+    placement.line = line(0.1 + 0.2, 1.0 / 3.0, 4321.987654321, 1e-7);
+    placement.flipped = true;
+    placement.location_line = LocationLine::CoreFaceExterior;
+    let wall = p.wall(&placement);
+    let (l1, ty) = (p.l1, p.doc.default_wall_type());
+    p.doc
+        .transact("Everything", |t| {
+            let brick = t.add_material("Brick \"red\"\n".trim())?;
+            let mut layer = Layer::new(LayerFunction::Structure, 215.0);
+            layer.material = Some(brick);
+            t.set_wall_structure(ty, WallStructure::new(vec![], vec![layer], vec![])?)?;
+            t.add_subcategory(Category::Walls, "Trim")?;
+            let shared = NewParameter {
+                shared: Some(SharedGuid(u128::MAX - 7)),
+                ..NewParameter::new("Skin", DataType::Material, ParameterScope::Instance)
+            };
+            let skin = t.add_project_parameter(shared, &[Category::Walls])?;
+            t.set_parameter(wall, skin, Value::Material(Some(brick)))?;
+            t.set_parameter(wall, BuiltIn::Mark, Value::Text("W1 – ü".into()))?;
+
+            let desk = t.load_family("Desk", Category::Furniture)?;
+            let add = |t: &mut Transaction<'_>, name| {
+                let def = NewParameter::new(name, DataType::Length, ParameterScope::Type);
+                t.add_family_parameter(desk, def, Value::Length(600.0))
+            };
+            let half = add(t, "Half Depth")?;
+            let depth = add(t, "Depth")?;
+            t.set_formula(half, Some("Depth / 2"))?;
+            let desk_type = t.create_type(desk, "A")?;
+            t.set_parameter(desk_type, depth, Value::Length(750.0))?;
+            t.place_component(desk_type, l1, 10.0, Point2::new(1.0, 2.0))?;
+            t.create_in_place_family("Plinth", Category::GenericModels)?;
+
+            let bay = t.add_global_parameter("Bay", Value::Length(6000.0))?;
+            let double = t.add_global_parameter("Two Bays", Value::Length(0.0))?;
+            t.set_formula(double, Some("Bay * 2"))?;
+            t.set_global_value(bay, Value::Length(7000.0))
+        })
+        .unwrap();
+    (p, wall)
+}
+
+#[test]
+fn opening_a_saved_document_gives_the_same_model() {
+    let (p, wall) = everything();
+    let text = p.doc.to_file();
+    let mut opened = Document::from_file(&text).unwrap();
+    assert!(opened.same_contents(&p.doc));
+    assert_eq!(opened.wall_geometry(wall), p.doc.wall_geometry(wall));
+    assert_eq!(opened.to_file(), text, "saving again changes nothing");
+    assert_eq!(opened.undo_names().next(), None);
+
+    // Formulas still work, and new elements get fresh numbers.
+    let globals: Vec<_> = opened.global_parameters();
+    assert_eq!(opened.global_value(globals[1]), Ok(Value::Length(14_000.0)));
+    let new = opened
+        .transact("Level", |t| t.create_level(None, 9000.0))
+        .unwrap();
+    assert!(p.doc.name(new).is_err());
+}
+
+#[test]
+fn state_tells_whether_there_is_anything_to_save() {
+    let mut p = project();
+    let l2 = p.l2;
+    let saved = p.doc.state();
+    p.doc.transact("A", |t| t.move_level(l2, 3100.0)).unwrap();
+    assert_ne!(p.doc.state(), saved);
+    p.doc.undo(1);
+    assert_eq!(p.doc.state(), saved);
+    p.doc.transact("B", |t| t.move_level(l2, 3200.0)).unwrap();
+    let changed = p.doc.state();
+    assert_ne!(changed, saved);
+    p.doc.clear_history();
+    assert_eq!(p.doc.state(), changed);
+}
+
+#[test]
+fn other_files_are_refused_with_a_reason() {
+    let newer = r#"{"format":"paramaxis","version":999,"surprise":true}"#;
+    assert_eq!(
+        Document::from_file(newer).unwrap_err(),
+        Error::NewerFormat(999)
+    );
+    for text in [
+        "",
+        "not json",
+        "[]",
+        r#"{"format":"other","version":1}"#,
+        r#"{"format":"paramaxis","version":1}"#,
+        r#"{"format":"paramaxis","version":1,"next_id":1,"default_wall_type":1,"records":[]}"#,
+    ] {
+        assert!(
+            matches!(Document::from_file(text), Err(Error::BadFile(_))),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn tampered_files_are_refused() {
+    let (p, wall) = everything();
+    let text = p.doc.to_file();
+    let swap = |from: &str, to: &str| {
+        assert!(text.contains(from), "{from}");
+        text.replacen(from, to, 1)
+    };
+    let (l1, next) = (p.l1, text.split("\"next_id\":").nth(1).unwrap());
+    let next = next.split(',').next().unwrap();
+    for (why, text) in [
+        (
+            "missing level",
+            swap(&format!("\"base_level\":{l1}"), "\"base_level\":99999"),
+        ),
+        (
+            "level that is a wall",
+            swap(
+                &format!("\"base_level\":{l1}"),
+                &format!("\"base_level\":{wall}"),
+            ),
+        ),
+        (
+            "reused numbers",
+            swap(&format!("\"next_id\":{next}"), "\"next_id\":2"),
+        ),
+        ("repeated name", swap("\"name\":\"L2\"", "\"name\":\"L1\"")),
+        (
+            "no thickness",
+            swap("\"thickness\":215.0", "\"thickness\":0.0"),
+        ),
+        (
+            "crushed wall",
+            swap("\"elevation\":3000.0", "\"elevation\":-3000.0"),
+        ),
+        ("bad formula", swap("Depth / 2", "Depth / Width")),
+        ("circular formula", swap("Bay * 2", "Two Bays * 2")),
+        ("huge number", swap("4321.987654321", "1e999")),
+        ("wrong value type", swap("{\"Text\":\"W1", "{\"Url\":\"W1")),
+    ] {
+        assert!(
+            matches!(Document::from_file(&text), Err(Error::BadFile(_))),
+            "{why}"
+        );
+    }
+}
+
+/// Guards against changing the format without meaning to. If this fails, raise
+/// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
+#[test]
+fn files_saved_by_format_1_still_open() {
+    let text = include_str!("data/format-1.paramaxis");
+    let doc = Document::from_file(text).unwrap();
+    assert_eq!(doc.to_file(), text.trim_end());
+}

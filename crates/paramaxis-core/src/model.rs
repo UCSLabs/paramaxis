@@ -3,13 +3,15 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 use crate::formula::Formula;
 use crate::parameter::{ParameterId, UserParameter, Value};
 use crate::wall::{Wall, WallStructure};
 use crate::{Category, DataType, ObjectStyle, Point2};
 
 /// Identifies a record for the life of the document. Never reused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ElementId(pub(crate) u64);
 
 impl fmt::Display for ElementId {
@@ -18,7 +20,7 @@ impl fmt::Display for ElementId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FamilyKind {
     /// Built in; cannot be loaded or deleted.
     System,
@@ -30,51 +32,53 @@ pub enum FamilyKind {
 
 pub(crate) type Values = BTreeMap<ParameterId, Value>;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Family {
     pub name: String,
     pub category: Category,
     pub kind: FamilyKind,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct FamilyType {
     pub family: ElementId,
     pub name: String,
     /// Present exactly on types of the built-in wall family.
     pub structure: Option<WallStructure>,
+    #[serde(with = "pairs", default, skip_serializing_if = "Values::is_empty")]
     pub values: Values,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Instance {
     pub type_id: ElementId,
     pub shape: Shape,
+    #[serde(with = "pairs", default, skip_serializing_if = "Values::is_empty")]
     pub values: Values,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Shape {
     Level(Level),
     Wall(Wall),
     Component(Component),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Level {
     pub name: String,
     pub elevation: f64,
 }
 
 /// A point-placed instance of a loadable or in-place family.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Component {
     pub level: ElementId,
     pub offset: f64,
     pub position: Point2,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct GlobalParameter {
     pub name: String,
     pub data_type: DataType,
@@ -83,7 +87,7 @@ pub(crate) struct GlobalParameter {
 }
 
 /// Graphics of a category, or of one of its subcategories.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Style {
     pub category: Category,
     pub subcategory: Option<String>,
@@ -91,7 +95,7 @@ pub(crate) struct Style {
     pub style: ObjectStyle,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Record {
     Family(Family),
     Type(FamilyType),
@@ -100,4 +104,19 @@ pub(crate) enum Record {
     Global(GlobalParameter),
     Material(String),
     Style(Style),
+}
+
+/// Stores a parameter table as a list of pairs, since JSON keys must be text.
+mod pairs {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    use super::Values;
+
+    pub fn serialize<S: Serializer>(values: &Values, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(values)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Values, D::Error> {
+        Ok(Vec::deserialize(deserializer)?.into_iter().collect())
+    }
 }

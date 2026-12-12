@@ -1,0 +1,265 @@
+//! Saving and opening documents.
+//!
+//! A file is JSON: readable, easy to compare, and open to other tools. It holds
+//! the records as they are in memory. Nothing in it is trusted on opening.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{Record, Shape};
+use crate::parameter::Binding;
+use crate::transaction::{check_line, check_name, check_points, is_stored};
+use crate::{
+    Category, DataType, Document, ElementId, Error, FamilyKind, ParameterId, Result, TopConstraint,
+};
+
+/// Raised whenever the layout of the file changes.
+pub const FORMAT_VERSION: u32 = 1;
+const FORMAT: &str = "paramaxis";
+
+/// Read first, so that a file from the future gives a clear message.
+#[derive(Deserialize)]
+struct Header {
+    format: String,
+    version: u32,
+}
+
+#[derive(Serialize)]
+struct Saved<'a> {
+    format: &'static str,
+    version: u32,
+    next_id: u64,
+    default_wall_type: ElementId,
+    records: Vec<(ElementId, &'a Record)>,
+}
+
+#[derive(Deserialize)]
+struct Opened {
+    next_id: u64,
+    default_wall_type: ElementId,
+    records: Vec<(ElementId, Record)>,
+}
+
+fn bad<T>(why: impl ToString) -> Result<T> {
+    Err(Error::BadFile(why.to_string()))
+}
+
+impl Document {
+    /// The document as the text of a file. Undo history is not included.
+    pub fn to_file(&self) -> String {
+        let saved = Saved {
+            format: FORMAT,
+            version: FORMAT_VERSION,
+            next_id: self.next_id,
+            default_wall_type: self.wall_type,
+            records: self.iter().collect(),
+        };
+        serde_json::to_string(&saved).expect("records are always valid JSON")
+    }
+
+    /// Opens the text of a file, checking everything the rest of the program relies on.
+    pub fn from_file(text: &str) -> Result<Self> {
+        let header: Header = match serde_json::from_str(text) {
+            Ok(header) => header,
+            Err(error) => return bad(error),
+        };
+        if header.format != FORMAT {
+            return bad("it is another kind of file");
+        }
+        if header.version > FORMAT_VERSION {
+            return Err(Error::NewerFormat(header.version));
+        }
+        let opened: Opened = match serde_json::from_str(text) {
+            Ok(opened) => opened,
+            Err(error) => return bad(error),
+        };
+
+        let mut doc = Self::new();
+        let count = opened.records.len();
+        let mut formulas = vec![];
+        doc.records = BTreeMap::new();
+        for (id, mut record) in opened.records {
+            let formula = match &mut record {
+                Record::Parameter(p) => p.formula.take(),
+                Record::Global(g) => g.formula.take(),
+                _ => None,
+            };
+            formulas.extend(formula.map(|f| (id, f.text)));
+            doc.records.insert(id, Arc::new(record));
+        }
+        let highest = doc.records.keys().last().map_or(0, |id| id.0);
+        if doc.records.len() != count || opened.next_id <= highest {
+            return bad("element numbers are repeated or out of range");
+        }
+        // Leaves room to number new elements for ever.
+        if opened.next_id > u64::MAX / 2 {
+            return bad("element numbers are out of range");
+        }
+        doc.next_id = opened.next_id;
+        doc.wall_type = opened.default_wall_type;
+
+        doc.find_system_families()?;
+        doc.check_records().or_else(bad)?;
+        doc.transact("Open", |t| {
+            for (id, text) in &formulas {
+                t.set_formula(*id, Some(text))?;
+            }
+            Ok(())
+        })
+        .or_else(bad)?;
+        doc.validate_everything().or_else(bad)?;
+        doc.clear_history();
+        Ok(doc)
+    }
+
+    fn find_system_families(&mut self) -> Result<()> {
+        let only = |category| {
+            let mut found = self.iter().filter(|(_, r)| {
+                matches!(r, Record::Family(f)
+                    if f.kind == FamilyKind::System && f.category == category)
+            });
+            match (found.next(), found.next()) {
+                (Some((id, _)), None) => Ok(id),
+                _ => bad("its built-in families are missing or repeated"),
+            }
+        };
+        let (walls, levels) = (only(Category::Walls)?, only(Category::Levels)?);
+        let level_type = self.types_of(levels).first().copied();
+        self.wall_family = walls;
+        self.level_type = match level_type {
+            Some(id) if !self.types_of(walls).is_empty() => id,
+            _ => return bad("its built-in types are missing"),
+        };
+        Ok(())
+    }
+
+    /// Checks each record by itself, and that everything it refers to is there.
+    fn check_records(&self) -> Result<()> {
+        let mut names = BTreeSet::new();
+        let mut unique = |scope: String, name: &str| {
+            check_name(name)?;
+            if names.insert((scope, name.to_string())) {
+                Ok(())
+            } else {
+                Err(Error::DuplicateName(name.into()))
+            }
+        };
+        let mut styles = BTreeSet::new();
+        for (id, record) in self.iter() {
+            match record {
+                Record::Family(f) => {
+                    let fits = match f.kind {
+                        FamilyKind::System => f.category.is_system(),
+                        FamilyKind::Loadable => !f.category.is_system(),
+                        FamilyKind::InPlace => self.types_of(id).len() == 1,
+                    };
+                    if !fits {
+                        return bad(format!("family {:?} is of the wrong kind", f.name));
+                    }
+                    unique(format!("family {:?}", f.category), &f.name)?;
+                }
+                Record::Type(t) => {
+                    self.family_record(t.family)?;
+                    if t.structure.is_some() != (t.family == self.wall_family) {
+                        return bad(format!("type {:?} has the wrong contents", t.name));
+                    }
+                    for layers in t
+                        .structure
+                        .iter()
+                        .map(|s| [s.exterior(), s.core(), s.interior()])
+                    {
+                        for layer in layers.into_iter().flatten() {
+                            self.check_material(layer.material)?;
+                        }
+                    }
+                    unique(format!("type {}", t.family), &t.name)?;
+                    self.check_values(id, &t.values)?;
+                }
+                Record::Instance(i) => {
+                    let kind = self.type_record(i.type_id)?;
+                    let system = self.family_kind(kind.family)? == FamilyKind::System;
+                    let fits = match &i.shape {
+                        Shape::Level(level) => {
+                            unique("level".into(), &level.name)?;
+                            i.type_id == self.level_type
+                        }
+                        Shape::Wall(wall) => {
+                            check_line(wall.line)?;
+                            self.level(wall.base_level)?;
+                            if let TopConstraint::Level { level, .. } = wall.top {
+                                self.level(level)?;
+                            }
+                            kind.structure.is_some()
+                        }
+                        Shape::Component(c) => {
+                            check_points(&[c.position])?;
+                            self.level(c.level)?;
+                            !system
+                        }
+                    };
+                    if !fits {
+                        return bad(format!("element {id} does not match its type"));
+                    }
+                    self.check_values(id, &i.values)?;
+                }
+                Record::Parameter(p) => {
+                    check_name(&p.def.name)?;
+                    if p.def.data_type == DataType::Choice {
+                        return bad(format!("{:?} has an unusable data type", p.def.name));
+                    }
+                    if let Some(default) = &p.default {
+                        self.check_value(default, p.def.data_type, &p.def.name)?;
+                    }
+                    if let Binding::Family(family) = p.binding {
+                        self.family_record(family)?;
+                        if p.default.is_none() {
+                            return bad(format!("{:?} has no default", p.def.name));
+                        }
+                        unique(format!("parameter {family}"), &p.def.name)?;
+                    }
+                }
+                Record::Global(g) => {
+                    self.check_value(&g.value, g.data_type, &g.name)?;
+                    unique("global".into(), &g.name)?;
+                }
+                Record::Material(name) => unique("material".into(), name)?,
+                Record::Style(s) => {
+                    s.style.validate(s.category)?;
+                    self.check_material(s.style.material)?;
+                    if !styles.insert((s.category, s.subcategory.clone())) {
+                        return bad("an object style is repeated");
+                    }
+                }
+            }
+        }
+        if Category::ALL.iter().any(|c| !styles.contains(&(*c, None))) {
+            return bad("an object style is missing");
+        }
+        Ok(())
+    }
+
+    fn check_values(&self, target: ElementId, values: &crate::model::Values) -> Result<()> {
+        for (id, value) in values {
+            let (applies, data_type, name) = match *id {
+                ParameterId::BuiltIn(b) => {
+                    let applies = is_stored(b) && self.built_ins_on(target)?.contains(&b);
+                    (applies, b.data_type(), b.name())
+                }
+                ParameterId::User(id) => {
+                    let p = self.user_parameter(id)?;
+                    let applies = self.applies_to(p, target)?;
+                    (applies, p.def.data_type, p.def.name.as_str())
+                }
+            };
+            if !applies {
+                return Err(Error::NotApplicable {
+                    parameter: name.into(),
+                });
+            }
+            self.check_value(value, data_type, name)?;
+        }
+        Ok(())
+    }
+}

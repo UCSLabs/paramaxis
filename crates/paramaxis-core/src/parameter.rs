@@ -2,10 +2,12 @@
 
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
+
 use crate::formula::Formula;
 use crate::{Category, ElementId, Error, Result};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DataType {
     Length,
     Area,
@@ -25,7 +27,7 @@ pub enum DataType {
 }
 
 /// A parameter value in internal units.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Value {
     Length(f64),
     Area(f64),
@@ -87,7 +89,7 @@ impl Value {
 }
 
 /// Heading a parameter is listed under.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ParameterGroup {
     Constraints,
     Construction,
@@ -99,7 +101,7 @@ pub enum ParameterGroup {
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ParameterScope {
     /// One value shared by every instance of the type.
     Type,
@@ -107,7 +109,7 @@ pub enum ParameterScope {
 }
 
 /// Stable identity of a shared parameter across documents.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct SharedGuid(pub u128);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,7 +131,7 @@ impl ParameterSource {
 macro_rules! built_ins {
     ($($variant:ident, $name:literal, $ty:ident, $group:ident, $scope:ident;)*) => {
         /// Parameters defined by the application.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         pub enum BuiltIn { $($variant),* }
 
         impl BuiltIn {
@@ -175,7 +177,7 @@ built_ins! {
     TypeComments, "Type Comments", Text, IdentityData, Type;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ParameterId {
     BuiltIn(BuiltIn),
     /// A project, shared or family parameter.
@@ -195,14 +197,14 @@ impl From<ElementId> for ParameterId {
 }
 
 /// What a user-defined parameter attaches to.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Binding {
     Categories(BTreeSet<Category>),
     Family(ElementId),
 }
 
 /// Definition of a user parameter. The data type is fixed once created.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NewParameter {
     pub name: String,
     pub data_type: DataType,
@@ -224,7 +226,7 @@ impl NewParameter {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct UserParameter {
     pub def: NewParameter,
     pub binding: Binding,

@@ -1,9 +1,11 @@
 //! Straight walls: layered structure, vertical constraints and location line.
 
+use serde::{Deserialize, Serialize};
+
 use crate::geometry::{Line2, MIN_SIZE};
 use crate::{ElementId, Error, Result};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LayerFunction {
     Structure,
     Substrate,
@@ -13,7 +15,7 @@ pub enum LayerFunction {
     Membrane,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
     pub function: LayerFunction,
     pub thickness: f64,
@@ -31,11 +33,28 @@ impl Layer {
 }
 
 /// Wall layers from exterior to interior, with the core in the middle.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "StoredStructure")]
 pub struct WallStructure {
     exterior: Vec<Layer>,
     core: Vec<Layer>,
     interior: Vec<Layer>,
+}
+
+/// Layers as read from a file, before they are checked.
+#[derive(Deserialize)]
+struct StoredStructure {
+    exterior: Vec<Layer>,
+    core: Vec<Layer>,
+    interior: Vec<Layer>,
+}
+
+impl TryFrom<StoredStructure> for WallStructure {
+    type Error = Error;
+
+    fn try_from(s: StoredStructure) -> Result<Self> {
+        Self::new(s.exterior, s.core, s.interior)
+    }
 }
 
 fn thickness(layers: &[Layer]) -> f64 {
@@ -114,7 +133,7 @@ impl WallStructure {
 }
 
 /// The plane within the wall that stays put when its type changes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum LocationLine {
     #[default]
     WallCenterline,
@@ -151,7 +170,7 @@ impl LocationLine {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum TopConstraint {
     /// The top follows `level`, plus an offset.
     Level { level: ElementId, offset: f64 },
@@ -212,7 +231,7 @@ impl WallPlacement {
 }
 
 /// Stored state of a wall. Everything else is derived from this, its type and its levels.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Wall {
     /// Where the location line runs in plan.
     pub line: Line2,

@@ -1,5 +1,7 @@
 //! The fixed, built-in classification of elements and its default graphics.
 
+use serde::{Deserialize, Serialize};
+
 use crate::{ElementId, Error, Result};
 
 /// How a category behaves across views.
@@ -16,7 +18,7 @@ pub enum CategoryKind {
 macro_rules! categories {
     ($($variant:ident, $name:literal, $kind:ident, $system:literal, $cut:literal, [$($sub:literal),*];)*) => {
         /// A built-in category. Users cannot add to this list.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         pub enum Category { $($variant),* }
 
         impl Category {
@@ -68,7 +70,7 @@ categories! {
     ImportsInFamilies, "Imports in Families", Imported, true, false, [];
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Color {
     pub r: u8,
     pub g: u8,
@@ -76,7 +78,7 @@ pub struct Color {
 }
 
 /// Default graphics for a category or subcategory.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObjectStyle {
     /// Line weight number, 1 to 16.
     pub projection_weight: u8,

@@ -8,6 +8,7 @@
 mod category;
 mod document;
 mod error;
+mod file;
 mod formula;
 mod geometry;
 mod model;
@@ -18,6 +19,7 @@ mod wall;
 pub use category::{Category, CategoryKind, Color, ObjectStyle};
 pub use document::{DeletionImpact, Document};
 pub use error::{Error, Result};
+pub use file::FORMAT_VERSION;
 pub use geometry::{Line2, Point2};
 pub use model::{ElementId, FamilyKind};
 pub use parameter::{

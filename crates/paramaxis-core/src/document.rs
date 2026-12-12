@@ -27,6 +27,8 @@ pub(crate) struct Change {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Step {
+    /// Never reused, so it identifies the state this step led to.
+    pub id: u64,
     pub name: String,
     pub changes: Vec<Change>,
 }
@@ -51,9 +53,12 @@ pub struct Document {
     pub(crate) next_id: u64,
     pub(crate) undo: Vec<Step>,
     pub(crate) redo: Vec<Step>,
-    wall_family: ElementId,
-    wall_type: ElementId,
-    level_type: ElementId,
+    pub(crate) next_step: u64,
+    /// State of the document before the oldest step that can be undone.
+    pub(crate) base_state: u64,
+    pub(crate) wall_family: ElementId,
+    pub(crate) wall_type: ElementId,
+    pub(crate) level_type: ElementId,
 }
 
 impl Default for Document {
@@ -70,6 +75,8 @@ impl Document {
             next_id: 1,
             undo: vec![],
             redo: vec![],
+            next_step: 1,
+            base_state: 0,
             wall_family: ElementId(0),
             wall_type: ElementId(0),
             level_type: ElementId(0),
@@ -190,8 +197,15 @@ impl Document {
         count
     }
 
+    /// Identifies the current contents. Undoing or redoing back to a state gives
+    /// the same number again, which tells whether there is anything to save.
+    pub fn state(&self) -> u64 {
+        self.undo.last().map_or(self.base_state, |step| step.id)
+    }
+
     /// Forgets all undo and redo steps, as after creating or opening a model.
     pub fn clear_history(&mut self) {
+        self.base_state = self.state();
         self.undo.clear();
         self.redo.clear();
     }
@@ -277,7 +291,7 @@ impl Document {
         self.records.iter().map(|(id, r)| (*id, &**r))
     }
 
-    fn instances(&self) -> impl Iterator<Item = (ElementId, &Instance)> {
+    pub(crate) fn instances(&self) -> impl Iterator<Item = (ElementId, &Instance)> {
         self.iter().filter_map(|(id, r)| match r {
             Record::Instance(instance) => Some((id, instance)),
             _ => None,
@@ -521,6 +535,13 @@ impl Document {
         }
     }
 
+    pub fn global_parameters(&self) -> Vec<ElementId> {
+        self.iter()
+            .filter(|(_, r)| matches!(r, Record::Global(_)))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     /// Current value of a global parameter, computed if it has a formula.
     pub fn global_value(&self, global: ElementId) -> Result<Value> {
         self.cached_global_value(global, &RefCell::default())
@@ -589,7 +610,7 @@ impl Document {
             .cloned())
     }
 
-    fn applies_to(&self, p: &UserParameter, target: ElementId) -> Result<bool> {
+    pub(crate) fn applies_to(&self, p: &UserParameter, target: ElementId) -> Result<bool> {
         let scope = match self.record(target)? {
             Record::Type(_) => ParameterScope::Type,
             Record::Instance(_) => ParameterScope::Instance,
@@ -602,7 +623,7 @@ impl Document {
             })
     }
 
-    fn built_ins_on(&self, target: ElementId) -> Result<&'static [BuiltIn]> {
+    pub(crate) fn built_ins_on(&self, target: ElementId) -> Result<&'static [BuiltIn]> {
         use BuiltIn::*;
         Ok(match self.record(target)? {
             Record::Type(t) if t.structure.is_some() => &[Width, TypeMark, TypeComments],
@@ -821,15 +842,22 @@ impl Document {
             };
             leaf(&c.before) && leaf(&c.after)
         });
-        let instances: Vec<ElementId> = if contained {
-            let live = |id: &ElementId| self.records.contains_key(id);
-            changes.iter().map(|c| c.id).filter(live).collect()
-        } else {
-            self.instances().map(|(id, _)| id).collect()
-        };
+        if !contained {
+            return self.validate_everything();
+        }
+        let live = |id: &ElementId| self.records.contains_key(id);
+        let instances: Vec<_> = changes.iter().map(|c| c.id).filter(live).collect();
+        self.validate_instances(&instances, false)
+    }
 
+    pub(crate) fn validate_everything(&self) -> Result<()> {
+        let instances: Vec<_> = self.instances().map(|(id, _)| id).collect();
+        self.validate_instances(&instances, true)
+    }
+
+    fn validate_instances(&self, instances: &[ElementId], all: bool) -> Result<()> {
         let mut bad = vec![];
-        for &id in &instances {
+        for &id in instances {
             let ok = if matches!(self.instance(id)?.shape, Shape::Wall(_)) {
                 let g = self.wall_geometry(id)?;
                 let (length, height) = (g.length(), g.height());
@@ -847,7 +875,7 @@ impl Document {
                 reason: "these elements would have no valid length or height".into(),
             });
         }
-        self.validate_formulas(&instances, !contained)
+        self.validate_formulas(instances, all)
     }
 
     fn validate_formulas(&self, instances: &[ElementId], all: bool) -> Result<()> {

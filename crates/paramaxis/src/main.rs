@@ -4,6 +4,7 @@ mod app;
 mod bench;
 mod browser;
 mod dock;
+mod files;
 mod history;
 mod plan;
 mod properties;
@@ -23,12 +24,24 @@ fn main() -> iced::Result {
         .map(|i| args.get(i + 1).and_then(|n| n.parse().ok()))
         .map(|n| n.filter(|n| *n > 0).unwrap_or(sample::FLOORS))
         .or(bench.then_some(sample::FLOORS));
-    iced::application(move || App::new(floors, bench), App::update, App::view)
-        .title(App::title)
-        .subscription(App::subscription)
-        .theme(App::theme)
-        // Plans are drawn as triangles, which need smoothing.
-        .antialiasing(true)
-        .window_size((1600.0, 1000.0))
-        .run()
+    // Anything else that is not an option is a file to open.
+    let file = args
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(i, a)| !a.starts_with("--") && args[i - 1] != "--floors")
+        .map(|(_, a)| std::path::PathBuf::from(a));
+    iced::application(
+        move || App::start(floors, file.clone(), bench),
+        App::update,
+        App::view,
+    )
+    .title(App::title)
+    .subscription(App::subscription)
+    .theme(App::theme)
+    // Plans are drawn as triangles, which need smoothing.
+    .antialiasing(true)
+    .exit_on_close_request(false)
+    .window_size((1600.0, 1000.0))
+    .run()
 }

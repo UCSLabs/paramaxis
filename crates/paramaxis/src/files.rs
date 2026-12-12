@@ -1,0 +1,488 @@
+//! New, open, save, and the question about unsaved changes.
+
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use iced::keyboard::{self, key};
+use iced::widget::{button, center, column, container, opaque, row, space, text};
+use iced::{Element, Fill, Task, Theme};
+use paramaxis_core::Document;
+
+use crate::app::App;
+use crate::sample;
+
+const EXTENSION: &str = "paramaxis";
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    New,
+    Open,
+    Save,
+    SaveAs,
+    Close,
+    /// A file was read. `None` if the user changed their mind.
+    Loaded(Result<Option<(PathBuf, Document)>, String>),
+    /// Where to save was chosen, or not.
+    Chosen(Option<PathBuf>),
+    Answered(Answer),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Answer {
+    Save,
+    Discard,
+    Cancel,
+}
+
+/// What to do once the current document is safe to leave.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Leaving {
+    New,
+    Open,
+    Close,
+}
+
+pub struct Files {
+    path: Option<PathBuf>,
+    /// State of the document when last saved or opened.
+    saved: u64,
+    /// Waiting on the unsaved-changes question, or on the save it led to.
+    leaving: Option<Leaving>,
+    asking: bool,
+    /// A system dialog is open.
+    busy: bool,
+}
+
+impl Files {
+    pub fn new(doc: &Document) -> Self {
+        Self {
+            path: None,
+            saved: doc.state(),
+            leaving: None,
+            asking: false,
+            busy: false,
+        }
+    }
+
+    pub fn name(&self) -> String {
+        let stem = self.path.as_ref().and_then(|p| p.file_stem());
+        stem.map_or("Untitled".into(), |s| s.to_string_lossy().into_owned())
+    }
+
+    pub fn is_modified(&self, doc: &Document) -> bool {
+        self.saved != doc.state()
+    }
+
+    pub fn is_blocking(&self) -> bool {
+        self.asking || self.busy
+    }
+
+    /// Covers the window while it must not be used.
+    pub fn overlay(&self) -> Option<Element<'_, Message>> {
+        if self.busy {
+            return Some(opaque(space().width(Fill).height(Fill)));
+        }
+        self.asking.then(|| {
+            let answer = |label, answer, style: fn(&Theme, button::Status) -> button::Style| {
+                button(text(label).size(13))
+                    .padding([6, 14])
+                    .style(style)
+                    .on_press(Message::Answered(answer))
+            };
+            let question = column![
+                text(format!("Save changes to {}?", self.name())).size(16),
+                text("Anything since the last save will be lost if you don't.").size(13),
+                row![
+                    answer("Save", Answer::Save, button::primary),
+                    answer("Don't save", Answer::Discard, button::secondary),
+                    answer("Cancel", Answer::Cancel, button::secondary),
+                ]
+                .spacing(8),
+            ]
+            .spacing(14);
+            let card = container(question)
+                .padding(20)
+                .style(container::bordered_box);
+            opaque(center(card).style(|theme: &Theme| {
+                container::background(theme.palette().text.scale_alpha(0.35))
+            }))
+        })
+    }
+}
+
+/// File shortcuts, and the keys that answer the question.
+pub fn shortcut(
+    key: &keyboard::Key,
+    modifiers: keyboard::Modifiers,
+    files: &Files,
+) -> Option<Message> {
+    if files.busy {
+        return None;
+    }
+    if files.asking {
+        return match key.as_ref() {
+            key::Key::Named(key::Named::Escape) => Some(Message::Answered(Answer::Cancel)),
+            key::Key::Named(key::Named::Enter) => Some(Message::Answered(Answer::Save)),
+            _ => None,
+        };
+    }
+    let key::Key::Character(c) = key.as_ref() else {
+        return None;
+    };
+    if !modifiers.command() {
+        return None;
+    }
+    match c.to_lowercase().as_str() {
+        "n" => Some(Message::New),
+        "o" => Some(Message::Open),
+        "s" if modifiers.shift() => Some(Message::SaveAs),
+        "s" => Some(Message::Save),
+        _ => None,
+    }
+}
+
+impl App {
+    pub fn update_file(&mut self, message: Message) -> Task<Message> {
+        // What is being typed counts as a change, and belongs in the file.
+        self.apply_drafts();
+        match message {
+            Message::New => self.leave(Leaving::New),
+            Message::Open => self.leave(Leaving::Open),
+            Message::Close => self.leave(Leaving::Close),
+            Message::Save => match self.files.path.clone() {
+                Some(path) => self.save_to(path),
+                None => self.choose_path(),
+            },
+            Message::SaveAs => self.choose_path(),
+            Message::Chosen(path) => {
+                self.files.busy = false;
+                match path {
+                    Some(path) => self.save_to(path),
+                    None => {
+                        self.files.leaving = None;
+                        Task::none()
+                    }
+                }
+            }
+            Message::Answered(answer) => {
+                self.files.asking = false;
+                let leaving = self.files.leaving;
+                match (answer, leaving) {
+                    (Answer::Save, _) => self.update_file(Message::Save),
+                    (Answer::Discard, Some(leaving)) => {
+                        self.files.leaving = None;
+                        self.go(leaving)
+                    }
+                    _ => {
+                        self.files.leaving = None;
+                        Task::none()
+                    }
+                }
+            }
+            Message::Loaded(result) => {
+                self.files.busy = false;
+                match result {
+                    Ok(Some((path, doc))) => {
+                        let files = Files {
+                            path: Some(path),
+                            ..Files::new(&doc)
+                        };
+                        self.replace_document(doc, files);
+                    }
+                    Ok(None) => {}
+                    Err(error) => self.notice = Some(format!("Not opened: {error}")),
+                }
+                Task::none()
+            }
+        }
+    }
+
+    /// Leaves the document, first asking about any unsaved changes.
+    fn leave(&mut self, leaving: Leaving) -> Task<Message> {
+        if self.files.is_blocking() {
+            return Task::none();
+        }
+        if self.files.is_modified(&self.doc) {
+            self.files.leaving = Some(leaving);
+            self.files.asking = true;
+            return Task::none();
+        }
+        self.go(leaving)
+    }
+
+    fn go(&mut self, leaving: Leaving) -> Task<Message> {
+        match leaving {
+            Leaving::New => {
+                let doc = sample::empty().expect("the starting model is valid");
+                let files = Files::new(&doc);
+                self.replace_document(doc, files);
+                Task::none()
+            }
+            Leaving::Open => {
+                self.files.busy = true;
+                system::ask_what_to_open()
+            }
+            Leaving::Close => iced::exit(),
+        }
+    }
+
+    fn choose_path(&mut self) -> Task<Message> {
+        self.files.busy = true;
+        let name = format!("{}.{EXTENSION}", self.files.name());
+        let folder = self.files.path.as_ref().and_then(|p| p.parent());
+        system::ask_where_to_save(&name, folder)
+    }
+
+    fn save_to(&mut self, path: PathBuf) -> Task<Message> {
+        match write(&path, &self.doc.to_file()) {
+            Ok(()) => {
+                self.files.saved = self.doc.state();
+                self.notice = Some(format!("Saved {}", path.display()));
+                self.files.path = Some(path);
+                match self.files.leaving.take() {
+                    Some(leaving) => self.go(leaving),
+                    None => Task::none(),
+                }
+            }
+            Err(error) => {
+                // Stay here: leaving now would lose the changes.
+                self.files.leaving = None;
+                self.notice = Some(format!("Not saved: {error}"));
+                Task::none()
+            }
+        }
+    }
+}
+
+/// The operating system's own file dialogs.
+#[cfg(not(test))]
+mod system {
+    use super::*;
+
+    fn dialog() -> rfd::AsyncFileDialog {
+        rfd::AsyncFileDialog::new().add_filter("Paramaxis project", &[EXTENSION])
+    }
+
+    pub fn ask_what_to_open() -> Task<Message> {
+        Task::future(dialog().pick_file()).then(|chosen| match chosen {
+            Some(file) => read(file.path().to_path_buf()),
+            None => Task::done(Message::Loaded(Ok(None))),
+        })
+    }
+
+    pub fn ask_where_to_save(name: &str, folder: Option<&Path>) -> Task<Message> {
+        let mut dialog = dialog().set_file_name(name);
+        if let Some(folder) = folder {
+            dialog = dialog.set_directory(folder);
+        }
+        Task::perform(dialog.save_file(), |chosen| {
+            Message::Chosen(chosen.map(|file| with_extension(file.path())))
+        })
+    }
+}
+
+/// Tests send the answers themselves.
+#[cfg(test)]
+mod system {
+    use super::*;
+
+    pub fn ask_what_to_open() -> Task<Message> {
+        Task::none()
+    }
+
+    pub fn ask_where_to_save(_: &str, _: Option<&Path>) -> Task<Message> {
+        Task::none()
+    }
+}
+
+fn with_extension(path: &Path) -> PathBuf {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
+    {
+        return path.into();
+    }
+    // Added rather than swapped, so that "Phase 1.2" keeps its ".2".
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{EXTENSION}"));
+    name.into()
+}
+
+/// Opens a file away from the interface thread.
+pub fn read(path: PathBuf) -> Task<Message> {
+    Task::perform(async move { load(path).map(Some) }, Message::Loaded)
+}
+
+fn load(path: PathBuf) -> Result<(PathBuf, Document), String> {
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let doc = Document::from_file(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    if doc.levels().is_empty() {
+        return Err(format!("{}: it has no levels", path.display()));
+    }
+    Ok((path, doc))
+}
+
+/// Replaces a file in one step, so a crash or a full disk leaves the old one whole.
+fn write(path: &Path, text: &str) -> io::Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(format!(".{}.tmp", std::process::id()));
+    let temporary = path.with_file_name(name);
+    let written = File::create(&temporary)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        // Best effort: the error that matters is the one being returned.
+        let _ = fs::remove_file(&temporary);
+    }
+    written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Message as AppMessage;
+
+    /// A folder of its own for one test, removed afterwards.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("paramaxis-{name}-{}", std::process::id()));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn files(&self) -> Vec<String> {
+            let entries = fs::read_dir(&self.0).unwrap();
+            entries
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect()
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn app() -> App {
+        App::new(Some(1), false)
+    }
+
+    fn edit(app: &mut App) {
+        let level = app.doc.levels()[1];
+        let z = app.doc.elevation(level).unwrap();
+        app.change("Move level", |t| t.move_level(level, z + 100.0));
+    }
+
+    fn send(app: &mut App, message: Message) {
+        let _ = app.update(AppMessage::File(message));
+    }
+
+    #[test]
+    fn saving_and_opening_round_trips() {
+        let folder = Folder::new("round-trip");
+        let path = folder.0.join("House.paramaxis");
+        let mut app = app();
+        assert_eq!(app.title(), "Untitled - Paramaxis");
+        edit(&mut app);
+        assert_eq!(app.title(), "Untitled* - Paramaxis");
+        send(&mut app, Message::Chosen(Some(path.clone())));
+        assert_eq!(app.title(), "House - Paramaxis");
+        assert_eq!(
+            folder.files(),
+            ["House.paramaxis"],
+            "no temporary file left"
+        );
+
+        // Undoing a change made since the save leaves nothing to save.
+        edit(&mut app);
+        assert!(app.files.is_modified(&app.doc));
+        let _ = app.update(AppMessage::History(crate::history::Message::Undo(1)));
+        assert!(!app.files.is_modified(&app.doc));
+
+        let (opened, doc) = load(path.clone()).unwrap();
+        assert_eq!(opened, path);
+        assert!(doc.same_contents(&app.doc));
+        let mut other = App::new(None, false);
+        send(&mut other, Message::Loaded(Ok(Some((opened, doc)))));
+        assert_eq!(other.title(), "House - Paramaxis");
+        assert_eq!(other.schedule.walls.len(), 512);
+    }
+
+    #[test]
+    fn unsaved_changes_are_asked_about() {
+        let mut app = app();
+        edit(&mut app);
+        let kept = app.doc.clone();
+        send(&mut app, Message::New);
+        assert!(app.files.is_blocking());
+        send(&mut app, Message::Answered(Answer::Cancel));
+        assert!(app.doc.same_contents(&kept) && !app.files.is_blocking());
+
+        send(&mut app, Message::New);
+        send(&mut app, Message::Answered(Answer::Discard));
+        assert!(app.schedule.walls.is_empty());
+        // Nothing to lose this time, so nothing to ask.
+        send(&mut app, Message::New);
+        assert!(!app.files.is_blocking());
+    }
+
+    #[test]
+    fn saving_from_the_question_then_carries_on() {
+        let folder = Folder::new("question");
+        let path = folder.0.join("A.paramaxis");
+        let mut app = app();
+        edit(&mut app);
+        send(&mut app, Message::New);
+        send(&mut app, Message::Answered(Answer::Save));
+        // Cancelling the save dialog abandons the whole thing.
+        send(&mut app, Message::Chosen(None));
+        assert!(!app.schedule.walls.is_empty());
+
+        send(&mut app, Message::New);
+        send(&mut app, Message::Answered(Answer::Save));
+        send(&mut app, Message::Chosen(Some(path.clone())));
+        assert!(app.schedule.walls.is_empty());
+        assert!(load(path).is_ok());
+    }
+
+    #[test]
+    fn a_failed_save_keeps_the_changes_and_the_old_file() {
+        let folder = Folder::new("failed");
+        let mut app = app();
+        edit(&mut app);
+        send(&mut app, Message::New);
+        send(&mut app, Message::Answered(Answer::Save));
+        let missing = folder.0.join("missing/A.paramaxis");
+        send(&mut app, Message::Chosen(Some(missing)));
+        assert!(app.files.is_modified(&app.doc));
+        assert!(!app.schedule.walls.is_empty());
+        assert!(app.notice.as_ref().unwrap().starts_with("Not saved"));
+    }
+
+    #[test]
+    fn a_bad_file_leaves_the_document_alone() {
+        let folder = Folder::new("bad");
+        let path = folder.0.join("A.paramaxis");
+        fs::write(&path, "nonsense").unwrap();
+        let mut app = app();
+        let error = load(path).unwrap_err();
+        send(&mut app, Message::Loaded(Err(error)));
+        assert!(app.notice.as_ref().unwrap().starts_with("Not opened"));
+        assert_eq!(app.schedule.walls.len(), 512);
+    }
+
+    #[test]
+    fn the_extension_is_added_once() {
+        let with = |p: &str| with_extension(Path::new(p));
+        assert_eq!(with("Phase 1.2"), Path::new("Phase 1.2.paramaxis"));
+        assert_eq!(with("A.PARAMAXIS"), Path::new("A.PARAMAXIS"));
+    }
+}
