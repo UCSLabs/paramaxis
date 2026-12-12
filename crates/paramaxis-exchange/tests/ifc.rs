@@ -340,6 +340,32 @@ fn curtain_walls_are_still_curtain_walls() {
     assert_eq!(model.components().len(), 1);
 }
 
+#[test]
+fn services_go_out_in_their_systems() {
+    let mut doc = Document::new();
+    doc.transact("Run", |t| {
+        let level = t.create_level(None, 0.0)?;
+        let system = t.systems_for(RunKind::Pipe)[0];
+        let kind = t.types_in(Category::Pipes)[0];
+        let ends = [(at(0.0, 0.0), 300.0), (at(3000.0, 0.0), 300.0)];
+        t.create_run(kind, level, system, ends, [22.0; 2])
+    })
+    .unwrap();
+    let text = write_ifc(&doc, &BuildingModel::new(&doc), "Pipes", WHEN);
+    let lines = text.lines().filter_map(entity);
+    let of = |wanted: &str| -> Vec<_> {
+        let found = lines.clone().filter(|(_, kind, _)| *kind == wanted);
+        found.collect()
+    };
+    let (pipe, system) = (&of("IFCPIPESEGMENT")[0], &of("IFCDISTRIBUTIONSYSTEM")[0]);
+    // Counts from the published schema.
+    assert_eq!((pipe.2.len(), system.2.len()), (9, 7));
+    assert_eq!(system.2[5], "'Domestic Cold Water'");
+    let group = &of("IFCRELASSIGNSTOGROUP")[0].2;
+    assert_eq!(group[4], format!("(#{})", pipe.0));
+    assert_eq!(group[6], format!("#{}", system.0));
+}
+
 /// How many values each kind of entity has, from the published schema.
 const COUNTS: &[(&str, usize)] = &[
     ("IFCAPPLICATION", 4),

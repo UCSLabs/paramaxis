@@ -1,0 +1,69 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Socket Outlet",
+ "category": "ElectricalFixtures",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 146.0
+   }
+  },
+  {
+   "name": "Mounting Height",
+   "kind": "Length",
+   "default": {
+    "Length": 450.0
+   }
+  },
+  {
+   "name": "Load",
+   "kind": "Number",
+   "default": {
+    "Number": 200.0
+   },
+   "per_instance": true
+  }
+ ],
+ "solids": [
+  {
+   "name": "Plate",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-12",
+      "Mounting Height - 43"
+     ],
+     "to": [
+      "Width/2",
+      "12",
+      "Mounting Height + 43"
+     ]
+    }
+   },
+   "color": {
+    "r": 240,
+    "g": 240,
+    "b": 238
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "Twin",
+   "values": {}
+  },
+  {
+   "name": "Single",
+   "values": {
+    "Width": {
+     "Length": 86.0
+    }
+   }
+  }
+ ]
+}

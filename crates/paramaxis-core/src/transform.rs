@@ -176,6 +176,10 @@ impl Transaction<'_> {
                 opening.along = line.distance_along(to);
                 opening.hinge_far ^= transform.is_mirrored();
             }
+            Shape::Run(run) => {
+                run.transform(transform);
+                check_points(&[run.from, run.to])?;
+            }
             Shape::Structural(structural) => {
                 structural.transform(transform);
                 check_points(&structural.points())?;

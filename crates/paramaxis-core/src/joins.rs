@@ -1034,6 +1034,7 @@ impl BuildingModel {
                     || doc.filter(*id).is_ok()
                     || doc.group(*id).is_ok()
                     || doc.assembly(*id).is_ok()
+                    || doc.circuit(*id).is_ok()
                     || doc
                         .instance(*id)
                         .is_ok_and(|i| !matches!(i.shape, crate::model::Shape::Level(_)))
@@ -1220,17 +1221,32 @@ impl BuildingModel {
                         all.extend(more);
                     }
                 }
+                // Fittings are where runs meet, so one that changes can alter others.
+                let was_run = |id: &ElementId| {
+                    let old = self.components.get(id);
+                    old.is_some_and(|c| c.category.is_run()) || doc.run(*id).is_ok()
+                };
+                if ids.iter().any(was_run) {
+                    let runs = self.components.values().filter(|c| c.category.is_run());
+                    all.extend(runs.map(|c| c.id));
+                }
                 all.into_iter().collect()
             }
             None => {
                 self.supports = doc.supported().collect();
                 let placed = doc.instances().filter(|(_, i)| {
                     use crate::model::Shape::{
-                        Component, Opening, Railing, Stair, Structural, Wall,
+                        Component, Opening, Railing, Run, Stair, Structural, Wall,
                     };
                     matches!(
                         i.shape,
-                        Component(_) | Opening(_) | Railing(_) | Stair(_) | Structural(_) | Wall(_)
+                        Component(_)
+                            | Opening(_)
+                            | Railing(_)
+                            | Stair(_)
+                            | Structural(_)
+                            | Run(_)
+                            | Wall(_)
                     )
                 });
                 let placed = placed.map(|(id, _)| id);
@@ -1239,8 +1255,16 @@ impl BuildingModel {
         };
         // Most edits touch nothing that came from a family.
         let mut built = None;
+        let mut network = None;
         for id in ids {
             let new = match self.shapes.get(&id) {
+                None if doc.run(id).is_ok() => {
+                    let network = network.get_or_insert_with(|| {
+                        crate::services::Network::new(doc, |id| self.era.includes(doc, id))
+                    });
+                    let there = self.era.includes(doc, id);
+                    there.then(|| doc.run_shape(id, network)).flatten()
+                }
                 Some(wall) => wall
                     .curtain
                     .map(|grid| crate::stair::curtain(id, wall, &grid)),

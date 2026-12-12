@@ -172,16 +172,20 @@ pub fn components_on(
     cut_height: f64,
 ) -> Result<Vec<PlanSlab>> {
     let bottom = doc.elevation(level)?;
+    // Services are mostly overhead, but shown in the plan of their level.
+    let overhead = |c: &paramaxis_core::ComponentShape| {
+        (c.category.is_run() || c.category.is_equipment()) && doc.level_of(c.id) == Some(level)
+    };
     let shown = model.components().values().filter(|c| {
         let (low, high) = c.extent();
-        low <= bottom + cut_height && high >= bottom - DEPTH
+        overhead(c) || low <= bottom + cut_height && high >= bottom - DEPTH
     });
     let shown = shown.map(|c| {
         let mut parts: Vec<_> = c.prisms.iter().filter(|p| p.in_plan).collect();
         // Only as much of a stair as is below the cut, and not far down.
         parts.retain(|p| {
             let (low, high) = p.extent();
-            low <= bottom + cut_height && high >= bottom - DEPTH
+            overhead(c) || low <= bottom + cut_height && high >= bottom - DEPTH
         });
         parts.sort_by(|a, b| a.high.total_cmp(&b.high));
         PlanSlab {
@@ -249,6 +253,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
 pub(crate) fn guides(doc: &Document, level: Option<ElementId>, pointer: Pointer) -> Vec<Line2> {
     let mut lines: Vec<_> = doc.grids().into_iter().map(|(_, line)| line).collect();
     lines.extend(level.map(|l| doc.beam_lines(l)).unwrap_or_default());
+    lines.extend(level.map(|l| doc.run_lines(l)).unwrap_or_default());
     for drawing in level.map(|l| doc.drawings_on(l)).unwrap_or_default() {
         lines.extend(drawing.lines_near(pointer.at, pointer.reach));
     }

@@ -239,6 +239,7 @@ pub(crate) fn is_phased(shape: &Shape) -> bool {
         | Shape::Shaft(_)
         | Shape::Stair(_)
         | Shape::Structural(_)
+        | Shape::Run(_)
         | Shape::Railing(_) => true,
         Shape::Room(room) => room.scheme.is_none(),
         _ => false,

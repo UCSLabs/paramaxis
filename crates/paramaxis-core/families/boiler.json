@@ -1,0 +1,111 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Boiler",
+ "category": "MechanicalEquipment",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 450.0
+   }
+  },
+  {
+   "name": "Depth",
+   "kind": "Length",
+   "default": {
+    "Length": 350.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 750.0
+   }
+  },
+  {
+   "name": "Load",
+   "kind": "Number",
+   "default": {
+    "Number": 120.0
+   },
+   "per_instance": true
+  }
+ ],
+ "solids": [
+  {
+   "name": "Casing",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-Depth/2",
+      "0"
+     ],
+     "to": [
+      "Width/2",
+      "Depth/2",
+      "Height"
+     ]
+    }
+   },
+   "color": {
+    "r": 240,
+    "g": 240,
+    "b": 238
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Panel",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2 + 40",
+      "-Depth/2 - 10",
+      "60"
+     ],
+     "to": [
+      "Width/2 - 40",
+      "-Depth/2",
+      "160"
+     ]
+    }
+   },
+   "color": {
+    "r": 90,
+    "g": 95,
+    "b": 102
+   },
+   "in_plan": false
+  },
+  {
+   "name": "Flue",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "radius": "50",
+     "from": "Height",
+     "to": "Height + 400"
+    }
+   },
+   "color": {
+    "r": 240,
+    "g": 240,
+    "b": 238
+   },
+   "in_plan": false
+  }
+ ],
+ "types": [
+  {
+   "name": "30 kW",
+   "values": {}
+  }
+ ]
+}

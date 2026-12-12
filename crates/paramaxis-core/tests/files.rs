@@ -185,6 +185,22 @@ fn everything() -> (Project, ElementId) {
             t.create_beam_system(of(t, Category::BeamSystems, 0), l1, inside, 0.5, 400.0)?;
             let along = line(40_000.0, 0.0, 50_000.0, 0.0);
             t.create_truss(of(t, Category::Trusses, 0), l1, along)?;
+            let copper = of(t, Category::Pipes, 0);
+            let cold = t.systems_for(RunKind::Pipe)[0];
+            let ends = [(corner(0.1 + 0.2, 0.0), 300.0), (corner(900.0, 0.0), 310.0)];
+            let pipe = t.create_run(copper, l1, cold, ends, [22.0; 2])?;
+            t.set_parameter(pipe, BuiltIn::Flow, Value::Number(0.3))?;
+            let mut place = |name: &str, x: f64| {
+                let mut all = starter::LIBRARY.iter();
+                let family = t.load_family_file(all.find(|e| e.name == name).unwrap().file)?;
+                let kind = t.types_of(family)[0];
+                t.place_component(kind, l1, 0.0, corner(x, 70_000.0))
+            };
+            let (board, socket) = (
+                place("Distribution Board", 0.0)?,
+                place("Socket Outlet", 9.0)?,
+            );
+            t.create_circuit(board, &[socket].into(), 32.0)?;
             let sets = t.create_option_set("Desk")?;
             let other = t.create_option(sets)?;
             t.assign_option(&[stool].into(), Some(other))?;
@@ -521,12 +537,19 @@ fn files_saved_by_format_18_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_19_still_open() {
+    let doc = Document::from_file(include_str!("data/format-19.paramaxis")).unwrap();
+    assert_eq!(doc.systems().len(), 14);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_19_still_open() {
-    assert_eq!(FORMAT_VERSION, 19);
-    let text = include_str!("data/format-19.paramaxis");
+fn files_saved_by_format_20_still_open() {
+    assert_eq!(FORMAT_VERSION, 20);
+    let text = include_str!("data/format-20.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -174,6 +174,10 @@ pub struct Plan {
     colors: BTreeMap<ElementId, usize>,
     legend: Vec<String>,
     marks: Vec<(ElementId, Mark)>,
+    /// Colours of the systems that runs are in.
+    tints: HashMap<ElementId, Color>,
+    /// The way wires go between what each circuit feeds.
+    wires: Vec<Vec<Point2>>,
     /// How things are drawn, where that is not the usual way.
     looks: HashMap<ElementId, Color>,
     /// Show what is hidden too, so that it can be shown again.
@@ -202,6 +206,8 @@ impl Plan {
             colors: BTreeMap::new(),
             legend: vec![],
             marks: vec![],
+            tints: HashMap::new(),
+            wires: vec![],
             looks: HashMap::new(),
             reveal: false,
             scale: 100,
@@ -264,7 +270,8 @@ impl Plan {
 
     /// The colour to draw something in, usually `ink`.
     fn ink(&self, id: ElementId, ink: Color) -> Color {
-        self.looks.get(&id).copied().unwrap_or(ink)
+        let own = self.looks.get(&id).or(self.tints.get(&id));
+        own.copied().unwrap_or(ink)
     }
 
     fn gather(&mut self, doc: &Document, model: &BuildingModel) {
@@ -274,6 +281,22 @@ impl Plan {
         let marks = doc.annotations(self.id, model).into_iter();
         self.marks = marks.map(|(id, a)| (id, Mark::new(doc, a))).collect();
         self.drawings = doc.drawings_on(level);
+        let runs = model.components().values().filter(|c| c.category.is_run());
+        let tint = |id| {
+            let system = doc.system_of(id).and_then(|s| doc.system(s).ok())?;
+            Some((id, rgb(system.color)))
+        };
+        self.tints = runs.filter_map(|c| tint(c.id)).collect();
+        let settings = doc.view_settings(self.id);
+        let wired = settings.is_ok_and(|s| !s.hidden.contains(&Category::Wires));
+        self.wires = match wired && !self.kind.is_ceiling() && self.kind.scheme().is_none() {
+            true => doc
+                .wires(level, model)
+                .into_iter()
+                .map(|(_, w)| w)
+                .collect(),
+            false => vec![],
+        };
         self.hover(vec![]);
         self.drawing.clear();
         if self.kind.is_ceiling() {
@@ -484,6 +507,10 @@ impl Plan {
                     d.line(path(&points), THIN, ink);
                 }
             }
+        }
+        d.layer = Category::Wires.name();
+        for wire in &self.wires {
+            d.dashed(path(wire), THIN, INK);
         }
         for mark in &self.lines {
             d.layer = mark.category.name();
@@ -1011,6 +1038,22 @@ impl canvas::Program<Message> for Canvas<'_> {
                 draw_room(frame, room, view, plan.ink(room.id, INK));
             }
             draw_walls(frame, plan, view);
+            for wire in &plan.wires {
+                let points = wire.iter().map(|q| view.to_screen(*q, size));
+                let points: Vec<_> = points.collect();
+                let path = Path::new(|path| {
+                    path.move_to(points[0]);
+                    points[1..].iter().for_each(|q| path.line_to(*q));
+                });
+                let dashed = Stroke {
+                    line_dash: LineDash {
+                        segments: &[8.0, 4.0],
+                        offset: 0,
+                    },
+                    ..stroke(FAINT, 1.0)
+                };
+                frame.stroke(&path, dashed);
+            }
             for line in &plan.lines {
                 let color = match line.category {
                     Category::RoomSeparation => SEPARATOR,
@@ -1142,6 +1185,19 @@ impl canvas::Program<Message> for Canvas<'_> {
             }
             Some(Tool::Structure(tool)) => {
                 if let Some(shape) = tool.preview() {
+                    draw_parts(&mut overlay, shape, view);
+                }
+                if let Some((at, shown)) = tool.readout() {
+                    let at = view.to_screen(*at, size);
+                    let at = Point::new(at.x, at.y - 22.0);
+                    label(&mut overlay, shown.clone(), at, ACCENT);
+                }
+                if let Some(snap) = tool.snap() {
+                    draw_snap(&mut overlay, snap, view.to_screen(snap.point, size));
+                }
+            }
+            Some(Tool::Run(tool)) => {
+                for shape in tool.preview() {
                     draw_parts(&mut overlay, shape, view);
                 }
                 if let Some((at, shown)) = tool.readout() {
@@ -1413,7 +1469,7 @@ fn solid_fill(category: Category) -> Option<Color> {
     match category {
         Category::Columns | Category::StructuralColumns => Some(CUT_FILL),
         Category::Shafts => None,
-        _ if category.is_slab() => None,
+        _ if category.is_slab() || category.is_run() => None,
         _ => Some(SHEET),
     }
 }

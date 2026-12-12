@@ -119,6 +119,7 @@ impl Document {
                 stair: None,
                 curtain: None,
                 structural: None,
+                run: None,
                 values: Values::new(),
             })
         };
@@ -203,6 +204,7 @@ impl Document {
                     stair: None,
                     curtain: None,
                     structural: None,
+                    run: None,
                     values: Values::new(),
                 }));
             }
@@ -238,6 +240,7 @@ impl Document {
                     stair: rules,
                     curtain: None,
                     structural: None,
+                    run: None,
                     values: Values::new(),
                 }));
             }
@@ -262,8 +265,39 @@ impl Document {
                     stair: None,
                     curtain: None,
                     structural: Some(structural),
+                    run: None,
                     values: Values::new(),
                 }));
+            }
+        }
+        for (category, family, types) in crate::services::usual_types() {
+            if self.system_family(category).is_some() {
+                continue;
+            }
+            let family = self.seed(Record::Family(Family {
+                name: family.into(),
+                category,
+                kind: FamilyKind::System,
+                design: None,
+                solids: vec![],
+            }));
+            for (name, run) in types {
+                self.seed(Record::Type(FamilyType {
+                    family,
+                    name: (*name).into(),
+                    structure: None,
+                    size: None,
+                    stair: None,
+                    curtain: None,
+                    structural: None,
+                    run: Some(*run),
+                    values: Values::new(),
+                }));
+            }
+        }
+        if self.systems().is_empty() {
+            for system in crate::services::usual_systems() {
+                self.seed(Record::System(system));
             }
         }
         for (category, family, name, thickness) in [
@@ -295,6 +329,7 @@ impl Document {
                 stair: None,
                 curtain: None,
                 structural: None,
+                run: None,
                 values: Values::new(),
             }));
         }
@@ -521,6 +556,9 @@ impl Document {
         if let Ok(component) = self.component(id) {
             return vec![component.position];
         }
+        if let Ok(run) = self.run(id) {
+            return vec![run.from, run.to];
+        }
         if let Ok(structural) = self.structural(id) {
             return match structural.host() {
                 Some(host) => self.plan_extent(host),
@@ -662,6 +700,8 @@ impl Document {
             Record::GroupKind(name) => Ok(name),
             Record::Group(group) => self.name(group.kind),
             Record::Assembly(assembly) => Ok(&assembly.name),
+            Record::System(system) => Ok(&system.name),
+            Record::Circuit(_) => Err(wrong_kind(id, "named element")),
             Record::Style(_) | Record::Project(_) => Err(wrong_kind(id, "named element")),
         }
     }
@@ -1043,6 +1083,7 @@ impl Document {
         match &self.instance(instance)?.shape {
             Shape::Level(level) => Ok(level.elevation),
             Shape::Import(i) => Ok(self.level(i.level)?.elevation),
+            Shape::Run(r) => Ok(self.level(r.level)?.elevation + r.ends[0]),
             Shape::Structural(s) => match (s.host(), s.level()) {
                 (Some(host), _) => self.elevation(host),
                 (None, Some(level)) => Ok(self.level(level)?.elevation + s.offset()),
@@ -1076,6 +1117,7 @@ impl Document {
             Shape::Stair(s) => Some(s.level),
             Shape::Railing(r) => Some(r.level),
             Shape::Room(r) => Some(r.level),
+            Shape::Run(r) => Some(r.level),
             Shape::Structural(s) => match s.host() {
                 Some(host) => self.base_level(host),
                 None => s.level(),
@@ -1467,6 +1509,8 @@ impl Document {
                 PhaseCreated,
                 PhaseDemolished,
             ],
+            Category::Ducts | Category::CableTrays => crate::services::Run::BUILT_INS,
+            Category::Pipes | Category::Conduits => crate::services::Run::ROUND_BUILT_INS,
             Category::StructuralFraming => &[
                 Level,
                 StartOffset,
@@ -1618,6 +1662,10 @@ impl Document {
                 Shape::Note(_) => Self::instance_built_ins(Category::TextNotes),
                 Shape::Import(_) => Self::instance_built_ins(Category::ImportedDrawings),
                 Shape::Structural(ref s) => s.built_ins(),
+                Shape::Run(_) => match self.run_kind(i.type_id).is_some_and(|k| k.is_round()) {
+                    true => crate::services::Run::ROUND_BUILT_INS,
+                    false => crate::services::Run::BUILT_INS,
+                },
                 Shape::Component(_) => Self::instance_built_ins(Category::GenericModels),
             },
             _ => return Err(wrong_kind(target, "type or instance")),
@@ -1633,7 +1681,7 @@ impl Document {
             return Ok(false);
         }
         Ok(match parameter {
-            Quantity | TotalLength | Weight => true,
+            Quantity | TotalLength | Weight | Slope | Velocity => true,
             Length | Area | Volume | Perimeter | RiserCount | RiserHeight => true,
             Level if self.import(target).is_ok() => true,
             // A wall type's width can be set only if it is clear which layer should change.
@@ -1662,6 +1710,11 @@ impl Document {
         use BuiltIn as B;
         if self.structural(target).is_ok()
             && let Some(value) = self.structural_value(target, parameter)?
+        {
+            return Ok(value);
+        }
+        if self.run(target).is_ok()
+            && let Some(value) = self.run_value(target, parameter)?
         {
             return Ok(value);
         }
@@ -1761,6 +1814,11 @@ impl Document {
             | B::WebThickness
             | B::FlangeThickness
             | B::Panels
+            | B::System
+            | B::RunDiameter
+            | B::Slope
+            | B::Flow
+            | B::Velocity
             | B::StructuralMaterial => return Err(not_applicable(parameter.name())),
             B::FarClip => Value::Length(self.section(target)?.depth),
             B::BaseOffset if self.room(target).is_ok() => {
@@ -1850,6 +1908,13 @@ impl Document {
                     "a phase, which can only be combined with another,".into(),
                 ));
             }
+            Record::System(_)
+                if self
+                    .instances()
+                    .any(|(_, i)| matches!(&i.shape, Shape::Run(run) if run.system == id)) =>
+            {
+                return Err(Error::InUse("a system that has runs in it".into()));
+            }
             Record::DesignOption(option) if self.option_set(option.set)?.primary == id => {
                 return Err(Error::InUse("the primary option of its set".into()));
             }
@@ -1906,6 +1971,7 @@ impl Document {
             let empty = match r {
                 Record::Group(group) => all_gone(group.members()),
                 Record::Assembly(assembly) => all_gone(assembly.members()),
+                Record::Circuit(circuit) => all_gone(circuit.members()),
                 Record::GroupKind(_) => all_gone(&self.copies_of(*id).into_iter().collect()),
                 _ => false,
             };
@@ -2001,6 +2067,7 @@ impl Document {
             }),
             Record::Group(g) => g.members.retain(|id| !deleted.contains(id)),
             Record::Assembly(a) => a.members.retain(|id| !deleted.contains(id)),
+            Record::Circuit(c) => c.members.retain(|id| !deleted.contains(id)),
             Record::Style(_)
             | Record::Family(_)
             | Record::Material(_)
@@ -2009,6 +2076,7 @@ impl Document {
             | Record::OptionSet(_)
             | Record::DesignOption(_)
             | Record::GroupKind(_)
+            | Record::System(_)
             | Record::Project(_) => {}
         }
         Ok(record)
@@ -2067,6 +2135,7 @@ impl Document {
                 Shape::Stair(_) => self.check_stair(id)?,
                 Shape::Railing(r) => r.height >= MIN_SIZE,
                 Shape::Structural(_) => self.check_structural(id)?,
+                Shape::Run(run) => run.check().is_ok(),
                 Shape::Dimension(_) | Shape::Tag(_) | Shape::Note(_) | Shape::Import(_) => true,
                 Shape::Separator(separator) => separator.line.length() >= MIN_SIZE,
                 Shape::Grid(Grid { line, .. }) | Shape::Section(Section { line, .. }) => {
@@ -2210,6 +2279,7 @@ impl Record {
                         Shape::Shaft(s) => ids.contains(&s.level),
                         Shape::Stair(s) => ids.contains(&s.level),
                         Shape::Railing(s) => ids.contains(&s.level),
+                        Shape::Run(r) => ids.contains(&r.level) || ids.contains(&r.system),
                         Shape::Structural(s) => {
                             let needs = [s.host(), s.level()];
                             needs.into_iter().flatten().any(|id| ids.contains(&id))
@@ -2230,6 +2300,7 @@ impl Record {
                 needs.into_iter().flatten().any(|id| ids.contains(&id))
             }
             Self::DesignOption(option) => ids.contains(&option.set),
+            Self::Circuit(circuit) => ids.contains(&circuit.panel),
             Self::Group(group) => ids.contains(&group.kind) || ids.contains(&group.level),
             Self::Parameter(p) => {
                 matches!(&p.binding, Binding::Family(family) if ids.contains(family))

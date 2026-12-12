@@ -375,6 +375,10 @@ impl Document {
         if matches!(instance.shape, Shape::Stair(_) | Shape::Railing(_)) {
             return self.stair_shape(id);
         }
+        if matches!(instance.shape, Shape::Run(_)) {
+            let network = crate::services::Network::new(self, |_| true);
+            return self.run_shape(id, &network);
+        }
         if matches!(instance.shape, Shape::Structural(_)) {
             return self.structural_shape(id);
         }

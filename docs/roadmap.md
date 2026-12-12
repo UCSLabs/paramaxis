@@ -33,10 +33,10 @@ tested and committed before the next begins. Section numbers refer to the spec.
 25. MCP server over the transaction layer
 26. Phases, design options, groups and assemblies (2.6, 2.7, 2.10)
 27. Structure, concrete and steel (9.2–9.4)
+28. Building services (9.5)
 
 ## Next
 
-28. Building services (9.5)
 29. Site, analysis and worksharing (9.8–9.10)
 
 Cloud features are excluded, as in the spec (21).
@@ -137,3 +137,14 @@ Cloud features are excluded, as in the spec (21).
 - Beam systems fill a picked bay and stay as they were if its beams move. They and trusses
   are each a single element, and slab edges and foundation slabs have no types of their own.
 - Structural members imported from IFC become blocks, not editable members.
+- Building services are sized by hand: flow is typed on each run, giving a velocity, but
+  flows are not added up along a system and nothing is sized or checked for pressure.
+- Fittings are drawn as simple boxes and drums that belong to the runs they join. They are
+  not elements, so they cannot be picked, scheduled or changed, and there are no routing
+  preferences, valves, dampers, insulation, flexible or placeholder runs, parallel runs or
+  fabrication parts. Equipment has no connectors: a run is joined to whatever it reaches.
+- Circuits have a panel, a number, devices and a rating, with currents taken at 230 V single
+  phase. There are no panel schedules, phases, wire sizes or switching. Wires are straight
+  lines in plans, from each device to the nearest.
+- The systems are a fixed set in the app, though the core can add more. Systems are not
+  zoned, and there are no spaces, loads or system browser.

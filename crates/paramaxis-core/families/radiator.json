@@ -1,0 +1,92 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Radiator",
+ "category": "MechanicalEquipment",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 1200.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 600.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Panel",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-50",
+      "150"
+     ],
+     "to": [
+      "Width/2",
+      "-15",
+      "150 + Height"
+     ]
+    }
+   },
+   "color": {
+    "r": 240,
+    "g": 240,
+    "b": 238
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Second",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "15",
+      "150"
+     ],
+     "to": [
+      "Width/2",
+      "50",
+      "150 + Height"
+     ]
+    }
+   },
+   "color": {
+    "r": 240,
+    "g": 240,
+    "b": 238
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "1200 x 600 mm",
+   "values": {}
+  },
+  {
+   "name": "800 x 600 mm",
+   "values": {
+    "Width": {
+     "Length": 800.0
+    }
+   }
+  },
+  {
+   "name": "1600 x 600 mm",
+   "values": {
+    "Width": {
+     "Length": 1600.0
+    }
+   }
+  }
+ ]
+}

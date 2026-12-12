@@ -119,12 +119,38 @@ pub fn view<'a>(
                 .spacing(6)
         }),
     )
+    .push((selected.len() == 1).then(|| circuits(doc, *first)))
     .spacing(3)
     .padding(8);
     let rows = parameter_rows(rows, doc, common, drafts);
     mouse_area(scrollable(rows).width(Fill).height(Fill))
         .on_exit(Message::Left)
         .into()
+}
+
+/// The circuits that a panel feeds, or the one that feeds a device.
+fn circuits<'a>(doc: &Document, id: ElementId) -> Element<'a, Message> {
+    let mut rows = column![].spacing(2);
+    for (_, circuit) in doc.circuits() {
+        if circuit.panel != id && !circuit.members().contains(&id) {
+            continue;
+        }
+        let load = doc.circuit_load(circuit);
+        // At the usual voltage, as that is all there is to go by.
+        let amps = load / 230.0;
+        let over = if amps > circuit.rating {
+            ", overloaded"
+        } else {
+            ""
+        };
+        let count = circuit.members().len();
+        let said = format!(
+            "Circuit {}: {count} devices, {load:.0} VA, {amps:.1} of {} A{over}",
+            circuit.number, circuit.rating
+        );
+        rows = rows.push(text(said).size(TEXT_SIZE));
+    }
+    rows.into()
 }
 
 /// Something to colour by.
@@ -439,6 +465,12 @@ fn editor<'a>(doc: &Document, p: &Parameter, drafts: &Drafts) -> Element<'a, Mes
         DataType::Element => {
             let options = if id == BuiltIn::PhaseCreated.into() {
                 phases(doc, false)
+            } else if id == BuiltIn::System.into() {
+                let systems = doc.systems().into_iter().map(|id| Choice {
+                    id: Some(id),
+                    name: doc.name(id).unwrap_or_default().into(),
+                });
+                systems.collect()
             } else if id == BuiltIn::PhaseDemolished.into() {
                 phases(doc, true)
             } else {

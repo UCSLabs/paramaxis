@@ -305,6 +305,30 @@ fn a_frame_can_be_built() {
     assert!(bars.unwrap_err().contains("concrete"));
 }
 
+#[test]
+fn services_can_be_run() {
+    let mut server = opened();
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_runs", "kind": "Duct", "level": "L1", "system": "supply air",
+             "points": [[0, 0], [5000, 0], [5000, 0]], "heights": [2700, 2700, 3500], "width": 300},
+            {"op": "load_family", "name": "Distribution Board", "as": "board type"},
+            {"op": "load_family", "name": "Socket Outlet", "as": "socket type"},
+            {"op": "place_components", "type": "$board type", "level": "L1", "at": [[0, 4000]], "as": "board"},
+            {"op": "place_components", "type": "$socket type", "level": "L1", "at": [[2000, 4000], [4000, 4000]], "as": "sockets"},
+            {"op": "create_circuit", "panel": "$board", "ids": "$sockets"},
+        ]),
+    )
+    .unwrap();
+    assert_eq!(made["results"][0]["ids"].as_array().unwrap().len(), 2);
+    let overview = call(&mut server, "overview", json!({})).unwrap();
+    assert_eq!(overview["circuits"][0]["load_va"], 400);
+    let wrong = json!([{"op": "create_runs", "kind": "Pipe", "level": "L1", "system": "Supply Air",
+                        "points": [[0, 0], [5000, 0]]}]);
+    assert!(edit(&mut server, wrong).unwrap_err().contains("Sanitary"));
+}
+
 /// The smallest thing that fits a schema, with ids all the same.
 fn example(schema: &Json, id: &Json) -> Json {
     if let Some(only) = schema.get("const") {

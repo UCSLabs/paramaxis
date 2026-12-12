@@ -208,6 +208,11 @@ built_ins! {
     Quantity, "Quantity", Integer, Dimensions, Instance;
     TotalLength, "Total Length", Length, Dimensions, Instance;
     Weight, "Weight (kg)", Number, Dimensions, Instance;
+    System, "System", Element, Constraints, Instance;
+    RunDiameter, "Diameter", Length, Dimensions, Instance;
+    Slope, "Slope (%)", Number, Dimensions, Instance;
+    Flow, "Flow (L/s)", Number, Dimensions, Instance;
+    Velocity, "Velocity (m/s)", Number, Dimensions, Instance;
     PlanLength, "Plan Length", Length, Construction, Type;
     Diameter, "Diameter", Length, Construction, Type;
     WebThickness, "Web Thickness", Length, Construction, Type;

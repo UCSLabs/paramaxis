@@ -1,0 +1,128 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Air Handling Unit",
+ "category": "MechanicalEquipment",
+ "parameters": [
+  {
+   "name": "Length",
+   "kind": "Length",
+   "default": {
+    "Length": 2400.0
+   }
+  },
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 1100.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 1300.0
+   }
+  },
+  {
+   "name": "Load",
+   "kind": "Number",
+   "default": {
+    "Number": 5500.0
+   },
+   "per_instance": true
+  }
+ ],
+ "solids": [
+  {
+   "name": "Base",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Length/2",
+      "-Width/2",
+      "0"
+     ],
+     "to": [
+      "Length/2",
+      "Width/2",
+      "100"
+     ]
+    }
+   },
+   "color": {
+    "r": 90,
+    "g": 95,
+    "b": 102
+   },
+   "in_plan": false
+  },
+  {
+   "name": "Casing",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Length/2",
+      "-Width/2",
+      "100"
+     ],
+     "to": [
+      "Length/2",
+      "Width/2",
+      "Height"
+     ]
+    }
+   },
+   "color": {
+    "r": 150,
+    "g": 155,
+    "b": 162
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Section",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Length/6",
+      "-Width/2 - 15",
+      "150"
+     ],
+     "to": [
+      "Length/6",
+      "-Width/2",
+      "Height - 50"
+     ]
+    }
+   },
+   "color": {
+    "r": 90,
+    "g": 95,
+    "b": 102
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "2400 mm",
+   "values": {}
+  },
+  {
+   "name": "1800 mm",
+   "values": {
+    "Length": {
+     "Length": 1800.0
+    },
+    "Width": {
+     "Length": 900.0
+    },
+    "Height": {
+     "Length": 1100.0
+    }
+   }
+  }
+ ]
+}

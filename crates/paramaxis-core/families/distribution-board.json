@@ -1,0 +1,91 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Distribution Board",
+ "category": "ElectricalEquipment",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 450.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 700.0
+   }
+  },
+  {
+   "name": "Depth",
+   "kind": "Length",
+   "default": {
+    "Length": 130.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Cabinet",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-Depth/2",
+      "1100"
+     ],
+     "to": [
+      "Width/2",
+      "Depth/2",
+      "1100 + Height"
+     ]
+    }
+   },
+   "color": {
+    "r": 150,
+    "g": 155,
+    "b": 162
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Door",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2 + 20",
+      "-Depth/2 - 8",
+      "1120"
+     ],
+     "to": [
+      "Width/2 - 20",
+      "-Depth/2",
+      "1080 + Height"
+     ]
+    }
+   },
+   "color": {
+    "r": 240,
+    "g": 240,
+    "b": 238
+   },
+   "in_plan": false
+  }
+ ],
+ "types": [
+  {
+   "name": "12 way",
+   "values": {}
+  },
+  {
+   "name": "24 way",
+   "values": {
+    "Height": {
+     "Length": 1000.0
+    }
+   }
+  }
+ ]
+}

@@ -24,6 +24,7 @@ mod phase;
 mod regions;
 mod roof;
 mod schedule;
+mod services;
 mod sheet;
 mod slab;
 mod stair;
@@ -57,6 +58,7 @@ pub use roof::RoofFace;
 pub use schedule::{
     Column, Schedule, ScheduleField, ScheduleFilter, ScheduleRow, ScheduleSort, Test,
 };
+pub use services::{Circuit, Fitting, FittingKind, RunKind, ServiceSystem, SystemClass};
 pub use sheet::{Facing, PaperSize, Placed, ProjectInfo, Sheet, Viewport};
 pub use slab::{Boundary, Loop, Region, SlabShape};
 pub use stair::{CurtainGrid, StairRules};

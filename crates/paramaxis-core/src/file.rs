@@ -25,8 +25,9 @@ use crate::{
 /// colour fills, 12 dimensions, tags and text, 13 view templates and
 /// filters, 14 sheets, 15 families made of parts, 16 stairs, railings and
 /// curtain walls, 17 imported drawings, 18 phases, design
-/// options, groups and assemblies, and 19 structure. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 19;
+/// options, groups and assemblies, 19 structure, and 20
+/// building services. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 20;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -178,6 +179,10 @@ impl Document {
             Category::Foundations,
             Category::Rebar,
             Category::Connections,
+            Category::Ducts,
+            Category::Pipes,
+            Category::CableTrays,
+            Category::Conduits,
         ] {
             if self.types_of(only(category)?).is_empty() {
                 return bad("its built-in types are missing");
@@ -232,6 +237,11 @@ impl Document {
                     let structural = structural.iter().any(|(c, ..)| *c == family.category);
                     if t.structural.is_some() != structural
                         || !t.structural.is_none_or(|s| s.suits(family.category))
+                    {
+                        return bad(format!("type {:?} has the wrong contents", t.name));
+                    }
+                    if t.run.is_some() != family.category.is_run()
+                        || !t.run.is_none_or(|r| r.category() == family.category)
                     {
                         return bad(format!("type {:?} has the wrong contents", t.name));
                     }
@@ -372,6 +382,12 @@ impl Document {
                             stair.runs.iter().try_for_each(|r| check_straight(*r))?;
                             kind.stair.is_some()
                         }
+                        Shape::Run(run) => {
+                            run.check()?;
+                            self.level(run.level)?;
+                            self.system(run.system)?;
+                            kind.run.is_some()
+                        }
                         Shape::Structural(structural) => {
                             self.check_structural_record(structural)?;
                             let category = self.category(i.type_id)?;
@@ -493,6 +509,11 @@ impl Document {
                     }
                     self.check_members(id, group.members())?;
                 }
+                Record::System(system) => {
+                    system.check()?;
+                    unique("system".into(), &system.name)?;
+                }
+                Record::Circuit(circuit) => self.check_circuit(id, circuit)?,
                 Record::Assembly(assembly) => {
                     assembly.check()?;
                     self.check_members(id, assembly.members())?;

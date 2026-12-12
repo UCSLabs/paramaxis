@@ -279,6 +279,7 @@ impl Transaction<'_> {
             Shape::Slab(s) => (&mut s.level, None),
             Shape::Railing(r) => (&mut r.level, None),
             Shape::Room(r) => (&mut r.level, None),
+            Shape::Run(r) => (&mut r.level, None),
             Shape::Structural(crate::structure::Structural::Post(p)) => {
                 (&mut p.level, Some(&mut p.top))
             }

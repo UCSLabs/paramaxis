@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use paramaxis_core::{
     Boundary, BuildingModel, BuiltIn, Category, ConnectionKind, DataType, ElementId, Error, Layer,
-    LayerFunction, Line2, Loop, OpeningPlacement, ParameterGroup, Point2, StructuralType,
+    LayerFunction, Line2, Loop, OpeningPlacement, ParameterGroup, Point2, RunKind, StructuralType,
     TopConstraint, Transaction, Transform, Value, WallExtent, WallPlacement, WallStructure,
     starter,
 };
@@ -27,6 +27,7 @@ enum Kind {
     Lines,
     /// Numbers, or null for a gable.
     Slopes,
+    Numbers,
     Layers,
     Anything,
 }
@@ -40,7 +41,7 @@ struct Operation {
     optional: &'static [Field],
 }
 
-use Kind::{Anything, Flag, Id, Ids, Layers, Lines, Number, Point, Points, Slopes, Text};
+use Kind::{Anything, Flag, Id, Ids, Layers, Lines, Number, Numbers, Point, Points, Slopes, Text};
 
 const LEVEL: Field = ("level", Id, "The level it is on.");
 const TOP_LEVEL: Field = (
@@ -306,6 +307,43 @@ const OPERATIONS: &[Operation] = &[
         optional: &[],
     },
     Operation {
+        name: "create_runs",
+        about: "Adds duct, pipe, cable tray or conduit along a line through some points. \
+                Fittings are added wherever runs of one system meet. Where a point is given \
+                twice with different heights, it goes straight up or down.",
+        required: &[
+            (
+                "kind",
+                Text,
+                "Duct, Round duct, Pipe, Cable tray or Conduit.",
+            ),
+            LEVEL,
+            ("points", Points, "At least two."),
+            (
+                "system",
+                Text,
+                "The name of a system, such as Supply Air, Domestic Cold Water, Sanitary or Power.",
+            ),
+        ],
+        optional: &[
+            (
+                "heights",
+                Numbers,
+                "The height of the middle above the level at each point. 2700 if left out.",
+            ),
+            ("diameter", Number, "If it is round."),
+            ("width", Number, "If it is not."),
+            HEIGHT,
+            ("type", Id, ""),
+        ],
+    },
+    Operation {
+        name: "create_circuit",
+        about: "Feeds electrical devices from a distribution board.",
+        required: &[("panel", Id, ""), ("ids", Ids, "The devices.")],
+        optional: &[("rating", Number, "In amps. 32 if left out.")],
+    },
+    Operation {
         name: "create_railing",
         about: "Adds a railing along a path.",
         required: &[LEVEL, ("path", Points, "")],
@@ -458,6 +496,7 @@ pub fn schema() -> Json {
             Point => point_schema(""),
             Points => points(),
             Lines => json!({"type": "array", "items": points()}),
+            Numbers => json!({"type": "array", "items": {"type": "number"}}),
             Slopes => json!({"type": "array", "items": {"type": ["number", "null"]}}),
             Layers => json!({"type": "array", "items": {
                 "type": "object",
@@ -885,6 +924,63 @@ fn run(
                 }
             }
             Ok(made)
+        }
+        "create_runs" => {
+            let kinds = [
+                ("duct", RunKind::Duct),
+                ("round duct", RunKind::RoundDuct),
+                ("pipe", RunKind::Pipe),
+                ("cable tray", RunKind::CableTray),
+                ("conduit", RunKind::Conduit),
+            ];
+            let wanted = a.text("kind")?;
+            let found = kinds.iter().find(|(n, _)| n.eq_ignore_ascii_case(wanted));
+            let kind = found
+                .ok_or_else(|| format!("{wanted:?} is not a kind of run"))?
+                .1;
+            let level = a.level(t, names, "level")?;
+            let wanted = a.text("system")?;
+            let systems = t.systems_for(kind);
+            let named = |s: &&ElementId| t.name(**s).is_ok_and(|n| n.eq_ignore_ascii_case(wanted));
+            let system = systems.iter().find(named).copied().ok_or_else(|| {
+                let names: Vec<_> = systems.iter().filter_map(|s| t.name(*s).ok()).collect();
+                format!(
+                    "{wanted:?} is not a system for that. There are: {}",
+                    names.join(", ")
+                )
+            })?;
+            let given = kind_of(t, names, a, |c| c == kind.category())?;
+            let mut types = t.types_in(kind.category()).into_iter();
+            let type_id = given.or_else(|| types.find(|k| t.run_kind(*k) == Some(kind)));
+            let type_id = type_id.ok_or("there are no types of that")?;
+            let usual = kind.usual_size();
+            let size = match kind.is_round() {
+                true => [a.number_or("diameter", usual[0])?; 2],
+                false => [
+                    a.number_or("width", usual[0])?,
+                    a.number_or("height", usual[1])?,
+                ],
+            };
+            let points = a.points("points")?;
+            let heights: Vec<f64> = match a.get("heights") {
+                None => vec![2700.0; points.len()],
+                Some(given) => {
+                    let given = given.as_array().ok_or("\"heights\" must be a list")?;
+                    let each = given.iter().map(|h| args::number(h, "heights"));
+                    each.collect::<Result<_, _>>()?
+                }
+            };
+            if points.len() < 2 || heights.len() != points.len() {
+                return Err("give at least two points, and a height for each".into());
+            }
+            let ends: Vec<_> = points.into_iter().zip(heights).collect();
+            let runs = ends.windows(2);
+            let runs = runs.map(|w| t.create_run(type_id, level, system, [w[0], w[1]], size));
+            Ok(runs.collect::<Result<_, _>>()?)
+        }
+        "create_circuit" => {
+            let (panel, devices) = (a.id(t, names, "panel")?, set(t, names, a)?);
+            one(t.create_circuit(panel, &devices, a.number_or("rating", 32.0)?)?)
         }
         "create_railing" => {
             let level = a.level(t, names, "level")?;

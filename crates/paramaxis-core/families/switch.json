@@ -1,0 +1,46 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Light Switch",
+ "category": "ElectricalFixtures",
+ "parameters": [
+  {
+   "name": "Mounting Height",
+   "kind": "Length",
+   "default": {
+    "Length": 1100.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Plate",
+   "shape": {
+    "Box": {
+     "from": [
+      "-43",
+      "-12",
+      "Mounting Height - 43"
+     ],
+     "to": [
+      "43",
+      "12",
+      "Mounting Height + 43"
+     ]
+    }
+   },
+   "color": {
+    "r": 240,
+    "g": 240,
+    "b": 238
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "One gang",
+   "values": {}
+  }
+ ]
+}

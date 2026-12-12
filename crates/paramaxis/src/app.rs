@@ -12,15 +12,15 @@ use iced::widget::{
 use iced::{Center, Element, Event, Fill, Point, Subscription, Task, Theme, event, mouse, window};
 use paramaxis_core::{
     BuildingModel, BuiltIn, Category, ConnectionKind, Document, ElementId, Enclosure, FilterUse,
-    Graphics, LocationLine, Moment, Parameter, ParameterId, Result, StructuralType, TopConstraint,
-    Transaction, Value, ViewFilter, ViewKind,
+    Graphics, LocationLine, Moment, Parameter, ParameterId, Result, RunKind, StructuralType,
+    TopConstraint, Transaction, Value, ViewFilter, ViewKind,
 };
 use paramaxis_tools::{
     Clicked, ComponentSettings, ComponentTool, DimensionTool, Facing, HoleSettings, HoleTool,
     LevelTool, LineKind, LineTool, ModifySettings, ModifyTool, NoteTool, Op, OpeningSettings,
-    OpeningTool, Outcome, Pointer, Prefer, RailingTool, Sketch, SketchSettings, SnapKind,
-    SnapOverride, StairSettings, StairTool, StructureKind, StructureSettings, StructureTool,
-    WallSettings, WallTool, elements_in,
+    OpeningTool, Outcome, Pointer, Prefer, RailingTool, RunSettings, RunTool, Sketch,
+    SketchSettings, SnapKind, SnapOverride, StairSettings, StairTool, StructureKind,
+    StructureSettings, StructureTool, WallSettings, WallTool, elements_in,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -58,6 +58,7 @@ pub enum Message {
     ComponentOptions(tool_options::ComponentMessage),
     StairOptions(tool_options::StairMessage),
     StructureOptions(tool_options::StructureMessage),
+    RunOptions(tool_options::RunMessage),
     Family(ElementId, family::Message),
     /// A family's file was read. `None` if the user changed their mind.
     FamilyRead(std::result::Result<Option<String>, String>),
@@ -92,6 +93,7 @@ pub enum Message {
 pub enum Tab {
     Build,
     Structure,
+    Services,
     Rooms,
     Datum,
     Annotate,
@@ -100,9 +102,10 @@ pub enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Build,
         Self::Structure,
+        Self::Services,
         Self::Rooms,
         Self::Datum,
         Self::Annotate,
@@ -114,6 +117,7 @@ impl Tab {
         match self {
             Self::Build => "BUILD",
             Self::Structure => "STRUCTURE",
+            Self::Services => "SERVICES",
             Self::Rooms => "ROOMS",
             Self::Datum => "DATUM",
             Self::Annotate => "ANNOTATE",
@@ -147,6 +151,12 @@ pub enum Command {
     Stair(Category),
     Railing,
     Structure(StructureKind),
+    /// Draws ducts, pipes, trays or conduits.
+    Services(RunKind),
+    /// Feeds the devices selected from the panel selected with them.
+    Circuit,
+    /// Selects all that the selection is joined to.
+    Connected,
     /// Adds structure that follows from what is selected.
     Support(Support),
     Dimension,
@@ -222,6 +232,8 @@ impl Command {
             Self::Stair(_) => "Stair".into(),
             Self::Railing => "Railing".into(),
             Self::Structure(kind) => kind.name().into(),
+            Self::Services(RunKind::RoundDuct) => "Round duct".into(),
+            Self::Services(kind) => kind.category().name().trim_end_matches('s').into(),
             Self::Opening(Category::Doors) => "Door".into(),
             Self::Opening(_) => "Window".into(),
             Self::Slab(Category::Shafts) => "Shaft".into(),
@@ -251,7 +263,11 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 42] = [
+const SHORTCUTS: [(&str, Command); 46] = [
+    ("DT", Command::Services(RunKind::Duct)),
+    ("PI", Command::Services(RunKind::Pipe)),
+    ("CT", Command::Services(RunKind::CableTray)),
+    ("CN", Command::Services(RunKind::Conduit)),
     ("BM", Command::Structure(StructureKind::Beam)),
     ("CL", Command::Structure(StructureKind::Column)),
     ("GP", Command::Group),
@@ -318,6 +334,7 @@ pub struct App {
     component_settings: Option<ComponentSettings>,
     stair_settings: HashMap<Category, StairSettings>,
     structure_settings: HashMap<StructureKind, StructureSettings>,
+    run_settings: Vec<(RunKind, RunSettings)>,
     /// The sheet last worked on, unless a plan has been since.
     active_sheet: Option<ElementId>,
     sheet_texts: sheet::Texts,
@@ -423,6 +440,7 @@ impl App {
             component_settings: None,
             stair_settings: HashMap::new(),
             structure_settings: HashMap::new(),
+            run_settings: vec![],
             active_sheet: None,
             sheet_texts: BTreeMap::new(),
             dock: Dock::new(plan, doc.schedules().first().copied()),
@@ -568,6 +586,12 @@ impl App {
                 if let Some(Tool::Stair(tool)) = &mut self.tool {
                     tool_options::update_stair(&mut tool.settings, &mut self.texts, message);
                 }
+            }
+            Message::RunOptions(message) => {
+                if let Some(Tool::Run(tool)) = &mut self.tool {
+                    tool_options::update_run(&mut tool.settings, &mut self.texts, message);
+                }
+                self.refresh_tool();
             }
             Message::StructureOptions(message) => {
                 if let Some(Tool::Structure(tool)) = &mut self.tool {
@@ -1450,6 +1474,44 @@ impl App {
                 self.expect_plan();
             }
             Command::Support(support) => self.support(support),
+            Command::Services(kind) => {
+                self.run(Command::Select);
+                self.select(None);
+                let saved = self.run_settings.iter().find(|(k, _)| *k == kind);
+                let saved = saved.map(|(_, s)| *s).filter(|s| {
+                    self.doc.run_kind(s.type_id) == Some(kind) && self.doc.system(s.system).is_ok()
+                });
+                let mut types = self.doc.types_in(kind.category()).into_iter();
+                let usual = types.find(|t| self.doc.run_kind(*t) == Some(kind));
+                let system = self.doc.systems_for(kind).first().copied();
+                let usual = usual.zip(system).map(|(type_id, system)| RunSettings {
+                    type_id,
+                    system,
+                    size: kind.usual_size(),
+                    offset: 2700.0,
+                    slope: 0.0,
+                });
+                let Some(settings) = saved.or(usual) else {
+                    self.notice = Some("The project has no system for those.".into());
+                    return;
+                };
+                self.tool = Some(Tool::Run(RunTool::new(kind, settings)));
+                self.expect_plan();
+            }
+            Command::Circuit => self.make_circuit(),
+            Command::Connected => {
+                let mut all = BTreeSet::new();
+                for id in self.view.selected.iter() {
+                    all.extend(self.doc.connected(*id, &self.model));
+                }
+                let found = all.len();
+                self.set_selection(all);
+                self.notice = Some(match found {
+                    0 => "Select a run or some equipment first.".into(),
+                    1 => "It is not joined to anything.".into(),
+                    n => format!("{n} joined together."),
+                });
+            }
             Command::Railing => {
                 self.run(Command::Select);
                 self.select(None);
@@ -1580,6 +1642,10 @@ impl App {
                     ) => {}
                     Some(Tool::Hole(tool, _)) => self.hole_settings = tool.settings,
                     Some(Tool::Component(tool)) => self.component_settings = Some(tool.settings),
+                    Some(Tool::Run(tool)) => {
+                        self.run_settings.retain(|(kind, _)| *kind != tool.kind);
+                        self.run_settings.push((tool.kind, tool.settings));
+                    }
                     Some(Tool::Structure(tool)) => {
                         self.structure_settings.insert(tool.kind, tool.settings);
                     }
@@ -2024,6 +2090,29 @@ impl App {
                 self.run(Command::Stair(category));
             }
             Category::Railings => self.run(Command::Railing),
+            _ if category.is_run() => {
+                let Some((kind, system)) = self.doc.run_kind(type_id).zip(self.doc.system_of(id))
+                else {
+                    return;
+                };
+                let size = match kind.is_round() {
+                    true => [length(BuiltIn::RunDiameter); 2],
+                    false => [
+                        length(BuiltIn::OpeningWidth),
+                        length(BuiltIn::OpeningHeight),
+                    ],
+                };
+                let settings = RunSettings {
+                    type_id,
+                    system,
+                    size,
+                    offset: length(BuiltIn::EndOffset),
+                    slope: 0.0,
+                };
+                self.run_settings.retain(|(k, _)| *k != kind);
+                self.run_settings.push((kind, settings));
+                self.run(Command::Services(kind));
+            }
             Category::StructuralFraming
             | Category::StructuralColumns
             | Category::BeamSystems
@@ -2854,6 +2943,32 @@ impl App {
         }
     }
 
+    /// Feeds the devices selected from the one panel selected with them.
+    fn make_circuit(&mut self) {
+        let selected = self.view.selected.clone();
+        let of = |id: &ElementId| self.doc.category(*id).ok();
+        let panels = |id: &&ElementId| of(id) == Some(Category::ElectricalEquipment);
+        let panel: Vec<_> = selected.iter().filter(panels).copied().collect();
+        let devices: BTreeSet<_> = selected
+            .iter()
+            .filter(|id| of(id).is_some_and(Category::is_electrical) && !panels(id))
+            .copied()
+            .collect();
+        let [panel] = panel[..] else {
+            self.notice = Some("Select one distribution board and what it should feed.".into());
+            return;
+        };
+        // Lights alone need less than sockets do.
+        let lights = devices
+            .iter()
+            .all(|d| of(d) == Some(Category::LightingFixtures));
+        let rating = if lights { 6.0 } else { 32.0 };
+        self.change("Circuit", |t| t.create_circuit(panel, &devices, rating));
+        if self.notice.is_none() {
+            self.notice = Some(format!("Made a circuit of {} devices.", devices.len()));
+        }
+    }
+
     /// Adds the structure that follows from what is selected.
     fn support(&mut self, support: Support) {
         if self.blocked_by_sketch() {
@@ -3280,6 +3395,32 @@ impl App {
                         follow("Connections", Support::Connections),
                     ]
                 }
+                Tab::Services => {
+                    let draw = |label, kind| {
+                        let active = matches!(&self.tool, Some(Tool::Run(t)) if t.kind == kind);
+                        let command = Command::Services(kind);
+                        tool(label, active, Some(Message::Run(command))).into()
+                    };
+                    let any = !self.view.selected.is_empty();
+                    let follow = |label, command| {
+                        tool(label, false, any.then_some(Message::Run(command))).into()
+                    };
+                    vec![
+                        draw("Duct", RunKind::Duct),
+                        draw("Round duct", RunKind::RoundDuct),
+                        draw("Pipe", RunKind::Pipe),
+                        draw("Cable tray", RunKind::CableTray),
+                        draw("Conduit", RunKind::Conduit),
+                        tool(
+                            "Equipment",
+                            matches!(self.tool, Some(Tool::Component(_))),
+                            Some(Message::Run(Command::Component)),
+                        )
+                        .into(),
+                        follow("Circuit", Command::Circuit),
+                        follow("Select connected", Command::Connected),
+                    ]
+                }
                 Tab::Rooms => vec![
                     tool(
                         "Room or area",
@@ -3580,6 +3721,10 @@ impl App {
                     let category = category.unwrap_or(Category::Stairs);
                     tool_options::stair_palette(&self.doc, category, &tool.settings, &self.texts)
                         .map(Message::StairOptions)
+                }
+                Some(Tool::Run(tool)) => {
+                    tool_options::run_palette(&self.doc, tool.kind, &tool.settings, &self.texts)
+                        .map(Message::RunOptions)
                 }
                 Some(Tool::Structure(tool)) => tool_options::structure_palette(
                     &self.doc,
@@ -4939,6 +5084,84 @@ mod tests {
         let groups = ui.0.doc.color_groups(view, &ui.0.model);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].0, Some(Value::Text("Area".into())));
+    }
+
+    #[test]
+    fn ducts_are_drawn_joined_and_traced() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        ui.act(|s| drop(s.click("SERVICES").unwrap()));
+        ui.act(|s| drop(s.click("Duct").unwrap()));
+        let of = |ui: &Ui, category| -> Vec<ElementId> {
+            let types = ui.0.doc.types_in(category).into_iter();
+            types.flat_map(|t| ui.0.doc.instances_of(t)).collect()
+        };
+        ui.click(Point::new(500.0, 300.0));
+        ui.click(Point::new(800.0, 300.0));
+        ui.click(Point::new(800.0, 500.0));
+        assert_eq!(of(&ui, Category::Ducts).len(), 2, "{}", ui.0.status());
+        // A change of height on the way makes a riser.
+        ui.enter("BaseOffset", "3200");
+        ui.click(Point::new(600.0, 500.0));
+        assert_eq!(of(&ui, Category::Ducts).len(), 4);
+        ui.named(key::Named::Escape);
+        // A branch off the first one comes down to its height by itself.
+        ui.click(Point::new(650.0, 300.0));
+        ui.click(Point::new(650.0, 200.0));
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        let ducts = of(&ui, Category::Ducts);
+        assert_eq!(ducts.len(), 5);
+        let start = ui.0.doc.parameter(ducts[4], BuiltIn::StartOffset).unwrap();
+        assert_eq!(start.value, Some(Value::Length(2700.0)));
+        let fittings = ui.0.doc.fittings(&ui.0.model);
+        assert_eq!(fittings.len(), 4, "{fittings:?}");
+
+        ui.click(Point::new(800.0, 400.0));
+        assert_eq!(ui.selected(), 1);
+        ui.act(|s| drop(s.click("Select connected").unwrap()));
+        assert_eq!(ui.selected(), 5, "{}", ui.0.status());
+        let ret = ui.0.doc.systems()[1];
+        let message = properties::Message::Chose(BuiltIn::System.into(), Value::Element(Some(ret)));
+        let _ = ui.0.update(Message::Properties(message));
+        assert!(ducts.iter().all(|d| ui.0.doc.system_of(*d) == Some(ret)));
+    }
+
+    #[test]
+    fn devices_are_put_on_circuits() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let level = ui.0.doc.levels()[0];
+        let mut made = vec![];
+        ui.0.change("Place", |t| {
+            for (i, name) in ["Distribution Board", "Downlight", "Downlight"]
+                .iter()
+                .enumerate()
+            {
+                let entry = library::LIBRARY.iter().find(|e| e.name == *name).unwrap();
+                let family = t.load_family_file(entry.file)?;
+                let kind = t.types_of(family)[0];
+                let at = paramaxis_core::Point2::new(2000.0 * i as f64, 0.0);
+                made.push(t.place_component(kind, level, 0.0, at)?);
+            }
+            Ok(())
+        });
+        ui.act(|s| drop(s.click("SERVICES").unwrap()));
+        ui.0.set_selection(made[1..].iter().copied().collect());
+        ui.act(|s| drop(s.click("Circuit").unwrap()));
+        assert!(
+            ui.0.status().contains("distribution board"),
+            "{}",
+            ui.0.status()
+        );
+        ui.0.set_selection(made.iter().copied().collect());
+        ui.act(|s| drop(s.click("Circuit").unwrap()));
+        assert_eq!(ui.0.status(), "Made a circuit of 2 devices.");
+        ui.0.select(Some(made[0]));
+        ui.centre_of("Circuit 1: 2 devices, 24 VA, 0.1 of 6 A");
+        let plan = ui.0.plans.values().next().unwrap();
+        assert!(
+            made.iter().all(|id| plan.shows(*id)),
+            "lights show in plan too"
+        );
     }
 
     #[test]

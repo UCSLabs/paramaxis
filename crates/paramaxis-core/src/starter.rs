@@ -111,4 +111,15 @@ library! {
     "Basin", "basin";
     "Square Column", "square-column";
     "Round Column", "round-column";
+    "Ceiling Diffuser", "air-terminal";
+    "Air Handling Unit", "air-handler";
+    "Boiler", "boiler";
+    "Radiator", "radiator";
+    "Hot Water Cylinder", "cylinder";
+    "Sprinkler", "sprinkler";
+    "Distribution Board", "distribution-board";
+    "Socket Outlet", "socket";
+    "Light Switch", "switch";
+    "Downlight", "downlight";
+    "Linear Light", "linear-light";
 }

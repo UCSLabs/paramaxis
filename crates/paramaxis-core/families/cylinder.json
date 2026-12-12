@@ -1,0 +1,86 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Hot Water Cylinder",
+ "category": "PlumbingEquipment",
+ "parameters": [
+  {
+   "name": "Diameter of Tank",
+   "kind": "Length",
+   "default": {
+    "Length": 550.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 1500.0
+   }
+  },
+  {
+   "name": "Load",
+   "kind": "Number",
+   "default": {
+    "Number": 3000.0
+   },
+   "per_instance": true
+  }
+ ],
+ "solids": [
+  {
+   "name": "Tank",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "radius": "Diameter of Tank / 2",
+     "from": "50",
+     "to": "Height"
+    }
+   },
+   "color": {
+    "r": 240,
+    "g": 240,
+    "b": 238
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Foot",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "radius": "Diameter of Tank / 3",
+     "from": "0",
+     "to": "50"
+    }
+   },
+   "color": {
+    "r": 90,
+    "g": 95,
+    "b": 102
+   },
+   "in_plan": false
+  }
+ ],
+ "types": [
+  {
+   "name": "210 L",
+   "values": {}
+  },
+  {
+   "name": "150 L",
+   "values": {
+    "Height": {
+     "Length": 1100.0
+    }
+   }
+  }
+ ]
+}

@@ -114,6 +114,9 @@ pub(crate) struct FamilyType {
     /// Present exactly on types of structural families.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub structural: Option<crate::StructuralType>,
+    /// Present exactly on types of duct, pipe, tray and conduit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<crate::RunKind>,
     #[serde(with = "pairs", default, skip_serializing_if = "Values::is_empty")]
     pub values: Values,
 }
@@ -153,6 +156,7 @@ pub(crate) enum Shape {
     Railing(crate::stair::Railing),
     Import(crate::import::Import),
     Structural(crate::structure::Structural),
+    Run(crate::services::Run),
 }
 
 /// Distances between parallel things, in a string.
@@ -439,6 +443,8 @@ pub(crate) enum Record {
     GroupKind(String),
     Group(crate::Group),
     Assembly(crate::Assembly),
+    System(crate::ServiceSystem),
+    Circuit(crate::Circuit),
 }
 
 impl Record {

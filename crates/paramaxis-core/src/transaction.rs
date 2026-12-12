@@ -308,6 +308,10 @@ impl<'a> Transaction<'a> {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::Phase(_)))?;
                 phase.name = name.into();
             }
+            Record::System(system) => {
+                self.check_unique(name, Some(id), |r| matches!(r, Record::System(_)))?;
+                system.name = name.into();
+            }
             Record::OptionSet(set) => {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::OptionSet(_)))?;
                 set.name = name.into();
@@ -1309,6 +1313,9 @@ impl<'a> Transaction<'a> {
         if self.structural(target).is_ok() && self.set_structural_value(target, b, &value)? {
             return Ok(());
         }
+        if self.run(target).is_ok() && self.set_run_value(target, b, &value)? {
+            return Ok(());
+        }
         if let Some(kind) = self.structural_type(target) {
             let kind = kind.with(b, &value);
             let kind = kind
@@ -1575,6 +1582,7 @@ fn new_type(family: ElementId, name: &str, structure: Option<WallStructure>) -> 
         stair: None,
         curtain: None,
         structural: None,
+        run: None,
         values: Values::new(),
     })
 }

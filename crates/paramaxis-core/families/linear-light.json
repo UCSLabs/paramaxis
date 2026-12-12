@@ -1,0 +1,69 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Linear Light",
+ "category": "LightingFixtures",
+ "parameters": [
+  {
+   "name": "Length",
+   "kind": "Length",
+   "default": {
+    "Length": 1500.0
+   }
+  },
+  {
+   "name": "Mounting Height",
+   "kind": "Length",
+   "default": {
+    "Length": 2500.0
+   }
+  },
+  {
+   "name": "Load",
+   "kind": "Number",
+   "default": {
+    "Number": 40.0
+   },
+   "per_instance": true
+  }
+ ],
+ "solids": [
+  {
+   "name": "Body",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Length/2",
+      "-60",
+      "Mounting Height"
+     ],
+     "to": [
+      "Length/2",
+      "60",
+      "Mounting Height + 70"
+     ]
+    }
+   },
+   "color": {
+    "r": 240,
+    "g": 240,
+    "b": 238
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "1500 mm",
+   "values": {}
+  },
+  {
+   "name": "1200 mm",
+   "values": {
+    "Length": {
+     "Length": 1200.0
+    }
+   }
+  }
+ ]
+}

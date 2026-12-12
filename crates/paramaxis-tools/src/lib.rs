@@ -11,6 +11,7 @@ mod geometry;
 mod modify;
 mod opening_tool;
 mod plan;
+mod run_tool;
 mod shapes;
 mod sketch;
 mod snap;
@@ -29,6 +30,7 @@ pub use plan::{
     CEILING_CUT, CUT_HEIGHT, PlanLine, PlanOpening, PlanSlab, PlanWall, ceilings_on, components_on,
     elements_in, lines_on, pick_all, slabs_on, walls_on,
 };
+pub use run_tool::{RunSettings, RunTool};
 pub use shapes::Shape;
 pub use sketch::{Sketch, SketchMode, SketchSettings};
 pub use snap::{Snap, SnapKind, SnapOverride, length_increment};

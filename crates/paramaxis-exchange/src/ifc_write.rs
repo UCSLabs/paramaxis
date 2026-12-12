@@ -50,6 +50,8 @@ struct Export<'a> {
     contents: BTreeMap<ElementId, Vec<Ref>>,
     spaces: BTreeMap<ElementId, Vec<Ref>>,
     styles: HashMap<[u8; 3], Ref>,
+    /// What is in each system.
+    systems: BTreeMap<ElementId, Vec<Ref>>,
     /// Walls and their types' layers, to say which go together.
     layers: BTreeMap<ElementId, Vec<Ref>>,
 }
@@ -109,6 +111,7 @@ pub fn write_ifc(doc: &Document, model: &BuildingModel, name: &str, when: &str) 
         contents: BTreeMap::new(),
         spaces: BTreeMap::new(),
         styles: HashMap::new(),
+        systems: BTreeMap::new(),
         layers: BTreeMap::new(),
     };
     export.everything(context, units, world, name);
@@ -237,6 +240,18 @@ impl Export<'_> {
 
         for (kind, walls) in std::mem::take(&mut self.layers) {
             self.layer_set(kind, &walls);
+        }
+        for (id, members) in std::mem::take(&mut self.systems) {
+            let root = self.root("system", id.number(), &self.name(id));
+            let name = text(&self.name(id));
+            let system = self.w.add(format!(
+                "IFCDISTRIBUTIONSYSTEM({root},$,{name},.NOTDEFINED.)"
+            ));
+            let root = self.root("in system", id.number(), "");
+            self.w.add(format!(
+                "IFCRELASSIGNSTOGROUP({root},{},$,{system})",
+                list(members)
+            ));
         }
         for (level, things) in std::mem::take(&mut self.contents) {
             let storey = self.storey(level).2;
@@ -799,6 +814,18 @@ impl Export<'_> {
             Category::Ramps => ("IFCRAMP", ",.NOTDEFINED."),
             Category::Railings => ("IFCRAILING", ",.NOTDEFINED."),
             Category::Furniture | Category::Casework => ("IFCFURNITURE", ",.NOTDEFINED."),
+            Category::Ducts => ("IFCDUCTSEGMENT", ",.RIGIDSEGMENT."),
+            Category::Pipes => ("IFCPIPESEGMENT", ",.RIGIDSEGMENT."),
+            Category::CableTrays => ("IFCCABLECARRIERSEGMENT", ",.CABLETRAYSEGMENT."),
+            Category::Conduits => ("IFCCABLECARRIERSEGMENT", ",.CONDUITSEGMENT."),
+            Category::AirTerminals => ("IFCAIRTERMINAL", ",.NOTDEFINED."),
+            Category::MechanicalEquipment => ("IFCUNITARYEQUIPMENT", ",.NOTDEFINED."),
+            Category::PlumbingEquipment => ("IFCTANK", ",.NOTDEFINED."),
+            Category::Sprinklers => ("IFCFIRESUPPRESSIONTERMINAL", ",.SPRINKLER."),
+            Category::ElectricalEquipment => {
+                ("IFCELECTRICDISTRIBUTIONBOARD", ",.DISTRIBUTIONBOARD.")
+            }
+            Category::ElectricalFixtures => ("IFCOUTLET", ",.NOTDEFINED."),
             Category::PlumbingFixtures => ("IFCSANITARYTERMINAL", ",.NOTDEFINED."),
             Category::LightingFixtures => ("IFCLIGHTFIXTURE", ",.NOTDEFINED."),
             _ => ("IFCBUILDINGELEMENTPROXY", ",.NOTDEFINED."),
@@ -816,6 +843,9 @@ impl Export<'_> {
             },
         };
         let element = self.element([kind, rest], id, level, &bodies(prisms), None, Some(place));
+        if let Some(system) = self.doc.system_of(id) {
+            self.systems.entry(system).or_default().push(element);
+        }
         self.contain(level, element);
     }
 

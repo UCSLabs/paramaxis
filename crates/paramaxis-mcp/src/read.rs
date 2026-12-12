@@ -92,6 +92,12 @@ pub fn overview(project: &mut Project) -> Outcome {
             json!({"id": id.number(), "name": doc.name(id).unwrap_or_default(),
                    "members": g.members().len()})
         }).collect::<Vec<_>>(),
+        "systems": doc.systems().into_iter().filter_map(|s| doc.name(s).ok()).collect::<Vec<_>>(),
+        "circuits": doc.circuits().into_iter().map(|(id, c)| {
+            json!({"id": id.number(), "number": c.number, "panel": c.panel.number(),
+                   "devices": c.members().iter().map(|m| m.number()).collect::<Vec<_>>(),
+                   "rating": c.rating, "load_va": tidy(doc.circuit_load(c))})
+        }).collect::<Vec<_>>(),
         "elements": counts,
         "schedules": schedules.collect::<Vec<_>>(),
         "materials": doc.materials().into_iter().map(|m| {

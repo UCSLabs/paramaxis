@@ -54,7 +54,7 @@ pub enum Profile {
 }
 
 /// Part of a section: left and right of its middle, then below and above.
-type Strip = [f64; 4];
+pub(crate) type Strip = [f64; 4];
 
 impl Profile {
     pub fn size(&self) -> (f64, f64) {
@@ -84,7 +84,7 @@ impl Profile {
     }
 
     /// Rectangles that make it up.
-    fn strips(&self) -> Vec<Strip> {
+    pub(crate) fn strips(&self) -> Vec<Strip> {
         let (w, h) = self.size();
         let (w, h) = (w / 2.0, h / 2.0);
         match *self {
@@ -697,14 +697,24 @@ impl Structural {
 
 /// A straight length of a member at some height, with its section drawn
 /// about its middle.
-fn member(profile: &Profile, line: Line2, [from, to]: [f64; 2], color: Color) -> Vec<Prism> {
+fn member(profile: &Profile, line: Line2, heights: [f64; 2], color: Color) -> Vec<Prism> {
+    member_of(&profile.strips(), line, heights, color)
+}
+
+/// The same for a section given as its parts.
+pub(crate) fn member_of(
+    strips: &[Strip],
+    line: Line2,
+    [from, to]: [f64; 2],
+    color: Color,
+) -> Vec<Prism> {
     let frame = Frame::new(line);
     let length = line.length();
     let slope = (to - from) / length;
     // Cut upright, a sloping member is deeper than it is square to itself.
     let deeper = slope.hypot(1.0);
     let tilt = (frame.along.0 * slope, frame.along.1 * slope);
-    let part = |[right, left, below, above]: Strip| Prism {
+    let part = |&[right, left, below, above]: &Strip| Prism {
         tilt,
         ..prism(
             vec![
@@ -718,11 +728,11 @@ fn member(profile: &Profile, line: Line2, [from, to]: [f64; 2], color: Color) ->
             color,
         )
     };
-    profile.strips().into_iter().map(part).collect()
+    strips.iter().map(part).collect()
 }
 
 /// A member standing up.
-fn upright(
+pub(crate) fn upright(
     profile: &Profile,
     at: Point2,
     rotation: f64,

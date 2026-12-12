@@ -1,0 +1,115 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Ceiling Diffuser",
+ "category": "AirTerminals",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 600.0
+   }
+  },
+  {
+   "name": "Neck",
+   "kind": "Length",
+   "default": {
+    "Length": 200.0
+   }
+  },
+  {
+   "name": "Flow",
+   "kind": "Number",
+   "default": {
+    "Number": 60.0
+   },
+   "per_instance": true
+  }
+ ],
+ "solids": [
+  {
+   "name": "Face",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "-Width/2",
+      "0"
+     ],
+     "to": [
+      "Width/2",
+      "Width/2",
+      "25"
+     ]
+    }
+   },
+   "color": {
+    "r": 240,
+    "g": 240,
+    "b": 238
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Core",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/4",
+      "-Width/4",
+      "-10"
+     ],
+     "to": [
+      "Width/4",
+      "Width/4",
+      "0"
+     ]
+    }
+   },
+   "color": {
+    "r": 150,
+    "g": 155,
+    "b": 162
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Neck",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "radius": "Neck/2",
+     "from": "25",
+     "to": "225"
+    }
+   },
+   "color": {
+    "r": 150,
+    "g": 155,
+    "b": 162
+   },
+   "in_plan": false
+  }
+ ],
+ "types": [
+  {
+   "name": "600 mm",
+   "values": {}
+  },
+  {
+   "name": "300 mm",
+   "values": {
+    "Width": {
+     "Length": 300.0
+    },
+    "Neck": {
+     "Length": 125.0
+    }
+   }
+  }
+ ]
+}

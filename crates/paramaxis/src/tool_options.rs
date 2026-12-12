@@ -7,9 +7,11 @@ use iced::widget::{
     TextInput, button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
 };
 use iced::{Center, Element, Fill, FillPortion};
-use paramaxis_core::{BuiltIn, Category, DataType, Document, ElementId, LocationLine, Value};
+use paramaxis_core::{
+    BuiltIn, Category, DataType, Document, ElementId, LocationLine, RunKind, Value,
+};
 use paramaxis_tools::{
-    ComponentSettings, Direction, HoleSettings, OpeningSettings, Shape, StairSettings,
+    ComponentSettings, Direction, HoleSettings, OpeningSettings, RunSettings, Shape, StairSettings,
     StructureKind, StructureSettings, WallSettings,
 };
 
@@ -459,6 +461,104 @@ pub fn stair_palette<'a>(
             .on_toggle(StairMessage::NextLevel),
     ]
     .push(height)
+    .spacing(6)
+    .padding(8)
+    .into()
+}
+
+#[derive(Debug, Clone)]
+pub enum RunMessage {
+    Type(ElementId),
+    System(ElementId),
+    Typed(Field, String),
+    Submitted,
+}
+
+pub fn update_run(settings: &mut RunSettings, texts: &mut Texts, message: RunMessage) {
+    match message {
+        RunMessage::Type(id) => settings.type_id = id,
+        RunMessage::System(id) => settings.system = id,
+        RunMessage::Submitted => texts.clear(),
+        RunMessage::Typed(field, typed) => {
+            if field == Field::Slope {
+                let slope = typed.trim().trim_end_matches('%').trim().parse::<f64>();
+                let slope = slope.ok().filter(|v| v.abs() <= 100.0);
+                settings.slope = slope.unwrap_or(settings.slope);
+            } else if let Some(v) = length_of(&typed) {
+                match field {
+                    Field::BaseOffset => settings.offset = v,
+                    Field::Run if v >= 1.0 => settings.size[0] = v,
+                    Field::Height if v >= 1.0 => settings.size[1] = v,
+                    _ => {}
+                }
+            }
+            texts.insert(field, typed);
+        }
+    }
+}
+
+/// The Properties palette while drawing ducts, pipes and the like.
+pub fn run_palette<'a>(
+    doc: &'a Document,
+    kind: RunKind,
+    settings: &RunSettings,
+    texts: &Texts,
+) -> Element<'a, RunMessage> {
+    let choice = |id| Choice {
+        id: Some(id),
+        name: doc.name(id).unwrap_or_default().into(),
+    };
+    let list = |ids: Vec<ElementId>, current, message: fn(ElementId) -> RunMessage| {
+        let all: Vec<_> = ids.into_iter().map(choice).collect();
+        let current = all.iter().find(|c| c.id == Some(current)).cloned();
+        pick_list(all, current, move |c| {
+            message(c.id.expect("these always have an id"))
+        })
+        .text_size(13)
+        .width(Fill)
+    };
+    let mut types = doc.types_in(kind.category());
+    types.retain(|t| doc.run_kind(*t) == Some(kind));
+    let labelled = |name: &'a str, input: TextInput<'a, RunMessage>| {
+        row![
+            text(name).size(TEXT_SIZE).width(FillPortion(5)),
+            container(input).width(FillPortion(6)),
+        ]
+        .spacing(6)
+        .align_y(Center)
+    };
+    let field = |name: &'a str, field, value| {
+        let input = length(field, value, texts)
+            .on_input(move |typed| RunMessage::Typed(field, typed))
+            .on_submit(RunMessage::Submitted);
+        labelled(name, input)
+    };
+    let slope = number_field(Field::Slope, settings.slope, " %", texts, |t| {
+        t.trim().trim_end_matches('%').trim().parse::<f64>().is_ok()
+    })
+    .on_input(|typed| RunMessage::Typed(Field::Slope, typed))
+    .on_submit(RunMessage::Submitted);
+    let round = kind.is_round();
+    column![
+        text(format!("New {}", kind.category().name().to_lowercase()))
+            .size(13)
+            .style(text::primary),
+        list(types, settings.type_id, RunMessage::Type),
+        text("System").size(TEXT_SIZE),
+        list(doc.systems_for(kind), settings.system, RunMessage::System),
+        field(
+            if round { "Diameter" } else { "Width" },
+            Field::Run,
+            settings.size[0]
+        ),
+    ]
+    .push((!round).then(|| field("Height", Field::Height, settings.size[1])))
+    .push(field(
+        "Middle above level",
+        Field::BaseOffset,
+        settings.offset,
+    ))
+    .push(labelled("Slope", slope))
     .spacing(6)
     .padding(8)
     .into()

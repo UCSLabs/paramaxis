@@ -1,0 +1,86 @@
+{
+ "format": "paramaxis-family",
+ "version": 1,
+ "name": "Downlight",
+ "category": "LightingFixtures",
+ "parameters": [
+  {
+   "name": "Diameter of Rim",
+   "kind": "Length",
+   "default": {
+    "Length": 165.0
+   }
+  },
+  {
+   "name": "Mounting Height",
+   "kind": "Length",
+   "default": {
+    "Length": 2400.0
+   }
+  },
+  {
+   "name": "Load",
+   "kind": "Number",
+   "default": {
+    "Number": 12.0
+   },
+   "per_instance": true
+  }
+ ],
+ "solids": [
+  {
+   "name": "Rim",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "radius": "Diameter of Rim / 2",
+     "from": "Mounting Height",
+     "to": "Mounting Height + 8"
+    }
+   },
+   "color": {
+    "r": 240,
+    "g": 240,
+    "b": 238
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Can",
+   "shape": {
+    "Cylinder": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "radius": "Diameter of Rim / 2 - 12",
+     "from": "Mounting Height + 8",
+     "to": "Mounting Height + 110"
+    }
+   },
+   "color": {
+    "r": 90,
+    "g": 95,
+    "b": 102
+   },
+   "in_plan": false
+  }
+ ],
+ "types": [
+  {
+   "name": "165 mm",
+   "values": {}
+  },
+  {
+   "name": "90 mm",
+   "values": {
+    "Diameter of Rim": {
+     "Length": 90.0
+    }
+   }
+  }
+ ]
+}

@@ -85,6 +85,17 @@ categories! {
     Casework, "Casework", Model, false, false, [];
     PlumbingFixtures, "Plumbing Fixtures", Model, false, false, [];
     LightingFixtures, "Lighting Fixtures", Model, false, false, [];
+    Ducts, "Ducts", Model, true, true, [];
+    Pipes, "Pipes", Model, true, true, [];
+    CableTrays, "Cable Trays", Model, true, true, [];
+    Conduits, "Conduits", Model, true, true, [];
+    AirTerminals, "Air Terminals", Model, false, false, [];
+    MechanicalEquipment, "Mechanical Equipment", Model, false, false, [];
+    PlumbingEquipment, "Plumbing Equipment", Model, false, false, [];
+    Sprinklers, "Sprinklers", Model, false, false, [];
+    ElectricalEquipment, "Electrical Equipment", Model, false, false, [];
+    ElectricalFixtures, "Electrical Fixtures", Model, false, false, [];
+    Wires, "Wires", Annotation, true, false, [];
     Equipment, "Specialty Equipment", Model, false, false, [];
     Rooms, "Rooms", Model, true, false, ["Interior Fill"];
     RoomSeparation, "Room Separation", Model, true, false, [];
@@ -147,5 +158,42 @@ impl ObjectStyle {
             )));
         }
         Ok(())
+    }
+}
+
+impl Category {
+    /// Lengths of duct, pipe, tray and conduit.
+    pub fn is_run(self) -> bool {
+        matches!(
+            self,
+            Self::Ducts | Self::Pipes | Self::CableTrays | Self::Conduits
+        )
+    }
+
+    /// Things that runs lead to.
+    pub fn is_equipment(self) -> bool {
+        matches!(
+            self,
+            Self::AirTerminals
+                | Self::MechanicalEquipment
+                | Self::PlumbingEquipment
+                | Self::PlumbingFixtures
+                | Self::Sprinklers
+                | Self::ElectricalEquipment
+                | Self::ElectricalFixtures
+                | Self::LightingFixtures
+        )
+    }
+
+    /// Things that a circuit can feed.
+    pub fn is_electrical(self) -> bool {
+        matches!(
+            self,
+            Self::MechanicalEquipment
+                | Self::PlumbingEquipment
+                | Self::ElectricalEquipment
+                | Self::ElectricalFixtures
+                | Self::LightingFixtures
+        )
     }
 }
