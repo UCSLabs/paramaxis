@@ -43,12 +43,12 @@ tested and committed before the next begins. Section numbers refer to the spec.
 32. Heating and cooling loads for rooms (9.8)
 33. Loads, load cases and combinations, and elastic analysis of the frame (9.8)
 34. Linked projects, and levels and grids copied from them and watched (9.10)
+35. Array, scale, pin and split with a gap (10.6)
 
 ## Next
 
 The slices above cover a working part of each section. These fill the larger gaps.
 
-35. Array, scale, pin, slanted walls and the other missing Modify tools (10.6)
 36. Schedules: calculated values, conditional formatting and export
 37. Annotation: angles, radii, spot heights, detail lines, regions and keynotes
 38. Worksharing: hiding worksets, borrowing elements and backups (9.10)
@@ -103,7 +103,9 @@ Cloud features are excluded, as in the spec (21).
 - The right-click menu has no zoom to a region, previous zoom, or Find in Project Browser.
 - Schedules have no calculated values, combined fields, conditional formatting, blank lines, manual column widths or export, and cells showing type parameters, levels, choices or yes/no values cannot be edited in the table.
 - Room volumes are the area times the height, whatever the ceiling or roof does.
-- Array, Scale, Pin and Split with Gap are not built, and Offset has no graphical mode.
+- Arrays are separate copies, not a group with a count that can be changed later. Scale
+  goes by a typed number, not two clicks. Pinned things have no marker in views, and can
+  still be changed in Properties. Offset has no graphical mode.
 - Moving a wall along its own length leaves its joined neighbours behind.
 - Walls cannot be slanted, hosted on other walls, or curved.
 - Global parameters hold values but do not drive geometry.

@@ -499,6 +499,7 @@ impl<'a> Transaction<'a> {
             demolished: None,
             option,
             workset,
+            pinned: false,
             values,
         }))
     }
@@ -790,6 +791,7 @@ impl<'a> Transaction<'a> {
     /// Moves a level, and with it everything constrained to it.
     pub fn move_level(&mut self, level: ElementId, elevation: f64) -> Result<()> {
         check_finite(elevation, "elevation")?;
+        self.check_unpinned([&level])?;
         self.update_level(level, |l| l.elevation = elevation)
     }
 
@@ -1028,6 +1030,7 @@ impl<'a> Transaction<'a> {
     /// they are. Otherwise they keep their distance from its start.
     pub fn set_wall_line(&mut self, wall: ElementId, line: Line2) -> Result<()> {
         check_line(line)?;
+        self.check_unpinned([&wall])?;
         let old = self.wall(wall)?.line;
         self.update_wall(wall, |w| w.line = line)?;
         if let (Some((a, r)), Some((b, s))) = (old.circle(), line.circle()) {
@@ -1552,6 +1555,7 @@ impl<'a> Transaction<'a> {
     /// Deletes an element and everything that cannot exist without it.
     /// [`Document::deletion_impact`] gives the same answer in advance.
     pub fn delete(&mut self, id: ElementId) -> Result<DeletionImpact> {
+        self.check_unpinned([&id])?;
         let (deleted, changed) = self.plan_deletion(id)?;
         let impact = DeletionImpact {
             deleted: deleted.into_iter().collect(),

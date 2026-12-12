@@ -136,6 +136,9 @@ pub(crate) struct Instance {
     /// The part of a shared project it is in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workset: Option<ElementId>,
+    /// Held where it is, so that it is not moved or deleted by mistake.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
     #[serde(with = "pairs", default, skip_serializing_if = "Values::is_empty")]
     pub values: Values,
 }

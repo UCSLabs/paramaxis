@@ -30,10 +30,13 @@ pub enum Op {
     Split,
     /// Rounds the corner between two walls.
     Fillet,
+    /// Rows or rings of copies.
+    Array,
+    Scale,
 }
 
 impl Op {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::Move,
         Self::Copy,
         Self::Rotate,
@@ -46,6 +49,8 @@ impl Op {
         Self::TrimMultiple,
         Self::Split,
         Self::Fillet,
+        Self::Array,
+        Self::Scale,
     ];
 
     /// Also the name of the undo step.
@@ -63,6 +68,8 @@ impl Op {
             Self::TrimMultiple => "Trim/Extend Multiple",
             Self::Split => "Split Element",
             Self::Fillet => "Fillet",
+            Self::Array => "Array",
+            Self::Scale => "Scale",
         }
     }
 
@@ -70,7 +77,13 @@ impl Op {
     pub fn needs_selection(self) -> bool {
         matches!(
             self,
-            Self::Move | Self::Copy | Self::Rotate | Self::MirrorPick | Self::MirrorDraw
+            Self::Move
+                | Self::Copy
+                | Self::Rotate
+                | Self::MirrorPick
+                | Self::MirrorDraw
+                | Self::Array
+                | Self::Scale
         )
     }
 
@@ -97,6 +110,17 @@ pub struct ModifySettings {
     pub distance: f64,
     /// Radius of the corners that Fillet makes.
     pub radius: f64,
+    /// How many there are in an array, the original included.
+    pub count: u32,
+    /// Whether the second click is where the last of an array goes, rather
+    /// than the next.
+    pub to_last: bool,
+    /// Whether an array goes round a centre, rather than along a line.
+    pub radial: bool,
+    /// What Scale multiplies by.
+    pub factor: f64,
+    /// What Split leaves between the two parts.
+    pub gap: f64,
 }
 
 impl ModifySettings {
@@ -108,6 +132,11 @@ impl ModifySettings {
             multiple: false,
             distance: 1000.0,
             radius: 1000.0,
+            count: 3,
+            to_last: false,
+            radial: false,
+            factor: 2.0,
+            gap: 0.0,
         }
     }
 }
@@ -137,6 +166,11 @@ enum Action {
         line: Line2,
         copy: bool,
     },
+    /// So many copies, each this much further than the last.
+    Row(DVec2, u32),
+    /// The same in degrees about a centre.
+    Ring(Point2, f64, u32),
+    Scale(Point2, f64),
     /// New lines for two walls, and an arc to join them.
     Fillet([(ElementId, Line2); 2], Line2),
 }
@@ -232,6 +266,13 @@ impl ModifyTool {
             }
             Op::TrimSingle | Op::TrimMultiple => "Click the part of a wall to keep.",
             Op::Split => "Click where to split a wall.",
+            Op::Array if self.settings.radial && self.centre.is_none() => {
+                "Click the centre of the ring."
+            }
+            Op::Array if !started => "Click a point to go from.",
+            Op::Array if self.settings.to_last => "Click where the last one goes.",
+            Op::Array => "Click where the next one goes.",
+            Op::Scale => "Click the point that stays where it is.",
         }
     }
 
@@ -289,13 +330,14 @@ impl ModifyTool {
         if self.op == Op::Rotate && self.centre.is_none() {
             self.centre = middle(doc, selection);
         }
-        let moving = matches!(self.op, Op::Move | Op::Copy);
+        let moving = matches!(self.op, Op::Move | Op::Copy)
+            || (self.op == Op::Array && !self.settings.radial);
         let grids = guides(doc, self.level, pointer);
         let snapped = snap(
             walls,
             &Request {
                 at: pointer.at,
-                from: self.from.filter(|_| self.op != Op::Rotate),
+                from: self.from.filter(|_| moving || self.op == Op::MirrorDraw),
                 tolerance: pointer.reach,
                 orthogonal: pointer.orthogonal || (moving && self.settings.constrain),
                 rectangle: false,
@@ -306,7 +348,7 @@ impl ModifyTool {
         );
         // The rest pick whole walls, where a snap marker would mislead.
         let uses_points = moving
-            || matches!(self.op, Op::Rotate | Op::MirrorDraw)
+            || matches!(self.op, Op::Rotate | Op::MirrorDraw | Op::Array | Op::Scale)
             || (self.op == Op::Split && snapped.kind != SnapKind::Nearest);
         self.snap = uses_points.then_some(snapped);
         self.guides.clear();
@@ -372,7 +414,8 @@ impl ModifyTool {
         if self.op == Op::Split {
             return Ok(Outcome::Nothing);
         }
-        if self.placing_centre {
+        let ring = self.op == Op::Array && self.settings.radial;
+        if self.placing_centre || (ring && self.centre.is_none()) {
             self.placing_centre = false;
             self.centre = Some(snapped.point);
         } else if self.from.is_none() {
@@ -464,6 +507,7 @@ impl ModifyTool {
     /// tool should exit.
     pub fn escape(&mut self) -> bool {
         let busy = self.from.is_some()
+            || (self.op == Op::Array && self.centre.is_some())
             || self.picked.is_some()
             || self.reference.is_some()
             || self.placing_centre
@@ -544,6 +588,43 @@ impl ModifyTool {
                 }
                 self.readout = Some((target, format!("{turn:.1}°").replace(".0°", "°")));
                 (turn != 0.0).then(|| self.rotation(centre, turn))
+            }
+            Op::Array => {
+                let steps = self.settings.count.saturating_sub(1);
+                let share = match self.settings.to_last {
+                    true => 1.0 / f64::from(steps.max(1)),
+                    false => 1.0,
+                };
+                if !self.settings.radial {
+                    let from = self.from?;
+                    let by = vec(target) - vec(from);
+                    self.guides.push(Line2::new(from, target));
+                    self.readout = Some((target, format!("{:.0} mm", by.length())));
+                    return (by.length() > 1e-6 && steps > 0)
+                        .then_some(Action::Row(by * share, steps));
+                }
+                let centre = self.centre?;
+                self.guides.push(Line2::new(centre, target));
+                let from = self.from?;
+                self.guides.push(Line2::new(centre, from));
+                let angle = |p: Point2| {
+                    let v = vec(p) - vec(centre);
+                    v.y.atan2(v.x).to_degrees()
+                };
+                // All the way round, if it ends where it began.
+                let mut turn = (angle(target) - angle(from)).rem_euclid(360.0).round();
+                let mut share = share;
+                if turn == 0.0 {
+                    turn = 360.0;
+                    share = 1.0 / f64::from(steps + 1);
+                }
+                self.readout = Some((target, format!("{turn:.0}°")));
+                (steps > 0).then_some(Action::Ring(centre, turn * share, steps))
+            }
+            Op::Scale => {
+                let factor = self.settings.factor;
+                self.readout = Some((target, format!("× {factor}")));
+                (factor > 0.0 && factor != 1.0).then_some(Action::Scale(target, factor))
             }
             Op::MirrorPick => {
                 let axis = under(walls, pointer)?.location_line;
@@ -669,7 +750,10 @@ impl ModifyTool {
             self.picked = None;
         }
         self.reference = None;
-        let copied = matches!(action, Action::Place { copy: true, .. });
+        let copied = matches!(
+            action,
+            Action::Place { copy: true, .. } | Action::Row(..) | Action::Ring(..)
+        );
         // Further copies are all taken from the original.
         let select = (copied && finished).then_some(changed);
         Ok(Outcome::Changed { select, finished })
@@ -694,6 +778,25 @@ impl ModifyTool {
         match action {
             Action::Move(by) => {
                 slide(t, selection, *by)?;
+                Ok(chosen())
+            }
+            Action::Row(by, count) => {
+                let mut made = vec![];
+                for i in 1..=*count {
+                    made.extend(t.copy(selection, &shift(*by * f64::from(i)))?);
+                }
+                Ok(made)
+            }
+            Action::Ring(centre, degrees, count) => {
+                let mut made = vec![];
+                for i in 1..=*count {
+                    let turn = (degrees * f64::from(i)).to_radians();
+                    made.extend(t.copy(selection, &Transform::rotation(*centre, turn))?);
+                }
+                Ok(made)
+            }
+            Action::Scale(about, by) => {
+                t.scale(selection, *about, *by)?;
                 Ok(chosen())
             }
             Action::Place {
@@ -738,7 +841,10 @@ impl ModifyTool {
                 Ok(vec![lines[0].0, lines[1].0, corner])
             }
             Action::Split(wall, at) => {
-                let rest = t.split_wall(*wall, *at)?;
+                let rest = match self.settings.gap > 0.0 {
+                    true => t.split_with_gap(*wall, *at, self.settings.gap)?,
+                    false => t.split_wall(*wall, *at)?,
+                };
                 Ok(vec![*wall, rest])
             }
         }

@@ -200,6 +200,8 @@ pub enum Command {
     SelectAll(Option<ElementId>),
     SelectPrevious,
     Flip,
+    /// Holds the selection where it is, or lets it go.
+    Pin(bool),
     /// Narrows the selection by category.
     Filter,
     /// Shows or hides a palette.
@@ -283,7 +285,7 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 46] = [
+const SHORTCUTS: [(&str, Command); 50] = [
     ("DT", Command::Services(RunKind::Duct)),
     ("PI", Command::Services(RunKind::Pipe)),
     ("CT", Command::Services(RunKind::CableTray)),
@@ -318,6 +320,10 @@ const SHORTCUTS: [(&str, Command); 46] = [
     ("AL", Command::Modify(Op::Align)),
     ("TR", Command::Modify(Op::TrimCorner)),
     ("SL", Command::Modify(Op::Split)),
+    ("AR", Command::Modify(Op::Array)),
+    ("RE", Command::Modify(Op::Scale)),
+    ("PN", Command::Pin(true)),
+    ("UP", Command::Pin(false)),
     ("ZF", Command::Fit),
     ("DE", Command::Delete),
     ("RC", Command::Repeat),
@@ -1808,6 +1814,20 @@ impl App {
                     self.notice = plan.reveal.then(|| shown.into());
                 }
             }
+            Command::Pin(pinned) => {
+                let selected = self.view.selected.clone();
+                if !selected.is_empty() {
+                    let name = if pinned { "Pin" } else { "Unpin" };
+                    self.change(name, |t| t.set_pinned(&selected, pinned));
+                    if self.notice.is_none() {
+                        let n = selected.len();
+                        self.notice = Some(match pinned {
+                            true => format!("Pinned {n}. Type UP to let them go."),
+                            false => format!("Unpinned {n}."),
+                        });
+                    }
+                }
+            }
             Command::Flip => self.flip_selection(),
             Command::Filter => {
                 if !self.view.selected.is_empty() {
@@ -1908,6 +1928,9 @@ impl App {
                 items.push(action("Hide category in view", Command::HideCategory, any));
                 items.push(action("Reveal hidden", Command::Reveal, true));
             }
+            let pinned = selected.iter().any(|id| self.doc.is_pinned(*id));
+            let label = if pinned { "Unpin" } else { "Pin" };
+            items.push(action(label, Command::Pin(!pinned), any));
             items.push(action("Delete", Command::Delete, any));
             items.push(Item::Rule);
         }
@@ -3685,10 +3708,10 @@ impl App {
         let ops = Op::ALL.map(|op| {
             let label = match op {
                 Op::MirrorPick => "Mirror",
-                Op::MirrorDraw => "Mirror (draw axis)",
-                Op::TrimCorner => "Trim to corner",
+                Op::MirrorDraw => "Mirror line",
+                Op::TrimCorner => "Corner",
                 Op::TrimSingle => "Trim",
-                Op::TrimMultiple => "Trim several",
+                Op::TrimMultiple => "Trim many",
                 Op::Split => "Split",
                 _ => op.name(),
             };
@@ -5094,12 +5117,32 @@ mod tests {
     }
 
     #[test]
+    fn arrays_and_pins_work_from_the_toolbar() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let edge = Point::new((a.x + b.x) / 2.0, a.y);
+        ui.click(edge);
+        assert_eq!(ui.selected(), 1);
+        ui.type_keys("pn");
+        ui.named(key::Named::Delete);
+        assert_eq!(ui.walls().len(), 4);
+        assert!(ui.0.status().contains("pinned"), "{}", ui.0.status());
+        ui.type_keys("up");
+        ui.choose("Array");
+        ui.enter("amount", "3");
+        ui.click(Point::new(edge.x, edge.y));
+        ui.click(Point::new(edge.x, edge.y - 30.0));
+        assert_eq!(ui.walls().len(), 6, "{}", ui.0.status());
+    }
+
+    #[test]
     fn the_menu_stays_on_screen_and_toggles_palettes() {
         let mut ui = Ui::new();
         ui.right_click(Point::new(1590.0, 735.0));
         let item = ui.centre_of("Filter selection…");
         assert!(item.x < SIZE.width && item.y > 500.0);
-        let toggle = Point::new(item.x, item.y + 86.0);
+        let toggle = Point::new(item.x, item.y + 110.0);
         ui.click(toggle);
         assert!(ui.0.menu.is_none());
         assert!(!ui.0.dock.is_open(Panel::Properties));

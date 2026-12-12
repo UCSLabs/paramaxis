@@ -485,6 +485,45 @@ const OPERATIONS: &[Operation] = &[
         optional: &[],
     },
     Operation {
+        name: "array",
+        about: "Places several copies, each the same distance on from the last, or the same angle \
+                round a centre.",
+        required: &[
+            ("ids", Ids, ""),
+            (
+                "count",
+                Number,
+                "How many there are in the end, the original included.",
+            ),
+        ],
+        optional: &[
+            ("by", Point, "How far east and north from each to the next."),
+            ("centre", Point, "To go round instead, with angle."),
+            (
+                "angle",
+                Number,
+                "Degrees anticlockwise from each to the next.",
+            ),
+        ],
+    },
+    Operation {
+        name: "scale",
+        about: "Makes walls, floors and lines larger or smaller in plan about a point. Doors, \
+                furniture and the like keep their size.",
+        required: &[
+            ("ids", Ids, ""),
+            ("about", Point, "The point that stays where it is."),
+            ("factor", Number, "Such as 2 for twice the size."),
+        ],
+        optional: &[],
+    },
+    Operation {
+        name: "pin",
+        about: "Holds elements where they are, so that they cannot be moved or deleted.",
+        required: &[("ids", Ids, "")],
+        optional: &[("pinned", Flag, "False lets them go. True if left out.")],
+    },
+    Operation {
         name: "rotate",
         about: "Turns elements about a point.",
         required: &[
@@ -1159,6 +1198,39 @@ fn run(
         "copy" => {
             let by = a.point("by")?;
             Ok(t.copy(&set(t, names, a)?, &Transform::translation(by.x, by.y))?)
+        }
+        "array" => {
+            let ids = set(t, names, a)?;
+            let count = a.number("count")?;
+            if count.fract() != 0.0 || !(2.0..=500.0).contains(&count) {
+                return Err("\"count\" must be between 2 and 500".into());
+            }
+            let mut made = vec![];
+            for i in 1..count as u32 {
+                let times = f64::from(i);
+                let transform = match (a.get("by"), a.get("centre")) {
+                    (Some(_), None) => {
+                        let by = a.point("by")?;
+                        Transform::translation(by.x * times, by.y * times)
+                    }
+                    (None, Some(_)) => {
+                        let turn = a.number("angle")?.to_radians();
+                        Transform::rotation(a.point("centre")?, turn * times)
+                    }
+                    _ => return Err("give either by, or centre and angle".into()),
+                };
+                made.extend(t.copy(&ids, &transform)?);
+            }
+            Ok(made)
+        }
+        "scale" => {
+            t.scale(&set(t, names, a)?, a.point("about")?, a.number("factor")?)?;
+            Ok(vec![])
+        }
+        "pin" => {
+            let pinned = a.get("pinned").is_none() || a.flag("pinned")?;
+            t.set_pinned(&set(t, names, a)?, pinned)?;
+            Ok(vec![])
         }
         "rotate" => {
             let turn = Transform::rotation(a.point("centre")?, a.number("angle")?.to_radians());

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use iced::widget::{button, checkbox, container, row, text};
+use iced::widget::{button, checkbox, container, row, text, text_input};
 use iced::{Center, Element};
 use paramaxis_core::{Document, ElementId, Enclosure, Point2, Result};
 use paramaxis_tools::{
@@ -346,6 +346,8 @@ pub enum Message {
     Disjoin(bool),
     Multiple(bool),
     PlaceCentre,
+    ToLast(bool),
+    Radial(bool),
     Typed(String),
     Submitted,
 }
@@ -357,11 +359,28 @@ pub fn update(tool: &mut ModifyTool, texts: &mut Texts, message: Message) {
         Message::Constrain(on) => settings.constrain = on,
         Message::Disjoin(on) => settings.disjoin = on,
         Message::Multiple(on) => settings.multiple = on,
+        Message::ToLast(on) => settings.to_last = on,
+        Message::Radial(on) => {
+            settings.radial = on;
+            tool.restart();
+        }
         Message::PlaceCentre => tool.place_centre(),
         Message::Submitted => texts.clear(),
         Message::Typed(typed) => {
             let v = tool_options::length_of(&typed).filter(|v| *v != 0.0);
-            if tool.op == Op::Fillet {
+            let number = typed.trim().parse::<f64>().ok().filter(|v| *v > 0.0);
+            if tool.op == Op::Array {
+                let count = typed.trim().parse().ok().filter(|n| (2..=200).contains(n));
+                settings.count = count.unwrap_or(settings.count);
+                texts.insert(Field::Distance, typed);
+            } else if tool.op == Op::Scale {
+                settings.factor = number.unwrap_or(settings.factor);
+                texts.insert(Field::Distance, typed);
+            } else if tool.op == Op::Split {
+                let gap = tool_options::length_of(&typed).filter(|v| *v >= 0.0);
+                settings.gap = gap.unwrap_or(settings.gap);
+                texts.insert(Field::Distance, typed);
+            } else if tool.op == Op::Fillet {
                 settings.radius = v.filter(|v| *v > 0.0).unwrap_or(settings.radius);
                 texts.insert(Field::Radius, typed);
             } else {
@@ -381,6 +400,12 @@ pub fn strip<'a>(op: Op, settings: &ModifySettings, texts: &Texts) -> Element<'a
             .on_toggle(message)
     };
     let moves = matches!(op, Op::Move | Op::Copy);
+    let number = match op {
+        Op::Array => Some(("Number", settings.count.to_string())),
+        Op::Scale => Some(("Multiply by", settings.factor.to_string())),
+        Op::Split => Some(("Gap", format!("{} mm", settings.gap))),
+        _ => None,
+    };
     row![]
         .push(
             op.can_copy()
@@ -392,6 +417,22 @@ pub fn strip<'a>(op: Op, settings: &ModifySettings, texts: &Texts) -> Element<'a
             matches!(op, Op::Move | Op::Offset | Op::Align)
                 .then(|| check("Disjoin", settings.disjoin, Message::Disjoin)),
         )
+        .push((op == Op::Array).then(|| check("Round a centre", settings.radial, Message::Radial)))
+        .push(
+            (op == Op::Array)
+                .then(|| check("Click sets the last", settings.to_last, Message::ToLast)),
+        )
+        .push(number.map(|(label, value)| {
+            let shown = texts.get(&Field::Distance).cloned().unwrap_or(value);
+            let input = text_input("", &shown)
+                .id("amount")
+                .size(12)
+                .padding([4, 6])
+                .width(80)
+                .on_input(Message::Typed)
+                .on_submit(Message::Submitted);
+            row![text(label).size(12), input].spacing(6).align_y(Center)
+        }))
         .push((op == Op::Offset).then(|| text("Distance").size(12)))
         .push((op == Op::Offset).then(|| {
             let input = tool_options::length(Field::Distance, settings.distance, texts)

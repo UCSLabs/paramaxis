@@ -56,6 +56,14 @@ impl Transform {
         }
     }
 
+    pub(crate) fn scaling(about: Point2, by: f64) -> Self {
+        Self {
+            x: (by, 0.0),
+            y: (0.0, by),
+            shift: (about.x * (1.0 - by), about.y * (1.0 - by)),
+        }
+    }
+
     /// Anticlockwise by `radians`.
     pub fn rotation(centre: Point2, radians: f64) -> Self {
         // Quarter turns are exact, so that square buildings stay square.
@@ -149,6 +157,23 @@ fn unmarked(mut record: Record) -> Record {
         instance.values.remove(&BuiltIn::Mark.into());
     }
     record
+}
+
+impl crate::Document {
+    /// Whether something is held where it is.
+    pub fn is_pinned(&self, id: ElementId) -> bool {
+        self.instance(id).is_ok_and(|i| i.pinned)
+    }
+
+    pub(crate) fn check_unpinned<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a ElementId>,
+    ) -> Result<()> {
+        match ids.into_iter().find(|id| self.is_pinned(**id)) {
+            Some(id) => Err(Error::Locked(format!("element {id} is pinned, so it"))),
+            None => Ok(()),
+        }
+    }
 }
 
 impl Transaction<'_> {
@@ -257,6 +282,7 @@ impl Transaction<'_> {
 
     /// Moves elements, without regard to what they were joined to.
     pub fn transform(&mut self, ids: &BTreeSet<ElementId>, transform: &Transform) -> Result<()> {
+        self.check_unpinned(ids)?;
         let mut records = vec![];
         for id in ids {
             // What is set into a moving wall goes with it.
@@ -347,6 +373,9 @@ impl Transaction<'_> {
                 && crate::phase::is_phased(&i.shape)
             {
                 (i.created, i.demolished, i.option) = (phase, None, option);
+            }
+            if let Record::Instance(i) = record {
+                i.pinned = false;
             }
         };
         for (id, mut record) in records {
@@ -468,6 +497,10 @@ impl Transaction<'_> {
     }
 
     fn move_wall_end(&mut self, wall: ElementId, end: usize, to: Point2) -> Result<()> {
+        if self.is_pinned(wall) {
+            // The join is left behind instead.
+            return Ok(());
+        }
         let line = self.wall(wall)?.line;
         self.set_wall_line(wall, line.with_end(end, to))
     }
@@ -482,7 +515,64 @@ impl Transaction<'_> {
         {
             w.line = line;
         }
+        if let Record::Instance(i) = &mut record {
+            i.pinned = false;
+        }
         Ok(self.add(record))
+    }
+
+    /// Holds elements where they are, or lets them go.
+    pub fn set_pinned(&mut self, ids: &BTreeSet<ElementId>, pinned: bool) -> Result<()> {
+        for id in ids {
+            self.update_instance(*id, |i| i.pinned = pinned)?;
+        }
+        Ok(())
+    }
+
+    /// Makes elements larger or smaller in plan about a point that stays put.
+    /// What has a size of its own, such as a door or a desk, only moves.
+    pub fn scale(&mut self, ids: &BTreeSet<ElementId>, about: Point2, by: f64) -> Result<()> {
+        if !by.is_finite() || by <= 0.0 {
+            return Err(Error::InvalidValue(
+                "a scale must be more than nothing".into(),
+            ));
+        }
+        self.transform(ids, &Transform::scaling(about, by))?;
+        let hosted: Vec<_> = self
+            .openings()
+            .filter(|(_, o)| ids.contains(&o.host))
+            .map(|(id, _)| id)
+            .collect();
+        for id in hosted {
+            self.update_opening(id, |o| o.along *= by)?;
+        }
+        Ok(())
+    }
+
+    /// Cuts a wall in two with a gap between, centred on a point.
+    pub fn split_with_gap(&mut self, wall: ElementId, at: Point2, gap: f64) -> Result<ElementId> {
+        let line = self.wall(wall)?.line;
+        let cut = line.distance_along(at);
+        let (from, to) = (cut - gap / 2.0, cut + gap / 2.0);
+        if !gap.is_finite() || gap <= 0.0 || from <= 0.0 || to >= line.length() {
+            return Err(Error::InvalidValue(
+                "there is no room there for that gap".into(),
+            ));
+        }
+        let openings: Vec<_> = self.openings().filter(|(_, o)| o.host == wall).collect();
+        for (id, o) in openings.iter().map(|(id, o)| (*id, o.along)) {
+            let half = self.size_of(id)?.width / 2.0;
+            if o + half > from && o - half < to {
+                return Err(Error::InvalidValue(
+                    "a wall cannot be split through an opening".into(),
+                ));
+            }
+        }
+        let rest = self.split_wall(wall, at)?;
+        // Both lines are worked out from the whole, so that arcs stay true.
+        self.set_wall_line(wall, line.part(0.0, from))?;
+        self.set_wall_line(rest, line.part(to, line.length()))?;
+        Ok(rest)
     }
 
     /// Cuts a wall in two at the point of its location line nearest to `at`.
