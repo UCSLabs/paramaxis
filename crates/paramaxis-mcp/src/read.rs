@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use paramaxis_core::{BuildingModel, Category, Document, ElementId, ScheduleRow, Value, starter};
+use paramaxis_core::{
+    BuildingModel, Category, Document, ElementId, MemberCheck, ScheduleRow, Value, starter,
+};
 use serde_json::{Map, Value as Json, json};
 
 use crate::args::Args;
@@ -217,22 +219,36 @@ pub fn structure(project: &mut Project, args: &Args<'_>) -> Outcome {
     let wanted = args.optional("grade")?.unwrap_or("S355");
     let mut grades = paramaxis_core::Grade::ALL.into_iter();
     let grade = grades.find(|g| g.name().eq_ignore_ascii_case(wanted));
-    let steel = paramaxis_core::SteelRules {
-        grade: grade.ok_or("\"grade\" must be S275 or S355")?,
-        restrained: args.flag("beams_restrained")?,
+    let wanted = args.optional("concrete")?.unwrap_or("C30/37");
+    let mut mixes = paramaxis_core::ConcreteGrade::ALL.into_iter();
+    let concrete = mixes.find(|g| g.name().eq_ignore_ascii_case(wanted));
+    let wanted = args.optional("timber")?.unwrap_or("C24");
+    let mut woods = paramaxis_core::TimberGrade::ALL.into_iter();
+    let timber = woods.find(|g| g.name().eq_ignore_ascii_case(wanted));
+    let rules = paramaxis_core::MemberRules {
+        timber: timber.ok_or("\"timber\" must be C16, C24 or GL24h")?,
+        steel: paramaxis_core::SteelRules {
+            grade: grade.ok_or("\"grade\" must be S275 or S355")?,
+            restrained: args.flag("beams_restrained")?,
+        },
+        concrete: concrete.ok_or("\"concrete\" must be C25/30, C30/37, C35/45 or C40/50")?,
     };
     let analysis = doc.analyse(&project.model, &joints);
     let results = analysis.results.iter().map(|r| {
-        let members = r.members.iter().map(|m| {
+        let checks = doc.check_strength(r, &rules);
+        let members = r.members.iter().zip(checks).map(|(m, check)| {
             json!({"id": m.element.number(), "length": tidy(m.length),
             "moment_knm": tidy(m.moment), "minor_moment_knm": tidy(m.minor_moment),
             "shear_kn": tidy(m.shear), "push_kn": tidy(m.axial[0]),
             "pull_kn": tidy(m.axial[1]), "stress_n_mm2": tidy(m.stress),
             "sag": tidy(m.sag), "moved": tidy(m.moved),
-            "steel_use": doc.steel_use(m, &steel).map(|u| {
-                let (share, by) = u.worst();
-                json!({"share": tidy(share), "governed_by": by})
-            })})
+            "strength_used": match check {
+                MemberCheck::Used { share, by } => {
+                    json!({"share": tidy(share), "governed_by": by})
+                }
+                MemberCheck::NoBars => json!("not checked: it has no reinforcement"),
+                MemberCheck::NotCovered => json!(null),
+            }})
         });
         let reactions = r.reactions.iter().map(
             |s| json!({"id": s.element.number(), "at": at(s.at), "force_kn": s.force.map(tidy)}),

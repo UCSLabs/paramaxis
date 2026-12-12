@@ -1182,6 +1182,31 @@ impl Document {
         Some(prisms)
     }
 
+    /// The bars in every column and beam that has them.
+    pub(crate) fn cages(&self) -> std::collections::BTreeMap<ElementId, crate::concrete::Cage> {
+        let cages = self.instances().filter_map(|(_, i)| {
+            let Shape::Structural(Structural::Rebar(rebar)) = &i.shape else {
+                return None;
+            };
+            let Some(StructuralType::Rebar { diameter }) = self.structural_type(i.type_id) else {
+                return None;
+            };
+            let kind = self.structural_type(self.type_of(rebar.host).ok()?)?;
+            let StructuralType::Member { profile, .. } = kind else {
+                return None;
+            };
+            // As in `bars_in`, with main bars inside the links.
+            let inset = rebar.cover + diameter * 1.5;
+            let cage = crate::concrete::Cage {
+                places: ring(&profile, inset, rebar.spacing),
+                diameter,
+                spacing: rebar.spacing,
+            };
+            Some((rebar.host, cage))
+        });
+        cages.collect()
+    }
+
     /// Every straight piece of bar in some reinforcement. Links count each side.
     fn bars(&self, id: ElementId) -> Result<Vec<Bar>> {
         let Structural::Rebar(rebar) = self.structural(id)? else {

@@ -219,7 +219,7 @@ impl App {
             Message::ExportFrame => {
                 if let Some(analysis) = &self.review.frame.analysis {
                     let (name, when) = (self.files.name(), timestamp(SystemTime::now()));
-                    let joints = (&self.review.frame.joints, &self.review.frame.steel);
+                    let joints = (&self.review.frame.joints, &self.review.frame.rules);
                     let page = review::frame_report(&self.doc, &name, &when, joints, analysis);
                     return save_page(format!("{name} structure"), page);
                 }
@@ -417,11 +417,19 @@ impl App {
             F::BeamsPinned(on) => draft.joints.beams_pinned = on,
             F::FeetFixed(on) => draft.joints.feet_fixed = on,
             F::Grade(grade) => {
-                draft.steel.grade = grade;
+                draft.rules.steel.grade = grade;
+                return;
+            }
+            F::Concrete(grade) => {
+                draft.rules.concrete = grade;
+                return;
+            }
+            F::Timber(grade) => {
+                draft.rules.timber = grade;
                 return;
             }
             F::Restrained(on) => {
-                draft.steel.restrained = on;
+                draft.rules.steel.restrained = on;
                 return;
             }
             F::Case(case) => draft.case = Some(case),

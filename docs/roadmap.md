@@ -53,6 +53,8 @@ tested and committed before the next begins. Section numbers refer to the spec.
 42. Steel member checks to EN 1993-1-1 with the UK annex (9.8)
 43. Keynotes, revision clouds and tables, and north arrows (9.7)
 44. Categories hidden in elevations, sections and 3D (9.11)
+45. Highlights, keynote lists and load cases where they belong
+46. Concrete and timber member checks to EN 1992-1-1 and EN 1995-1-1 (9.8)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -154,12 +156,19 @@ Cloud features are excluded, as in the spec (21).
   cannot be saved to a file. Arrays do not make groups, as there are no arrays.
 - Assemblies get one plan and one sheet, with no 3D, section or parts-list views, and
   alike ones are not recognised as the same type. Parts are not built.
-- Steel checks are for I and hollow sections, to EN 1993-1-1 with UK factors, with every
-  member buckling over its whole length and bent as if evenly. That is mostly on the safe
-  side, but a column in a frame that sways can need more than its own length, and that is
-  left to the engineer. Class 4 sections, sag limits, connections, fire, concrete and timber
-  are not checked. The sums agree with a separate working of them, but have not been held
-  against published tables or other software.
+- Strength checks are to the Eurocodes with UK factors, for early sizing. They have been
+  worked separately for a few cases, but not held against published tables or other software.
+  Every member is taken to buckle over its whole length and to be bent as if evenly. That is
+  mostly on the safe side, but a column in a frame that sways can need more than its own
+  length, and that is left to the engineer. Sag limits, fire and connections are not checked.
+- Steel checks are for I and hollow sections only, and not those of class 4.
+- Concrete checks need reinforcement in the member, which has links and main bars of one
+  size, and cover rectangular beams and rectangular or round columns. Cracking, twisting,
+  laps and anchorage, bar spacing, walls, slabs and footings are not checked. Sags are those
+  of concrete that has not cracked, so the real ones are larger.
+- Timber checks are for rectangular sections that stay dry. Loads other than dead are taken
+  to last for up to six months, which is not safe for storage. Bearing on supports, notches,
+  floor bounce and creep are not checked.
 - Structural analysis is linear and elastic, for early sizing: no second-order effects or
   shear deformation. It is checked against
   textbook cases, not other software. The frame is worked out afresh from the members, so it

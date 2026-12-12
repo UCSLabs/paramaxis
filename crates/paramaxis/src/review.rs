@@ -8,8 +8,9 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill, Theme};
 use paramaxis_core::{
-    Analysis, Branches, Category, Clash, Climate, Document, ElementId, Fault, Grade, Joints,
-    LoadDirection, LoadKind, RoomLoad, Side, SteelRules, Unsound,
+    Analysis, Branches, Category, Clash, Climate, ConcreteGrade, Document, ElementId, Fault, Grade,
+    Joints, LoadDirection, LoadKind, MemberCheck, MemberRules, RoomLoad, Side, TimberGrade,
+    Unsound,
 };
 
 const TEXT_SIZE: f32 = 12.0;
@@ -120,7 +121,7 @@ pub enum Message {
 #[derive(Debug, Clone)]
 pub struct FrameDraft {
     pub joints: Joints,
-    pub steel: SteelRules,
+    pub rules: MemberRules,
     pub case: Option<ElementId>,
     pub direction: LoadDirection,
     /// At a point rather than all along.
@@ -139,7 +140,7 @@ impl Default for FrameDraft {
     fn default() -> Self {
         Self {
             joints: Joints::default(),
-            steel: SteelRules::default(),
+            rules: MemberRules::default(),
             case: None,
             direction: LoadDirection::Down,
             point: false,
@@ -172,6 +173,8 @@ pub enum FrameMessage {
     BeamsPinned(bool),
     FeetFixed(bool),
     Grade(Grade),
+    Concrete(ConcreteGrade),
+    Timber(TimberGrade),
     Restrained(bool),
     Case(ElementId),
     Direction(LoadDirection),
@@ -503,15 +506,15 @@ fn load_text(doc: &Document, load: &paramaxis_core::Load) -> String {
 }
 
 const CAUTION: &str = "Linear elastic forces, for early sizing. Steel I and hollow sections are \
-                       checked by EN 1993-1-1 with the UK annex; nothing else is. An engineer \
-                       must confirm it.";
+                       checked by EN 1993-1-1, and solid concrete with rebar by EN 1992-1-1 \
+                       and rectangular timber by EN 1995-1-1, with the UK annexes. An engineer must confirm it.";
 
 /// Forces in every member under every combination, as a page for a browser.
 pub fn frame_report(
     doc: &Document,
     project: &str,
     when: &str,
-    (joints, steel): (&Joints, &SteelRules),
+    (joints, rules): (&Joints, &MemberRules),
     analysis: &Analysis,
 ) -> String {
     let mut out = page(&format!("Structural analysis of {project}"));
@@ -526,11 +529,13 @@ pub fn frame_report(
         if joints.feet_fixed { "fixed" } else { "pinned" },
     );
     out += &format!(
-        "<p>Steel is taken as {}, with beams {} along their length and every member free to \
+        "<p>Concrete is taken as {} with B500 bars, timber as dry {} and steel as {}, with beams {} along their length and every member free to \
          buckle over the whole of its own. Use is the share of its strength that is needed; \
-         over 100% fails. Sag is not checked.</p>\n",
-        steel.grade.name(),
-        if steel.restrained {
+         over 100% fails. Sag, cracking and fire are not checked.</p>\n",
+        rules.concrete.name(),
+        rules.timber.name(),
+        rules.steel.grade.name(),
+        if rules.steel.restrained {
             "held from twisting"
         } else {
             "not held"
@@ -560,7 +565,8 @@ pub fn frame_report(
             safe(&combination.name),
             safe(&doc.combination_text(combination))
         );
-        let rows = result.members.iter().map(|m| {
+        let checks = doc.check_strength(result, rules);
+        let rows = result.members.iter().zip(checks).map(|(m, check)| {
             vec![
                 title(doc, m.element),
                 format!("{:.2}", m.length / 1000.0),
@@ -571,7 +577,7 @@ pub fn frame_report(
                 format!("{:.0}", m.stress),
                 format!("{:.1}", m.sag),
                 format!("{:.1}", m.moved),
-                steel_text(doc, m, steel).unwrap_or("not checked".into()),
+                check_text(check),
             ]
         });
         out += &table(
@@ -608,13 +614,12 @@ pub fn frame_report(
 }
 
 /// How hard a member is worked, and by what.
-fn steel_text(
-    doc: &Document,
-    result: &paramaxis_core::MemberResult,
-    rules: &SteelRules,
-) -> Option<String> {
-    let (share, by) = doc.steel_use(result, rules)?.worst();
-    Some(format!("{:.0}% {by}", share * 100.0))
+fn check_text(check: MemberCheck) -> String {
+    match check {
+        MemberCheck::Used { share, by } => format!("{:.0}% {by}", share * 100.0),
+        MemberCheck::NoBars => "no rebar in it".into(),
+        MemberCheck::NotCovered => "not checked".into(),
+    }
 }
 
 /// An upright view, or the 3D view, by name.
@@ -1206,7 +1211,8 @@ impl Review {
                 .results
                 .iter()
                 .find(|r| Some(r.combination) == shown);
-            for m in found.iter().flat_map(|r| &r.members).take(SHOWN) {
+            let checked = found.map(|r| r.members.iter().zip(doc.check_strength(r, &draft.rules)));
+            for (m, check) in checked.into_iter().flatten().take(SHOWN) {
                 results = results.push(
                     row![
                         cell(title(doc, m.element), 6),
@@ -1215,9 +1221,7 @@ impl Review {
                         cell(format!("{:.0} N/mm²", m.stress), 2),
                         cell(format!("sags {:.1} mm", m.sag), 2),
                         {
-                            let rules = &draft.steel;
-                            let over = doc.steel_use(m, rules).is_some_and(|u| u.worst().0 > 1.0);
-                            let shown = steel_text(doc, m, rules).unwrap_or("not checked".into());
+                            let (over, shown) = (check.fails(), check_text(check));
                             let shown = text(shown).size(TEXT_SIZE).width(iced::FillPortion(3));
                             if over {
                                 shown.style(text::danger)
@@ -1266,7 +1270,7 @@ impl Review {
                 tick("Column feet fixed", draft.joints.feet_fixed, F::FeetFixed),
                 pick_list(
                     Grade::ALL.map(Grade::name).to_vec(),
-                    Some(draft.steel.grade.name()),
+                    Some(draft.rules.steel.grade.name()),
                     |name| {
                         let mut all = Grade::ALL.into_iter();
                         let found = all.find(|g| g.name() == name);
@@ -1275,7 +1279,33 @@ impl Review {
                 )
                 .text_size(TEXT_SIZE)
                 .padding([3, 6]),
-                tick("Floors hold beams", draft.steel.restrained, F::Restrained),
+                pick_list(
+                    ConcreteGrade::ALL.map(ConcreteGrade::name).to_vec(),
+                    Some(draft.rules.concrete.name()),
+                    |name| {
+                        let mut all = ConcreteGrade::ALL.into_iter();
+                        let found = all.find(|g| g.name() == name);
+                        Message::Frame(F::Concrete(found.unwrap_or(ConcreteGrade::C30)))
+                    }
+                )
+                .text_size(TEXT_SIZE)
+                .padding([3, 6]),
+                pick_list(
+                    TimberGrade::ALL.map(TimberGrade::name).to_vec(),
+                    Some(draft.rules.timber.name()),
+                    |name| {
+                        let mut all = TimberGrade::ALL.into_iter();
+                        let found = all.find(|g| g.name() == name);
+                        Message::Frame(F::Timber(found.unwrap_or(TimberGrade::C24)))
+                    }
+                )
+                .text_size(TEXT_SIZE)
+                .padding([3, 6]),
+                tick(
+                    "Floors hold beams",
+                    draft.rules.steel.restrained,
+                    F::Restrained
+                ),
                 action("Work out", Some(Message::Frame(F::WorkOut))),
             ]
             .spacing(12)

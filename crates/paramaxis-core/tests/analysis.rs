@@ -295,4 +295,100 @@ fn steel_is_checked_and_timber_is_not() {
     )
     .unwrap();
     assert_eq!(p.doc.steel_use(of(&once, b), &held), None);
+    // Nor can timber be in the shape of a steel beam.
+    let checks = p.doc.check_strength(&once, &MemberRules::default());
+    let at = once.members.iter().position(|m| m.element == b).unwrap();
+    assert_eq!(checks[at], MemberCheck::NotCovered);
+}
+
+#[test]
+fn concrete_is_checked_once_it_has_bars() {
+    let mut p = project();
+    let (round, square) = ("Concrete 450", "Concrete 400");
+    let framing = kind(&p, Category::StructuralFraming, "Concrete 300");
+    let [round, square] = [round, square].map(|n| kind(&p, Category::StructuralColumns, n));
+    let (l1, l2) = (p.l1, p.l2);
+    let top = TopConstraint::Level {
+        level: l2,
+        offset: 0.0,
+    };
+    let [a, b, beam] = p
+        .doc
+        .transact("Frame", |t| {
+            Ok([
+                t.create_post(round, l1, top, at(0.0, 0.0), 0.0)?,
+                t.create_post(square, l1, top, at(6000.0, 0.0), 0.0)?,
+                t.create_beam(framing, l2, line(0.0, 0.0, 6000.0, 0.0), [0.0; 2])?,
+            ])
+        })
+        .unwrap();
+    load(&mut p, beam, LoadKind::Spread(20.0), LoadDirection::Down);
+    let rules = MemberRules::default();
+    let checks = |p: &mut Project, typed: &str| {
+        let result = under(p, typed, Joints::default());
+        let found = p.doc.check_strength(&result, &rules);
+        let ids = result.members.iter().map(|m| m.element);
+        ids.zip(found).collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = checks(&mut p, "Live");
+    assert!(before.values().all(|c| *c == MemberCheck::NoBars));
+    let bar = kind(&p, Category::Rebar, "H16");
+    p.doc
+        .transact("Bars", |t| {
+            for host in [a, b, beam] {
+                t.create_rebar(bar, host, 200.0, 35.0)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let share = |check: &MemberCheck| match check {
+        MemberCheck::Used { share, by } => (*share, *by),
+        other => panic!("{other:?}"),
+    };
+    let once = checks(&mut p, "Live");
+    for id in [a, b, beam] {
+        let (used, by) = share(&once[&id]);
+        assert!(used > 0.0 && used < 1.0, "{used} {by}");
+    }
+    // 90 kNm, on three bars of 16 mm at the bottom and some up the sides.
+    let (used, by) = share(&once[&beam]);
+    assert_eq!(by, "bending");
+    assert!(used > 0.5 && used < 0.75, "{used}");
+    let twice = checks(&mut p, "2 Live");
+    near(share(&twice[&beam]).0, used * 2.0, 1e-6);
+    assert!(twice[&beam].fails());
+}
+
+#[test]
+fn timber_is_weaker_under_loads_that_last() {
+    let mut p = project();
+    let joist = kind(&p, Category::StructuralFraming, "Timber");
+    post(&mut p, 0.0, 0.0);
+    post(&mut p, 4000.0, 0.0);
+    let l2 = p.l2;
+    let b = p
+        .doc
+        .transact("Joist", |t| {
+            t.create_beam(joist, l2, line(0.0, 0.0, 4000.0, 0.0), [0.0; 2])
+        })
+        .unwrap();
+    load(&mut p, b, LoadKind::Spread(1.0), LoadDirection::Down);
+    let used = |p: &mut Project, typed: &str, held: bool| {
+        let result = under(p, typed, Joints::default());
+        let mut rules = MemberRules::default();
+        rules.steel.restrained = held;
+        let at = result.members.iter().position(|m| m.element == b).unwrap();
+        let moment = result.members[at].moment;
+        match p.doc.check_strength(&result, &rules)[at] {
+            MemberCheck::Used { share, by } => (share, by, moment),
+            other => panic!("{other:?}"),
+        }
+    };
+    // 5.60 kNm for a while, or three quarters of that for good.
+    let (share, by, moment) = used(&mut p, "Live", true);
+    assert_eq!(by, "bending");
+    near(share, moment / 5.5995, 1e-3);
+    let (share, _, moment) = used(&mut p, "Dead", true);
+    near(share, moment / 5.5995 / 0.75, 1e-3);
+    assert_eq!(used(&mut p, "Live", false).1, "buckling");
 }
