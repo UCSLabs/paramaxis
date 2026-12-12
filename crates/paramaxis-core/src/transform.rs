@@ -66,6 +66,20 @@ impl Transform {
         }
     }
 
+    /// Moves something that has a position and faces some way.
+    fn carry(&self, position: &mut Point2, rotation: &mut f64, mirrored: &mut bool) {
+        *position = self.apply(*position);
+        // Turned as the way it faces is. Mirroring swaps only left and right.
+        let (sin, cos) = rotation.sin_cos();
+        let y = (-sin, cos);
+        let turned = (
+            self.x.0 * y.0 + self.y.0 * y.1,
+            self.x.1 * y.0 + self.y.1 * y.1,
+        );
+        *mirrored ^= self.is_mirrored();
+        *rotation = (-turned.0).atan2(turned.1);
+    }
+
     pub fn apply(&self, p: Point2) -> Point2 {
         Point2::new(
             self.x.0 * p.x + self.y.0 * p.y + self.shift.0,
@@ -116,17 +130,12 @@ impl Transaction<'_> {
                 check_points(&ends(wall.line))?;
             }
             Shape::Component(c) => {
-                c.position = transform.apply(c.position);
-                // Turned as the way it faces is. Mirroring swaps only left and right.
-                let (sin, cos) = c.rotation.sin_cos();
-                let y = (-sin, cos);
-                let turned = (
-                    transform.x.0 * y.0 + transform.y.0 * y.1,
-                    transform.x.1 * y.0 + transform.y.1 * y.1,
-                );
-                c.mirrored ^= transform.is_mirrored();
-                c.rotation = (-turned.0).atan2(turned.1);
+                transform.carry(&mut c.position, &mut c.rotation, &mut c.mirrored);
                 check_points(&[c.position])?;
+            }
+            Shape::Import(i) => {
+                transform.carry(&mut i.position, &mut i.rotation, &mut i.mirrored);
+                check_points(&[i.position])?;
             }
             Shape::Opening(opening) => {
                 // It can only slide along its wall, to the nearest place.

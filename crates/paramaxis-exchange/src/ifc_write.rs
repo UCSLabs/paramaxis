@@ -1,0 +1,996 @@
+//! Writes a model as IFC4.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use paramaxis_core::{
+    BuildingModel, Category, Color, ComponentShape, Design, Document, ElementId, Line2, Loop,
+    Point2, Prism, Region, SlabShape, Value, WallOpening, WallShape,
+};
+
+use crate::step::{Ref, Writer, list, real, text};
+
+/// The material of layers that have none, as the format insists on one.
+pub const UNSPECIFIED: &str = "Unspecified";
+
+/// Something solid to write, with heights as elevations.
+enum Body {
+    Extrusion {
+        outline: Loop,
+        holes: Vec<Loop>,
+        low: f64,
+        high: f64,
+    },
+    /// Corners and the faces between them.
+    Mesh {
+        points: Vec<[f64; 3]>,
+        faces: Vec<Vec<usize>>,
+    },
+}
+
+/// Where an element's own coordinates start, and which way its x runs.
+#[derive(Clone, Copy)]
+struct Place {
+    at: Point2,
+    elevation: f64,
+    angle: f64,
+}
+
+struct Export<'a> {
+    doc: &'a Document,
+    model: &'a BuildingModel,
+    w: Writer,
+    /// Makes identifiers differ between projects.
+    seed: u64,
+    history: Ref,
+    body: Ref,
+    axis: Ref,
+    /// Levels from the bottom up: elevation, storey and its placement.
+    storeys: Vec<(ElementId, f64, Ref, Ref)>,
+    /// What stands on each storey.
+    contents: BTreeMap<ElementId, Vec<Ref>>,
+    spaces: BTreeMap<ElementId, Vec<Ref>>,
+    styles: HashMap<[u8; 3], Ref>,
+    /// Walls and their types' layers, to say which go together.
+    layers: BTreeMap<ElementId, Vec<Ref>>,
+}
+
+/// The text of an IFC file holding everything built. `when` is the date and
+/// time now, as `2026-12-31T23:59:59`.
+pub fn write_ifc(doc: &Document, model: &BuildingModel, name: &str, when: &str) -> String {
+    let mut w = Writer::default();
+    let project = doc.project();
+    // Saving the same project under another name should not make everything in
+    // it look new to other programs. Without a name to go by, the file's has to do.
+    let named = !(project.name.is_empty() && project.number.is_empty());
+    let seed = match named {
+        true => hash(&[&project.name, &project.number], 0),
+        false => hash(&[name], 1),
+    };
+    let person = w.add("IFCPERSON($,$,'',$,$,$,$,$)");
+    let organization = w.add("IFCORGANIZATION($,'',$,$,$)");
+    let both = w.add(format!(
+        "IFCPERSONANDORGANIZATION({person},{organization},$)"
+    ));
+    let maker = w.add("IFCORGANIZATION($,'Paramaxis',$,$,$)");
+    let version = text(env!("CARGO_PKG_VERSION"));
+    let application = w.add(format!(
+        "IFCAPPLICATION({maker},{version},'Paramaxis','Paramaxis')"
+    ));
+    let history = w.add(format!(
+        "IFCOWNERHISTORY({both},{application},$,.NOCHANGE.,$,$,$,0)"
+    ));
+    let units = [
+        "IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)",
+        "IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)",
+        "IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)",
+        "IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)",
+    ]
+    .map(|u| w.add(u));
+    let units = w.add(format!("IFCUNITASSIGNMENT({})", list(units)));
+    let origin = w.add("IFCCARTESIANPOINT((0.,0.,0.))");
+    let world = w.add(format!("IFCAXIS2PLACEMENT3D({origin},$,$)"));
+    let context = w.add(format!(
+        "IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,{world},$)"
+    ));
+    let [body, axis] = [("Body", "MODEL_VIEW"), ("Axis", "GRAPH_VIEW")].map(|(name, view)| {
+        w.add(format!(
+            "IFCGEOMETRICREPRESENTATIONSUBCONTEXT('{name}','Model',*,*,*,*,{context},$,.{view}.,$)"
+        ))
+    });
+    let mut export = Export {
+        doc,
+        model,
+        w,
+        seed,
+        history,
+        body,
+        axis,
+        storeys: vec![],
+        contents: BTreeMap::new(),
+        spaces: BTreeMap::new(),
+        styles: HashMap::new(),
+        layers: BTreeMap::new(),
+    };
+    export.everything(context, units, world, name);
+    export.w.finish(name, when)
+}
+
+/// A number that depends on all of some text. The same text always gives the
+/// same one, whatever the version of the program.
+fn hash(parts: &[&str], start: u64) -> u64 {
+    let bytes = parts.iter().flat_map(|p| p.bytes().chain([0]));
+    bytes.fold(start ^ 0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+fn corner(p: Point2) -> String {
+    format!("({},{})", real(p.x), real(p.y))
+}
+
+impl Export<'_> {
+    /// An identifier for something, the same every time it is written.
+    fn guid(&self, kind: &str, id: u64) -> String {
+        const DIGITS: &[u8; 64] =
+            b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
+        let number = id.to_string();
+        let high = hash(&[kind, &number], self.seed);
+        let low = hash(&[&number, kind], self.seed.rotate_left(17));
+        let mut bits = u128::from(high) << 64 | u128::from(low);
+        let mut out = [0u8; 22];
+        for digit in out.iter_mut().rev() {
+            *digit = DIGITS[(bits & 63) as usize];
+            bits >>= 6;
+        }
+        format!("'{}'", String::from_utf8_lossy(&out))
+    }
+
+    /// The start of every rooted entity: its identifier, history, name and description.
+    fn root(&self, kind: &str, id: u64, name: &str) -> String {
+        let (guid, history) = (self.guid(kind, id), self.history);
+        let name = if name.is_empty() {
+            "$".into()
+        } else {
+            text(name)
+        };
+        format!("{guid},{history},{name},$")
+    }
+
+    fn name(&self, id: ElementId) -> String {
+        self.doc.name(id).unwrap_or_default().to_string()
+    }
+
+    fn everything(&mut self, context: Ref, units: Ref, world: Ref, file: &str) {
+        let info = self.doc.project();
+        let name = if info.name.is_empty() {
+            file
+        } else {
+            &info.name
+        };
+        let root = self.root("project", 0, name);
+        let project = self.w.add(format!(
+            "IFCPROJECT({root},$,{},{},({context}),{units})",
+            text(name),
+            if info.status.is_empty() {
+                "$".into()
+            } else {
+                text(&info.status)
+            },
+        ));
+        let place = self.w.add(format!("IFCLOCALPLACEMENT($,{world})"));
+        let root = self.root("site", 0, "Site");
+        let site = self
+            .w
+            .add(format!("IFCSITE({root},$,{place},$,$,.ELEMENT.,$,$,$,$,$)"));
+        let place = self.w.add(format!("IFCLOCALPLACEMENT({place},{world})"));
+        let root = self.root("building", 0, name);
+        let building = self
+            .w
+            .add(format!("IFCBUILDING({root},$,{place},$,$,.ELEMENT.,$,$,$)"));
+        self.aggregate("project", 0, project, &[site]);
+        self.aggregate("site", 0, site, &[building]);
+
+        let mut levels: Vec<_> = self.doc.levels().into_iter().collect();
+        levels.sort_by(|a, b| {
+            let height = |id: &ElementId| self.doc.elevation(*id).unwrap_or_default();
+            height(a).total_cmp(&height(b))
+        });
+        for level in levels {
+            let elevation = self.doc.elevation(level).unwrap_or_default();
+            let point = self
+                .w
+                .add(format!("IFCCARTESIANPOINT((0.,0.,{}))", real(elevation)));
+            let axes = self.w.add(format!("IFCAXIS2PLACEMENT3D({point},$,$)"));
+            let placement = self.w.add(format!("IFCLOCALPLACEMENT({place},{axes})"));
+            let root = self.root("storey", level.number(), &self.name(level));
+            let storey = self.w.add(format!(
+                "IFCBUILDINGSTOREY({root},$,{placement},$,$,.ELEMENT.,{})",
+                real(elevation)
+            ));
+            self.storeys.push((level, elevation, storey, placement));
+        }
+        if self.storeys.is_empty() {
+            return;
+        }
+        let storeys: Vec<_> = self.storeys.iter().map(|s| s.2).collect();
+        self.aggregate("building", 0, building, &storeys);
+        self.grids();
+
+        let model = self.model;
+        for (id, wall) in model.walls() {
+            self.wall(*id, wall);
+        }
+        for (id, slab) in model.slabs() {
+            self.slab(*id, slab);
+        }
+        for (id, component) in model.components() {
+            // Curtain walls, doors and windows are written with their walls.
+            if component.category != Category::Walls && !component.category.is_hosted() {
+                self.component(*id, component);
+            }
+        }
+        for (id, room) in model.rooms() {
+            if room.scheme.is_none() {
+                self.room(*id);
+            }
+        }
+
+        for (kind, walls) in std::mem::take(&mut self.layers) {
+            self.layer_set(kind, &walls);
+        }
+        for (level, things) in std::mem::take(&mut self.contents) {
+            let storey = self.storey(level).2;
+            let root = self.root("contents", level.number(), "");
+            self.w.add(format!(
+                "IFCRELCONTAINEDINSPATIALSTRUCTURE({root},{},{storey})",
+                list(things)
+            ));
+        }
+        for (level, spaces) in std::mem::take(&mut self.spaces) {
+            let storey = self.storey(level).2;
+            self.aggregate("spaces", level.number(), storey, &spaces);
+        }
+    }
+
+    fn aggregate(&mut self, kind: &str, id: u64, whole: Ref, parts: &[Ref]) {
+        let root = self.root(&format!("parts of {kind}"), id, "");
+        self.w
+            .add(format!("IFCRELAGGREGATES({root},{whole},{})", list(parts)));
+    }
+
+    fn storey(&self, level: ElementId) -> (ElementId, f64, Ref, Ref) {
+        let mut storeys = self.storeys.iter();
+        *storeys.find(|s| s.0 == level).unwrap_or(&self.storeys[0])
+    }
+
+    /// The highest level at or below an elevation, or failing that the lowest.
+    fn level_at(&self, elevation: f64) -> ElementId {
+        let below = self.storeys.iter().rev();
+        let mut below = below.filter(|s| s.1 <= elevation + 1.0);
+        below.next().unwrap_or(&self.storeys[0]).0
+    }
+
+    /// Adds an element to its storey. `rest` follows its shape.
+    fn element(
+        &mut self,
+        [kind, rest]: [&str; 2],
+        id: ElementId,
+        level: ElementId,
+        bodies: &[(Body, Option<Color>)],
+        axis: Option<Ref>,
+        place: Option<Place>,
+    ) -> Ref {
+        let (_, elevation, _, storey) = self.storey(level);
+        let place = place.unwrap_or(Place {
+            at: Point2::new(0.0, 0.0),
+            elevation,
+            angle: 0.0,
+        });
+        let shape = self.shape(bodies, axis, place);
+        let place = self.placement(storey, elevation, place);
+        let names = self.doc.type_of(id).and_then(|t| {
+            let family = self.doc.family_of(t)?;
+            Ok(format!("{}:{}", self.name(family), self.name(t)))
+        });
+        let type_name = names.unwrap_or_default();
+        let mark = self.doc.parameter(id, paramaxis_core::BuiltIn::Mark);
+        let mark = match mark.ok().and_then(|p| p.value) {
+            Some(Value::Text(mark)) if !mark.is_empty() => text(&mark),
+            _ => "$".into(),
+        };
+        let root = self.root("element", id.number(), &type_name);
+        let element = self.w.add(format!(
+            "{kind}({root},{},{place},{shape},{mark}{rest})",
+            text(&type_name)
+        ));
+        self.properties(id, element);
+        element
+    }
+
+    fn placement(&mut self, storey: Ref, elevation: f64, place: Place) -> Ref {
+        let Place { at, angle, .. } = place;
+        let z = real(place.elevation - elevation);
+        let origin = self.w.add(format!(
+            "IFCCARTESIANPOINT(({},{},{z}))",
+            real(at.x),
+            real(at.y)
+        ));
+        let axes = if angle == 0.0 {
+            format!("IFCAXIS2PLACEMENT3D({origin},$,$)")
+        } else {
+            let up = self.w.add("IFCDIRECTION((0.,0.,1.))");
+            let (sin, cos) = angle.sin_cos();
+            // Finer than lengths need, as any error grows with distance.
+            let along = self
+                .w
+                .add(format!("IFCDIRECTION(({cos:.12},{sin:.12},0.))"));
+            format!("IFCAXIS2PLACEMENT3D({origin},{up},{along})")
+        };
+        let axes = self.w.add(axes);
+        self.w.add(format!("IFCLOCALPLACEMENT({storey},{axes})"))
+    }
+
+    fn contain(&mut self, level: ElementId, element: Ref) {
+        self.contents.entry(level).or_default().push(element);
+    }
+
+    fn shape(&mut self, bodies: &[(Body, Option<Color>)], axis: Option<Ref>, place: Place) -> Ref {
+        let base = place.elevation;
+        let own = |p: Point2| {
+            let (x, y) = (p.x - place.at.x, p.y - place.at.y);
+            let (sin, cos) = place.angle.sin_cos();
+            Point2::new(x * cos + y * sin, y * cos - x * sin)
+        };
+        let own_loop = |l: &Loop| l.iter().map(|p| own(*p)).collect::<Loop>();
+        // One representation cannot mix the two kinds.
+        let meshed = bodies.iter().any(|(b, _)| matches!(b, Body::Mesh { .. }));
+        let items: Vec<_> = bodies
+            .iter()
+            .map(|(body, color)| {
+                let item = match body {
+                    Body::Extrusion {
+                        outline,
+                        holes,
+                        low,
+                        high,
+                    } if meshed && holes.is_empty() => {
+                        let mesh = upright(&own_loop(outline), [*low, *high], |_| 0.0);
+                        self.mesh(&mesh, base)
+                    }
+                    Body::Extrusion {
+                        outline,
+                        holes,
+                        low,
+                        high,
+                    } => {
+                        let holes: Vec<_> = holes.iter().map(own_loop).collect();
+                        self.extrusion(&own_loop(outline), &holes, low - base, high - low)
+                    }
+                    Body::Mesh { points, faces } => {
+                        let points = points.iter().map(|[x, y, z]| {
+                            let p = own(Point2::new(*x, *y));
+                            [p.x, p.y, *z]
+                        });
+                        let mesh = Body::Mesh {
+                            points: points.collect(),
+                            faces: faces.clone(),
+                        };
+                        self.mesh(&mesh, base)
+                    }
+                };
+                if let Some(color) = color {
+                    let style = self.style(*color);
+                    self.w.add(format!("IFCSTYLEDITEM({item},({style}),$)"));
+                }
+                item
+            })
+            .collect();
+        let kind = if meshed { "Tessellation" } else { "SweptSolid" };
+        let body = self.w.add(format!(
+            "IFCSHAPEREPRESENTATION({},'Body','{kind}',{})",
+            self.body,
+            list(items)
+        ));
+        let representations = list(axis.into_iter().chain([body]));
+        self.w
+            .add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,{representations})"))
+    }
+
+    fn polyline(&mut self, points: &[Point2]) -> Ref {
+        let points: Vec<_> = points
+            .iter()
+            .map(|p| self.w.add(format!("IFCCARTESIANPOINT({})", corner(*p))))
+            .collect();
+        // It ends where it starts.
+        let closed = points.iter().chain(&points[..1]);
+        self.w.add(format!("IFCPOLYLINE({})", list(closed)))
+    }
+
+    fn extrusion(&mut self, outline: &Loop, holes: &[Loop], low: f64, height: f64) -> Ref {
+        let outer = self.polyline(outline);
+        let profile = if holes.is_empty() {
+            self.w
+                .add(format!("IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,{outer})"))
+        } else {
+            let holes: Vec<_> = holes.iter().map(|h| self.polyline(h)).collect();
+            self.w.add(format!(
+                "IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,{outer},{})",
+                list(holes)
+            ))
+        };
+        let origin = self
+            .w
+            .add(format!("IFCCARTESIANPOINT((0.,0.,{}))", real(low)));
+        let axes = self.w.add(format!("IFCAXIS2PLACEMENT3D({origin},$,$)"));
+        let up = self.w.add("IFCDIRECTION((0.,0.,1.))");
+        self.w.add(format!(
+            "IFCEXTRUDEDAREASOLID({profile},{axes},{up},{})",
+            real(height)
+        ))
+    }
+
+    fn mesh(&mut self, body: &Body, base: f64) -> Ref {
+        let Body::Mesh { points, faces } = body else {
+            unreachable!("only meshes are written as meshes");
+        };
+        let points = points
+            .iter()
+            .map(|[x, y, z]| format!("({},{},{})", real(*x), real(*y), real(z - base)));
+        let points = self
+            .w
+            .add(format!("IFCCARTESIANPOINTLIST3D({})", list(points)));
+        let faces: Vec<_> = faces
+            .iter()
+            .map(|f| {
+                let corners = list(f.iter().map(|i| i + 1));
+                self.w.add(format!("IFCINDEXEDPOLYGONALFACE({corners})"))
+            })
+            .collect();
+        self.w.add(format!(
+            "IFCPOLYGONALFACESET({points},.T.,{},$)",
+            list(faces)
+        ))
+    }
+
+    fn style(&mut self, color: Color) -> Ref {
+        let key = [color.r, color.g, color.b];
+        if let Some(style) = self.styles.get(&key) {
+            return *style;
+        }
+        let [r, g, b] = key.map(|v| real(f64::from(v) / 255.0));
+        let color = self.w.add(format!("IFCCOLOURRGB($,{r},{g},{b})"));
+        let shading = self.w.add(format!("IFCSURFACESTYLESHADING({color},0.)"));
+        let style = self.w.add(format!("IFCSURFACESTYLE($,.BOTH.,({shading}))"));
+        self.styles.insert(key, style);
+        style
+    }
+
+    /// What Properties shows for an element, as a set of its own.
+    fn properties(&mut self, id: ElementId, element: Ref) {
+        let parameters = self
+            .doc
+            .common_parameters(&BTreeSet::from([id]), Some(self.model));
+        let mut written = vec![];
+        for p in parameters.unwrap_or_default() {
+            let value = match p.value {
+                Some(Value::Length(v)) => format!("IFCLENGTHMEASURE({})", real(v)),
+                Some(Value::Area(v)) => format!("IFCAREAMEASURE({})", real(v / 1e6)),
+                Some(Value::Volume(v)) => format!("IFCVOLUMEMEASURE({})", real(v / 1e9)),
+                Some(Value::Angle(v)) => format!("IFCPLANEANGLEMEASURE({})", real(v)),
+                Some(Value::Number(v) | Value::Currency(v)) => format!("IFCREAL({})", real(v)),
+                Some(Value::Integer(v)) => format!("IFCINTEGER({v})"),
+                Some(Value::YesNo(v)) => {
+                    format!("IFCBOOLEAN({})", if v { ".T." } else { ".F." })
+                }
+                Some(Value::Text(v) | Value::Url(v) | Value::Choice(v)) if !v.is_empty() => {
+                    format!("IFCTEXT({})", text(&v))
+                }
+                Some(Value::Element(Some(v)) | Value::Material(Some(v))) => {
+                    format!("IFCLABEL({})", text(&self.name(v)))
+                }
+                _ => continue,
+            };
+            let name = text(&p.name);
+            let property = format!("IFCPROPERTYSINGLEVALUE({name},$,{value},$)");
+            written.push(self.w.add(property));
+        }
+        if written.is_empty() {
+            return;
+        }
+        let root = self.root("properties", id.number(), "Paramaxis");
+        let set = self
+            .w
+            .add(format!("IFCPROPERTYSET({root},{})", list(written)));
+        let root = self.root("has properties", id.number(), "");
+        self.w.add(format!(
+            "IFCRELDEFINESBYPROPERTIES({root},({element}),{set})"
+        ));
+    }
+
+    /// Grid lines, which the format wants in at least two sets.
+    fn grids(&mut self) {
+        let mut sets = [vec![], vec![]];
+        let mut first = None;
+        for (id, line) in self.doc.grids() {
+            let (x, y) = line.direction_at(0.0);
+            let (a, b) = *first.get_or_insert((x, y));
+            let across = (a * x + b * y).abs() < 0.7;
+            sets[usize::from(across)].push((id, line));
+        }
+        if sets[1].is_empty() {
+            let spare = if sets[0].len() > 1 {
+                sets[0].pop()
+            } else {
+                None
+            };
+            sets[1].extend(spare);
+        }
+        if sets[1].is_empty() {
+            return;
+        }
+        let mut curves = vec![];
+        let sets = sets.map(|set| {
+            let axes = set.into_iter().map(|(id, line)| {
+                let curve = self.line(line);
+                curves.push(curve);
+                let name = text(&self.name(id));
+                self.w.add(format!("IFCGRIDAXIS({name},{curve},.T.)"))
+            });
+            list(axes.collect::<Vec<_>>())
+        });
+        let (level, elevation, _, storey) = self.storeys[0];
+        let place = Place {
+            at: Point2::new(0.0, 0.0),
+            elevation,
+            angle: 0.0,
+        };
+        let place = self.placement(storey, elevation, place);
+        let items = self
+            .w
+            .add(format!("IFCGEOMETRICCURVESET({})", list(curves)));
+        let shape = self.w.add(format!(
+            "IFCSHAPEREPRESENTATION({},'FootPrint','GeometricCurveSet',({items}))",
+            self.axis
+        ));
+        let shape = self
+            .w
+            .add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,({shape}))"));
+        let root = self.root("grid", 0, "Grid");
+        let [u, v] = sets;
+        let grid = self
+            .w
+            .add(format!("IFCGRID({root},$,{place},{shape},{u},{v},$,$)"));
+        self.contain(level, grid);
+    }
+
+    // ---- Elements ----
+
+    fn wall(&mut self, id: ElementId, wall: &WallShape) {
+        let g = &wall.geometry;
+        let level = self.level_at(g.base_elevation);
+        let axis = self.wall_axis(g.centerline);
+        if wall.curtain.is_some() {
+            let model = self.model;
+            let parts = model.components().get(&id).map(|c| bodies(&c.prisms));
+            let parts = parts.unwrap_or_default();
+            if !parts.is_empty() {
+                let element = self.element(
+                    ["IFCCURTAINWALL", ",.NOTDEFINED."],
+                    id,
+                    level,
+                    &parts,
+                    Some(axis),
+                    None,
+                );
+                self.contain(level, element);
+            }
+            return;
+        }
+        let flat =
+            wall.highest() == g.top_elevation && wall.top_at(g.length() / 2.0) == g.top_elevation;
+        let parts = if flat {
+            vec![(
+                Body::Extrusion {
+                    outline: anticlockwise(wall.outline()),
+                    holes: vec![],
+                    low: g.base_elevation,
+                    high: g.top_elevation,
+                },
+                None,
+            )]
+        } else {
+            // Under a roof, as the pieces between openings and changes of slope.
+            let pieces = wall.pieces();
+            let pieces = pieces.iter().flat_map(|piece| {
+                piece.solid.iter().map(|(low, high)| {
+                    let upper = piece.upper(*high);
+                    let outline = piece.outline();
+                    let far = 1..=piece.far.len();
+                    let heights = (0..outline.len()).map(|i| upper[usize::from(far.contains(&i))]);
+                    (between(&outline, *low, &heights.collect::<Vec<_>>()), None)
+                })
+            });
+            pieces.collect()
+        };
+        let element = self.element(
+            ["IFCWALL", ",.STANDARD."],
+            id,
+            level,
+            &parts,
+            Some(axis),
+            None,
+        );
+        self.contain(level, element);
+        if let Ok(kind) = self.doc.type_of(id) {
+            self.layers.entry(kind).or_default().push(element);
+        }
+        for opening in wall.openings() {
+            self.opening(wall, element, opening, level);
+        }
+    }
+
+    /// A line in plan, with a curved one as a true arc.
+    fn line(&mut self, line: Line2) -> Ref {
+        if line.is_arc() {
+            let points = [line.start, line.at(line.length() / 2.0), line.end].map(corner);
+            let points = self
+                .w
+                .add(format!("IFCCARTESIANPOINTLIST2D({})", list(points)));
+            self.w.add(format!(
+                "IFCINDEXEDPOLYCURVE({points},(IFCARCINDEX((1,2,3))),.F.)"
+            ))
+        } else {
+            let ends = [line.start, line.end]
+                .map(|p| self.w.add(format!("IFCCARTESIANPOINT({})", corner(p))));
+            self.w.add(format!("IFCPOLYLINE({})", list(ends)))
+        }
+    }
+
+    fn wall_axis(&mut self, line: Line2) -> Ref {
+        let curve = self.line(line);
+        self.w.add(format!(
+            "IFCSHAPEREPRESENTATION({},'Axis','Curve2D',({curve}))",
+            self.axis
+        ))
+    }
+
+    fn opening(&mut self, wall: &WallShape, host: Ref, o: &WallOpening, level: ElementId) {
+        let ends = [o.from, o.to].map(|x| wall.across(x));
+        let hole = anticlockwise(vec![ends[0][0], ends[1][0], ends[1][1], ends[0][1]]);
+        let body = |low, high| Body::Extrusion {
+            outline: hole.clone(),
+            holes: vec![],
+            low,
+            high,
+        };
+        let (_, elevation, _, storey) = self.storey(level);
+        // It starts at one jamb, with y towards the side it opens on. Seen
+        // looking that way, hinges at x = 0 are on the left.
+        let line = wall.geometry.centerline;
+        let (from, to) = match o.opens_out {
+            true => (o.from, o.to),
+            false => (o.to, o.from),
+        };
+        let (a, b) = (line.at(from), line.at(to));
+        let frame = Place {
+            at: a,
+            elevation: o.bottom,
+            angle: (b.y - a.y).atan2(b.x - a.x),
+        };
+        let left = o.opens_out != o.hinge_far;
+        let shape = self.shape(&[(body(o.bottom, o.top), None)], None, frame);
+        let place = self.placement(storey, elevation, frame);
+        let root = self.root("hole", o.id.number(), "Opening");
+        let hole = self.w.add(format!(
+            "IFCOPENINGELEMENT({root},$,{place},{shape},$,.OPENING.)"
+        ));
+        let root = self.root("cuts", o.id.number(), "");
+        self.w
+            .add(format!("IFCRELVOIDSELEMENT({root},{host},{hole})"));
+        let Some(design) = o.design else {
+            return;
+        };
+        let model = self.model;
+        let own = model.components().get(&o.id).map(|c| bodies(&c.prisms));
+        let parts = own.unwrap_or_else(|| panel(wall, o, design));
+        let size = format!("{},{}", real(o.top - o.bottom), real(o.to - o.from));
+        let (kind, rest) = if o.category == Category::Doors {
+            let swing = match (design, left) {
+                (Design::SingleDoor, true) => ".SINGLE_SWING_LEFT.",
+                (Design::SingleDoor, false) => ".SINGLE_SWING_RIGHT.",
+                (Design::DoubleDoor, _) => ".DOUBLE_DOOR_SINGLE_SWING.",
+                (Design::SlidingDoor, true) => ".SLIDING_TO_LEFT.",
+                (Design::SlidingDoor, false) => ".SLIDING_TO_RIGHT.",
+                _ => ".NOTDEFINED.",
+            };
+            ("IFCDOOR", format!(",{size},.DOOR.,{swing},$"))
+        } else {
+            let panels = match design {
+                Design::SlidingWindow => ".DOUBLE_PANEL_VERTICAL.",
+                _ => ".SINGLE_PANEL.",
+            };
+            ("IFCWINDOW", format!(",{size},.WINDOW.,{panels},$"))
+        };
+        let filling = self.element([kind, &rest], o.id, level, &parts, None, Some(frame));
+        self.contain(level, filling);
+        let root = self.root("fills", o.id.number(), "");
+        self.w
+            .add(format!("IFCRELFILLSELEMENT({root},{hole},{filling})"));
+    }
+
+    /// The layers that walls of one type are made of, from the exterior in.
+    fn layer_set(&mut self, kind: ElementId, walls: &[Ref]) {
+        let Ok(structure) = self.doc.structure(kind) else {
+            return;
+        };
+        let layers = structure.exterior().iter();
+        let layers: Vec<_> = layers
+            .chain(structure.core())
+            .chain(structure.interior())
+            .filter(|l| l.thickness > 0.0)
+            .map(|l| (l.thickness, l.material))
+            .collect();
+        let layers: Vec<_> = layers
+            .into_iter()
+            .map(|(thickness, material)| {
+                let name = material.map_or(UNSPECIFIED.into(), |m| self.name(m));
+                let material = self.w.add(format!("IFCMATERIAL({},$,$)", text(&name)));
+                self.w.add(format!(
+                    "IFCMATERIALLAYER({material},{},$,$,$,$,$)",
+                    real(thickness)
+                ))
+            })
+            .collect();
+        let half = structure.width() / 2.0;
+        let name = text(&self.name(kind));
+        let set = self
+            .w
+            .add(format!("IFCMATERIALLAYERSET({},{name},$)", list(layers)));
+        let usage = self.w.add(format!(
+            "IFCMATERIALLAYERSETUSAGE({set},.AXIS2.,.NEGATIVE.,{},$)",
+            real(half)
+        ));
+        let root = self.root("layers", kind.number(), "");
+        self.w.add(format!(
+            "IFCRELASSOCIATESMATERIAL({root},{},{usage})",
+            list(walls)
+        ));
+    }
+
+    fn slab(&mut self, id: ElementId, slab: &SlabShape) {
+        let level = self.doc.slab_level(id).unwrap_or(self.storeys[0].0);
+        let parts: Vec<_> = if slab.faces.is_empty() {
+            let solid = |r: &Region<'_>| Body::Extrusion {
+                outline: anticlockwise(r.outline.to_vec()),
+                holes: r.holes.iter().map(|h| anticlockwise(h.to_vec())).collect(),
+                low: slab.bottom,
+                high: slab.top,
+            };
+            slab.regions().iter().map(|r| (solid(r), None)).collect()
+        } else {
+            vec![(sloping(slab), None)]
+        };
+        if parts.is_empty() {
+            return;
+        }
+        let (kind, rest) = match slab.category {
+            Category::Floors => ("IFCSLAB", ",.FLOOR."),
+            Category::Ceilings => ("IFCCOVERING", ",.CEILING."),
+            _ => ("IFCROOF", ",.NOTDEFINED."),
+        };
+        let element = self.element([kind, rest], id, level, &parts, None, None);
+        self.contain(level, element);
+    }
+
+    fn component(&mut self, id: ElementId, component: &ComponentShape) {
+        let (category, prisms) = (component.category, &component.prisms);
+        if prisms.is_empty() {
+            return;
+        }
+        let (kind, rest) = match category {
+            Category::Columns => ("IFCCOLUMN", ",.COLUMN."),
+            Category::Stairs => ("IFCSTAIR", ",.NOTDEFINED."),
+            Category::Ramps => ("IFCRAMP", ",.NOTDEFINED."),
+            Category::Railings => ("IFCRAILING", ",.NOTDEFINED."),
+            Category::Furniture | Category::Casework => ("IFCFURNITURE", ",.NOTDEFINED."),
+            Category::PlumbingFixtures => ("IFCSANITARYTERMINAL", ",.NOTDEFINED."),
+            Category::LightingFixtures => ("IFCLIGHTFIXTURE", ",.NOTDEFINED."),
+            _ => ("IFCBUILDINGELEMENTPROXY", ",.NOTDEFINED."),
+        };
+        let low = prisms.iter().map(|p| p.extent().0);
+        let low = low.fold(f64::INFINITY, f64::min);
+        let level = self.level_at(low);
+        let rotation = self.doc.parameter(id, paramaxis_core::BuiltIn::Rotation);
+        let place = Place {
+            at: component.position,
+            elevation: low,
+            angle: match rotation.ok().and_then(|p| p.value) {
+                Some(Value::Angle(angle)) => angle,
+                _ => 0.0,
+            },
+        };
+        let element = self.element([kind, rest], id, level, &bodies(prisms), None, Some(place));
+        self.contain(level, element);
+    }
+
+    fn room(&mut self, id: ElementId) {
+        let model = self.model;
+        let room = &model.rooms()[&id];
+        let Some(space) = room.enclosure() else {
+            return;
+        };
+        let (level, elevation, _, storey) = self.storey(room.level);
+        let body = Body::Extrusion {
+            outline: space.outline.clone(),
+            holes: space
+                .islands
+                .iter()
+                .map(|i| anticlockwise(i.clone()))
+                .collect(),
+            low: room.bottom,
+            high: room.top,
+        };
+        let place = Place {
+            at: Point2::new(0.0, 0.0),
+            elevation,
+            angle: 0.0,
+        };
+        let shape = self.shape(&[(body, None)], None, place);
+        let place = self.placement(storey, elevation, place);
+        let root = self.root("element", id.number(), &room.number);
+        let element = self.w.add(format!(
+            "IFCSPACE({root},$,{place},{shape},{},.ELEMENT.,.INTERNAL.,$)",
+            text(&room.name)
+        ));
+        self.properties(id, element);
+        self.spaces.entry(level).or_default().push(element);
+    }
+}
+
+/// A sloping roof as one closed solid.
+fn sloping(slab: &SlabShape) -> Body {
+    let mut points: Vec<[f64; 3]> = vec![];
+    let mut find = |p: Point2, z: f64| {
+        let near = |q: &[f64; 3]| {
+            (q[0] - p.x).abs() < 0.1 && (q[1] - p.y).abs() < 0.1 && (q[2] - z).abs() < 0.1
+        };
+        points.iter().position(near).unwrap_or_else(|| {
+            points.push([p.x, p.y, z]);
+            points.len() - 1
+        })
+    };
+    let mut tops: Vec<Vec<usize>> = vec![];
+    let mut faces = vec![];
+    for face in &slab.faces {
+        let outline = anticlockwise(face.corners.iter().map(|(p, _)| *p).collect());
+        let [under, over] = [0.0, slab.thickness].map(|up| {
+            let corners = outline.iter();
+            let mut corners: Vec<_> = corners
+                .map(|p| find(*p, slab.bottom + face.height_at(*p) + up))
+                .collect();
+            corners.dedup();
+            corners
+        });
+        faces.push(under.into_iter().rev().collect());
+        tops.push(over);
+    }
+    // Sides wherever no other face carries on from this one.
+    let edges = |f: &Vec<usize>| {
+        let next = f.iter().copied().cycle().skip(1);
+        f.iter().copied().zip(next).collect::<Vec<_>>()
+    };
+    let all: BTreeSet<_> = tops.iter().flat_map(edges).collect();
+    for (a, b) in &all {
+        if !all.contains(&(*b, *a)) {
+            let mut below = |i: &usize| {
+                let [x, y, z] = points[*i];
+                let z = z - slab.thickness;
+                let near = |q: &[f64; 3]| {
+                    (q[0] - x).abs() < 0.2 && (q[1] - y).abs() < 0.2 && (q[2] - z).abs() < 0.2
+                };
+                points.iter().position(near).unwrap_or_else(|| {
+                    points.push([x, y, z]);
+                    points.len() - 1
+                })
+            };
+            faces.push(vec![below(a), below(b), *b, *a]);
+        }
+    }
+    faces.extend(tops);
+    Body::Mesh { points, faces }
+}
+
+fn anticlockwise(mut outline: Loop) -> Loop {
+    let next = outline.iter().cycle().skip(1);
+    let twice: f64 = outline
+        .iter()
+        .zip(next)
+        .map(|(a, b)| a.x * b.y - b.x * a.y)
+        .sum();
+    if twice < 0.0 {
+        outline.reverse();
+    }
+    outline
+}
+
+/// A solid with upright sides, whose bottom and top both rise alike.
+fn upright(outline: &Loop, [low, high]: [f64; 2], rise: impl Fn(Point2) -> f64) -> Body {
+    let outline = anticlockwise(outline.clone());
+    let at = |z: f64| {
+        outline
+            .iter()
+            .map(|p| [p.x, p.y, z + rise(*p)])
+            .collect::<Vec<_>>()
+    };
+    sides(outline.len(), [at(low), at(high)].concat())
+}
+
+/// A solid from a level bottom up to a height at each corner.
+fn between(outline: &Loop, low: f64, heights: &[f64]) -> Body {
+    let mut corners: Vec<_> = outline
+        .iter()
+        .copied()
+        .zip(heights.iter().copied())
+        .collect();
+    if anticlockwise(outline.clone()) != *outline {
+        corners.reverse();
+    }
+    let under = corners.iter().map(|(p, _)| [p.x, p.y, low]);
+    let over = corners.iter().map(|(p, z)| [p.x, p.y, *z]);
+    sides(outline.len(), under.chain(over).collect())
+}
+
+/// The faces of a solid given by its bottom corners and then its top ones.
+fn sides(count: usize, points: Vec<[f64; 3]>) -> Body {
+    let mut faces = vec![
+        (0..count).rev().collect::<Vec<_>>(),
+        (count..2 * count).collect(),
+    ];
+    faces.extend((0..count).map(|i| {
+        let next = (i + 1) % count;
+        vec![i, next, next + count, i + count]
+    }));
+    Body::Mesh { points, faces }
+}
+
+fn bodies(prisms: &[Prism]) -> Vec<(Body, Option<Color>)> {
+    let body = |p: &Prism| {
+        if p.tilt == (0.0, 0.0) {
+            Body::Extrusion {
+                outline: p.outline.clone(),
+                holes: vec![],
+                low: p.low,
+                high: p.high,
+            }
+        } else {
+            upright(&p.outline, [p.low, p.high], |q| p.rise_at(q))
+        }
+    };
+    prisms.iter().map(|p| (body(p), Some(p.color))).collect()
+}
+
+/// The leaf or the glass of a door or window with no parts of its own.
+fn panel(wall: &WallShape, o: &WallOpening, design: Design) -> Vec<(Body, Option<Color>)> {
+    let ends = [o.from, o.to].map(|x| wall.across(x));
+    let at =
+        |[a, b]: [Point2; 2], t: f64| Point2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+    let glazed = !matches!(design, Design::SingleDoor | Design::DoubleDoor);
+    let color = match glazed {
+        true => [160, 204, 228],
+        false => [184, 135, 92],
+    };
+    let outline = vec![
+        at(ends[0], 0.4),
+        at(ends[1], 0.4),
+        at(ends[1], 0.6),
+        at(ends[0], 0.6),
+    ];
+    let body = Body::Extrusion {
+        outline: anticlockwise(outline),
+        holes: vec![],
+        low: o.bottom,
+        high: o.top,
+    };
+    let [r, g, b] = color;
+    vec![(body, Some(Color { r, g, b }))]
+}

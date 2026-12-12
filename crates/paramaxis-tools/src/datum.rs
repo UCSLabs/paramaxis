@@ -3,7 +3,7 @@
 use paramaxis_core::{Document, ElementId, Error, Line2, Point2, Result};
 
 use crate::geometry::{point, vec};
-use crate::plan::PlanWall;
+use crate::plan::{PlanWall, guides};
 use crate::snap::{Request, Snap, SnapOverride, length_increment, snap};
 use crate::wall_tool::{Pointer, parse_length};
 
@@ -84,7 +84,7 @@ impl LineTool {
         pointer: Pointer,
     ) {
         self.level = Some(level);
-        let grids: Vec<_> = doc.grids().into_iter().map(|(_, line)| line).collect();
+        let grids = guides(doc, Some(level), pointer);
         self.snap = Some(snap(
             walls,
             &Request {

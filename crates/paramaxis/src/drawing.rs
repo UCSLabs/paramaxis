@@ -57,6 +57,10 @@ pub enum Item {
 #[derive(Debug, Clone, Default)]
 pub struct Drawing {
     pub items: Vec<Item>,
+    /// What each item is part of, which CAD files keep.
+    layers: Vec<&'static str>,
+    /// What is added from now on is part of.
+    pub layer: &'static str,
 }
 
 pub fn p(x: f64, y: f64) -> Point2 {
@@ -64,8 +68,32 @@ pub fn p(x: f64, y: f64) -> Point2 {
 }
 
 impl Drawing {
+    /// An empty one that starts on a layer.
+    pub fn on(layer: &'static str) -> Self {
+        Self {
+            layer,
+            ..Default::default()
+        }
+    }
+
+    pub fn push(&mut self, item: Item) {
+        self.items.push(item);
+        self.layers.push(self.layer);
+    }
+
+    pub fn append(&mut self, other: Self) {
+        self.items.extend(other.items);
+        self.layers.extend(other.layers);
+    }
+
+    /// The layer of each item, which is 0 where none was given.
+    pub fn layers(&self) -> impl Iterator<Item = &'static str> {
+        let named = |l: &&'static str| if l.is_empty() { "0" } else { *l };
+        self.layers.iter().map(named)
+    }
+
     pub fn line(&mut self, points: Vec<Point2>, width: f64, color: Color) {
-        self.items.push(Item::Line {
+        self.push(Item::Line {
             points,
             closed: false,
             width,
@@ -75,7 +103,7 @@ impl Drawing {
     }
 
     pub fn dashed(&mut self, points: Vec<Point2>, width: f64, color: Color) {
-        self.items.push(Item::Line {
+        self.push(Item::Line {
             points,
             closed: false,
             width,
@@ -85,7 +113,7 @@ impl Drawing {
     }
 
     pub fn outline(&mut self, points: Vec<Point2>, width: f64, color: Color) {
-        self.items.push(Item::Line {
+        self.push(Item::Line {
             points,
             closed: true,
             width,
@@ -95,11 +123,11 @@ impl Drawing {
     }
 
     pub fn fill(&mut self, loops: Vec<Vec<Point2>>, color: Color) {
-        self.items.push(Item::Fill { loops, color });
+        self.push(Item::Fill { loops, color });
     }
 
     pub fn text(&mut self, at: Point2, height: f64, text: &str, color: Color, align: Align) {
-        self.items.push(Item::Text {
+        self.push(Item::Text {
             at,
             angle: 0.0,
             height,
@@ -250,6 +278,7 @@ fn elevation(
         depth: (range.1 / 1000.0) as f32,
         crop: crop.map(|length| (0.0, (length / 1000.0) as f32)),
     });
+    drawing.layer = "Outlines";
     for [a, b] in lines {
         let ends = [a, b].map(|q| paper(f64::from(q.x) * 1000.0, f64::from(q.y) * 1000.0));
         drawing.line(ends.to_vec(), THIN, INK);
@@ -263,6 +292,7 @@ fn elevation(
             wide.then_some(outline)
         });
         let shown: Vec<_> = shown.collect();
+        drawing.layer = "Cut";
         // Outlines go under the fills, so what is joined reads as one.
         for outline in &shown {
             drawing.outline(outline.clone(), THICK, INK);
@@ -274,6 +304,7 @@ fn elevation(
 
     let margin = 12.0;
     let (from, to) = (left / scale - margin, right / scale + margin);
+    drawing.layer = Category::Levels.name();
     for level in doc.levels() {
         let height = doc.elevation(level).unwrap_or_default();
         let y = height / scale;
@@ -283,6 +314,7 @@ fn elevation(
         let shown = crate::properties::number(height, "");
         drawing.text(p(to + 1.5, y - 1.8), TEXT * 0.8, &shown, INK, Align::Left);
     }
+    drawing.layer = Category::Grids.name();
     for (id, line) in doc.grids() {
         // Only grids seen end on are a single line here.
         let (dx, dy) = line.direction_at(0.0);
@@ -302,7 +334,7 @@ fn elevation(
 
 /// The whole model from the south east and above.
 fn isometric(scene: &Scene, scale: f64) -> Drawing {
-    let mut drawing = Drawing::default();
+    let mut drawing = Drawing::on("Outlines");
     let forward = Vec3::new(-1.0, 1.0, -1.0).normalize();
     let reach = scene.radius() * 2.0 + 1.0;
     let lines = scene.outline(&Viewpoint {
@@ -326,7 +358,7 @@ fn isometric(scene: &Scene, scale: f64) -> Drawing {
 fn table(doc: &Document, model: &BuildingModel, id: ElementId) -> Drawing {
     const ROW: f64 = 6.0;
     const GAP: f64 = 2.0;
-    let mut drawing = Drawing::default();
+    let mut drawing = Drawing::on("Schedules");
     let (Ok(schedule), Ok(rows)) = (doc.schedule(id), doc.schedule_rows(id, model)) else {
         return drawing;
     };

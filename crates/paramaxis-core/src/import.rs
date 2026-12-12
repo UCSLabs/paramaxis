@@ -1,0 +1,253 @@
+//! Drawings brought in from other programs, to work over in plans.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::document::wrong_kind;
+use crate::geometry::MAX_BULGE;
+use crate::model::Shape;
+use crate::transaction::{check_name, check_points};
+use crate::{Category, Color, Document, ElementId, Error, Line2, Point2, Result, Transaction};
+
+/// Line work and writing, in millimetres from wherever it starts.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ImportedDrawing {
+    /// Usually that of the file it came from.
+    pub name: String,
+    pub layers: Vec<String>,
+    pub paths: Vec<ImportedPath>,
+    pub texts: Vec<ImportedText>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportedPath {
+    /// Which of the layers it is on.
+    pub layer: usize,
+    pub color: Color,
+    pub points: Vec<Point2>,
+    /// How each length curves, as [`Line2::bulge`]. Empty if all are straight.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bulges: Vec<f64>,
+}
+
+impl ImportedPath {
+    pub fn lines(&self) -> impl Iterator<Item = Line2> {
+        let pairs = self.points.windows(2).enumerate();
+        pairs.map(|(i, ends)| {
+            let bulge = self.bulges.get(i).copied().unwrap_or(0.0);
+            Line2::arc(ends[0], ends[1], bulge)
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportedText {
+    pub layer: usize,
+    pub color: Color,
+    /// The left end of its baseline.
+    pub at: Point2,
+    /// Of its capitals.
+    pub height: f64,
+    /// Anticlockwise, in radians.
+    pub angle: f64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Import {
+    pub level: ElementId,
+    pub position: Point2,
+    pub rotation: f64,
+    pub mirrored: bool,
+    /// Shared, as it never changes and may be large.
+    pub drawing: Arc<ImportedDrawing>,
+}
+
+/// An imported drawing where it is on a level.
+#[derive(Debug, Clone)]
+pub struct PlacedDrawing {
+    pub id: ElementId,
+    pub drawing: Arc<ImportedDrawing>,
+    pub position: Point2,
+    pub rotation: f64,
+    pub mirrored: bool,
+}
+
+impl PlacedDrawing {
+    fn new(id: ElementId, import: &Import) -> Self {
+        Self {
+            id,
+            drawing: import.drawing.clone(),
+            position: import.position,
+            rotation: import.rotation,
+            mirrored: import.mirrored,
+        }
+    }
+
+    /// Where a point of the drawing is in plan.
+    pub fn place(&self, p: Point2) -> Point2 {
+        let x = if self.mirrored { -p.x } else { p.x };
+        let (sin, cos) = self.rotation.sin_cos();
+        Point2::new(
+            self.position.x + x * cos - p.y * sin,
+            self.position.y + x * sin + p.y * cos,
+        )
+    }
+
+    /// The other way: where in the drawing a point in plan is.
+    fn find(&self, p: Point2) -> Point2 {
+        let (dx, dy) = (p.x - self.position.x, p.y - self.position.y);
+        let (sin, cos) = self.rotation.sin_cos();
+        let (x, y) = (dx * cos + dy * sin, dy * cos - dx * sin);
+        Point2::new(if self.mirrored { -x } else { x }, y)
+    }
+
+    pub fn place_line(&self, line: Line2) -> Line2 {
+        let bulge = if self.mirrored {
+            -line.bulge
+        } else {
+            line.bulge
+        };
+        Line2::arc(self.place(line.start), self.place(line.end), bulge)
+    }
+
+    /// Its lines that pass within reach of a point in plan.
+    pub fn lines_near(&self, at: Point2, reach: f64) -> Vec<Line2> {
+        let at = self.find(at);
+        let mut near = vec![];
+        for line in self.drawing.paths.iter().flat_map(ImportedPath::lines) {
+            // An arc bulges by no more than its length times this.
+            let extra = line.bulge.abs() / 2.0
+                * (line.end.x - line.start.x).hypot(line.end.y - line.start.y)
+                + reach;
+            let between = |a: f64, b: f64, v: f64| v >= a.min(b) - extra && v <= a.max(b) + extra;
+            let boxed =
+                between(line.start.x, line.end.x, at.x) && between(line.start.y, line.end.y, at.y);
+            if boxed && Line2::new(line.nearest(at), at).length() <= reach {
+                near.push(self.place_line(line));
+            }
+        }
+        near
+    }
+
+    /// Opposite corners of everything in it, as places in plan.
+    pub fn extent(&self) -> Vec<Point2> {
+        let paths = self.drawing.paths.iter().flat_map(|p| &p.points);
+        let points = paths.chain(self.drawing.texts.iter().map(|t| &t.at));
+        let bounds = points.map(|p| self.place(*p)).map(|p| (p, p));
+        let bounds = bounds.reduce(|(a, b), (p, _)| {
+            (
+                Point2::new(a.x.min(p.x), a.y.min(p.y)),
+                Point2::new(b.x.max(p.x), b.y.max(p.y)),
+            )
+        });
+        bounds.map_or(vec![], |(a, b)| vec![a, b])
+    }
+}
+
+impl ImportedDrawing {
+    pub(crate) fn check(&self) -> Result<()> {
+        let invalid = |why: &str| Err(Error::InvalidValue(why.into()));
+        check_name(&self.name)?;
+        if self.paths.is_empty() && self.texts.is_empty() {
+            return invalid("the drawing is empty");
+        }
+        let layers = self.paths.iter().map(|p| p.layer);
+        let mut layers = layers.chain(self.texts.iter().map(|t| t.layer));
+        if layers.any(|l| l >= self.layers.len()) {
+            return invalid("something in the drawing is on a layer that is not there");
+        }
+        for path in &self.paths {
+            check_points(&path.points)?;
+            let fits = path.bulges.is_empty() || path.bulges.len() + 1 == path.points.len();
+            let mut bulges = path.bulges.iter();
+            let usable = bulges.all(|b| b.is_finite() && b.abs() <= MAX_BULGE);
+            if path.points.len() < 2 || !fits || !usable {
+                return invalid("a line in the drawing makes no sense");
+            }
+        }
+        for text in &self.texts {
+            check_points(&[text.at])?;
+            if !(text.height.is_finite() && text.height > 0.0 && text.angle.is_finite()) {
+                return invalid("writing in the drawing has no size");
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Document {
+    pub(crate) fn import(&self, id: ElementId) -> Result<&Import> {
+        match &self.instance(id)?.shape {
+            Shape::Import(import) => Ok(import),
+            _ => Err(wrong_kind(id, "imported drawing")),
+        }
+    }
+
+    pub fn placed_drawing(&self, id: ElementId) -> Result<PlacedDrawing> {
+        self.import(id).map(|i| PlacedDrawing::new(id, i))
+    }
+
+    /// Drawings to show in the plans of a level.
+    pub fn drawings_on(&self, level: ElementId) -> Vec<PlacedDrawing> {
+        let imports = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Import(import) if import.level == level => Some(PlacedDrawing::new(id, import)),
+            _ => None,
+        });
+        imports.collect()
+    }
+}
+
+impl Transaction<'_> {
+    /// Puts a drawing on a level, with its own origin at `position`.
+    pub fn import_drawing(
+        &mut self,
+        level: ElementId,
+        position: Point2,
+        drawing: ImportedDrawing,
+    ) -> Result<ElementId> {
+        self.level(level)?;
+        check_points(&[position])?;
+        drawing.check()?;
+        let shape = Shape::Import(Import {
+            level,
+            position,
+            rotation: 0.0,
+            mirrored: false,
+            drawing: Arc::new(drawing),
+        });
+        self.add_to(Category::ImportedDrawings, shape)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_can_be_found_again() {
+        let path = ImportedPath {
+            layer: 0,
+            color: Color { r: 0, g: 0, b: 0 },
+            points: vec![Point2::new(0.0, 0.0), Point2::new(1000.0, 0.0)],
+            bulges: vec![],
+        };
+        let placed = PlacedDrawing {
+            id: ElementId(1),
+            drawing: Arc::new(ImportedDrawing {
+                paths: vec![path],
+                ..Default::default()
+            }),
+            position: Point2::new(500.0, 200.0),
+            rotation: 1.0,
+            mirrored: true,
+        };
+        let p = Point2::new(123.0, 45.0);
+        let back = placed.find(placed.place(p));
+        assert!((back.x - p.x).abs() < 1e-9 && (back.y - p.y).abs() < 1e-9);
+        let middle = placed.place(Point2::new(500.0, 20.0));
+        assert_eq!(placed.lines_near(middle, 10.0).len(), 0);
+        assert_eq!(placed.lines_near(middle, 30.0).len(), 1);
+    }
+}

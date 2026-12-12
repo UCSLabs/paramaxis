@@ -29,10 +29,10 @@ tested and committed before the next begins. Section numbers refer to the spec.
 21. Sheets, title blocks, printing and PDF (9.11, 15.9, 15.28)
 22. Family editor, component placement and a small library (9.1, 16)
 23. Stairs, ramps, railings and curtain walls (9.1)
+24. IFC open and export, and DWG and DXF import and export
 
 ## Next
 
-24. IFC and DWG exchange (6)
 25. MCP server over the transaction layer
 26. Phases, design options, groups and assemblies (2.6, 2.7, 2.10)
 27. Structure, concrete and steel (9.2–9.4)
@@ -94,3 +94,19 @@ Cloud features are excluded, as in the spec (21).
 - Walls cannot be slanted, hosted on other walls, or curved.
 - Global parameters hold values but do not drive geometry.
 - Formulas lack `size_lookup`, and there are no discipline-specific units.
+- IFC import makes native levels, grids, walls, floors, ceilings, roofs, doors,
+  windows, openings and rooms. Everything else, stairs included, becomes a family
+  of upright blocks, and shapes that are not upright become the block that holds
+  them. Property sets and identifiers are not kept, curtain walls get the standard
+  grid, and there are no class mappings or templates. IFC files cannot be linked.
+- IFC export has only been checked by this program's own reader and against the
+  number of values each entity should have. It needs opening in other programs,
+  and a run through an IFC validator.
+- DWG and DXF export has one fixed set of layers, named after categories, and only
+  for plans and sheets. Dimensions go out as lines and text. Import leaves out
+  hatches and 3D solids, always goes on one level, and its layers cannot be hidden
+  one by one. Neither has been tried yet with files from, or in, other CAD programs.
+- DWG support is the `acadrust` crate (MPL-2.0). Its notices credit ACadSharp
+  (MIT), but comments in its source also cite the format notes of LibreDWG, which
+  is GPL. Worth a look by whoever decides on licensing before anything ships. Only
+  `cad.rs` in `paramaxis-exchange` uses it.

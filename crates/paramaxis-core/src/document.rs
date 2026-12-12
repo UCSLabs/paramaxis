@@ -159,6 +159,7 @@ impl Document {
             (Category::Dimensions, "Linear Dimension"),
             (Category::Tags, "Tag"),
             (Category::TextNotes, "Text"),
+            (Category::ImportedDrawings, "Imported Drawing"),
         ] {
             if self.system_family(category).is_none() {
                 let family = self.seed(Record::Family(Family {
@@ -445,6 +446,9 @@ impl Document {
         ) = self.instance(id).map(|i| &i.shape)
         {
             return vec![*at];
+        }
+        if let Ok(import) = self.placed_drawing(id) {
+            return import.extent();
         }
         if let Ok(opening) = self.opening(id) {
             let host = self.wall_geometry(opening.host);
@@ -945,6 +949,7 @@ impl Document {
     pub fn elevation(&self, instance: ElementId) -> Result<f64> {
         match &self.instance(instance)?.shape {
             Shape::Level(level) => Ok(level.elevation),
+            Shape::Import(i) => Ok(self.level(i.level)?.elevation),
             Shape::Wall(w) => Ok(self.level(w.base_level)?.elevation + w.base_offset),
             Shape::Component(c) => Ok(self.level(c.level)?.elevation + c.offset),
             Shape::Opening(o) => Ok(self.level(o.level)?.elevation + o.sill),
@@ -1230,6 +1235,7 @@ impl Document {
             Category::Dimensions => &[Comments],
             Category::Tags => &[Leader],
             Category::TextNotes => &[Contents],
+            Category::ImportedDrawings => &[Level, Comments],
             Category::Areas => &[Level, Area, Perimeter, Number, Name, Comments],
             Category::Rooms => &[
                 Level,
@@ -1379,6 +1385,7 @@ impl Document {
                 Shape::Dimension(_) => Self::instance_built_ins(Category::Dimensions),
                 Shape::Tag(_) => Self::instance_built_ins(Category::Tags),
                 Shape::Note(_) => Self::instance_built_ins(Category::TextNotes),
+                Shape::Import(_) => Self::instance_built_ins(Category::ImportedDrawings),
                 Shape::Component(_) => Self::instance_built_ins(Category::GenericModels),
             },
             _ => return Err(wrong_kind(target, "type or instance")),
@@ -1389,6 +1396,7 @@ impl Document {
         use BuiltIn::*;
         Ok(match parameter {
             Length | Area | Volume | Perimeter | RiserCount | RiserHeight => true,
+            Level if self.import(target).is_ok() => true,
             // A wall type's width can be set only if it is clear which layer should change.
             Width | Thickness => {
                 let structure = self.type_record(target)?.structure.as_ref();
@@ -1446,6 +1454,9 @@ impl Document {
             B::RiserHeight => Value::Length(self.risers(target)?.1),
             B::RailHeight => Value::Length(self.railing(target)?.height),
             B::Thickness => Value::Length(self.structure(target)?.width()),
+            B::Level if self.import(target).is_ok() => {
+                Value::Element(Some(self.import(target)?.level))
+            }
             B::Level => Value::Element(Some(match self.slab(target) {
                 Ok(slab) => slab.level,
                 Err(_) => match self.room(target) {
@@ -1749,7 +1760,7 @@ impl Document {
                 Shape::Shaft(_) => self.top_of(id)?.1 >= MIN_SIZE,
                 Shape::Stair(_) => self.check_stair(id)?,
                 Shape::Railing(r) => r.height >= MIN_SIZE,
-                Shape::Dimension(_) | Shape::Tag(_) | Shape::Note(_) => true,
+                Shape::Dimension(_) | Shape::Tag(_) | Shape::Note(_) | Shape::Import(_) => true,
                 Shape::Separator(separator) => separator.line.length() >= MIN_SIZE,
                 Shape::Grid(Grid { line, .. }) | Shape::Section(Section { line, .. }) => {
                     line.length() >= MIN_SIZE
@@ -1896,6 +1907,7 @@ impl Record {
                         }
                         Shape::Tag(t) => ids.contains(&t.view) || ids.contains(&t.target),
                         Shape::Note(n) => ids.contains(&n.view),
+                        Shape::Import(i) => ids.contains(&i.level),
                     }
             }
             Self::View(view) => {

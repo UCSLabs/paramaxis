@@ -7,7 +7,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 # Without float_roundtrip, coordinates could change by a hair on each save.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 i_overlay = "9.3"

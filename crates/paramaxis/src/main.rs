@@ -6,6 +6,7 @@ mod browser;
 mod dock;
 mod drawing;
 mod elevation;
+mod exchange;
 mod family;
 mod files;
 mod history;

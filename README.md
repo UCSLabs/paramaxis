@@ -39,6 +39,8 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Tags, text | `TG` tags what you click, Tag all does every door and window, and `TX` writes where you click. Writing is sized by the plan's scale, in Properties. |
 | What a plan shows | With nothing selected, Properties has the plan's name, scale, cut height and template. `VG` opens its categories and filters, `EH` hides the selection, `VH` its category, and `RH` reveals what is hidden. |
 | Sheets | New sheet in the Project Browser, then place plans, elevations, sections, schedules and an isometric from Properties, and drag them about. PDF and Print are there too. |
+| IFC | Open takes `.ifc` files (2x3 and 4) and makes a new project of them. Export IFC, under SHARE, writes the whole model. |
+| DWG and DXF | Import CAD, under SHARE, puts a drawing on the level of the plan in front, to snap to and draw over. Plan to DWG or DXF writes that plan at its real size, and sheets have the same in Properties. |
 | Stairs, ramps | Click the foot and the top of each run. A landing joins one run to the next, and it finishes by itself at the top, or when you press Enter. |
 | Railings | Click each corner, then press Enter. |
 | Curtain walls | Draw a wall of the type Curtain Wall. Edit type has the panel and mullion sizes. |

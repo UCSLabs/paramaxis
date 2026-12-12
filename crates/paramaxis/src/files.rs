@@ -10,6 +10,7 @@ use iced::{Element, Fill, Task, Theme};
 use paramaxis_core::Document;
 
 use crate::app::App;
+use crate::exchange;
 use crate::sample;
 
 const EXTENSION: &str = "paramaxis";
@@ -22,10 +23,19 @@ pub enum Message {
     SaveAs,
     Close,
     /// A file was read. `None` if the user changed their mind.
-    Loaded(Result<Option<(PathBuf, Document)>, String>),
+    Loaded(Result<Option<Opened>, String>),
     /// Where to save was chosen, or not.
     Chosen(Option<PathBuf>),
     Answered(Answer),
+}
+
+/// A file that was opened.
+#[derive(Debug, Clone)]
+pub struct Opened {
+    pub path: PathBuf,
+    pub doc: Document,
+    /// What to know about it, if it was converted from something else.
+    pub notes: exchange::Notes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,6 +55,8 @@ pub enum Leaving {
 
 pub struct Files {
     path: Option<PathBuf>,
+    /// What to call it before it is saved, if it came from another kind of file.
+    title: Option<String>,
     /// State of the document when last saved or opened.
     saved: u64,
     /// Waiting on the unsaved-changes question, or on the save it led to.
@@ -58,6 +70,7 @@ impl Files {
     pub fn new(doc: &Document) -> Self {
         Self {
             path: None,
+            title: None,
             saved: doc.state(),
             leaving: None,
             asking: false,
@@ -67,7 +80,9 @@ impl Files {
 
     pub fn name(&self) -> String {
         let stem = self.path.as_ref().and_then(|p| p.file_stem());
-        stem.map_or("Untitled".into(), |s| s.to_string_lossy().into_owned())
+        let saved = stem.map(|s| s.to_string_lossy().into_owned());
+        let name = saved.or_else(|| self.title.clone());
+        name.unwrap_or("Untitled".into())
     }
 
     pub fn is_modified(&self, doc: &Document) -> bool {
@@ -183,12 +198,20 @@ impl App {
             Message::Loaded(result) => {
                 self.files.busy = false;
                 match result {
-                    Ok(Some((path, doc))) => {
-                        let files = Files {
-                            path: Some(path),
-                            ..Files::new(&doc)
-                        };
+                    Ok(Some(Opened { path, doc, notes })) => {
+                        let mut files = Files::new(&doc);
+                        match &notes {
+                            None => files.path = Some(path),
+                            Some(_) => {
+                                // Saving it makes a new file, and it has not been yet.
+                                let stem = path.file_stem().unwrap_or_default();
+                                files.title = Some(stem.to_string_lossy().into_owned());
+                                files.saved = u64::MAX;
+                            }
+                        }
                         self.replace_document(doc, files);
+                        self.notice =
+                            notes.map(|n| exchange::summary("Opened as a new project", &n));
                     }
                     Ok(None) => {}
                     Err(error) => self.notice = Some(format!("Not opened: {error}")),
@@ -265,7 +288,11 @@ mod system {
     }
 
     pub fn ask_what_to_open() -> Task<Message> {
-        Task::future(dialog().pick_file()).then(|chosen| match chosen {
+        let dialog = rfd::AsyncFileDialog::new()
+            .add_filter("Projects", &[EXTENSION, "ifc"])
+            .add_filter("Paramaxis project", &[EXTENSION])
+            .add_filter("IFC model", &["ifc"]);
+        Task::future(dialog.pick_file()).then(|chosen| match chosen {
             Some(file) => read(file.path().to_path_buf()),
             None => Task::done(Message::Loaded(Ok(None))),
         })
@@ -314,13 +341,31 @@ pub fn read(path: PathBuf) -> Task<Message> {
     Task::perform(async move { load(path).map(Some) }, Message::Loaded)
 }
 
-fn load(path: PathBuf) -> Result<(PathBuf, Document), String> {
+fn load(path: PathBuf) -> Result<Opened, String> {
+    let wrong = |e: String| format!("{}: {e}", path.display());
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("ifc"))
+    {
+        // Some programs write accents as they please, which is no reason to refuse.
+        let bytes = fs::read(&path).map_err(|e| wrong(e.to_string()))?;
+        let imported = exchange::convert(&String::from_utf8_lossy(&bytes)).map_err(wrong)?;
+        return Ok(Opened {
+            path,
+            doc: imported.doc,
+            notes: Some(imported.notes),
+        });
+    }
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let doc = Document::from_file(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     if doc.levels().is_empty() {
         return Err(format!("{}: it has no levels", path.display()));
     }
-    Ok((path, doc))
+    Ok(Opened {
+        path,
+        doc,
+        notes: None,
+    })
 }
 
 /// Replaces a file in one step, so a crash or a full disk leaves the old one whole.
@@ -407,11 +452,11 @@ mod tests {
         let _ = app.update(AppMessage::History(crate::history::Message::Undo(1)));
         assert!(!app.files.is_modified(&app.doc));
 
-        let (opened, doc) = load(path.clone()).unwrap();
-        assert_eq!(opened, path);
-        assert!(doc.same_contents(&app.doc));
+        let opened = load(path.clone()).unwrap();
+        assert_eq!(opened.path, path);
+        assert!(opened.doc.same_contents(&app.doc));
         let mut other = App::new(None, false);
-        send(&mut other, Message::Loaded(Ok(Some((opened, doc)))));
+        send(&mut other, Message::Loaded(Ok(Some(opened))));
         assert_eq!(other.title(), "House - Paramaxis");
         assert_eq!(other.model.walls().len(), 512);
     }
@@ -465,6 +510,31 @@ mod tests {
         assert!(app.files.is_modified(&app.doc));
         assert!(!app.model.walls().is_empty());
         assert!(app.notice.as_ref().unwrap().starts_with("Not saved"));
+    }
+
+    #[test]
+    fn ifc_files_open_as_new_projects() {
+        let folder = Folder::new("ifc");
+        let path = folder.0.join("Office.ifc");
+        let app = app();
+        let text = paramaxis_exchange::write_ifc(&app.doc, &app.model, "Office", "now");
+        fs::write(&path, text).unwrap();
+        let mut other = App::new(None, false);
+        let opened = load(path.clone()).unwrap();
+        send(&mut other, Message::Loaded(Ok(Some(opened))));
+        assert_eq!(other.model.walls().len(), 512);
+        assert_eq!(other.title(), "Office* - Paramaxis");
+        assert!(
+            other
+                .notice
+                .as_ref()
+                .unwrap()
+                .starts_with("Opened as a new")
+        );
+        // It must not be saved over the file that it came from.
+        assert!(other.files.path.is_none());
+        send(&mut other, Message::New);
+        assert!(other.files.is_blocking());
     }
 
     #[test]

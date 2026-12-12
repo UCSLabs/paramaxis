@@ -14,6 +14,7 @@ mod family;
 mod file;
 mod formula;
 mod geometry;
+mod import;
 mod joins;
 mod model;
 mod parameter;
@@ -36,6 +37,7 @@ pub use error::{Error, Result};
 pub use family::{ComponentShape, Prism, Solid, SolidShape};
 pub use file::FORMAT_VERSION;
 pub use geometry::{Line2, Point2};
+pub use import::{ImportedDrawing, ImportedPath, ImportedText, PlacedDrawing};
 pub use joins::{BuildingModel, RoomShape, RoomSpace, TopSlope, WallOpening, WallPiece, WallShape};
 pub use model::{Design, ElementId, FamilyKind, ViewKind};
 pub use parameter::{

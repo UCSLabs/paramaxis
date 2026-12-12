@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 paramaxis-core = { path = "crates/paramaxis-core" }
 paramaxis-tools = { path = "crates/paramaxis-tools" }
+paramaxis-exchange = { path = "crates/paramaxis-exchange" }
 paramaxis-view = { path = "crates/paramaxis-view" }
 # Pinned: iced is pre-1.0, and wgpu must be the version iced uses so both share one GPU device.
 iced = { version = "=0.14.0", features = ["canvas"] }

@@ -93,6 +93,7 @@ categories! {
     DoorTags, "Door Tags", Annotation, false, false, [];
     TitleBlocks, "Title Blocks", Annotation, false, false, ["Thin Lines", "Wide Lines"];
     AnalyticalMembers, "Analytical Members", AnalyticalModel, true, false, [];
+    ImportedDrawings, "Imported Drawings", Imported, true, false, [];
     ImportsInFamilies, "Imports in Families", Imported, true, false, [];
 }
 

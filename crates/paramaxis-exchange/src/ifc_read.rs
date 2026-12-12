@@ -1,0 +1,1216 @@
+//! Opens an IFC file as a model that can be edited.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use paramaxis_core::{
+    Boundary, BuildingModel, BuiltIn, Category, Color, CurtainGrid, Design, Document, ElementId,
+    Enclosure, Error, Layer, LayerFunction, Line2, Loop, OpeningPlacement, Point2, ProjectInfo,
+    Solid, SolidShape, TopConstraint, Transaction, Value as Setting, WallExtent, WallPlacement,
+    WallStructure,
+};
+
+use crate::ifc_write::UNSPECIFIED;
+use crate::solid::{Frame, Mesh, Part, Shape, Shapes, area, hull, inside, tidy};
+use crate::step::{self, Entities, Entity, Value};
+
+/// A model read from a file, and anything the reader should be told about it.
+#[derive(Debug, Clone)]
+pub struct Imported {
+    pub doc: Document,
+    pub notes: Vec<String>,
+}
+
+/// What an unnamed thing is called.
+const UNNAMED: &str = "Imported";
+const GREY: Color = Color {
+    r: 200,
+    g: 200,
+    b: 200,
+};
+
+/// Reads the text of an IFC2x3 or IFC4 file.
+pub fn read_ifc(text: &str) -> Result<Imported, String> {
+    if !text
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .starts_with("ISO-10303-21")
+    {
+        return Err("it is not an IFC file".into());
+    }
+    let entities = step::read(text).ok_or("the file is damaged or incomplete")?;
+    if !entities.values().any(|e| e.kind == "IFCPROJECT") {
+        return Err("it has no project in it".into());
+    }
+    let (scale, turn) = units(&entities);
+    let mut doc = Document::new();
+    let mut import = Import::new(&entities, Shapes::new(&entities, scale, turn));
+    let result = doc.transact("Import IFC", |t| import.everything(t));
+    result.map_err(|e| e.to_string())?;
+    // Rooms go in once there are walls to find around them.
+    let model = BuildingModel::new(&doc);
+    let roofs = std::mem::take(&mut import.under_roofs);
+    let result = doc.transact("Import IFC", |t| {
+        import.attach(t, &model, &roofs);
+        import.rooms(t);
+        Ok(())
+    });
+    result.map_err(|e| e.to_string())?;
+    doc.clear_history();
+    Ok(Imported {
+        doc,
+        notes: import.notes(),
+    })
+}
+
+/// Millimetres in the file's unit of length, and radians in its unit of angle.
+fn units(entities: &Entities) -> (f64, f64) {
+    let assigned = entities.values().filter(|e| e.kind == "IFCUNITASSIGNMENT");
+    let units: Vec<u64> = assigned.flat_map(|a| a.value(0).references()).collect();
+    let word = |v: &Value, word: &str| *v == Value::Word(word.into());
+    let find = |kind: &str| {
+        let mut units = units.iter().filter_map(|id| entities.get(id));
+        units
+            .find(|u| word(u.value(1), kind))
+            .map(|u| size(entities, u, 0))
+    };
+    (
+        find("LENGTHUNIT").flatten().unwrap_or(1.0) * 1000.0,
+        find("PLANEANGLEUNIT").flatten().unwrap_or(1.0),
+    )
+}
+
+/// How many metres or radians there are in a unit.
+fn size(entities: &Entities, unit: &Entity, depth: usize) -> Option<f64> {
+    match unit.kind.as_str() {
+        "IFCSIUNIT" => Some(match unit.value(2) {
+            Value::Word(prefix) => match prefix.as_str() {
+                "KILO" => 1e3,
+                "DECI" => 1e-1,
+                "CENTI" => 1e-2,
+                "MILLI" => 1e-3,
+                "MICRO" => 1e-6,
+                _ => 1.0,
+            },
+            _ => 1.0,
+        }),
+        "IFCCONVERSIONBASEDUNIT" if depth < 4 => {
+            let measure = entities.get(&unit.value(3).reference()?)?;
+            let of = entities.get(&measure.value(1).reference()?)?;
+            Some(measure.value(0).number()? * size(entities, of, depth + 1)?)
+        }
+        _ => None,
+    }
+}
+
+struct Level {
+    storey: u64,
+    id: ElementId,
+    elevation: f64,
+}
+
+/// A wall, for finding where openings are along it.
+struct Wall {
+    id: ElementId,
+    line: Line2,
+    level: ElementId,
+    elevation: f64,
+}
+
+/// A wall whose top may follow a roof.
+struct UnderRoof {
+    wall: ElementId,
+    /// Where in plan to look for a roof.
+    middle: Point2,
+    /// Elevations of its lowest and highest points.
+    low: f64,
+    high: f64,
+    /// Its top certainly follows something.
+    sloping: bool,
+}
+
+struct Import<'a> {
+    entities: &'a Entities,
+    shapes: Shapes<'a>,
+    levels: Vec<Level>,
+    /// The storey, or the thing, that something is in or part of.
+    within: HashMap<u64, u64>,
+    parts: BTreeMap<u64, Vec<u64>>,
+    /// Openings in each thing, and what fills each opening.
+    openings: BTreeMap<u64, Vec<u64>>,
+    fillings: HashMap<u64, u64>,
+    types: HashMap<u64, u64>,
+    materials: HashMap<u64, u64>,
+    walls: HashMap<u64, Wall>,
+    under_roofs: Vec<UnderRoof>,
+    made_types: HashMap<String, ElementId>,
+    made_materials: HashMap<String, ElementId>,
+    /// Taken off every position, so that sites far from the origin are near it.
+    shift: [f64; 2],
+    simplified: usize,
+    skipped: BTreeMap<String, usize>,
+}
+
+impl<'a> Import<'a> {
+    fn new(entities: &'a Entities, shapes: Shapes<'a>) -> Self {
+        let mut import = Self {
+            entities,
+            shapes,
+            levels: vec![],
+            within: HashMap::new(),
+            parts: BTreeMap::new(),
+            openings: BTreeMap::new(),
+            fillings: HashMap::new(),
+            types: HashMap::new(),
+            materials: HashMap::new(),
+            walls: HashMap::new(),
+            under_roofs: vec![],
+            made_types: HashMap::new(),
+            made_materials: HashMap::new(),
+            shift: [0.0; 2],
+            simplified: 0,
+            skipped: BTreeMap::new(),
+        };
+        let mut sorted: Vec<_> = entities.iter().collect();
+        sorted.sort_by_key(|(id, _)| **id);
+        for (_, e) in sorted {
+            // Most relations have the one thing in one place and the many in the other.
+            let (one, many) = match e.kind.as_str() {
+                "IFCRELAGGREGATES" | "IFCRELNESTS" | "IFCRELVOIDSELEMENT"
+                | "IFCRELFILLSELEMENT" => (e.value(4), e.value(5)),
+                "IFCRELCONTAINEDINSPATIALSTRUCTURE"
+                | "IFCRELDEFINESBYTYPE"
+                | "IFCRELASSOCIATESMATERIAL" => (e.value(5), e.value(4)),
+                _ => continue,
+            };
+            let Some(one) = one.reference() else {
+                continue;
+            };
+            for other in many.references().chain(many.reference()) {
+                match e.kind.as_str() {
+                    "IFCRELAGGREGATES" | "IFCRELNESTS" => {
+                        import.within.insert(other, one);
+                        import.parts.entry(one).or_default().push(other);
+                    }
+                    "IFCRELCONTAINEDINSPATIALSTRUCTURE" => {
+                        import.within.insert(other, one);
+                    }
+                    "IFCRELVOIDSELEMENT" => import.openings.entry(one).or_default().push(other),
+                    "IFCRELFILLSELEMENT" => {
+                        import.fillings.insert(one, other);
+                    }
+                    "IFCRELDEFINESBYTYPE" => {
+                        import.types.insert(other, one);
+                    }
+                    _ => {
+                        import.materials.insert(other, one);
+                    }
+                }
+            }
+        }
+        import
+    }
+
+    fn entity(&self, id: u64) -> &'a Entity {
+        &self.entities[&id]
+    }
+
+    /// Everything of a kind, in the order it was written.
+    fn all(&self, wanted: impl Fn(&str) -> bool) -> Vec<u64> {
+        let found = self.entities.iter().filter(|(_, e)| wanted(&e.kind));
+        let mut found: Vec<_> = found.map(|(id, _)| *id).collect();
+        found.sort_unstable();
+        found
+    }
+
+    fn notes(&self) -> Vec<String> {
+        let mut notes = vec![];
+        if self.simplified > 0 {
+            notes.push(format!(
+                "{} with shapes that cannot be edited here were simplified",
+                count(self.simplified, "thing")
+            ));
+        }
+        let skipped: Vec<_> = self
+            .skipped
+            .iter()
+            .map(|(kind, n)| format!("{n} {kind}"))
+            .collect();
+        if !skipped.is_empty() {
+            notes.push(format!("left out: {}", skipped.join(", ")));
+        }
+        if self.shift != [0.0; 2] {
+            notes.push("moved near the origin from a long way off".into());
+        }
+        notes
+    }
+
+    fn skip(&mut self, id: u64) {
+        let kind = self
+            .entity(id)
+            .kind
+            .trim_start_matches("IFC")
+            .to_lowercase();
+        *self.skipped.entry(kind).or_default() += 1;
+    }
+
+    fn frame(&self, id: u64) -> Frame {
+        let mut frame = self.shapes.placement(self.entity(id).value(5).reference());
+        frame.origin[0] -= self.shift[0];
+        frame.origin[1] -= self.shift[1];
+        frame
+    }
+
+    /// What a thing is made of, or failing that what its parts are.
+    fn parts(&self, id: u64, depth: usize) -> Vec<Part> {
+        let own = self.shapes.parts(id, &self.frame(id));
+        if !own.is_empty() || depth > 8 {
+            return own;
+        }
+        let inner = self.parts.get(&id).into_iter().flatten();
+        inner
+            .filter(|p| self.entities.contains_key(p))
+            .flat_map(|p| self.parts(*p, depth + 1))
+            .collect()
+    }
+
+    /// The family and type that something says it is of.
+    fn names(&self, id: u64) -> (Option<String>, String) {
+        let text = |id: u64, i| {
+            let text = self.entity(id).value(i).text()?.trim();
+            (!text.is_empty()).then(|| text.to_string())
+        };
+        let kind = self
+            .types
+            .get(&id)
+            .filter(|t| self.entities.contains_key(t));
+        let name = kind
+            .and_then(|t| text(*t, 2))
+            .or_else(|| text(id, 4))
+            .or_else(|| text(id, 2))
+            .unwrap_or_else(|| UNNAMED.into());
+        match name.split_once(':') {
+            Some((family, name)) if !name.trim().is_empty() => (
+                Some(family.trim().to_string()),
+                // Some programs put a number on the end as well.
+                name.split(':').next().unwrap_or(name).trim().to_string(),
+            ),
+            _ => (None, name),
+        }
+    }
+
+    fn word(&self, id: u64, i: usize) -> &'a str {
+        match self.entity(id).value(i) {
+            Value::Word(word) => word,
+            _ => "",
+        }
+    }
+
+    // ---- The whole file ----
+
+    fn everything(&mut self, t: &mut Transaction<'_>) -> Result<(), Error> {
+        self.project(t)?;
+        self.storeys(t)?;
+        self.grids(t);
+        let products = self.all(|_| true);
+        let products: Vec<_> = products
+            .into_iter()
+            .filter(|id| {
+                let e = self.entity(*id);
+                let is = |i, kind: &str| {
+                    let to = e.value(i).reference().and_then(|r| self.entities.get(&r));
+                    to.is_some_and(|e| e.kind == kind)
+                };
+                // Parts go with what they are part of.
+                let part = self
+                    .within
+                    .get(id)
+                    .is_some_and(|w| self.entities.get(w).is_some_and(|w| !is_spatial(&w.kind)));
+                let shown = is(6, "IFCPRODUCTDEFINITIONSHAPE") || self.parts.contains_key(id);
+                is(5, "IFCLOCALPLACEMENT") && shown && !part && !is_spatial(&e.kind)
+            })
+            .filter(|id| {
+                !matches!(
+                    self.entity(*id).kind.as_str(),
+                    "IFCOPENINGELEMENT"
+                        | "IFCOPENINGSTANDARDCASE"
+                        | "IFCGRID"
+                        | "IFCANNOTATION"
+                        | "IFCVIRTUALELEMENT"
+                )
+            })
+            .collect();
+        let filling: BTreeSet<u64> = self.fillings.values().copied().collect();
+        for id in products {
+            if filling.contains(&id) {
+                continue;
+            }
+            let done = match self.entity(id).kind.as_str() {
+                "IFCWALL" | "IFCWALLSTANDARDCASE" | "IFCWALLELEMENTEDCASE" | "IFCCURTAINWALL" => {
+                    self.wall(t, id)
+                }
+                "IFCSLAB" | "IFCSLABSTANDARDCASE" | "IFCSLABELEMENTEDCASE" => {
+                    let kind = match self.word(id, 8) {
+                        "ROOF" => Category::Roofs,
+                        _ => Category::Floors,
+                    };
+                    self.slab(t, id, kind)
+                }
+                "IFCROOF" => self.slab(t, id, Category::Roofs),
+                "IFCCOVERING" if self.word(id, 8) == "CEILING" => {
+                    self.slab(t, id, Category::Ceilings)
+                }
+                _ => Err(Error::InvalidValue("not native".into())),
+            };
+            if done.is_err() && self.component(t, id).is_err() {
+                self.skip(id);
+            }
+        }
+        self.all_openings(t);
+        Ok(())
+    }
+
+    fn project(&mut self, t: &mut Transaction<'_>) -> Result<(), Error> {
+        let Some(project) = self.all(|k| k == "IFCPROJECT").first().copied() else {
+            return Ok(());
+        };
+        let e = self.entity(project);
+        let text = |i| e.value(i).text().unwrap_or_default().to_string();
+        let info = ProjectInfo {
+            name: if text(5).is_empty() { text(2) } else { text(5) },
+            status: text(6),
+            ..t.project()
+        };
+        t.set_project(info)
+    }
+
+    fn storeys(&mut self, t: &mut Transaction<'_>) -> Result<(), Error> {
+        let mut storeys: Vec<_> = self
+            .all(|k| k == "IFCBUILDINGSTOREY")
+            .into_iter()
+            .map(|id| {
+                let e = self.entity(id);
+                let height = match e.value(5).reference() {
+                    Some(_) => self.frame(id).origin[2],
+                    None => e.value(9).number().unwrap_or(0.0) * self.shapes.scale,
+                };
+                (height, id)
+            })
+            .collect();
+        storeys.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, id)) = storeys.first() {
+            let [x, y, _] = self.frame(*id).origin;
+            if x.hypot(y) > 1e6 {
+                self.shift = [x, y];
+            }
+        }
+        let mut names = BTreeSet::new();
+        for (elevation, storey) in storeys {
+            let name = self.entity(storey).value(2).text().unwrap_or("").trim();
+            let name = if name.is_empty() { "Level" } else { name };
+            let name = unique(name, |n| names.insert(n.to_string()));
+            let id = t.create_level(Some(&name), elevation)?;
+            self.levels.push(Level {
+                storey,
+                id,
+                elevation,
+            });
+        }
+        if self.levels.is_empty() {
+            let id = t.create_level(None, 0.0)?;
+            self.levels.push(Level {
+                storey: 0,
+                id,
+                elevation: 0.0,
+            });
+        }
+        Ok(())
+    }
+
+    fn grids(&mut self, t: &mut Transaction<'_>) {
+        let mut names = BTreeSet::new();
+        for grid in self.all(|k| k == "IFCGRID") {
+            let frame = self.frame(grid);
+            let e = self.entity(grid);
+            let axes = [7, 8, 9].into_iter().flat_map(|i| e.value(i).references());
+            for axis in axes.collect::<Vec<_>>() {
+                let Some(axis) = self.entities.get(&axis) else {
+                    continue;
+                };
+                let curve = axis.value(1).reference();
+                let line = curve.and_then(|c| self.shapes.plan_line(c, &frame));
+                let Some(line) = line else {
+                    continue;
+                };
+                let name = axis.value(0).text().unwrap_or("").trim();
+                let name = if name.is_empty() { "Grid" } else { name };
+                let name = unique(name, |n| names.insert(n.to_string()));
+                let _ = t.create_grid(Some(&name), line);
+            }
+        }
+    }
+
+    /// The level something is on: its storey, or else the one below it.
+    fn level(&self, id: u64, low: f64) -> (ElementId, f64) {
+        let mut at = Some(&id);
+        for _ in 0..16 {
+            let Some(here) = at else { break };
+            if let Some(level) = self.levels.iter().find(|l| l.storey == *here) {
+                return (level.id, level.elevation);
+            }
+            at = self.within.get(here);
+        }
+        let mut below = self.levels.iter().rev();
+        let level = below.find(|l| l.elevation <= low + 1.0);
+        let level = level.unwrap_or(&self.levels[0]);
+        (level.id, level.elevation)
+    }
+
+    // ---- Walls ----
+
+    fn wall(&mut self, t: &mut Transaction<'_>, id: u64) -> Result<(), Error> {
+        let nothing = || Error::InvalidValue("it has no shape".into());
+        let parts = self.parts(id, 0);
+        let points: Vec<_> = parts.iter().flat_map(Part::points).collect();
+        let [low, high] = extent(&parts).ok_or_else(nothing)?;
+        let axis = self.shapes.axis(id, &self.frame(id));
+        let axis = match axis {
+            Some(axis) => axis,
+            None => longest(&hull(points.clone()).ok_or_else(nothing)?),
+        };
+        // Its faces are as far as it goes to either side.
+        let across = points.iter().map(|p| axis.left_of(*p));
+        let right = across.clone().fold(f64::MAX, f64::min);
+        let left = across.fold(f64::MIN, f64::max);
+        let width = left - right;
+        if width < 1.0 || width > axis.length().max(1500.0) * 2.0 {
+            return Err(nothing());
+        }
+        let aside = (left + right) / 2.0;
+        // Any less is only from rounding.
+        let mut line = match aside.abs() > 0.05 {
+            true => axis.offset_left(aside),
+            false => axis,
+        };
+        if !line.is_arc() {
+            // The line may stop short of, or go past, what is really there.
+            let along = points.iter().map(|p| line.distance_along(*p));
+            let near = along.clone().fold(f64::MAX, f64::min);
+            let far = along.fold(f64::MIN, f64::max);
+            let off = |a: f64, b: f64| (a - b).abs() > width;
+            if off(near, 0.0) || off(far, line.length()) {
+                let (dx, dy) = line.direction_at(0.0);
+                let at = |d: f64| Point2::new(line.start.x + dx * d, line.start.y + dy * d);
+                line = Line2::new(at(near), at(far));
+            }
+        }
+        let is_curtain = self.entity(id).kind == "IFCCURTAINWALL";
+        let wall_type = self.wall_type(t, id, width, is_curtain)?;
+        let (level, elevation) = self.level(id, low);
+        let sloping = |p: &Part| p.clipped || matches!(p.shape, Shape::Mesh(_));
+        let sloping = !is_curtain && parts.iter().any(sloping);
+        let top = self
+            .levels
+            .iter()
+            .find(|l| (l.elevation - high).abs() < 1.0 && l.elevation > elevation && l.id != level);
+        let extent = match top {
+            Some(top) => WallExtent::UpToLevel(top.id),
+            None => WallExtent::Up(high - low),
+        };
+        let wall = t.create_wall(&WallPlacement {
+            base_offset: low - elevation,
+            ..WallPlacement::new(wall_type, level, line, extent)
+        })?;
+        self.mark(t, id, wall);
+        self.walls.insert(
+            id,
+            Wall {
+                id: wall,
+                line,
+                level,
+                elevation,
+            },
+        );
+        if sloping || (top.is_none() && !is_curtain) {
+            self.under_roofs.push(UnderRoof {
+                wall,
+                middle: line.at(line.length() / 2.0),
+                low,
+                high,
+                sloping,
+            });
+        }
+        Ok(())
+    }
+
+    fn wall_type(
+        &mut self,
+        t: &mut Transaction<'_>,
+        id: u64,
+        width: f64,
+        is_curtain: bool,
+    ) -> Result<ElementId, Error> {
+        let (_, name) = self.names(id);
+        let key = format!("wall {is_curtain} {name} {width:.0}");
+        if let Some(made) = self.made_types.get(&key) {
+            return Ok(*made);
+        }
+        let structure = match self.structure(t, id, width) {
+            Some(structure) if !is_curtain => structure,
+            _ => WallStructure::single(round(width))?,
+        };
+        let made = self.new_type(t, t.default_wall_type(), &name, structure)?;
+        if is_curtain {
+            let grid = CurtainGrid {
+                width: 1500.0,
+                height: 1500.0,
+                mullion: 50.0,
+            };
+            t.set_curtain_grid(made, Some(grid))?;
+        }
+        self.made_types.insert(key, made);
+        Ok(made)
+    }
+
+    /// Copies a type, with a name nothing else in its family has. If there is
+    /// already one just like it, that will do.
+    fn new_type(
+        &self,
+        t: &mut Transaction<'_>,
+        from: ElementId,
+        name: &str,
+        structure: WallStructure,
+    ) -> Result<ElementId, Error> {
+        let family = t.family_of(from)?;
+        let same = |k: &ElementId| {
+            t.name(*k) == Ok(name)
+                && t.curtain_grid(*k).is_none()
+                && t.structure(*k) == Ok(&structure)
+        };
+        if let Some(same) = t.types_of(family).into_iter().find(same) {
+            return Ok(same);
+        }
+        let width = structure.width();
+        let taken: BTreeSet<String> = t
+            .types_of(family)
+            .into_iter()
+            .filter_map(|k| t.name(k).ok().map(str::to_lowercase))
+            .collect();
+        let free = |n: &str| !taken.contains(&n.to_lowercase());
+        let name = match free(name) {
+            true => name.to_string(),
+            false => unique(&format!("{name} - {width:.0}mm"), free),
+        };
+        let made = t.duplicate_type(from, &name)?;
+        t.set_structure(made, structure)?;
+        Ok(made)
+    }
+
+    /// The layers of a wall from its left side to its right, if they are known
+    /// and add up to its width.
+    fn structure(&mut self, t: &mut Transaction<'_>, id: u64, width: f64) -> Option<WallStructure> {
+        let own = self.materials.get(&id);
+        let material = own.or_else(|| self.materials.get(self.types.get(&id)?))?;
+        let mut set = self.entities.get(material)?;
+        let mut reversed = false;
+        if set.kind == "IFCMATERIALLAYERSETUSAGE" {
+            reversed = *set.value(2) == Value::Word("POSITIVE".into());
+            set = self.entities.get(&set.value(0).reference()?)?;
+        }
+        if set.kind != "IFCMATERIALLAYERSET" {
+            return None;
+        }
+        let mut layers = vec![];
+        for layer in set.value(0).references() {
+            let layer = self.entities.get(&layer)?;
+            let thickness = round(layer.value(1).number()? * self.shapes.scale);
+            if thickness <= 0.0 {
+                continue;
+            }
+            let name = layer.value(0).reference().and_then(|m| {
+                let name = self.entities.get(&m)?.value(0).text()?.trim();
+                (!name.is_empty() && name != UNSPECIFIED).then(|| name.to_string())
+            });
+            let material = name.and_then(|n| self.material(t, &n));
+            layers.push((thickness, material));
+        }
+        if reversed {
+            layers.reverse();
+        }
+        let total: f64 = layers.iter().map(|l| l.0).sum();
+        if (total - width).abs() > 1.0 {
+            return None;
+        }
+        // The thickest is most likely what holds it up.
+        let thickest = layers.iter().map(|l| l.0).fold(0.0, f64::max);
+        let core = layers.iter().position(|l| l.0 == thickest)?;
+        let layer = |range: std::ops::Range<usize>, function| {
+            let layers = layers[range].iter();
+            layers
+                .map(|(thickness, material)| Layer {
+                    material: *material,
+                    ..Layer::new(function, *thickness)
+                })
+                .collect::<Vec<_>>()
+        };
+        WallStructure::new(
+            layer(0..core, LayerFunction::Finish),
+            layer(core..core + 1, LayerFunction::Structure),
+            layer(core + 1..layers.len(), LayerFunction::Finish),
+        )
+        .ok()
+    }
+
+    fn material(&mut self, t: &mut Transaction<'_>, name: &str) -> Option<ElementId> {
+        let key = name.to_lowercase();
+        if let Some(made) = self.made_materials.get(&key) {
+            return Some(*made);
+        }
+        let made = t.add_material(name).ok()?;
+        self.made_materials.insert(key, made);
+        Some(made)
+    }
+
+    /// Lets walls with sloping tops follow the roofs above them.
+    fn attach(&mut self, t: &mut Transaction<'_>, model: &BuildingModel, walls: &[UnderRoof]) {
+        for wall in walls {
+            let over = model.slabs().iter().find(|(_, s)| {
+                let is_roof = s.category == Category::Roofs && !s.faces.is_empty();
+                let meets = |z: f64| wall.sloping || (z - wall.high).abs() < 5.0;
+                is_roof && s.underside(wall.middle).is_some_and(meets)
+            });
+            let attached =
+                over.is_some_and(|(roof, _)| t.attach_top(wall.wall, Some(*roof)).is_ok());
+            if !attached {
+                self.simplified += usize::from(wall.sloping);
+                continue;
+            }
+            // By itself it would most likely go up to the storey.
+            let storey =
+                self.levels.iter().rev().find(|l| {
+                    l.elevation < wall.high && l.elevation > (wall.low + wall.high) / 2.0
+                });
+            if let Some(level) = storey {
+                let top = TopConstraint::Level {
+                    level: level.id,
+                    offset: 0.0,
+                };
+                // It is as tall as it was measured to be if this is refused.
+                let _ = t.set_wall_top(wall.wall, top);
+            }
+        }
+    }
+
+    // ---- Openings ----
+
+    fn all_openings(&mut self, t: &mut Transaction<'_>) {
+        for (host, openings) in std::mem::take(&mut self.openings) {
+            let openings = openings.into_iter();
+            for id in openings.filter(|o| self.entities.contains_key(o)) {
+                let filling = self.fillings.get(&id).copied();
+                let filling = filling.filter(|f| self.entities.contains_key(f));
+                let done = self.walls.contains_key(&host) && self.opening(t, host, id, filling);
+                // A door that is not in a wall can still stand where it is.
+                if let Some(filling) = filling.filter(|_| !done)
+                    && self.component(t, filling).is_err()
+                {
+                    self.skip(filling);
+                }
+            }
+        }
+    }
+
+    fn opening(
+        &mut self,
+        t: &mut Transaction<'_>,
+        host: u64,
+        id: u64,
+        filling: Option<u64>,
+    ) -> bool {
+        let wall = &self.walls[&host];
+        let (line, level, elevation, host) = (wall.line, wall.level, wall.elevation, wall.id);
+        let parts = self.parts(id, 0);
+        let Some([low, high]) = extent(&parts) else {
+            return false;
+        };
+        let points = parts.iter().flat_map(Part::points);
+        let along = points.map(|p| line.distance_along(p));
+        let from = along.clone().fold(f64::MAX, f64::min);
+        let to = along.fold(f64::MIN, f64::max);
+        let (middle, sill) = ((from + to) / 2.0, low - elevation);
+        let size = [round(to - from), round(high - low)];
+        let Some(filling) = filling else {
+            return t
+                .create_wall_opening(host, level, middle, sill, size)
+                .is_ok();
+        };
+        let Some(type_id) = self.opening_type(t, filling, size) else {
+            return false;
+        };
+        // It opens towards its own y, and with its back to us its x starts at
+        // the left.
+        let (dx, dy) = line.direction_at(middle);
+        let y = self.frame(filling).axes[1];
+        let opens_out = y[1] * dx - y[0] * dy >= 0.0;
+        let operation = self.operation(filling);
+        let left = !operation.ends_with("RIGHT");
+        // Only these have one side that differs from the other.
+        let handed = !left || operation.ends_with("LEFT");
+        let placed = t.place_opening(&OpeningPlacement {
+            type_id,
+            host,
+            level,
+            along: middle,
+            sill,
+            opens_out,
+            hinge_far: handed && opens_out != left,
+        });
+        if let Ok(placed) = placed {
+            self.mark(t, filling, placed);
+        }
+        placed.is_ok()
+    }
+
+    /// How a door works or a window is divided, from itself or its type.
+    fn operation(&self, id: u64) -> &'a str {
+        let kind = self.types.get(&id).and_then(|t| self.entities.get(t));
+        let words = [self.entity(id)].into_iter().chain(kind);
+        let words = words.flat_map(|e| &e.values).filter_map(|v| match v {
+            Value::Word(w) => Some(w.as_str()),
+            _ => None,
+        });
+        let mut words = words.filter(|w| {
+            [
+                "SWING",
+                "SLIDING",
+                "PANEL",
+                "FOLDING",
+                "REVOLVING",
+                "ROLLING",
+            ]
+            .iter()
+            .any(|part| w.contains(part))
+        });
+        words.next().unwrap_or("")
+    }
+
+    fn opening_type(
+        &mut self,
+        t: &mut Transaction<'_>,
+        id: u64,
+        [width, height]: [f64; 2],
+    ) -> Option<ElementId> {
+        let operation = self.operation(id);
+        let (family, name) = self.names(id);
+        let hint = format!("{} {name}", family.as_deref().unwrap_or("")).to_lowercase();
+        let says = |word: &str| hint.contains(word);
+        let design = if self.entity(id).kind.starts_with("IFCWINDOW") {
+            match () {
+                () if says("slid") || operation == "DOUBLE_PANEL_VERTICAL" => Design::SlidingWindow,
+                () if says("casement") => Design::CasementWindow,
+                () => Design::FixedWindow,
+            }
+        } else {
+            match () {
+                () if operation.contains("SLIDING") => Design::SlidingDoor,
+                () if operation.contains("DOUBLE") => Design::DoubleDoor,
+                () if operation.contains("SWING") => Design::SingleDoor,
+                () if says("doorway") => Design::Doorway,
+                () if says("slid") => Design::SlidingDoor,
+                () if says("double") => Design::DoubleDoor,
+                () => Design::SingleDoor,
+            }
+        };
+        let key = format!("{design:?} {width:.0} {height:.0}");
+        if let Some(made) = self.made_types.get(&key) {
+            return Some(*made);
+        }
+        let of_design = format!("{design:?}");
+        let family = match self.made_types.get(&of_design) {
+            Some(family) => *family,
+            None => {
+                let name = match design {
+                    Design::SingleDoor => "Single Door",
+                    Design::DoubleDoor => "Double Door",
+                    Design::SlidingDoor => "Sliding Door",
+                    Design::Doorway => "Doorway",
+                    Design::FixedWindow => "Fixed Window",
+                    Design::CasementWindow => "Casement Window",
+                    Design::SlidingWindow => "Sliding Window",
+                };
+                let made = t.load_design(&free_family(t, name), design).ok()?;
+                self.made_types.insert(of_design, made);
+                made
+            }
+        };
+        let made = t
+            .create_type(family, &format!("{width:.0} x {height:.0}mm"))
+            .ok()?;
+        for (parameter, value) in [(BuiltIn::Width, width), (BuiltIn::Height, height)] {
+            t.set_parameter(made, parameter, Setting::Length(value))
+                .ok()?;
+        }
+        self.made_types.insert(key, made);
+        Some(made)
+    }
+
+    // ---- Slabs ----
+
+    fn slab(&mut self, t: &mut Transaction<'_>, id: u64, category: Category) -> Result<(), Error> {
+        let parts = self.parts(id, 0);
+        let nothing = Error::InvalidValue("it has no shape".into());
+        let [low, _] = extent(&parts).ok_or(nothing)?;
+        let (level, elevation) = self.level(id, low);
+        let holes = self.holes(id);
+        let mut made = vec![];
+        for part in &parts {
+            let result = match &part.shape {
+                Shape::Upright {
+                    outline,
+                    holes: own,
+                    low,
+                    high,
+                } => {
+                    let cut = holes.iter().filter(|(hole, [from, to])| {
+                        let within = hole.iter().all(|p| inside(outline, *p));
+                        within && *from < *high && *to > *low
+                    });
+                    let cut = cut.map(|(hole, _)| hole.clone());
+                    let loops = std::iter::once(outline.clone()).chain(own.clone());
+                    let loops: Vec<Loop> = loops.chain(cut).collect();
+                    let thickness = high - low;
+                    let at = match category {
+                        Category::Floors => high,
+                        _ => low,
+                    };
+                    self.slab_type(t, id, category, thickness)
+                        .and_then(|k| t.create_slab(k, level, at - elevation, loops))
+                }
+                Shape::Mesh(mesh) if category == Category::Roofs => {
+                    self.sloping_roof(t, id, mesh, level, elevation)
+                }
+                Shape::Mesh(_) => Err(Error::InvalidValue("it slopes".into())),
+            };
+            match result {
+                Ok(slab) => made.push(slab),
+                Err(error) => {
+                    // All of it or none, so that nothing is there twice.
+                    for slab in made {
+                        t.delete(slab)?;
+                    }
+                    return Err(error);
+                }
+            }
+            if part.clipped {
+                self.simplified += 1;
+            }
+        }
+        if let [slab] = made[..] {
+            self.mark(t, id, slab);
+        }
+        Ok(())
+    }
+
+    /// Outlines of the openings cut in something, and the heights they run between.
+    fn holes(&self, id: u64) -> Vec<(Loop, [f64; 2])> {
+        let openings = self.openings.get(&id).into_iter().flatten();
+        let openings = openings.filter(|o| self.entities.contains_key(o));
+        let parts = openings.flat_map(|o| self.parts(*o, 0));
+        let holes = parts.filter_map(|part| match part.shape {
+            Shape::Upright {
+                outline, low, high, ..
+            } => Some((outline, [low - 1.0, high + 1.0])),
+            Shape::Mesh(_) => None,
+        });
+        holes.collect()
+    }
+
+    fn slab_type(
+        &mut self,
+        t: &mut Transaction<'_>,
+        id: u64,
+        category: Category,
+        thickness: f64,
+    ) -> Result<ElementId, Error> {
+        let (_, name) = self.names(id);
+        let key = format!("{category:?} {name} {thickness:.0}");
+        if let Some(made) = self.made_types.get(&key) {
+            return Ok(*made);
+        }
+        let from = t.types_in(category);
+        let from = from.first().ok_or(Error::InvalidValue("no type".into()))?;
+        let structure = WallStructure::single(round(thickness))?;
+        let made = self.new_type(t, *from, &name, structure)?;
+        self.made_types.insert(key, made);
+        Ok(made)
+    }
+
+    /// Works out the outline and slopes that would give a roof its shape.
+    fn sloping_roof(
+        &mut self,
+        t: &mut Transaction<'_>,
+        id: u64,
+        mesh: &Mesh,
+        level: ElementId,
+        elevation: f64,
+    ) -> Result<ElementId, Error> {
+        let odd = || Error::InvalidValue("its faces do not meet".into());
+        let rim = mesh.top_rim().ok_or_else(odd)?;
+        let mut boundary = Boundary::default();
+        let mut eaves = f64::MAX;
+        for l in &rim {
+            let (mut outline, mut slopes): (Loop, Vec<Option<f64>>) = (vec![], vec![]);
+            for (i, (a, normal)) in l.iter().enumerate() {
+                let (b, _) = l[(i + 1) % l.len()];
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let length = dx.hypot(dy);
+                if length < 1.0 {
+                    continue;
+                }
+                let (dx, dy) = (dx / length, dy / length);
+                // How fast it rises along the edge, and in from it.
+                let (gx, gy) = (-normal[0] / normal[2], -normal[1] / normal[2]);
+                let (along, inward) = (gx * dx + gy * dy, gy * dx - gx * dy);
+                let slope = (along.abs() < 0.01 && inward > 0.02).then(|| inward.atan());
+                if slope.is_some() {
+                    eaves = eaves.min(a[2]);
+                }
+                let same = |(p, s): (&Point2, &Option<f64>)| {
+                    let before = Line2::new(*p, Point2::new(b[0], b[1]));
+                    let straight = before.left_of(Point2::new(a[0], a[1])).abs() < 1.0;
+                    let alike = match (s, slope) {
+                        (Some(x), Some(y)) => (x - y).abs() < 0.001,
+                        (x, y) => x.is_none() && y.is_none(),
+                    };
+                    straight && alike
+                };
+                if outline
+                    .last()
+                    .zip(slopes.last())
+                    .is_none_or(|last| !same(last))
+                {
+                    outline.push(Point2::new(a[0], a[1]));
+                    slopes.push(slope);
+                }
+            }
+            // The last edge may carry on into the first.
+            if let ([first, next, ..], Some(last)) = (&outline[..], outline.last())
+                && slopes.first() == slopes.last()
+                && Line2::new(*last, *next).left_of(*first).abs() < 1.0
+            {
+                outline.remove(0);
+                slopes.remove(0);
+            }
+            boundary.loops.push(outline);
+            boundary.slopes.push(slopes);
+        }
+        let steepest = boundary.slopes.iter().flatten().flatten();
+        let steepest = steepest.copied().fold(0.0, f64::max);
+        let [low, high] = mesh.heights();
+        let thickness = eaves - low;
+        if steepest == 0.0 || thickness < 1.0 {
+            return Err(odd());
+        }
+        let kind = self.slab_type(t, id, Category::Roofs, thickness * steepest.cos())?;
+        let roof = t.create_slab(kind, level, low - elevation, boundary)?;
+        // If that came to something else, it was not that kind of roof.
+        if (t.slab_shape(roof)?.top - high).abs() > 50.0 {
+            t.delete(roof)?;
+            return Err(odd());
+        }
+        Ok(roof)
+    }
+
+    // ---- Everything else ----
+
+    /// Makes a family out of anything, unless there is already one the same.
+    fn component(&mut self, t: &mut Transaction<'_>, id: u64) -> Result<(), Error> {
+        let frame = Some(self.frame(id)).filter(Frame::is_upright);
+        let parts = self.parts(id, 0);
+        let nothing = || Error::InvalidValue("it has no shape".into());
+        let [low, _] = extent(&parts).ok_or_else(nothing)?;
+        let (origin, angle) = match frame {
+            Some(frame) => (frame.origin, frame.angle()),
+            None => {
+                let points: Vec<_> = parts.iter().flat_map(Part::points).collect();
+                let p = points[0];
+                ([p.x, p.y, low], 0.0)
+            }
+        };
+        let mut simplified = false;
+        let mut solids = vec![];
+        for part in &parts {
+            let (outline, [from, to]) = match &part.shape {
+                Shape::Upright { outline, holes, .. } => {
+                    simplified |= !holes.is_empty();
+                    (Some(outline.clone()), part.heights())
+                }
+                Shape::Mesh(mesh) => {
+                    simplified = true;
+                    (mesh.hull(), part.heights())
+                }
+            };
+            simplified |= part.clipped;
+            let (sin, cos) = angle.sin_cos();
+            let local = outline.map(|o| {
+                let o = o.into_iter().map(|p| {
+                    let (x, y) = (p.x - origin[0], p.y - origin[1]);
+                    Point2::new(round(x * cos + y * sin), round(y * cos - x * sin))
+                });
+                o.collect()
+            });
+            let Some(outline) = local.and_then(tidy).filter(|o| area(o).abs() > 1.0) else {
+                continue;
+            };
+            let (from, to) = (round(from - origin[2]), round(to - origin[2]));
+            if to - from < 1.0 {
+                continue;
+            }
+            solids.push(Solid {
+                name: format!("Part {}", solids.len() + 1),
+                shape: SolidShape::Extrusion {
+                    corners: outline
+                        .iter()
+                        .map(|p| [p.x.to_string(), p.y.to_string()])
+                        .collect(),
+                    from: from.to_string(),
+                    to: to.to_string(),
+                },
+                color: part.color.unwrap_or(GREY),
+                visible: String::new(),
+                in_plan: true,
+            });
+        }
+        if solids.is_empty() {
+            return Err(nothing());
+        }
+        let category = match self.entity(id).kind.as_str() {
+            "IFCCOLUMN" | "IFCCOLUMNSTANDARDCASE" => Category::Columns,
+            "IFCFURNITURE" | "IFCFURNISHINGELEMENT" | "IFCSYSTEMFURNITUREELEMENT" => {
+                Category::Furniture
+            }
+            "IFCSANITARYTERMINAL" => Category::PlumbingFixtures,
+            "IFCLIGHTFIXTURE" => Category::LightingFixtures,
+            _ => Category::GenericModels,
+        };
+        let key = format!("{category:?} {solids:?}");
+        let kind = match self.made_types.get(&key) {
+            Some(kind) => *kind,
+            None => {
+                let (family, name) = self.names(id);
+                let family = free_family(t, &family.unwrap_or_else(|| name.clone()));
+                let family = t.load_family(&family, category)?;
+                let set = t.set_solids(family, solids);
+                let made = set.and_then(|()| t.create_type(family, &name));
+                let Ok(made) = made else {
+                    t.delete(family)?;
+                    return made.map(drop);
+                };
+                self.made_types.insert(key, made);
+                made
+            }
+        };
+        let (level, elevation) = self.level(id, low);
+        let at = Point2::new(origin[0], origin[1]);
+        let placed = t.place_component(kind, level, origin[2] - elevation, at)?;
+        if angle != 0.0 {
+            t.set_rotation(placed, angle)?;
+        }
+        self.mark(t, id, placed);
+        self.simplified += usize::from(simplified);
+        Ok(())
+    }
+
+    /// Keeps the mark that something was given.
+    fn mark(&self, t: &mut Transaction<'_>, from: u64, to: ElementId) {
+        let Some(mark) = self.entity(from).value(7).text().filter(|m| !m.is_empty()) else {
+            return;
+        };
+        // Where marks are not used, there is nowhere to keep it.
+        let _ = t.set_parameter(to, BuiltIn::Mark, Setting::Text(mark.into()));
+    }
+
+    fn rooms(&mut self, t: &mut Transaction<'_>) {
+        for id in self.all(|k| k == "IFCSPACE") {
+            let parts = self.parts(id, 0);
+            let middle = parts.iter().find_map(|part| {
+                let (outline, islands) = match &part.shape {
+                    Shape::Upright { outline, holes, .. } => (outline.clone(), holes.clone()),
+                    Shape::Mesh(mesh) => (mesh.hull()?, vec![]),
+                };
+                Enclosure { outline, islands }.middle()
+            });
+            let Some((middle, [low, _])) = middle.zip(extent(&parts)) else {
+                self.skip(id);
+                continue;
+            };
+            let (level, _) = self.level(id, low);
+            let Ok(room) = t.create_room(level, middle) else {
+                self.skip(id);
+                continue;
+            };
+            let e = self.entity(id);
+            for (parameter, i) in [(BuiltIn::Number, 2), (BuiltIn::Name, 7)] {
+                if let Some(text) = e.value(i).text().filter(|t| !t.trim().is_empty()) {
+                    let _ = t.set_parameter(room, parameter, Setting::Text(text.trim().into()));
+                }
+            }
+        }
+    }
+}
+
+fn is_spatial(kind: &str) -> bool {
+    matches!(
+        kind,
+        "IFCPROJECT"
+            | "IFCSITE"
+            | "IFCBUILDING"
+            | "IFCBUILDINGSTOREY"
+            | "IFCSPACE"
+            | "IFCSPATIALZONE"
+            | "IFCEXTERNALSPATIALELEMENT"
+    )
+}
+
+fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// To a hundredth of a millimetre, so that sizes that should be whole are.
+fn round(v: f64) -> f64 {
+    let rounded = (v * 100.0).round() / 100.0;
+    // No such thing as minus nothing.
+    rounded + 0.0
+}
+
+/// A name, with a number after it if that is what it takes to be free.
+fn unique(name: &str, mut free: impl FnMut(&str) -> bool) -> String {
+    if free(name) {
+        return name.into();
+    }
+    let numbered = (2..).map(|n| format!("{name} ({n})"));
+    let mut numbered = numbered.filter(|n| free(n));
+    numbered.next().expect("numbers do not run out")
+}
+
+/// A name for a family that no other has.
+fn free_family(doc: &Document, name: &str) -> String {
+    let families = doc.families().into_iter();
+    let taken = families.filter_map(|f| doc.name(f).ok().map(str::to_lowercase));
+    let taken: BTreeSet<String> = taken.collect();
+    unique(name, |n| !taken.contains(&n.to_lowercase()))
+}
+
+/// Elevations of the lowest and highest points of some parts.
+fn extent(parts: &[Part]) -> Option<[f64; 2]> {
+    let heights = parts.iter().map(Part::heights);
+    let heights = heights.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])?;
+    (heights[1] - heights[0] >= 1.0).then_some(heights)
+}
+
+/// The middle of the long side of an outline, as a line along it.
+fn longest(outline: &Loop) -> Line2 {
+    let next = outline.iter().cycle().skip(1);
+    let edges = outline.iter().zip(next).map(|(a, b)| Line2::new(*a, *b));
+    let longest = edges.max_by(|a, b| a.length().total_cmp(&b.length()));
+    longest.expect("an outline has edges")
+}

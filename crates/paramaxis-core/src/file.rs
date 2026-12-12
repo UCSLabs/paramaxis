@@ -23,9 +23,9 @@ use crate::{
 /// schedules, 8 plain wall openings and more designs of door and window, and 9
 /// shafts and ceiling plans, 10 curved walls and edges, 11 area plans and
 /// colour fills, 12 dimensions, tags and text, 13 view templates and
-/// filters, 14 sheets, 15 families made of parts, and 16 stairs, railings and
-/// curtain walls. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 16;
+/// filters, 14 sheets, 15 families made of parts, 16 stairs, railings and
+/// curtain walls, and 17 imported drawings. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 17;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -164,6 +164,7 @@ impl Document {
             Category::Dimensions,
             Category::Tags,
             Category::TextNotes,
+            Category::ImportedDrawings,
             Category::Stairs,
             Category::Ramps,
             Category::Railings,
@@ -323,6 +324,13 @@ impl Document {
                             check_name(&note.text)?;
                             check_points(&[note.at])?;
                             self.category(i.type_id)? == Category::TextNotes
+                        }
+                        Shape::Import(import) => {
+                            self.level(import.level)?;
+                            check_points(&[import.position])?;
+                            import.drawing.check()?;
+                            import.rotation.is_finite()
+                                && self.category(i.type_id)? == Category::ImportedDrawings
                         }
                         Shape::Stair(stair) => {
                             self.level(stair.level)?;

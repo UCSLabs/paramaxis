@@ -9,6 +9,7 @@ use paramaxis_core::{
 };
 
 use crate::geometry::{nearest_on, point, vec};
+use crate::wall_tool::Pointer;
 
 /// Height above the level at which a plan cuts through the model.
 pub const CUT_HEIGHT: f64 = 1200.0;
@@ -236,6 +237,16 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         line,
     });
     grids.chain(sections).chain(separators).collect()
+}
+
+/// Lines to snap to besides walls: grids, and those of imported drawings near
+/// the pointer.
+pub(crate) fn guides(doc: &Document, level: Option<ElementId>, pointer: Pointer) -> Vec<Line2> {
+    let mut lines: Vec<_> = doc.grids().into_iter().map(|(_, line)| line).collect();
+    for drawing in level.map(|l| doc.drawings_on(l)).unwrap_or_default() {
+        lines.extend(drawing.lines_near(pointer.at, pointer.reach));
+    }
+    lines
 }
 
 /// How far below its level a plan still shows things, so that steps down in a

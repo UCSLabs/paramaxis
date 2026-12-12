@@ -5,7 +5,7 @@ use paramaxis_core::{
 };
 
 use crate::geometry::{point, vec};
-use crate::plan::PlanWall;
+use crate::plan::{PlanWall, guides};
 use crate::snap::{Request, Snap, SnapOverride, snap};
 use crate::wall_tool::Pointer;
 
@@ -51,12 +51,13 @@ impl StairSettings {
 
 fn find_snap(
     doc: &Document,
+    level: ElementId,
     walls: &[PlanWall],
     pointer: Pointer,
     from: Option<Point2>,
     mode: Option<SnapOverride>,
 ) -> Snap {
-    let grids: Vec<_> = doc.grids().into_iter().map(|(_, line)| line).collect();
+    let grids = guides(doc, Some(level), pointer);
     snap(
         walls,
         &Request {
@@ -171,6 +172,7 @@ impl StairTool {
         }
         self.snap = Some(find_snap(
             doc,
+            level,
             walls,
             pointer,
             self.from,
@@ -313,7 +315,14 @@ impl RailingTool {
     ) {
         if self.level.is_none_or(|l| l == level) {
             let from = self.path.last().copied();
-            self.snap = Some(find_snap(doc, walls, pointer, from, self.override_next));
+            self.snap = Some(find_snap(
+                doc,
+                level,
+                walls,
+                pointer,
+                from,
+                self.override_next,
+            ));
         }
     }
 

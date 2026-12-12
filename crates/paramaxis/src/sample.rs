@@ -20,21 +20,26 @@ pub fn empty() -> Result<Document> {
     doc.transact("Create project", |t| {
         t.create_level(None, 0.0)?;
         t.create_level(None, 3000.0)?;
-        load_families(t, Category::Doors)?;
-        load_families(t, Category::Windows)?;
-        t.add_curtain_type()?;
-        for category in [
-            Category::Walls,
-            Category::Doors,
-            Category::Windows,
-            Category::Rooms,
-        ] {
-            t.create_schedule(Schedule::standard(category))?;
-        }
-        Ok(())
+        furnish(t)
     })?;
     doc.clear_history();
     Ok(doc)
+}
+
+/// Adds what any new project has to work with.
+pub fn furnish(t: &mut Transaction<'_>) -> Result<()> {
+    load_families(t, Category::Doors)?;
+    load_families(t, Category::Windows)?;
+    t.add_curtain_type()?;
+    for category in [
+        Category::Walls,
+        Category::Doors,
+        Category::Windows,
+        Category::Rooms,
+    ] {
+        t.create_schedule(Schedule::standard(category))?;
+    }
+    Ok(())
 }
 
 /// Loads every standard door or window family that is missing, in common sizes.

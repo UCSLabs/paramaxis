@@ -107,7 +107,10 @@ impl Tool {
     ) {
         match self {
             Self::Wall(t) => t.pointer(doc, level, walls, pointer),
-            Self::Modify(t) => t.pointer(doc, walls, selection, pointer),
+            Self::Modify(t) => {
+                t.level = Some(level);
+                t.pointer(doc, walls, selection, pointer);
+            }
             Self::Opening(t) => t.pointer(doc, level, walls, pointer),
             Self::Sketch(t) => t.pointer(doc, level, walls, pointer),
             Self::Line(t) => t.pointer(doc, level, walls, pointer),

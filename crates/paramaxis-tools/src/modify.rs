@@ -11,7 +11,7 @@ use paramaxis_core::{
 };
 
 use crate::geometry::{crossing, direction, keep, nearest_on, point, vec};
-use crate::plan::{PlanWall, pick_wall};
+use crate::plan::{PlanWall, guides, pick_wall};
 use crate::snap::{Request, Snap, SnapKind, SnapOverride, snap};
 use crate::wall_tool::{Pointer, parse_length};
 
@@ -158,6 +158,8 @@ pub enum Outcome {
 pub struct ModifyTool {
     pub op: Op,
     pub settings: ModifySettings,
+    /// Of the plan being worked in, whose imported drawings can be snapped to.
+    pub level: Option<ElementId>,
     /// First point of a move, a ray or an axis.
     from: Option<Point2>,
     /// Centre of rotation, if the user has placed one.
@@ -185,6 +187,7 @@ impl ModifyTool {
         Self {
             op,
             settings: ModifySettings::new(op),
+            level: None,
             from: None,
             centre: None,
             placing_centre: false,
@@ -287,7 +290,7 @@ impl ModifyTool {
             self.centre = middle(doc, selection);
         }
         let moving = matches!(self.op, Op::Move | Op::Copy);
-        let grids: Vec<_> = doc.grids().into_iter().map(|(_, line)| line).collect();
+        let grids = guides(doc, self.level, pointer);
         let snapped = snap(
             walls,
             &Request {

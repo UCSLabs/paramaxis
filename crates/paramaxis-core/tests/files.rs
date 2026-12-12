@@ -122,6 +122,26 @@ fn everything() -> (Project, ElementId) {
             t.create_dimension(plan, ends.to_vec(), corner(0.0, 100.0))?;
             t.create_tag(plan, wall, corner(0.0, 200.0), true)?;
             t.create_note(plan, corner(0.0, 300.0), "A note")?;
+            let black = Color { r: 0, g: 0, b: 0 };
+            let drawing = ImportedDrawing {
+                name: "Survey".into(),
+                layers: vec!["Walls".into()],
+                paths: vec![ImportedPath {
+                    layer: 0,
+                    color: black,
+                    points: vec![corner(0.0, 0.0), corner(1.0 / 3.0, 9.0), corner(5.0, 9.0)],
+                    bulges: vec![0.5, 0.0],
+                }],
+                texts: vec![ImportedText {
+                    layer: 0,
+                    color: black,
+                    at: corner(3.0, 4.0),
+                    height: 250.0,
+                    angle: 0.1,
+                    text: "Ø200".into(),
+                }],
+            };
+            t.import_drawing(l1, corner(100.0, 0.1 + 0.2), drawing)?;
             let sheet = t.create_sheet(Sheet {
                 number: "A101".into(),
                 name: "Plans".into(),
@@ -449,12 +469,19 @@ fn files_saved_by_format_15_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_16_still_open() {
+    let doc = Document::from_file(include_str!("data/format-16.paramaxis")).unwrap();
+    assert!(doc.system_family(Category::ImportedDrawings).is_some());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_16_still_open() {
-    assert_eq!(FORMAT_VERSION, 16);
-    let text = include_str!("data/format-16.paramaxis");
+fn files_saved_by_format_17_still_open() {
+    assert_eq!(FORMAT_VERSION, 17);
+    let text = include_str!("data/format-17.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

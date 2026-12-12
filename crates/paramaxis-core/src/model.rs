@@ -140,6 +140,7 @@ pub(crate) enum Shape {
     Note(Note),
     Stair(crate::stair::Stair),
     Railing(crate::stair::Railing),
+    Import(crate::import::Import),
 }
 
 /// Distances between parallel things, in a string.

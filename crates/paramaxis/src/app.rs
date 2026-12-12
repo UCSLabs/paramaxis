@@ -38,7 +38,7 @@ use crate::tool::{self, Done, RoomTool, TagTool, Tool};
 use crate::tool_options::{self, Texts};
 use crate::viewport::{self, View};
 use crate::visibility::{self, Visibility};
-use crate::{browser, history, library, sample};
+use crate::{browser, exchange, history, library, sample};
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -63,6 +63,7 @@ pub enum Message {
     ScheduleOptions(schedule_options::Message),
     Sheet(ElementId, sheet::Message),
     SheetOptions(sheet::Edit),
+    Exchange(exchange::Message),
     Exported(std::result::Result<Option<std::path::PathBuf>, String>),
     History(history::Message),
     Run(Command),
@@ -86,10 +87,17 @@ pub enum Tab {
     Rooms,
     Datum,
     Annotate,
+    Share,
 }
 
 impl Tab {
-    const ALL: [Self; 4] = [Self::Build, Self::Rooms, Self::Datum, Self::Annotate];
+    const ALL: [Self; 5] = [
+        Self::Build,
+        Self::Rooms,
+        Self::Datum,
+        Self::Annotate,
+        Self::Share,
+    ];
 
     fn name(self) -> &'static str {
         match self {
@@ -97,6 +105,7 @@ impl Tab {
             Self::Rooms => "ROOMS",
             Self::Datum => "DATUM",
             Self::Annotate => "ANNOTATE",
+            Self::Share => "SHARE",
         }
     }
 }
@@ -520,6 +529,7 @@ impl App {
             Message::ScheduleOptions(message) => self.edit_schedule(message),
             Message::Sheet(id, message) => self.update_sheet(id, message),
             Message::SheetOptions(edit) => return self.edit_sheet(edit),
+            Message::Exchange(message) => return self.exchange(message),
             Message::Exported(result) => {
                 self.notice = match result {
                     Ok(None) => None,
@@ -876,6 +886,11 @@ impl App {
                 let bytes = sheet::pdf(&self.doc, &self.model, &self.view.scene, &ids);
                 return sheet::save(name, "PDF", "pdf", bytes).map(Message::Exported);
             }
+            M::Cad(format) => {
+                let name = format!("{} {}", sheet.number, sheet.name);
+                let drawing = sheet::drawing(&self.doc, &self.model, &self.view.scene, id);
+                return exchange::save_cad(name, &drawing, 1.0, format).map(Message::Exported);
+            }
             M::Print => {
                 let bytes = sheet::pdf(&self.doc, &self.model, &self.view.scene, &[id]);
                 match sheet::print(&sheet.number, &bytes) {
@@ -909,6 +924,10 @@ impl App {
     }
 
     /// The plan that the Properties palette describes while nothing is selected.
+    pub fn front_plan(&self) -> Option<ElementId> {
+        self.active_plan()
+    }
+
     fn active_plan(&self) -> Option<ElementId> {
         let visible = |id: &ElementId| self.dock.is_visible(Panel::Plan(*id));
         let active = self.active.filter(visible);
@@ -2774,6 +2793,9 @@ impl App {
                     .into(),
                     line("Section", LineKind::Section),
                 ],
+                Tab::Share => vec![exchange::tools(|label, message| {
+                    tool(label, false, Some(Message::Exchange(message))).into()
+                })],
                 Tab::Annotate => vec![
                     tool(
                         "Dimension",
@@ -4331,6 +4353,102 @@ mod tests {
         let groups = ui.0.doc.color_groups(view, &ui.0.model);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].0, Some(Value::Text("Area".into())));
+    }
+
+    /// An L of two lines and some writing, as a CAD program might have saved it.
+    fn survey(extent: f64) -> paramaxis_exchange::CadDrawing {
+        use paramaxis_exchange::{CadFormat, CadItem, CadShape, read_cad, write_cad};
+        let p = paramaxis_core::Point2::new;
+        let black = paramaxis_core::Color { r: 0, g: 0, b: 0 };
+        let item = |shape| CadItem {
+            layer: "Survey".into(),
+            color: black,
+            shape,
+        };
+        let corner = vec![p(extent, 0.0), p(0.0, 0.0), p(0.0, extent)];
+        let items = [
+            item(CadShape::Line {
+                points: corner,
+                closed: false,
+                width: 0.25,
+                dashed: false,
+            }),
+            item(CadShape::Text {
+                at: p(extent / 2.0, extent / 2.0),
+                height: 300.0,
+                angle: 0.0,
+                text: "Existing yard".into(),
+            }),
+        ];
+        let bytes = write_cad(&items, 1.0, CadFormat::Dwg).unwrap();
+        read_cad(bytes, "Site").unwrap()
+    }
+
+    #[test]
+    fn cad_drawings_are_imported_and_drawn_over() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        ui.act(|s| drop(s.click("SHARE").unwrap()));
+        ui.centre_of("Import CAD…");
+        let read = exchange::Message::Read(Ok(Some(survey(8000.0))));
+        let _ = ui.0.update(Message::Exchange(read));
+        assert!(ui.0.status().contains("Imported Site"), "{}", ui.0.status());
+        let level = ui.0.doc.levels()[0];
+        let id = ui.0.doc.drawings_on(level)[0].id;
+        assert!(ui.0.doc.drawings_on(ui.0.doc.levels()[1]).is_empty());
+
+        // Somewhere on its left side, found by feeling along a row of pixels.
+        let on = (200..900).map(|x| Point::new(x as f32, 500.0)).find(|at| {
+            ui.move_to(*at);
+            let plan = ui.0.plans.values().next().unwrap();
+            plan.hovered() == Some(id)
+        });
+        let on = on.expect("the drawing is on screen");
+        ui.click(Point::new(on.x + 2.0, on.y));
+        assert_eq!(ui.0.view.selected.first(), Some(&id));
+        ui.named(key::Named::Escape);
+
+        // A wall drawn roughly along it lands exactly on it.
+        ui.type_keys("wa");
+        ui.click(Point::new(on.x + 4.0, on.y));
+        ui.click(Point::new(on.x + 4.0, on.y + 80.0));
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        let wall = ui.walls()[0];
+        assert!(wall.centerline.start.x.abs() < 1e-6, "{wall:?}");
+        assert!(wall.centerline.end.x.abs() < 1e-6, "{wall:?}");
+
+        // Hidden like anything else, and gone with undo.
+        let plan = *ui.0.plans.keys().next().unwrap();
+        ui.0.select(Some(id));
+        ui.0.run(Command::HideCategory);
+        assert!(!ui.0.plans[&plan].shows(id));
+        while ui.0.doc.undo_names().next().is_some() {
+            let _ = ui.0.update(Message::History(history::Message::Undo(1)));
+        }
+        assert!(ui.0.doc.drawings_on(level).is_empty());
+    }
+
+    #[test]
+    fn plans_and_sheets_go_out_with_layers() {
+        let ui = Ui::new();
+        let plan = ui.0.plans.values().next().unwrap();
+        let items = exchange::cad_items(&plan.drawing());
+        let on = |layer: &str| items.iter().filter(|i| i.layer == layer).count();
+        assert!(on("Walls") > 0);
+        assert_eq!(on("0"), 0);
+        let format = paramaxis_exchange::CadFormat::Dxf;
+        let bytes = paramaxis_exchange::write_cad(&items, 100.0, format).unwrap();
+        let back = paramaxis_exchange::read_cad(bytes, "Plan").unwrap().drawing;
+        // The walls are their real size again.
+        let walls = back.layers.iter().position(|l| l == "Walls").unwrap();
+        let xs = back.paths.iter().filter(|p| p.layer == walls);
+        let xs: Vec<f64> = xs.flat_map(|p| &p.points).map(|p| p.x).collect();
+        let wide = |v: &[f64]| {
+            v.iter().copied().fold(f64::MIN, f64::max) - v.iter().copied().fold(f64::MAX, f64::min)
+        };
+        let outlines = ui.0.model.walls().values().flat_map(|w| w.outline());
+        let real: Vec<f64> = outlines.map(|p| p.x).collect();
+        assert!((wide(&xs) - wide(&real)).abs() < 0.01);
     }
 
     #[test]

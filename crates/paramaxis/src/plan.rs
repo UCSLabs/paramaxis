@@ -9,7 +9,8 @@ use iced::{
 };
 use paramaxis_core::{
     Annotation, BuildingModel, Category, ComponentShape, Design, DimensionShape, Document,
-    ElementId, Enclosure, Line2, Point2, RoomShape, RoomSpace, ViewKind, WallShape,
+    ElementId, Enclosure, ImportedPath, ImportedText, Line2, PlacedDrawing, Point2, RoomShape,
+    RoomSpace, ViewKind, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, HoleTool, LineKind, LineTool, ModifyTool, OpeningTool, PlanLine,
@@ -165,6 +166,7 @@ pub struct Plan {
     pub walls: Vec<PlanWall>,
     pub slabs: Vec<PlanSlab>,
     pub lines: Vec<PlanLine>,
+    drawings: Vec<PlacedDrawing>,
     pub rooms: Vec<RoomShape>,
     pub kind: ViewKind,
     id: ElementId,
@@ -193,6 +195,7 @@ impl Plan {
             walls: vec![],
             slabs: vec![],
             lines: vec![],
+            drawings: vec![],
             rooms: vec![],
             kind: doc.view_kind(view).ok()?,
             id: view,
@@ -254,6 +257,7 @@ impl Plan {
         });
         self.slabs.retain(|s| shown(s.id));
         self.lines.retain(|l| shown(l.id));
+        self.drawings.retain(|d| shown(d.id));
         self.rooms.retain(|r| shown(r.id));
         self.marks.retain(|(id, _)| shown(*id));
     }
@@ -269,6 +273,7 @@ impl Plan {
         self.scale = doc.view_scale(self.id).unwrap_or(100);
         let marks = doc.annotations(self.id, model).into_iter();
         self.marks = marks.map(|(id, a)| (id, Mark::new(doc, a))).collect();
+        self.drawings = doc.drawings_on(level);
         self.hover(vec![]);
         self.drawing.clear();
         if self.kind.is_ceiling() {
@@ -316,6 +321,7 @@ impl Plan {
         self.walls.iter().any(|w| w.id == id)
             || self.slabs.iter().any(|s| s.id == id)
             || self.lines.iter().any(|l| l.id == id)
+            || self.drawings.iter().any(|d| d.id == id)
             || self.rooms.iter().any(|r| r.id == id)
             || self.marks.iter().any(|(mark, _)| *mark == id)
     }
@@ -326,9 +332,10 @@ impl Plan {
             p.x >= a.x.min(b.x) && p.x <= a.x.max(b.x) && p.y >= a.y.min(b.y) && p.y <= a.y.max(b.y)
         };
         let marks = self.marks.iter().map(|(id, _)| *id);
-        marks
-            .filter(|id| doc.anchor(*id).is_some_and(within))
-            .collect()
+        let marks = marks.filter(|id| doc.anchor(*id).is_some_and(within));
+        let whole = |d: &&PlacedDrawing| d.extent().into_iter().all(within);
+        let drawings = self.drawings.iter().filter(whole);
+        marks.chain(drawings.map(|d| d.id)).collect()
     }
 
     /// The first thing at a point that can have a tag, and where it would go.
@@ -382,6 +389,10 @@ impl Plan {
             dx.abs() <= pointer.reach * 3.0 && dy.abs() <= pointer.reach * 2.0
         });
         found.extend(labelled.map(|r| r.id));
+        // Last, as they are there to be drawn over.
+        let drawings = self.drawings.iter();
+        let drawings = drawings.filter(|d| !d.lines_near(pointer.at, reach).is_empty());
+        found.extend(drawings.map(|d| d.id));
         found
     }
 
@@ -390,7 +401,8 @@ impl Plan {
         let walls = walls.flat_map(|f| f.points());
         let slabs = self.slabs.iter().flat_map(|s| &s.loops).flatten().copied();
         let lines = self.lines.iter().flat_map(|l| [l.line.start, l.line.end]);
-        let built = walls.chain(slabs).chain(lines);
+        let drawings = self.drawings.iter().flat_map(PlacedDrawing::extent);
+        let built = walls.chain(slabs).chain(lines).chain(drawings);
         // With room round what is written for the writing itself.
         let margin = PAPER_TEXT * 2.0 * f64::from(self.scale);
         let marks = self.marks.iter().flat_map(|(_, mark)| match mark {
@@ -410,14 +422,35 @@ impl Plan {
         let paper = |q: Point2| p(q.x / scale, q.y / scale);
         let path = |points: &[Point2]| points.iter().map(|q| paper(*q)).collect::<Vec<_>>();
         let line = |l: Line2| on_paper(l, scale);
-        let mut d = Drawing::default();
+        let mut d = Drawing::on(Category::Rooms.name());
         for room in &self.rooms {
             if let (Some(space), Some(i)) = (room.enclosure(), self.colors.get(&room.id)) {
                 let loops = std::iter::once(&space.outline).chain(&space.islands);
                 d.fill(loops.map(|l| path(l)).collect(), fill_color(*i));
             }
         }
+        d.layer = Category::ImportedDrawings.name();
+        for placed in &self.drawings {
+            let own = self.looks.get(&placed.id).copied();
+            for shape in &placed.drawing.paths {
+                let points = placed_points(placed, shape);
+                d.line(path(&points), THIN, own.unwrap_or(rgb(shape.color)));
+            }
+            for text in &placed.drawing.texts {
+                let color = own.unwrap_or(rgb(text.color));
+                let (at, angle) = written(placed, text);
+                d.push(Item::Text {
+                    at: paper(at),
+                    angle,
+                    height: text.height / scale,
+                    text: text.text.clone(),
+                    color,
+                    align: Align::Left,
+                });
+            }
+        }
         for slab in &self.slabs {
+            d.layer = slab.category.name();
             let ink = self.ink(slab.id, INK);
             for outline in &slab.loops {
                 if let Some(fill) = solid_fill(slab.category) {
@@ -429,6 +462,7 @@ impl Plan {
                 d.line(line(*ridge), THIN, ink);
             }
         }
+        d.layer = Category::Walls.name();
         for (cut, fill, width) in [(false, SHEET, MEDIUM), (true, CUT_FILL, THICK * 1.5)] {
             let solid = self.walls.iter().filter(|w| !w.is_curtain);
             let walls = || solid.clone().filter(move |w| w.is_cut == cut);
@@ -444,6 +478,7 @@ impl Plan {
         }
         for opening in self.walls.iter().flat_map(|w| &w.openings) {
             if opening.is_cut {
+                d.layer = opening.category.name();
                 let ink = self.ink(opening.id, INK);
                 for points in opening_lines(opening) {
                     d.line(path(&points), THIN, ink);
@@ -451,6 +486,7 @@ impl Plan {
             }
         }
         for mark in &self.lines {
+            d.layer = mark.category.name();
             let ink = self.ink(mark.id, INK);
             let points = line(mark.line);
             let (start, end) = (points[0], points[points.len() - 1]);
@@ -481,6 +517,7 @@ impl Plan {
                 _ => {}
             }
         }
+        d.layer = Category::Rooms.name();
         for room in &self.rooms {
             let at = paper(room.position);
             let area = format!("{:.1} m²", room.area() / 1e6);
@@ -492,8 +529,10 @@ impl Plan {
             }
         }
         for (id, mark) in &self.marks {
+            d.layer = mark.layer();
             mark.add_to(&mut d, scale, self.ink(*id, INK));
         }
+        d.layer = "Legend";
         if let Some((low, _)) = d.bounds().filter(|_| !self.legend.is_empty()) {
             for (i, shown) in self.legend.iter().enumerate() {
                 let y = low.y - 8.0 - i as f64 * 5.0;
@@ -586,6 +625,15 @@ fn opening_lines(opening: &PlanOpening) -> Vec<Vec<Point2>> {
 }
 
 impl Mark {
+    fn layer(&self) -> &'static str {
+        match self {
+            Self::Dimension(_) => Category::Dimensions,
+            Self::Tag { .. } => Category::Tags,
+            Self::Note { .. } => Category::TextNotes,
+        }
+        .name()
+    }
+
     /// Puts it on paper, at a scale.
     fn add_to(&self, d: &mut Drawing, scale: f64, color: Color) {
         let paper = |q: &Point2| p(q.x / scale, q.y / scale);
@@ -614,7 +662,7 @@ impl Mark {
                         (pair[0].x + pair[1].x) / 2.0 - y * above,
                         (pair[0].y + pair[1].y) / 2.0 + x * above,
                     );
-                    d.items.push(Item::Text {
+                    d.push(Item::Text {
                         at: middle,
                         angle: y.atan2(x),
                         height: TEXT,
@@ -953,6 +1001,9 @@ impl canvas::Program<Message> for Canvas<'_> {
                 }
             }
             let plan = self.plan;
+            for placed in &plan.drawings {
+                draw_imported(frame, placed, view, plan.looks.get(&placed.id).copied());
+            }
             for slab in &plan.slabs {
                 draw_slab(frame, slab, view, plan.ink(slab.id, INK));
             }
@@ -1005,6 +1056,11 @@ impl canvas::Program<Message> for Canvas<'_> {
         for slab in &self.plan.slabs {
             if let Some(strength) = strength(&slab.id) {
                 slab.loops.iter().for_each(|l| highlight(l, strength / 2.0));
+            }
+        }
+        for placed in &self.plan.drawings {
+            if strength(&placed.id).is_some() {
+                draw_imported(&mut overlay, placed, view, Some(ACCENT));
             }
         }
         for (id, mark) in &self.plan.marks {
@@ -1388,6 +1444,85 @@ fn draw_sketch(frame: &mut Frame, sketch: &Sketch, view: Transform) {
     }
     if let Some(snap) = sketch.snap() {
         draw_snap(frame, snap, screen(snap.point));
+    }
+}
+
+fn rgb(c: paramaxis_core::Color) -> Color {
+    Color::from_rgb8(c.r, c.g, c.b)
+}
+
+/// Where a line of an imported drawing goes, with any curves divided up.
+fn placed_points(placed: &PlacedDrawing, path: &ImportedPath) -> Vec<Point2> {
+    if path.bulges.is_empty() {
+        return path.points.iter().map(|q| placed.place(*q)).collect();
+    }
+    let mut points = vec![];
+    for line in path.lines() {
+        points.pop();
+        points.extend(placed.place_line(line).points());
+    }
+    points
+}
+
+/// Where the middle of some writing's height is at its left end, and its
+/// angle. In a mirrored drawing it still reads forwards.
+fn written(placed: &PlacedDrawing, text: &ImportedText) -> (Point2, f64) {
+    let angle = match placed.mirrored {
+        true => placed.rotation - text.angle,
+        false => placed.rotation + text.angle,
+    };
+    let at = placed.place(text.at);
+    let (sin, cos) = angle.sin_cos();
+    let up = text.height / 2.0;
+    (Point2::new(at.x - sin * up, at.y + cos * up), angle)
+}
+
+/// Draws an imported drawing in its own colours, or all in one.
+fn draw_imported(frame: &mut Frame, placed: &PlacedDrawing, view: Transform, own: Option<Color>) {
+    let size = frame.size();
+    let mut batches: Vec<(Color, Vec<Vec<Point>>)> = vec![];
+    for path in &placed.drawing.paths {
+        let mut reaches = [false; 4];
+        let points = placed_points(placed, path).into_iter();
+        let points: Vec<_> = points.map(|q| view.to_screen(q, size)).collect();
+        for q in &points {
+            let sides = [
+                q.x >= 0.0,
+                q.x <= size.width,
+                q.y >= 0.0,
+                q.y <= size.height,
+            ];
+            for (reaches, side) in reaches.iter_mut().zip(sides) {
+                *reaches |= side;
+            }
+        }
+        if reaches.contains(&false) {
+            continue;
+        }
+        let color = own.unwrap_or(rgb(path.color));
+        match batches.iter_mut().find(|(c, _)| *c == color) {
+            Some((_, paths)) => paths.push(points),
+            None => batches.push((color, vec![points])),
+        }
+    }
+    for (color, paths) in batches {
+        let path = Path::new(|path| {
+            for points in &paths {
+                path.move_to(points[0]);
+                points[1..].iter().for_each(|q| path.line_to(*q));
+            }
+        });
+        frame.stroke(&path, stroke(color, 1.0));
+    }
+    for text in &placed.drawing.texts {
+        let (at, angle) = written(placed, text);
+        let height = (text.height / view.scale) as f32;
+        let at = view.to_screen(at, size);
+        let wide = height * text.text.chars().count() as f32;
+        if at.x > -wide && at.x < size.width + wide && at.y > -wide && at.y < size.height + wide {
+            let color = own.unwrap_or(rgb(text.color));
+            write(frame, &text.text, at, -angle as f32, height, color, false);
+        }
     }
 }
 

@@ -1,0 +1,11 @@
+[package]
+name = "paramaxis-exchange"
+description = "IFC, DWG and DXF files for Paramaxis"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+acadrust = { version = "0.6.9", default-features = false }
+paramaxis-core.workspace = true

@@ -13,9 +13,10 @@ use iced::{
     alignment, mouse,
 };
 use paramaxis_core::{
-    BuildingModel, Document, ElementId, Facing, PaperSize, Placed, Point2, ProjectInfo, Sheet,
-    Viewport,
+    BuildingModel, Category, Document, ElementId, Facing, PaperSize, Placed, Point2, ProjectInfo,
+    Sheet, Viewport,
 };
+use paramaxis_exchange::CadFormat;
 use paramaxis_view::Scene;
 
 use crate::drawing::{self, Align, Drawing, Item, MEDIUM, TEXT, THICK, THIN, p};
@@ -101,7 +102,7 @@ impl SheetView {
         for (viewport, part) in &self.parts {
             let mut part = part.clone();
             part.shift(viewport.at.x, viewport.at.y);
-            whole.items.extend(part.items);
+            whole.append(part);
         }
         whole
     }
@@ -154,7 +155,7 @@ fn centred(doc: &Document, mut drawing: Drawing, viewport: &Viewport) -> Drawing
 
 /// The border, and what it says in the corner.
 fn title_block(doc: &Document, sheet: &Sheet) -> Drawing {
-    let mut drawing = Drawing::default();
+    let mut drawing = Drawing::on(Category::TitleBlocks.name());
     let (w, h) = sheet.size.size();
     let rectangle =
         |x0: f64, y0: f64, x1: f64, y1: f64| vec![p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)];
@@ -549,6 +550,8 @@ pub enum Edit {
     DeleteSheet,
     /// Saves this sheet, or all of them, as a PDF.
     Export(bool),
+    /// This one as a drawing for CAD programs, the size that it prints.
+    Cad(CadFormat),
     /// Opens it as a PDF to print from.
     Print,
 }
@@ -688,6 +691,13 @@ pub fn palette<'a>(
         ]
         .spacing(4),
     )
+    .push(
+        row![
+            small("DWG…", Edit::Cad(CadFormat::Dwg)),
+            small("DXF…", Edit::Cad(CadFormat::Dxf)),
+        ]
+        .spacing(4),
+    )
     .push(small("Delete this sheet", Edit::DeleteSheet))
     .spacing(6)
     .padding(8);
@@ -697,6 +707,13 @@ pub fn palette<'a>(
 }
 
 // ---- Output ----
+
+/// A whole sheet as one drawing.
+pub fn drawing(doc: &Document, model: &BuildingModel, scene: &Scene, id: ElementId) -> Drawing {
+    let mut view = SheetView::new(id);
+    view.refresh(doc, model, scene);
+    view.whole()
+}
 
 /// Some sheets as a PDF, a page each.
 pub fn pdf(doc: &Document, model: &BuildingModel, scene: &Scene, ids: &[ElementId]) -> Vec<u8> {

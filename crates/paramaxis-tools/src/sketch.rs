@@ -8,7 +8,7 @@ use paramaxis_core::{
 };
 
 use crate::geometry::{keep, nearest_on, point, vec};
-use crate::plan::{PlanWall, pick_wall};
+use crate::plan::{PlanWall, guides, pick_wall};
 use crate::shapes::{Drawn, Shape, tangent_at};
 use crate::snap::{Request, Snap, SnapOverride, snap};
 use crate::wall_tool::{Pointer, parse_length};
@@ -314,7 +314,7 @@ impl Sketch {
             SketchMode::Draw(shape) => {
                 let line = shape != Shape::Rectangle;
                 let bending = shape == Shape::EndsArc && self.second.is_some();
-                let grids = doc.grids().into_iter().map(|(_, line)| line);
+                let grids = guides(doc, Some(level), pointer);
                 let lines: Vec<_> = self.lines().into_iter().chain(grids).collect();
                 let found = snap(
                     walls,

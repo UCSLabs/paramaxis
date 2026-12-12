@@ -1,0 +1,556 @@
+use std::collections::BTreeMap;
+
+use paramaxis_core::*;
+use paramaxis_exchange::{Imported, read_ifc, write_ifc};
+
+const WHEN: &str = "2026-01-02T03:04:05";
+
+fn at(x: f64, y: f64) -> Point2 {
+    Point2::new(x, y)
+}
+
+fn line(x: f64, y: f64, to_x: f64, to_y: f64) -> Line2 {
+    Line2::new(at(x, y), at(to_x, to_y))
+}
+
+fn rectangle(x: f64, y: f64, to_x: f64, to_y: f64) -> Loop {
+    vec![at(x, y), at(to_x, y), at(to_x, to_y), at(x, to_y)]
+}
+
+/// A small house with one of most things.
+fn house() -> Document {
+    let mut doc = Document::new();
+    doc.transact("House", build).unwrap();
+    doc
+}
+
+fn build(t: &mut Transaction<'_>) -> Result<()> {
+    t.set_project(ProjectInfo {
+        name: "A “small” house".into(),
+        ..Default::default()
+    })?;
+    let ground = t.create_level(Some("Ground"), 0.0)?;
+    let first = t.create_level(Some("First"), 3000.0)?;
+    t.create_grid(Some("A"), line(0.0, -2000.0, 0.0, 8000.0))?;
+    t.create_grid(Some("1"), line(-2000.0, 0.0, 9000.0, 0.0))?;
+
+    let brick = t.add_material("Brick")?;
+    let cavity = t.duplicate_type(t.default_wall_type(), "Cavity")?;
+    let facing = Layer {
+        material: Some(brick),
+        ..Layer::new(LayerFunction::Finish, 100.0)
+    };
+    let core = Layer::new(LayerFunction::Structure, 190.0);
+    let plaster = Layer::new(LayerFunction::Finish, 10.0);
+    t.set_structure(
+        cavity,
+        WallStructure::new(vec![facing], vec![core], vec![plaster])?,
+    )?;
+    let mut walls = vec![];
+    // Clockwise, so that the exterior on the left is outside.
+    let round = rectangle(0.0, 0.0, 8000.0, 6000.0);
+    for i in 0..4 {
+        let (from, to) = (round[(4 - i) % 4], round[3 - i]);
+        let up = WallExtent::UpToLevel(first);
+        walls.push(t.create_wall(&WallPlacement::new(
+            cavity,
+            ground,
+            Line2::new(from, to),
+            up,
+        ))?);
+    }
+    let curved = Line2::arc(at(10_000.0, 0.0), at(10_000.0, 4000.0), 0.5);
+    let up = WallExtent::Up(2400.0);
+    t.create_wall(&WallPlacement {
+        base_offset: 150.0,
+        ..WallPlacement::new(t.default_wall_type(), ground, curved, up)
+    })?;
+
+    let place = |t: &mut Transaction<'_>, design, host, along, sill, opens_out, hinge_far| {
+        let family = t.load_design(
+            &format!("{design:?} {along} {opens_out} {hinge_far}"),
+            design,
+        )?;
+        let type_id = t.create_type(family, "Type")?;
+        let placed = t.place_opening(&OpeningPlacement {
+            type_id,
+            host,
+            level: ground,
+            along,
+            sill,
+            opens_out,
+            hinge_far,
+        })?;
+        t.set_parameter(placed, BuiltIn::Mark, Value::Text(format!("{design:?}")))
+    };
+    place(t, Design::SingleDoor, walls[0], 1500.0, 0.0, true, true)?;
+    place(t, Design::SingleDoor, walls[1], 1500.0, 0.0, true, false)?;
+    place(t, Design::SingleDoor, walls[2], 1500.0, 0.0, false, true)?;
+    place(t, Design::SingleDoor, walls[3], 1500.0, 0.0, false, false)?;
+    place(t, Design::DoubleDoor, walls[1], 4500.0, 0.0, false, false)?;
+    place(
+        t,
+        Design::SlidingWindow,
+        walls[0],
+        4000.0,
+        900.0,
+        true,
+        false,
+    )?;
+    place(
+        t,
+        Design::CasementWindow,
+        walls[2],
+        4000.0,
+        900.0,
+        true,
+        false,
+    )?;
+    t.create_wall_opening(walls[3], ground, 6000.0, 500.0, [700.0, 800.0])?;
+
+    let slab = |t: &mut Transaction<'_>, category, level, offset, loops: Boundary| {
+        let kind = t.types_in(category)[0];
+        t.create_slab(kind, level, offset, loops)
+    };
+    let floor = vec![round.clone(), rectangle(3000.0, 2000.0, 4000.0, 4000.0)];
+    slab(t, Category::Floors, ground, 0.0, floor.into())?;
+    let ceiling = vec![rectangle(200.0, 200.0, 7800.0, 5800.0)];
+    slab(t, Category::Ceilings, ground, 2500.0, ceiling.into())?;
+    let hips = Boundary {
+        loops: vec![rectangle(-500.0, -500.0, 8500.0, 6500.0)],
+        slopes: vec![vec![Some(0.5), None, Some(0.5), Some(0.7)]],
+        bulges: vec![],
+    };
+    let roof = slab(t, Category::Roofs, first, 0.0, hips)?;
+    // One wall is under an eave, and the other under a gable.
+    t.attach_top(walls[1], Some(roof))?;
+    t.attach_top(walls[2], Some(roof))?;
+
+    let stair = t.types_in(Category::Stairs)[0];
+    let up = TopConstraint::Level {
+        level: first,
+        offset: 0.0,
+    };
+    t.create_stair(
+        stair,
+        ground,
+        up,
+        900.0,
+        vec![line(1000.0, 1000.0, 6000.0, 1000.0)],
+    )?;
+
+    let chair = t.load_family("Chair", Category::Furniture)?;
+    let seat = Solid {
+        name: "Seat".into(),
+        shape: SolidShape::Box {
+            from: ["-200", "-250", "400"].map(String::from),
+            to: ["200", "250", "450"].map(String::from),
+        },
+        color: Color {
+            r: 10,
+            g: 20,
+            b: 30,
+        },
+        visible: String::new(),
+        in_plan: true,
+    };
+    t.set_solids(chair, vec![seat])?;
+    let chair = t.create_type(chair, "Oak")?;
+    for (i, turn) in [0.0, 0.5, 2.0].into_iter().enumerate() {
+        let x = 5000.0 + 700.0 * i as f64;
+        let placed = t.place_component(chair, ground, 20.0, at(x, 4500.0))?;
+        t.set_rotation(placed, turn)?;
+    }
+    let room = t.create_room(ground, at(1000.0, 5000.0))?;
+    t.set_parameter(room, BuiltIn::Name, Value::Text("Kitchen".into()))?;
+    t.set_parameter(room, BuiltIn::Number, Value::Text("G01".into()))
+}
+
+fn there_and_back(doc: &Document) -> (String, Imported) {
+    let text = write_ifc(doc, &BuildingModel::new(doc), "House", WHEN);
+    let imported = read_ifc(&text).unwrap();
+    (text, imported)
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-3 * a.abs().max(b.abs()).max(1.0)
+}
+
+fn marked(doc: &Document, model: &BuildingModel) -> BTreeMap<String, Vec<String>> {
+    let mut all: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for wall in model.walls().values() {
+        for o in wall.openings() {
+            let mark = doc
+                .parameter(o.id, BuiltIn::Mark)
+                .ok()
+                .and_then(|p| p.value);
+            // Which way it opens, whichever way the wall runs.
+            let (dx, dy) = wall.geometry.centerline.direction_at(o.from);
+            let side = if o.opens_out { 1.0 } else { -1.0 };
+            let hinge = wall
+                .geometry
+                .centerline
+                .at(if o.hinge_far { o.to } else { o.from });
+            let size = [
+                o.to - o.from,
+                o.top - o.bottom,
+                o.bottom,
+                -dy * side,
+                dx * side,
+            ];
+            let size = size.into_iter().chain([hinge.x, hinge.y]);
+            let size = size.map(|v| format!("{:.0}", v + 0.0).replace("-0", "0"));
+            let text = format!("{:?} {:?}", o.design, size.collect::<Vec<_>>());
+            all.entry(format!("{mark:?}")).or_default().push(text);
+        }
+    }
+    all.values_mut().for_each(|v| v.sort());
+    all
+}
+
+#[test]
+fn a_house_comes_back_as_it_was() {
+    let doc = house();
+    let (_, imported) = there_and_back(&doc);
+    let (before, after) = (BuildingModel::new(&doc), BuildingModel::new(&imported.doc));
+    let new = &imported.doc;
+    assert_eq!(new.project().name, "A “small” house");
+    let levels = |doc: &Document| -> Vec<(String, f64)> {
+        let levels = doc.levels().into_iter();
+        levels
+            .map(|l| (doc.name(l).unwrap().into(), doc.elevation(l).unwrap()))
+            .collect()
+    };
+    assert_eq!(levels(new), levels(&doc));
+    assert_eq!(new.grids().len(), 2);
+
+    let walls = |m: &BuildingModel| -> Vec<[f64; 3]> {
+        let mut walls: Vec<_> = m
+            .walls()
+            .values()
+            .map(|w| {
+                [
+                    w.volume(),
+                    w.geometry.length(),
+                    w.geometry.centerline.sweep(),
+                ]
+            })
+            .collect();
+        walls.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        walls
+    };
+    assert_eq!(marked(&doc, &before), marked(new, &after));
+    let (old_walls, new_walls) = (walls(&before), walls(&after));
+    assert_eq!(new_walls.len(), 5);
+    // The stair is the only thing that cannot be edited as what it was.
+    assert_eq!(imported.notes.len(), 1, "{:?}", imported.notes);
+    assert!(imported.notes[0].starts_with("1 thing "));
+    for (a, b) in old_walls.iter().zip(&new_walls) {
+        assert!(a.iter().zip(b).all(|(a, b)| near(*a, *b)), "{a:?} {b:?}");
+    }
+    assert_eq!(marked(&doc, &before), marked(new, &after));
+
+    let slabs = |m: &BuildingModel| -> Vec<(String, f64, f64, f64)> {
+        let slabs = m.slabs().values();
+        let mut slabs: Vec<_> = slabs
+            .map(|s| (format!("{:?}", s.category), s.bottom, s.top, s.volume()))
+            .collect();
+        slabs.sort_by(|a, b| a.0.cmp(&b.0));
+        slabs
+    };
+    for (a, b) in slabs(&before).iter().zip(slabs(&after)) {
+        assert!(
+            a.0 == b.0 && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3),
+            "{a:?} {b:?}"
+        );
+    }
+    assert_eq!(after.slabs().len(), 3);
+
+    // The layers are still in the right order.
+    let cavity = new.types_of(new.wall_family()).into_iter();
+    let cavity = cavity.filter(|t| new.name(*t) == Ok("Cavity"));
+    let cavity: Vec<_> = cavity.collect();
+    let structure = new.wall_structure(cavity[0]).unwrap();
+    assert_eq!(structure.exterior()[0].thickness, 100.0);
+    assert_eq!(
+        new.name(structure.exterior()[0].material.unwrap()),
+        Ok("Brick")
+    );
+    assert_eq!(structure.core()[0].thickness, 190.0);
+    assert_eq!(structure.interior()[0].thickness, 10.0);
+
+    // What was already there is used again, rather than copied.
+    assert_eq!(new.types_of(new.wall_family()).len(), 2);
+
+    let room = after.rooms().values().next().unwrap();
+    let old_room = before.rooms().values().next().unwrap();
+    assert_eq!((&*room.name, &*room.number), ("Kitchen", "G01"));
+    assert!(near(room.area(), old_room.area()) && room.area() > 0.0);
+}
+
+#[test]
+fn things_that_are_alike_share_a_family() {
+    let doc = house();
+    let (_, imported) = there_and_back(&doc);
+    let new = &imported.doc;
+    let chairs = new.types_in(Category::Furniture);
+    assert_eq!(chairs.len(), 1);
+    assert_eq!(new.name(chairs[0]), Ok("Oak"));
+    let family = new.family_of(chairs[0]).unwrap();
+    assert_eq!(new.name(family), Ok("Chair"));
+    assert_eq!(new.solids(family).unwrap()[0].color.b, 30);
+    let placed = new.instances_of(chairs[0]);
+    assert_eq!(placed.len(), 3);
+    let model = BuildingModel::new(new);
+    let old = BuildingModel::new(&doc);
+    let corners = |m: &BuildingModel| -> Vec<Point2> {
+        let chairs = m.components().values();
+        let chairs = chairs.filter(|c| c.category == Category::Furniture);
+        let mut all: Vec<_> = chairs.flat_map(|c| c.prisms[0].outline.clone()).collect();
+        all.sort_by_key(|p| [p.x, p.y].map(|v| v.round() as i64));
+        all
+    };
+    for (a, b) in corners(&old).iter().zip(corners(&model)) {
+        assert!(line(a.x, a.y, b.x, b.y).length() < 0.1, "{a:?} {b:?}");
+    }
+    // The stair has come across as a lump, which is worth saying.
+    assert_eq!(new.types_in(Category::GenericModels).len(), 1);
+}
+
+#[test]
+fn curtain_walls_are_still_curtain_walls() {
+    let mut doc = Document::new();
+    doc.transact("Curtain", |t| {
+        let level = t.create_level(None, 0.0)?;
+        t.add_curtain_type()?;
+        let types = t.types_of(t.wall_family()).into_iter();
+        let mut curtain = types.filter(|k| t.curtain_grid(*k).is_some());
+        let kind = curtain.next().unwrap();
+        let up = WallExtent::Up(3000.0);
+        let along = line(0.0, 0.0, 6000.0, 0.0);
+        t.create_wall(&WallPlacement::new(kind, level, along, up))
+    })
+    .unwrap();
+    let (_, imported) = there_and_back(&doc);
+    let model = BuildingModel::new(&imported.doc);
+    let wall = model.walls().values().next().unwrap();
+    assert!(wall.curtain.is_some());
+    assert!(near(wall.geometry.length(), 6000.0) && near(wall.geometry.height(), 3000.0));
+    assert_eq!(model.walls().len(), 1);
+    assert_eq!(model.components().len(), 1);
+}
+
+/// How many values each kind of entity has, from the published schema.
+const COUNTS: &[(&str, usize)] = &[
+    ("IFCAPPLICATION", 4),
+    ("IFCARBITRARYCLOSEDPROFILEDEF", 3),
+    ("IFCARBITRARYPROFILEDEFWITHVOIDS", 4),
+    ("IFCAXIS2PLACEMENT3D", 3),
+    ("IFCBUILDING", 12),
+    ("IFCBUILDINGSTOREY", 10),
+    ("IFCCARTESIANPOINT", 1),
+    ("IFCCARTESIANPOINTLIST2D", 1),
+    ("IFCCARTESIANPOINTLIST3D", 1),
+    ("IFCCOLOURRGB", 4),
+    ("IFCCOVERING", 9),
+    ("IFCDIRECTION", 1),
+    ("IFCDOOR", 13),
+    ("IFCEXTRUDEDAREASOLID", 4),
+    ("IFCFURNITURE", 9),
+    ("IFCGEOMETRICCURVESET", 1),
+    ("IFCGEOMETRICREPRESENTATIONCONTEXT", 6),
+    ("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", 10),
+    ("IFCGRID", 11),
+    ("IFCGRIDAXIS", 3),
+    ("IFCINDEXEDPOLYCURVE", 3),
+    ("IFCINDEXEDPOLYGONALFACE", 1),
+    ("IFCLOCALPLACEMENT", 2),
+    ("IFCMATERIAL", 3),
+    ("IFCMATERIALLAYER", 7),
+    ("IFCMATERIALLAYERSET", 3),
+    ("IFCMATERIALLAYERSETUSAGE", 5),
+    ("IFCOPENINGELEMENT", 9),
+    ("IFCORGANIZATION", 5),
+    ("IFCOWNERHISTORY", 8),
+    ("IFCPERSON", 8),
+    ("IFCPERSONANDORGANIZATION", 3),
+    ("IFCPOLYGONALFACESET", 4),
+    ("IFCPOLYLINE", 1),
+    ("IFCPRODUCTDEFINITIONSHAPE", 3),
+    ("IFCPROJECT", 9),
+    ("IFCPROPERTYSET", 5),
+    ("IFCPROPERTYSINGLEVALUE", 4),
+    ("IFCRELAGGREGATES", 6),
+    ("IFCRELASSOCIATESMATERIAL", 6),
+    ("IFCRELCONTAINEDINSPATIALSTRUCTURE", 6),
+    ("IFCRELDEFINESBYPROPERTIES", 6),
+    ("IFCRELFILLSELEMENT", 6),
+    ("IFCRELVOIDSELEMENT", 6),
+    ("IFCROOF", 9),
+    ("IFCSHAPEREPRESENTATION", 4),
+    ("IFCSITE", 14),
+    ("IFCSIUNIT", 4),
+    ("IFCSLAB", 9),
+    ("IFCSPACE", 11),
+    ("IFCSTAIR", 9),
+    ("IFCSTYLEDITEM", 3),
+    ("IFCSURFACESTYLE", 3),
+    ("IFCSURFACESTYLESHADING", 2),
+    ("IFCUNITASSIGNMENT", 1),
+    ("IFCWALL", 9),
+    ("IFCWINDOW", 13),
+];
+
+/// Splits a line into its number, its kind and its values.
+fn entity(line: &str) -> Option<(u64, &str, Vec<String>)> {
+    let (id, rest) = line.strip_prefix('#')?.split_once('=')?;
+    let (kind, rest) = rest.split_once('(')?;
+    let (mut depth, mut quoted) = (0, false);
+    let mut values = vec![String::new()];
+    for c in rest.strip_suffix(");")?.chars() {
+        quoted ^= c == '\'';
+        depth += i32::from(c == '(' && !quoted) - i32::from(c == ')' && !quoted);
+        if c == ',' && depth == 0 && !quoted {
+            values.push(String::new());
+        } else {
+            values.last_mut()?.push(c);
+        }
+    }
+    Some((id.parse().ok()?, kind, values))
+}
+
+#[test]
+fn what_is_written_fits_the_schema() {
+    let (text, _) = there_and_back(&house());
+    assert!(text.starts_with("ISO-10303-21;\nHEADER;") && text.is_ascii());
+    assert!(text.trim_end().ends_with("END-ISO-10303-21;"));
+    let lines = text.lines().filter(|l| l.starts_with('#'));
+    let entities: Vec<_> = lines.map(|l| entity(l).expect(l)).collect();
+    let mut guids = std::collections::BTreeSet::new();
+    for (id, kind, values) in &entities {
+        let expected = COUNTS.iter().find(|(k, _)| k == kind);
+        let expected = expected.unwrap_or_else(|| panic!("{kind} is unexpected")).1;
+        assert_eq!(values.len(), expected, "{kind}: {values:?}");
+        for part in values.join(",").split('#').skip(1) {
+            let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
+            // Only text has a # with no number.
+            if let Ok(to) = digits.parse::<u64>() {
+                assert!(to < *id, "#{id} refers forwards to #{to}");
+            }
+        }
+        let rooted = values[0].len() == 24 && values[0].starts_with('\'') && values.len() > 4;
+        if rooted {
+            assert!(
+                guids.insert(values[0].clone()),
+                "{kind} shares its identifier"
+            );
+            assert!(('0'..='3').contains(&values[0].chars().nth(1).unwrap()));
+        }
+    }
+    assert!(guids.len() > 50);
+    // Saved again, everything keeps its identifier.
+    let (again, _) = there_and_back(&house());
+    assert_eq!(text, again);
+}
+
+/// What another program might write: metres, the older schema, a wall whose
+/// type is shared, a solid on its side, and openings drawn as faces.
+const FOREIGN: &str = "ISO-10303-21;
+HEADER;FILE_SCHEMA(('IFC2X3'));ENDSEC;
+DATA;
+#1=IFCPROJECT('a',$,'P',$,$,'Long name',$,(#9),#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#4=IFCCARTESIANPOINT((2000.,3000.,10.));
+#5=IFCAXIS2PLACEMENT3D(#4,$,$);
+#6=IFCLOCALPLACEMENT($,#5);
+#7=IFCBUILDINGSTOREY('b',$,'Level 1',$,$,#6,$,$,.ELEMENT.,10.);
+#9=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#5,$);
+/* The wall is drawn from the side and pushed through its thickness. */
+#20=IFCCARTESIANPOINT((0.,0.,0.));
+#21=IFCDIRECTION((0.,-1.,0.));
+#22=IFCDIRECTION((1.,0.,0.));
+#23=IFCAXIS2PLACEMENT3D(#20,#21,#22);
+#24=IFCCARTESIANPOINT((0.,0.));
+#25=IFCCARTESIANPOINT((5.,0.));
+#26=IFCCARTESIANPOINT((5.,2.5));
+#27=IFCCARTESIANPOINT((0.,2.5));
+#28=IFCPOLYLINE((#24,#25,#26,#27,#24));
+#29=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#28);
+#30=IFCDIRECTION((0.,0.,1.));
+#31=IFCEXTRUDEDAREASOLID(#29,#23,#30,0.3);
+#32=IFCSHAPEREPRESENTATION(#9,'Body','SweptSolid',(#31));
+#33=IFCPRODUCTDEFINITIONSHAPE($,$,(#32));
+#34=IFCLOCALPLACEMENT(#6,$);
+#35=IFCWALLSTANDARDCASE('c',$,'Basic Wall:Brick:1234',$,$,#34,#33,'1234');
+#36=IFCRELCONTAINEDINSPATIALSTRUCTURE('d',$,$,$,(#35,#50,#51),#7);
+/* Two columns from one shape, one of them turned. */
+#40=IFCISHAPEPROFILEDEF(.AREA.,$,$,0.2,0.3,0.01,0.02,$);
+#41=IFCEXTRUDEDAREASOLID(#40,$,#30,3.);
+#42=IFCSHAPEREPRESENTATION(#9,'Body','SweptSolid',(#41));
+#43=IFCAXIS2PLACEMENT3D(#20,$,$);
+#44=IFCREPRESENTATIONMAP(#43,#42);
+#45=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#20,1.,$);
+#46=IFCMAPPEDITEM(#44,#45);
+#47=IFCSHAPEREPRESENTATION(#9,'Body','MappedRepresentation',(#46));
+#48=IFCPRODUCTDEFINITIONSHAPE($,$,(#47));
+#49=IFCAXIS2PLACEMENT3D(#52,#30,#53);
+#50=IFCCOLUMN('e',$,'C',$,'UC',#54,#48,$);
+#51=IFCCOLUMN('f',$,'C',$,'UC',#34,#48,$);
+#52=IFCCARTESIANPOINT((3.,4.,0.));
+#53=IFCDIRECTION((0.,1.,0.));
+#54=IFCLOCALPLACEMENT(#6,#49);
+ENDSEC;
+END-ISO-10303-21;";
+
+#[test]
+fn files_from_other_programs_open() {
+    let Imported { doc, notes } = read_ifc(FOREIGN).unwrap();
+    assert_eq!(doc.project().name, "Long name");
+    let model = BuildingModel::new(&doc);
+    let level = doc.levels()[0];
+    assert_eq!(doc.elevation(level), Ok(10_000.0));
+    let wall = model.walls().values().next().unwrap();
+    let g = &wall.geometry;
+    assert!(near(g.length(), 5000.0) && near(g.height(), 2500.0));
+    assert!(near(wall.volume(), 5000.0 * 2500.0 * 300.0));
+    assert_eq!(
+        doc.name(doc.type_of(*model.walls().keys().next().unwrap()).unwrap()),
+        Ok("Brick")
+    );
+    let columns = doc.types_in(Category::Columns);
+    assert_eq!(columns.len(), 1);
+    let placed = doc.instances_of(columns[0]);
+    let shape = &model.components()[&placed[0]];
+    assert_eq!(shape.extent(), (10_000.0, 13_000.0));
+    assert_eq!(shape.prisms[0].outline.len(), 12);
+    // It was two kilometres away.
+    assert!(shape.position.x.abs() < 5000.0, "{:?}", shape.position);
+    assert_eq!(notes, ["moved near the origin from a long way off"]);
+}
+
+#[test]
+fn files_that_are_not_ifc_are_refused() {
+    assert!(read_ifc("").is_err());
+    assert!(read_ifc("PK\u{3}\u{4}").is_err());
+    assert!(read_ifc("ISO-10303-21;DATA;#1=IFCWALL();ENDSEC;").is_err());
+    let (text, _) = there_and_back(&house());
+    // Cut off part of the way through, or with bits missing, it must not panic.
+    for end in (0..text.len()).step_by(text.len() / 20) {
+        let _ = read_ifc(&text[..end]);
+    }
+    let lines: Vec<_> = text.lines().collect();
+    for gap in 0..20 {
+        let kept = lines.iter().enumerate().filter(|(i, _)| i % 20 != gap);
+        let kept: Vec<_> = kept.map(|(_, l)| *l).collect();
+        let _ = read_ifc(&kept.join("\n"));
+    }
+}
+
+#[test]
+fn an_empty_model_can_be_written() {
+    let doc = Document::new();
+    let (text, imported) = there_and_back(&doc);
+    assert!(text.contains("IFCPROJECT"));
+    assert_eq!(imported.doc.levels().len(), 1);
+}

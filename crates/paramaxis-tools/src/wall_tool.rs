@@ -6,7 +6,7 @@ use paramaxis_core::{
 };
 
 use crate::geometry::vec;
-use crate::plan::PlanWall;
+use crate::plan::{PlanWall, guides};
 use crate::shapes::{Drawn, Shape, offset_loop, tangent_at};
 use crate::snap::{Request, Snap, SnapOverride, snap};
 
@@ -227,7 +227,7 @@ impl WallTool {
             .iter()
             .filter_map(|c| c.segments.first().map(|s| s.drawn.start))
             .collect::<Vec<_>>();
-        let grids: Vec<_> = doc.grids().into_iter().map(|(_, line)| line).collect();
+        let grids = guides(doc, Some(level), pointer);
         // The last click of an arc between two ends only says how far it bends.
         let shape = self.settings.shape;
         let second = self.chain.as_ref().and_then(|c| c.second);
