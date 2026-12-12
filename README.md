@@ -26,7 +26,8 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Draw walls | `WA`, then click points in a plan. Type a length and press Enter for an exact one. |
 | While drawing | Space flips the wall, Shift keeps it straight, Esc ends the chain, Esc again exits. |
 | Snap once to | `SE` endpoint, `SM` midpoint, `SI` intersection, `SP` perpendicular, `SN` nearest, `SO` nothing |
-| Select, delete | Click a wall, then Delete or `DE`. `MD` returns to selecting. |
+| Select | Click, or drag a box: rightwards takes what is inside, leftwards what it touches. Ctrl or Cmd adds, Shift removes. `MD` returns to selecting. |
+| Change walls | `MV` move, `CO` copy, `RO` rotate, `MM` and `DM` mirror, `OF` offset, `AL` align, `TR` trim to corner, `SL` split, Delete or `DE` |
 | Undo, redo | Cmd+Z, Cmd+Shift+Z (Ctrl on Windows and Linux) |
 | Move around | Scroll to zoom, drag the middle or right button to pan a plan. In 3D, drag the right button to orbit and the middle button to pan. `ZF` fits everything. |
 

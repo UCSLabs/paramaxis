@@ -1,7 +1,6 @@
 struct Globals {
     view_projection: mat4x4<f32>,
     eye: vec3<f32>,
-    selected: u32,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -9,14 +8,12 @@ struct Globals {
 struct Vertex {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
-    @location(2) element: u32,
 }
 
 struct Fragment {
     @builtin(position) clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) world: vec3<f32>,
-    @location(2) @interpolate(flat) element: u32,
 }
 
 fn project(in: Vertex) -> Fragment {
@@ -24,7 +21,6 @@ fn project(in: Vertex) -> Fragment {
     out.clip = globals.view_projection * vec4(in.position, 1.0);
     out.normal = in.normal;
     out.world = in.position;
-    out.element = in.element;
     return out;
 }
 
@@ -33,16 +29,21 @@ fn vertex(in: Vertex) -> Fragment {
     return project(in);
 }
 
-@fragment
-fn face(in: Fragment) -> @location(0) vec4<f32> {
+fn lit(base: vec3<f32>, in: Fragment) -> vec4<f32> {
     let to_eye = normalize(globals.eye - in.world);
     let sun = max(dot(in.normal, normalize(vec3(-0.4, -0.7, 0.9))), 0.0);
     let light = 0.55 + 0.3 * sun + 0.15 * abs(dot(in.normal, to_eye));
-    var base = vec3(0.90, 0.89, 0.86);
-    if in.element == globals.selected {
-        base = vec3(0.35, 0.62, 0.98);
-    }
     return vec4(base * light, 1.0);
+}
+
+@fragment
+fn face(in: Fragment) -> @location(0) vec4<f32> {
+    return lit(vec3(0.90, 0.89, 0.86), in);
+}
+
+@fragment
+fn selected_face(in: Fragment) -> @location(0) vec4<f32> {
+    return lit(vec3(0.35, 0.62, 0.98), in);
 }
 
 @vertex

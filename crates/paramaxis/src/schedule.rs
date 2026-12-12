@@ -1,5 +1,7 @@
 //! Wall schedule: a table of every wall that only builds the rows on screen.
 
+use std::collections::BTreeSet;
+
 use iced::widget::scrollable::{AbsoluteOffset, Viewport};
 use iced::widget::{
     Id, button, column, container, operation, responsive, row, rule, scrollable, space, text,
@@ -94,7 +96,7 @@ impl Schedule {
         &'a self,
         doc: &'a Document,
         shapes: &'a Shapes,
-        selected: Option<ElementId>,
+        selected: &'a BTreeSet<ElementId>,
     ) -> Element<'a, Message> {
         let header = row(COLUMNS
             .iter()
@@ -109,7 +111,7 @@ impl Schedule {
         &'a self,
         doc: &'a Document,
         shapes: &'a Shapes,
-        selected: Option<ElementId>,
+        selected: &'a BTreeSet<ElementId>,
         size: Size,
     ) -> Element<'a, Message> {
         let count = self.walls.len();
@@ -122,7 +124,7 @@ impl Schedule {
         let blank = |rows: usize| space().height(rows as f32 * ROW_HEIGHT);
         let rows = self.walls[first..last]
             .iter()
-            .map(|&wall| table_row(doc, shapes, wall, selected == Some(wall)));
+            .map(|&wall| table_row(doc, shapes, wall, selected.contains(&wall)));
         scrollable(column![blank(first), column(rows), blank(count - last)])
             .id(Id::new("schedule"))
             .on_scroll(Message::Scrolled)

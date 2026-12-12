@@ -1,6 +1,6 @@
 //! Application state. Every change to the model is one transaction here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -9,16 +9,20 @@ use iced::widget::{
     button, column, container, mouse_area, pane_grid, pin, row, rule, sensor, space, stack, text,
 };
 use iced::{Center, Element, Event, Fill, Subscription, Task, Theme, event, mouse, window};
-use paramaxis_core::{Document, ElementId, Result};
-use paramaxis_tools::{Clicked, SnapKind, SnapOverride, WallSettings, WallTool, pick};
+use paramaxis_core::{Document, ElementId, Parameter, ParameterId, Result, Value};
+use paramaxis_tools::{
+    Clicked, ModifySettings, ModifyTool, Op, Outcome, Pointer, SnapKind, SnapOverride,
+    WallSettings, WallTool, pick, walls_in,
+};
 use paramaxis_view::{Camera, Scene};
 
 use crate::bench::Bench;
 use crate::dock::{self, Dock, Panel};
 use crate::files::{self, Files};
-use crate::plan::{self, Plan, Shapes};
+use crate::plan::{self, Choice, Plan, Shapes};
 use crate::properties::{self, Drafts};
 use crate::schedule::{self, Schedule};
+use crate::tool::{self, Done, Tool};
 use crate::tool_options::{self, Texts};
 use crate::viewport::{self, View};
 use crate::{browser, history, sample};
@@ -31,6 +35,7 @@ pub enum Message {
     View(viewport::Message),
     Plan(ElementId, plan::Message),
     ToolOptions(tool_options::Message),
+    ModifyOptions(tool::Message),
     Properties(properties::Message),
     Schedule(schedule::Message),
     History(history::Message),
@@ -44,16 +49,27 @@ pub enum Message {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Command {
     Wall,
-    Modify,
+    /// Returns to selecting.
+    Select,
+    Modify(Op),
     Fit,
     Delete,
     Snap(SnapOverride),
 }
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 10] = [
+const SHORTCUTS: [(&str, Command); 19] = [
     ("WA", Command::Wall),
-    ("MD", Command::Modify),
+    ("MD", Command::Select),
+    ("MV", Command::Modify(Op::Move)),
+    ("CO", Command::Modify(Op::Copy)),
+    ("RO", Command::Modify(Op::Rotate)),
+    ("MM", Command::Modify(Op::MirrorPick)),
+    ("DM", Command::Modify(Op::MirrorDraw)),
+    ("OF", Command::Modify(Op::Offset)),
+    ("AL", Command::Modify(Op::Align)),
+    ("TR", Command::Modify(Op::TrimCorner)),
+    ("SL", Command::Modify(Op::Split)),
     ("ZF", Command::Fit),
     ("DE", Command::Delete),
     ("SE", Command::Snap(SnapOverride::Only(SnapKind::Endpoint))),
@@ -82,7 +98,14 @@ pub struct App {
     pub schedule: Schedule,
     dock: Dock,
     /// The active tool, if not simply selecting.
-    tool: Option<WallTool>,
+    pub tool: Option<Tool>,
+    /// The tool is waiting for the user to select what it will act on.
+    choosing: bool,
+    /// Where the pointer last was while a tool was active.
+    pointer: Option<(ElementId, Pointer)>,
+    /// Parameters shared by everything selected.
+    common: Vec<Parameter>,
+    modify_settings: HashMap<Op, ModifySettings>,
     /// The wall tool's options while it is not active.
     settings: WallSettings,
     texts: Texts,
@@ -129,7 +152,7 @@ impl App {
             view: View {
                 camera: Camera::fit(scene.centre(), scene.radius()),
                 scene,
-                selected: None,
+                selected: Arc::default(),
             },
             auto_fit: true,
             plans: BTreeMap::from([(level, Plan::new(&doc, &shapes, level))]),
@@ -137,6 +160,10 @@ impl App {
             schedule: Schedule::new(&doc),
             dock: Dock::new(level),
             tool: None,
+            choosing: false,
+            pointer: None,
+            common: vec![],
+            modify_settings: HashMap::new(),
             settings: WallSettings::new(doc.default_wall_type()),
             texts: Texts::new(),
             drafts: Drafts::new(),
@@ -181,20 +208,25 @@ impl App {
             }
             Message::View(message) => {
                 self.auto_fit &= matches!(message, viewport::Message::Pick { .. });
-                if let Some(picked) = self.view.update(message) {
-                    return self.pick(picked);
+                if let Some((picked, choice)) = self.view.update(message) {
+                    return self.pick(picked, choice);
                 }
             }
             Message::Plan(level, message) => return self.update_plan(level, message),
             Message::ToolOptions(message) => {
-                if let Some(tool) = &mut self.tool {
+                if let Some(Tool::Wall(tool)) = &mut self.tool {
                     tool_options::update(&mut tool.settings, &mut self.texts, message);
                     tool.refresh_preview(&mut self.doc);
                 }
             }
+            Message::ModifyOptions(message) => {
+                if let Some(Tool::Modify(tool)) = &mut self.tool {
+                    tool::update(tool, &mut self.texts, message);
+                }
+            }
             Message::Schedule(schedule::Message::Scrolled(v)) => self.schedule.scrolled(v),
             Message::Schedule(schedule::Message::Selected(id)) => {
-                self.run(Command::Modify);
+                self.run(Command::Select);
                 self.select(Some(id));
             }
             Message::Properties(message) => self.edit_properties(message),
@@ -242,31 +274,72 @@ impl App {
             plan::Message::ViewChanged(view) => plan.set_view(Some(view)),
             plan::Message::Hovered(id) => plan.hovered = id,
             plan::Message::Pointer(pointer) => {
-                if let Some(tool) = &mut self.tool {
-                    tool.pointer(&mut self.doc, level, &plan.walls, pointer);
-                }
+                self.pointer = Some((level, pointer));
+                self.refresh_tool();
             }
-            plan::Message::Clicked(pointer, view) => {
+            plan::Message::Boxed {
+                from,
+                to,
+                crossing,
+                choice,
+            } => {
+                let caught = walls_in(&plan.walls, from, to, crossing);
+                self.notice = None;
+                self.choose(caught, choice);
+            }
+            plan::Message::Clicked(pointer, view, choice) => {
                 self.notice = None;
                 self.keys.clear();
-                let Some(tool) = &mut self.tool else {
+                let Some(tool) = self.tool.as_mut().filter(|_| !self.choosing) else {
                     let picked = pick(&plan.walls, pointer.at, pointer.reach / 2.0);
-                    return self.pick(picked);
+                    return self.pick(picked, choice);
                 };
                 // Otherwise the plan would refit, and move under the pointer, as walls appear.
                 plan.set_view(Some(view));
-                let clicked = tool.click(&mut self.doc, level, &plan.walls, pointer);
-                self.drawn(level, clicked);
+                self.pointer = Some((level, pointer));
+                let selected = &self.view.selected;
+                let done = tool.click(&mut self.doc, level, &plan.walls, selected, pointer);
+                self.finish(level, done);
             }
         }
         Task::none()
     }
 
+    /// Brings the active tool's snap and preview up to date.
+    fn refresh_tool(&mut self) {
+        if let Some(tool) = self.tool.as_mut().filter(|_| !self.choosing)
+            && let Some((level, pointer)) = self.pointer
+            && let Some(plan) = self.plans.get(&level)
+        {
+            let selected = &self.view.selected;
+            tool.pointer(&mut self.doc, level, &plan.walls, selected, pointer);
+        }
+    }
+
     /// Starts drawing at a point, for benchmarking.
-    pub fn start_wall(&mut self, level: ElementId, pointer: paramaxis_tools::Pointer) {
+    pub fn start_wall(&mut self, level: ElementId, pointer: Pointer) {
         if let (Some(tool), Some(plan)) = (&mut self.tool, self.plans.get(&level)) {
-            let started = tool.click(&mut self.doc, level, &plan.walls, pointer);
-            self.drawn(level, started);
+            let selected = &self.view.selected;
+            let done = tool.click(&mut self.doc, level, &plan.walls, selected, pointer);
+            self.finish(level, done);
+        }
+    }
+
+    /// Follows up whatever a click or Enter did.
+    fn finish(&mut self, level: ElementId, done: Done) {
+        match done {
+            Done::Drew(result) => self.drawn(level, result),
+            Done::Modified(Ok(Outcome::Changed { select, finished })) => {
+                if finished {
+                    self.run(Command::Select);
+                }
+                if let Some(ids) = select {
+                    self.view.selected = Arc::new(ids.into_iter().collect());
+                }
+                self.model_changed();
+            }
+            Done::Modified(Ok(Outcome::Nothing | Outcome::Picked)) => {}
+            Done::Modified(Err(error)) => self.notice = Some(format!("Not changed: {error}")),
         }
     }
 
@@ -294,23 +367,32 @@ impl App {
         self.keys.clear();
         match command {
             Command::Wall => {
+                self.run(Command::Select);
                 self.select(None);
-                match &mut self.tool {
-                    Some(tool) => tool.restart(),
-                    None => self.tool = Some(WallTool::new(self.settings.clone())),
-                }
-                if !self
-                    .plans
-                    .keys()
-                    .any(|l| self.dock.is_visible(Panel::Plan(*l)))
-                {
-                    self.notice = Some("Open a floor plan to draw walls in.".into());
-                }
+                self.tool = Some(Tool::Wall(WallTool::new(self.settings.clone())));
+                self.expect_plan();
             }
-            Command::Modify => {
-                if let Some(tool) = self.tool.take() {
-                    self.settings = tool.settings;
+            Command::Modify(op) => {
+                self.run(Command::Select);
+                self.apply_drafts();
+                let mut tool = ModifyTool::new(op);
+                if let Some(settings) = self.modify_settings.get(&op) {
+                    tool.settings = settings.clone();
                 }
+                self.tool = Some(Tool::Modify(tool));
+                self.choosing = op.needs_selection() && self.view.selected.is_empty();
+                self.expect_plan();
+            }
+            Command::Select => {
+                // Settings last until the program closes.
+                match self.tool.take() {
+                    Some(Tool::Wall(tool)) => self.settings = tool.settings,
+                    Some(Tool::Modify(tool)) => {
+                        self.modify_settings.insert(tool.op, tool.settings);
+                    }
+                    None => {}
+                }
+                self.choosing = false;
                 self.texts.clear();
             }
             Command::Fit => {
@@ -321,10 +403,19 @@ impl App {
                 }
             }
             Command::Delete => {
-                if let Some(id) = self.view.selected {
-                    // Edits still being typed go with the element.
+                if !self.view.selected.is_empty() && (self.tool.is_none() || self.choosing) {
+                    // Edits still being typed go with the elements.
                     self.drafts.clear();
-                    self.change("Delete Selection", |t| t.delete(id));
+                    let selected = self.view.selected.clone();
+                    self.change("Delete Selection", |t| {
+                        for id in selected.iter() {
+                            // Deleting one may already have taken another with it.
+                            if t.category(*id).is_ok() {
+                                t.delete(*id)?;
+                            }
+                        }
+                        Ok(())
+                    });
                 }
             }
             Command::Snap(mode) => {
@@ -332,6 +423,13 @@ impl App {
                     tool.override_snap(mode);
                 }
             }
+        }
+    }
+
+    fn expect_plan(&mut self) {
+        let mut levels = self.plans.keys();
+        if !levels.any(|l| self.dock.is_visible(Panel::Plan(*l))) {
+            self.notice = Some("Open a floor plan to use this tool in.".into());
         }
     }
 
@@ -362,31 +460,36 @@ impl App {
             Key::Named(Named::Escape) => {
                 self.keys.clear();
                 self.notice = None;
-                match self.tool.as_mut().map(WallTool::escape) {
-                    // The first Esc only ends the chain.
+                let choosing = self.choosing;
+                match self.tool.as_mut().map(|tool| !choosing && tool.escape()) {
+                    // The first Esc only ends the chain, or forgets what was picked.
                     Some(true) => {}
-                    Some(false) => self.run(Command::Modify),
+                    Some(false) => self.run(Command::Select),
                     None => self.select(None),
                 }
             }
+            Key::Named(Named::Enter) if self.choosing => {
+                self.choosing = self.view.selected.is_empty();
+            }
             Key::Named(Named::Enter) => {
                 if let Some(tool) = &mut self.tool
-                    && let Some(level) = tool.level()
+                    && let Some((level, _)) = self.pointer
                 {
-                    let placed = tool.enter(&mut self.doc);
+                    let done = tool.enter(&mut self.doc, &self.view.selected);
                     self.notice = None;
-                    self.drawn(level, placed);
+                    self.finish(level, done);
                 }
             }
             Key::Named(Named::Space) => {
-                if let Some(tool) = &mut self.tool {
+                if let Some(Tool::Wall(tool)) = &mut self.tool {
                     tool.flip(&mut self.doc);
                 }
             }
-            Key::Named(Named::Backspace) if self.tool.is_some() => {
+            Key::Named(Named::Backspace) if self.tool.is_some() && !self.choosing => {
                 if let Some(tool) = &mut self.tool {
                     tool.backspace(&mut self.doc);
                 }
+                self.refresh_tool();
             }
             Key::Named(Named::Delete | Named::Backspace) => self.run(Command::Delete),
             Key::Character(c) if !modifiers.alt() && !modifiers.control() => {
@@ -399,9 +502,10 @@ impl App {
     }
 
     fn character(&mut self, c: char) {
-        if let Some(tool) = &mut self.tool
+        if let Some(tool) = self.tool.as_mut().filter(|_| !self.choosing)
             && tool.type_char(&mut self.doc, c)
         {
+            self.refresh_tool();
             self.keys.clear();
             return;
         }
@@ -420,26 +524,50 @@ impl App {
     }
 
     /// Selects what was clicked in a view, and shows it in the schedule.
-    fn pick(&mut self, picked: Option<ElementId>) -> Task<Message> {
-        if self.tool.is_some() {
+    fn pick(&mut self, picked: Option<ElementId>, choice: Choice) -> Task<Message> {
+        if self.tool.is_some() && !self.choosing {
             return Task::none();
         }
         self.notice = None;
-        self.select(picked);
-        picked.map_or_else(Task::none, |wall| self.schedule.reveal(wall))
+        self.choose(picked.into_iter().collect(), choice);
+        match picked {
+            Some(wall) if choice != Choice::Remove => self.schedule.reveal(wall),
+            _ => Task::none(),
+        }
+    }
+
+    fn choose(&mut self, ids: Vec<ElementId>, choice: Choice) {
+        let mut selected = (*self.view.selected).clone();
+        match choice {
+            Choice::Replace => selected = ids.into_iter().collect(),
+            Choice::Add => selected.extend(ids),
+            Choice::Remove => selected.retain(|id| !ids.contains(id)),
+        }
+        self.set_selection(selected);
     }
 
     pub fn select(&mut self, id: Option<ElementId>) {
+        self.set_selection(id.into_iter().collect());
+    }
+
+    fn set_selection(&mut self, selected: BTreeSet<ElementId>) {
         // Anything half-typed belongs to the old selection.
         self.apply_drafts();
-        self.view.selected = id;
+        if selected != *self.view.selected {
+            self.view.selected = Arc::new(selected);
+            self.refresh_common();
+        }
+    }
+
+    fn refresh_common(&mut self) {
+        let shapes = Some(&self.shapes);
+        let common = self.doc.common_parameters(&self.view.selected, shapes);
+        self.common = common.unwrap_or_default();
     }
 
     fn edit_properties(&mut self, message: properties::Message) {
         use properties::Message as M;
-        let Some(element) = self.view.selected else {
-            return;
-        };
+        let selected = self.view.selected.clone();
         match message {
             M::Typed(parameter, typed) => {
                 self.drafts.insert(parameter, typed);
@@ -447,29 +575,36 @@ impl App {
             M::Submitted | M::Left => self.apply_drafts(),
             M::Chose(parameter, value) => {
                 self.apply_drafts();
-                let name = self.doc.parameter(element, parameter).map(|p| p.name);
-                self.change(&format!("Change {}", name.unwrap_or_default()), |t| {
-                    t.set_parameter(element, parameter, value)
-                });
+                self.set_all(parameter, value);
             }
-            M::TypeChose(id) => self.change("Change type", |t| t.change_type(element, id)),
+            M::TypeChose(id) => self.change("Change type", |t| {
+                selected.iter().try_for_each(|e| t.change_type(*e, id))
+            }),
         }
+    }
+
+    /// Sets a parameter on everything selected, as one undo step.
+    fn set_all(&mut self, id: ParameterId, value: Value) {
+        let selected = self.view.selected.clone();
+        let name = self.common.iter().find(|p| p.id == id);
+        let name = format!("Change {}", name.map_or("", |p| &p.name));
+        self.change(&name, |t| {
+            let mut elements = selected.iter();
+            elements.try_for_each(|e| t.set_parameter(*e, id, value.clone()))
+        });
     }
 
     /// Applies each edited field as its own undo step.
     pub fn apply_drafts(&mut self) {
-        let Some(element) = self.view.selected else {
-            return;
-        };
         for (id, typed) in std::mem::take(&mut self.drafts) {
-            let Ok(parameter) = self.doc.parameter(element, id) else {
+            let Some(parameter) = self.common.iter().find(|p| p.id == id).cloned() else {
                 continue;
             };
             match properties::parse(parameter.data_type, &typed) {
                 Some(value) if parameter.value.as_ref() == Some(&value) => {}
-                Some(value) => self.change(&format!("Change {}", parameter.name), |t| {
-                    t.set_parameter(element, id, value)
-                }),
+                Some(value) => self.set_all(id, value),
+                // Values differed, and the field was left blank again.
+                None if parameter.value.is_none() && typed.trim().is_empty() => {}
                 None => {
                     let name = parameter.name;
                     self.notice = Some(format!("{typed:?} is not a valid {name}"));
@@ -502,11 +637,12 @@ impl App {
             plan.refresh(&self.doc, &self.shapes, *level);
         }
         self.schedule.refresh(&self.doc);
-        if let Some(id) = self.view.selected
-            && self.doc.category(id).is_err()
-        {
-            self.view.selected = None;
+        let gone = |id: &ElementId| self.doc.category(*id).is_err();
+        if self.view.selected.iter().any(gone) {
+            let left = self.view.selected.iter().filter(|id| !gone(id));
+            self.view.selected = Arc::new(left.copied().collect());
         }
+        self.refresh_common();
     }
 
     fn fit_scene(&mut self) {
@@ -519,6 +655,9 @@ impl App {
     fn status(&self) -> String {
         if let Some(notice) = &self.notice {
             return notice.clone();
+        }
+        if self.choosing {
+            return "Select what to change, then press Enter.".into();
         }
         if let Some(tool) = &self.tool {
             return tool.prompt().into();
@@ -558,7 +697,14 @@ impl App {
                 })
                 .on_press_maybe(message)
         };
-        let drawing = self.tool.is_some();
+        let wall = match &self.tool {
+            Some(Tool::Wall(tool)) => Some(tool),
+            _ => None,
+        };
+        let modify = match &self.tool {
+            Some(Tool::Modify(tool)) => Some(tool),
+            _ => None,
+        };
         let can_undo = self.doc.undo_names().next().is_some();
         let can_redo = self.doc.redo_names().next().is_some();
         let file = |message| Some(Message::File(message));
@@ -579,24 +725,62 @@ impl App {
             ),
             tool("Zoom to fit", false, Some(Message::Run(Command::Fit))),
             rule::vertical(1),
-            tool("Modify", !drawing, Some(Message::Run(Command::Modify))),
-            tool("Wall", drawing, Some(Message::Run(Command::Wall))),
+            tool(
+                "Select",
+                self.tool.is_none(),
+                Some(Message::Run(Command::Select))
+            ),
+            tool("Wall", wall.is_some(), Some(Message::Run(Command::Wall))),
         ]
-        .push(self.tool.as_ref().map(|_| rule::vertical(1)))
-        .push(self.tool.as_ref().map(|tool| {
+        .push(wall.map(|_| rule::vertical(1)))
+        .push(wall.map(|tool| {
             tool_options::strip(&self.doc, &tool.settings, &self.texts).map(Message::ToolOptions)
         }))
         .height(34)
         .align_y(Center)
         .padding(4)
         .spacing(4);
+        let ops = Op::ALL.map(|op| {
+            let label = match op {
+                Op::MirrorPick => "Mirror",
+                Op::MirrorDraw => "Mirror (draw axis)",
+                Op::TrimCorner => "Trim to corner",
+                Op::TrimSingle => "Trim",
+                Op::TrimMultiple => "Trim several",
+                Op::Split => "Split",
+                _ => op.name(),
+            };
+            let active = modify.is_some_and(|tool| tool.op == op);
+            tool(label, active, Some(Message::Run(Command::Modify(op)))).into()
+        });
+        let modify_bar = row(ops)
+            .push(modify.map(|_| rule::vertical(1)))
+            .push(modify.map(|tool| {
+                tool::strip(tool.op, &tool.settings, &self.texts).map(Message::ModifyOptions)
+            }))
+            .height(34)
+            .align_y(Center)
+            .padding(4)
+            .spacing(4);
+        let chosen = match self.view.selected.len() {
+            0 => String::new(),
+            n => format!("{n} selected"),
+        };
         let status = row![
             text(self.status()).size(12),
             space().width(Fill),
+            text(chosen).size(12),
             text(format!("{} walls", self.schedule.walls.len())).size(12),
         ]
+        .spacing(16)
         .padding([4, 10]);
-        let page = column![toolbar, rule::horizontal(1), self.dock_area(), status];
+        let page = column![
+            toolbar,
+            modify_bar,
+            rule::horizontal(1),
+            self.dock_area(),
+            status
+        ];
         stack![page]
             .push(self.files.overlay().map(|o| o.map(Message::File)))
             .into()
@@ -655,23 +839,24 @@ impl App {
     }
 
     fn panel(&self, panel: Panel) -> Element<'_, Message> {
-        let selected = self.view.selected;
+        let selected = &*self.view.selected;
         match panel {
             Panel::View => self.view.view().map(Message::View),
             Panel::Plan(level) => match self.plans.get(&level) {
                 Some(plan) => plan
-                    .view(selected, self.tool.as_ref())
+                    .view(selected, self.tool.as_ref().filter(|_| !self.choosing))
                     .map(move |m| Message::Plan(level, m)),
                 None => space().into(),
             },
             Panel::Browser => browser::view(&self.doc, &self.dock).map(Message::Open),
-            Panel::Properties if self.tool.is_some() => {
-                let settings = self.tool.as_ref().map_or(&self.settings, |t| &t.settings);
-                tool_options::palette(&self.doc, settings, &self.texts).map(Message::ToolOptions)
-            }
-            Panel::Properties => {
-                properties::view(&self.doc, selected, &self.drafts).map(Message::Properties)
-            }
+            Panel::Properties => match &self.tool {
+                Some(Tool::Wall(tool)) => {
+                    tool_options::palette(&self.doc, &tool.settings, &self.texts)
+                        .map(Message::ToolOptions)
+                }
+                _ => properties::view(&self.doc, selected, &self.common, &self.drafts)
+                    .map(Message::Properties),
+            },
             Panel::Schedule => self
                 .schedule
                 .view(&self.doc, &self.shapes, selected)
@@ -801,8 +986,34 @@ mod tests {
         /// Moves to a point and clicks, as a hand would.
         fn click(&mut self, at: Point) {
             self.move_to(at);
-            self.press(at, mouse::Button::Left);
-            self.release(at, mouse::Button::Left);
+            self.drag(at, at, keyboard::Modifiers::empty());
+        }
+
+        /// Presses at one point and releases at another, with keys held.
+        /// All in one go, since widgets remember the press.
+        fn drag(&mut self, from: Point, to: Point, held: keyboard::Modifiers) {
+            let left = mouse::Button::Left;
+            self.act(|s| {
+                let keys = keyboard::Event::ModifiersChanged(held);
+                s.point_at(from);
+                s.simulate([Event::Keyboard(keys)]);
+                s.simulate([Event::Mouse(mouse::Event::ButtonPressed(left))]);
+                s.point_at(to);
+                s.simulate([Event::Mouse(mouse::Event::CursorMoved { position: to })]);
+                s.simulate([Event::Mouse(mouse::Event::ButtonReleased(left))]);
+            });
+            let _ = self.0.update(Message::Dock(dock::Message::Released));
+        }
+
+        fn selected(&self) -> usize {
+            self.0.view.selected.len()
+        }
+
+        fn wall_tool(&mut self) -> &mut WallTool {
+            match &mut self.0.tool {
+                Some(Tool::Wall(tool)) => tool,
+                _ => panic!("the wall tool is not active"),
+            }
         }
 
         fn walls(&self) -> Vec<paramaxis_core::WallGeometry> {
@@ -909,9 +1120,9 @@ mod tests {
     fn clicking_a_wall_in_the_3d_view_selects_it() {
         let mut ui = Ui::new();
         ui.press(VIEW_3D, mouse::Button::Left);
-        assert!(ui.0.view.selected.is_some());
-        ui.press(Point::new(1100.0, 75.0), mouse::Button::Left);
-        assert_eq!(ui.0.view.selected, None);
+        assert_eq!(ui.selected(), 1);
+        ui.press(Point::new(1100.0, 110.0), mouse::Button::Left);
+        assert_eq!(ui.selected(), 0);
     }
 
     #[test]
@@ -926,7 +1137,7 @@ mod tests {
             .expect("a wall within a room's width");
         assert_eq!(ui.0.status(), "Walls : Basic Wall : Generic - 200mm");
         ui.click(found);
-        let wall = ui.0.view.selected.unwrap();
+        let wall = *ui.0.view.selected.first().unwrap();
         assert_eq!(ui.0.doc.category(wall), Ok(paramaxis_core::Category::Walls));
     }
 
@@ -1006,17 +1217,14 @@ mod tests {
         ui.type_keys("md");
         assert!(ui.0.tool.is_none());
         ui.type_keys("wa");
-        assert_eq!(
-            ui.0.tool.as_ref().unwrap().settings.unconnected_height,
-            2700.0
-        );
+        assert_eq!(ui.wall_tool().settings.unconnected_height, 2700.0);
     }
 
     #[test]
     fn a_wall_the_plan_cannot_show_is_reported() {
         let mut ui = Ui::with(sample::empty().unwrap());
         ui.type_keys("wa");
-        ui.0.tool.as_mut().unwrap().settings.direction = paramaxis_tools::Direction::Depth;
+        ui.wall_tool().settings.direction = paramaxis_tools::Direction::Depth;
         ui.click(PLAN);
         ui.click(Point::new(PLAN.x + 150.0, PLAN.y));
         assert_eq!(ui.walls().len(), 1);
@@ -1036,7 +1244,7 @@ mod tests {
         let wall = ui.select_first_wall();
         ui.named(key::Named::Delete);
         assert!(ui.0.doc.wall_geometry(wall).is_err());
-        assert_eq!(ui.0.view.selected, None);
+        assert_eq!(ui.selected(), 0);
         assert_eq!(ui.0.doc.undo_names().next(), Some("Delete Selection"));
     }
 
@@ -1089,5 +1297,125 @@ mod tests {
             "{rows} of {}",
             ui.0.schedule.walls.len()
         );
+    }
+
+    /// A plan with a room drawn in it, and the corners it was drawn between.
+    fn room() -> (Ui, [Point; 2]) {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let corners = [PLAN, Point::new(PLAN.x + 150.0, PLAN.y + 120.0)];
+        ui.type_keys("wa");
+        ui.act(|s| drop(s.click("Rectangle").unwrap()));
+        for corner in corners {
+            ui.click(corner);
+        }
+        ui.type_keys("md");
+        (ui, corners)
+    }
+
+    #[test]
+    fn boxes_select_by_direction() {
+        let (mut ui, [a, b]) = room();
+        let none = keyboard::Modifiers::empty();
+        let around = [
+            Point::new(a.x - 20.0, a.y - 20.0),
+            Point::new(b.x + 20.0, b.y + 20.0),
+        ];
+        ui.drag(around[0], around[1], none);
+        assert_eq!(ui.selected(), 4);
+        // Only part of the room: nothing is wholly inside, but two walls are touched.
+        let inside = Point::new(b.x - 40.0, b.y - 40.0);
+        ui.drag(around[0], inside, none);
+        assert_eq!(ui.selected(), 0);
+        ui.drag(inside, around[0], none);
+        assert_eq!(ui.selected(), 2);
+        // Shift takes away and Ctrl adds.
+        ui.drag(around[0], around[1], keyboard::Modifiers::CTRL);
+        assert_eq!(ui.selected(), 4);
+        let top = Point::new(a.x + 60.0, a.y);
+        ui.drag(top, top, keyboard::Modifiers::SHIFT);
+        assert_eq!(ui.selected(), 3);
+        ui.drag(top, top, keyboard::Modifiers::CTRL);
+        assert_eq!(ui.selected(), 4);
+    }
+
+    #[test]
+    fn properties_edit_everything_selected_in_one_step() {
+        let (mut ui, _) = room();
+        let walls: BTreeSet<_> = ui.0.schedule.walls.iter().copied().collect();
+        ui.0.set_selection(walls);
+        ui.centre_of("Walls (4)");
+        let steps = ui.0.doc.undo_names().count();
+        ui.enter("Unconnected Height", "2400");
+        assert!(ui.walls().iter().all(|g| g.height() == 2400.0));
+        assert_eq!(ui.0.doc.undo_names().count(), steps + 1);
+        // Differing values show blank, and passing through leaves them alone.
+        let first = ui.0.schedule.walls[0];
+        ui.0.change("One", |t| {
+            t.set_parameter(first, BuiltIn::UnconnectedHeight, Value::Length(2000.0))
+        });
+        let shared = ui.0.common.iter().find(|p| p.name == "Unconnected Height");
+        assert_eq!(shared.unwrap().value, None);
+        ui.act(|s| drop(s.click(Id::new("Unconnected Height")).unwrap()));
+        ui.named(key::Named::Enter);
+        assert_eq!(ui.walls()[0].height(), 2000.0);
+        assert_eq!(ui.walls()[1].height(), 2400.0);
+    }
+
+    #[test]
+    fn a_tool_asks_for_a_selection_if_there_is_none() {
+        let (mut ui, [a, b]) = room();
+        let length = |ui: &Ui| ui.walls().iter().map(|g| g.length()).sum::<f64>();
+        let before = length(&ui);
+        ui.type_keys("mv");
+        assert!(ui.0.status().starts_with("Select"));
+        ui.named(key::Named::Enter);
+        assert!(ui.0.choosing, "nothing is selected yet");
+        // The right-hand wall, moved outwards by 1 m.
+        ui.click(Point::new(b.x, (a.y + b.y) / 2.0));
+        assert_eq!(ui.selected(), 1);
+        ui.named(key::Named::Enter);
+        ui.click(Point::new(a.x, a.y - 100.0));
+        ui.move_to(Point::new(a.x + 90.0, a.y - 101.0));
+        ui.type_keys("1000");
+        ui.named(key::Named::Enter);
+        assert!((length(&ui) - before - 2000.0).abs() < 1e-6);
+        assert!(ui.0.tool.is_none());
+        assert_eq!(ui.selected(), 1);
+        ui.key("z", keyboard::Modifiers::COMMAND);
+        assert!((length(&ui) - before).abs() < 1e-6);
+    }
+
+    #[test]
+    fn copies_end_up_selected_and_settings_persist() {
+        let (mut ui, [a, _]) = room();
+        let walls: BTreeSet<_> = ui.0.schedule.walls.iter().copied().collect();
+        ui.0.set_selection(walls.clone());
+        ui.type_keys("co");
+        ui.act(|s| drop(s.click("Constrain").unwrap()));
+        ui.click(Point::new(a.x, a.y - 100.0));
+        ui.click(Point::new(a.x + 200.0, a.y - 70.0));
+        assert_eq!(ui.walls().len(), 8);
+        assert_eq!(ui.selected(), 4);
+        assert!(ui.0.view.selected.is_disjoint(&walls));
+        // Constrained, so the copy is level with the original.
+        let y = |i: usize| ui.walls()[i].location_line.start.y;
+        assert_eq!(y(0), y(4));
+        assert!(ui.0.modify_settings[&Op::Copy].constrain);
+    }
+
+    #[test]
+    fn splitting_then_trimming_from_the_toolbar() {
+        let (mut ui, [a, b]) = room();
+        ui.act(|s| drop(s.click("Split").unwrap()));
+        ui.click(Point::new(a.x + 60.0, a.y));
+        assert_eq!(ui.walls().len(), 5);
+        // Esc leaves at once, as nothing was picked.
+        ui.named(key::Named::Escape);
+        assert!(ui.0.tool.is_none());
+        ui.type_keys("of");
+        ui.enter("Distance", "500");
+        ui.click(Point::new(b.x + 8.0, (a.y + b.y) / 2.0));
+        assert_eq!(ui.walls().len(), 6);
+        assert!(ui.0.tool.is_some(), "Offset is ready to go again");
     }
 }

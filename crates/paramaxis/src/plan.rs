@@ -1,6 +1,6 @@
 //! Floor plan view: pan, zoom, pick, and draw.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use iced::widget::canvas::{self, Frame, LineDash, LineJoin, Path, Stroke, Text};
 use iced::{
@@ -8,10 +8,14 @@ use iced::{
     mouse,
 };
 use paramaxis_core::{Document, ElementId, Line2, Point2, WallShape};
-use paramaxis_tools::{PlanWall, Pointer, Snap, SnapKind, WallTool, pick, walls_on};
+use paramaxis_tools::{ModifyTool, PlanWall, Pointer, Snap, SnapKind, WallTool, pick, walls_on};
+
+use crate::tool::Tool;
 
 /// How near the pointer must be to pick or snap, in pixels.
 const REACH: f32 = 10.0;
+/// How far the pointer must be dragged to make a box, in pixels.
+const BOX_THRESHOLD: f32 = 5.0;
 const SHEET: Color = Color::WHITE;
 const CUT_FILL: Color = Color::from_rgb(0.82, 0.83, 0.85);
 const INK: Color = Color::from_rgb(0.1, 0.1, 0.12);
@@ -25,7 +29,35 @@ pub enum Message {
     Hovered(Option<ElementId>),
     Pointer(Pointer),
     /// A click, with the view it was made in.
-    Clicked(Pointer, Transform),
+    Clicked(Pointer, Transform, Choice),
+    /// A box was dragged. From the right, it also catches what it only touches.
+    Boxed {
+        from: Point2,
+        to: Point2,
+        crossing: bool,
+        choice: Choice,
+    },
+}
+
+/// What a pick does to the selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Replace,
+    Add,
+    Remove,
+}
+
+impl From<keyboard::Modifiers> for Choice {
+    fn from(modifiers: keyboard::Modifiers) -> Self {
+        // On a Mac, Ctrl with a click means the right button, so Cmd adds too.
+        if modifiers.control() || modifiers.command() {
+            Self::Add
+        } else if modifiers.shift() {
+            Self::Remove
+        } else {
+            Self::Replace
+        }
+    }
 }
 
 /// Maps the model to the screen: the point at the centre, and the scale.
@@ -133,8 +165,8 @@ impl Plan {
 
     pub fn view<'a>(
         &'a self,
-        selected: Option<ElementId>,
-        tool: Option<&'a WallTool>,
+        selected: &'a BTreeSet<ElementId>,
+        tool: Option<&'a Tool>,
     ) -> Element<'a, Message> {
         iced::widget::canvas(Canvas {
             plan: self,
@@ -149,13 +181,15 @@ impl Plan {
 
 struct Canvas<'a> {
     plan: &'a Plan,
-    selected: Option<ElementId>,
-    tool: Option<&'a WallTool>,
+    selected: &'a BTreeSet<ElementId>,
+    tool: Option<&'a Tool>,
 }
 
 #[derive(Default)]
 struct State {
     pan: Option<(mouse::Button, Point)>,
+    /// Where the left button went down, when selecting.
+    press: Option<Point>,
     modifiers: keyboard::Modifiers,
 }
 
@@ -196,13 +230,37 @@ impl canvas::Program<Message> for Canvas<'_> {
             }
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
                 let at = inside?;
+                if button == mouse::Button::Left && self.tool.is_none() {
+                    // Whether this is a click or a box is not known until it ends.
+                    state.press = Some(at);
+                    return Some(canvas::Action::capture());
+                }
                 if button == mouse::Button::Left {
                     let pointer = self.pointer(state, at, size);
-                    let message = Message::Clicked(pointer, self.transform(size));
+                    let choice = Choice::from(state.modifiers);
+                    let message = Message::Clicked(pointer, self.transform(size), choice);
                     return publish(message).map(canvas::Action::and_capture);
                 }
                 state.pan = Some((button, cursor.position()?));
                 Some(canvas::Action::capture())
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if state.press.is_some() =>
+            {
+                let start = state.press.take()?;
+                let end = cursor.position_from(bounds.position())?;
+                let choice = Choice::from(state.modifiers);
+                let view = self.transform(size);
+                publish(if start.distance(end) < BOX_THRESHOLD {
+                    Message::Clicked(self.pointer(state, start, size), view, choice)
+                } else {
+                    Message::Boxed {
+                        from: view.to_model(start, size),
+                        to: view.to_model(end, size),
+                        crossing: end.x < start.x,
+                        choice,
+                    }
+                })
             }
             Event::Mouse(mouse::Event::ButtonReleased(button))
                 if state.pan.is_some_and(|(held, _)| held == button) =>
@@ -218,6 +276,9 @@ impl canvas::Program<Message> for Canvas<'_> {
                     view.centre.x -= f64::from(moved.x) * view.scale;
                     view.centre.y += f64::from(moved.y) * view.scale;
                     return publish(Message::ViewChanged(view));
+                }
+                if state.press.is_some() {
+                    return Some(canvas::Action::request_redraw());
                 }
                 if self.tool.is_some() {
                     return publish(Message::Pointer(self.pointer(state, inside?, size)));
@@ -244,11 +305,11 @@ impl canvas::Program<Message> for Canvas<'_> {
 
     fn draw(
         &self,
-        _state: &State,
+        state: &State,
         renderer: &Renderer,
         _theme: &Theme,
         bounds: Rectangle,
-        _cursor: mouse::Cursor,
+        cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let size = bounds.size();
         let view = self.transform(size);
@@ -259,7 +320,7 @@ impl canvas::Program<Message> for Canvas<'_> {
 
         let mut overlay = Frame::new(renderer, size);
         for wall in &self.plan.walls {
-            let strength = if self.selected == Some(wall.id) {
+            let strength = if self.selected.contains(&wall.id) {
                 0.4
             } else if self.plan.hovered == Some(wall.id) && self.tool.is_none() {
                 0.15
@@ -270,8 +331,15 @@ impl canvas::Program<Message> for Canvas<'_> {
             overlay.fill(&outline, ACCENT.scale_alpha(strength));
             overlay.stroke(&outline, stroke(ACCENT, 1.5));
         }
-        if let Some(tool) = self.tool {
-            draw_tool(&mut overlay, tool, view);
+        match self.tool {
+            Some(Tool::Wall(tool)) => draw_wall_tool(&mut overlay, tool, view),
+            Some(Tool::Modify(tool)) => draw_modify(&mut overlay, tool, view),
+            None => {}
+        }
+        if let (Some(start), Some(end)) = (state.press, cursor.position_from(bounds.position()))
+            && start.distance(end) >= BOX_THRESHOLD
+        {
+            draw_box(&mut overlay, start, end);
         }
         vec![walls, overlay.into_geometry()]
     }
@@ -349,7 +417,7 @@ fn draw_walls(frame: &mut Frame, walls: &[PlanWall], view: Transform) {
     }
 }
 
-fn draw_tool(frame: &mut Frame, tool: &WallTool, view: Transform) {
+fn draw_wall_tool(frame: &mut Frame, tool: &WallTool, view: Transform) {
     let size = frame.size();
     let screen = |p| view.to_screen(p, size);
     for wall in tool.preview() {
@@ -363,20 +431,63 @@ fn draw_tool(frame: &mut Frame, tool: &WallTool, view: Transform) {
     }
     if let (Some(start), Some(target)) = (tool.start(), tool.target()) {
         let (a, b) = (screen(start), screen(target));
-        let dashes = Stroke {
-            line_dash: LineDash {
-                segments: &[5.0, 4.0],
-                offset: 0,
-            },
-            ..stroke(ACCENT, 1.0)
-        };
-        frame.stroke(&Path::line(a, b), dashes);
+        frame.stroke(&Path::line(a, b), dashed(ACCENT));
         if tool.settings.shape == paramaxis_tools::Shape::Line {
             draw_dimension(frame, tool, Line2::new(start, target), a, b);
         } else {
             let (w, h) = ((target.x - start.x).abs(), (target.y - start.y).abs());
             label(frame, format!("{w:.0} × {h:.0} mm"), mid(a, b), ACCENT);
         }
+    }
+    if let Some(snap) = tool.snap() {
+        draw_snap(frame, snap, screen(snap.point));
+    }
+}
+
+fn dashed(color: Color) -> Stroke<'static> {
+    Stroke {
+        line_dash: LineDash {
+            segments: &[5.0, 4.0],
+            offset: 0,
+        },
+        ..stroke(color, 1.0)
+    }
+}
+
+/// Solid when it takes only what is inside, dashed when it takes what it touches.
+fn draw_box(frame: &mut Frame, start: Point, end: Point) {
+    let corner = Point::new(start.x.min(end.x), start.y.min(end.y));
+    let size = Size::new((end.x - start.x).abs(), (end.y - start.y).abs());
+    let outline = Path::rectangle(corner, size);
+    frame.fill(&outline, ACCENT.scale_alpha(0.08));
+    if end.x < start.x {
+        frame.stroke(&outline, dashed(ACCENT));
+    } else {
+        frame.stroke(&outline, stroke(ACCENT, 1.0));
+    }
+}
+
+fn draw_modify(frame: &mut Frame, tool: &ModifyTool, view: Transform) {
+    let size = frame.size();
+    let screen = |p| view.to_screen(p, size);
+    let body = Path::new(|path| {
+        for wall in tool.preview() {
+            let points: Vec<_> = wall.outline().into_iter().map(screen).collect();
+            add_outline(path, &points);
+        }
+    });
+    frame.fill(&body, ACCENT.scale_alpha(0.2));
+    frame.stroke(&body, stroke(ACCENT, 1.5));
+    for guide in tool.guides() {
+        let line = Path::line(screen(guide.start), screen(guide.end));
+        frame.stroke(&line, dashed(SNAP));
+    }
+    if let Some(centre) = tool.centre() {
+        frame.stroke(&Path::circle(screen(centre), 6.0), stroke(SNAP, 2.0));
+    }
+    if let Some((at, shown)) = tool.readout() {
+        let at = screen(at);
+        label(frame, shown.into(), Point::new(at.x, at.y - 22.0), ACCENT);
     }
     if let Some(snap) = tool.snap() {
         draw_snap(frame, snap, screen(snap.point));

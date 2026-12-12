@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use iced::widget::{
-    button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
+    TextInput, button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
 };
 use iced::{Center, Element, Fill, FillPortion};
 use paramaxis_core::{BuiltIn, DataType, Document, ElementId, LocationLine, Value};
@@ -16,6 +16,8 @@ const TEXT_SIZE: f32 = 12.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Field {
+    /// How far the Offset tool moves a wall.
+    Distance,
     Offset,
     Height,
     BaseOffset,
@@ -52,10 +54,9 @@ pub fn update(settings: &mut WallSettings, texts: &mut Texts, message: Message) 
         Message::Structural(on) => settings.structural = on,
         Message::Submitted => texts.clear(),
         Message::Typed(field, typed) => {
-            if let Some(Value::Length(v)) = properties::parse(DataType::Length, &typed)
-                && v.is_finite()
-            {
+            if let Some(v) = length_of(&typed) {
                 match field {
+                    Field::Distance => {}
                     Field::Offset => settings.offset = v,
                     Field::Height if v > 0.0 => settings.unconnected_height = v,
                     Field::Height => {}
@@ -68,18 +69,20 @@ pub fn update(settings: &mut WallSettings, texts: &mut Texts, message: Message) 
     }
 }
 
-fn length<'a>(settings: &WallSettings, texts: &Texts, field: Field) -> Element<'a, Message> {
-    let value = match field {
-        Field::Offset => settings.offset,
-        Field::Height => settings.unconnected_height,
-        Field::BaseOffset => settings.base_offset,
-        Field::TopOffset => settings.top_offset,
-    };
-    let shown = texts.get(&field).cloned();
-    let valid = shown
-        .as_ref()
-        .is_none_or(|t| properties::parse(DataType::Length, t).is_some());
-    let shown = shown.unwrap_or_else(|| properties::number(value, " mm"));
+pub fn length_of(typed: &str) -> Option<f64> {
+    match properties::parse(DataType::Length, typed) {
+        Some(Value::Length(v)) if v.is_finite() => Some(v),
+        _ => None,
+    }
+}
+
+/// A field for a length, outlined in red while what is typed makes no sense.
+pub fn length<'a, M: Clone + 'a>(field: Field, value: f64, texts: &Texts) -> TextInput<'a, M> {
+    let typed = texts.get(&field);
+    let valid = typed.is_none_or(|t| length_of(t).is_some());
+    let shown = typed
+        .cloned()
+        .unwrap_or_else(|| properties::number(value, " mm"));
     text_input("", &shown)
         .id(format!("{field:?}"))
         .size(TEXT_SIZE)
@@ -91,6 +94,16 @@ fn length<'a>(settings: &WallSettings, texts: &Texts, field: Field) -> Element<'
             }
             style
         })
+}
+
+fn setting<'a>(settings: &WallSettings, texts: &Texts, field: Field) -> Element<'a, Message> {
+    let value = match field {
+        Field::Offset | Field::Distance => settings.offset,
+        Field::Height => settings.unconnected_height,
+        Field::BaseOffset => settings.base_offset,
+        Field::TopOffset => settings.top_offset,
+    };
+    length(field, value, texts)
         .on_input(move |typed| Message::Typed(field, typed))
         .on_submit(Message::Submitted)
         .into()
@@ -128,7 +141,7 @@ pub fn strip<'a>(
             .text_size(TEXT_SIZE)
             .on_toggle(Message::Chain),
         label("Offset"),
-        container(length(settings, texts, Field::Offset)).width(80),
+        container(setting(settings, texts, Field::Offset)).width(80),
         pick_list(directions, Some(direction(settings.direction)), |name| {
             Message::Direction(if name == "Depth" {
                 Direction::Depth
@@ -145,7 +158,7 @@ pub fn strip<'a>(
     .spacing(8)
     .align_y(Center);
     if settings.to_level.is_none() {
-        strip = strip.push(container(length(settings, texts, Field::Height)).width(90));
+        strip = strip.push(container(setting(settings, texts, Field::Height)).width(90));
     }
     strip.into()
 }
@@ -190,7 +203,7 @@ pub fn palette<'a>(
         ),
         field(
             BuiltIn::BaseOffset,
-            length(settings, texts, Field::BaseOffset)
+            setting(settings, texts, Field::BaseOffset)
         ),
     ]
     .spacing(4)
@@ -198,7 +211,7 @@ pub fn palette<'a>(
     if settings.to_level.is_some() {
         rows = rows.push(field(
             BuiltIn::TopOffset,
-            length(settings, texts, Field::TopOffset),
+            setting(settings, texts, Field::TopOffset),
         ));
     }
     rows = rows

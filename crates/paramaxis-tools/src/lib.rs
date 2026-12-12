@@ -4,10 +4,12 @@
 //! whatever the tool reports. All lengths are in millimetres.
 
 mod geometry;
+mod modify;
 mod plan;
 mod snap;
 mod wall_tool;
 
-pub use plan::{CUT_HEIGHT, PlanWall, pick, walls_on};
+pub use modify::{ModifySettings, ModifyTool, Op, Outcome};
+pub use plan::{CUT_HEIGHT, PlanWall, pick, walls_in, walls_on};
 pub use snap::{Snap, SnapKind, SnapOverride, length_increment};
 pub use wall_tool::{Clicked, Direction, Pointer, Shape, WallSettings, WallTool};

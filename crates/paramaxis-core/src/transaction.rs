@@ -85,13 +85,13 @@ impl<'a> Transaction<'a> {
 
     // ---- Recording ----
 
-    fn write(&mut self, id: ElementId, record: Option<Record>) {
+    pub(crate) fn write(&mut self, id: ElementId, record: Option<Record>) {
         let current = self.doc.records.get(&id).cloned();
         self.before.entry(id).or_insert(current);
         self.doc.restore(id, record.map(Arc::new));
     }
 
-    fn add(&mut self, record: Record) -> ElementId {
+    pub(crate) fn add(&mut self, record: Record) -> ElementId {
         let id = self.doc.allocate();
         self.write(id, Some(record));
         id

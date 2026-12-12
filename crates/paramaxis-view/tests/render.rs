@@ -73,19 +73,19 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
     let scene = Arc::new(Scene::new(&doc.wall_shapes()));
     let camera = Camera::fit(scene.centre(), scene.radius());
     let mut renderer = Renderer::new(&device, FORMAT);
-    let mut image = |selected| {
+    let mut image = |selected: &[ElementId]| {
         let frame = Frame {
             scene: scene.clone(),
             camera,
-            selected,
+            selected: Arc::new(selected.iter().copied().collect()),
             size: SIZE,
         };
         renderer.prepare(&device, &queue, &frame);
         read(&device, &queue, &renderer)
     };
 
-    let plain = image(None);
-    let picked = image(Some(walls[1]));
+    let plain = image(&[]);
+    let picked = image(&[walls[1]]);
     let pixel = |image: &[u8], x: u32, y: u32| -> [u8; 3] {
         let i = ((y * SIZE.0 + x) * 4) as usize;
         [image[i], image[i + 1], image[i + 2]]
@@ -119,6 +119,13 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
         }
     }
     assert!(empty > 20, "only {empty} background samples");
+    let both = image(&walls);
+    let blues = |image: &[u8]| {
+        (0..SIZE.0 * SIZE.1)
+            .filter(|i| blue(pixel(image, i % SIZE.0, i / SIZE.0)))
+            .count()
+    };
+    assert!(blues(&both) > blues(&picked) + 100);
     assert!(agreed > 20, "only {agreed} highlighted samples");
 }
 

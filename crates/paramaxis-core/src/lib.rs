@@ -15,6 +15,7 @@ mod joins;
 mod model;
 mod parameter;
 mod transaction;
+mod transform;
 mod wall;
 
 pub use category::{Category, CategoryKind, Color, ObjectStyle};
@@ -29,6 +30,7 @@ pub use parameter::{
     ParameterSource, SharedGuid, Value,
 };
 pub use transaction::Transaction;
+pub use transform::Transform;
 pub use wall::{
     Layer, LayerFunction, LocationLine, TopConstraint, WallExtent, WallGeometry, WallPlacement,
     WallStructure,

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use glam::Vec2;
@@ -21,7 +22,7 @@ const BACKGROUND: wgpu::Color = wgpu::Color {
 struct Globals {
     view_projection: [[f32; 4]; 4],
     eye: [f32; 3],
-    selected: u32,
+    padding: u32,
 }
 
 /// Everything one image depends on.
@@ -29,7 +30,7 @@ struct Globals {
 pub struct Frame {
     pub scene: Arc<Scene>,
     pub camera: Camera,
-    pub selected: Option<ElementId>,
+    pub selected: Arc<BTreeSet<ElementId>>,
     /// Size in physical pixels.
     pub size: (u32, u32),
 }
@@ -39,12 +40,14 @@ pub struct Frame {
 pub struct Renderer {
     format: wgpu::TextureFormat,
     faces: wgpu::RenderPipeline,
+    selected_faces: wgpu::RenderPipeline,
     edges: wgpu::RenderPipeline,
     copy: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     globals: wgpu::Buffer,
     globals_group: wgpu::BindGroup,
     mesh: Option<Mesh>,
+    highlight: Option<Highlight>,
     target: Option<Target>,
     drawn: Option<Globals>,
 }
@@ -54,6 +57,12 @@ struct Mesh {
     vertices: wgpu::Buffer,
     triangles: wgpu::Buffer,
     lines: wgpu::Buffer,
+}
+
+struct Highlight {
+    selected: Arc<BTreeSet<ElementId>>,
+    triangles: wgpu::Buffer,
+    count: u32,
 }
 
 struct Target {
@@ -70,7 +79,7 @@ impl Renderer {
         let mesh_layout = [wgpu::VertexBufferLayout {
             array_stride: size_of::<Vertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32],
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
         }];
         // Shared by both scene pipelines, so one bind group serves them.
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -109,7 +118,8 @@ impl Renderer {
                 depth_stencil: scene_pass.then(|| wgpu::DepthStencilState {
                     format: DEPTH,
                     depth_write_enabled: true,
-                    depth_compare: wgpu::CompareFunction::Greater,
+                    // Equal too, so that highlights can go over the faces they match.
+                    depth_compare: wgpu::CompareFunction::GreaterEqual,
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
@@ -129,6 +139,7 @@ impl Renderer {
         };
         use wgpu::PrimitiveTopology as Topology;
         let faces = pipeline("vertex", "face", Topology::TriangleList);
+        let selected_faces = pipeline("vertex", "selected_face", Topology::TriangleList);
         let edges = pipeline("edge_vertex", "edge", Topology::LineList);
         let copy = pipeline("copy_vertex", "copy", Topology::TriangleStrip);
 
@@ -149,6 +160,7 @@ impl Renderer {
         Self {
             format,
             faces,
+            selected_faces,
             edges,
             copy,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
@@ -159,6 +171,7 @@ impl Renderer {
             globals,
             globals_group,
             mesh: None,
+            highlight: None,
             target: None,
             drawn: None,
         }
@@ -175,6 +188,21 @@ impl Renderer {
         let uploaded = self.mesh.as_ref().map(|m| &m.scene);
         if uploaded.is_none_or(|scene| !Arc::ptr_eq(scene, &frame.scene)) {
             self.mesh = Some(Mesh::new(device, frame.scene.clone()));
+            self.highlight = None;
+            self.drawn = None;
+        }
+        let highlighted = self.highlight.as_ref().map(|h| &h.selected);
+        if highlighted.is_none_or(|selected| **selected != *frame.selected) {
+            let triangles = frame.scene.triangles_of(&frame.selected);
+            self.highlight = Some(Highlight {
+                selected: frame.selected.clone(),
+                count: triangles.len() as u32,
+                triangles: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("highlight"),
+                    contents: bytemuck::cast_slice(&triangles),
+                    usage: wgpu::BufferUsages::INDEX,
+                }),
+            });
             self.drawn = None;
         }
 
@@ -185,11 +213,7 @@ impl Renderer {
                 .view_projection(view.x / view.y)
                 .to_cols_array_2d(),
             eye: frame.camera.eye().to_array(),
-            // u32::MAX matches no element.
-            selected: match frame.selected.map(|id| frame.scene.marker(id)) {
-                None | Some(0) => u32::MAX,
-                Some(marker) => marker,
-            },
+            padding: 0,
         };
         if self.drawn != Some(globals) {
             queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
@@ -228,13 +252,18 @@ impl Renderer {
             if !mesh.scene.is_empty() {
                 pass.set_bind_group(0, &self.globals_group, &[]);
                 pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                for (pipeline, indices, count) in [
-                    (&self.faces, &mesh.triangles, mesh.scene.triangles.len()),
-                    (&self.edges, &mesh.lines, mesh.scene.lines.len()),
-                ] {
+                let count = |indices: &[u32]| indices.len() as u32;
+                let mut passes = vec![
+                    (&self.faces, &mesh.triangles, count(&mesh.scene.triangles)),
+                    (&self.edges, &mesh.lines, count(&mesh.scene.lines)),
+                ];
+                if let Some(h) = self.highlight.as_ref().filter(|h| h.count > 0) {
+                    passes.insert(1, (&self.selected_faces, &h.triangles, h.count));
+                }
+                for (pipeline, indices, count) in passes {
                     pass.set_pipeline(pipeline);
                     pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..count as u32, 0, 0..1);
+                    pass.draw_indexed(0..count, 0, 0..1);
                 }
             }
         }

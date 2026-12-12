@@ -86,3 +86,37 @@ pub fn pick(walls: &[PlanWall], at: Point2, tolerance: f64) -> Option<ElementId>
         })
         .map(|(_, wall)| wall.id)
 }
+
+/// Walls caught by a box: entirely inside it, or also `crossing` its edge.
+pub fn walls_in(walls: &[PlanWall], a: Point2, b: Point2, crossing: bool) -> Vec<ElementId> {
+    let (low, high) = (vec(a).min(vec(b)), vec(a).max(vec(b)));
+    let inside = |p: DVec2| p.cmpge(low).all() && p.cmple(high).all();
+    let caught = walls.iter().filter(|wall| {
+        if !crossing {
+            return wall.outline.iter().all(|p| inside(vec(*p)));
+        }
+        wall.edges()
+            .any(|e| meets_box(vec(e.start), vec(e.end), low, high))
+            || wall.contains((low + high) / 2.0)
+    });
+    caught.map(|w| w.id).collect()
+}
+
+/// Whether a segment passes through a box, by clipping it to each side in turn.
+fn meets_box(start: DVec2, end: DVec2, low: DVec2, high: DVec2) -> bool {
+    let side = end - start;
+    let (mut near, mut far) = (0.0f64, 1.0f64);
+    for axis in 0..2 {
+        if side[axis] == 0.0 {
+            if start[axis] < low[axis] || start[axis] > high[axis] {
+                return false;
+            }
+            continue;
+        }
+        let a = (low[axis] - start[axis]) / side[axis];
+        let b = (high[axis] - start[axis]) / side[axis];
+        near = near.max(a.min(b));
+        far = far.min(a.max(b));
+    }
+    near <= far
+}

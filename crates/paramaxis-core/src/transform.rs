@@ -1,0 +1,267 @@
+//! Moving, copying and splitting elements in plan.
+
+use std::collections::BTreeSet;
+
+use crate::document::wrong_kind;
+use crate::model::{Record, Shape};
+use crate::transaction::{Transaction, check_points};
+use crate::{BuiltIn, ElementId, Error, FamilyKind, Line2, Point2, Result};
+
+/// A rigid change of position in plan, possibly mirrored.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Transform {
+    /// Images of the x and y unit vectors.
+    x: (f64, f64),
+    y: (f64, f64),
+    shift: (f64, f64),
+}
+
+impl Transform {
+    pub const fn translation(dx: f64, dy: f64) -> Self {
+        Self {
+            x: (1.0, 0.0),
+            y: (0.0, 1.0),
+            shift: (dx, dy),
+        }
+    }
+
+    /// Anticlockwise by `radians`.
+    pub fn rotation(centre: Point2, radians: f64) -> Self {
+        // Quarter turns are exact, so that square buildings stay square.
+        let quarters = radians / std::f64::consts::FRAC_PI_2;
+        let (sin, cos) = if (quarters - quarters.round()).abs() < 1e-12 {
+            match quarters.round().rem_euclid(4.0) as u8 {
+                0 => (0.0, 1.0),
+                1 => (1.0, 0.0),
+                2 => (0.0, -1.0),
+                _ => (-1.0, 0.0),
+            }
+        } else {
+            radians.sin_cos()
+        };
+        Self::about(centre, (cos, sin), (-sin, cos))
+    }
+
+    /// Reflection in a line, which must have some length.
+    pub fn mirror(axis: Line2) -> Result<Self> {
+        let (dx, dy) = (axis.end.x - axis.start.x, axis.end.y - axis.start.y);
+        let square = dx * dx + dy * dy;
+        if !(square.is_finite() && square > 0.0) {
+            return Err(Error::InvalidValue("the mirror axis has no length".into()));
+        }
+        let cos = (dx * dx - dy * dy) / square;
+        let sin = 2.0 * dx * dy / square;
+        Ok(Self::about(axis.start, (cos, sin), (sin, -cos)))
+    }
+
+    /// Leaves `fixed` where it is.
+    fn about(fixed: Point2, x: (f64, f64), y: (f64, f64)) -> Self {
+        Self {
+            x,
+            y,
+            shift: (
+                fixed.x - x.0 * fixed.x - y.0 * fixed.y,
+                fixed.y - x.1 * fixed.x - y.1 * fixed.y,
+            ),
+        }
+    }
+
+    pub fn apply(&self, p: Point2) -> Point2 {
+        Point2::new(
+            self.x.0 * p.x + self.y.0 * p.y + self.shift.0,
+            self.x.1 * p.x + self.y.1 * p.y + self.shift.1,
+        )
+    }
+
+    fn apply_line(&self, line: Line2) -> Line2 {
+        Line2::new(self.apply(line.start), self.apply(line.end))
+    }
+
+    fn is_mirrored(&self) -> bool {
+        self.x.0 * self.y.1 - self.x.1 * self.y.0 < 0.0
+    }
+}
+
+/// Where two endless lines cross, unless nearly parallel.
+fn crossing(a: Line2, b: Line2) -> Option<Point2> {
+    let (ax, ay) = (a.end.x - a.start.x, a.end.y - a.start.y);
+    let (bx, by) = (b.end.x - b.start.x, b.end.y - b.start.y);
+    let cross = ax * by - ay * bx;
+    if cross.abs() < 1e-6 * a.length() * b.length() {
+        return None;
+    }
+    let along = ((b.start.x - a.start.x) * by - (b.start.y - a.start.y) * bx) / cross;
+    Some(Point2::new(a.start.x + ax * along, a.start.y + ay * along))
+}
+
+fn near(a: Point2, b: Point2) -> bool {
+    Line2::new(a, b).length() <= 1.0
+}
+
+/// Distance of a point from a segment.
+fn gap(line: Line2, p: Point2) -> f64 {
+    let (dx, dy) = (line.end.x - line.start.x, line.end.y - line.start.y);
+    let along = ((p.x - line.start.x) * dx + (p.y - line.start.y) * dy) / (dx * dx + dy * dy);
+    let along = along.clamp(0.0, 1.0);
+    let foot = Point2::new(line.start.x + dx * along, line.start.y + dy * along);
+    Line2::new(foot, p).length()
+}
+
+fn ends(line: Line2) -> [Point2; 2] {
+    [line.start, line.end]
+}
+
+fn with_end(line: Line2, end: usize, to: Point2) -> Line2 {
+    if end == 0 {
+        Line2::new(to, line.end)
+    } else {
+        Line2::new(line.start, to)
+    }
+}
+
+impl Transaction<'_> {
+    fn transformed(&self, id: ElementId, transform: &Transform) -> Result<Record> {
+        let mut instance = self.instance(id)?.clone();
+        match &mut instance.shape {
+            Shape::Wall(wall) => {
+                wall.line = transform.apply_line(wall.line);
+                wall.flipped ^= transform.is_mirrored();
+                check_points(&ends(wall.line))?;
+            }
+            Shape::Component(c) => {
+                c.position = transform.apply(c.position);
+                check_points(&[c.position])?;
+            }
+            Shape::Level(_) => return Err(wrong_kind(id, "element that can move in plan")),
+        }
+        Ok(Record::Instance(instance))
+    }
+
+    /// Moves elements, without regard to what they were joined to.
+    pub fn transform(&mut self, ids: &BTreeSet<ElementId>, transform: &Transform) -> Result<()> {
+        let records = ids.iter().map(|id| self.transformed(*id, transform));
+        let records = records.collect::<Result<Vec<_>>>()?;
+        for (id, record) in ids.iter().zip(records) {
+            self.write(*id, Some(record));
+        }
+        Ok(())
+    }
+
+    /// Places copies of elements. Copies keep every value except their mark,
+    /// which is meant to identify one element.
+    pub fn copy(
+        &mut self,
+        ids: &BTreeSet<ElementId>,
+        transform: &Transform,
+    ) -> Result<Vec<ElementId>> {
+        let mut records = vec![];
+        for id in ids {
+            let mut record = self.transformed(*id, transform)?;
+            if self.family_kind(self.family_of(*id)?)? == FamilyKind::InPlace {
+                return Err(Error::Locked("an in-place family's single instance".into()));
+            }
+            if let Record::Instance(instance) = &mut record {
+                instance.values.remove(&BuiltIn::Mark.into());
+            }
+            records.push(record);
+        }
+        Ok(records.into_iter().map(|r| self.add(r)).collect())
+    }
+
+    /// Moves elements, with the walls joined to them following.
+    ///
+    /// Neighbours stay on their own lines and grow or shrink to the new
+    /// corner. Where that is impossible the join is simply left behind.
+    pub fn move_joined(&mut self, ids: &BTreeSet<ElementId>, dx: f64, dy: f64) -> Result<()> {
+        let walls: Vec<(ElementId, Line2)> = self
+            .instances()
+            .filter_map(|(id, i)| match &i.shape {
+                Shape::Wall(wall) => Some((id, wall.line)),
+                _ => None,
+            })
+            .collect();
+        let transform = Transform::translation(dx, dy);
+        self.transform(ids, &transform)?;
+
+        let still: Vec<_> = walls.iter().filter(|(id, _)| !ids.contains(id)).collect();
+        for (id, old) in walls.iter().filter(|(id, _)| ids.contains(id)) {
+            let moved = transform.apply_line(*old);
+            let across = |line: Line2| {
+                let (x, y) = (line.end.x - line.start.x, line.end.y - line.start.y);
+                (x * dy - y * dx).abs() / line.length()
+            };
+            let mut line = moved;
+            for (end, at) in ends(*old).into_iter().enumerate() {
+                // Another moving wall at this corner carries it along unchanged.
+                let shared = walls.iter().any(|(other, l)| {
+                    other != id && ids.contains(other) && ends(*l).iter().any(|e| near(*e, at))
+                });
+                if shared || across(*old) < 1e-6 {
+                    continue;
+                }
+                let mates: Vec<_> = still
+                    .iter()
+                    .flat_map(|(mate, l)| ends(*l).map(|e| (*mate, *l, e)))
+                    .enumerate()
+                    .filter(|(_, (_, _, e))| near(*e, at))
+                    .map(|(i, (mate, l, _))| (mate, l, i % 2))
+                    .collect();
+                if let Some((_, first, _)) = mates.first() {
+                    let corner = crossing(moved, *first);
+                    let straight = mates.iter().all(|(_, l, _)| crossing(*l, *first).is_none());
+                    if let Some(corner) = corner.filter(|_| straight) {
+                        line = with_end(line, end, corner);
+                        for (mate, _, mate_end) in &mates {
+                            self.move_wall_end(*mate, *mate_end, corner)?;
+                        }
+                    }
+                } else if let Some((_, host)) = still.iter().find(|(_, l)| gap(*l, at) <= 1.0) {
+                    // It ran into the side of a wall that is staying put.
+                    let meet = crossing(moved, *host).filter(|p| gap(*host, *p) <= 1.0);
+                    line = meet.map_or(line, |p| with_end(line, end, p));
+                }
+            }
+            if line != moved {
+                self.set_wall_line(*id, line)?;
+            }
+            // Walls that ran into the side of this one.
+            for (mate, l) in &still {
+                for (end, at) in ends(*l).into_iter().enumerate() {
+                    let at_corner = ends(*old).iter().any(|e| near(*e, at));
+                    if !at_corner
+                        && gap(*old, at) <= 1.0
+                        && let Some(meet) = crossing(*l, line).filter(|p| gap(line, *p) <= 1.0)
+                    {
+                        self.move_wall_end(*mate, end, meet)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn move_wall_end(&mut self, wall: ElementId, end: usize, to: Point2) -> Result<()> {
+        let line = self.wall(wall)?.line;
+        self.set_wall_line(wall, with_end(line, end, to))
+    }
+
+    /// Cuts a wall in two at the point of its location line nearest to `at`.
+    /// The original keeps its start. Returns the new wall, which has the rest.
+    pub fn split_wall(&mut self, wall: ElementId, at: Point2) -> Result<ElementId> {
+        let line = self.wall(wall)?.line;
+        check_points(&[at])?;
+        let (dx, dy) = (line.end.x - line.start.x, line.end.y - line.start.y);
+        let along = ((at.x - line.start.x) * dx + (at.y - line.start.y) * dy) / (dx * dx + dy * dy);
+        let at = Point2::new(line.start.x + dx * along, line.start.y + dy * along);
+        if !(0.0..=1.0).contains(&along) || near(at, line.start) || near(at, line.end) {
+            return Err(Error::InvalidValue(
+                "a wall can only be split between its ends".into(),
+            ));
+        }
+        let here = Transform::translation(0.0, 0.0);
+        let rest = self.copy(&BTreeSet::from([wall]), &here)?[0];
+        self.set_wall_line(rest, Line2::new(at, line.end))?;
+        self.set_wall_line(wall, Line2::new(line.start, at))?;
+        Ok(rest)
+    }
+}

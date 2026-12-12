@@ -115,7 +115,7 @@ fn act(phase: usize, step: usize, app: &mut App) -> Task<Message> {
         }
         3 => return app.schedule.scroll_to(app.schedule.max_offset() * progress),
         4 => {
-            app.run(Command::Modify);
+            app.run(Command::Select);
             let wall = app.schedule.walls[5000.min(app.schedule.walls.len() - 1)];
             app.select(Some(wall));
             app.change("Change Base Offset", |t| {

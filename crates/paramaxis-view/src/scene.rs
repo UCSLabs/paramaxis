@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use glam::{DVec3, Vec3};
@@ -13,8 +13,6 @@ const MM_PER_M: f64 = 1000.0;
 pub(crate) struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
-    /// Position in [`Scene::elements`] plus one, so zero means nothing.
-    pub element: u32,
 }
 
 /// Triangles and edges of a model, ready for the GPU, plus what picking needs.
@@ -90,7 +88,6 @@ impl Scene {
         self.vertices.push(Vertex {
             position: position.to_array(),
             normal: normal.to_array(),
-            element: self.elements.len() as u32 + 1,
         });
         self.vertices.len() as u32 - 1
     }
@@ -176,9 +173,13 @@ impl Scene {
         self.radius
     }
 
-    pub(crate) fn marker(&self, id: ElementId) -> u32 {
-        let found = self.elements.iter().position(|e| e.id == id);
-        found.map_or(0, |i| i as u32 + 1)
+    /// Triangles of some of the elements.
+    pub(crate) fn triangles_of(&self, ids: &BTreeSet<ElementId>) -> Vec<u32> {
+        let chosen = self.elements.iter().filter(|e| ids.contains(&e.id));
+        chosen
+            .flat_map(|e| &self.triangles[e.triangles.clone()])
+            .copied()
+            .collect()
     }
 
     /// The nearest element the ray hits.

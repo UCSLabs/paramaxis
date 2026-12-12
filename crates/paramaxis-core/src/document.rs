@@ -477,20 +477,18 @@ impl Document {
 
     /// Every parameter on a type or instance, built-in ones first.
     pub fn parameters(&self, target: ElementId) -> Result<Vec<Parameter>> {
-        let built_in = self
-            .built_ins_on(target)?
-            .iter()
-            .map(|&b| ParameterId::BuiltIn(b));
-        let mut user = vec![];
+        self.common_parameters(&BTreeSet::from([target]), None)
+    }
+
+    fn parameter_ids(&self, target: ElementId) -> Result<Vec<ParameterId>> {
+        let built_in = self.built_ins_on(target)?.iter();
+        let mut ids: Vec<_> = built_in.map(|&b| ParameterId::BuiltIn(b)).collect();
         for (id, p) in self.user_parameters() {
             if self.applies_to(p, target)? {
-                user.push(ParameterId::User(id));
+                ids.push(ParameterId::User(id));
             }
         }
-        built_in
-            .chain(user)
-            .map(|id| self.parameter(target, id))
-            .collect()
+        Ok(ids)
     }
 
     /// One parameter of a type or instance.
@@ -499,7 +497,57 @@ impl Document {
         target: ElementId,
         parameter: impl Into<ParameterId>,
     ) -> Result<Parameter> {
-        let id = parameter.into();
+        self.parameter_with(target, parameter.into(), &|wall| self.wall_shape(wall))
+    }
+
+    /// Parameters that all the targets have, in the order of the first one's.
+    ///
+    /// A value is `None` where they differ, and one that is read-only on any
+    /// of them is read-only here. `shapes` saves joining the walls again if
+    /// the caller has up-to-date [`wall_shapes`](Self::wall_shapes).
+    pub fn common_parameters(
+        &self,
+        targets: &BTreeSet<ElementId>,
+        shapes: Option<&BTreeMap<ElementId, crate::WallShape>>,
+    ) -> Result<Vec<Parameter>> {
+        let Some(first) = targets.first() else {
+            return Ok(vec![]);
+        };
+        // Working out every join at once is quicker past a few walls.
+        let joined = (shapes.is_none() && targets.len() > 4).then(|| self.wall_shapes());
+        let shape = |wall| match shapes.or(joined.as_ref()) {
+            Some(shapes) => shapes.get(&wall).cloned().ok_or(Error::NotFound(wall)),
+            None => self.wall_shape(wall),
+        };
+        let mut common = vec![];
+        for id in self.parameter_ids(*first)? {
+            common.push(self.parameter_with(*first, id, &shape)?);
+        }
+        for &target in targets.iter().skip(1) {
+            let mut kept = Vec::with_capacity(common.len());
+            for mut shared in common {
+                let own = match self.parameter_with(target, shared.id, &shape) {
+                    Ok(own) => own,
+                    Err(Error::NotApplicable { .. }) => continue,
+                    Err(error) => return Err(error),
+                };
+                if own.value != shared.value {
+                    shared.value = None;
+                }
+                shared.read_only |= own.read_only;
+                kept.push(shared);
+            }
+            common = kept;
+        }
+        Ok(common)
+    }
+
+    fn parameter_with(
+        &self,
+        target: ElementId,
+        id: ParameterId,
+        shape: &dyn Fn(ElementId) -> Result<crate::WallShape>,
+    ) -> Result<Parameter> {
         match id {
             ParameterId::BuiltIn(b) => {
                 if !self.built_ins_on(target)?.contains(&b) {
@@ -512,7 +560,7 @@ impl Document {
                     group: b.group(),
                     scope: b.scope(),
                     source: ParameterSource::BuiltIn,
-                    value: Some(self.built_in_value(target, b)?),
+                    value: Some(self.built_in_value(target, b, shape)?),
                     read_only: self.is_read_only(target, b)?,
                 })
             }
@@ -667,7 +715,12 @@ impl Document {
     }
 
     /// `parameter` must be one that [`Self::built_ins_on`] lists for `target`.
-    fn built_in_value(&self, target: ElementId, parameter: BuiltIn) -> Result<Value> {
+    fn built_in_value(
+        &self,
+        target: ElementId,
+        parameter: BuiltIn,
+        shape: &dyn Fn(ElementId) -> Result<crate::WallShape>,
+    ) -> Result<Value> {
         use BuiltIn as B;
         Ok(match parameter {
             B::Mark | B::Comments => text_value(&self.instance(target)?.values, parameter),
@@ -702,8 +755,8 @@ impl Document {
             }),
             B::UnconnectedHeight => Value::Length(self.wall_height(self.wall(target)?)?),
             B::Length => Value::Length(self.wall_geometry(target)?.length()),
-            B::Area => Value::Area(self.wall_shape(target)?.area()),
-            B::Volume => Value::Volume(self.wall_shape(target)?.volume()),
+            B::Area => Value::Area(shape(target)?.area()),
+            B::Volume => Value::Volume(shape(target)?.volume()),
         })
     }
 

@@ -1,0 +1,693 @@
+//! Tools that change walls already drawn.
+//!
+//! Each works out an [`Action`] from the pointer. The preview carries it out
+//! and rolls it back, and a click carries out the same one for good.
+
+use std::collections::BTreeSet;
+
+use glam::DVec2;
+use paramaxis_core::{
+    Document, ElementId, Error, Line2, Point2, Result, Transaction, Transform, WallShape,
+};
+
+use crate::geometry::{crossing, direction, nearest_on, offset_left, point, vec};
+use crate::plan::{PlanWall, pick};
+use crate::snap::{Request, Snap, SnapKind, SnapOverride, snap};
+use crate::wall_tool::{Pointer, parse_length};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Op {
+    Move,
+    Copy,
+    Rotate,
+    MirrorPick,
+    MirrorDraw,
+    Offset,
+    Align,
+    TrimCorner,
+    TrimSingle,
+    TrimMultiple,
+    Split,
+}
+
+impl Op {
+    pub const ALL: [Self; 11] = [
+        Self::Move,
+        Self::Copy,
+        Self::Rotate,
+        Self::MirrorPick,
+        Self::MirrorDraw,
+        Self::Offset,
+        Self::Align,
+        Self::TrimCorner,
+        Self::TrimSingle,
+        Self::TrimMultiple,
+        Self::Split,
+    ];
+
+    /// Also the name of the undo step.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Move => "Move",
+            Self::Copy => "Copy",
+            Self::Rotate => "Rotate",
+            Self::MirrorPick => "Mirror - Pick Axis",
+            Self::MirrorDraw => "Mirror - Draw Axis",
+            Self::Offset => "Offset",
+            Self::Align => "Align",
+            Self::TrimCorner => "Trim/Extend to Corner",
+            Self::TrimSingle => "Trim/Extend Single",
+            Self::TrimMultiple => "Trim/Extend Multiple",
+            Self::Split => "Split Element",
+        }
+    }
+
+    /// Whether it acts on the selection rather than on what is clicked.
+    pub fn needs_selection(self) -> bool {
+        matches!(
+            self,
+            Self::Move | Self::Copy | Self::Rotate | Self::MirrorPick | Self::MirrorDraw
+        )
+    }
+
+    /// Whether the user can ask for the original to be kept.
+    pub fn can_copy(self) -> bool {
+        matches!(
+            self,
+            Self::Rotate | Self::MirrorPick | Self::MirrorDraw | Self::Offset
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModifySettings {
+    /// Keep the original, for the tools that [can](Op::can_copy).
+    pub copy: bool,
+    /// Move only horizontally or vertically.
+    pub constrain: bool,
+    /// Leave joined walls where they are.
+    pub disjoin: bool,
+    /// Keep placing copies.
+    pub multiple: bool,
+    /// How far Offset moves a wall.
+    pub distance: f64,
+}
+
+impl ModifySettings {
+    pub fn new(op: Op) -> Self {
+        Self {
+            copy: op != Op::Rotate,
+            constrain: false,
+            disjoin: false,
+            multiple: false,
+            distance: 1000.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Action {
+    /// Moves the selection, with or without its neighbours.
+    Move(DVec2),
+    Place {
+        transform: Transform,
+        copy: bool,
+    },
+    Offset {
+        wall: ElementId,
+        by: DVec2,
+        copy: bool,
+    },
+    Align {
+        wall: ElementId,
+        by: DVec2,
+    },
+    Trim(Vec<(ElementId, Line2)>),
+    Split(ElementId, Point2),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    Nothing,
+    /// A point or an element was picked, and the tool wants another.
+    Picked,
+    Changed {
+        /// The elements to leave selected, if the selection should change.
+        select: Option<Vec<ElementId>>,
+        /// Whether the tool has finished, rather than being ready to go again.
+        finished: bool,
+    },
+}
+
+#[derive(Debug)]
+pub struct ModifyTool {
+    pub op: Op,
+    pub settings: ModifySettings,
+    /// First point of a move, a ray or an axis.
+    from: Option<Point2>,
+    /// Centre of rotation, if the user has placed one.
+    centre: Option<Point2>,
+    placing_centre: bool,
+    /// The wall picked first, and where.
+    picked: Option<(ElementId, Point2)>,
+    /// The line picked first, for Align.
+    reference: Option<Line2>,
+    snap: Option<Snap>,
+    override_next: Option<SnapOverride>,
+    typed: String,
+    action: Option<Action>,
+    preview: Vec<WallShape>,
+    guides: Vec<Line2>,
+    readout: Option<(Point2, String)>,
+}
+
+impl ModifyTool {
+    pub fn new(op: Op) -> Self {
+        Self {
+            op,
+            settings: ModifySettings::new(op),
+            from: None,
+            centre: None,
+            placing_centre: false,
+            picked: None,
+            reference: None,
+            snap: None,
+            override_next: None,
+            typed: String::new(),
+            action: None,
+            preview: vec![],
+            guides: vec![],
+            readout: None,
+        }
+    }
+
+    // ---- What to show ----
+
+    pub fn prompt(&self) -> &'static str {
+        let started = self.from.is_some();
+        match self.op {
+            Op::Move | Op::Copy if !started => "Click a point to move from.",
+            Op::Move | Op::Copy => "Click the new position, or type a distance and press Enter.",
+            Op::Rotate if self.placing_centre => "Click the new centre of rotation.",
+            Op::Rotate if !started => {
+                "Click a point to turn from, or type an angle and press Enter."
+            }
+            Op::Rotate => "Click where that point should turn to.",
+            Op::MirrorPick => "Click a wall to mirror about.",
+            Op::MirrorDraw if !started => "Click the start of the mirror axis.",
+            Op::MirrorDraw => "Click the end of the mirror axis.",
+            Op::Offset => "Point to one side of a wall and click.",
+            Op::Align if self.reference.is_none() => "Click the line to align to.",
+            Op::Align => "Click the line to move into place.",
+            Op::TrimCorner if self.picked.is_none() => "Click the part of the first wall to keep.",
+            Op::TrimCorner => "Click the part of the second wall to keep.",
+            Op::TrimSingle | Op::TrimMultiple if self.picked.is_none() => {
+                "Click the wall to trim or extend to."
+            }
+            Op::TrimSingle | Op::TrimMultiple => "Click the part of a wall to keep.",
+            Op::Split => "Click where to split a wall.",
+        }
+    }
+
+    pub fn snap(&self) -> Option<Snap> {
+        self.snap
+    }
+
+    pub fn preview(&self) -> &[WallShape] {
+        &self.preview
+    }
+
+    /// Construction lines to draw, such as the mirror axis.
+    pub fn guides(&self) -> &[Line2] {
+        &self.guides
+    }
+
+    /// A distance or angle to show, and where.
+    pub fn readout(&self) -> Option<(Point2, &str)> {
+        self.readout.as_ref().map(|(p, text)| (*p, text.as_str()))
+    }
+
+    /// Centre of rotation, once known.
+    pub fn centre(&self) -> Option<Point2> {
+        self.centre
+    }
+
+    // ---- Input ----
+
+    /// Asks for the next click to set the centre of rotation.
+    pub fn place_centre(&mut self) {
+        self.placing_centre = true;
+        self.from = None;
+    }
+
+    pub fn override_snap(&mut self, mode: SnapOverride) {
+        self.override_next = Some(mode);
+    }
+
+    /// Updates the snap and preview. The document comes back unchanged.
+    pub fn pointer(
+        &mut self,
+        doc: &mut Document,
+        walls: &[PlanWall],
+        selection: &BTreeSet<ElementId>,
+        pointer: Pointer,
+    ) {
+        if self.op == Op::Rotate && self.centre.is_none() {
+            self.centre = middle(doc, selection);
+        }
+        let moving = matches!(self.op, Op::Move | Op::Copy);
+        let snapped = snap(
+            walls,
+            &Request {
+                at: pointer.at,
+                from: self.from.filter(|_| self.op != Op::Rotate),
+                tolerance: pointer.reach,
+                orthogonal: pointer.orthogonal || (moving && self.settings.constrain),
+                rectangle: false,
+                mode: self.override_next,
+                points: &[],
+            },
+        );
+        // The rest pick whole walls, where a snap marker would mislead.
+        let uses_points = moving
+            || matches!(self.op, Op::Rotate | Op::MirrorDraw)
+            || (self.op == Op::Split && snapped.kind != SnapKind::Nearest);
+        self.snap = uses_points.then_some(snapped);
+        self.guides.clear();
+        self.readout = None;
+        self.action = self.plan(doc, walls, pointer, snapped);
+        self.refresh_preview(doc, selection);
+    }
+
+    fn refresh_preview(&mut self, doc: &mut Document, selection: &BTreeSet<ElementId>) {
+        self.preview.clear();
+        let Some(action) = &self.action else {
+            return;
+        };
+        let mut t = doc.begin("Preview");
+        let Ok(changed) = self.carry_out(&mut t, action, selection) else {
+            return;
+        };
+        // Joining everything at once is quicker than one by one past a few walls.
+        self.preview = if changed.len() > 4 {
+            let mut all = t.wall_shapes();
+            changed.iter().filter_map(|id| all.remove(id)).collect()
+        } else {
+            let shapes = changed.iter().map(|id| t.wall_shape(*id));
+            shapes.filter_map(Result::ok).collect()
+        };
+    }
+
+    pub fn click(
+        &mut self,
+        doc: &mut Document,
+        walls: &[PlanWall],
+        selection: &BTreeSet<ElementId>,
+        pointer: Pointer,
+    ) -> Result<Outcome> {
+        self.pointer(doc, walls, selection, pointer);
+        self.override_next = None;
+        if self.action.is_some() {
+            return self.commit(doc, selection);
+        }
+        let Some(snapped) = self.snap else {
+            return self.pick_first(walls, pointer);
+        };
+        if self.op == Op::Split {
+            return Ok(Outcome::Nothing);
+        }
+        if self.placing_centre {
+            self.placing_centre = false;
+            self.centre = Some(snapped.point);
+        } else if self.from.is_none() {
+            self.from = Some(snapped.point);
+        } else {
+            return Ok(Outcome::Nothing);
+        }
+        Ok(Outcome::Picked)
+    }
+
+    fn pick_first(&mut self, walls: &[PlanWall], pointer: Pointer) -> Result<Outcome> {
+        let trimming = matches!(self.op, Op::TrimCorner | Op::TrimSingle | Op::TrimMultiple);
+        let Some(wall) = under(walls, pointer) else {
+            return Ok(Outcome::Nothing);
+        };
+        match self.op {
+            Op::Align if self.reference.is_none() => {
+                self.reference = Some(line_near(wall, pointer.at));
+                Ok(Outcome::Picked)
+            }
+            Op::Align => invalid("only parallel walls can be aligned"),
+            _ if trimming && self.picked.is_none() => {
+                self.picked = Some((wall.id, pointer.at));
+                Ok(Outcome::Picked)
+            }
+            _ if trimming && self.picked.is_some_and(|(first, _)| first != wall.id) => {
+                invalid("parallel walls have no corner to meet at")
+            }
+            _ => Ok(Outcome::Nothing),
+        }
+    }
+
+    /// Enter: uses the typed distance or angle.
+    pub fn enter(
+        &mut self,
+        doc: &mut Document,
+        selection: &BTreeSet<ElementId>,
+    ) -> Result<Outcome> {
+        if self.typed.is_empty() {
+            return Ok(Outcome::Nothing);
+        }
+        if self.op == Op::Rotate {
+            let typed = std::mem::take(&mut self.typed);
+            let Ok(degrees) = typed.parse::<f64>() else {
+                return invalid(format!("{typed:?} is not an angle"));
+            };
+            let Some(centre) = self.centre.or_else(|| middle(doc, selection)) else {
+                return Ok(Outcome::Nothing);
+            };
+            self.action = Some(self.rotation(centre, degrees));
+        } else if parse_length(&self.typed).is_none() {
+            let typed = std::mem::take(&mut self.typed);
+            return invalid(format!("{typed:?} is not a distance"));
+        }
+        match self.action {
+            Some(_) => self.commit(doc, selection),
+            None => Ok(Outcome::Nothing),
+        }
+    }
+
+    /// Adds to the typed distance or angle. Returns whether it was used.
+    pub fn type_char(&mut self, c: char) -> bool {
+        let used = match self.op {
+            Op::Move | Op::Copy => {
+                self.from.is_some()
+                    && (c.is_ascii_digit() || c == '.' || (c == 'm' && !self.typed.is_empty()))
+            }
+            Op::Rotate => c.is_ascii_digit() || c == '.' || (c == '-' && self.typed.is_empty()),
+            _ => false,
+        };
+        if used {
+            self.typed.push(c);
+        }
+        used
+    }
+
+    pub fn backspace(&mut self) {
+        self.typed.pop();
+    }
+
+    pub fn typed(&self) -> &str {
+        &self.typed
+    }
+
+    /// Forgets what was picked. Returns false if there was nothing, so the
+    /// tool should exit.
+    pub fn escape(&mut self) -> bool {
+        let busy = self.from.is_some()
+            || self.picked.is_some()
+            || self.reference.is_some()
+            || self.placing_centre
+            || !self.typed.is_empty();
+        self.restart();
+        busy
+    }
+
+    /// Starts again with the same settings, as after an undo.
+    pub fn restart(&mut self) {
+        let settings = self.settings.clone();
+        *self = Self {
+            settings,
+            ..Self::new(self.op)
+        };
+    }
+
+    // ---- Working out what to do ----
+
+    fn plan(
+        &mut self,
+        doc: &Document,
+        walls: &[PlanWall],
+        pointer: Pointer,
+        snapped: Snap,
+    ) -> Option<Action> {
+        let target = snapped.point;
+        match self.op {
+            Op::Move | Op::Copy => {
+                let from = self.from?;
+                let mut by = vec(target) - vec(from);
+                if let Some(length) = parse_length(&self.typed) {
+                    by = by.normalize_or_zero() * length;
+                }
+                let to = point(vec(from) + by);
+                self.guides.push(Line2::new(from, to));
+                let shown = if self.typed.is_empty() {
+                    format!("{:.0} mm", by.length())
+                } else {
+                    format!("{}|", self.typed)
+                };
+                self.readout = Some((to, shown));
+                if by.length() < 1e-6 {
+                    return None;
+                }
+                Some(if self.op == Op::Move {
+                    Action::Move(by)
+                } else {
+                    let transform = Transform::translation(by.x, by.y);
+                    Action::Place {
+                        transform,
+                        copy: true,
+                    }
+                })
+            }
+            Op::Rotate => {
+                let centre = self.centre.filter(|_| !self.placing_centre)?;
+                self.guides.push(Line2::new(centre, target));
+                let Some(from) = self.from else {
+                    if !self.typed.is_empty() {
+                        self.readout = Some((centre, format!("{}|", self.typed)));
+                    }
+                    return None;
+                };
+                self.guides.push(Line2::new(centre, from));
+                let angle = |p: Point2| {
+                    let v = vec(p) - vec(centre);
+                    v.y.atan2(v.x).to_degrees()
+                };
+                let mut turn = angle(target) - angle(from);
+                turn = (turn + 180.0).rem_euclid(360.0) - 180.0;
+                if matches!(snapped.kind, SnapKind::Free | SnapKind::Angle) {
+                    turn = turn.round();
+                    let step = (turn / 15.0).round() * 15.0;
+                    if (turn - step).abs() <= 2.5 {
+                        turn = step;
+                    }
+                }
+                self.readout = Some((target, format!("{turn:.1}°").replace(".0°", "°")));
+                (turn != 0.0).then(|| self.rotation(centre, turn))
+            }
+            Op::MirrorPick => {
+                let axis = under(walls, pointer)?.location_line;
+                self.mirror(axis)
+            }
+            Op::MirrorDraw => self.mirror(Line2::new(self.from?, target)),
+            Op::Offset => {
+                let wall = under(
+                    walls,
+                    Pointer {
+                        // Reaches as far as the wall will move, so either side can be shown.
+                        reach: pointer
+                            .reach
+                            .max(self.settings.distance.abs().min(pointer.reach * 5.0)),
+                        ..pointer
+                    },
+                )?;
+                let line = wall.location_line;
+                let across = direction(line).perp();
+                let side = (vec(pointer.at) - vec(line.start)).dot(across).signum();
+                let by = across * side * self.settings.distance;
+                self.guides
+                    .push(offset_left(line, side * self.settings.distance));
+                Some(Action::Offset {
+                    wall: wall.id,
+                    by,
+                    copy: self.settings.copy,
+                })
+            }
+            Op::Align => {
+                let reference = self.reference;
+                self.guides.extend(reference);
+                let wall = under(walls, pointer)?;
+                let line = line_near(wall, pointer.at);
+                self.guides.push(line);
+                let reference = reference?;
+                if crossing(reference, line).is_some() {
+                    return None;
+                }
+                let across = direction(reference).perp();
+                let by = across * (vec(reference.start) - vec(line.start)).dot(across);
+                (by.length() > 1e-6).then_some(Action::Align { wall: wall.id, by })
+            }
+            Op::TrimCorner | Op::TrimSingle | Op::TrimMultiple => {
+                let wall = under(walls, pointer)?;
+                let Some((first, first_at)) = self.picked else {
+                    self.guides.push(wall.location_line);
+                    return None;
+                };
+                let first_line = doc.wall_geometry(first).ok()?.location_line;
+                self.guides.push(first_line);
+                if wall.id == first {
+                    return None;
+                }
+                let meet = crossing(first_line, wall.location_line)?;
+                let mut lines = vec![(wall.id, keep(wall.location_line, pointer.at, meet))];
+                if self.op == Op::TrimCorner {
+                    lines.push((first, keep(first_line, first_at, meet)));
+                }
+                Some(Action::Trim(lines))
+            }
+            Op::Split => {
+                let wall = under(walls, pointer)?;
+                let at = nearest_on(wall.location_line, vec(target));
+                let across = direction(wall.location_line).perp() * 200.0;
+                self.guides
+                    .push(Line2::new(point(at - across), point(at + across)));
+                Some(Action::Split(wall.id, point(at)))
+            }
+        }
+    }
+
+    fn rotation(&self, centre: Point2, degrees: f64) -> Action {
+        Action::Place {
+            transform: Transform::rotation(centre, degrees.to_radians()),
+            copy: self.settings.copy,
+        }
+    }
+
+    fn mirror(&mut self, axis: Line2) -> Option<Action> {
+        self.guides.push(axis);
+        Some(Action::Place {
+            transform: Transform::mirror(axis).ok()?,
+            copy: self.settings.copy,
+        })
+    }
+
+    // ---- Doing it ----
+
+    fn commit(&mut self, doc: &mut Document, selection: &BTreeSet<ElementId>) -> Result<Outcome> {
+        let Some(action) = self.action.take() else {
+            return Ok(Outcome::Nothing);
+        };
+        let name = self.op.name();
+        let changed = doc.transact(name, |t| self.carry_out(t, &action, selection))?;
+        self.typed.clear();
+        self.preview.clear();
+        let finished = match self.op {
+            Op::Copy => !self.settings.multiple,
+            op => op.needs_selection(),
+        };
+        if self.op != Op::TrimMultiple {
+            self.picked = None;
+        }
+        self.reference = None;
+        let copied = matches!(action, Action::Place { copy: true, .. });
+        // Further copies are all taken from the original.
+        let select = (copied && finished).then_some(changed);
+        Ok(Outcome::Changed { select, finished })
+    }
+
+    /// Makes the change. Returns the elements that were changed or created.
+    fn carry_out(
+        &self,
+        t: &mut Transaction<'_>,
+        action: &Action,
+        selection: &BTreeSet<ElementId>,
+    ) -> Result<Vec<ElementId>> {
+        let shift = |by: DVec2| Transform::translation(by.x, by.y);
+        let slide = |t: &mut Transaction<'_>, ids: &BTreeSet<ElementId>, by: DVec2| {
+            if self.settings.disjoin {
+                t.transform(ids, &shift(by))
+            } else {
+                t.move_joined(ids, by.x, by.y)
+            }
+        };
+        let chosen = || selection.iter().copied().collect();
+        match action {
+            Action::Move(by) => {
+                slide(t, selection, *by)?;
+                Ok(chosen())
+            }
+            Action::Place {
+                transform,
+                copy: true,
+            } => t.copy(selection, transform),
+            Action::Place { transform, .. } => {
+                t.transform(selection, transform)?;
+                Ok(chosen())
+            }
+            Action::Offset { wall, by, copy } => {
+                let wall = BTreeSet::from([*wall]);
+                if *copy {
+                    t.copy(&wall, &shift(*by))
+                } else {
+                    slide(t, &wall, *by)?;
+                    Ok(wall.into_iter().collect())
+                }
+            }
+            Action::Align { wall, by } => {
+                slide(t, &BTreeSet::from([*wall]), *by)?;
+                Ok(vec![*wall])
+            }
+            Action::Trim(lines) => {
+                for (wall, line) in lines {
+                    t.set_wall_line(*wall, *line)?;
+                }
+                Ok(lines.iter().map(|(wall, _)| *wall).collect())
+            }
+            Action::Split(wall, at) => {
+                let rest = t.split_wall(*wall, *at)?;
+                Ok(vec![*wall, rest])
+            }
+        }
+    }
+}
+
+fn invalid<T>(why: impl Into<String>) -> Result<T> {
+    Err(Error::InvalidValue(why.into()))
+}
+
+fn under(walls: &[PlanWall], pointer: Pointer) -> Option<&PlanWall> {
+    let id = pick(walls, pointer.at, pointer.reach)?;
+    walls.iter().find(|w| w.id == id)
+}
+
+/// Whichever of a wall's location line and faces is nearest.
+fn line_near(wall: &PlanWall, at: Point2) -> Line2 {
+    let [exterior, interior] = wall.faces;
+    let gap = |line: &Line2| nearest_on(*line, vec(at)).distance(vec(at));
+    [wall.location_line, exterior, interior]
+        .into_iter()
+        .min_by(|a, b| gap(a).total_cmp(&gap(b)))
+        .unwrap_or(wall.location_line)
+}
+
+/// `line` from `meet` to its end on the side of `kept`, in its own direction.
+fn keep(line: Line2, kept: Point2, meet: DVec2) -> Line2 {
+    let along = direction(line);
+    let forward = (vec(kept) - meet).dot(along) > 0.0;
+    if forward {
+        Line2::new(point(meet), line.end)
+    } else {
+        Line2::new(line.start, point(meet))
+    }
+}
+
+/// Middle of the walls' extent, which is where Rotate turns about by default.
+fn middle(doc: &Document, ids: &BTreeSet<ElementId>) -> Option<Point2> {
+    let lines = ids.iter().filter_map(|id| doc.wall_geometry(*id).ok());
+    let ends = lines.flat_map(|g| [g.centerline.start, g.centerline.end].map(vec));
+    let (low, high) = ends.fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(a, b), p| {
+        (a.min(p), b.max(p))
+    });
+    (low.x <= high.x).then(|| point((low + high) / 2.0))
+}

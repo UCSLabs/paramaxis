@@ -1,0 +1,347 @@
+//! The Modify tools as a user drives them.
+
+use std::collections::BTreeSet;
+
+use paramaxis_core::*;
+use paramaxis_tools::*;
+
+struct Plan {
+    doc: Document,
+    level: ElementId,
+    walls: Vec<ElementId>,
+    selection: BTreeSet<ElementId>,
+    tool: ModifyTool,
+}
+
+/// Walls 200 mm thick along the given lines, with the first `selected` chosen.
+fn plan(op: Op, lines: &[(f64, f64, f64, f64)], selected: usize) -> Plan {
+    let mut doc = Document::new();
+    let wall_type = doc.default_wall_type();
+    let (level, walls) = doc
+        .transact("Walls", |t| {
+            let level = t.create_level(None, 0.0)?;
+            let place = |&(a, b, c, d): &(f64, f64, f64, f64)| {
+                let line = Line2::new(Point2::new(a, b), Point2::new(c, d));
+                t.create_wall(&WallPlacement::new(
+                    wall_type,
+                    level,
+                    line,
+                    WallExtent::Up(3000.0),
+                ))
+            };
+            let walls = lines.iter().map(place).collect::<Result<Vec<_>>>()?;
+            Ok((level, walls))
+        })
+        .unwrap();
+    doc.clear_history();
+    Plan {
+        selection: walls[..selected].iter().copied().collect(),
+        doc,
+        level,
+        walls,
+        tool: ModifyTool::new(op),
+    }
+}
+
+fn at(x: f64, y: f64) -> Pointer {
+    Pointer {
+        at: Point2::new(x, y),
+        reach: 60.0,
+        orthogonal: false,
+    }
+}
+
+impl Plan {
+    fn shown(&self) -> Vec<PlanWall> {
+        walls_on(&self.doc, &self.doc.wall_shapes(), self.level).unwrap()
+    }
+
+    fn hover(&mut self, x: f64, y: f64) {
+        let walls = self.shown();
+        self.tool
+            .pointer(&mut self.doc, &walls, &self.selection, at(x, y));
+    }
+
+    fn try_click(&mut self, x: f64, y: f64) -> Result<Outcome> {
+        let walls = self.shown();
+        self.tool
+            .click(&mut self.doc, &walls, &self.selection, at(x, y))
+    }
+
+    /// Clicks, checking that the preview was what then happened.
+    fn click(&mut self, x: f64, y: f64) -> Outcome {
+        self.hover(x, y);
+        let preview: Vec<_> = self.tool.preview().to_vec();
+        let outcome = self.try_click(x, y).unwrap();
+        if matches!(outcome, Outcome::Changed { .. }) {
+            assert!(!preview.is_empty());
+            let now: Vec<_> = self.doc.wall_shapes().into_values().collect();
+            assert!(preview.iter().all(|shape| now.contains(shape)));
+        }
+        outcome
+    }
+
+    fn type_in(&mut self, text: &str) -> Result<Outcome> {
+        assert!(text.chars().all(|c| self.tool.type_char(c)));
+        self.tool.enter(&mut self.doc, &self.selection)
+    }
+
+    /// Location lines of every wall, in order of creation.
+    fn lines(&self) -> Vec<[f64; 4]> {
+        let round = |v: f64| (v * 1e6).round() / 1e6 + 0.0;
+        let ids = self.doc.instances_of(self.doc.default_wall_type());
+        ids.iter()
+            .map(|id| {
+                let l = self.doc.wall_geometry(*id).unwrap().location_line;
+                [l.start.x, l.start.y, l.end.x, l.end.y].map(round)
+            })
+            .collect()
+    }
+}
+
+fn done(select: Option<Vec<ElementId>>) -> Outcome {
+    Outcome::Changed {
+        select,
+        finished: true,
+    }
+}
+
+const SOUTH: (f64, f64, f64, f64) = (0.0, 0.0, 5000.0, 0.0);
+const EAST: (f64, f64, f64, f64) = (5000.0, 0.0, 5000.0, 4000.0);
+
+#[test]
+fn move_by_two_clicks() {
+    let mut p = plan(Op::Move, &[SOUTH, EAST], 1);
+    assert_eq!(p.click(1000.0, 3000.0), Outcome::Picked);
+    assert_eq!(p.click(1000.0, 2000.0), done(None));
+    assert_eq!(
+        p.lines(),
+        [
+            [0.0, -1000.0, 5000.0, -1000.0],
+            [5000.0, -1000.0, 5000.0, 4000.0]
+        ]
+    );
+    assert_eq!(p.doc.undo_names().next(), Some("Move"));
+}
+
+#[test]
+fn move_by_a_typed_distance_without_neighbours() {
+    let mut p = plan(Op::Move, &[SOUTH, EAST], 1);
+    p.tool.settings.disjoin = true;
+    p.click(1000.0, 3000.0);
+    p.hover(1010.0, 2000.0);
+    assert!(p.tool.type_char('7'));
+    p.hover(1010.0, 2000.0);
+    assert_eq!(p.tool.readout().unwrap().1, "7|");
+    p.tool.backspace();
+    assert!("1.25m".chars().all(|c| p.tool.type_char(c)));
+    p.hover(1010.0, 2000.0);
+    assert!(p.tool.enter(&mut p.doc, &p.selection).is_ok());
+    assert_eq!(
+        p.lines(),
+        [
+            [0.0, -1250.0, 5000.0, -1250.0],
+            [5000.0, 0.0, 5000.0, 4000.0]
+        ]
+    );
+}
+
+#[test]
+fn copy_once_or_repeatedly() {
+    let mut p = plan(Op::Copy, &[SOUTH], 1);
+    p.click(1000.0, 3000.0);
+    let Outcome::Changed { select, finished } = p.click(1000.0, 4000.0) else {
+        panic!("no copy");
+    };
+    assert!(finished);
+    assert_eq!(select.unwrap().len(), 1);
+
+    let mut p = plan(Op::Copy, &[SOUTH], 1);
+    p.tool.settings.multiple = true;
+    p.click(1000.0, 3000.0);
+    for y in [4000.0, 5000.0] {
+        assert!(matches!(
+            p.click(1000.0, y),
+            Outcome::Changed {
+                finished: false,
+                select: None
+            }
+        ));
+    }
+    assert_eq!(
+        p.lines()[1..],
+        [[0.0, 1000.0, 5000.0, 1000.0], [0.0, 2000.0, 5000.0, 2000.0]]
+    );
+    assert_eq!(p.doc.undo_names().count(), 2);
+}
+
+#[test]
+fn rotate_about_the_middle_or_a_chosen_centre() {
+    let mut p = plan(Op::Rotate, &[SOUTH], 1);
+    p.click(4500.0, 0.0);
+    p.hover(2520.0, 3000.0);
+    assert_eq!(p.tool.readout().unwrap().1, "90°");
+    assert_eq!(p.click(2520.0, 3000.0), done(None));
+    assert_eq!(p.lines(), [[2500.0, -2500.0, 2500.0, 2500.0]]);
+
+    let mut p = plan(Op::Rotate, &[SOUTH], 1);
+    p.tool.place_centre();
+    p.click(20.0, 10.0); // snaps to the wall's start
+    assert_eq!(p.type_in("-90"), Ok(done(None)));
+    assert_eq!(p.lines(), [[0.0, 0.0, 0.0, -5000.0]]);
+}
+
+#[test]
+fn mirror_about_a_wall_or_a_drawn_axis() {
+    let mut p = plan(Op::MirrorPick, &[(1000.0, 2000.0, 4000.0, 2000.0), EAST], 1);
+    assert!(matches!(
+        p.click(5000.0, 1000.0),
+        Outcome::Changed {
+            select: Some(_),
+            ..
+        }
+    ));
+    assert_eq!(p.lines()[2], [9000.0, 2000.0, 6000.0, 2000.0]);
+
+    let mut p = plan(Op::MirrorDraw, &[SOUTH], 1);
+    p.tool.settings.copy = false;
+    p.click(1000.0, 1000.0);
+    p.click(4000.0, 1000.0);
+    assert_eq!(p.lines(), [[0.0, 2000.0, 5000.0, 2000.0]]);
+}
+
+#[test]
+fn offset_goes_to_the_side_pointed_at() {
+    let mut p = plan(Op::Offset, &[SOUTH], 0);
+    p.tool.settings.distance = 1500.0;
+    assert!(matches!(
+        p.click(2000.0, 130.0),
+        Outcome::Changed {
+            finished: false,
+            ..
+        }
+    ));
+    p.click(2000.0, -130.0);
+    assert_eq!(
+        p.lines()[1..],
+        [
+            [0.0, 1500.0, 5000.0, 1500.0],
+            [0.0, -1500.0, 5000.0, -1500.0]
+        ]
+    );
+    p.tool.settings.copy = false;
+    p.click(2000.0, 130.0);
+    assert_eq!(p.lines()[0], [0.0, 1500.0, 5000.0, 1500.0]);
+}
+
+#[test]
+fn align_matches_the_lines_clicked() {
+    let mut p = plan(Op::Align, &[SOUTH, (0.0, 2000.0, 5000.0, 2000.0), EAST], 0);
+    // Top face of one to the top face of the other.
+    assert_eq!(p.click(1000.0, 95.0), Outcome::Picked);
+    assert!(p.try_click(5000.0, 3000.0).is_err(), "not parallel");
+    assert!(matches!(p.click(1000.0, 2095.0), Outcome::Changed { .. }));
+    assert_eq!(p.lines()[1], [0.0, 0.0, 5000.0, 0.0]);
+
+    let mut p = plan(Op::Align, &[SOUTH, (0.0, 2000.0, 5000.0, 2000.0)], 0);
+    p.click(1000.0, 95.0);
+    p.click(1000.0, 2000.0);
+    assert_eq!(p.lines()[1], [0.0, 100.0, 5000.0, 100.0]);
+}
+
+#[test]
+fn trim_keeps_the_parts_clicked() {
+    // They cross at (3000, 0), each running past the other.
+    let crossed = [SOUTH, (3000.0, -2000.0, 3000.0, 2000.0)];
+    let mut p = plan(Op::TrimCorner, &crossed, 0);
+    p.click(1000.0, 0.0);
+    p.click(3000.0, 1500.0);
+    assert_eq!(
+        p.lines(),
+        [[0.0, 0.0, 3000.0, 0.0], [3000.0, 0.0, 3000.0, 2000.0]]
+    );
+
+    // Short of each other, so both extend.
+    let apart = [(0.0, 0.0, 2000.0, 0.0), (3000.0, 3000.0, 3000.0, 1000.0)];
+    let mut p = plan(Op::TrimCorner, &apart, 0);
+    p.click(1000.0, 0.0);
+    p.click(3000.0, 2000.0);
+    assert_eq!(
+        p.lines(),
+        [[0.0, 0.0, 3000.0, 0.0], [3000.0, 3000.0, 3000.0, 0.0]]
+    );
+}
+
+#[test]
+fn trim_to_a_boundary_once_or_repeatedly() {
+    let lines = [
+        SOUTH,
+        (1000.0, 500.0, 1000.0, 3000.0),
+        (2000.0, -900.0, 2000.0, 3000.0),
+    ];
+    let mut p = plan(Op::TrimMultiple, &lines, 0);
+    p.click(4000.0, 0.0);
+    p.click(1000.0, 2000.0);
+    p.click(2000.0, 2000.0);
+    assert_eq!(p.lines()[0], [0.0, 0.0, 5000.0, 0.0]);
+    assert_eq!(
+        p.lines()[1..],
+        [[1000.0, 0.0, 1000.0, 3000.0], [2000.0, 0.0, 2000.0, 3000.0]]
+    );
+
+    let mut p = plan(Op::TrimSingle, &lines, 0);
+    p.click(4000.0, 0.0);
+    p.click(1000.0, 2000.0);
+    assert_eq!(
+        p.click(2000.0, 2000.0),
+        Outcome::Picked,
+        "needs a new boundary"
+    );
+
+    let parallel = [SOUTH, (0.0, 2000.0, 5000.0, 2000.0)];
+    let mut p = plan(Op::TrimSingle, &parallel, 0);
+    p.click(1000.0, 0.0);
+    assert!(p.try_click(1000.0, 2000.0).is_err());
+}
+
+#[test]
+fn split_where_clicked() {
+    let mut p = plan(Op::Split, &[SOUTH], 0);
+    p.click(2000.0, 30.0);
+    assert_eq!(
+        p.lines(),
+        [[0.0, 0.0, 2000.0, 0.0], [2000.0, 0.0, 5000.0, 0.0]]
+    );
+    assert_eq!(p.click(2000.0, 3000.0), Outcome::Nothing);
+}
+
+#[test]
+fn escape_steps_back_then_exits() {
+    let mut p = plan(Op::Move, &[SOUTH], 1);
+    let before = p.doc.clone();
+    p.click(1000.0, 3000.0);
+    p.hover(1000.0, 4000.0);
+    assert!(p.tool.escape());
+    assert!(!p.tool.escape());
+    assert!(p.doc.same_contents(&before));
+}
+
+#[test]
+fn boxes_catch_walls() {
+    let p = plan(
+        Op::Move,
+        &[SOUTH, EAST, (1000.0, 1000.0, 2000.0, 1000.0)],
+        0,
+    );
+    let walls = p.shown();
+    let corners = |a, b, c, d| (Point2::new(a, b), Point2::new(c, d));
+    let caught = |(a, b), crossing| walls_in(&walls, a, b, crossing);
+    let around_one = corners(800.0, 800.0, 2200.0, 1200.0);
+    assert_eq!(caught(around_one, false), [p.walls[2]]);
+    let clipping = corners(1500.0, 1500.0, 500.0, -500.0);
+    assert_eq!(caught(clipping, false), []);
+    assert_eq!(caught(clipping, true), [p.walls[0], p.walls[2]]);
+    // Within a wall's body, touching no edge.
+    let within = corners(2500.0, -10.0, 2600.0, 10.0);
+    assert_eq!(caught(within, true), [p.walls[0]]);
+}

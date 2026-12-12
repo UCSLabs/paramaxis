@@ -446,3 +446,31 @@ fn deleting_a_parameter_or_material_clears_what_used_it() {
     p.doc.transact("Delete", |t| t.delete(skin)).unwrap();
     assert!(p.doc.same_contents(&before));
 }
+
+#[test]
+fn several_elements_share_what_they_have_in_common() {
+    let mut p = project();
+    let walls: Vec<_> = (0..6).map(|_| p.wall_to_l2()).collect();
+    let l1 = p.l1;
+    p.set(walls[2], BuiltIn::BaseOffset, Value::Length(100.0))
+        .unwrap();
+    p.set(walls[3], BuiltIn::TopConstraint, Value::Element(None))
+        .unwrap();
+    // Both few and many, as they are worked out differently.
+    for count in [4, 6] {
+        let some = walls[..count].iter().copied().collect();
+        let common = p.doc.common_parameters(&some, None).unwrap();
+        let find = |b: BuiltIn| common.iter().find(|p| p.id == b.into()).unwrap();
+        assert_eq!(find(BuiltIn::BaseOffset).value, None);
+        assert_eq!(find(BuiltIn::TopConstraint).value, None);
+        assert_eq!(find(BuiltIn::Length).value, Some(Value::Length(5000.0)));
+        assert!(find(BuiltIn::TopOffset).read_only && find(BuiltIn::UnconnectedHeight).read_only);
+        assert!(!find(BuiltIn::BaseOffset).read_only);
+    }
+    let mixed = [walls[0], l1].into();
+    assert_eq!(p.doc.common_parameters(&mixed, None), Ok(vec![]));
+    assert_eq!(
+        p.doc.common_parameters(&Default::default(), None),
+        Ok(vec![])
+    );
+}

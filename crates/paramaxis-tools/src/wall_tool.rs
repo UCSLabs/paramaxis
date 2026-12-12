@@ -470,7 +470,7 @@ fn rectangle(diagonal: Line2, outward: f64) -> [Line2; 4] {
 }
 
 /// Reads a typed length: millimetres unless it ends in `m`.
-fn parse_length(typed: &str) -> Option<f64> {
+pub(crate) fn parse_length(typed: &str) -> Option<f64> {
     let (number, scale) = if let Some(mm) = typed.strip_suffix("mm") {
         (mm, 1.0)
     } else if let Some(m) = typed.strip_suffix('m') {

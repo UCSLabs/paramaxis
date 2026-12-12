@@ -1,6 +1,6 @@
 //! The Properties palette: the selected element's parameters, grouped and editable.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use iced::widget::{
@@ -42,17 +42,25 @@ impl fmt::Display for Choice {
 
 pub fn view<'a>(
     doc: &'a Document,
-    selected: Option<ElementId>,
+    selected: &BTreeSet<ElementId>,
+    common: &[Parameter],
     drafts: &'a Drafts,
 ) -> Element<'a, Message> {
-    let Some(element) = selected else {
-        return container(text("Select a wall to see its properties.").size(TEXT_SIZE))
+    let Some(first) = selected.first() else {
+        return container(text("Select something to see its properties.").size(TEXT_SIZE))
             .padding(8)
             .into();
     };
-    let mut rows = column![type_selector(doc, element)].spacing(3).padding(8);
+    let category = doc.category(*first).map_or("", |c| c.name());
+    let title = format!("{category} ({})", selected.len());
+    let mut rows = column![
+        text(title).size(TEXT_SIZE).style(text::secondary),
+        type_selector(doc, selected)
+    ]
+    .spacing(3)
+    .padding(8);
     let mut group = None;
-    for parameter in doc.parameters(element).unwrap_or_default() {
+    for parameter in common {
         if group != Some(parameter.group) {
             group = Some(parameter.group);
             let heading = text(heading(parameter.group)).style(text::primary);
@@ -62,7 +70,7 @@ pub fn view<'a>(
         rows = rows.push(
             row![
                 name.width(FillPortion(5)),
-                container(editor(doc, &parameter, drafts)).width(FillPortion(6)),
+                container(editor(doc, parameter, drafts)).width(FillPortion(6)),
             ]
             .spacing(6)
             .align_y(iced::Center),
@@ -86,19 +94,26 @@ fn heading(group: ParameterGroup) -> &'static str {
     }
 }
 
-fn type_selector(doc: &Document, element: ElementId) -> Element<'_, Message> {
+/// The one answer that all the elements give, if they agree.
+fn shared(mut ids: impl Iterator<Item = Option<ElementId>>) -> Option<ElementId> {
+    let first = ids.next()??;
+    ids.all(|id| id == Some(first)).then_some(first)
+}
+
+fn type_selector<'a>(doc: &'a Document, selected: &BTreeSet<ElementId>) -> Element<'a, Message> {
     let choice = |id| Choice {
         id: Some(id),
         name: doc.name(id).unwrap_or_default().into(),
     };
-    let family = doc.family_of(element);
+    let family = shared(selected.iter().map(|id| doc.family_of(*id).ok()));
     let types: Vec<_> = family
         .map(|f| doc.types_of(f).into_iter().map(choice).collect())
         .unwrap_or_default();
-    let current = doc.type_of(element).ok().map(choice);
+    let current = shared(selected.iter().map(|id| doc.type_of(*id).ok())).map(choice);
     pick_list(types, current, |c| {
         Message::TypeChose(c.id.expect("types always have an id"))
     })
+    .placeholder("Several types")
     .text_size(13)
     .width(Fill)
     .into()
@@ -112,27 +127,40 @@ fn editor<'a>(doc: &Document, p: &Parameter, drafts: &Drafts) -> Element<'a, Mes
             .style(text::secondary)
             .into();
     }
-    match (&p.value, id) {
-        (Some(Value::YesNo(on)), _) => checkbox(*on)
-            .size(14)
-            .on_toggle(move |on| Message::Chose(id, Value::YesNo(on)))
-            .into(),
-        (Some(Value::Choice(current)), _) => {
+    match p.data_type {
+        DataType::YesNo => {
+            let on = matches!(p.value, Some(Value::YesNo(true)));
+            let varies = p.value.is_none().then(|| text("varies").size(TEXT_SIZE));
+            let toggle = checkbox(on)
+                .size(14)
+                .on_toggle(move |on| Message::Chose(id, Value::YesNo(on)));
+            row![toggle].push(varies).spacing(6).into()
+        }
+        DataType::Choice => {
             let options = LocationLine::ALL.map(|l| l.name().to_string());
-            pick_list(options, Some(current.clone()), move |name| {
+            let current = match &p.value {
+                Some(Value::Choice(name)) => Some(name.clone()),
+                _ => None,
+            };
+            pick_list(options, current, move |name| {
                 Message::Chose(id, Value::Choice(name))
             })
+            .placeholder("Varies")
             .text_size(TEXT_SIZE)
             .padding([2, 6])
             .width(Fill)
             .into()
         }
-        (Some(Value::Element(current)), _) => {
+        DataType::Element => {
             let options = levels(doc, id == BuiltIn::TopConstraint.into());
-            let current = options.iter().find(|o| o.id == *current).cloned();
+            let current = match &p.value {
+                Some(Value::Element(current)) => options.iter().find(|o| o.id == *current).cloned(),
+                _ => None,
+            };
             pick_list(options, current, move |c| {
                 Message::Chose(id, Value::Element(c.id))
             })
+            .placeholder("Varies")
             .text_size(TEXT_SIZE)
             .padding([2, 6])
             .width(Fill)
