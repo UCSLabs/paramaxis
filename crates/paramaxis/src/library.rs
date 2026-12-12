@@ -1,47 +1,10 @@
 //! Families that come with the program, loaded into a project when wanted.
 
-use std::fmt;
-
+pub use paramaxis_core::starter::{Entry, LIBRARY};
 use paramaxis_core::{
     Category, Color, DataType, ElementId, NewParameter, ParameterScope, Result, Solid, SolidShape,
     Transaction, Value,
 };
-
-/// A family by its name and the text of its file.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Entry {
-    name: &'static str,
-    pub file: &'static str,
-}
-
-impl fmt::Display for Entry {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name)
-    }
-}
-
-macro_rules! library {
-    ($($name:literal, $file:literal;)*) => {
-        pub const LIBRARY: &[Entry] = &[$(Entry {
-            name: $name,
-            file: include_str!(concat!("../families/", $file, ".json")),
-        }),*];
-    };
-}
-
-library! {
-    "Desk", "desk";
-    "Office Chair", "chair";
-    "Round Table", "round-table";
-    "Bed", "bed";
-    "Sofa", "sofa";
-    "Base Cabinet", "base-cabinet";
-    "Wardrobe", "wardrobe";
-    "Toilet", "toilet";
-    "Basin", "basin";
-    "Square Column", "square-column";
-    "Round Column", "round-column";
-}
 
 /// Categories that a new family can be made in.
 pub const CATEGORIES: [Category; 9] = [

@@ -2487,6 +2487,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paramaxis-mcp"
+version = "0.1.0"
+dependencies = [
+ "paramaxis-core",
+ "paramaxis-exchange",
+ "serde_json",
+]
+
+[[package]]
 name = "paramaxis-tools"
 version = "0.1.0"
 dependencies = [

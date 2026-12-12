@@ -3,6 +3,7 @@
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use iced::keyboard::{self, key};
 use iced::widget::{button, center, column, container, opaque, row, space, text};
@@ -57,6 +58,8 @@ pub struct Files {
     path: Option<PathBuf>,
     /// What to call it before it is saved, if it came from another kind of file.
     title: Option<String>,
+    /// When the file was last written, as of saving or opening it.
+    written: Option<SystemTime>,
     /// State of the document when last saved or opened.
     saved: u64,
     /// Waiting on the unsaved-changes question, or on the save it led to.
@@ -71,6 +74,7 @@ impl Files {
         Self {
             path: None,
             title: None,
+            written: None,
             saved: doc.state(),
             leaving: None,
             asking: false,
@@ -166,6 +170,16 @@ impl App {
             Message::Open => self.leave(Leaving::Open),
             Message::Close => self.leave(Leaving::Close),
             Message::Save => match self.files.path.clone() {
+                Some(path) if written(&path).is_some_and(|w| self.files.written != Some(w)) => {
+                    // An assistant, or another window, has been at work on it.
+                    self.files.leaving = None;
+                    self.notice = Some(
+                        "Not saved: something else has changed this file since it was opened. \
+                         Use Save As, or open it again."
+                            .into(),
+                    );
+                    Task::none()
+                }
                 Some(path) => self.save_to(path),
                 None => self.choose_path(),
             },
@@ -201,7 +215,10 @@ impl App {
                     Ok(Some(Opened { path, doc, notes })) => {
                         let mut files = Files::new(&doc);
                         match &notes {
-                            None => files.path = Some(path),
+                            None => {
+                                files.written = written(&path);
+                                files.path = Some(path);
+                            }
                             Some(_) => {
                                 // Saving it makes a new file, and it has not been yet.
                                 let stem = path.file_stem().unwrap_or_default();
@@ -261,6 +278,7 @@ impl App {
         match write(&path, &self.doc.to_file()) {
             Ok(()) => {
                 self.files.saved = self.doc.state();
+                self.files.written = written(&path);
                 self.notice = Some(format!("Saved {}", path.display()));
                 self.files.path = Some(path);
                 match self.files.leaving.take() {
@@ -366,6 +384,10 @@ fn load(path: PathBuf) -> Result<Opened, String> {
         doc,
         notes: None,
     })
+}
+
+fn written(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 /// Replaces a file in one step, so a crash or a full disk leaves the old one whole.
@@ -535,6 +557,27 @@ mod tests {
         assert!(other.files.path.is_none());
         send(&mut other, Message::New);
         assert!(other.files.is_blocking());
+    }
+
+    #[test]
+    fn changes_made_by_others_are_not_saved_over() {
+        let folder = Folder::new("others");
+        let path = folder.0.join("A.paramaxis");
+        let mut app = app();
+        send(&mut app, Message::Chosen(Some(path.clone())));
+        edit(&mut app);
+        send(&mut app, Message::Save);
+        assert!(!app.files.is_modified(&app.doc));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&path, "theirs").unwrap();
+        edit(&mut app);
+        send(&mut app, Message::Save);
+        assert!(app.notice.as_ref().unwrap().contains("something else"));
+        assert!(app.files.is_modified(&app.doc));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+        // Save As is a decision to replace it.
+        send(&mut app, Message::Chosen(Some(path.clone())));
+        assert!(load(path).is_ok());
     }
 
     #[test]

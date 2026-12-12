@@ -30,10 +30,10 @@ tested and committed before the next begins. Section numbers refer to the spec.
 22. Family editor, component placement and a small library (9.1, 16)
 23. Stairs, ramps, railings and curtain walls (9.1)
 24. IFC open and export, and DWG and DXF import and export
+25. MCP server over the transaction layer
 
 ## Next
 
-25. MCP server over the transaction layer
 26. Phases, design options, groups and assemblies (2.6, 2.7, 2.10)
 27. Structure, concrete and steel (9.2–9.4)
 28. Building services (9.5)
@@ -110,3 +110,7 @@ Cloud features are excluded, as in the spec (21).
   (MIT), but comments in its source also cite the format notes of LibreDWG, which
   is GPL. Worth a look by whoever decides on licensing before anything ships. Only
   `cad.rs` in `paramaxis-exchange` uses it.
+- The MCP server works on files rather than on the project open in the app, and
+  cannot show pictures of what it made, sketch families, or edit sheets, views,
+  schedules and annotations. It exports IFC but not drawings. It has been driven
+  by tests and by hand over its pipes, not yet by an assistant.

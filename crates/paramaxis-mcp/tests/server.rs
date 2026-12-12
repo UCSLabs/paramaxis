@@ -1,0 +1,372 @@
+use paramaxis_mcp::Server;
+use serde_json::{Value as Json, json};
+
+/// Calls a tool, as a client would.
+fn call(server: &mut Server, tool: &str, arguments: Json) -> Result<Json, String> {
+    let request = json!({
+        "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+        "params": {"name": tool, "arguments": arguments},
+    });
+    let answer = server.handle(&request.to_string()).unwrap();
+    assert!(!answer.contains('\n'), "one message to a line");
+    let answer: Json = serde_json::from_str(&answer).unwrap();
+    assert_eq!(answer["id"], 7);
+    let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+    match answer["result"]["isError"].as_bool().unwrap() {
+        true => Err(text.into()),
+        false => Ok(serde_json::from_str(text).unwrap()),
+    }
+}
+
+fn edit(server: &mut Server, operations: Json) -> Result<Json, String> {
+    let given = json!({"name": "Test", "operations": operations});
+    call(server, "edit", given)
+}
+
+fn opened() -> Server {
+    let mut server = Server::default();
+    call(&mut server, "new_project", json!({})).unwrap();
+    server
+}
+
+/// The first type in a category whose name contains something.
+fn type_like(server: &mut Server, category: &str, part: &str) -> Json {
+    let types = call(server, "list_types", json!({"category": category})).unwrap();
+    let mut types = types["types"].as_array().unwrap().iter();
+    let like = |t: &&Json| {
+        let says = |key: &str| t[key].as_str().unwrap().contains(part);
+        says("family") || says("name")
+    };
+    types.find(like).unwrap()["id"].clone()
+}
+
+#[test]
+fn the_protocol_is_spoken() {
+    let mut server = Server::default();
+    let mut ask = |text: &str| -> Option<Json> {
+        let answer = server.handle(text)?;
+        Some(serde_json::from_str(&answer).unwrap())
+    };
+    let hello = |version: &str| {
+        json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+            "protocolVersion": version, "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"},
+        }})
+        .to_string()
+    };
+    let answer = ask(&hello("2025-03-26")).unwrap();
+    assert_eq!(answer["result"]["protocolVersion"], "2025-03-26");
+    let answer = ask(&hello("1999-01-01")).unwrap();
+    assert_eq!(answer["result"]["protocolVersion"], "2025-11-25");
+    assert!(answer["result"]["capabilities"]["tools"].is_object());
+
+    let ready = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+    assert_eq!(ask(ready), None);
+    let ping = ask(r#"{"jsonrpc":"2.0","id":"a","method":"ping"}"#).unwrap();
+    assert_eq!((&ping["id"], &ping["result"]), (&json!("a"), &json!({})));
+    assert_eq!(ask("{nonsense").unwrap()["error"]["code"], -32700);
+    let unknown = ask(r#"{"jsonrpc":"2.0","id":1,"method":"fly"}"#).unwrap();
+    assert_eq!(unknown["error"]["code"], -32601);
+    let unknown = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fly"}}"#;
+    assert_eq!(ask(unknown).unwrap()["error"]["code"], -32602);
+
+    let list = ask(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).unwrap();
+    for tool in list["result"]["tools"].as_array().unwrap() {
+        assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
+        assert!(tool["description"].as_str().unwrap().len() > 20);
+    }
+}
+
+#[test]
+fn a_small_house_can_be_built() {
+    let mut server = opened();
+    let door = type_like(&mut server, "Doors", "Single");
+    let window = type_like(&mut server, "Windows", "Fixed");
+    let wall = type_like(&mut server, "Walls", "Generic");
+    let result = edit(
+        &mut server,
+        json!([
+            {"op": "create_type", "from": wall, "name": "Brick and block", "as": "outside",
+             "layers": [{"thickness": 100, "material": "Brick"}, {"thickness": 200},
+                        {"thickness": 12.5, "material": "Plaster"}]},
+            {"op": "create_walls", "level": "L1", "type": "$outside", "as": "walls", "closed": true,
+             "points": [[0, 0], [0, 6000], [8000, 6000], [8000, 0]]},
+            {"op": "create_walls", "level": "L1", "points": [[4000, 0], [4000, 6000]], "as": "middle"},
+            {"op": "create_openings", "wall": "$middle", "type": door, "at": [[4100, 3000]]},
+            {"op": "create_slab", "category": "Floors", "level": "L1",
+             "outline": [[0, 0], [8000, 0], [8000, 6000], [0, 6000]]},
+            {"op": "create_slab", "category": "Roofs", "level": "L2", "as": "roof",
+             "outline": [[-500, -500], [8500, -500], [8500, 6500], [-500, 6500]],
+             "slopes": [30, null, 30, null]},
+            {"op": "attach_walls", "walls": "$walls", "to": "$roof"},
+            {"op": "create_all_rooms", "level": "L1", "as": "rooms"},
+            {"op": "set_parameter", "ids": "$rooms", "parameter": "department", "value": "Home"},
+            {"op": "load_family", "name": "Desk", "as": "desk"},
+            {"op": "place_components", "type": "$desk", "level": "L1",
+             "at": [[1500, 1500], [6000, 1500]], "rotation": 90},
+        ]),
+    )
+    .unwrap();
+    assert_eq!(result["results"][1]["ids"].as_array().unwrap().len(), 4);
+    assert_eq!(result["results"][7]["ids"].as_array().unwrap().len(), 2);
+
+    let south = result["results"][1]["ids"][3].clone();
+    edit(
+        &mut server,
+        json!([{"op": "create_openings", "wall": south, "type": window, "at": [[2000, 0], [6000, 0]]}]),
+    )
+    .unwrap();
+    let overview = call(&mut server, "overview", json!({})).unwrap();
+    assert_eq!(overview["elements"]["Walls"], 5);
+    assert_eq!(overview["elements"]["Windows"], 2);
+    assert_eq!(overview["unsaved_changes"], true);
+
+    let found = call(&mut server, "get_elements", json!({"ids": [south]})).unwrap();
+    let found = &found["elements"][0];
+    assert_eq!(found["geometry"]["openings"].as_array().unwrap().len(), 2);
+    assert_eq!(found["type"]["name"], "Brick and block");
+    let length = found["parameters"].as_array().unwrap().iter();
+    let length = length.clone().find(|p| p["name"] == "Length").unwrap();
+    assert_eq!(
+        (&length["value"], &length["unit"]),
+        (&json!(8000), &json!("mm"))
+    );
+    assert_eq!(length["can_set"], false);
+
+    let half = json!({"category": "Furniture", "within": [[0, 0], [4000, 6000]]});
+    assert_eq!(
+        call(&mut server, "list_elements", half).unwrap()["total"],
+        1
+    );
+    let on = json!({"level": "L2"});
+    assert_eq!(call(&mut server, "list_elements", on).unwrap()["total"], 1);
+
+    let rooms = call(
+        &mut server,
+        "get_schedule",
+        json!({"name": "room schedule"}),
+    )
+    .unwrap();
+    assert_eq!(
+        rooms["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["cells"].is_array())
+            .count(),
+        2
+    );
+
+    // All of the first edit is one step.
+    call(&mut server, "undo", json!({"count": 2})).unwrap();
+    let overview = call(&mut server, "overview", json!({})).unwrap();
+    assert_eq!(overview["elements"]["Walls"], Json::Null);
+    let redone = call(&mut server, "redo", json!({"count": 5})).unwrap();
+    assert_eq!(redone["steps"], 2);
+}
+
+#[test]
+fn an_edit_happens_entirely_or_not_at_all() {
+    let mut server = opened();
+    let walls =
+        json!({"op": "create_walls", "level": "L1", "points": [[0, 0], [5000, 0]], "as": "w"});
+    let count = |server: &mut Server| {
+        let list = call(server, "list_elements", json!({"category": "Walls"})).unwrap();
+        list["total"].as_u64().unwrap()
+    };
+    let fails = |server: &mut Server, next: Json, says: &str| {
+        let problem = edit(server, json!([walls, next])).unwrap_err();
+        assert!(problem.contains("nothing was changed"), "{problem}");
+        assert!(problem.contains(says), "{problem}");
+    };
+    for (next, says) in [
+        (json!({"op": "fly"}), "no such operation"),
+        (
+            json!({"op": "delete", "ids": [999_999]}),
+            "no element 999999",
+        ),
+        (json!({"op": "delete"}), "\"ids\" is missing"),
+        (json!({"op": "delete", "ids": "$v"}), "$name"),
+        (json!({"op": "move", "ids": "$w", "by": [1]}), "[x, y]"),
+        (
+            json!({"op": "move", "ids": "$w", "by": [1, 2], "up": 3}),
+            "\"up\"",
+        ),
+        (
+            json!({"op": "create_room", "level": "Attic", "at": [0, 0]}),
+            "L1, L2",
+        ),
+        (
+            json!({"op": "create_openings", "wall": "$w", "type": "$w", "at": [[0, 0]]}),
+            "not a type",
+        ),
+        (
+            json!({"op": "create_hole", "wall": "$w", "at": [0, 9000], "width": 900, "height": 900}),
+            "away",
+        ),
+        (
+            json!({"op": "set_parameter", "ids": "$w", "parameter": "Colour", "value": 1}),
+            "Mark",
+        ),
+        (
+            json!({"op": "set_parameter", "ids": "$w", "parameter": "Length", "value": 1}),
+            "read",
+        ),
+        (
+            json!({"op": "create_walls", "level": "L1", "points": [[0, 0], [0, 0]]}),
+            "operation 2",
+        ),
+        // Only found out once it is all put together.
+        (
+            json!({"op": "create_hole", "wall": "$w", "at": [0, 0], "width": 900, "height": 900}),
+            "size",
+        ),
+        (json!(5), "object"),
+    ] {
+        fails(&mut server, next, says);
+        assert_eq!(count(&mut server), 0);
+    }
+    let dry = json!({"name": "Try", "operations": [walls], "dry_run": true});
+    assert_eq!(call(&mut server, "edit", dry).unwrap()["would_work"], true);
+    assert_eq!(count(&mut server), 0);
+    edit(&mut server, json!([walls])).unwrap();
+    assert_eq!(count(&mut server), 1);
+}
+
+/// The smallest thing that fits a schema, with ids all the same.
+fn example(schema: &Json, id: &Json) -> Json {
+    if let Some(only) = schema.get("const") {
+        return only.clone();
+    }
+    let kind = match &schema["type"] {
+        Json::Array(kinds) => {
+            if kinds[0] == "integer" {
+                return id.clone();
+            }
+            kinds[0].as_str().unwrap()
+        }
+        kind => kind.as_str().unwrap(),
+    };
+    match kind {
+        "string" => json!("Floors"),
+        "number" => json!(1000),
+        "boolean" => json!(true),
+        "array" => {
+            let count = schema["minItems"].as_u64().unwrap_or(2);
+            (0..count).map(|_| example(&schema["items"], id)).collect()
+        }
+        "object" => {
+            let properties = schema["properties"].as_object().unwrap().iter();
+            properties
+                .map(|(k, v)| (k.clone(), example(v, id)))
+                .collect()
+        }
+        other => panic!("{other}"),
+    }
+}
+
+#[test]
+fn operations_take_what_their_schemas_say() {
+    let mut server = opened();
+    let made = edit(
+        &mut server,
+        json!([{"op": "create_walls", "level": "L1", "points": [[0, 0], [5000, 0]]}]),
+    );
+    let wall = made.unwrap()["results"][0]["ids"][0].clone();
+    let list = server
+        .handle(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
+        .unwrap();
+    let list: Json = serde_json::from_str(&list).unwrap();
+    let mut tools = list["result"]["tools"].as_array().unwrap().iter();
+    let tool = tools.find(|t| t["name"] == "edit").unwrap();
+    let kinds = &tool["inputSchema"]["properties"]["operations"]["items"]["anyOf"];
+    assert!(kinds.as_array().unwrap().len() > 20);
+    for kind in kinds.as_array().unwrap() {
+        let operation = example(kind, &wall);
+        // These may well fail, but never for being the wrong shape.
+        if let Err(problem) = edit(&mut server, json!([operation])) {
+            for sign in [
+                "must be a",
+                "must be made",
+                "must be text",
+                "is missing",
+                "no such",
+                "not something",
+            ] {
+                assert!(!problem.contains(sign), "{operation}: {problem}");
+            }
+        }
+        let _ = call(&mut server, "undo", json!({"count": 9}));
+        let _ = call(&mut server, "redo", json!({"count": 1}));
+    }
+}
+
+struct Folder(std::path::PathBuf);
+
+impl Folder {
+    fn path(&self, name: &str) -> String {
+        self.0.join(name).display().to_string()
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn files_are_never_lost_by_accident() {
+    let folder = std::env::temp_dir().join(format!("paramaxis-mcp-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = Folder(folder);
+    let (house, other) = (
+        folder.path("House.paramaxis"),
+        folder.path("Other.paramaxis"),
+    );
+    let mut server = opened();
+    let wall = json!([{"op": "create_walls", "level": "L1", "points": [[0, 0], [5000, 0]]}]);
+    edit(&mut server, wall.clone()).unwrap();
+    assert!(
+        call(&mut server, "save_project", json!({}))
+            .unwrap_err()
+            .contains("where")
+    );
+    let wrong = json!({"path": folder.path("notes.txt")});
+    assert!(call(&mut server, "save_project", wrong).is_err());
+    let problem = call(&mut server, "new_project", json!({})).unwrap_err();
+    assert!(problem.contains("unsaved"), "{problem}");
+    call(&mut server, "save_project", json!({"path": house})).unwrap();
+    call(&mut server, "new_project", json!({})).unwrap();
+
+    std::fs::write(&other, "precious").unwrap();
+    let problem = call(&mut server, "save_project", json!({"path": other})).unwrap_err();
+    assert!(problem.contains("already there"), "{problem}");
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "precious");
+
+    let overview = call(&mut server, "open_project", json!({"path": house})).unwrap();
+    assert_eq!(overview["elements"]["Walls"], 1);
+    edit(&mut server, wall).unwrap();
+    // The app saves the same project meanwhile.
+    let text = std::fs::read_to_string(&house).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&house, text).unwrap();
+    let problem = call(&mut server, "save_project", json!({})).unwrap_err();
+    assert!(problem.contains("something else"), "{problem}");
+    call(&mut server, "save_project", json!({"overwrite": true})).unwrap();
+
+    let ifc = folder.path("House.ifc");
+    call(&mut server, "export_ifc", json!({"path": ifc})).unwrap();
+    assert!(call(&mut server, "export_ifc", json!({"path": ifc})).is_err());
+    let overview = call(&mut server, "open_project", json!({"path": ifc})).unwrap();
+    assert_eq!(overview["elements"]["Walls"], 2);
+    assert_eq!(overview["file"], Json::Null);
+    assert!(
+        call(
+            &mut server,
+            "open_project",
+            json!({"path": other, "discard_changes": true})
+        )
+        .is_err()
+    );
+}

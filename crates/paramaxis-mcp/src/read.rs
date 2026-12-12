@@ -1,0 +1,376 @@
+//! Tools that only look.
+
+use std::collections::BTreeMap;
+
+use paramaxis_core::{BuildingModel, Category, Document, ElementId, ScheduleRow, Value, starter};
+use serde_json::{Map, Value as Json, json};
+
+use crate::args::Args;
+use crate::{Outcome, Project};
+
+/// A number with no more digits than mean anything.
+pub fn tidy(v: f64) -> Json {
+    let v = (v * 1000.0).round() / 1000.0 + 0.0;
+    match v.fract() == 0.0 && v.abs() < 1e15 {
+        true => json!(v as i64),
+        false => json!(v),
+    }
+}
+
+fn at(p: paramaxis_core::Point2) -> Json {
+    json!([tidy(p.x), tidy(p.y)])
+}
+
+/// A value in the units that people use.
+pub fn value(doc: &Document, value: &Value) -> Json {
+    match value {
+        Value::Length(v) | Value::Number(v) | Value::Currency(v) => tidy(*v),
+        Value::Area(v) => tidy(v / 1e6),
+        Value::Volume(v) => tidy(v / 1e9),
+        Value::Angle(v) => tidy(v.to_degrees()),
+        Value::Integer(v) => json!(v),
+        Value::YesNo(v) => json!(v),
+        Value::Text(v) | Value::Url(v) | Value::Choice(v) => json!(v),
+        Value::Element(id) | Value::Material(id) => match id {
+            Some(id) => json!({"id": id.number(), "name": doc.name(*id).unwrap_or_default()}),
+            None => Json::Null,
+        },
+    }
+}
+
+fn unit(value: &Value) -> Option<&'static str> {
+    match value {
+        Value::Length(_) => Some("mm"),
+        Value::Area(_) => Some("m²"),
+        Value::Volume(_) => Some("m³"),
+        Value::Angle(_) => Some("degrees"),
+        _ => None,
+    }
+}
+
+/// Every element, as opposed to types, views and the like.
+fn elements(doc: &Document) -> Vec<(ElementId, Category)> {
+    let mut all = vec![];
+    for category in Category::ALL {
+        for kind in doc.types_in(*category) {
+            all.extend(doc.instances_of(kind).into_iter().map(|id| (id, *category)));
+        }
+    }
+    all.sort();
+    all
+}
+
+pub fn overview(project: &mut Project) -> Outcome {
+    let doc = &project.doc;
+    let levels = doc.levels().into_iter().map(|l| {
+        json!({
+            "id": l.number(),
+            "name": doc.name(l).unwrap_or_default(),
+            "elevation": tidy(doc.elevation(l).unwrap_or_default()),
+        })
+    });
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, category) in elements(doc) {
+        *counts.entry(category.name()).or_default() += 1;
+    }
+    let info = doc.project();
+    let schedules = doc.schedules().into_iter();
+    let schedules = schedules.filter_map(|s| doc.name(s).ok());
+    let path = project.path.as_ref().map(|p| p.display().to_string());
+    Ok(json!({
+        "project": {
+            "name": info.name, "number": info.number, "client": info.client,
+            "address": info.address, "status": info.status,
+        },
+        "file": path,
+        "unsaved_changes": doc.state() != project.saved,
+        "levels": levels.collect::<Vec<_>>(),
+        "elements": counts,
+        "schedules": schedules.collect::<Vec<_>>(),
+        "materials": doc.materials().into_iter().map(|m| {
+            json!({"id": m.number(), "name": doc.name(m).unwrap_or_default()})
+        }).collect::<Vec<_>>(),
+        "library": starter::LIBRARY.iter().map(|e| e.name).collect::<Vec<_>>(),
+        "can_undo": doc.undo_names().take(10).collect::<Vec<_>>(),
+    }))
+}
+
+/// What something is, and roughly where.
+fn brief(doc: &Document, id: ElementId, category: Category) -> Json {
+    let mut out = Map::new();
+    out.insert("id".into(), json!(id.number()));
+    out.insert("category".into(), json!(category.name()));
+    if let Ok(kind) = doc.type_of(id) {
+        let name = doc.name(kind).unwrap_or_default();
+        out.insert("type".into(), json!({"id": kind.number(), "name": name}));
+    }
+    if let Ok(parameters) = doc.parameters(id) {
+        for (key, names) in [
+            ("level", &["Level", "Base Constraint"][..]),
+            ("name", &["Name"]),
+            ("number", &["Number"]),
+            ("mark", &["Mark"]),
+        ] {
+            let found = parameters.iter().find(|p| names.contains(&p.name.as_str()));
+            let shown = found.and_then(|p| p.value.as_ref()).map(|v| value(doc, v));
+            let blank = |v: &Json| v.is_null() || *v == "";
+            if let Some(shown) = shown.filter(|v| !blank(v)) {
+                let shown = shown.get("name").cloned().unwrap_or(shown);
+                out.insert(key.into(), shown);
+            }
+        }
+    }
+    if let Some(anchor) = doc.anchor(id) {
+        out.insert("at".into(), at(anchor));
+    }
+    Json::Object(out)
+}
+
+/// The level that something is on.
+fn level_of(doc: &Document, id: ElementId) -> Option<ElementId> {
+    let parameters = doc.parameters(id).ok()?;
+    let names = ["Level", "Base Constraint"];
+    let level = parameters
+        .iter()
+        .find(|p| names.contains(&p.name.as_str()))?;
+    match level.value {
+        Some(Value::Element(level)) => level,
+        _ => None,
+    }
+}
+
+pub fn list(project: &mut Project, args: &Args<'_>) -> Outcome {
+    let doc = &project.doc;
+    let names = crate::Names::new();
+    let category = args.category("category")?;
+    let level = args.get("level").map(|_| args.level(doc, &names, "level"));
+    let level = level.transpose()?;
+    let kind = args.get("type").map(|_| args.id(doc, &names, "type"));
+    let kind = kind.transpose()?;
+    let within = args.get("within").map(|_| args.points("within"));
+    let within = match within.transpose()?.as_deref() {
+        None => None,
+        Some([a, b]) => Some((*a, *b)),
+        Some(_) => return Err("\"within\" must be two points".into()),
+    };
+    let offset = args.number_or("offset", 0.0)? as usize;
+    let limit = args.number_or("limit", 100.0)?.clamp(1.0, 1000.0) as usize;
+    let inside = |id: ElementId| {
+        let Some((a, b)) = within else { return true };
+        let between = |v: f64, a: f64, b: f64| v >= a.min(b) && v <= a.max(b);
+        let points = doc.plan_extent(id);
+        let mut points = points.iter();
+        points.any(|p| between(p.x, a.x, b.x) && between(p.y, a.y, b.y))
+    };
+    let found: Vec<_> = elements(doc)
+        .into_iter()
+        .filter(|(_, c)| category.is_none_or(|wanted| wanted == *c))
+        .filter(|(id, _)| kind.is_none_or(|k| doc.type_of(*id) == Ok(k)))
+        .filter(|(id, _)| level.is_none_or(|l| level_of(doc, *id) == Some(l)))
+        .filter(|(id, _)| inside(*id))
+        .collect();
+    let shown = found.iter().skip(offset).take(limit);
+    let shown: Vec<_> = shown.map(|(id, c)| brief(doc, *id, *c)).collect();
+    let more = found.len() > offset.saturating_add(shown.len());
+    Ok(json!({"total": found.len(), "more": more, "elements": shown}))
+}
+
+/// The shape of something as built.
+fn geometry(model: &BuildingModel, doc: &Document, id: ElementId) -> Json {
+    if let Some(wall) = model.walls().get(&id) {
+        let g = &wall.geometry;
+        let openings = wall.openings().iter().map(|o| {
+            json!({
+                "id": o.id.number(), "category": o.category.name(),
+                "from": tidy(o.from), "to": tidy(o.to),
+                "sill": tidy(o.bottom), "head": tidy(o.top),
+            })
+        });
+        let mut out = json!({
+            "start": at(g.centerline.start), "end": at(g.centerline.end),
+            "bottom": tidy(g.base_elevation), "top": tidy(g.top_elevation),
+            "openings": openings.collect::<Vec<_>>(),
+            "about": "start and end are of the centreline, and openings are measured along it",
+        });
+        if g.centerline.is_arc() {
+            let middle = g.centerline.at(g.centerline.length() / 2.0);
+            out["through"] = at(middle);
+        }
+        return out;
+    }
+    let outline = |l: &[paramaxis_core::Point2]| l.iter().map(|p| at(*p)).collect::<Vec<_>>();
+    if let Some(slab) = model.slabs().get(&id) {
+        return json!({
+            "outlines": slab.loops.iter().map(|l| outline(l)).collect::<Vec<_>>(),
+            "bottom": tidy(slab.bottom), "top": tidy(slab.top),
+            "slopes": !slab.faces.is_empty(),
+        });
+    }
+    if let Some(room) = model.rooms().get(&id) {
+        return match room.enclosure() {
+            Some(space) => json!({
+                "outline": outline(&space.outline),
+                "islands": space.islands.iter().map(|l| outline(l)).collect::<Vec<_>>(),
+            }),
+            None => json!({"problem": "it is not enclosed"}),
+        };
+    }
+    let points = doc.plan_extent(id);
+    let mut out = json!({"points": outline(&points)});
+    if let Some(component) = model.components().get(&id) {
+        let corners = component.prisms.iter().flat_map(|p| &p.outline);
+        let (xs, ys): (Vec<f64>, Vec<f64>) = corners.map(|p| (p.x, p.y)).unzip();
+        let ends = |v: &[f64]| {
+            let low = v.iter().copied().fold(f64::MAX, f64::min);
+            [low, v.iter().copied().fold(f64::MIN, f64::max)]
+        };
+        if !xs.is_empty() {
+            let ([x0, x1], [y0, y1]) = (ends(&xs), ends(&ys));
+            let (bottom, top) = component.extent();
+            out = json!({
+                "position": at(component.position),
+                "box": [[tidy(x0), tidy(y0)], [tidy(x1), tidy(y1)]],
+                "bottom": tidy(bottom), "top": tidy(top),
+            });
+        }
+    }
+    out
+}
+
+pub fn get(project: &mut Project, args: &Args<'_>) -> Outcome {
+    let (doc, model) = (&project.doc, &project.model);
+    let ids = args.ids(doc, &crate::Names::new(), "ids")?;
+    if ids.len() > 100 {
+        return Err("ask for no more than 100 at once".into());
+    }
+    let all = ids.into_iter().map(|id| {
+        let category = doc.category(id).map_err(|e| e.to_string())?;
+        let is_element = doc.type_of(id).is_ok();
+        let mut out = match is_element {
+            true => brief(doc, id, category),
+            false => json!({
+                "id": id.number(), "category": category.name(),
+                "name": doc.name(id).unwrap_or_default(),
+            }),
+        };
+        let only = std::collections::BTreeSet::from([id]);
+        let parameters = match is_element {
+            // Worked out with joins and openings taken into account.
+            true => doc.common_parameters(&only, Some(model)),
+            false => doc.parameters(id),
+        };
+        let parameters = parameters.unwrap_or_default().into_iter().map(|p| {
+            let mut about = json!({
+                "name": p.name,
+                "value": p.value.as_ref().map(|v| value(doc, v)),
+                "can_set": !p.read_only,
+            });
+            if let Some(unit) = p.value.as_ref().and_then(unit) {
+                about["unit"] = json!(unit);
+            }
+            about
+        });
+        out["parameters"] = parameters.collect();
+        if is_element {
+            out["geometry"] = geometry(model, doc, id);
+        }
+        Ok(out)
+    });
+    let all = all.collect::<Result<Vec<_>, String>>()?;
+    Ok(json!({"elements": all}))
+}
+
+pub fn types(project: &mut Project, args: &Args<'_>) -> Outcome {
+    let doc = &project.doc;
+    let wanted = args.category("category")?;
+    let categories = Category::ALL.iter();
+    let categories = categories.filter(|c| wanted.is_none_or(|w| w == **c));
+    let mut all = vec![];
+    for category in categories {
+        for kind in doc.types_in(*category) {
+            let family = doc.family_of(kind).and_then(|f| doc.name(f));
+            let mut out = json!({
+                "id": kind.number(),
+                "category": category.name(),
+                "family": family.unwrap_or_default(),
+                "name": doc.name(kind).unwrap_or_default(),
+            });
+            if let Ok(structure) = doc.structure(kind) {
+                let layers = structure.exterior().iter();
+                let layers = layers.chain(structure.core()).chain(structure.interior());
+                let layers = layers.map(|l| {
+                    let material = l.material.and_then(|m| doc.name(m).ok());
+                    json!({"thickness": tidy(l.thickness), "material": material})
+                });
+                out["thickness"] = tidy(structure.width());
+                out["layers"] = layers.collect();
+            }
+            for name in ["Width", "Height", "Depth"] {
+                let parameters = doc.parameters(kind).unwrap_or_default();
+                let size = parameters.iter().find(|p| p.name == name);
+                if let Some(v @ Value::Length(_)) = size.and_then(|p| p.value.as_ref())
+                    && out.get("thickness").is_none()
+                {
+                    out[name.to_lowercase()] = value(doc, v);
+                }
+            }
+            if doc.curtain_grid(kind).is_some() {
+                out["curtain_wall"] = json!(true);
+            }
+            all.push(out);
+        }
+    }
+    Ok(json!({"types": all}))
+}
+
+pub fn schedule(project: &mut Project, args: &Args<'_>) -> Outcome {
+    const MOST: usize = 1000;
+    let (doc, model) = (&project.doc, &project.model);
+    let name = args.text("name")?;
+    let all = doc.schedules();
+    let named = |s: &&ElementId| doc.name(**s).is_ok_and(|n| n.eq_ignore_ascii_case(name));
+    let id = all.iter().find(named).ok_or_else(|| {
+        let names: Vec<_> = all.iter().filter_map(|s| doc.name(*s).ok()).collect();
+        format!(
+            "there is no schedule {name:?}. There are: {}",
+            names.join(", ")
+        )
+    })?;
+    let wrong = |e: paramaxis_core::Error| e.to_string();
+    let schedule = doc.schedule(*id).map_err(wrong)?;
+    let rows = doc.schedule_rows(*id, model).map_err(wrong)?;
+    let total = rows.len();
+    let shown = |v: Option<&Value>| match v.map(|v| value(doc, v)) {
+        // A name says enough in a table.
+        Some(v) => v.get("name").cloned().unwrap_or(v),
+        None => Json::Null,
+    };
+    let rows = rows.into_iter().take(MOST).map(|row| match row {
+        ScheduleRow::Elements(ids) => {
+            let cells = schedule
+                .fields
+                .iter()
+                .map(|f| shown(doc.schedule_value(&ids, f.column, f.total, model).as_ref()));
+            let cells: Vec<_> = cells.collect();
+            let ids: Vec<_> = ids.iter().map(|i| i.number()).collect();
+            json!({"ids": ids, "cells": cells})
+        }
+        ScheduleRow::Header(title) => json!({"header": title}),
+        ScheduleRow::Footer {
+            title,
+            count,
+            totals,
+        } => {
+            let totals: Vec<_> = totals.iter().map(|t| shown(t.as_ref())).collect();
+            json!({"footer": title, "count": count, "totals": totals})
+        }
+    });
+    Ok(json!({
+        "name": schedule.name,
+        "category": schedule.category.name(),
+        "headings": schedule.fields.iter().map(|f| &f.heading).collect::<Vec<_>>(),
+        "total_rows": total,
+        "rows": rows.collect::<Vec<_>>(),
+        "units": "mm, m², m³ and degrees",
+    }))
+}

@@ -1,6 +1,6 @@
 # Paramaxis
 
-A parametric BIM authoring tool written in Rust, with planned MCP support.
+A parametric BIM authoring tool written in Rust, which AI assistants can use too, over MCP.
 
 Early development. You can draw straight walls in floor plans, put doors and
 windows in them, sketch floors, ceilings and pitched roofs, cut sections and look at elevations, edit them in the Properties palette, and see them in 3D and in a schedule, with full undo, and
@@ -11,6 +11,8 @@ save projects to file. `docs/roadmap.md` lists what is built and what comes next
 - `crates/paramaxis-core`: building model library
 - `crates/paramaxis-tools`: floor plans, snapping and the wall tool, independent of the UI
 - `crates/paramaxis-view`: 3D scene, camera and wgpu renderer, independent of the UI
+- `crates/paramaxis-exchange`: IFC, DWG and DXF files
+- `crates/paramaxis-mcp`: MCP server, for AI assistants
 - `crates/paramaxis`: desktop application
 
 ## Run
@@ -53,6 +55,18 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Change walls | `MV` move, `CO` copy, `RO` rotate, `MM` and `DM` mirror, `OF` offset, `AL` align, `TR` trim to corner, `SL` split, Delete or `DE`. Space flips what is selected. |
 | Undo, redo | Cmd+Z, Cmd+Shift+Z (Ctrl on Windows and Linux) |
 | Move around | Scroll to zoom, drag the middle or right button to pan a plan. In 3D, drag the right button to orbit and the middle button to pan. `ZF` fits everything. |
+
+## AI assistants
+
+`paramaxis-mcp` is an [MCP](https://modelcontextprotocol.io) server that reads and
+edits project files. Build it and tell your assistant where it is. For Claude Code:
+
+    cargo build --release -p paramaxis-mcp
+    claude mcp add paramaxis -- "$PWD/target/release/paramaxis-mcp"
+
+Every change is all or nothing, and can be undone until the project is closed. It
+works on files, not on what is open in the app: save there first, and open the
+file again afterwards. Neither will save over changes made by the other.
 
 The choice of UI toolkit is explained in `docs/iced-trial.md`.
 

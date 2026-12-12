@@ -121,6 +121,12 @@ impl Document {
         doc
     }
 
+    /// The element with a number, if there is one.
+    pub fn element(&self, number: u64) -> Option<ElementId> {
+        let id = ElementId(number);
+        self.records.contains_key(&id).then_some(id)
+    }
+
     /// Adds default graphics for any category or subcategory without them,
     /// as happens with files from before it existed.
     pub(crate) fn add_missing_styles(&mut self) {
@@ -447,6 +453,9 @@ impl Document {
         {
             return vec![*at];
         }
+        if let Ok(component) = self.component(id) {
+            return vec![component.position];
+        }
         if let Ok(import) = self.placed_drawing(id) {
             return import.extent();
         }
@@ -606,6 +615,13 @@ impl Document {
     pub fn families(&self) -> Vec<ElementId> {
         self.iter()
             .filter(|(_, r)| matches!(r, Record::Family(_)))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    pub fn materials(&self) -> Vec<ElementId> {
+        let all = self.iter();
+        all.filter(|(_, r)| matches!(r, Record::Material(_)))
             .map(|(id, _)| id)
             .collect()
     }
