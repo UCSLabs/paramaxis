@@ -1071,7 +1071,8 @@ impl Document {
         let category = self.category(id)?;
         let type_id = self.type_of(id)?;
         let thickness = self.structure(type_id)?.width();
-        let (coats, layers) = (self.coats(type_id), self.made_of(type_id));
+        let layers = self.made_of(type_id);
+        let coats = crate::material::coats(&layers);
         let at = self.elevation(id)?;
         if let Some(profile) = &slab.profile {
             let loops = crate::slab::flatten(&slab.loops, &slab.bulges);

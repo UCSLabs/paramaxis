@@ -78,6 +78,12 @@ impl Texture {
 /// it each layer ends, as a share, and how that looks if a material says.
 pub type Layers = std::sync::Arc<[(f64, Option<Coat>)]>;
 
+/// How the two sides of something with layers look: the exterior or top, and
+/// the interior or bottom. `None` where nothing says.
+pub(crate) fn coats(layers: &Layers) -> [Option<Coat>; 2] {
+    [layers.first(), layers.last()].map(|layer| layer.and_then(|(_, coat)| *coat))
+}
+
 /// Each layer by itself as built, if that says more than the whole does.
 pub(crate) fn each_layer<T>(
     layers: &Layers,
@@ -287,14 +293,6 @@ impl Document {
             layers.any(|l| l.material == Some(id)).then_some(kind)
         });
         types.map(|k| (k, self.instances_of(k).len())).collect()
-    }
-
-    /// How the two sides of a type with layers look: the exterior or top, and
-    /// the interior or bottom. `None` where nothing says.
-    pub(crate) fn coats(&self, type_id: ElementId) -> [Option<Coat>; 2] {
-        let layers = self.made_of(type_id);
-        let coat = |layer: Option<&(f64, Option<Coat>)>| layer.and_then(|(_, coat)| *coat);
-        [coat(layers.first()), coat(layers.last())]
     }
 
     /// The layers of a type that have a thickness.

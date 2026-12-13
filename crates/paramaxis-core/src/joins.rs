@@ -1899,6 +1899,16 @@ impl Document {
     }
 
     fn wall_candidate(&self, id: ElementId) -> Option<Candidate> {
+        let layers = self.made_of(self.type_of(id).ok()?);
+        Some(Candidate {
+            coats: crate::material::coats(&layers),
+            layers,
+            ..self.plain_candidate(id)?
+        })
+    }
+
+    /// Without what it is made of, which makes no difference to its neighbours.
+    fn plain_candidate(&self, id: ElementId) -> Option<Candidate> {
         let g = self.wall_geometry(id).ok()?;
         // Mid-transaction, a wall may be briefly impossible.
         let wall = self.wall(id).ok()?;
@@ -1911,8 +1921,8 @@ impl Document {
             bounding,
             joins: wall.joins,
             curtain: self.curtain_grid(type_id),
-            coats: self.coats(type_id),
-            layers: self.made_of(type_id),
+            coats: [None; 2],
+            layers: Layers::default(),
             slant: wall.slant.tan(),
             leaving: false,
             arriving: false,
@@ -1927,13 +1937,14 @@ impl Document {
 
     /// One wall after joining its neighbours.
     pub fn wall_shape(&self, wall: ElementId) -> Result<WallShape> {
+        let layers = self.made_of(self.type_of(wall)?);
         let wall = Candidate {
             id: wall,
             g: self.wall_geometry(wall)?,
             attached: self.attached_to(wall)?,
             bounding: self.wall(wall)?.room_bounding,
-            coats: self.coats(self.type_of(wall)?),
-            layers: self.made_of(self.type_of(wall)?),
+            coats: crate::material::coats(&layers),
+            layers,
             joins: self.wall(wall)?.joins,
             curtain: self.curtain_grid(self.type_of(wall)?),
             slant: self.wall(wall)?.slant.tan(),
@@ -1942,7 +1953,7 @@ impl Document {
         };
         let mut near: Vec<_> = self
             .walls()
-            .filter_map(|id| self.wall_candidate(id))
+            .filter_map(|id| self.plain_candidate(id))
             .collect();
         near.retain(|o| overlaps(o, &wall));
         let mut shape = shape(&wall, |_| near.iter().collect());
