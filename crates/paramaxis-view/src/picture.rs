@@ -7,16 +7,17 @@ use glam::Vec2;
 use paramaxis_core::{Sight, VisualStyle};
 
 use crate::renderer::{Frame, Renderer, Sunlight};
-use crate::{FlatView, Projection, Scene};
+use crate::{Projection, Scene};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-/// What to make a picture of. It has no background, and no edges where those
-/// are better drawn as lines: all but the realistic style.
+/// What to make a picture of. A flat one is for paper: it has no background,
+/// and no edges where those are better drawn as lines, in all but the
+/// realistic style.
 #[derive(Debug, Clone)]
 pub struct Shot {
     pub scene: Arc<Scene>,
-    pub view: FlatView,
+    pub view: Projection,
     pub style: VisualStyle,
     pub sight: Sight,
     pub sun: Option<Sunlight>,
@@ -62,12 +63,12 @@ impl Studio {
         let frame = Frame {
             key: KEY,
             scene: shot.scene.clone(),
-            projection: Projection::Flat(shot.view),
+            projection: shot.view,
             selected: Arc::default(),
             style: shot.style,
             sight: shot.sight,
             dark: shot.dark,
-            on_paper: true,
+            on_paper: matches!(shot.view, Projection::Flat(_)),
             only_shadows: shot.only_shadows,
             sun: shot.sun,
             sky: Arc::default(),
@@ -124,11 +125,6 @@ impl Studio {
             extent,
         );
         queue.submit([encoder.finish()]);
-        // Its images are large, so they go once it is done: twice, as the
-        // first only marks them as not used since.
-        self.renderer.trim();
-        self.renderer.trim();
-
         let slice = buffer.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
         device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
@@ -156,6 +152,35 @@ impl Shot {
     /// top. `None` if there is no GPU to draw it.
     pub fn take(&self) -> Option<Vec<u8>> {
         let mut studio = STUDIO.lock().ok()?;
-        studio.get_or_insert_with(Studio::new).as_mut()?.take(self)
+        let studio = studio.get_or_insert_with(Studio::new).as_mut()?;
+        let taken = studio.take(self);
+        // Its images are large, so they go once it is done: twice, as the
+        // first only marks them as not used since.
+        studio.renderer.trim();
+        studio.renderer.trim();
+        taken
+    }
+
+    /// One picture after another from different places, given in turn to
+    /// `each` until it says to stop. False if there is no GPU to draw them.
+    pub fn film(
+        mut self,
+        from: impl IntoIterator<Item = Projection>,
+        mut each: impl FnMut(Vec<u8>) -> bool,
+    ) -> bool {
+        // One of its own, as this takes a while and others need theirs.
+        let Some(mut studio) = Studio::new() else {
+            return false;
+        };
+        for view in from {
+            self.view = view;
+            let Some(pixels) = studio.take(&self) else {
+                return false;
+            };
+            if !each(pixels) {
+                break;
+            }
+        }
+        true
     }
 }

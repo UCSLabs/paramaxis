@@ -263,6 +263,7 @@ impl App {
             self.view.sky = Arc::new(lines);
         }
         self.view.locked = upright.locked;
+        self.view.on_foot = upright.walk.is_some();
     }
 
     pub fn toggle_shadows(&mut self) {
@@ -334,20 +335,28 @@ impl App {
     }
 
     fn camera_at(&self, from: &Orientation) -> Camera {
-        let [x, y, z] = from.target;
-        let target = self.view.scene.locate(paramaxis_core::Point2::new(x, y), z);
-        let distance = (from.distance / 1000.0) as f32;
-        Camera::from_parts(target, distance, from.turned())
+        crate::walk::camera_at(&self.view.scene, from)
+    }
+
+    /// How much the 3D view takes in, exactly as it was saved if it was.
+    fn angle(&self) -> f64 {
+        let now = self.view.camera.angle();
+        let saved = self.doc.upright(self.shown_3d()).saved;
+        let known = saved.map(|s| s.angle).into_iter();
+        let mut known = known.chain([Orientation::USUAL]);
+        let same = known.find(|angle| (*angle as f32 - now).abs() < 1e-5);
+        same.unwrap_or(f64::from(now))
     }
 
     /// Where the 3D view looks from now.
-    fn orientation(&self) -> Orientation {
+    pub fn orientation(&self) -> Orientation {
         let (target, distance, [yaw, pitch]) = self.view.camera.parts();
         Orientation {
             target: self.view.scene.place(target),
             distance: f64::from(distance) * 1000.0,
             yaw: f64::from(yaw),
             pitch: f64::from(pitch),
+            angle: self.angle(),
         }
     }
 
@@ -365,6 +374,7 @@ impl App {
             self.saved_view = view;
             self.refresh_partial();
             let before = self.looked_from.get(&view).copied();
+            let before = before.filter(|_| self.open_walk().is_none());
             match before.map(|from| self.camera_at(&from)) {
                 Some(camera) => {
                     self.auto_fit = false;
@@ -373,6 +383,7 @@ impl App {
                 None if self.saved_camera().is_some() => self.restore_view(),
                 None => self.fit_view(),
             }
+            self.start_walk();
         }
         self.last_view = Some(Panel::View);
         self.dock.open(Panel::View);
@@ -405,10 +416,9 @@ impl App {
             like.saved = Some(self.orientation());
         }
         like.locked = false;
-        let views = self.doc.named_views();
-        let mut names = (1..).map(|n| format!("View {n}"));
-        let name = names.find(|n| !views.iter().any(|id| self.doc.name(*id) == Ok(n)));
-        let name = name.unwrap_or_default();
+        // One that stays where a walkthrough has got to.
+        like.walk = like.walk.filter(|_| of.is_some());
+        let name = self.doc.fresh_view_name("View");
         let mut made = None;
         self.notice = None;
         self.change("New 3D View", |t| {

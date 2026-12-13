@@ -47,6 +47,7 @@ mod tool_options;
 mod viewing;
 mod viewport;
 mod visibility;
+mod walk;
 mod work_plane;
 
 use app::App;

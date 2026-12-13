@@ -112,7 +112,7 @@ impl Cast {
         let [x, y, _] = self.scene.place(self.scene.centre());
         let shot = Shot {
             scene: self.scene.clone(),
-            view: self.view(Point2::new(x, y), reach),
+            view: Projection::Flat(self.view(Point2::new(x, y), reach)),
             style: paramaxis_core::VisualStyle::HiddenLine,
             sight,
             sun: Some(self.sun),

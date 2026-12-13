@@ -2,13 +2,8 @@ use std::f32::consts::FRAC_PI_2;
 
 use glam::{Mat4, Vec2, Vec3};
 
-/// Field of view across the shorter side, so that a fitted model fits any shape of view.
+/// The usual field of view across the shorter side, so that a fitted model fits any shape of view.
 const FOV: f32 = 45.0 * std::f32::consts::PI / 180.0;
-
-/// Half the view's height at unit distance.
-fn half_height(aspect: f32) -> f32 {
-    (FOV / 2.0).tan() / aspect.min(1.0)
-}
 
 /// A perspective camera orbiting a target. Scene units are metres, Z is up.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -17,6 +12,8 @@ pub struct Camera {
     distance: f32,
     yaw: f32,
     pitch: f32,
+    /// Field of view across the shorter side, in radians.
+    angle: f32,
 }
 
 /// What counts as close to a line, as part of half the height of a view.
@@ -111,6 +108,7 @@ impl Camera {
             distance: radius.max(1.0) / (FOV / 2.0).sin(),
             yaw: -2.2,
             pitch: 0.5,
+            angle: FOV,
         }
     }
 
@@ -127,7 +125,26 @@ impl Camera {
             distance: distance.clamp(0.5, 100_000.0),
             yaw,
             pitch: pitch.clamp(-limit, limit),
+            angle: FOV,
         }
+    }
+
+    /// How much it takes in across the shorter side of a view, in radians.
+    pub fn angle(&self) -> f32 {
+        self.angle
+    }
+
+    /// The same one, taking in more or less.
+    pub fn seeing(self, angle: f32) -> Self {
+        Self {
+            angle: angle.clamp(0.1, 2.5),
+            ..self
+        }
+    }
+
+    /// Half the view's height at unit distance.
+    fn half_height(&self, aspect: f32) -> f32 {
+        (self.angle / 2.0).tan() / aspect.min(1.0)
     }
 
     /// Unit vector from the target to the eye.
@@ -153,10 +170,24 @@ impl Camera {
         self.pitch = (self.pitch + delta.y * 0.008).clamp(-limit, limit);
     }
 
+    /// Looks another way from the same place, by a pointer movement.
+    pub fn look(&mut self, delta: Vec2) {
+        let eye = self.eye();
+        // Dragging brings what is seen along, so it turns the other way.
+        self.orbit(delta * -0.4);
+        self.target = eye - self.back() * self.distance;
+    }
+
+    /// Goes some metres towards what is seen at `at`, in normalised device
+    /// coordinates, still looking the same way.
+    pub fn step(&mut self, metres: f32, at: Vec2, aspect: f32) {
+        self.target += self.ray(at, aspect).direction * metres;
+    }
+
     /// Slides so that the point at the target's depth follows the pointer.
     pub fn pan(&mut self, delta: Vec2, view: Vec2) {
         let view = view.max(Vec2::ONE);
-        let scale = 2.0 * self.distance * half_height(view.x / view.y) / view.y;
+        let scale = 2.0 * self.distance * self.half_height(view.x / view.y) / view.y;
         let (right, up) = self.right_and_up();
         self.target += (up * delta.y - right * delta.x) * scale;
     }
@@ -166,7 +197,7 @@ impl Camera {
     pub fn zoom(&mut self, factor: f32, at: Vec2, aspect: f32) {
         let distance = (self.distance * factor).clamp(0.5, 100_000.0);
         let factor = distance / self.distance;
-        let half = self.distance * half_height(aspect);
+        let half = self.distance * self.half_height(aspect);
         let (right, up) = self.right_and_up();
         let anchor = right * (at.x * half * aspect) + up * (at.y * half);
         self.target += anchor * (1.0 - factor);
@@ -176,7 +207,7 @@ impl Camera {
     /// Reversed-depth projection, which keeps precision over large sites.
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
         let near = (self.distance * 0.001).max(0.01);
-        Mat4::perspective_infinite_reverse_rh(2.0 * half_height(aspect).atan(), aspect, near)
+        Mat4::perspective_infinite_reverse_rh(2.0 * self.half_height(aspect).atan(), aspect, near)
             * Mat4::look_at_rh(self.eye(), self.target, Vec3::Z)
     }
 
@@ -189,7 +220,7 @@ impl Camera {
 
     /// The ray through a point given in normalised device coordinates.
     pub fn ray(&self, at: Vec2, aspect: f32) -> Ray {
-        let half = half_height(aspect);
+        let half = self.half_height(aspect);
         let (right, up) = self.right_and_up();
         let direction = right * (at.x * half * aspect) + up * (at.y * half) - self.back();
         Ray {
@@ -235,6 +266,19 @@ mod tests {
                 assert!(p.x.abs() <= 1.0 && p.y.abs() <= 1.0, "{aspect}: {p}");
             }
         }
+    }
+
+    #[test]
+    fn looking_round_stays_in_one_place() {
+        let mut camera = Camera::fit(Vec3::new(3.0, -2.0, 1.0), 20.0);
+        let (eye, ahead) = (camera.eye(), -camera.back());
+        camera.look(Vec2::new(90.0, 20.0));
+        assert!(camera.eye().distance(eye) < 1e-3);
+        assert!(ahead.distance(-camera.back()) > 0.1);
+        let ahead = -camera.back();
+        camera.step(2.0, Vec2::ZERO, 1.5);
+        assert!(camera.eye().distance(eye + ahead * 2.0) < 1e-3);
+        assert!(ahead.distance(-camera.back()) < 1e-6);
     }
 
     #[test]

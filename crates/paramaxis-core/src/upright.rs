@@ -10,6 +10,7 @@ use crate::model::{Record, Shape};
 use crate::transaction::{Transaction, check_name};
 use crate::{
     BuildingModel, Category, DetailLevel, Document, ElementId, Error, Result, Side, VisualStyle,
+    Walk,
 };
 
 /// What one view leaves out, and how it shows the rest.
@@ -44,6 +45,9 @@ pub struct Upright {
     /// Whether it can only be moved and zoomed, not turned.
     #[serde(default, skip_serializing_if = "is_off")]
     pub locked: bool,
+    /// The way that it goes through the building, if it is a walkthrough.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub walk: Option<Walk>,
 }
 
 fn is_off(on: &bool) -> bool {
@@ -60,6 +64,17 @@ pub struct Orientation {
     /// Radians round from along the plan, and up.
     pub yaw: f64,
     pub pitch: f64,
+    /// How much it takes in across the shorter side of the view, in radians.
+    #[serde(default = "usual_angle", skip_serializing_if = "is_usual")]
+    pub angle: f64,
+}
+
+fn usual_angle() -> f64 {
+    Orientation::USUAL
+}
+
+fn is_usual(angle: &f64) -> bool {
+    *angle == Orientation::USUAL
 }
 
 /// A box that a 3D view shows the inside of, in millimetres.
@@ -141,6 +156,9 @@ impl SectionBox {
 }
 
 impl Orientation {
+    /// How much a view from outside takes in.
+    pub const USUAL: f64 = std::f64::consts::FRAC_PI_4;
+
     /// Which way round and up it looks from, as cameras take it.
     pub fn turned(&self) -> [f32; 2] {
         [self.yaw, self.pitch].map(|v| v as f32)
@@ -263,7 +281,8 @@ impl Document {
         if let Some(saved) = &upright.saved {
             let [x, y, z] = saved.target;
             let all = [x, y, z, saved.distance, saved.yaw, saved.pitch];
-            if !all.iter().all(|v| v.is_finite()) || saved.distance <= 0.0 {
+            let is_wide = (0.1..=2.5).contains(&saved.angle);
+            if !all.iter().all(|v| v.is_finite()) || saved.distance <= 0.0 || !is_wide {
                 return Err(Error::InvalidValue("a view must be from somewhere".into()));
             }
         }
@@ -277,6 +296,14 @@ impl Document {
             if matches!(upright.on, Some(Side::Facing(_) | Side::Section(_))) {
                 return Err(Error::InvalidValue(
                     "only 3D views have a section box".into(),
+                ));
+            }
+        }
+        if let Some(walk) = &upright.walk {
+            walk.check()?;
+            if upright.name.is_none() {
+                return Err(Error::InvalidValue(
+                    "only a 3D view with a name goes anywhere".into(),
                 ));
             }
         }

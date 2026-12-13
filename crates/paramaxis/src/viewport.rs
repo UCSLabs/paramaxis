@@ -61,6 +61,8 @@ pub struct View {
     pub sky: Arc<Vec<[f32; 3]>>,
     /// It can be moved and zoomed, but not turned.
     pub locked: bool,
+    /// It is looked about in from one place, not from all round.
+    pub on_foot: bool,
 }
 
 impl View {
@@ -82,8 +84,13 @@ impl View {
     pub fn update(&mut self, message: Message) -> Option<(Option<ElementId>, Choice)> {
         match message {
             Message::Orbit(_) if self.locked => {}
+            Message::Orbit(delta) if self.on_foot => self.camera.look(delta),
             Message::Orbit(delta) => self.camera.orbit(delta),
             Message::Pan(delta, view) => self.camera.pan(delta, view),
+            Message::Zoom { factor, at, aspect } if self.on_foot => {
+                // Half a metre for each notch of a wheel.
+                self.camera.step(-factor.ln() * 4.0, at, aspect);
+            }
             Message::Zoom { factor, at, aspect } => self.camera.zoom(factor, at, aspect),
             Message::Pick { at, aspect, choice } => {
                 return Some((self.under(at, aspect), choice));

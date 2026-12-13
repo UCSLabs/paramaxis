@@ -62,6 +62,7 @@ mod transaction;
 mod transform;
 mod upright;
 mod view;
+mod walk;
 mod wall;
 
 pub use analysis::{
@@ -131,6 +132,7 @@ pub use view::{
     DetailLevel, DetailScales, FilterUse, Graphics, Levels, Look, Sides, Sight, ViewFilter,
     ViewSettings, ViewTemplate, VisualStyle,
 };
+pub use walk::{EYE_HEIGHT, Stop, Walk};
 pub use wall::{
     Layer, LayerFunction, LocationLine, TopConstraint, WallExtent, WallGeometry, WallJoin,
     WallPlacement, WallStructure,

@@ -218,6 +218,7 @@ fn everything() -> (Project, ElementId) {
                     distance: 20_000.0,
                     yaw: -2.2,
                     pitch: 1.0 / 3.0,
+                    angle: 0.9,
                 }),
                 section_box: Some(SectionBox {
                     low: [0.1 + 0.2, -500.0, 0.0],
@@ -230,6 +231,8 @@ fn everything() -> (Project, ElementId) {
             })?;
             let like = t.upright(None);
             t.create_named_view("From the garden", like)?;
+            let way = [corner(0.1 + 0.2, 0.0), corner(1.0e4 / 3.0, 500.0)];
+            t.create_walk(l1, &way)?;
             let key = Draft::Keynote {
                 at: corner(0.0, 0.0),
                 to: corner(1.0 / 3.0, 0.0),
@@ -1119,12 +1122,19 @@ fn files_saved_by_format_60_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_61_still_open() {
+    let doc = Document::from_file(include_str!("data/format-61.paramaxis")).unwrap();
+    assert!(doc.named_views().iter().all(|v| !doc.is_walk(*v)));
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_61_still_open() {
-    assert_eq!(FORMAT_VERSION, 61);
-    let text = include_str!("data/format-61.paramaxis");
+fn files_saved_by_format_62_still_open() {
+    assert_eq!(FORMAT_VERSION, 62);
+    let text = include_str!("data/format-62.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

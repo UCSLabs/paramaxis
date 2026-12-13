@@ -41,8 +41,8 @@ use crate::{
 /// views, 46 ways to sort the browser, 47 how walls join, 48 lines on work planes, 49 the sun, shadows
 /// and a locked 3D view, 50 reference planes in families, 51
 /// solid text, 52 how materials look, 53 parts of families for some levels of detail, 54 which scales those are for,
-/// 55 which sides of families show their parts, 56 3D views with names, 57 section boxes, 58 shadows on plans, 59 what materials are hatched with, 60 patterns of a project's own, and 61 types of hatched region. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 61;
+/// 55 which sides of families show their parts, 56 3D views with names, 57 section boxes, 58 shadows on plans, 59 what materials are hatched with, 60 patterns of a project's own, 61 types of hatched region, and 62 walkthroughs. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 62;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

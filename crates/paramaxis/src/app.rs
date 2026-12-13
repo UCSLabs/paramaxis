@@ -20,10 +20,10 @@ use paramaxis_core::{
     WorkPlane,
 };
 use paramaxis_tools::{
-    Clicked, ComponentSettings, ComponentTool, DimensionTool, DraftKind, DraftTool, Facing,
-    HoleSettings, HoleTool, JoinTool, LevelTool, LineKind, LineShape, LineTool, ModelLineTool,
-    ModifySettings, ModifyTool, NoteTool, Op, OpeningSettings, OpeningTool, Outcome, Pointer,
-    Prefer, RailingTool, RunSettings, RunTool, SiteKind, SiteTool, Sketch, SketchSettings,
+    Clicked, ComponentSettings, ComponentTool, DimensionTool, DraftKind, DraftTool, EyeKind,
+    EyeTool, Facing, HoleSettings, HoleTool, JoinTool, LevelTool, LineKind, LineShape, LineTool,
+    ModelLineTool, ModifySettings, ModifyTool, NoteTool, Op, OpeningSettings, OpeningTool, Outcome,
+    Pointer, Prefer, RailingTool, RunSettings, RunTool, SiteKind, SiteTool, Sketch, SketchSettings,
     SnapKind, SnapOverride, StairSettings, StairTool, StructureKind, StructureSettings,
     StructureTool, TextTool, WallSettings, WallTool, elements_in, planes_facing,
 };
@@ -56,7 +56,7 @@ use crate::tool_options::{self, Texts};
 use crate::viewing::{self, Temporary};
 use crate::viewport::{self, View};
 use crate::visibility::{self, Visibility};
-use crate::{browser, exchange, help, history, icons, library, ribbon, sample};
+use crate::{browser, exchange, help, history, icons, library, ribbon, sample, walk};
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -85,6 +85,7 @@ pub enum Message {
     Sheet(ElementId, sheet::Message),
     SheetOptions(sheet::Edit),
     Exchange(exchange::Message),
+    Walk(walk::Message),
     Exported(std::result::Result<Option<std::path::PathBuf>, String>),
     History(history::Message),
     Run(Command),
@@ -257,6 +258,8 @@ pub enum Command {
     WallJoins,
     /// Draws lines on the work plane.
     ModelLine,
+    /// Puts a camera, or draws the way for one to go.
+    Eye(EyeKind),
     /// Shows the work plane as a grid, or stops.
     ShowPlane,
     /// Opens or closes a view straight at the work plane.
@@ -360,6 +363,8 @@ impl Command {
             Self::Opening(_) => "Window".into(),
             Self::Slab(Category::Shafts) => "Shaft".into(),
             Self::Slab(c) => c.name().trim_end_matches('s').into(),
+            Self::Eye(EyeKind::Camera) => "Camera".into(),
+            Self::Eye(EyeKind::Walk) => "Walkthrough".into(),
             Self::Line(LineKind::Grid) => "Grid".into(),
             Self::Line(LineKind::Section) => "Section".into(),
             Self::Line(LineKind::Plane) => "Reference plane".into(),
@@ -470,6 +475,8 @@ pub struct App {
     pub saved_view: Option<ElementId>,
     /// Where the other 3D views were looked at from before they were left.
     pub looked_from: HashMap<Option<ElementId>, paramaxis_core::Orientation>,
+    /// How far the walkthrough that is open has got.
+    pub walking: walk::Walking,
     /// The view last worked in.
     pub last_view: Option<Panel>,
     /// Whether the 3D view still frames the whole model by itself.
@@ -624,6 +631,7 @@ impl App {
             partial: BTreeMap::new(),
             temporary: vec![],
             saved_view: None,
+            walking: Default::default(),
             looked_from: HashMap::new(),
             last_view: None,
             view: View {
@@ -632,6 +640,7 @@ impl App {
                 sun: None,
                 sky: Arc::default(),
                 locked: false,
+                on_foot: false,
                 key: 0,
                 camera: Camera::fit(scene.centre(), scene.radius()),
                 whole: scene.clone(),
@@ -1107,6 +1116,9 @@ impl App {
                     return Task::none();
                 }
                 self.auto_fit &= matches!(message, V::Pick { .. });
+                if matches!(message, V::Orbit(_) | V::Pan(..) | V::Zoom { .. }) {
+                    self.walking.pause();
+                }
                 if let Some((picked, choice)) = self.view.update(message) {
                     return self.pick(picked, choice);
                 }
@@ -1184,6 +1196,7 @@ impl App {
             Message::Sheet(id, message) => self.update_sheet(id, message),
             Message::SheetOptions(edit) => return self.edit_sheet(edit),
             Message::Exchange(message) => return self.exchange(message),
+            Message::Walk(message) => return self.update_walk(message),
             Message::Exported(result) => {
                 self.notice = match result {
                     Ok(None) => None,
@@ -1917,6 +1930,13 @@ impl App {
                     plan.set_view(None);
                 }
             }
+            Ok(Some(id)) if self.doc.is_named_view(id) => {
+                // A camera, which shows what it sees.
+                self.model_changed();
+                self.run(Command::Select);
+                self.show_3d(Some(id));
+                self.sync_views();
+            }
             Ok(Some(id)) => {
                 self.model_changed();
                 let name = self.doc.name(id).unwrap_or_default().to_string();
@@ -2377,6 +2397,12 @@ impl App {
                 self.tool = Some(Tool::ModelLine(ModelLineTool::new(self.work_plane)));
                 self.expect_view(true);
             }
+            Command::Eye(kind) => {
+                self.run(Command::Select);
+                self.select(None);
+                self.tool = Some(Tool::Eye(EyeTool::new(kind)));
+                self.expect_plan();
+            }
             Command::ShowPlane => {
                 self.show_plane = !self.show_plane;
                 self.sync_work_plane();
@@ -2494,6 +2520,7 @@ impl App {
                         | Tool::Tag(_)
                         | Tool::Join(_)
                         | Tool::ModelLine(_)
+                        | Tool::Eye(_)
                         | Tool::Note(_)
                         | Tool::Draft(..)
                         | Tool::Site(_)
@@ -4440,7 +4467,12 @@ impl App {
             true => Subscription::run(assistant::listening).map(Message::Assistant),
             false => Subscription::none(),
         };
-        let input = Subscription::batch([event::listen_with(global_input), close, assistants]);
+        let walk = match self.walking.is_playing() {
+            true => window::frames().map(|now| Message::Walk(walk::Message::Tick(now))),
+            false => Subscription::none(),
+        };
+        let input =
+            Subscription::batch([event::listen_with(global_input), close, assistants, walk]);
         if self.bench.is_some() {
             Subscription::batch([input, window::frames().map(Message::Frame)])
         } else {
@@ -4876,6 +4908,7 @@ impl App {
                 };
                 let sheet = Message::Browser(browser::Message::NewSheet);
                 let another = Message::Browser(browser::Message::New3d);
+                let eye = |kind| matches!(&self.tool, Some(Tool::Eye(tool)) if tool.kind == kind);
                 vec![
                     P::new(
                         "Graphics",
@@ -4893,6 +4926,10 @@ impl App {
                             line(i::SECTION, "Section", LineKind::Section),
                             draft(i::CALLOUT, "Callout", DraftKind::Callout),
                             press(i::MODEL, "3D view", Some(another)),
+                            run(i::CAMERA, "Camera", Command::Eye(EyeKind::Camera))
+                                .active(eye(EyeKind::Camera)),
+                            run(i::WALK, "Walkthrough", Command::Eye(EyeKind::Walk))
+                                .active(eye(EyeKind::Walk)),
                         ],
                         vec![draft(i::CROP, "Crop view", DraftKind::Crop)],
                     ),
@@ -5144,6 +5181,10 @@ impl App {
             Tool::Tag(_) => "Place Tag".into(),
             Tool::Join(_) => "Wall Joins".into(),
             Tool::ModelLine(_) => "Place Model Lines".into(),
+            Tool::Eye(t) => match t.kind {
+                EyeKind::Camera => "Place Camera".into(),
+                EyeKind::Walk => "Draw Walkthrough".into(),
+            },
             Tool::Text(_) => "Place Model Text".into(),
             Tool::Note(_) => "Place Text".into(),
             Tool::Draft(t, _) => t.kind.name().into(),
@@ -5467,6 +5508,11 @@ impl App {
                 "",
                 Message::Exchange(X::ExportPlan(CadFormat::Dxf)),
             ),
+            item(
+                "Save picture of 3D view…",
+                "",
+                Message::Walk(walk::Message::Picture),
+            ),
             Item::Rule,
             item("Close", "W", Message::File(F::Close)),
         ]
@@ -5743,7 +5789,13 @@ impl App {
             inside = viewing::marked(inside);
         }
         match self.view_bar(panel) {
-            Some(bar) => column![container(inside).height(Fill), bar].into(),
+            Some(bar) => {
+                let walk = (panel == Panel::View).then(|| self.walk_bar()).flatten();
+                column![container(inside).height(Fill)]
+                    .push(walk)
+                    .push(bar)
+                    .into()
+            }
             None => inside,
         }
     }
@@ -5758,6 +5810,7 @@ impl App {
                         &self.doc,
                         selected,
                         self.tool.as_ref().filter(|_| !self.choosing),
+                        self.trail(),
                     )
                     .map(move |m| Message::Plan(level, m)),
                 None => space().into(),
@@ -8506,6 +8559,105 @@ mod tests {
         assert_eq!(ui.0.view.style, paramaxis_core::VisualStyle::Shaded);
         ui.0.travel(history::Message::Undo(1));
         assert_eq!(ui.0.doc.named_views().len(), 2);
+    }
+
+    #[test]
+    fn cameras_and_walkthroughs_are_drawn_played_and_changed() {
+        use glam::Vec2;
+        use std::time::{Duration, Instant};
+        use walk::Message as W;
+        let (mut ui, corners) = room();
+        let between =
+            |a: Point, b: Point, t: f32| Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+        let [low, high] = corners;
+        let place = |x: f32, y: f32| Point::new(between(low, high, x).x, between(low, high, y).y);
+        ui.0.run(Command::Eye(EyeKind::Camera));
+        ui.click(place(0.3, 0.3));
+        ui.click(place(0.7, 0.6));
+        assert_eq!(ui.0.doc.named_views().len(), 1, "{}", ui.0.status());
+        let camera = ui.0.saved_view.unwrap();
+        assert_eq!(ui.0.doc.name(camera), Ok("Camera 1"));
+        assert!(ui.0.tool.is_none() && ui.0.walk_bar().is_none());
+        let eye = |ui: &Ui| paramaxis_core::Stop::of(&ui.0.orientation()).eye;
+        assert!((eye(&ui)[2] - paramaxis_core::EYE_HEIGHT).abs() < 1.0);
+
+        ui.0.run(Command::Eye(EyeKind::Walk));
+        for at in [place(0.2, 0.2), place(0.8, 0.2), place(0.8, 0.8)] {
+            ui.click(at);
+        }
+        ui.named(key::Named::Enter);
+        let id = ui.0.saved_view.unwrap();
+        assert_eq!(ui.0.doc.name(id), Ok("Walkthrough 1"), "{}", ui.0.status());
+        let first = ui.0.open_walk().unwrap().1;
+        assert_eq!(first.stops.len(), 3);
+        let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 2.0);
+        assert!(near(eye(&ui), first.stops[0].eye));
+        assert!(ui.0.trail().is_some());
+
+        // It plays by the clock, whatever the screen can keep up with.
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Walk(m)));
+        let now = Instant::now();
+        send(&mut ui, W::Play);
+        assert!(ui.0.walking.is_playing());
+        send(&mut ui, W::Tick(now));
+        send(&mut ui, W::Tick(now + Duration::from_millis(500)));
+        assert!((ui.0.walking.frame - 12.0).abs() < 1e-6);
+        assert!(near(eye(&ui), first.at(12.0).eye));
+        send(&mut ui, W::Tick(now + Duration::from_secs(600)));
+        assert!(!ui.0.walking.is_playing());
+        assert!(near(eye(&ui), first.stops[2].eye));
+        send(&mut ui, W::Stop(false));
+        assert!(near(eye(&ui), first.stops[1].eye));
+
+        // Looking round does not move the eye, and is kept as a key frame.
+        let orbit = viewport::Message::Orbit(Vec2::new(60.0, 10.0));
+        let _ = ui.0.update(Message::View(orbit.clone()));
+        assert!(near(eye(&ui), first.stops[1].eye));
+        send(&mut ui, W::Keep);
+        let turned = ui.0.open_walk().unwrap().1;
+        assert_eq!(turned.stops.len(), 3);
+        assert_ne!(turned.stops[1].yaw, first.stops[1].yaw);
+        send(&mut ui, W::To(turned.stops_at()[1] / 2.0));
+        let _ = ui.0.update(Message::View(orbit));
+        send(&mut ui, W::Keep);
+        assert_eq!(ui.0.open_walk().unwrap().1.stops.len(), 4);
+        assert!(ui.0.status().contains("key frame 2"), "{}", ui.0.status());
+        send(&mut ui, W::Remove);
+        assert_eq!(ui.0.open_walk().unwrap().1.stops.len(), 3);
+
+        send(&mut ui, W::Typed(walk::Field::Frames, "lots".into()));
+        send(&mut ui, W::Set);
+        assert!(ui.0.status().contains("whole number"), "{}", ui.0.status());
+        send(&mut ui, W::Typed(walk::Field::Frames, "4".into()));
+        send(&mut ui, W::Set);
+        let short = ui.0.open_walk().unwrap().1;
+        assert_eq!(short.frames, 4, "{}", ui.0.status());
+
+        // Each picture is a file in a folder of its own.
+        let (mut shot, places) = ui.0.film_of(&short);
+        assert_eq!(places.len(), 4);
+        shot.size = (64, 36);
+        let within = std::env::temp_dir().join(format!("paramaxis-walk-{}", std::process::id()));
+        std::fs::create_dir_all(&within).unwrap();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let mut told = vec![];
+        let to = (&*within, "Way: in?");
+        let saved = walk::save_all(shot, places, to, &stop, |n| told.push(n));
+        match saved {
+            Err(problem) => assert!(problem.contains("graphics"), "{problem}"),
+            Ok(folder) => {
+                assert_eq!(told, [1, 2, 3, 4]);
+                assert!(folder.ends_with("Way in"), "{folder:?}");
+                let first = std::fs::read(folder.join("00001.png")).unwrap();
+                assert_eq!(&first[1..4], b"PNG");
+                assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 4);
+            }
+        }
+        std::fs::remove_dir_all(&within).unwrap();
+
+        // Another view made from here stays where it is.
+        ui.0.add_3d(None);
+        assert!(ui.0.open_walk().is_none() && ui.0.trail().is_none());
     }
 
     #[test]

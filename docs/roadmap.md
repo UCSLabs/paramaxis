@@ -99,6 +99,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 88. Patterns of a project's own, made by angle and spacing or loaded from PAT files, on paper or of real things (15.39)
 89. Types of hatched region with a pattern, a background and an outline, masking regions, and cut ground drawn as earth (9.7, 15.39)
 90. Layers of walls that lean, in plans, sections and section boxes (13.1)
+91. Cameras, and walkthroughs that play, take key frames and are saved as pictures (9.11, 10.4)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -136,7 +137,9 @@ Cloud features are excluded, as in the spec (21).
   map of the whole model, so they are coarser on large sites. Sun positions are good to about
   a degree, with no refraction, and summer time has to be typed as part of the hours from UTC.
   3D views take turns in one tab, so two cannot be seen side by side, and they have no edges to crop
-  them to and no walkthrough.
+  them to. The way a walkthrough goes cannot be dragged about in a plan, only changed from where the camera
+  is. It is saved as pictures and not as a video, all of one size. Doors stay shut
+  as it goes through them, and how wide a camera sees cannot be set.
 - Which of two crossing walls runs through cannot be chosen. They still overlap if either curves,
   leans or is a curtain wall, if a door or window of the one that stops is there, if a third wall
   passes through the same place, or if they are under different roofs. Where walls of different heights

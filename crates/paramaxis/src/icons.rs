@@ -46,6 +46,14 @@ icons! {
     EYE = "f M2 12c5-8 15-8 20 0-5 8-15 8-20 0z|s M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z";
     REVEAL = "f M8 15a6 6 0 1 1 8 0v2H8z|i M9 20h6|a M12 8v5";
     CROP = "i M7 2v15h15|a M2 7h15v15";
+    CAMERA = "f M3 7h4l2-3h6l2 3h4v12H3z|a M12 9a4 4 0 1 0 0 8a4 4 0 1 0 0-8z";
+    WALK = "h M4 20c0-8 8-4 8-10|f M11 3h7l3 3-3 3h-7z|d M4 20h.01M12 11h.01";
+    PLAY = "s M7 4l13 8-13 8z";
+    PAUSE = "s M6 4h4v16H6zM14 4h4v16h-4z";
+    STOP_BEFORE = "i M5 5v14|s M20 4v16L8 12z";
+    STOP_AFTER = "i M19 5v14|s M4 4v16l12-8z";
+    KEEP_STOP = "f M9 5l7 7-7 7-7-7z|a M19 9v6M16 12h6";
+    REMOVE_STOP = "f M9 5l7 7-7 7-7-7z|a M17 12h5";
     FILTER = "f M4 5h16l-6 7v7l-4-2v-5z";
 
     // Building.

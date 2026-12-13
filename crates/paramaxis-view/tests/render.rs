@@ -531,13 +531,13 @@ fn pictures_for_paper_have_no_background() {
     let scene = Arc::new(Scene::new(&BuildingModel::new(&doc)));
     let shot = |style, sun, size| paramaxis_view::Shot {
         scene: scene.clone(),
-        view: FlatView {
+        view: Projection::Flat(FlatView {
             // Twice as high as the wall, whose foot is in the middle.
             centre: scene.locate(Point2::new(500_003_000.0, 179_999_000.0), 0.0),
             forward: glam::Vec3::Y,
             half_height: 3.0,
             depth: 20.0,
-        },
+        }),
         style,
         sight: DetailLevel::Fine.into(),
         sun,
@@ -591,12 +591,12 @@ fn shadows_can_be_drawn_by_themselves_from_above() {
     let seen = |low: Point2| {
         paramaxis_view::Shot {
             scene: scene.clone(),
-            view: FlatView {
+            view: Projection::Flat(FlatView {
                 centre: scene.locate(at(3000.0, 2000.0), 4000.0),
                 forward: -glam::Vec3::Z,
                 half_height: 5.0,
                 depth: 10.0,
-            },
+            }),
             style: VisualStyle::HiddenLine,
             sight: DetailLevel::Fine.into(),
             sun: Some(Sunlight {

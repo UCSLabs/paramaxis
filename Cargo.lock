@@ -2658,6 +2658,7 @@ dependencies = [
  "paramaxis-tools",
  "paramaxis-view",
  "pdf-writer",
+ "png 0.18.1",
  "rfd",
  "serde_json",
 ]

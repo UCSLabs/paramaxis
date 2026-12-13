@@ -10,7 +10,7 @@ use paramaxis_core::{
     ScheduleRow, Sheet, Side, Sight, Sizes, Upright, Viewport, VisualStyle,
 };
 use paramaxis_tools::{Plane, cut_faces, cut_layers, depths, extent};
-use paramaxis_view::{Camera, FlatView, Scene, Shot, Viewpoint};
+use paramaxis_view::{Camera, FlatView, Projection, Scene, Shot, Viewpoint};
 
 use crate::plan::{CUT_FILL, FAINT, INK, Plan};
 use crate::plan_shadows::Cast;
@@ -551,12 +551,12 @@ fn elevation(
     let size = (right - left, top - bottom);
     let picture = picture(
         &Shot {
-            view: FlatView {
+            view: Projection::Flat(FlatView {
                 centre: scene.locate(middle, (bottom + top) / 2.0),
                 forward,
                 half_height: (size.1 / 2000.0) as f32,
                 depth,
-            },
+            }),
             scene: scene.clone(),
             style,
             sight,
@@ -783,12 +783,12 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
     let picture = picture(
         &Shot {
             scene: scene.clone(),
-            view: FlatView {
+            view: Projection::Flat(FlatView {
                 centre: viewpoint.origin,
                 forward,
                 half_height: around,
                 depth: viewpoint.depth,
-            },
+            }),
             style,
             sight,
             sun,

@@ -162,6 +162,7 @@ fn named_3d_views_keep_their_own_look_and_go_on_one_sheet() {
         distance: 9000.0,
         yaw: 1.0,
         pitch: 0.4,
+        angle: Orientation::USUAL,
     };
     let mut made = vec![];
     p.doc

@@ -27,6 +27,7 @@ use crate::drawing::{
 use crate::menu::Drag;
 use crate::plan_shadows::{Cast, Over};
 use crate::tool::Tool;
+use crate::walk::Trail;
 
 /// How near the pointer must be to pick or snap, in pixels.
 pub const REACH: f32 = 10.0;
@@ -895,12 +896,14 @@ impl Plan {
         doc: &'a Document,
         selected: &'a BTreeSet<ElementId>,
         tool: Option<&'a Tool>,
+        trail: Option<Trail>,
     ) -> Element<'a, Message> {
         let plan = iced::widget::canvas(Canvas {
             plan: self,
             doc,
             selected,
             tool,
+            trail,
         })
         .width(Fill)
         .height(Fill);
@@ -1189,6 +1192,12 @@ impl Mark {
                             }
                         });
                         let ink = if color == INK { HATCH } else { color };
+                        // What is under it may be as pale as the lines are in
+                        // the dark.
+                        if is_dark() && region.color.is_none() {
+                            let round = Color::WHITE.scale_alpha(0.7);
+                            frame.stroke(&lines, stroke(round, 2.5));
+                        }
                         frame.stroke(&lines, stroke(ink, 0.5));
                     }
                     if d.lines.is_empty() && color != INK {
@@ -1319,6 +1328,8 @@ struct Canvas<'a> {
     doc: &'a Document,
     selected: &'a BTreeSet<ElementId>,
     tool: Option<&'a Tool>,
+    /// Of the walkthrough that is open beside it.
+    trail: Option<Trail>,
 }
 
 #[derive(Default)]
@@ -1636,6 +1647,9 @@ impl canvas::Program<Message> for Canvas<'_> {
         if let Some(work) = &self.plan.work {
             work.draw_in_plan(&mut overlay, self.plan.built(), view);
         }
+        if let Some(trail) = &self.trail {
+            draw_trail(&mut overlay, trail, view);
+        }
         match self.tool {
             Some(Tool::Wall(tool)) => draw_wall_tool(&mut overlay, tool, view),
             Some(Tool::Modify(tool)) => draw_modify(&mut overlay, tool, view),
@@ -1674,6 +1688,20 @@ impl canvas::Program<Message> for Canvas<'_> {
                 if let Some(drawn) = tool.preview().filter(|_| tool.side().is_none()) {
                     let mark = Mark::Drawn(Category::DetailLines, drawn.clone());
                     mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
+                }
+                if let Some(snap) = tool.snap() {
+                    draw_snap(&mut overlay, snap, view);
+                }
+            }
+            Some(Tool::Eye(tool)) => {
+                let points = tool.preview();
+                for side in points.windows(2) {
+                    let line = Line2::new(side[0], side[1]);
+                    overlay.stroke(&path_of(line, view, size), stroke(ACCENT, 2.0));
+                }
+                for at in &points {
+                    let dot = Path::circle(view.to_screen(*at, size), 3.5);
+                    overlay.fill(&dot, tone(ACCENT));
                 }
                 if let Some(snap) = tool.snap() {
                     draw_snap(&mut overlay, snap, view);
@@ -2082,6 +2110,42 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
     if let Some(snap) = tool.snap() {
         draw_snap(frame, snap, view);
     }
+}
+
+/// The way that a walkthrough goes, and where on it the camera is.
+fn draw_trail(frame: &mut Frame, trail: &Trail, view: Transform) {
+    let size = frame.size();
+    let screen = |at: Point2| view.to_screen(at, size);
+    let path = Path::new(|path| {
+        path.move_to(screen(trail.path[0]));
+        trail.path[1..]
+            .iter()
+            .for_each(|p| path.line_to(screen(*p)));
+    });
+    frame.stroke(&path, dashed(ACCENT));
+    for stop in &trail.stops {
+        let dot = Path::circle(screen(*stop), 3.5);
+        frame.fill(&dot, tone(Color::WHITE));
+        frame.stroke(&dot, stroke(ACCENT, 1.5));
+    }
+    // As wide as it sees, at the same size however far it is zoomed.
+    let (eye, (dx, dy)) = (screen(trail.eye), trail.ahead);
+    let (ahead, half) = ((dx as f32, -dy as f32), 0.55);
+    let corner = |side: f32| {
+        Point::new(
+            eye.x + (ahead.0 - ahead.1 * side * half) * 34.0,
+            eye.y + (ahead.1 + ahead.0 * side * half) * 34.0,
+        )
+    };
+    let sight = Path::new(|path| {
+        path.move_to(eye);
+        path.line_to(corner(1.0));
+        path.line_to(corner(-1.0));
+        path.close();
+    });
+    frame.fill(&sight, tone(ACCENT.scale_alpha(0.25)));
+    frame.stroke(&sight, stroke(ACCENT, 1.2));
+    frame.fill(&Path::circle(eye, 4.0), tone(ACCENT));
 }
 
 /// Floors show only their edges, so that what stands on them stays clear.
