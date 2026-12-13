@@ -366,7 +366,11 @@ fn view_palette<'a>(
     ]
     .spacing(4)
     .padding(8);
-    let palette = |rows: Rows<'a, Message>| mouse_area(rows).on_exit(Message::Left).into();
+    let palette = |rows: Rows<'a, Message>| {
+        mouse_area(iced::widget::scrollable(rows).height(Fill))
+            .on_exit(Message::Left)
+            .into()
+    };
     if kind.is_ceiling() {
         return palette(rows);
     }

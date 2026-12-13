@@ -36,6 +36,8 @@ icons! {
     PLAN = "f M4 4h16v16H4z|i M4 13h7M11 4v9|a M15 13h5";
     PALETTE = "i M3 4h18v16H3z|f M3 4h7v16H3z|a M5 8h3M5 11h3M5 14h3";
     HISTORY = "i M4 12a8 8 0 1 0 3-6.2M4 4v4h4|a M12 8v4l3 2";
+    FOLD = "a M6 15l6-6 6 6";
+    UNFOLD = "a M6 9l6 6 6-6";
     EYE = "f M2 12c5-8 15-8 20 0-5 8-15 8-20 0z|s M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z";
     REVEAL = "f M8 15a6 6 0 1 1 8 0v2H8z|i M9 20h6|a M12 8v5";
     CROP = "i M7 2v15h15|a M2 7h15v15";

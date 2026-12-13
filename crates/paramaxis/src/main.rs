@@ -29,6 +29,7 @@ mod settings;
 mod share;
 mod sheet;
 mod sketch_options;
+mod strip;
 mod theme;
 mod tool;
 mod tool_options;

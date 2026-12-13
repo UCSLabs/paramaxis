@@ -6,8 +6,8 @@ use std::time::Instant;
 
 use iced::keyboard::{self, key};
 use iced::widget::{
-    button, checkbox, column, container, mouse_area, pane_grid, pick_list, pin, row, rule, sensor,
-    space, stack, text,
+    button, checkbox, column, container, mouse_area, pane_grid, pick_list, pin, row, rule,
+    scrollable, sensor, space, stack, text,
 };
 use iced::{
     Center, Element, Event, Fill, FillPortion, Point, Subscription, Task, Theme, event, mouse,
@@ -48,6 +48,7 @@ use crate::schedule_options;
 use crate::settings::Settings;
 use crate::sheet::{self, SheetView};
 use crate::sketch_options;
+use crate::strip::{Preference, Strip};
 use crate::tool::{self, Done, RoomTool, TagTool, Tool};
 use crate::tool_options::{self, Texts};
 use crate::viewing::{self, Temporary};
@@ -91,6 +92,9 @@ pub enum Message {
     FileMenu(bool),
     /// Goes from light to dark, or back.
     Theme,
+    /// Opens something that the ribbon has no room for, or a menu about it.
+    Strip(Strip),
+    Preference(Preference),
     CloseNodeMenu,
     /// A linked scan was read, or could not be.
     Scan(
@@ -163,7 +167,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 11] = [
+    pub const ALL: [Self; 11] = [
         Self::Architecture,
         Self::Structure,
         Self::Systems,
@@ -177,7 +181,7 @@ impl Tab {
         Self::Modify,
     ];
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Architecture => "Architecture",
             Self::Structure => "Structure",
@@ -503,12 +507,17 @@ pub struct App {
     pub scans: Vec<(String, Option<std::path::PathBuf>)>,
     /// Groups folded away in Properties.
     folded: BTreeSet<ParameterGroup>,
-    tab: Tab,
+    pub tab: Tab,
     /// The one to go back to once nothing is selected.
     tab_before: Option<Tab>,
     /// Whether the menu under File is open.
     file_open: bool,
     pub dark: bool,
+    /// What is open from the ribbon, and where the pointer was.
+    pub strip: Option<(Strip, Point)>,
+    /// Whether the ribbon shows for now, although it is folded away.
+    pub peek: bool,
+    pub preferences: Settings,
     menu: Option<Menu>,
     filter: Option<Filter>,
     visibility: Option<Visibility>,
@@ -544,7 +553,8 @@ impl App {
     ) -> (Self, Task<Message>) {
         let mut app = Self::new(floors, bench);
         app.assistant.on = assistant;
-        app.set_dark(Settings::load().dark);
+        app.preferences = Settings::load();
+        app.set_dark(app.preferences.dark);
         let task = file.map_or_else(Task::none, |path| files::read(path).map(Message::File));
         (app, task)
     }
@@ -553,8 +563,10 @@ impl App {
     pub fn replace_document(&mut self, doc: Document, files: Files) {
         let (assistant, dark) = (std::mem::take(&mut self.assistant), self.dark);
         let bench = self.bench.take();
+        let preferences = std::mem::take(&mut self.preferences);
         *self = Self::with_document(doc, false);
         self.bench = bench;
+        self.preferences = preferences;
         (self.assistant, self.dark) = (assistant, dark);
         self.files = files;
     }
@@ -624,6 +636,9 @@ impl App {
             tab_before: None,
             file_open: false,
             dark: false,
+            strip: None,
+            peek: false,
+            preferences: Settings::default(),
             menu: None,
             filter: None,
             visibility: None,
@@ -735,6 +750,19 @@ impl App {
             self.node_menu = None;
             self.type_menu = None;
         }
+        // These come of opening it, or by themselves.
+        let idle = matches!(
+            message,
+            Message::Strip(_)
+                | Message::Dock(_)
+                | Message::Kinds(_)
+                | Message::Scan(..)
+                | Message::Assistant(_)
+        );
+        if !idle {
+            self.strip = None;
+            self.peek &= matches!(message, Message::Tab(_));
+        }
         let chosen = matches!(
             message,
             Message::File(_)
@@ -819,13 +847,18 @@ impl App {
                 }
             }
             Message::Tab(tab) => {
+                // Pressed again, it folds away again.
+                self.peek = self.preferences.folded && !(self.peek && self.tab == tab);
                 self.tab = tab;
                 self.tab_before = None;
             }
             Message::FileMenu(open) => self.file_open = open,
+            Message::Strip(strip) => self.open_strip(strip, pointer()),
+            Message::Preference(change) => self.prefer(change),
             Message::Theme => {
                 self.set_dark(!self.dark);
-                Settings { dark: self.dark }.save();
+                self.preferences.dark = self.dark;
+                self.preferences.save();
             }
             Message::CloseNodeMenu => self.node_menu = None,
             Message::Scan(path, read) => self.show_scan(&path, read),
@@ -4150,7 +4183,7 @@ impl App {
     }
 
     /// What each tab of the ribbon holds.
-    fn panels(&self) -> Vec<ribbon::Panel<'_, Message>> {
+    pub fn panels(&self, tab: Tab) -> Vec<ribbon::Panel<'_, Message>> {
         use icons as i;
         use ribbon::{Button as B, Panel as P};
         let any = !self.view.selected.is_empty();
@@ -4208,7 +4241,7 @@ impl App {
         };
         let exchange =
             |art, label: &str, message| B::new(art, label, Some(Message::Exchange(message)));
-        match self.tab {
+        match tab {
             Tab::Architecture => vec![
                 P::new(
                     "Build",
@@ -4763,7 +4796,7 @@ impl App {
 
     /// What the tab for changing things is called, and whether it is about
     /// something in particular.
-    fn modify_name(&self) -> (String, bool) {
+    pub fn modify_name(&self) -> (String, bool) {
         let categories = self.view.selected.iter().map(|id| self.doc.category(*id));
         let mut categories: Vec<_> = categories.filter_map(std::result::Result::ok).collect();
         categories.dedup();
@@ -4809,7 +4842,15 @@ impl App {
     }
 
     /// Pictures along the top for what is wanted at any time.
-    fn quick_bar(&self, theme: &Theme) -> Element<'_, Message> {
+    fn quick_bar(&self) -> Element<'_, Message> {
+        let fitted = iced::widget::responsive(|size| {
+            // Less what is in the middle, and as much again on the other side.
+            self.quick_bar_in(&self.theme(), size.width < 960.0)
+        });
+        container(fitted).height(30).into()
+    }
+
+    fn quick_bar_in(&self, theme: &Theme, narrow: bool) -> Element<'_, Message> {
         use icons as i;
         use ribbon::Button as B;
         let (can_undo, can_redo) = match &self.tool {
@@ -4858,6 +4899,7 @@ impl App {
                 false
             ),
         ]
+        .push(self.quick_buttons(theme))
         .spacing(1)
         .align_y(Center);
         let view = self
@@ -4874,74 +4916,28 @@ impl App {
             None => title,
         };
         let theme = B::new(i::THEME, "Light or dark", Some(Message::Theme)).active(self.dark);
+        let title = text(title)
+            .size(12)
+            .wrapping(text::Wrapping::None)
+            .style(text::secondary);
+        // In the middle of the window, unless the buttons need the room.
+        let (side, middle) = match narrow {
+            true => (iced::Shrink, Fill),
+            false => (FillPortion(1), iced::Shrink),
+        };
         let shade =
             |theme: &Theme| container::background(theme.extended_palette().background.weak.color);
         container(
             row![
-                container(bar).width(FillPortion(1)),
-                text(title).size(12).style(text::secondary),
-                container(ribbon::icon(&self.theme(), theme, true))
-                    .width(FillPortion(1))
-                    .align_right(Fill),
+                container(bar).width(side).clip(true),
+                container(title).width(middle).center_x(middle).clip(true),
+                container(ribbon::icon(&self.theme(), theme, true)).align_right(side),
             ]
             .align_y(Center)
             .padding([0, 6]),
         )
         .height(30)
         .center_y(30)
-        .style(shade)
-        .into()
-    }
-
-    /// File, and then a tab for each kind of work.
-    fn tabs(&self) -> Element<'_, Message> {
-        let sketching = matches!(self.tool, Some(Tool::Sketch(_)));
-        let file = button(text("File").size(12))
-            .padding([5, 14])
-            .style(|theme: &Theme, status| button::Style {
-                border: iced::border::rounded(3),
-                ..button::primary(theme, status)
-            })
-            .on_press(Message::FileMenu(true));
-        let tabs = Tab::ALL.into_iter().map(|tab| {
-            let (name, special) = match tab {
-                Tab::Modify => self.modify_name(),
-                tab => (tab.name().into(), false),
-            };
-            let active = tab == self.tab;
-            button(text(name).size(12).wrapping(text::Wrapping::None))
-                .padding([5, 9])
-                .style(move |theme: &Theme, status| {
-                    let palette = theme.extended_palette();
-                    let mut style = button::text(theme, status);
-                    let plain = theme.palette().text;
-                    style.text_color = match (special, active) {
-                        (true, _) => theme.palette().success,
-                        (false, true) => theme.palette().primary,
-                        (false, false) => plain.scale_alpha(0.8),
-                    };
-                    if active {
-                        style.background = Some(palette.background.weakest.color.into());
-                        let radius = iced::border::top(4);
-                        style.border = iced::Border::default().rounded(radius);
-                    }
-                    style
-                })
-                // Nothing else can be started in the middle of a sketch.
-                .on_press_maybe((!sketching).then_some(Message::Tab(tab)))
-                .into()
-        });
-        let shade =
-            |theme: &Theme| container::background(theme.extended_palette().background.weak.color);
-        container(
-            row![file]
-                .push(space().width(6))
-                .push(row(tabs))
-                .align_y(iced::alignment::Vertical::Bottom),
-        )
-        .padding(iced::Padding::new(0.0).left(6.0).top(2.0))
-        .width(Fill)
-        .height(28)
         .style(shade)
         .into()
     }
@@ -5123,16 +5119,13 @@ impl App {
             .spacing(8)
             .height(26)
             .padding([0, 8]);
-        let page = column![
-            self.quick_bar(&theme),
-            self.tabs(),
-            ribbon::view(&theme, self.panels()),
-            rule::horizontal(1),
-            self.options_bar(),
-            rule::horizontal(1),
-        ]
-        .push(self.dock_area())
-        .push(status);
+        let page = column![self.quick_bar(), self.tabs(),]
+            .push((!self.preferences.folded).then(|| self.ribbon()))
+            .push(rule::horizontal(1))
+            .push(self.options_bar())
+            .push(rule::horizontal(1))
+            .push(self.dock_area())
+            .push(status);
         let menu = self.menu.as_ref();
         let menu = menu.map(|m| menu::overlay(m.at, || self.menu_items(m), Message::CloseMenu));
         let filter = self.filter.as_ref();
@@ -5149,6 +5142,8 @@ impl App {
             menu::overlay(at, move || self.node_items(node), Message::CloseNodeMenu)
         });
         stack![page]
+            .push(self.peeked())
+            .push(self.strip_open())
             .push(menu)
             .push(file_menu)
             .push(node_menu)
@@ -5193,9 +5188,11 @@ impl App {
                     .style(move |theme: &Theme| tab_style(theme, active))
                     .into()
             });
-            let bar = pane_grid::TitleBar::new(row(labels)).style(|theme: &Theme| {
-                container::background(theme.extended_palette().background.weak.color)
-            });
+            let bar = pane_grid::TitleBar::new(container(row(labels)).clip(true)).style(
+                |theme: &Theme| {
+                    container::background(theme.extended_palette().background.weak.color)
+                },
+            );
             pane_grid::Content::new(self.panel(tabs.active()))
                 .title_bar(bar)
                 .style(container::bordered_box)
@@ -5316,6 +5313,9 @@ impl App {
         let shade = |theme: &Theme| {
             container::background(theme.extended_palette().background.weakest.color)
         };
+        // In a narrow view the wheel brings the rest of it along.
+        let unseen = scrollable::Scrollbar::new().width(0).scroller_width(0);
+        let bar = scrollable(bar).direction(scrollable::Direction::Horizontal(unseen));
         let bar = container(bar).width(Fill).height(26).center_y(26);
         Some(column![rule::horizontal(1), bar.style(shade)].into())
     }
@@ -7296,6 +7296,89 @@ mod tests {
             let right = found.bounds().x + found.bounds().width;
             assert!(right < size.width, "{tab:?} ends at {right}");
         }
+    }
+
+    #[test]
+    fn a_narrow_window_folds_panels_and_tabs_up() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let narrow = Size::new(520.0, 600.0);
+        let press = |ui: &mut Ui, label: &str| {
+            let view = ui.0.view();
+            let mut s = Simulator::with_size(Settings::default(), narrow, view);
+            let found = s.click(label).unwrap_or_else(|e| panic!("{label}: {e}"));
+            let right = found.bounds().x + found.bounds().width;
+            assert!(right <= narrow.width, "{label} ends at {right}");
+            for message in s.into_messages().collect::<Vec<_>>() {
+                let _ = ui.0.update(message);
+            }
+        };
+        // Each panel can still be reached, in every tab.
+        for tab in Tab::ALL {
+            ui.0.tab = tab;
+            for panel in ui.0.panels(tab) {
+                let mut s = Simulator::with_size(Settings::default(), narrow, ui.0.view());
+                let found = s.find(panel.title);
+                let found = found.unwrap_or_else(|e| panic!("{tab:?} {}: {e}", panel.title));
+                let right = found.bounds().x + found.bounds().width;
+                assert!(right <= narrow.width, "{tab:?} {} {right}", panel.title);
+            }
+        }
+        ui.0.tab = Tab::Architecture;
+        press(&mut ui, "Room & Area");
+        assert!(ui.0.strip.is_some());
+        press(&mut ui, "Boundary line");
+        assert!(ui.0.strip.is_none() && ui.0.tool.is_some());
+        press(&mut ui, "More ▾");
+        press(&mut ui, "Manage");
+        assert!(ui.0.tab == Tab::Manage && ui.0.strip.is_none());
+    }
+
+    #[test]
+    fn the_ribbon_folds_away_and_comes_back_for_one_command() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let shows = |ui: &Ui| {
+            let mut s = Simulator::with_size(Settings::default(), SIZE, ui.0.view());
+            s.find("Extruded roof").is_ok()
+        };
+        assert!(shows(&ui));
+        let _ = ui.0.update(Message::Preference(Preference::Fold));
+        assert!(!shows(&ui));
+        ui.choose("Architecture");
+        assert!(shows(&ui));
+        // Pressing anything else puts it away, without doing anything more.
+        ui.click(Point::new(900.0, 700.0));
+        assert!(!shows(&ui));
+        ui.choose("Architecture");
+        ui.choose("Ceiling");
+        assert!(!shows(&ui) && ui.0.tool.is_some());
+        ui.named(key::Named::Escape);
+        // It stays that way in another project.
+        let doc = sample::empty().unwrap();
+        let files = Files::new(&doc);
+        ui.0.replace_document(doc, files);
+        assert!(!shows(&ui));
+        let _ = ui.0.update(Message::Preference(Preference::Fold));
+        assert!(shows(&ui));
+    }
+
+    #[test]
+    fn buttons_are_kept_at_hand_and_tabs_put_away() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let at = ui.centre_of("Ref plane");
+        ui.right_click(at);
+        ui.choose("Add Ref plane to the top bar");
+        let quick = ("Architecture".to_string(), "Ref plane".to_string());
+        assert_eq!(ui.0.preferences.quick, [quick]);
+        assert!(ui.0.strip.is_none());
+        ui.0.tab = Tab::View;
+        assert!(ui.0.quick_buttons(&ui.0.theme()).is_some());
+        let hide = |tab| Message::Preference(Preference::ShowTab(tab, false));
+        let _ = ui.0.update(hide(Tab::View));
+        assert_eq!(ui.0.tab, Tab::Architecture, "not left on one that is gone");
+        let _ = ui.0.update(hide(Tab::Modify));
+        ui.centre_of("Modify");
+        let _ = ui.0.update(Message::Preference(Preference::RemoveQuick(0)));
+        assert!(ui.0.preferences.quick.is_empty());
     }
 
     #[test]

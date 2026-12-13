@@ -75,14 +75,16 @@ tested and committed before the next begins. Section numbers refer to the spec.
 64. Reference planes to draw, snap, measure and start roofs from (9.1)
 65. Parts: layered elements taken apart, divided, merged and left out (9.14)
 66. View bars: detail level, visual styles, and hiding or isolating for a while in any view (13.1)
+67. A ribbon that folds away, fits narrow windows and can be customised (5, 8)
 
 Cloud features are excluded, as in the spec (21).
 
 ## Known gaps in finished slices
 
-- The ribbon cannot be customised or folded away. Only the large buttons that place things have a
-  list of types under them. Tabs in
-  a narrow window are cut off rather than folded up. Sheets stay white in the
+- Whole tabs of the ribbon can be put away, but not single panels, and buttons added to the top
+  bar go in the order they were added. Only the large buttons that place things have a
+  list of types under them. Tabs of palettes and views are cut off when there are too many for
+  their pane. Sheets stay white in the
   dark theme, as paper is. View bars have no
   sun, shadows, realistic style, or locking of the 3D view, and detail level is for plans
   only: it sets the layers of walls and how pipes and conduits are drawn, not which parts of

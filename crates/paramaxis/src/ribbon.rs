@@ -1,6 +1,8 @@
 //! The ribbon: buttons with pictures, in titled panels.
 
-use iced::widget::{Column, button, column, container, row, rule, space, text, tooltip};
+use iced::widget::{
+    Column, button, column, container, mouse_area, row, rule, space, text, tooltip,
+};
 use iced::{Center, Color, Element, Fill, Shrink, Theme, alignment};
 
 use crate::icons;
@@ -63,6 +65,12 @@ pub struct Panel<'a, M> {
 }
 
 impl<M> Panel<'_, M> {
+    /// Finds a button by its name.
+    pub fn take(self, label: &str) -> Option<Button<M>> {
+        let mut all = self.large.into_iter().chain(self.small);
+        all.find(|b| b.label == label)
+    }
+
     pub fn new(title: &'static str, large: Vec<Button<M>>, small: Vec<Button<M>>) -> Self {
         Self {
             title,
@@ -196,30 +204,179 @@ fn small<'a, M: Clone + 'a>(theme: &Theme, b: Button<M>) -> Element<'a, M> {
     hint(pressed, b.label, &b.keys, true)
 }
 
-pub fn view<'a, M: Clone + 'a>(theme: &Theme, panels: Vec<Panel<'a, M>>) -> Element<'a, M> {
+/// How much of a panel there is room for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Room {
+    Full,
+    /// The small buttons are pictures alone.
+    Compact,
+    /// One button that opens the panel.
+    Folded,
+}
+
+/// Messages for what is done to the ribbon itself.
+pub struct About<M> {
+    /// A button of this name was pressed with the other mouse button.
+    pub menu: fn(String) -> M,
+    /// The panel of this title is to be opened.
+    pub open: fn(&'static str) -> M,
+}
+
+impl<M> Clone for About<M> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<M> Copy for About<M> {}
+
+fn small_width(label: &str) -> f32 {
+    label.chars().count() as f32 * 6.2 + 32.0
+}
+
+impl<M> Panel<'_, M> {
+    /// About how wide it is.
+    fn width(&self, room: Room) -> f32 {
+        let wide = match room {
+            Room::Folded => width_of(self.title) + 2.0,
+            _ => {
+                let large = self.large.iter().map(|b| width_of(&b.label) + 1.0);
+                let stacks = self.small.chunks(STACK).map(|stack| {
+                    let widths = stack.iter().map(|b| match room {
+                        Room::Full => small_width(&b.label),
+                        _ => 27.0,
+                    });
+                    widths.fold(0.0, f32::max) + 1.0
+                });
+                let more = self.more.as_ref().map_or(0.0, |_| MORE);
+                large.sum::<f32>() + stacks.sum::<f32>() + more
+            }
+        };
+        // Its title is never cut off, and there is a line after it.
+        let title = self.title.chars().count() as f32 * 5.6;
+        wide.max(title) + 11.0
+    }
+}
+
+/// About as wide as anything but buttons is.
+const MORE: f32 = 130.0;
+
+/// Gives up the names of small buttons first, and then whole panels, starting
+/// from the right, until the rest has room.
+fn fit<M>(panels: &[Panel<'_, M>], width: f32) -> Vec<Room> {
+    let mut rooms = vec![Room::Full; panels.len()];
+    for next in [Room::Compact, Room::Folded] {
+        for i in (0..panels.len()).rev() {
+            let used = panels.iter().zip(&rooms).map(|(p, r)| p.width(*r));
+            if used.sum::<f32>() <= width {
+                return rooms;
+            }
+            if panels[i].width(next) < panels[i].width(rooms[i]) {
+                rooms[i] = next;
+            }
+        }
+    }
+    rooms
+}
+
+fn folded<'a, M: Clone + 'a>(
+    theme: &Theme,
+    panel: &Panel<'a, M>,
+    open: fn(&'static str) -> M,
+) -> Element<'a, M> {
+    let (ink, accent) = inks(theme, true);
+    let first = panel.large.first().or(panel.small.first());
+    let art = first.map_or(icons::UNFOLD, |b| b.art);
+    let label = text(panel.title).size(11).line_height(1.15);
+    let content = column![
+        icons::show(art, 24.0, ink, accent),
+        label.width(Fill).align_x(Center),
+        text("▾").size(10).line_height(1.0),
+    ]
+    .spacing(2)
+    .width(Fill)
+    .align_x(Center);
+    let pressed = button(content)
+        .padding([4, 3])
+        .width(width_of(panel.title))
+        .height(HEIGHT - 8.0)
+        .style(flat(false))
+        .on_press(open(panel.title));
+    container(pressed)
+        .padding(iced::Padding::new(0.0).left(5.0).right(5.0).top(3.0))
+        .into()
+}
+
+/// One panel by itself, under the button that it was folded into.
+pub fn opened<'a, M: Clone + 'a>(
+    theme: &Theme,
+    panel: Panel<'a, M>,
+    about: About<M>,
+) -> (f32, Element<'a, M>) {
+    let width = panel.width(Room::Full) + 8.0;
+    let card = container(whole(theme, panel, Room::Full, about))
+        .height(HEIGHT + 4.0)
+        .style(container::bordered_box);
+    (width, card.into())
+}
+
+/// The buttons of a panel with its title under them.
+fn whole<'a, M: Clone + 'a>(
+    theme: &Theme,
+    panel: Panel<'a, M>,
+    room: Room,
+    about: About<M>,
+) -> Element<'a, M> {
+    // Pressing a button the other way offers to keep it at hand.
+    let with_menu = |name: String, shown: Element<'a, M>| -> Element<'a, M> {
+        mouse_area(shown).on_right_press((about.menu)(name)).into()
+    };
+    let mut body = row![].spacing(1).align_y(Center).height(BODY);
+    for b in panel.large {
+        body = body.push(with_menu(b.label.clone(), large(theme, b)));
+    }
+    let mut rest = panel.small.into_iter().peekable();
+    while rest.peek().is_some() {
+        let stack = rest.by_ref().take(STACK).map(|b| {
+            let name = b.label.clone();
+            let shown = match room {
+                Room::Full => small(theme, b),
+                _ => icon(theme, b, true),
+            };
+            with_menu(name, shown)
+        });
+        // Pictures alone are a little taller than their share.
+        let gap = if room == Room::Full { 1.0 } else { 0.0 };
+        body = body.push(Column::with_children(stack).height(BODY).spacing(gap));
+    }
+    body = body.push(panel.more);
+    let title = text(panel.title)
+        .size(10)
+        .wrapping(text::Wrapping::None)
+        .style(text::secondary);
+    let title = container(title).center_x(Shrink).height(14);
+    column![body, title]
+        .align_x(alignment::Horizontal::Center)
+        .spacing(2)
+        .padding(iced::Padding::new(0.0).left(5.0).right(5.0).top(3.0))
+        .into()
+}
+
+pub fn view<'a, M: Clone + 'a>(
+    theme: &Theme,
+    panels: Vec<Panel<'a, M>>,
+    width: f32,
+    about: About<M>,
+) -> Element<'a, M> {
     let mut ribbon = row![].height(HEIGHT);
-    for panel in panels {
-        let mut body = row![].spacing(1).align_y(Center).height(BODY);
-        for b in panel.large {
-            body = body.push(large(theme, b));
-        }
-        let mut rest = panel.small.into_iter().peekable();
-        while rest.peek().is_some() {
-            let stack = rest.by_ref().take(STACK).map(|b| small(theme, b));
-            body = body.push(Column::with_children(stack).height(BODY).spacing(1));
-        }
-        body = body.push(panel.more);
-        let title = text(panel.title)
-            .size(10)
-            .wrapping(text::Wrapping::None)
-            .style(text::secondary);
-        let title = container(title).center_x(Shrink).height(14);
-        let whole = column![body, title]
-            .align_x(alignment::Horizontal::Center)
-            .spacing(2)
-            .padding(iced::Padding::new(0.0).left(5.0).right(5.0).top(3.0));
+    let rooms = fit(&panels, width);
+    for (panel, room) in panels.into_iter().zip(rooms) {
+        let shown = match room {
+            Room::Folded => folded(theme, &panel, about.open),
+            _ => whole(theme, panel, room, about),
+        };
         ribbon = ribbon
-            .push(whole)
+            .push(shown)
             .push(container(rule::vertical(1)).padding([6, 0]));
     }
     let shade =
@@ -240,6 +397,20 @@ mod tests {
     fn labels_have_room_for_their_longest_word() {
         assert_eq!(width_of("Wall"), 48.0);
         assert!(width_of("Component") > 60.0);
+        let panel = |title| {
+            let button = |label: &str| Button::new(icons::EYE, label, Some(()));
+            Panel::new(
+                title,
+                vec![button("Large")],
+                ["One", "Two and more", "Three"].map(button).into(),
+            )
+        };
+        let panels = [panel("First"), panel("Second")];
+        let wide = panels.iter().map(|p| p.width(Room::Full)).sum::<f32>();
+        use Room::{Compact, Folded, Full};
+        assert_eq!(fit(&panels, wide), [Full, Full]);
+        assert_eq!(fit(&panels, wide - 1.0), [Full, Compact]);
+        assert_eq!(fit(&panels, 10.0), [Folded, Folded]);
         assert!(width_of("Heating and cooling…") < width_of("Heatingandcooling…"));
     }
 }
