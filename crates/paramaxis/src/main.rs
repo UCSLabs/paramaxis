@@ -3,6 +3,7 @@
 mod app;
 mod assistant;
 mod bench;
+mod box_size;
 mod browser;
 mod browsing;
 mod detail_levels;

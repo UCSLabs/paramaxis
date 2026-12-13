@@ -809,6 +809,7 @@ impl App {
                         | review::Message::Materials(crate::materials::Message::Help)
                         | review::Message::Detail(crate::detail_levels::Message::Help)
                         | review::Message::ModelText(crate::model_text::Message::Help)
+                        | review::Message::BoxSize(crate::box_size::Message::Help)
                 )
         );
         if wanted {
@@ -2831,6 +2832,8 @@ impl App {
                     items.push(action("Section box round this", round, self.can_box()));
                     let all = Command::SectionBox(Boxed::All);
                     items.push(action("Section box round everything", all, true));
+                    let size = Command::Review(review::Page::BoxSize);
+                    items.push(action("Section box size…", size, true));
                 }
                 let away = self.is_temporary(menu.panel);
                 items.push(action("Reset temporary hiding", reset, away));
@@ -4873,6 +4876,7 @@ impl App {
                             open(i::LAYERS, "What views show…", review::Page::Shown),
                             press(i::THEME, "Dark theme", Some(Message::Theme)).active(self.dark),
                             open(i::SUNSHINE, "Sun settings…", review::Page::Sun),
+                            open(i::SECTION_BOX, "Section box size…", review::Page::BoxSize),
                         ],
                     ),
                     P::new(
@@ -8557,6 +8561,57 @@ mod tests {
     }
 
     #[test]
+    fn a_section_box_takes_typed_sizes_and_turns_about_its_middle() {
+        let (mut ui, _) = room();
+        let kept = |ui: &Ui| ui.0.doc.upright(None).section_box;
+        let open = |ui: &mut Ui| ui.0.run(Command::Review(review::Page::BoxSize));
+        // With none yet, it offers one round everything.
+        open(&mut ui);
+        assert_eq!(kept(&ui), None);
+        ui.act(|s| drop(s.click("OK").unwrap()));
+        let around = kept(&ui).expect("a box");
+        assert!(ui.0.review.page.is_none());
+        let middle = |b: &paramaxis_core::SectionBox| {
+            b.place(std::array::from_fn(|i| (b.low[i] + b.high[i]) / 2.0))
+        };
+
+        // Nothing typed changes nothing.
+        let steps = ui.0.doc.undo_names().count();
+        open(&mut ui);
+        ui.act(|s| drop(s.click("OK").unwrap()));
+        assert_eq!(ui.0.doc.undo_names().count(), steps);
+
+        open(&mut ui);
+        ui.enter("Box Width", "2 m");
+        assert!(ui.0.review.page.is_none(), "Enter is OK");
+        open(&mut ui);
+        ui.enter("Box Turn", "30");
+        open(&mut ui);
+        ui.enter("Box Bottom", "-250");
+        let of = kept(&ui).unwrap();
+        assert!((of.size()[0] - 2000.0).abs() < 1e-6, "{of:?}");
+        assert!((of.size()[1] - around.size()[1]).abs() < 1e-2);
+        assert!((of.turn.to_degrees() - 30.0).abs() < 1e-6 && of.low[2] == -250.0);
+        for (a, b) in middle(&of).iter().zip(middle(&around)).take(2) {
+            assert!((a - b).abs() < 1e-6, "{a} {b}");
+        }
+        assert_eq!(ui.0.view.section_box, Some(of));
+
+        // What makes no sense is said, and changes nothing.
+        for (id, typed, said) in [
+            ("Box Height", "50", "100 mm or more"),
+            ("Box Depth", "wide", "needs a length"),
+            ("Box Turn", "round", "needs an angle"),
+        ] {
+            open(&mut ui);
+            ui.enter(id, typed);
+            assert!(ui.0.review.page.is_some(), "{id}");
+            assert!(ui.0.review.box_size.problem().contains(said), "{id}");
+            assert_eq!(kept(&ui), Some(of));
+        }
+    }
+
+    #[test]
     fn dialogs_fit_a_small_window_and_close_by_their_cross() {
         use review::Page as P;
         let (ui, _) = room();
@@ -8578,6 +8633,7 @@ mod tests {
             P::WorkPlane,
             P::Sun,
             P::ModelText,
+            P::BoxSize,
             P::Materials,
             P::Detail,
         ];
@@ -8591,6 +8647,7 @@ mod tests {
                 | P::WorkPlane
                 | P::Sun
                 | P::ModelText
+                | P::BoxSize
                 | P::Detail => "Cancel",
                 _ => "Done",
             };

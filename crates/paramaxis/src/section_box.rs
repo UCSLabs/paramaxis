@@ -65,6 +65,15 @@ impl App {
         }
     }
 
+    /// The box there is, on or off, or else one round everything.
+    pub fn usual_section_box(&self) -> Option<SectionBox> {
+        let there = self.doc.upright(self.shown_3d()).section_box;
+        there.or_else(|| {
+            let all = self.view.whole.extent(None, self.squarely())?;
+            Some(all.grown(ROOM))
+        })
+    }
+
     /// Keeps the box as it was dragged.
     pub fn keep_section_box(&mut self) {
         let mut upright = self.doc.upright(self.shown_3d());

@@ -93,6 +93,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 82. 3D views with names, each on a sheet from where it was saved (9.11, 15.44)
 83. Section boxes (9.14, 13.1)
 84. Shadows on floor plans, in the window, on sheets and in PDFs (9.11, 13.1)
+85. Typed sizes and turning for section boxes (9.14)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -130,8 +131,7 @@ Cloud features are excluded, as in the spec (21).
   map of the whole model, so they are coarser on large sites. Sun positions are good to about
   a degree, with no refraction, and summer time has to be typed as part of the hours from UTC.
   3D views take turns in one tab, so two cannot be seen side by side, and they have no edges to crop
-  them to and no walkthrough. A section box is dragged by its sides and has no sizes to type. It lies along the
-  walls it was made for and cannot be turned after. What it cuts is one grey, with no layers.
+  them to and no walkthrough. What a section box cuts is one grey, with no layers.
 - Which of two crossing walls runs through cannot be chosen. They still overlap if either curves,
   leans or is a curtain wall, if a door or window of the one that stops is there, if a third wall
   passes through the same place, or if they are under different roofs. Where walls of different heights

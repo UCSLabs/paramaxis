@@ -105,6 +105,31 @@ impl SectionBox {
         std::array::from_fn(|i| (0..3).map(|a| axes[a][i] * at[a]).sum())
     }
 
+    /// How far it goes along each of its axes.
+    pub fn size(&self) -> [f64; 3] {
+        std::array::from_fn(|i| self.high[i] - self.low[i])
+    }
+
+    /// One of another size and turned another way, with the same middle on
+    /// plan. It is on, whether or not this one is.
+    pub fn resized(&self, size: [f64; 3], bottom: f64, turn: f64) -> Self {
+        let middle = std::array::from_fn(|i| (self.low[i] + self.high[i]) / 2.0);
+        let middle = self.place(middle);
+        let turned = Self {
+            turn: turn.rem_euclid(std::f64::consts::TAU),
+            off: false,
+            ..*self
+        };
+        let axes = turned.axes();
+        let along = |i: usize| -> f64 { axes[i].iter().zip(middle).map(|(a, p)| a * p).sum() };
+        let low = [along(0) - size[0] / 2.0, along(1) - size[1] / 2.0, bottom];
+        Self {
+            low,
+            high: std::array::from_fn(|i| low[i] + size[i]),
+            ..turned
+        }
+    }
+
     /// The same box with more room on every side.
     pub fn grown(&self, by: f64) -> Self {
         Self {

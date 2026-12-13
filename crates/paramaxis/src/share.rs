@@ -228,6 +228,7 @@ impl App {
             Message::Materials(message) => self.update_materials(message),
             Message::Detail(message) => self.update_detail_levels(message),
             Message::ModelText(message) => self.update_model_text(message),
+            Message::BoxSize(message) => self.update_box_size(message),
             Message::Choose(view) => self.review.shown = view,
             Message::ShowCategory(category, on) => {
                 let view = self.review.shown;
@@ -457,6 +458,10 @@ impl App {
             Page::Sun => self.review.sun = crate::sun::Draft::new(&self.doc),
             Page::Detail => self.review.detail = crate::detail_levels::Draft::new(&self.doc),
             Page::ModelText => self.edit_model_text(),
+            Page::BoxSize => {
+                let around = self.usual_section_box();
+                self.review.box_size = crate::box_size::Draft::new(around);
+            }
             Page::Materials => self.open_materials(),
             Page::WorkPlane => self.review.plane = crate::work_plane::Draft::new(self),
             Page::Browsing => {

@@ -47,6 +47,8 @@ pub enum Page {
     /// Where the sun is.
     Sun,
     ModelText,
+    /// How large the section box is.
+    BoxSize,
     Materials,
     /// How much plans show at each scale.
     Detail,
@@ -85,6 +87,7 @@ pub struct Review {
     pub plane: crate::work_plane::Draft,
     pub sun: crate::sun::Draft,
     pub text: crate::model_text::Draft,
+    pub box_size: crate::box_size::Draft,
     pub materials: crate::materials::Draft,
     pub detail: crate::detail_levels::Draft,
 }
@@ -98,6 +101,7 @@ pub enum Message {
     Materials(crate::materials::Message),
     Detail(crate::detail_levels::Message),
     ModelText(crate::model_text::Message),
+    BoxSize(crate::box_size::Message),
     Compare(usize, Category, bool),
     Look,
     Show(Vec<ElementId>),
@@ -1037,6 +1041,7 @@ impl Review {
             browsing: Default::default(),
             sun: crate::sun::Draft::default(),
             text: Default::default(),
+            box_size: Default::default(),
             materials: Default::default(),
             detail: Default::default(),
             plane: Default::default(),
@@ -1067,6 +1072,7 @@ impl Review {
             Page::Materials => crate::materials::view(doc, &self.materials).map(Message::Materials),
             Page::Detail => crate::detail_levels::view(&self.detail).map(Message::Detail),
             Page::ModelText => crate::model_text::view(doc, &self.text).map(Message::ModelText),
+            Page::BoxSize => crate::box_size::view(&self.box_size).map(Message::BoxSize),
         };
         // As large as what is in it needs.
         let (width, height) = match self.page? {
@@ -1076,6 +1082,7 @@ impl Review {
             Page::Materials => (760.0, 560.0),
             Page::Detail => (560.0, 380.0),
             Page::ModelText => (600.0, 400.0),
+            Page::BoxSize => (460.0, 300.0),
             Page::Worksets if doc.sharing().is_none() => (560.0, 270.0),
             Page::Shown | Page::Backups => (560.0, 560.0),
             _ => (820.0, 620.0),
