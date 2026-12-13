@@ -301,6 +301,7 @@ impl Document {
                 name: name.clone(),
                 line: Line2::new(link.place(line.start), link.place(line.end)),
                 bubbles: self.grid_bubbles(monitor.copy).unwrap_or(Grid::usual()),
+                elbows: self.grid_elbows(monitor.copy).unwrap_or_default(),
             })
         }))
     }

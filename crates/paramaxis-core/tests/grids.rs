@@ -61,3 +61,33 @@ fn names_go_at_either_end() {
             .is_err()
     );
 }
+
+#[test]
+fn names_of_grids_go_to_the_side() {
+    let mut p = project();
+    let line = Line2::new(Point2::new(0.0, 0.0), Point2::new(0.0, 9000.0));
+    let grid = p
+        .doc
+        .transact("Grid", |t| t.create_grid(None, line))
+        .unwrap();
+    let mut set = |end, aside| {
+        p.doc
+            .transact("Elbow", |t| t.set_grid_elbow(grid, end, aside))
+    };
+    set(1, 12.0).unwrap();
+    assert!(set(2, 5.0).is_err() && set(0, f64::NAN).is_err() && set(0, 1e4).is_err());
+    assert_eq!(p.doc.grid_elbows(grid), Ok([0.0, 12.0]));
+    // In a mirror, the other side.
+    let axis = Line2::new(Point2::new(5000.0, 0.0), Point2::new(5000.0, 1000.0));
+    let by = Transform::mirror(axis).unwrap();
+    let copies = p
+        .doc
+        .transact("Mirror", |t| t.copy(&[grid].into(), &by))
+        .unwrap();
+    assert_eq!(p.doc.grid_elbows(copies[0]), Ok([0.0, -12.0]));
+    let again = Document::from_file(&p.doc.to_file()).unwrap();
+    assert_eq!(again.grid_elbows(grid), Ok([0.0, 12.0]));
+    let name = GridName::new(12.0);
+    assert_eq!(name.centre[1], 12.0);
+    assert_eq!(name.elbow.unwrap()[3][0] + GridName::RADIUS, name.centre[0]);
+}

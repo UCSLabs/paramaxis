@@ -106,6 +106,7 @@ pub use family_plane::{FamilyAxis, FamilyPlane};
 pub use file::FORMAT_VERSION;
 pub use flows::{Branches, PanelRow, Section, Terminal};
 pub use geometry::{Line2, Point2};
+pub use grid::GridName;
 pub use group::{Assembly, Group};
 pub use hatch::{
     Family as LineFamily, Hatch, Laid, Pattern, Patterns, Sizes, read_patterns, write_patterns,

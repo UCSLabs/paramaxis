@@ -13,7 +13,46 @@ fn dot(a: Point2, from: Point2, way: (f64, f64)) -> f64 {
     (a.x - from.x) * way.0 + (a.y - from.y) * way.1
 }
 
+/// No name is further aside than this, in millimetres on paper.
+const FURTHEST: f64 = 200.0;
+
+/// Where the name at an end of a grid is, in millimetres on paper: how far out
+/// from the end, and how far to the left of the grid.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GridName {
+    pub centre: [f64; 2],
+    /// The line from the end of the grid to the circle, if it is not straight
+    /// in front.
+    pub elbow: Option<[[f64; 2]; 4]>,
+}
+
+impl GridName {
+    pub const RADIUS: f64 = 4.0;
+
+    pub fn new(aside: f64) -> Self {
+        if aside == 0.0 {
+            return Self {
+                centre: [Self::RADIUS, 0.0],
+                elbow: None,
+            };
+        }
+        Self {
+            centre: [12.0 + Self::RADIUS, aside],
+            elbow: Some([[0.0; 2], [3.0, 0.0], [9.0, aside], [12.0, aside]]),
+        }
+    }
+}
+
 impl Document {
+    /// How far to the left of a grid its name is at each end, in millimetres
+    /// on paper.
+    pub fn grid_elbows(&self, id: ElementId) -> Result<[f64; 2]> {
+        match &self.instance(id)?.shape {
+            Shape::Grid(grid) => Ok(grid.elbows),
+            _ => Err(wrong_kind(id, "grid")),
+        }
+    }
+
     /// Whether the name of a grid is at its start, and at its end.
     pub fn grid_bubbles(&self, id: ElementId) -> Result<[bool; 2]> {
         match &self.instance(id)?.shape {
@@ -77,6 +116,24 @@ impl Transaction<'_> {
         self.update_instance(id, |i| {
             if let Shape::Grid(grid) = &mut i.shape {
                 grid.bubbles = bubbles;
+            }
+        })
+    }
+
+    /// Puts the name at the start (0) or end (1) of a grid so far to the left of
+    /// it, in millimetres on paper.
+    pub fn set_grid_elbow(&mut self, id: ElementId, end: usize, aside: f64) -> Result<()> {
+        if !(-FURTHEST..=FURTHEST).contains(&aside) {
+            let why = "a name can be up to 200 mm to the side of its grid";
+            return Err(Error::InvalidValue(why.into()));
+        }
+        let mut elbows = self.grid_elbows(id)?;
+        // Less than this would hardly be seen.
+        let aside = if aside.abs() < 0.5 { 0.0 } else { aside };
+        *elbows.get_mut(end).ok_or(Error::NotFound(id))? = aside;
+        self.update_instance(id, |i| {
+            if let Shape::Grid(grid) = &mut i.shape {
+                grid.elbows = elbows;
             }
         })
     }

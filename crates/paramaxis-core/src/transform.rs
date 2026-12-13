@@ -288,8 +288,14 @@ impl Transaction<'_> {
                     check_points(&[*point])?;
                 }
             }
-            Shape::Grid(crate::model::Grid { line, .. })
-            | Shape::Plane(crate::model::RefPlane { line, .. }) => {
+            Shape::Grid(grid) => {
+                grid.line = transform.apply_line(grid.line);
+                if transform.is_mirrored() {
+                    grid.elbows = grid.elbows.map(|e| if e == 0.0 { e } else { -e });
+                }
+                check_points(&ends(grid.line))?;
+            }
+            Shape::Plane(crate::model::RefPlane { line, .. }) => {
                 *line = transform.apply_line(*line);
                 check_points(&ends(*line))?;
             }

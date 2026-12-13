@@ -641,6 +641,7 @@ impl<'a> Transaction<'a> {
             name: String::new(),
             line,
             bubbles: Grid::usual(),
+            elbows: [0.0; 2],
         });
         let name = name.map_or_else(|| self.next_name(&shape), String::from);
         shape.set_name(&name);

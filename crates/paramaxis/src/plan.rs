@@ -13,9 +13,10 @@ use iced::{
 };
 use paramaxis_core::{
     Annotation, BuildingModel, CLOUD_SLICE, Category, CategoryKind, ComponentShape, Dashes, Design,
-    DetailLevel, DimensionShape, Document, Drawn, EdgeLine, EdgeView, ElementId, Enclosure, Hatch,
-    ImportedPath, ImportedText, Laid, Line2, NoteShape, Patterns, Pens, Place, PlacedDrawing,
-    Point2, Reference, RoomShape, RoomSpace, Sizes, ViewKind, VisualStyle, WallShape,
+    DetailLevel, DimensionShape, Document, Drawn, EdgeLine, EdgeView, ElementId, Enclosure,
+    GridName, Hatch, ImportedPath, ImportedText, Laid, Line2, NoteShape, Patterns, Pens, Place,
+    PlacedDrawing, Point2, Reference, RoomShape, RoomSpace, Sizes, ViewKind, VisualStyle,
+    WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, Gauge, HoleTool, LayerShape, LineKind, LineTool, ModifyTool,
@@ -116,6 +117,8 @@ pub enum Message {
     Stretched(ElementId, usize, Point2),
     /// The name at an end of a grid is to show, or not.
     Bubble(ElementId, usize, bool),
+    /// The name at an end of a grid was dragged so far to its left on paper.
+    Elbow(ElementId, usize, f64),
     /// A distance is to be kept as a dimension.
     KeepGauge(Box<Gauge>),
     /// What is being typed for a distance, and that it is finished.
@@ -1145,10 +1148,20 @@ impl Plan {
                 Category::Lines | Category::ModelText => d.line(points, THIN, ink),
                 Category::Grids => {
                     d.dashed(points, THIN, ink);
-                    let ends = [(start, -4.0), (end, 4.0)].into_iter().zip(mark.bubbles);
-                    for ((at, out), _) in ends.filter(|(_, on)| *on) {
-                        let bubble = p(at.x + x * out, at.y + y * out);
-                        d.circle(bubble, 4.0, MEDIUM, ink);
+                    for (i, (at, way)) in [(start, -1.0), (end, 1.0)].into_iter().enumerate() {
+                        if !mark.bubbles[i] {
+                            continue;
+                        }
+                        let place = |[out, left]: [f64; 2]| {
+                            let out = out * way;
+                            p(at.x + x * out - y * left, at.y + y * out + x * left)
+                        };
+                        let name = GridName::new(mark.elbows[i]);
+                        if let Some(elbow) = name.elbow {
+                            d.line(elbow.map(place).to_vec(), THIN, ink);
+                        }
+                        let bubble = place(name.centre);
+                        d.circle(bubble, GridName::RADIUS, MEDIUM, ink);
                         d.text(bubble, TEXT, &mark.name, ink, Align::Centre);
                     }
                 }
@@ -1974,14 +1987,32 @@ impl Canvas<'_> {
             return Some((id, grips.iter().position(|p| p.distance(at) <= 7.0)?));
         }
         let (on, ends, _) = self.upright_ends(size)?;
-        let end = ends.iter().position(|p| p.distance(at) <= 7.0)?;
-        Some((on.id, end))
+        if let Some(end) = ends.iter().position(|p| p.distance(at) <= 7.0) {
+            return Some((on.id, end));
+        }
+        // Its names come after its ends.
+        let names = (on.category == Category::Grids).then(|| Names::of(on).centres(ends))?;
+        let near = |end: &usize| on.bubbles[*end] && names[*end].distance(at) <= 12.0;
+        Some((on.id, NAMES + (0..2).find(near)?))
     }
 
     /// Where the tick for the name at each end of a grid is.
     fn ticks(&self, size: Size) -> Option<(&PlanLine, [Point; 2])> {
-        let (on, [a, b], along) = self.upright_ends(size)?;
-        (on.category == Category::Grids).then(|| (on, [a + along * -36.0, b + along * 36.0]))
+        let (on, ends, along) = self.upright_ends(size)?;
+        (on.category == Category::Grids).then(|| {
+            let [a, b] = Names::of(on).centres(ends);
+            (on, [a + along * -24.0, b + along * 24.0])
+        })
+    }
+
+    /// How far to the left of its grid a name that is held goes, on paper:
+    /// whole millimetres, and straight in front if it is nearly so.
+    fn bent(&self, id: ElementId, at: Point, size: Size) -> Option<f64> {
+        let (on, [a, _], along) = self.upright_ends(size).filter(|(on, ..)| on.id == id)?;
+        debug_assert_eq!(on.category, Category::Grids);
+        let left = (at.x - a.x) * along.y - (at.y - a.y) * along.x;
+        let aside = f64::from(left / PER_PAPER).round().clamp(-200.0, 200.0);
+        Some(if aside.abs() < 3.0 { 0.0 } else { aside })
     }
 
     fn bubble_at(&self, at: Point, size: Size) -> Option<Message> {
@@ -1993,7 +2024,7 @@ impl Canvas<'_> {
     /// Where an end that is held goes: level with that of another of its kind,
     /// or else so that its length is round.
     fn gripped(&self, id: ElementId, end: usize, at: Point, size: Size) -> Option<Point2> {
-        let on = self.plan.lines.iter().find(|l| l.id == id)?;
+        let on = self.plan.lines.iter().find(|l| l.id == id && end < NAMES)?;
         let view = self.transform(size);
         let (way, at) = (on.line.direction_at(0.0), view.to_model(at, size));
         let fixed = [on.line.end, on.line.start][end];
@@ -2041,6 +2072,20 @@ impl Canvas<'_> {
             return;
         }
         if let Some((id, end, from)) = state.grip
+            && end >= NAMES
+            && let Some(at) = cursor.filter(|at| from.distance(*at) >= BOX_THRESHOLD)
+            && let Some(aside) = self.bent(id, at, size)
+            && let Some((on, ends, _)) = self.upright_ends(size)
+        {
+            let mut names = Names::of(on);
+            names.aside[end - NAMES] = aside;
+            let pen = stroke(ACCENT, 1.2);
+            if let Some(elbow) = names.elbow(ends, end - NAMES) {
+                frame.stroke(&elbow, pen);
+            }
+            let centre = names.centres(ends)[end - NAMES];
+            frame.stroke(&Path::circle(centre, 12.0), pen);
+        } else if let Some((id, end, from)) = state.grip
             && let Some(at) = cursor.filter(|at| from.distance(*at) >= BOX_THRESHOLD)
             && let Some(to) = self.gripped(id, end, at, size)
         {
@@ -2345,6 +2390,10 @@ impl canvas::Program<Message> for Canvas<'_> {
                     let message = Message::Jogged(id, end, view.to_model(at, size), step);
                     return publish(message).map(canvas::Action::and_capture);
                 }
+                if end >= NAMES {
+                    let message = Message::Elbow(id, end - NAMES, self.bent(id, at, size)?);
+                    return publish(message).map(canvas::Action::and_capture);
+                }
                 let to = self.gripped(id, end, at, size)?;
                 publish(Message::Stretched(id, end, to)).map(canvas::Action::and_capture)
             }
@@ -2563,14 +2612,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                         continue;
                     }
                     let color = plan.ink(line.id, color);
-                    draw_line(
-                        frame,
-                        line.category,
-                        (&line.name, line.bubbles),
-                        (line.line, &line.path),
-                        view,
-                        color,
-                    );
+                    draw_line(frame, NamedLine::of(line), view, color);
                 }
                 for (id, mark) in &plan.marks {
                     mark.draw(frame, view, plan.scale, plan.ink(*id, INK));
@@ -2701,14 +2743,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                 draw_model_line(&mut overlay, line, view, ACCENT.into());
                 continue;
             }
-            draw_line(
-                &mut overlay,
-                line.category,
-                (&line.name, line.bubbles),
-                (line.line, &line.path),
-                view,
-                ACCENT.into(),
-            );
+            draw_line(&mut overlay, NamedLine::of(line), view, ACCENT.into());
         }
         if let Some(work) = &self.plan.work {
             work.draw_in_plan(&mut overlay, self.plan.built(), view);
@@ -3230,6 +3265,92 @@ fn draw_room(frame: &mut Frame, room: &RoomShape, view: Transform, color: Color,
     }
 }
 
+/// How large a millimetre of paper is on the screen, for the names of grids.
+const PER_PAPER: f32 = 3.0;
+/// What is added to which end of a grid it is when its name is held.
+const NAMES: usize = 2;
+
+/// Turns distances out from an end of a grid, and to its left, into places on
+/// the screen, given both ends there.
+fn beyond([a, b]: [Point; 2], end: usize) -> impl Fn([f64; 2]) -> Point {
+    let along = (b - a) * (1.0 / a.distance(b).max(1.0));
+    // On screen y runs down, so the left of the line is this way.
+    let left = iced::Vector::new(along.y, -along.x);
+    let (at, way) = [(a, -PER_PAPER), (b, PER_PAPER)][end];
+    move |[out, aside]| at + along * (out as f32 * way) + left * (aside as f32 * PER_PAPER)
+}
+
+/// Where the names of a grid are.
+#[derive(Debug, Clone, Copy)]
+struct Names {
+    /// At its start, and at its end.
+    shown: [bool; 2],
+    /// How far to its left, in millimetres on paper.
+    aside: [f64; 2],
+}
+
+impl Default for Names {
+    fn default() -> Self {
+        Self {
+            shown: [false, true],
+            aside: [0.0; 2],
+        }
+    }
+}
+
+impl Names {
+    fn of(line: &PlanLine) -> Self {
+        Self {
+            shown: line.bubbles,
+            aside: line.elbows,
+        }
+    }
+
+    /// The middle of the name at each end, whether it shows or not.
+    fn centres(self, ends: [Point; 2]) -> [Point; 2] {
+        [0, 1].map(|end| {
+            // One that is not there has not been moved aside either.
+            let aside = if self.shown[end] {
+                self.aside[end]
+            } else {
+                0.0
+            };
+            beyond(ends, end)(GridName::new(aside).centre)
+        })
+    }
+
+    fn elbow(self, ends: [Point; 2], end: usize) -> Option<Path> {
+        let corners = GridName::new(self.aside[end]).elbow?;
+        let corners = corners.map(beyond(ends, end));
+        Some(Path::new(|path| {
+            path.move_to(corners[0]);
+            corners[1..].iter().for_each(|p| path.line_to(*p));
+        }))
+    }
+}
+
+/// A line in a plan that stands for something, as it is drawn.
+#[derive(Clone, Copy)]
+struct NamedLine<'a> {
+    category: Category,
+    name: &'a str,
+    line: Line2,
+    path: &'a [Point2],
+    names: Names,
+}
+
+impl<'a> NamedLine<'a> {
+    fn of(line: &'a PlanLine) -> Self {
+        Self {
+            category: line.category,
+            name: &line.name,
+            line: line.line,
+            path: &line.path,
+            names: Names::of(line),
+        }
+    }
+}
+
 /// A grid with its name in a bubble, or a section with arrows the way it looks.
 fn draw_model_line(frame: &mut Frame, line: &PlanLine, view: Transform, ink: Ink) {
     let path = path_of(line.line, view, frame.size());
@@ -3240,14 +3361,14 @@ fn draw_model_line(frame: &mut Frame, line: &PlanLine, view: Transform, ink: Ink
     frame.stroke(&path, pen);
 }
 
-fn draw_line(
-    frame: &mut Frame,
-    category: Category,
-    (name, bubbles): (&str, [bool; 2]),
-    (line, path): (Line2, &[Point2]),
-    view: Transform,
-    ink: Ink,
-) {
+fn draw_line(frame: &mut Frame, mark: NamedLine<'_>, view: Transform, ink: Ink) {
+    let NamedLine {
+        category,
+        name,
+        line,
+        path,
+        names,
+    } = mark;
     let color = ink.color();
     let size = frame.size();
     let (a, b) = (
@@ -3258,8 +3379,14 @@ fn draw_line(
     let along = iced::Vector::new((b.x - a.x) / length, (b.y - a.y) / length);
     if category == Category::Grids {
         frame.stroke(&Path::line(a, b), ink.dashed());
-        let ends = [a + along * -12.0, b + along * 12.0];
-        for (bubble, _) in ends.into_iter().zip(bubbles).filter(|(_, on)| *on) {
+        let centres = names.centres([a, b]);
+        for (end, bubble) in centres.into_iter().enumerate() {
+            if !names.shown[end] {
+                continue;
+            }
+            if let Some(elbow) = names.elbow([a, b], end) {
+                frame.stroke(&elbow, ink.stroke(1.2));
+            }
             frame.stroke(&Path::circle(bubble, 12.0), ink.stroke(1.2));
             bare_label(frame, name.into(), bubble, color);
         }
@@ -3335,9 +3462,13 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
         };
         draw_line(
             frame,
-            category,
-            ("", [false, true]),
-            (line, &[]),
+            NamedLine {
+                category,
+                name: "",
+                line,
+                path: &[],
+                names: Names::default(),
+            },
             view,
             ACCENT.into(),
         );

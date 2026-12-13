@@ -366,11 +366,18 @@ pub(crate) struct Grid {
     /// Whether its name is at its start, and at its end.
     #[serde(default = "Grid::usual", skip_serializing_if = "Grid::is_usual")]
     pub bubbles: [bool; 2],
+    /// How far to the left of it, in millimetres on paper, its name is at each end.
+    #[serde(default, skip_serializing_if = "Grid::is_straight")]
+    pub elbows: [f64; 2],
 }
 
 impl Grid {
     pub fn usual() -> [bool; 2] {
         [false, true]
+    }
+
+    fn is_straight(elbows: &[f64; 2]) -> bool {
+        *elbows == [0.0; 2]
     }
 
     fn is_usual(bubbles: &[bool; 2]) -> bool {

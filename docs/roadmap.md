@@ -154,6 +154,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 143. Distances to wall centrelines and the middles of openings, and equal dimensions that say EQ (2.3, 15.42)
 144. Choosing which of two crossing walls runs through (9.14)
 145. Patterns saved to PAT files, one or all of them (15.39)
+146. Names of grids dragged to the side, with an elbow (2.3)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -245,8 +246,8 @@ Cloud features are excluded, as in the spec (21).
   Properties. A box there can miss things of which hardly anything shows. Pipes, ducts and
   railings do not stretch to stay joined to what is moved, and raising one copy of a group leaves the
   others as they are until the group is next edited. Nothing is dragged in 3D but the section box.
-- Grids are straight. How long they are and which ends have names is the same in every plan, names
-  cannot be moved aside with an elbow, and elevations and sections always have them at the top.
+- Grids are straight. How long they are, which ends have names and how far aside those are is the same in every plan,
+  and elevations and sections always have them at the top, straight above. Names of levels cannot be moved aside.
   Levels go right across every view, so they have no ends to drag. Ends that are level always move together, unless one is pinned.
 - Stairs have straight runs or a single spiral, and ramps straight runs only, with no sketched
   runs. Winders are always three steps, at turns of about a right angle, and narrow to a point at

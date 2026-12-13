@@ -302,6 +302,8 @@ pub struct PlanLine {
     pub dashed: bool,
     /// Whether its name is at its start, and at its end.
     pub bubbles: [bool; 2],
+    /// How far to its left they are, in millimetres on paper.
+    pub elbows: [f64; 2],
     /// Its corners, if it is a section that jogs.
     pub path: Vec<Point2>,
 }
@@ -331,6 +333,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         line,
         dashed: true,
         bubbles: doc.grid_bubbles(id).unwrap_or([false, true]),
+        elbows: doc.grid_elbows(id).unwrap_or_default(),
         path: vec![],
     };
     let grids = doc.grids().into_iter();
@@ -356,6 +359,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         line,
         dashed: scheme.is_none(),
         bubbles: [false; 2],
+        elbows: [0.0; 2],
         path: vec![],
     });
     // Those on the land mean nothing among the areas of a scheme.
@@ -368,6 +372,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         line,
         dashed: true,
         bubbles: [false; 2],
+        elbows: [0.0; 2],
         path: vec![],
     });
     grids
@@ -414,6 +419,7 @@ pub fn model_lines_on(
                 line,
                 dashed: false,
                 bubbles: [false; 2],
+                elbows: [0.0; 2],
                 path: vec![],
             })
         })
@@ -434,6 +440,7 @@ pub fn model_lines_on(
                 line,
                 dashed,
                 bubbles: [false; 2],
+                elbows: [0.0; 2],
                 path: vec![],
             })
         })

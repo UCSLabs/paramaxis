@@ -2356,6 +2356,14 @@ impl App {
                     t.drag_section(section, grip, to, step)
                 });
             }
+            plan::Message::Elbow(grid, end, aside) => {
+                self.notice = None;
+                if let Some(plan) = self.plans.get_mut(&id) {
+                    let view = plan.transform(plan.seen.get());
+                    plan.set_view(Some(view));
+                }
+                self.change("Move Grid Name", |t| t.set_grid_elbow(grid, end, aside));
+            }
             plan::Message::Bubble(grid, end, on) => {
                 self.notice = None;
                 self.change("Grid Bubble", |t| t.set_grid_bubble(grid, end, on));
@@ -8661,6 +8669,16 @@ mod tests {
         let away = (start.y - screen(now[0].1.end).y).signum();
         ui.click(Point::new(start.x, start.y + 36.0 * away));
         assert_eq!(ui.0.doc.grid_bubbles(first), Ok([true, true]));
+        // A name is dragged aside, and back in line.
+        let name = Point::new(start.x, start.y + 12.0 * away);
+        let none = keyboard::Modifiers::empty();
+        ui.drag(name, Point::new(name.x + 30.0, name.y), none);
+        let elbow = |ui: &Ui| ui.0.doc.grid_elbows(first).unwrap();
+        assert_eq!((elbow(&ui)[0].abs(), elbow(&ui)[1]), (10.0, 0.0));
+        assert_eq!(ui.0.doc.grids()[0].1, now[0].1, "the grid stays");
+        let name = Point::new(start.x + 30.0, start.y + 48.0 * away);
+        ui.drag(name, Point::new(start.x + 2.0, name.y), none);
+        assert_eq!(elbow(&ui), [0.0, 0.0]);
     }
 
     #[test]
