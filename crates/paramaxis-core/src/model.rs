@@ -227,6 +227,9 @@ pub(crate) struct Shaft {
     /// The one thing it goes through, where that and not its heights decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub through: Option<Through>,
+    /// The small roof of the dormer that it is the inside of, which it follows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dormer: Option<ElementId>,
 }
 
 /// The floor, ceiling, roof or soffit that an opening is in.

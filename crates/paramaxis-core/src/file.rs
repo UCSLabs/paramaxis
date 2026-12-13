@@ -71,8 +71,9 @@ use crate::{
 /// 94 equal dimensions that say EQ,
 /// 95 which of two crossing walls runs through,
 /// 96 names to the side of their grids,
-/// and 97 curved grids. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 97;
+/// 97 curved grids,
+/// and 98 openings that follow their dormer. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 98;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -551,6 +552,9 @@ impl Document {
                             boundary.check_edges()?;
                             if let Some(through) = shaft.through {
                                 self.slab(through.host)?;
+                                if let Some(small) = shaft.dormer {
+                                    self.slab(small)?;
+                                }
                             } else {
                                 self.level(shaft.level)?;
                             }

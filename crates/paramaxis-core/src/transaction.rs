@@ -77,6 +77,7 @@ impl<'a> Transaction<'a> {
     pub fn commit(mut self) -> Result<()> {
         self.settle_dimensions()?;
         self.settle_slabs()?;
+        self.settle_dormers()?;
         let mut changes = vec![];
         for (id, before) in &self.before {
             let after = self.doc.records.get(id).cloned();
@@ -497,6 +498,7 @@ impl<'a> Transaction<'a> {
             loops: boundary.loops,
             bulges: boundary.bulges,
             through: None,
+            dormer: None,
         });
         self.add_to(Category::Shafts, shape)
     }
@@ -519,6 +521,7 @@ impl<'a> Transaction<'a> {
             loops: boundary.loops,
             bulges: boundary.bulges,
             through: Some(through),
+            dormer: None,
         });
         self.add_to(Category::Shafts, shape)
     }
@@ -554,6 +557,10 @@ impl<'a> Transaction<'a> {
         }
         self.update_instance(shaft, |i| {
             if let Shape::Shaft(shaft) = &mut i.shape {
+                // One that is drawn by hand no longer follows a dormer.
+                if (&shaft.loops, &shaft.bulges) != (&boundary.loops, &boundary.bulges) {
+                    shaft.dormer = None;
+                }
                 shaft.loops = boundary.loops;
                 shaft.bulges = boundary.bulges;
             }

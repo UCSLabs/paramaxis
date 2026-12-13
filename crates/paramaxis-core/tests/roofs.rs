@@ -619,3 +619,144 @@ fn a_dormer_needs_walls_that_shut_it_in() {
     assert!(fails(&walls[..1]).contains("shut in"));
     assert!(fails(&walls).contains("no walls"));
 }
+
+/// How far an opening goes across and back.
+fn spread(p: &Project, opening: ElementId) -> [f64; 4] {
+    let outline = p.doc.slab_boundary(opening).unwrap().loops.remove(0);
+    let start = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    outline.iter().fold(start, |[a, b, c, d], p| {
+        [a.min(p.x), b.min(p.y), c.max(p.x), d.max(p.y)]
+    })
+}
+
+#[test]
+fn the_opening_of_a_dormer_follows_its_walls_and_roofs() {
+    let mut p = project();
+    let main = gabled(&mut p);
+    let (small, walls) = dormer_parts(&mut p, 4000.0);
+    let opening = p
+        .doc
+        .transact("Dormer", |t| t.create_dormer(main, small))
+        .unwrap();
+    let first = spread(&p, opening);
+    let mut model = BuildingModel::new(&p.doc);
+    p.doc.take_changes();
+    let is = |p: &Project, by: [f64; 4]| {
+        let now = spread(p, opening);
+        let wanted: Vec<f64> = first.iter().zip(by).map(|(a, b)| a + b).collect();
+        let is_near = now.iter().zip(&wanted).all(|(a, b)| (a - b).abs() < 0.5);
+        assert!(is_near, "{now:?} is not {wanted:?}");
+        assert_eq!(p.doc.dormer_of(opening), Some(small));
+    };
+    // The front comes forward, with the sides going on to meet it.
+    let front = BTreeSet::from([walls[1]]);
+    p.doc
+        .transact("Front", |t| t.move_joined(&front, 0.0, 200.0))
+        .unwrap();
+    is(&p, [0.0, 200.0, 0.0, 0.0]);
+    let changed = p.doc.take_changes();
+    model.update(&p.doc, Some(&changed));
+    assert_eq!(model.slabs()[&main], p.doc.slab_shape(main).unwrap());
+    p.doc.undo(1);
+    is(&p, [0.0; 4]);
+
+    // All of it but the opening moves along the roof.
+    let parts: BTreeSet<_> = walls.into_iter().chain([small]).collect();
+    let along = Transform::translation(700.0, 0.0);
+    p.doc
+        .transact("Along", |t| t.transform(&parts, &along))
+        .unwrap();
+    is(&p, [700.0, 0.0, 700.0, 0.0]);
+    p.doc.undo(1);
+
+    // Where the roofs meet is further back when the small one goes up.
+    p.doc
+        .transact("Up", |t| t.set_slab_offset(small, 1900.0))
+        .unwrap();
+    is(&p, [0.0, 0.0, 0.0, 100.0]);
+    p.doc.undo(1);
+
+    // It stays while nothing shuts it in, and goes on when something does.
+    p.doc.transact("Side", |t| t.delete(walls[0])).unwrap();
+    is(&p, [0.0; 4]);
+    p.doc.undo(1);
+    // Made again, there is still only one.
+    let again = p
+        .doc
+        .transact("Again", |t| t.create_dormer(main, small))
+        .unwrap();
+    assert_eq!(again, opening);
+    let file = Document::from_file(&p.doc.to_file()).unwrap();
+    assert_eq!(file.dormer_of(opening), Some(small));
+
+    // A copy of everything follows the copy of the small roof.
+    let all: BTreeSet<_> = parts.iter().copied().chain([main]).collect();
+    let away = Transform::translation(0.0, 20e3);
+    let copies = p.doc.transact("Copy", |t| t.copy(&all, &away)).unwrap();
+    let copy = copies.iter().find_map(|id| p.doc.dormer_of(*id)).unwrap();
+    assert!(copies.contains(&copy) && copy != small);
+    p.doc.undo(1);
+
+    // Moved or drawn by hand, or without its roof, it is as any other.
+    let own = BTreeSet::from([opening]);
+    p.doc
+        .transact("By hand", |t| t.transform(&own, &along))
+        .unwrap();
+    assert_eq!(p.doc.dormer_of(opening), None);
+    p.doc.undo(1);
+    let mut boundary = p.doc.slab_boundary(opening).unwrap();
+    p.doc
+        .transact("Same", |t| t.set_shaft_boundary(opening, boundary.clone()))
+        .unwrap();
+    is(&p, [0.0; 4]);
+    boundary.loops[0][0].x += 50.0;
+    p.doc
+        .transact("Drawn", |t| t.set_shaft_boundary(opening, boundary))
+        .unwrap();
+    assert_eq!(p.doc.dormer_of(opening), None);
+    p.doc.undo(1);
+    p.doc.transact("Delete", |t| t.delete(small)).unwrap();
+    assert_eq!(p.doc.dormer_of(opening), None);
+}
+
+#[test]
+fn rounding_does_not_open_a_dormer_up() {
+    // The two halves of what is hidden of the small roof meet along its ridge,
+    // and were a hair apart with these sizes.
+    for away in [0.0, 20e3, 500e3] {
+        for pitch in [0.5, 0.55, 0.6] {
+            let mut p = project();
+            let (roofs, level) = (p.doc.types_in(Category::Roofs)[0], p.l1);
+            let at = |x: f64, y: f64| Point2::new(x, y + away);
+            let roof = |[x, y, u, v]: [f64; 4], along: bool| Boundary {
+                profile: None,
+                bulges: vec![],
+                loops: vec![vec![at(x, y), at(u, y), at(u, v), at(x, v)]],
+                slopes: vec![
+                    [along, !along, along, !along]
+                        .map(|s| s.then_some(pitch))
+                        .to_vec(),
+                ],
+            };
+            let placement = p.placement(WallExtent::Up(5200.0));
+            let made = p.doc.transact("Dormer", |t| {
+                let main = roof([0.0, 0.0, 10e3, 8e3], true);
+                let main = t.create_slab(roofs, level, 3000.0, main)?;
+                let small = roof([3e3, 700.0, 7e3, 4e3], false);
+                let small = t.create_slab(roofs, level, 3900.0, small)?;
+                for (a, b) in [
+                    (at(3300.0, 1e3), at(6700.0, 1e3)),
+                    (at(3300.0, 1e3), at(3300.0, 3500.0)),
+                    (at(6700.0, 1e3), at(6700.0, 3500.0)),
+                ] {
+                    let line = Line2::new(a, b);
+                    t.create_wall(&WallPlacement { line, ..placement })?;
+                }
+                t.create_dormer(main, small)
+            });
+            let opening = made.unwrap_or_else(|e| panic!("{away} {pitch}: {e}"));
+            let corners = p.doc.slab_boundary(opening).unwrap().loops[0].len();
+            assert_eq!(corners, 5, "{away} {pitch}");
+        }
+    }
+}

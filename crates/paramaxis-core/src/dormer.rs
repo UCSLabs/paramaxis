@@ -1,6 +1,9 @@
 //! Roofs that stop where they go into another, and dormers made of them.
 
+use std::collections::BTreeSet;
+
 use crate::cut::{is_around, less, union};
+use crate::model::{Record, Shape};
 use crate::slab::signed_area;
 use crate::{
     Category, ElementId, Error, Loop, Point2, Result, RoofFace, SlabShape, Through, Transaction,
@@ -152,6 +155,50 @@ impl SlabShape {
     }
 }
 
+/// Thin strips over the edges of an outline. Two that should touch are rounded
+/// apart now and then, and what they shut in would be open through the gap.
+fn seams(outline: &Loop) -> impl Iterator<Item = Loop> {
+    const HALF: f64 = 0.05;
+    let edges = crate::slab::edges(outline).filter(|e| e.length() > HALF);
+    edges.map(|edge| {
+        let (x, y) = edge.direction_at(0.0);
+        let beside = |p: Point2, by: f64| Point2::new(p.x - y * by, p.y + x * by);
+        let (a, b) = (edge.start, edge.end);
+        vec![
+            beside(a, -HALF),
+            beside(b, -HALF),
+            beside(b, HALF),
+            beside(a, HALF),
+        ]
+    })
+}
+
+/// The space inside the walls of a dormer, up to where the undersides of the
+/// two roofs meet.
+fn inside(under: &SlabShape, over: &SlabShape, walls: impl Iterator<Item = Loop>) -> Option<Loop> {
+    let mut solid = buried(over, under, [0.0; 2]);
+    let seams: Vec<_> = solid.iter().flat_map(seams).collect();
+    solid.extend(seams);
+    solid.extend(walls);
+    let spaces = less(&over.loops, &union(&solid)).into_iter();
+    // What is not shut in runs to the edge of the small roof.
+    let is_shut = |space: &Vec<Loop>| {
+        let mut sides = crate::slab::edges(&space[0]);
+        !sides.any(|e| is_around(&over.loops, e.at(e.length() / 2.0)))
+    };
+    let largest = spaces
+        .filter(is_shut)
+        .max_by(|a, b| size(a).total_cmp(&size(b)))?;
+    largest.into_iter().next().and_then(tidy)
+}
+
+/// Whether outlines have the same corners, as near as makes no difference.
+fn is_same(a: &[Loop], b: &[Loop]) -> bool {
+    let is_near = |(p, q): (&Point2, &Point2)| (p.x - q.x).hypot(p.y - q.y) < 0.01;
+    let is_same = |(a, b): (&Loop, &Loop)| a.len() == b.len() && a.iter().zip(b).all(is_near);
+    a.len() == b.len() && a.iter().zip(b).all(is_same)
+}
+
 impl Transaction<'_> {
     /// Makes a roof stop where it goes into another, or go on as it was drawn.
     pub fn join_roof(&mut self, roof: ElementId, to: Option<ElementId>) -> Result<()> {
@@ -205,30 +252,103 @@ impl Transaction<'_> {
             self.attach_top(*wall, Some(small))?;
             self.attach_base(*wall, Some(main))?;
         }
-        // The space inside them, up to where the undersides of the two roofs meet.
-        let mut solid = buried(&over, &under, [0.0; 2]);
-        solid.extend(walls.into_iter().map(|(_, outline)| outline));
-        let spaces = less(&over.loops, &union(&solid)).into_iter();
-        // What is not shut in runs to the edge of the small roof.
-        let is_shut = |space: &Vec<Loop>| {
-            let mut sides = crate::slab::edges(&space[0]);
-            !sides.any(|e| is_around(&over.loops, e.at(e.length() / 2.0)))
-        };
-        let inside = spaces
-            .filter(is_shut)
-            .max_by(|a, b| size(a).total_cmp(&size(b)));
-        let Some(inside) = inside else {
+        let outlines = walls.into_iter().map(|(_, outline)| outline);
+        let Some(outline) = inside(&under, &over, outlines) else {
             return invalid(
                 "the walls and the small roof have to shut in a space, \
                  so both must go back into the main roof",
             );
         };
-        let outline = inside.into_iter().next().and_then(tidy);
-        let outline = outline.expect("a shape has an outline");
         let through = Through {
             host: main,
             is_square: false,
         };
-        self.create_opening_through(through, vec![outline])
+        let made = self.dormer_openings().into_iter();
+        for (opening, host, its_roof) in made {
+            // Made again, it is still one opening.
+            if (host, its_roof) == (main, small) {
+                self.set_shaft_boundary(opening, vec![outline])?;
+                self.set_dormer(opening, Some(small))?;
+                return Ok(opening);
+            }
+        }
+        let opening = self.create_opening_through(through, vec![outline])?;
+        self.set_dormer(opening, Some(small))?;
+        Ok(opening)
+    }
+
+    pub(crate) fn set_dormer(&mut self, opening: ElementId, to: Option<ElementId>) -> Result<()> {
+        self.update_instance(opening, |i| {
+            if let Shape::Shaft(shaft) = &mut i.shape {
+                shaft.dormer = to;
+            }
+        })
+    }
+
+    /// Each opening that follows a dormer, with the main roof and the small one.
+    fn dormer_openings(&self) -> Vec<(ElementId, ElementId, ElementId)> {
+        let all = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Shaft(shaft) if !i.pinned => Some((id, shaft.through?.host, shaft.dormer?)),
+            _ => None,
+        });
+        all.collect()
+    }
+
+    /// Has openings that were moved by themselves no longer follow their dormer.
+    pub(crate) fn leave_dormers(&mut self, moved: &BTreeSet<ElementId>) -> Result<()> {
+        for (opening, main, small) in self.dormer_openings() {
+            if moved.contains(&opening) && !moved.contains(&main) && !moved.contains(&small) {
+                self.set_dormer(opening, None)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Keeps the openings of dormers inside their walls, if any walls or roofs
+    /// have changed. One stays as it is while they shut nothing in.
+    pub(crate) fn settle_dormers(&mut self) -> Result<()> {
+        let has_changed = self.touched().any(|(id, before)| {
+            let is_one = |record: &Record| match record {
+                Record::Instance(i) => {
+                    matches!(i.shape, Shape::Wall(_) | Shape::Slab(_) | Shape::Level(_))
+                }
+                Record::Type(_) => true,
+                _ => false,
+            };
+            before.is_some_and(is_one) || self.record(id).is_ok_and(is_one)
+        });
+        if !has_changed {
+            return Ok(());
+        }
+        for (opening, main, small) in self.dormer_openings() {
+            let Some(outline) = self.dormer_inside(main, small) else {
+                continue;
+            };
+            let Some(through) = self.opening_through(opening) else {
+                continue;
+            };
+            let loops = vec![outline];
+            let old = &self.shaft(opening)?.loops;
+            if is_same(old, &loops) || self.check_through(through, &loops, &[]).is_err() {
+                continue;
+            }
+            self.set_shaft_boundary(opening, loops)?;
+            self.set_dormer(opening, Some(small))?;
+        }
+        Ok(())
+    }
+
+    /// What the walls between two roofs shut in, if those still make a dormer.
+    fn dormer_inside(&self, main: ElementId, small: ElementId) -> Option<Loop> {
+        if self.slab(small).ok()?.joined != Some(main) {
+            return None;
+        }
+        let (under, over) = (self.uncut_slab(main).ok()?, self.uncut_slab(small).ok()?);
+        let walls = self.walls().filter(|id| {
+            let wall = self.wall(*id);
+            wall.is_ok_and(|w| (w.attached, w.standing) == (Some(small), Some(main)))
+        });
+        let outlines = walls.filter_map(|id| Some(self.wall_shape(id).ok()?.outline()));
+        inside(&under, &over, outlines)
     }
 }

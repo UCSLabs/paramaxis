@@ -364,6 +364,7 @@ impl Transaction<'_> {
         }
         self.carry_parts(ids, transform)?;
         self.leave_walls(ids)?;
+        self.leave_dormers(ids)?;
         self.carry_groups(ids, transform);
         Ok(())
     }
@@ -505,6 +506,9 @@ impl Transaction<'_> {
                         through.host = *host;
                     }
                 })?;
+            }
+            if let Some(small) = self.dormer_of(*copy) {
+                self.set_dormer(*copy, copies.get(&small).copied())?;
             }
         }
         self.follow_planes(&copies)?;

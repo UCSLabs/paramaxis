@@ -158,6 +158,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 147. No faint lines in PDFs where the fills of walls meet
 148. Grids, reference planes and room lines drawn along lines that are there, or to the side of them (2.3)
 149. Curved grids, drawn as arcs or picked (2.3)
+150. Openings of dormers that follow their walls and roofs (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -217,8 +218,8 @@ Cloud features are excluded, as in the spec (21).
   that stops part way through a floor still cuts all of it, and shafts are not
   shown in 3D or elevations. A roof
   that stops at another keeps only its largest part, ends upright there, and is not made longer to reach it; fascias and
-  gutters on it still go all the way along. The opening of a dormer stays as it was made when the roofs or walls are moved,
-  until its boundary is edited. Openings in one floor, ceiling or roof are
+  gutters on it still go all the way along. The opening of a dormer follows its walls and roofs until it is moved or its
+  boundary is edited by hand; those made before format 98 do not. Openings in one floor, ceiling or roof are
   drawn in plan, so an outline on a steep roof looks shorter than it is, and are not made in beams or columns.
   Those square to a slope have to be within one slope, go straight down if the roof changes so that they no longer are,
   are drawn upright in linked projects and clash checks, and have no rooflight to put in them.

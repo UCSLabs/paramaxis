@@ -563,7 +563,7 @@ const OPERATIONS: &[Operation] = &[
         about: "Makes a small roof and the walls under it into a dormer on a main roof, and opens \
                 the main roof inside them. Draw the small roof and its front and side walls \
                 first, the roof and sides going back into the main roof, and the walls tall \
-                enough to come out through it. Gives the opening.",
+                enough to come out through it. Gives the opening, which follows them from then on.",
         required: &[
             ("main", Id, "The main roof."),
             ("small", Id, "The small roof."),

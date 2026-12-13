@@ -1074,6 +1074,11 @@ impl Document {
         self.shaft(id).ok()?.through
     }
 
+    /// The small roof of the dormer that an opening is the inside of and follows.
+    pub fn dormer_of(&self, opening: ElementId) -> Option<ElementId> {
+        self.shaft(opening).ok()?.dormer
+    }
+
     /// The openings that are in some floors, ceilings or roofs and no others.
     pub(crate) fn openings_in(&self, hosts: &BTreeSet<ElementId>) -> BTreeSet<ElementId> {
         let all = self.instances().filter_map(|(id, i)| match &i.shape {
@@ -2536,6 +2541,11 @@ impl Document {
                     && gone(&slab.joined)
                 {
                     slab.joined = None;
+                }
+                if let Shape::Shaft(shaft) = &mut i.shape
+                    && gone(&shaft.dormer)
+                {
+                    shaft.dormer = None;
                 }
                 if let Shape::Wall(wall) = &mut i.shape {
                     if gone(&wall.attached) {

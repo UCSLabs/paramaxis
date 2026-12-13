@@ -106,6 +106,28 @@ fn everything() -> (Project, ElementId) {
             let cabin = vec![cabin.map(|(x, y)| corner(x, y)).to_vec()];
             let cabin = t.create_slab(roofs, l1, 3400.0, cabin)?;
             t.join_roof(cabin, Some(roof))?;
+            let far = |x: f64, y: f64| corner(x, y + 500_000.0);
+            let roof = |t: &mut Transaction<'_>, [x, y, u, v]: [f64; 4], up, along: bool| {
+                let slopes = [along, !along, along, !along].map(|s| s.then_some(0.5));
+                let shape = Boundary {
+                    profile: None,
+                    loops: vec![vec![far(x, y), far(u, y), far(u, v), far(x, v)]],
+                    slopes: vec![slopes.to_vec()],
+                    bulges: vec![],
+                };
+                t.create_slab(roofs, l1, up, shape)
+            };
+            let main = roof(t, [0.0, 0.0, 10e3, 8e3], 3000.0, true)?;
+            let small = roof(t, [3e3, 700.0, 7e3, 4e3], 3900.0, false)?;
+            for (a, b) in [
+                (far(3300.0, 1e3), far(6700.0, 1e3)),
+                (far(3300.0, 1e3), far(3300.0, 3500.0)),
+                (far(6700.0, 1e3), far(6700.0, 3500.0)),
+            ] {
+                let (kind, up) = (t.default_wall_type(), WallExtent::Up(5200.0));
+                t.create_wall(&WallPlacement::new(kind, l1, Line2::new(a, b), up))?;
+            }
+            t.create_dormer(main, small)?;
             let side = line(0.0, -170_000.0, 1000.0, -170_000.0);
             let vault = [corner(0.0, 0.1), corner(1500.0, 700.0), corner(3000.0, 0.0)];
             t.create_extruded_roof(roofs, l1, side, &vault, 1000.0 / 3.0, true)?;
@@ -1623,12 +1645,20 @@ fn files_saved_by_format_96_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_97_still_open() {
+    let doc = Document::from_file(include_str!("data/format-97.paramaxis")).unwrap();
+    let model = BuildingModel::new(&doc);
+    assert!(model.shafts().keys().all(|s| doc.dormer_of(*s).is_none()));
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_97_still_open() {
-    assert_eq!(FORMAT_VERSION, 97);
-    let text = include_str!("data/format-97.paramaxis");
+fn files_saved_by_format_98_still_open() {
+    assert_eq!(FORMAT_VERSION, 98);
+    let text = include_str!("data/format-98.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

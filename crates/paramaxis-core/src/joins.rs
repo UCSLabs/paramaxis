@@ -2313,7 +2313,7 @@ impl Document {
         Some((o.host, opening))
     }
 
-    fn walls(&self) -> impl Iterator<Item = ElementId> {
+    pub(crate) fn walls(&self) -> impl Iterator<Item = ElementId> {
         self.instances()
             .filter(|(_, i)| matches!(i.shape, crate::model::Shape::Wall(_)))
             .map(|(id, _)| id)
