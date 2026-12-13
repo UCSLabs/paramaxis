@@ -111,6 +111,8 @@ else has changed.
 
 Answers are JSON. Without `--file`, `call` works on the project that is open in the app.
 
+The choice of UI toolkit is explained in `docs/iced-trial.md`.
+
 ## Licence
 
 Not yet decided.
