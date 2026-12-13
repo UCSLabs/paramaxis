@@ -2395,6 +2395,7 @@ impl Document {
                 crate::linework::forget(&mut view.linework, |id| deleted.contains(id));
                 // It goes on as a view in its own right.
                 view.callout_of = view.callout_of.filter(|id| !deleted.contains(id));
+                view.underlay = view.underlay.filter(|u| !deleted.contains(&u.level));
                 view.settings.forget(|id| deleted.contains(&id));
                 if let Some(template) = view.template.filter(|t| deleted.contains(t)) {
                     // Looks the same without it.
@@ -2404,6 +2405,11 @@ impl Document {
                 }
             }
             Record::Template(t) => t.settings.forget(|id| deleted.contains(&id)),
+            Record::Project(p) => {
+                if let Some(style) = &mut p.underlay {
+                    style.graphics.forget(|id| deleted.contains(&id));
+                }
+            }
             Record::Sheet(s) => s.forget(|id| deleted.contains(&id)),
             Record::Filter(f) => f.rules.retain(|rule| {
                 let column = rule.column;
@@ -2444,7 +2450,7 @@ impl Document {
             | Record::LoadCase(_)
             | Record::Load(_)
             | Record::Monitor(_)
-            | Record::Project(_) => {}
+            => {}
         }
         Ok(record)
     }

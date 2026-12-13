@@ -131,6 +131,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 120. Crops of elevations and sections (4, 9.7)
 121. Callouts dragged, opened and deleted from their parent plan, and sections opened by a double click (9.11)
 122. Walkthroughs changed by dragging in plans (9.11)
+123. Underlays, and how light faded things are (15.43)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -227,7 +228,8 @@ Cloud features are excluded, as in the spec (21).
   matchlines. Print opens a PDF to print from rather than a print dialog. Text in
   PDFs is Helvetica, with no letters beyond western European ones.
 - Detail level cannot be changed for one category,
-  nor the patterns and transparency of faces, and there are no underlays.
+  nor the patterns and transparency of faces. Underlays show one whole level as it is usually cut, without its rooms, writing or grids,
+  and only their walls are snapped to.
 - The five usual line patterns cannot be changed. A dot is a very short dash. Object
   styles are for whole categories, not the parts of them such as frames and glass, and have no
   materials. On screen a line is as thick however far in or out a view is zoomed, and those of

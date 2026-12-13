@@ -54,6 +54,7 @@ mod templates;
 mod theme;
 mod tool;
 mod tool_options;
+mod underlay;
 mod viewing;
 mod viewport;
 mod views_3d;

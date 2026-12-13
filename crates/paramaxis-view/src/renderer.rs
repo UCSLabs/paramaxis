@@ -42,7 +42,8 @@ struct Globals {
     per_mm: f32,
     /// Back from the image to the scene.
     inverse: [[f32; 4]; 4],
-    /// Where the scene's origin is, as far as patterns that repeat need to know.
+    /// Where the scene's origin is, as far as patterns that repeat need to know,
+    /// and then how far things fade that do.
     origin: [f32; 4],
     light: [[f32; 4]; 4],
     sun: [f32; 3],
@@ -552,7 +553,7 @@ impl Renderer {
             origin: {
                 // Every pattern repeats in this many metres.
                 let o = frame.scene.origin().rem_euclid(DVec3::splat(PERIOD));
-                o.as_vec3().extend(0.0).to_array()
+                o.as_vec3().extend(crate::fade()).to_array()
             },
             light: light.to_cols_array_2d(),
             sun: sun.map_or(Vec3::Z, |s| s.direction).to_array(),

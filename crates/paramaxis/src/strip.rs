@@ -201,6 +201,7 @@ impl App {
             let art = match switch {
                 Switch::Links => icons::IMPORT,
                 Switch::Pinned => icons::PIN,
+                Switch::Underlay => icons::LAYERS,
                 Switch::Faces => icons::FLOOR,
                 Switch::Drags => icons::MOVE,
             };

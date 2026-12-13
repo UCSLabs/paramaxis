@@ -10,6 +10,8 @@ pub struct Selecting {
     /// Linked models, drawings and scans.
     pub links: bool,
     pub pinned: bool,
+    /// Other levels shown under a plan.
+    pub underlay: bool,
     /// Floors and the like by clicking anywhere in them, rather than an edge.
     pub faces: bool,
     /// Whether dragging moves things that were not selected before.
@@ -21,6 +23,7 @@ impl Default for Selecting {
         Self {
             links: true,
             pinned: true,
+            underlay: false,
             faces: false,
             drags: false,
         }
@@ -28,12 +31,19 @@ impl Default for Selecting {
 }
 
 impl Selecting {
-    pub const ALL: [Switch; 4] = [Switch::Links, Switch::Pinned, Switch::Faces, Switch::Drags];
+    pub const ALL: [Switch; 5] = [
+        Switch::Links,
+        Switch::Underlay,
+        Switch::Pinned,
+        Switch::Faces,
+        Switch::Drags,
+    ];
 
     pub fn of(&mut self, switch: Switch) -> &mut bool {
         match switch {
             Switch::Links => &mut self.links,
             Switch::Pinned => &mut self.pinned,
+            Switch::Underlay => &mut self.underlay,
             Switch::Faces => &mut self.faces,
             Switch::Drags => &mut self.drags,
         }
@@ -44,6 +54,7 @@ impl Selecting {
 pub enum Switch {
     Links,
     Pinned,
+    Underlay,
     Faces,
     Drags,
 }
@@ -52,6 +63,7 @@ impl Switch {
     pub fn name(self) -> &'static str {
         match self {
             Self::Links => "Select links",
+            Self::Underlay => "Select underlay elements",
             Self::Pinned => "Select pinned elements",
             Self::Faces => "Select elements by face",
             Self::Drags => "Drag elements on selection",
@@ -62,6 +74,7 @@ impl Switch {
     fn key(self) -> &'static str {
         match self {
             Self::Links => "links",
+            Self::Underlay => "underlay",
             Self::Pinned => "pinned",
             Self::Faces => "faces",
             Self::Drags => "drags",

@@ -13,7 +13,7 @@ struct Globals {
     per_mm: f32,
     // Back from the image to the scene.
     inverse: mat4x4<f32>,
-    // Where the scene is, for patterns.
+    // Where the scene is, for patterns, and how far what fades does.
     origin: vec4<f32>,
     // From the scene to the map of what the sun sees.
     light: mat4x4<f32>,
@@ -54,7 +54,7 @@ fn faded(colour: vec4<f32>, in: Fragment) -> vec4<f32> {
         return colour;
     }
     let paper = select(vec3(0.96), vec3(0.130, 0.138, 0.155), is_dark());
-    return vec4(mix(colour.rgb, paper, 0.65), colour.a);
+    return vec4(mix(colour.rgb, paper, globals.origin.w), colour.a);
 }
 
 fn is_flat() -> bool {

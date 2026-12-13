@@ -58,6 +58,7 @@ pub enum Page {
     Patterns,
     /// How much plans show at each scale.
     Detail,
+    Underlay,
     Styles,
     LinePatterns,
     LineWeights,
@@ -103,6 +104,7 @@ pub struct Review {
     pub materials: crate::materials::Draft,
     pub patterns: crate::patterns::Draft,
     pub detail: crate::detail_levels::Draft,
+    pub underlay: crate::underlay::Draft,
     pub styles: crate::object_styles::Draft,
     pub line_patterns: crate::line_patterns::Draft,
     pub line_weights: crate::line_weights::Draft,
@@ -117,6 +119,7 @@ pub enum Message {
     Materials(crate::materials::Message),
     Patterns(crate::patterns::Message),
     Detail(crate::detail_levels::Message),
+    Underlay(crate::underlay::Message),
     Styles(crate::object_styles::Message),
     LinePatterns(crate::line_patterns::Message),
     LineWeights(crate::line_weights::Message),
@@ -1076,6 +1079,7 @@ impl Review {
             styles: Default::default(),
             line_patterns: Default::default(),
             line_weights: Default::default(),
+            underlay: Default::default(),
             page: None,
             sides: [structure.into(), services.into()],
             clashes: None,
@@ -1131,6 +1135,7 @@ impl Review {
             Page::Materials => crate::materials::view(doc, &self.materials).map(Message::Materials),
             Page::Patterns => crate::patterns::view(doc, &self.patterns).map(Message::Patterns),
             Page::Detail => crate::detail_levels::view(&self.detail).map(Message::Detail),
+            Page::Underlay => crate::underlay::view(doc, &self.underlay).map(Message::Underlay),
             Page::Styles => crate::object_styles::view(doc, &self.styles).map(Message::Styles),
             Page::LinePatterns => {
                 crate::line_patterns::view(doc, &self.line_patterns).map(Message::LinePatterns)
@@ -1152,6 +1157,7 @@ impl Review {
             Page::Materials => (760.0, 560.0),
             Page::Patterns => (700.0, 500.0),
             Page::Detail => (560.0, 380.0),
+            Page::Underlay => (480.0, 330.0),
             Page::Styles => (820.0, 620.0),
             Page::LinePatterns => (720.0, 480.0),
             Page::LineWeights => (720.0, 640.0),

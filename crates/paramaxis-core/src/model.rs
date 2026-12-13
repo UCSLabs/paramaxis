@@ -250,6 +250,9 @@ pub(crate) struct View {
     /// The view that it enlarges part of, which shows where.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callout_of: Option<ElementId>,
+    /// Another level shown under its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underlay: Option<crate::Underlay>,
     /// Edges that it draws in its own way.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linework: Vec<crate::ViewEdge>,
@@ -271,6 +274,7 @@ impl View {
             crop_off: false,
             crop_unseen: false,
             callout_of: None,
+            underlay: None,
             linework: vec![],
             settings: Default::default(),
         }

@@ -362,6 +362,16 @@ fn everything() -> (Project, ElementId) {
                 [corner(900.0, 0.1 + 0.2), corner(0.0, 700.0)],
             )?;
             t.set_crop_off(enlarged, true)?;
+            let mut under = t.levels().into_iter().rev();
+            let of = t.view_kind(enlarged)?.level();
+            let under = under.find(|l| *l != of).unwrap();
+            t.set_underlay(
+                enlarged,
+                Some(Underlay {
+                    level: under,
+                    up: true,
+                }),
+            )?;
             t.hide_crop(enlarged, true)?;
             let black = Color { r: 0, g: 0, b: 0 };
             let drawing = ImportedDrawing {
@@ -421,6 +431,10 @@ fn everything() -> (Project, ElementId) {
                     ..SunSettings::default()
                 }),
                 title_block: Some(std::sync::Arc::new(block)),
+                underlay: Some(UnderlayStyle {
+                    brightness: 40,
+                    ..UnderlayStyle::default()
+                }),
                 detail: Some(DetailScales {
                     fine: 5,
                     medium: 100,
@@ -1349,12 +1363,20 @@ fn files_saved_by_format_76_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_77_still_open() {
+    let doc = Document::from_file(include_str!("data/format-77.paramaxis")).unwrap();
+    let north = doc.upright(Some(Side::Facing(Facing::North)));
+    assert!(north.crop.is_some_and(|c| c.unseen));
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_77_still_open() {
-    assert_eq!(FORMAT_VERSION, 77);
-    let text = include_str!("data/format-77.paramaxis");
+fn files_saved_by_format_78_still_open() {
+    assert_eq!(FORMAT_VERSION, 78);
+    let text = include_str!("data/format-78.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -35,6 +35,7 @@ use crate::notes;
 use crate::plan_shadows::{Cast, Over};
 use crate::settings::Selecting;
 use crate::tool::Tool;
+use crate::underlay::Under;
 use crate::walk::{Hold, Trail};
 
 /// How near the pointer must be to pick or snap, in pixels.
@@ -259,6 +260,8 @@ pub struct Plan {
     pub callouts: Vec<Callout>,
     /// The one of them that was clicked.
     pub chosen: Option<ElementId>,
+    /// Another level, drawn faintly under this one.
+    pub under: Option<Under>,
     /// Colours of what is built, if the view shows them.
     shades: HashMap<ElementId, Color>,
     style: VisualStyle,
@@ -323,6 +326,7 @@ impl Plan {
             hides_crop: false,
             callouts: vec![],
             chosen: None,
+            under: None,
             shades: HashMap::new(),
             style: VisualStyle::default(),
             thin: HashMap::new(),
@@ -372,7 +376,14 @@ impl Plan {
     pub fn refresh(&mut self, doc: &Document, model: &BuildingModel) {
         self.cast = None;
         self.gather(doc, model);
+        self.under = doc.underlay(self.id).map(|underlay| {
+            let as_drawn = (self.scale, self.detail);
+            Under::new(doc, model, underlay, as_drawn, &self.ids())
+        });
         self.apply_look(doc, model);
+        if let Some(under) = &mut self.under {
+            under.all = [&self.walls[..], &under.walls].concat();
+        }
     }
 
     /// Takes out what the view hides, and notes how to draw the rest.
@@ -414,6 +425,15 @@ impl Plan {
         self.clouds.retain(|(id, _)| shown(*id));
         self.rooms.retain(|r| shown(r.id));
         self.marks.retain(|(id, _)| shown(*id));
+        if let Some(under) = &mut self.under {
+            under.keep(shown);
+        }
+    }
+
+    /// What tools snap to. Those that change or fill walls only want its own.
+    pub fn walls_to_snap(&self, only_own: bool) -> &[PlanWall] {
+        let under = self.under.as_ref().filter(|_| !only_own);
+        under.map_or(&self.walls, |u| &u.all)
     }
 
     /// What to fill a cut or uncut wall with, usually `fill`.
@@ -756,12 +776,12 @@ impl Plan {
         self.candidates.len() > 1
     }
 
-    /// What is at a point, allowing for any steps made with Tab.
     /// Whether a place is not cut off.
     pub fn is_shown(&self, at: Point2) -> bool {
         self.crop.is_none_or(|c| is_in(at, c))
     }
 
+    /// What is at a point, allowing for any steps made with Tab.
     pub fn pick(&self, pointer: Pointer) -> Option<ElementId> {
         let under = self.pickable(pointer);
         if under == self.candidates {
@@ -781,6 +801,12 @@ impl Plan {
                     .filter(|id| !found.contains(id))
                     .collect::<Vec<_>>(),
             );
+        }
+        if self.selecting.underlay
+            && self.is_shown(pointer.at)
+            && let Some(under) = &self.under
+        {
+            found.extend(under.at(pointer));
         }
         found.retain(|id| !self.skip.contains(id));
         found
@@ -912,6 +938,15 @@ impl Plan {
                 });
             }
         }
+        // Floors with a colour go under it, and otherwise all that is here is over it.
+        if let Some(under) = &self.under {
+            for slab in self.slabs.iter().filter(|s| s.category.is_slab()) {
+                if let Some(fill) = self.fill_of(slab) {
+                    d.fill(slab.loops.iter().map(|l| path(l)).collect(), fill);
+                }
+            }
+            under.draw_on_paper(&mut d, scale, THIN);
+        }
         for slab in &self.slabs {
             d.layer = slab.category.name();
             let ink = self.take_pen(&mut d, slab.id, false);
@@ -921,6 +956,7 @@ impl Plan {
             }
             let fill = self.fill_of(slab);
             if slab.category.is_slab()
+                && self.under.is_none()
                 && let Some(fill) = fill
             {
                 d.fill(slab.loops.iter().map(|l| path(l)).collect(), fill);
@@ -1155,7 +1191,7 @@ fn is_cover(fill: paramaxis_core::Color) -> bool {
 }
 
 /// The lines that show an opening: its edges, and what is in it.
-fn opening_lines(opening: &PlanOpening) -> Vec<Vec<Point2>> {
+pub fn opening_lines(opening: &PlanOpening) -> Vec<Vec<Point2>> {
     let [near, far] = opening.ends;
     let between = |a: Point2, b: Point2, t: f64| p(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
     let along = |from: f64, to: f64, depth: f64| {
@@ -1960,8 +1996,19 @@ impl canvas::Program<Message> for Canvas<'_> {
                 for placed in &plan.drawings {
                     draw_imported(frame, placed, view, plan.looks.get(&placed.id).copied());
                 }
+                // Floors with a colour go under it, and otherwise all that is
+                // here is over it.
+                if let Some(under) = &plan.under {
+                    for slab in plan.slabs.iter().filter(|s| s.category.is_slab()) {
+                        if let Some(fill) = plan.fill_of(slab) {
+                            fill_slab(frame, slab, view, plan.shade(fill));
+                        }
+                    }
+                    under.draw(frame, view);
+                }
                 for slab in &plan.slabs {
                     let ink = plan.ink(slab.id, INK);
+                    let is_filled = plan.under.is_some() && slab.category.is_slab();
                     match plan.thin.get(&slab.id) {
                         Some(middle) => {
                             let path = path_of(*middle, view, frame.size());
@@ -1972,7 +2019,9 @@ impl canvas::Program<Message> for Canvas<'_> {
                             slab,
                             view,
                             (ink, &plan.linework),
-                            plan.fill_of(slab).map(|f| plan.shade(f)),
+                            plan.fill_of(slab)
+                                .filter(|_| !is_filled)
+                                .map(|f| plan.shade(f)),
                         ),
                     }
                 }
@@ -2080,7 +2129,13 @@ impl canvas::Program<Message> for Canvas<'_> {
             overlay.fill(&outline, tone(ACCENT.scale_alpha(strength)));
             overlay.stroke(&outline, stroke(ACCENT, 1.5));
         };
-        for wall in &self.plan.walls {
+        let under = self.plan.under.as_ref();
+        for wall in self
+            .plan
+            .walls
+            .iter()
+            .chain(under.iter().flat_map(|u| &u.walls))
+        {
             if let Some(strength) = strength(&wall.id) {
                 wall.outlines.iter().for_each(|o| highlight(o, strength));
             }
@@ -2092,7 +2147,12 @@ impl canvas::Program<Message> for Canvas<'_> {
         }
         let lit = |id| strength(&id).is_some();
         let lines: Vec<_> = self.plan.lines.iter().filter(|l| lit(l.id)).collect();
-        for slab in &self.plan.slabs {
+        for slab in self
+            .plan
+            .slabs
+            .iter()
+            .chain(under.iter().flat_map(|u| &u.slabs))
+        {
             if let Some(strength) = strength(&slab.id) {
                 slab.loops.iter().for_each(|l| highlight(l, strength / 2.0));
             }
@@ -2481,7 +2541,8 @@ pub fn ink_of(graphics: paramaxis_core::Graphics) -> Option<Color> {
         return color;
     }
     let color = color.unwrap_or(INK);
-    let fade = |v: f32| 1.0 - (1.0 - v) * 0.35;
+    let left = 1.0 - paramaxis_view::fade();
+    let fade = |v: f32| 1.0 - (1.0 - v) * left;
     Some(Color::from_rgb(fade(color.r), fade(color.g), fade(color.b)))
 }
 
@@ -2536,7 +2597,7 @@ fn outline(points: &[Point2], view: Transform, size: Size) -> Path {
     Path::new(|path| add_outline(path, &points))
 }
 
-fn add_outline(path: &mut canvas::path::Builder, points: &[Point]) {
+pub fn add_outline(path: &mut canvas::path::Builder, points: &[Point]) {
     let next = points.iter().cycle().skip(1);
     let turn: f32 = points
         .iter()
@@ -2820,6 +2881,23 @@ fn solid_fill(category: Category) -> Option<Color> {
     }
 }
 
+/// Fills a floor and so on.
+fn fill_slab(frame: &mut Frame, slab: &PlanSlab, view: Transform, color: Color) {
+    let size = frame.size();
+    let path = Path::new(|path| {
+        for points in &slab.loops {
+            let points: Vec<_> = points.iter().map(|p| view.to_screen(*p, size)).collect();
+            add_outline(path, &points);
+        }
+    });
+    // Holes are left out, whichever way round they run.
+    let fill = canvas::Fill {
+        rule: canvas::fill::Rule::EvenOdd,
+        ..color.into()
+    };
+    frame.fill(&path, fill);
+}
+
 fn draw_slab(
     frame: &mut Frame,
     slab: &PlanSlab,
@@ -2830,18 +2908,7 @@ fn draw_slab(
     let size = frame.size();
     let is_slab = slab.category.is_slab();
     if is_slab && let Some(color) = fill {
-        let path = Path::new(|path| {
-            for points in &slab.loops {
-                let points: Vec<_> = points.iter().map(|p| view.to_screen(*p, size)).collect();
-                add_outline(path, &points);
-            }
-        });
-        // Holes are left out, whichever way round they run.
-        let fill = canvas::Fill {
-            rule: canvas::fill::Rule::EvenOdd,
-            ..color.into()
-        };
-        frame.fill(&path, fill);
+        fill_slab(frame, slab, view, color);
     }
     for points in &slab.loops {
         let path = outline(points, view, size);

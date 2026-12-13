@@ -185,6 +185,16 @@ impl Tool {
         }
     }
 
+    /// Whether other levels under a plan are nothing to it, as it changes the
+    /// walls it is given, fills them, or writes about them.
+    pub fn only_own(&self) -> bool {
+        match self {
+            Self::Modify(t) => !matches!(t.op, Op::Move | Op::Copy | Op::Rotate | Op::Array),
+            Self::Opening(_) | Self::Join(_) | Self::Dimension(_) | Self::Draft(..) => true,
+            _ => false,
+        }
+    }
+
     pub fn click(
         &mut self,
         doc: &mut Document,

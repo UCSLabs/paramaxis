@@ -155,6 +155,9 @@ pub struct ProjectInfo {
     /// How wide pens draw, once that is changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weights: Option<crate::LineWeights>,
+    /// How underlays are drawn, once that is changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underlay: Option<crate::UnderlayStyle>,
 }
 
 impl ProjectInfo {
@@ -287,6 +290,7 @@ impl Transaction<'_> {
             return Err(Error::InvalidValue(problem.into()));
         }
         crate::browse::check_arrangements(&project.browsing)?;
+        project.underlay.map_or(Ok(()), |u| u.check(self))?;
         let id = {
             let mut records = self.others();
             records.find_map(|(id, r)| matches!(r, Record::Project(_)).then_some(id))

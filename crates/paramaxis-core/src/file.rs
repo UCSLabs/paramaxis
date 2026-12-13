@@ -51,8 +51,9 @@ use crate::{
 /// 72 phases of elevations, sections and 3D views, 73 curves in detail
 /// and model lines, 74 notes of several lines that can point to things, 75
 /// crops of 3D views, 76 crops of plans that are off or have no edges,
-/// and 77 crops of elevations and sections. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 77;
+/// 77 crops of elevations and sections,
+/// and 78 levels under those of plans. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 78;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -569,6 +570,9 @@ impl Document {
                     view.callout_of
                         .map_or(Ok(()), |v| self.view(v).map(|_| ()))?;
                     view.crop.map_or(Ok(()), crate::view::check_crop)?;
+                    let of = view.kind.level();
+                    view.underlay
+                        .map_or(Ok(()), |u| self.check_underlay(of, u))?;
                     if let Some(template) = view.template {
                         self.check_template(template, false)?;
                     }
@@ -596,6 +600,7 @@ impl Document {
                         return bad(problem);
                     }
                     crate::browse::check_arrangements(&project.browsing)?;
+                    project.underlay.map_or(Ok(()), |u| u.check(self))?;
                 }
                 Record::Phase(phase) => {
                     phase.check()?;

@@ -6,6 +6,7 @@
 
 mod camera;
 mod cut;
+mod fade;
 mod linework;
 mod outline;
 mod picture;
@@ -14,6 +15,7 @@ mod scene;
 mod strokes;
 
 pub use camera::{Camera, FlatView, Projection, Ray};
+pub use fade::{fade, set_fade};
 pub use outline::Viewpoint;
 pub use picture::Shot;
 pub use renderer::{Frame, Renderer, Sunlight};

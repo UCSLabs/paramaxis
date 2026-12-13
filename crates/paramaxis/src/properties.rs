@@ -10,7 +10,7 @@ use iced::widget::{
 use iced::{Element, Fill, FillPortion};
 use paramaxis_core::{
     BuiltIn, Category, Column, DataType, Document, ElementId, Parameter, ParameterGroup,
-    ParameterId, ParameterScope, PhaseFilter, Setting, Side, Value, ViewKind,
+    ParameterId, ParameterScope, PhaseFilter, Setting, Side, Underlay, Value, ViewKind,
 };
 use paramaxis_tools::Sketch;
 
@@ -56,6 +56,8 @@ pub enum Message {
     /// Sets the phase that a view shows, or the last of them.
     ViewPhase(ElementId, ElementId),
     ViewPhaseFilter(ElementId, PhaseFilter),
+    /// Shows another level under that of a plan, or none.
+    ViewUnderlay(ElementId, Option<Underlay>),
     /// Opens the dialog for what a view shows.
     Visibility,
     /// Folds a group of parameters away, or brings it back.
@@ -86,6 +88,16 @@ pub struct Choice {
 impl fmt::Display for Choice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.name)
+    }
+}
+
+/// Which way an underlay is looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LooksUp(bool);
+
+impl fmt::Display for LooksUp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.0 { "Up, at ceilings" } else { "Down" })
     }
 }
 
@@ -432,6 +444,41 @@ fn view_palette<'a>(
         .width(Fill)
         .into()
     };
+    let under = doc.underlay(view);
+    let levels = doc.levels().into_iter().filter(|l| *l != kind.level());
+    let mut levels: Vec<_> = levels
+        .map(|id| Choice {
+            id: Some(id),
+            name: doc.name(id).unwrap_or_default().into(),
+        })
+        .collect();
+    levels.insert(
+        0,
+        Choice {
+            id: None,
+            name: "(none)".into(),
+        },
+    );
+    let current = levels.iter().find(|c| c.id == under.map(|u| u.level));
+    let current = current.cloned();
+    // Looked at the way that the plan is, unless something else is chosen.
+    let up = under.map_or(kind.is_ceiling(), |u| u.up);
+    let underlay = pick_list(levels, current, move |c| {
+        Message::ViewUnderlay(view, c.id.map(|level| Underlay { level, up }))
+    })
+    .text_size(TEXT_SIZE)
+    .padding([2, 6])
+    .width(Fill);
+    let looking = under.map(|under| {
+        let ways = [LooksUp(false), LooksUp(true)];
+        let way = pick_list(ways, Some(LooksUp(under.up)), move |way| {
+            Message::ViewUnderlay(view, Some(Underlay { up: way.0, ..under }))
+        });
+        field(
+            "Underlay looks",
+            way.text_size(TEXT_SIZE).padding([2, 6]).width(Fill).into(),
+        )
+    });
     let title = crate::dock::Panel::Plan(view).title(doc);
     let rows = column![
         text(title).size(TEXT_SIZE).style(text::secondary),
@@ -444,6 +491,8 @@ fn view_palette<'a>(
         field("Template", templates.into()),
         field("Scale", scale),
         field("Cut height", cut),
+        field("Underlay", underlay.into()),
+        looking,
         field("Phase", phase.into()),
         field("Phase filter", phase_filter),
         row![

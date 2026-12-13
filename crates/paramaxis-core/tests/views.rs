@@ -520,3 +520,45 @@ fn detail_suits_the_scale_unless_it_is_chosen() {
         .unwrap();
     assert_eq!(doc.project().detail, None);
 }
+
+#[test]
+fn plans_show_other_levels_under_theirs() {
+    let mut p = project();
+    let (l1, l2) = (p.l1, p.l2);
+    let doc = &mut p.doc;
+    let view = doc.views().into_iter().find(|(_, k)| k.level() == l2);
+    let view = view.unwrap().0;
+    let under = |level| Some(Underlay { level, up: false });
+    doc.transact("Under", |t| t.set_underlay(view, under(l1)))
+        .unwrap();
+    assert_eq!(doc.underlay(view), under(l1));
+    let own = doc.transact("Own", |t| t.set_underlay(view, under(l2)));
+    assert!(own.is_err());
+
+    // Its pattern goes when that is deleted, and so does a level.
+    let pattern = OwnLinePattern {
+        name: "Fine".into(),
+        marks: vec![LineMark::Dash(1.0), LineMark::Space(2.0)],
+    };
+    let pattern = doc
+        .transact("Pattern", |t| t.add_line_pattern(pattern))
+        .unwrap();
+    let mut style = doc.underlay_style();
+    assert!(style.graphics.halftone && style.brightness == 65);
+    style.graphics.pattern = Some(LinePattern::Own(pattern));
+    doc.transact("Style", |t| t.set_underlay_style(style))
+        .unwrap();
+    let again = Document::from_file(&doc.to_file()).unwrap();
+    assert_eq!(again.underlay_style(), style);
+    assert_eq!(again.underlay(view), under(l1));
+    doc.transact("Delete", |t| t.delete(pattern)).unwrap();
+    assert_eq!(doc.underlay_style(), UnderlayStyle::default());
+    style.graphics.pattern = None;
+    style.brightness = 101;
+    assert!(
+        doc.transact("Style", |t| t.set_underlay_style(style))
+            .is_err()
+    );
+    doc.transact("Delete", |t| t.delete(l1)).unwrap();
+    assert_eq!(doc.underlay(view), None);
+}

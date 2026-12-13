@@ -669,6 +669,7 @@ impl App {
         app.assistant.on = assistant;
         app.preferences = Settings::load();
         app.set_dark(app.preferences.dark);
+        app.follow_fade();
         let task = file.map_or_else(Task::none, |path| files::read(path).map(Message::File));
         (app, task)
     }
@@ -903,6 +904,7 @@ impl App {
                         | review::Message::Materials(crate::materials::Message::Help)
                         | review::Message::Patterns(crate::patterns::Message::Help)
                         | review::Message::Detail(crate::detail_levels::Message::Help)
+                        | review::Message::Underlay(crate::underlay::Message::Help)
                         | review::Message::Styles(crate::object_styles::Message::Help)
                         | review::Message::LinePatterns(crate::line_patterns::Message::Help)
                         | review::Message::LineWeights(crate::line_weights::Message::Help)
@@ -2157,6 +2159,9 @@ impl App {
                 let mut caught =
                     elements_in(&plan.walls, &plan.slabs, &plan.lines, from, to, crossing);
                 caught.extend(plan.marks_in(&self.doc, from, to));
+                if let Some(under) = plan.under.as_ref().filter(|_| plan.selecting.underlay) {
+                    caught.extend(under.within(from, to, crossing));
+                }
                 caught.retain(|id| !plan.skip.contains(id));
                 plan.chosen = None;
                 self.notice = None;
@@ -2254,7 +2259,8 @@ impl App {
                     tool.target = plan.taggable(&self.doc, pointer);
                 }
                 let place = (id, level);
-                let done = tool.click(&mut self.doc, place, &plan.walls, selected, pointer);
+                let walls = plan.walls_to_snap(tool.only_own());
+                let done = tool.click(&mut self.doc, place, walls, selected, pointer);
                 self.finish(id, done);
             }
         }
@@ -2266,7 +2272,8 @@ impl App {
         let (Some(Tool::Modify(tool)), Some(plan)) = (&mut self.tool, self.plans.get(&view)) else {
             return;
         };
-        let done = tool.click(&mut self.doc, &plan.walls, &self.view.selected, pointer);
+        let walls = plan.walls_to_snap(false);
+        let done = tool.click(&mut self.doc, walls, &self.view.selected, pointer);
         match done {
             Ok(Outcome::Changed { .. }) => self.model_changed(),
             Ok(_) => {}
@@ -2309,7 +2316,8 @@ impl App {
                 }
                 return;
             }
-            tool.pointer(&mut self.doc, level, &plan.walls, selected, pointer);
+            let walls = plan.walls_to_snap(tool.only_own());
+            tool.pointer(&mut self.doc, level, walls, selected, pointer);
         }
     }
 
@@ -4165,6 +4173,9 @@ impl App {
                     self.change("Phase Filter", |t| t.set_view_settings(view, settings));
                 }
             }
+            M::ViewUnderlay(view, underlay) => {
+                self.change("Underlay", |t| t.set_underlay(view, underlay));
+            }
             M::SaveTemplate(view) => self.save_template(Panel::Plan(view)),
             M::DuplicateView(view, detailing) => {
                 self.apply_drafts();
@@ -4347,6 +4358,7 @@ impl App {
     }
 
     pub fn model_changed(&mut self) {
+        self.follow_fade();
         let changes = self.doc.take_changes();
         // Rearranging a sheet changes nothing that is drawn on it.
         let only_sheets = changes.iter().all(|id| self.doc.sheet(*id).is_ok());
@@ -5472,6 +5484,7 @@ impl App {
                             open(i::PATTERNS, "Patterns…", review::Page::Patterns),
                             open(i::EYE, "Object styles…", review::Page::Styles),
                             open(i::LAYERS, "Detail levels…", review::Page::Detail),
+                            open(i::LAYERS, "Halftone / Underlay…", review::Page::Underlay),
                         ],
                     ),
                     P::new(
@@ -9733,6 +9746,7 @@ mod tests {
             P::Materials,
             P::Patterns,
             P::Detail,
+            P::Underlay,
             P::Styles,
             P::LinePatterns,
             P::LineWeights,
@@ -9750,6 +9764,7 @@ mod tests {
                 | P::Note
                 | P::BoxSize
                 | P::LineWeights
+                | P::Underlay
                 | P::Detail => "Cancel",
                 _ => "Done",
             };
@@ -12354,6 +12369,99 @@ mod tests {
         ui.choose("Find in Project Browser");
         ui.act(|s| drop(s.find(Id::new(browser::FOUND)).expect("the type")));
         ui.act(|s| drop(s.find(name.as_str()).unwrap()));
+    }
+
+    #[test]
+    fn a_plan_shows_another_level_under_it() {
+        use crate::settings::Switch;
+        use crate::underlay::Message as M;
+        use paramaxis_core::{Underlay, ViewKind};
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let below = ui.0.front_plan().unwrap();
+        let look = ui.0.plans[&below].transform(ui.0.plans[&below].seen.get());
+        let levels = ui.0.doc.levels();
+        let views = ui.0.doc.views().into_iter();
+        let upper = ViewKind::FloorPlan { level: levels[1] };
+        let view = views.filter(|(_, k)| *k == upper).map(|(id, _)| id);
+        let view = view.max().unwrap();
+        ui.0.open_view(Panel::Plan(view));
+        assert!(ui.0.plans[&view].walls.is_empty());
+        let items = |ui: &Ui| ui.0.plans[&view].drawing().items.len();
+        let bare = items(&ui);
+        let under = Underlay {
+            level: levels[0],
+            up: false,
+        };
+        let show = |ui: &mut Ui, under| {
+            let message = properties::Message::ViewUnderlay(view, under);
+            let _ = ui.0.update(Message::Properties(message));
+        };
+        show(&mut ui, Some(under));
+        assert_eq!(ui.0.plans[&view].under.as_ref().unwrap().walls.len(), 4);
+        assert!(items(&ui) > bare, "it goes on paper too");
+        ui.act(|s| drop(s.find("Underlay looks").unwrap()));
+        ui.0.plans.get_mut(&view).unwrap().set_view(Some(look));
+
+        // It is not selected unless that is asked for.
+        let middle = Point::new((a.x + b.x) / 2.0, a.y);
+        ui.click(middle);
+        assert_eq!(ui.selected(), 0);
+        let switch = Message::Preference(Preference::Switch(Switch::Underlay));
+        let _ = ui.0.update(switch.clone());
+        ui.click(middle);
+        assert_eq!(ui.selected(), 1, "{}", ui.0.status());
+        ui.named(key::Named::Escape);
+        let _ = ui.0.update(switch);
+
+        // Walls drawn over it, as a rectangle like those of the room, start at its corner, on the level above.
+        let walls = ui.walls().len();
+        ui.0.run(Command::Wall);
+        ui.click(Point::new(a.x + 4.0, a.y - 4.0));
+        ui.click(Point::new(a.x - 80.0, a.y - 90.0));
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        assert_eq!(ui.walls().len(), walls + 4, "{}", ui.0.status());
+        let all = ui.0.model.walls();
+        let doc = &ui.0.doc;
+        let of = |level| {
+            let on = all
+                .iter()
+                .filter(move |(id, _)| doc.level_of(**id) == Some(level));
+            on.map(|(_, w)| w.geometry.location_line)
+                .collect::<Vec<_>>()
+        };
+        let (lower, drawn) = (of(levels[0]), of(levels[1]));
+        let near = |p: paramaxis_core::Point2, q: paramaxis_core::Point2| {
+            (p.x - q.x).hypot(p.y - q.y) < 1.0
+        };
+        let meets = |l: &paramaxis_core::Line2| drawn.iter().any(|d| near(d.start, l.start));
+        assert!(lower.iter().any(meets), "{drawn:?} {lower:?}");
+
+        // How it looks is for the whole project.
+        ui.0.run(Command::Review(review::Page::Underlay));
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Underlay(m)));
+        };
+        let look_of = |ui: &Ui| format!("{:?}", ui.0.plans[&view].drawing().items);
+        let faded = look_of(&ui);
+        let mut graphics = ui.0.review.underlay.0.graphics;
+        graphics.halftone = false;
+        send(&mut ui, M::Draw(graphics));
+        send(&mut ui, M::Apply);
+        assert!(!ui.0.doc.underlay_style().graphics.halftone);
+        assert_ne!(look_of(&ui), faded);
+        ui.0.travel(history::Message::Undo(1));
+        assert!(ui.0.doc.underlay_style().graphics.halftone);
+
+        // Hiding walls in the view hides these as well.
+        let mut settings = ui.0.doc.view_settings(view).unwrap().into_owned();
+        settings.hidden.insert(Category::Walls);
+        ui.0.change("Hide", |t| t.set_view_settings(view, settings));
+        assert!(ui.0.plans[&view].under.as_ref().unwrap().walls.is_empty());
+        show(&mut ui, None);
+        assert!(ui.0.plans[&view].under.is_none());
     }
 
     #[test]
