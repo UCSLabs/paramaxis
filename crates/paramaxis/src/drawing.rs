@@ -6,8 +6,8 @@ use std::sync::Arc;
 use glam::Vec3;
 use iced::Color;
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, Facing, Line2, Placed, Point2, ScheduleRow,
-    Sheet, Side, Sight, Upright, Viewport, VisualStyle,
+    BuildingModel, Category, Document, ElementId, Facing, Hatch, Line2, Placed, Point2,
+    ScheduleRow, Sheet, Side, Sight, Upright, Viewport, VisualStyle,
 };
 use paramaxis_tools::{Plane, cut_faces, cut_layers, depths, extent};
 use paramaxis_view::{Camera, FlatView, Scene, Shot, Viewpoint};
@@ -19,6 +19,7 @@ use crate::schedule;
 /// Height of ordinary writing.
 pub const TEXT: f64 = 2.5;
 /// Widths of pens.
+pub const HAIR: f64 = 0.09;
 pub const THIN: f64 = 0.13;
 pub const MEDIUM: f64 = 0.25;
 pub const THICK: f64 = 0.5;
@@ -74,6 +75,12 @@ pub enum Item {
         color: Color,
         dashed: bool,
     },
+    /// Lines all alike, which fill something in.
+    Hatch {
+        lines: Vec<[Point2; 2]>,
+        /// How far apart they are.
+        spacing: f64,
+    },
     /// Loops inside others are holes.
     Fill {
         loops: Vec<Vec<Point2>>,
@@ -99,6 +106,20 @@ pub struct Drawing {
     layers: Vec<&'static str>,
     /// What is added from now on is part of.
     pub layer: &'static str,
+}
+
+/// Whether something is wide enough for lines in it to be told apart. `paper` is
+/// how many millimetres there each one on paper stands for.
+pub fn has_room(outline: &[Point2], paper: f64) -> bool {
+    let next = outline.iter().cycle().skip(1);
+    let sides = outline.iter().zip(next);
+    let (around, twice) = sides.fold((0.0, 0.0), |(around, twice), (a, b)| {
+        let side = (b.x - a.x).hypot(b.y - a.y);
+        let o = outline[0];
+        let area = (a.x - o.x) * (b.y - o.y) - (b.x - o.x) * (a.y - o.y);
+        (around + side, twice + area)
+    });
+    twice.abs() > around * 0.6 * paper
 }
 
 pub fn p(x: f64, y: f64) -> Point2 {
@@ -164,6 +185,20 @@ impl Drawing {
         self.push(Item::Fill { loops, color });
     }
 
+    /// Fills loops with a pattern, unless they are too thin to show one.
+    pub fn hatch(&mut self, loops: &[Vec<Point2>], hatch: Hatch) {
+        let loops: Vec<_> = loops
+            .iter()
+            .filter(|l| has_room(l, 1.0))
+            .map(|l| &l[..])
+            .collect();
+        let lines = hatch.lines(&loops, 1.0);
+        if !lines.is_empty() {
+            let spacing = hatch.closest();
+            self.push(Item::Hatch { lines, spacing });
+        }
+    }
+
     pub fn text(&mut self, at: Point2, height: f64, text: &str, color: Color, align: Align) {
         self.push(Item::Text {
             at,
@@ -190,6 +225,7 @@ impl Drawing {
             match item {
                 Item::Picture { within, .. } => within.iter().copied().for_each(&mut take),
                 Item::Line { points, .. } => points.iter().copied().for_each(&mut take),
+                Item::Hatch { lines, .. } => lines.iter().flatten().copied().for_each(&mut take),
                 Item::Fill { loops, .. } => loops.iter().flatten().copied().for_each(&mut take),
                 Item::Text {
                     at,
@@ -257,6 +293,13 @@ impl Drawing {
                         });
                     }
                 }
+                Item::Hatch { lines, spacing } => {
+                    let parts = lines.iter().flat_map(|l| clip_path(l, [low, high]));
+                    let lines: Vec<_> = parts.map(|l| [l[0], l[l.len() - 1]]).collect();
+                    if !lines.is_empty() {
+                        kept.push(Item::Hatch { lines, spacing });
+                    }
+                }
                 Item::Fill { loops, color } => {
                     let loops = loops.into_iter().map(|l| clip_loop(l, [low, high]));
                     let loops: Vec<_> = loops.filter(|l| l.len() > 2).collect();
@@ -283,6 +326,7 @@ impl Drawing {
                     low, high, within, ..
                 } => [low, high].into_iter().chain(within).for_each(shifted),
                 Item::Line { points, .. } => points.iter_mut().for_each(shifted),
+                Item::Hatch { lines, .. } => lines.iter_mut().flatten().for_each(shifted),
                 Item::Fill { loops, .. } => loops.iter_mut().flatten().for_each(shifted),
                 Item::Text { at, .. } => shifted(at),
             }
@@ -563,6 +607,10 @@ fn elevation(
                 if let Some(coat) = coat.filter(|_| style.is_colored()) {
                     let outline = face.outline.iter().map(|q| within(*q)).collect();
                     drawing.fill(vec![outline], crate::plan::cut_color(coat, false));
+                }
+                if let Some(coat) = coat {
+                    let outline = face.outline.iter().map(|q| within(*q)).collect();
+                    drawing.hatch(&[outline], coat.hatch);
                 }
             }
             for (_, [a, b]) in layers.joints {

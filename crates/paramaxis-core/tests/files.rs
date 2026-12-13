@@ -19,6 +19,7 @@ fn everything() -> (Project, ElementId) {
             let brick = t.add_material("Brick \"red\"\n".trim())?;
             let mut look = t.material(brick)?.clone();
             look.coat.texture = Texture::Block;
+            look.coat.hatch = Hatch::Double;
             look.manufacturer = "Kiln & Co".into();
             t.set_material(brick, look)?;
             let mut layer = Layer::new(LayerFunction::Structure, 215.0);
@@ -1080,12 +1081,23 @@ fn files_saved_by_format_57_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_58_still_open() {
+    let doc = Document::from_file(include_str!("data/format-58.paramaxis")).unwrap();
+    assert!(
+        doc.materials()
+            .iter()
+            .all(|m| doc.material(*m).unwrap().coat.hatch != Hatch::None)
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_58_still_open() {
-    assert_eq!(FORMAT_VERSION, 58);
-    let text = include_str!("data/format-58.paramaxis");
+fn files_saved_by_format_59_still_open() {
+    assert_eq!(FORMAT_VERSION, 59);
+    let text = include_str!("data/format-59.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

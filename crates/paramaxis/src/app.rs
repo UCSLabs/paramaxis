@@ -10210,6 +10210,57 @@ mod tests {
     }
 
     #[test]
+    fn materials_are_hatched_where_plans_cut_them() {
+        use crate::drawing::Item;
+        use crate::materials::Message as M;
+        use paramaxis_core::{Hatch, Layer, LayerFunction, Texture, WallStructure};
+        let (mut ui, _) = room();
+        let view = ui.0.active_plan().unwrap();
+        let kind = ui.0.doc.default_wall_type();
+        ui.0.change("Brick", |t| {
+            let layer = Layer {
+                material: Some(t.add_material("Facing Brick")?),
+                ..Layer::new(LayerFunction::Structure, 200.0)
+            };
+            t.set_structure(kind, WallStructure::new(vec![], vec![layer], vec![])?)
+        });
+        let lines = |ui: &Ui| -> usize {
+            let drawing = ui.0.plans[&view].drawing();
+            let each = drawing.items.iter().map(|i| match i {
+                Item::Hatch { lines, .. } => lines.len(),
+                _ => 0,
+            });
+            let count = each.sum();
+            let cad = crate::exchange::cad_items(&drawing);
+            let there = cad.iter().filter(|i| i.layer == "Patterns").count();
+            assert_eq!(there, count, "CAD files have them too");
+            count
+        };
+        assert_eq!(lines(&ui), 0, "not from so far away");
+        let medium = Some(paramaxis_core::DetailLevel::Medium);
+        let _ = ui.0.update(Message::Detail(view, medium));
+        let diagonal = lines(&ui);
+        assert!(diagonal > 20, "{diagonal}");
+
+        // Another surface brings what is usual for it, unless one was chosen.
+        ui.0.run(Command::Review(review::Page::Materials));
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Materials(m)));
+        };
+        let hatch = |ui: &Ui| {
+            let brick = ui.0.doc.materials()[0];
+            ui.0.doc.material(brick).unwrap().coat.hatch
+        };
+        send(&mut ui, M::Texture(Texture::Block));
+        assert_eq!(hatch(&ui), Hatch::Crossed);
+        assert!(lines(&ui) > diagonal);
+        send(&mut ui, M::Hatch(Hatch::None));
+        assert_eq!((hatch(&ui), lines(&ui)), (Hatch::None, 0));
+        send(&mut ui, M::Texture(Texture::Brick));
+        assert_eq!(hatch(&ui), Hatch::None);
+    }
+
+    #[test]
     fn views_are_copied_renamed_and_templated() {
         let (mut ui, _) = room();
         ui.0.select(None);

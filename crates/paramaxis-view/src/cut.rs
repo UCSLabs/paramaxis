@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use glam::{DVec2, DVec3, Vec3};
-use paramaxis_core::{Coat, Color, DetailLevel, ElementId, PartShape, SectionBox, Texture};
+use paramaxis_core::{Coat, Color, DetailLevel, ElementId, Hatch, PartShape, SectionBox, Texture};
 
 use crate::Scene;
 use crate::scene::{Chunk, Element, MM_PER_M, Material, Vertex};
@@ -24,6 +24,7 @@ const CUT: Coat = Coat {
         b: 158,
     },
     texture: Texture::Plain,
+    hatch: Hatch::None,
 };
 
 /// One side of the box. Inwards is where `normal · p` is more than `from`.
@@ -867,6 +868,7 @@ mod tests {
             let coat = Coat {
                 color,
                 texture: Texture::Plain,
+                hatch: Hatch::None,
             };
             // Areas of what faces up at the top of the box.
             let area = |scene: &Scene, level: DetailLevel, material: Option<u32>| -> f64 {

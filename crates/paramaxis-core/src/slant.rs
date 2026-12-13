@@ -160,6 +160,7 @@ pub(crate) fn slanted(id: ElementId, wall: &WallShape) -> ComponentShape {
     let plain = Coat {
         color: BODY,
         texture: Texture::Plaster,
+        hatch: crate::Hatch::None,
     };
     let coat = wall.coats[0].unwrap_or(plain);
     for (i, piece) in pieces.iter().enumerate() {

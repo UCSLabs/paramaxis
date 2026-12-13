@@ -10,18 +10,18 @@ use iced::{
 };
 use paramaxis_core::{
     Annotation, BuildingModel, CLOUD_SLICE, Category, ComponentShape, Design, DetailLevel,
-    DimensionShape, Document, Drawn, ElementId, Enclosure, ImportedPath, ImportedText, Line2,
-    PlacedDrawing, Point2, RoomShape, RoomSpace, ViewKind, VisualStyle, WallShape,
+    DimensionShape, Document, Drawn, ElementId, Enclosure, Hatch, ImportedPath, ImportedText,
+    Line2, PlacedDrawing, Point2, RoomShape, RoomSpace, ViewKind, VisualStyle, WallShape,
 };
 use paramaxis_tools::{
-    CEILING_CUT, CUT_HEIGHT, HoleTool, LineKind, LineTool, ModifyTool, OpeningTool, PlanLine,
-    PlanOpening, PlanSlab, PlanWall, Pointer, Sketch, Snap, SnapKind, WallTool, can_tag,
-    ceilings_on, components_on, layers_on, lines_on, model_lines_on, pick_all, slabs_on, tag_place,
-    walls_on,
+    CEILING_CUT, CUT_HEIGHT, HoleTool, LayerShape, LineKind, LineTool, ModifyTool, OpeningTool,
+    PlanLine, PlanOpening, PlanSlab, PlanWall, Pointer, Sketch, Snap, SnapKind, WallTool, can_tag,
+    ceilings_on, components_on, layer_shapes_on, layers_on, lines_on, model_lines_on, pick_all,
+    slabs_on, tag_place, walls_on,
 };
 
 use crate::drawing::{
-    Align, Drawing, Item, MEDIUM, TEXT, THICK, THIN, circle, is_round, on_paper, p,
+    Align, Drawing, Item, MEDIUM, TEXT, THICK, THIN, circle, has_room, is_round, on_paper, p,
 };
 use crate::menu::Drag;
 use crate::plan_shadows::{Cast, Over};
@@ -32,6 +32,8 @@ pub const REACH: f32 = 10.0;
 /// How far the pointer must be dragged to make a box, in pixels.
 const BOX_THRESHOLD: f32 = 5.0;
 pub const SHEET: Color = Color::WHITE;
+/// Lines that fill something in, which are lighter than its edges.
+pub const HATCH: Color = Color::from_rgb(0.42, 0.43, 0.46);
 pub const CUT_FILL: Color = Color::from_rgb(0.82, 0.83, 0.85);
 pub const INK: Color = Color::from_rgb(0.1, 0.1, 0.12);
 pub const FAINT: Color = Color::from_rgb(0.5, 0.5, 0.55);
@@ -188,6 +190,8 @@ pub struct Plan {
     pub walls: Vec<PlanWall>,
     /// Where the layers of walls meet, at scales large enough to show it.
     pub layers: Vec<(ElementId, Line2)>,
+    /// The same layers as shapes, where a material says how they look.
+    pub layer_shapes: Vec<LayerShape>,
     pub slabs: Vec<PlanSlab>,
     pub lines: Vec<PlanLine>,
     drawings: Vec<PlacedDrawing>,
@@ -249,6 +253,7 @@ impl Plan {
         let mut plan = Self {
             walls: vec![],
             layers: vec![],
+            layer_shapes: vec![],
             slabs: vec![],
             lines: vec![],
             drawings: vec![],
@@ -343,6 +348,7 @@ impl Plan {
             }
         };
         self.layers.retain(|(id, _)| shown(*id));
+        self.layer_shapes.retain(|l| shown(l.id));
         self.walls.retain_mut(|w| {
             w.openings.retain(|o| shown(o.id));
             shown(w.id)
@@ -467,6 +473,7 @@ impl Plan {
         self.hover(vec![]);
         self.drawing.clear();
         self.layers.clear();
+        self.layer_shapes.clear();
         if self.kind.is_ceiling() {
             let mut walls =
                 walls_on(doc, model.walls(), level, cut.unwrap_or(CEILING_CUT)).unwrap_or_default();
@@ -485,6 +492,7 @@ impl Plan {
         if detail >= DetailLevel::Medium {
             let cut = cut.unwrap_or(CUT_HEIGHT);
             self.layers = layers_on(doc, model.walls(), &self.walls, level, cut);
+            self.layer_shapes = layer_shapes_on(doc, model.walls(), &self.walls, level, cut);
         }
         // Parts that touch would otherwise look like one.
         let parts = self.walls.iter().filter(|w| w.is_cut);
@@ -756,6 +764,13 @@ impl Plan {
                     d.fill(wall.outlines.iter().map(|o| path(o)).collect(), fill);
                 }
             }
+        }
+        for layer in &self.layer_shapes {
+            let outlines: Vec<_> = layer.outlines.iter().map(|o| path(o)).collect();
+            if self.style.is_colored() {
+                d.fill(outlines.clone(), cut_color(layer.coat, false));
+            }
+            d.hatch(&outlines, layer.coat.hatch);
         }
         for (id, layer) in &self.layers {
             d.line(line(*layer), THIN, self.ink(*id, INK));
@@ -2240,6 +2255,31 @@ fn draw_imported(frame: &mut Frame, placed: &PlacedDrawing, view: Transform, own
     }
 }
 
+/// Fills shapes with patterns, where those are not too small to be made out.
+/// `paper` is how many millimetres each one on paper stands for.
+pub fn draw_hatches(
+    frame: &mut Frame,
+    shapes: impl Iterator<Item = (Vec<Vec<Point2>>, Hatch)>,
+    view: Transform,
+    paper: f64,
+) {
+    let size = frame.size();
+    let path = Path::new(|path| {
+        for (outlines, hatch) in shapes {
+            if hatch.closest() * paper / view.scale < 2.5 {
+                continue;
+            }
+            let outlines = outlines.iter().filter(|o| has_room(o, paper));
+            let outlines: Vec<_> = outlines.map(|o| &o[..]).collect();
+            for [a, b] in hatch.lines(&outlines, paper) {
+                path.move_to(view.to_screen(a, size));
+                path.line_to(view.to_screen(b, size));
+            }
+        }
+    });
+    frame.stroke(&path, stroke(HATCH, 0.5));
+}
+
 /// Draws walls seen from above, then cut ones over them. Outlines go under
 /// the fills, so where walls overlap they read as one shape.
 fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
@@ -2289,6 +2329,31 @@ fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
             frame.fill(&path, plan.shade(fill));
         }
     }
+    let shown = |outlines: &[Vec<Point2>]| {
+        let mut all = outlines.iter();
+        all.any(|o| {
+            visible(
+                &o.iter()
+                    .map(|p| view.to_screen(*p, size))
+                    .collect::<Vec<_>>(),
+            )
+        })
+    };
+    let layers = plan.layer_shapes.iter();
+    let layers: Vec<_> = layers.filter(|l| shown(&l.outlines)).collect();
+    if plan.style.is_colored() {
+        for layer in &layers {
+            let path = Path::new(|path| {
+                for outline in &layer.outlines {
+                    let points = outline.iter().map(|p| view.to_screen(*p, size));
+                    add_outline(path, &points.collect::<Vec<_>>());
+                }
+            });
+            frame.fill(&path, cut_color(layer.coat, is_dark()));
+        }
+    }
+    let hatched = layers.iter().map(|l| (l.outlines.clone(), l.coat.hatch));
+    draw_hatches(frame, hatched, view, f64::from(plan.scale));
     for (id, line) in &plan.layers {
         let points = [line.start, line.end].map(|p| view.to_screen(p, size));
         if visible(&points) {

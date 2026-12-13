@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use paramaxis_core::{
     Boundary, BuildingModel, BuiltIn, Category, Color, ConnectionKind, DataType, ElementId, Error,
-    Layer, LayerFunction, Line2, Load, LoadDirection, LoadKind, Loop, OpeningPlacement,
+    Hatch, Layer, LayerFunction, Line2, Load, LoadDirection, LoadKind, Loop, OpeningPlacement,
     ParameterGroup, Point2, RunKind, StructuralType, Texture, TopConstraint, Transaction,
     Transform, Value, WallExtent, WallPlacement, WallStructure, starter,
 };
@@ -617,6 +617,13 @@ const OPERATIONS: &[Operation] = &[
                 Text,
                 "Plain, Plaster, Concrete, Brickwork, Blockwork, Stone, Timber, Boards, Tiles, \
                  Roof tiles, Metal, Glass, Grass, Gravel or Carpet.",
+            ),
+            (
+                "hatch",
+                Text,
+                "What drawings fill it with where they cut it: None, Diagonal, Double diagonal, \
+                 Crosshatch, Close diagonal, Broken diagonal, Grain, Diamonds, Dots or Specks. \
+                 What is usual for the surface if not given.",
             ),
             (
                 "colour",
@@ -1427,8 +1434,13 @@ fn run(
             let mut new = t.material(id)?.clone();
             if let Some(name) = a.optional("surface")? {
                 let found = Texture::named(name);
-                new.coat.texture =
-                    found.ok_or_else(|| format!("there is no surface called {name:?}"))?;
+                let found = found.ok_or_else(|| format!("there is no surface called {name:?}"))?;
+                new.coat.set_texture(found);
+            }
+            if let Some(name) = a.optional("hatch")? {
+                let found = Hatch::named(name);
+                new.coat.hatch =
+                    found.ok_or_else(|| format!("there is no hatch called {name:?}"))?;
             }
             if let Some(parts) = a.numbers("colour")? {
                 let fits = |v: &f64| v.fract() == 0.0 && (0.0..=255.0).contains(v);

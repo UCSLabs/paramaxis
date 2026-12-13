@@ -6,7 +6,7 @@ use paramaxis_core::Point2;
 use pdf_writer::types::{LineCapStyle, LineJoinStyle};
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str};
 
-use crate::drawing::{Align, Drawing, Item, width_of};
+use crate::drawing::{Align, Drawing, HAIR, Item, width_of};
 
 /// Points in a millimetre.
 const POINTS: f64 = 72.0 / 25.4;
@@ -171,6 +171,17 @@ fn draw(drawing: &Drawing) -> Vec<u8> {
                 follow(&mut content, path);
                 if *closed {
                     content.close_path();
+                }
+                content.stroke();
+            }
+            Item::Hatch { lines, .. } => {
+                let Color { r, g, b, .. } = crate::plan::HATCH;
+                content.set_stroke_rgb(r, g, b);
+                content.set_line_width(points(HAIR));
+                content.set_dash_pattern([], 0.0);
+                for [a, b] in lines {
+                    content.move_to(points(a.x), points(a.y));
+                    content.line_to(points(b.x), points(b.y));
                 }
                 content.stroke();
             }

@@ -581,6 +581,13 @@ impl canvas::Program<Message> for Overlay<'_> {
                 }
             }
         }
+        // Sections have no scale until they are on a sheet.
+        const PAPER: f64 = 50.0;
+        let hatched = layers.faces.iter().filter_map(|(face, coat)| {
+            let corners = face.outline.iter().map(|(x, z)| Point2::new(*x, *z));
+            Some((vec![corners.collect()], coat.as_ref()?.hatch))
+        });
+        plan::draw_hatches(&mut frame, hatched, view, PAPER);
         for (_, [a, b]) in &layers.joints {
             let line = Path::line(screen(a.0, a.1), screen(b.0, b.1));
             frame.stroke(&line, stroke(INK, 1.0));

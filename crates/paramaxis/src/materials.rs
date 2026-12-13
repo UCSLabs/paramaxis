@@ -4,10 +4,10 @@
 use std::fmt;
 
 use iced::widget::{
-    button, column, container, pick_list, row, rule, scrollable, space, text, text_input,
+    button, canvas, column, container, pick_list, row, rule, scrollable, space, text, text_input,
 };
-use iced::{Center, Color, Element, Fill, Theme};
-use paramaxis_core::{Color as Tint, Document, ElementId, Material, Texture};
+use iced::{Center, Color, Element, Fill, Point, Rectangle, Renderer, Theme, mouse};
+use paramaxis_core::{Coat, Color as Tint, Document, ElementId, Hatch, Material, Point2, Texture};
 
 use crate::app::App;
 use crate::dialog::{action, main, title};
@@ -58,6 +58,7 @@ pub enum Message {
     Typed(Field, String),
     Tint(Tint),
     Texture(Texture),
+    Hatch(Hatch),
     Enter,
     New,
     Duplicate,
@@ -68,6 +69,15 @@ pub enum Message {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Named(Texture);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Pattern(Hatch);
+
+impl fmt::Display for Pattern {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.name())
+    }
+}
 
 impl fmt::Display for Named {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -176,6 +186,19 @@ impl App {
         kept
     }
 
+    /// Changes how the chosen material looks, along with whatever is typed.
+    fn change_coat(&mut self, change: impl Fn(&mut Coat)) {
+        let id = self.review.materials.chosen;
+        if self.keep_material()
+            && let Some(id) = id
+            && let Ok(now) = self.doc.material(id).cloned()
+        {
+            let mut new = now.clone();
+            change(&mut new.coat);
+            self.set_material(id, &now, new);
+        }
+    }
+
     pub fn update_materials(&mut self, message: Message) {
         self.review.materials.problem = None;
         match message {
@@ -194,17 +217,8 @@ impl App {
                 self.review.materials.typed[Field::Color as usize] = hex(color);
                 self.keep_material();
             }
-            Message::Texture(texture) => {
-                let id = self.review.materials.chosen;
-                if self.keep_material()
-                    && let Some(id) = id
-                    && let Ok(now) = self.doc.material(id).cloned()
-                {
-                    let mut new = now.clone();
-                    new.coat.texture = texture;
-                    self.set_material(id, &now, new);
-                }
-            }
+            Message::Texture(texture) => self.change_coat(|coat| coat.set_texture(texture)),
+            Message::Hatch(hatch) => self.change_coat(|coat| coat.hatch = hatch),
             Message::New => self.add_material(None),
             Message::Duplicate => {
                 let chosen = self.review.materials.chosen;
@@ -266,6 +280,35 @@ fn patch<'a>(tint: Tint, size: f32) -> Element<'a, Message> {
             ..container::Style::default()
         })
         .into()
+}
+
+/// Shows a pattern at its size on paper, or near enough.
+struct Sample(Coat);
+
+impl<Message> canvas::Program<Message> for Sample {
+    type State = ();
+
+    fn draw(
+        &self,
+        _: &(),
+        renderer: &Renderer,
+        theme: &Theme,
+        bounds: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        let (w, h) = (f64::from(bounds.width), f64::from(bounds.height));
+        let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)];
+        let outline = corners.map(|(x, y)| Point2::new(x, y));
+        let ink = theme.palette().text;
+        let line = |width| canvas::Stroke::default().with_color(ink).with_width(width);
+        let at = |p: Point2| Point::new(p.x as f32, (h - p.y) as f32);
+        for [a, b] in self.0.hatch.lines(&[&outline], 4.0) {
+            frame.stroke(&canvas::Path::line(at(a), at(b)), line(0.6));
+        }
+        frame.stroke_rectangle(Point::ORIGIN, bounds.size(), line(1.0));
+        vec![frame.into_geometry()]
+    }
 }
 
 pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
@@ -372,6 +415,20 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
                     .text_size(TEXT_SIZE)
                     .padding([4, 8])
                     .width(170),
+                ]
+                .align_y(Center),
+                row![
+                    faint("Where cut"),
+                    pick_list(
+                        Hatch::ALL.map(Pattern),
+                        Some(Pattern(material.coat.hatch)),
+                        |h| Message::Hatch(h.0)
+                    )
+                    .text_size(TEXT_SIZE)
+                    .padding([4, 8])
+                    .width(170),
+                    container(canvas(Sample(material.coat)).width(96).height(26))
+                        .padding(iced::Padding::ZERO.left(10)),
                 ]
                 .align_y(Center),
                 row![

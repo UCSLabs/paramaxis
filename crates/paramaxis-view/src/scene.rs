@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use glam::{DVec3, Vec3};
 use paramaxis_core::{
-    BuildingModel, Category, Coat, Color, ComponentShape, Design, DetailLevel, ElementId, Layers,
-    Line2, PartShape, PlacedCloud, Point2, Prism, SectionBox, Sight, SlabShape, Texture,
+    BuildingModel, Category, Coat, Color, ComponentShape, Design, DetailLevel, ElementId, Hatch,
+    Layers, Line2, PartShape, PlacedCloud, Point2, Prism, SectionBox, Sight, SlabShape, Texture,
     WallOpening, WallShape,
 };
 
@@ -52,7 +52,7 @@ impl Material {
             Self::Ground(c) => {
                 1 << 31 | 15 << 24 | u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b)
             }
-            Self::Coat(Coat { color, texture }) => {
+            Self::Coat(Coat { color, texture, .. }) => {
                 let Color { r, g, b } = color;
                 let texture = match texture {
                     Texture::Plain => 0,
@@ -685,6 +685,7 @@ impl Chunk {
                 (_, texture) => Material::Coat(Coat {
                     color: prism.color,
                     texture,
+                    hatch: Hatch::None,
                 }),
             };
             let points = &prism.outline;

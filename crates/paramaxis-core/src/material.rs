@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::Record;
-use crate::{Color, Document, ElementId, Error, Result, Transaction};
+use crate::{Color, Document, ElementId, Error, Hatch, Result, Transaction};
 
 /// What a material looks like close to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -103,6 +103,20 @@ pub(crate) fn each_layer<T>(
 pub struct Coat {
     pub color: Color,
     pub texture: Texture,
+    /// What drawings fill it with where it is cut.
+    #[serde(default)]
+    pub hatch: Hatch,
+}
+
+impl Coat {
+    /// Gives it another surface, and the hatching that usually goes with that
+    /// unless it had some other already.
+    pub fn set_texture(&mut self, texture: Texture) {
+        if self.hatch == Hatch::usual(self.texture) {
+            self.hatch = Hatch::usual(texture);
+        }
+        self.texture = texture;
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -126,6 +140,8 @@ enum Stored {
         name: String,
         color: Color,
         texture: Texture,
+        /// Older files do not say.
+        hatch: Option<Hatch>,
         #[serde(default)]
         description: String,
         #[serde(default)]
@@ -141,11 +157,16 @@ impl From<Stored> for Material {
                 name,
                 color,
                 texture,
+                hatch,
                 description,
                 manufacturer,
             } => Self {
+                coat: Coat {
+                    color,
+                    texture,
+                    hatch: hatch.unwrap_or_else(|| Self::named(&*name).coat.hatch),
+                },
                 name,
-                coat: Coat { color, texture },
                 description,
                 manufacturer,
             },
@@ -245,9 +266,17 @@ impl Material {
         let (texture, (r, g, b)) =
             look.map_or((Texture::Plain, (200, 200, 198)), |(_, s, c)| (*s, *c));
         let color = Color { r, g, b };
+        let hatch = match words.iter().any(|w| ["insulation", "wool"].contains(w)) {
+            true => Hatch::Diamonds,
+            false => Hatch::usual(texture),
+        };
         Self {
+            coat: Coat {
+                color,
+                texture,
+                hatch,
+            },
             name,
-            coat: Coat { color, texture },
             description: String::new(),
             manufacturer: String::new(),
         }

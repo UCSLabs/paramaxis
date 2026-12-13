@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use glam::DVec2;
 use paramaxis_core::{
-    BuildingModel, CLOUD_SLICE, Category, Design, DetailLevel, Document, ElementId, Line2, Point2,
-    Result, ShaftShape, SlabShape, WallOpening, WallShape,
+    BuildingModel, CLOUD_SLICE, Category, Coat, Design, DetailLevel, Document, ElementId, Line2,
+    Point2, Result, ShaftShape, SlabShape, WallOpening, WallShape,
 };
 
 use crate::geometry::{nearest_on, point, vec};
@@ -176,6 +176,42 @@ pub fn layers_on(
         Some(lines.map(|l| (w.id, l)).collect::<Vec<_>>())
     });
     lines.flatten().collect()
+}
+
+/// The layers of the walls that a plan cuts through, as shapes, with how each
+/// looks if a material says.
+pub fn layer_shapes_on(
+    doc: &Document,
+    shapes: &BTreeMap<ElementId, WallShape>,
+    walls: &[PlanWall],
+    level: ElementId,
+    cut_height: f64,
+) -> Vec<LayerShape> {
+    let bottom = doc.elevation(level).unwrap_or_default();
+    let cut = walls.iter().filter(|w| w.is_cut && !w.is_curtain);
+    let layers = cut.filter_map(|w| {
+        let shape = shapes.get(&w.id)?;
+        let at = (bottom + cut_height).max(shape.geometry.base_elevation);
+        let layers = shape.each_layer().into_iter();
+        let layers = layers.filter_map(move |(layer, coat)| {
+            Some(LayerShape {
+                id: w.id,
+                outlines: layer.outlines_at(at),
+                coat: coat?,
+            })
+        });
+        Some(layers)
+    });
+    layers.flatten().collect()
+}
+
+/// One layer of a wall that a plan cuts through.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayerShape {
+    pub id: ElementId,
+    /// One, or several where openings divide it.
+    pub outlines: Vec<Vec<Point2>>,
+    pub coat: Coat,
 }
 
 fn cut_openings(walls: &[PlanWall]) -> impl Iterator<Item = &PlanOpening> {

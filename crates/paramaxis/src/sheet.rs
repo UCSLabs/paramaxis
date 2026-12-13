@@ -21,7 +21,7 @@ use paramaxis_core::{
 use paramaxis_exchange::CadFormat;
 use paramaxis_view::Scene;
 
-use crate::drawing::{self, Align, Drawing, Item, MEDIUM, Picture, TEXT, THICK, THIN, p};
+use crate::drawing::{self, Align, Drawing, HAIR, Item, MEDIUM, Picture, TEXT, THICK, THIN, p};
 // Sheets are paper, and white whatever the window is.
 use crate::plan::{ACCENT, INK, SHEET, Transform, pen, tone};
 
@@ -402,6 +402,18 @@ fn draw(frame: &mut Frame, drawing: &Drawing, view: Transform, (dx, dy): (f64, f
                     };
                 }
                 frame.stroke(&follow(points, *closed), line);
+            }
+            // Closer than this they would only be grey.
+            Item::Hatch { spacing, .. } if spacing * zoom < 2.5 => {}
+            Item::Hatch { lines, .. } => {
+                let path = Path::new(|path| {
+                    for [a, b] in lines {
+                        path.move_to(screen(a));
+                        path.line_to(screen(b));
+                    }
+                });
+                let width = ((HAIR * zoom) as f32).max(0.5);
+                frame.stroke(&path, pen(tone(crate::plan::HATCH), width));
             }
             Item::Fill { loops, color } => {
                 let path = Path::new(|path| {
