@@ -284,8 +284,7 @@ Cloud features are excluded, as in the spec (21).
   views draw no edges at all, so none that were changed. Lines between layers
   in sections, and edges where a section box cuts, cannot be changed. An edge
   of a section's cut face goes back to usual if the section moves.
-- Things are dragged on plans only. In 3D, elevations and sections, clicks always select by
-  face.
+- In 3D, elevations and sections, clicks always select by face.
 - The right-click menu has no list of the views that something is in. A walkthrough that is gone
   through can only be zoomed by moving along.
 - Calculated columns refer to others by name, so renaming a parameter leaves them blank until
