@@ -475,6 +475,15 @@ impl Transaction<'_> {
                     self.update_wall(*copy, |w| (w.attached, w.standing) = (top, foot))?;
                 }
             }
+            // Of two that cross, the same one runs through. What is said of
+            // walls that were not copied is not of this one.
+            if let Ok(wall) = self.wall(*copy)
+                && !wall.through.is_empty()
+            {
+                let through = wall.through.iter().filter_map(|id| copies.get(id));
+                let through = through.copied().collect();
+                self.update_wall(*copy, |w| w.through = through)?;
+            }
             if let Ok(joined) = self.slab(*copy).map(|s| s.joined)
                 && let Some(main) = joined.and_then(|id| copies.get(&id))
             {

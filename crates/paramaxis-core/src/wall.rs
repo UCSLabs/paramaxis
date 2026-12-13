@@ -337,6 +337,9 @@ pub(crate) struct Wall {
     /// How its start and its end join others.
     #[serde(default, skip_serializing_if = "WallJoin::all_usual")]
     pub joins: [WallJoin; 2],
+    /// Walls that it runs through where they cross, whichever usually would.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub through: std::collections::BTreeSet<ElementId>,
 }
 
 fn is_upright(slant: &f64) -> bool {

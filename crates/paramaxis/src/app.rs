@@ -140,6 +140,8 @@ pub enum Message {
     TagLeader(bool),
     /// Joins the picked corner in another way.
     Join(WallJoin),
+    /// The other of two crossing walls is to run through, or the usual one.
+    Cross(bool),
     /// Makes the next wall round do it, or the one before.
     JoinTurn(bool),
     /// Whether detail lines are dashed.
@@ -1159,6 +1161,12 @@ impl App {
             Message::Join(join) => {
                 if let Some(Tool::Join(tool)) = &self.tool {
                     let done = tool.set(&mut self.doc, join);
+                    self.joined(done);
+                }
+            }
+            Message::Cross(usual) => {
+                if let Some(Tool::Join(tool)) = &self.tool {
+                    let done = tool.cross(&mut self.doc, usual);
                     self.joined(done);
                 }
             }
@@ -6439,6 +6447,21 @@ impl App {
                 Some(both.spacing(8).align_y(Center).into())
             }
             Some(Tool::Join(tool)) => tool.picked(&self.doc).map(|corner| {
+                if let Some(walls) = corner.crossing {
+                    let chosen = self.doc.is_crossing_chosen(walls);
+                    let through = self.doc.runs_through(walls);
+                    let name = through.and_then(|id| self.doc.type_of(id).ok());
+                    let name = name.and_then(|id| self.doc.name(id).ok());
+                    let action = crate::dialog::action;
+                    return row![
+                        text(format!("Runs through: {}", name.unwrap_or_default())).size(12),
+                        action("Other wall", Some(Message::Cross(false))),
+                        action("As usual", chosen.then_some(Message::Cross(true))),
+                    ]
+                    .spacing(8)
+                    .align_y(Center)
+                    .into();
+                }
                 let (join, _) = corner.join(&self.doc);
                 let alone = corner.ends.len() < 2;
                 // Butting and squaring off are between walls that share a corner.
@@ -10969,6 +10992,59 @@ mod tests {
         let last = *ui.0.model.walls().keys().last().unwrap();
         assert!(!walls.contains(&last));
         assert_eq!(ui.0.doc.wall_joins(last).unwrap(), [WallJoin::Free; 2]);
+    }
+
+    #[test]
+    fn which_crossing_wall_runs_through_is_chosen() {
+        let (mut ui, [a, b]) = room();
+        let middle = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        let before: BTreeSet<_> = ui.0.model.walls().keys().copied().collect();
+        let plan = *ui.0.plans.keys().next().unwrap();
+        let size = ui.0.plans[&plan].seen.get();
+        let view = ui.0.plans[&plan].transform(size);
+        ui.0.plans.get_mut(&plan).unwrap().set_view(Some(view));
+        let origin = in_pane(Point::ORIGIN, size);
+        let at = |x: f32, y: f32| {
+            let on = Point::new(middle.x + x - origin.x, middle.y + y - origin.y);
+            view.to_model(on, size)
+        };
+        let lines = [
+            (at(-40.0, 0.0), at(40.0, 0.0)),
+            (at(0.0, -40.0), at(0.0, 40.0)),
+        ];
+        let level = ui.0.doc.levels()[0];
+        ui.0.change("Walls", |t| {
+            for (from, to) in lines {
+                let line = paramaxis_core::Line2::new(from, to);
+                let extent = paramaxis_core::WallExtent::Up(2400.0);
+                let kind = t.default_wall_type();
+                t.create_wall(&paramaxis_core::WallPlacement::new(
+                    kind, level, line, extent,
+                ))?;
+            }
+            Ok(())
+        });
+        let walls = ui.0.model.walls().keys().copied();
+        let walls: Vec<_> = walls.filter(|id| !before.contains(id)).collect();
+        let walls = [walls[0], walls[1]];
+        assert_eq!(ui.0.doc.runs_through(walls), Some(walls[0]));
+        ui.0.run(Command::WallJoins);
+        ui.click(middle);
+        ui.choose("Other wall");
+        assert_eq!(
+            ui.0.doc.runs_through(walls),
+            Some(walls[1]),
+            "{}",
+            ui.0.status()
+        );
+        assert!(ui.0.model.walls()[&walls[0]].is_crossed());
+        ui.choose("As usual");
+        assert_eq!(ui.0.doc.runs_through(walls), Some(walls[0]));
+        ui.choose("Other wall");
+        ui.choose("Other wall");
+        assert_eq!(ui.0.doc.runs_through(walls), Some(walls[0]));
     }
 
     #[test]

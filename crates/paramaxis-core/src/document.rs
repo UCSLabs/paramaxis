@@ -1240,11 +1240,18 @@ impl Document {
         })
     }
 
-    /// The roof that a wall's top follows.
+    /// How the start and the end of a wall join others.
     pub fn wall_joins(&self, wall: ElementId) -> Result<[crate::WallJoin; 2]> {
         Ok(self.wall(wall)?.joins)
     }
 
+    /// Whether it was chosen which of two walls runs through the other.
+    pub fn is_crossing_chosen(&self, [a, b]: [ElementId; 2]) -> bool {
+        let runs = |one, other| self.wall(one).is_ok_and(|w| w.through.contains(&other));
+        runs(a, b) || runs(b, a)
+    }
+
+    /// The roof that a wall's top follows.
     pub fn attached_to(&self, wall: ElementId) -> Result<Option<ElementId>> {
         Ok(self.wall(wall)?.attached)
     }
@@ -2537,6 +2544,7 @@ impl Document {
                     if gone(&wall.standing) {
                         wall.standing = None;
                     }
+                    wall.through.retain(|id| !deleted.contains(id));
                 }
                 if let Shape::Dimension(dimension) = &mut i.shape {
                     let references = &mut dimension.references;

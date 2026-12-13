@@ -5,7 +5,7 @@
 //! - Where a low wall meets the end of a taller one, the low wall stops at its
 //!   face and the tall one runs past to make the corner.
 //! - Where two walls cross, one runs through and the other stops on either side
-//!   of it: the taller one, or else the thicker, or else the older.
+//!   of it: the one chosen, or else the taller, or the thicker, or the older.
 //! - A wall may also be told to make a corner by itself, or not to join.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -1007,6 +1007,8 @@ struct Candidate {
     bounding: bool,
     curtain: Option<CurtainGrid>,
     joins: [WallJoin; 2],
+    /// Walls that it was chosen to run through.
+    through: BTreeSet<ElementId>,
     coats: [Option<Coat>; 2],
     layers: Layers,
     /// The tangent of its slant.
@@ -1062,6 +1064,9 @@ impl Candidate {
 
     /// Whether it runs through another that it crosses.
     fn outranks(&self, other: &Self) -> bool {
+        if self.through.contains(&other.id) != other.through.contains(&self.id) {
+            return self.through.contains(&other.id);
+        }
         match (
             self.contains_height_of(other),
             other.contains_height_of(self),
@@ -1869,7 +1874,7 @@ impl BuildingModel {
             let old = self.walls.get(&id);
             let state = |w: &Candidate| {
                 (
-                    (w.g, w.slant, w.joins),
+                    (w.g, w.slant, w.joins, w.through.clone()),
                     (w.attached, w.over.clone(), w.standing.clone()),
                     w.bounding,
                     (w.curtain, w.coats, w.layers.clone()),
@@ -2349,6 +2354,7 @@ impl Document {
             standing: None,
             bounding,
             joins: wall.joins,
+            through: wall.through.clone(),
             curtain: self.curtain_grid(type_id),
             coats: [None; 2],
             layers: Layers::default(),
@@ -2356,6 +2362,16 @@ impl Document {
             leaving: false,
             arriving: false,
         })
+    }
+
+    /// Which of two walls runs through the other, if they cross so that one does.
+    pub fn runs_through(&self, [a, b]: [ElementId; 2]) -> Option<ElementId> {
+        let [a, b] = [self.wall_candidate(a)?, self.wall_candidate(b)?];
+        match (a.crossed_by(&b), b.crossed_by(&a)) {
+            (None, Some(_)) => Some(a.id),
+            (Some(_), None) => Some(b.id),
+            _ => None,
+        }
     }
 
     /// Every wall after joining. Use this rather than [`Self::wall_shape`] for
@@ -2379,6 +2395,7 @@ impl Document {
             coats: crate::material::coats(&layers),
             layers,
             joins: self.wall(wall)?.joins,
+            through: self.wall(wall)?.through.clone(),
             curtain: self.curtain_grid(self.type_of(wall)?),
             slant: self.wall(wall)?.slant.tan(),
             leaving: false,

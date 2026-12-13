@@ -563,3 +563,58 @@ fn three_walls_through_one_point_leave_no_wall_out() {
     let shape = p.doc.wall_shape(w[2]).unwrap();
     assert_eq!(shape.outlines_at(1000.0).len(), 2);
 }
+
+#[test]
+fn which_of_two_crossing_walls_runs_through_is_chosen() {
+    let mut p = project();
+    let w = walls_with_heights(
+        &mut p,
+        &[
+            (0.0, 0.0, 6000.0, 0.0, 2000.0),
+            (2000.0, -3000.0, 2000.0, 2000.0, 3000.0),
+        ],
+    );
+    let both = [w[0], w[1]];
+    let volume = |p: &Project, id| p.doc.wall_shape(id).unwrap().volume();
+    let usual = p.doc.wall_shapes();
+    assert_eq!(p.doc.runs_through(both), Some(w[1]));
+    let mut model = BuildingModel::new(&p.doc);
+    p.doc.take_changes();
+    p.doc
+        .transact("Join", |t| t.set_crossing(both, Some(w[0])))
+        .unwrap();
+    assert_eq!(p.doc.runs_through(both), Some(w[0]));
+    assert!(p.doc.is_crossing_chosen(both));
+    // The tall one goes on over the top of it.
+    assert_close(volume(&p, w[0]), 200.0 * 6000.0 * 2000.0);
+    let over = 200.0 * 200.0 * 2000.0;
+    assert_close(volume(&p, w[1]), 200.0 * 5000.0 * 3000.0 - over);
+    let changes = p.doc.take_changes();
+    model.update(&p.doc, Some(&changes));
+    assert_eq!(model.walls(), &p.doc.wall_shapes());
+
+    // Copied together they keep to it, and by itself one does not.
+    let by = Transform::translation(0.0, 20_000.0);
+    let copies = p
+        .doc
+        .transact("Copy", |t| t.copy(&both.into(), &by))
+        .unwrap();
+    let copies: Vec<_> = copies.into_iter().collect();
+    let again = [copies[0], copies[1]];
+    assert!(p.doc.is_crossing_chosen(again));
+    let file = Document::from_file(&p.doc.to_file()).unwrap();
+    assert_eq!(file.runs_through(both), Some(w[0]));
+    p.doc.transact("Delete", |t| t.delete(copies[1])).unwrap();
+    assert!(Document::from_file(&p.doc.to_file()).is_ok());
+
+    p.doc
+        .transact("Join", |t| t.set_crossing(both, None))
+        .unwrap();
+    assert!(!p.doc.is_crossing_chosen(both));
+    for id in both {
+        assert_eq!(p.doc.wall_shape(id).unwrap(), usual[&id]);
+    }
+    let other = p.doc.levels()[0];
+    let bad = p.doc.transact("No", |t| t.set_crossing(both, Some(other)));
+    assert!(bad.is_err());
+}

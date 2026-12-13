@@ -68,8 +68,9 @@ use crate::{
 /// 91 names at either end of grids,
 /// 92 sections that jog,
 /// 93 dimensions and tags that follow the model in elevations,
-/// and 94 equal dimensions that say EQ. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 94;
+/// 94 equal dimensions that say EQ,
+/// and 95 which of two crossing walls runs through. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 95;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -389,6 +390,9 @@ impl Document {
                             }
                             for roof in wall.attached.iter().chain(&wall.standing) {
                                 self.slab(*roof)?;
+                            }
+                            for other in &wall.through {
+                                self.wall(*other)?;
                             }
                             kind.family == self.wall_family
                         }

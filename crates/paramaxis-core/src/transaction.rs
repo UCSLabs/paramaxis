@@ -1163,6 +1163,7 @@ impl<'a> Transaction<'a> {
                 true => [WallJoin::Miter; 2],
                 false => [WallJoin::Free; 2],
             },
+            through: BTreeSet::new(),
         };
         wall.line = wall.towards_exterior(p.line, p.offset);
         Ok(self.add_new(p.wall_type, Shape::Wall(wall), Values::new()))
@@ -1221,6 +1222,27 @@ impl<'a> Transaction<'a> {
             return Err(Error::InvalidValue("a wall has two ends".into()));
         }
         self.update_wall(wall, |w| w.joins[end] = join)
+    }
+
+    /// Has one of two walls that cross run through the other: `first` if that is
+    /// given, or else whichever usually does.
+    pub fn set_crossing(&mut self, walls: [ElementId; 2], first: Option<ElementId>) -> Result<()> {
+        if first.is_some_and(|first| !walls.contains(&first)) {
+            return Err(Error::InvalidValue("that is not one of the walls".into()));
+        }
+        for (wall, other) in [(walls[0], walls[1]), (walls[1], walls[0])] {
+            self.update_wall(wall, |w| {
+                w.through.remove(&other);
+                if first == Some(wall) {
+                    w.through.insert(other);
+                }
+            })?;
+        }
+        if first.is_some() && self.runs_through(walls) != first {
+            let why = "that wall cannot run through the other, because of what it stands on, the roof over it or how it is built";
+            return Err(Error::InvalidValue(why.into()));
+        }
+        Ok(())
     }
 
     /// Sets what the top of a wall or shaft follows.

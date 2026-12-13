@@ -152,6 +152,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 141. Dimensions and tags on elevations and sections that follow the model (9.1, 9.7)
 142. Ends of sections, and how far they see, dragged in plan (15.3)
 143. Distances to wall centrelines and the middles of openings, and equal dimensions that say EQ (2.3, 15.42)
+144. Choosing which of two crossing walls runs through (9.14)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -196,7 +197,7 @@ Cloud features are excluded, as in the spec (21).
   edge there. Walkthroughs cannot be cropped. The way a walkthrough goes is dragged only in plans, and its heights are changed only from where the
   camera is. It is saved as pictures and not as a video, all of one size. Doors stay shut
   as it goes through them, and how wide a camera sees cannot be set.
-- Which of two crossing walls runs through cannot be chosen. They still overlap if either curves,
+- Two crossing walls still overlap, with no choice of which runs through, if either curves,
   leans or is a curtain wall, if a door or window of the one that stops is there, if a third wall
   passes through the same place, or if they are under different roofs. Where walls of different heights
   meet, the taller always makes the corner. Plans always draw joined walls

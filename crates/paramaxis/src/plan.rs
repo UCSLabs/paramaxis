@@ -2903,6 +2903,15 @@ impl canvas::Program<Message> for Canvas<'_> {
                 let picked = tool.picked(self.doc).map(|c| (c, 2.5));
                 let under = tool.under().map(|c| (c.clone(), 1.5));
                 for (corner, width) in under.into_iter().chain(picked) {
+                    if let Some(walls) = corner.crossing {
+                        // The one that runs through, as far as it goes.
+                        let through = self.doc.runs_through(walls);
+                        let through = self.plan.walls.iter().filter(|w| Some(w.id) == through);
+                        for face in through.flat_map(|w| w.faces) {
+                            overlay.stroke(&path_of(face, view, size), stroke(ACCENT, width));
+                        }
+                        continue;
+                    }
                     let widths = corner.ends.iter();
                     let widths = widths.filter_map(|(id, _)| self.doc.wall_geometry(*id).ok());
                     let half = widths.map(|g| g.width).fold(0.0, f64::max) * 0.8;
