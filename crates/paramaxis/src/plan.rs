@@ -18,10 +18,10 @@ use paramaxis_core::{
     Point2, RoomShape, RoomSpace, Sizes, ViewKind, VisualStyle, WallShape,
 };
 use paramaxis_tools::{
-    CEILING_CUT, CUT_HEIGHT, HoleTool, LayerShape, LineKind, LineTool, ModifyTool, OpeningTool,
-    PlanLine, PlanOpening, PlanSlab, PlanWall, Pointer, Sketch, Snap, SnapKind, WallTool, can_tag,
-    ceilings_on, components_on, faces_at, layer_shapes_on, layers_on, lines_on, model_lines_on,
-    pick_all, slabs_on, tag_place, walls_on,
+    CEILING_CUT, CUT_HEIGHT, Gauge, HoleTool, LayerShape, LineKind, LineTool, ModifyTool,
+    OpeningTool, PlanLine, PlanOpening, PlanSlab, PlanWall, Pointer, Sketch, Snap, SnapKind,
+    WallTool, can_tag, ceilings_on, components_on, faces_at, layer_shapes_on, layers_on, lines_on,
+    model_lines_on, pick_all, slabs_on, tag_place, walls_on,
 };
 
 use crate::callouts::{self, Callout};
@@ -103,7 +103,40 @@ pub enum Message {
     CropTo([Point2; 2], Transform),
     /// It was let go.
     Cropped,
+    /// The number of a distance was clicked, and where on the plan it is.
+    Gauge(Box<Gauge>, Point),
+    /// A distance is to be kept as a dimension.
+    KeepGauge(Box<Gauge>),
+    /// What is being typed for a distance, and that it is finished.
+    Retyped(String),
+    RetypeDone,
 }
+
+/// A distance being typed anew.
+#[derive(Debug, Clone)]
+pub struct Retype {
+    pub view: ElementId,
+    pub gauge: Gauge,
+    pub typed: String,
+    /// Where on the plan it is written.
+    at: Point,
+}
+
+impl Retype {
+    pub fn new(view: ElementId, gauge: Gauge, at: Point) -> Self {
+        let length = (gauge.length() * 10.0).round() / 10.0;
+        Self {
+            view,
+            gauge,
+            typed: length.to_string(),
+            at,
+        }
+    }
+}
+
+/// How far the number of a distance, and the mark that keeps it, reach.
+const NUMBER: Size = Size::new(26.0, 10.0);
+const KEEP: f32 = 18.0;
 
 /// What a pick does to the selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -746,6 +779,27 @@ impl Plan {
             || self.marks.iter().any(|(mark, _)| *mark == id)
     }
 
+    /// Distances from something to what is either side of it, and those in
+    /// dimensions that measure to it. `clear` is how far to keep from a wall.
+    pub fn gauges(&self, doc: &Document, id: ElementId, clear: f64) -> Vec<Gauge> {
+        let mut found = paramaxis_tools::gauges(doc, &self.walls, id, clear);
+        for (mark, shape) in &self.marks {
+            if let Mark::Dimension(shape) = shape {
+                found.extend(paramaxis_tools::gauges_in(doc, *mark, shape, id));
+            }
+        }
+        // The same distance is shown once, as the dimension if there is one.
+        let kept: Vec<_> = found
+            .iter()
+            .filter(|g| g.dimension.is_some())
+            .filter_map(|g| g.references)
+            .collect();
+        found.retain(|g| {
+            g.dimension.is_some() || g.references.is_none_or(|[a, b]| !kept.contains(&[a, b]))
+        });
+        found
+    }
+
     /// Writing that a box takes in.
     pub fn marks_in(&self, doc: &Document, a: Point2, b: Point2) -> Vec<ElementId> {
         let within = |p: Point2| {
@@ -1169,6 +1223,7 @@ impl Plan {
         selected: &'a BTreeSet<ElementId>,
         tool: Option<&'a Tool>,
         trail: Option<Trail>,
+        retype: Option<&'a Retype>,
     ) -> Element<'a, Message> {
         let plan = iced::widget::canvas(Canvas {
             plan: self,
@@ -1179,6 +1234,21 @@ impl Plan {
         })
         .width(Fill)
         .height(Fill);
+        if let Some(retype) = retype {
+            let typed = iced::widget::text_input("", &retype.typed)
+                .id("distance")
+                .on_input(Message::Retyped)
+                .on_submit(Message::RetypeDone)
+                .size(12)
+                .padding([2, 4])
+                .width(72);
+            let place = iced::Padding {
+                left: (retype.at.x - 36.0).max(0.0),
+                top: (retype.at.y - 11.0).max(0.0),
+                ..iced::Padding::ZERO
+            };
+            return stack![plan, iced::widget::container(typed).padding(place)].into();
+        }
         match &self.cast {
             None => plan.into(),
             Some(cast) => {
@@ -1687,6 +1757,69 @@ fn draw_dimensions(
     }
 }
 
+/// Where the number of a distance is, on the screen. One in a dimension that
+/// was there already is beside the line, as it is written.
+fn gauge_place(gauge: &Gauge, view: Transform, size: Size, scale: u32) -> Point {
+    let [a, b] = [0, 1].map(|i| view.to_screen(gauge.shape.points[i], size));
+    let middle = mid(a, b);
+    if gauge.dimension.is_none() {
+        return middle;
+    }
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let length = dx.hypot(dy).max(1e-3);
+    // It reads from the left, or failing that upwards, and is above its line.
+    let back = dx < -1e-3 || (dx.abs() <= 1e-3 && dy > 0.0);
+    let turn = if back { -1.0 } else { 1.0 };
+    let height = (PAPER_TEXT * f64::from(scale) / view.scale) as f32 * 1.1 * turn;
+    Point::new(
+        middle.x + dy / length * height,
+        middle.y - dx / length * height,
+    )
+}
+
+fn draw_gauge(frame: &mut Frame, gauge: &Gauge, view: Transform, scale: u32) {
+    let size = frame.size();
+    let place = gauge_place(gauge, view, size, scale);
+    let shown = format!("{:.0}", gauge.length());
+    let ends = [0, 1].map(|i| view.to_screen(gauge.shape.points[i], size));
+    if gauge.dimension.is_some() {
+        // Over the number that is there, and just like it but for its colour.
+        let (dx, dy) = (ends[1].x - ends[0].x, ends[1].y - ends[0].y);
+        let back = dx < -1e-3 || (dx.abs() <= 1e-3 && dy > 0.0);
+        let angle = if back { (-dy).atan2(-dx) } else { dy.atan2(dx) };
+        let height = (PAPER_TEXT * f64::from(scale) / view.scale) as f32;
+        write(frame, &shown, place, angle, height, ACCENT, true);
+        return;
+    }
+    frame.stroke(&Path::line(ends[0], ends[1]), stroke(ACCENT, 1.0));
+    for (end, witness) in ends.into_iter().zip(&gauge.shape.witnesses) {
+        let foot = view.to_screen(witness.start, size);
+        frame.stroke(&Path::line(foot, end), stroke(ACCENT.scale_alpha(0.6), 1.0));
+        frame.fill(&Path::circle(end, 2.5), tone(ACCENT));
+    }
+    label(frame, shown, place, ACCENT);
+    if gauge.references.is_some() {
+        // A small dimension, for keeping it as one.
+        let at = |x: f32, y: f32| Point::new(place.x + x, place.y + KEEP + y);
+        frame.fill_rectangle(
+            at(-9.0, -7.0),
+            Size::new(18.0, 14.0),
+            tone(SHEET.scale_alpha(0.85)),
+        );
+        let mark = Path::new(|path| {
+            for (a, b) in [
+                (at(-6.0, 0.0), at(6.0, 0.0)),
+                (at(-6.0, -4.0), at(-6.0, 4.0)),
+                (at(6.0, -4.0), at(6.0, 4.0)),
+            ] {
+                path.move_to(a);
+                path.line_to(b);
+            }
+        });
+        frame.stroke(&mark, stroke(ACCENT, 1.2));
+    }
+}
+
 struct Canvas<'a> {
     plan: &'a Plan,
     doc: &'a Document,
@@ -1719,6 +1852,36 @@ struct State {
 impl Canvas<'_> {
     fn transform(&self, size: Size) -> Transform {
         self.plan.transform(size)
+    }
+
+    /// Distances from what is selected that can be typed anew, if it is one
+    /// thing only.
+    fn gauges(&self, size: Size) -> Vec<Gauge> {
+        match self.selected.first() {
+            Some(id) if self.selected.len() == 1 && self.tool.is_none() => {
+                let clear = self.transform(size).scale * 26.0;
+                self.plan.gauges(self.doc, *id, clear)
+            }
+            _ => vec![],
+        }
+    }
+
+    /// The distance whose number is at a place, and whether it is the mark for
+    /// keeping it that is there.
+    fn gauge_at(&self, at: Point, size: Size) -> Option<(Gauge, Point, bool)> {
+        let view = self.transform(size);
+        self.gauges(size).into_iter().find_map(|gauge| {
+            let middle = gauge_place(&gauge, view, size, self.plan.scale);
+            let is_in = |p: Point, reach: Size| {
+                (at.x - p.x).abs() <= reach.width && (at.y - p.y).abs() <= reach.height
+            };
+            let keeps = gauge.dimension.is_none() && gauge.references.is_some();
+            let keep = Point::new(middle.x, middle.y + KEEP);
+            if is_in(middle, NUMBER) {
+                return Some((gauge, middle, false));
+            }
+            (keeps && is_in(keep, Size::new(9.0, 7.0))).then_some((gauge, keep, true))
+        })
     }
 
     /// Where the crop is on the screen: left, top, right and bottom.
@@ -1831,6 +1994,16 @@ impl canvas::Program<Message> for Canvas<'_> {
                 {
                     state.edge = Some(edge);
                     return Some(canvas::Action::capture());
+                }
+                if button == mouse::Button::Left
+                    && let Some((gauge, place, keeps)) = self.gauge_at(at, size)
+                {
+                    let gauge = Box::new(gauge);
+                    let message = match keeps {
+                        true => Message::KeepGauge(gauge),
+                        false => Message::Gauge(gauge, place),
+                    };
+                    return publish(message).map(canvas::Action::and_capture);
                 }
                 if button == mouse::Button::Left && self.tool.is_none() {
                     let now = Instant::now();
@@ -2462,6 +2635,9 @@ impl canvas::Program<Message> for Canvas<'_> {
             }
             None => {}
         }
+        for gauge in self.gauges(size) {
+            draw_gauge(&mut overlay, &gauge, view, self.plan.scale);
+        }
         if let (Some(start), Some(end)) = (state.press, cursor.position_from(bounds.position()))
             && start.distance(end) >= BOX_THRESHOLD
         {
@@ -2483,6 +2659,11 @@ impl canvas::Program<Message> for Canvas<'_> {
             let walk = || self.walk_at(at, size).map(|_| 0);
             self.edge_at(at, size).or_else(walk).or_else(callout)
         });
+        let number = cursor.position_in(bounds);
+        let number = number.filter(|_| state.press.is_none() && !state.dragging);
+        if number.is_some_and(|at| self.gauge_at(at, bounds.size()).is_some()) {
+            return mouse::Interaction::Pointer;
+        }
         match (&state.pan, self.tool) {
             _ if state.edge.is_some() || state.callout.is_some() || state.walk.is_some() => {
                 mouse::Interaction::Grabbing

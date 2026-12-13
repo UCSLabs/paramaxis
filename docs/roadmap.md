@@ -144,6 +144,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 133. Openings through one floor, ceiling, roof or soffit, straight down or square to its slope (9.1)
 134. Walls that stand on a floor, ceiling or roof, with a foot that follows its top (9.1)
 135. Roofs that stop where they go into another, and dormers (9.1)
+136. Distances from what is selected to what is beside it, typed to move it or kept as dimensions (4.3, 10.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -277,7 +278,9 @@ Cloud features are excluded, as in the spec (21).
 - Dimensions that follow walls, angles, radii, spot heights and tags are for plans only.
   Elevations and sections take measurements between two points, text, lines and regions,
   which stay where they are when the model moves, and cannot be moved but only redrawn.
-  Typing a new value does not move anything. Angles are between
+  Typing a new value moves one thing that is selected, in plans only. Distances beside it are measured to the nearest faces of
+  walls and edges of openings, with no choice of their middles instead, not for curved walls or sloping neighbours,
+  and not while something is being drawn or dragged. Dimensions cannot be locked or set equal. Angles are between
   straight walls and grids. Spot heights read floors, then ground, and are measured from
   zero. Tags say
   the mark, or the type of a wall or floor. A text note is in one style throughout: no bold, italic or underline, lists, curved leaders or second leaders. Its leader always meets the first line. Nothing checks spelling, and Find/Replace looks only in text notes, not in keynotes, solid text, schedules or names. Keynotes

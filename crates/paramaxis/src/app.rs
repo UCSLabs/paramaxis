@@ -647,6 +647,8 @@ pub struct App {
     pub moment_scenes: BTreeMap<Moment, Arc<Scene>>,
     /// Whether the move that is going on is of something dragged.
     grabbed: bool,
+    /// A distance that is being typed anew.
+    retype: Option<plan::Retype>,
     /// How views were looked at before.
     pub looks: BTreeMap<Panel, zoom::Trail>,
     /// Whether a box is being drawn round what to zoom to.
@@ -798,6 +800,7 @@ impl App {
             moments: BTreeMap::new(),
             moment_scenes: BTreeMap::new(),
             grabbed: false,
+            retype: None,
             looks: BTreeMap::new(),
             zooming: false,
             reveal: false,
@@ -2182,7 +2185,37 @@ impl App {
         }
     }
 
+    /// Moves what was selected so that a distance is as it was typed.
+    fn finish_retype(&mut self) {
+        let Some(retype) = self.retype.take() else {
+            return;
+        };
+        let length = match properties::parse(paramaxis_core::DataType::Length, &retype.typed) {
+            Some(Value::Length(length)) if length.is_finite() && length >= 0.0 => length,
+            _ => {
+                let typed = retype.typed.trim();
+                self.notice = Some(format!("“{typed}” is not a distance."));
+                return;
+            }
+        };
+        // What was shown is rounded, and is not a change by itself.
+        if (length - retype.gauge.length()).abs() < 0.051 {
+            return;
+        }
+        let (dx, dy) = retype.gauge.shift(length);
+        let moved = BTreeSet::from([retype.gauge.element]);
+        self.change("Move", |t| t.move_joined(&moved, dx, dy));
+    }
+
     fn update_plan(&mut self, id: ElementId, message: plan::Message) -> Task<Message> {
+        use plan::Message as P;
+        // A click or the like anywhere else gives up what was being typed.
+        if !matches!(
+            message,
+            P::Hovered(_) | P::Pointer(_) | P::Retyped(_) | P::RetypeDone
+        ) {
+            self.retype = None;
+        }
         let Some(plan) = self.plans.get_mut(&id) else {
             return Task::none();
         };
@@ -2251,6 +2284,26 @@ impl App {
                 plan.set_view(Some(view));
             }
             plan::Message::Cropped => self.keep_crop_plan(id),
+            plan::Message::Gauge(gauge, at) => {
+                self.notice = None;
+                self.retype = Some(plan::Retype::new(id, *gauge, at));
+                return iced::widget::operation::focus("distance")
+                    .chain(iced::widget::operation::select_all("distance"));
+            }
+            plan::Message::KeepGauge(gauge) => {
+                if let Some(references) = gauge.references {
+                    let at = gauge.shape.points[0];
+                    self.change("Dimension", |t| {
+                        t.create_dimension(id, references.to_vec(), at)
+                    });
+                }
+            }
+            plan::Message::Retyped(typed) => {
+                if let Some(retype) = &mut self.retype {
+                    retype.typed = typed;
+                }
+            }
+            plan::Message::RetypeDone => self.finish_retype(),
             plan::Message::Callout(callout) => {
                 self.notice = None;
                 self.choose(vec![], Choice::Replace);
@@ -2287,7 +2340,13 @@ impl App {
                 let Some(tool) = self.tool.as_mut().filter(|_| !self.choosing) else {
                     plan.chosen = None;
                     let picked = plan.pick(pointer);
-                    return self.pick(picked, choice);
+                    let task = self.pick(picked, choice);
+                    if picked.is_some_and(|id| self.doc.category(id) == Ok(Category::Dimensions)) {
+                        let how =
+                            "To change a distance, select what should move and click the number.";
+                        self.notice = Some(how.into());
+                    }
+                    return task;
                 };
                 // Otherwise the plan would refit, and move under the pointer, as walls appear.
                 plan.set_view(Some(view));
@@ -3061,6 +3120,7 @@ impl App {
             Command::Cancel if std::mem::take(&mut self.zooming) => {}
             Command::Cancel if std::mem::take(&mut self.grabbed) => self.tool = None,
             Command::Cancel if self.picking_plane => self.picking_plane = false,
+            Command::Cancel if self.retype.is_some() => self.retype = None,
             Command::Cancel => {
                 let choosing = self.choosing;
                 match self.tool.as_mut().map(|tool| !choosing && tool.escape()) {
@@ -4186,6 +4246,7 @@ impl App {
     }
 
     pub fn set_selection(&mut self, selected: BTreeSet<ElementId>) {
+        self.retype = None;
         // Anything half-typed belongs to the old selection.
         self.apply_drafts();
         self.stop_editing_type();
@@ -6679,6 +6740,7 @@ impl App {
                         selected,
                         self.tool.as_ref().filter(|_| !self.choosing),
                         self.trail(),
+                        self.retype.as_ref().filter(|r| r.view == level),
                     )
                     .map(move |m| Message::Plan(level, m)),
                 None => space().into(),
@@ -8066,6 +8128,80 @@ mod tests {
         fn choose(&mut self, label: &str) {
             let at = self.centre_of(label);
             self.click(at);
+        }
+    }
+
+    #[test]
+    fn typing_a_distance_moves_what_is_selected() {
+        let (mut ui, [a, b]) = room();
+        let plan = *ui.0.plans.keys().next().unwrap();
+        ui.named(key::Named::Escape);
+        // The wall on the left, measured to the one on the right.
+        ui.click(Point::new(a.x, (a.y + b.y) / 2.0 + 30.0));
+        let wall = *ui.0.view.selected.first().unwrap();
+        let gauges = |ui: &Ui, id| ui.0.plans[&plan].gauges(&ui.0.doc, id, 100.0);
+        let found = gauges(&ui, wall);
+        assert_eq!(found.len(), 1);
+        let (gauge, was) = (found[0].clone(), found[0].length());
+        let line = |ui: &Ui| ui.0.doc.wall_geometry(wall).unwrap().location_line;
+        let before = line(&ui);
+
+        // Its number is half way between them, and can be clicked.
+        let middle = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        ui.click(middle);
+        assert!(ui.0.retype.is_some(), "{}", ui.0.status());
+        assert_eq!(ui.selected(), 1);
+        ui.enter("distance", &format!("{}", was + 250.0));
+        assert!(ui.0.retype.is_none());
+        let moved = line(&ui);
+        assert!(
+            (moved.start.x - before.start.x + 250.0).abs() < 0.1,
+            "{moved:?}"
+        );
+        assert!((gauges(&ui, wall)[0].length() - was - 250.0).abs() < 0.1);
+        // The walls joined to it came too.
+        assert!(ui.0.model.walls().values().all(|w| w.joined() == [true; 2]));
+
+        // Metres will do, nonsense is refused, and Esc gives up.
+        let place = Point::new(100.0, 100.0);
+        let start = |ui: &mut Ui| {
+            let message = plan::Message::Gauge(Box::new(gauges(ui, wall)[0].clone()), place);
+            let _ = ui.0.update(Message::Plan(plan, message));
+        };
+        start(&mut ui);
+        ui.enter("distance", "4m");
+        assert!((gauges(&ui, wall)[0].length() - 4000.0).abs() < 0.1);
+        start(&mut ui);
+        ui.enter("distance", "wide");
+        assert!(ui.0.status().contains("not a distance"));
+        start(&mut ui);
+        ui.0.run(Command::Cancel);
+        assert!(ui.0.retype.is_none() && ui.selected() == 1);
+
+        // Kept as a dimension, it is the same distance and still moves the wall.
+        let keep = plan::Message::KeepGauge(Box::new(gauge));
+        let _ = ui.0.update(Message::Plan(plan, keep));
+        let found = gauges(&ui, wall);
+        assert_eq!(found.len(), 1, "shown once");
+        assert!(found[0].dimension.is_some());
+        start(&mut ui);
+        ui.enter("distance", "3500");
+        assert!((gauges(&ui, wall)[0].length() - 3500.0).abs() < 0.1);
+        // A dimension by itself says how to change it.
+        let dimension = found[0].dimension.unwrap();
+        let at = found[0].shape.points[0];
+        let reach = 50.0;
+        let pointer = paramaxis_tools::Pointer {
+            at,
+            reach,
+            orthogonal: false,
+        };
+        let view = ui.0.plans[&plan].transform(Size::new(800.0, 600.0));
+        ui.0.select(None);
+        let click = plan::Message::Clicked(pointer, view, plan::Choice::Replace);
+        let _ = ui.0.update(Message::Plan(plan, click));
+        if ui.0.view.selected.contains(&dimension) {
+            assert!(ui.0.status().contains("select what should move"));
         }
     }
 

@@ -38,6 +38,8 @@ pub struct DimensionShape {
     pub witnesses: Vec<Line2>,
     /// The distance between each point and the next.
     pub lengths: Vec<f64>,
+    /// What each point is measured to.
+    pub references: Vec<Reference>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -133,19 +135,19 @@ impl Document {
     ) -> Option<DimensionShape> {
         let lines = references.iter();
         let lines: Vec<_> = lines
-            .filter_map(|r| self.reference_line(*r, model))
+            .filter_map(|r| Some((*r, self.reference_line(*r, model)?)))
             .collect();
-        let (dx, dy) = lines.first()?.direction_at(0.0);
+        let (dx, dy) = lines.first()?.1.direction_at(0.0);
         // Always read from left to right, or failing that upwards.
         let back = dy > 1e-6 || (dy.abs() <= 1e-6 && dx < 0.0);
         let (ux, uy) = if back { (dy, -dx) } else { (-dy, dx) };
-        let mut marks: Vec<(f64, Line2)> = lines
+        let mut marks: Vec<(f64, Line2, Reference)> = lines
             .into_iter()
-            .filter(|l| {
+            .filter(|(_, l)| {
                 let (x, y) = l.direction_at(0.0);
                 (x * dy - y * dx).abs() < 1e-4
             })
-            .map(|l| ((l.start.x - at.x) * ux + (l.start.y - at.y) * uy, l))
+            .map(|(r, l)| ((l.start.x - at.x) * ux + (l.start.y - at.y) * uy, l, r))
             .collect();
         marks.sort_by(|a, b| a.0.total_cmp(&b.0));
         marks.dedup_by(|a, b| (a.0 - b.0).abs() < 0.5);
@@ -154,13 +156,21 @@ impl Document {
         }
         let point = |along: f64| Point2::new(at.x + ux * along, at.y + uy * along);
         Some(DimensionShape {
-            points: marks.iter().map(|(along, _)| point(*along)).collect(),
+            points: marks.iter().map(|(along, ..)| point(*along)).collect(),
             witnesses: marks
                 .iter()
-                .map(|(along, line)| Line2::new(line.nearest(point(*along)), point(*along)))
+                .map(|(along, line, _)| Line2::new(line.nearest(point(*along)), point(*along)))
                 .collect(),
             lengths: marks.windows(2).map(|w| w[1].0 - w[0].0).collect(),
+            references: marks.iter().map(|(_, _, r)| *r).collect(),
         })
+    }
+
+    /// Whether it was placed from a family by itself, and not in a wall.
+    pub fn is_component(&self, id: ElementId) -> bool {
+        let is_component = |i: &crate::model::Instance| matches!(i.shape, Shape::Component(_));
+        let is_post = self.structural(id).is_ok_and(|s| s.host().is_none());
+        self.instance(id).is_ok_and(is_component) || is_post
     }
 
     /// The middle of an element in plan.
