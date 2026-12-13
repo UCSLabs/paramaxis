@@ -698,3 +698,28 @@ fn energy_is_worked_out_and_exported() {
     assert_eq!(text.matches("surfaceType=\"ExteriorWall\"").count(), 4);
     assert!(call(&mut server, "export_gbxml", json!({"path": "/tmp/a.ifc"})).is_err());
 }
+
+#[test]
+fn rooflights_are_cut_in_one_roof() {
+    let mut server = opened();
+    let hole = |y: f64, square: bool| {
+        json!([{"op": "create_opening_through", "host": "$roof", "square": square,
+                "outline": [[2000, y], [3000, y], [3000, y + 900.0], [2000, y + 900.0]]}])
+    };
+    let build = |y: f64| {
+        let mut all = json!([
+            {"op": "create_slab", "category": "Roofs", "level": "L2", "as": "roof",
+             "outline": [[0, 0], [8000, 0], [8000, 6000], [0, 6000]],
+             "slopes": [30, null, 30, null]},
+        ]);
+        let more = hole(y, true).as_array().unwrap().clone();
+        all.as_array_mut().unwrap().extend(more);
+        all
+    };
+    assert!(
+        edit(&mut server, build(2500.0)).is_err(),
+        "across the ridge"
+    );
+    let made = edit(&mut server, build(1000.0)).unwrap();
+    assert_eq!(made["results"][1]["ids"].as_array().unwrap().len(), 1);
+}

@@ -76,7 +76,8 @@ impl BuildingModel {
                 let heights = face.corners.iter().map(|(_, z)| *z);
                 let least = heights.clone().fold(f64::MAX, f64::min);
                 let most = heights.fold(f64::MIN, f64::max);
-                let outline = face.corners.iter().map(|(p, _)| *p).collect();
+                let middle = face.corners_up(slab.thickness / 2.0);
+                let outline = middle.iter().map(|(p, _)| *p).collect();
                 let (low, high) = (slab.bottom + least, slab.bottom + slab.thickness + most);
                 Block::new(vec![outline], low, high)
             });

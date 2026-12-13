@@ -1,4 +1,4 @@
-//! Taking shafts out of floors, ceilings and roofs.
+//! Taking shafts and other openings out of floors, ceilings and roofs.
 
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
@@ -6,7 +6,7 @@ use i_overlay::float::single::SingleFloatOverlay;
 
 use crate::roof::RoofFace;
 use crate::slab::signed_area;
-use crate::{ElementId, Loop, Point2, SlabShape};
+use crate::{ElementId, Line2, Loop, Point2, SlabShape, Through};
 
 /// A shaft as built: a hole through every floor, ceiling and roof it meets.
 #[derive(Debug, Clone, PartialEq)]
@@ -16,6 +16,8 @@ pub struct ShaftShape {
     /// Elevations.
     pub bottom: f64,
     pub top: f64,
+    /// The one thing it goes through, if not all it meets.
+    pub through: Option<Through>,
 }
 
 type Contour = Vec<[f64; 2]>;
@@ -107,16 +109,76 @@ fn without_holes(shape: Vec<Loop>) -> Vec<Loop> {
         .collect()
 }
 
+/// How far a point leans, going by the side of a face that it is on.
+fn lean_at(face: &RoofFace, p: Point2) -> f64 {
+    let count = face.leans.len();
+    let sides = (0..count).map(|i| (i, (i + 1) % count));
+    let mut found = sides.filter_map(|(i, j)| {
+        let side = Line2::new(face.corners[i].0, face.corners[j].0);
+        let length = side.length();
+        let along = side.distance_along(p);
+        let is_on = side.left_of(p).abs() < 0.1 && along > -0.1 && along < length + 0.1;
+        let share = (along / length).clamp(0.0, 1.0);
+        is_on.then(|| face.leans[i] + (face.leans[j] - face.leans[i]) * share)
+    });
+    found.next().unwrap_or(0.0)
+}
+
+fn is_around(loops: &[Loop], p: Point2) -> bool {
+    let mut sides = loops.iter().flat_map(|l| crate::slab::edges(l));
+    sides.any(|e| {
+        let along = e.distance_along(p);
+        e.left_of(p).abs() < 0.1 && along > -0.1 && along < e.length() + 0.1
+    })
+}
+
 impl SlabShape {
+    /// What an opening square to a slope leaves on the underside, given its
+    /// outline on top. None if it is not all within one slope.
+    pub(crate) fn squared(&self, loops: &[Loop]) -> Option<Vec<Loop>> {
+        self.faces.iter().find_map(|face| {
+            let (x, y) = face.lean(self.thickness);
+            let under = loops.iter().map(|l| {
+                let moved = l.iter().map(|p| Point2::new(p.x - x, p.y - y));
+                moved.collect::<Loop>()
+            });
+            let under: Vec<_> = under.collect();
+            let outline = [face.outline()];
+            let is_in = |l: &[Loop]| combine(l, &outline, OverlayRule::Difference).is_empty();
+            (is_in(loops) && is_in(&under)).then_some(under)
+        })
+    }
+
+    /// Whether any of it is where an opening would go.
+    pub(crate) fn meets(&self, loops: &[Loop]) -> bool {
+        !combine(&self.loops, loops, OverlayRule::Intersect).is_empty()
+    }
+
     /// Takes out whichever shafts pass through it.
     pub(crate) fn cut<'a>(&mut self, shafts: impl IntoIterator<Item = &'a ShaftShape>) {
+        let mut whole = None;
         for shaft in shafts {
-            // One that only comes up to its surface does not break through.
-            if shaft.bottom >= self.top - 0.1 || shaft.top <= self.bottom + 0.1 {
+            let mut loops = &shaft.loops;
+            let under;
+            let mut is_square = false;
+            if let Some(through) = shaft.through {
+                if through.host != self.id {
+                    continue;
+                }
+                if through.is_square && !self.faces.is_empty() {
+                    // Judged before anything else was taken out.
+                    let whole: &Self = whole.get_or_insert_with(|| self.clone());
+                    if let Some(squared) = whole.squared(&shaft.loops) {
+                        under = squared;
+                        (loops, is_square) = (&under, true);
+                    }
+                }
+            } else if shaft.bottom >= self.top - 0.1 || shaft.top <= self.bottom + 0.1 {
+                // One that only comes up to its surface does not break through.
                 continue;
             }
-            let less = |loops: &[Loop]| combine(loops, &shaft.loops, OverlayRule::Difference);
-            if combine(&self.loops, &shaft.loops, OverlayRule::Intersect).is_empty() {
+            let less = |from: &[Loop]| combine(from, loops, OverlayRule::Difference);
+            if !self.meets(loops) {
                 continue;
             }
             self.loops = less(&self.loops).into_iter().flatten().collect();
@@ -128,8 +190,20 @@ impl SlabShape {
                         if signed_area(&outline) < 0.0 {
                             outline.reverse();
                         }
+                        let mut leans = vec![];
+                        if is_square || !face.leans.is_empty() {
+                            let lean = |p: &Point2| match is_around(loops, *p) {
+                                true if is_square => 1.0,
+                                _ => lean_at(&face, *p),
+                            };
+                            leans = outline.iter().map(lean).collect();
+                            if leans.iter().all(|l| *l == 0.0) {
+                                leans.clear();
+                            }
+                        }
                         let corners = outline.into_iter().map(|p| (p, face.height_at(p)));
                         RoofFace {
+                            leans,
                             corners: corners.collect(),
                             ..face.clone()
                         }

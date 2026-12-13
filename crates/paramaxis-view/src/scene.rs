@@ -920,9 +920,15 @@ impl Chunk {
             let inwards = Vec3::Z.cross(along);
             let up = (Vec3::Z - inwards * face.pitch as f32).normalize();
             let heights = [shape.bottom, shape.bottom + shape.thickness];
+            // An opening square to the slope is not under where it comes out.
+            let tops = face.corners_up(shape.thickness);
             for (z, (normal, material)) in heights.into_iter().zip([(-up, bottom), (up, top)]) {
                 let base = self.vertices.len() as u32;
-                for (p, rise) in &face.corners {
+                let corners = match z == heights[0] {
+                    true => &face.corners,
+                    false => &tops,
+                };
+                for (p, rise) in corners {
                     self.vertex(self.point(*p, z + rise), normal, material);
                 }
                 self.triangles.extend(triangles.iter().map(|i| base + i));
@@ -931,12 +937,16 @@ impl Chunk {
                 let (q, next) = face.corners[(i + 1) % face.corners.len()];
                 let corner = |p, rise, z: usize| self.point(p, heights[z] + rise);
                 let (a, b) = (corner(*p, *rise, 0), corner(q, next, 0));
-                let (c, d) = (corner(q, next, 1), corner(*p, *rise, 1));
+                let (here, there) = (tops[i], tops[(i + 1) % tops.len()]);
+                let (c, d) = (corner(there.0, there.1, 1), corner(here.0, here.1, 1));
+                if shape.is_seam(Line2::new(*p, q)) {
+                    continue;
+                }
                 self.line(a, b);
                 self.line(c, d);
                 if shape.is_rim(Line2::new(*p, q)) {
                     // The face is on the left, so outwards is to the right.
-                    let normal = (b - a).with_z(0.0).cross(Vec3::Z).normalize_or_zero();
+                    let normal = (b - a).cross(d - a).normalize_or_zero();
                     self.face(&[a, b, c, d], normal, top);
                     self.line(a, d);
                 }

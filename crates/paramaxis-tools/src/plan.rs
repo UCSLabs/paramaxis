@@ -1,6 +1,6 @@
 //! What a floor plan shows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::DVec2;
 use paramaxis_core::{
@@ -487,8 +487,23 @@ fn shafts_between(
 ) -> impl Iterator<Item = PlanSlab> {
     let shown = shafts
         .values()
-        .filter(move |s| s.bottom <= high && s.top >= low);
-    shown.map(|s| PlanSlab {
+        .filter(move |s| s.through.is_none() && s.bottom <= high && s.top >= low);
+    shown.map(plan_shaft)
+}
+
+/// The openings that are in some floors, ceilings or roofs alone.
+fn openings_in<'a>(
+    model: &'a BuildingModel,
+    hosts: &[PlanSlab],
+) -> impl Iterator<Item = PlanSlab> + use<'a> {
+    let hosts: BTreeSet<_> = hosts.iter().map(|s| s.id).collect();
+    let shafts = model.shafts().values();
+    let shown = shafts.filter(move |s| s.through.is_some_and(|t| hosts.contains(&t.host)));
+    shown.map(plan_shaft)
+}
+
+fn plan_shaft(s: &ShaftShape) -> PlanSlab {
+    PlanSlab {
         id: s.id,
         category: Category::Shafts,
         loops: s.loops.clone(),
@@ -498,7 +513,7 @@ fn shafts_between(
             .filter_map(|l| <[Point2; 4]>::try_from(l.clone()).ok())
             .flat_map(|[a, b, c, d]| [Line2::new(a, c), Line2::new(b, d)])
             .collect(),
-    })
+    }
 }
 
 /// What a ceiling plan shows above its cut plane: the ceilings and shafts below
@@ -516,9 +531,12 @@ pub fn ceilings_on(
     let overhead = |s: &SlabShape| matches!(s.category, Category::Ceilings | Category::Soffits);
     let ceilings = model.slabs().values();
     let ceilings = ceilings.filter(|s| overhead(s) && s.bottom >= bottom && s.bottom < top);
-    let ceilings = ceilings.map(plan_slab);
+    let ceilings: Vec<_> = ceilings.map(plan_slab).collect();
     let cut = bottom + cut_height;
+    let openings = openings_in(model, &ceilings);
     Ok(ceilings
+        .into_iter()
+        .chain(openings)
         .chain(shafts_between(model.shafts(), cut, cut))
         .collect())
 }
@@ -546,7 +564,9 @@ pub fn slabs_on(
         .values()
         .filter(|s| s.bottom <= bottom + cut_height && s.top >= bottom - DEPTH);
     let shafts = shafts_between(model.shafts(), bottom, bottom + cut_height);
-    Ok(shown.map(plan_slab).chain(shafts).collect())
+    let shown: Vec<_> = shown.map(plan_slab).collect();
+    let openings = openings_in(model, &shown);
+    Ok(shown.into_iter().chain(openings).chain(shafts).collect())
 }
 
 /// Everything under `at`, or within `tolerance` of it, in the order that

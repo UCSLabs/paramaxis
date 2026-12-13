@@ -233,6 +233,8 @@ pub enum Command {
     Opening(Category),
     /// Plain openings in walls.
     Hole,
+    /// Cuts an opening in one floor, ceiling, roof or soffit.
+    Through,
     /// Sketches a floor, roof or ceiling.
     Slab(Category),
     /// Draws grids or sections in a plan.
@@ -390,6 +392,7 @@ impl Command {
         Some(match self {
             Self::Wall => "Wall".into(),
             Self::Hole => "Wall opening".into(),
+            Self::Through => "Slab opening".into(),
             Self::Component => "Component".into(),
             Self::Stair(Category::Ramps) => "Ramp".into(),
             Self::Stair(_) => "Stair".into(),
@@ -2286,6 +2289,15 @@ impl App {
                 // Otherwise the plan would refit, and move under the pointer, as walls appear.
                 plan.set_view(Some(view));
                 self.pointer = Some((id, pointer));
+                if let Tool::Through(_) = tool {
+                    match plan.slab_at(pointer.at) {
+                        Some(host) => self.open_through(host),
+                        None => {
+                            self.notice = Some("There is no floor, ceiling or roof there.".into())
+                        }
+                    }
+                    return Task::none();
+                }
                 if let Tool::Sketch(sketch) = tool {
                     sketch.adding = choice == Choice::Add;
                 }
@@ -2345,6 +2357,10 @@ impl App {
         {
             let level = plan.level();
             let selected = &self.view.selected;
+            if let Tool::Through(target) = tool {
+                *target = plan.slab_at(pointer.at);
+                return;
+            }
             if let Tool::Tag(tool) = tool {
                 tool.target = plan.taggable(&self.doc, pointer);
                 return;
@@ -2443,6 +2459,28 @@ impl App {
         sketching
     }
 
+    /// Starts drawing an opening in one floor, ceiling, roof or soffit.
+    fn open_through(&mut self, host: ElementId) {
+        let (Ok(level), Ok(category)) = (self.doc.slab_level(host), self.doc.category(host)) else {
+            return;
+        };
+        let family = self.doc.system_family(Category::Shafts);
+        let Some(kind) = family.and_then(|f| self.doc.types_of(f).first().copied()) else {
+            return;
+        };
+        let shows = |(view, plan): (&ElementId, &Plan)| {
+            self.dock.is_visible(Panel::Plan(*view)) && plan.shows(host)
+        };
+        if !self.plans.iter().any(shows) {
+            self.open_plan_for(category, level);
+        }
+        let is_sloping = self.model.slabs().get(&host);
+        let is_square = is_sloping.is_some_and(|s| !s.faces.is_empty());
+        let mut settings = SketchSettings::new(Category::Shafts, kind);
+        settings.through = Some(paramaxis_core::Through { host, is_square });
+        self.start_sketch(Sketch::new(Category::Shafts, settings));
+    }
+
     fn start_sketch(&mut self, sketch: Sketch) {
         self.select(None);
         let on_plan = sketch.side().is_none();
@@ -2524,6 +2562,11 @@ impl App {
                 self.texts.insert(tool_options::Field::Radius, typed);
             }
             M::ToLevel(level) => sketch.settings.to_level = level,
+            M::Square(on) => {
+                if let Some(through) = &mut sketch.settings.through {
+                    through.is_square = on;
+                }
+            }
             M::Height(typed) => {
                 let height = tool_options::length_of(&typed).filter(|v| *v > 0.0);
                 sketch.settings.height = height.unwrap_or(sketch.settings.height);
@@ -2551,7 +2594,9 @@ impl App {
     }
 
     fn leave_sketch(&mut self) {
-        if let Some(Tool::Sketch(sketch)) = self.tool.take() {
+        if let Some(Tool::Sketch(sketch)) = self.tool.take()
+            && sketch.settings.through.is_none()
+        {
             self.sketch_settings
                 .insert(sketch.category, sketch.settings);
         }
@@ -2627,6 +2672,20 @@ impl App {
                 self.select(None);
                 self.tool = Some(Tool::Room(RoomTool::default()));
                 self.expect_plan();
+            }
+            Command::Through => {
+                let selected = self.view.selected.clone();
+                self.run(Command::Select);
+                // What is selected will do, so that it can be picked in 3D.
+                let mut slabs = selected.iter().copied();
+                match slabs.find(|id| self.doc.category(*id).is_ok_and(|c| c.is_slab())) {
+                    Some(host) if selected.len() == 1 => self.open_through(host),
+                    _ => {
+                        self.select(None);
+                        self.tool = Some(Tool::Through(None));
+                        self.expect_plan();
+                    }
+                }
             }
             Command::Hole => {
                 self.run(Command::Select);
@@ -2904,6 +2963,7 @@ impl App {
                         | Tool::Room(_)
                         | Tool::Dimension(_)
                         | Tool::Tag(_)
+                        | Tool::Through(_)
                         | Tool::Join(_)
                         | Tool::ModelLine(_)
                         | Tool::Eye(_)
@@ -3566,6 +3626,10 @@ impl App {
                 self.sketch_settings.insert(category, settings);
                 self.run(Command::Slab(category));
             }
+            Category::Shafts if self.doc.opening_through(id).is_some() => {
+                self.select(None);
+                self.run(Command::Through);
+            }
             Category::Shafts => self.run(Command::Slab(category)),
             Category::Stairs | Category::Ramps => {
                 let settings = StairSettings {
@@ -4191,7 +4255,9 @@ impl App {
                         self.dock.open(Panel::Elevation(source));
                         self.sync_views();
                     } else if let Some(level) = sketch.level() {
-                        self.open_plan_for(sketch.category, level);
+                        let through = sketch.settings.through;
+                        let host = through.and_then(|t| self.doc.category(t.host).ok());
+                        self.open_plan_for(host.unwrap_or(sketch.category), level);
                     }
                     self.start_sketch(sketch);
                 }
@@ -5189,6 +5255,8 @@ impl App {
                         run(i::OPENING, "Opening", Command::Hole)
                             .active(matches!(self.tool, Some(Tool::Hole(..)))),
                         slab(i::SHAFT, "Shaft", Category::Shafts),
+                        run(i::SLAB_OPENING, "In a slab", Command::Through)
+                            .active(matches!(self.tool, Some(Tool::Through(_)))),
                     ],
                 ),
                 P::new(
@@ -5795,6 +5863,7 @@ impl App {
             Tool::Modify(t) => t.op.name().into(),
             Tool::Opening(t) => format!("Place {}", t.category.name().trim_end_matches('s')),
             Tool::Sketch(t) => match t.category {
+                Category::Shafts if t.settings.through.is_some() => "Sketch Opening".into(),
                 Category::Shafts => "Sketch Shaft".into(),
                 c => format!("Sketch {}", c.name().trim_end_matches('s')),
             },
@@ -5810,6 +5879,7 @@ impl App {
             Tool::Hole(..) => "Place Opening".into(),
             Tool::Dimension(_) => "Place Dimension".into(),
             Tool::Tag(_) => "Place Tag".into(),
+            Tool::Through(_) => "Slab Opening".into(),
             Tool::Join(_) => "Wall Joins".into(),
             Tool::Linework(_) => "Linework".into(),
             Tool::ModelLine(_) => "Place Model Lines".into(),
@@ -10557,6 +10627,60 @@ mod tests {
         assert!(after < before && after > 0.5 * before, "{before} {after}");
         ui.named(key::Named::Delete);
         assert_eq!(ui.0.model.slabs()[&ceiling].area(), before);
+    }
+
+    #[test]
+    fn openings_are_drawn_in_one_roof() {
+        let (mut ui, [a, b]) = room();
+        ui.type_keys("rf");
+        let rectangle = |ui: &mut Ui, [a, b]: [Point; 2]| {
+            ui.act(|s| drop(s.click("Rectangle").unwrap()));
+            ui.click(a);
+            ui.click(b);
+        };
+        rectangle(&mut ui, [a, b]);
+        ui.act(|s| drop(s.click("✓ Finish").unwrap()));
+        let roof = *ui.0.view.selected.first().unwrap();
+        let whole = ui.0.model.slabs()[&roof].volume();
+        assert!(!ui.0.model.slabs()[&roof].faces.is_empty());
+        ui.named(key::Named::Escape);
+        ui.0.select(None);
+
+        ui.0.tab = Tab::Architecture;
+        ui.act(|s| drop(s.click("In a slab").unwrap()));
+        ui.click(Point::new(b.x + 80.0, b.y + 80.0));
+        assert_eq!(ui.0.status(), "There is no floor, ceiling or roof there.");
+        let middle = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        ui.click(middle);
+        ui.centre_of("Cut square to the slope");
+        let foot = a.y.max(b.y);
+        let corner = |x: f32, up: f32| Point::new(middle.x + x, foot - up);
+        // Across the ridge, it cannot be square to both sides.
+        rectangle(&mut ui, [corner(-10.0, 15.0), corner(10.0, 80.0)]);
+        ui.act(|s| drop(s.click("✓ Finish").unwrap()));
+        assert!(
+            ui.0.status().contains("within one slope"),
+            "{}",
+            ui.0.status()
+        );
+        ui.act(|s| drop(s.click("Cut square to the slope").unwrap()));
+        ui.act(|s| drop(s.click("✓ Finish").unwrap()));
+        let opening = *ui.0.view.selected.first().unwrap();
+        let through = ui.0.doc.opening_through(opening).unwrap();
+        assert_eq!((through.host, through.is_square), (roof, false));
+        assert!(ui.0.model.slabs()[&roof].volume() < whole);
+        // It can be drawn again, and goes with the roof.
+        let edit = properties::Message::EditBoundary(opening);
+        let _ = ui.0.update(Message::Properties(edit));
+        ui.centre_of("Cut square to the slope");
+        ui.act(|s| drop(s.click("✓ Finish").unwrap()));
+        assert_eq!(ui.0.doc.opening_through(opening), Some(through));
+        ui.0.change("Delete", |t| t.delete(roof));
+        assert!(ui.0.doc.opening_through(opening).is_none());
+        // A shaft drawn next is a shaft.
+        ui.0.tab = Tab::Architecture;
+        ui.act(|s| drop(s.click("Shaft").unwrap()));
+        assert!(matches!(&ui.0.tool, Some(Tool::Sketch(s)) if s.settings.through.is_none()));
     }
 
     #[test]

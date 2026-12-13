@@ -1003,7 +1003,10 @@ impl Document {
     /// The level a floor, roof or ceiling is on.
     pub fn slab_level(&self, id: ElementId) -> Result<ElementId> {
         if let Ok(shaft) = self.shaft(id) {
-            return Ok(shaft.level);
+            return match shaft.through {
+                Some(through) => Ok(self.slab(through.host)?.level),
+                None => Ok(shaft.level),
+            };
         }
         Ok(self.slab(id)?.level)
     }
@@ -1032,16 +1035,60 @@ impl Document {
     }
 
     pub fn shaft_shape(&self, id: ElementId) -> Result<ShaftShape> {
-        let bottom = self.elevation(id)?;
+        let shaft = self.shaft(id)?;
+        let [bottom, top] = match shaft.through {
+            Some(through) => {
+                let host = self.uncut_slab(through.host)?;
+                [host.bottom, host.top]
+            }
+            None => {
+                let bottom = self.elevation(id)?;
+                [bottom, bottom + self.top_of(id)?.1]
+            }
+        };
         Ok(ShaftShape {
             id,
-            loops: {
-                let shaft = self.shaft(id)?;
-                crate::slab::flatten(&shaft.loops, &shaft.bulges)
-            },
+            loops: crate::slab::flatten(&shaft.loops, &shaft.bulges),
             bottom,
-            top: bottom + self.top_of(id)?.1,
+            top,
+            through: shaft.through,
         })
+    }
+
+    /// What an opening goes through, if it is only one thing.
+    pub fn opening_through(&self, id: ElementId) -> Option<crate::Through> {
+        self.shaft(id).ok()?.through
+    }
+
+    /// The openings that are in some floors, ceilings or roofs and no others.
+    pub(crate) fn openings_in(&self, hosts: &BTreeSet<ElementId>) -> BTreeSet<ElementId> {
+        let all = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Shaft(shaft) => Some((id, shaft.through?.host)),
+            _ => None,
+        });
+        all.filter(|(_, host)| hosts.contains(host))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// Says why an opening cannot go where it is meant to.
+    pub(crate) fn check_through(
+        &self,
+        through: crate::Through,
+        loops: &[crate::Loop],
+        bulges: &[Vec<f64>],
+    ) -> Result<()> {
+        let host = self.uncut_slab(through.host)?;
+        let loops = crate::slab::flatten(loops, bulges);
+        let problem = if !host.meets(&loops) {
+            "the opening misses what it is meant to go through"
+        } else if through.is_square && !host.faces.is_empty() && host.squared(&loops).is_none() {
+            "an opening cut square to a slope has to be all within one slope, \
+             underneath as well as on top"
+        } else {
+            return Ok(());
+        };
+        Err(Error::InvalidValue(problem.into()))
     }
 
     pub(crate) fn shafts(&self) -> impl Iterator<Item = ShaftShape> {
@@ -1260,7 +1307,10 @@ impl Document {
             Shape::Component(c) => Ok(self.level(c.level)?.elevation + c.offset),
             Shape::Opening(o) => Ok(self.level(o.level)?.elevation + o.sill),
             Shape::Slab(s) => Ok(self.level(s.level)?.elevation + s.offset),
-            Shape::Shaft(s) => Ok(self.level(s.level)?.elevation + s.base_offset),
+            Shape::Shaft(s) => match s.through {
+                Some(through) => self.elevation(through.host),
+                None => Ok(self.level(s.level)?.elevation + s.base_offset),
+            },
             Shape::Stair(s) => Ok(self.level(s.level)?.elevation + s.base_offset),
             Shape::Railing(s) => Ok(self.level(s.level)?.elevation + s.offset),
             Shape::Room(room) => Ok(self.level(room.level)?.elevation + room.base_offset),
@@ -1286,7 +1336,7 @@ impl Document {
             Shape::Component(c) => Some(c.level),
             Shape::Opening(o) => Some(o.level),
             Shape::Slab(s) => Some(s.level),
-            Shape::Shaft(s) => Some(s.level),
+            Shape::Shaft(_) => self.slab_level(id).ok(),
             Shape::Stair(s) => Some(s.level),
             Shape::Railing(r) => Some(r.level),
             Shape::Room(r) => Some(r.level),
@@ -1939,6 +1989,13 @@ impl Document {
                 }
                 Shape::Opening(_) => Self::instance_built_ins(Category::WallOpenings),
                 Shape::Slab(_) => Self::instance_built_ins(Category::Floors),
+                Shape::Shaft(ref s) if s.through.is_some() => &[
+                    BuiltIn::SquareToSlope,
+                    BuiltIn::Perimeter,
+                    BuiltIn::Comments,
+                    BuiltIn::PhaseCreated,
+                    BuiltIn::PhaseDemolished,
+                ],
                 Shape::Shaft(_) => Self::instance_built_ins(Category::Shafts),
                 Shape::Railing(_) => Self::instance_built_ins(Category::Railings),
                 Shape::Stair(_) => Self::instance_built_ins(self.category(target)?),
@@ -2076,6 +2133,10 @@ impl Document {
             B::PhaseDemolished => Value::Element(self.instance(target)?.demolished),
             B::RunWidth => Value::Length(self.stair(target)?.width),
             B::HasRailings => Value::YesNo(self.stair(target)?.railings),
+            B::SquareToSlope => {
+                let through = self.shaft(target)?.through;
+                Value::YesNo(through.is_some_and(|t| t.is_square))
+            }
             B::HasWinders => Value::YesNo(self.stair(target)?.winders),
             B::RiserCount => Value::Integer(i64::from(self.risers(target)?.0)),
             B::RiserHeight => Value::Length(self.risers(target)?.1),
@@ -2589,6 +2650,7 @@ impl Document {
                     self.elevation(id)?.is_finite()
                 }
                 Shape::Room(room) => room.limit_offset > room.base_offset,
+                Shape::Shaft(s) if s.through.is_some() => true,
                 Shape::Shaft(_) => self.top_of(id)?.1 >= MIN_SIZE,
                 Shape::Stair(_) => self.check_stair(id)?,
                 Shape::Railing(r) => r.height >= MIN_SIZE,
@@ -2767,7 +2829,10 @@ impl Record {
                         Shape::Component(c) => ids.contains(&c.level),
                         Shape::Opening(o) => ids.contains(&o.host) || ids.contains(&o.level),
                         Shape::Slab(s) => ids.contains(&s.level),
-                        Shape::Shaft(s) => ids.contains(&s.level),
+                        Shape::Shaft(s) => match s.through {
+                            Some(through) => ids.contains(&through.host),
+                            None => ids.contains(&s.level),
+                        },
                         Shape::Stair(s) => ids.contains(&s.level),
                         Shape::Railing(s) => ids.contains(&s.level),
                         Shape::Run(r) => ids.contains(&r.level) || ids.contains(&r.system),

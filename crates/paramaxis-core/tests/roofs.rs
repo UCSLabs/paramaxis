@@ -232,3 +232,119 @@ fn walls_that_cross_under_a_roof_both_reach_it() {
     let found = volume(across);
     assert!((found - left).abs() < 1.0, "{found} is not {left}");
 }
+
+/// An opening in the south side of a roof, or where it is said to be.
+fn opening(p: &mut Project, host: ElementId, y: f64, is_square: bool) -> Result<ElementId> {
+    let corners = [(1e3, y), (2e3, y), (2e3, y + 1e3), (1e3, y + 1e3)];
+    let outline = corners.map(|(x, y)| Point2::new(x, y)).to_vec();
+    let through = Through { host, is_square };
+    p.doc.transact("Opening", |t| {
+        t.create_opening_through(through, vec![outline])
+    })
+}
+
+#[test]
+fn openings_go_through_one_roof_and_square_to_it() {
+    let mut p = project();
+    let (roof, other) = (gabled(&mut p), gabled(&mut p));
+    let whole = p.doc.slab_shape(other).unwrap();
+    let straight = opening(&mut p, roof, 1000.0, false).unwrap();
+    let under = |p: &Project, y| {
+        p.doc
+            .slab_shape(roof)
+            .unwrap()
+            .covers(Point2::new(1500.0, y))
+    };
+    assert!(!under(&p, 1100.0) && under(&p, 2100.0));
+    assert_eq!(p.doc.slab_shape(other).unwrap(), whole, "only the one");
+    let missing = whole.volume() - p.doc.slab_shape(roof).unwrap().volume();
+    let upright = 250.0 * 2f64.sqrt();
+    assert!((missing - 1e6 * upright).abs() < 1e3, "{missing}");
+
+    // Square to 45 degrees, it is further up the slope underneath, by half of
+    // the thickness straight up.
+    p.doc
+        .transact("Square", |t| {
+            t.set_parameter(straight, BuiltIn::SquareToSlope, Value::YesNo(true))
+        })
+        .unwrap();
+    assert!(under(&p, 1100.0) && !under(&p, 2100.0) && under(&p, 2200.0));
+    let shape = p.doc.slab_shape(roof).unwrap();
+    assert!((whole.volume() - shape.volume() - 1e6 * upright).abs() < 1e3);
+    let tops = shape
+        .faces
+        .iter()
+        .flat_map(|f| f.corners_up(shape.thickness));
+    let tops: Vec<_> = tops.filter(|(q, _)| (q.x - 1000.0).abs() < 0.1).collect();
+    for y in [1000.0, 2000.0] {
+        let there = tops.iter().find(|(q, _)| (q.y - y).abs() < 0.1);
+        assert!((there.unwrap().1 - y).abs() < 0.1, "{tops:?}");
+    }
+
+    // Not where it would come out past the ridge or the eaves, or nowhere.
+    for y in [2500.0, 2900.0, 9000.0, 1900.0] {
+        assert!(opening(&mut p, roof, y, true).is_err(), "{y}");
+    }
+    assert!(opening(&mut p, roof, 2500.0, false).is_ok());
+    assert!(opening(&mut p, roof, 9000.0, false).is_err());
+
+    // The model keeps up with the roof, which takes its openings along.
+    let mut model = BuildingModel::new(&p.doc);
+    p.doc
+        .transact("Move", |t| {
+            t.transform(&BTreeSet::from([roof]), &Transform::translation(20e3, 0.0))?;
+            t.set_slab_offset(roof, 500.0)
+        })
+        .unwrap();
+    // Told only of the roof, as the app does.
+    model.update(&p.doc, Some(&BTreeSet::from([roof])));
+    let fresh = BuildingModel::new(&p.doc);
+    assert_eq!(model.slabs(), fresh.slabs());
+    assert_eq!(model.shafts(), fresh.shafts());
+    let moved = &model.slabs()[&roof];
+    assert!(!moved.covers(Point2::new(21_500.0, 1500.0)));
+    assert!((model.shafts()[&straight].bottom - 3500.0).abs() < 1e-6);
+
+    // A copy has its own, and they go when it does.
+    let count = |p: &Project| BuildingModel::new(&p.doc).shafts().len();
+    let copies = p
+        .doc
+        .transact("Copy", |t| {
+            let away = Transform::translation(0.0, 20e3);
+            t.copy(&BTreeSet::from([roof]), &away)
+        })
+        .unwrap();
+    assert_eq!((copies.len(), count(&p)), (3, 4));
+    let copy = copies.iter().find(|c| p.doc.slab_shape(**c).is_ok());
+    let shape = p.doc.slab_shape(*copy.unwrap()).unwrap();
+    assert!(!shape.covers(Point2::new(21_500.0, 21_500.0)));
+    p.doc.transact("Delete", |t| t.delete(roof)).unwrap();
+    assert_eq!(count(&p), 2);
+    assert!(Document::from_file(&p.doc.to_file()).is_ok());
+}
+
+#[test]
+fn layers_of_a_roof_follow_an_opening_that_leans() {
+    let mut p = project();
+    let roof = gabled(&mut p);
+    let kind = p.doc.types_in(Category::Roofs)[0];
+    p.doc
+        .transact("Layers", |t| {
+            let half = || Layer::new(LayerFunction::Structure, 125.0);
+            let core = vec![half(), half()];
+            t.set_structure(kind, WallStructure::new(vec![], core, vec![])?)
+        })
+        .unwrap();
+    opening(&mut p, roof, 1000.0, true).unwrap();
+    let shape = p.doc.slab_shape(roof).unwrap();
+    let layers = shape.each_layer();
+    assert_eq!(layers.len(), 2);
+    // The lower one starts where the whole does, and the upper half way out.
+    let first = |s: &SlabShape| {
+        let inner = s.loops.iter().flatten().filter(|q| q.x > 1.0 && q.x < 9e3);
+        inner.map(|q| q.y).fold(f64::INFINITY, f64::min)
+    };
+    let lean = 250.0 * 2f64.sqrt() / 2.0;
+    assert!((first(&layers[1].0) - 1000.0 - lean).abs() < 0.1);
+    assert!((first(&layers[0].0) - 1000.0 - lean / 2.0).abs() < 0.1);
+}

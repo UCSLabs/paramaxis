@@ -92,13 +92,14 @@ impl Linked {
                 continue;
             }
             for face in &slab.faces {
-                let (o, rise) = face.corners[0];
+                let (o, rise) = face.corners_up(slab.thickness / 2.0)[0];
                 let rise_at = |p: Point2| face.height_at(p) - face.height_at(o);
                 let tilt = (
                     rise_at(Point2::new(o.x + 1.0, o.y)),
                     rise_at(Point2::new(o.x, o.y + 1.0)),
                 );
-                let outline: Loop = face.corners.iter().map(|(p, _)| *p).collect();
+                let middle = face.corners_up(slab.thickness / 2.0);
+                let outline: Loop = middle.iter().map(|(p, _)| *p).collect();
                 let low = slab.bottom + rise;
                 prisms.push(Prism {
                     tilt,

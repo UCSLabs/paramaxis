@@ -169,6 +169,7 @@ impl RoofProfile {
             };
             for part in crate::cut::pieces(loops, &[strip], true) {
                 let mut face = RoofFace {
+                    leans: vec![],
                     corners: vec![],
                     pitch: slope.abs(),
                     edge,

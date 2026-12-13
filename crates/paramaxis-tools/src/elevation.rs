@@ -211,12 +211,25 @@ fn body_faces(id: ElementId, wall: &WallShape, plane: &Plane, faces: &mut Vec<Cu
 
 fn slab_faces(id: ElementId, slab: &SlabShape, plane: &Plane, faces: &mut Vec<CutFace>) {
     for face in &slab.faces {
-        let outline: Vec<_> = face.corners.iter().map(|(p, _)| *p).collect();
-        for across in plane.crossings(&[&outline]) {
-            let low =
-                [across.0, across.1].map(|x| slab.bottom + face.height_at(plane.point(x, 0.0)));
-            let high = low.map(|z| z + slab.thickness);
-            faces.push(CutFace::new(id, across, low, high));
+        let crossings = |up: f64| {
+            let outline: Vec<_> = face.corners_up(up).iter().map(|(p, _)| *p).collect();
+            plane.crossings(&[&outline])
+        };
+        let height = |x: f64| slab.bottom + face.height_at(plane.point(x, 0.0));
+        let (mut under, mut over) = (crossings(0.0), crossings(slab.thickness));
+        if under.len() != over.len() {
+            // Through the end of an opening that leans: as it is half way up.
+            under = crossings(slab.thickness / 2.0);
+            over.clone_from(&under);
+        }
+        for ((a, b), (c, d)) in under.into_iter().zip(over) {
+            let outline = vec![
+                (a, height(a)),
+                (b, height(b)),
+                (d, height(d) + slab.thickness),
+                (c, height(c) + slab.thickness),
+            ];
+            faces.push(CutFace { id, outline });
         }
     }
     if slab.faces.is_empty() {

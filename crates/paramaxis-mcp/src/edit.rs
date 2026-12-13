@@ -6,8 +6,8 @@ use paramaxis_core::{
     Boundary, BuildingModel, BuiltIn, Category, Color, ConnectionKind, DataType, ElementId, Error,
     Hatch, Layer, LayerFunction, Line2, Load, LoadDirection, LoadKind, Loop, OpeningPlacement,
     ParameterGroup, Pattern, Point2, RoofProfile, RunKind, SlopeArrow, StructuralType, Texture,
-    TopConstraint, Transaction, Transform, Value, WallExtent, WallPlacement, WallStructure,
-    starter,
+    Through, TopConstraint, Transaction, Transform, Value, WallExtent, WallPlacement,
+    WallStructure, starter,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -529,6 +529,20 @@ const OPERATIONS: &[Operation] = &[
         about: "Cuts a hole through every floor, ceiling and roof from a level up to another.",
         required: &[LEVEL, ("outline", Points, "")],
         optional: &[TOP_LEVEL, HEIGHT],
+    },
+    Operation {
+        name: "create_opening_through",
+        about: "Cuts a hole through one floor, ceiling, roof or soffit and nothing else, such as \
+                for a rooflight. The outline is where it comes out on top, as seen in plan.",
+        required: &[
+            ("host", Id, "What it goes through."),
+            ("outline", Points, ""),
+        ],
+        optional: &[(
+            "square",
+            Flag,
+            "Whether it is cut square to the slope of a roof, and not straight down.",
+        )],
     },
     Operation {
         name: "create_type",
@@ -1448,6 +1462,13 @@ fn run(
             let level = a.level(t, names, "level")?;
             let top = top(t, names, a)?.ok_or("give top_level or height")?;
             one(t.create_shaft(level, 0.0, top, vec![a.points("outline")?])?)
+        }
+        "create_opening_through" => {
+            let through = Through {
+                host: a.id(t, names, "host")?,
+                is_square: a.flag("square")?,
+            };
+            one(t.create_opening_through(through, vec![a.points("outline")?])?)
         }
         "create_type" => create_type(t, names, a),
         "set_parameter" => {

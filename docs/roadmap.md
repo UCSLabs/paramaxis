@@ -141,6 +141,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 130. Things dragged across and up in elevations and sections (4.2)
 131. Floors, ceilings and roofs that follow picked walls, and walls that slide along themselves (9.1, 10)
 132. Patterns on the faces of floors and ceilings, and ceilings of tiles in a grid (9.1, 15.8, 15.39)
+133. Openings through one floor, ceiling, roof or soffit, straight down or square to its slope (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -198,7 +199,10 @@ Cloud features are excluded, as in the spec (21).
   nothing says so. Splitting a wall leaves its edge following the first part. Shafts and extruded roofs
   follow nothing, and an assistant cannot ask for it. A shaft
   that stops part way through a floor still cuts all of it, and shafts are not
-  shown in 3D or elevations. There are no openings by face or dormers.
+  shown in 3D or elevations. There are no dormers. Openings in one floor, ceiling or roof are
+  drawn in plan, so an outline on a steep roof looks shorter than it is, and are not made in beams or columns.
+  Those square to a slope have to be within one slope, go straight down if the roof changes so that they no longer are,
+  are drawn upright in linked projects and clash checks, and have no rooflight to put in them.
 - Extruded roofs are drawn by their underside, and cover the walls behind what is drawn. The
   footprint can be changed afterwards, but not the shape, which has to be drawn again. Curved
   ones are flat strips, as thick measured straight up at the eaves as at the crown, so thinner

@@ -272,6 +272,7 @@ impl Transaction<'_> {
         let mut shape = self.instance(id)?.shape.clone();
         let (base, top) = match &mut shape {
             Shape::Wall(w) => (&mut w.base_level, Some(&mut w.top)),
+            Shape::Shaft(s) if s.through.is_some() => return Ok(()),
             Shape::Shaft(s) => (&mut s.level, Some(&mut s.top)),
             Shape::Stair(s) => (&mut s.level, Some(&mut s.top)),
             Shape::Component(c) => (&mut c.level, None),

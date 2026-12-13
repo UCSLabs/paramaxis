@@ -271,6 +271,7 @@ impl Document {
                 loops: vec![beyond],
                 bottom: f64::NEG_INFINITY,
                 top: f64::INFINITY,
+                through: None,
             }]);
             if slab.loops.is_empty() {
                 return None;

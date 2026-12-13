@@ -1788,7 +1788,12 @@ impl BuildingModel {
             };
         }
         // A shaft can reach any slab.
-        let is_shaft = |id: &ElementId| self.shafts.contains_key(id) || doc.shaft(*id).is_ok();
+        let is_in = |id: &ElementId| {
+            let through = self.shafts.values().filter_map(|s| s.through);
+            through.into_iter().any(|t| t.host == *id)
+        };
+        let is_shaft =
+            |id: &ElementId| self.shafts.contains_key(id) || doc.shaft(*id).is_ok() || is_in(id);
         let holed = contained.is_none_or(|ids| ids.iter().any(is_shaft));
         if holed {
             let shafts = doc.shafts().filter(|s| era.includes(doc, s.id));

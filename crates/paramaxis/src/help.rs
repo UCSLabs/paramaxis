@@ -225,6 +225,7 @@ fn about_tool(doc: &paramaxis_core::Document, tool: &Tool) -> &'static str {
             _ => "Change walls",
         },
         Tool::Opening(_) => "Doors, windows",
+        Tool::Sketch(sketch) if sketch.settings.through.is_some() => "Openings in roofs and floors",
         Tool::Sketch(sketch) => about_category(sketch.category),
         Tool::Line(tool) => match tool.kind {
             LineKind::Plane => "Reference planes",
@@ -237,6 +238,7 @@ fn about_tool(doc: &paramaxis_core::Document, tool: &Tool) -> &'static str {
         Tool::Hole(..) => "Plain wall openings",
         Tool::Dimension(_) => "Dimensions",
         Tool::Tag(_) | Tool::Note(_) => "Tags, text",
+        Tool::Through(_) => "Openings in roofs and floors",
         Tool::Draft(tool, _) => match tool.kind {
             DraftKind::Roof => "Extruded roof",
             DraftKind::Crop | DraftKind::Callout => "Crops and callouts",

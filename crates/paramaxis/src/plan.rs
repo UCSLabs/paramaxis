@@ -800,6 +800,16 @@ impl Plan {
         under.first().copied()
     }
 
+    /// The floor, ceiling, roof or soffit at a point, the newest first.
+    pub fn slab_at(&self, at: Point2) -> Option<ElementId> {
+        let all = faces_at(&self.slabs, at).into_iter();
+        let is_slab = |id: &ElementId| {
+            let mut slabs = self.slabs.iter();
+            slabs.any(|s| s.id == *id && s.category.is_slab())
+        };
+        all.filter(|_| self.is_shown(at)).find(is_slab)
+    }
+
     /// All that a click there could select.
     fn pickable(&self, pointer: Pointer) -> Vec<ElementId> {
         let mut found = self.under(pointer);
@@ -2246,6 +2256,16 @@ impl canvas::Program<Message> for Canvas<'_> {
                 }
                 if let Some(shape) = tool.preview() {
                     draw_dimensions(&mut overlay, shape, view, self.plan.scale, ACCENT);
+                }
+            }
+            Some(Tool::Through(target)) => {
+                let slabs = self.plan.slabs.iter().filter(|s| Some(s.id) == *target);
+                for outline in slabs.flat_map(|s| &s.loops) {
+                    let sides = outline.iter().zip(outline.iter().cycle().skip(1));
+                    for (a, b) in sides {
+                        let side = path_of(Line2::new(*a, *b), view, size);
+                        overlay.stroke(&side, stroke(ACCENT, 3.0));
+                    }
                 }
             }
             Some(Tool::Tag(tool)) => {

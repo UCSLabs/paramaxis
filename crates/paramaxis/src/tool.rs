@@ -30,6 +30,9 @@ pub enum Tool {
     Hole(HoleTool, ElementId),
     Dimension(DimensionTool),
     Tag(TagTool),
+    /// Picks the one floor, ceiling, roof or soffit to make an opening in, and
+    /// holds what is under the pointer.
+    Through(Option<ElementId>),
     Note(NoteTool),
     /// Angles, radii, spot heights, lines and hatching, on the view that the
     /// pointer was last in.
@@ -124,6 +127,7 @@ impl Tool {
             Self::Hole(t, _) => t.prompt(),
             Self::Dimension(t) => t.prompt(),
             Self::Tag(_) => "Click an element to tag it.",
+            Self::Through(_) => "Click the floor, ceiling, roof or soffit to make an opening in.",
             Self::Group(_) => "Click where the middle of the group goes.",
             Self::Note(t) => t.prompt(),
             Self::Draft(t, _) => t.prompt(),
@@ -181,7 +185,12 @@ impl Tool {
             Self::Note(t) => t.pointer(None, pointer.at),
             // Handled by the app, which has the regions, the edges and what can
             // be tagged.
-            Self::Level(_) | Self::Room(_) | Self::Tag(_) | Self::Linework(_) | Self::Group(_) => {}
+            Self::Level(_)
+            | Self::Room(_)
+            | Self::Through(_)
+            | Self::Tag(_)
+            | Self::Linework(_)
+            | Self::Group(_) => {}
         }
     }
 
@@ -242,7 +251,7 @@ impl Tool {
                 let made = doc.transact("Tag", |t| t.create_tag(view, target, at, leader));
                 Done::Marked(made.map(Some))
             }
-            Self::Level(_) | Self::Linework(_) => Done::Marked(Ok(None)),
+            Self::Level(_) | Self::Linework(_) | Self::Through(_) => Done::Marked(Ok(None)),
             Self::Room(t) => {
                 let scheme = t.scheme;
                 let name = if scheme.is_some() { "Area" } else { "Room" };
@@ -268,6 +277,7 @@ impl Tool {
             Self::Hole(t, level) => Done::Marked(t.enter(doc, *level)),
             Self::Room(_)
             | Self::Tag(_)
+            | Self::Through(_)
             | Self::Component(_)
             | Self::Group(_)
             | Self::Join(_)
@@ -298,6 +308,7 @@ impl Tool {
             Self::Draft(t, _) => t.type_char(c),
             Self::Dimension(_)
             | Self::Tag(_)
+            | Self::Through(_)
             | Self::Component(_)
             | Self::Group(_)
             | Self::Structure(_)
@@ -332,6 +343,7 @@ impl Tool {
             Self::ModelLine(t) => t.pen.backspace(),
             Self::Dimension(_)
             | Self::Tag(_)
+            | Self::Through(_)
             | Self::Component(_)
             | Self::Group(_)
             | Self::Structure(_)
@@ -376,6 +388,7 @@ impl Tool {
             Self::ModelLine(t) => t.escape(),
             Self::Eye(t) => t.escape(),
             Self::Tag(_)
+            | Self::Through(_)
             | Self::Component(_)
             | Self::Group(_)
             | Self::Linework(_)
@@ -405,6 +418,7 @@ impl Tool {
             // It looks again whether the walls still meet there.
             Self::Join(_) => {}
             Self::Tag(_)
+            | Self::Through(_)
             | Self::Component(_)
             | Self::Group(_)
             | Self::Linework(_)
@@ -436,6 +450,7 @@ impl Tool {
             | Self::Hole(..)
             | Self::Dimension(_)
             | Self::Tag(_)
+            | Self::Through(_)
             | Self::Group(_)
             | Self::Join(_)
             | Self::Linework(_)

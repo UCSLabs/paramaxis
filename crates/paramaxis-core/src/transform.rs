@@ -337,8 +337,10 @@ impl Transaction<'_> {
     /// Moves elements, without regard to what they were joined to.
     pub fn transform(&mut self, ids: &BTreeSet<ElementId>, transform: &Transform) -> Result<()> {
         self.check_unpinned(ids)?;
+        // Openings in roofs and the like go with them.
+        let inside = self.openings_in(ids);
         let mut records = vec![];
-        for id in ids {
+        for id in ids.union(&inside) {
             // What is set into a moving wall goes with it, and lines with their plane.
             let datum = self.datum_under(*id);
             let carried = self.host_of(*id).ok().or(datum);
@@ -384,6 +386,7 @@ impl Transaction<'_> {
         ids: &BTreeSet<ElementId>,
         transform: &Transform,
     ) -> Result<std::collections::BTreeMap<ElementId, ElementId>> {
+        let ids = &(ids | &self.openings_in(ids));
         let hosted: Vec<_> = self
             .openings()
             .filter(|(_, o)| ids.contains(&o.host))
@@ -452,6 +455,19 @@ impl Transaction<'_> {
                 i.shape.set_name(&name);
             }
             copies.insert(id, self.add(record));
+        }
+        for copy in copies.values() {
+            if let Ok(through) = self.shaft(*copy).map(|s| s.through)
+                && let Some(host) = through.and_then(|t| copies.get(&t.host))
+            {
+                self.update_instance(*copy, |i| {
+                    if let Shape::Shaft(shaft) = &mut i.shape
+                        && let Some(through) = &mut shaft.through
+                    {
+                        through.host = *host;
+                    }
+                })?;
+            }
         }
         self.follow_planes(&copies)?;
         self.follow_copies(&copies)?;

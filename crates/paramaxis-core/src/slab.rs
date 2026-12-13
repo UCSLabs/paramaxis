@@ -149,7 +149,22 @@ impl SlabShape {
     /// Only what is between two shares of the way down through it.
     pub(crate) fn sliced(&self, [from, to]: [f64; 2]) -> Self {
         let mut part = self.clone();
-        part.bottom += self.thickness * (1.0 - to);
+        let up = self.thickness * (1.0 - to);
+        let leaning = self.faces.iter().filter(|f| !f.leans.is_empty());
+        for face in leaning {
+            for ((from, _), (to, _)) in face.corners.iter().zip(face.corners_up(up)) {
+                let corners = self.loops.iter().zip(&mut part.loops);
+                for (old, new) in corners.flat_map(|(a, b)| a.iter().zip(b)) {
+                    if (old.x - from.x).hypot(old.y - from.y) < 0.1 {
+                        *new = to;
+                    }
+                }
+            }
+        }
+        for face in &mut part.faces {
+            face.corners = face.corners_up(up);
+        }
+        part.bottom += up;
         part.top -= self.thickness * from;
         part.thickness *= to - from;
         part.layers = Layers::default();

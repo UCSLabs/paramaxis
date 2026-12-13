@@ -63,6 +63,8 @@ impl Transaction<'_> {
                 room.base_offset += by;
                 room.limit_offset += by;
             }
+            // It goes with what it is in.
+            Shape::Shaft(shaft) if shaft.through.is_some() => {}
             Shape::Shaft(shaft) => {
                 shaft.base_offset += by;
                 shaft.top = shaft.top.raised(by);

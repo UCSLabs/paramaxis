@@ -215,6 +215,17 @@ pub(crate) struct Shaft {
     /// How each edge curves, as [`crate::Line2::bulge`]. Empty if all are straight.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bulges: Vec<Vec<f64>>,
+    /// The one thing it goes through, where that and not its heights decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<Through>,
+}
+
+/// The floor, ceiling, roof or soffit that an opening is in.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Through {
+    pub host: ElementId,
+    /// Cut square to its slope, and not straight down.
+    pub is_square: bool,
 }
 
 /// A way of looking at the model.

@@ -34,6 +34,8 @@ pub enum Message {
     Rounds(bool),
     /// How far up a shaft goes.
     ToLevel(Option<ElementId>),
+    /// Whether an opening in one thing is square to its slope.
+    Square(bool),
     Height(String),
     /// What the selected edges of a region are drawn in.
     Look(EdgeLine),
@@ -237,7 +239,23 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
         .on_input(Message::Offset)
         .on_submit(Message::Submitted);
     let roof = sketch.category == Category::Roofs;
-    let shaft = (sketch.category == Category::Shafts).then(|| {
+    let through = sketch.settings.through.map(|through| {
+        let name = doc.name(doc.type_of(through.host).unwrap_or(through.host));
+        column![
+            text(format!("Goes through: {}", name.unwrap_or_default())).size(TEXT_SIZE),
+            checkbox(through.is_square)
+                .label("Cut square to the slope")
+                .size(14)
+                .text_size(TEXT_SIZE)
+                .on_toggle(Message::Square),
+            text("Draw where it comes out on top, as seen from above.")
+                .size(TEXT_SIZE)
+                .style(text::secondary),
+        ]
+        .spacing(6)
+    });
+    let is_shaft = sketch.category == Category::Shafts && through.is_none();
+    let shaft = is_shaft.then(|| {
         let levels = properties::levels(doc, true);
         let to = sketch.settings.to_level;
         let current = levels.iter().find(|c| c.id == to).cloned();
@@ -264,7 +282,8 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
     let name = |b: BuiltIn| text(b.name()).size(TEXT_SIZE).width(FillPortion(5));
     let is_line = sketch.is_of_lines();
     let is_region = sketch.category == Category::FilledRegions;
-    let place = (!is_region && !is_line).then(|| {
+    let is_placed = !is_region && !is_line && through.is_none();
+    let place = is_placed.then(|| {
         column![
             row![
                 name(BuiltIn::Level),
@@ -280,7 +299,13 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
         ]
         .spacing(4)
     });
-    let title = if is_line {
+    let is_through = sketch.settings.through.is_some();
+    let title = if is_through {
+        match sketch.editing() {
+            Some(_) => "Opening: editing boundary".into(),
+            None => "New opening".into(),
+        }
+    } else if is_line {
         format!("{}: editing", sketch.category.name())
     } else if sketch.editing().is_some() {
         format!("{}: editing boundary", sketch.category.name())
@@ -288,7 +313,7 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
         format!("New {}", sketch.category.name())
     };
     column![text(title).size(13).style(text::primary),]
-        .push((!is_line).then(|| {
+        .push((!is_line && !is_through).then(|| {
             pick_list(types, Some(choice(sketch.settings.type_id)), |c| {
                 Message::Type(c.id.expect("types always have an id"))
             })
@@ -298,6 +323,7 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
         .push(place)
         .push(is_region.then(|| look_options(doc, sketch)))
         .push(shaft)
+        .push(through)
         .push(sketch.arrow().map(|arrow| arrow_options(arrow, texts)))
         .push((roof && sketch.arrow().is_none()).then(|| slope_options(sketch, texts)))
         .spacing(4)

@@ -517,6 +517,13 @@ fn everything() -> (Project, ElementId) {
             let square = [(0.0, 0.0), (4000.0, 0.0), (4000.0, 3000.0), (0.0, 3000.0)];
             let square = square.map(|(x, y)| corner(x - 30_000.0, y)).to_vec();
             let roof = t.create_slab(of(t, Category::Roofs, 0), l1, 3000.0, vec![square])?;
+            let hole = [(0.1 + 0.2, 1.0 / 3.0), (900.0, 0.0), (900.0, 900.0)];
+            let hole = hole.map(|(x, y)| corner(x - 29_000.0, y + 500.0)).to_vec();
+            let through = Through {
+                host: roof,
+                is_square: true,
+            };
+            t.create_opening_through(through, vec![hole])?;
             let edges = std::collections::BTreeSet::from([0, 2]);
             let board = t.create_edging(of(t, Category::Fascias, 0), roof, &edges)?;
             t.set_parameter(board, BuiltIn::EdgeOffset, Value::Length(0.1 + 0.2))?;
@@ -1482,12 +1489,23 @@ fn files_saved_by_format_85_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_86_still_open() {
+    let doc = Document::from_file(include_str!("data/format-86.paramaxis")).unwrap();
+    assert!(
+        doc.materials()
+            .iter()
+            .any(|m| doc.material(*m).unwrap().face == Hatch::Grid1200)
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_86_still_open() {
-    assert_eq!(FORMAT_VERSION, 86);
-    let text = include_str!("data/format-86.paramaxis");
+fn files_saved_by_format_87_still_open() {
+    assert_eq!(FORMAT_VERSION, 87);
+    let text = include_str!("data/format-87.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

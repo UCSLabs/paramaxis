@@ -110,6 +110,7 @@ pub use link::{Drift, Linked, Monitor};
 pub use loads::{Climate, RoomLoad};
 pub use material::{Coat, Layers, Material, Texture, USUAL};
 pub use measure::{Lid, RoomEdge, RoomSums};
+pub use model::Through;
 pub use model::{Design, ElementId, FamilyKind, ViewKind};
 pub use notes::{NOTE_HEIGHT, Note, NoteOn, NoteShape};
 pub use option::{DesignOption, OptionSet};

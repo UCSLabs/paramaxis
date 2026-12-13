@@ -60,8 +60,9 @@ use crate::{
 /// 83 soffits, and slope arrows of floors and ceilings,
 /// 84 how rooms are measured,
 /// 85 edges of floors that follow walls,
-/// and 86 patterns on the faces of things. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 86;
+/// 86 patterns on the faces of things,
+/// and 87 openings through one floor, ceiling or roof. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 87;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -521,7 +522,11 @@ impl Document {
                                 slopes: vec![],
                             };
                             boundary.check_edges()?;
-                            self.level(shaft.level)?;
+                            if let Some(through) = shaft.through {
+                                self.slab(through.host)?;
+                            } else {
+                                self.level(shaft.level)?;
+                            }
                             if let TopConstraint::Level { level, .. } = shaft.top {
                                 self.level(level)?;
                             }

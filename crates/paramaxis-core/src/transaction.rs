@@ -491,8 +491,49 @@ impl<'a> Transaction<'a> {
             top,
             loops: boundary.loops,
             bulges: boundary.bulges,
+            through: None,
         });
         self.add_to(Category::Shafts, shape)
+    }
+
+    /// Cuts a hole through one floor, ceiling, roof or soffit. The outline is
+    /// where it comes out on top.
+    pub fn create_opening_through(
+        &mut self,
+        through: crate::Through,
+        boundary: impl Into<Boundary>,
+    ) -> Result<ElementId> {
+        let boundary = boundary.into();
+        let level = self.slab(through.host)?.level;
+        boundary.check_edges()?;
+        self.check_through(through, &boundary.loops, &boundary.bulges)?;
+        let shape = Shape::Shaft(Shaft {
+            level,
+            base_offset: 0.0,
+            top: TopConstraint::Unconnected { height: 1000.0 },
+            loops: boundary.loops,
+            bulges: boundary.bulges,
+            through: Some(through),
+        });
+        self.add_to(Category::Shafts, shape)
+    }
+
+    /// Cuts an opening in one thing square to its slope, or straight down.
+    fn set_square(&mut self, opening: ElementId, is_square: bool) -> Result<()> {
+        let shaft = self.shaft(opening)?.clone();
+        let Some(through) = shaft.through else {
+            return Err(Error::InvalidValue("shafts go straight up".into()));
+        };
+        let through = crate::Through {
+            is_square,
+            ..through
+        };
+        self.check_through(through, &shaft.loops, &shaft.bulges)?;
+        self.update_instance(opening, |i| {
+            if let Shape::Shaft(shaft) = &mut i.shape {
+                shaft.through = Some(through);
+            }
+        })
     }
 
     pub fn set_shaft_boundary(
@@ -501,8 +542,11 @@ impl<'a> Transaction<'a> {
         boundary: impl Into<Boundary>,
     ) -> Result<()> {
         let boundary = boundary.into();
-        self.shaft(shaft)?;
+        let through = self.shaft(shaft)?.through;
         boundary.check_edges()?;
+        if let Some(through) = through {
+            self.check_through(through, &boundary.loops, &boundary.bulges)?;
+        }
         self.update_instance(shaft, |i| {
             if let Shape::Shaft(shaft) = &mut i.shape {
                 shaft.loops = boundary.loops;
@@ -1478,6 +1522,7 @@ impl<'a> Transaction<'a> {
             (B::LineStyle, Value::Element(style)) => self.style_lines(&[target].into(), style),
             (B::IsDashed, Value::YesNo(on)) => self.set_line_dashed(target, on),
             (B::HasRailings, Value::YesNo(on)) => self.update_stair(target, |s| s.railings = on),
+            (B::SquareToSlope, Value::YesNo(on)) => self.set_square(target, on),
             (B::HasWinders, Value::YesNo(on)) => self.update_stair(target, |s| s.winders = on),
             (B::RailHeight, Value::Length(v)) => {
                 check_size(v, "rail height")?;

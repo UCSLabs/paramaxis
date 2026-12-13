@@ -1031,14 +1031,18 @@ fn sloping(slab: &SlabShape) -> Body {
         })
     };
     let mut tops: Vec<Vec<usize>> = vec![];
+    // What is under each corner of the top.
+    let mut feet = BTreeMap::new();
     let mut faces = vec![];
     for face in &slab.faces {
-        let outline = anticlockwise(face.corners.iter().map(|(p, _)| *p).collect());
         let [under, over] = [0.0, slab.thickness].map(|up| {
-            let corners = outline.iter();
-            let mut corners: Vec<_> = corners
-                .map(|p| find(*p, slab.bottom + face.height_at(*p) + up))
-                .collect();
+            let outline = face.corners_up(up).iter().map(|(p, _)| *p).collect();
+            let corners = anticlockwise(outline).into_iter();
+            let corners = corners.map(|p| find(p, slab.bottom + face.height_at(p) + up));
+            corners.collect::<Vec<_>>()
+        });
+        feet.extend(over.iter().copied().zip(under.iter().copied()));
+        let [under, over] = [under, over].map(|mut corners| {
             corners.dedup();
             corners
         });
@@ -1053,18 +1057,7 @@ fn sloping(slab: &SlabShape) -> Body {
     let all: BTreeSet<_> = tops.iter().flat_map(edges).collect();
     for (a, b) in &all {
         if !all.contains(&(*b, *a)) {
-            let mut below = |i: &usize| {
-                let [x, y, z] = points[*i];
-                let z = z - slab.thickness;
-                let near = |q: &[f64; 3]| {
-                    (q[0] - x).abs() < 0.2 && (q[1] - y).abs() < 0.2 && (q[2] - z).abs() < 0.2
-                };
-                points.iter().position(near).unwrap_or_else(|| {
-                    points.push([x, y, z]);
-                    points.len() - 1
-                })
-            };
-            faces.push(vec![below(a), below(b), *b, *a]);
+            faces.push(vec![feet[a], feet[b], *b, *a]);
         }
     }
     faces.extend(tops);
@@ -1189,6 +1182,58 @@ mod tests {
         sixths.sum::<f64>() / 6.0
     }
 
+    fn is_closed(faces: &[Vec<usize>]) -> bool {
+        let sides = |f: &Vec<usize>| -> Vec<_> {
+            let next = f.iter().copied().cycle().skip(1);
+            f.iter().copied().zip(next).collect()
+        };
+        let all: Vec<_> = faces.iter().flat_map(sides).collect();
+        all.iter().all(|(a, b)| all.contains(&(*b, *a)))
+    }
+
+    #[test]
+    fn roofs_are_closed_around_openings() {
+        use paramaxis_core::{Boundary, Document, Through};
+        let mut doc = Document::new();
+        let outline = |x: f64, y: f64, w: f64, h: f64| {
+            let corners = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)];
+            corners.map(|(x, y)| Point2::new(x, y)).to_vec()
+        };
+        let roof = doc
+            .transact("Roof", |t| {
+                let level = t.create_level(None, 0.0)?;
+                let kind = t.types_in(Category::Roofs)[0];
+                let slope = Some(0.6);
+                let boundary = Boundary {
+                    loops: vec![outline(0.0, 0.0, 9000.0, 6000.0)],
+                    slopes: vec![vec![slope, None, slope, None]],
+                    bulges: vec![],
+                    profile: None,
+                };
+                t.create_slab(kind, level, 0.0, boundary)
+            })
+            .unwrap();
+        let whole = doc.slab_shape(roof).unwrap().volume();
+        for (x, is_square) in [(1000.0, false), (3000.0, true), (5000.0, true)] {
+            let through = Through {
+                host: roof,
+                is_square,
+            };
+            doc.transact("Opening", |t| {
+                t.create_opening_through(through, vec![outline(x, 800.0, 900.0, 1200.0)])
+            })
+            .unwrap();
+        }
+        let shape = doc.slab_shape(roof).unwrap();
+        let Body::Mesh { points, faces } = sloping(&shape) else {
+            panic!()
+        };
+        let gone = 3.0 * 900.0 * 1200.0 * shape.thickness;
+        assert!((whole - shape.volume() - gone).abs() < 1e4);
+        assert!((volume(&points, &faces) / (whole - gone) - 1.0).abs() < 1e-4);
+        assert!(is_closed(&faces));
+    }
+
     #[test]
     fn parts_of_rooms_are_closed_solids() {
         let corners = [(0.0, 0.0), (4000.0, 0.0), (4000.0, 3000.0), (0.0, 3000.0)];
@@ -1202,12 +1247,7 @@ mod tests {
                 panic!()
             };
             assert!((volume(&points, &faces) - 4000.0 * 3000.0 * height).abs() < 1.0);
-            let sides = |f: &Vec<usize>| -> Vec<_> {
-                let next = f.iter().copied().cycle().skip(1);
-                f.iter().copied().zip(next).collect()
-            };
-            let all: Vec<_> = faces.iter().flat_map(sides).collect();
-            assert!(all.iter().all(|(a, b)| all.contains(&(*b, *a))));
+            assert!(is_closed(&faces));
         }
     }
 }

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use paramaxis_core::{
     Boundary, BuiltIn, Category, Document, EdgeLine, ElementId, Error, Facing, Line2, Point2,
-    RegionShape, Result, RoofProfile, Side, SlopeArrow, Surface, TopConstraint, Value,
+    RegionShape, Result, RoofProfile, Side, SlopeArrow, Surface, Through, TopConstraint, Value,
 };
 
 use crate::elevation::Plane;
@@ -49,6 +49,8 @@ pub struct SketchSettings {
     /// How far up a shaft goes: to a level, or else by a height.
     pub to_level: Option<ElementId>,
     pub height: f64,
+    /// What an opening goes through, if it is only one thing.
+    pub through: Option<Through>,
     /// Number of sides of a polygon.
     pub sides: u32,
     /// Of the corners that Fillet makes, and of those drawn if they are rounded.
@@ -71,6 +73,7 @@ impl SketchSettings {
             overhang: if roof { 300.0 } else { 0.0 },
             to_level: None,
             height: 6000.0,
+            through: None,
             sides: 6,
             radius: 500.0,
             rounds: false,
@@ -195,6 +198,7 @@ impl Sketch {
             if let TopConstraint::Level { level, .. } = doc.wall_top(id)? {
                 settings.to_level = Some(level);
             }
+            settings.through = doc.opening_through(id);
         } else {
             settings.offset = doc.slab_offset(id)?;
         }
@@ -1158,6 +1162,19 @@ impl Sketch {
                 vec![]
             },
         };
+        if let Some(through) = self.settings.through {
+            let Some(id) = self.editing else {
+                return doc.transact("Opening", |t| t.create_opening_through(through, boundary));
+            };
+            doc.transact("Edit Boundary", |t| {
+                // Straight down for now, as the old outline may not do for the new way.
+                t.set_parameter(id, BuiltIn::SquareToSlope, Value::YesNo(false))?;
+                t.set_shaft_boundary(id, boundary)?;
+                let is_square = Value::YesNo(through.is_square);
+                t.set_parameter(id, BuiltIn::SquareToSlope, is_square)
+            })?;
+            return Ok(id);
+        }
         if self.category == Category::Shafts {
             let top = self.settings.top();
             let Some(id) = self.editing else {

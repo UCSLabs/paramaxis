@@ -18,11 +18,37 @@ pub struct RoofFace {
     pub edge: Line2,
     /// Height above the eaves at that edge.
     pub base: f64,
+    /// How far each corner of its top leans from the one under it, from 0 for
+    /// upright to 1 for square to the slope. Empty if all are upright.
+    pub leans: Vec<f64>,
 }
 
 impl RoofFace {
     pub(crate) fn outline(&self) -> Loop {
         self.corners.iter().map(|(p, _)| *p).collect()
+    }
+
+    /// How far a line square to the slope goes in plan on its way up through a
+    /// thickness that is measured upright.
+    pub(crate) fn lean(&self, thickness: f64) -> (f64, f64) {
+        let (dx, dy) = self.edge.direction_at(0.0);
+        let by = -self.pitch / (1.0 + self.pitch * self.pitch) * thickness;
+        (-dy * by, dx * by)
+    }
+
+    /// Its corners as they are some way up through it, with heights that leave
+    /// that out.
+    pub fn corners_up(&self, rise: f64) -> Vec<(Point2, f64)> {
+        if self.leans.is_empty() {
+            return self.corners.clone();
+        }
+        let (x, y) = self.lean(rise);
+        let corners = self.corners.iter().zip(&self.leans);
+        let corners = corners.map(|((p, _), share)| {
+            let p = Point2::new(p.x + x * share, p.y + y * share);
+            (p, self.height_at(p))
+        });
+        corners.collect()
     }
 
     /// Whether a point in plan is under the face.
@@ -511,6 +537,7 @@ pub(crate) fn roof_faces(loops: &[Loop], slopes: &[Vec<Option<f64>>]) -> Result<
             return too_complicated();
         };
         faces.push(RoofFace {
+            leans: vec![],
             edge: Line2::new(corners[0].0, corners[1].0),
             corners,
             pitch: 1.0 / edge.speed,
