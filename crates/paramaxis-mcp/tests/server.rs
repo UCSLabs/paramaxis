@@ -300,6 +300,23 @@ fn materials_are_given_a_look() {
     assert_eq!(cedar.len(), 1);
     assert_eq!(cedar[0]["surface"], "Boards");
     assert_eq!(cedar[0]["colour"], json!([170, 110, 70]));
+
+    let grid = |name: &str, spacing: f64| {
+        json!([
+            {"op": "set_pattern", "name": name, "angle": 0, "spacing": spacing, "across": 300, "real": true},
+            {"op": "set_material", "name": "Cedar", "hatch": "tiles 300"},
+        ])
+    };
+    assert!(edit(&mut server, grid("Tiles 300", 0.0)).is_err());
+    assert!(edit(&mut server, grid("Diagonal", 300.0)).is_err());
+    for spacing in [200.0, 300.0] {
+        edit(&mut server, grid("Tiles 300", spacing)).unwrap();
+    }
+    let overview = call(&mut server, "overview", json!({})).unwrap();
+    assert_eq!(overview["patterns"].as_array().unwrap().len(), 1);
+    let all = overview["materials"].as_array().unwrap().iter();
+    let hatched = all.filter(|m| m["hatch"] == "Tiles 300").count();
+    assert_eq!(hatched, 1);
 }
 
 #[test]

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use paramaxis_core::{
     Boundary, BuildingModel, BuiltIn, Category, Color, ConnectionKind, DataType, ElementId, Error,
     Hatch, Layer, LayerFunction, Line2, Load, LoadDirection, LoadKind, Loop, OpeningPlacement,
-    ParameterGroup, Point2, RunKind, StructuralType, Texture, TopConstraint, Transaction,
+    ParameterGroup, Pattern, Point2, RunKind, StructuralType, Texture, TopConstraint, Transaction,
     Transform, Value, WallExtent, WallPlacement, WallStructure, starter,
 };
 use serde_json::{Map, Value as Json, json};
@@ -622,8 +622,8 @@ const OPERATIONS: &[Operation] = &[
                 "hatch",
                 Text,
                 "What drawings fill it with where they cut it: None, Diagonal, Double diagonal, \
-                 Crosshatch, Close diagonal, Broken diagonal, Grain, Diamonds, Dots or Specks. \
-                 What is usual for the surface if not given.",
+                 Crosshatch, Close diagonal, Broken diagonal, Grain, Diamonds, Dots, Specks \
+                 or one of the project's own patterns. What is usual for the surface if not given.",
             ),
             (
                 "colour",
@@ -632,6 +632,28 @@ const OPERATIONS: &[Operation] = &[
             ),
             ("description", Text, ""),
             ("manufacturer", Text, ""),
+        ],
+    },
+    Operation {
+        name: "set_pattern",
+        about: "Makes a pattern of parallel lines, or a grid of them, for set_material to hatch \
+                things with. Changes the one of that name if the project has it.",
+        required: &[
+            ("name", Text, ""),
+            ("angle", Number, "Anticlockwise from the right, in degrees."),
+            ("spacing", Number, "Between lines, in millimetres."),
+        ],
+        optional: &[
+            (
+                "across",
+                Number,
+                "Between lines at right angles to those, if there are any.",
+            ),
+            (
+                "real",
+                Flag,
+                "True if the spacing is of real things, such as tiles, and not on paper.",
+            ),
         ],
     },
     Operation {
@@ -1438,7 +1460,7 @@ fn run(
                 new.coat.set_texture(found);
             }
             if let Some(name) = a.optional("hatch")? {
-                let found = Hatch::named(name);
+                let found = t.hatch_named(name);
                 new.coat.hatch =
                     found.ok_or_else(|| format!("there is no hatch called {name:?}"))?;
             }
@@ -1463,6 +1485,19 @@ fn run(
             }
             t.set_material(id, new)?;
             Ok(vec![id])
+        }
+        "set_pattern" => {
+            let name = a.text("name")?;
+            let across = a.get("across").map(|_| a.number("across")).transpose()?;
+            let mut new = Pattern::plain(name, a.number("angle")?, a.number("spacing")?, across);
+            new.is_real = a.flag("real")?;
+            match t.hatch_named(name) {
+                Some(Hatch::Own(id)) => {
+                    t.set_pattern(id, new)?;
+                    Ok(vec![id])
+                }
+                _ => one(t.add_pattern(new)?),
+            }
         }
         "create_phase" => {
             let after = match a.get("after") {

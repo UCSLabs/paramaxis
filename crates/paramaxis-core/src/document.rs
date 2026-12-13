@@ -749,6 +749,7 @@ impl Document {
             Record::Family(f) => Ok(&f.name),
             Record::Type(t) => Ok(&t.name),
             Record::Material(material) => Ok(&material.name),
+            Record::Pattern(pattern) => Ok(&pattern.name),
             Record::Parameter(p) => Ok(&p.def.name),
             Record::Global(g) => Ok(&g.name),
             Record::Schedule(s) => Ok(&s.name),
@@ -2325,6 +2326,11 @@ impl Document {
                 let column = rule.column;
                 !matches!(column, crate::Column::Parameter(ParameterId::User(id)) if deleted.contains(&id))
             }),
+            Record::Material(m) => {
+                if matches!(m.coat.hatch, crate::Hatch::Own(id) if deleted.contains(&id)) {
+                    m.coat.hatch = crate::Hatch::None;
+                }
+            }
             Record::Upright(u) => u.elements.retain(|id| !deleted.contains(id)),
             Record::Group(g) => g.members.retain(|id| !deleted.contains(id)),
             Record::Assembly(a) => a.members.retain(|id| !deleted.contains(id)),
@@ -2332,7 +2338,7 @@ impl Document {
             Record::Combination(c) => c.factors.retain(|(id, _)| !deleted.contains(id)),
             Record::Style(_)
             | Record::Family(_)
-            | Record::Material(_)
+            | Record::Pattern(_)
             | Record::AreaScheme(_)
             | Record::Phase(_)
             | Record::OptionSet(_)

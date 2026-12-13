@@ -11,7 +11,8 @@ use iced::{
 use paramaxis_core::{
     Annotation, BuildingModel, CLOUD_SLICE, Category, ComponentShape, Design, DetailLevel,
     DimensionShape, Document, Drawn, ElementId, Enclosure, Hatch, ImportedPath, ImportedText,
-    Line2, PlacedDrawing, Point2, RoomShape, RoomSpace, ViewKind, VisualStyle, WallShape,
+    Line2, Patterns, PlacedDrawing, Point2, RoomShape, RoomSpace, Sizes, ViewKind, VisualStyle,
+    WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, HoleTool, LayerShape, LineKind, LineTool, ModifyTool, OpeningTool,
@@ -192,6 +193,7 @@ pub struct Plan {
     pub layers: Vec<(ElementId, Line2)>,
     /// The same layers as shapes, where a material says how they look.
     pub layer_shapes: Vec<LayerShape>,
+    patterns: Patterns,
     pub slabs: Vec<PlanSlab>,
     pub lines: Vec<PlanLine>,
     drawings: Vec<PlacedDrawing>,
@@ -254,6 +256,7 @@ impl Plan {
             walls: vec![],
             layers: vec![],
             layer_shapes: vec![],
+            patterns: Patterns::default(),
             slabs: vec![],
             lines: vec![],
             drawings: vec![],
@@ -474,6 +477,7 @@ impl Plan {
         self.drawing.clear();
         self.layers.clear();
         self.layer_shapes.clear();
+        self.patterns = doc.patterns();
         if self.kind.is_ceiling() {
             let mut walls =
                 walls_on(doc, model.walls(), level, cut.unwrap_or(CEILING_CUT)).unwrap_or_default();
@@ -770,7 +774,7 @@ impl Plan {
             if self.style.is_colored() {
                 d.fill(outlines.clone(), cut_color(layer.coat, false));
             }
-            d.hatch(&outlines, layer.coat.hatch);
+            d.hatch(&outlines, layer.coat.hatch, &self.patterns, scale);
         }
         for (id, layer) in &self.layers {
             d.line(line(*layer), THIN, self.ink(*id, INK));
@@ -2256,22 +2260,24 @@ fn draw_imported(frame: &mut Frame, placed: &PlacedDrawing, view: Transform, own
 }
 
 /// Fills shapes with patterns, where those are not too small to be made out.
-/// `paper` is how many millimetres each one on paper stands for.
+/// `scale` is how many millimetres each one on paper stands for.
 pub fn draw_hatches(
     frame: &mut Frame,
     shapes: impl Iterator<Item = (Vec<Vec<Point2>>, Hatch)>,
+    patterns: &Patterns,
     view: Transform,
-    paper: f64,
+    scale: f64,
 ) {
     let size = frame.size();
+    let sizes = Sizes::model(scale);
     let path = Path::new(|path| {
         for (outlines, hatch) in shapes {
-            if hatch.closest() * paper / view.scale < 2.5 {
+            if patterns.closest(hatch, sizes) / view.scale < 2.5 {
                 continue;
             }
-            let outlines = outlines.iter().filter(|o| has_room(o, paper));
+            let outlines = outlines.iter().filter(|o| has_room(o, scale));
             let outlines: Vec<_> = outlines.map(|o| &o[..]).collect();
-            for [a, b] in hatch.lines(&outlines, paper) {
+            for [a, b] in patterns.lines(hatch, &outlines, sizes) {
                 path.move_to(view.to_screen(a, size));
                 path.line_to(view.to_screen(b, size));
             }
@@ -2353,7 +2359,7 @@ fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
         }
     }
     let hatched = layers.iter().map(|l| (l.outlines.clone(), l.coat.hatch));
-    draw_hatches(frame, hatched, view, f64::from(plan.scale));
+    draw_hatches(frame, hatched, &plan.patterns, view, f64::from(plan.scale));
     for (id, line) in &plan.layers {
         let points = [line.start, line.end].map(|p| view.to_screen(p, size));
         if visible(&points) {

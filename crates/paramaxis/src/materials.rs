@@ -6,11 +6,13 @@ use std::fmt;
 use iced::widget::{
     button, canvas, column, container, pick_list, row, rule, scrollable, space, text, text_input,
 };
-use iced::{Center, Color, Element, Fill, Point, Rectangle, Renderer, Theme, mouse};
-use paramaxis_core::{Coat, Color as Tint, Document, ElementId, Hatch, Material, Point2, Texture};
+use iced::{Center, Color, Element, Fill, Theme};
+use paramaxis_core::{Coat, Color as Tint, Document, ElementId, Hatch, Material, Texture};
 
 use crate::app::App;
 use crate::dialog::{action, main, title};
+use crate::patterns::Sample;
+use crate::review::Page;
 
 const TEXT_SIZE: f32 = 12.0;
 
@@ -59,6 +61,8 @@ pub enum Message {
     Tint(Tint),
     Texture(Texture),
     Hatch(Hatch),
+    /// Opens the project's own patterns.
+    Patterns,
     Enter,
     New,
     Duplicate,
@@ -70,12 +74,13 @@ pub enum Message {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Named(Texture);
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Pattern(Hatch);
+/// A pattern and its name.
+#[derive(Debug, Clone, PartialEq)]
+struct Filling(Hatch, String);
 
-impl fmt::Display for Pattern {
+impl fmt::Display for Filling {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0.name())
+        f.write_str(&self.1)
     }
 }
 
@@ -219,6 +224,18 @@ impl App {
             }
             Message::Texture(texture) => self.change_coat(|coat| coat.set_texture(texture)),
             Message::Hatch(hatch) => self.change_coat(|coat| coat.hatch = hatch),
+            Message::Patterns => {
+                if self.keep_material() {
+                    let id = self.review.materials.chosen;
+                    let material = id.and_then(|id| self.doc.material(id).ok());
+                    let own = material.and_then(|m| match m.coat.hatch {
+                        Hatch::Own(id) => Some(id),
+                        _ => None,
+                    });
+                    self.open_patterns(own, Some(Page::Materials));
+                    self.review.page = Some(Page::Patterns);
+                }
+            }
             Message::New => self.add_material(None),
             Message::Duplicate => {
                 let chosen = self.review.materials.chosen;
@@ -280,35 +297,6 @@ fn patch<'a>(tint: Tint, size: f32) -> Element<'a, Message> {
             ..container::Style::default()
         })
         .into()
-}
-
-/// Shows a pattern at its size on paper, or near enough.
-struct Sample(Coat);
-
-impl<Message> canvas::Program<Message> for Sample {
-    type State = ();
-
-    fn draw(
-        &self,
-        _: &(),
-        renderer: &Renderer,
-        theme: &Theme,
-        bounds: Rectangle,
-        _: mouse::Cursor,
-    ) -> Vec<canvas::Geometry> {
-        let mut frame = canvas::Frame::new(renderer, bounds.size());
-        let (w, h) = (f64::from(bounds.width), f64::from(bounds.height));
-        let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)];
-        let outline = corners.map(|(x, y)| Point2::new(x, y));
-        let ink = theme.palette().text;
-        let line = |width| canvas::Stroke::default().with_color(ink).with_width(width);
-        let at = |p: Point2| Point::new(p.x as f32, (h - p.y) as f32);
-        for [a, b] in self.0.hatch.lines(&[&outline], 4.0) {
-            frame.stroke(&canvas::Path::line(at(a), at(b)), line(0.6));
-        }
-        frame.stroke_rectangle(Point::ORIGIN, bounds.size(), line(1.0));
-        vec![frame.into_geometry()]
-    }
 }
 
 pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
@@ -385,6 +373,13 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
                     .on_press(Message::Tint(tint))
                     .into()
             });
+            let hatch = material.coat.hatch;
+            let all = doc.hatches().into_iter();
+            let fillings: Vec<_> = all.map(|(h, name)| Filling(h, name)).collect();
+            let sample = Sample {
+                patterns: doc.patterns(),
+                hatch,
+            };
             let uses = doc.uses_of_material(id);
             let used: Element<_> = match uses.is_empty() {
                 true => text("No type of wall, floor, ceiling or roof has it yet.")
@@ -420,15 +415,16 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
                 row![
                     faint("Where cut"),
                     pick_list(
-                        Hatch::ALL.map(Pattern),
-                        Some(Pattern(material.coat.hatch)),
+                        fillings,
+                        Some(Filling(hatch, doc.hatch_name(hatch).into())),
                         |h| Message::Hatch(h.0)
                     )
                     .text_size(TEXT_SIZE)
                     .padding([4, 8])
                     .width(170),
-                    container(canvas(Sample(material.coat)).width(96).height(26))
-                        .padding(iced::Padding::ZERO.left(10)),
+                    container(canvas(sample).width(80).height(26))
+                        .padding(iced::Padding::ZERO.left(10).right(10)),
+                    action("Patterns…", Some(Message::Patterns)),
                 ]
                 .align_y(Center),
                 row![

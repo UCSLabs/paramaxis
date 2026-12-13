@@ -348,6 +348,7 @@ impl Transaction<'_> {
         if self.material(id)?.name != material.name {
             self.rename(id, &material.name)?;
         }
+        self.check_hatch(material.coat.hatch)?;
         let name = self.material(id)?.name.clone();
         self.write(id, Some(Record::Material(Material { name, ..material })));
         Ok(())

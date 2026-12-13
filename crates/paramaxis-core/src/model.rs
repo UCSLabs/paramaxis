@@ -463,6 +463,7 @@ pub(crate) enum Record {
     Parameter(UserParameter),
     Global(GlobalParameter),
     Material(crate::Material),
+    Pattern(crate::Pattern),
     Style(Style),
     Schedule(crate::Schedule),
     View(View),

@@ -94,6 +94,7 @@ pub struct Elevation {
     faces: Vec<CutFace>,
     /// What those are made of, if it is detailed enough to show that.
     layers: CutLayers,
+    patterns: paramaxis_core::Patterns,
     levels: Vec<Datum>,
     grids: Vec<Datum>,
     planes: Vec<Datum>,
@@ -135,6 +136,7 @@ impl Elevation {
             extent: None,
             faces: vec![],
             layers: CutLayers::default(),
+            patterns: Default::default(),
             levels: vec![],
             grids: vec![],
             planes: vec![],
@@ -196,6 +198,7 @@ impl Elevation {
                 self.faces = cut_faces(model, &self.plane, self.sight());
             }
         }
+        self.patterns = doc.patterns();
         self.layers = match self.detail >= DetailLevel::Medium && !self.faces.is_empty() {
             true => cut_layers(model, &self.plane),
             false => CutLayers::default(),
@@ -582,12 +585,12 @@ impl canvas::Program<Message> for Overlay<'_> {
             }
         }
         // Sections have no scale until they are on a sheet.
-        const PAPER: f64 = 50.0;
+        const SCALE: f64 = 50.0;
         let hatched = layers.faces.iter().filter_map(|(face, coat)| {
             let corners = face.outline.iter().map(|(x, z)| Point2::new(*x, *z));
             Some((vec![corners.collect()], coat.as_ref()?.hatch))
         });
-        plan::draw_hatches(&mut frame, hatched, view, PAPER);
+        plan::draw_hatches(&mut frame, hatched, &self.elevation.patterns, view, SCALE);
         for (_, [a, b]) in &layers.joints {
             let line = Path::line(screen(a.0, a.1), screen(b.0, b.1));
             frame.stroke(&line, stroke(INK, 1.0));

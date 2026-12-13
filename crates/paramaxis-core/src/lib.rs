@@ -89,7 +89,7 @@ pub use file::FORMAT_VERSION;
 pub use flows::{Branches, PanelRow, Section, Terminal};
 pub use geometry::{Line2, Point2};
 pub use group::{Assembly, Group};
-pub use hatch::Hatch;
+pub use hatch::{Family as LineFamily, Hatch, Pattern, Patterns, Sizes, read_patterns};
 pub use import::{ImportedDrawing, ImportedPath, ImportedText, PlacedDrawing};
 pub use joins::{BuildingModel, RoomShape, RoomSpace, TopSlope, WallOpening, WallPiece, WallShape};
 pub use link::{Drift, Linked, Monitor};

@@ -50,6 +50,8 @@ pub enum Page {
     /// How large the section box is.
     BoxSize,
     Materials,
+    /// The project's own patterns.
+    Patterns,
     /// How much plans show at each scale.
     Detail,
 }
@@ -89,6 +91,7 @@ pub struct Review {
     pub text: crate::model_text::Draft,
     pub box_size: crate::box_size::Draft,
     pub materials: crate::materials::Draft,
+    pub patterns: crate::patterns::Draft,
     pub detail: crate::detail_levels::Draft,
 }
 
@@ -99,6 +102,7 @@ pub enum Message {
     WorkPlane(crate::work_plane::Message),
     Sun(crate::sun::Message),
     Materials(crate::materials::Message),
+    Patterns(crate::patterns::Message),
     Detail(crate::detail_levels::Message),
     ModelText(crate::model_text::Message),
     BoxSize(crate::box_size::Message),
@@ -1043,6 +1047,7 @@ impl Review {
             text: Default::default(),
             box_size: Default::default(),
             materials: Default::default(),
+            patterns: Default::default(),
             detail: Default::default(),
             plane: Default::default(),
         }
@@ -1070,6 +1075,7 @@ impl Review {
             Page::WorkPlane => crate::work_plane::view(doc, &self.plane).map(Message::WorkPlane),
             Page::Sun => crate::sun::view(doc, &self.sun).map(Message::Sun),
             Page::Materials => crate::materials::view(doc, &self.materials).map(Message::Materials),
+            Page::Patterns => crate::patterns::view(doc, &self.patterns).map(Message::Patterns),
             Page::Detail => crate::detail_levels::view(&self.detail).map(Message::Detail),
             Page::ModelText => crate::model_text::view(doc, &self.text).map(Message::ModelText),
             Page::BoxSize => crate::box_size::view(&self.box_size).map(Message::BoxSize),
@@ -1080,6 +1086,7 @@ impl Review {
             Page::WorkPlane => (560.0, 290.0),
             Page::Sun => (600.0, 410.0),
             Page::Materials => (760.0, 560.0),
+            Page::Patterns => (700.0, 500.0),
             Page::Detail => (560.0, 380.0),
             Page::ModelText => (600.0, 400.0),
             Page::BoxSize => (460.0, 300.0),

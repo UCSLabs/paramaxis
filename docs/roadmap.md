@@ -96,6 +96,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 85. Typed sizes and turning for section boxes (9.14)
 86. Layers of walls, floors, ceilings and roofs where sections and section boxes cut them (9.14, 13.1)
 87. Hatching for materials that plans and sections cut (13.1, 15.39)
+88. Patterns of a project's own, made by angle and spacing or loaded from PAT files, on paper or of real things (15.39)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -125,9 +126,10 @@ Cloud features are excluded, as in the spec (21).
   with no pictures of one's own, relief or lamps. Its sky does not change with the sun, and things
   are not reflected in each other. Both ends and the top of a wall look like its outside, as does
   the inside of one that leans. Doors, windows, families, structure and stairs have fixed looks
-  rather than materials, though glass is seen through. Materials are hatched with one of ten patterns of fixed sizes: none can be
-  made or read from a file, they do not turn with what they fill, surfaces that are not cut have none, and neither
-  do section boxes or land. Materials have no physical or thermal properties. IFC files take their names and not how they look.
+  rather than materials, though glass is seen through. Patterns do not turn with what they
+  fill, surfaces that are not cut have none, and neither do section boxes or land. Filled regions
+  do not use them, and they cannot be saved to a file. Patterns of real things start from the
+  origin of the project, and cannot be lined up with a wall. Materials have no physical or thermal properties. IFC files take their names and not how they look.
 - One sun lights every view, at one moment: there are no studies over a day or year, and no saved
   sets of settings. Shadows on a plan come only
   from what it shows and only as far up as it is cut, so roofs cast none, and ceiling plans have none. Glass lets all light through. Shadows are drawn from one

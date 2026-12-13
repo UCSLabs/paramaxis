@@ -807,6 +807,7 @@ impl App {
                         | review::Message::WorkPlane(crate::work_plane::Message::Help)
                         | review::Message::Sun(crate::sun::Message::Help)
                         | review::Message::Materials(crate::materials::Message::Help)
+                        | review::Message::Patterns(crate::patterns::Message::Help)
                         | review::Message::Detail(crate::detail_levels::Message::Help)
                         | review::Message::ModelText(crate::model_text::Message::Help)
                         | review::Message::BoxSize(crate::box_size::Message::Help)
@@ -4939,7 +4940,10 @@ impl App {
                     P::new(
                         "Settings",
                         vec![open(i::MATERIALS, "Materials…", review::Page::Materials)],
-                        vec![open(i::LAYERS, "Detail levels…", review::Page::Detail)],
+                        vec![
+                            open(i::PATTERNS, "Patterns…", review::Page::Patterns),
+                            open(i::LAYERS, "Detail levels…", review::Page::Detail),
+                        ],
                     ),
                     P::new(
                         "Phasing",
@@ -8635,6 +8639,7 @@ mod tests {
             P::ModelText,
             P::BoxSize,
             P::Materials,
+            P::Patterns,
             P::Detail,
         ];
         for page in pages {
@@ -10258,6 +10263,45 @@ mod tests {
         assert_eq!((hatch(&ui), lines(&ui)), (Hatch::None, 0));
         send(&mut ui, M::Texture(Texture::Brick));
         assert_eq!(hatch(&ui), Hatch::None);
+
+        // One of the project's own, from this dialog and back to it.
+        ui.act(|s| drop(s.click("Patterns…").unwrap()));
+        ui.act(|s| drop(s.click("New").unwrap()));
+        ui.enter("Pattern Name", "Tiles");
+        ui.enter("Pattern Spacing", "nothing");
+        assert!(ui.0.review.patterns.problem().contains("3 mm"));
+        ui.enter("Pattern Spacing", "150 mm");
+        ui.enter("Pattern Across", "150 mm");
+        let own = ui.0.doc.hatch_named("Tiles").unwrap();
+        let Hatch::Own(id) = own else { panic!() };
+        use crate::patterns::Message as P;
+        let load = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Patterns(m)));
+        };
+        load(&mut ui, P::Real(true));
+        let tiles = ui.0.doc.pattern(id).unwrap();
+        assert_eq!(tiles.basics(), Some((45.0, 150.0, Some(150.0))));
+        assert!(tiles.is_real);
+        let file = "*Dots, a file\n0,0,0,0,2,0,-2\n*Broken\n0,0,0,0,0\n";
+        load(&mut ui, P::Loaded(Ok(Some(file.into()))));
+        let told = ui.0.review.patterns.problem().to_string();
+        assert!(
+            told.contains("1 loaded") && told.contains("1 left out"),
+            "{told}"
+        );
+        let dots = ui.0.doc.hatch_named("Dots 2").unwrap();
+        ui.enter("Pattern Enlarge", "25.4");
+        load(&mut ui, P::Loaded(Ok(Some("nonsense".into()))));
+        assert!(ui.0.review.patterns.problem().contains("line 1"));
+        ui.act(|s| drop(s.click("Done").unwrap()));
+        assert_eq!(ui.0.review.page, Some(review::Page::Materials));
+        send(&mut ui, M::Hatch(own));
+        assert!(lines(&ui) > 50);
+        let Hatch::Own(dots) = dots else { panic!() };
+        let loaded = &ui.0.doc.pattern(dots).unwrap().families[0];
+        assert!((loaded.spacing - 50.8).abs() < 1e-9);
+        ui.0.change("Delete", |t| t.delete(id));
+        assert_eq!((hatch(&ui), lines(&ui)), (Hatch::None, 0));
     }
 
     #[test]

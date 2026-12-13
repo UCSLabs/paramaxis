@@ -6,8 +6,8 @@ use std::sync::Arc;
 use glam::Vec3;
 use iced::Color;
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, Facing, Hatch, Line2, Placed, Point2,
-    ScheduleRow, Sheet, Side, Sight, Upright, Viewport, VisualStyle,
+    BuildingModel, Category, Document, ElementId, Facing, Hatch, Line2, Patterns, Placed, Point2,
+    ScheduleRow, Sheet, Side, Sight, Sizes, Upright, Viewport, VisualStyle,
 };
 use paramaxis_tools::{Plane, cut_faces, cut_layers, depths, extent};
 use paramaxis_view::{Camera, FlatView, Scene, Shot, Viewpoint};
@@ -20,6 +20,8 @@ use crate::schedule;
 pub const TEXT: f64 = 2.5;
 /// Widths of pens.
 pub const HAIR: f64 = 0.09;
+/// Lines nearer to each other than this print as one.
+const CLOSEST: f64 = 0.25;
 pub const THIN: f64 = 0.13;
 pub const MEDIUM: f64 = 0.25;
 pub const THICK: f64 = 0.5;
@@ -186,15 +188,20 @@ impl Drawing {
     }
 
     /// Fills loops with a pattern, unless they are too thin to show one.
-    pub fn hatch(&mut self, loops: &[Vec<Point2>], hatch: Hatch) {
+    pub fn hatch(&mut self, loops: &[Vec<Point2>], hatch: Hatch, patterns: &Patterns, scale: f64) {
+        let sizes = Sizes::paper(scale);
+        let spacing = patterns.closest(hatch, sizes);
+        // Real things can be too small to show at this scale.
+        if spacing < CLOSEST {
+            return;
+        }
         let loops: Vec<_> = loops
             .iter()
             .filter(|l| has_room(l, 1.0))
             .map(|l| &l[..])
             .collect();
-        let lines = hatch.lines(&loops, 1.0);
+        let lines = patterns.lines(hatch, &loops, sizes);
         if !lines.is_empty() {
-            let spacing = hatch.closest();
             self.push(Item::Hatch { lines, spacing });
         }
     }
@@ -601,6 +608,7 @@ fn elevation(
             drawing.fill(vec![outline], CUT_FILL);
         }
         if upright.detail_level() >= paramaxis_core::DetailLevel::Medium {
+            let patterns = doc.patterns();
             let layers = cut_layers(model, &plane);
             let within = |(x, z): (f64, f64)| paper(x.clamp(left, right), z);
             for (face, coat) in &layers.faces {
@@ -610,7 +618,7 @@ fn elevation(
                 }
                 if let Some(coat) = coat {
                     let outline = face.outline.iter().map(|q| within(*q)).collect();
-                    drawing.hatch(&[outline], coat.hatch);
+                    drawing.hatch(&[outline], coat.hatch, &patterns, scale);
                 }
             }
             for (_, [a, b]) in layers.joints {

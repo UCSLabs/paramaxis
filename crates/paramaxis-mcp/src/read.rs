@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, MemberCheck, ScheduleRow, Value, starter,
+    BuildingModel, Category, Document, ElementId, Hatch, MemberCheck, ScheduleRow, Value, starter,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -116,9 +116,13 @@ pub fn overview(project: &mut Project) -> Outcome {
                 "id": m.number(),
                 "name": doc.name(m).unwrap_or_default(),
                 "surface": coat.map(|c| c.texture.name()),
-                "hatch": coat.map(|c| c.hatch.name()),
+                "hatch": coat.map(|c| doc.hatch_name(c.hatch)),
                 "colour": coat.map(|c| [c.color.r, c.color.g, c.color.b]),
             })
+        }).collect::<Vec<_>>(),
+        "patterns": doc.hatches().into_iter().filter_map(|(hatch, name)| {
+            let Hatch::Own(id) = hatch else { return None };
+            Some(json!({"id": id.number(), "name": name}))
         }).collect::<Vec<_>>(),
         "library": starter::LIBRARY.iter().map(|e| e.name).collect::<Vec<_>>(),
         "can_undo": doc.undo_names().take(10).collect::<Vec<_>>(),

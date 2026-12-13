@@ -226,6 +226,7 @@ impl App {
             Message::WorkPlane(message) => self.update_work_plane(message),
             Message::Sun(message) => self.update_sun(message),
             Message::Materials(message) => self.update_materials(message),
+            Message::Patterns(message) => return self.update_patterns(message),
             Message::Detail(message) => self.update_detail_levels(message),
             Message::ModelText(message) => self.update_model_text(message),
             Message::BoxSize(message) => self.update_box_size(message),
@@ -463,6 +464,7 @@ impl App {
                 self.review.box_size = crate::box_size::Draft::new(around);
             }
             Page::Materials => self.open_materials(),
+            Page::Patterns => self.open_patterns(None, None),
             Page::WorkPlane => self.review.plane = crate::work_plane::Draft::new(self),
             Page::Browsing => {
                 self.review.browsing = crate::browsing::Draft::new(&self.doc, Shelf::Views);

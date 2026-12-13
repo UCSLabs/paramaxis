@@ -192,6 +192,7 @@ impl App {
                 Page::WorkPlane => "Work planes",
                 Page::Sun => "Sun and shadows",
                 Page::Materials => "Materials",
+                Page::Patterns => "Patterns",
                 Page::Detail => "Detail levels",
                 Page::ModelText => "Model text",
                 Page::BoxSize => "Section box",

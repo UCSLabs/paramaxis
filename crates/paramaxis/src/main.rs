@@ -24,6 +24,7 @@ mod manage;
 mod materials;
 mod menu;
 mod model_text;
+mod patterns;
 mod pdf;
 mod plan;
 mod plan_shadows;
