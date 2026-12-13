@@ -6,7 +6,9 @@ use std::sync::Arc;
 use glam::{Vec2, Vec3};
 use iced::widget::shader;
 use iced::{Rectangle, mouse};
-use paramaxis_core::{BuildingModel, Document, ElementId, Point2, SectionBox, Upright};
+use paramaxis_core::{
+    BuildingModel, Document, ElementId, Point2, SectionBox, SunSettings, Upright,
+};
 use paramaxis_view::{FlatView, Projection, Scene, Shot, Sunlight};
 
 use crate::plan::Plan;
@@ -32,12 +34,16 @@ impl Cast {
     /// there is one already.
     pub fn new(
         doc: &Document,
+        sun: &SunSettings,
         model: &BuildingModel,
         whole: Option<&Scene>,
         plan: &Plan,
     ) -> Option<Self> {
         let settings = doc.view_settings(plan.id()).ok()?;
         if !settings.shadows || plan.kind.is_ceiling() {
+            return None;
+        }
+        if doc.position_of(sun).altitude <= 0.0 {
             return None;
         }
         let level = doc.elevation(plan.level()).ok()?;
@@ -68,7 +74,7 @@ impl Cast {
             shadows: true,
             ..Upright::default()
         };
-        let sun = crate::sun::light_of(doc, &lit, Some(&scene))?;
+        let sun = crate::sun::light_of(doc, sun, &lit, Some(&scene))?;
         let near = |z: f64| (z - level).abs() <= GROUND;
         let sun = Sunlight {
             ground: sun.ground.filter(|_| doc.shadow_ground().is_some_and(near)),
@@ -86,6 +92,11 @@ impl Cast {
             sun,
             within,
         })
+    }
+
+    /// Has the sun shine from elsewhere, towards which this is.
+    pub fn face(&mut self, sun: Vec3) {
+        self.sun.direction = sun;
     }
 
     /// Straight down on a place, with so many millimetres from the middle to

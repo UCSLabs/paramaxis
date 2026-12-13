@@ -127,3 +127,76 @@ fn ground_is_at_a_level_that_is_there() {
     doc.transact("Sun", |t| t.set_sun(lowest)).unwrap();
     assert_eq!(doc.shadow_ground(), None);
 }
+
+#[test]
+fn studies_go_through_a_day_or_several() {
+    let mut doc = at(LONDON, 11, 30, 12 * 60, 0.0);
+    let with = |doc: &Document, study| SunSettings {
+        study: Some(study),
+        ..doc.sun()
+    };
+    let day = SunStudy {
+        from: 540,
+        to: 600,
+        step: StudyStep::Minutes(30),
+        ..SunStudy::default()
+    };
+    let times = |all: Vec<SunMoment>| all.iter().map(|m| m.minutes).collect::<Vec<_>>();
+    let dates = |all: Vec<SunMoment>| all.iter().map(|m| [m.month, m.day]).collect::<Vec<_>>();
+    assert_eq!(times(doc.study_of(&with(&doc, day))), [540, 570, 600]);
+    let light = SunStudy {
+        daylight: true,
+        ..day
+    };
+    let lit = doc.study_of(&with(&doc, light));
+    let up = |m: &SunMoment| doc.position_of(&doc.sun().on(*m)).altitude;
+    assert!(lit.len() > 14 && lit.iter().all(|m| up(m) >= 0.0));
+
+    // Over the end of a year, every day, every week and every month.
+    let until = |step| SunStudy {
+        until: Some([2, 28]),
+        step,
+        ..day
+    };
+    assert_eq!(doc.study_of(&with(&doc, until(day.step))).len(), 91 * 3);
+    let weeks = doc.study_of(&with(&doc, until(StudyStep::Days(7))));
+    assert_eq!(dates(weeks)[..2], [[11, 30], [12, 7]]);
+    let months = doc.study_of(&with(&doc, until(StudyStep::Months)));
+    assert_eq!(times(months.clone()), [540; 4]);
+    assert_eq!(dates(months), [[11, 30], [12, 30], [1, 30], [2, 28]]);
+
+    let wrong = |doc: &mut Document, sun| doc.transact("Sun", |t| t.set_sun(sun)).is_err();
+    let backwards = SunStudy { to: 100, ..day };
+    let long = SunStudy {
+        until: Some([11, 29]),
+        step: StudyStep::Minutes(5),
+        ..day
+    };
+    let still = SunStudy {
+        step: StudyStep::Minutes(0),
+        ..day
+    };
+    for study in [backwards, SunStudy { to: 1200, ..long }, still] {
+        let sun = with(&doc, study);
+        assert!(wrong(&mut doc, sun), "{study:?}");
+    }
+    let sun = SunSettings {
+        fixed: Some([0.0, 45.0]),
+        ..with(&doc, day)
+    };
+    assert!(wrong(&mut doc, sun));
+    // Nothing to see through a winter in the far north.
+    let mut north = at([80.0, 0.0, 0.0], 12, 1, 720, 0.0);
+    let sun = with(&north, light);
+    assert!(wrong(&mut north, sun));
+
+    let preset = |name: &str| SunPreset {
+        name: name.into(),
+        sun: with(&Document::new(), day),
+    };
+    let mut keep = |all| doc.transact("Keep", |t| t.set_sun_presets(all)).is_ok();
+    assert!(!keep(vec![preset("A"), preset("A")]) && !keep(vec![preset(" ")]));
+    assert!(keep(vec![preset("B"), preset("A")]));
+    let again = Document::from_file(&doc.to_file()).unwrap();
+    assert_eq!(again.sun_presets(), [preset("B"), preset("A")]);
+}

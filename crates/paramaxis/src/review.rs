@@ -1153,7 +1153,7 @@ impl Review {
         let (width, height) = match self.page? {
             Page::Bearings => (560.0, 230.0),
             Page::WorkPlane => (560.0, 290.0),
-            Page::Sun => (600.0, 410.0),
+            Page::Sun => (640.0, 500.0),
             Page::Materials => (760.0, 560.0),
             Page::Patterns => (700.0, 500.0),
             Page::Detail => (560.0, 380.0),

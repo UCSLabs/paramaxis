@@ -11,7 +11,7 @@ use iced::futures::channel::mpsc;
 use iced::widget::{column, container, row, scrollable, slider, text, text_input};
 use iced::{Center, Element, Task, Theme};
 use paramaxis_core::{ElementId, Line2, Orientation, Point2, Side, Stop, Walk};
-use paramaxis_view::{Camera, Lines, Projection, Scene, Shot};
+use paramaxis_view::{Camera, Lines, Projection, Scene, Shot, Sunlight};
 
 use crate::app::{App, Message as AppMessage};
 use crate::dock::Panel;
@@ -181,11 +181,14 @@ fn fresh_folder(within: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Where a picture is taken from, and in what light.
+pub type Place = (Projection, Option<Sunlight>);
+
 /// Saves a picture for each place in a new folder, saying how many there are
 /// so far. Stopped, it leaves those it has.
 pub fn save_all(
     shot: Shot,
-    from: Vec<Projection>,
+    from: Vec<Place>,
     (within, name): (&Path, &str),
     stop: &AtomicBool,
     mut tell: impl FnMut(u32),
@@ -421,13 +424,7 @@ impl App {
                     return Task::none();
                 }
                 self.walking.pause();
-                let dialog = rfd::AsyncFileDialog::new()
-                    .set_title("Where to put a folder of pictures")
-                    .pick_folder();
-                return Task::perform(dialog, |folder| {
-                    let path = folder.map(|f| f.path().to_path_buf());
-                    AppMessage::Walk(Message::Chosen(path))
-                });
+                return Self::ask_folder(|path| AppMessage::Walk(Message::Chosen(path)));
             }
             Message::Chosen(Some(within)) if self.walking.saving.is_none() => {
                 return self.save_walk(id, &walk, within);
@@ -438,7 +435,7 @@ impl App {
     }
 
     /// The 3D view as it is now, but for what is selected.
-    fn shot(&self) -> Shot {
+    pub fn shot(&self) -> Shot {
         Shot {
             scene: self.view.scene.clone(),
             view: Projection::Perspective(self.view.camera),
@@ -453,10 +450,11 @@ impl App {
     }
 
     /// Every picture of a walkthrough, in order.
-    pub fn film_of(&self, walk: &Walk) -> (Shot, Vec<Projection>) {
+    pub fn film_of(&self, walk: &Walk) -> (Shot, Vec<Place>) {
         let places = (0..walk.frames).map(|i| {
             let there = walk.at(f64::from(i)).orientation();
-            Projection::Perspective(camera_at(&self.view.scene, &there))
+            let view = Projection::Perspective(camera_at(&self.view.scene, &there));
+            (view, self.view.sun)
         });
         (self.shot(), places.collect())
     }
@@ -491,6 +489,16 @@ impl App {
             let pixels = pixels.ok_or("there is no graphics processor to draw it".to_string());
             let saved = pixels.and_then(|pixels| write(&path, shot.size, &pixels));
             AppMessage::Exported(saved.map(|()| Some(path)))
+        })
+    }
+
+    /// Asks where to put a folder of pictures.
+    pub fn ask_folder(then: fn(Option<PathBuf>) -> AppMessage) -> Task<AppMessage> {
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("Where to put a folder of pictures")
+            .pick_folder();
+        Task::perform(dialog, move |folder| {
+            then(folder.map(|f| f.path().to_path_buf()))
         })
     }
 

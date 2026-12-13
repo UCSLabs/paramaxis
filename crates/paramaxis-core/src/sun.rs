@@ -33,6 +33,75 @@ pub struct SunSettings {
     pub fixed: Option<[f64; 2]>,
     #[serde(default)]
     pub ground: GroundPlane,
+    /// Other times to go through one after another, from the same date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub study: Option<SunStudy>,
+}
+
+/// How far apart the pictures of a study are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StudyStep {
+    Minutes(u32),
+    /// So many days, at one time.
+    Days(u32),
+    /// On the same day of each month, or its last if it is shorter.
+    Months,
+}
+
+/// How shadows move over a day, or several.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SunStudy {
+    /// Month and day of the last of several days, which may be in the next year.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<[u32; 2]>,
+    /// When each day starts and ends, in minutes since midnight. Steps of whole
+    /// days are all at the first.
+    pub from: u32,
+    pub to: u32,
+    /// From sunrise to sunset instead.
+    #[serde(default, skip_serializing_if = "crate::upright::is_off")]
+    pub daylight: bool,
+    pub step: StudyStep,
+}
+
+impl Default for SunStudy {
+    fn default() -> Self {
+        Self {
+            until: None,
+            from: 9 * 60,
+            to: 17 * 60,
+            daylight: false,
+            step: StudyStep::Minutes(15),
+        }
+    }
+}
+
+/// When a picture of a study is taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SunMoment {
+    pub month: u32,
+    pub day: u32,
+    pub minutes: u32,
+}
+
+/// Settings kept under a name, to go back to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SunPreset {
+    pub name: String,
+    pub sun: SunSettings,
+}
+
+/// What is wrong with a list of those, if anything.
+pub(crate) fn problem_of(presets: &[SunPreset]) -> Option<&'static str> {
+    let mut names: Vec<_> = presets.iter().map(|p| p.name.trim()).collect();
+    names.sort_unstable();
+    if names.first().is_some_and(|n| n.is_empty()) {
+        return Some("saved sun settings need a name");
+    }
+    if names.windows(2).any(|w| w[0] == w[1]) {
+        return Some("two saved sun settings have the same name");
+    }
+    presets.iter().find_map(|p| p.sun.problem())
 }
 
 impl Default for SunSettings {
@@ -45,6 +114,7 @@ impl Default for SunSettings {
             zone: 1.0,
             fixed: None,
             ground: GroundPlane::Lowest,
+            study: None,
         }
     }
 }
@@ -68,11 +138,79 @@ impl SunPosition {
 
 const DAYS: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
+fn is_date(month: u32, day: u32) -> bool {
+    let days = (month.checked_sub(1)).and_then(|m| DAYS.get(m as usize));
+    days.is_some_and(|days| (1..=*days).contains(&day))
+}
+
+/// Days since the year began.
+fn day_of_year(month: u32, day: u32) -> u32 {
+    DAYS[..month as usize - 1].iter().sum::<u32>() + day - 1
+}
+
+/// Month and day, so many days after the start of some year.
+fn date_of(days: u32) -> [u32; 2] {
+    let mut left = days % 365;
+    for (month, days) in (1..).zip(DAYS) {
+        if left < days {
+            return [month, left + 1];
+        }
+        left -= days;
+    }
+    [12, 31]
+}
+
+impl SunStudy {
+    fn problem(&self) -> Option<&'static str> {
+        if self.until.is_some_and(|[month, day]| !is_date(month, day)) {
+            return Some("there is no such last date");
+        }
+        if self.from > self.to || self.to >= 24 * 60 {
+            return Some("a study goes from one time to a later one of the same day");
+        }
+        match self.step {
+            StudyStep::Minutes(0) | StudyStep::Days(0) => Some("a study has to get on"),
+            _ => None,
+        }
+    }
+}
+
 impl SunSettings {
+    /// The same at another time.
+    pub fn on(&self, at: SunMoment) -> Self {
+        Self {
+            month: at.month,
+            day: at.day,
+            minutes: at.minutes,
+            study: None,
+            ..*self
+        }
+    }
+
+    /// Dates that its study goes through.
+    fn study_days(&self, study: &SunStudy) -> Vec<[u32; 2]> {
+        let first = day_of_year(self.month, self.day);
+        let last = study.until.map_or(first, |[m, d]| day_of_year(m, d));
+        let last = if last < first { last + 365 } else { last };
+        match study.step {
+            StudyStep::Minutes(_) => (first..=last).map(date_of).collect(),
+            StudyStep::Days(n) => (first..=last).step_by(n as usize).map(date_of).collect(),
+            StudyStep::Months => {
+                let months = (0..=12).map(|i| {
+                    let month = (self.month - 1 + i) % 12 + 1;
+                    let day = self.day.min(DAYS[month as usize - 1]);
+                    let year = (self.month - 1 + i) / 12;
+                    ([month, day], day_of_year(month, day) + 365 * year)
+                });
+                let months = months.filter(|(_, at)| *at <= last);
+                months.map(|(date, _)| date).collect()
+            }
+        }
+    }
+
     /// What is wrong with it, if anything.
     pub fn problem(&self) -> Option<&'static str> {
-        let days = (self.month.checked_sub(1)).and_then(|m| DAYS.get(m as usize));
-        if !days.is_some_and(|days| (1..=*days).contains(&self.day)) {
+        if !is_date(self.month, self.day) {
             return Some("there is no such date");
         }
         if self.minutes >= 24 * 60 {
@@ -86,14 +224,17 @@ impl SunSettings {
         {
             return Some("the sun is from 0° to 90° up, and at most 360° round");
         }
-        None
+        if self.fixed.is_some() && self.study.is_some() {
+            return Some("a sun that stays in one place has no study");
+        }
+        self.study.and_then(|s| s.problem())
     }
 
     /// Where the sun is at a time on the day, by the clock. From the usual short
     /// series, within a degree, and without refraction.
     fn at(&self, minutes: f64, [latitude, longitude, north]: [f64; 3]) -> SunPosition {
-        let before: u32 = DAYS[..self.month as usize - 1].iter().sum();
-        let days = f64::from(before + self.day - 1) + (minutes / 60.0 - self.zone - 12.0) / 24.0;
+        let days = f64::from(day_of_year(self.month, self.day))
+            + (minutes / 60.0 - self.zone - 12.0) / 24.0;
         let g = TAU * days / 365.0;
         // How far sundials are ahead of clocks, in minutes.
         let ahead = 229.18
@@ -131,7 +272,10 @@ impl Document {
     }
 
     pub fn sun_position(&self) -> SunPosition {
-        let sun = self.sun();
+        self.position_of(&self.sun())
+    }
+
+    pub fn position_of(&self, sun: &SunSettings) -> SunPosition {
         match sun.fixed {
             Some([azimuth, altitude]) => SunPosition { azimuth, altitude },
             None => sun.at(f64::from(sun.minutes), self.place()),
@@ -141,7 +285,11 @@ impl Document {
     /// Where the sun goes while it is up that day, every ten minutes. Empty
     /// where it does not rise.
     pub fn sun_path(&self) -> Vec<SunPosition> {
-        let (sun, place) = (self.sun(), self.place());
+        self.path_of(&self.sun())
+    }
+
+    pub fn path_of(&self, sun: &SunSettings) -> Vec<SunPosition> {
+        let place = self.place();
         let all = (0..=144).map(|i| sun.at(f64::from(i) * 10.0, place));
         all.filter(|p| p.altitude >= 0.0).collect()
     }
@@ -149,10 +297,50 @@ impl Document {
     /// When the sun rises and sets that day, in minutes since midnight. `None`
     /// where it does neither.
     pub fn daylight(&self) -> Option<[u32; 2]> {
-        let (sun, place) = (self.sun(), self.place());
+        self.daylight_of(&self.sun())
+    }
+
+    fn daylight_of(&self, sun: &SunSettings) -> Option<[u32; 2]> {
+        let place = self.place();
         let is_up = |m: u32| sun.at(f64::from(m), place).altitude >= 0.0;
         let changes = |to: bool| (1..1440).find(|m| is_up(*m) == to && is_up(m - 1) != to);
         Some([changes(true)?, changes(false)?])
+    }
+
+    /// When each picture of a study is taken. Empty without one, and where the
+    /// sun never comes up.
+    pub fn study_of(&self, sun: &SunSettings) -> Vec<SunMoment> {
+        let Some(study) = sun.study.filter(|_| sun.problem().is_none()) else {
+            return vec![];
+        };
+        let mut all = vec![];
+        for [month, day] in sun.study_days(&study) {
+            let at = |minutes| SunMoment {
+                month,
+                day,
+                minutes,
+            };
+            let StudyStep::Minutes(step) = study.step else {
+                all.push(at(study.from));
+                continue;
+            };
+            let [from, to] = if !study.daylight {
+                [study.from, study.to]
+            } else {
+                let noon = sun.on(at(12 * 60));
+                match self.daylight_of(&noon) {
+                    Some([rise, set]) if rise < set => [rise, set],
+                    _ if self.position_of(&noon).altitude > 0.0 => [0, 24 * 60 - 1],
+                    _ => continue,
+                }
+            };
+            all.extend((from..=to).step_by(step as usize).map(at));
+        }
+        all
+    }
+
+    pub fn sun_presets(&self) -> Vec<SunPreset> {
+        self.project().suns
     }
 
     fn has_land(&self) -> bool {
@@ -180,13 +368,30 @@ impl Document {
     }
 }
 
+/// Pictures in a study.
+const MOST: usize = 5000;
+
 impl Transaction<'_> {
     pub fn set_sun(&mut self, sun: SunSettings) -> Result<()> {
         if let Some(problem) = sun.problem() {
             return Err(Error::InvalidValue(problem.into()));
         }
+        if sun.study.is_some() {
+            let no = |why: &str| Err(Error::InvalidValue(why.into()));
+            match self.study_of(&sun).len() {
+                0 => return no("the sun is not up at any time in that study"),
+                n if n > MOST => return no("that study has over 5000 pictures: use longer steps"),
+                _ => {}
+            }
+        }
         let mut project = self.project();
         project.sun = Some(sun);
+        self.set_project(project)
+    }
+
+    pub fn set_sun_presets(&mut self, presets: Vec<SunPreset>) -> Result<()> {
+        let mut project = self.project();
+        project.suns = presets;
         self.set_project(project)
     }
 }

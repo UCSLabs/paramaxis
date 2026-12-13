@@ -132,6 +132,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 121. Callouts dragged, opened and deleted from their parent plan, and sections opened by a double click (9.11)
 122. Walkthroughs changed by dragging in plans (9.11)
 123. Underlays, and how light faded things are (15.43)
+124. Sun studies, and saved settings of the sun (15.44)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -164,8 +165,8 @@ Cloud features are excluded, as in the spec (21).
   rather than materials, though glass is seen through. Patterns do not turn with what they
   fill, surfaces that are not cut have none, and neither do section boxes. They cannot be saved to a file. Patterns of real things start from the
   origin of the project, and cannot be lined up with a wall. Materials have no physical or thermal properties. IFC files take their names and not how they look.
-- One sun lights every view, at one moment: there are no studies over a day or year, and no saved
-  sets of settings. Shadows on a plan come only
+- One sun lights every view, and a study plays in all of them at once. Its pictures are of 3D views only, ten to
+  the second, with no video. Leap days are left out. Shadows on a plan come only
   from what it shows and only as far up as it is cut, so roofs cast none, and ceiling plans have none. Glass lets all light through. Shadows are drawn from one
   map of the whole model, so they are coarser on large sites. Sun positions are good to about
   a degree, with no refraction, and summer time has to be typed as part of the hours from UTC.

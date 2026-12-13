@@ -130,7 +130,7 @@ pub use stair::{CurtainGrid, StairRules, risers_in};
 pub use steel::{Grade, SteelRules, SteelUse};
 pub use strength::{MemberCheck, MemberRules};
 pub use structure::{ConnectionKind, Justification, Profile, StructuralType, Stuff};
-pub use sun::{GroundPlane, SunPosition, SunSettings};
+pub use sun::{GroundPlane, StudyStep, SunMoment, SunPosition, SunPreset, SunSettings, SunStudy};
 pub use text::{ModelText, TextAlign, TextFinish, TextStyle, runs_backwards};
 pub use timber::{TimberGrade, TimberUse};
 pub use transaction::{OpeningPlacement, Transaction};

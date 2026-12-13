@@ -5,16 +5,16 @@ use std::fmt;
 use std::sync::Arc;
 
 use glam::Vec3;
-use iced::widget::{column, pick_list, radio, row, space, text, text_input};
+use iced::widget::{checkbox, column, pick_list, radio, row, space, text, text_input};
 use iced::{Center, Element, Fill};
 use paramaxis_core::{
-    Document, ElementId, GroundPlane, Orientation, Side, SunPosition, SunSettings, Upright,
-    VisualStyle,
+    Document, ElementId, GroundPlane, Orientation, Side, StudyStep, SunPosition, SunPreset,
+    SunSettings, SunStudy, Upright, VisualStyle,
 };
 use paramaxis_view::{Camera, Scene, Sunlight};
 
 use crate::app::App;
-use crate::dialog::{cancel, main, title};
+use crate::dialog::{action, cancel, main, title};
 use crate::dock::Panel;
 use crate::viewport::View;
 
@@ -35,6 +35,10 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
+pub fn month_name(month: u32) -> &'static str {
+    MONTHS[(month.clamp(1, 12) - 1) as usize]
+}
+
 /// What is typed, in the order of the boxes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
@@ -46,15 +50,54 @@ pub enum Field {
     Latitude,
     Longitude,
     North,
+    From,
+    To,
+    UntilDay,
 }
 
-const FIELDS: usize = 8;
+const FIELDS: usize = 11;
+
+/// What kind of sun it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    Still,
+    Day,
+    Days,
+    Fixed,
+}
+
+impl Mode {
+    /// How far apart the pictures of a study can be.
+    fn steps(self) -> Vec<Pick<StudyStep>> {
+        use StudyStep::{Days, Minutes, Months};
+        let all = [
+            (Minutes(5), "5 minutes"),
+            (Minutes(10), "10 minutes"),
+            (Minutes(15), "15 minutes"),
+            (Minutes(30), "30 minutes"),
+            (Minutes(60), "hour"),
+            (Days(1), "day"),
+            (Days(7), "week"),
+            (Months, "month"),
+        ];
+        let fits = |step: &StudyStep| self == Self::Days || matches!(step, Minutes(_));
+        let all = all.into_iter().filter(|(step, _)| fits(step));
+        all.map(|(step, name)| Pick(step, name.into())).collect()
+    }
+}
 
 /// The dialog, as far as it has been filled in.
 #[derive(Debug, Clone, Default)]
 pub struct Draft {
-    fixed: bool,
+    mode: Mode,
     month: u32,
+    until_month: u32,
+    daylight: bool,
+    step: Option<StudyStep>,
+    /// Saved settings that were chosen last, and the name to save some under.
+    preset: Option<usize>,
+    name: String,
     ground: GroundPlane,
     typed: [String; FIELDS],
     problem: Option<String>,
@@ -63,8 +106,16 @@ pub struct Draft {
 #[derive(Debug, Clone)]
 pub enum Message {
     Help,
-    Fixed(bool),
+    Mode(Mode),
     Month(u32),
+    UntilMonth(u32),
+    Daylight(bool),
+    Step(StudyStep),
+    Preset(usize),
+    Name(String),
+    SavePreset,
+    RenamePreset,
+    DeletePreset,
     Ground(GroundPlane),
     Typed(Field, String),
     Apply,
@@ -98,7 +149,7 @@ fn number(v: f64) -> String {
     ((v * 1000.0).round() / 1000.0).to_string()
 }
 
-fn clock(minutes: u32) -> String {
+pub fn clock(minutes: u32) -> String {
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
@@ -113,14 +164,39 @@ fn read_clock(typed: &str) -> Option<u32> {
 
 impl Draft {
     pub fn new(doc: &Document) -> Self {
-        let (sun, place) = (doc.sun(), doc.energy());
-        let position = doc.sun_position();
+        let mut draft = Self::of(doc, doc.sun());
+        let now = doc.sun();
+        let presets = doc.sun_presets();
+        draft.preset = presets.iter().position(|p| p.sun == now);
+        draft.name = draft
+            .preset
+            .map_or_else(String::new, |i| presets[i].name.clone());
+        draft
+    }
+
+    /// As it is for some other sun.
+    fn of(doc: &Document, sun: SunSettings) -> Self {
+        let place = doc.energy();
+        let position = doc.position_of(&sun);
+        let study = sun.study.unwrap_or_default();
+        // The first day, until something else is said.
+        let [until_month, until_day] = study.until.unwrap_or([sun.month, sun.day]);
         let [azimuth, altitude] = sun
             .fixed
             .unwrap_or([position.azimuth, position.altitude.max(0.0)]);
         Self {
-            fixed: sun.fixed.is_some(),
+            mode: match (sun.fixed, sun.study) {
+                (Some(_), _) => Mode::Fixed,
+                (None, None) => Mode::Still,
+                (None, Some(study)) if study.until.is_some() => Mode::Days,
+                (None, Some(_)) => Mode::Day,
+            },
             month: sun.month,
+            until_month,
+            daylight: study.daylight,
+            step: Some(study.step),
+            preset: None,
+            name: String::new(),
             ground: sun.ground,
             typed: [
                 sun.day.to_string(),
@@ -131,6 +207,9 @@ impl Draft {
                 number(place.latitude),
                 number(place.longitude),
                 number(place.north),
+                clock(study.from),
+                clock(study.to),
+                until_day.to_string(),
             ],
             problem: None,
         }
@@ -148,23 +227,48 @@ impl Draft {
         value.ok_or_else(|| format!("{typed:?} is no use as {name}"))
     }
 
+    fn time(&self, field: Field) -> Result<u32, String> {
+        let typed = &self.typed[field as usize];
+        read_clock(typed).ok_or_else(|| format!("{typed:?} is not a time, such as 14:30"))
+    }
+
+    fn day(&self, field: Field) -> Result<u32, String> {
+        let typed = self.typed[field as usize].trim();
+        typed.parse().map_err(|_| format!("{typed:?} is not a day"))
+    }
+
+    fn study(&self) -> Result<Option<SunStudy>, String> {
+        let until = match self.mode {
+            Mode::Still | Mode::Fixed => return Ok(None),
+            Mode::Day => None,
+            Mode::Days => Some([self.until_month, self.day(Field::UntilDay)?]),
+        };
+        let steps = self.mode.steps();
+        let step = self.step.filter(|s| steps.iter().any(|p| p.0 == *s));
+        Ok(Some(SunStudy {
+            until,
+            from: self.time(Field::From)?,
+            to: self.time(Field::To)?,
+            daylight: self.daylight,
+            step: step.unwrap_or(StudyStep::Minutes(15)),
+        }))
+    }
+
     fn settings(&self) -> Result<SunSettings, String> {
-        let time = &self.typed[Field::Time as usize];
-        let day = self.typed[Field::Day as usize].trim();
         let sun = SunSettings {
             month: self.month,
-            day: day.parse().map_err(|_| format!("{day:?} is not a day"))?,
-            minutes: read_clock(time)
-                .ok_or_else(|| format!("{time:?} is not a time, such as 14:30"))?,
+            day: self.day(Field::Day)?,
+            minutes: self.time(Field::Time)?,
             zone: self.read(Field::Zone, "hours ahead of UTC")?,
-            fixed: match self.fixed {
-                true => Some([
+            fixed: match self.mode {
+                Mode::Fixed => Some([
                     self.read(Field::Azimuth, "a direction")?,
                     self.read(Field::Altitude, "a height")?,
                 ]),
-                false => None,
+                _ => None,
             },
             ground: self.ground,
+            study: self.study()?,
         };
         match sun.problem() {
             Some(problem) => Err(problem.into()),
@@ -173,26 +277,35 @@ impl Draft {
     }
 }
 
+/// What shines from a place in the sky, where there is no ground.
+pub fn light_from(position: SunPosition) -> Sunlight {
+    Sunlight {
+        direction: Vec3::from_array(position.direction().map(|v| v as f32)),
+        ground: None,
+    }
+}
+
 /// The sun a view is lit by, if it shows shadows.
-pub fn light_of(doc: &Document, upright: &Upright, scene: Option<&Scene>) -> Option<Sunlight> {
-    let place = || doc.sun_position().direction().map(|v| v as f32);
+pub fn light_of(
+    doc: &Document,
+    sun: &SunSettings,
+    upright: &Upright,
+    scene: Option<&Scene>,
+) -> Option<Sunlight> {
     let ground = |scene: &Scene| {
         let height = doc.shadow_ground()?;
-        Some(
-            scene
-                .locate(paramaxis_core::Point2::new(0.0, 0.0), height)
-                .z,
-        )
+        let at = paramaxis_core::Point2::new(0.0, 0.0);
+        Some(scene.locate(at, height).z)
     };
     upright.shadows.then(|| Sunlight {
-        direction: Vec3::from_array(place()),
         ground: scene.and_then(ground),
+        ..light_from(doc.position_of(sun))
     })
 }
 
 /// The horizon with a pointer to true north, where the sun goes that day, and
 /// where it is.
-fn sky(doc: &Document, scene: &Scene) -> Vec<[f32; 3]> {
+fn sky(doc: &Document, sun: &SunSettings, scene: &Scene) -> Vec<[f32; 3]> {
     let mut lines = vec![];
     let mut draw = |points: &[Vec3]| {
         lines.extend(points.windows(2).flatten().map(|p| p.to_array()));
@@ -227,15 +340,15 @@ fn sky(doc: &Document, scene: &Scene) -> Vec<[f32; 3]> {
     // An N on the ground beyond the pointer.
     let letter = [(-1.5, 1.15), (-1.5, 1.25), (1.5, 1.15), (1.5, 1.25)];
     draw(&letter.map(|(turn, reach)| towards(north + turn, 0.0, reach)));
-    if doc.sun().fixed.is_none() {
-        let path: Vec<_> = doc.sun_path();
+    if sun.fixed.is_none() {
+        let path: Vec<_> = doc.path_of(sun);
         // Where it is up all day bar the middle of the night, that is two parts.
         for part in path.chunk_by(|a, b| (a.azimuth - b.azimuth).abs() < 60.0 || a.altitude > 1.0) {
             let points = part.iter().map(|p| towards(p.azimuth, p.altitude, 1.0));
             draw(&points.collect::<Vec<_>>());
         }
     }
-    let sun = doc.sun_position();
+    let sun = doc.position_of(sun);
     if sun.altitude >= 0.0 {
         let middle = towards(sun.azimuth, sun.altitude, 1.0);
         draw(&[centre, middle]);
@@ -254,9 +367,10 @@ fn sky(doc: &Document, scene: &Scene) -> Vec<[f32; 3]> {
 impl App {
     /// Lights the 3D view as the project now says.
     pub fn light(&self, upright: &Upright, view: &mut View) {
-        view.sun = light_of(&self.doc, upright, Some(&view.scene));
+        let sun = self.sun_now();
+        view.sun = light_of(&self.doc, &sun, upright, Some(&view.scene));
         let lines = match upright.sun_path {
-            true => sky(&self.doc, &view.scene),
+            true => sky(&self.doc, &sun, &view.scene),
             false => vec![],
         };
         if *view.sky != lines {
@@ -308,6 +422,7 @@ impl App {
 
     /// Works out the shadows of the plans that want them and have none yet.
     pub fn cast_shadows(&mut self) {
+        let sun = self.sun_now();
         for (view, plan) in &mut self.plans {
             let wants = self.doc.view_settings(*view).is_ok_and(|s| s.shadows);
             if !wants || plan.cast.is_some() {
@@ -316,7 +431,7 @@ impl App {
             let model = crate::app::model_in(&self.doc, &self.model, &self.moments, *view);
             let is_finished = std::ptr::eq(model, &self.model);
             let whole = is_finished.then_some(&*self.scene);
-            plan.cast = crate::plan_shadows::Cast::new(&self.doc, model, whole, plan);
+            plan.cast = crate::plan_shadows::Cast::new(&self.doc, &sun, model, whole, plan);
         }
     }
 
@@ -379,8 +494,26 @@ impl App {
         let closes = matches!(message, Message::Ok);
         match message {
             Message::Help => {}
-            Message::Fixed(fixed) => draft.fixed = fixed,
+            Message::Mode(mode) => draft.mode = mode,
             Message::Month(month) => draft.month = month,
+            Message::UntilMonth(month) => draft.until_month = month,
+            Message::Daylight(daylight) => draft.daylight = daylight,
+            Message::Step(step) => draft.step = Some(step),
+            Message::Name(name) => draft.name = name,
+            Message::Preset(i) => {
+                if let Some(preset) = self.doc.sun_presets().into_iter().nth(i) {
+                    *draft = Draft {
+                        preset: Some(i),
+                        name: preset.name,
+                        ..Draft::of(&self.doc, preset.sun)
+                    };
+                }
+            }
+            Message::SavePreset | Message::RenamePreset | Message::DeletePreset => {
+                if let Err(problem) = self.change_presets(&message) {
+                    self.review.sun.problem = Some(problem);
+                }
+            }
             Message::Ground(ground) => draft.ground = ground,
             Message::Typed(field, text) => draft.typed[field as usize] = text,
             Message::Cancel => self.review.page = None,
@@ -390,6 +523,44 @@ impl App {
                 Ok(()) => {}
             },
         }
+    }
+
+    /// Saves what is in the dialog under its name, or calls what was chosen that,
+    /// or takes it away.
+    fn change_presets(&mut self, message: &Message) -> Result<(), String> {
+        let draft = &self.review.sun;
+        let (name, chosen) = (draft.name.trim().to_string(), draft.preset);
+        let mut all = self.doc.sun_presets();
+        let chosen = chosen.filter(|i| *i < all.len());
+        let (what, now) = match (message, chosen) {
+            (Message::SavePreset, _) => {
+                let sun = draft.settings()?;
+                let preset = SunPreset {
+                    name: name.clone(),
+                    sun,
+                };
+                let same = all.iter().position(|p| p.name.trim() == name);
+                match same {
+                    Some(i) => all[i] = preset,
+                    None => all.push(preset),
+                }
+                ("Save Sun Settings", Some(same.unwrap_or(all.len() - 1)))
+            }
+            (_, None) => return Err("Choose some saved settings first.".into()),
+            (Message::RenamePreset, Some(i)) => {
+                all[i].name = name;
+                ("Rename Sun Settings", chosen)
+            }
+            (_, Some(i)) => {
+                all.remove(i);
+                ("Delete Sun Settings", None)
+            }
+        };
+        self.notice = None;
+        self.change(what, |t| t.set_sun_presets(all));
+        self.notice.take().map_or(Ok(()), Err)?;
+        self.review.sun.preset = now;
+        Ok(())
     }
 
     fn apply_sun(&mut self) -> Result<(), String> {
@@ -437,13 +608,15 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
     };
     let months = (1..).zip(MONTHS).map(|(i, name)| Pick(i, name.into()));
     let months: Vec<_> = months.collect();
-    let month = months.iter().find(|m| m.0 == draft.month).cloned();
-    let month = pick_list(months, month, |m| Message::Month(m.0))
-        .text_size(TEXT_SIZE)
-        .padding([4, 6])
-        .width(120);
-    let choice = |label: &'static str, fixed| {
-        radio(label, fixed, Some(draft.fixed), Message::Fixed)
+    let month_of = |chosen: u32, then: fn(u32) -> Message| {
+        let shown = months.iter().find(|m| m.0 == chosen).cloned();
+        pick_list(months.clone(), shown, move |m: Pick<u32>| then(m.0))
+            .text_size(TEXT_SIZE)
+            .padding([4, 6])
+            .width(120)
+    };
+    let choice = |label: &'static str, mode| {
+        radio(label, mode, Some(draft.mode), Message::Mode)
             .size(14)
             .text_size(TEXT_SIZE)
     };
@@ -481,50 +654,145 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
             false => " It does not rise that day.".into(),
         },
     };
-    let gap = || space().width(14);
-    let body = column![
-        title("Sun", Some(Message::Cancel), Some(Message::Help)),
-        faint(format!("The sun is {height}.{day}")),
-        choice("On a date and at a time", false),
+    let line = |fields: iced::widget::Row<'a, Message>| fields.spacing(8).align_y(Center);
+    let zone = || {
         row![
-            gap(),
-            typed(Field::Day, "Sun Day", 44.0),
-            month,
-            words("at"),
-            typed(Field::Time, "Sun Time", 64.0),
-            words("by a clock"),
             typed(Field::Zone, "Sun Zone", 50.0),
             words("hours ahead of UTC"),
         ]
         .spacing(8)
-        .align_y(Center),
-        choice("Always in one place", true),
+        .align_y(Center)
+    };
+    let date = || {
         row![
-            gap(),
+            typed(Field::Day, "Sun Day", 44.0),
+            month_of(draft.month, Message::Month),
+        ]
+        .spacing(8)
+        .align_y(Center)
+    };
+    let is_study = matches!(draft.mode, Mode::Day | Mode::Days);
+    // In steps of whole days, there is one time in each.
+    let is_daily = draft.mode == Mode::Days
+        && matches!(draft.step, Some(StudyStep::Days(_) | StudyStep::Months));
+    let when = match draft.mode {
+        Mode::Still => line(row![
+            words("On"),
+            date(),
+            words("at"),
+            typed(Field::Time, "Sun Time", 64.0),
+            words("by a clock"),
+            zone(),
+        ]),
+        Mode::Fixed => line(row![
             typed(Field::Azimuth, "Sun Azimuth", 60.0),
             words("° clockwise from up the plan, and"),
             typed(Field::Altitude, "Sun Altitude", 60.0),
             words("° above the horizon"),
-        ]
-        .spacing(8)
-        .align_y(Center),
-        iced::widget::rule::horizontal(1),
+        ]),
+        Mode::Day => line(row![words("On"), date(), words("by a clock"), zone()]),
+        Mode::Days => line(row![
+            words("From"),
+            date(),
+            words("to"),
+            typed(Field::UntilDay, "Sun Last Day", 44.0),
+            month_of(draft.until_month, Message::UntilMonth),
+        ]),
+    };
+    let times = is_study.then(|| {
+        let from = typed(Field::From, "Sun From", 64.0);
+        match (is_daily, draft.daylight) {
+            (true, _) => line(row![words("Each at"), from]),
+            (false, true) => line(row![]),
+            (false, false) => line(row![
+                words("Between"),
+                from,
+                words("and"),
+                typed(Field::To, "Sun To", 64.0),
+            ]),
+        }
+        .push((!is_daily).then(|| {
+            checkbox(draft.daylight)
+                .label("From sunrise to sunset")
+                .size(14)
+                .text_size(TEXT_SIZE)
+                .on_toggle(Message::Daylight)
+        }))
+        .push((draft.mode == Mode::Days).then(zone))
+    });
+    let steps = draft.mode.steps();
+    let step = steps.iter().find(|s| Some(s.0) == draft.step).cloned();
+    let every = is_study.then(|| {
+        let list = pick_list(steps, step, |s| Message::Step(s.0))
+            .text_size(TEXT_SIZE)
+            .padding([4, 6])
+            .width(120);
+        let count = match draft.settings().map(|sun| doc.study_of(&sun).len()) {
+            Ok(0) => "The sun is not up then.".into(),
+            Ok(n) => format!("{n} pictures. Play them under a 3D view with shadows."),
+            Err(_) => String::new(),
+        };
+        line(row![words("A picture every"), list, faint(count)])
+    });
+    let saved = doc.sun_presets().into_iter().enumerate();
+    let saved: Vec<_> = saved.map(|(i, p)| Pick(i, p.name)).collect();
+    let chosen = draft.preset.and_then(|i| saved.get(i).cloned());
+    let is_chosen = chosen.is_some();
+    let presets = row![
+        pick_list(saved, chosen, |p| Message::Preset(p.0))
+            .placeholder("Saved settings")
+            .text_size(TEXT_SIZE)
+            .padding([4, 6])
+            .width(160),
+        text_input("Name", &draft.name)
+            .id("Sun Preset")
+            .size(TEXT_SIZE)
+            .padding([4, 6])
+            .width(150)
+            .on_input(Message::Name)
+            .on_submit(Message::SavePreset),
+        action("Save", Some(Message::SavePreset)),
+        action("Rename", is_chosen.then_some(Message::RenamePreset)),
+        action("Delete", is_chosen.then_some(Message::DeletePreset)),
+    ]
+    .spacing(8)
+    .align_y(Center);
+    let body = column![
+        title("Sun", Some(Message::Cancel), Some(Message::Help)),
+        presets,
+        faint(format!("The sun is {height}.{day}")),
         row![
-            words("Latitude"),
-            typed(Field::Latitude, "Sun Latitude", 70.0),
-            words("Longitude"),
-            typed(Field::Longitude, "Sun Longitude", 70.0),
-            words("True north"),
-            typed(Field::North, "Sun North", 60.0),
-            words("° clockwise from up"),
+            choice("Still", Mode::Still),
+            choice("One day", Mode::Day),
+            choice("Several days", Mode::Days),
+            choice("Always in one place", Mode::Fixed),
         ]
-        .spacing(8)
-        .align_y(Center),
-        faint("Degrees north and east. The energy model uses the same place.".into()),
-        row![words("Shadows fall on the building and on"), ground]
+        .spacing(18),
+        when,
+    ]
+    .push(times)
+    .push(every)
+    .push(
+        column![
+            iced::widget::rule::horizontal(1),
+            row![
+                words("Latitude"),
+                typed(Field::Latitude, "Sun Latitude", 70.0),
+                words("Longitude"),
+                typed(Field::Longitude, "Sun Longitude", 70.0),
+                words("True north"),
+                typed(Field::North, "Sun North", 60.0),
+                words("° clockwise from up"),
+            ]
             .spacing(8)
             .align_y(Center),
-    ]
+            faint("Degrees north and east. The energy model uses the same place.".into()),
+            row![words("Shadows fall on the building and on"), ground]
+                .spacing(8)
+                .align_y(Center),
+        ]
+        .spacing(11),
+    )
     .push(
         draft
             .problem

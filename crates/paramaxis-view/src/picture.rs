@@ -164,19 +164,19 @@ impl Shot {
         taken
     }
 
-    /// One picture after another from different places, given in turn to
+    /// One picture after another from different places and in different light, given in turn to
     /// `each` until it says to stop. False if there is no GPU to draw them.
     pub fn film(
         mut self,
-        from: impl IntoIterator<Item = Projection>,
+        from: impl IntoIterator<Item = (Projection, Option<Sunlight>)>,
         mut each: impl FnMut(Vec<u8>) -> bool,
     ) -> bool {
         // One of its own, as this takes a while and others need theirs.
         let Some(mut studio) = Studio::new() else {
             return false;
         };
-        for view in from {
-            self.view = view;
+        for (view, sun) in from {
+            (self.view, self.sun) = (view, sun);
             let Some(pixels) = studio.take(&self) else {
                 return false;
             };

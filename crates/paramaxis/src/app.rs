@@ -91,6 +91,7 @@ pub enum Message {
     SheetOptions(sheet::Edit),
     Exchange(exchange::Message),
     Walk(walk::Message),
+    Study(crate::sun_study::Message),
     Exported(std::result::Result<Option<std::path::PathBuf>, String>),
     Find(crate::find::Message),
     History(history::Message),
@@ -528,6 +529,8 @@ pub struct App {
     pub looked_from: HashMap<Option<ElementId>, paramaxis_core::Orientation>,
     /// How far the walkthrough that is open has got.
     pub walking: walk::Walking,
+    /// The sun study, and how far it has got.
+    pub studying: crate::sun_study::Studying,
     /// The view last worked in.
     pub last_view: Option<Panel>,
     /// Whether the 3D view still frames the whole model by itself.
@@ -670,6 +673,7 @@ impl App {
         app.preferences = Settings::load();
         app.set_dark(app.preferences.dark);
         app.follow_fade();
+        app.follow_study();
         let task = file.map_or_else(Task::none, |path| files::read(path).map(Message::File));
         (app, task)
     }
@@ -699,6 +703,7 @@ impl App {
             saved_view: None,
             waiting: BTreeMap::new(),
             walking: Default::default(),
+            studying: Default::default(),
             looked_from: HashMap::new(),
             last_view: None,
             view: View {
@@ -1321,6 +1326,7 @@ impl App {
             Message::SheetOptions(edit) => return self.edit_sheet(edit),
             Message::Exchange(message) => return self.exchange(message),
             Message::Walk(message) => return self.update_walk(message),
+            Message::Study(message) => return self.update_study(message),
             Message::Exported(result) => {
                 self.notice = match result {
                     Ok(None) => None,
@@ -1474,6 +1480,7 @@ impl App {
                 self.elevations.insert(source, view);
             }
         }
+        self.light_elevations();
         self.sync_work_plane();
         self.hold_back();
     }
@@ -4359,6 +4366,7 @@ impl App {
 
     pub fn model_changed(&mut self) {
         self.follow_fade();
+        self.follow_study();
         let changes = self.doc.take_changes();
         // Rearranging a sheet changes nothing that is drawn on it.
         let only_sheets = changes.iter().all(|id| self.doc.sheet(*id).is_ok());
@@ -4936,8 +4944,14 @@ impl App {
             true => window::frames().map(|now| Message::Walk(walk::Message::Tick(now))),
             false => Subscription::none(),
         };
-        let input =
-            Subscription::batch([event::listen_with(global_input), close, assistants, walk]);
+        let study = match self.studying.is_playing() {
+            true => {
+                window::frames().map(|now| Message::Study(crate::sun_study::Message::Tick(now)))
+            }
+            false => Subscription::none(),
+        };
+        let keys = event::listen_with(global_input);
+        let input = Subscription::batch([keys, close, assistants, walk, study]);
         if self.bench.is_some() {
             Subscription::batch([input, window::frames().map(Message::Frame)])
         } else {
@@ -6383,7 +6397,9 @@ impl App {
         match self.view_bar(panel) {
             Some(bar) => {
                 let walk = self.walk_bar(panel);
+                let study = self.study_bar(panel);
                 column![container(inside).height(Fill)]
+                    .push(study)
                     .push(walk)
                     .push(bar)
                     .into()
@@ -9106,6 +9122,101 @@ mod tests {
         assert!(ui.0.help.is_none() && ui.0.manage.is_some());
         ui.named(key::Named::Escape);
         assert!(ui.0.manage.is_none());
+    }
+
+    #[test]
+    fn sun_studies_are_set_played_and_saved() {
+        use crate::sun::{Message as S, Mode};
+        use crate::sun_study::Message as M;
+        use std::time::{Duration, Instant};
+        let (mut ui, _) = room();
+        let plan = ui.0.active_plan().unwrap();
+        ui.0.last_view = Some(Panel::Plan(plan));
+        ui.0.run(Command::Shadows);
+        let _ = ui.0.update(Message::InView(Panel::View, Command::Shadows));
+        assert!(ui.0.study_bar(Panel::View).is_none());
+        let sun = |ui: &mut Ui, m| drop(ui.0.update(Message::Review(review::Message::Sun(m))));
+
+        // One day, from nine to five.
+        ui.0.run(Command::Review(review::Page::Sun));
+        sun(&mut ui, S::Mode(Mode::Day));
+        sun(&mut ui, S::Step(paramaxis_core::StudyStep::Minutes(60)));
+        ui.enter("Sun From", "25:00");
+        assert!(ui.0.review.sun.is_wrong());
+        ui.enter("Sun From", "9:00");
+        sun(&mut ui, S::SavePreset);
+        assert!(ui.0.review.sun.is_wrong(), "it has no name yet");
+        ui.enter("Sun Preset", "Working day");
+        assert!(!ui.0.review.sun.is_wrong());
+        ui.act(|s| drop(s.click("OK").unwrap()));
+        assert_eq!(ui.0.review.page, None);
+        let set = ui.0.doc.sun();
+        assert_eq!(ui.0.doc.study_of(&set).len(), 9);
+        assert!(ui.0.study_bar(Panel::View).is_some());
+        assert!(ui.0.study_bar(Panel::Plan(plan)).is_none());
+
+        // Played, every view follows, and what is set stays.
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Study(m)));
+        let light = |ui: &Ui| ui.0.view.sun.unwrap().direction;
+        let before = light(&ui);
+        let now = Instant::now();
+        send(&mut ui, M::Play);
+        send(&mut ui, M::Tick(now));
+        assert_eq!(ui.0.studying.frame, Some(0));
+        assert!(light(&ui).x > 0.3, "it is in the east at nine");
+        send(&mut ui, M::Tick(now + Duration::from_millis(450)));
+        assert_eq!(ui.0.studying.frame, Some(4));
+        send(&mut ui, M::Tick(now + Duration::from_secs(60)));
+        assert_eq!(ui.0.studying.frame, Some(8));
+        assert!(!ui.0.studying.is_playing() && light(&ui).x < -0.3);
+        assert!(ui.0.plans[&plan].cast.is_some());
+        assert_eq!(ui.0.doc.sun(), set);
+        // Changing the building does not lose the place.
+        let _ = ui.select_first_wall();
+        ui.0.run(Command::Delete);
+        assert!(ui.0.studying.frame == Some(8) && light(&ui).x < -0.3);
+
+        let (mut shot, places) = ui.0.film_of_study();
+        assert_eq!(places.len(), 9);
+        let all: Vec<_> = places.iter().map(|p| p.1.unwrap().direction.x).collect();
+        assert!(all.windows(2).all(|w| w[0] > w[1]), "{all:?}");
+        shot.size = (48, 27);
+        let mut taken = vec![];
+        let drew = shot.film(places, |pixels| {
+            taken.push(pixels);
+            true
+        });
+        assert!(!drew || taken.len() == 9 && taken[0] != taken[8]);
+
+        send(&mut ui, M::Leave);
+        assert_eq!(light(&ui), before);
+        send(&mut ui, M::To(3));
+        send(&mut ui, M::Keep);
+        assert_eq!(ui.0.doc.sun().minutes, 12 * 60, "{}", ui.0.status());
+        assert!(ui.0.doc.sun().study.is_some() && ui.0.studying.frame.is_none());
+
+        // Saved settings come back, and several days go one picture to each.
+        ui.0.run(Command::Review(review::Page::Sun));
+        sun(&mut ui, S::Mode(Mode::Days));
+        sun(&mut ui, S::Step(paramaxis_core::StudyStep::Months));
+        sun(&mut ui, S::UntilMonth(12));
+        ui.act(|s| {
+            drop(
+                s.find("7 pictures. Play them under a 3D view with shadows.")
+                    .unwrap(),
+            )
+        });
+        sun(&mut ui, S::Apply);
+        assert_eq!(ui.0.doc.study_of(&ui.0.doc.sun()).len(), 7);
+        sun(&mut ui, S::Preset(0));
+        sun(&mut ui, S::Ok);
+        assert_eq!(ui.0.doc.sun(), set);
+        ui.0.run(Command::Review(review::Page::Sun));
+        sun(&mut ui, S::DeletePreset);
+        assert!(ui.0.doc.sun_presets().is_empty());
+        sun(&mut ui, S::Mode(Mode::Still));
+        sun(&mut ui, S::Ok);
+        assert!(ui.0.study_bar(Panel::View).is_none());
     }
 
     #[test]

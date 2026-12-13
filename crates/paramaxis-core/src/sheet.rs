@@ -146,6 +146,9 @@ pub struct ProjectInfo {
     /// The sun that casts shadows, once it is changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sun: Option<crate::SunSettings>,
+    /// Other suns, kept to go back to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suns: Vec<crate::SunPreset>,
     /// Ways to sort what the browser lists.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub browsing: Vec<crate::browse::Arrangement>,
@@ -167,7 +170,12 @@ impl ProjectInfo {
         let sun = || self.sun.and_then(|s| s.problem());
         let detail = || self.detail.and_then(|d| d.problem());
         let weights = || self.weights.as_ref().and_then(|w| w.problem());
-        energy.or_else(sun).or_else(detail).or_else(weights)
+        let suns = || crate::sun::problem_of(&self.suns);
+        energy
+            .or_else(sun)
+            .or_else(suns)
+            .or_else(detail)
+            .or_else(weights)
     }
 }
 

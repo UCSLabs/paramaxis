@@ -252,6 +252,13 @@ impl Elevation {
         }
     }
 
+    /// Has the sun shine from elsewhere, if there are shadows.
+    pub fn face_sun(&mut self, towards: glam::Vec3) {
+        if let Some(sun) = &mut self.sun {
+            sun.direction = towards;
+        }
+    }
+
     fn sight(&self) -> Sight {
         Sight::along(self.detail, self.plane.forward())
     }
@@ -266,7 +273,7 @@ impl Elevation {
         self.frame = crop.map(|c| [corner(c.low), corner(c.high)]);
         self.hides_frame = crop.is_some_and(|c| c.unseen);
         // Its ground is seen edge on.
-        self.sun = crate::sun::light_of(doc, &upright, None);
+        self.sun = crate::sun::light_of(doc, &doc.sun(), &upright, None);
         match self.source {
             Source::Facing(facing) => {
                 self.plane = Plane::facing(facing);

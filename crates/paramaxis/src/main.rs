@@ -50,6 +50,7 @@ mod sheet;
 mod sketch_options;
 mod strip;
 mod sun;
+mod sun_study;
 mod templates;
 mod theme;
 mod tool;

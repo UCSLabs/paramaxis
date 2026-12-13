@@ -500,7 +500,7 @@ pub fn of(
             };
             let mut drawing = plan.drawing();
             let whole = own.is_none().then_some(&**scene);
-            if let Some(cast) = Cast::new(doc, model, whole, &plan) {
+            if let Some(cast) = Cast::new(doc, &doc.sun(), model, whole, &plan) {
                 shade(&mut drawing, &cast, &plan);
             }
             drawing
@@ -607,7 +607,7 @@ fn elevation(
             scene: scene.clone(),
             style,
             sight,
-            sun: crate::sun::light_of(doc, &upright, None),
+            sun: crate::sun::light_of(doc, &doc.sun(), &upright, None),
             only_shadows: None,
             dark: false,
             lines: Lines::on_paper(Arc::new(pens.clone()), 1.0),
@@ -869,7 +869,7 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
     let mut drawing = Drawing::on("Outlines");
     let pens = doc.pens(scale as u32);
     let (style, sight) = (upright.visual_style(), Sight::from(upright.detail_level()));
-    let sun = crate::sun::light_of(doc, upright, Some(scene));
+    let sun = crate::sun::light_of(doc, &doc.sun(), upright, Some(scene));
     let forward = match &upright.saved {
         Some(saved) => -Camera::from_parts(Vec3::ZERO, 1.0, saved.turned()).eye(),
         None => Vec3::new(-1.0, 1.0, -1.0),
