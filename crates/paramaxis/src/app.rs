@@ -34,6 +34,7 @@ use paramaxis_exchange::CadFormat;
 use crate::assistant::{self, Assistant};
 use crate::bench::Bench;
 use crate::browser::Node;
+use crate::crop_3d::Crop3d;
 use crate::dock::{self, Dock, Panel};
 use crate::elevation::{self, Elevation, Source};
 use crate::family::{self, FamilyEditor};
@@ -324,6 +325,7 @@ pub enum Command {
     Style(paramaxis_core::VisualStyle),
     /// Cuts the 3D view down to a box, or stops.
     SectionBox(Boxed),
+    Crop3d(Crop3d),
     /// Casts shadows in the view last worked in, or stops.
     Shadows,
     /// Draws where the sun goes in the 3D view, or stops.
@@ -404,6 +406,7 @@ impl Command {
             Self::Dimension => "Dimension".into(),
             Self::Tag => "Tag".into(),
             Self::TagAll => "Tag all".into(),
+            Self::Crop3d(_) => "Crop view".into(),
             Self::FindText => "Find/Replace".into(),
             Self::OpenSheet => "Open sheet".into(),
             Self::Note => "Text".into(),
@@ -703,6 +706,7 @@ impl App {
                 camera: Camera::fit(scene.centre(), scene.radius()),
                 whole: scene.clone(),
                 section_box: None,
+                crop: None,
                 square: 0.0,
                 scene,
                 selected: Arc::default(),
@@ -1219,6 +1223,7 @@ impl App {
                 use viewport::Message as V;
                 if matches!(message, V::Stretched) {
                     self.keep_section_box();
+                    self.keep_crop_3d();
                     return Task::none();
                 }
                 self.auto_fit &= matches!(message, V::Pick { .. });
@@ -2884,6 +2889,10 @@ impl App {
                 }
             }
             Command::Lock(lock) => self.lock_view(lock),
+            Command::Crop3d(what) => {
+                self.show_3d(self.saved_view);
+                self.set_crop_3d(what);
+            }
             Command::SectionBox(what) => {
                 self.show_3d(self.saved_view);
                 self.set_section_box(what);
@@ -3148,6 +3157,8 @@ impl App {
                     items.push(action("Section box round this", round, self.can_box()));
                     let all = Command::SectionBox(Boxed::All);
                     items.push(action("Section box round everything", all, true));
+                    let crop = Command::Crop3d(Crop3d::Round);
+                    items.push(action("Crop round everything", crop, true));
                     let size = Command::Review(review::Page::BoxSize);
                     items.push(action("Section box size…", size, true));
                 }
@@ -6219,6 +6230,17 @@ impl App {
                     upright.shadows,
                 ));
                 if solid.is_some() {
+                    let crop = upright.cropped_to();
+                    // Each picture of a walkthrough is whole.
+                    if upright.walk.is_none() {
+                        let toggle = run(Command::Crop3d(Crop3d::Toggle));
+                        bar = bar.push(press(i::CROP, "Crop view", toggle, crop.is_some()));
+                    }
+                    if let Some(crop) = crop {
+                        let edges = run(Command::Crop3d(Crop3d::Edges));
+                        let label = "Show crop edges";
+                        bar = bar.push(press(i::CROP_EDGES, label, edges, !crop.unseen));
+                    }
                     let cut = run(Command::SectionBox(Boxed::Toggle));
                     bar = bar.push(press(
                         i::SECTION_BOX,
@@ -11363,6 +11385,95 @@ mod tests {
         send(&mut ui, M::DeleteStyle(style));
         assert_eq!(ui.0.doc.line_styles().len(), 8);
         assert_eq!(ui.0.doc.lines_with(style), 0);
+    }
+
+    #[test]
+    fn views_in_3d_are_cropped() {
+        use crate::crop_3d::{self, Crop3d};
+        use glam::Vec2;
+        let mut ui = Ui::with(sample::floors(1).unwrap());
+        let kept = |ui: &Ui| ui.0.doc.upright(None).crop.unwrap();
+        let toggle = Command::Crop3d(Crop3d::Toggle);
+        ui.0.run(toggle);
+        let round = kept(&ui);
+        assert_eq!(ui.0.view.crop, Some(round), "{}", ui.0.status());
+        assert!(ui.0.doc.upright(None).saved.is_some());
+        let everything = |ui: &Ui| -> Vec<ElementId> {
+            let walls = ui.0.model.walls().keys().copied();
+            let is_in = |id: &ElementId| {
+                let places = ui.0.views_with(*id).into_iter();
+                places.into_iter().any(|p| p.panel == Panel::View)
+            };
+            walls.filter(is_in).collect()
+        };
+        let all = everything(&ui).len();
+        assert_eq!(all, ui.0.model.walls().len());
+
+        // Its right edge is dragged to the middle, and kept once let go.
+        let aspect = 1.5;
+        let drag = |ui: &mut Ui, side: usize, at: Vec2| {
+            let stretch = viewport::Message::Stretch {
+                side: crop_3d::FIRST + side,
+                at,
+                aspect,
+            };
+            let _ = ui.0.update(Message::View(stretch));
+        };
+        drag(&mut ui, 1, Vec2::ZERO);
+        assert_eq!(kept(&ui), round);
+        let _ = ui.0.update(Message::View(viewport::Message::Stretched));
+        assert!(kept(&ui).high[0].abs() < 1e-6 && kept(&ui).low == round.low);
+        // So it is on a sheet, where the middle is what the view looks at.
+        let on_sheet = |ui: &Ui| {
+            let viewport = paramaxis_core::Viewport {
+                view: paramaxis_core::Placed::Model,
+                at: paramaxis_core::Point2::new(0.0, 0.0),
+                scale: 100,
+            };
+            let app = &ui.0;
+            let sheet = paramaxis_core::Sheet::default();
+            let drawn = crate::drawing::of(&app.doc, &app.model, &app.scene, &sheet, &viewport);
+            drawn.bounds().unwrap()
+        };
+        let (low, high) = on_sheet(&ui);
+        assert!(low.x < -10.0 && high.x.abs() < 0.1, "{low:?} {high:?}");
+        // What is cut off cannot be picked.
+        let places = || (-9..10).flat_map(|x| (-9..10).map(move |y| (x, y)));
+        let hits = |ui: &Ui, right: bool| {
+            let at = |(x, y): (i32, i32)| Vec2::new(x as f32, y as f32) / 10.0;
+            let side = places().filter(|(x, _)| if right { *x > 0 } else { *x < 0 });
+            side.filter(|p| ui.0.view.under(at(*p), aspect).is_some())
+                .count()
+        };
+        assert!(hits(&ui, false) > 0);
+        assert_eq!(hits(&ui, true), 0);
+        // It cannot be turned inside out.
+        drag(&mut ui, 1, Vec2::new(-5.0, 0.0));
+        let now = ui.0.view.crop.unwrap();
+        assert!((now.high[0] - now.low[0] - 0.01).abs() < 1e-9);
+        let _ = ui.0.update(Message::View(viewport::Message::Stretched));
+        assert!(everything(&ui).len() < all, "some are cut off whole");
+        ui.0.travel(history::Message::Undo(1));
+        assert!(kept(&ui).high[0].abs() < 1e-6);
+        assert_eq!(ui.0.view.crop, Some(kept(&ui)));
+
+        // Handles stay in sight, however far out the frame goes.
+        drag(&mut ui, 0, Vec2::new(-9.0, 0.0));
+        let size = Size::new(600.0, 400.0);
+        let grab = |ui: &Ui| {
+            let mut along = (0..400).map(|y| Point::new(10.0, y as f32));
+            along.any(|at| crop_3d::handle_at(&ui.0.view, at, size) == Some(crop_3d::FIRST))
+        };
+        assert!(grab(&ui));
+        ui.0.run(Command::Crop3d(Crop3d::Edges));
+        assert!(kept(&ui).unseen && !grab(&ui));
+
+        ui.0.run(toggle);
+        assert!(ui.0.view.crop.is_none() && kept(&ui).off);
+        assert!(on_sheet(&ui).1.x > 10.0);
+        assert!(hits(&ui, true) > 0);
+        ui.0.run(toggle);
+        assert_eq!(ui.0.view.crop, Some(kept(&ui)));
     }
 
     #[test]

@@ -6,12 +6,12 @@ use std::sync::Arc;
 use glam::Vec2;
 use iced::widget::shader::{self, Viewport};
 use iced::{Element, Event, Fill, Point, Rectangle, keyboard, mouse, wgpu};
-use paramaxis_core::{DetailLevel, ElementId, Pens, SectionBox, Sight, VisualStyle};
+use paramaxis_core::{CropFrame, DetailLevel, ElementId, Pens, SectionBox, Sight, VisualStyle};
 use paramaxis_view::{Camera, Frame, Lines, Projection, Renderer, Scene, Sunlight};
 
 use crate::menu::Drag;
 use crate::plan::Choice;
-use crate::section_box;
+use crate::{crop_3d, section_box};
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -33,7 +33,7 @@ pub enum Message {
         aspect: f32,
         window: Point,
     },
-    /// Drags a handle of the section box to where the pointer is: that of a
+    /// Drags a handle of the section box or the crop to where the pointer is: that of a
     /// side, or the one that turns it.
     Stretch {
         side: usize,
@@ -52,6 +52,8 @@ pub struct View {
     /// The same before it was cut down to the section box.
     pub whole: Arc<Scene>,
     pub section_box: Option<SectionBox>,
+    /// What it is cut off at.
+    pub crop: Option<CropFrame>,
     /// How far round the walls lie, for the box to be turned to.
     pub square: f64,
     pub camera: Camera,
@@ -102,6 +104,11 @@ impl View {
             Message::Pick { at, aspect, choice } => {
                 return Some((self.under(at, aspect), choice));
             }
+            Message::Stretch { side, at, aspect } if side >= crop_3d::FIRST => {
+                if let Some(changed) = crop_3d::changed(self, side, at, aspect) {
+                    self.crop = Some(changed);
+                }
+            }
             Message::Stretch { side, at, aspect } => {
                 let ray = self.camera.ray(at, aspect);
                 let changed = self.section_box.as_ref();
@@ -116,14 +123,23 @@ impl View {
         None
     }
 
+    /// Which handle is at a place in it.
+    pub fn handle_at(&self, at: Point, size: iced::Size) -> Option<usize> {
+        let crop = crop_3d::handle_at(self, at, size);
+        crop.or_else(|| section_box::handle_at(self, at, size))
+    }
+
     pub fn under(&self, at: Vec2, aspect: f32) -> Option<ElementId> {
+        if !crop_3d::keeps(self, at, aspect) {
+            return None;
+        }
         let ray = self.camera.ray(at, aspect);
         self.scene.pick_but(ray, self.detail, &self.skip)
     }
 
     pub fn view(&self) -> Element<'_, Message> {
         let model = iced::widget::shader(self).width(Fill).height(Fill);
-        if self.section_box.is_none() {
+        if self.section_box.is_none() && self.crop.is_none() {
             return model.into();
         }
         let overlay = iced::widget::canvas(section_box::Overlay(self));
@@ -169,7 +185,7 @@ impl shader::Program<Message> for &View {
                 mouse::Event::ButtonPressed(button) => {
                     let at = cursor.position_in(bounds)?;
                     if button == mouse::Button::Left
-                        && let Some(side) = section_box::handle_at(self, at, bounds.size())
+                        && let Some(side) = self.handle_at(at, bounds.size())
                     {
                         state.side = Some(side);
                         return Some(shader::Action::capture());
@@ -202,7 +218,7 @@ impl shader::Program<Message> for &View {
                         return publish(Message::Stretch { side, at, aspect });
                     }
                     // What the pointer is over is drawn larger.
-                    if state.drag.is_none() && self.section_box.is_some() {
+                    if state.drag.is_none() && (self.section_box.is_some() || self.crop.is_some()) {
                         return Some(shader::Action::request_redraw());
                     }
                     let drag = state.drag.as_mut()?;
@@ -253,7 +269,7 @@ impl shader::Program<Message> for &View {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        let over = || section_box::handle_at(self, cursor.position_in(bounds)?, bounds.size());
+        let over = || self.handle_at(cursor.position_in(bounds)?, bounds.size());
         if state.drag.is_some() || state.side.is_some() {
             mouse::Interaction::Grabbing
         } else if over().is_some() {

@@ -223,7 +223,7 @@ pub fn handle_at(view: &View, at: Point, size: iced::Size) -> Option<usize> {
     nearest.map(|(_, side)| side)
 }
 
-/// Draws the box and its handles over the view.
+/// Draws the box, the crop and their handles over the view.
 pub struct Overlay<'a>(pub &'a View);
 
 impl<Message> canvas::Program<Message> for Overlay<'_> {
@@ -238,10 +238,18 @@ impl<Message> canvas::Program<Message> for Overlay<'_> {
         cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let view = self.0;
-        let Some(of) = &view.section_box else {
-            return vec![];
-        };
         let mut frame = canvas::Frame::new(renderer, bounds.size());
+        let near = cursor.position_in(bounds);
+        let near = near.and_then(|p| view.handle_at(p, bounds.size()));
+        let crop = |frame: &mut canvas::Frame| {
+            if let Some(crop) = &view.crop {
+                crate::crop_3d::draw(view, crop, frame, theme, near);
+            }
+        };
+        let Some(of) = &view.section_box else {
+            crop(&mut frame);
+            return vec![frame.into_geometry()];
+        };
         let color = theme.palette().primary;
         let at = |p: [f64; 3]| seen(&view.camera, locate(&view.scene, of, p), bounds.size());
         let corner = |i: usize| std::array::from_fn(|a| [of.low, of.high][i >> a & 1][a]);
@@ -258,8 +266,6 @@ impl<Message> canvas::Program<Message> for Overlay<'_> {
                 }
             }
         }
-        let near = cursor.position_in(bounds);
-        let near = near.and_then(|p| handle_at(view, p, bounds.size()));
         for side in 0..6 {
             let place = middle(of, side);
             let Some(p) = at(place) else {
@@ -318,6 +324,7 @@ impl<Message> canvas::Program<Message> for Overlay<'_> {
             });
             frame.fill(&arrow, color);
         }
+        crop(&mut frame);
         vec![frame.into_geometry()]
     }
 }

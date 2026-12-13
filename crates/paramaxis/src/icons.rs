@@ -47,6 +47,7 @@ icons! {
     EYE = "f M2 12c5-8 15-8 20 0-5 8-15 8-20 0z|s M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z";
     REVEAL = "f M8 15a6 6 0 1 1 8 0v2H8z|i M9 20h6|a M12 8v5";
     CROP = "i M7 2v15h15|a M2 7h15v15";
+    CROP_EDGES = "i M4 6h16v12H4z|s M2 10h4v4H2zM18 10h4v4h-4zM10 4h4v4h-4zM10 16h4v4h-4z";
     TEMPLATE = "f M3 4h18v5H3z|f M3 12h7v8H3z|a M13 13h8M13 16.5h8M13 20h5";
     BESIDE = "f M3 4h8v16H3zM13 4h8v16h-8z|a M5 8h4M15 8h4";
     TILES = "f M3 4h8v7H3zM13 4h8v7h-8zM3 13h8v7H3zM13 13h8v7h-8z";

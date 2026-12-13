@@ -147,6 +147,21 @@ impl Camera {
         (self.angle / 2.0).tan() / aspect.min(1.0)
     }
 
+    /// How far from the middle it takes in, across and up, for each unit ahead.
+    pub fn spread(&self, aspect: f32) -> Vec2 {
+        let half = self.half_height(aspect);
+        Vec2::new(half * aspect, half)
+    }
+
+    /// How far off the way it looks something is seen, across and up, for each
+    /// unit ahead. `None` if it is not ahead.
+    pub fn bearing(&self, p: Vec3) -> Option<Vec2> {
+        let (right, up) = self.right_and_up();
+        let from = p - self.eye();
+        let ahead = -from.dot(self.back());
+        (ahead > 0.01).then(|| Vec2::new(from.dot(right), from.dot(up)) / ahead)
+    }
+
     /// Unit vector from the target to the eye.
     fn back(&self) -> Vec3 {
         let (sin_yaw, cos_yaw) = self.yaw.sin_cos();

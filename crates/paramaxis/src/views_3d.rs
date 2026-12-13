@@ -100,6 +100,7 @@ impl App {
             None => self.scene.clone(),
         };
         view.show(scene, upright.cut_to());
+        view.crop = upright.cropped_to();
         if view.section_box.is_some() {
             view.square = self.squarely();
         }

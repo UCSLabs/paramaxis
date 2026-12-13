@@ -52,6 +52,9 @@ pub struct Upright {
     /// All that a 3D view shows, if not everything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section_box: Option<SectionBox>,
+    /// The edges that a 3D view is cut off at, if it has had any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop: Option<CropFrame>,
     /// Whether it can only be moved and zoomed, not turned.
     #[serde(default, skip_serializing_if = "is_off")]
     pub locked: bool,
@@ -94,6 +97,38 @@ fn usual_angle() -> f64 {
 
 fn is_usual(angle: &f64) -> bool {
     *angle == Orientation::USUAL
+}
+
+/// The part of a 3D view that is kept, as a frame in front of the eye. Across
+/// and up from where it looks, for each unit ahead.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CropFrame {
+    pub low: [f64; 2],
+    pub high: [f64; 2],
+    /// Whether it is kept for later, and cuts nothing off now.
+    #[serde(default, skip_serializing_if = "is_off")]
+    pub off: bool,
+    /// Whether its edges are left out, though it still cuts.
+    #[serde(default, skip_serializing_if = "is_off")]
+    pub unseen: bool,
+}
+
+impl CropFrame {
+    /// The least that it can be across.
+    pub const LEAST: f64 = 0.01;
+
+    pub fn holds(&self, at: [f64; 2]) -> bool {
+        (0..2).all(|i| (self.low[i]..=self.high[i]).contains(&at[i]))
+    }
+
+    fn check(&self) -> Result<()> {
+        let all = self.low.iter().chain(&self.high);
+        let is_open = (0..2).all(|i| self.high[i] - self.low[i] >= Self::LEAST * 0.99);
+        match all.into_iter().all(|v| v.is_finite()) && is_open {
+            true => Ok(()),
+            false => Err(Error::InvalidValue("a crop needs a size".into())),
+        }
+    }
 }
 
 /// A box that a 3D view shows the inside of, in millimetres.
@@ -238,6 +273,11 @@ impl Upright {
     /// What it is cut down to now, if anything.
     pub fn cut_to(&self) -> Option<SectionBox> {
         self.section_box.filter(|b| !b.off)
+    }
+
+    /// What it is cut off at now, if anything.
+    pub fn cropped_to(&self) -> Option<CropFrame> {
+        self.crop.filter(|c| !c.off)
     }
 
     /// Whether it leaves anything out.
@@ -391,6 +431,12 @@ impl Document {
                 return Err(Error::InvalidValue(
                     "only 3D views have a section box".into(),
                 ));
+            }
+        }
+        if let Some(crop) = &upright.crop {
+            crop.check()?;
+            if matches!(upright.on, Some(Side::Facing(_) | Side::Section(_))) {
+                return Err(Error::InvalidValue("only 3D views have a frame".into()));
             }
         }
         if let Some(walk) = &upright.walk {

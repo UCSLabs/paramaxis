@@ -109,6 +109,21 @@ impl App {
             let side = self.side_of(panel).flatten();
             let within = self.doc.upright(side).cut_to();
             let turn = within.map_or(0.0, |b| b.turn);
+            // Cut off at the edge, from where it looks now or would if opened.
+            if let Some(crop) = self.doc.upright(side).cropped_to()
+                && let Some(view) = crate::views_3d::view_of(panel)
+            {
+                let open = self
+                    .open_3d(view)
+                    .map(|(view, _)| (view.camera, &view.scene));
+                let saved = self.doc.upright(side).saved;
+                let saved = saved.map(|from| (crate::walk::camera_at(scene, &from), scene));
+                if let Some((camera, scene)) = open.or(saved)
+                    && !crate::crop_3d::could_see(&camera, scene, &crop, id)
+                {
+                    return false;
+                }
+            }
             return scene.extent(Some(&one), turn).is_some_and(|found| {
                 within.is_none_or(|b| {
                     let axis = |i: usize| ((found.low[i], found.high[i]), (b.low[i], b.high[i]));

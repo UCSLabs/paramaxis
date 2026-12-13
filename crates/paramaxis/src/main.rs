@@ -6,6 +6,7 @@ mod bench;
 mod box_size;
 mod browser;
 mod browsing;
+mod crop_3d;
 mod detail_levels;
 mod dialog;
 mod dock;

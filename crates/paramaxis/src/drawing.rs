@@ -901,6 +901,20 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
         // A scan has no edges.
         (low, high) = (glam::Vec2::splat(-around), glam::Vec2::splat(around));
     }
+    // The frame is as large here as it is where the view looks.
+    let frame = upright.cropped_to().zip(upright.saved).map(|(crop, from)| {
+        let [x, y, z] = from.target;
+        let target = scene.locate(Point2::new(x, y), z) - viewpoint.origin;
+        let right = viewpoint.forward.cross(viewpoint.up);
+        let middle = glam::Vec2::new(target.dot(right), target.dot(viewpoint.up));
+        let far = from.distance / 1000.0;
+        let edge = |at: [f64; 2]| middle + glam::DVec2::from_array(at).as_vec2() * far as f32;
+        [edge(crop.low), edge(crop.high)]
+    });
+    if let Some([from, to]) = frame {
+        low = low.max(from);
+        high = high.min(to).max(low);
+    }
     if picture.is_some() && style == VisualStyle::Realistic {
         lines.clear();
     }
@@ -921,7 +935,10 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
         drawing.line(ends.to_vec(), THIN, edge_ink(paint, style, keeps));
         drawing.pen = Pen::default();
     }
-    drawing
+    match frame {
+        Some(corners) => drawing.cropped(corners.map(|q| paper(q.x, q.y))),
+        None => drawing,
+    }
 }
 
 /// A schedule as a table, with each column as wide as it needs to be.

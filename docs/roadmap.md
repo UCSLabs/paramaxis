@@ -126,6 +126,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 115. Every view that something is in, and the sheets those are on (4)
 116. Corners rounded by a set radius while drawing (10.5)
 117. Pick Lines along every line that follows on (10.5)
+118. Crops of 3D views (4, 9.7)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -163,7 +164,9 @@ Cloud features are excluded, as in the spec (21).
   from what it shows and only as far up as it is cut, so roofs cast none, and ceiling plans have none. Glass lets all light through. Shadows are drawn from one
   map of the whole model, so they are coarser on large sites. Sun positions are good to about
   a degree, with no refraction, and summer time has to be typed as part of the hours from UTC.
-  3D views have no edges to crop them to. The way a walkthrough goes cannot be dragged about in a plan, only changed from where the camera
+  The crop of a 3D view goes by how wide it looks from the eye, while sheets show 3D views without
+  perspective, so things much nearer or further off than the middle can fall on the other side of its
+  edge there. Walkthroughs cannot be cropped. The way a walkthrough goes cannot be dragged about in a plan, only changed from where the camera
   is. It is saved as pictures and not as a video, all of one size. Doors stay shut
   as it goes through them, and how wide a camera sees cannot be set.
 - Which of two crossing walls runs through cannot be chosen. They still overlap if either curves,
@@ -226,8 +229,8 @@ Cloud features are excluded, as in the spec (21).
   materials. On screen a line is as thick however far in or out a view is zoomed, and those of
   elevations and sections are as at 1:100. Half of a thick one can be hidden where a
   face in front of it meets it.
-- Only plans can be cropped or enlarged in callouts, and only to upright rectangles. Sections
-  are as wide as their line. A crop is changed by drawing it again, and a callout's outline
+- Only plans and 3D views can be cropped, and only plans enlarged in callouts, and only to upright rectangles. Sections
+  are as wide as their line. The crop of a plan is changed by drawing it again, and a callout's outline
   cannot be picked in its plan: open it from the Project Browser. Writing that starts inside a
   crop is printed whole, but cut off at the edge on screen.
 - Dimensions that follow walls, angles, radii, spot heights and tags are for plans only.
