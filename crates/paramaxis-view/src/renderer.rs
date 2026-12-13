@@ -35,7 +35,9 @@ struct Globals {
     style: u32,
     /// Of the image, in pixels.
     size: [f32; 2],
-    unused: [f32; 2],
+    /// More than 0 to draw nothing but shadows.
+    only_shadows: f32,
+    unused: f32,
     /// Back from the image to the scene.
     inverse: [[f32; 4]; 4],
     /// Where the scene's origin is, as far as patterns that repeat need to know.
@@ -44,6 +46,8 @@ struct Globals {
     sun: [f32; 3],
     texel: f32,
     ground: [f32; 4],
+    /// Opposite corners of the only part to draw shadows in.
+    within: [f32; 4],
 }
 
 /// What a pass draws besides faces and edges, and how.
@@ -54,6 +58,7 @@ struct Shades {
     is_real: bool,
     has_sky: bool,
     has_edges: bool,
+    has_dots: bool,
 }
 
 /// How far apart the same places in every pattern are, in metres. All their
@@ -98,6 +103,8 @@ pub struct Frame {
     pub on_paper: bool,
     /// What casts shadows, if anything does.
     pub sun: Option<Sunlight>,
+    /// Draws nothing but those, and only between two corners seen from above.
+    pub only_shadows: Option<[Vec2; 2]>,
     /// Lines in the sky, as pairs of points.
     pub sky: Arc<Vec<[f32; 3]>>,
     /// Size in physical pixels.
@@ -138,6 +145,8 @@ struct View {
     globals_group: wgpu::BindGroup,
     target: Target,
     drawn: Option<Globals>,
+    /// The scene that was drawn, and what was selected in it.
+    from: Option<(Arc<Scene>, Arc<BTreeSet<ElementId>>)>,
     /// Lines in the sky, on the GPU.
     sky: Option<(Arc<Vec<[f32; 3]>>, wgpu::Buffer)>,
     used: bool,
@@ -284,7 +293,13 @@ impl Renderer {
                     module: &shader,
                     entry_point: Some(fragment),
                     compilation_options: Default::default(),
-                    targets: &[Some(format.into())],
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        // An image may have nothing in places.
+                        blend: (fragment == "copy")
+                            .then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
                 }),
                 multiview: None,
                 cache: None,
@@ -442,20 +457,6 @@ impl Renderer {
     pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &Frame) {
         let limit = device.limits().max_texture_dimension_2d;
         let size = (frame.size.0.clamp(1, limit), frame.size.1.clamp(1, limit));
-        let uploaded = self.scene.as_ref();
-        let is_new = uploaded.is_none_or(|scene| !Arc::ptr_eq(scene, &frame.scene));
-        if is_new {
-            self.upload(device, &frame.scene);
-            self.scene = Some(frame.scene.clone());
-        }
-        if is_new || self.selected != frame.selected {
-            self.selected = frame.selected.clone();
-            self.highlight(device);
-            self.views.values_mut().for_each(|v| v.drawn = None);
-            if is_new {
-                self.sun_map.drawn = None;
-            }
-        }
         let current = self.views.get(&frame.key);
         if current.is_none_or(|v| v.target.size != size) {
             let view = self.create_view(device, size);
@@ -495,7 +496,8 @@ impl Renderer {
                 + 32 * u32::from(is_real)
                 + 64 * frame.sight.bits(),
             size: view.to_array(),
-            unused: [0.0; 2],
+            only_shadows: f32::from(u8::from(frame.only_shadows.is_some())),
+            unused: 0.0,
             inverse: matrix.inverse().to_cols_array_2d(),
             origin: {
                 // Every pattern repeats in this many metres.
@@ -506,6 +508,9 @@ impl Renderer {
             sun: sun.map_or(Vec3::Z, |s| s.direction).to_array(),
             texel: 2.0 * radius / self.sun_map.size as f32,
             ground: ground.unwrap_or_default(),
+            within: frame
+                .only_shadows
+                .map_or([0.0; 4], |[low, high]| [low.x, low.y, high.x, high.y]),
         };
         if let Some(view) = self.views.get_mut(&frame.key)
             && view.sky.as_ref().map(|(lines, _)| lines) != Some(&frame.sky)
@@ -526,7 +531,14 @@ impl Renderer {
             view.sky = Some((frame.sky.clone(), buffer));
         }
         let view = &self.views[&frame.key];
-        if view.drawn != Some(globals) {
+        let is_same = view.from.as_ref().is_some_and(|(scene, selected)| {
+            Arc::ptr_eq(scene, &frame.scene) && *selected == frame.selected
+        });
+        if view.drawn != Some(globals) || !is_same {
+            // Only now, as several views of different scenes can be open, and
+            // those that stay the same have no need of theirs.
+            self.load(device, frame);
+            let view = &self.views[&frame.key];
             queue.write_buffer(&view.globals, 0, bytemuck::bytes_of(&globals));
             let is_flat = matches!(frame.projection, Projection::Flat(_));
             let background = match (is_flat || !frame.style.is_colored(), frame.dark) {
@@ -535,7 +547,7 @@ impl Renderer {
                 // As dark as a dark plan, which is beside it.
                 (_, true) => DARK_BACKGROUND,
             };
-            let background = match frame.on_paper {
+            let background = match frame.on_paper || frame.only_shadows.is_some() {
                 true => wgpu::Color::TRANSPARENT,
                 false => background,
             };
@@ -551,13 +563,30 @@ impl Renderer {
                 is_real,
                 // The sky is only there to be seen by eye.
                 has_sky: is_real && !is_flat,
-                has_edges: is_real || !frame.on_paper,
+                has_edges: frame.only_shadows.is_none() && (is_real || !frame.on_paper),
+                has_dots: frame.only_shadows.is_none(),
             };
             self.draw_scene(device, queue, view, background, shades);
         }
         if let Some(view) = self.views.get_mut(&frame.key) {
             view.drawn = Some(globals);
+            view.from = Some((frame.scene.clone(), frame.selected.clone()));
             view.used = true;
+        }
+    }
+
+    /// Sends a frame's scene to the GPU, unless it is there.
+    fn load(&mut self, device: &wgpu::Device, frame: &Frame) {
+        let uploaded = self.scene.as_ref();
+        let is_new = uploaded.is_none_or(|scene| !Arc::ptr_eq(scene, &frame.scene));
+        if is_new {
+            self.upload(device, &frame.scene);
+            self.scene = Some(frame.scene.clone());
+            self.sun_map.drawn = None;
+        }
+        if is_new || self.selected != frame.selected {
+            self.selected = frame.selected.clone();
+            self.highlight(device);
         }
     }
 
@@ -588,6 +617,7 @@ impl Renderer {
             target: self.create_target(device, size),
             drawn: None,
             sky: None,
+            from: None,
             used: true,
         }
     }
@@ -763,7 +793,11 @@ impl Renderer {
                 pass.draw(0..lines.len() as u32, 0..1);
             }
             pass.set_pipeline(&self.dots);
-            for cloud in self.clouds.iter().filter(|c| c.idle == 0) {
+            for cloud in self
+                .clouds
+                .iter()
+                .filter(|c| shades.has_dots && c.idle == 0)
+            {
                 pass.set_vertex_buffer(0, cloud.dots.slice(..));
                 pass.draw(0..4, 0..cloud.placed.cloud.len() as u32);
             }

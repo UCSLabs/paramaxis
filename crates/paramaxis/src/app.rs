@@ -1317,6 +1317,7 @@ impl App {
                 self.plans.insert(view, plan);
             }
         }
+        self.cast_shadows();
         let open = self.dock.open_elevations();
         self.elevations.retain(|source, _| open.contains(source));
         let surface = self.work_plane.and_then(|p| self.doc.surface(&p).ok());
@@ -2619,6 +2620,7 @@ impl App {
                     );
                     let shown = "Hidden things are shown in pink. Type RH again to stop.";
                     self.notice = plan.reveal.then(|| shown.into());
+                    self.cast_shadows();
                 }
             }
             Command::Pin(pinned) => {
@@ -5651,6 +5653,10 @@ impl App {
                     bar = bar.push(viewing::details(&self.doc, view, settings));
                 }
                 bar = bar.push(viewing::styles(panel, settings.style, locked));
+                if !plan.kind.is_ceiling() {
+                    let shadows = named(Command::Shadows);
+                    bar = bar.push(press(i::SHADOWS, "Shadows", shadows, settings.shadows));
+                }
                 bar = bar
                     .push(press(
                         i::EYE,
@@ -8305,10 +8311,43 @@ mod tests {
         let _ = ui.0.update(view(Command::Shadows));
         assert!(ui.0.status().contains("down"), "{}", ui.0.status());
 
-        // Plans have none.
-        ui.0.last_view = ui.0.active_plan().map(Panel::Plan);
+        // Plans have them while the sun is up, until they are turned off.
+        let plan = ui.0.active_plan().unwrap();
+        ui.0.last_view = Some(Panel::Plan(plan));
         ui.0.run(Command::Shadows);
-        assert!(ui.0.status().contains("not plans"), "{}", ui.0.status());
+        assert!(ui.0.status().contains("down"), "{}", ui.0.status());
+        assert!(ui.0.plans[&plan].cast.is_none());
+        ui.0.run(Command::Review(review::Page::Sun));
+        ui.enter("Sun Time", "12:00");
+        ui.act(|s| drop(s.click("OK").unwrap()));
+        assert!(ui.0.plans[&plan].cast.is_some(), "{}", ui.0.status());
+        let picture = |ui: &Ui| {
+            let viewport = paramaxis_core::Viewport {
+                view: paramaxis_core::Placed::Plan(plan),
+                at: paramaxis_core::Point2::new(0.0, 0.0),
+                scale: 100,
+            };
+            let sheet = paramaxis_core::Sheet::default();
+            let (doc, model) = (&ui.0.doc, &ui.0.model);
+            let drawing = crate::drawing::of(doc, model, &ui.0.scene, &sheet, &viewport);
+            let is_over = |i: &crate::drawing::Item| {
+                matches!(i, crate::drawing::Item::Picture { over: true, .. })
+            };
+            (drawing.items.last().is_some_and(is_over), drawing.bounds())
+        };
+        // There is no picture where there is nothing to draw it with.
+        let (_, size) = picture(&ui);
+        ui.0.last_view = Some(Panel::Plan(plan));
+        ui.0.run(Command::Shadows);
+        assert!(ui.0.plans[&plan].cast.is_none());
+        let (plain, same) = picture(&ui);
+        assert!(!plain && size == same, "it is as large with and without");
+        // Ceilings are looked up at.
+        let ceiling = ui.0.doc.views().into_iter().find(|(_, k)| k.is_ceiling());
+        ui.0.last_view = ceiling.map(|(id, _)| Panel::Plan(id));
+        ui.0.run(Command::Toggle(ui.0.last_view.unwrap()));
+        ui.0.run(Command::Shadows);
+        assert!(ui.0.status().contains("look up"), "{}", ui.0.status());
     }
 
     #[test]

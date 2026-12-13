@@ -270,7 +270,9 @@ impl App {
             return;
         };
         let Some(side) = self.side_of(panel) else {
-            self.notice = Some("Shadows are for 3D, elevations and sections, not plans.".into());
+            if let Panel::Plan(view) = panel {
+                self.toggle_plan_shadows(view);
+            }
             return;
         };
         let mut upright = self.doc.upright(side);
@@ -285,6 +287,37 @@ impl App {
                 h if h <= 0.0 => Some("The sun is down at the time set for it.".into()),
                 _ => None,
             };
+        }
+    }
+
+    fn toggle_plan_shadows(&mut self, view: ElementId) {
+        if self.doc.view_kind(view).is_ok_and(|k| k.is_ceiling()) {
+            self.notice = Some("Ceiling plans look up, where there are no shadows.".into());
+            return;
+        }
+        let Ok(mut settings) = self.doc.view_settings(view).cloned() else {
+            return;
+        };
+        settings.shadows = !settings.shadows;
+        let on = settings.shadows;
+        self.notice = None;
+        self.change("Shadows", |t| t.set_view_settings(view, settings));
+        if on && self.notice.is_none() && self.doc.sun_position().altitude <= 0.0 {
+            self.notice = Some("The sun is down at the time set for it.".into());
+        }
+    }
+
+    /// Works out the shadows of the plans that want them and have none yet.
+    pub fn cast_shadows(&mut self) {
+        for (view, plan) in &mut self.plans {
+            let wants = self.doc.view_settings(*view).is_ok_and(|s| s.shadows);
+            if !wants || plan.cast.is_some() {
+                continue;
+            }
+            let model = crate::app::model_in(&self.doc, &self.model, &self.moments, *view);
+            let is_finished = std::ptr::eq(model, &self.model);
+            let whole = is_finished.then_some(&*self.scene);
+            plan.cast = crate::plan_shadows::Cast::new(&self.doc, model, whole, plan);
         }
     }
 

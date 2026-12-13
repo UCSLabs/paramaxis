@@ -445,6 +445,7 @@ fn everything() -> (Project, ElementId) {
                 cut_height: Some(1500.0),
                 detail: Some(DetailLevel::Fine),
                 style: VisualStyle::Shaded,
+                shadows: true,
                 hidden: [Category::Grids].into(),
                 filters: vec![FilterUse {
                     filter,
@@ -1068,12 +1069,23 @@ fn files_saved_by_format_56_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_57_still_open() {
+    let doc = Document::from_file(include_str!("data/format-57.paramaxis")).unwrap();
+    assert!(
+        doc.views()
+            .iter()
+            .all(|(v, _)| !doc.view_settings(*v).unwrap().shadows)
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_57_still_open() {
-    assert_eq!(FORMAT_VERSION, 57);
-    let text = include_str!("data/format-57.paramaxis");
+fn files_saved_by_format_58_still_open() {
+    assert_eq!(FORMAT_VERSION, 58);
+    let text = include_str!("data/format-58.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

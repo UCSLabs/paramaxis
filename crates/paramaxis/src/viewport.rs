@@ -233,6 +233,7 @@ impl shader::Program<Message> for &View {
             sun: self.sun,
             sky: self.sky.clone(),
             dark: crate::plan::is_dark(),
+            only_shadows: None,
         }
     }
 
@@ -264,6 +265,8 @@ pub struct Primitive {
     pub sun: Option<Sunlight>,
     pub sky: Arc<Vec<[f32; 3]>>,
     pub dark: bool,
+    /// Nothing but shadows, between two corners seen from above.
+    pub only_shadows: Option<[Vec2; 2]>,
 }
 
 pub struct Pipeline(Renderer);
@@ -301,6 +304,7 @@ impl shader::Primitive for Primitive {
             sky: self.sky.clone(),
             dark: self.dark,
             on_paper: false,
+            only_shadows: self.only_shadows,
             size: (
                 (bounds.width * scale).round() as u32,
                 (bounds.height * scale).round() as u32,

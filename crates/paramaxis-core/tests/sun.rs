@@ -115,4 +115,15 @@ fn ground_is_at_a_level_that_is_there() {
     assert_eq!(ground(GroundPlane::Level(high)), Some(3000.0));
     doc.transact("Delete", |t| t.delete(high)).unwrap();
     assert_eq!(doc.shadow_ground(), doc.elevation(low).ok());
+    // Land takes them instead, unless a level is asked for.
+    let corners = [(0.0, 0.0), (9000.0, 0.0), (9000.0, 9000.0), (0.0, 9000.0)];
+    let outline = corners.map(|(x, y)| Point2::new(x, y)).to_vec();
+    doc.transact("Land", |t| t.create_terrain(low, outline, vec![]))
+        .unwrap();
+    let lowest = SunSettings {
+        ground: GroundPlane::Lowest,
+        ..doc.sun()
+    };
+    doc.transact("Sun", |t| t.set_sun(lowest)).unwrap();
+    assert_eq!(doc.shadow_ground(), None);
 }

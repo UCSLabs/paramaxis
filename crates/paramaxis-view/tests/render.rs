@@ -112,6 +112,7 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
             style,
             dark: false,
             on_paper: false,
+            only_shadows: None,
             sun: None,
             sky: Arc::default(),
             sight: DetailLevel::Fine.into(),
@@ -214,6 +215,7 @@ fn the_sun_casts_shadows_on_walls_and_the_ground() {
             style,
             dark: false,
             on_paper: false,
+            only_shadows: None,
             sun,
             sky: Arc::new(vec![[0.0; 3]; 2]),
             sight: DetailLevel::Fine.into(),
@@ -506,6 +508,7 @@ fn parts_are_seen_only_at_their_levels_of_detail() {
             sight,
             dark: false,
             on_paper: false,
+            only_shadows: None,
             sun: None,
             sky: Arc::default(),
             size: SIZE,
@@ -538,6 +541,7 @@ fn pictures_for_paper_have_no_background() {
         style,
         sight: DetailLevel::Fine.into(),
         sun,
+        only_shadows: None,
         dark: false,
         size,
     };
@@ -576,4 +580,59 @@ fn pictures_for_paper_have_no_background() {
     let shaded = at(&flat(Some(sun)), 50, 25);
     assert!(shaded[3] == 255 && shaded[0] < 220, "{shaded:?}");
     assert!(shot(VisualStyle::Shaded, None, (0, 9)).take().is_none());
+}
+
+#[test]
+fn shadows_can_be_drawn_by_themselves_from_above() {
+    let (doc, _) = model();
+    let scene = Arc::new(Scene::new(&BuildingModel::new(&doc)));
+    let at = |x: f64, y: f64| Point2::new(500_000_000.0 + x, 180_000_000.0 + y);
+    // Ten metres high, in a hundred rows, with north at the top.
+    let seen = |low: Point2| {
+        paramaxis_view::Shot {
+            scene: scene.clone(),
+            view: FlatView {
+                centre: scene.locate(at(3000.0, 2000.0), 4000.0),
+                forward: -glam::Vec3::Z,
+                half_height: 5.0,
+                depth: 10.0,
+            },
+            style: VisualStyle::HiddenLine,
+            sight: DetailLevel::Fine.into(),
+            sun: Some(Sunlight {
+                direction: glam::Vec3::new(0.0, 0.7, 0.7).normalize(),
+                ground: Some(scene.locate(at(0.0, 0.0), 0.0).z),
+            }),
+            only_shadows: Some([low, at(1.0e6, 1.0e6)].map(|p| scene.locate(p, 0.0).truncate())),
+            dark: false,
+            size: (100, 100),
+        }
+        .take()
+    };
+    let Some(all) = seen(at(-1.0e6, -1.0e6)) else {
+        eprintln!("skipped: no GPU available");
+        return;
+    };
+    let pixel = |pixels: &[u8], x: usize, y: f64| {
+        let row = ((7000.0 - y) / 100.0) as usize;
+        let i = (row * 100 + x) * 4;
+        [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+    };
+    // The sun is in the north, so they are south of each wall.
+    for (y, is_shaded) in [
+        (6000.0, false),
+        (4000.0, false),
+        (2000.0, true),
+        (500.0, false),
+        (-1500.0, true),
+    ] {
+        let [r, g, b, a] = pixel(&all, 50, y);
+        assert_eq!([r, g, b], [0; 3], "no colour at {y}");
+        assert_eq!(a > 40, is_shaded, "{a} at {y}");
+        assert!(a < 100, "what is under it still shows");
+    }
+    assert_eq!(pixel(&all, 5, 2000.0)[3], 0, "past the end of the wall");
+    let cropped = seen(at(-1.0e6, -1000.0)).unwrap();
+    assert_eq!(pixel(&cropped, 50, -1500.0)[3], 0);
+    assert!(pixel(&cropped, 50, 2000.0)[3] > 40);
 }

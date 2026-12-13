@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use glam::Vec2;
 use paramaxis_core::{Sight, VisualStyle};
 
 use crate::renderer::{Frame, Renderer, Sunlight};
@@ -19,6 +20,8 @@ pub struct Shot {
     pub style: VisualStyle,
     pub sight: Sight,
     pub sun: Option<Sunlight>,
+    /// Nothing but shadows, between two corners seen from above.
+    pub only_shadows: Option<[Vec2; 2]>,
     /// For paper that is shown dark.
     pub dark: bool,
     /// In pixels.
@@ -65,6 +68,7 @@ impl Studio {
             sight: shot.sight,
             dark: shot.dark,
             on_paper: true,
+            only_shadows: shot.only_shadows,
             sun: shot.sun,
             sky: Arc::default(),
             size: shot.size,

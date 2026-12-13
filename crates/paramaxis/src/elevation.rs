@@ -370,6 +370,7 @@ impl shader::Program<Message> for Model<'_> {
             sun: self.elevation.sun,
             sky: Arc::default(),
             dark: crate::plan::is_dark(),
+            only_shadows: None,
         }
     }
 }

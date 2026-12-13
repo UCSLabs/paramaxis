@@ -92,6 +92,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 81. Shading, shadows and materials on sheets and in PDFs (9.11, 13.1, 15.28)
 82. 3D views with names, each on a sheet from where it was saved (9.11, 15.44)
 83. Section boxes (9.14, 13.1)
+84. Shadows on floor plans, in the window, on sheets and in PDFs (9.11, 13.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -124,7 +125,8 @@ Cloud features are excluded, as in the spec (21).
   rather than materials, though glass is seen through. Materials have no patterns for drawings, and
   no physical or thermal properties. IFC files take their names and not how they look.
 - One sun lights every view, at one moment: there are no studies over a day or year, and no saved
-  sets of settings. Plans have no shadows. Glass lets all light through. Shadows are drawn from one
+  sets of settings. Shadows on a plan come only
+  from what it shows and only as far up as it is cut, so roofs cast none, and ceiling plans have none. Glass lets all light through. Shadows are drawn from one
   map of the whole model, so they are coarser on large sites. Sun positions are good to about
   a degree, with no refraction, and summer time has to be typed as part of the hours from UTC.
   3D views take turns in one tab, so two cannot be seen side by side, and they have no edges to crop

@@ -13,6 +13,7 @@ use paramaxis_tools::{Plane, cut_faces, depths, extent};
 use paramaxis_view::{Camera, FlatView, Scene, Shot, Viewpoint};
 
 use crate::plan::{CUT_FILL, FAINT, INK, Plan};
+use crate::plan_shadows::Cast;
 use crate::schedule;
 
 /// Height of ordinary writing.
@@ -62,6 +63,8 @@ pub enum Item {
         high: Point2,
         /// Corners of what is in it, which can have nothing round it but shadows.
         within: [Point2; 2],
+        /// Over what comes before it, rather than under everything.
+        over: bool,
         picture: Arc<Picture>,
     },
     Line {
@@ -398,8 +401,16 @@ pub fn of(
             // As it is in the phase that the plan shows.
             let moment = doc.moment_of(view);
             let own = moment.map(|_| BuildingModel::at(doc, moment));
-            let plan = Plan::new(doc, own.as_ref().unwrap_or(model), view);
-            plan.map(|plan| plan.drawing()).unwrap_or_default()
+            let model = own.as_ref().unwrap_or(model);
+            let Some(plan) = Plan::new(doc, model, view) else {
+                return Drawing::default();
+            };
+            let mut drawing = plan.drawing();
+            let whole = own.is_none().then_some(&**scene);
+            if let Some(cast) = Cast::new(doc, model, whole, &plan) {
+                shade(&mut drawing, &cast, &plan);
+            }
+            drawing
         }
         Placed::Elevation(facing) => elevation(doc, model, scene, scale, Source::Facing(facing)),
         Placed::Section(id) => elevation(doc, model, scene, scale, Source::Section(id)),
@@ -492,6 +503,7 @@ fn elevation(
             style,
             sight,
             sun: crate::sun::light_of(doc, &upright, None),
+            only_shadows: None,
             dark: false,
             size: (0, 0),
         },
@@ -504,6 +516,7 @@ fn elevation(
             low: paper(left, bottom),
             high: paper(right, top),
             within: [paper(left, bottom), paper(right, top)],
+            over: false,
             picture,
         });
     }
@@ -611,6 +624,7 @@ fn picture(shot: &Shot, (width, height): (f64, f64)) -> Option<Arc<Picture>> {
         VisualStyle::Wireframe => true,
         style => !style.is_colored() && shot.sun.is_none(),
     };
+    let is_lines = is_lines && shot.only_shadows.is_none();
     if is_lines && !shot.scene.has_clouds() || !(width * height).is_finite() {
         return None;
     }
@@ -633,6 +647,26 @@ fn picture(shot: &Shot, (width, height): (f64, f64)) -> Option<Arc<Picture>> {
     let dark = is_white.then(|| take(&Shot { dark: true, ..shot }));
     let dark = dark.flatten();
     Some(Arc::new(Picture { size, handle, dark }))
+}
+
+/// Puts a plan's shadows over it.
+fn shade(drawing: &mut Drawing, cast: &Cast, plan: &Plan) {
+    let (shot, corners) = cast.shot(plan.detail.into());
+    let scale = f64::from(plan.scale);
+    let [low, high] = corners.map(|q| p(q.x / scale, q.y / scale));
+    let Some(picture) = picture(&shot, (high.x - low.x, high.y - low.y)) else {
+        return;
+    };
+    // It takes up no more of the sheet for having shadows.
+    let (a, b) = drawing.bounds().unwrap_or((low, high));
+    drawing.layer = "Pictures";
+    drawing.push(Item::Picture {
+        low,
+        high,
+        within: [a, b],
+        over: true,
+        picture,
+    });
 }
 
 /// The whole model, from where the view was saved or else from the south east
@@ -679,6 +713,7 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
             style,
             sight,
             sun,
+            only_shadows: None,
             dark: false,
             size: (0, 0),
         },
@@ -701,6 +736,7 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
             low: paper(-around, -around),
             high: paper(around, around),
             within: [paper(low.x, low.y), paper(high.x, high.y)],
+            over: false,
             picture,
         });
         drawing.layer = "Outlines";

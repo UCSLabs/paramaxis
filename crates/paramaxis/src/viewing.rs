@@ -153,6 +153,7 @@ impl App {
             let model = model_in(&self.doc, &self.model, &self.moments, view);
             plan.refresh(&self.doc, model);
         }
+        self.cast_shadows();
         if !away.is_empty() {
             self.temporary.push((view, away));
         }

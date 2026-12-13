@@ -7,6 +7,8 @@ struct Globals {
     style: u32,
     // Of the image, in pixels.
     size: vec2<f32>,
+    // More than 0 to draw nothing but shadows.
+    only_shadows: f32,
     // Back from the image to the scene.
     inverse: mat4x4<f32>,
     // Where the scene is, for patterns.
@@ -18,6 +20,8 @@ struct Globals {
     texel: f32,
     // The middle of the ground, and how far it goes each way.
     ground: vec4<f32>,
+    // Opposite corners of the only part to draw those in.
+    within: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -104,6 +108,17 @@ fn sun_face(in: Fragment) {
     }
 }
 
+// How dark a shadow drawn over something else is.
+fn shadow_alone(in: Fragment) -> vec4<f32> {
+    let at = in.world.xy;
+    let is_out = any(at < globals.within.xy) || any(at > globals.within.zw);
+    if is_out && globals.only_shadows > 0.0 {
+        return vec4(0.0);
+    }
+    let shade = 1.0 - sunlight(in.world, in.normal);
+    return vec4(0.0, 0.0, 0.0, shade * select(0.24, 0.45, is_dark()));
+}
+
 // Level ground that shows only the shadows on it.
 @vertex
 fn ground_vertex(@builtin(vertex_index) i: u32) -> Fragment {
@@ -114,11 +129,11 @@ fn ground_vertex(@builtin(vertex_index) i: u32) -> Fragment {
 
 @fragment
 fn ground(in: Fragment) -> @location(0) vec4<f32> {
-    let shade = 1.0 - sunlight(in.world, in.normal);
-    if shade <= 0.0 || globals.sun.z <= 0.0 {
+    let shadow = shadow_alone(in);
+    if shadow.a <= 0.0 || globals.sun.z <= 0.0 {
         discard;
     }
-    return vec4(0.0, 0.0, 0.0, shade * select(0.24, 0.45, is_dark()));
+    return shadow;
 }
 
 // Outside every view, so that what has all its corners here is not drawn.
@@ -194,6 +209,12 @@ fn face(in: Fragment) -> @location(0) vec4<f32> {
     let at = flattened(in);
     // How much of the pattern one pixel covers.
     let blur = max(fwidth(at), vec2(0.0002));
+    if globals.only_shadows > 0.0 {
+        if is_glass(in.material) {
+            discard;
+        }
+        return shadow_alone(in);
+    }
     if is_real() {
         if is_glass(in.material) {
             discard;

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use iced::widget::canvas::{self, Frame, LineDash, LineJoin, Path, Stroke, Text};
+use iced::widget::{shader, stack};
 use iced::{
     Color, Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, alignment, keyboard,
     mouse,
@@ -23,6 +24,7 @@ use crate::drawing::{
     Align, Drawing, Item, MEDIUM, TEXT, THICK, THIN, circle, is_round, on_paper, p,
 };
 use crate::menu::Drag;
+use crate::plan_shadows::{Cast, Over};
 use crate::tool::Tool;
 
 /// How near the pointer must be to pick or snap, in pixels.
@@ -133,6 +135,11 @@ impl Transform {
         )
     }
 
+    /// What is in the middle.
+    pub fn centre(self) -> Point2 {
+        self.centre
+    }
+
     /// Millimetres per pixel.
     pub fn scale(self) -> f64 {
         self.scale
@@ -208,6 +215,9 @@ pub struct Plan {
     style: VisualStyle,
     /// The middles of pipes and conduits that are shown as no more than a line.
     thin: HashMap<ElementId, Line2>,
+    pub detail: DetailLevel,
+    /// What makes its shadows, if it has any and they have been worked out.
+    pub cast: Option<Cast>,
     /// Out of sight for now.
     pub temporary: BTreeSet<ElementId>,
     /// Show what is hidden too, so that it can be shown again.
@@ -248,6 +258,8 @@ impl Plan {
             shades: HashMap::new(),
             style: VisualStyle::default(),
             thin: HashMap::new(),
+            detail: DetailLevel::Coarse,
+            cast: None,
             temporary: BTreeSet::new(),
             reveal: false,
             work: None,
@@ -265,7 +277,28 @@ impl Plan {
         self.kind.level()
     }
 
+    pub fn id(&self) -> ElementId {
+        self.id
+    }
+
+    /// How high it is cut.
+    pub fn cut_at(&self, doc: &Document) -> f64 {
+        let usual = match self.kind.is_ceiling() {
+            true => CEILING_CUT,
+            false => CUT_HEIGHT,
+        };
+        let settings = doc.view_settings(self.id).ok();
+        let cut = settings.and_then(|s| s.cut_height).unwrap_or(usual);
+        doc.elevation(self.level()).unwrap_or_default() + cut
+    }
+
+    /// Where it is looked at.
+    pub fn transform(&self, size: Size) -> Transform {
+        self.view.unwrap_or_else(|| self.fitted(size))
+    }
+
     pub fn refresh(&mut self, doc: &Document, model: &BuildingModel) {
+        self.cast = None;
         self.gather(doc, model);
         self.apply_look(doc, model);
     }
@@ -366,6 +399,7 @@ impl Plan {
         self.crop = doc.crop(self.id);
         let settings = doc.view_settings(self.id).ok();
         let detail = settings.map_or(DetailLevel::Coarse, |s| doc.detail_level(s));
+        self.detail = detail;
         self.style = settings.map_or(VisualStyle::default(), |s| s.style);
         self.thin.clear();
         if detail < DetailLevel::Fine {
@@ -393,12 +427,7 @@ impl Plan {
         let marks = doc.annotations(self.id, model).into_iter();
         self.marks = marks.map(|(id, a)| (id, Mark::new(doc, a))).collect();
         self.drawings = doc.drawings_on(level);
-        let usual = if self.kind.is_ceiling() {
-            CEILING_CUT
-        } else {
-            CUT_HEIGHT
-        };
-        let at = doc.elevation(level).unwrap_or_default() + cut.unwrap_or(usual);
+        let at = self.cut_at(doc);
         let scans = model.components().values();
         let scans = scans.filter_map(|c| Some((c.id, c.cloud.as_ref()?)));
         let slices = scans.map(|(id, cloud)| {
@@ -834,15 +863,21 @@ impl Plan {
         selected: &'a BTreeSet<ElementId>,
         tool: Option<&'a Tool>,
     ) -> Element<'a, Message> {
-        iced::widget::canvas(Canvas {
+        let plan = iced::widget::canvas(Canvas {
             plan: self,
             doc,
             selected,
             tool,
         })
         .width(Fill)
-        .height(Fill)
-        .into()
+        .height(Fill);
+        match &self.cast {
+            None => plan.into(),
+            Some(cast) => {
+                let over = shader(Over { plan: self, cast });
+                stack![plan, over.width(Fill).height(Fill)].into()
+            }
+        }
     }
 }
 
@@ -1225,8 +1260,7 @@ struct State {
 
 impl Canvas<'_> {
     fn transform(&self, size: Size) -> Transform {
-        let fit = || self.plan.fitted(size);
-        self.plan.view.unwrap_or_else(fit)
+        self.plan.transform(size)
     }
 
     fn pointer(&self, state: &State, at: Point, size: Size) -> Pointer {

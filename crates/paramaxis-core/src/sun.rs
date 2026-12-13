@@ -155,6 +155,11 @@ impl Document {
         Some([changes(true)?, changes(false)?])
     }
 
+    fn has_land(&self) -> bool {
+        let mut all = self.instances();
+        all.any(|(id, _)| self.category(id) == Ok(crate::Category::Topography))
+    }
+
     /// Elevation of the ground that shadows fall on, if there is any.
     pub fn shadow_ground(&self) -> Option<f64> {
         let lowest = || {
@@ -164,6 +169,8 @@ impl Document {
         };
         match self.sun().ground {
             GroundPlane::Off => None,
+            // Land of its own takes them, and once is enough.
+            GroundPlane::Lowest if self.has_land() => None,
             GroundPlane::Lowest => lowest(),
             GroundPlane::Level(id) => match self.level(id) {
                 Ok(_) => self.elevation(id).ok(),

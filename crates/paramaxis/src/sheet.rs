@@ -21,7 +21,7 @@ use paramaxis_core::{
 use paramaxis_exchange::CadFormat;
 use paramaxis_view::Scene;
 
-use crate::drawing::{self, Align, Drawing, Item, MEDIUM, TEXT, THICK, THIN, p};
+use crate::drawing::{self, Align, Drawing, Item, MEDIUM, Picture, TEXT, THICK, THIN, p};
 // Sheets are paper, and white whatever the window is.
 use crate::plan::{ACCENT, INK, SHEET, Transform, pen, tone};
 
@@ -352,6 +352,14 @@ fn title_block(doc: &Document, sheet: &Sheet) -> Drawing {
     drawing
 }
 
+/// Draws a picture between its lowest and highest corners.
+fn draw_picture(frame: &mut Frame, picture: &Picture, [low, high]: [Point; 2]) {
+    let size = Size::new(high.x - low.x, low.y - high.y);
+    let dark = picture.dark.as_ref().filter(|_| crate::plan::is_dark());
+    let within = Rectangle::new(Point::new(low.x, high.y), size);
+    frame.draw_image(within, dark.unwrap_or(&picture.handle));
+}
+
 fn draw(frame: &mut Frame, drawing: &Drawing, view: Transform, (dx, dy): (f64, f64)) {
     let size = frame.size();
     let screen = |q: &Point2| view.to_screen(p(q.x + dx, q.y + dy), size);
@@ -370,6 +378,13 @@ fn draw(frame: &mut Frame, drawing: &Drawing, view: Transform, (dx, dy): (f64, f
     };
     for item in &drawing.items {
         match item {
+            Item::Picture {
+                low,
+                high,
+                over: true,
+                picture,
+                ..
+            } => draw_picture(frame, picture, [screen(low), screen(high)]),
             // On the paper, under all of this.
             Item::Picture { .. } => {}
             Item::Line {
@@ -470,7 +485,11 @@ impl canvas::Program<Message> for Under<'_> {
             let by = lifted.map_or(iced::Vector::ZERO, |(_, by)| by);
             for item in &part.items {
                 let Item::Picture {
-                    low, high, picture, ..
+                    low,
+                    high,
+                    over: false,
+                    picture,
+                    ..
                 } = item
                 else {
                     continue;
@@ -479,12 +498,7 @@ impl canvas::Program<Message> for Under<'_> {
                     let on = p(q.x + viewport.at.x, q.y + viewport.at.y);
                     view.to_screen(on, size) + by
                 };
-                let corner = screen(p(low.x, high.y));
-                let other = screen(p(high.x, low.y));
-                let within =
-                    Rectangle::new(corner, Size::new(other.x - corner.x, other.y - corner.y));
-                let dark = picture.dark.as_ref().filter(|_| crate::plan::is_dark());
-                frame.draw_image(within, dark.unwrap_or(&picture.handle));
+                draw_picture(&mut frame, picture, [screen(*low), screen(*high)]);
             }
         }
         vec![frame.into_geometry()]

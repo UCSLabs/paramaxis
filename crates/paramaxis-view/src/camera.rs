@@ -62,7 +62,8 @@ impl Projection {
 pub struct FlatView {
     /// The middle of the view, on the plane where it starts. Anything nearer is cut away.
     pub centre: Vec3,
-    /// Horizontal direction it looks in, of unit length.
+    /// Direction it looks in, of unit length. Up is north if that is straight
+    /// up or down.
     pub forward: Vec3,
     /// Half the height of the view, in metres.
     pub half_height: f32,
@@ -71,8 +72,15 @@ pub struct FlatView {
 }
 
 impl FlatView {
+    fn up(&self) -> Vec3 {
+        match self.forward.z.abs() > 0.999 {
+            true => Vec3::Y,
+            false => Vec3::Z,
+        }
+    }
+
     fn right(&self) -> Vec3 {
-        self.forward.cross(Vec3::Z)
+        self.forward.cross(self.up())
     }
 
     fn view_projection(&self, aspect: f32) -> Mat4 {
@@ -80,7 +88,7 @@ impl FlatView {
         // Far and near are swapped to match the reversed depth of the camera.
         // The margin keeps depths above zero, which is where nothing is.
         Mat4::orthographic_rh(-w, w, -h, h, self.depth * 1.001, 0.0)
-            * Mat4::look_to_rh(self.centre, self.forward, Vec3::Z)
+            * Mat4::look_to_rh(self.centre, self.forward, self.up())
     }
 
     /// The ray into the view at a point given in normalised device coordinates.

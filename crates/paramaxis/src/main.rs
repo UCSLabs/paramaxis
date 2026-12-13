@@ -25,6 +25,7 @@ mod menu;
 mod model_text;
 mod pdf;
 mod plan;
+mod plan_shadows;
 mod properties;
 mod review;
 mod ribbon;

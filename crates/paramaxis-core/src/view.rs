@@ -320,6 +320,9 @@ pub struct ViewSettings {
     pub detail: Option<DetailLevel>,
     #[serde(default, skip_serializing_if = "VisualStyle::is_usual")]
     pub style: VisualStyle,
+    /// Whether the sun casts them, on plans that look down.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shadows: bool,
 }
 
 fn is_usual_filter(filter: &PhaseFilter) -> bool {
@@ -341,6 +344,7 @@ impl Default for ViewSettings {
             phase_filter: PhaseFilter::default(),
             detail: None,
             style: VisualStyle::default(),
+            shadows: false,
         }
     }
 }
