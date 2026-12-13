@@ -13,7 +13,7 @@ use crate::slab::check_loops;
 use crate::transaction::{Transaction, check_points};
 use crate::{
     BuildingModel, Category, Color, Dashes, Document, ElementId, Error, Facing, Graphics, Line2,
-    Loop, Point2, RegionShape, RegionStyle, Result, Transform,
+    Loop, Point2, RegionShape, RegionStyle, Result, SideReference, Transform,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -106,6 +106,17 @@ pub enum Draft {
         to: Point2,
         at: Point2,
     },
+    /// A string of dimensions between things in the model, on an upright view.
+    Dimension {
+        references: Vec<SideReference>,
+        at: Point2,
+    },
+    /// Says something about an element, on an upright view.
+    Tag {
+        target: ElementId,
+        at: Point2,
+        leader: bool,
+    },
 }
 
 /// A region filled in, as it looks at one scale.
@@ -175,7 +186,8 @@ impl Draft {
             Self::Angle { .. } | Self::Radius { .. } | Self::Length { .. } => Category::Dimensions,
             Self::Text(_) => Category::TextNotes,
             Self::Spot { .. } => Category::SpotElevations,
-            Self::Keynote { .. } => Category::Tags,
+            Self::Dimension { .. } => Category::Dimensions,
+            Self::Keynote { .. } | Self::Tag { .. } => Category::Tags,
             Self::Line { .. } | Self::Cloud { .. } | Self::North { .. } => Category::DetailLines,
             Self::Region(_) => Category::FilledRegions,
             Self::Item { .. } | Self::Row { .. } => Category::DetailItems,
@@ -189,6 +201,8 @@ impl Draft {
             | Self::Radius { at, .. }
             | Self::Spot { at }
             | Self::North { at, .. }
+            | Self::Dimension { at, .. }
+            | Self::Tag { at, .. }
             | Self::Item { at, .. } => vec![*at],
             Self::Text(note) => note.points(),
             Self::Row { from, to, .. } | Self::Insulation { from, to, .. } => vec![*from, *to],
@@ -205,6 +219,8 @@ impl Draft {
             Self::Angle { at, .. }
             | Self::Radius { at, .. }
             | Self::Spot { at }
+            | Self::Dimension { at, .. }
+            | Self::Tag { at, .. }
             | Self::North { at, .. } => *at = by.apply(*at),
             Self::Text(note) => note.transform(by),
             Self::Item {
@@ -254,7 +270,22 @@ impl Draft {
         match self {
             Self::Angle { references, .. } => references.map(|r| r.element).to_vec(),
             Self::Radius { wall, .. } => vec![*wall],
+            Self::Dimension { references, .. } => references.iter().map(|r| r.element).collect(),
+            Self::Tag { target, .. } => vec![*target],
             _ => vec![],
+        }
+    }
+
+    /// Whether nothing is left of it without some elements.
+    pub(crate) fn goes_with(&self, ids: &std::collections::BTreeSet<ElementId>) -> bool {
+        let mut left = self.needs();
+        match self {
+            // One end alone measures nothing.
+            Self::Dimension { .. } => {
+                left.retain(|id| !ids.contains(id));
+                left.len() < 2
+            }
+            _ => left.iter().any(|id| ids.contains(id)),
         }
     }
 
@@ -475,7 +506,15 @@ impl Document {
                 | Draft::Item { .. }
                 | Draft::Row { .. }
                 | Draft::Insulation { .. }
+                | Draft::Dimension { .. }
+                | Draft::Tag { .. }
         );
+        let is_upright = matches!(drafting.kind, Draft::Dimension { .. } | Draft::Tag { .. });
+        if drafting.side.is_none() && is_upright {
+            return Err(Error::InvalidValue(
+                "that can only go on an elevation or a section".into(),
+            ));
+        }
         if drafting.side.is_some() && !flat {
             return Err(Error::InvalidValue("that can only go on a plan".into()));
         }

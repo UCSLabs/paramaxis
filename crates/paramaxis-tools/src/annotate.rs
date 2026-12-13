@@ -1,8 +1,8 @@
 //! Tools for writing on plans: dimensions, tags and text.
 
 use paramaxis_core::{
-    Category, DimensionShape, Document, Draft, ElementId, Line2, Note, Part, Point2, Reference,
-    Result, Side, TextAlign,
+    BuildingModel, Category, DimensionShape, Document, Draft, Edge, ElementId, Error, Line2, Note,
+    Part, Point2, Reference, Result, Side, SideReference, TextAlign,
 };
 
 use crate::geometry::{nearest_on, vec};
@@ -57,6 +57,11 @@ pub struct DimensionTool {
     under: Option<(Reference, Line2)>,
     preview: Option<DimensionShape>,
     at: Option<Point2>,
+    /// The elevation or section that it measures on instead, and what there.
+    side: Option<(Side, Vec<SideReference>)>,
+    side_under: Option<(SideReference, Line2)>,
+    /// The one that the pointer is over, if not a plan.
+    over: Option<Side>,
 }
 
 impl DimensionTool {
@@ -67,11 +72,16 @@ impl DimensionTool {
             under: None,
             preview: None,
             at: None,
+            side: None,
+            side_under: None,
+            over: None,
         }
     }
 
     pub fn prompt(&self) -> &'static str {
-        match self.references.len() {
+        let on_side = self.side.as_ref().map_or(0, |(_, all)| all.len());
+        match self.references.len() + on_side {
+            0 if self.over.is_some() => "Click the first level, grid or edge to measure from.",
             0 => "Click the first wall, opening or grid to measure from.",
             1 => "Click something parallel to measure to.",
             _ => "Click more to add them, or an empty place to put the dimension.",
@@ -93,7 +103,12 @@ impl DimensionTool {
     }
 
     pub fn pointer(&mut self, doc: &Document, walls: &[PlanWall], pointer: Pointer) {
-        self.at = Some(pointer.at);
+        (self.at, self.over, self.side_under) = (Some(pointer.at), None, None);
+        if self.side.is_some() {
+            // It is being measured on another view.
+            (self.under, self.preview) = (None, None);
+            return;
+        }
         self.under = self.reference_under(doc, walls, pointer);
         self.preview = doc.measure(&self.references, pointer.at, None);
     }
@@ -161,6 +176,9 @@ impl DimensionTool {
         pointer: Pointer,
     ) -> Result<Option<ElementId>> {
         self.pointer(doc, walls, pointer);
+        if self.side.is_some() {
+            return Err(begun_elsewhere());
+        }
         if let Some((reference, _)) = self.under {
             // A second click takes it away again.
             match self.references.iter().position(|r| *r == reference) {
@@ -177,18 +195,121 @@ impl DimensionTool {
         let (Some(_), Some(at)) = (&self.preview, self.at) else {
             return Ok(None);
         };
-        let references = std::mem::take(&mut self.references);
         self.preview = None;
+        if let Some((side, references)) = self.side.take() {
+            let measured = Draft::Dimension { references, at };
+            let made = doc.transact("Dimension", |t| t.create_draft_on(side, measured));
+            return made.map(Some);
+        }
+        let references = std::mem::take(&mut self.references);
         doc.transact("Dimension", |t| t.create_dimension(view, references, at))
             .map(Some)
     }
 
+    /// The pointer is over an elevation or a section, at a place across and up,
+    /// with some things there that could be measured to, the likeliest first.
+    pub fn side_pointer(
+        &mut self,
+        (doc, model): (&Document, &BuildingModel),
+        (side, ids): (Side, &[ElementId]),
+        (at, reach): (Point2, f64),
+    ) {
+        (self.at, self.over) = (Some(at), Some(side));
+        (self.under, self.side_under, self.preview) = (None, None, None);
+        let is_elsewhere = self.side.as_ref().is_some_and(|(on, _)| *on != side);
+        if is_elsewhere || !self.references.is_empty() {
+            return;
+        }
+        let picked = self.side.as_ref().map_or(&[][..], |(_, all)| all);
+        let lines = |ids: &[ElementId]| doc.side_references(side, ids, at, model);
+        let first = picked.first().and_then(|first| {
+            let mut own = lines(&[first.element]).into_iter();
+            own.find(|(r, _)| r == first)
+        });
+        let is_flat = |l: &Line2| l.direction_at(0.0).1.abs() < 0.5;
+        let all = lines(ids);
+        let has_middle = |id| {
+            let is_wall = doc.category(id) == Ok(Category::Walls);
+            is_wall
+                && all
+                    .iter()
+                    .any(|(r, _)| r.element == id && r.edge == Edge::Line)
+        };
+        let fits = |(r, line): &&(SideReference, Line2)| {
+            let wanted = match (r.edge, self.prefer) {
+                (Edge::Line, Prefer::Faces) => !has_middle(r.element),
+                (Edge::Left | Edge::Right, Prefer::Centrelines) => !has_middle(r.element),
+                _ => true,
+            };
+            wanted && first.is_none_or(|(_, f)| is_flat(&f) == is_flat(line))
+        };
+        let gap = |line: &Line2| nearest_on(*line, vec(at)).distance(vec(at));
+        let near = all.iter().filter(fits).filter(|(_, l)| gap(l) <= reach);
+        self.side_under = near.min_by(|a, b| gap(&a.1).total_cmp(&gap(&b.1))).copied();
+        self.preview = doc.side_measure(side, picked, at, model);
+    }
+
+    /// Returns the dimension once it has been put somewhere.
+    pub fn side_click(
+        &mut self,
+        doc: &mut Document,
+        model: &BuildingModel,
+        (side, ids): (Side, &[ElementId]),
+        (at, reach): (Point2, f64),
+    ) -> Result<Option<ElementId>> {
+        self.side_pointer((doc, model), (side, ids), (at, reach));
+        if !self.references.is_empty() || self.side.as_ref().is_some_and(|(on, _)| *on != side) {
+            return Err(begun_elsewhere());
+        }
+        let Some((reference, _)) = self.side_under else {
+            return self.place(doc, doc.views()[0].0);
+        };
+        let (_, all) = self.side.get_or_insert((side, vec![]));
+        match all.iter().position(|r| *r == reference) {
+            Some(i) => drop(all.remove(i)),
+            None => all.push(reference),
+        }
+        if all.is_empty() {
+            self.side = None;
+        }
+        Ok(None)
+    }
+
+    /// Whether it is an elevation or a section that the pointer is over.
+    pub fn is_over(&self, side: Side) -> bool {
+        self.over == Some(side)
+    }
+
+    /// Lines to show on that: those measured to, and what a click would take.
+    pub fn side_picked(
+        &self,
+        doc: &Document,
+        model: &BuildingModel,
+        side: Side,
+    ) -> Vec<(SideReference, Line2)> {
+        let picked = match &self.side {
+            Some((on, all)) if *on == side => &all[..],
+            _ => &[],
+        };
+        let near = self.at.unwrap_or(Point2::new(0.0, 0.0));
+        let lines = picked.iter().filter_map(|r| {
+            let own = doc.side_references(side, &[r.element], near, model);
+            own.into_iter().find(|(known, _)| known == r)
+        });
+        let under = self.side_under.filter(|_| self.is_over(side));
+        lines.chain(under).collect()
+    }
+
     /// Forgets what was picked. Returns false if there was nothing.
     pub fn escape(&mut self) -> bool {
-        let busy = !self.references.is_empty();
+        let busy = !self.references.is_empty() || self.side.is_some();
         *self = Self::new(self.prefer);
         busy
     }
+}
+
+fn begun_elsewhere() -> Error {
+    Error::InvalidValue("this was started on another view".into())
 }
 
 /// Whether it is usual to tag a category of element.

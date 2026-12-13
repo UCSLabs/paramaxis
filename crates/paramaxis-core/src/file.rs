@@ -66,8 +66,9 @@ use crate::{
 /// 89 roofs that stop at another,
 /// 90 locked and equal dimensions,
 /// 91 names at either end of grids,
-/// and 92 sections that jog. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 92;
+/// 92 sections that jog,
+/// and 93 dimensions and tags that follow the model in elevations. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 93;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

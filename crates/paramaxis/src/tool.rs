@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use iced::widget::{button, checkbox, container, row, text, text_input};
 use iced::{Center, Element};
-use paramaxis_core::{Document, ElementId, Enclosure, Point2, Result};
+use paramaxis_core::{Document, ElementId, Enclosure, Point2, Result, Side};
 use paramaxis_tools::{
     Clicked, ComponentTool, DimensionTool, DraftTool, EyeTool, HoleTool, JoinTool, LevelTool,
     LineTool, ModelLineTool, ModifySettings, ModifyTool, NoteTool, Op, OpeningTool, Outcome,
@@ -95,6 +95,8 @@ pub enum Tool {
 pub struct TagTool {
     /// What a click would tag, and where the tag would go.
     pub target: Option<(ElementId, Point2)>,
+    /// The same on an elevation or a section.
+    pub on_side: Option<(Side, ElementId, Point2)>,
     pub leader: bool,
 }
 

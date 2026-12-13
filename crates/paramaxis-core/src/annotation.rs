@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::document::wrong_kind;
-use crate::model::{Shape, Tag};
+use crate::model::Shape;
 use crate::{
     BuildingModel, BuiltIn, Category, Column, Document, ElementId, Line2, Point2, Result, Value,
 };
@@ -63,8 +63,47 @@ pub enum Annotation {
     Drawn(Category, crate::Drawn),
 }
 
+/// A string of dimensions square to the first of some lines, through a point,
+/// and what each place along it is measured to.
+pub(crate) fn string_of<R: Copy>(
+    lines: Vec<(R, Line2)>,
+    at: Point2,
+) -> Option<(DimensionShape, Vec<R>)> {
+    let (dx, dy) = lines.first()?.1.direction_at(0.0);
+    // Always read from left to right, or failing that upwards.
+    let back = dy > 1e-6 || (dy.abs() <= 1e-6 && dx < 0.0);
+    let (ux, uy) = if back { (dy, -dx) } else { (-dy, dx) };
+    let mut marks: Vec<(f64, Line2, R)> = lines
+        .into_iter()
+        .filter(|(_, l)| {
+            let (x, y) = l.direction_at(0.0);
+            (x * dy - y * dx).abs() < 1e-4
+        })
+        .map(|(r, l)| ((l.start.x - at.x) * ux + (l.start.y - at.y) * uy, l, r))
+        .collect();
+    marks.sort_by(|a, b| a.0.total_cmp(&b.0));
+    marks.dedup_by(|a, b| (a.0 - b.0).abs() < 0.5);
+    if marks.len() < 2 {
+        return None;
+    }
+    let point = |along: f64| Point2::new(at.x + ux * along, at.y + uy * along);
+    let references = marks.iter().map(|(_, _, r)| *r).collect();
+    let shape = DimensionShape {
+        points: marks.iter().map(|(along, ..)| point(*along)).collect(),
+        witnesses: marks
+            .iter()
+            .map(|(along, line, _)| Line2::new(line.nearest(point(*along)), point(*along)))
+            .collect(),
+        lengths: marks.windows(2).map(|w| w[1].0 - w[0].0).collect(),
+        references: vec![],
+        locked: vec![],
+        is_equal: false,
+    };
+    Some((shape, references))
+}
+
 /// What a tag says about a category of element.
-fn tagged_by(category: Category) -> Column {
+pub(crate) fn tagged_by(category: Category) -> Column {
     match category {
         Category::Doors | Category::Windows | Category::WallOpenings => {
             Column::Parameter(BuiltIn::Mark.into())
@@ -141,35 +180,9 @@ impl Document {
         let lines: Vec<_> = lines
             .filter_map(|r| Some((*r, self.reference_line(*r, model)?)))
             .collect();
-        let (dx, dy) = lines.first()?.1.direction_at(0.0);
-        // Always read from left to right, or failing that upwards.
-        let back = dy > 1e-6 || (dy.abs() <= 1e-6 && dx < 0.0);
-        let (ux, uy) = if back { (dy, -dx) } else { (-dy, dx) };
-        let mut marks: Vec<(f64, Line2, Reference)> = lines
-            .into_iter()
-            .filter(|(_, l)| {
-                let (x, y) = l.direction_at(0.0);
-                (x * dy - y * dx).abs() < 1e-4
-            })
-            .map(|(r, l)| ((l.start.x - at.x) * ux + (l.start.y - at.y) * uy, l, r))
-            .collect();
-        marks.sort_by(|a, b| a.0.total_cmp(&b.0));
-        marks.dedup_by(|a, b| (a.0 - b.0).abs() < 0.5);
-        if marks.len() < 2 {
-            return None;
-        }
-        let point = |along: f64| Point2::new(at.x + ux * along, at.y + uy * along);
-        Some(DimensionShape {
-            points: marks.iter().map(|(along, ..)| point(*along)).collect(),
-            witnesses: marks
-                .iter()
-                .map(|(along, line, _)| Line2::new(line.nearest(point(*along)), point(*along)))
-                .collect(),
-            lengths: marks.windows(2).map(|w| w[1].0 - w[0].0).collect(),
-            references: marks.iter().map(|(_, _, r)| *r).collect(),
-            locked: vec![],
-            is_equal: false,
-        })
+        let (mut shape, references) = string_of(lines, at)?;
+        shape.references = references;
+        Some(shape)
     }
 
     /// Whether it was placed from a family by itself, and not in a wall.
@@ -249,9 +262,13 @@ impl Document {
         tags.collect()
     }
 
-    pub(crate) fn tag(&self, id: ElementId) -> Result<&Tag> {
+    pub(crate) fn tag_has_leader(&self, id: ElementId) -> Result<bool> {
         match &self.instance(id)?.shape {
-            Shape::Tag(tag) => Ok(tag),
+            Shape::Tag(tag) => Ok(tag.leader),
+            Shape::Drafting(crate::drafting::Drafting {
+                kind: crate::Draft::Tag { leader, .. },
+                ..
+            }) => Ok(*leader),
             _ => Err(wrong_kind(id, "tag")),
         }
     }

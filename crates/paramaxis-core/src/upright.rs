@@ -388,22 +388,22 @@ impl Document {
         let seen: BTreeSet<_> = hosts.chain(kept.iter().copied()).collect();
         let others = self.instances().filter(|(id, i)| match &i.shape {
             Shape::Level(_) => false,
-            Shape::Tag(tag) => !seen.contains(id) && !kept.contains(&tag.target),
             Shape::Part(_) => {
                 let host = self.host_of_part(*id);
                 !seen.contains(id) && !host.is_ok_and(|h| kept.contains(&h))
             }
-            _ => !seen.contains(id),
+            shape => {
+                let of = shape.tagged();
+                !seen.contains(id) && !of.is_some_and(|of| kept.contains(&of))
+            }
         });
         others.map(|(id, _)| id).collect()
     }
 
     /// Some things, and the tags that say something about them.
     pub fn with_tags(&self, mut ids: BTreeSet<ElementId>) -> BTreeSet<ElementId> {
-        let tags = self.instances().filter(|(_, i)| match &i.shape {
-            Shape::Tag(tag) => ids.contains(&tag.target),
-            _ => false,
-        });
+        let tags = self.instances();
+        let tags = tags.filter(|(_, i)| i.shape.tagged().is_some_and(|of| ids.contains(&of)));
         let tags: Vec<_> = tags.map(|(id, _)| id).collect();
         ids.extend(tags);
         ids

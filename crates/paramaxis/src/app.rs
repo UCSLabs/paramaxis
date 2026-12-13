@@ -2055,7 +2055,19 @@ impl App {
                     tool.side_pointer(&mut self.doc, on, at.y, reach);
                     return Task::none();
                 }
+                let (model, scene) = match self.partial.get(&source) {
+                    Some((model, scene)) => (model, scene),
+                    None => (&self.model, &self.scene),
+                };
                 match (&mut self.tool, elevation.side()) {
+                    (Some(Tool::Dimension(tool)), Some(side)) => {
+                        let ids = elevation.measured_at(scene, at, reach);
+                        tool.side_pointer((&self.doc, model), (side, &ids), (at, reach));
+                    }
+                    (Some(Tool::Tag(tool)), _) => {
+                        tool.target = None;
+                        tool.on_side = elevation.taggable((&self.doc, model), scene, at);
+                    }
                     (Some(Tool::Draft(tool, _)), Some(side)) => {
                         tool.side_pointer(&self.doc, side, at);
                     }
@@ -2111,7 +2123,27 @@ impl App {
                     self.marked(made);
                     return Task::none();
                 }
+                let (model, scene) = match self.partial.get(&source) {
+                    Some((model, scene)) => (model, scene),
+                    None => (&self.model, &self.scene),
+                };
                 let made = match (&mut self.tool, elevation.side()) {
+                    (Some(Tool::Dimension(tool)), Some(side)) => {
+                        let ids = elevation.measured_at(scene, at, reach);
+                        tool.side_click(&mut self.doc, model, (side, &ids), (at, reach))
+                    }
+                    (Some(Tool::Tag(tool)), Some(_)) => {
+                        match elevation.taggable((&self.doc, model), scene, at) {
+                            Some((side, target, at)) => {
+                                let leader = tool.leader;
+                                let tag = paramaxis_core::Draft::Tag { target, at, leader };
+                                let made =
+                                    self.doc.transact("Tag", |t| t.create_draft_on(side, tag));
+                                made.map(Some)
+                            }
+                            None => Ok(None),
+                        }
+                    }
                     (Some(Tool::ModelLine(tool)), _) => {
                         tool.side_click(&mut self.doc, elevation.plane(), at, reach)
                     }
@@ -2473,6 +2505,7 @@ impl App {
             }
             if let Tool::Tag(tool) = tool {
                 tool.target = plan.taggable(&self.doc, pointer);
+                tool.on_side = None;
                 return;
             }
             if let Tool::Linework(tool) = tool {
@@ -2980,7 +3013,7 @@ impl App {
                 self.run(Command::Select);
                 self.select(None);
                 self.tool = Some(Tool::Dimension(DimensionTool::new(self.prefer)));
-                self.expect_plan();
+                self.expect_view(true);
             }
             Command::ModelLine => {
                 self.run(Command::Select);
@@ -3014,7 +3047,7 @@ impl App {
                 self.run(Command::Select);
                 self.select(None);
                 self.tool = Some(Tool::Tag(TagTool::default()));
-                self.expect_plan();
+                self.expect_view(true);
             }
             Command::TagAll => self.tag_all(),
             Command::FindText => self.open_find(),
@@ -3925,7 +3958,7 @@ impl App {
             .active_plan()
             .and_then(|v| Some((v, self.plans.get(&v)?)))
         else {
-            self.expect_plan();
+            self.tag_all_upright();
             return;
         };
         let tagged: BTreeSet<_> = self.doc.tagged(view).into_iter().collect();
@@ -3947,6 +3980,43 @@ impl App {
         self.change("Tag All", |t| {
             let mut places = places.into_iter();
             places.try_for_each(|(id, at)| t.create_tag(view, id, at, false).map(|_| ()))
+        });
+        self.notice = Some(format!("Added {count} tags."));
+    }
+
+    /// Tags the doors and windows that the elevation or section in front shows.
+    fn tag_all_upright(&mut self) {
+        let open = self.dock.open_elevations();
+        let mut open = open.into_iter();
+        let Some(source) = open.find(|s| self.dock.is_visible(Panel::Elevation(*s))) else {
+            self.expect_plan();
+            return;
+        };
+        let Some((elevation, side)) = self
+            .elevations
+            .get(&source)
+            .and_then(|e| Some((e, e.side()?)))
+        else {
+            return;
+        };
+        let (model, scene) = match self.partial.get(&source) {
+            Some((model, scene)) => (model, scene),
+            None => (&self.model, &self.scene),
+        };
+        let tagged = self.doc.tagged_on(side);
+        let mut seen = elevation.openings_seen(model, scene);
+        seen.retain(|(id, _)| !tagged.contains(id));
+        if seen.is_empty() {
+            self.notice = Some("Every door and window seen here already has a tag.".into());
+            return;
+        }
+        let count = seen.len();
+        self.change("Tag All", |t| {
+            seen.into_iter().try_for_each(|(target, at)| {
+                let leader = false;
+                t.create_draft_on(side, paramaxis_core::Draft::Tag { target, at, leader })
+                    .map(|_| ())
+            })
         });
         self.notice = Some(format!("Added {count} tags."));
     }
@@ -6799,6 +6869,10 @@ impl App {
                             Some(elevation::Draws::Draft(tool))
                         }
                         Some(Tool::Note(tool)) => Some(elevation::Draws::Note(&self.doc, tool)),
+                        Some(Tool::Dimension(tool)) => {
+                            Some(elevation::Draws::Dimension(&self.doc, tool))
+                        }
+                        Some(Tool::Tag(tool)) => Some(elevation::Draws::Tag(&self.doc, tool)),
                         Some(Tool::Sketch(sketch))
                             if sketch.side().is_some() && sketch.side() == elevation.side() =>
                         {
@@ -8313,6 +8387,99 @@ mod tests {
         if ui.0.view.selected.contains(&dimension) {
             assert!(ui.0.status().contains("select what should move"));
         }
+    }
+
+    #[test]
+    fn elevations_are_dimensioned_and_tagged() {
+        let (mut ui, _) = room();
+        let line_of = |w: &paramaxis_core::WallShape| w.geometry.location_line;
+        let walls = ui.0.model.walls().iter();
+        let walls = walls.filter(|(_, w)| (line_of(w).start.y - line_of(w).end.y).abs() < 1.0);
+        let (wall, shape) = walls
+            .min_by(|a, b| line_of(a.1).start.y.total_cmp(&line_of(b.1).start.y))
+            .unwrap();
+        let (wall, length) = (*wall, line_of(shape).length());
+        let level = ui.0.doc.levels()[0];
+        let type_id = ui.0.doc.types_in(Category::Windows)[0];
+        let mut window = None;
+        ui.0.change("Window", |t| {
+            window = Some(t.place_opening(&paramaxis_core::OpeningPlacement {
+                type_id,
+                host: wall,
+                level,
+                along: length / 2.0,
+                sill: 900.0,
+                opens_out: true,
+                hinge_far: false,
+            })?);
+            Ok(())
+        });
+        let window = window.unwrap();
+        let source = Source::Facing(Facing::South);
+        let side = source.side().unwrap();
+        let _ =
+            ui.0.update(Message::Browser(browser::Message::Open(Panel::Elevation(
+                source,
+            ))));
+        ui.named(key::Named::Escape);
+        ui.move_to(PLAN);
+        let on = &ui.0.elevations[&source];
+        let size = on.seen.get();
+        let view = on.transform(size);
+        let place = |x: f64, z: f64| {
+            in_pane(
+                view.to_screen(paramaxis_core::Point2::new(x, z), size),
+                size,
+            )
+        };
+        let middle = ui.0.doc.side_anchor(side, window, &ui.0.model).unwrap();
+        let ids: &[ElementId] = &[window];
+        let edges = ui.0.doc.side_references(side, ids, middle, &ui.0.model);
+        let (low, high) = (edges[2].1.start.y, edges[3].1.start.y);
+        ui.choose("Annotate");
+        ui.choose("Dimension");
+        for z in [0.0, low, high] {
+            ui.click(place(middle.x, z));
+        }
+        ui.click(place(middle.x, middle.y));
+        let written = |ui: &Ui| ui.0.doc.written_on(side, 100.0, &ui.0.model);
+        let lengths = |ui: &Ui| {
+            let mut all = written(ui).into_iter();
+            all.find_map(|(_, a)| match a {
+                paramaxis_core::Annotation::Dimension(d) => Some(d.lengths),
+                _ => None,
+            })
+        };
+        let found = lengths(&ui).unwrap_or_default();
+        assert_eq!(found.len(), 2, "{}", ui.0.status());
+        assert!((found[0] - 900.0).abs() < 1e-6);
+        ui.0.change("Sill", |t| {
+            t.set_parameter(
+                window,
+                BuiltIn::SillHeight,
+                paramaxis_core::Value::Length(700.0),
+            )
+        });
+        assert!((lengths(&ui).unwrap()[0] - 700.0).abs() < 1e-6);
+
+        // A tag goes in the middle of the window that is clicked.
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        ui.choose("Tag");
+        ui.click(place(middle.x + 200.0, middle.y));
+        assert!(
+            ui.0.doc.tagged_on(side).contains(&window),
+            "{}",
+            ui.0.status()
+        );
+        // With no plan in front, all can be tagged at once here.
+        assert_eq!(ui.0.active_plan(), None);
+        ui.0.doc.undo(1);
+        ui.0.model_changed();
+        ui.0.run(Command::TagAll);
+        assert_eq!(ui.0.doc.tagged_on(side), [window].into());
+        ui.0.run(Command::TagAll);
+        assert!(ui.0.status().contains("already"), "{}", ui.0.status());
     }
 
     #[test]

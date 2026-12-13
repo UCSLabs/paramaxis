@@ -751,12 +751,13 @@ fn elevation(
 
     let look = doc.upright_look(&upright, model).ok();
     let write = |drawing: &mut Drawing| {
-        for (id, category, drawn) in doc.drawn_on(side, scale) {
+        for (id, written) in doc.written_on(side, scale, model) {
+            let category = written.category();
             drawing.layer = category.name();
             let paint = look.as_ref().and_then(|l| l.of(id)).unwrap_or_default();
             drawing.pen = Pen::of(&paint, &pens, category.kind(), false);
             let ink = crate::plan::ink_of(paint).unwrap_or(INK);
-            crate::plan::Mark::Drawn(category, drawn).add_to(drawing, scale, ink);
+            crate::plan::Mark::new(doc, written).add_to(drawing, scale, ink);
         }
         drawing.pen = Pen::default();
     };

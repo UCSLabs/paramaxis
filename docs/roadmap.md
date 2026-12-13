@@ -149,6 +149,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 138. Box selection, typed distances and picking grids in elevations and sections (4.2)
 139. Ends of grids dragged together, with their names at either end (2.3)
 140. Sections that jog, cutting each part of their line in a different place (15.3)
+141. Dimensions and tags on elevations and sections that follow the model (9.1, 9.7)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -283,9 +284,11 @@ Cloud features are excluded, as in the spec (21).
   are never wider than their line, whatever their crop. A callout's outline
   is not selected along with other things, only by itself. Writing that starts inside a
   crop is printed whole, but cut off at the edge on screen.
-- Dimensions that follow walls, angles, radii, spot heights and tags are for plans only.
-  Elevations and sections take measurements between two points, text, lines and regions,
-  which stay where they are when the model moves, and cannot be moved but only redrawn.
+- Angles, radii and spot heights are for plans only. Elevations and sections have dimensions
+  and tags that follow the model, but those dimensions are not locked or spaced equally, go to
+  how far a thing reaches and not to a sloping edge or a layer, and stay at the same place
+  across when a section is moved. Rooms are not tagged there. Text, lines, regions and
+  measurements between two points stay where they are when the model moves.
   Typing a new value moves one thing that is selected, in plans only. Distances beside it are measured to the nearest faces of
   walls and edges of openings, with no choice of their middles instead, not for curved walls or sloping neighbours,
   and not while something is being drawn or dragged. Locks and equal spacing show only while their dimension is selected, keep the numbers as they are with no “EQ” instead, go when it is deleted, cannot both be on one dimension, and are not shown ahead while something is dragged. Angles are between

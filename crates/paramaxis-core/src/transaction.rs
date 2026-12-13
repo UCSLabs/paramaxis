@@ -1588,10 +1588,14 @@ impl<'a> Transaction<'a> {
                 self.set_curtain_grid(target, Some(grid))
             }
             (B::Rotation, Value::Angle(v)) => self.set_rotation(target, v),
-            (B::Leader, Value::YesNo(on)) => self.update_instance(target, |i| {
-                if let Shape::Tag(tag) = &mut i.shape {
-                    tag.leader = on;
+            (B::Leader, Value::YesNo(on)) => self.update_instance(target, |i| match &mut i.shape {
+                Shape::Tag(tag) => tag.leader = on,
+                Shape::Drafting(d) => {
+                    if let crate::Draft::Tag { leader, .. } = &mut d.kind {
+                        *leader = on;
+                    }
                 }
+                _ => {}
             }),
             (B::LimitOffset, Value::Length(v)) => self.update_room(target, |r| r.limit_offset = v),
             (B::BaseOffset, Value::Length(v)) if self.room(target).is_ok() => {

@@ -2047,6 +2047,9 @@ impl Document {
                 Shape::Dimension(_) => Self::instance_built_ins(Category::Dimensions),
                 Shape::Tag(_) => Self::instance_built_ins(Category::Tags),
                 Shape::Note(_) => Self::instance_built_ins(Category::TextNotes),
+                Shape::Drafting(_) if i.shape.tagged().is_some() => {
+                    Self::instance_built_ins(Category::Tags)
+                }
                 Shape::Drafting(_) if i.shape.is_drawn_line() => {
                     &[BuiltIn::LineStyle, BuiltIn::Comments]
                 }
@@ -2227,7 +2230,7 @@ impl Document {
                 Value::Length(derived.room(target)?.perimeter())
             }
             B::Volume if self.room(target).is_ok() => Value::Volume(derived.room(target)?.volume()),
-            B::Leader => Value::YesNo(self.tag(target)?.leader),
+            B::Leader => Value::YesNo(self.tag_has_leader(target)?),
             B::Rotation => Value::Angle(self.component(target)?.rotation),
             B::LimitOffset => Value::Length(self.room(target)?.limit_offset),
             B::Number => Value::Text(self.room(target)?.number.clone()),
@@ -2515,6 +2518,11 @@ impl Document {
                     && let crate::Draft::Region(shape) = &mut d.kind
                 {
                     shape.forget(|id| deleted.contains(id));
+                }
+                if let Shape::Drafting(d) = &mut i.shape
+                    && let crate::Draft::Dimension { references, .. } = &mut d.kind
+                {
+                    references.retain(|r| !deleted.contains(&r.element));
                 }
                 if let Shape::Slab(slab) = &mut i.shape
                     && gone(&slab.joined)
@@ -2910,8 +2918,8 @@ impl Record {
                                 Some(crate::Side::Section(id)) => Some(id),
                                 _ => None,
                             };
-                            let on = [d.view, section].into_iter().flatten();
-                            on.chain(d.kind.needs()).any(|n| ids.contains(&n))
+                            let mut on = [d.view, section].into_iter().flatten();
+                            on.any(|n| ids.contains(&n)) || d.kind.goes_with(ids)
                         }
                         Shape::Import(i) => ids.contains(&i.level),
                     }

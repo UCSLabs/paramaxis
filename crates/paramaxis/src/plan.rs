@@ -1340,13 +1340,16 @@ pub fn opening_lines(opening: &PlanOpening) -> Vec<Vec<Point2>> {
 
 impl Mark {
     pub fn layer(&self) -> &'static str {
+        self.category().name()
+    }
+
+    pub fn category(&self) -> Category {
         match self {
             Self::Dimension(_) => Category::Dimensions,
             Self::Tag { .. } => Category::Tags,
             Self::Note(_) => Category::TextNotes,
             Self::Drawn(category, _) => *category,
         }
-        .name()
     }
 
     /// Puts it on paper, at a scale.
@@ -1452,7 +1455,7 @@ impl Mark {
         }
     }
 
-    fn new(doc: &Document, annotation: Annotation) -> Self {
+    pub fn new(doc: &Document, annotation: Annotation) -> Self {
         match annotation {
             Annotation::Dimension(shape) => Self::Dimension(shape),
             Annotation::Tag {

@@ -20,49 +20,7 @@ fn around(points: impl IntoIterator<Item = Point2>) -> Option<SideBox> {
 
 /// How much of a view everything built takes up, as seen on a plane.
 pub fn side_boxes(model: &BuildingModel, plane: &Plane) -> BTreeMap<ElementId, SideBox> {
-    let seen = |p: Point2, z: f64| Point2::new(plane.across(p), z);
-    let mut boxes = BTreeMap::new();
-    let mut add = |id, points: Vec<Point2>| {
-        let own = boxes.get(&id).copied().into_iter().flatten();
-        if let Some(all) = around(points.into_iter().chain(own)) {
-            boxes.insert(id, all);
-        }
-    };
-    for (id, wall) in model.walls() {
-        let heights = [wall.geometry.base_elevation, wall.highest()];
-        let outline = wall.outline().into_iter();
-        add(
-            *id,
-            outline.flat_map(|p| heights.map(|z| seen(p, z))).collect(),
-        );
-        for hole in wall.openings() {
-            let sides = [hole.from, hole.to].map(|x| wall.geometry.location_line.at(x));
-            let corners = sides.into_iter();
-            let heights = [hole.bottom, hole.top];
-            add(
-                hole.id,
-                corners.flat_map(|p| heights.map(|z| seen(p, z))).collect(),
-            );
-        }
-    }
-    for (id, slab) in model.slabs() {
-        let outline = slab.loops.iter().flatten();
-        let heights = [slab.bottom, slab.top];
-        add(
-            *id,
-            outline.flat_map(|p| heights.map(|z| seen(*p, z))).collect(),
-        );
-    }
-    for (id, component) in model.components() {
-        let solid = component.prisms.iter().flat_map(|prism| {
-            let (low, high) = prism.extent();
-            let outline = prism.outline.iter().chain(prism.top_outline());
-            outline.flat_map(move |p| [(*p, low), (*p, high)])
-        });
-        let strokes = component.strokes.iter().flatten().copied();
-        add(*id, solid.chain(strokes).map(|(p, z)| seen(p, z)).collect());
-    }
-    boxes
+    model.seen_boxes(|p| plane.across(p), None)
 }
 
 /// Things taken hold of in a view, and what their edges can line up with.

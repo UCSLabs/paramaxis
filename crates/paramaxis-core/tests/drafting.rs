@@ -576,3 +576,112 @@ fn regions_have_holes_curves_and_a_line_for_each_edge() {
         assert!(set(&mut p, &shape).is_err(), "{shape:?}");
     }
 }
+
+#[test]
+fn dimensions_and_tags_on_elevations_follow_the_model() {
+    let mut p = project();
+    let south = Side::Facing(Facing::South);
+    let (wall, window, grid, other) = p
+        .doc
+        .transact("Wall", |t| {
+            let kind = t.default_wall_type();
+            let run = line(0.0, 0.0, 6000.0, 0.0);
+            let wall = WallPlacement::new(kind, p.l1, run, WallExtent::Up(3000.0));
+            let wall = t.create_wall(&wall)?;
+            let family = t.load_family("Window", Category::Windows)?;
+            let type_id = t.create_type(family, "1200")?;
+            t.set_parameter(type_id, BuiltIn::Width, Value::Length(1200.0))?;
+            t.set_parameter(type_id, BuiltIn::Height, Value::Length(1000.0))?;
+            let window = t.place_opening(&OpeningPlacement {
+                type_id,
+                host: wall,
+                level: p.l1,
+                along: 3000.0,
+                sill: 900.0,
+                opens_out: true,
+                hinge_far: false,
+            })?;
+            let grid = t.create_grid(None, line(-1000.0, -2000.0, -1000.0, 9000.0))?;
+            // One that the view does not see end on.
+            let other = t.create_grid(None, line(-1000.0, -2000.0, 9000.0, -2000.0))?;
+            Ok((wall, window, grid, other))
+        })
+        .unwrap();
+    let model = BuildingModel::new(&p.doc);
+    let found = |doc: &Document, id| doc.side_references(south, &[id], at(0.0, 0.0), &model);
+    assert_eq!(found(&p.doc, window).len(), 4);
+    assert_eq!(found(&p.doc, p.l1).len(), 1);
+    assert_eq!(found(&p.doc, grid).len(), 1);
+    assert!(found(&p.doc, other).is_empty());
+
+    let to = |element, edge| SideReference { element, edge };
+    let up = vec![
+        to(window, Edge::Top),
+        to(p.l1, Edge::Line),
+        to(window, Edge::Bottom),
+    ];
+    let along = vec![to(grid, Edge::Line), to(window, Edge::Left)];
+    let (up, along, tag) = p
+        .doc
+        .transact("Write", |t| {
+            let mut add =
+                |references, at| t.create_draft_on(south, Draft::Dimension { references, at });
+            let up = add(up, at(-500.0, 0.0))?;
+            let along = add(along, at(0.0, -500.0))?;
+            let tag = Draft::Tag {
+                target: window,
+                at: at(3000.0, 1500.0),
+                leader: true,
+            };
+            Ok((up, along, t.create_draft_on(south, tag)?))
+        })
+        .unwrap();
+    let lengths = |doc: &Document, id| {
+        let model = BuildingModel::new(doc);
+        let mut all = doc.written_on(south, 100.0, &model).into_iter();
+        all.find_map(|(other, a)| match a {
+            Annotation::Dimension(d) if other == id => Some(d.lengths),
+            _ => None,
+        })
+    };
+    let width = p.doc.written_on(south, 100.0, &model).len();
+    assert_eq!(width, 3);
+    let was = lengths(&p.doc, up).unwrap();
+    assert!((was[0] - 900.0).abs() < 1e-6, "{was:?}");
+    let left = lengths(&p.doc, along).unwrap()[0];
+    let target = |doc: &Document| {
+        let model = BuildingModel::new(doc);
+        let all = doc.written_on(south, 100.0, &model);
+        all.into_iter().find_map(|(id, a)| match a {
+            Annotation::Tag { target, leader, .. } if id == tag => Some((target.x, leader)),
+            _ => None,
+        })
+    };
+    assert_eq!(target(&p.doc), Some((3000.0, true)));
+    p.doc
+        .transact("Move", |t| {
+            t.set_parameter(window, BuiltIn::SillHeight, Value::Length(1100.0))?;
+            t.transform(&[window].into(), &Transform::translation(500.0, 0.0))?;
+            t.set_parameter(tag, BuiltIn::Leader, Value::YesNo(false))
+        })
+        .unwrap();
+    assert!((lengths(&p.doc, up).unwrap()[0] - 1100.0).abs() < 1e-6);
+    assert!((lengths(&p.doc, along).unwrap()[0] - left - 500.0).abs() < 1e-6);
+    assert_eq!(target(&p.doc), Some((3500.0, false)));
+    assert_eq!(p.doc.tagged_on(south), [window].into());
+    let again = Document::from_file(&p.doc.to_file()).unwrap();
+    assert_eq!(lengths(&again, up), lengths(&p.doc, up));
+
+    // They are for upright views, as they are about what those show.
+    let draft = Draft::Tag {
+        target: wall,
+        at: at(0.0, 0.0),
+        leader: false,
+    };
+    assert!(draw(&mut p, draft).is_err());
+    // Without the window there is nothing left for any of them to say.
+    p.doc.transact("Delete", |t| t.delete(window)).unwrap();
+    for id in [up, along, tag] {
+        assert!(p.doc.category(id).is_err());
+    }
+}

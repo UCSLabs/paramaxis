@@ -10,13 +10,14 @@ use iced::widget::canvas::{self, Frame, Path};
 use iced::widget::{shader, stack};
 use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 use paramaxis_core::{
-    BuildingModel, Category, CategoryKind, CropFrame, DetailLevel, Document, EdgeLine, EdgeView,
-    ElementId, Line2, Pens, Place, Point2, SectionStep, Side, Sight, Surface, VisualStyle,
+    BuildingModel, Category, CategoryKind, CropFrame, DetailLevel, Document, Edge, EdgeLine,
+    EdgeView, ElementId, Line2, Pens, Place, Point2, SectionStep, Side, Sight, Surface,
+    VisualStyle,
 };
 use paramaxis_tools::{
-    CutFace, CutLayers, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, Pointer,
-    SideBox, SideDrag, SideMove, Sketch, StructureTool, TextTool, cut_faces, depths, extent,
-    round_elevation, side_boxes, stepped_faces, stepped_layers,
+    CutFace, CutLayers, DimensionTool, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool,
+    Plane, Pointer, SideBox, SideDrag, SideMove, Sketch, StructureTool, TextTool, can_tag,
+    cut_faces, depths, extent, round_elevation, side_boxes, stepped_faces, stepped_layers,
 };
 use paramaxis_view::{FlatView, Projection, Ray, Scene};
 
@@ -27,6 +28,7 @@ use crate::plan::{
     self, ACCENT, CUT_FILL, Choice, FAINT, INK, Mark, REACH, SHEET, Transform, dashed, label,
     stroke, tone,
 };
+use crate::tool::TagTool;
 use crate::viewport;
 
 /// How far the pointer must move to drag a level, in pixels.
@@ -156,6 +158,8 @@ pub struct Elevation {
 /// What drawing on it would do.
 pub enum Draws<'a> {
     Draft(&'a DraftTool),
+    Dimension(&'a Document, &'a DimensionTool),
+    Tag(&'a Document, &'a TagTool),
     Note(&'a Document, &'a NoteTool),
     /// Something to go along a wall.
     Trim(&'a StructureTool),
@@ -371,19 +375,17 @@ impl Elevation {
         self.grids = doc.grids().into_iter().filter_map(end_on).collect();
         let planes = doc.reference_planes().into_iter();
         self.planes = planes.filter_map(end_on).collect();
-        let marks = self.side().map(|side| doc.drawn_on(side, 100.0));
+        let marks = self.side().map(|side| doc.written_on(side, 100.0, model));
         let marks = marks.into_iter().flatten();
-        let marks = marks.map(|(id, category, drawn)| (id, Mark::Drawn(category, drawn)));
+        let marks = marks.map(|(id, written)| (id, Mark::new(doc, written)));
         self.marks = marks.collect();
         if doc.paints(&upright)
             && let Ok(look) = doc.upright_look(&upright, model)
         {
             let inks = self.marks.iter().filter_map(|(id, mark)| {
-                let Mark::Drawn(category, _) = mark else {
-                    return None;
-                };
                 let look = look.of(*id)?;
-                Some((*id, plan::Ink::new(look, &pens, category.kind())))
+                let kind = mark.category().kind();
+                Some((*id, plan::Ink::new(look, &pens, kind)))
             });
             self.inks.extend(inks);
         }
@@ -554,6 +556,77 @@ impl Elevation {
         let g = model.walls().get(&id)?.geometry;
         let (a, b) = (g.interior_face.start, g.exterior_face.start);
         Some((id, (b.x - a.x) * fx + (b.y - a.y) * fy > 0.0))
+    }
+
+    /// The nearest thing built at a place, hidden things aside.
+    pub fn built_at(&self, scene: &Scene, at: Point2) -> Option<ElementId> {
+        if !self.keeps(at) || !self.reaches(at.x) || !self.rises_to(at.y) {
+            return None;
+        }
+        let mut faces = self.faces.iter().rev();
+        let cut = faces.find(|f| f.contains(at.x, at.y) && !self.skip.contains(&f.id));
+        if let Some(cut) = cut {
+            return Some(cut.id);
+        }
+        let (fx, fy) = self.plane.forward();
+        let ray = Ray {
+            origin: scene.locate(self.plane.point(at.x, self.starts_at(at.x)), at.y),
+            direction: Vec3::new(fx as f32, fy as f32, 0.0),
+            reach: ((self.range.0 + self.range.1 - self.starts_at(at.x)) / 1000.0) as f32,
+            slack: (0.0, 0.0),
+        };
+        scene.pick_but(ray, self.sight(), &self.skip)
+    }
+
+    /// What a dimension could measure to about a place: levels, grids and
+    /// planes, and whatever is built there.
+    pub fn measured_at(&self, scene: &Scene, at: Point2, reach: f64) -> Vec<ElementId> {
+        let levels = self.levels.iter().filter(|l| self.rises_to(l.at));
+        let data = levels.chain(&self.grids).chain(&self.planes);
+        let data = data.map(|d| d.id).filter(|id| !self.skip.contains(id));
+        let mut found: Vec<_> = data.collect();
+        // An edge can be pointed at from just outside it too.
+        let off = [0.0, reach * 0.7, -reach * 0.7];
+        for (dx, dz) in off.iter().flat_map(|x| off.map(|z| (*x, z))) {
+            let id = self.built_at(scene, Point2::new(at.x + dx, at.y + dz));
+            if let Some(id) = id.filter(|id| !found.contains(id)) {
+                found.push(id);
+            }
+        }
+        found
+    }
+
+    /// What a tag would be about at a place, and where the tag would go.
+    pub fn taggable(
+        &self,
+        (doc, model): (&Document, &BuildingModel),
+        scene: &Scene,
+        at: Point2,
+    ) -> Option<(Side, ElementId, Point2)> {
+        let side = self.side()?;
+        let id = self.built_at(scene, at)?;
+        let category = doc.category(id).ok().filter(|c| can_tag(*c))?;
+        let is_opening = matches!(category, Category::Doors | Category::Windows);
+        let middle = is_opening
+            .then(|| doc.side_anchor(side, id, model))
+            .flatten();
+        Some((side, id, middle.unwrap_or(at)))
+    }
+
+    /// The doors and windows that can be seen, with their middles.
+    pub fn openings_seen(&self, model: &BuildingModel, scene: &Scene) -> Vec<(ElementId, Point2)> {
+        let openings = model.walls().values().flat_map(|w| w.openings());
+        let openings = openings.filter(|o| o.design.is_some());
+        let ids: BTreeSet<_> = openings.map(|o| o.id).collect();
+        let boxes = model.seen_boxes(|p| self.plane.across(p), Some(&ids));
+        let seen = boxes.into_iter().filter(|(id, [a, b])| {
+            let part = |x: f64, z: f64| Point2::new(a.x + (b.x - a.x) * x, a.y + (b.y - a.y) * z);
+            // One that is seen edge on has nowhere for a tag.
+            let mut places = [(0.5, 0.5), (0.25, 0.3), (0.75, 0.7)].into_iter();
+            b.x - a.x > 400.0 && places.any(|(x, z)| self.built_at(scene, part(x, z)) == Some(*id))
+        });
+        seen.map(|(id, [a, b])| (id, Point2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)))
+            .collect()
     }
 
     /// How it is looked at, unless it shows everything by itself.
@@ -736,7 +809,7 @@ impl Overlay<'_> {
 
     fn drawn_at(&self, at: Point2, reach: f64) -> Point2 {
         match self.draws {
-            Some(Draws::Edges(_) | Draws::Trim(_)) => at,
+            Some(Draws::Edges(_) | Draws::Trim(_) | Draws::Dimension(..) | Draws::Tag(..)) => at,
             _ => self.elevation.snapped(at, reach),
         }
     }
@@ -1427,6 +1500,35 @@ impl canvas::Program<Message> for Overlay<'_> {
                     frame.stroke(&Path::line(a, b), stroke(ACCENT, 1.2));
                 }
             }
+            Some(Draws::Dimension(doc, tool)) => {
+                if let Some(side) = side {
+                    for (reference, line) in tool.side_picked(doc, self.model, side) {
+                        let (mut a, mut b) = (
+                            screen(line.start.x, line.start.y),
+                            screen(line.end.x, line.end.y),
+                        );
+                        if reference.edge == Edge::Line {
+                            // Levels and grids go right across.
+                            match (a.x - b.x).abs() < (a.y - b.y).abs() {
+                                true => (a.y, b.y) = (0.0, size.height),
+                                false => (a.x, b.x) = (0.0, size.width),
+                            }
+                        }
+                        frame.stroke(&Path::line(a, b), stroke(ACCENT, 3.0));
+                    }
+                    if let Some(shape) = tool.preview().filter(|_| tool.is_over(side)) {
+                        let mark = Mark::Dimension(shape.clone());
+                        mark.draw(&mut frame, view, 100, ACCENT);
+                    }
+                }
+            }
+            Some(Draws::Tag(doc, tool)) => {
+                if let Some((on, id, at)) = tool.on_side.filter(|(on, ..)| Some(*on) == side)
+                    && let Some(tag) = doc.side_tag(on, (id, at, tool.leader), self.model)
+                {
+                    Mark::new(doc, tag).draw(&mut frame, view, 100, ACCENT);
+                }
+            }
             Some(Draws::Draft(tool)) if side.is_some() && tool.shows_on(side) => {
                 if let Some(drawn) = tool.preview() {
                     let mark = Mark::Drawn(Category::DetailLines, drawn.clone());
@@ -1535,11 +1637,14 @@ fn typed(text: &str) -> Option<f64> {
 
 /// How much of the view something drawn on it takes up.
 fn mark_box(mark: &Mark) -> Option<SideBox> {
-    if let Mark::Note(note) = mark {
-        return Some([note.note.at; 2]);
-    }
-    let Mark::Drawn(_, drawn) = mark else {
-        return None;
+    let drawn = match mark {
+        Mark::Drawn(_, drawn) => drawn,
+        Mark::Note(note) => return Some([note.note.at; 2]),
+        Mark::Tag { at, .. } => return Some([*at; 2]),
+        Mark::Dimension(shape) => {
+            // Read from left to right, or upwards.
+            return Some([*shape.points.first()?, *shape.points.last()?]);
+        }
     };
     let region = drawn.region.iter().flat_map(|r| &r.loops).flatten();
     let fills = drawn.fills.iter().flat_map(|(outline, _)| outline);

@@ -1,0 +1,301 @@
+//! Dimensions and tags on elevations and sections. Like those on plans, they
+//! are about things in the model and say what is true of them now.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::annotation::{string_of, tagged_by};
+use crate::model::Shape;
+use crate::{
+    Annotation, BuildingModel, Category, DimensionShape, Document, Draft, ElementId, Facing, Line2,
+    Point2, Side,
+};
+
+/// Something to measure to on an elevation or a section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SideReference {
+    pub element: ElementId,
+    pub edge: Edge,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Edge {
+    /// The sides of something built, as far as it goes, as they are seen when
+    /// looking the way that a view was when it was measured.
+    Left,
+    Right,
+    Bottom,
+    Top,
+    /// All there is of a level, a grid or a reference plane, or the middle of a
+    /// wall that is seen end on.
+    Line,
+}
+
+/// How a view sees plans: where across it starts, and which way is right.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Look {
+    origin: Point2,
+    right: (f64, f64),
+}
+
+impl Look {
+    fn across(&self, p: Point2) -> f64 {
+        (p.x - self.origin.x) * self.right.0 + (p.y - self.origin.y) * self.right.1
+    }
+
+    fn is_end_on(&self, line: Line2) -> bool {
+        let (x, y) = line.direction_at(0.0);
+        !line.is_arc() && (x * self.right.0 + y * self.right.1).abs() < 1e-4
+    }
+}
+
+/// Opposite corners: the lowest to the left, and the highest to the right.
+type SeenBox = [Point2; 2];
+
+impl BuildingModel {
+    /// How much of an upright view things built take up, all or only some.
+    /// `across` is how far right a place appears.
+    pub fn seen_boxes(
+        &self,
+        across: impl Fn(Point2) -> f64,
+        only: Option<&BTreeSet<ElementId>>,
+    ) -> BTreeMap<ElementId, SeenBox> {
+        let wanted = |id: &ElementId| only.is_none_or(|only| only.contains(id));
+        let mut boxes: BTreeMap<ElementId, SeenBox> = BTreeMap::new();
+        let mut add = |id: ElementId, p: Point2, z: f64| {
+            let p = Point2::new(across(p), z);
+            let [a, b] = boxes.entry(id).or_insert([p, p]);
+            *a = Point2::new(a.x.min(p.x), a.y.min(p.y));
+            *b = Point2::new(b.x.max(p.x), b.y.max(p.y));
+        };
+        for (id, wall) in self.walls() {
+            if wanted(id) {
+                for p in wall.outline() {
+                    add(*id, p, wall.geometry.base_elevation);
+                    add(*id, p, wall.highest());
+                }
+            }
+            for hole in wall.openings().iter().filter(|o| wanted(&o.id)) {
+                for p in [hole.from, hole.to].map(|x| wall.geometry.location_line.at(x)) {
+                    add(hole.id, p, hole.bottom);
+                    add(hole.id, p, hole.top);
+                }
+            }
+        }
+        for (id, slab) in self.slabs().iter().filter(|(id, _)| wanted(id)) {
+            for p in slab.loops.iter().flatten() {
+                add(*id, *p, slab.bottom);
+                add(*id, *p, slab.top);
+            }
+        }
+        for (id, component) in self.components().iter().filter(|(id, _)| wanted(id)) {
+            for prism in &component.prisms {
+                let (low, high) = prism.extent();
+                for p in prism.outline.iter().chain(prism.top_outline()) {
+                    add(*id, *p, low);
+                    add(*id, *p, high);
+                }
+            }
+            for (p, z) in component.strokes.iter().flatten() {
+                add(*id, *p, *z);
+            }
+        }
+        boxes
+    }
+}
+
+impl Document {
+    fn look_of(&self, side: Side) -> Option<Look> {
+        Some(match side {
+            Side::Facing(facing) => Look {
+                origin: Point2::new(0.0, 0.0),
+                right: match facing {
+                    Facing::North => (-1.0, 0.0),
+                    Facing::East => (0.0, 1.0),
+                    Facing::South => (1.0, 0.0),
+                    Facing::West => (0.0, -1.0),
+                },
+            },
+            Side::Section(id) => {
+                let (line, _) = self.section_cut(id).ok()?;
+                Look {
+                    origin: line.start,
+                    right: line.direction_at(0.0),
+                }
+            }
+            Side::Model(_) => return None,
+        })
+    }
+
+    /// What can be measured to on an upright view of some things, and where
+    /// each is as seen on it. What is endless goes past `near`.
+    pub fn side_references(
+        &self,
+        side: Side,
+        ids: &[ElementId],
+        near: Point2,
+        model: &BuildingModel,
+    ) -> Vec<(SideReference, Line2)> {
+        let Some(look) = self.look_of(side) else {
+            return vec![];
+        };
+        let boxes = model.seen_boxes(|p| look.across(p), Some(&ids.iter().copied().collect()));
+        let level = |z: f64, [a, b]: [f64; 2]| Line2::new(Point2::new(a, z), Point2::new(b, z));
+        let upright = |x: f64, [a, b]: [f64; 2]| Line2::new(Point2::new(x, a), Point2::new(x, b));
+        let mut found = vec![];
+        for id in ids {
+            let mut add = |edge, line: Line2| {
+                if line.length() > 1e-3 {
+                    found.push((SideReference { element: *id, edge }, line));
+                }
+            };
+            let shape = self.instance(*id).map(|i| &i.shape);
+            let lone = match shape {
+                Ok(Shape::Level(_)) => {
+                    if let Ok(z) = self.elevation(*id) {
+                        add(Edge::Line, level(z, [near.x, near.x + 1.0]));
+                    }
+                    continue;
+                }
+                Ok(Shape::Grid(grid)) => Some(grid.line),
+                Ok(Shape::Plane(plane)) => Some(plane.line),
+                _ => None,
+            };
+            if let Some(line) = lone {
+                if look.is_end_on(line) {
+                    let x = look.across(line.start);
+                    add(Edge::Line, upright(x, [near.y, near.y + 1.0]));
+                }
+                continue;
+            }
+            let Some([a, b]) = boxes.get(id) else {
+                continue;
+            };
+            add(Edge::Left, upright(a.x, [a.y, b.y]));
+            add(Edge::Right, upright(b.x, [a.y, b.y]));
+            add(Edge::Bottom, level(a.y, [a.x, b.x]));
+            add(Edge::Top, level(b.y, [a.x, b.x]));
+            if let Some(wall) = model.walls().get(id)
+                && look.is_end_on(wall.geometry.centerline)
+            {
+                let x = look.across(wall.geometry.centerline.start);
+                add(Edge::Line, upright(x, [a.y, b.y]));
+            }
+        }
+        found
+    }
+
+    /// A string of dimensions on an upright view, with its line through a
+    /// point. `None` if fewer than two of those are left that are apart.
+    pub fn side_measure(
+        &self,
+        side: Side,
+        references: &[SideReference],
+        at: Point2,
+        model: &BuildingModel,
+    ) -> Option<DimensionShape> {
+        let ids: BTreeSet<_> = references.iter().map(|r| r.element).collect();
+        let ids: Vec<_> = ids.into_iter().collect();
+        let known = self.side_references(side, &ids, at, model);
+        let line_of = |r: &SideReference| known.iter().find(|(k, _)| k == r).map(|(_, l)| *l);
+        let lines = references.iter().filter_map(|r| Some((*r, line_of(r)?)));
+        Some(string_of(lines.collect(), at)?.0)
+    }
+
+    /// Where the middle of something is on an upright view.
+    pub fn side_anchor(&self, side: Side, id: ElementId, model: &BuildingModel) -> Option<Point2> {
+        let look = self.look_of(side)?;
+        let boxes = model.seen_boxes(|p| look.across(p), Some(&[id].into()));
+        let [a, b] = boxes.get(&id)?;
+        Some(Point2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0))
+    }
+
+    /// What a tag on an upright view looks like.
+    pub fn side_tag(
+        &self,
+        side: Side,
+        (target, at, leader): (ElementId, Point2, bool),
+        model: &BuildingModel,
+    ) -> Option<Annotation> {
+        let category = self.category(target).ok()?;
+        Some(Annotation::Tag {
+            at,
+            value: self.schedule_value(&[target], tagged_by(category), false, model),
+            category,
+            target: self.side_anchor(side, target, model)?,
+            leader,
+        })
+    }
+
+    /// Everything written or drawn on an upright view, each in the category
+    /// that it belongs to, as it looks where each millimetre on paper is so
+    /// many. What is about something that is not there is left out.
+    pub fn written_on(
+        &self,
+        side: Side,
+        paper: f64,
+        model: &BuildingModel,
+    ) -> Vec<(ElementId, Annotation)> {
+        let drawn = self.drawn_on(side, paper).into_iter();
+        let mut all: Vec<_> = drawn
+            .map(|(id, category, drawn)| (id, Annotation::Drawn(category, drawn)))
+            .collect();
+        let about = self.instances().filter_map(|(id, i)| {
+            let Shape::Drafting(d) = &i.shape else {
+                return None;
+            };
+            let is_there = |id: &ElementId| model.includes(self, *id);
+            if d.side != Some(side) || !d.kind.needs().iter().all(is_there) {
+                return None;
+            }
+            let annotation = match &d.kind {
+                Draft::Dimension { references, at } => {
+                    Annotation::Dimension(self.side_measure(side, references, *at, model)?)
+                }
+                Draft::Tag { target, at, leader } => {
+                    self.side_tag(side, (*target, *at, *leader), model)?
+                }
+                _ => return None,
+            };
+            Some((id, annotation))
+        });
+        all.extend(about);
+        all
+    }
+
+    /// Elements that have a tag on an upright view.
+    pub fn tagged_on(&self, side: Side) -> BTreeSet<ElementId> {
+        let tags = self.instances().filter_map(|(_, i)| match &i.shape {
+            Shape::Drafting(d) if d.side == Some(side) => i.shape.tagged(),
+            _ => None,
+        });
+        tags.collect()
+    }
+}
+
+impl Shape {
+    /// What it is a tag of, if it is one.
+    pub(crate) fn tagged(&self) -> Option<ElementId> {
+        match self {
+            Self::Tag(tag) => Some(tag.target),
+            Self::Drafting(d) => match d.kind {
+                Draft::Tag { target, .. } => Some(target),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+impl Annotation {
+    /// What it belongs to.
+    pub fn category(&self) -> Category {
+        match self {
+            Self::Dimension(_) => Category::Dimensions,
+            Self::Tag { .. } => Category::Tags,
+            Self::Note(_) => Category::TextNotes,
+            Self::Drawn(category, _) => *category,
+        }
+    }
+}

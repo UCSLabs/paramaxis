@@ -227,6 +227,22 @@ fn everything() -> (Project, ElementId) {
             t.create_tag(plan, wall, corner(0.0, 200.0), true)?;
             let note = Draft::Text(paramaxis_core::Note::new(corner(0.1 + 0.2, 0.0), "Upright"));
             t.create_draft_on(Side::Facing(Facing::West), note)?;
+            let edges = [Edge::Bottom, Edge::Top];
+            let edges = edges.map(|edge| SideReference {
+                element: wall,
+                edge,
+            });
+            let height = Draft::Dimension {
+                references: edges.to_vec(),
+                at: corner(-500.0, 0.0),
+            };
+            t.create_draft_on(Side::Facing(Facing::South), height)?;
+            let tag = Draft::Tag {
+                target: wall,
+                at: corner(0.0, 900.0),
+                leader: true,
+            };
+            t.create_draft_on(Side::Facing(Facing::South), tag)?;
             t.set_hidden_on(None, [Category::Roofs, Category::Ceilings].into())?;
             t.set_upright(Upright {
                 elements: [wall].into(),
@@ -1559,12 +1575,19 @@ fn files_saved_by_format_91_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_92_still_open() {
+    let doc = Document::from_file(include_str!("data/format-92.paramaxis")).unwrap();
+    assert!(doc.tagged_on(Side::Facing(Facing::South)).is_empty());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_92_still_open() {
-    assert_eq!(FORMAT_VERSION, 92);
-    let text = include_str!("data/format-92.paramaxis");
+fn files_saved_by_format_93_still_open() {
+    assert_eq!(FORMAT_VERSION, 93);
+    let text = include_str!("data/format-93.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }
