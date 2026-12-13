@@ -136,7 +136,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 125. Phases of schedules and IFC files (2.6)
 126. Fascias, gutters and slab edges (9.1)
 127. Wall sweeps and reveals (9.1)
-128. Soffits and slope arrows (9.3)
+128. Soffits and slope arrows (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
