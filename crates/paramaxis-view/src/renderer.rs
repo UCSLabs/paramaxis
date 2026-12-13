@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use glam::Vec2;
-use paramaxis_core::ElementId;
+use glam::{DVec3, Vec2};
+use paramaxis_core::{ElementId, PlacedCloud};
 use wgpu::util::DeviceExt;
 
 use crate::scene::{Chunk, Vertex};
@@ -33,6 +33,9 @@ struct Globals {
     /// 1 to draw white faces with black edges, as in an elevation, and 2 more
     /// for light on dark.
     style: u32,
+    /// Of the image, in pixels.
+    size: [f32; 2],
+    unused: [f32; 2],
 }
 
 /// Everything one image depends on.
@@ -56,12 +59,14 @@ pub struct Renderer {
     faces: wgpu::RenderPipeline,
     selected_faces: wgpu::RenderPipeline,
     edges: wgpu::RenderPipeline,
+    dots: wgpu::RenderPipeline,
     copy: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     globals_layout: wgpu::BindGroupLayout,
     /// The scene on the GPU, and its chunks by key.
     scene: Option<Arc<Scene>>,
     meshes: BTreeMap<u64, Mesh>,
+    clouds: Vec<Cloud>,
     selected: Arc<BTreeSet<ElementId>>,
     highlights: Vec<Highlight>,
     views: HashMap<u64, View>,
@@ -82,6 +87,27 @@ struct Mesh {
     triangles: wgpu::Buffer,
     lines: wgpu::Buffer,
 }
+
+/// A point of a scan.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Dot {
+    position: [f32; 3],
+    color: [u8; 4],
+}
+
+/// A scan on the GPU. It is large, so it stays while views that do and do not
+/// show it take turns.
+struct Cloud {
+    placed: PlacedCloud,
+    origin: DVec3,
+    dots: wgpu::Buffer,
+    /// How many scenes have gone by without it. It is drawn if that is none.
+    idle: u32,
+}
+
+/// How many scenes a scan is kept for after it is last shown.
+const IDLE: u32 = 8;
 
 /// Selected triangles of one chunk.
 struct Highlight {
@@ -125,8 +151,14 @@ impl Renderer {
             bind_group_layouts: &[&globals_layout],
             push_constant_ranges: &[],
         });
-        let pipeline = |vertex, fragment, topology| {
-            let scene_pass = topology != wgpu::PrimitiveTopology::TriangleStrip;
+        // One for each point, drawn as two triangles.
+        let dot_layout = [wgpu::VertexBufferLayout {
+            array_stride: size_of::<Dot>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4],
+        }];
+        let pipeline = |vertex, fragment, topology, buffers: &[wgpu::VertexBufferLayout<'_>]| {
+            let scene_pass = !buffers.is_empty();
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fragment),
                 layout: scene_pass.then_some(&scene_layout),
@@ -134,7 +166,7 @@ impl Renderer {
                     module: &shader,
                     entry_point: Some(vertex),
                     compilation_options: Default::default(),
-                    buffers: if scene_pass { &mesh_layout } else { &[] },
+                    buffers,
                 },
                 primitive: wgpu::PrimitiveState {
                     topology,
@@ -163,16 +195,28 @@ impl Renderer {
             })
         };
         use wgpu::PrimitiveTopology as Topology;
-        let faces = pipeline("vertex", "face", Topology::TriangleList);
-        let selected_faces = pipeline("vertex", "selected_face", Topology::TriangleList);
-        let edges = pipeline("edge_vertex", "edge", Topology::LineList);
-        let copy = pipeline("copy_vertex", "copy", Topology::TriangleStrip);
+        let faces = pipeline("vertex", "face", Topology::TriangleList, &mesh_layout);
+        let selected_faces = pipeline(
+            "vertex",
+            "selected_face",
+            Topology::TriangleList,
+            &mesh_layout,
+        );
+        let edges = pipeline("edge_vertex", "edge", Topology::LineList, &mesh_layout);
+        let dots = pipeline(
+            "dot_vertex",
+            "dot_face",
+            Topology::TriangleStrip,
+            &dot_layout,
+        );
+        let copy = pipeline("copy_vertex", "copy", Topology::TriangleStrip, &[]);
 
         Self {
             format,
             faces,
             selected_faces,
             edges,
+            dots,
             copy,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 mag_filter: wgpu::FilterMode::Linear,
@@ -182,6 +226,7 @@ impl Renderer {
             globals_layout,
             scene: None,
             meshes: BTreeMap::new(),
+            clouds: vec![],
             selected: Arc::default(),
             highlights: vec![],
             views: HashMap::new(),
@@ -215,6 +260,8 @@ impl Renderer {
             eye: frame.projection.eye().to_array(),
             style: u32::from(matches!(frame.projection, Projection::Flat(_)))
                 + 2 * u32::from(frame.dark),
+            size: view.to_array(),
+            unused: [0.0; 2],
         };
         let view = &self.views[&frame.key];
         if view.drawn != Some(globals) {
@@ -273,6 +320,34 @@ impl Renderer {
             let mesh = || Mesh::new(device, chunk.clone());
             self.meshes.entry(*key).or_insert_with(mesh);
         }
+        self.clouds.iter_mut().for_each(|c| c.idle += 1);
+        for placed in scene.clouds() {
+            let mut held = self.clouds.iter_mut();
+            let held = held.find(|c| c.origin == scene.origin() && c.placed == *placed);
+            match held {
+                Some(held) => held.idle = 0,
+                None => {
+                    let dots: Vec<Dot> = placed
+                        .points()
+                        .map(|(p, z, c)| Dot {
+                            position: scene.locate(p, z).to_array(),
+                            color: [c.r, c.g, c.b, 255],
+                        })
+                        .collect();
+                    self.clouds.push(Cloud {
+                        placed: placed.clone(),
+                        origin: scene.origin(),
+                        dots: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("scan"),
+                            contents: bytemuck::cast_slice(&dots),
+                            usage: wgpu::BufferUsages::VERTEX,
+                        }),
+                        idle: 0,
+                    });
+                }
+            }
+        }
+        self.clouds.retain(|c| c.idle < IDLE);
     }
 
     fn highlight(&mut self, device: &wgpu::Device) {
@@ -342,6 +417,11 @@ impl Renderer {
             for mesh in self.meshes.values() {
                 mesh.draw(&mut pass, &mesh.lines, mesh.chunk.lines.len());
             }
+            pass.set_pipeline(&self.dots);
+            for cloud in self.clouds.iter().filter(|c| c.idle == 0) {
+                pass.set_vertex_buffer(0, cloud.dots.slice(..));
+                pass.draw(0..4, 0..cloud.placed.cloud.len() as u32);
+            }
         }
         queue.submit([encoder.finish()]);
     }
@@ -406,6 +486,9 @@ impl Renderer {
 
 impl Mesh {
     fn draw(&self, pass: &mut wgpu::RenderPass<'_>, indices: &wgpu::Buffer, count: usize) {
+        if count == 0 {
+            return;
+        }
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..count as u32, 0, 0..1);

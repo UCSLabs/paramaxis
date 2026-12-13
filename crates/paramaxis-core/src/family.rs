@@ -141,11 +141,16 @@ pub struct ComponentShape {
     pub prisms: Vec<Prism>,
     /// Lines that plans show on top, such as the way up a stair.
     pub symbol: Vec<Line2>,
+    /// What a scanner measured, in place of any of those.
+    pub cloud: Option<crate::PlacedCloud>,
 }
 
 impl ComponentShape {
     /// Elevations of its lowest and highest points.
     pub fn extent(&self) -> (f64, f64) {
+        if let Some(cloud) = &self.cloud {
+            return cloud.extent();
+        }
         let low = self.prisms.iter().map(|p| p.extent().0);
         let high = self.prisms.iter().map(|p| p.extent().1);
         (
@@ -771,6 +776,7 @@ impl Document {
             position,
             prisms: prisms.collect(),
             symbol: vec![],
+            cloud: None,
         })
     }
 

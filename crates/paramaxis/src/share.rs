@@ -10,7 +10,7 @@ use paramaxis_core::{
     BuiltIn, Document, ElementId, Load, Merge, Point2, Value, boundary_from_bearings,
     outline_round, read_bearings, read_survey,
 };
-use paramaxis_exchange::{read_links, timestamp, write_gbxml};
+use paramaxis_exchange::{find_clouds, read_links, timestamp, write_gbxml};
 use paramaxis_view::Camera;
 
 use crate::app::{App, Command, Message as AppMessage};
@@ -164,8 +164,21 @@ impl App {
             Message::Link => {
                 let dialog = rfd::AsyncFileDialog::new()
                     .add_filter(
-                        "Projects, models and drawings",
-                        &["paramaxis", "ifc", "dwg", "dxf"],
+                        "Projects, models, drawings and scans",
+                        &[
+                            "paramaxis",
+                            "ifc",
+                            "dwg",
+                            "dxf",
+                            "e57",
+                            "las",
+                            "laz",
+                            "ply",
+                            "xyz",
+                            "pts",
+                            "txt",
+                            "csv",
+                        ],
                     )
                     .pick_file();
                 return Task::perform(dialog, |file| {
@@ -447,6 +460,7 @@ impl App {
             return vec![];
         }
         let path = self.files.path().map(Path::to_path_buf);
+        self.scans = find_clouds(&self.doc, path.as_deref());
         let problems = read_links(&mut self.doc, path.as_deref());
         self.model_changed();
         problems
@@ -490,7 +504,19 @@ impl App {
         {
             return self.link_drawing(path);
         }
-        if let Err(problem) = files::read_project(path) {
+        if ["rcp", "rcs"]
+            .iter()
+            .any(|e| extension.eq_ignore_ascii_case(e))
+        {
+            self.notice = Some(
+                "Not linked: that is a closed format. Export the scan as E57 from the program \
+                 that made it."
+                    .into(),
+            );
+            return;
+        }
+        let is_cloud = paramaxis_core::is_cloud(&path.to_string_lossy());
+        if !is_cloud && let Err(problem) = files::read_project(path) {
             self.notice = Some(format!("Not linked: {problem}"));
             return;
         }
@@ -507,6 +533,7 @@ impl App {
         if self.notice.is_none() {
             let problems = self.reload_links();
             self.notice = Some(match problems.first() {
+                None if is_cloud => format!("Reading {shown}. It may take a while."),
                 None => format!("Linked {shown}, origin to origin. It can be moved and turned."),
                 Some(problem) => problem.clone(),
             });

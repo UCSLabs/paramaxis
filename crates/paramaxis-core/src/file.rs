@@ -34,8 +34,8 @@ use crate::{
 /// upright views hide, 33 slanted walls and tapering masses, 34 winders on stairs, 35 extruded roofs, 36 linked
 /// drawings and hidden layers of them, 37 cropped views and callouts,
 /// 38 title blocks of one's own, 39 blends, turned parts, strips and voids, 40
-/// detail items and insulation, and 41 the settings of an energy model. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 41;
+/// detail items and insulation, 41 the settings of an energy model, and 42 point clouds. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 42;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -207,6 +207,7 @@ impl Document {
             Category::PathsOfTravel,
             Category::Mass,
             Category::Links,
+            Category::PointClouds,
         ] {
             if self.types_of(only(category)?).is_empty() {
                 return bad("its built-in types are missing");

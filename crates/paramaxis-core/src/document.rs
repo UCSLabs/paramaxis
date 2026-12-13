@@ -204,6 +204,7 @@ impl Document {
             (Category::Topography, "Ground"),
             (Category::Mass, "Mass"),
             (Category::Links, "Linked Project"),
+            (Category::PointClouds, "Point Cloud"),
             (Category::PropertyLines, "Property Line"),
             (Category::PathsOfTravel, "Path of Travel"),
         ] {
@@ -1605,7 +1606,7 @@ impl Document {
                 PhaseDemolished,
             ],
             Category::Topography => crate::site::GROUND_BUILT_INS,
-            Category::Links => crate::site::LINK_BUILT_INS,
+            Category::Links | Category::PointClouds => crate::site::LINK_BUILT_INS,
             Category::Mass => crate::site::MASS_BUILT_INS,
             Category::PropertyLines => crate::site::PROPERTY_BUILT_INS,
             Category::PathsOfTravel => crate::site::TRAVEL_BUILT_INS,

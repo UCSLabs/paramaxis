@@ -615,6 +615,7 @@ impl Document {
             } else {
                 vec![line]
             },
+            cloud: None,
         })
     }
 

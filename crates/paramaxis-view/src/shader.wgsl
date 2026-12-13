@@ -3,6 +3,8 @@ struct Globals {
     eye: vec3<f32>,
     // 1 for an elevation, white with black edges, and 2 more if that is dark.
     style: u32,
+    // Of the image, in pixels.
+    size: vec2<f32>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -100,6 +102,32 @@ fn edge(in: Fragment) -> @location(0) vec4<f32> {
         return vec4(0.74, 0.77, 0.82, 1.0);
     }
     return vec4(0.23, 0.25, 0.28, 1.0);
+}
+
+// Points of a scan, each a small square that stays the same size on the screen.
+
+const POINT: f32 = 3.0;
+
+struct Dot {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) @interpolate(flat) color: vec3<f32>,
+}
+
+@vertex
+fn dot_vertex(
+    @builtin(vertex_index) i: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) color: vec4<f32>,
+) -> Dot {
+    var clip = globals.view_projection * vec4(position, 1.0);
+    let corner = vec2(f32(i & 1u), f32(i >> 1u)) - 0.5;
+    clip = vec4(clip.xy + corner * 2.0 * POINT / globals.size * clip.w, clip.zw);
+    return Dot(clip, color.rgb);
+}
+
+@fragment
+fn dot_face(in: Dot) -> @location(0) vec4<f32> {
+    return vec4(in.color, 1.0);
 }
 
 // Copies the finished image into the host's render pass.

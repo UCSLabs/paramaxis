@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use glam::{DVec3, Vec3};
 use paramaxis_core::{
-    BuildingModel, Category, Color, ComponentShape, Design, ElementId, Line2, Point2, Prism,
-    SlabShape, WallOpening, WallShape,
+    BuildingModel, Category, Color, ComponentShape, Design, ElementId, Line2, PlacedCloud, Point2,
+    Prism, SlabShape, WallOpening, WallShape,
 };
 
 use crate::Ray;
@@ -74,6 +74,8 @@ pub(crate) struct Chunk {
     pub triangles: Vec<u32>,
     pub lines: Vec<u32>,
     elements: Vec<Element>,
+    /// What scanners measured, which is drawn as it is.
+    clouds: Vec<PlacedCloud>,
     origin: DVec3,
 }
 
@@ -130,7 +132,12 @@ impl Scene {
                 points.map(move |q| (*q, low, high))
             })
         });
-        for (p, bottom, top) in walls.chain(slabs).chain(components) {
+        let clouds = model.components().values();
+        let clouds = clouds.filter_map(|c| c.cloud.as_ref()).flat_map(|c| {
+            let (low, high) = c.extent();
+            c.corners().map(|p| (p, low, high))
+        });
+        for (p, bottom, top) in walls.chain(slabs).chain(components).chain(clouds) {
             low = low.min(DVec3::new(p.x, p.y, bottom) / MM_PER_M);
             high = high.max(DVec3::new(p.x, p.y, top) / MM_PER_M);
         }
@@ -241,6 +248,14 @@ impl Scene {
 
     pub fn is_empty(&self) -> bool {
         self.chunks.is_empty()
+    }
+
+    pub(crate) fn clouds(&self) -> impl Iterator<Item = &PlacedCloud> {
+        self.chunks.values().flat_map(|c| &c.clouds)
+    }
+
+    pub(crate) fn origin(&self) -> DVec3 {
+        self.origin
     }
 
     /// Where a point in the model, in millimetres, is in the scene.
@@ -508,6 +523,21 @@ impl Chunk {
     }
 
     fn add_component(&mut self, shape: &ComponentShape) {
+        if let Some(cloud) = &shape.cloud {
+            let (bottom, top) = cloud.extent();
+            let corners = cloud.corners();
+            let corners = corners.map(|p| [self.point(p, bottom), self.point(p, top)]);
+            let corners = || corners.iter().flatten().copied();
+            let here = self.triangles.len();
+            self.elements.push(Element {
+                id: shape.id,
+                triangles: here..here,
+                low: corners().fold(Vec3::INFINITY, Vec3::min),
+                high: corners().fold(Vec3::NEG_INFINITY, Vec3::max),
+            });
+            self.clouds.push(cloud.clone());
+            return;
+        }
         let (first, vertex) = (self.triangles.len(), self.vertices.len());
         // Ground is many triangles, which should not be told apart.
         // Only where they meet at the same height: beside a pit is a drop.

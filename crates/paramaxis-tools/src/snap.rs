@@ -16,6 +16,8 @@ pub enum SnapKind {
     Centre,
     Perpendicular,
     Nearest,
+    /// The nearest point that a scanner measured.
+    Scanned,
     /// In line with the end or a face of another wall.
     Aligned,
     /// A round angle from the start point, or a forced horizontal or vertical.
@@ -32,6 +34,7 @@ impl SnapKind {
             Self::Centre => "Centre",
             Self::Perpendicular => "Perpendicular",
             Self::Nearest => "Nearest",
+            Self::Scanned => "Scanned point",
             Self::Aligned => "Aligned",
             Self::Angle => "Angle",
             Self::Free => "",
@@ -331,6 +334,11 @@ fn object_snap(walls: &[PlanWall], request: &Request<'_>) -> Option<Snap> {
     let walls = walls.iter().map(|w| (w.location_line, w.faces, Some(w.id)));
     let lines = request.lines.iter().map(|l| (*l, [*l; 2], None));
     for (line, [exterior, interior], id) in walls.chain(lines) {
+        // A line with no length stands for a place in a scan.
+        if id.is_none() && line.start == line.end {
+            offer(vec(line.start), SnapKind::Scanned, None);
+            continue;
+        }
         // Faces only count once zoomed in enough to tell them from the location line.
         let across = vec(interior.start) - nearest_on(exterior, vec(interior.start));
         let width = across.length();
@@ -557,5 +565,19 @@ mod tests {
         assert_eq!(length_increment(120.0), 100.0);
         assert_eq!(length_increment(30.0), 10.0);
         assert_eq!(length_increment(0.5), 1.0);
+    }
+
+    #[test]
+    fn scanned_points_give_way_to_walls() {
+        let dot = |x, y| Line2::new(Point2::new(x, y), Point2::new(x, y));
+        let dots = [dot(4320.0, 15.0), dot(5000.0, 1500.0)];
+        let with = |x, y| Request {
+            lines: &dots,
+            ..request(x, y)
+        };
+        assert_eq!(snap(&cross(), &with(4321.0, 14.0)).kind, SnapKind::Nearest);
+        let found = snap(&cross(), &with(5010.0, 1490.0));
+        assert_eq!(found.kind, SnapKind::Scanned);
+        assert_eq!(found.point, Point2::new(5000.0, 1500.0));
     }
 }

@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use glam::DVec2;
 use paramaxis_core::{
-    BuildingModel, Category, Design, Document, ElementId, Line2, Point2, Result, ShaftShape,
-    SlabShape, WallOpening, WallShape,
+    BuildingModel, CLOUD_SLICE, Category, Design, Document, ElementId, Line2, Point2, Result,
+    ShaftShape, SlabShape, WallOpening, WallShape,
 };
 
 use crate::geometry::{nearest_on, point, vec};
@@ -299,13 +299,21 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
 }
 
 /// Lines to snap to besides walls: grids, and those of imported drawings near
-/// the pointer.
+/// the pointer. The nearest point of a scan is among them, as a line with no length.
 pub(crate) fn guides(doc: &Document, level: Option<ElementId>, pointer: Pointer) -> Vec<Line2> {
     let mut lines: Vec<_> = doc.grids().into_iter().map(|(_, line)| line).collect();
     lines.extend(level.map(|l| doc.beam_lines(l)).unwrap_or_default());
     lines.extend(level.map(|l| doc.run_lines(l)).unwrap_or_default());
     for drawing in level.map(|l| doc.drawings_on(l)).unwrap_or_default() {
         lines.extend(drawing.lines_near(pointer.at, pointer.reach));
+    }
+    let base = level.and_then(|l| doc.elevation(l).ok());
+    for cloud in base.iter().flat_map(|_| doc.clouds()) {
+        let cut = base.unwrap_or_default() + CUT_HEIGHT;
+        let (low, high) = (cut - CLOUD_SLICE, cut + CLOUD_SLICE);
+        // With no length, as it is only a place.
+        let near = cloud.nearest(pointer.at, pointer.reach, low, high);
+        lines.extend(near.map(|p| Line2::new(p, p)));
     }
     lines
 }

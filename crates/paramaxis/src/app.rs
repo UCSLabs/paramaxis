@@ -90,6 +90,11 @@ pub enum Message {
     /// Goes from light to dark, or back.
     Theme,
     CloseNodeMenu,
+    /// A linked scan was read, or could not be.
+    Scan(
+        String,
+        std::result::Result<Arc<paramaxis_core::PointCloud>, String>,
+    ),
     /// Opens the list of types under a button, or closes it.
     Kinds(Option<Kinds>),
     /// Goes to draw something of a type.
@@ -335,7 +340,7 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 50] = [
+const SHORTCUTS: [(&str, Command); 51] = [
     ("DT", Command::Services(RunKind::Duct)),
     ("PI", Command::Services(RunKind::Pipe)),
     ("CT", Command::Services(RunKind::CableTray)),
@@ -391,6 +396,7 @@ const SHORTCUTS: [(&str, Command); 50] = [
     ),
     ("SN", Command::Snap(SnapOverride::Only(SnapKind::Nearest))),
     ("SC", Command::Snap(SnapOverride::Only(SnapKind::Centre))),
+    ("PC", Command::Snap(SnapOverride::Only(SnapKind::Scanned))),
     ("SO", Command::Snap(SnapOverride::Off)),
 ];
 
@@ -463,6 +469,8 @@ pub struct App {
     type_menu: Option<(Kinds, Point)>,
     /// A view being dragged from the browser on to a sheet.
     dragging: Option<Panel>,
+    /// Linked scans that are yet to be read, and where they are.
+    pub scans: Vec<(String, Option<std::path::PathBuf>)>,
     /// Groups folded away in Properties.
     folded: BTreeSet<ParameterGroup>,
     tab: Tab,
@@ -514,7 +522,9 @@ impl App {
     /// Replaces the document, keeping only the window itself.
     pub fn replace_document(&mut self, doc: Document, files: Files) {
         let (assistant, dark) = (std::mem::take(&mut self.assistant), self.dark);
+        let bench = self.bench.take();
         *self = Self::with_document(doc, false);
+        self.bench = bench;
         (self.assistant, self.dark) = (assistant, dark);
         self.files = files;
     }
@@ -575,6 +585,7 @@ impl App {
             node_menu: None,
             type_menu: None,
             dragging: None,
+            scans: vec![],
             folded: BTreeSet::new(),
             tab: Tab::Architecture,
             tab_before: None,
@@ -623,6 +634,60 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.respond(message);
+        // Whatever it was may have called for scans, which take a while to read.
+        let scans = std::mem::take(&mut self.scans).into_iter();
+        let scans = scans.map(|(path, file)| {
+            let read = async move {
+                match file {
+                    None => Err("it is not there any more".into()),
+                    Some(file) => paramaxis_exchange::read_cloud(&file).map(Arc::new),
+                }
+            };
+            Task::perform(read, move |cloud| Message::Scan(path.clone(), cloud))
+        });
+        let scans: Vec<_> = scans.collect();
+        match scans.is_empty() {
+            true => task,
+            false => Task::batch(scans.into_iter().chain([task])),
+        }
+    }
+
+    /// Shows a scan that has been read.
+    fn show_scan(
+        &mut self,
+        path: &str,
+        read: std::result::Result<Arc<paramaxis_core::PointCloud>, String>,
+    ) {
+        // The project may have changed for another since.
+        if !self.doc.links().iter().any(|(_, p)| *p == path) {
+            return;
+        }
+        match read {
+            Err(problem) => self.notice = Some(format!("Scan not loaded: {path}: {problem}")),
+            Ok(cloud) => {
+                let (kept, total, moved) = (cloud.len(), cloud.total, cloud.origin);
+                self.doc
+                    .set_linked(path, Some(paramaxis_core::Linked::of_cloud(cloud)));
+                self.model_changed();
+                let mut told = match kept as u64 == total {
+                    true => format!("Scan loaded, with {total} points."),
+                    false => format!("Scan loaded, showing {kept} of its {total} points."),
+                };
+                if moved.x != 0.0 || moved.y != 0.0 {
+                    told += &format!(
+                        " It was far from its origin, so {:.1} km east and {:.1} km north were \
+                         taken off.",
+                        moved.x / 1e6,
+                        moved.y / 1e6
+                    );
+                }
+                self.notice = Some(told);
+            }
+        }
+    }
+
+    fn respond(&mut self, message: Message) -> Task<Message> {
         // Done with once something is chosen. Others come of only moving about.
         let menu_done = matches!(
             message,
@@ -730,6 +795,7 @@ impl App {
                 Settings { dark: self.dark }.save();
             }
             Message::CloseNodeMenu => self.node_menu = None,
+            Message::Scan(path, read) => self.show_scan(&path, read),
             Message::Kinds(kinds) => self.type_menu = kinds.map(|k| (k, pointer())),
             Message::Start(kind) => {
                 self.type_menu = None;
@@ -970,7 +1036,11 @@ impl App {
                 }
             }
             Message::Frame(now) => {
-                if let Some(mut bench) = self.bench.take() {
+                // Scans are part of what is to be timed, so it waits for them.
+                let mut links = self.doc.links().into_iter();
+                let waiting = links
+                    .any(|(id, p)| paramaxis_core::is_cloud(p) && self.doc.cloud(id).is_none());
+                if !waiting && let Some(mut bench) = self.bench.take() {
                     let task = bench.frame(now, self);
                     self.bench = Some(bench);
                     return task;
@@ -2714,7 +2784,9 @@ impl App {
                 settings.type_id = type_id;
                 self.run(Command::Structure(kind));
             }
-            Category::Links => self.run(Command::Review(review::Page::Links)),
+            Category::Links | Category::PointClouds => {
+                self.run(Command::Review(review::Page::Links));
+            }
             Category::Topography => self.run(Command::Site(SiteKind::Ground)),
             Category::Mass => self.run(Command::Site(SiteKind::Mass)),
             Category::PropertyLines => self.run(Command::Site(SiteKind::Property)),
@@ -7797,6 +7869,69 @@ mod tests {
         assert!(page.contains("Heating (W)") && page.contains("steady-state"));
         ui.act(|s| drop(s.click("Show").unwrap()));
         assert_eq!(ui.selected(), 1);
+    }
+
+    #[test]
+    fn scans_are_linked_and_drawn_over() {
+        use paramaxis_core::Point2;
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let name = format!("paramaxis-scan-{}.xyz", std::process::id());
+        let file = std::env::temp_dir().join(name);
+        // A wall 2 m long at x = 20 m, with a point every 50 mm.
+        let mut text = String::new();
+        for i in 0..=40 {
+            for j in 0..=60 {
+                text += &format!("20 {} {}\n", f64::from(i) * 0.05, f64::from(j) * 0.05);
+            }
+        }
+        std::fs::write(&file, text).unwrap();
+        let linked = review::Message::Linked(Some(file.clone()));
+        let _ = ui.0.update(Message::Review(linked));
+        assert!(ui.0.status().contains("Reading"), "{}", ui.0.status());
+        let (id, path) = {
+            let links = ui.0.doc.links();
+            (links[0].0, links[0].1.to_string())
+        };
+        assert_eq!(ui.0.doc.category(id), Ok(Category::PointClouds));
+        // As the task that was started would.
+        let cloud = paramaxis_exchange::read_cloud(&file).map(Arc::new);
+        std::fs::remove_file(&file).unwrap();
+        let _ = ui.0.update(Message::Scan(path.clone(), cloud));
+        assert!(ui.0.status().contains("2501 points"), "{}", ui.0.status());
+        let view = ui.0.doc.views()[0].0;
+        assert!(ui.0.plans[&view].shows(id));
+
+        // The wall tool ends on it.
+        ui.0.run(Command::Wall);
+        ui.0.run(Command::Snap(SnapOverride::Only(SnapKind::Scanned)));
+        let pointer = Pointer {
+            at: Point2::new(20_030.0, 1010.0),
+            reach: 60.0,
+            orthogonal: false,
+        };
+        let (level, walls) = (ui.0.doc.levels()[0], ui.0.plans[&view].walls.clone());
+        let Some(Tool::Wall(tool)) = &mut ui.0.tool else {
+            panic!("no wall tool");
+        };
+        tool.pointer(&mut ui.0.doc, level, &walls, pointer);
+        let snap = tool.snap().unwrap();
+        assert_eq!(snap.kind, SnapKind::Scanned);
+        assert_eq!(snap.point, Point2::new(20_000.0, 1000.0));
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+
+        // Hidden like anything else, and moved.
+        let hidden = BTreeSet::from([Category::PointClouds]);
+        ui.0.change("Hide", |t| t.set_hidden_on(None, hidden));
+        assert!(ui.0.view.scene.len() < ui.0.scene.len());
+        ui.0.open_review(review::Page::Links);
+        let _ = ui.centre_of("2501 points");
+        // One that has gone says so.
+        let _ =
+            ui.0.update(Message::Scan(path, Err("it is not there any more".into())));
+        assert!(ui.0.status().contains("not there"));
     }
 
     #[test]

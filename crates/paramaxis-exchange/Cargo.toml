@@ -8,4 +8,6 @@ publish.workspace = true
 
 [dependencies]
 acadrust = { version = "0.6.9", default-features = false }
+e57 = "0.11"
+las = { version = "0.11", features = ["laz"] }
 paramaxis-core.workspace = true

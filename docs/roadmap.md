@@ -71,6 +71,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 60. Project Browser with search, pictures and menus; Properties that fold and narrow (11, 12)
 61. A dark canvas, types under buttons, and views dragged on to sheets (3.3, 8, 12)
 62. An energy model, what it needs in a year, and gbXML (9.8)
+63. Scans linked from E57, LAS, LAZ, PLY and text files (2.9, 4.5)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -181,6 +182,7 @@ Cloud features are excluded, as in the spec (21).
   for plans and sheets. Dimensions go out as lines and text. Import leaves out
   hatches and 3D solids, and always goes on one level. Linked drawings show as they last were if their file is missing,
   and one that has changed is updated as an edit that can be undone. Neither has been tried yet with files from, or in, other CAD programs.
+- Scans are read with the `e57` (MIT), `las` (MIT) and `laz` (Apache-2.0) crates.
 - DWG support is the `acadrust` crate (MPL-2.0). Its notices credit ACadSharp
   (MIT), but comments in its source also cite the format notes of LibreDWG, which
   is GPL. Worth a look by whoever decides on licensing before anything ships. Only
@@ -288,7 +290,13 @@ Cloud features are excluded, as in the spec (21).
   their own, and whole: their contents cannot be picked, hidden, tagged, snapped to or
   scheduled one by one. They follow the finished building, with no choice of phase or
   option, and are left out of IFC. IFC files can be linked, as well as
-  the importer reads them, and DWG and DXF drawings, but not point cloud files.
+  the importer reads them, and DWG and DXF drawings.
+- Scans are linked from E57, LAS, LAZ, PLY and text files, all taken to be in metres. The
+  closed RCP and RCS formats cannot be read. At most two million points are kept, picked at
+  random, and plans show those within 50 mm of where they are cut. Snapping looks 1200 mm above
+  the level, whatever height the plan itself is cut at. Scans cannot be picked in 3D, cropped,
+  or coloured by height or intensity, walls are not found in them, and they are not printed or
+  put in PDFs. They have been tested with files made for the purpose, not ones from a scanner.
 - Only levels and grids can be copied and watched, not walls, columns or floors. A change of
   name there is not reported, and differences can be accepted or no longer watched, but not
   put off or commented on.

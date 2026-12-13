@@ -8,9 +8,9 @@ use iced::{
     mouse,
 };
 use paramaxis_core::{
-    Annotation, BuildingModel, Category, ComponentShape, Design, DimensionShape, Document, Drawn,
-    ElementId, Enclosure, ImportedPath, ImportedText, Line2, PlacedDrawing, Point2, RoomShape,
-    RoomSpace, ViewKind, WallShape,
+    Annotation, BuildingModel, CLOUD_SLICE, Category, ComponentShape, Design, DimensionShape,
+    Document, Drawn, ElementId, Enclosure, ImportedPath, ImportedText, Line2, PlacedDrawing,
+    Point2, RoomShape, RoomSpace, ViewKind, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, HoleTool, LineKind, LineTool, ModifyTool, OpeningTool, PlanLine,
@@ -32,6 +32,8 @@ pub const SHEET: Color = Color::WHITE;
 pub const CUT_FILL: Color = Color::from_rgb(0.82, 0.83, 0.85);
 pub const INK: Color = Color::from_rgb(0.1, 0.1, 0.12);
 pub const FAINT: Color = Color::from_rgb(0.5, 0.5, 0.55);
+/// Points from a scanner.
+const SCAN: Color = Color::from_rgb(0.45, 0.36, 0.62);
 pub const ACCENT: Color = Color::from_rgb(0.13, 0.42, 0.93);
 const SEPARATOR: Color = Color::from_rgb(0.1, 0.6, 0.35);
 /// What a view hides, while it is being revealed.
@@ -182,6 +184,8 @@ pub struct Plan {
     pub slabs: Vec<PlanSlab>,
     pub lines: Vec<PlanLine>,
     drawings: Vec<PlacedDrawing>,
+    /// What scanners measured near where the plan is cut.
+    clouds: Vec<(ElementId, Vec<Point2>)>,
     pub rooms: Vec<RoomShape>,
     pub kind: ViewKind,
     id: ElementId,
@@ -220,6 +224,7 @@ impl Plan {
             slabs: vec![],
             lines: vec![],
             drawings: vec![],
+            clouds: vec![],
             rooms: vec![],
             kind: doc.view_kind(view).ok()?,
             id: view,
@@ -287,6 +292,7 @@ impl Plan {
         self.slabs.retain(|s| shown(s.id));
         self.lines.retain(|l| shown(l.id));
         self.drawings.retain(|d| shown(d.id));
+        self.clouds.retain(|(id, _)| shown(*id));
         self.rooms.retain(|r| shown(r.id));
         self.marks.retain(|(id, _)| shown(*id));
     }
@@ -308,6 +314,19 @@ impl Plan {
         let marks = doc.annotations(self.id, model).into_iter();
         self.marks = marks.map(|(id, a)| (id, Mark::new(doc, a))).collect();
         self.drawings = doc.drawings_on(level);
+        let usual = if self.kind.is_ceiling() {
+            CEILING_CUT
+        } else {
+            CUT_HEIGHT
+        };
+        let at = doc.elevation(level).unwrap_or_default() + cut.unwrap_or(usual);
+        let scans = model.components().values();
+        let scans = scans.filter_map(|c| Some((c.id, c.cloud.as_ref()?)));
+        let slices = scans.map(|(id, cloud)| {
+            let slice = cloud.between(at - CLOUD_SLICE, at + CLOUD_SLICE);
+            (id, slice.collect())
+        });
+        self.clouds = slices.collect();
         let runs = model.components().values().filter(|c| c.category.is_run());
         let tint = |id| {
             let system = doc.system_of(id).and_then(|s| doc.system(s).ok())?;
@@ -381,6 +400,7 @@ impl Plan {
             || self.slabs.iter().any(|s| s.id == id)
             || self.lines.iter().any(|l| l.id == id)
             || self.drawings.iter().any(|d| d.id == id)
+            || self.clouds.iter().any(|(cloud, _)| *cloud == id)
             || self.rooms.iter().any(|r| r.id == id)
             || self.marks.iter().any(|(mark, _)| *mark == id)
     }
@@ -455,6 +475,10 @@ impl Plan {
         let drawings = self.drawings.iter();
         let drawings = drawings.filter(|d| !d.lines_near(pointer.at, reach).is_empty());
         found.extend(drawings.map(|d| d.id));
+        let near =
+            |p: &Point2| (p.x - pointer.at.x).abs() <= reach && (p.y - pointer.at.y).abs() <= reach;
+        let clouds = self.clouds.iter().filter(|(_, c)| c.iter().any(near));
+        found.extend(clouds.map(|(id, _)| *id));
         found
     }
 
@@ -467,7 +491,12 @@ impl Plan {
         let slabs = self.slabs.iter().flat_map(|s| &s.loops).flatten().copied();
         let lines = self.lines.iter().flat_map(|l| [l.line.start, l.line.end]);
         let drawings = self.drawings.iter().flat_map(PlacedDrawing::extent);
-        let built = walls.chain(slabs).chain(lines).chain(drawings);
+        let clouds = self.clouds.iter().flat_map(|(_, c)| c).copied();
+        let built = walls
+            .chain(slabs)
+            .chain(lines)
+            .chain(drawings)
+            .chain(clouds);
         // With room round what is written for the writing itself.
         let margin = PAPER_TEXT * 2.0 * f64::from(self.scale);
         let marks = self.marks.iter().flat_map(|(_, mark)| match mark {
@@ -1184,6 +1213,9 @@ impl canvas::Program<Message> for Canvas<'_> {
                     }
                 }
                 let plan = self.plan;
+                for (id, cloud) in &plan.clouds {
+                    draw_cloud(frame, cloud, view, plan.ink(*id, SCAN));
+                }
                 for placed in &plan.drawings {
                     draw_imported(frame, placed, view, plan.looks.get(&placed.id).copied());
                 }
@@ -1287,6 +1319,11 @@ impl canvas::Program<Message> for Canvas<'_> {
         for slab in &self.plan.slabs {
             if let Some(strength) = strength(&slab.id) {
                 slab.loops.iter().for_each(|l| highlight(l, strength / 2.0));
+            }
+        }
+        for (id, cloud) in &self.plan.clouds {
+            if strength(id).is_some() {
+                draw_cloud(&mut overlay, cloud, view, ACCENT);
             }
         }
         for placed in &self.plan.drawings {
@@ -1834,6 +1871,35 @@ fn written(placed: &PlacedDrawing, text: &ImportedText) -> (Point2, f64) {
 }
 
 /// Draws an imported drawing in its own colours, or all in one.
+/// Scanned points, as small squares no nearer together than those can be told
+/// apart, so that the work is the same however many points there are.
+fn draw_cloud(frame: &mut Frame, points: &[Point2], view: Transform, color: Color) {
+    const DOT: f32 = 1.5;
+    let size = frame.size();
+    let columns = (size.width / DOT).ceil().max(0.0) as usize;
+    let rows = (size.height / DOT).ceil().max(0.0) as usize;
+    let mut dots = vec![false; columns * rows];
+    for p in points {
+        let at = view.to_screen(*p, size);
+        if at.x >= 0.0 && at.y >= 0.0 {
+            let (i, j) = ((at.x / DOT) as usize, (at.y / DOT) as usize);
+            if i < columns && j < rows {
+                dots[j * columns + i] = true;
+            }
+        }
+    }
+    let color = tone(color);
+    for (j, row) in dots.chunks(columns.max(1)).enumerate() {
+        let mut i = 0;
+        while let Some(start) = row[i..].iter().position(|d| *d).map(|n| n + i) {
+            let end = row[start..].iter().position(|d| !d);
+            i = end.map_or(row.len(), |n| n + start);
+            let corner = Point::new(start as f32 * DOT, j as f32 * DOT);
+            frame.fill_rectangle(corner, Size::new((i - start) as f32 * DOT, DOT), color);
+        }
+    }
+}
+
 fn draw_imported(frame: &mut Frame, placed: &PlacedDrawing, view: Transform, own: Option<Color>) {
     let size = frame.size();
     let mut batches: Vec<(Color, Vec<Vec<Point>>)> = vec![];
@@ -2208,6 +2274,7 @@ fn draw_snap(frame: &mut Frame, snap: Snap, view: Transform) {
             (0.0, 0.0),
             (0.0, 1.0),
         ]),
+        SnapKind::Scanned => lines(&[(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)]),
         SnapKind::Nearest => lines(&[
             (-1.0, -1.0),
             (1.0, -1.0),

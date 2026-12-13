@@ -145,6 +145,7 @@ pub(crate) fn filling(wall: &WallShape, o: &WallOpening) -> Option<ComponentShap
         position: outline[0],
         prisms: vec![anticlockwise(leaf, base)],
         symbol: vec![],
+        cloud: None,
     })
 }
 
@@ -171,6 +172,7 @@ pub(crate) fn slanted(id: ElementId, wall: &WallShape) -> ComponentShape {
         position: wall.geometry.location_line.start,
         prisms,
         symbol: vec![],
+        cloud: None,
     }
 }
 

@@ -13,7 +13,7 @@ use crate::stair::prism;
 use crate::transaction::Transaction;
 use crate::{
     BuildingModel, Category, Color, ComponentShape, Document, ElementId, Error, Line2, Loop,
-    Point2, Prism, Result,
+    PlacedCloud, Point2, PointCloud, Prism, Result,
 };
 
 /// Where another project is shown.
@@ -46,6 +46,7 @@ pub struct Linked {
     prisms: Vec<Prism>,
     levels: Vec<(ElementId, String, f64)>,
     grids: Vec<(ElementId, String, Line2)>,
+    cloud: Option<Arc<PointCloud>>,
 }
 
 /// A copy that no longer matches what it was copied from.
@@ -117,6 +118,15 @@ impl Linked {
             prisms,
             levels: levels.collect(),
             grids: grids.collect(),
+            cloud: None,
+        }
+    }
+
+    /// What a scanner measured.
+    pub fn of_cloud(cloud: Arc<PointCloud>) -> Self {
+        Self {
+            cloud: Some(cloud),
+            ..Self::default()
         }
     }
 }
@@ -131,9 +141,20 @@ impl Link {
         )
     }
 
+    fn placed(&self, cloud: Arc<PointCloud>, base: f64) -> PlacedCloud {
+        PlacedCloud {
+            cloud,
+            position: self.position,
+            rotation: self.rotation,
+            mirrored: self.mirrored,
+            up: base + self.offset,
+        }
+    }
+
     /// The other project as it appears here.
     pub fn shape(&self, id: ElementId, base: f64, linked: &Linked) -> ComponentShape {
         let up = base + self.offset;
+        let cloud = linked.cloud.clone().map(|cloud| self.placed(cloud, base));
         let prisms = linked.prisms.iter().map(|p| {
             let placed = |l: &Loop| -> Loop { l.iter().map(|q| self.place(*q)).collect() };
             let mut outline = placed(&p.outline);
@@ -159,10 +180,14 @@ impl Link {
         });
         ComponentShape {
             id,
-            category: Category::Links,
+            category: match &cloud {
+                Some(_) => Category::PointClouds,
+                None => Category::Links,
+            },
             position: self.position,
             prisms: prisms.collect(),
             symbol: vec![],
+            cloud,
         }
     }
 }
@@ -182,6 +207,22 @@ impl Document {
             _ => None,
         });
         links.collect()
+    }
+
+    /// What was read of a linked scan.
+    pub fn cloud(&self, link: ElementId) -> Option<&PointCloud> {
+        self.linked_to(link)?.cloud.as_deref()
+    }
+
+    /// Every scan that has been read, where it is.
+    pub fn clouds(&self) -> Vec<PlacedCloud> {
+        let links = self.links().into_iter();
+        let clouds = links.filter_map(|(id, _)| {
+            let link = self.link(id).ok()?;
+            let cloud = self.linked_to(id)?.cloud.clone()?;
+            Some(link.placed(cloud, self.elevation(link.level).ok()?))
+        });
+        clouds.collect()
     }
 
     /// Gives what was read from a linked file, or `None` if it could not be.

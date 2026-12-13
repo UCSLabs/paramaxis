@@ -613,6 +613,7 @@ pub(crate) fn curtain(id: ElementId, wall: &WallShape, grid: &CurtainGrid) -> Co
         position: g.location_line.start,
         prisms,
         symbol: vec![],
+        cloud: None,
     }
 }
 
@@ -674,6 +675,7 @@ impl Document {
             position,
             prisms,
             symbol,
+            cloud: None,
         })
     }
 

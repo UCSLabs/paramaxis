@@ -360,6 +360,7 @@ impl Site {
         match self {
             Self::Terrain(_) => Category::Topography,
             Self::Mass(_) => Category::Mass,
+            Self::Link(link) if crate::is_cloud(&link.path) => Category::PointClouds,
             Self::Link(_) => Category::Links,
             Self::Property { .. } => Category::PropertyLines,
             Self::Travel { .. } => Category::PathsOfTravel,
@@ -524,6 +525,7 @@ impl Document {
                     ..prism(outline, low, low + mass.height, BLOCK)
                 }],
                 symbol: vec![],
+                cloud: None,
             };
             return Some((shape, 0.0));
         }
@@ -581,6 +583,7 @@ impl Document {
             position: terrain.outline[0],
             prisms,
             symbol,
+            cloud: None,
         };
         Some((shape, dug))
     }

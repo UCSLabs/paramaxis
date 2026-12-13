@@ -123,6 +123,7 @@ categories! {
     TitleBlocks, "Title Blocks", Annotation, false, false, ["Thin Lines", "Wide Lines"];
     AnalyticalMembers, "Analytical Members", AnalyticalModel, true, false, [];
     Links, "Linked Projects", Imported, true, false, [];
+    PointClouds, "Point Clouds", Imported, true, false, [];
     ImportedDrawings, "Imported Drawings", Imported, true, false, [];
     ImportsInFamilies, "Imports in Families", Imported, true, false, [];
 }

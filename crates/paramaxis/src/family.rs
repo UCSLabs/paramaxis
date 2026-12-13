@@ -172,6 +172,7 @@ impl FamilyEditor {
             position: Point2::new(0.0, 0.0),
             prisms: prisms.unwrap_or_default(),
             symbol: vec![],
+            cloud: None,
         };
         self.view.scene = Arc::new(Scene::of_components(&[shape]));
         self.plan.refresh(doc, self.id, self.type_id);

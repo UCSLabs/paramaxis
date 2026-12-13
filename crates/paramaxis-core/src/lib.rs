@@ -9,6 +9,7 @@ mod analysis;
 mod annotation;
 mod category;
 mod check;
+mod cloud;
 mod concrete;
 mod cut;
 mod dig;
@@ -61,6 +62,9 @@ pub use analysis::{
 pub use annotation::{Annotation, DimensionShape, Part, Reference};
 pub use category::{Category, CategoryKind, Color, ObjectStyle};
 pub use check::{Clash, Fault};
+pub use cloud::{
+    CLOUD_FILES, CLOUD_SLICE, CloudBuilder, MOST_POINTS, PlacedCloud, PointCloud, is_cloud,
+};
 pub use concrete::{ConcreteGrade, ConcreteUse};
 pub use cut::ShaftShape;
 pub use document::{DeletionImpact, Document};

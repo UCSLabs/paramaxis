@@ -803,7 +803,14 @@ fn links<'a>(doc: &Document) -> Element<'a, Message> {
     let rows = links.into_iter().map(|(id, path)| {
         let loaded = doc.is_linked(id);
         let watched = doc.monitors().iter().filter(|(_, m)| m.link == id).count();
+        let scan = doc.cloud(id);
+        let is_scan = paramaxis_core::is_cloud(path);
         let state = match loaded {
+            true if is_scan => scan.map_or_else(String::new, |c| match c.len() as u64 == c.total {
+                true => format!("{} points", c.total),
+                false => format!("{} of {} points", c.len(), c.total),
+            }),
+            false if is_scan => "not loaded, or still being read".into(),
             true => format!("loaded, {watched} copies watched"),
             false => "not found".into(),
         };
@@ -813,7 +820,7 @@ fn links<'a>(doc: &Document) -> Element<'a, Message> {
             action("Show", Some(Message::Show(vec![id]))),
             action(
                 "Copy levels and grids",
-                loaded.then_some(Message::CopyDatums(id))
+                (loaded && !is_scan).then_some(Message::CopyDatums(id))
             ),
             action("Remove", Some(Message::Unlink(id))),
         ]

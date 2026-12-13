@@ -16,9 +16,22 @@ fn find(path: &str, project: Option<&Path>) -> Option<PathBuf> {
     places.into_iter().flatten().find(|p| p.is_file())
 }
 
-/// Reads every linked file again. Gives what is wrong with any that cannot be.
+/// The scans that a project links to, and where each is now. They take too long
+/// to read along with the rest.
+pub fn find_clouds(doc: &Document, project: Option<&Path>) -> Vec<(String, Option<PathBuf>)> {
+    let links = doc.links().into_iter().map(|(_, path)| path.to_string());
+    let clouds: BTreeSet<String> = links.filter(|p| paramaxis_core::is_cloud(p)).collect();
+    let found = clouds.into_iter().map(|path| {
+        let file = find(&path, project);
+        (path, file)
+    });
+    found.collect()
+}
+
+/// Reads every linked file again, apart from scans. Gives what is wrong with any that cannot be.
 pub fn read_links(doc: &mut Document, project: Option<&Path>) -> Vec<String> {
     let links = doc.links().into_iter();
+    let links = links.filter(|(_, path)| !paramaxis_core::is_cloud(path));
     let paths: BTreeSet<String> = links.map(|(_, path)| path.to_string()).collect();
     let mut problems = vec![];
     for path in paths {
