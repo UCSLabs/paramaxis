@@ -2320,6 +2320,16 @@ impl App {
     }
 
     pub fn run(&mut self, command: Command) {
+        // In a sketch, it is the lines of the sketch that there are to select.
+        if command == Command::Select
+            && let Some(sketch) = self.sketch()
+        {
+            sketch.set_mode(paramaxis_tools::SketchMode::Select);
+            self.notice = None;
+            self.keys.clear();
+            self.menu = None;
+            return;
+        }
         let allowed = matches!(
             command,
             Command::Snap(_)
@@ -2669,6 +2679,7 @@ impl App {
                     None => {}
                 }
                 self.choosing = false;
+                self.picking_plane = false;
                 self.texts.clear();
             }
             Command::Cancel if self.picking_plane => self.picking_plane = false,
@@ -4612,8 +4623,27 @@ impl App {
         }
     }
 
-    /// What each tab of the ribbon holds.
+    /// What each tab of the ribbon holds. First is always the way back to
+    /// selecting things, so it is in the same place whatever tab is open.
     pub fn panels(&self, tab: Tab) -> Vec<ribbon::Panel<'_, Message>> {
+        let message = Message::Run(Command::Select);
+        let modify = ribbon::Button::new(icons::SELECT, "Modify", Some(message))
+            .keys(Command::Select.shortcut())
+            .active(self.is_selecting());
+        let mut panels = vec![ribbon::Panel::new("Select", vec![modify], vec![])];
+        panels.extend(self.own_panels(tab));
+        panels
+    }
+
+    /// Whether a click selects things, rather than being for some tool.
+    fn is_selecting(&self) -> bool {
+        match &self.tool {
+            Some(Tool::Sketch(sketch)) => sketch.mode() == paramaxis_tools::SketchMode::Select,
+            tool => tool.is_none() && !self.picking_plane,
+        }
+    }
+
+    fn own_panels(&self, tab: Tab) -> Vec<ribbon::Panel<'_, Message>> {
         use icons as i;
         use ribbon::{Button as B, Panel as P};
         let any = !self.view.selected.is_empty();
@@ -5399,7 +5429,7 @@ impl App {
             back(i::UNDO, "Undo", can_undo, history::Message::Undo(1), "Z"),
             back(i::REDO, "Redo", can_redo, history::Message::Redo(1), "⇧Z"),
             container(rule::vertical(1)).padding([5, 3]),
-            run(i::SELECT, "Select", Command::Select, self.tool.is_none()),
+            run(i::SELECT, "Modify", Command::Select, self.is_selecting()),
             run(i::FIT, "Zoom to fit", Command::Fit, false),
             run(i::DIMENSION, "Aligned dimension", Command::Dimension, false),
             run(i::TAG, "Tag by category", Command::Tag, false),
@@ -11078,6 +11108,32 @@ mod tests {
         send(&mut ui, M::DeleteStyle(style));
         assert_eq!(ui.0.doc.line_styles().len(), 8);
         assert_eq!(ui.0.doc.lines_with(style), 0);
+    }
+
+    #[test]
+    fn modify_leaves_any_tool_from_every_tab() {
+        let (mut ui, _) = room();
+        for tab in Tab::ALL {
+            let first = ui.0.panels(tab).remove(0);
+            assert!(first.take("Modify").is_some(), "{tab:?}");
+        }
+        assert!(ui.0.is_selecting());
+        ui.0.run(Command::Wall);
+        assert!(!ui.0.is_selecting());
+        // Above the title of its panel, as there is a tab of the same name.
+        let title = ui.centre_of("Select");
+        assert!(title.x < 60.0, "{title:?}");
+        ui.click(Point::new(title.x, title.y - 40.0));
+        assert!(ui.0.tool.is_none() && ui.0.is_selecting());
+
+        // In a sketch, it goes back to selecting lines and keeps the sketch.
+        ui.0.run(Command::Slab(Category::Floors));
+        assert!(ui.0.is_sketching() && !ui.0.is_selecting());
+        // Above the title of its panel, as there is a tab of the same name.
+        let title = ui.centre_of("Select");
+        assert!(title.x < 60.0, "{title:?}");
+        ui.click(Point::new(title.x, title.y - 40.0));
+        assert!(ui.0.is_sketching() && ui.0.is_selecting());
     }
 
     #[test]

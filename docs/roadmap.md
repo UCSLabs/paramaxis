@@ -113,6 +113,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 102. Regions with holes, curves and a line style for each edge, and pens for 3D views (9.7, 15.36)
 103. Linework: edges of the building drawn in a line style, or left out, in one view (9.14)
 104. Regions on elevations and sections sketched again, and several lines of a sketch selected at once (9.7, 10)
+105. Modify button at the left end of every ribbon tab (8)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -241,6 +242,8 @@ Cloud features are excluded, as in the spec (21).
   views draw no edges at all, so none that were changed. Lines between layers
   in sections, and edges where a section box cuts, cannot be changed. An edge
   of a section's cut face goes back to usual if the section moves.
+- There are no switches for whether clicks select linked or pinned things, pick things by
+  their faces, or drag what they select.
 - The right-click menu has no zoom to a region, previous zoom, or Find in Project Browser.
 - Calculated columns refer to others by name, so renaming a parameter leaves them blank until
   the formula is put right, and they cannot refer to each other or to totals. Schedules have no blank lines or manual column widths, and cells showing type parameters, levels, choices or yes/no values cannot be edited in the table.
