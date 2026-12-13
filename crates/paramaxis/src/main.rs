@@ -25,6 +25,7 @@ mod ribbon;
 mod sample;
 mod schedule;
 mod schedule_options;
+mod settings;
 mod share;
 mod sheet;
 mod sketch_options;

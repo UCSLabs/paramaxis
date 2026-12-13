@@ -33,10 +33,10 @@ static DARK: LazyLock<Theme> = LazyLock::new(|| {
     Theme::custom("Paramaxis Dark", palette)
 });
 
-/// Sharing what has been worked out from the palette.
-pub fn of(dark: bool) -> Theme {
+/// Kept for good, so that nothing is worked out from the palette again.
+pub fn of(dark: bool) -> &'static Theme {
     match dark {
-        true => DARK.clone(),
-        false => LIGHT.clone(),
+        true => &DARK,
+        false => &LIGHT,
     }
 }

@@ -89,7 +89,7 @@ impl Value {
 }
 
 /// Heading a parameter is listed under.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ParameterGroup {
     Constraints,
     Construction,

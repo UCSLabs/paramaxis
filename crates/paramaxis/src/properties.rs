@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use iced::widget::{
-    Column as Rows, button, checkbox, column, container, mouse_area, pick_list, row, rule,
-    scrollable, text, text_input,
+    Column as Rows, button, checkbox, column, container, mouse_area, pick_list, row, scrollable,
+    text, text_input,
 };
 use iced::{Element, Fill, FillPortion};
 use paramaxis_core::{
@@ -48,6 +48,10 @@ pub enum Message {
     ViewPhaseFilter(ElementId, PhaseFilter),
     /// Opens the dialog for what a view shows.
     Visibility,
+    /// Folds a group of parameters away, or brings it back.
+    Fold(ParameterGroup),
+    /// Goes on with only one category of those selected.
+    Only(Category),
     /// Copies a view, with or without what is written in it.
     DuplicateView(ElementId, bool),
     DeleteView(ElementId),
@@ -82,6 +86,7 @@ pub fn view<'a>(
     drafts: &'a Drafts,
     plan: Option<ElementId>,
     typed: &ViewDraft,
+    folded: &BTreeSet<ParameterGroup>,
 ) -> Element<'a, Message> {
     let Some(first) = selected.first() else {
         return match plan.and_then(|p| Some((p, doc.view_kind(p).ok()?))) {
@@ -92,7 +97,11 @@ pub fn view<'a>(
         };
     };
     let category = doc.category(*first).map_or("", |c| c.name());
-    let mut title = format!("{category} ({})", selected.len());
+    let kinds = kinds(doc, selected);
+    let mut title = match kinds.len() {
+        0 | 1 => format!("{category} ({})", selected.len()),
+        _ => format!("Several kinds ({})", selected.len()),
+    };
     // Where they belong, if it is all the same place.
     let option = shared(selected.iter().map(|id| doc.option_of(*id)));
     let group = shared(selected.iter().map(|id| doc.group_of(*id)));
@@ -102,36 +111,87 @@ pub fn view<'a>(
             title += &format!(", in {kind}{name}");
         }
     }
-    let rows = column![
-        text(title).size(TEXT_SIZE).style(text::secondary),
-        type_selector(doc, selected)
+    let one = (kinds.len() == 1).then(|| kinds[0].category);
+    let art = one.map_or(crate::icons::FILTER, crate::icons::of);
+    let several = (kinds.len() > 1).then(|| {
+        // Parameters that differ show blank, and these narrow it down.
+        pick_list(kinds, None::<Kinds>, |k| Message::Only(k.category))
+            .placeholder("Choose one kind")
+            .text_size(TEXT_SIZE)
+            .padding([3, 7])
+            .width(Fill)
+    });
+    let header = row![
+        picture(art),
+        column![
+            text(title).size(TEXT_SIZE).style(text::secondary),
+            type_selector(doc, selected)
+        ]
+        .push(several)
+        .spacing(3),
     ]
-    .push(
-        shared(selected.iter().map(|id| doc.type_of(*id).ok())).map(|id| {
-            let boundary = selected.len() == 1 && doc.slab_level(*first).is_ok();
-            let family = doc.family_of(*first).ok();
-            let loaded = doc.loaded_families();
-            let editable = family.filter(|f| loaded.iter().any(|(id, _)| id == f));
-            let attached = selected.iter().map(|id| doc.attached_to(*id));
-            let walls = attached.clone().all(|a| a.is_ok());
-            let any = attached.flatten().any(|a| a.is_some());
-            row![small_button("Edit type", Message::EditType(id))]
-                .push(
-                    boundary.then(|| small_button("Edit boundary", Message::EditBoundary(*first))),
-                )
-                .push(editable.map(|f| small_button("Edit family", Message::EditFamily(f))))
-                .push(walls.then(|| small_button("Attach top", Message::AttachTop(true))))
-                .push(any.then(|| small_button("Detach top", Message::AttachTop(false))))
-                .spacing(6)
-        }),
-    )
-    .push((selected.len() == 1).then(|| circuits(doc, *first)))
-    .spacing(3)
-    .padding(8);
-    let rows = parameter_rows(rows, doc, common, drafts);
+    .spacing(8)
+    .align_y(iced::Center);
+    let rows = column![header]
+        .push(
+            shared(selected.iter().map(|id| doc.type_of(*id).ok())).map(|id| {
+                let boundary = selected.len() == 1 && doc.slab_level(*first).is_ok();
+                let family = doc.family_of(*first).ok();
+                let loaded = doc.loaded_families();
+                let editable = family.filter(|f| loaded.iter().any(|(id, _)| id == f));
+                let attached = selected.iter().map(|id| doc.attached_to(*id));
+                let walls = attached.clone().all(|a| a.is_ok());
+                let any = attached.flatten().any(|a| a.is_some());
+                row![small_button("Edit type", Message::EditType(id))]
+                    .push(
+                        boundary
+                            .then(|| small_button("Edit boundary", Message::EditBoundary(*first))),
+                    )
+                    .push(editable.map(|f| small_button("Edit family", Message::EditFamily(f))))
+                    .push(walls.then(|| small_button("Attach top", Message::AttachTop(true))))
+                    .push(any.then(|| small_button("Detach top", Message::AttachTop(false))))
+                    .spacing(6)
+            }),
+        )
+        .push((selected.len() == 1).then(|| circuits(doc, *first)))
+        .spacing(3)
+        .padding(8);
+    let rows = parameter_rows(rows, doc, common, drafts, folded);
     mouse_area(scrollable(rows).width(Fill).height(Fill))
         .on_exit(Message::Left)
         .into()
+}
+
+/// So many of a category, among what is selected.
+#[derive(Debug, Clone, PartialEq)]
+struct Kinds {
+    category: Category,
+    count: usize,
+}
+
+impl fmt::Display for Kinds {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.category.name(), self.count)
+    }
+}
+
+fn kinds(doc: &Document, selected: &BTreeSet<ElementId>) -> Vec<Kinds> {
+    let mut counts: BTreeMap<Category, usize> = BTreeMap::new();
+    for category in selected.iter().filter_map(|id| doc.category(*id).ok()) {
+        *counts.entry(category).or_default() += 1;
+    }
+    let kinds = counts.into_iter();
+    kinds
+        .map(|(category, count)| Kinds { category, count })
+        .collect()
+}
+
+/// What it is, at the head of the palette. In colours that show on light and
+/// dark alike.
+fn picture<'a>(art: &'static str) -> Element<'a, Message> {
+    let ink = iced::Color::from_rgb8(118, 126, 138);
+    let accent = iced::Color::from_rgb8(58, 134, 218);
+    crate::icons::show(art, 34.0, ink, accent)
 }
 
 /// The circuits that a panel feeds, or the one that feeds a device.
@@ -341,6 +401,7 @@ pub fn type_view<'a>(
     name: Option<&'a str>,
     common: &[Parameter],
     drafts: &'a Drafts,
+    folded: &BTreeSet<ParameterGroup>,
 ) -> Element<'a, Message> {
     let count = doc.instances_of(type_id).len();
     let current = doc.name(type_id).unwrap_or_default();
@@ -365,7 +426,7 @@ pub fn type_view<'a>(
     ]
     .spacing(4)
     .padding(8);
-    let rows = parameter_rows(rows, doc, common, drafts);
+    let rows = parameter_rows(rows, doc, common, drafts, folded);
     mouse_area(scrollable(rows).width(Fill).height(Fill))
         .on_exit(Message::Left)
         .into()
@@ -384,25 +445,53 @@ fn parameter_rows<'a>(
     doc: &'a Document,
     common: &[Parameter],
     drafts: &'a Drafts,
+    folded: &BTreeSet<ParameterGroup>,
 ) -> Rows<'a, Message> {
     let mut group = None;
     for parameter in common {
+        let open = !folded.contains(&parameter.group);
         if group != Some(parameter.group) {
             group = Some(parameter.group);
-            let heading = text(heading(parameter.group)).style(text::primary);
-            rows = rows.push(column![heading.size(13), rule::horizontal(1)].spacing(2));
+            rows = rows.push(group_heading(parameter.group, open));
+        }
+        if !open {
+            continue;
         }
         let name = text(parameter.name.clone()).size(TEXT_SIZE);
-        rows = rows.push(
-            row![
-                name.width(FillPortion(5)),
-                container(editor(doc, parameter, drafts)).width(FillPortion(6)),
-            ]
-            .spacing(6)
-            .align_y(iced::Center),
-        );
+        let line = row![
+            name.width(FillPortion(5)),
+            container(editor(doc, parameter, drafts)).width(FillPortion(6)),
+        ]
+        .spacing(6)
+        .padding([0, 4])
+        .align_y(iced::Center);
+        rows = rows.push(container(line).center_y(24));
     }
     rows
+}
+
+/// A band across the palette that folds away what is under it.
+fn group_heading<'a>(group: ParameterGroup, open: bool) -> Element<'a, Message> {
+    let mark = if open { "▾" } else { "▸" };
+    button(
+        row![
+            text(heading(group)).size(TEXT_SIZE).width(Fill),
+            text(mark).size(TEXT_SIZE),
+        ]
+        .align_y(iced::Center),
+    )
+    .padding([3, 6])
+    .width(Fill)
+    .style(|theme: &iced::Theme, status| {
+        let mut style = crate::ribbon::flat(false)(theme, status);
+        if status != button::Status::Hovered {
+            let band = theme.extended_palette().background.weak.color;
+            style.background = Some(band.into());
+        }
+        style
+    })
+    .on_press(Message::Fold(group))
+    .into()
 }
 
 fn heading(group: ParameterGroup) -> &'static str {

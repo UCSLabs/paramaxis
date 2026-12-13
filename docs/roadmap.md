@@ -68,6 +68,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 57. Assistants working on the open project, over MCP
 58. A command line
 59. The window laid out as the spec describes, with our own icons, and a dark theme (3, 7, 8, 13, 14)
+60. Project Browser with search, pictures and menus; Properties that fold and narrow (11, 12)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -75,9 +76,10 @@ Cloud features are excluded, as in the spec (21).
 
 - The ribbon cannot be customised or folded away, and buttons have no drop-down choices. Tabs in
   a narrow window are cut off rather than folded up. Plans, sheets and the 3D background stay
-  white in the dark theme, and which theme was chosen is forgotten on closing. View bars have no
-  detail level, visual style, sun, shadows or temporary hiding. The Project Browser has no search,
-  icons or right-click menu, and palettes have not been redrawn beyond their colours. Our names
+  white in the dark theme. View bars have no
+  detail level, visual style, sun, shadows or temporary hiding. Views cannot be dragged
+  from the Project Browser on to sheets, or grouped another way in it, and dialogs have not been
+  redrawn beyond their colours. Our names
   for commands are mostly the spec's own.
 - Wall joins are automatic. There is no way yet to choose butt or square ends,
   or to stop two walls joining, and walls that cross mid-length simply overlap.

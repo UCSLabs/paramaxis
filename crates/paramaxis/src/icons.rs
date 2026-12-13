@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use iced::widget::svg;
 use iced::{Color, Element};
+use paramaxis_core::Category;
 
 macro_rules! icons {
     ($($name:ident = $art:literal;)*) => {
@@ -44,6 +45,7 @@ icons! {
     WALL = "f M3 8h18v8H3z|i M9 8v4M15 12v4M3 12h18";
     DOOR = "i M4 21V5M2 21h20|a M4 5a16 16 0 0 1 16 16";
     WINDOW = "f M4 4h16v16H4z|i M12 4v16M4 12h16";
+    DOOR_FRONT = "f M3 9l9-6 9 6v12H3z|a M10 21v-8h4v8|i M6 12h1.500M16.500 12H18";
     OPENING = "f M3 8h6v8H3zM15 8h6v8h-6z|h M9 8h6M9 16h6";
     FLOOR = "f M12 5l9 5-9 5-9-5z|i M3 10v4l9 5 9-5v-4M12 15v4";
     ROOF = "f M2 13L12 4l10 9z|i M5 13v7h14v-7";
@@ -160,6 +162,62 @@ icons! {
     FLIP = "a M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4";
     SIMILAR = "f M3 3h10v10H3z|a M16 13v8M12 17h8";
     LAYERS = "f M3 5h4v14H3zM7 5h6v14H7zM13 5h3v14h-3z|a M19 5v14";
+}
+
+/// The picture for things of a category.
+pub fn of(category: Category) -> &'static str {
+    use Category as C;
+    match category {
+        C::Walls => WALL,
+        C::Doors => DOOR,
+        C::Windows => WINDOW,
+        C::Floors => FLOOR,
+        C::Roofs => ROOF,
+        C::Ceilings => CEILING,
+        C::Shafts => SHAFT,
+        C::WallOpenings => OPENING,
+        C::Stairs => STAIR,
+        C::Ramps => RAMP,
+        C::Railings => RAILING,
+        C::StructuralFraming => BEAM,
+        C::StructuralColumns | C::Columns => COLUMN,
+        C::BeamSystems => BEAM_SYSTEM,
+        C::Trusses => TRUSS,
+        C::Foundations => FOOTING,
+        C::Rebar => REBAR,
+        C::Connections => CONNECTION,
+        C::Ducts => DUCT,
+        C::Pipes => PIPE,
+        C::CableTrays => TRAY,
+        C::Conduits => CONDUIT,
+        C::ElectricalEquipment => PANEL,
+        C::ElectricalFixtures | C::LightingFixtures => CIRCUIT,
+        C::AirTerminals
+        | C::MechanicalEquipment
+        | C::PlumbingEquipment
+        | C::PlumbingFixtures
+        | C::Sprinklers
+        | C::Equipment => EQUIPMENT,
+        C::Rooms | C::Areas => ROOM,
+        C::Topography => GROUND,
+        C::Mass => MASS,
+        C::PropertyLines => PROPERTY,
+        C::PathsOfTravel => TRAVEL,
+        C::Site | C::Planting | C::Parking => TREE,
+        C::Levels => LEVEL,
+        C::Grids => GRID,
+        C::Sections => SECTION,
+        C::Dimensions => DIMENSION,
+        C::SpotElevations => SPOT,
+        C::DetailLines => DETAIL_LINE,
+        C::DetailItems => DETAIL_ITEM,
+        C::FilledRegions => REGION,
+        C::Tags | C::DoorTags => TAG,
+        C::TextNotes => TEXT,
+        C::Links => LINK,
+        C::ImportedDrawings => IMPORT,
+        _ => COMPONENT,
+    }
 }
 
 /// A picture as SVG.

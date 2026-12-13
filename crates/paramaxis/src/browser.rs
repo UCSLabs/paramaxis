@@ -1,16 +1,41 @@
-//! Project Browser: opens views and palettes.
+//! Project Browser: every view, table, sheet and family, as a tree.
 
 use std::collections::BTreeSet;
 use std::fmt;
 
-use iced::widget::{button, column, container, pick_list, scrollable, text};
-use iced::{Element, Fill, Theme, padding};
-use paramaxis_core::{Category, CategoryKind, Document, ElementId, ViewKind};
-
+use iced::widget::{
+    button, column, container, mouse_area, pick_list, row, scrollable, space, text, text_input,
+};
+use iced::{Center, Element, Fill, Theme, padding};
+use paramaxis_core::{Category, CategoryKind, Document, ElementId, Placed, ViewKind};
 use paramaxis_tools::Facing;
 
 use crate::dock::{Dock, Panel};
 use crate::elevation::Source;
+use crate::icons;
+
+const TEXT_SIZE: f32 = 12.0;
+
+/// Something in the tree that a menu can be opened on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Node {
+    View(Panel),
+    Family(ElementId),
+    Type(ElementId),
+}
+
+impl Node {
+    /// What its name belongs to, if it can be given another here.
+    pub fn named(self) -> Option<ElementId> {
+        match self {
+            Self::Family(id) | Self::Type(id) => Some(id),
+            Self::View(
+                Panel::Plan(id) | Panel::Schedule(id) | Panel::Elevation(Source::Section(id)),
+            ) => Some(id),
+            Self::View(_) => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -20,10 +45,87 @@ pub enum Message {
     NewSheet,
     /// Folds or unfolds the group under a heading.
     Fold(&'static str),
+    FoldCategory(Category),
+    FoldFamily(ElementId),
+    /// Folds everything away, or the other way.
+    FoldAll(bool),
+    Search(String),
+    Menu(Node),
+    /// Starts giving something another name.
+    Rename(ElementId),
+    Renaming(String),
+    Renamed,
+    /// Shows a type in Properties.
+    Type(ElementId),
 }
 
-/// Headings of the groups that are folded away.
-pub type Folded = BTreeSet<&'static str>;
+/// What the browser remembers.
+#[derive(Debug, Clone)]
+pub struct State {
+    /// Headings of the groups that are folded away.
+    pub folded: BTreeSet<&'static str>,
+    /// Unlike groups, these start folded away.
+    categories: BTreeSet<Category>,
+    families: BTreeSet<ElementId>,
+    pub search: String,
+    /// What is getting another name, as far as it is typed.
+    pub renaming: Option<(ElementId, String)>,
+}
+
+const GROUPS: [&str; 9] = [
+    "Floor Plans",
+    "Ceiling Plans",
+    "Area Plans",
+    "Elevations",
+    "Sections",
+    "3D Views",
+    "Schedules",
+    "Sheets",
+    "Families",
+];
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            folded: BTreeSet::from(["Ceiling Plans", "Area Plans", "Families"]),
+            categories: BTreeSet::new(),
+            families: BTreeSet::new(),
+            search: String::new(),
+            renaming: None,
+        }
+    }
+}
+
+fn toggle<T: Ord>(set: &mut BTreeSet<T>, item: T) {
+    if !set.remove(&item) {
+        set.insert(item);
+    }
+}
+
+impl State {
+    /// Handles what only changes how the tree looks. Returns whether it did.
+    pub fn look(&mut self, message: &Message) -> bool {
+        match message {
+            Message::Fold(group) => toggle(&mut self.folded, *group),
+            Message::FoldCategory(category) => toggle(&mut self.categories, *category),
+            Message::FoldFamily(family) => toggle(&mut self.families, *family),
+            Message::FoldAll(true) => {
+                self.folded = GROUPS.into();
+                self.categories.clear();
+                self.families.clear();
+            }
+            Message::FoldAll(false) => self.folded.clear(),
+            Message::Search(typed) => self.search.clone_from(typed),
+            Message::Renaming(typed) => {
+                if let Some((_, name)) = &mut self.renaming {
+                    name.clone_from(typed);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
 
 /// An area plan that could be made.
 #[derive(Debug, Clone, PartialEq)]
@@ -83,122 +185,350 @@ fn scheduled() -> Vec<Scheduled> {
     categories
 }
 
-pub fn view<'a>(doc: &'a Document, dock: &Dock, folded: &Folded) -> Element<'a, Message> {
-    let item = |label: String, panel| {
-        let visible = dock.is_visible(panel);
-        button(text(label).size(12))
-            .padding([2, 8])
+/// Where in a name what is searched for is, whatever its case.
+fn found(name: &str, search: &str) -> Option<std::ops::Range<usize>> {
+    if search.is_empty() {
+        return Some(0..0);
+    }
+    let fits = |start: usize| {
+        let mut rest = name[start..].char_indices();
+        for wanted in search.chars() {
+            let (_, c) = rest.next()?;
+            if !c.to_lowercase().eq(wanted.to_lowercase()) {
+                return None;
+            }
+        }
+        let end = rest.next().map_or(name.len(), |(i, _)| start + i);
+        Some(start..end)
+    };
+    name.char_indices().find_map(|(i, _)| fits(i))
+}
+
+/// Draws the tree.
+struct Tree<'a> {
+    doc: &'a Document,
+    dock: &'a Dock,
+    state: &'a State,
+    theme: &'a Theme,
+    /// What is searched for, without space round it.
+    search: &'a str,
+}
+
+impl<'a> Tree<'a> {
+    /// A row for something, unless the search leaves it out. A filled picture
+    /// is on a sheet.
+    fn item(
+        &self,
+        art: &'static str,
+        name: &str,
+        node: Node,
+        placed: bool,
+        press: Message,
+    ) -> Option<Element<'a, Message>> {
+        let found = found(name, self.search)?;
+        let picture = self.picture(art, placed);
+        if let Some((id, typed)) = &self.state.renaming
+            && node.named() == Some(*id)
+        {
+            let input = text_input("Name", typed)
+                .id("rename")
+                .size(TEXT_SIZE)
+                .padding([1, 4])
+                .on_input(Message::Renaming)
+                .on_submit(Message::Renamed);
+            return Some(row![picture, input].spacing(6).align_y(Center).into());
+        }
+        let open = matches!(node, Node::View(panel) if self.dock.is_visible(panel));
+        let plain = |part: &str| {
+            text(part.to_string())
+                .size(TEXT_SIZE)
+                .wrapping(text::Wrapping::None)
+        };
+        // Whole if there is nothing to pick out, so that it is one piece.
+        let label = match found.is_empty() {
+            true => row![plain(name)],
+            false => row![
+                plain(&name[..found.start]),
+                container(plain(&name[found.clone()])).style(|theme: &Theme| {
+                    container::background(theme.palette().primary.scale_alpha(0.3))
+                }),
+                plain(&name[found.end..]),
+            ],
+        };
+        let pressed = button(row![picture, label].spacing(6).align_y(Center))
+            .padding([2, 4])
             .width(Fill)
             .style(move |theme: &Theme, status| {
-                let palette = theme.extended_palette();
-                let hovered = status == button::Status::Hovered;
-                button::Style {
-                    background: hovered.then(|| palette.background.weak.color.into()),
-                    text_color: if visible {
-                        palette.primary.base.color
-                    } else {
-                        palette.background.base.text
-                    },
-                    ..Default::default()
+                let mut style = crate::ribbon::flat(false)(theme, status);
+                if open {
+                    style.text_color = theme.palette().primary;
                 }
+                style
             })
-            .on_press(Message::Open(panel))
+            .on_press(press);
+        Some(
+            mouse_area(pressed)
+                .on_right_press(Message::Menu(node))
+                .into(),
+        )
+    }
+
+    fn picture(&self, art: &'static str, strong: bool) -> Element<'a, Message> {
+        let palette = self.theme.palette();
+        let faint = palette.text.scale_alpha(0.5);
+        let (ink, accent) = match strong {
+            true => (palette.text.scale_alpha(0.85), palette.primary),
+            false => (faint, faint),
+        };
+        icons::show(art, 14.0, ink, accent)
+    }
+
+    fn view(&self, art: &'static str, name: &str, panel: Panel) -> Option<Element<'a, Message>> {
+        let placed = match panel {
+            Panel::Plan(id) => Some(Placed::Plan(id)),
+            Panel::Elevation(Source::Facing(facing)) => Some(Placed::Elevation(facing)),
+            Panel::Elevation(Source::Section(id)) => Some(Placed::Section(id)),
+            _ => None,
+        };
+        // Only these are drawings that a sheet should have once.
+        let placed = placed.is_none_or(|view| self.doc.sheet_of(view).is_some());
+        self.item(art, name, Node::View(panel), placed, Message::Open(panel))
+    }
+
+    fn heading(&self, label: String, open: bool, press: Message) -> Element<'a, Message> {
+        let mark = if open { "▾" } else { "▸" };
+        button(text(format!("{mark} {label}")).size(TEXT_SIZE))
+            .padding([2, 2])
+            .width(Fill)
+            .style(|theme: &Theme, status| {
+                let mut style = crate::ribbon::flat(false)(theme, status);
+                style.text_color = style.text_color.scale_alpha(0.75);
+                style
+            })
+            .on_press(press)
             .into()
+    }
+
+    /// A heading and what is under it. While searching, only those with
+    /// something to show, and all of those open.
+    fn group(
+        &self,
+        label: &'static str,
+        contents: impl FnOnce() -> Vec<Element<'a, Message>>,
+    ) -> Option<Element<'a, Message>> {
+        let searching = !self.search.is_empty();
+        let open = searching || !self.state.folded.contains(label);
+        // Looking through the project takes time, so not for what is not seen.
+        let contents = if open { contents() } else { vec![] };
+        if searching && contents.is_empty() {
+            return None;
+        }
+        let heading = self.heading(label.into(), open, Message::Fold(label));
+        let contents = column(contents).padding(padding::left(12));
+        Some(column![heading].push(open.then_some(contents)).into())
+    }
+
+    /// Families by category, and the types of each.
+    fn families(&self) -> Vec<Element<'a, Message>> {
+        let doc = self.doc;
+        let searching = !self.search.is_empty();
+        let name = |id| doc.name(id).unwrap_or_default();
+        let mut out = vec![];
+        for category in Category::ALL.iter().copied() {
+            let types = doc.types_in(category);
+            if types.is_empty() || category.kind() == CategoryKind::Imported {
+                continue;
+            }
+            let open = searching || self.state.categories.contains(&category);
+            let mut families: Vec<ElementId> = vec![];
+            if open {
+                for kind in &types {
+                    let family = doc.family_of(*kind).ok();
+                    families.extend(family.filter(|f| !families.contains(f)));
+                }
+            }
+            let rows = families.into_iter().filter_map(|family| {
+                let types = doc.types_of(family).into_iter();
+                let open = searching || self.state.families.contains(&family);
+                let types = types.filter(|_| open).filter_map(|kind| {
+                    let show = Message::Type(kind);
+                    self.item(
+                        icons::of(category),
+                        name(kind),
+                        Node::Type(kind),
+                        false,
+                        show,
+                    )
+                });
+                let types: Vec<_> = types.collect();
+                let fold = Message::FoldFamily(family);
+                let node = Node::Family(family);
+                let row = self.item(icons::of(category), name(family), node, true, fold);
+                let shown = row.is_some() || !types.is_empty();
+                shown.then(|| {
+                    // One that only has a type to show still says whose it is.
+                    let row = row
+                        .unwrap_or_else(|| text(name(family).to_string()).size(TEXT_SIZE).into());
+                    column![row]
+                        .push(column(types).padding(padding::left(14)))
+                        .into()
+                })
+            });
+            let rows: Vec<_> = rows.collect();
+            if searching && rows.is_empty() {
+                continue;
+            }
+            let heading = category.name().to_string();
+            out.push(self.heading(heading, open, Message::FoldCategory(category)));
+            out.push(column(rows).padding(padding::left(12)).into());
+        }
+        out
+    }
+}
+
+pub fn view<'a>(
+    doc: &'a Document,
+    dock: &'a Dock,
+    state: &'a State,
+    theme: &'a Theme,
+) -> Element<'a, Message> {
+    let tree = Tree {
+        doc,
+        dock,
+        state,
+        theme,
+        search: state.search.trim(),
     };
+    let searching = !tree.search.is_empty();
     let all_views = doc.views();
-    let plans = |shown: fn(ViewKind) -> bool| {
+    let name = |id| doc.name(id).unwrap_or_default();
+    let plans = |art, shown: fn(ViewKind) -> bool| {
         let views = all_views.iter().copied();
-        let views = views.filter(move |(_, kind)| shown(*kind));
-        let items = views.map(|(id, kind)| {
-            let name = doc.name(id).unwrap_or_default();
+        let views = views.filter(|(_, kind)| shown(*kind));
+        let items = views.filter_map(|(id, kind)| {
             let name = match kind.scheme() {
-                Some(scheme) => format!("{}: {name}", doc.name(scheme).unwrap_or_default()),
-                None => name.to_string(),
+                Some(scheme) => format!("{}: {}", name(scheme), name(id)),
+                None => name(id).to_string(),
             };
-            item(name, Panel::Plan(id))
+            tree.view(art, &name, Panel::Plan(id))
         });
         items.collect::<Vec<_>>()
     };
-    let new_area_plan = pick_list(
-        area_plans(doc, &all_views),
-        None::<AreaPlan>,
-        Message::NewAreaPlan,
-    )
-    .placeholder("New area plan…")
-    .text_size(12)
-    .padding([2, 8])
-    .width(Fill);
-    let elevations = Facing::ALL.map(|facing| {
-        let panel = Panel::Elevation(Source::Facing(facing));
-        item(facing.name().to_string(), panel)
-    });
-    let sections = doc.sections().into_iter().map(|id| {
-        let name = doc.name(id).unwrap_or_default();
-        item(name.to_string(), Panel::Elevation(Source::Section(id)))
-    });
-    let schedules = doc.schedules().into_iter().map(|id| {
-        let name = doc.name(id).unwrap_or_default();
-        item(name.to_string(), Panel::Schedule(id))
-    });
-    let new_schedule = pick_list(scheduled(), None::<Scheduled>, |c| {
-        Message::NewSchedule(c.0)
-    })
-    .placeholder("New schedule…")
-    .text_size(12)
-    .padding([2, 8])
-    .width(Fill);
-    let others = [Panel::Properties, Panel::History].map(|panel| item(panel.title(doc), panel));
-    let group = |label: &'static str, contents: Vec<Element<'a, Message>>| {
-        let open = !folded.contains(label);
-        let mark = if open { "▾" } else { "▸" };
-        let heading = button(text(format!("{mark} {label}")).size(12))
-            .padding([2, 0])
-            .width(Fill)
-            .style(|theme: &Theme, status| {
-                let mut style = button::text(theme, status);
-                style.text_color = style.text_color.scale_alpha(0.6);
-                style
-            })
-            .on_press(Message::Fold(label));
-        column![heading].push(open.then(|| column(contents).padding(padding::left(8))))
+    // Adding things is out of place among what a search has found.
+    let adding = |e: Element<'a, Message>| (!searching).then_some(e);
+    let groups = [
+        tree.group("Floor Plans", || {
+            plans(icons::PLAN, |k| matches!(k, ViewKind::FloorPlan { .. }))
+        }),
+        tree.group("Ceiling Plans", || {
+            plans(icons::CEILING, ViewKind::is_ceiling)
+        }),
+        tree.group("Area Plans", || {
+            let new = area_plans(doc, &all_views);
+            let new = pick_list(new, None::<AreaPlan>, Message::NewAreaPlan)
+                .placeholder("New area plan…")
+                .text_size(TEXT_SIZE)
+                .padding([2, 8])
+                .width(Fill);
+            let mut area = plans(icons::ROOM, |k| k.scheme().is_some());
+            area.extend(adding(container(new).into()));
+            area
+        }),
+        tree.group("Elevations", || {
+            let elevations = Facing::ALL.into_iter().filter_map(|facing| {
+                let panel = Panel::Elevation(Source::Facing(facing));
+                tree.view(icons::DOOR_FRONT, facing.name(), panel)
+            });
+            elevations.collect()
+        }),
+        tree.group("Sections", || {
+            let sections = doc.sections().into_iter().filter_map(|id| {
+                let panel = Panel::Elevation(Source::Section(id));
+                tree.view(icons::SECTION, name(id), panel)
+            });
+            sections.collect()
+        }),
+        tree.group("3D Views", || {
+            let title = Panel::View.title(doc);
+            let model = tree.view(icons::MODEL, &title, Panel::View);
+            model.into_iter().collect()
+        }),
+        tree.group("Schedules", || {
+            let tables = doc.schedules().into_iter();
+            let tables =
+                tables.filter_map(|id| tree.view(icons::SCHEDULE, name(id), Panel::Schedule(id)));
+            let mut tables: Vec<_> = tables.collect();
+            let new = pick_list(scheduled(), None::<Scheduled>, |c| {
+                Message::NewSchedule(c.0)
+            });
+            let new = new
+                .placeholder("New schedule…")
+                .text_size(TEXT_SIZE)
+                .padding([2, 8])
+                .width(Fill);
+            tables.extend(adding(container(new).into()));
+            tables
+        }),
+        tree.group("Sheets", || {
+            let sheets = doc.sheets().into_iter().filter_map(|id| {
+                let panel = Panel::Sheet(id);
+                tree.view(icons::SHEET, &panel.title(doc), panel)
+            });
+            let mut sheets: Vec<_> = sheets.collect();
+            let new = button(text("New sheet").size(TEXT_SIZE))
+                .padding([2, 8])
+                .style(button::subtle)
+                .on_press(Message::NewSheet);
+            sheets.extend(adding(new.into()));
+            sheets
+        }),
+        tree.group("Families", || tree.families()),
+    ];
+    let mut shown = column![].spacing(1).padding(6);
+    let mut any = false;
+    for group in groups.into_iter().flatten() {
+        shown = shown.push(group);
+        any = true;
+    }
+    if !any {
+        let none = format!("Nothing is called {:?}.", tree.search);
+        shown = shown.push(text(none).size(TEXT_SIZE).style(text::secondary));
+    }
+    let small = |label, message| {
+        button(text(label).size(TEXT_SIZE))
+            .padding([2, 7])
+            .style(crate::ribbon::flat(false))
+            .on_press(message)
     };
-    let mut area = plans(|k| k.scheme().is_some());
-    area.push(container(new_area_plan).into());
-    let families = doc.loaded_families().into_iter().map(|(id, category)| {
-        let name = doc.name(id).unwrap_or_default();
-        item(format!("{}: {name}", category.name()), Panel::Family(id))
-    });
-    let sheets = doc.sheets().into_iter();
-    let mut sheets: Vec<_> = sheets
-        .map(|id| item(Panel::Sheet(id).title(doc), Panel::Sheet(id)))
-        .collect();
-    let new_sheet = button(text("New sheet").size(12))
-        .padding([2, 8])
-        .style(button::subtle)
-        .on_press(Message::NewSheet);
-    sheets.push(new_sheet.into());
-    let mut tables: Vec<_> = schedules.collect();
-    tables.push(container(new_schedule).into());
-    scrollable(
-        column![
-            group(
-                "Floor Plans",
-                plans(|k| matches!(k, ViewKind::FloorPlan { .. }))
-            ),
-            group("Ceiling Plans", plans(ViewKind::is_ceiling)),
-            group("Area Plans", area),
-            group("Elevations", elevations.into_iter().collect()),
-            group("Sections", sections.collect()),
-            group("3D Views", vec![item(Panel::View.title(doc), Panel::View)]),
-            group("Schedules", tables),
-            group("Sheets", sheets),
-            group("Families", families.collect()),
-            group("Palettes", others.into_iter().collect()),
-        ]
-        .spacing(2)
-        .padding(8),
-    )
-    .width(Fill)
-    .height(Fill)
-    .into()
+    let bar = row![
+        text_input("Search", &state.search)
+            .id("browser search")
+            .size(TEXT_SIZE)
+            .padding([3, 7])
+            .on_input(Message::Search),
+        match state.search.is_empty() {
+            true => space().width(0).into(),
+            false => Element::from(small("×", Message::Search(String::new()))),
+        },
+        small("+", Message::FoldAll(false)),
+        small("–", Message::FoldAll(true)),
+    ]
+    .spacing(2)
+    .align_y(Center)
+    .padding([5, 6]);
+    column![bar, scrollable(shown).width(Fill).height(Fill)].into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn searching_finds_part_of_a_name() {
+        assert_eq!(found("Ground Floor", "floor"), Some(7..12));
+        assert_eq!(found("Ground Floor", "GRO"), Some(0..3));
+        assert_eq!(found("Ground Floor", "roof"), None);
+        assert_eq!(found("Café 2", "É"), Some(3..5));
+        assert_eq!(found("Anything", ""), Some(0..0));
+    }
 }

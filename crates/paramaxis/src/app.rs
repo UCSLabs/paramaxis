@@ -15,8 +15,8 @@ use iced::{
 };
 use paramaxis_core::{
     BuildingModel, BuiltIn, Category, ConnectionKind, Document, ElementId, Enclosure, FilterUse,
-    Graphics, LocationLine, Moment, Parameter, ParameterId, Result, RunKind, StructuralType,
-    TopConstraint, Transaction, Value, ViewFilter, ViewKind,
+    Graphics, LocationLine, Moment, Parameter, ParameterGroup, ParameterId, Result, RunKind,
+    StructuralType, TopConstraint, Transaction, Value, ViewFilter, ViewKind,
 };
 use paramaxis_tools::{
     Clicked, ComponentSettings, ComponentTool, DimensionTool, DraftKind, DraftTool, Facing,
@@ -31,6 +31,7 @@ use paramaxis_exchange::CadFormat;
 
 use crate::assistant::{self, Assistant};
 use crate::bench::Bench;
+use crate::browser::Node;
 use crate::dock::{self, Dock, Panel};
 use crate::elevation::{self, Elevation, Source};
 use crate::family::{self, FamilyEditor};
@@ -43,6 +44,7 @@ use crate::properties::{self, Drafts, ViewDraft};
 use crate::review::{self, Review};
 use crate::schedule::{self, Schedule};
 use crate::schedule_options;
+use crate::settings::Settings;
 use crate::sheet::{self, SheetView};
 use crate::sketch_options;
 use crate::tool::{self, Done, RoomTool, TagTool, Tool};
@@ -87,6 +89,10 @@ pub enum Message {
     FileMenu(bool),
     /// Goes from light to dark, or back.
     Theme,
+    CloseNodeMenu,
+    DeleteNode(ElementId),
+    /// Selects everything of a type.
+    SelectType(ElementId),
     /// Does something in one plan, whichever was used last.
     InView(ElementId, Command),
     /// Starts drawing the only part of a plan to show.
@@ -439,8 +445,11 @@ pub struct App {
     previous: BTreeSet<ElementId>,
     /// The plan last worked in.
     active: Option<ElementId>,
-    /// Groups folded away in the browser.
-    folded: browser::Folded,
+    browser: browser::State,
+    /// The menu opened on something in the browser, and where.
+    node_menu: Option<(Node, Point)>,
+    /// Groups folded away in Properties.
+    folded: BTreeSet<ParameterGroup>,
     tab: Tab,
     /// The one to go back to once nothing is selected.
     tab_before: Option<Tab>,
@@ -482,15 +491,16 @@ impl App {
     ) -> (Self, Task<Message>) {
         let mut app = Self::new(floors, bench);
         app.assistant.on = assistant;
+        app.dark = Settings::load().dark;
         let task = file.map_or_else(Task::none, |path| files::read(path).map(Message::File));
         (app, task)
     }
 
     /// Replaces the document, keeping only the window itself.
     pub fn replace_document(&mut self, doc: Document, files: Files) {
-        let assistant = std::mem::take(&mut self.assistant);
+        let (assistant, dark) = (std::mem::take(&mut self.assistant), self.dark);
         *self = Self::with_document(doc, false);
-        self.assistant = assistant;
+        (self.assistant, self.dark) = (assistant, dark);
         self.files = files;
     }
 
@@ -546,7 +556,9 @@ impl App {
             recent: vec![],
             previous: BTreeSet::new(),
             active: None,
-            folded: BTreeSet::from(["Ceiling Plans"]),
+            browser: browser::State::default(),
+            node_menu: None,
+            folded: BTreeSet::new(),
             tab: Tab::Architecture,
             tab_before: None,
             file_open: false,
@@ -583,11 +595,23 @@ impl App {
     }
 
     pub fn theme(&self) -> Theme {
-        crate::theme::of(self.dark)
+        crate::theme::of(self.dark).clone()
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         // Done with once something is chosen. Others come of only moving about.
+        let menu_done = matches!(
+            message,
+            Message::Browser(_)
+                | Message::Properties(_)
+                | Message::Run(_)
+                | Message::SelectType(_)
+                | Message::DeleteNode(_)
+                | Message::Key(..)
+        );
+        if menu_done {
+            self.node_menu = None;
+        }
         let chosen = matches!(
             message,
             Message::File(_)
@@ -636,9 +660,25 @@ impl App {
             }
             Message::Browser(browser::Message::NewAreaPlan(plan)) => self.add_area_plan(&plan),
             Message::Browser(browser::Message::NewSheet) => self.add_sheet(),
-            Message::Browser(browser::Message::Fold(group)) => {
-                if !self.folded.remove(group) {
-                    self.folded.insert(group);
+            Message::Browser(browser::Message::Menu(node)) => {
+                self.node_menu = Some((node, pointer()));
+            }
+            Message::Browser(browser::Message::Type(kind)) => {
+                self.apply_drafts();
+                self.editing_type = Some(kind);
+                self.refresh_common();
+            }
+            Message::Browser(browser::Message::Rename(id)) => {
+                let name = self.doc.name(id).unwrap_or_default().to_string();
+                self.browser.renaming = Some((id, name));
+                self.node_menu = None;
+                return iced::widget::operation::focus("rename");
+            }
+            Message::Browser(browser::Message::Renamed) => {
+                if let Some((id, name)) = self.browser.renaming.take()
+                    && self.doc.name(id) != Ok(name.trim())
+                {
+                    self.change("Rename", |t| t.rename(id, name.trim()));
                 }
             }
             Message::Tab(tab) => {
@@ -646,7 +686,15 @@ impl App {
                 self.tab_before = None;
             }
             Message::FileMenu(open) => self.file_open = open,
-            Message::Theme => self.dark = !self.dark,
+            Message::Theme => {
+                self.dark = !self.dark;
+                Settings { dark: self.dark }.save();
+            }
+            Message::CloseNodeMenu => self.node_menu = None,
+            Message::DeleteNode(id) => self.change("Delete", |t| t.delete(id)),
+            Message::SelectType(kind) => {
+                self.set_selection(self.doc.instances_of(kind).into_iter().collect());
+            }
             Message::InView(view, command) => {
                 self.active = Some(view);
                 self.run(command);
@@ -701,6 +749,7 @@ impl App {
                 self.sync_views();
                 return self.restore_schedules();
             }
+            Message::Browser(message) => drop(self.browser.look(&message)),
             Message::View(viewport::Message::Menu { at, aspect, window }) => {
                 let under = self.view.under(at, aspect);
                 self.open_menu(Panel::View, under, window);
@@ -834,6 +883,11 @@ impl App {
                 }
                 // Nothing behind a prompt responds.
                 if self.files.is_blocking() {
+                    return Task::none();
+                }
+                if matches!(key, key::Key::Named(key::Named::Escape))
+                    && self.browser.renaming.take().is_some()
+                {
                     return Task::none();
                 }
                 if self.assistant.is_asking() {
@@ -2125,6 +2179,70 @@ impl App {
         self.menu = Some(Menu { at, panel });
     }
 
+    /// What can be done with something in the browser.
+    fn node_items(&self, node: Node) -> Vec<Item<Message>> {
+        use browser::Message as B;
+        use properties::Message as P;
+        let item = |label: &str, message: Option<Message>| Item::Action {
+            label: label.into(),
+            shortcut: String::new(),
+            message,
+        };
+        let rename = |id| item("Rename…", Some(Message::Browser(B::Rename(id))));
+        let delete = |id| item("Delete", Some(Message::DeleteNode(id)));
+        match node {
+            Node::View(panel) => {
+                let mut items = vec![item("Open", Some(Message::Browser(B::Open(panel))))];
+                if self.dock.is_open(panel) {
+                    let close = Message::Dock(dock::Message::Closed(panel));
+                    items.push(item("Close", Some(close)));
+                }
+                match panel {
+                    Panel::Plan(id) => {
+                        let copy =
+                            |writing| Some(Message::Properties(P::DuplicateView(id, writing)));
+                        let gone = Message::Properties(P::DeleteView(id));
+                        items.extend([
+                            Item::Rule,
+                            item("Duplicate", copy(false)),
+                            item("Duplicate with writing", copy(true)),
+                            rename(id),
+                            item("Delete", Some(gone)),
+                        ]);
+                    }
+                    Panel::Schedule(id) | Panel::Elevation(Source::Section(id)) => {
+                        items.extend([Item::Rule, rename(id), delete(id)]);
+                    }
+                    Panel::Sheet(id) => items.extend([Item::Rule, delete(id)]),
+                    _ => {}
+                }
+                items
+            }
+            Node::Family(id) => {
+                let loaded = self.doc.loaded_families();
+                // Those built in are what the program knows how to make.
+                let own = loaded.iter().any(|(family, _)| *family == id);
+                let when = |message| own.then_some(message);
+                vec![
+                    item("Edit family", when(Message::Properties(P::EditFamily(id)))),
+                    item("Rename…", when(Message::Browser(B::Rename(id)))),
+                    item("Delete", when(Message::DeleteNode(id))),
+                ]
+            }
+            Node::Type(id) => {
+                let used = self.doc.instances_of(id).len();
+                let all = (used > 0).then_some(Message::SelectType(id));
+                vec![
+                    item("Type properties", Some(Message::Browser(B::Type(id)))),
+                    item(&format!("Select all {used} in project"), all),
+                    Item::Rule,
+                    rename(id),
+                    delete(id),
+                ]
+            }
+        }
+    }
+
     fn menu_items(&self, menu: &Menu) -> Vec<Item<Message>> {
         let action = |label: &str, command: Command, possible: bool| Item::Action {
             label: label.into(),
@@ -2965,6 +3083,16 @@ impl App {
                 self.change("View Template", |t| t.set_view_template(view, template));
             }
             M::Visibility => self.run(Command::Visibility),
+            M::Fold(group) => {
+                if !self.folded.remove(&group) {
+                    self.folded.insert(group);
+                }
+            }
+            M::Only(category) => {
+                let all = self.view.selected.iter().copied();
+                let only = all.filter(|id| self.doc.category(*id) == Ok(category));
+                self.set_selection(only.collect());
+            }
             M::Crop => self.run(Command::Draft(DraftKind::Crop)),
             M::Uncrop(view) => {
                 self.change("Crop View", |t| t.set_crop(view, None));
@@ -4662,9 +4790,13 @@ impl App {
             let at = Point::new(6.0, 59.0);
             menu::overlay(at, || self.file_menu(), Message::FileMenu(false))
         });
+        let node_menu = self.node_menu.map(|(node, at)| {
+            menu::overlay(at, move || self.node_items(node), Message::CloseNodeMenu)
+        });
         stack![page]
             .push(menu)
             .push(file_menu)
+            .push(node_menu)
             .push(filter)
             .push(
                 self.visibility
@@ -4866,7 +4998,8 @@ impl App {
                 None => space().into(),
             },
             Panel::Browser => {
-                browser::view(&self.doc, &self.dock, &self.folded).map(Message::Browser)
+                let theme = crate::theme::of(self.dark);
+                browser::view(&self.doc, &self.dock, &self.browser, theme).map(Message::Browser)
             }
             Panel::Properties => match &self.tool {
                 Some(Tool::Wall(tool)) => {
@@ -4926,7 +5059,14 @@ impl App {
                 _ => match self.editing_type {
                     Some(id) => {
                         let name = self.type_name.as_deref();
-                        properties::type_view(&self.doc, id, name, &self.common, &self.drafts)
+                        properties::type_view(
+                            &self.doc,
+                            id,
+                            name,
+                            &self.common,
+                            &self.drafts,
+                            &self.folded,
+                        )
                     }
                     None => properties::view(
                         &self.doc,
@@ -4935,6 +5075,7 @@ impl App {
                         &self.drafts,
                         self.active_plan(),
                         &self.view_draft,
+                        &self.folded,
                     ),
                 }
                 .map(Message::Properties),
@@ -5015,8 +5156,20 @@ fn tab_style(theme: &Theme, active: bool) -> container::Style {
     }
 }
 
+/// Where the pointer is in the window, kept here because widgets that are only
+/// pressed do not say, and a message for every move would redraw everything.
+static POINTER: std::sync::Mutex<Point> = std::sync::Mutex::new(Point::ORIGIN);
+
+fn pointer() -> Point {
+    *POINTER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn global_input(event: Event, status: event::Status, _: window::Id) -> Option<Message> {
     match event {
+        Event::Mouse(mouse::Event::CursorMoved { position }) => {
+            *POINTER.lock().unwrap_or_else(|e| e.into_inner()) = position;
+            None
+        }
         // A tab drag ends wherever the button comes up, whoever else handled it.
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
             Some(Message::Dock(dock::Message::Released))
@@ -6758,6 +6911,69 @@ mod tests {
     }
 
     #[test]
+    fn the_browser_is_searched_and_its_things_renamed() {
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        // With the rest folded away, so that there is room to see them.
+        ui.choose("–");
+        ui.choose("▸ Families");
+        ui.choose("▸ Walls");
+        ui.choose("Basic Wall");
+        ui.choose("Generic - 200mm");
+        assert!(ui.0.editing_type.is_some(), "its type is in Properties");
+        ui.choose("Done");
+
+        ui.0.browser.search = "curtain".into();
+        // What is searched for is picked out, so a name is in pieces.
+        ui.centre_of("Curtain");
+        ui.act(|s| assert!(s.find("▾ Floor Plans").is_err(), "nothing of that name"));
+        ui.0.browser.search = "nothing like it".into();
+        ui.centre_of("Nothing is called \"nothing like it\".");
+        ui.0.browser.search.clear();
+
+        ui.choose("▾ Families");
+        ui.choose("▸ Floor Plans");
+        let at = ui.centre_of("L2");
+        ui.right_click(at);
+        ui.choose("Rename…");
+        assert!(ui.0.node_menu.is_none());
+        ui.enter("rename", "Upstairs");
+        ui.centre_of("Upstairs");
+        let plan = ui.0.doc.views().into_iter();
+        let mut plan = plan.filter(|(id, _)| ui.0.doc.name(*id) == Ok("Upstairs"));
+        assert!(plan.next().is_some() && ui.0.browser.renaming.is_none());
+
+        // Everything of a type, from its menu.
+        ui.choose("▾ Floor Plans");
+        ui.choose("▸ Families");
+        let at = ui.centre_of("Generic - 200mm");
+        ui.right_click(at);
+        ui.choose("Select all 4 in project");
+        assert_eq!(ui.selected(), 4);
+    }
+
+    #[test]
+    fn properties_fold_and_narrow() {
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let walls: BTreeSet<_> = ui.0.model.walls().keys().copied().collect();
+        ui.0.set_selection(walls.clone());
+        ui.centre_of("Base Offset");
+        ui.choose("Constraints");
+        ui.act(|s| assert!(s.find("Base Offset").is_err(), "folded away"));
+        ui.choose("Constraints");
+        ui.centre_of("Base Offset");
+        // With several kinds selected, one can be gone on with.
+        let level = ui.0.doc.levels()[0];
+        ui.0.set_selection(walls.into_iter().chain([level]).collect());
+        let only = properties::Message::Only(Category::Walls);
+        let _ = ui.0.update(Message::Properties(only));
+        assert_eq!(ui.selected(), 4);
+    }
+
+    #[test]
     fn a_wall_type_is_built_from_layers() {
         let (mut ui, _) = room();
         ui.named(key::Named::Escape);
@@ -7845,7 +8061,8 @@ mod tests {
     #[test]
     fn sheets_are_made_filled_and_printed() {
         let (mut ui, _) = room();
-        ui.0.folded
+        ui.0.browser
+            .folded
             .extend(["Floor Plans", "Area Plans", "Elevations", "Schedules"]);
         ui.act(|s| drop(s.click("New sheet").unwrap()));
         let id = ui.0.doc.sheets()[0];
