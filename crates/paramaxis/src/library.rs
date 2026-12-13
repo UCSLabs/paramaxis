@@ -2,8 +2,8 @@
 
 pub use paramaxis_core::starter::{DETAILS, Entry, LIBRARY};
 use paramaxis_core::{
-    Category, Color, DataType, ElementId, NewParameter, ParameterScope, Result, Solid, SolidShape,
-    Transaction, Value,
+    Category, Color, DataType, ElementId, FamilyAxis, FamilyPlane, NewParameter, ParameterScope,
+    Result, Solid, SolidShape, Transaction, Value,
 };
 
 /// Categories that a new family can be made in.
@@ -29,7 +29,7 @@ pub const CATEGORIES: [Category; 19] = [
     Category::Windows,
 ];
 
-/// A family to start from: a block that can be resized, with one type.
+/// A family to start from: a block tied to a plane on each side, with one type.
 pub fn create(t: &mut Transaction<'_>, name: &str, category: Category) -> Result<ElementId> {
     let family = t.load_family(name, category)?;
     let block = |from: [&str; 3], to: [&str; 3]| Solid {
@@ -47,18 +47,40 @@ pub fn create(t: &mut Transaction<'_>, name: &str, category: Category) -> Result
         in_plan: true,
         void: false,
     };
+    let planes = |t: &mut Transaction<'_>, others: [(&str, FamilyAxis, &str); 2]| {
+        let sides = [
+            ("Left", FamilyAxis::X, "-Width/2"),
+            ("Right", FamilyAxis::X, "Width/2"),
+        ];
+        for (name, axis, at) in sides.into_iter().chain(others) {
+            let (name, at) = (name.into(), at.into());
+            t.add_family_plane(family, FamilyPlane { name, axis, at })?;
+        }
+        Ok(())
+    };
     let solid = if category.is_hosted() {
         // These have a width and height already.
-        block(["-Width/2", "-20", "0"], ["Width/2", "20", "Height"])
+        planes(
+            t,
+            [
+                ("Interior", FamilyAxis::Y, "-Wall Thickness/2"),
+                ("Exterior", FamilyAxis::Y, "Wall Thickness/2"),
+            ],
+        )?;
+        block(["Left", "-20", "0"], ["Right", "20", "Height"])
     } else {
         for (name, size) in [("Width", 600.0), ("Depth", 600.0), ("Height", 750.0)] {
             let def = NewParameter::new(name, DataType::Length, ParameterScope::Type);
             t.add_family_parameter(family, def, Value::Length(size))?;
         }
-        block(
-            ["-Width/2", "-Depth/2", "0"],
-            ["Width/2", "Depth/2", "Height"],
-        )
+        planes(
+            t,
+            [
+                ("Front", FamilyAxis::Y, "-Depth/2"),
+                ("Back", FamilyAxis::Y, "Depth/2"),
+            ],
+        )?;
+        block(["Left", "Front", "0"], ["Right", "Back", "Height"])
     };
     t.set_solids(family, vec![solid])?;
     t.create_type(family, "Type 1")?;

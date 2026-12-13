@@ -245,6 +245,7 @@ impl<'a> Transaction<'a> {
             kind,
             design: None,
             solids: vec![],
+            planes: vec![],
         })))
     }
 
@@ -1212,7 +1213,9 @@ impl<'a> Transaction<'a> {
             // A desk can have a width of its own, where a door already has one.
             Binding::Family(family) => {
                 let category = self.category(*family)?;
+                let mut planes = self.family_planes(*family)?.iter();
                 Document::built_ins_of(category).any(|b| b.name() == def.name)
+                    || planes.any(|p| p.name == def.name)
             }
             Binding::Categories(_) => BuiltIn::ALL.iter().any(|b| b.name() == def.name),
         };

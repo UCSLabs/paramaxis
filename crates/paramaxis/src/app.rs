@@ -7369,6 +7369,7 @@ mod tests {
             solid: 1,
             formulas: (3, 4),
             at: paramaxis_core::Point2::new(300.0, 40.0),
+            tied: [None, None],
         };
         let to = spot("Width/2", 300.0, "Depth/2", 300.0);
         send(&mut ui, M::Plan(family_plan::Message::Dragged(handle, to)));
@@ -7398,6 +7399,113 @@ mod tests {
             let solids = ui.0.doc.solids(family).unwrap();
             assert_eq!(solids.len(), 4 + i, "{}", ui.0.status());
         }
+    }
+
+    #[test]
+    fn families_are_resized_by_their_planes() {
+        use crate::family::Message as M;
+        use crate::family_plan::{self, Draws, Mark, Spot};
+        use paramaxis_core::{FamilyAxis, Point2, Value};
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let mut made = None;
+        ui.0.change("New", |t| {
+            made = Some(library::create(t, "Shelf", Category::Furniture)?);
+            Ok(())
+        });
+        let family = made.unwrap();
+        ui.0.open_family(family);
+        let send = |ui: &mut Ui, message| {
+            let _ = ui.0.update(Message::Family(family, M::Plan(message)));
+        };
+        let mark = |formula: &str, at| Mark {
+            formula: formula.into(),
+            at,
+        };
+        let width = |ui: &Ui| {
+            let names = ui.0.doc.family_parameters(family);
+            let id = names.iter().find(|id| ui.0.doc.name(**id) == Ok("Width"));
+            let kind = ui.0.doc.types_of(family)[0];
+            ui.0.doc.parameter(kind, *id.unwrap()).unwrap().value
+        };
+        // Just above the hint under the plan there are only the planes on the sides.
+        let mut foot = Rectangle::default();
+        ui.act(|s| {
+            let hint = "Drag a corner or a plane to move it. Scroll to zoom, and drag with the right button.";
+            foot = s.find(hint).unwrap().bounds();
+        });
+        let mut at = Point::new(foot.x + 10.0, foot.y - 8.0);
+        while width(&ui) == Some(Value::Length(600.0)) {
+            at.x += 8.0;
+            assert!(at.x < foot.x + 400.0, "no plane to take hold of");
+            ui.drag(
+                at,
+                Point::new(at.x - 30.0, at.y),
+                keyboard::Modifiers::empty(),
+            );
+        }
+        let Some(Value::Length(wide)) = width(&ui) else {
+            panic!("no width");
+        };
+        assert!(wide > 600.0, "{wide}");
+        // The same, to a place that is known.
+        let drag = family_plan::Message::PlaneDragged(0, mark("-400", -400.0));
+        send(&mut ui, drag);
+        assert_eq!(width(&ui), Some(Value::Length(800.0)), "{}", ui.0.status());
+
+        let click = |ui: &mut Ui, x: (&str, f64), y: (&str, f64)| {
+            let (x, y) = (mark(x.0, x.1), mark(y.0, y.1));
+            send(ui, family_plan::Message::Clicked(Spot { x, y }));
+        };
+        ui.choose("Plane");
+        click(&mut ui, ("100", 100.0), ("0", 0.0));
+        click(&mut ui, ("120", 120.0), ("300", 300.0));
+        let planes = |ui: &Ui| ui.0.doc.family_planes(family).unwrap().to_vec();
+        let new = planes(&ui).pop().unwrap();
+        assert_eq!((new.name.as_str(), new.axis), ("Plane 1", FamilyAxis::X));
+        assert_eq!(new.at, "100");
+        // One at a number takes the formula it is dropped on.
+        send(
+            &mut ui,
+            family_plan::Message::PlaneDragged(4, mark("Width/2", 400.0)),
+        );
+        assert_eq!(planes(&ui)[4].at, "Width/2");
+
+        // A corner on two planes stays, and says why.
+        let formulas = |ui: &Ui| -> Vec<String> {
+            let solids = ui.0.doc.solids(family).unwrap();
+            solids[0].shape.formulas().into_iter().cloned().collect()
+        };
+        let before = formulas(&ui);
+        let mut handle = family_plan::Handle {
+            solid: 0,
+            formulas: (0, 1),
+            at: Point2::new(-400.0, -300.0),
+            tied: [Some("Left".into()), Some("Front".into())],
+        };
+        let to = Spot {
+            x: mark("0", 0.0),
+            y: mark("5", 5.0),
+        };
+        send(
+            &mut ui,
+            family_plan::Message::Dragged(handle.clone(), to.clone()),
+        );
+        assert_eq!(formulas(&ui), before);
+        assert!(
+            ui.0.status().contains("Left and Front"),
+            "{}",
+            ui.0.status()
+        );
+        handle.tied[1] = None;
+        send(&mut ui, family_plan::Message::Dragged(handle, to));
+        assert_eq!(formulas(&ui)[..2], ["Left", "5"]);
+
+        let _ =
+            ui.0.update(Message::Family(family, M::Draw(Some(Draws::Plane))));
+        ui.enter("Plane 1 name", "End");
+        ui.named(key::Named::Enter);
+        assert_eq!(planes(&ui)[0].name, "End", "{}", ui.0.status());
+        assert_eq!(formulas(&ui)[0], "End");
     }
 
     #[test]

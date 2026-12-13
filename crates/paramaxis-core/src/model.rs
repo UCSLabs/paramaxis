@@ -50,6 +50,9 @@ pub(crate) struct Family {
     /// What it is made of. Doors and windows without any use their design.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub solids: Vec<crate::Solid>,
+    /// Planes that its parts can be tied to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub planes: Vec<crate::FamilyPlane>,
 }
 
 /// What fills an opening in a wall.

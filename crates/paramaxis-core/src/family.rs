@@ -7,12 +7,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::document::wrong_kind;
+use crate::family_plane::{self, FamilyPlane};
 use crate::formula::{Formula, Symbol};
 use crate::geometry::MIN_SIZE;
 use crate::model::{Component, Record, Shape};
 use crate::parameter::Binding;
 use crate::slab::signed_area;
-use crate::transaction::{Transaction, check_name};
+use crate::transaction::Transaction;
 use crate::{
     BuiltIn, Category, Color, DataType, Design, Document, ElementId, Error, FamilyKind, Line2,
     Loop, NewParameter, ParameterScope, Point2, Result, Value,
@@ -180,8 +181,8 @@ impl Built {
 }
 
 /// Stand-ins for the built-in sizes that parts of doors and windows can use.
-const WIDTH: ElementId = ElementId(u64::MAX);
-const HEIGHT: ElementId = ElementId(u64::MAX - 1);
+pub(crate) const WIDTH: ElementId = ElementId(u64::MAX);
+pub(crate) const HEIGHT: ElementId = ElementId(u64::MAX - 1);
 const DEPTH: ElementId = ElementId(u64::MAX - 2);
 
 /// How finely round parts are divided.
@@ -456,7 +457,9 @@ impl Document {
         let Ok(kind) = self.type_record(type_id) else {
             return vec![None; formulas.len()];
         };
-        let symbols = self.part_symbols(kind.family).unwrap_or_default();
+        let symbols = (self.family_planes(kind.family))
+            .and_then(|planes| self.part_symbols(kind.family, planes))
+            .unwrap_or_default();
         let cache = RefCell::default();
         let resolve = |id| self.part_value(type_id, None, 200.0, id, &cache);
         let length = |text: &String| {
@@ -470,7 +473,7 @@ impl Document {
     }
 
     /// What something that a part's formula refers to is.
-    fn part_value(
+    pub(crate) fn part_value(
         &self,
         type_id: ElementId,
         instance: Option<ElementId>,
@@ -483,6 +486,21 @@ impl Document {
             (HEIGHT, Some(size)) => return Ok(Value::Length(size.height)),
             (DEPTH, _) => return Ok(Value::Length(depth)),
             _ => {}
+        }
+        let kind = self.type_record(type_id)?;
+        let planes = self.family_planes(kind.family)?;
+        if let Some(index) = family_plane::plane_of(id, planes.len()) {
+            if let Some(value) = cache.borrow().get(&id) {
+                return Ok(value.clone());
+            }
+            let before = self.part_symbols(kind.family, &planes[..index])?;
+            let plane = &planes[index];
+            let resolve = |id| self.part_value(type_id, instance, depth, id, cache);
+            let value = Formula::parse_in_family(&plane.at, &before, DataType::Length)
+                .and_then(|f| f.evaluate(DataType::Length, &resolve))
+                .map_err(|e| e.within(&plane.name))?;
+            cache.borrow_mut().insert(id, value.clone());
+            return Ok(value);
         }
         let parameter = self.user_parameter(id)?;
         let value = match (parameter.def.scope, instance) {
@@ -519,8 +537,12 @@ impl Document {
         Ok(self.user_parameter(id)?.def.scope)
     }
 
-    /// What formulas in a family's parts can refer to.
-    fn part_symbols(&self, family: ElementId) -> Result<Vec<Symbol>> {
+    /// What formulas in a family's parts can refer to, given its planes.
+    pub(crate) fn part_symbols(
+        &self,
+        family: ElementId,
+        planes: &[FamilyPlane],
+    ) -> Result<Vec<Symbol>> {
         let own = self.user_parameters();
         let own = own.filter(|(_, p)| p.binding == Binding::Family(family));
         let mut symbols: Vec<_> = own
@@ -542,22 +564,28 @@ impl Document {
                 data_type: DataType::Length,
             }));
         }
+        symbols.extend(family_plane::symbols(planes));
         Ok(symbols)
     }
 
     /// Parameters that the parts of a family depend on.
     pub(crate) fn solids_use(&self, family: ElementId, parameter: ElementId) -> bool {
-        let (Ok(solids), Ok(symbols)) = (self.solids(family), self.part_symbols(family)) else {
+        let Ok(record) = self.family_record(family) else {
+            return false;
+        };
+        let (solids, planes) = (&record.solids, &record.planes);
+        let Ok(symbols) = self.part_symbols(family, planes) else {
             return false;
         };
         let uses = |text: &str, kind| {
             let formula = Formula::parse_in_family(text, &symbols, kind);
             formula.is_ok_and(|f| f.references().contains(&parameter))
         };
-        solids.iter().any(|s| {
-            s.shape.formulas().iter().any(|f| uses(f, DataType::Length))
-                || uses(&s.visible, DataType::YesNo)
-        })
+        planes.iter().any(|p| uses(&p.at, DataType::Length))
+            || solids.iter().any(|s| {
+                s.shape.formulas().iter().any(|f| uses(f, DataType::Length))
+                    || uses(&s.visible, DataType::YesNo)
+            })
     }
 
     /// A family's parts for one of its types, or for one thing placed from it.
@@ -573,7 +601,7 @@ impl Document {
         if family.solids.is_empty() {
             return Ok(vec![]);
         }
-        let symbols = self.part_symbols(kind.family)?;
+        let symbols = self.part_symbols(kind.family, &family.planes)?;
         let cache = RefCell::default();
         let resolve = |id| self.part_value(type_id, instance, depth, id, &cache);
         let length = |text: &String| -> Result<f64> {
@@ -668,11 +696,13 @@ impl Document {
 
     /// Checks that every type of a family can be built.
     pub(crate) fn check_family(&self, family: ElementId) -> Result<()> {
-        if self.solids(family)?.is_empty() {
-            return Ok(());
-        }
+        let count = self.family_planes(family)?.len();
         let types = self.types_of(family).into_iter();
         for type_id in types {
+            let cache = RefCell::default();
+            for id in (0..count).map(family_plane::stand_in) {
+                self.part_value(type_id, None, 200.0, id, &cache)?;
+            }
             self.prisms(type_id, None, 200.0)?;
         }
         Ok(())
@@ -812,25 +842,8 @@ impl Document {
 impl Transaction<'_> {
     /// Replaces the parts of a family.
     pub fn set_solids(&mut self, family: ElementId, solids: Vec<Solid>) -> Result<()> {
-        let mut record = self.family_record(family)?.clone();
-        if record.kind == FamilyKind::System {
-            return Err(Error::Locked(format!("system family {:?}", record.name)));
-        }
-        let symbols = self.part_symbols(family)?;
-        for solid in &solids {
-            check_name(&solid.name)?;
-            let named = |e: Error| Error::Formula(format!("{}: {e}", solid.name));
-            for text in solid.shape.formulas() {
-                Formula::parse_in_family(text, &symbols, DataType::Length).map_err(named)?;
-            }
-            if !solid.visible.trim().is_empty() {
-                Formula::parse_in_family(&solid.visible, &symbols, DataType::YesNo)
-                    .map_err(named)?;
-            }
-        }
-        record.solids = solids;
-        self.write(family, Some(Record::Family(record)));
-        self.check_family(family)
+        let planes = self.family_planes(family)?.to_vec();
+        self.set_parts(family, planes, solids)
     }
 
     pub fn set_parameter_default(&mut self, id: ElementId, value: Value) -> Result<()> {
@@ -858,8 +871,8 @@ impl Transaction<'_> {
 // ---- Files ----
 
 const FORMAT: &str = "paramaxis-family";
-/// 2 has blends, turned parts, strips and voids.
-const VERSION: u32 = 2;
+/// 2 has blends, turned parts, strips and voids, and 3 reference planes.
+const VERSION: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 struct FamilyFile {
@@ -873,6 +886,8 @@ struct FamilyFile {
     parameters: Vec<SavedParameter>,
     #[serde(default)]
     solids: Vec<Solid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    planes: Vec<FamilyPlane>,
     types: Vec<SavedType>,
 }
 
@@ -941,6 +956,7 @@ impl Document {
             design: family.design,
             parameters: saved.collect::<Result<_>>()?,
             solids: family.solids.clone(),
+            planes: family.planes.clone(),
             types: types.collect::<Result<_>>()?,
         };
         Ok(serde_json::to_string_pretty(&file).expect("families are always valid JSON"))
@@ -1011,7 +1027,7 @@ impl Transaction<'_> {
                 self.set_parameter(kind, *id, value.clone())?;
             }
         }
-        self.set_solids(family, file.solids)?;
+        self.set_parts(family, file.planes, file.solids)?;
         Ok(family)
     }
 }

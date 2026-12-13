@@ -173,6 +173,7 @@ impl Formula {
             symbols,
             depth: 0,
             millimetres,
+            named: vec![],
         };
         let mut expr = parser.comparison()?;
         parser.skip_space();
@@ -189,6 +190,31 @@ impl Formula {
             text: text.into(),
             expr,
         })
+    }
+
+    /// The text of a family's formula with `instead` wherever it refers to `id`.
+    pub fn swapped(
+        text: &str,
+        symbols: &[Symbol],
+        target: DataType,
+        id: ElementId,
+        instead: &str,
+    ) -> Result<String> {
+        Self::parse_in_family(text, symbols, target)?;
+        let mut parser = Parser {
+            rest: text,
+            symbols,
+            depth: 0,
+            millimetres: true,
+            named: vec![],
+        };
+        parser.comparison()?;
+        let mut swapped = text.to_string();
+        let uses = parser.named.iter().rev().filter(|(used, ..)| *used == id);
+        for (_, before, after) in uses {
+            swapped.replace_range(text.len() - before..text.len() - after, instead);
+        }
+        Ok(swapped)
     }
 
     pub fn references(&self) -> BTreeSet<ElementId> {
@@ -231,6 +257,9 @@ struct Parser<'a> {
     depth: usize,
     /// Numbers without a unit can stand for lengths.
     millimetres: bool,
+    /// What has been referred to so far, each with how much of the text was
+    /// left before its name and after it.
+    named: Vec<(ElementId, usize, usize)>,
 }
 
 impl<'a> Parser<'a> {
@@ -365,6 +394,7 @@ impl<'a> Parser<'a> {
             return Ok(None);
         };
         self.rest = after;
+        self.named.push((symbol.id, start.len(), after.len()));
         match kind_of(symbol.data_type) {
             Some(kind) => Ok(Some(Expr::Parameter(symbol.id, kind))),
             None => error(format!("{:?} cannot be used in a formula", symbol.name)),

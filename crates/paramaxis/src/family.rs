@@ -10,8 +10,9 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill, FillPortion};
 use paramaxis_core::{
-    BuiltIn, Category, Color, ComponentShape, DataType, Document, ElementId, NewParameter,
-    ParameterId, ParameterScope, Point2, Result, Solid, SolidShape, Transaction, Value,
+    BuiltIn, Category, Color, ComponentShape, DataType, Document, ElementId, Error, FamilyAxis,
+    FamilyPlane, NewParameter, ParameterId, ParameterScope, Point2, Result, Solid, SolidShape,
+    Transaction, Value,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -30,6 +31,9 @@ pub enum Slot {
     Value(ParameterId),
     Formula(ElementId),
     NewName,
+    PlaneName(usize),
+    /// Where a reference plane is.
+    PlaneAt(usize),
     PartName(usize),
     /// One of a part's formulas, in the order that it lists them.
     Part(usize, usize),
@@ -61,6 +65,8 @@ pub enum Message {
     PerInstance(bool),
     AddParameter,
     DeleteParameter(ElementId),
+    AddPlane(FamilyAxis),
+    RemovePlane(usize),
     AddPart(PartKind),
     CopyPart(usize),
     RemovePart(usize),
@@ -237,6 +243,18 @@ impl FamilyEditor {
                 return t.add_family_parameter(family, def, start).map(|_| ());
             }
             Message::DeleteParameter(id) => return t.delete(*id).map(|_| ()),
+            Message::AddPlane(axis) => {
+                return t.add_family_plane(family, new_plane(t, family, *axis, "0"));
+            }
+            Message::RemovePlane(i) => return t.remove_family_plane(family, *i),
+            Message::Plan(family_plan::Message::PlaneDragged(i, to)) => {
+                let plane = t.family_planes(family)?.get(*i);
+                let numbered = plane.is_some_and(|p| p.at.trim().parse::<f64>().is_ok());
+                return match self.type_id {
+                    Some(type_id) if !numbered => t.move_family_plane(family, type_id, *i, to.at),
+                    _ => t.set_family_plane(family, *i, &to.formula),
+                };
+            }
             Message::AddPart(kind) => solids.push(new_part(*kind, solids.len() + 1)),
             Message::CopyPart(i) => {
                 let mut copy = solids[*i].clone();
@@ -253,6 +271,12 @@ impl FamilyEditor {
                 let top = if has_height { "Height" } else { "500" };
                 let corners = std::mem::take(&mut self.plan.corners);
                 let drawn = self.plan.draws.take();
+                if let (Some(Draws::Plane), [a, b]) = (drawn, &corners[..]) {
+                    let axis = family_plan::runs(a.point(), b.point());
+                    let [x, y] = a.formulas();
+                    let at = if axis == FamilyAxis::X { x } else { y };
+                    return t.add_family_plane(family, new_plane(t, family, axis, &at));
+                }
                 let Some(shape) = drawn.and_then(|d| drawn_shape(d, &corners, top)) else {
                     return Ok(());
                 };
@@ -264,6 +288,19 @@ impl FamilyEditor {
             }
             Message::Plan(family_plan::Message::Dragged(handle, to)) => {
                 let (x, y) = handle.formulas;
+                let gone = |to: &Spot| {
+                    let at = to.point();
+                    (at.x - handle.at.x).hypot(at.y - handle.at.y) > 0.01
+                };
+                let kept = handle.kept(to);
+                if gone(to) && !gone(&kept) {
+                    let names: Vec<_> = handle.tied.iter().flatten().map(String::as_str).collect();
+                    return Err(Error::InvalidValue(format!(
+                        "that corner is tied to {}: drag the plane, or type another place",
+                        names.join(" and ")
+                    )));
+                }
+                let to = &kept;
                 let mut formulas = solids[handle.solid].shape.formulas_mut();
                 let [to_x, to_y] = to.formulas();
                 // Only what moved, so that the other stays as it was typed.
@@ -348,11 +385,13 @@ impl FamilyEditor {
             draw("Cylinder", Draws::Cylinder),
             draw("Outline", Draws::Outline),
             draw("Strip", Draws::Strip),
+            draw("Plane", Draws::Plane),
         ];
         if self.plan.can_finish() {
             tools.push(small_button("Finish", Message::Finish));
         }
-        row(tools).spacing(4).padding(4).align_y(Center).into()
+        let tools = row(tools).spacing(4).align_y(Center).wrap();
+        container(tools).padding(4).into()
     }
 
     fn input<'a>(&self, slot: Slot, id: String, current: &str) -> Element<'a, Message> {
@@ -447,6 +486,40 @@ impl FamilyEditor {
             ]
             .spacing(6)
             .align_y(Center),
+        );
+
+        rows = rows.push(heading("Reference planes"));
+        let planes = doc.family_planes(self.id).unwrap_or_default();
+        for (i, plane) in planes.iter().enumerate() {
+            let axis = match plane.axis {
+                FamilyAxis::X => "X",
+                FamilyAxis::Y => "Y",
+                FamilyAxis::Z => "Height",
+            };
+            let (name, at) = (
+                format!("Plane {} name", i + 1),
+                format!("Plane {} at", i + 1),
+            );
+            rows = rows.push(
+                row![
+                    container(self.input(Slot::PlaneName(i), name, &plane.name))
+                        .width(FillPortion(4)),
+                    text(axis).size(TEXT_SIZE).width(FillPortion(2)),
+                    text("=").size(TEXT_SIZE),
+                    container(self.input(Slot::PlaneAt(i), at, &plane.at)).width(FillPortion(4)),
+                    small_button("×", Message::RemovePlane(i)),
+                ]
+                .spacing(4)
+                .align_y(Center),
+            );
+        }
+        rows = rows.push(
+            row![
+                small_button("Add X plane", Message::AddPlane(FamilyAxis::X)),
+                small_button("Add Y plane", Message::AddPlane(FamilyAxis::Y)),
+                small_button("Add height plane", Message::AddPlane(FamilyAxis::Z)),
+            ]
+            .spacing(2),
         );
 
         rows = rows.push(heading("Parts, in millimetres or formulas"));
@@ -680,6 +753,21 @@ fn drawn_shape(draws: Draws, corners: &[Spot], top: &str) -> Option<SolidShape> 
     })
 }
 
+/// A plane with a name that nothing else has.
+fn new_plane(t: &Transaction<'_>, family: ElementId, axis: FamilyAxis, at: &str) -> FamilyPlane {
+    let planes = t.family_planes(family).unwrap_or_default().iter();
+    let mut taken: Vec<&str> = planes.map(|p| p.name.as_str()).collect();
+    let own = t.family_parameters(family).into_iter();
+    taken.extend(own.filter_map(|id| t.name(id).ok()));
+    let free = (1..).map(|n| format!("Plane {n}"));
+    let name = free.into_iter().find(|n| !taken.contains(&n.as_str()));
+    FamilyPlane {
+        name: name.expect("there is always another number"),
+        axis,
+        at: at.into(),
+    }
+}
+
 fn new_part(kind: PartKind, n: usize) -> Solid {
     let s = |v: &str| v.to_string();
     let (from, to) = (s("0"), s("500"));
@@ -766,11 +854,19 @@ fn apply(
             "{typed:?} is not {what}"
         )))
     };
+    // These can rewrite the formulas of parts, so go before them.
+    for (slot, typed) in &texts {
+        match *slot {
+            Slot::PlaneName(i) => t.rename_family_plane(family, i, typed.trim())?,
+            Slot::PlaneAt(i) => t.set_family_plane(family, i, typed.trim())?,
+            _ => {}
+        }
+    }
     let mut solids = t.solids(family)?.to_vec();
     for (slot, typed) in &texts {
         let typed = typed.trim();
         match *slot {
-            Slot::NewName => {}
+            Slot::NewName | Slot::PlaneName(_) | Slot::PlaneAt(_) => {}
             Slot::FamilyName => t.rename(family, typed)?,
             Slot::TypeName => {
                 if let Some(id) = type_id {

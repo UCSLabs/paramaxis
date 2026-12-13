@@ -119,6 +119,7 @@ impl Document {
                 kind: FamilyKind::System,
                 design: None,
                 solids: vec![],
+                planes: vec![],
             })
         };
         let system_type = |family, name: &str, structure| {
@@ -218,6 +219,7 @@ impl Document {
                     kind: FamilyKind::System,
                     design: None,
                     solids: vec![],
+                    planes: vec![],
                 }));
                 self.seed(Record::Type(FamilyType {
                     family,
@@ -254,6 +256,7 @@ impl Document {
                     kind: FamilyKind::System,
                     design: None,
                     solids: vec![],
+                    planes: vec![],
                 }));
                 self.seed(Record::Type(FamilyType {
                     family,
@@ -278,6 +281,7 @@ impl Document {
                 kind: FamilyKind::System,
                 design: None,
                 solids: vec![],
+                planes: vec![],
             }));
             for (name, structural) in types {
                 self.seed(Record::Type(FamilyType {
@@ -303,6 +307,7 @@ impl Document {
                 kind: FamilyKind::System,
                 design: None,
                 solids: vec![],
+                planes: vec![],
             }));
             for (name, run) in types {
                 self.seed(Record::Type(FamilyType {
@@ -349,6 +354,7 @@ impl Document {
                 kind: FamilyKind::System,
                 design: None,
                 solids: vec![],
+                planes: vec![],
             }));
             let structure = WallStructure::single(thickness).expect("a valid default slab");
             self.seed(Record::Type(FamilyType {
@@ -2141,11 +2147,11 @@ impl Document {
                     self.name(id)?
                 )));
             }
-            if matches!(record, Record::Family(f) if !f.solids.is_empty())
+            if matches!(record, Record::Family(f) if !f.solids.is_empty() || !f.planes.is_empty())
                 && deleted.iter().any(|gone| self.solids_use(id, *gone))
             {
                 return Err(Error::InUse(format!(
-                    "parts of {:?} refer to it",
+                    "parts or planes of {:?} refer to it",
                     self.name(id)?
                 )));
             }

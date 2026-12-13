@@ -20,6 +20,7 @@ mod energy;
 mod error;
 mod extrude;
 mod family;
+mod family_plane;
 mod file;
 mod flows;
 mod formula;
@@ -80,6 +81,7 @@ pub use energy::{
 pub use error::{Error, Result};
 pub use extrude::{RoofProfile, profile_lines};
 pub use family::{ComponentShape, Prism, Solid, SolidShape};
+pub use family_plane::{FamilyAxis, FamilyPlane};
 pub use file::FORMAT_VERSION;
 pub use flows::{Branches, PanelRow, Section, Terminal};
 pub use geometry::{Line2, Point2};

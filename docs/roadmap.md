@@ -83,6 +83,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 72. Help about what is being done, by F1 or from any dialog, and sheets in the dark theme (3, 8)
 73. Walls that cross: one runs through and the other stops on either side of it (9.14)
 74. Shadows by date, time and place, the sun's path, and locking the 3D view (13.1, 15.44)
+75. Families tied to reference planes, which resize them when dragged (16.2, 16.8)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -149,8 +150,10 @@ Cloud features are excluded, as in the spec (21).
 - Parts of a family are drawn and dragged from above only: heights, blends and turned parts are
   typed. Turned parts have an upright axis, go all the way round and have no hollows. Strips are
   flat, with a rectangular section. Voids take out of the parts before them in the list, have to
-  be upright, and leave blends and turned parts whole. Nothing is tied to reference planes or
-  dimensions; corners follow the formulas they were dropped on. There are no families inside
+  be upright, and leave blends and turned parts whole. Reference planes
+  are square to the family, and where each one is is a formula rather than a labelled dimension.
+  There are no angled ones or reference lines, those at a height are moved by typing, and nothing
+  in a project snaps or is dimensioned to them. Families in the library are not built on them yet. There are no families inside
   families or lookup tables. A door or window with parts of its own still shows its usual
   symbol in plans.
 - Title blocks are the one built in, or one for the whole project from a DWG or DXF file at

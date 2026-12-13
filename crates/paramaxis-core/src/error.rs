@@ -81,4 +81,15 @@ impl fmt::Display for Error {
     }
 }
 
+impl Error {
+    /// The same trouble with a formula, saying what it is the formula of.
+    pub(crate) fn within(self, name: &str) -> Self {
+        let why = match self {
+            Self::Formula(why) => why,
+            other => other.to_string(),
+        };
+        Self::Formula(format!("{name}: {why}"))
+    }
+}
+
 impl std::error::Error for Error {}

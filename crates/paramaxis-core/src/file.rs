@@ -36,9 +36,9 @@ use crate::{
 /// 38 title blocks of one's own, 39 blends, turned parts, strips and voids, 40
 /// detail items and insulation, 41 the settings of an energy model, 42 point clouds, 43
 /// reference planes, 44 parts, 45 detail levels, visual styles and elements hidden on upright
-/// views, 46 ways to sort the browser, 47 how walls join, 48 lines on work planes, and 49 the sun, shadows
-/// and a locked 3D view. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 49;
+/// views, 46 ways to sort the browser, 47 how walls join, 48 lines on work planes, 49 the sun, shadows
+/// and a locked 3D view, and 50 reference planes in families. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 50;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

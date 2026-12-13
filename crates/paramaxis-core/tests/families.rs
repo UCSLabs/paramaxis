@@ -420,3 +420,153 @@ fn formulas_can_be_worked_out_on_their_own() {
     let found = d.p.doc.family_lengths(d.kind, &ask);
     assert_eq!(found, [Some(800.0), Some(-1600.0), Some(40.0), None]);
 }
+
+fn plane(name: &str, axis: FamilyAxis, at: &str) -> FamilyPlane {
+    FamilyPlane {
+        name: name.into(),
+        axis,
+        at: at.into(),
+    }
+}
+
+/// The desk with its top tied to planes on its left and right.
+fn tied() -> Desk {
+    let mut d = desk();
+    let family = d.family;
+    let tie = d.p.doc.transact("Tie", |t| {
+        t.add_family_plane(family, plane("Left", FamilyAxis::X, "-Width/2"))?;
+        t.add_family_plane(family, plane("Right", FamilyAxis::X, "Width/2"))?;
+        t.add_family_plane(family, plane("Middle", FamilyAxis::X, "(Left + Right)/2"))?;
+        t.add_family_plane(family, plane("Top", FamilyAxis::Z, "730"))?;
+        let mut solids = t.solids(family)?.to_vec();
+        solids[0] = block("Top", ["Left", "-400", "Top - 30"], ["Right", "400", "Top"]);
+        t.set_solids(family, solids)
+    });
+    tie.unwrap();
+    d
+}
+
+/// Left, right, bottom and top of the first part.
+fn sides(d: &Desk) -> [f64; 4] {
+    let prism = &d.p.doc.prisms(d.kind, None, 200.0).unwrap()[0];
+    let xs = prism.outline.iter().map(|p| p.x);
+    let left = xs.clone().fold(f64::INFINITY, f64::min);
+    [
+        left,
+        xs.fold(f64::NEG_INFINITY, f64::max),
+        prism.low,
+        prism.high,
+    ]
+}
+
+#[test]
+fn parts_follow_the_planes_they_are_tied_to() {
+    let mut d = tied();
+    let (family, kind) = (d.family, d.kind);
+    assert_eq!(sides(&d), [-800.0, 800.0, 700.0, 730.0]);
+    let go = |d: &mut Desk, index, to| {
+        let t =
+            d.p.doc
+                .transact("Move", |t| t.move_family_plane(family, kind, index, to));
+        t.map(|_| sides(d))
+    };
+    // One at a number just moves, and one that follows a length changes it.
+    assert_eq!(go(&mut d, 3, 900.0), Ok([-800.0, 800.0, 870.0, 900.0]));
+    assert_eq!(go(&mut d, 0, -500.0), Ok([-500.0, 500.0, 870.0, 900.0]));
+    let width = d.p.doc.parameter(kind, d.width).unwrap().value;
+    assert_eq!(width, Some(Value::Length(1000.0)));
+    // It cannot go through the other side, nor can one set out from others move.
+    assert!(go(&mut d, 1, -100.0).is_err());
+    let error = go(&mut d, 2, 50.0).unwrap_err().to_string();
+    assert!(error.contains("Middle"), "{error}");
+    assert_eq!(sides(&d), [-500.0, 500.0, 870.0, 900.0]);
+    d.p.doc.undo(1);
+    assert_eq!(sides(&d)[1], 800.0);
+}
+
+#[test]
+fn planes_can_be_renamed_and_taken_away() {
+    let mut d = tied();
+    let family = d.family;
+    let change = |d: &mut Desk, f: &dyn Fn(&mut Transaction<'_>) -> Result<()>| {
+        d.p.doc.transact("Change", |t| f(t))
+    };
+    change(&mut d, &|t| t.rename_family_plane(family, 0, "Left end")).unwrap();
+    let left = |d: &Desk| d.p.doc.solids(family).unwrap()[0].shape.formulas()[0].clone();
+    assert_eq!(left(&d), "Left end");
+    assert_eq!(
+        d.p.doc.family_planes(family).unwrap()[2].at,
+        "(Left end + Right)/2"
+    );
+    // What was tied to it still follows the width.
+    change(&mut d, &|t| t.remove_family_plane(family, 0)).unwrap();
+    assert_eq!(left(&d), "(-Width/2)");
+    assert_eq!(
+        d.p.doc.family_planes(family).unwrap()[1].at,
+        "((-Width/2) + Right)/2"
+    );
+    assert_eq!(sides(&d), [-800.0, 800.0, 700.0, 730.0]);
+
+    // Names are used once, and planes only use those before them.
+    for (name, at) in [
+        ("Width", "0"),
+        ("Right", "0"),
+        ("2", "0"),
+        ("New", "New"),
+        ("New", "?"),
+    ] {
+        let new = plane(name, FamilyAxis::Y, at);
+        assert!(change(&mut d, &|t| t.add_family_plane(family, new.clone())).is_err());
+    }
+    let early = change(&mut d, &|t| t.set_family_plane(family, 0, "Middle"));
+    assert!(early.is_err());
+    let clash = change(&mut d, &|t| {
+        let def = NewParameter::new("Middle", DataType::Length, ParameterScope::Type);
+        t.add_family_parameter(family, def, Value::Length(1.0))
+            .map(|_| ())
+    });
+    assert!(clash.is_err());
+    // A parameter that a plane uses stays, even if no part does.
+    let width = d.width;
+    let gone = change(&mut d, &|t| {
+        t.set_solids(family, vec![])?;
+        t.delete(width).map(|_| ())
+    });
+    assert!(matches!(gone, Err(Error::InUse(_))), "{gone:?}");
+}
+
+#[test]
+fn planes_go_with_a_family_to_its_file() {
+    let d = tied();
+    let text = d.p.doc.family_to_file(d.family).unwrap();
+    let mut other = project().doc;
+    let load = |doc: &mut Document| doc.transact("Load", |t| t.load_family_file(&text)).unwrap();
+    let family = load(&mut other);
+    assert_eq!(other.family_planes(family), d.p.doc.family_planes(d.family));
+    assert_eq!(load(&mut other), family, "brought up to date");
+    assert_eq!(other.solids(family), d.p.doc.solids(d.family));
+}
+
+#[test]
+fn doors_have_planes_that_follow_the_opening_and_the_wall() {
+    let mut p = project();
+    let made = p.doc.transact("Door", |t| {
+        let family = t.load_family("Door", Category::Doors)?;
+        t.add_family_plane(family, plane("Jamb", FamilyAxis::X, "Width/2"))?;
+        t.add_family_plane(family, plane("Outside", FamilyAxis::Y, "Wall Thickness/2"))?;
+        Ok((family, t.create_type(family, "Type 1")?))
+    });
+    let (family, kind) = made.unwrap();
+    let names = ["Jamb", "Outside"].map(String::from);
+    assert_eq!(p.doc.family_lengths(kind, &names)[1], Some(100.0));
+    let moved = p
+        .doc
+        .transact("Move", |t| t.move_family_plane(family, kind, 0, 500.0));
+    moved.unwrap();
+    let width = p.doc.parameter(kind, BuiltIn::Width).unwrap().value;
+    assert_eq!(width, Some(Value::Length(1000.0)));
+    let wall = p
+        .doc
+        .transact("Move", |t| t.move_family_plane(family, kind, 1, 150.0));
+    assert!(wall.unwrap_err().to_string().contains("wall"));
+}

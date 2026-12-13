@@ -3,10 +3,10 @@
 
 use iced::widget::canvas::{self, Event, Frame, Geometry, LineDash, Path, Stroke, Text};
 use iced::{Color, Element, Fill, Point, Rectangle, Renderer, Theme, mouse};
-use paramaxis_core::{DataType, Document, ElementId, Point2, Prism};
+use paramaxis_core::{DataType, Document, ElementId, FamilyAxis, Point2, Prism};
 
 use crate::menu::Drag;
-use crate::plan::{ACCENT, FAINT, INK, REACH, SHEET, Transform, stroke, tone};
+use crate::plan::{ACCENT, FAINT, INK, REACH, REFERENCE, SHEET, Transform, stroke, tone};
 
 /// A place across or up, as a formula and what it comes to.
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +43,36 @@ pub struct Handle {
     /// Which of the part's formulas are its x and its y.
     pub formulas: (usize, usize),
     pub at: Point2,
+    /// The planes that its x and its y are on, which keep it there.
+    pub tied: [Option<String>; 2],
+}
+
+/// A reference plane seen from above, as a line.
+#[derive(Debug, Clone, PartialEq)]
+struct Line {
+    index: usize,
+    name: String,
+    axis: FamilyAxis,
+    at: f64,
+    /// Whether it follows something, rather than being at a number.
+    follows: bool,
+}
+
+impl Handle {
+    /// Where it can go of where it is dragged to, as planes hold it.
+    pub fn kept(&self, to: &Spot) -> Spot {
+        let hold = |name: &Option<String>, at: f64, to: &Mark| match name {
+            Some(name) => Mark {
+                formula: name.clone(),
+                at,
+            },
+            None => to.clone(),
+        };
+        Spot {
+            x: hold(&self.tied[0], self.at.x, &to.x),
+            y: hold(&self.tied[1], self.at.y, &to.y),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +81,7 @@ pub enum Draws {
     Cylinder,
     Outline,
     Strip,
+    Plane,
 }
 
 #[derive(Debug, Clone)]
@@ -60,6 +91,8 @@ pub enum Message {
     Clicked(Spot),
     /// A handle was let go of somewhere else.
     Dragged(Handle, Spot),
+    /// So was a plane, by its place in the family's list.
+    PlaneDragged(usize, Mark),
 }
 
 /// What there is to draw over and snap to.
@@ -69,6 +102,9 @@ pub struct Plan {
     xs: Vec<Mark>,
     ys: Vec<Mark>,
     handles: Vec<Handle>,
+    lines: Vec<Line>,
+    /// Places that are not on a plane, for planes to go to.
+    free: Vec<Mark>,
     pub view: Option<Transform>,
     /// What is being drawn, and the corners of it so far.
     pub draws: Option<Draws>,
@@ -114,7 +150,33 @@ impl Plan {
             }
             marks
         };
-        let (mut xs, mut ys) = (wanted.clone(), wanted);
+        self.free = marks(wanted.clone());
+        let planes = doc.family_planes(family).unwrap_or_default();
+        let places: Vec<String> = planes.iter().map(|p| p.name.clone()).collect();
+        let places = doc.family_lengths(kind, &places);
+        let lines = planes.iter().zip(places).enumerate();
+        let lines = lines.filter(|(_, (plane, _))| plane.axis != FamilyAxis::Z);
+        let lines = lines.filter_map(|(index, (plane, at))| {
+            Some(Line {
+                index,
+                name: plane.name.clone(),
+                axis: plane.axis,
+                at: at?,
+                follows: plane.at.trim().parse::<f64>().is_err(),
+            })
+        });
+        self.lines = lines.collect();
+        // Planes come first, so that things are tied to them if they can be.
+        let on = |axis| {
+            let lines = self.lines.iter().filter(move |l| l.axis == axis);
+            let names = lines.map(|l| l.name.clone());
+            names.chain(wanted.iter().cloned()).collect::<Vec<_>>()
+        };
+        let (mut xs, mut ys) = (on(FamilyAxis::X), on(FamilyAxis::Y));
+        let plane = |text: &String| {
+            let mut names = planes.iter().map(|p| p.name.as_str());
+            names.find(|n| *n == text.trim()).map(String::from)
+        };
         self.handles.clear();
         for (solid, part) in doc.solids(family).unwrap_or_default().iter().enumerate() {
             let formulas: Vec<String> = part.shape.formulas().into_iter().cloned().collect();
@@ -127,6 +189,7 @@ impl Plan {
                         solid,
                         formulas: (x, y),
                         at: Point2::new(a, b),
+                        tied: [plane(&formulas[x]), plane(&formulas[y])],
                     });
                 }
             }
@@ -148,7 +211,7 @@ impl Plan {
         let again = self.corners.last().is_some_and(|c| c.is_at(&spot));
         let closes = self.corners.len() > 2 && self.corners[0].is_at(&spot);
         match draws {
-            Draws::Box | Draws::Cylinder => {
+            Draws::Box | Draws::Cylinder | Draws::Plane => {
                 if !again {
                     self.corners.push(spot);
                 }
@@ -178,12 +241,14 @@ impl Plan {
     pub fn prompt(&self) -> &'static str {
         match (self.draws, self.corners.len()) {
             (None, _) => {
-                "Drag a corner to move it. Scroll to zoom, and drag with the right button."
+                "Drag a corner or a plane to move it. Scroll to zoom, and drag with the right button."
             }
             (Some(Draws::Box), 0) => "Click one corner.",
             (Some(Draws::Box), _) => "Click the opposite corner.",
             (Some(Draws::Cylinder), 0) => "Click the centre.",
             (Some(Draws::Cylinder), _) => "Click a place on the edge.",
+            (Some(Draws::Plane), 0) => "Click where the plane goes through.",
+            (Some(Draws::Plane), _) => "Click further along it, across or up.",
             (Some(Draws::Outline), 0) => "Click the first corner.",
             (Some(Draws::Outline), _) => "Click the next corner, or the first one to close it.",
             (Some(Draws::Strip), 0) => "Click where the strip starts.",
@@ -194,25 +259,30 @@ impl Plan {
     /// The nearest formula on each axis, or else a round number.
     fn snap(&self, at: Point2, scale: f64) -> Spot {
         let reach = f64::from(REACH) * scale;
-        // As fine as can be told apart on the screen.
-        let steps = [1.0, 5.0, 10.0, 50.0, 100.0, 500.0];
-        let step = steps.into_iter().find(|s| *s >= scale * 4.0);
-        let step = step.unwrap_or(1000.0);
         let near = |marks: &[Mark], v: f64| {
             let near = marks.iter().filter(|m| (m.at - v).abs() <= reach);
             let near = near.min_by(|a, b| (a.at - v).abs().total_cmp(&(b.at - v).abs()));
-            near.cloned().unwrap_or_else(|| {
-                let at = (v / step).round() * step + 0.0;
-                Mark {
-                    formula: format!("{at}"),
-                    at,
-                }
-            })
+            near.cloned().unwrap_or_else(|| round(v, scale))
         };
         Spot {
             x: near(&self.xs, at.x),
             y: near(&self.ys, at.y),
         }
+    }
+
+    /// Where a line goes when it is dragged to a place.
+    fn slide(&self, line: &Line, to: Point2, scale: f64) -> Mark {
+        let v = match line.axis {
+            FamilyAxis::X => to.x,
+            _ => to.y,
+        };
+        let reach = f64::from(REACH) * scale;
+        // One that follows a length takes the length along, so has nothing to
+        // be tied to.
+        let near = self.free.iter().filter(|m| (m.at - v).abs() <= reach);
+        let near = near.min_by(|a, b| (a.at - v).abs().total_cmp(&(b.at - v).abs()));
+        let near = near.filter(|_| !line.follows);
+        near.cloned().unwrap_or_else(|| round(v, scale))
     }
 
     fn transform(&self, size: iced::Size) -> Transform {
@@ -243,8 +313,32 @@ impl Plan {
                 round.push(round[0]);
                 round
             }
+            (Some(Draws::Plane), [a, b]) => match runs(*a, *b) {
+                FamilyAxis::X => vec![*a, Point2::new(a.x, b.y)],
+                _ => vec![*a, Point2::new(b.x, a.y)],
+            },
             _ => points,
         }
+    }
+}
+
+/// Which way a plane drawn from one place to another is moved.
+pub fn runs(a: Point2, b: Point2) -> FamilyAxis {
+    match (a.x - b.x).abs() < (a.y - b.y).abs() {
+        true => FamilyAxis::X,
+        false => FamilyAxis::Y,
+    }
+}
+
+/// A round number, as fine as can be told apart on the screen.
+fn round(v: f64, scale: f64) -> Mark {
+    let steps = [1.0, 5.0, 10.0, 50.0, 100.0, 500.0];
+    let step = steps.into_iter().find(|s| *s >= scale * 4.0);
+    let step = step.unwrap_or(1000.0);
+    let at = (v / step).round() * step + 0.0;
+    Mark {
+        formula: format!("{at}"),
+        at,
     }
 }
 
@@ -253,6 +347,8 @@ pub struct State {
     pan: Option<Drag>,
     /// A handle being dragged, and where to.
     held: Option<(Handle, Spot)>,
+    /// A plane being dragged, and where to.
+    sliding: Option<(Line, Mark)>,
 }
 
 impl canvas::Program<Message> for &Plan {
@@ -278,8 +374,24 @@ impl canvas::Program<Message> for &Plan {
                 }
                 let gap = |h: &&Handle| view.to_screen(h.at, size).distance(at);
                 let near = self.handles.iter().filter(|h| gap(h) <= REACH);
-                let handle = near.min_by(|a, b| gap(a).total_cmp(&gap(b)))?;
-                state.held = Some((handle.clone(), spot(at)));
+                if let Some(handle) = near.min_by(|a, b| gap(a).total_cmp(&gap(b))) {
+                    state.held = Some((handle.clone(), spot(at)));
+                    return Some(canvas::Action::capture());
+                }
+                let gap = |l: &&Line| {
+                    let on = view.to_screen(Point2::new(l.at, l.at), size);
+                    match l.axis {
+                        FamilyAxis::X => (on.x - at.x).abs(),
+                        _ => (on.y - at.y).abs(),
+                    }
+                };
+                let near = self.lines.iter().filter(|l| gap(l) <= REACH);
+                let line = near.min_by(|a, b| gap(a).total_cmp(&gap(b)))?;
+                let from = Mark {
+                    formula: line.name.clone(),
+                    at: line.at,
+                };
+                state.sliding = Some((line.clone(), from));
                 Some(canvas::Action::capture())
             }
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
@@ -291,6 +403,14 @@ impl canvas::Program<Message> for &Plan {
                 if state.pan.as_ref().is_some_and(|d| d.button() == button) {
                     state.pan = None;
                     return Some(canvas::Action::capture());
+                }
+                if let Some((line, to)) = state.sliding.take() {
+                    let moved = (line.at - to.at).abs() > 0.01;
+                    return match moved {
+                        true => publish(Message::PlaneDragged(line.index, to))
+                            .map(canvas::Action::and_capture),
+                        false => Some(canvas::Action::request_redraw()),
+                    };
                 }
                 let (handle, to) = state.held.take()?;
                 let moved = (handle.at.x - to.x.at).hypot(handle.at.y - to.y.at) > 0.01;
@@ -306,6 +426,11 @@ impl canvas::Program<Message> for &Plan {
                 }
                 if let Some((_, to)) = &mut state.held {
                     *to = spot(cursor.position_from(bounds.position())?);
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
+                if let Some((line, to)) = &mut state.sliding {
+                    let at = cursor.position_from(bounds.position())?;
+                    *to = self.slide(line, view.to_model(at, size), view.scale());
                     return Some(canvas::Action::request_redraw().and_capture());
                 }
                 publish(Message::Pointer(spot(inside?)))
@@ -370,6 +495,34 @@ impl canvas::Program<Message> for &Plan {
         frame.stroke(&across(o.y), guide(FAINT));
         frame.stroke(&up(o.x), guide(FAINT));
 
+        for line in &self.lines {
+            let sliding = state.sliding.as_ref().filter(|(l, _)| l == line);
+            let at = sliding.map_or(line.at, |(_, to)| to.at);
+            let color = if sliding.is_some() { ACCENT } else { REFERENCE };
+            let dashes = Stroke {
+                line_dash: LineDash {
+                    segments: &[10.0, 5.0],
+                    offset: 0,
+                },
+                ..stroke(color, 1.0)
+            };
+            let on = screen(Point2::new(at, at));
+            let (path, position) = match line.axis {
+                FamilyAxis::X => (up(on.x), Point::new(on.x + 4.0, 4.0)),
+                _ => (across(on.y), Point::new(4.0, on.y - 16.0)),
+            };
+            frame.stroke(&path, dashes);
+            frame.fill_text(Text {
+                content: match sliding {
+                    Some((_, to)) => format!("{} at {}", line.name, to.formula),
+                    None => line.name.clone(),
+                },
+                position,
+                color: tone(color),
+                size: 11.0.into(),
+                ..Text::default()
+            });
+        }
         if self.draws.is_none() {
             for handle in &self.handles {
                 let held = state.held.as_ref().is_some_and(|(h, _)| h == handle);
@@ -379,7 +532,8 @@ impl canvas::Program<Message> for &Plan {
                 frame.stroke(&dot, stroke(color, 1.2));
             }
         }
-        let held = state.held.as_ref().map(|(_, to)| to);
+        let held = state.held.as_ref().map(|(handle, to)| handle.kept(to));
+        let held = held.as_ref();
         let here = held.or(self.pointer.as_ref().filter(|_| self.draws.is_some()));
         if self.draws.is_some() {
             frame.stroke(&follow(&self.sketch(), false), stroke(ACCENT, 1.8));
