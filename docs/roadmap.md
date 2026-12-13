@@ -156,6 +156,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 145. Patterns saved to PAT files, one or all of them (15.39)
 146. Names of grids dragged to the side, with an elbow (2.3)
 147. No faint lines in PDFs where the fills of walls meet
+148. Grids, reference planes and room lines drawn along lines that are there, or to the side of them (2.3)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -259,7 +260,7 @@ Cloud features are excluded, as in the spec (21).
   Railings on their own are level. Curtain walls have an even grid of glass, with
   no way to move a line or swap a panel, and a door takes out every panel it meets.
 - Reference planes are upright only, and drawn in plans: there are no sloping or level ones,
-  and no picking of lines, offset or subcategory while drawing. They are not printed. Work planes are
+  and no subcategory while drawing. They are not printed. Work planes are
   level or upright too, never sloping, and one taken from a wall, floor or section stays where that
   was. Only model lines use them: everything else goes on a level, except that extruded roofs can start
   at a plane or grid that faces the view.

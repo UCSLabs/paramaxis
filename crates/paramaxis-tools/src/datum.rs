@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use paramaxis_core::{Document, ElementId, Error, Line2, Point2, Result};
 
 use crate::geometry::{point, vec};
+use crate::pick::{lines_on, picked_at};
 use crate::plan::{PlanWall, guides};
 use crate::snap::{Request, Snap, SnapOverride, length_increment, snap};
 use crate::wall_tool::{Pointer, parse_length};
@@ -23,6 +24,9 @@ pub enum LineKind {
 
 /// How far a new section sees.
 const SECTION_DEPTH: f64 = 10_000.0;
+/// How far grids and reference planes go past the ends of what they are picked
+/// from, unless there are others beside them to be level with.
+const PAST: f64 = 1500.0;
 
 /// Draws a grid or a section between two points in a plan.
 #[derive(Debug)]
@@ -38,6 +42,12 @@ pub struct LineTool {
     pub scheme: Option<ElementId>,
     /// What a dividing line divides.
     pub parts: BTreeSet<ElementId>,
+    /// Whether clicks pick lines that are there already, to draw along.
+    picking: bool,
+    picked: Option<Line2>,
+    /// How far to the left of the clicks it goes, or to the side that the
+    /// pointer is on of what is picked.
+    pub offset: f64,
 }
 
 impl LineTool {
@@ -51,10 +61,69 @@ impl LineTool {
             level: None,
             scheme: None,
             parts: BTreeSet::new(),
+            picking: false,
+            picked: None,
+            offset: 0.0,
         }
     }
 
+    /// Whether it can draw along other lines, and to the side of them.
+    pub fn can_pick(&self) -> bool {
+        matches!(
+            self.kind,
+            LineKind::Grid | LineKind::Plane | LineKind::Separator
+        )
+    }
+
+    pub fn is_picking(&self) -> bool {
+        self.picking
+    }
+
+    pub fn set_picking(&mut self, on: bool) {
+        self.escape();
+        self.picking = on && self.can_pick();
+    }
+
+    /// Others like the one being drawn.
+    fn others(&self, doc: &Document) -> Vec<Line2> {
+        let all = match self.kind {
+            LineKind::Grid => doc.grids(),
+            LineKind::Plane => doc.reference_planes(),
+            _ => vec![],
+        };
+        all.into_iter().map(|(_, line)| line).collect()
+    }
+
+    /// The line to draw along one that is picked. Grids and planes end level
+    /// with the last one that is parallel, and go the same way.
+    fn along(&self, doc: &Document, line: Line2) -> Line2 {
+        if self.kind == LineKind::Separator {
+            return line;
+        }
+        let (from, way) = (vec(line.start), vec(line.end) - vec(line.start));
+        let way = way.normalize_or_zero();
+        let parallel = |l: &Line2| {
+            let other = (vec(l.end) - vec(l.start)).normalize_or_zero();
+            way.perp_dot(other).abs() < 1e-6
+        };
+        let at = |d: f64| point(from + way * d);
+        if let Some(other) = self.others(doc).into_iter().rfind(parallel) {
+            let reach = |p: Point2| (vec(p) - from).dot(way);
+            return Line2::new(at(reach(other.start)), at(reach(other.end)));
+        }
+        let long = Line2::new(at(-PAST), at(line.length() + PAST));
+        // Names are at the top or on the left.
+        let is_usual = match way.y.abs() > 1e-6 {
+            true => way.y > 0.0,
+            false => way.x < 0.0,
+        };
+        if is_usual { long } else { long.reversed() }
+    }
+
     pub fn prompt(&self) -> &'static str {
+        if self.picking {
+            return "Click a straight line or edge to draw along it. With an offset, the side the pointer is on counts.";
+        }
         match (self.kind, self.from) {
             (LineKind::Grid, None) => "Click the start of the grid line.",
             (LineKind::Grid, Some(_)) => "Click the end of the grid line, or type a length.",
@@ -85,12 +154,20 @@ impl LineTool {
 
     /// The line a click would draw.
     pub fn preview(&self) -> Option<Line2> {
+        if self.picking {
+            return self.picked;
+        }
         let (from, to) = (self.from?, self.snap?.point);
-        let Some(length) = parse_length(&self.typed) else {
-            return Some(Line2::new(from, to));
-        };
         let towards = (vec(to) - vec(from)).normalize_or_zero();
-        Some(Line2::new(from, point(vec(from) + towards * length)))
+        let to = match parse_length(&self.typed) {
+            Some(length) => point(vec(from) + towards * length),
+            None => to,
+        };
+        let line = Line2::new(from, to);
+        if self.offset == 0.0 || line.length() < 1.0 {
+            return Some(line);
+        }
+        Some(line.offset_left(self.offset))
     }
 
     pub fn pointer(
@@ -101,6 +178,13 @@ impl LineTool {
         pointer: Pointer,
     ) {
         self.level = Some(level);
+        if self.picking {
+            let mut lines = lines_on(doc, (None, level), walls, pointer, None);
+            lines.retain(|(_, line)| !line.is_arc());
+            let found = picked_at(&lines, pointer, self.offset, &mut false);
+            self.picked = found.first().map(|line| self.along(doc, *line));
+            return;
+        }
         let grids = guides(doc, Some(level), pointer);
         self.snap = Some(snap(
             walls,
@@ -127,6 +211,18 @@ impl LineTool {
     ) -> Result<Option<ElementId>> {
         self.pointer(doc, level, walls, pointer);
         self.override_next = None;
+        if self.picking {
+            let Some(line) = self.picked else {
+                return Ok(None);
+            };
+            let off = |p: Point2, l: &Line2| l.left_of(p).abs();
+            let over = |l: &Line2| off(line.start, l) < 1.0 && off(line.end, l) < 1.0;
+            if self.others(doc).iter().any(over) {
+                let why = "there is one there already; type an offset to draw beside it";
+                return Err(Error::InvalidValue(why.into()));
+            }
+            return self.place(doc);
+        }
         if self.from.is_some() {
             return self.place(doc);
         }
@@ -199,6 +295,8 @@ impl LineTool {
         let was_drawing = self.from.is_some();
         *self = Self {
             parts: std::mem::take(&mut self.parts),
+            picking: self.picking,
+            offset: self.offset,
             ..Self::new(self.kind)
         };
         was_drawing

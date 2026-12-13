@@ -4,8 +4,8 @@ use paramaxis_core::{
     Boundary, Category, Document, ElementId, Line2, Point2, ViewKind, WallExtent, WallPlacement,
 };
 use paramaxis_tools::{
-    Clicked, DraftKind, DraftTool, ModelLineTool, PlanWall, Pointer, Sketch, SketchMode,
-    SketchSettings, WallSettings, WallTool, walls_on,
+    Clicked, DraftKind, DraftTool, LineKind, LineTool, ModelLineTool, PlanWall, Pointer, Sketch,
+    SketchMode, SketchSettings, WallSettings, WallTool, walls_on,
 };
 
 fn p(x: f64, y: f64) -> Point2 {
@@ -276,4 +276,40 @@ fn walls_and_boundaries_take_a_whole_run() {
     let made = sketch.finish(&mut plan.doc).unwrap();
     let area = plan.doc.slab_shape(made).unwrap().area();
     assert!((area - 4800.0 * 3800.0).abs() < 1e-3, "{area}");
+}
+
+#[test]
+fn grids_and_planes_are_drawn_along_other_lines() {
+    let mut plan = plan();
+    let (walls, level) = (plan.walls(), plan.level);
+    // Its exterior or interior, whichever is further up.
+    let faces = plan.doc.wall_geometry(plan.wall).unwrap();
+    let top = faces.exterior_face.start.y.max(faces.interior_face.start.y);
+    let mut tool = LineTool::new(LineKind::Grid);
+    tool.set_picking(true);
+    tool.offset = 500.0;
+    let mut click = |tool: &mut LineTool, x, y| {
+        let made = tool.click(&mut plan.doc, level, &walls, at(x, y))?;
+        let mut grids = plan.doc.grids().into_iter();
+        Ok::<_, paramaxis_core::Error>(made.and_then(|id| Some(grids.find(|g| g.0 == id)?.1)))
+    };
+    assert_eq!(click(&mut tool, 3000.0, 1500.0), Ok(None));
+    let first = click(&mut tool, 3000.0, top + 5.0).unwrap().unwrap();
+    // Past both ends of the wall, with its name on the left.
+    let near = |a: Point2, b: Point2| (a.x - b.x).hypot(a.y - b.y) < 1e-6;
+    assert!(near(first.start, p(6500.0, top + 500.0)), "{first:?}");
+    assert!(near(first.end, p(-1500.0, top + 500.0)), "{first:?}");
+    // On the other side of that, level with it.
+    let second = click(&mut tool, 100.0, top + 505.0).unwrap().unwrap();
+    assert!(near(second.start, p(6500.0, top + 1000.0)), "{second:?}");
+    assert!(near(second.end, p(-1500.0, top + 1000.0)), "{second:?}");
+    tool.offset = 0.0;
+    assert!(click(&mut tool, 100.0, top + 1000.0).is_err());
+
+    // Between clicks, it goes to the left of them.
+    tool.set_picking(false);
+    tool.offset = 250.0;
+    assert_eq!(click(&mut tool, 9000.0, 5000.0), Ok(None));
+    let drawn = click(&mut tool, 9000.0, 8000.0).unwrap().unwrap();
+    assert!(near(drawn.start, p(8750.0, 5000.0)), "{drawn:?}");
 }

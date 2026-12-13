@@ -136,6 +136,9 @@ pub enum Message {
     /// Whether dimensions measure to the faces or the middles of walls.
     Prefer(Prefer),
     Pen(tool_options::PenEdit),
+    /// Grids and the like are to be drawn along lines that are there, or not.
+    LinePicks(bool),
+    LineOffset(String),
     NoteOptions(crate::notes::Edit),
     TagLeader(bool),
     /// Joins the picked corner in another way.
@@ -1139,6 +1142,17 @@ impl App {
                     _ => return Task::none(),
                 };
                 tool_options::edit_pen(pen, &mut self.texts, edit);
+            }
+            Message::LinePicks(on) => {
+                if let Some(Tool::Line(tool)) = &mut self.tool {
+                    tool.set_picking(on);
+                }
+            }
+            Message::LineOffset(typed) => {
+                if let Some(Tool::Line(tool)) = &mut self.tool {
+                    tool.offset = tool_options::length_of(&typed).unwrap_or(tool.offset);
+                    self.texts.insert(tool_options::Field::Offset, typed);
+                }
             }
             Message::NoteOptions(edit) => self.update_note_options(edit),
             Message::Linework(line) => self.set_linework(line),
@@ -6355,6 +6369,21 @@ impl App {
                 let strip = tool_options::strip(&self.doc, &tool.settings, &self.texts);
                 Some(strip.map(Message::ToolOptions))
             }
+            Some(Tool::Line(line)) if line.can_pick() => {
+                let field = tool_options::Field::Offset;
+                let offset = tool_options::length(field, line.offset, &self.texts);
+                let all = row![
+                    tool("Line", !line.is_picking(), Some(Message::LinePicks(false))),
+                    tool(
+                        "Pick lines",
+                        line.is_picking(),
+                        Some(Message::LinePicks(true))
+                    ),
+                    text("Offset").size(12),
+                    container(offset.on_input(Message::LineOffset)).width(80),
+                ];
+                Some(all.spacing(8).align_y(Center).into())
+            }
             Some(Tool::Dimension(_)) => {
                 let prefer = |label, to| tool(label, self.prefer == to, Some(Message::Prefer(to)));
                 let both = row![
@@ -8209,6 +8238,35 @@ mod tests {
         ui.centre_of("Grids (1)");
         ui.enter("Name", "B");
         assert_eq!(ui.0.doc.name(ui.0.doc.grids()[1].0), Ok("B"));
+    }
+
+    #[test]
+    fn grids_are_drawn_along_walls() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.type_keys("gr");
+        ui.choose("Pick lines");
+        ui.enter("Offset", "600");
+        // Just inside the wall on the left.
+        ui.click(Point::new(a.x + 3.0, (a.y + b.y) / 2.0 + 30.0));
+        let grids = ui.0.doc.grids();
+        assert_eq!(grids.len(), 1, "{}", ui.0.status());
+        let line = grids[0].1;
+        assert!((line.start.x - line.end.x).abs() < 1e-6 && line.end.y > line.start.y);
+        // Again along the same one is refused, without an offset.
+        ui.enter("Offset", "0");
+        let plan = *ui.0.plans.keys().next().unwrap();
+        let size = ui.0.plans[&plan].seen.get();
+        let view = ui.0.plans[&plan].transform(size);
+        let middle = paramaxis_core::Point2::new(line.start.x, (line.start.y + line.end.y) / 2.0);
+        ui.click(in_pane(view.to_screen(middle, size), size));
+        assert_eq!(ui.0.doc.grids().len(), 1);
+        assert!(ui.0.status().contains("already"), "{}", ui.0.status());
+        // Drawing between clicks is a button away.
+        ui.choose("Line");
+        ui.click(Point::new(a.x + 60.0, b.y));
+        ui.click(Point::new(a.x + 60.0, a.y));
+        assert_eq!(ui.0.doc.grids().len(), 2);
     }
 
     #[test]
