@@ -32,8 +32,9 @@ use crate::{
 /// elements, 29 spiral stairs,
 /// 30 drafting on elevations, 31 keynotes and revisions, 32 what
 /// upright views hide, 33 slanted walls and tapering masses, 34 winders on stairs, 35 extruded roofs, 36 linked
-/// drawings and hidden layers of them, and 37 cropped views and callouts. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 37;
+/// drawings and hidden layers of them, 37 cropped views and callouts,
+/// and 38 title blocks of one's own. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 38;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -520,7 +521,11 @@ impl Document {
                     sheet.check(self)?;
                     unique("sheet".into(), &sheet.number)?;
                 }
-                Record::Project(_) => {}
+                Record::Project(project) => {
+                    if let Some(block) = &project.title_block {
+                        block.check()?;
+                    }
+                }
                 Record::Phase(phase) => {
                     phase.check()?;
                     unique("phase".into(), &phase.name)?;

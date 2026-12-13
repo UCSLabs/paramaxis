@@ -61,6 +61,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 50. Links to DWG and DXF drawings, and their layers (9.10)
 51. Simple steel connection checks to EN 1993-1-8 (9.8)
 52. Cropped plans, and callouts (9.7, 9.11)
+53. Title blocks from CAD files (9.7)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -100,7 +101,9 @@ Cloud features are excluded, as in the spec (21).
   formulas. They cannot be drawn with the mouse, there are no blends, sweeps,
   revolves or voids, and no families inside families or lookup tables. A door or
   window with parts of its own still shows its usual symbol in plans.
-- Sheets have one built-in title block. Revisions are typed on each sheet, and clouds are
+- Title blocks are the one built in, or one for the whole project from a DWG or DXF file at
+  its size on paper. Sheets of other sizes need it changed. Its lines are all one width, filled
+  shapes are left out, only the latest revision can be shown, and long names run on. Revisions are typed on each sheet, and clouds are
   not tied to them. There are no guide grids or
   matchlines. Print opens a PDF to print from rather than a print dialog. Text in
   PDFs is Helvetica, with no letters beyond western European ones.

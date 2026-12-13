@@ -159,8 +159,105 @@ fn centred(doc: &Document, mut drawing: Drawing, viewport: &Viewport) -> Drawing
     drawing
 }
 
+/// The scale of what is on a sheet, if it is all the same.
+fn scale_of(doc: &Document, sheet: &Sheet) -> String {
+    let views = sheet.viewports.iter();
+    let mut scales: Vec<u32> = views.filter_map(|v| drawing::title(doc, v).1).collect();
+    scales.sort_unstable();
+    scales.dedup();
+    match scales[..] {
+        [] => String::new(),
+        [scale] => format!("1 : {scale}"),
+        _ => "As shown".into(),
+    }
+}
+
+/// Words that a title block can have in it, and what they stand for.
+fn fields(doc: &Document, sheet: &Sheet, project: &ProjectInfo) -> [(&'static str, String); 13] {
+    let revisions = paramaxis_core::read_pairs(&sheet.revisions);
+    let (revision, reason) = revisions.last().cloned().unwrap_or_default();
+    [
+        ("{number}", sheet.number.clone()),
+        ("{name}", sheet.name.clone()),
+        ("{date}", sheet.date.clone()),
+        ("{drawn}", sheet.drawn_by.clone()),
+        ("{checked}", sheet.checked_by.clone()),
+        ("{scale}", scale_of(doc, sheet)),
+        ("{revision}", revision),
+        ("{reason}", reason),
+        ("{project}", project.name.clone()),
+        ("{project number}", project.number.clone()),
+        ("{client}", project.client.clone()),
+        ("{address}", project.address.clone()),
+        ("{status}", project.status.clone()),
+    ]
+}
+
+/// Puts what words in braces stand for in place of them, whatever their case.
+/// What is put in is not looked through again.
+fn fill_in(text: &str, fields: &[(&'static str, String)]) -> String {
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some(start) = rest.find('{') {
+        out += &rest[..start];
+        rest = &rest[start..];
+        let end = rest.find('}').map_or(rest.len(), |i| i + 1);
+        let (word, after) = rest.split_at(end);
+        let known = fields
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(word));
+        out += known.map_or(word, |(_, says)| says);
+        rest = after;
+    }
+    out + rest
+}
+
+/// A title block from a CAD file. If it would not fit where its file has it, it
+/// goes in the middle of the sheet.
+fn own_block(
+    doc: &Document,
+    sheet: &Sheet,
+    project: &ProjectInfo,
+    block: &paramaxis_core::ImportedDrawing,
+) -> Drawing {
+    let mut drawing = Drawing::on(Category::TitleBlocks.name());
+    let ink = |c: paramaxis_core::Color| iced::Color::from_rgb8(c.r, c.g, c.b);
+    for path in &block.paths {
+        let mut points = vec![path.points[0]];
+        let parts = path.lines().flat_map(|l| l.points().into_iter().skip(1));
+        points.extend(parts);
+        drawing.line(points, MEDIUM, ink(path.color));
+    }
+    let lines = drawing.bounds();
+    let fields = fields(doc, sheet, project);
+    for text in &block.texts {
+        // From its baseline to the middle of its height.
+        let (sin, cos) = text.angle.sin_cos();
+        let up = text.height / 2.0;
+        drawing.push(Item::Text {
+            at: p(text.at.x - sin * up, text.at.y + cos * up),
+            angle: text.angle,
+            height: text.height,
+            text: fill_in(&text.text, &fields),
+            color: ink(text.color),
+            align: Align::Left,
+        });
+    }
+    let (w, h) = sheet.size.size();
+    if let Some((a, b)) = lines.or(drawing.bounds()) {
+        let fits = a.x >= -1.0 && a.y >= -1.0 && b.x <= w + 1.0 && b.y <= h + 1.0;
+        if !fits {
+            drawing.shift((w - a.x - b.x) / 2.0, (h - a.y - b.y) / 2.0);
+        }
+    }
+    drawing
+}
+
 /// The border, and what it says in the corner.
 fn title_block(doc: &Document, sheet: &Sheet) -> Drawing {
+    let project = doc.project();
+    if let Some(block) = &project.title_block {
+        return own_block(doc, sheet, &project, block);
+    }
     let mut drawing = Drawing::on(Category::TitleBlocks.name());
     let (w, h) = sheet.size.size();
     let rectangle =
@@ -184,18 +281,7 @@ fn title_block(doc: &Document, sheet: &Sheet) -> Drawing {
         drawing.text(p(left + 1.5, low + 3.0), TEXT, key, INK, Align::Left);
         drawing.text(p(left + 22.0, low + 3.0), TEXT, says, INK, Align::Left);
     }
-    let project = doc.project();
-    let mut scales: Vec<u32> = sheet
-        .viewports
-        .iter()
-        .filter_map(|v| drawing::title(doc, v).1)
-        .collect();
-    scales.dedup();
-    let scale = match scales[..] {
-        [] => String::new(),
-        [scale] => format!("1 : {scale}"),
-        _ => "As shown".into(),
-    };
+    let scale = scale_of(doc, sheet);
     let mut cell = |x0: f64, y0: f64, x1: f64, y1: f64, label: &str, value: &str, height: f64| {
         drawing.outline(rectangle(x0, y0, x1, y1), THIN, INK);
         drawing.text(p(x0 + 1.5, y1 - 2.2), 1.6, label, INK, Align::Left);
@@ -575,6 +661,10 @@ pub enum Edit {
     Cad(CadFormat),
     /// Opens it as a PDF to print from.
     Print,
+    /// Asks for a CAD file to use as the title block of every sheet.
+    TitleBlock,
+    /// Goes back to the one built in.
+    UsualBlock,
 }
 
 /// A view that could go on the sheet.
@@ -720,6 +810,15 @@ pub fn palette<'a>(
     .push(small("Delete this sheet", Edit::DeleteSheet))
     .push(heading("Project"))
     .push(column(project_fields).spacing(4))
+    .push(
+        row![small("Title block…", Edit::TitleBlock)]
+            .push(
+                doc.project()
+                    .title_block
+                    .map(|_| small("Usual title block", Edit::UsualBlock)),
+            )
+            .spacing(4),
+    )
     .spacing(6)
     .padding(8);
     mouse_area(scrollable(rows).width(Fill).height(Fill))
@@ -798,4 +897,22 @@ pub fn print(name: &str, bytes: &[u8]) -> Result<(), String> {
     opened
         .map(drop)
         .map_err(|e| format!("could not open {}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_in_braces_are_filled_in() {
+        let fields = [
+            ("{number}", "A101".to_string()),
+            ("{name}", "{number}".into()),
+        ];
+        let filled = |text| fill_in(text, &fields);
+        assert_eq!(filled("No. {number} rev"), "No. A101 rev");
+        assert_eq!(filled("{NUMBER}{Number}"), "A101A101");
+        // Neither what is put in, nor what is not known, is touched.
+        assert_eq!(filled("{name} {other} {number"), "{number} {other} {number");
+    }
 }

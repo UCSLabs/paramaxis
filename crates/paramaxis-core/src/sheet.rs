@@ -133,6 +133,10 @@ pub struct ProjectInfo {
     /// What keynotes stand for, such as `F10 = Facing brick; P20 = Skirting`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub keynotes: String,
+    /// Drawn round every sheet in place of the usual one, at its size on paper.
+    /// Words in it such as `{number}` stand for what they name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_block: Option<std::sync::Arc<crate::ImportedDrawing>>,
 }
 
 /// The pairs in a list such as `P1 = First issue; P2 = Doors moved`.
@@ -246,6 +250,9 @@ impl Transaction<'_> {
     }
 
     pub fn set_project(&mut self, project: ProjectInfo) -> Result<()> {
+        if let Some(block) = &project.title_block {
+            block.check()?;
+        }
         let id = {
             let mut records = self.others();
             records.find_map(|(id, r)| matches!(r, Record::Project(_)).then_some(id))

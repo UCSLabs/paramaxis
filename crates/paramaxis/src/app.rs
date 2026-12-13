@@ -89,6 +89,8 @@ pub enum Message {
     Visibility(visibility::Message),
     Manage(manage::Message),
     Layers(layers::Message),
+    /// A file was read for a title block. `None` if the user changed their mind.
+    TitleBlock(std::result::Result<Option<paramaxis_exchange::CadDrawing>, String>),
     Review(review::Message),
     /// Starts placing copies of a group.
     PlaceGroup(ElementId),
@@ -610,6 +612,21 @@ impl App {
             Message::Visibility(message) => self.update_visibility(message),
             Message::Manage(message) => self.update_manage(message),
             Message::Layers(message) => self.update_layers(message),
+            Message::TitleBlock(Ok(None)) => {}
+            Message::TitleBlock(Err(problem)) => {
+                self.notice = Some(format!("Not used: {problem}"));
+            }
+            Message::TitleBlock(Ok(Some(read))) => {
+                self.notice = None;
+                let project = paramaxis_core::ProjectInfo {
+                    title_block: Some(Arc::new(read.drawing)),
+                    ..self.doc.project()
+                };
+                self.change("Title Block", |t| t.set_project(project));
+                if self.notice.is_none() && !read.notes.is_empty() {
+                    self.notice = Some(exchange::summary("Title block changed", &read.notes));
+                }
+            }
             Message::Review(message) => return self.update_review(message),
             Message::SiteOptions(message) => {
                 if let Some(Tool::Site(tool)) = &mut self.tool {
@@ -1042,6 +1059,26 @@ impl App {
         let selected = self.sheets.get(&id).and_then(|s| s.selected);
         match edit {
             M::Typed(..) | M::Submitted | M::Left => {}
+            M::TitleBlock => {
+                let dialog = rfd::AsyncFileDialog::new().add_filter("CAD drawing", &["dwg", "dxf"]);
+                let read = async move {
+                    let Some(file) = dialog.pick_file().await else {
+                        return Ok(None);
+                    };
+                    let name = file.path().file_stem().unwrap_or_default();
+                    let name = name.to_string_lossy().into_owned();
+                    let bytes = std::fs::read(file.path()).map_err(|e| e.to_string())?;
+                    paramaxis_exchange::read_cad(bytes, &name).map(Some)
+                };
+                return Task::perform(read, Message::TitleBlock);
+            }
+            M::UsualBlock => {
+                let project = paramaxis_core::ProjectInfo {
+                    title_block: None,
+                    ..self.doc.project()
+                };
+                self.change("Title Block", |t| t.set_project(project));
+            }
             M::Size(size) => {
                 sheet.size = size;
                 self.change("Paper Size", |t| t.set_sheet(id, sheet));
@@ -5709,6 +5746,71 @@ mod tests {
         assert_eq!(ui.0.doc.crop(callout), None);
         ui.0.change("Delete", |t| t.delete(plan));
         assert!(ui.0.doc.view_kind(callout).is_ok());
+    }
+
+    #[test]
+    fn a_title_block_comes_from_a_cad_file() {
+        use crate::drawing::Item;
+        use paramaxis_exchange::{CadFormat, CadItem, CadShape, read_cad, write_cad};
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let at = paramaxis_core::Point2::new;
+        ui.0.change("Sheet", |t| {
+            t.create_sheet(paramaxis_core::Sheet {
+                number: "S-204".into(),
+                name: "Roof plan".into(),
+                size: paramaxis_core::PaperSize::A3,
+                revisions: "P1 = First issue; P2 = Doors moved".into(),
+                ..Default::default()
+            })
+        });
+        let item = |shape| CadItem {
+            layer: "Frame".into(),
+            color: paramaxis_core::Color { r: 0, g: 0, b: 0 },
+            shape,
+        };
+        let frame = [
+            at(15.0, 5.0),
+            at(415.0, 5.0),
+            at(415.0, 292.0),
+            at(15.0, 292.0),
+        ];
+        let items = [
+            item(CadShape::Line {
+                points: frame.to_vec(),
+                closed: true,
+                width: 0.5,
+                dashed: false,
+            }),
+            item(CadShape::Text {
+                at: at(300.0, 10.0),
+                height: 5.0,
+                angle: 0.0,
+                text: "{Number} {revision}: {name}".into(),
+            }),
+        ];
+        let bytes = write_cad(&items, 1.0, CadFormat::Dxf).unwrap();
+        let read = read_cad(bytes, "Frame").map(Some);
+        let _ = ui.0.update(Message::TitleBlock(read));
+        let id = ui.0.doc.sheets()[0];
+        let drawn = |ui: &Ui| sheet::drawing(&ui.0.doc, &ui.0.model, &ui.0.scene, id);
+        let words = |d: &crate::drawing::Drawing| -> Vec<String> {
+            let words = d.items.iter().filter_map(|i| match i {
+                Item::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            });
+            words.collect()
+        };
+        let sheet = drawn(&ui);
+        assert_eq!(words(&sheet), ["S-204 P2: Roof plan"], "{}", ui.0.status());
+        // Where its file has it, as that is on the paper.
+        let (low, high) = sheet.bounds().unwrap();
+        assert!((low.x - 15.0).abs() < 0.1 && (high.y - 292.0).abs() < 0.1);
+        let _ =
+            ui.0.update(Message::Browser(browser::Message::Open(Panel::Sheet(id))));
+        ui.choose("Usual title block");
+        assert!(words(&drawn(&ui)).len() > 10);
+        ui.0.travel(history::Message::Undo(1));
+        assert_eq!(words(&drawn(&ui)).len(), 1);
     }
 
     #[test]

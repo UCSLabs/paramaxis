@@ -177,6 +177,7 @@ fn everything() -> (Project, ElementId) {
                     text: "Ø200".into(),
                 }],
             };
+            let block = drawing.clone();
             t.import_drawing(l1, corner(100.0, 0.1 + 0.2), drawing.clone())?;
             let linked = t.link_drawing(l1, corner(0.0, 0.0), drawing, "Survey.dwg")?;
             t.set_layer_shown(linked, "Walls", false)?;
@@ -201,6 +202,7 @@ fn everything() -> (Project, ElementId) {
             assert!(t.sheet(sheet).is_ok());
             t.set_project(ProjectInfo {
                 name: "A building".into(),
+                title_block: Some(std::sync::Arc::new(block)),
                 ..Default::default()
             })?;
             let of = |t: &Transaction<'_>, category, i: usize| t.types_in(category)[i];
@@ -755,12 +757,19 @@ fn files_saved_by_format_36_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_37_still_open() {
+    let doc = Document::from_file(include_str!("data/format-37.paramaxis")).unwrap();
+    assert_eq!(doc.hidden_on(None).len(), 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_37_still_open() {
-    assert_eq!(FORMAT_VERSION, 37);
-    let text = include_str!("data/format-37.paramaxis");
+fn files_saved_by_format_38_still_open() {
+    assert_eq!(FORMAT_VERSION, 38);
+    let text = include_str!("data/format-38.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }
