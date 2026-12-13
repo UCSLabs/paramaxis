@@ -1,0 +1,121 @@
+{
+ "format": "paramaxis-family",
+ "version": 2,
+ "name": "Bolt",
+ "category": "DetailItems",
+ "parameters": [
+  {
+   "name": "Diameter",
+   "kind": "Length",
+   "default": {
+    "Length": 20.0
+   }
+  },
+  {
+   "name": "Length",
+   "kind": "Length",
+   "default": {
+    "Length": 80.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Shank",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Diameter/2",
+      "0",
+      "0"
+     ],
+     "to": [
+      "Diameter/2",
+      "Length",
+      "10"
+     ]
+    }
+   },
+   "color": {
+    "r": 120,
+    "g": 125,
+    "b": 135
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Head",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Diameter*0.8",
+      "-Diameter*0.65",
+      "20"
+     ],
+     "to": [
+      "Diameter*0.8",
+      "0",
+      "30"
+     ]
+    }
+   },
+   "color": {
+    "r": 120,
+    "g": 125,
+    "b": 135
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Nut",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Diameter*0.8",
+      "Length - Diameter*1.2",
+      "20"
+     ],
+     "to": [
+      "Diameter*0.8",
+      "Length - Diameter*0.4",
+      "30"
+     ]
+    }
+   },
+   "color": {
+    "r": 120,
+    "g": 125,
+    "b": 135
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "M20 x 80",
+   "values": {}
+  },
+  {
+   "name": "M16 x 60",
+   "values": {
+    "Diameter": {
+     "Length": 16.0
+    },
+    "Length": {
+     "Length": 60.0
+    }
+   }
+  },
+  {
+   "name": "M24 x 100",
+   "values": {
+    "Diameter": {
+     "Length": 24.0
+    },
+    "Length": {
+     "Length": 100.0
+    }
+   }
+  }
+ ]
+}

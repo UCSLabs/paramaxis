@@ -1,0 +1,132 @@
+{
+ "format": "paramaxis-family",
+ "version": 2,
+ "name": "Cut Timber",
+ "category": "DetailItems",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 47.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 100.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Timber",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "0",
+      "0"
+     ],
+     "to": [
+      "Width/2",
+      "Height",
+      "10"
+     ]
+    }
+   },
+   "color": {
+    "r": 226,
+    "g": 198,
+    "b": 154
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Cross 1",
+   "shape": {
+    "Strip": {
+     "path": [
+      [
+       "-Width/2",
+       "0"
+      ],
+      [
+       "Width/2",
+       "Height"
+      ]
+     ],
+     "width": "1.5",
+     "from": "20",
+     "to": "30"
+    }
+   },
+   "color": {
+    "r": 60,
+    "g": 60,
+    "b": 66
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Cross 2",
+   "shape": {
+    "Strip": {
+     "path": [
+      [
+       "-Width/2",
+       "Height"
+      ],
+      [
+       "Width/2",
+       "0"
+      ]
+     ],
+     "width": "1.5",
+     "from": "20",
+     "to": "30"
+    }
+   },
+   "color": {
+    "r": 60,
+    "g": 60,
+    "b": 66
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "47 x 100 mm",
+   "values": {}
+  },
+  {
+   "name": "47 x 150 mm",
+   "values": {
+    "Height": {
+     "Length": 150.0
+    }
+   }
+  },
+  {
+   "name": "47 x 220 mm",
+   "values": {
+    "Height": {
+     "Length": 220.0
+    }
+   }
+  },
+  {
+   "name": "50 x 25 mm",
+   "values": {
+    "Width": {
+     "Length": 50.0
+    },
+    "Height": {
+     "Length": 25.0
+    }
+   }
+  }
+ ]
+}

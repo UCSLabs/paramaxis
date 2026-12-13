@@ -1,0 +1,69 @@
+{
+ "format": "paramaxis-family",
+ "version": 2,
+ "name": "Brick",
+ "category": "DetailItems",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 215.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 65.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Brick",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "0",
+      "0"
+     ],
+     "to": [
+      "Width/2",
+      "Height",
+      "10"
+     ]
+    }
+   },
+   "color": {
+    "r": 214,
+    "g": 140,
+    "b": 118
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "Stretcher",
+   "values": {}
+  },
+  {
+   "name": "Header",
+   "values": {
+    "Width": {
+     "Length": 102.5
+    }
+   }
+  },
+  {
+   "name": "In plan",
+   "values": {
+    "Height": {
+     "Length": 102.5
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,69 @@
+{
+ "format": "paramaxis-family",
+ "version": 2,
+ "name": "Board",
+ "category": "DetailItems",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 1200.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 12.5
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Board",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "0",
+      "0"
+     ],
+     "to": [
+      "Width/2",
+      "Height",
+      "10"
+     ]
+    }
+   },
+   "color": {
+    "r": 236,
+    "g": 236,
+    "b": 232
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "Plasterboard 12.5 mm",
+   "values": {}
+  },
+  {
+   "name": "Plywood 18 mm",
+   "values": {
+    "Height": {
+     "Length": 18.0
+    }
+   }
+  },
+  {
+   "name": "Rigid insulation 100 mm",
+   "values": {
+    "Height": {
+     "Length": 100.0
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,106 @@
+{
+ "format": "paramaxis-family",
+ "version": 2,
+ "name": "Break Line",
+ "category": "DetailItems",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 1000.0
+   }
+  },
+  {
+   "name": "Depth",
+   "kind": "Length",
+   "default": {
+    "Length": 400.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Cover",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "0",
+      "0"
+     ],
+     "to": [
+      "Width/2",
+      "Depth",
+      "10"
+     ]
+    }
+   },
+   "color": {
+    "r": 255,
+    "g": 255,
+    "b": 255
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Line",
+   "shape": {
+    "Strip": {
+     "path": [
+      [
+       "-Width/2 - 50",
+       "0"
+      ],
+      [
+       "-30",
+       "0"
+      ],
+      [
+       "-15",
+       "60"
+      ],
+      [
+       "15",
+       "-60"
+      ],
+      [
+       "30",
+       "0"
+      ],
+      [
+       "Width/2 + 50",
+       "0"
+      ]
+     ],
+     "width": "3",
+     "from": "20",
+     "to": "30"
+    }
+   },
+   "color": {
+    "r": 60,
+    "g": 60,
+    "b": 66
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "1000 mm",
+   "values": {}
+  },
+  {
+   "name": "500 mm",
+   "values": {
+    "Width": {
+     "Length": 500.0
+    },
+    "Depth": {
+     "Length": 200.0
+    }
+   }
+  }
+ ]
+}

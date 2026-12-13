@@ -86,6 +86,8 @@ pub enum Message {
     Dashed(bool),
     /// Whether an extruded roof is drawn in curves.
     Curved(bool),
+    /// Which detail item to draw.
+    DetailItem(ElementId),
     Visibility(visibility::Message),
     Manage(manage::Message),
     Layers(layers::Message),
@@ -373,6 +375,8 @@ pub struct App {
     sheets: BTreeMap<ElementId, SheetView>,
     families: BTreeMap<ElementId, FamilyEditor>,
     component_settings: Option<ComponentSettings>,
+    /// The type of detail item drawn last.
+    detail_item: Option<ElementId>,
     stair_settings: HashMap<Category, StairSettings>,
     structure_settings: HashMap<StructureKind, StructureSettings>,
     run_settings: Vec<(RunKind, RunSettings)>,
@@ -483,6 +487,7 @@ impl App {
             sheets: BTreeMap::new(),
             families: BTreeMap::new(),
             component_settings: None,
+            detail_item: None,
             stair_settings: HashMap::new(),
             structure_settings: HashMap::new(),
             run_settings: vec![],
@@ -572,6 +577,12 @@ impl App {
                 self.prefer = prefer;
                 if let Some(Tool::Dimension(tool)) = &mut self.tool {
                     tool.prefer = prefer;
+                }
+            }
+            Message::DetailItem(kind) => {
+                self.detail_item = Some(kind);
+                if let Some(Tool::Draft(tool, _)) = &mut self.tool {
+                    tool.item = Some(kind);
                 }
             }
             Message::Curved(on) => {
@@ -1246,7 +1257,7 @@ impl App {
             M::Drawing(at) => {
                 let side = self.elevations.get(&source).map(Elevation::side);
                 if let (Some(Tool::Draft(tool, _)), Some(side)) = (&mut self.tool, side) {
-                    tool.side_pointer(side, at);
+                    tool.side_pointer(&self.doc, side, at);
                 }
             }
             M::Drew(at, reach) => {
@@ -1702,7 +1713,7 @@ impl App {
                 self.select(None);
                 let usual = |doc: &Document| {
                     let mut families = doc.loaded_families().into_iter();
-                    let usable = |category: Category| !category.is_hosted();
+                    let usable = |c: Category| !c.is_hosted() && c != Category::DetailItems;
                     families
                         .find_map(|(f, c)| doc.types_of(f).first().copied().filter(|_| usable(c)))
                 };
@@ -1746,7 +1757,19 @@ impl App {
             Command::Draft(kind) => {
                 self.run(Command::Select);
                 self.select(None);
-                self.tool = Some(Tool::Draft(DraftTool::new(kind), None));
+                let mut tool = DraftTool::new(kind);
+                if matches!(kind, DraftKind::Item | DraftKind::Row) {
+                    if self.doc.types_in(Category::DetailItems).is_empty() {
+                        self.change("Load Detail Items", |t| {
+                            let mut all = library::DETAILS.iter();
+                            all.try_for_each(|e| t.load_family_file(e.file).map(|_| ()))
+                        });
+                    }
+                    let types = self.doc.types_in(Category::DetailItems);
+                    let last = self.detail_item.filter(|t| types.contains(t));
+                    tool.item = last.or(types.first().copied());
+                }
+                self.tool = Some(Tool::Draft(tool, None));
                 self.expect_view(kind.is_flat());
             }
             Command::AllRooms => self.add_all_rooms(),
@@ -2354,6 +2377,10 @@ impl App {
             Category::SpotElevations => self.run(Command::Draft(DraftKind::Spot)),
             Category::DetailLines => self.run(Command::Draft(DraftKind::Line)),
             Category::FilledRegions => self.run(Command::Draft(DraftKind::Region)),
+            Category::DetailItems => {
+                self.detail_item = self.doc.type_of(id).ok();
+                self.run(Command::Draft(DraftKind::Item));
+            }
             Category::Levels => self.run(Command::Level),
             Category::Rooms => self.run(Command::Room),
             _ if self.doc.component_as_built(id).is_some() => {
@@ -2560,7 +2587,11 @@ impl App {
                     Some(Tool::Component(tool)) => tool.turn(),
                     Some(Tool::Structure(tool)) => tool.turn(),
                     Some(Tool::Note(tool)) => drop(tool.type_char(' ')),
-                    Some(Tool::Draft(tool, _)) => drop(tool.type_char(' ')),
+                    Some(Tool::Draft(tool, _)) => {
+                        if !tool.turn() {
+                            tool.type_char(' ');
+                        }
+                    }
                     Some(_) => {}
                     None => self.flip_selection(),
                 }
@@ -3959,6 +3990,9 @@ impl App {
                         draft("Revision cloud", DraftKind::Cloud),
                         draft("North arrow", DraftKind::North),
                         draft("Callout", DraftKind::Callout),
+                        draft("Detail item", DraftKind::Item),
+                        draft("Row of items", DraftKind::Row),
+                        draft("Insulation", DraftKind::Insulation),
                     ]
                 }
             };
@@ -3996,6 +4030,29 @@ impl App {
                         Some(Message::Prefer(Prefer::Centrelines))
                     ),
                 ]),
+                Some(Tool::Draft(draft, _))
+                    if matches!(draft.kind, DraftKind::Item | DraftKind::Row) =>
+                {
+                    let name = |id| self.doc.name(id).unwrap_or_default();
+                    let types = self.doc.types_in(Category::DetailItems).into_iter();
+                    let types = types.map(|id| properties::Choice {
+                        id: Some(id),
+                        name: match self.doc.family_of(id) {
+                            Ok(family) => format!("{} : {}", name(family), name(id)),
+                            Err(_) => name(id).into(),
+                        },
+                    });
+                    let types: Vec<_> = types.collect();
+                    let current = types.iter().find(|c| c.id == draft.item).cloned();
+                    let types = iced::widget::pick_list(types, current, |c| {
+                        Message::DetailItem(c.id.expect("types always have an id"))
+                    });
+                    Some(
+                        row![rule::vertical(1), types.text_size(12).padding([3, 8])]
+                            .spacing(8)
+                            .align_y(Center),
+                    )
+                }
                 Some(Tool::Draft(draft, _)) if draft.kind == DraftKind::Roof => Some(
                     row![
                         rule::vertical(1),
@@ -5888,6 +5945,48 @@ mod tests {
             let solids = ui.0.doc.solids(family).unwrap();
             assert_eq!(solids.len(), 4 + i, "{}", ui.0.status());
         }
+    }
+
+    #[test]
+    fn details_are_drawn_from_items() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        ui.choose("ANNOTATE");
+        ui.choose("Detail item");
+        let drawn = |ui: &Ui| -> Vec<ElementId> {
+            let types = ui.0.doc.types_in(Category::DetailItems).into_iter();
+            types.flat_map(|t| ui.0.doc.instances_of(t)).collect()
+        };
+        ui.named(key::Named::Space);
+        ui.click(Point::new(a.x + 40.0, a.y + 40.0));
+        assert_eq!(drawn(&ui).len(), 1, "{}", ui.0.status());
+        ui.choose("Row of items");
+        ui.click(Point::new(a.x + 10.0, b.y - 20.0));
+        ui.click(Point::new(b.x - 10.0, b.y - 20.0));
+        assert_eq!(drawn(&ui).len(), 2, "{}", ui.0.status());
+        // On an elevation too.
+        let source = Source::Facing(Facing::South);
+        let _ =
+            ui.0.update(Message::Browser(browser::Message::Open(Panel::Elevation(
+                source,
+            ))));
+        ui.choose("Insulation");
+        for (x, z) in [(0.0, 3000.0), (2000.0, 3000.0), (1000.0, 3100.0)] {
+            let at = paramaxis_core::Point2::new(x, z);
+            let drew = elevation::Message::Drew(at, 10.0);
+            let _ = ui.0.update(Message::Elevation(source, drew));
+        }
+        let side = paramaxis_core::Side::Facing(Facing::South);
+        assert_eq!(ui.0.doc.drawn_on(side).len(), 1, "{}", ui.0.status());
+        // Another like one that is picked is of the same type.
+        ui.0.run(Command::Select);
+        let last = *ui.0.doc.types_in(Category::DetailItems).last().unwrap();
+        let first = drawn(&ui)[0];
+        ui.0.change("Type", |t| t.change_type(first, last));
+        ui.0.set_selection([first].into());
+        ui.0.run(Command::CreateSimilar);
+        assert!(matches!(&ui.0.tool, Some(Tool::Draft(t, _)) if t.item == Some(last)));
     }
 
     #[test]

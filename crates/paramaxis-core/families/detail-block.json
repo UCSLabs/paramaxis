@@ -1,0 +1,77 @@
+{
+ "format": "paramaxis-family",
+ "version": 2,
+ "name": "Block",
+ "category": "DetailItems",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 440.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 215.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Block",
+   "shape": {
+    "Box": {
+     "from": [
+      "-Width/2",
+      "0",
+      "0"
+     ],
+     "to": [
+      "Width/2",
+      "Height",
+      "10"
+     ]
+    }
+   },
+   "color": {
+    "r": 205,
+    "g": 206,
+    "b": 210
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "Along the wall",
+   "values": {}
+  },
+  {
+   "name": "Cut 100 mm",
+   "values": {
+    "Width": {
+     "Length": 100.0
+    }
+   }
+  },
+  {
+   "name": "Cut 140 mm",
+   "values": {
+    "Width": {
+     "Length": 140.0
+    }
+   }
+  },
+  {
+   "name": "Cut 215 mm",
+   "values": {
+    "Width": {
+     "Length": 215.0
+    }
+   }
+  }
+ ]
+}

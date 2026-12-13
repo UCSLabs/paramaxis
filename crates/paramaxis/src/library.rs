@@ -1,13 +1,13 @@
 //! Families that come with the program, loaded into a project when wanted.
 
-pub use paramaxis_core::starter::{Entry, LIBRARY};
+pub use paramaxis_core::starter::{DETAILS, Entry, LIBRARY};
 use paramaxis_core::{
     Category, Color, DataType, ElementId, NewParameter, ParameterScope, Result, Solid, SolidShape,
     Transaction, Value,
 };
 
 /// Categories that a new family can be made in.
-pub const CATEGORIES: [Category; 18] = [
+pub const CATEGORIES: [Category; 19] = [
     Category::Furniture,
     Category::Casework,
     Category::PlumbingFixtures,
@@ -24,6 +24,7 @@ pub const CATEGORIES: [Category; 18] = [
     Category::Planting,
     Category::Parking,
     Category::GenericModels,
+    Category::DetailItems,
     Category::Doors,
     Category::Windows,
 ];

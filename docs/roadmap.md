@@ -63,6 +63,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 52. Cropped plans, and callouts (9.7, 9.11)
 53. Title blocks from CAD files (9.7)
 54. Families drawn with the mouse, with blends, turned parts, strips and voids (16.5)
+55. Detail items, rows of them, and insulation (9.7)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -126,7 +127,9 @@ Cloud features are excluded, as in the spec (21).
   zero. Regions have one kind of hatching, and there are no arcs in detail lines. Tags say
   the mark, or the type of a wall or floor. Text is a single line in one size. Keynotes
   are typed in by key, with one short list for the project rather than a file or a tree, and
-  the list on a sheet has the keys used on that sheet. The north arrow is the only symbol, and turns nothing else. There are no detail components.
+  the list on a sheet has the keys used on that sheet. The north arrow is the only symbol, and turns nothing else. Detail items are parts of a family seen from above, so they have no
+  patterns, and white parts cover what is under them. Insulation and rows are redrawn rather
+  than stretched, and rows have no typed spacing in the app.
 - There are two area schemes, Gross Building and Rentable, with no way to add
   more, and area boundaries do not follow walls that move. Colour fills use
   colours of their own choosing, one for each value rather than for ranges.

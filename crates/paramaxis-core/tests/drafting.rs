@@ -250,3 +250,139 @@ fn lists_are_read_as_pairs() {
         [("P1", "First issue"), ("P2", "Doors moved"), ("P3", "")]
     );
 }
+
+#[test]
+fn detail_items_are_placed_and_repeated() {
+    let mut p = project();
+    let plan = p.doc.views()[0].0;
+    let at = Point2::new;
+    let (brick, header, one, row) = p
+        .doc
+        .transact("Bricks", |t| {
+            let entry = starter::DETAILS[0];
+            let family = t.load_family_file(entry.file)?;
+            let types = t.types_of(family);
+            let one = Draft::Item {
+                kind: types[0],
+                at: at(1000.0, 500.0),
+                turn: std::f64::consts::FRAC_PI_2,
+                mirrored: false,
+            };
+            let row = Draft::Row {
+                kind: types[0],
+                from: at(0.0, 0.0),
+                to: at(1000.0, 0.0),
+                spacing: None,
+            };
+            let one = t.create_draft(plan, one)?;
+            let row = t.create_draft_on(Side::Facing(Facing::North), row)?;
+            Ok((types[0], types[1], one, row))
+        })
+        .unwrap();
+    let bounds = |l: &[Point2]| {
+        let range = |of: fn(&Point2) -> f64| {
+            let all = l.iter().map(of);
+            all.fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)))
+        };
+        let ((a, b), (c, d)) = (range(|p| p.x), range(|p| p.y));
+        [a, b, c, d].map(f64::round)
+    };
+    let on_plan = |p: &Project| {
+        let model = BuildingModel::new(&p.doc);
+        let all = p.doc.annotations(plan, &model).into_iter();
+        let mut drawn = all.filter_map(|(id, a)| match a {
+            Annotation::Drawn(_, drawn) if id == one => Some(drawn),
+            _ => None,
+        });
+        drawn.next().unwrap()
+    };
+    // 215 by 65 mm, on its end: its foot faces east.
+    assert_eq!(
+        bounds(&on_plan(&p).fills[0].0),
+        [935.0, 1000.0, 393.0, 608.0]
+    );
+    // Four whole ones fit in a metre, starting where the row does.
+    let side = p.doc.drawn_on(Side::Facing(Facing::North));
+    let (id, category, drawn) = &side[0];
+    assert_eq!((*id, *category), (row, Category::DetailItems));
+    assert_eq!(drawn.fills.len(), 4);
+    assert_eq!(bounds(&drawn.fills[0].0), [0.0, 215.0, 0.0, 65.0]);
+    assert_eq!(bounds(&drawn.fills[3].0), [645.0, 860.0, 0.0, 65.0]);
+
+    // Another type, and then moved.
+    p.doc
+        .transact("Header", |t| t.change_type(one, header))
+        .unwrap();
+    assert_eq!(
+        bounds(&on_plan(&p).fills[0].0),
+        [935.0, 1000.0, 449.0, 551.0]
+    );
+    let by = Transform::translation(10.0, 0.0);
+    let ids = [one].into_iter().collect();
+    p.doc.transact("Move", |t| t.transform(&ids, &by)).unwrap();
+    assert_eq!(
+        bounds(&on_plan(&p).fills[0].0),
+        [945.0, 1010.0, 449.0, 551.0]
+    );
+    let again = Document::from_file(&p.doc.to_file()).unwrap();
+    assert_eq!(again.drawn_on(Side::Facing(Facing::North)), side);
+
+    // They are not for the model, and nothing else is for them.
+    let (l1, wall) = (p.l1, p.doc.default_wall_type());
+    let mut bad = |t: ElementId, draft: bool| {
+        let made = p.doc.transact("No", |tr| match draft {
+            true => tr.create_draft(
+                plan,
+                Draft::Item {
+                    kind: t,
+                    at: at(0.0, 0.0),
+                    turn: 0.0,
+                    mirrored: false,
+                },
+            ),
+            false => tr.place_component(t, l1, 0.0, at(0.0, 0.0)),
+        });
+        made.is_err()
+    };
+    assert!(bad(brick, false) && bad(wall, true));
+    p.doc.transact("Delete", |t| t.delete(brick)).unwrap();
+    assert!(p.doc.drawn_on(Side::Facing(Facing::North)).is_empty());
+}
+
+#[test]
+fn every_detail_item_can_be_drawn() {
+    let mut doc = Document::new();
+    for entry in starter::DETAILS {
+        let family = doc
+            .transact("Load", |t| t.load_family_file(entry.file))
+            .unwrap_or_else(|e| panic!("{}: {e}", entry.name));
+        for kind in doc.types_of(family) {
+            let draft = Draft::Item {
+                kind,
+                at: Point2::new(0.0, 0.0),
+                turn: 0.0,
+                mirrored: true,
+            };
+            let drawn = doc.drawn_plainly(&draft, 100.0).unwrap();
+            assert!(!drawn.fills.is_empty(), "{}", entry.name);
+        }
+    }
+}
+
+#[test]
+fn insulation_fills_its_width() {
+    let draft = |width| Draft::Insulation {
+        from: Point2::new(0.0, 0.0),
+        to: Point2::new(0.0, 1000.0),
+        width,
+    };
+    let reach = |width: f64| {
+        let drawn = draft(width).plainly(100.0).unwrap();
+        let x = drawn.lines.iter().flat_map(|(l, _)| l).map(|p| p.x);
+        x.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)))
+    };
+    // To the left of a line that goes up, or to its right.
+    assert_eq!(reach(100.0), (-100.0, 0.0));
+    let (a, b) = reach(-100.0);
+    assert!(a.abs() < 1e-9 && b == 100.0);
+}

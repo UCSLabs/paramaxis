@@ -91,8 +91,9 @@ impl fmt::Display for Entry {
 }
 
 macro_rules! library {
-    ($($name:literal, $file:literal;)*) => {
-        pub const LIBRARY: &[Entry] = &[$(Entry {
+    ($(#[$about:meta])* $list:ident: $($name:literal, $file:literal;)*) => {
+        $(#[$about])*
+        pub const $list: &[Entry] = &[$(Entry {
             name: $name,
             file: include_str!(concat!("../families/", $file, ".json")),
         }),*];
@@ -100,6 +101,20 @@ macro_rules! library {
 }
 
 library! {
+    /// Things to draw on details, seen from the side or from above.
+    DETAILS:
+    "Brick", "detail-brick";
+    "Block", "detail-block";
+    "Cut Timber", "detail-timber";
+    "Board", "detail-board";
+    "Steel Angle", "detail-angle";
+    "Steel I Section", "detail-beam";
+    "Bolt", "detail-bolt";
+    "Break Line", "detail-break";
+}
+
+library! {
+    LIBRARY:
     "Desk", "desk";
     "Office Chair", "chair";
     "Round Table", "round-table";

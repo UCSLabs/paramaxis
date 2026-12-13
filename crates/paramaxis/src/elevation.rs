@@ -515,7 +515,7 @@ impl canvas::Program<Message> for Overlay<'_> {
         let side = Some(self.elevation.side());
         match &self.draws {
             Some(Draws::Draft(tool)) if tool.side().is_none() || tool.side() == side => {
-                if let Some(drawn) = tool.preview().filter(|_| tool.side().is_some()) {
+                if let Some(drawn) = tool.preview() {
                     let mark = Mark::Drawn(Category::DetailLines, drawn.clone());
                     mark.draw(&mut frame, view, 100, ACCENT);
                 }
@@ -526,6 +526,7 @@ impl canvas::Program<Message> for Overlay<'_> {
                     let mark = Mark::Drawn(
                         Category::TextNotes,
                         Drawn {
+                            fills: vec![],
                             lines: vec![],
                             label,
                         },

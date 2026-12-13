@@ -6,13 +6,14 @@ use std::f64::consts::{FRAC_PI_4, TAU};
 use serde::{Deserialize, Serialize};
 
 use crate::annotation::Reference;
+use crate::document::wrong_kind;
 use crate::geometry::MIN_SIZE;
-use crate::model::Shape;
+use crate::model::{Shape, Values};
 use crate::slab::check_loops;
 use crate::transaction::{Transaction, check_points};
 use crate::{
-    BuildingModel, Category, Document, ElementId, Error, Facing, Line2, Loop, Point2, Result,
-    Transform,
+    BuildingModel, Category, Color, Document, ElementId, Error, Facing, Line2, Loop, Point2,
+    Result, Transform,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,6 +80,29 @@ pub enum Draft {
         at: Point2,
         turn: f64,
     },
+    /// One of a type of detail item.
+    Item {
+        kind: ElementId,
+        at: Point2,
+        /// Anticlockwise, in radians.
+        turn: f64,
+        mirrored: bool,
+    },
+    /// As many of a type of detail item as fit in a row.
+    Row {
+        kind: ElementId,
+        from: Point2,
+        to: Point2,
+        /// From the middle of one to the next. As wide as they are, if not given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spacing: Option<f64>,
+    },
+    /// A quilt along a line, so wide to its left, or to its right if negative.
+    Insulation {
+        from: Point2,
+        to: Point2,
+        width: f64,
+    },
     /// The distance between two points, written on a line through a third.
     Length {
         from: Point2,
@@ -90,6 +114,8 @@ pub enum Draft {
 /// Lines and writing to show on a plan.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Drawn {
+    /// Filled shapes, under everything else.
+    pub fills: Vec<(Loop, Color)>,
     /// Each with whether it is dashed.
     pub lines: Vec<(Vec<Point2>, bool)>,
     /// Written with its middle at a point.
@@ -119,6 +145,8 @@ impl Draft {
             Self::Keynote { .. } => Category::Tags,
             Self::Line { .. } | Self::Cloud { .. } | Self::North { .. } => Category::DetailLines,
             Self::Region { .. } => Category::FilledRegions,
+            Self::Item { .. } | Self::Row { .. } => Category::DetailItems,
+            Self::Insulation { .. } => Category::DetailLines,
         }
     }
 
@@ -128,7 +156,9 @@ impl Draft {
             | Self::Radius { at, .. }
             | Self::Spot { at }
             | Self::North { at, .. }
+            | Self::Item { at, .. }
             | Self::Text { at, .. } => vec![*at],
+            Self::Row { from, to, .. } | Self::Insulation { from, to, .. } => vec![*from, *to],
             Self::Keynote { at, to, .. } => vec![*at, *to],
             Self::Length { from, to, at } => vec![*from, *to, *at],
             Self::Line { points, .. }
@@ -144,6 +174,18 @@ impl Draft {
             | Self::Spot { at }
             | Self::North { at, .. }
             | Self::Text { at, .. } => *at = by.apply(*at),
+            Self::Item {
+                at, turn, mirrored, ..
+            } => by.carry(at, turn, mirrored),
+            Self::Row { from, to, .. } => {
+                [from, to].into_iter().for_each(|p| *p = by.apply(*p));
+            }
+            Self::Insulation { from, to, width } => {
+                [from, to].into_iter().for_each(|p| *p = by.apply(*p));
+                if by.is_mirrored() {
+                    *width = -*width;
+                }
+            }
             Self::Keynote { at, to, .. } => {
                 [at, to].into_iter().for_each(|p| *p = by.apply(*p));
             }
@@ -155,6 +197,20 @@ impl Draft {
             | Self::Cloud { outline: points } => {
                 points.iter_mut().for_each(|p| *p = by.apply(*p));
             }
+        }
+    }
+
+    /// The type of detail item that it shows.
+    pub(crate) fn item(&self) -> Option<ElementId> {
+        match self {
+            Self::Item { kind, .. } | Self::Row { kind, .. } => Some(*kind),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn set_item(&mut self, to: ElementId) {
+        if let Self::Item { kind, .. } | Self::Row { kind, .. } = self {
+            *kind = to;
         }
     }
 
@@ -172,6 +228,7 @@ impl Draft {
     pub fn plainly(&self, paper: f64) -> Option<Drawn> {
         Some(match self {
             Self::Line { points, dashed } => Drawn {
+                fills: vec![],
                 lines: vec![(points.clone(), *dashed)],
                 label: None,
             },
@@ -185,9 +242,36 @@ impl Draft {
                 });
                 let mut lines: Vec<_> = hatch.collect();
                 lines.push((edge, false));
-                Drawn { lines, label: None }
+                Drawn {
+                    fills: vec![],
+                    lines,
+                    label: None,
+                }
+            }
+            Self::Insulation { from, to, width } => {
+                let line = Line2::new(*from, *to);
+                let (dx, dy) = line.direction_at(0.0);
+                let place = |along: f64, across: f64| {
+                    let (x, y) = (dx * along - dy * across, dy * along + dx * across);
+                    Point2::new(from.x + x, from.y + y)
+                };
+                // Loops about half as wide as they are deep, ending with whole ones.
+                let length = line.length();
+                let loops = (length / (width.abs() * 0.5)).round().max(1.0);
+                let steps = (loops as u32).min(2000) * 12;
+                let wave = (0..=steps).map(|i| {
+                    let t = f64::from(i) / f64::from(steps);
+                    let turn = t * loops.min(2000.0) * TAU;
+                    place(t * length, width * (0.5 - 0.48 * turn.cos()))
+                });
+                let edge = |across: f64| (vec![place(0.0, across), place(length, across)], false);
+                Drawn {
+                    lines: vec![(wave.collect(), false), edge(0.0), edge(*width)],
+                    ..Drawn::default()
+                }
             }
             Self::Text { at, text } => Drawn {
+                fills: vec![],
                 lines: vec![],
                 label: Some((*at, text.clone())),
             },
@@ -206,6 +290,7 @@ impl Draft {
                 // From whichever side is nearer.
                 let side = if to.x < at.x { -1.0 } else { 1.0 };
                 Drawn {
+                    fills: vec![],
                     lines: vec![(frame, false), (vec![corner(side, 0.0), *to], false)],
                     label: Some((*at, key.clone())),
                 }
@@ -228,6 +313,7 @@ impl Draft {
                 }
                 points.push(outline[0]);
                 Drawn {
+                    fills: vec![],
                     lines: vec![(points, false)],
                     label: None,
                 }
@@ -247,6 +333,7 @@ impl Draft {
                 ];
                 let arrow = arrow.map(|(x, y)| place(x, y)).to_vec();
                 Drawn {
+                    fills: vec![],
                     lines: vec![
                         (arrow, false),
                         (vec![place(0.0, 9.0), place(0.0, -3.0)], false),
@@ -270,6 +357,7 @@ impl Draft {
                 let middle =
                     Point2::new((ends[0].x + ends[1].x) / 2.0, (ends[0].y + ends[1].y) / 2.0);
                 Drawn {
+                    fills: vec![],
                     lines: vec![
                         (vec![*from, shift(from, beyond)], false),
                         (vec![*to, shift(to, beyond)], false),
@@ -306,6 +394,27 @@ impl Draft {
                 Err(Error::InvalidValue("that is no direction".into()))
             }
             Self::Text { text, .. } => crate::transaction::check_name(text),
+            Self::Item { turn, .. } if !turn.is_finite() => {
+                Err(Error::InvalidValue("that is no direction".into()))
+            }
+            Self::Insulation { from, to, width }
+                if !(width.is_finite() && width.abs() >= 5.0) || away(*from, *to) < 5.0 =>
+            {
+                Err(Error::InvalidValue(
+                    "insulation needs a length and a width".into(),
+                ))
+            }
+            Self::Row {
+                from, to, spacing, ..
+            } => {
+                let usable = spacing.is_none_or(|s| s.is_finite() && s >= MIN_SIZE);
+                match usable && away(*from, *to) >= MIN_SIZE {
+                    true => Ok(()),
+                    false => Err(Error::InvalidValue(
+                        "a row needs a length, and room for each in it".into(),
+                    )),
+                }
+            }
             Self::Length { from, to, .. } if away(*from, *to) < MIN_SIZE => Err(
                 Error::InvalidValue("there is no distance between those".into()),
             ),
@@ -330,6 +439,9 @@ impl Document {
                 | Draft::Length { .. }
                 | Draft::Keynote { .. }
                 | Draft::Cloud { .. }
+                | Draft::Item { .. }
+                | Draft::Row { .. }
+                | Draft::Insulation { .. }
         );
         if drafting.side.is_some() && !flat {
             return Err(Error::InvalidValue("that can only go on a plan".into()));
@@ -337,7 +449,75 @@ impl Document {
         for id in drafting.kind.needs() {
             self.instance(id)?;
         }
+        if let Some(kind) = drafting.kind.item()
+            && self.category(kind)? != Category::DetailItems
+        {
+            return Err(wrong_kind(kind, "type of detail item"));
+        }
         drafting.kind.check()
+    }
+
+    /// What something looks like if that depends on nothing in the model.
+    /// `paper` is how many millimetres each one on paper stands for.
+    pub fn drawn_plainly(&self, draft: &Draft, paper: f64) -> Option<Drawn> {
+        match *draft {
+            Draft::Item {
+                kind,
+                at,
+                turn,
+                mirrored,
+            } => self.item_drawn(kind, &[(at, turn, mirrored)]),
+            Draft::Row {
+                kind,
+                from,
+                to,
+                spacing,
+            } => {
+                let line = Line2::new(from, to);
+                let (dx, dy) = line.direction_at(0.0);
+                let step = match spacing {
+                    Some(step) => step,
+                    None => {
+                        let parts = self.prisms(kind, None, 0.0).ok()?;
+                        let xs = parts.iter().filter(|p| p.in_plan);
+                        let xs = xs.flat_map(|p| p.outline.iter().map(|q| q.x));
+                        let (a, b) =
+                            xs.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
+                        (b - a).max(MIN_SIZE)
+                    }
+                };
+                // The first starts where the line does, not half way over it.
+                let half = if spacing.is_none() { step / 2.0 } else { 0.0 };
+                let count = ((line.length() - half * 2.0) / step + 1e-6)
+                    .floor()
+                    .max(0.0);
+                let each = (0..=(count as u32).min(5000))
+                    .map(|i| (line.at(half + step * f64::from(i)), dy.atan2(dx), false));
+                self.item_drawn(kind, &each.collect::<Vec<_>>())
+            }
+            _ => draft.plainly(paper),
+        }
+    }
+
+    /// The parts of a detail item as seen from above, at each of some places.
+    fn item_drawn(&self, kind: ElementId, places: &[(Point2, f64, bool)]) -> Option<Drawn> {
+        let mut parts = self.prisms(kind, None, 0.0).ok()?;
+        parts.retain(|p| p.in_plan);
+        // What is higher covers what is lower.
+        parts.sort_by(|a, b| a.high.total_cmp(&b.high));
+        let mut drawn = Drawn::default();
+        for (at, turn, mirrored) in places {
+            let (sin, cos) = turn.sin_cos();
+            let place = |p: &Point2| {
+                let x = if *mirrored { -p.x } else { p.x };
+                Point2::new(at.x + x * cos - p.y * sin, at.y + x * sin + p.y * cos)
+            };
+            for part in &parts {
+                let outline: Loop = part.outline.iter().map(place).collect();
+                drawn.fills.push((outline, part.color));
+            }
+        }
+        Some(drawn)
     }
 
     /// How high the top of the highest floor is at a point, up to somewhat
@@ -365,7 +545,7 @@ impl Document {
         model: Option<&BuildingModel>,
     ) -> Option<Drawn> {
         let paper = f64::from(self.view_scale(view).unwrap_or(100));
-        if let Some(drawn) = draft.plainly(paper) {
+        if let Some(drawn) = self.drawn_plainly(draft, paper) {
             return Some(drawn);
         }
         Some(match draft {
@@ -408,6 +588,7 @@ impl Document {
                 let label = arc(corner, radius + paper * 7.0, (from + to) / 2.0, to)[0];
                 let text = format!("{:.1}°", (to - from).to_degrees());
                 Drawn {
+                    fills: vec![],
                     lines,
                     label: Some((label, text.replace(".0°", "°"))),
                 }
@@ -424,6 +605,7 @@ impl Document {
                     lines.push((vec![on, out.at(short)], false));
                 }
                 Drawn {
+                    fills: vec![],
                     lines,
                     label: Some((*at, format!("R {radius:.0}"))),
                 }
@@ -438,6 +620,7 @@ impl Document {
                 };
                 let text = height.map_or("?".into(), |z| format!("{:+.3}", z / 1000.0));
                 Drawn {
+                    fills: vec![],
                     lines: vec![line(1.0, 0.0), line(0.0, 1.0)],
                     label: Some((Point2::new(at.x, at.y + paper * 4.0), text)),
                 }
@@ -494,9 +677,11 @@ impl Document {
     /// Everything drawn on an upright view, with points across and up.
     pub fn drawn_on(&self, side: Side) -> Vec<(ElementId, Category, Drawn)> {
         let all = self.instances().filter_map(|(id, i)| match &i.shape {
-            Shape::Drafting(d) if d.side == Some(side) => {
-                Some((id, d.kind.category(), d.kind.plainly(SIDE_SCALE)?))
-            }
+            Shape::Drafting(d) if d.side == Some(side) => Some((
+                id,
+                d.kind.category(),
+                self.drawn_plainly(&d.kind, SIDE_SCALE)?,
+            )),
             _ => None,
         });
         all.collect()
@@ -512,8 +697,15 @@ impl Transaction<'_> {
             side: None,
             kind,
         };
+        self.add_drafting(category, drafting)
+    }
+
+    fn add_drafting(&mut self, category: Category, drafting: Drafting) -> Result<ElementId> {
         self.check_drafting(&drafting)?;
-        self.add_to(category, Shape::Drafting(drafting))
+        match drafting.kind.item() {
+            Some(kind) => Ok(self.add_new(kind, Shape::Drafting(drafting), Values::new())),
+            None => self.add_to(category, Shape::Drafting(drafting)),
+        }
     }
 
     /// Draws something on an elevation or a section.
@@ -524,7 +716,6 @@ impl Transaction<'_> {
             side: Some(side),
             kind,
         };
-        self.check_drafting(&drafting)?;
-        self.add_to(category, Shape::Drafting(drafting))
+        self.add_drafting(category, drafting)
     }
 }

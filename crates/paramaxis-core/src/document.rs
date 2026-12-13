@@ -1480,6 +1480,7 @@ impl Document {
             Category::Dimensions
             | Category::SpotElevations
             | Category::DetailLines
+            | Category::DetailItems
             | Category::FilledRegions => &[Comments],
             Category::Tags => &[Leader],
             Category::TextNotes => &[Contents],

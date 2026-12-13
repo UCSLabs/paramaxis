@@ -134,7 +134,7 @@ impl Transform {
         Line2::arc(self.apply(line.start), self.apply(line.end), bulge)
     }
 
-    fn is_mirrored(&self) -> bool {
+    pub(crate) fn is_mirrored(&self) -> bool {
         self.x.0 * self.y.1 - self.x.1 * self.y.0 < 0.0
     }
 }

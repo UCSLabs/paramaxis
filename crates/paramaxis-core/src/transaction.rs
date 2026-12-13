@@ -374,6 +374,9 @@ impl<'a> Transaction<'a> {
         }
         self.check_in_place_is_free(type_id)?;
         record.type_id = type_id;
+        if let Shape::Drafting(drafting) = &mut record.shape {
+            drafting.kind.set_item(type_id);
+        }
         if new_family != old_family {
             record.values.retain(|p, _| match p {
                 ParameterId::User(id) => !self
@@ -482,7 +485,12 @@ impl<'a> Transaction<'a> {
     }
 
     /// Adds an element to the phase and the option being worked in.
-    fn add_new(&mut self, type_id: ElementId, shape: Shape, values: Values) -> ElementId {
+    pub(crate) fn add_new(
+        &mut self,
+        type_id: ElementId,
+        shape: Shape,
+        values: Values,
+    ) -> ElementId {
         let phased = crate::phase::is_phased(&shape);
         let (created, option) = match phased {
             true => (self.working_phase(), self.active_option()),
@@ -823,6 +831,12 @@ impl<'a> Transaction<'a> {
         }
         if self.type_record(type_id)?.size.is_some() {
             return Err(wrong_kind(type_id, "type that stands by itself"));
+        }
+        if self.category(type_id)? == Category::DetailItems {
+            return Err(wrong_kind(
+                type_id,
+                "type for the model rather than a detail",
+            ));
         }
         self.check_in_place_is_free(type_id)?;
         Ok(self.add_new(

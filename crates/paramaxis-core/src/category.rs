@@ -117,6 +117,7 @@ categories! {
     SpotElevations, "Spot Elevations", Annotation, true, false, [];
     DetailLines, "Detail Lines", Annotation, true, false, [];
     FilledRegions, "Filled Regions", Annotation, true, false, [];
+    DetailItems, "Detail Items", Annotation, false, false, [];
     TextNotes, "Text Notes", Annotation, true, false, [];
     DoorTags, "Door Tags", Annotation, false, false, [];
     TitleBlocks, "Title Blocks", Annotation, false, false, ["Thin Lines", "Wide Lines"];

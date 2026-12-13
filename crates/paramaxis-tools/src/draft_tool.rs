@@ -30,6 +30,11 @@ pub enum DraftKind {
     Crop,
     /// A part of a plan to show larger, in a view of its own.
     Callout,
+    /// One detail item, such as a brick.
+    Item,
+    /// A row of them.
+    Row,
+    Insulation,
 }
 
 impl DraftKind {
@@ -47,6 +52,9 @@ impl DraftKind {
             Self::Roof => "Extruded roof",
             Self::Crop => "Crop view",
             Self::Callout => "Callout",
+            Self::Item => "Detail item",
+            Self::Row => "Row of items",
+            Self::Insulation => "Insulation",
         }
     }
 
@@ -59,7 +67,15 @@ impl DraftKind {
     pub fn is_flat(self) -> bool {
         matches!(
             self,
-            Self::Line | Self::Region | Self::Measure | Self::Keynote | Self::Cloud | Self::Roof
+            Self::Line
+                | Self::Region
+                | Self::Measure
+                | Self::Keynote
+                | Self::Cloud
+                | Self::Roof
+                | Self::Item
+                | Self::Row
+                | Self::Insulation
         )
     }
 }
@@ -126,6 +142,9 @@ pub struct DraftTool {
     pub dashed: bool,
     /// Whether roofs curve through every second point.
     pub curved: bool,
+    /// The type of detail item to draw, and which way up.
+    pub item: Option<ElementId>,
+    turn: f64,
     references: Vec<(Reference, Line2)>,
     wall: Option<ElementId>,
     points: Vec<Point2>,
@@ -145,6 +164,8 @@ impl DraftTool {
             kind,
             dashed: false,
             curved: false,
+            item: None,
+            turn: 0.0,
             references: vec![],
             wall: None,
             points: vec![],
@@ -172,6 +193,12 @@ impl DraftTool {
             (DraftKind::Keynote, ..) => "Type its key, then press Enter.",
             (DraftKind::North, _, 0) => "Click where the arrow goes.",
             (DraftKind::North, ..) => "Click towards the north.",
+            (DraftKind::Item, ..) => "Click where it goes. Space turns it.",
+            (DraftKind::Row, _, 0) => "Click where the row starts.",
+            (DraftKind::Row, ..) => "Click where it ends.",
+            (DraftKind::Insulation, _, 0) => "Click where the insulation starts.",
+            (DraftKind::Insulation, _, 1) => "Click where it ends.",
+            (DraftKind::Insulation, ..) => "Click how wide it is.",
             (DraftKind::Crop, _, 0) => "Click one corner of what the plan should show.",
             (DraftKind::Callout, _, 0) => "Click one corner of what to enlarge.",
             (DraftKind::Crop | DraftKind::Callout, ..) => "Click the opposite corner.",
@@ -188,6 +215,15 @@ impl DraftTool {
                 "Click the next corner, or press Enter to close it."
             }
         }
+    }
+
+    /// Turns what is being placed by a quarter. Returns whether there is such.
+    pub fn turn(&mut self) -> bool {
+        let turns = self.kind == DraftKind::Item;
+        if turns {
+            self.turn = (self.turn + std::f64::consts::FRAC_PI_2) % std::f64::consts::TAU;
+        }
+        turns
     }
 
     pub fn preview(&self) -> Option<&Drawn> {
@@ -284,6 +320,35 @@ impl DraftTool {
                     dashed: false,
                 }
             }
+            DraftKind::Item => Draft::Item {
+                kind: self.item?,
+                at,
+                turn: self.turn,
+                mirrored: false,
+            },
+            DraftKind::Row => match (self.item, self.points.first()) {
+                (Some(kind), Some(from)) if Line2::new(*from, at).length() >= 1.0 => Draft::Row {
+                    kind,
+                    from: *from,
+                    to: at,
+                    spacing: None,
+                },
+                _ => return None,
+            },
+            DraftKind::Insulation => match self.points[..] {
+                [from, to] => {
+                    let width = Line2::new(from, to).left_of(at);
+                    if width.abs() < 5.0 {
+                        return None;
+                    }
+                    Draft::Insulation { from, to, width }
+                }
+                [from] if Line2::new(from, at).length() >= 1.0 => Draft::Line {
+                    points: vec![from, at],
+                    dashed: false,
+                },
+                _ => return None,
+            },
             DraftKind::Crop | DraftKind::Callout => {
                 let from = *self.points.first()?;
                 Draft::Line {
@@ -377,6 +442,8 @@ impl DraftTool {
             | DraftKind::Cloud
             | DraftKind::Crop
             | DraftKind::Callout
+            | DraftKind::Row
+            | DraftKind::Insulation
             | DraftKind::North => {
                 if self.side.is_some() && !self.points.is_empty() {
                     return Err(started_elsewhere());
@@ -401,7 +468,9 @@ impl DraftTool {
         reach: f64,
     ) -> Result<Option<ElementId>> {
         let full = match self.kind {
-            DraftKind::Measure => self.points.len() == 2,
+            DraftKind::Item => true,
+            DraftKind::Row => self.points.len() == 1,
+            DraftKind::Measure | DraftKind::Insulation => self.points.len() == 2,
             DraftKind::North | DraftKind::Crop | DraftKind::Callout => self.points.len() == 1,
             // Now it needs typing.
             DraftKind::Keynote if self.points.len() == 2 => return Ok(None),
@@ -423,10 +492,10 @@ impl DraftTool {
     }
 
     /// The pointer has moved over an upright view, to a place across and up.
-    pub fn side_pointer(&mut self, side: Side, at: Point2) {
+    pub fn side_pointer(&mut self, doc: &Document, side: Side, at: Point2) {
         let here = self.points.is_empty() || self.side == Some(side);
         self.preview = match here && self.kind.is_flat() {
-            true => self.draft(at).and_then(|d| d.plainly(100.0)),
+            true => self.draft(at).and_then(|d| doc.drawn_plainly(&d, 100.0)),
             false => None,
         };
     }
@@ -453,7 +522,7 @@ impl DraftTool {
         // No plan has to do with it.
         let none = doc.views()[0].0;
         let made = self.add(doc, none, at, reach);
-        self.side_pointer(side, at);
+        self.side_pointer(doc, side, at);
         made
     }
 
@@ -555,6 +624,8 @@ impl DraftTool {
         *self = Self {
             dashed: self.dashed,
             curved: self.curved,
+            item: self.item,
+            turn: self.turn,
             ..Self::new(self.kind)
         };
         busy

@@ -189,6 +189,28 @@ fn everything() -> (Project, ElementId) {
                 t.create_draft(plan, draft)?;
             }
             t.create_note(plan, corner(0.0, 300.0), "A note")?;
+            let family = t.load_family_file(starter::DETAILS[0].file)?;
+            let kind = t.types_of(family)[0];
+            let item = Draft::Item {
+                kind,
+                at: corner(0.1 + 0.2, 0.0),
+                turn: 0.1,
+                mirrored: true,
+            };
+            t.create_draft(plan, item)?;
+            let row = Draft::Row {
+                kind,
+                from: corner(0.0, 0.0),
+                to: corner(900.0, 0.0),
+                spacing: Some(225.0),
+            };
+            t.create_draft(plan, row)?;
+            let quilt = Draft::Insulation {
+                from: corner(0.0, 0.0),
+                to: corner(900.0, 0.0),
+                width: -100.0,
+            };
+            t.create_draft(plan, quilt)?;
             t.create_callout(
                 plan,
                 "Enlarged",
@@ -808,12 +830,19 @@ fn files_saved_by_format_38_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_39_still_open() {
+    let doc = Document::from_file(include_str!("data/format-39.paramaxis")).unwrap();
+    assert_eq!(doc.hidden_on(None).len(), 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_39_still_open() {
-    assert_eq!(FORMAT_VERSION, 39);
-    let text = include_str!("data/format-39.paramaxis");
+fn files_saved_by_format_40_still_open() {
+    assert_eq!(FORMAT_VERSION, 40);
+    let text = include_str!("data/format-40.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

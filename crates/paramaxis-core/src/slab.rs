@@ -248,6 +248,11 @@ pub(crate) fn is_hole(loops: &[Loop], i: usize) -> bool {
         == 1
 }
 
+/// Whether a point is inside a closed outline.
+pub fn is_inside(points: &[Point2], p: Point2) -> bool {
+    contains(points, p)
+}
+
 pub(crate) fn contains(points: &[Point2], p: Point2) -> bool {
     let crossed = edges(points).filter(|e| {
         (e.start.y > p.y) != (e.end.y > p.y)

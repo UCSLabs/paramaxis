@@ -1,0 +1,126 @@
+{
+ "format": "paramaxis-family",
+ "version": 2,
+ "name": "Steel I Section",
+ "category": "DetailItems",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 165.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 303.0
+   }
+  },
+  {
+   "name": "Web",
+   "kind": "Length",
+   "default": {
+    "Length": 6.0
+   }
+  },
+  {
+   "name": "Flange",
+   "kind": "Length",
+   "default": {
+    "Length": 10.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Section",
+   "shape": {
+    "Extrusion": {
+     "corners": [
+      [
+       "-Width/2",
+       "0"
+      ],
+      [
+       "Width/2",
+       "0"
+      ],
+      [
+       "Width/2",
+       "Flange"
+      ],
+      [
+       "Web/2",
+       "Flange"
+      ],
+      [
+       "Web/2",
+       "Height - Flange"
+      ],
+      [
+       "Width/2",
+       "Height - Flange"
+      ],
+      [
+       "Width/2",
+       "Height"
+      ],
+      [
+       "-Width/2",
+       "Height"
+      ],
+      [
+       "-Width/2",
+       "Height - Flange"
+      ],
+      [
+       "-Web/2",
+       "Height - Flange"
+      ],
+      [
+       "-Web/2",
+       "Flange"
+      ],
+      [
+       "-Width/2",
+       "Flange"
+      ]
+     ],
+     "from": "0",
+     "to": "10"
+    }
+   },
+   "color": {
+    "r": 120,
+    "g": 125,
+    "b": 135
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "UB 305 x 165 x 40",
+   "values": {}
+  },
+  {
+   "name": "UC 203 x 203 x 46",
+   "values": {
+    "Width": {
+     "Length": 204.0
+    },
+    "Height": {
+     "Length": 203.0
+    },
+    "Web": {
+     "Length": 7.0
+    },
+    "Flange": {
+     "Length": 11.0
+    }
+   }
+  }
+ ]
+}

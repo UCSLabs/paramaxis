@@ -474,7 +474,9 @@ impl Plan {
             Mark::Dimension(d) => d.points.clone(),
             Mark::Tag { at, .. } | Mark::Note { at, .. } => vec![*at],
             Mark::Drawn(_, d) => {
+                let fills = d.fills.iter().flat_map(|(points, _)| points.clone());
                 let lines = d.lines.iter().flat_map(|(points, _)| points.clone());
+                let lines = lines.chain(fills);
                 lines.chain(d.label.iter().map(|(at, _)| *at)).collect()
             }
         });
@@ -694,6 +696,12 @@ pub enum Mark {
     Drawn(Category, Drawn),
 }
 
+/// Whether part of a detail item is there to hide what is under it, as white
+/// paper would, rather than to be seen.
+fn is_cover(fill: paramaxis_core::Color) -> bool {
+    [fill.r, fill.g, fill.b] == [255; 3]
+}
+
 /// The lines that show an opening: its edges, and what is in it.
 fn opening_lines(opening: &PlanOpening) -> Vec<Vec<Point2>> {
     let [near, far] = opening.ends;
@@ -795,6 +803,13 @@ impl Mark {
             }
             Self::Note { at, text } => d.text(paper(at), TEXT, text, color, Align::Left),
             Self::Drawn(_, drawn) => {
+                for (outline, fill) in &drawn.fills {
+                    let outline: Vec<_> = outline.iter().map(paper).collect();
+                    d.fill(vec![outline.clone()], rgb(*fill));
+                    if !is_cover(*fill) {
+                        d.outline(outline, THIN, color);
+                    }
+                }
                 for (points, dashed) in &drawn.lines {
                     let points: Vec<_> = points.iter().map(paper).collect();
                     match dashed {
@@ -852,7 +867,9 @@ impl Mark {
             Self::Drawn(_, d) => {
                 let lines = d.lines.iter().flat_map(|(points, _)| points.windows(2));
                 let mut lines = lines.map(|w| Line2::new(w[0], w[1]));
-                lines.any(|l| Line2::new(l.nearest(p), p).length() <= reach)
+                let mut fills = d.fills.iter();
+                fills.any(|(outline, _)| paramaxis_core::is_inside(outline, p))
+                    || lines.any(|l| Line2::new(l.nearest(p), p).length() <= reach)
                     || d.label.as_ref().is_some_and(|(at, text)| {
                         within(*at, -width(text) / 2.0, width(text) / 2.0)
                     })
@@ -893,6 +910,18 @@ impl Mark {
                 write(frame, text, screen(*at), 0.0, height, color, false);
             }
             Self::Drawn(_, d) => {
+                for (outline, fill) in &d.fills {
+                    let path = Path::new(|path| {
+                        path.move_to(screen(outline[0]));
+                        outline[1..].iter().for_each(|p| path.line_to(screen(*p)));
+                        path.close();
+                    });
+                    frame.fill(&path, rgb(*fill));
+                    // One that is picked has to show somehow.
+                    if !is_cover(*fill) || color != INK {
+                        frame.stroke(&path, stroke(color, 0.8));
+                    }
+                }
                 for (points, is_dashed) in &d.lines {
                     let path = Path::new(|path| {
                         path.move_to(screen(points[0]));

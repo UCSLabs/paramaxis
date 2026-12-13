@@ -1,0 +1,89 @@
+{
+ "format": "paramaxis-family",
+ "version": 2,
+ "name": "Steel Angle",
+ "category": "DetailItems",
+ "parameters": [
+  {
+   "name": "Width",
+   "kind": "Length",
+   "default": {
+    "Length": 100.0
+   }
+  },
+  {
+   "name": "Height",
+   "kind": "Length",
+   "default": {
+    "Length": 100.0
+   }
+  },
+  {
+   "name": "Thickness",
+   "kind": "Length",
+   "default": {
+    "Length": 10.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Angle",
+   "shape": {
+    "Extrusion": {
+     "corners": [
+      [
+       "0",
+       "0"
+      ],
+      [
+       "Width",
+       "0"
+      ],
+      [
+       "Width",
+       "Thickness"
+      ],
+      [
+       "Thickness",
+       "Thickness"
+      ],
+      [
+       "Thickness",
+       "Height"
+      ],
+      [
+       "0",
+       "Height"
+      ]
+     ],
+     "from": "0",
+     "to": "10"
+    }
+   },
+   "color": {
+    "r": 120,
+    "g": 125,
+    "b": 135
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "100 x 100 x 10 mm",
+   "values": {}
+  },
+  {
+   "name": "150 x 90 x 10 mm",
+   "values": {
+    "Height": {
+     "Length": 150.0
+    },
+    "Width": {
+     "Length": 90.0
+    }
+   }
+  }
+ ]
+}

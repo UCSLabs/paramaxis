@@ -33,8 +33,9 @@ use crate::{
 /// 30 drafting on elevations, 31 keynotes and revisions, 32 what
 /// upright views hide, 33 slanted walls and tapering masses, 34 winders on stairs, 35 extruded roofs, 36 linked
 /// drawings and hidden layers of them, 37 cropped views and callouts,
-/// 38 title blocks of one's own, and 39 blends, turned parts, strips and voids. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 39;
+/// 38 title blocks of one's own, 39 blends, turned parts, strips and voids, and 40
+/// detail items and insulation. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 40;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -393,7 +394,9 @@ impl Document {
                         }
                         Shape::Drafting(drafting) => {
                             self.check_drafting(drafting)?;
-                            self.category(i.type_id)? == drafting.kind.category()
+                            let kind = drafting.kind.item();
+                            kind.is_none_or(|k| k == i.type_id)
+                                && self.category(i.type_id)? == drafting.kind.category()
                         }
                         Shape::Import(import) => {
                             self.level(import.level)?;
