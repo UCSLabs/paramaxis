@@ -78,6 +78,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 67. A ribbon that folds away, fits narrow windows and can be customised (5, 8)
 68. The Project Browser filtered, grouped and sorted in named ways (12, 15.17)
 69. One layout for every dialog, sized to fit its contents and the window (15)
+70. Wall corners mitred, butted, squared off or left unjoined (9.14)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -94,8 +95,9 @@ Cloud features are excluded, as in the spec (21).
   cannot set the style of an elevation, section or 3D view. The browser cannot be sorted by
   parameters of the user's own, as views and sheets have none. Dialogs have no
   Help button, and most make their changes at once, without Cancel. Our names for commands are mostly the spec's own.
-- Wall joins are automatic. There is no way yet to choose butt or square ends,
-  or to stop two walls joining, and walls that cross mid-length simply overlap.
+- Walls that cross mid-length simply overlap. Where walls of different heights
+  meet, the taller always makes the corner. Plans always draw joined walls
+  clean, and cannot be told not to.
 - Doors and windows come in seven built-in designs, with a fixed frame. Plain
   openings are drawn in plans only, and do not highlight in 3D. Their sizes are
   editable, and parts made in the family editor replace the built-in look.

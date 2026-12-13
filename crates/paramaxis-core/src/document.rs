@@ -1126,6 +1126,10 @@ impl Document {
     }
 
     /// The roof that a wall's top follows.
+    pub fn wall_joins(&self, wall: ElementId) -> Result<[crate::WallJoin; 2]> {
+        Ok(self.wall(wall)?.joins)
+    }
+
     pub fn attached_to(&self, wall: ElementId) -> Result<Option<ElementId>> {
         Ok(self.wall(wall)?.attached)
     }

@@ -6,7 +6,7 @@ use iced::widget::{button, checkbox, container, row, text, text_input};
 use iced::{Center, Element};
 use paramaxis_core::{Document, ElementId, Enclosure, Point2, Result};
 use paramaxis_tools::{
-    Clicked, ComponentTool, DimensionTool, DraftTool, HoleTool, LevelTool, LineTool,
+    Clicked, ComponentTool, DimensionTool, DraftTool, HoleTool, JoinTool, LevelTool, LineTool,
     ModifySettings, ModifyTool, NoteTool, Op, OpeningTool, Outcome, PlanWall, Pointer, RailingTool,
     RunTool, SiteTool, Sketch, SnapOverride, StairTool, StructureTool, WallTool,
 };
@@ -42,6 +42,8 @@ pub enum Tool {
     Run(RunTool),
     /// Ground, property lines and ways to walk.
     Site(SiteTool),
+    /// How walls meet at a corner.
+    Join(JoinTool),
     /// Places copies of a group, each with one click.
     Group(ElementId),
 }
@@ -110,6 +112,7 @@ impl Tool {
             Self::Structure(t) => t.prompt(),
             Self::Run(t) => t.prompt(),
             Self::Site(t) => t.prompt(),
+            Self::Join(t) => t.prompt(),
         }
     }
 
@@ -146,6 +149,7 @@ impl Tool {
             Self::Structure(t) => t.pointer(doc, level, walls, pointer),
             Self::Run(t) => t.pointer(doc, level, walls, pointer),
             Self::Site(t) => t.pointer(doc, level, walls, pointer),
+            Self::Join(t) => t.pointer(doc, walls, pointer),
             // Handled by the app, which has the regions and what can be tagged.
             Self::Level(_) | Self::Room(_) | Self::Tag(_) | Self::Note(_) | Self::Group(_) => {}
         }
@@ -178,6 +182,10 @@ impl Tool {
             Self::Structure(t) => Done::Marked(t.click(doc, level, walls, pointer)),
             Self::Run(t) => Done::Marked(t.click(doc, level, walls, pointer)),
             Self::Site(t) => Done::Marked(t.click(doc, level, walls, pointer)),
+            Self::Join(t) => {
+                t.click(doc, walls, pointer);
+                Done::Marked(Ok(None))
+            }
             Self::Group(kind) => {
                 let placed =
                     doc.transact("Place Group", |t| t.place_group(*kind, level, pointer.at));
@@ -219,6 +227,7 @@ impl Tool {
             | Self::Tag(_)
             | Self::Component(_)
             | Self::Group(_)
+            | Self::Join(_)
             | Self::Structure(_)
             | Self::Run(_) => Done::Marked(Ok(None)),
             Self::Dimension(t) => Done::Marked(t.place(doc, view)),
@@ -248,6 +257,7 @@ impl Tool {
             | Self::Run(_)
             | Self::Stair(_)
             | Self::Site(_)
+            | Self::Join(_)
             | Self::Railing(_) => false,
             Self::Hole(t, level) => {
                 let used = t.type_char(c);
@@ -276,6 +286,7 @@ impl Tool {
             | Self::Run(_)
             | Self::Stair(_)
             | Self::Site(_)
+            | Self::Join(_)
             | Self::Railing(_) => {}
             Self::Hole(t, level) => {
                 t.backspace();
@@ -306,6 +317,7 @@ impl Tool {
             Self::Structure(t) => t.escape(),
             Self::Run(t) => t.escape(),
             Self::Site(t) => t.escape(),
+            Self::Join(t) => t.escape(),
             Self::Tag(_) | Self::Component(_) | Self::Group(_) => false,
             Self::Hole(t, _) => t.escape(),
             Self::Room(_) => false,
@@ -327,6 +339,8 @@ impl Tool {
             Self::Structure(t) => drop(t.escape()),
             Self::Run(t) => drop(t.escape()),
             Self::Site(t) => drop(t.escape()),
+            // It looks again whether the walls still meet there.
+            Self::Join(_) => {}
             Self::Tag(_) | Self::Component(_) | Self::Group(_) => {}
             Self::Hole(t, _) => drop(t.escape()),
             Self::Room(_) => {}
@@ -353,6 +367,7 @@ impl Tool {
             | Self::Dimension(_)
             | Self::Tag(_)
             | Self::Group(_)
+            | Self::Join(_)
             | Self::Note(_) => {}
         }
     }

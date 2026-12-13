@@ -117,8 +117,8 @@ pub use view::{
     DetailLevel, FilterUse, Graphics, Look, ViewFilter, ViewSettings, ViewTemplate, VisualStyle,
 };
 pub use wall::{
-    Layer, LayerFunction, LocationLine, TopConstraint, WallExtent, WallGeometry, WallPlacement,
-    WallStructure,
+    Layer, LayerFunction, LocationLine, TopConstraint, WallExtent, WallGeometry, WallJoin,
+    WallPlacement, WallStructure,
 };
 
 /// User-facing product name. Use this rather than repeating the literal.

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::sync::Arc;
 
+use crate::WallJoin;
 use crate::document::{Change, Step, not_applicable, wrong_kind};
 use crate::formula::{Formula, Symbol, is_referable};
 use crate::model::{
@@ -1059,6 +1060,10 @@ impl<'a> Transaction<'a> {
             room_bounding: p.room_bounding,
             structural: p.structural,
             attached: None,
+            joins: match p.joins {
+                true => [WallJoin::Miter; 2],
+                false => [WallJoin::Free; 2],
+            },
         };
         wall.line = wall.towards_exterior(p.line, p.offset);
         Ok(self.add_new(p.wall_type, Shape::Wall(wall), Values::new()))
@@ -1109,6 +1114,14 @@ impl<'a> Transaction<'a> {
     /// Swaps a wall's exterior and interior sides about its location line.
     pub fn flip_wall(&mut self, wall: ElementId) -> Result<()> {
         self.update_wall(wall, |w| w.flipped = !w.flipped)
+    }
+
+    /// Chooses how the start (0) or the end (1) of a wall joins others.
+    pub fn set_wall_join(&mut self, wall: ElementId, end: usize, join: WallJoin) -> Result<()> {
+        if end > 1 {
+            return Err(Error::InvalidValue("a wall has two ends".into()));
+        }
+        self.update_wall(wall, |w| w.joins[end] = join)
     }
 
     /// Sets what the top of a wall or shaft follows.

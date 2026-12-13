@@ -44,6 +44,7 @@ pub enum Message {
     Shape(Shape),
     Sides(u32),
     Chain(bool),
+    Joins(bool),
     Direction(Direction),
     ToLevel(Option<ElementId>),
     Type(ElementId),
@@ -63,6 +64,7 @@ pub fn update(settings: &mut WallSettings, texts: &mut Texts, message: Message) 
         Message::Shape(shape) => settings.shape = shape,
         Message::Sides(sides) => settings.sides = sides,
         Message::Chain(chain) => settings.chain = chain,
+        Message::Joins(on) => settings.joins = on,
         Message::Direction(direction) => settings.direction = direction,
         Message::ToLevel(level) => settings.to_level = level,
         Message::Type(id) => settings.wall_type = id,
@@ -231,6 +233,11 @@ pub fn strip<'a>(
             .size(14)
             .text_size(TEXT_SIZE)
             .on_toggle(Message::Chain),
+        checkbox(settings.joins)
+            .label("Join ends")
+            .size(14)
+            .text_size(TEXT_SIZE)
+            .on_toggle(Message::Joins),
         label("Offset"),
         container(setting(settings, texts, Field::Offset)).width(80),
         pick_list(directions, Some(direction(settings.direction)), |name| {

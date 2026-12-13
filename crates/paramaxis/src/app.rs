@@ -16,15 +16,15 @@ use iced::{
 use paramaxis_core::{
     BuildingModel, BuiltIn, Category, ConnectionKind, Document, ElementId, Enclosure, FilterUse,
     Graphics, LocationLine, Moment, Parameter, ParameterGroup, ParameterId, Result, RunKind,
-    StructuralType, TopConstraint, Transaction, Value, ViewFilter, ViewKind, VisualStyle,
+    StructuralType, TopConstraint, Transaction, Value, ViewFilter, ViewKind, VisualStyle, WallJoin,
 };
 use paramaxis_tools::{
     Clicked, ComponentSettings, ComponentTool, DimensionTool, DraftKind, DraftTool, Facing,
-    HoleSettings, HoleTool, LevelTool, LineKind, LineTool, ModifySettings, ModifyTool, NoteTool,
-    Op, OpeningSettings, OpeningTool, Outcome, Pointer, Prefer, RailingTool, RunSettings, RunTool,
-    SiteKind, SiteTool, Sketch, SketchSettings, SnapKind, SnapOverride, StairSettings, StairTool,
-    StructureKind, StructureSettings, StructureTool, WallSettings, WallTool, elements_in,
-    planes_facing,
+    HoleSettings, HoleTool, JoinTool, LevelTool, LineKind, LineTool, ModifySettings, ModifyTool,
+    NoteTool, Op, OpeningSettings, OpeningTool, Outcome, Pointer, Prefer, RailingTool, RunSettings,
+    RunTool, SiteKind, SiteTool, Sketch, SketchSettings, SnapKind, SnapOverride, StairSettings,
+    StairTool, StructureKind, StructureSettings, StructureTool, WallSettings, WallTool,
+    elements_in, planes_facing,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -121,6 +121,10 @@ pub enum Message {
     /// Whether dimensions measure to the faces or the middles of walls.
     Prefer(Prefer),
     TagLeader(bool),
+    /// Joins the picked corner in another way.
+    Join(WallJoin),
+    /// Makes the next wall round do it, or the one before.
+    JoinTurn(bool),
     /// Whether detail lines are dashed.
     Dashed(bool),
     /// Whether an extruded roof is drawn in curves.
@@ -242,6 +246,8 @@ pub enum Command {
     Support(Support),
     Dimension,
     Tag,
+    /// Chooses how walls meet.
+    WallJoins,
     /// Tags every door and window on the plan in front.
     TagAll,
     Note,
@@ -913,6 +919,18 @@ impl App {
             Message::Dashed(on) => {
                 if let Some(Tool::Draft(tool, _)) = &mut self.tool {
                     tool.dashed = on;
+                }
+            }
+            Message::Join(join) => {
+                if let Some(Tool::Join(tool)) = &self.tool {
+                    let done = tool.set(&mut self.doc, join);
+                    self.joined(done);
+                }
+            }
+            Message::JoinTurn(forwards) => {
+                if let Some(Tool::Join(tool)) = &self.tool {
+                    let done = tool.turn(&mut self.doc, forwards);
+                    self.joined(done);
                 }
             }
             Message::TagLeader(on) => {
@@ -1832,6 +1850,11 @@ impl App {
         Task::none()
     }
 
+    fn joined(&mut self, done: Result<()>) {
+        self.notice = done.err().map(|e| e.to_string());
+        self.model_changed();
+    }
+
     /// Brings the active tool's snap and preview up to date.
     fn refresh_tool(&mut self) {
         if let Some(tool) = self.tool.as_mut().filter(|_| !self.choosing)
@@ -2190,6 +2213,12 @@ impl App {
                 self.tool = Some(Tool::Dimension(DimensionTool::new(self.prefer)));
                 self.expect_plan();
             }
+            Command::WallJoins => {
+                self.run(Command::Select);
+                self.select(None);
+                self.tool = Some(Tool::Join(JoinTool::default()));
+                self.expect_plan();
+            }
             Command::Tag => {
                 self.run(Command::Select);
                 self.select(None);
@@ -2294,6 +2323,7 @@ impl App {
                         | Tool::Room(_)
                         | Tool::Dimension(_)
                         | Tool::Tag(_)
+                        | Tool::Join(_)
                         | Tool::Note(_)
                         | Tool::Draft(..)
                         | Tool::Site(_)
@@ -4733,6 +4763,12 @@ impl App {
                     op(Op::Fillet),
                     op(Op::Array),
                     op(Op::Scale),
+                    B::new(
+                        i::JOINS,
+                        "Wall joins",
+                        Some(Message::Run(Command::WallJoins)),
+                    )
+                    .active(matches!(self.tool, Some(Tool::Join(_)))),
                 ],
             ),
             P::new(
@@ -4830,6 +4866,7 @@ impl App {
             Tool::Hole(..) => "Place Opening".into(),
             Tool::Dimension(_) => "Place Dimension".into(),
             Tool::Tag(_) => "Place Tag".into(),
+            Tool::Join(_) => "Wall Joins".into(),
             Tool::Note(_) => "Place Text".into(),
             Tool::Draft(t, _) => t.kind.name().into(),
             Tool::Component(_) => "Place Component".into(),
@@ -5018,6 +5055,36 @@ impl App {
                 DraftKind::Line => Some(check("Dashed", draft.dashed, Message::Dashed).into()),
                 _ => None,
             },
+            Some(Tool::Join(tool)) => tool.picked(&self.doc).map(|corner| {
+                let (join, _) = corner.join(&self.doc);
+                let alone = corner.ends.len() < 2;
+                // Butting and squaring off are between walls that share a corner.
+                let all = WallJoin::ALL.into_iter();
+                let all = all.filter(|j| !alone || matches!(j, WallJoin::Miter | WallJoin::Free));
+                let choices = all.map(|one| {
+                    let name = match one {
+                        WallJoin::Miter if alone => "Joined",
+                        _ => one.name(),
+                    };
+                    button(text(name).size(12))
+                        .padding([4, 10])
+                        .style(ribbon::flat(one == join))
+                        .on_press(Message::Join(one))
+                        .into()
+                });
+                let turn = |label, forwards| {
+                    let press = (!alone && join != WallJoin::Miter).then_some(forwards);
+                    crate::dialog::action(label, press.map(Message::JoinTurn))
+                };
+                row![
+                    row(choices).spacing(2),
+                    turn("Previous", false),
+                    turn("Next", true),
+                ]
+                .spacing(8)
+                .align_y(Center)
+                .into()
+            }),
             Some(Tool::Tag(tag)) => Some(check("Leader", tag.leader, Message::TagLeader).into()),
             _ => None,
         };
@@ -7424,6 +7491,50 @@ mod tests {
         let middle = SIZE.width / 2.0;
         ui.click(Point::new(middle + 360.0 - 16.0 - 14.0, title.y));
         assert!(ui.0.manage.is_none());
+    }
+
+    #[test]
+    fn corners_are_joined_as_chosen() {
+        let (mut ui, corners) = room();
+        let walls: Vec<_> = ui.0.model.walls().keys().copied().collect();
+        let joins = |ui: &Ui| -> Vec<_> {
+            let all = walls.iter().flat_map(|w| ui.0.doc.wall_joins(*w).unwrap());
+            all.filter(|j| *j != WallJoin::Miter).collect()
+        };
+        let drawn = ui.0.model.walls().clone();
+        ui.0.run(Command::WallJoins);
+        ui.click(corners[0]);
+        ui.choose("Butted");
+        assert_eq!(joins(&ui), [WallJoin::Butt]);
+        let first = ui.0.model.walls().clone();
+        assert_ne!(first, drawn);
+        ui.choose("Next");
+        assert_eq!(joins(&ui), [WallJoin::Butt]);
+        assert_ne!(*ui.0.model.walls(), first, "the other wall does it");
+        ui.choose("Next");
+        assert_eq!(*ui.0.model.walls(), first);
+        ui.choose("Not joined");
+        assert_eq!(joins(&ui), [WallJoin::Free]);
+        ui.choose("Mitred");
+        assert_eq!(*ui.0.model.walls(), drawn);
+        // Undo steps back through them, and the corner stays picked.
+        let _ = ui.0.update(Message::History(history::Message::Undo(1)));
+        assert_eq!(joins(&ui), [WallJoin::Free]);
+        ui.choose("Squared off");
+        ui.named(key::Named::Escape);
+        assert!(matches!(&ui.0.tool, Some(Tool::Join(t)) if t.picked(&ui.0.doc).is_none()));
+        ui.named(key::Named::Escape);
+        assert!(ui.0.tool.is_none());
+        assert_eq!(joins(&ui), [WallJoin::Square]);
+
+        // New walls may be kept from joining too.
+        ui.0.run(Command::Wall);
+        ui.choose("Join ends");
+        ui.click(corners[0]);
+        ui.click(Point::new(corners[0].x - 60.0, corners[0].y - 60.0));
+        let last = *ui.0.model.walls().keys().last().unwrap();
+        assert!(!walls.contains(&last));
+        assert_eq!(ui.0.doc.wall_joins(last).unwrap(), [WallJoin::Free; 2]);
     }
 
     #[test]

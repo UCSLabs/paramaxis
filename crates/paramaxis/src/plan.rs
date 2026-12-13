@@ -1601,6 +1601,22 @@ impl canvas::Program<Message> for Canvas<'_> {
             Some(Tool::Sketch(sketch)) => draw_sketch(&mut overlay, sketch, view),
             Some(Tool::Line(tool)) => draw_line_tool(&mut overlay, tool, view),
             Some(Tool::Level(_)) => {}
+            Some(Tool::Join(tool)) => {
+                let picked = tool.picked(self.doc).map(|c| (c, 2.5));
+                let under = tool.under().map(|c| (c.clone(), 1.5));
+                for (corner, width) in under.into_iter().chain(picked) {
+                    let widths = corner.ends.iter();
+                    let widths = widths.filter_map(|(id, _)| self.doc.wall_geometry(*id).ok());
+                    let half = widths.map(|g| g.width).fold(0.0, f64::max) * 0.8;
+                    let Point2 { x, y } = corner.at;
+                    let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                        .map(|(i, j)| Point2::new(x + i * half, y + j * half));
+                    for i in 0..4 {
+                        let side = Line2::new(square[i], square[(i + 1) % 4]);
+                        overlay.stroke(&path_of(side, view, size), stroke(ACCENT, width));
+                    }
+                }
+            }
             Some(Tool::Group(kind)) => {
                 let pointer = cursor.position_in(bounds).map(|p| view.to_model(p, size));
                 let copy = self.doc.copies_of(*kind).first().copied();

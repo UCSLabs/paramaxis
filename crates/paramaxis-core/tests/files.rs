@@ -28,6 +28,8 @@ fn everything() -> (Project, ElementId) {
             let skin = t.add_project_parameter(shared, &[Category::Walls])?;
             t.set_parameter(wall, skin, Value::Material(Some(brick)))?;
             t.set_parameter(wall, BuiltIn::Mark, Value::Text("W1 – ü".into()))?;
+            t.set_wall_join(wall, 0, WallJoin::Square)?;
+            t.set_wall_join(wall, 1, WallJoin::Free)?;
 
             let desk = t.load_family("Desk", Category::Furniture)?;
             let add = |t: &mut Transaction<'_>, name| {
@@ -910,12 +912,21 @@ fn files_saved_by_format_45_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_46_still_open() {
+    let doc = Document::from_file(include_str!("data/format-46.paramaxis")).unwrap();
+    assert!(
+        doc.wall_joins(doc.wall_shapes().into_keys().next().unwrap()) == Ok([WallJoin::Miter; 2])
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_46_still_open() {
-    assert_eq!(FORMAT_VERSION, 46);
-    let text = include_str!("data/format-46.paramaxis");
+fn files_saved_by_format_47_still_open() {
+    assert_eq!(FORMAT_VERSION, 47);
+    let text = include_str!("data/format-47.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

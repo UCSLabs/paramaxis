@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::WallJoin;
 use crate::document::wrong_kind;
 use crate::model::{Dimension, Instance, Note, Record, Shape, Tag};
 use crate::transaction::{Transaction, check_points};
@@ -624,6 +625,9 @@ impl Transaction<'_> {
                 o.along -= cut;
             })?;
         }
+        // The new ends meet in the usual way. Only the old ones keep theirs.
+        self.set_wall_join(rest, 0, WallJoin::Miter)?;
+        self.set_wall_join(wall, 1, WallJoin::Miter)?;
         self.set_wall_line(wall, line.with_end(1, at))?;
         Ok(rest)
     }

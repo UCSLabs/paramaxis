@@ -253,6 +253,8 @@ pub struct WallPlacement {
     pub flipped: bool,
     pub room_bounding: bool,
     pub structural: bool,
+    /// Whether its ends join the walls that they meet.
+    pub joins: bool,
 }
 
 impl WallPlacement {
@@ -270,7 +272,44 @@ impl WallPlacement {
             flipped: false,
             room_bounding: true,
             structural: false,
+            joins: true,
         }
+    }
+}
+
+/// What one end of a wall does where it meets other walls.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WallJoin {
+    /// Shares the corner evenly with the others.
+    #[default]
+    Miter,
+    /// Runs on to the far face of the others, which stop at its side.
+    Butt,
+    /// The same, but cut square to itself.
+    Square,
+    /// Ends where it was drawn. Nothing joins to it.
+    Free,
+}
+
+impl WallJoin {
+    pub const ALL: [Self; 4] = [Self::Miter, Self::Butt, Self::Square, Self::Free];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Miter => "Mitred",
+            Self::Butt => "Butted",
+            Self::Square => "Squared off",
+            Self::Free => "Not joined",
+        }
+    }
+
+    /// Whether it makes the corner by itself.
+    pub(crate) fn leads(self) -> bool {
+        matches!(self, Self::Butt | Self::Square)
+    }
+
+    fn all_usual(joins: &[Self; 2]) -> bool {
+        *joins == [Self::Miter; 2]
     }
 }
 
@@ -292,6 +331,9 @@ pub(crate) struct Wall {
     /// How far it leans from upright, in radians, towards its exterior.
     #[serde(default, skip_serializing_if = "is_upright")]
     pub slant: f64,
+    /// How its start and its end join others.
+    #[serde(default, skip_serializing_if = "WallJoin::all_usual")]
+    pub joins: [WallJoin; 2],
 }
 
 fn is_upright(slant: &f64) -> bool {

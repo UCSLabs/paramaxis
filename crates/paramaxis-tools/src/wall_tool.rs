@@ -41,6 +41,8 @@ pub struct WallSettings {
     pub location_line: LocationLine,
     pub room_bounding: bool,
     pub structural: bool,
+    /// Whether the ends join the walls that they meet.
+    pub joins: bool,
 }
 
 impl WallSettings {
@@ -59,6 +61,7 @@ impl WallSettings {
             location_line: LocationLine::default(),
             room_bounding: true,
             structural: false,
+            joins: true,
         }
     }
 
@@ -76,6 +79,7 @@ impl WallSettings {
             flipped,
             room_bounding: self.room_bounding,
             structural: self.structural,
+            joins: self.joins,
             ..WallPlacement::new(self.wall_type, level, line, extent)
         }
     }

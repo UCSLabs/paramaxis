@@ -4,10 +4,12 @@
 //! - An end that stops inside another wall is cut back to that wall's near face.
 //! - Where a low wall meets the end of a taller one, the low wall stops at its
 //!   face and the tall one runs past to make the corner.
+//! - A wall may also be told to make a corner by itself, or not to join.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
+use crate::WallJoin;
 use crate::wall::WallGeometry;
 use crate::{
     Category, ComponentShape, CurtainGrid, Design, Document, ElementId, Enclosure, Line2, Loop,
@@ -626,6 +628,7 @@ struct Candidate {
     /// Whether rooms stop at it.
     bounding: bool,
     curtain: Option<CurtainGrid>,
+    joins: [WallJoin; 2],
     /// The tangent of its slant.
     slant: f64,
     /// Whether it is taken down, or only put up, in the phase being shown.
@@ -652,6 +655,9 @@ impl Candidate {
         let line = self.g.location_line;
         let at = if i == 0 { line.start } else { line.end };
         // Nearly every wall is upright, and so is all that it meets.
+        if self.joins[i] == WallJoin::Free {
+            return self.leaning();
+        }
         let others = near(at);
         if self.slant == 0.0 && others.iter().all(|o| o.slant == 0.0) {
             return (0.0, 0.0);
@@ -661,7 +667,9 @@ impl Candidate {
             .filter(|o| o.id != self.id && !o.g.location_line.is_arc());
         let meets = |o: &&Candidate| {
             let ends = [o.g.location_line.start, o.g.location_line.end];
-            ends.iter().any(|e| distance(*e, at) <= TOLERANCE) || o.holds(at)
+            let ends = ends.iter().zip(o.joins);
+            let mut joining = ends.filter(|(_, join)| *join != WallJoin::Free);
+            joining.any(|(e, _)| distance(*e, at) <= TOLERANCE) || o.holds(at)
         };
         let mut met: Vec<_> = others.filter(meets).collect();
         match (met.pop(), met.is_empty()) {
@@ -759,6 +767,9 @@ fn cut(end: &End, line: Ray) -> Option<Vec<Point2>> {
 
 /// New corners for one end, left side first, or `None` to leave it square.
 fn join(wall: &Candidate, i: usize, near: &[&Candidate]) -> Option<Vec<Point2>> {
+    if wall.joins[i] == WallJoin::Free {
+        return None;
+    }
     let end = wall.end(i);
     let others = || near.iter().copied().filter(|o| o.id != wall.id);
 
@@ -771,17 +782,17 @@ fn join(wall: &Candidate, i: usize, near: &[&Candidate]) -> Option<Vec<Point2>> 
         return cut(&end, host.face(end.away, true, end.at));
     }
 
-    let mates: Vec<(&Candidate, End)> = others()
-        .flat_map(|o| [(o, o.end(0)), (o, o.end(1))])
-        .filter(|(_, e)| distance(e.at, end.at) <= TOLERANCE)
+    let mates: Vec<(&Candidate, End, WallJoin)> = others()
+        .flat_map(|o| [0, 1].map(|i| (o, o.end(i), o.joins[i])))
+        .filter(|(_, e, join)| *join != WallJoin::Free && distance(e.at, end.at) <= TOLERANCE)
         .collect();
-    let same_height: Vec<&End> = mates
+    let equals: Vec<_> = mates
         .iter()
-        .filter(|(o, _)| o.contains_height_of(wall) && wall.contains_height_of(o))
-        .map(|(_, e)| e)
+        .filter(|(o, ..)| o.contains_height_of(wall) && wall.contains_height_of(o))
         .collect();
+    let same_height: Vec<&End> = equals.iter().map(|(_, e, _)| e).collect();
     if same_height.is_empty() {
-        let [(mate, _)] = mates[..] else {
+        let [(mate, ..)] = mates[..] else {
             return None;
         };
         return if mate.contains_height_of(wall) {
@@ -804,6 +815,37 @@ fn join(wall: &Candidate, i: usize, near: &[&Candidate]) -> Option<Vec<Point2>> 
     let sharp = MIN_ANGLE.to_radians();
     if turn(next) < sharp || turn(previous) > std::f64::consts::TAU - sharp {
         return None;
+    }
+    // One that makes the corner by itself. There is only meant to be one.
+    let own = (wall, &end, wall.joins[i]);
+    let all = equals.iter().map(|(o, e, join)| (*o, e, *join));
+    let leads = all.chain([own]).filter(|(.., join)| join.leads());
+    if let Some((leader, led, join)) = leads.min_by_key(|(o, ..)| o.id) {
+        let square = |p: Point2| vec![end.left.nearest(p), end.right.nearest(p)];
+        let in_line = |e: &End| !is_steep(led.away, e.away);
+        if leader.id != wall.id {
+            return match in_line(&end) {
+                true => Some(square(end.at)),
+                false => cut(&end, leader.face(end.away, true, end.at)),
+            };
+        }
+        // Another that goes straight on leaves no room to run past.
+        if same_height.iter().any(|e| in_line(e)) {
+            return Some(square(end.at));
+        }
+        let beyond = |p: &Point2| dot(sub(end.at, *p), end.away);
+        let reach = |ends: &Vec<Point2>| ends.iter().map(beyond).fold(f64::MIN, f64::max);
+        let cuts = equals.iter();
+        let cuts = cuts.filter_map(|(o, ..)| cut(&end, o.face(end.away, false, end.at)));
+        let furthest = cuts.max_by(|a, b| reach(a).total_cmp(&reach(b)))?;
+        return Some(match join {
+            WallJoin::Square => {
+                let by = reach(&furthest);
+                let (x, y) = end.away;
+                square(Point2::new(end.at.x - x * by, end.at.y - y * by))
+            }
+            _ => furthest,
+        });
     }
     // Where neighbouring faces meet, or square if they are parallel or nearly so.
     let corner = |own: Ray, theirs: Ray, other: &End| {
@@ -1285,7 +1327,7 @@ impl BuildingModel {
             let old = self.walls.get(&id);
             let state = |w: &Candidate| {
                 (
-                    (w.g, w.slant),
+                    (w.g, w.slant, w.joins),
                     w.attached,
                     w.bounding,
                     w.curtain,
@@ -1660,6 +1702,7 @@ impl Document {
             g,
             attached,
             bounding,
+            joins: wall.joins,
             curtain: self.curtain_grid(self.type_of(id).ok()?),
             slant: wall.slant.tan(),
             leaving: false,
@@ -1680,6 +1723,7 @@ impl Document {
             g: self.wall_geometry(wall)?,
             attached: self.attached_to(wall)?,
             bounding: self.wall(wall)?.room_bounding,
+            joins: self.wall(wall)?.joins,
             curtain: self.curtain_grid(self.type_of(wall)?),
             slant: self.wall(wall)?.slant.tan(),
             leaving: false,

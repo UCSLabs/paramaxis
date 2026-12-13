@@ -318,3 +318,133 @@ fn a_wall_model_keeps_up_with_every_kind_of_change() {
     p.doc.redo(3);
     check(&mut model, &mut p.doc, "redo", 99);
 }
+
+/// Sets how one end of a wall joins.
+fn set(p: &mut Project, wall: ElementId, end: usize, join: WallJoin) {
+    let done = p.doc.transact("Join", |t| t.set_wall_join(wall, end, join));
+    done.unwrap();
+}
+
+#[test]
+fn one_wall_can_make_a_corner_by_itself() {
+    let mut p = project();
+    let lines = [(0.0, 0.0, 5000.0, 0.0), (5000.0, 0.0, 5000.0, 3000.0)];
+    let w = walls(&mut p, &lines);
+    let mitred = total_area(&p);
+    for join in [WallJoin::Butt, WallJoin::Square] {
+        set(&mut p, w[0], 1, join);
+        let long = [
+            (0.0, 100.0),
+            (5100.0, 100.0),
+            (5100.0, -100.0),
+            (0.0, -100.0),
+        ];
+        assert_eq!(outline(&p, w[0]), long);
+        let short = [
+            (4900.0, 100.0),
+            (4900.0, 3000.0),
+            (5100.0, 3000.0),
+            (5100.0, 100.0),
+        ];
+        assert_eq!(outline(&p, w[1]), short);
+        assert!((total_area(&p) - mitred).abs() < 1.0);
+    }
+    // The other one may do it instead.
+    set(&mut p, w[0], 1, WallJoin::Miter);
+    set(&mut p, w[1], 0, WallJoin::Butt);
+    assert_eq!(outline(&p, w[0])[1], (4900.0, 100.0));
+    assert_eq!(outline(&p, w[0])[2], (4900.0, -100.0));
+    assert_eq!(outline(&p, w[1])[0], (4900.0, -100.0));
+    p.doc.undo(4);
+    assert_eq!(outline(&p, w[0])[1], (4900.0, 100.0));
+}
+
+#[test]
+fn slanting_corners_are_butted_along_the_other_wall_or_squared() {
+    let mut p = project();
+    let lines = [(0.0, 0.0, 5000.0, 0.0), (5000.0, 0.0, 7000.0, 2000.0)];
+    let w = walls(&mut p, &lines);
+    let mitred = total_area(&p);
+    set(&mut p, w[0], 1, WallJoin::Butt);
+    // No gap and no overlap, so they cover as much as when mitred.
+    assert!((total_area(&p) - mitred).abs() < 1.0);
+    let end = outline(&p, w[0]);
+    assert!((end[1].0 - end[2].0).abs() > 199.0, "along the other wall");
+    set(&mut p, w[0], 1, WallJoin::Square);
+    let end = outline(&p, w[0]);
+    assert_eq!(end[1].0, end[2].0);
+    assert!(total_area(&p) > mitred);
+}
+
+#[test]
+fn three_walls_take_turns_at_a_corner() {
+    let mut p = project();
+    let lines = [
+        (0.0, 0.0, 5000.0, 0.0),
+        (5000.0, 0.0, 10000.0, 0.0),
+        (5000.0, 0.0, 5000.0, 3000.0),
+    ];
+    let w = walls(&mut p, &lines);
+    let shared = total_area(&p);
+    // The upright one runs through, and the two others stop at its sides.
+    set(&mut p, w[2], 0, WallJoin::Butt);
+    assert_eq!(outline(&p, w[0])[1].0, 4900.0);
+    assert_eq!(outline(&p, w[1])[0].0, 5100.0);
+    assert_eq!(outline(&p, w[2])[0], (4900.0, -100.0));
+    assert!((total_area(&p) - shared).abs() < 1.0);
+    // One of two in a line meets the other squarely, and the third stops short.
+    set(&mut p, w[2], 0, WallJoin::Miter);
+    set(&mut p, w[0], 1, WallJoin::Butt);
+    assert_eq!(outline(&p, w[0])[1].0, 5000.0);
+    assert_eq!(outline(&p, w[1])[0].0, 5000.0);
+    assert_eq!(outline(&p, w[2])[0], (4900.0, 100.0));
+    assert!((total_area(&p) - shared).abs() < 1.0);
+}
+
+#[test]
+fn an_end_can_be_kept_from_joining() {
+    let mut p = project();
+    let lines = [
+        (0.0, 0.0, 5000.0, 0.0),
+        (5000.0, 0.0, 5000.0, 3000.0),
+        (2000.0, 3000.0, 2000.0, 0.0),
+    ];
+    let w = walls(&mut p, &lines);
+    let mut model = BuildingModel::new(&p.doc);
+    p.doc.take_changes();
+    for (wall, end) in [(w[0], 1), (w[2], 1)] {
+        let free = p
+            .doc
+            .transact("Free", |t| t.set_wall_join(wall, end, WallJoin::Free));
+        free.unwrap();
+        let changes = p.doc.take_changes();
+        model.update(&p.doc, Some(&changes));
+    }
+    assert_eq!(model.walls(), &p.doc.wall_shapes(), "it keeps up");
+    let square = [
+        (0.0, 100.0),
+        (5000.0, 100.0),
+        (5000.0, -100.0),
+        (0.0, -100.0),
+    ];
+    assert_eq!(outline(&p, w[0]), square);
+    // Nor does the other one take any notice of it.
+    assert_eq!(p.doc.wall_shape(w[1]).unwrap().joined(), [false, false]);
+    // It runs on to its own end rather than stop at the face.
+    assert_eq!(outline(&p, w[2])[1].1, 0.0);
+
+    // Splitting keeps what the old ends do, and the new ones join.
+    let rest = p
+        .doc
+        .transact("Split", |t| t.split_wall(w[0], Point2::new(3000.0, 0.0)));
+    let rest = rest.unwrap();
+    use WallJoin::{Free, Miter};
+    assert_eq!(p.doc.wall_joins(w[0]).unwrap(), [Miter, Miter]);
+    assert_eq!(p.doc.wall_joins(rest).unwrap(), [Miter, Free]);
+    let mut alone = p.placement(WallExtent::Up(3000.0));
+    alone.line = line(0.0, 0.0, 0.0, 4000.0);
+    alone.joins = false;
+    let alone = p.wall(&alone);
+    assert_eq!(p.doc.wall_joins(alone).unwrap(), [Free, Free]);
+    assert_eq!(outline(&p, w[0])[0].0, 0.0);
+}
