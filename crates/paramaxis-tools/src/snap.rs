@@ -16,6 +16,8 @@ pub enum SnapKind {
     Centre,
     Perpendicular,
     Nearest,
+    /// In line with the end or a face of another wall.
+    Aligned,
     /// A round angle from the start point, or a forced horizontal or vertical.
     Angle,
     Free,
@@ -30,6 +32,7 @@ impl SnapKind {
             Self::Centre => "Centre",
             Self::Perpendicular => "Perpendicular",
             Self::Nearest => "Nearest",
+            Self::Aligned => "Aligned",
             Self::Angle => "Angle",
             Self::Free => "",
         }
@@ -49,6 +52,8 @@ pub struct Snap {
     pub kind: SnapKind,
     /// The wall snapped to.
     pub wall: Option<ElementId>,
+    /// What it is in line with: from there to the point.
+    pub guides: [Option<Line2>; 2],
 }
 
 pub(crate) struct Request<'a> {
@@ -73,11 +78,135 @@ const ANGLE_STEP: f64 = 15.0;
 const ANGLE_REACH: f64 = 2.5;
 
 pub(crate) fn snap(walls: &[PlanWall], request: &Request<'_>) -> Snap {
+    let found = snap_alone(walls, request);
+    // Something that the pointer is on says more than what it is in line with.
+    let loose = matches!(found.kind, SnapKind::Angle | SnapKind::Free) && found.wall.is_none();
+    match loose && request.mode.is_none() {
+        true => aligned(walls, request, found),
+        false => found,
+    }
+}
+
+/// A line that places can be in line with: where it starts, and its direction.
+#[derive(Clone, Copy)]
+struct Guide {
+    from: DVec2,
+    along: DVec2,
+}
+
+impl Guide {
+    fn foot(&self, p: DVec2) -> DVec2 {
+        self.from + self.along * (p - self.from).dot(self.along)
+    }
+
+    fn crossing(&self, other: &Self) -> Option<DVec2> {
+        let sine = self.along.perp_dot(other.along);
+        // Nearly in line, they would meet a long way off, or nowhere.
+        (sine.abs() > 0.2).then(|| {
+            let t = (other.from - self.from).perp_dot(other.along) / sine;
+            self.from + self.along * t
+        })
+    }
+
+    /// From where it starts to a place on it.
+    fn to(&self, p: DVec2) -> Line2 {
+        Line2::new(point(self.from), point(p))
+    }
+}
+
+/// On from the ends and faces of walls, and square to them.
+fn guides(walls: &[PlanWall], request: &Request<'_>) -> Vec<Guide> {
+    let at = vec(request.at);
+    let mut near: Vec<(f64, Guide)> = vec![];
+    let mut offer = |from: DVec2, along: DVec2| {
+        let guide = Guide { from, along };
+        let off = guide.foot(at).distance(at);
+        let far = from.distance(at);
+        // About a screen away is as far as anyone could tell.
+        if off <= request.tolerance && far <= request.tolerance * 120.0 && far > 1e-3 {
+            near.push((off, guide));
+        }
+    };
+    for wall in walls.iter().filter(|w| !w.location_line.is_arc()) {
+        let line = wall.location_line;
+        let along = (vec(line.end) - vec(line.start)).normalize_or_zero();
+        let [exterior, interior] = wall.faces;
+        let width = vec(interior.start).distance(nearest_on(exterior, vec(interior.start)));
+        // As with other snaps, faces count once they can be told apart.
+        let lines = [exterior, interior, line];
+        let lines = if width < request.tolerance {
+            &lines[2..]
+        } else {
+            &lines[..]
+        };
+        for end in lines.iter().flat_map(|l| [l.start, l.end]) {
+            offer(vec(end), along);
+            offer(vec(end), along.perp());
+        }
+    }
+    for p in request.points {
+        offer(vec(*p), DVec2::X);
+        offer(vec(*p), DVec2::Y);
+    }
+    near.sort_by(|a, b| {
+        let far = |g: &Guide| g.from.distance(at);
+        a.0.total_cmp(&b.0).then(far(&a.1).total_cmp(&far(&b.1)))
+    });
+    near.into_iter().map(|(_, guide)| guide).collect()
+}
+
+/// Moves what nothing else holds to be in line with walls nearby.
+fn aligned(walls: &[PlanWall], request: &Request<'_>, found: Snap) -> Snap {
+    let at = vec(request.at);
+    let guides = guides(walls, request);
+    let with = |p: DVec2, first: &Guide, second: Option<&Guide>| Snap {
+        point: point(p),
+        kind: match found.kind {
+            SnapKind::Angle => SnapKind::Angle,
+            _ => SnapKind::Aligned,
+        },
+        guides: [Some(first.to(p)), second.map(|g| g.to(p))],
+        ..found
+    };
+    // A line held to an angle keeps it, and only its length changes.
+    if let (SnapKind::Angle, Some(from)) = (found.kind, request.from.map(vec)) {
+        let line = Guide {
+            from,
+            along: (vec(found.point) - from).normalize_or_zero(),
+        };
+        let ends = guides.iter().filter_map(|g| Some((g, g.crossing(&line)?)));
+        // Held upright or level, the pointer can be well off the line.
+        let here = line.foot(at);
+        let mut ends = ends.filter(|(_, p)| {
+            p.distance(here) <= request.tolerance && (*p - from).dot(line.along) > 1.0
+        });
+        return ends.next().map_or(found, |(g, p)| with(p, g, None));
+    }
+    let Some(first) = guides.first() else {
+        return found;
+    };
+    let crossings = guides[1..]
+        .iter()
+        .filter_map(|g| Some((g, g.crossing(first)?)));
+    let mut crossings = crossings.filter(|(_, p)| p.distance(at) <= request.tolerance * 1.5);
+    let moved = match crossings.next() {
+        Some((second, p)) => with(p, first, Some(second)),
+        None => with(first.foot(vec(found.point)), first, None),
+    };
+    // Nothing can end where it starts.
+    match request.from {
+        Some(from) if vec(from).distance(vec(moved.point)) < 1.0 => found,
+        _ => moved,
+    }
+}
+
+fn snap_alone(walls: &[PlanWall], request: &Request<'_>) -> Snap {
     let at = vec(request.at);
     let free = Snap {
         point: request.at,
         kind: SnapKind::Free,
         wall: None,
+        guides: [None; 2],
     };
     let object = match request.mode {
         Some(SnapOverride::Off) => return free,
@@ -101,6 +230,7 @@ pub(crate) fn snap(walls: &[PlanWall], request: &Request<'_>) -> Snap {
             point: point(from + axis * along),
             kind: SnapKind::Angle,
             wall: object.and_then(|s| s.wall),
+            guides: [None; 2],
         };
     }
     if let Some(found) = object {
@@ -129,6 +259,7 @@ pub(crate) fn snap(walls: &[PlanWall], request: &Request<'_>) -> Snap {
             point: point(from + quarter(round) * length),
             kind: SnapKind::Angle,
             wall: None,
+            guides: [None; 2],
         }
     } else {
         Snap {
@@ -183,7 +314,13 @@ fn object_snap(walls: &[PlanWall], request: &Request<'_>) -> Option<Snap> {
         }
         if best.is_none_or(|(b, d)| (kind, distance) < (b.kind, d)) {
             let point = point(candidate);
-            best = Some((Snap { point, kind, wall }, distance));
+            let snap = Snap {
+                point,
+                kind,
+                wall,
+                guides: [None; 2],
+            };
+            best = Some((snap, distance));
         }
     };
 
@@ -350,6 +487,46 @@ mod tests {
         assert_eq!(loose.kind, SnapKind::Free);
         let length = vec(loose.point).distance(DVec2::new(0.0, 10_000.0));
         assert!((length - 1000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn walls_line_up_with_those_opposite() {
+        // Nothing is under the pointer, but the far wall ends at x = 6000.
+        let found = snap(&cross(), &request(6030.0, 3000.0));
+        assert_eq!(found.kind, SnapKind::Aligned);
+        assert_eq!((found.point.x, found.point.y), (6000.0, 3000.0));
+        let guide = found.guides[0].unwrap();
+        assert_eq!(guide.start.x, 6000.0);
+        assert_eq!(guide.end, found.point);
+        assert_eq!(found.guides[1], None);
+
+        // In line with the end of one wall and the end of another.
+        let both = snap(&cross(), &request(6030.0, 3970.0));
+        assert_eq!((both.point.x, both.point.y), (6000.0, 4000.0));
+        assert!(both.guides.iter().all(Option::is_some));
+
+        // On from a face, which is 100 mm off the middle.
+        let close = Request {
+            tolerance: 40.0,
+            ..request(7000.0, 110.0)
+        };
+        let face = snap(&cross(), &close);
+        assert_eq!((face.point.x, face.point.y), (7000.0, 100.0));
+
+        // Drawn level, a line stays level and stops opposite the end.
+        let drawing = Request {
+            from: Some(Point2::new(3000.0, 2500.0)),
+            ..request(5950.0, 2530.0)
+        };
+        let end = snap(&cross(), &drawing);
+        assert_eq!(end.kind, SnapKind::Angle);
+        assert_eq!((end.point.x, end.point.y), (6000.0, 2500.0));
+        assert!(end.guides[0].is_some());
+        let off = Request {
+            mode: Some(SnapOverride::Off),
+            ..request(6030.0, 3000.0)
+        };
+        assert_eq!(snap(&cross(), &off).kind, SnapKind::Free);
     }
 
     #[test]

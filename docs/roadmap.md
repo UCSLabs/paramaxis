@@ -64,6 +64,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 53. Title blocks from CAD files (9.7)
 54. Families drawn with the mouse, with blends, turned parts, strips and voids (16.5)
 55. Detail items, rows of them, and insulation (9.7)
+56. Lines to what a wall is in line with while drawing (10.3)
 
 Cloud features are excluded, as in the spec (21).
 

@@ -1358,7 +1358,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                     mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
                 }
                 if let Some(snap) = tool.snap() {
-                    draw_snap(&mut overlay, snap, view.to_screen(snap.point, size));
+                    draw_snap(&mut overlay, snap, view);
                 }
             }
             Some(Tool::Stair(tool)) => {
@@ -1375,7 +1375,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                     );
                 }
                 if let Some(snap) = tool.snap() {
-                    draw_snap(&mut overlay, snap, view.to_screen(snap.point, size));
+                    draw_snap(&mut overlay, snap, view);
                 }
             }
             Some(Tool::Structure(tool)) => {
@@ -1388,7 +1388,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                     label(&mut overlay, shown.clone(), at, ACCENT);
                 }
                 if let Some(snap) = tool.snap() {
-                    draw_snap(&mut overlay, snap, view.to_screen(snap.point, size));
+                    draw_snap(&mut overlay, snap, view);
                 }
             }
             Some(Tool::Run(tool)) => {
@@ -1401,7 +1401,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                     label(&mut overlay, shown.clone(), at, ACCENT);
                 }
                 if let Some(snap) = tool.snap() {
-                    draw_snap(&mut overlay, snap, view.to_screen(snap.point, size));
+                    draw_snap(&mut overlay, snap, view);
                 }
             }
             Some(Tool::Railing(tool)) => {
@@ -1409,7 +1409,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                     overlay.stroke(&path_of(line, view, size), stroke(ACCENT, 2.5));
                 }
                 if let Some(snap) = tool.snap() {
-                    draw_snap(&mut overlay, snap, view.to_screen(snap.point, size));
+                    draw_snap(&mut overlay, snap, view);
                 }
             }
             Some(Tool::Site(tool)) => {
@@ -1417,7 +1417,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                     overlay.stroke(&path_of(line, view, size), stroke(ACCENT, 2.5));
                 }
                 if let Some(snap) = tool.snap() {
-                    draw_snap(&mut overlay, snap, view.to_screen(snap.point, size));
+                    draw_snap(&mut overlay, snap, view);
                 }
             }
             Some(Tool::Component(tool)) => {
@@ -1425,7 +1425,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                     draw_parts(&mut overlay, shape, view);
                 }
                 if let Some(snap) = tool.snap() {
-                    draw_snap(&mut overlay, snap, view.to_screen(snap.point, size));
+                    draw_snap(&mut overlay, snap, view);
                 }
             }
             Some(Tool::Hole(tool, _)) => draw_hole_tool(&mut overlay, tool, view),
@@ -1662,7 +1662,7 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
         label(frame, length, Point::new(middle.x, middle.y - 16.0), ACCENT);
     }
     if let Some(snap) = tool.snap() {
-        draw_snap(frame, snap, view.to_screen(snap.point, size));
+        draw_snap(frame, snap, view);
     }
 }
 
@@ -1744,7 +1744,7 @@ fn draw_sketch(frame: &mut Frame, sketch: &Sketch, view: Transform) {
         label(frame, shown, Point::new(middle.x, middle.y - 14.0), ACCENT);
     }
     if let Some(snap) = sketch.snap() {
-        draw_snap(frame, snap, screen(snap.point));
+        draw_snap(frame, snap, view);
     }
 }
 
@@ -2001,7 +2001,7 @@ fn draw_wall_tool(frame: &mut Frame, tool: &WallTool, view: Transform) {
         }
     }
     if let Some(snap) = tool.snap() {
-        draw_snap(frame, snap, screen(snap.point));
+        draw_snap(frame, snap, view);
     }
 }
 
@@ -2057,7 +2057,7 @@ fn draw_modify(frame: &mut Frame, tool: &ModifyTool, view: Transform) {
         label(frame, shown.into(), Point::new(at.x, at.y - 22.0), ACCENT);
     }
     if let Some(snap) = tool.snap() {
-        draw_snap(frame, snap, screen(snap.point));
+        draw_snap(frame, snap, view);
     }
 }
 
@@ -2103,7 +2103,15 @@ pub fn label(frame: &mut Frame, content: String, at: Point, color: Color) {
     });
 }
 
-fn draw_snap(frame: &mut Frame, snap: Snap, at: Point) {
+fn draw_snap(frame: &mut Frame, snap: Snap, view: Transform) {
+    let size = frame.size();
+    let at = view.to_screen(snap.point, size);
+    for guide in snap.guides.iter().flatten() {
+        let from = view.to_screen(guide.start, size);
+        frame.stroke(&Path::line(from, at), dashed(SNAP));
+        // Where it is in line from.
+        frame.fill(&Path::circle(from, 3.0), SNAP);
+    }
     let r = 6.0;
     let offset = |x: f32, y: f32| Point::new(at.x + x * r, at.y + y * r);
     let lines = |points: &[(f32, f32)]| {
@@ -2115,7 +2123,8 @@ fn draw_snap(frame: &mut Frame, snap: Snap, at: Point) {
         })
     };
     let glyph = match snap.kind {
-        SnapKind::Free | SnapKind::Angle => {
+        // What it is in line with is drawn already, which says enough.
+        SnapKind::Free | SnapKind::Angle | SnapKind::Aligned => {
             frame.fill(&Path::circle(at, 2.5), ACCENT);
             return;
         }

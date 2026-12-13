@@ -71,7 +71,7 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Curtain walls | Draw a wall of the type Curtain Wall. Edit type has the panel and mullion sizes. |
 | Furniture, columns, fittings | `CM`, then click to place; Space turns it. Properties loads more from the library or a file. |
 | Families | Edit family in Properties, or click one in the Project Browser. Parts are boxes, cylinders and extrusions, sized by numbers or formulas such as `Width/2 - 50`. Changes reach everything placed from it. |
-| While drawing | Space flips the wall, Shift keeps it straight, Esc ends the chain, Esc again exits. |
+| While drawing | A dashed line shows when the pointer is in line with the end or face of another wall, and the point moves on to it. Space flips the wall, Shift keeps it straight, Esc ends the chain, Esc again exits. |
 | Snap once to | `SE` endpoint, `SM` midpoint, `SI` intersection, `SP` perpendicular, `SC` centre, `SN` nearest, `SO` nothing |
 | Select | Click, or drag a box: rightwards takes what is inside, leftwards what it touches. Ctrl or Cmd adds, Shift removes. Tab goes to the next thing under the pointer. `MD` returns to selecting. |
 | Right-click | Opens a menu for what was clicked. `CS` draws more like the selection, `SA` selects everything of its type, and `RC` or Enter repeats the last tool. Click the count in the status bar to narrow a selection by category. |

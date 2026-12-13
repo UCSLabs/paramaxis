@@ -579,7 +579,10 @@ impl ModifyTool {
                 };
                 let mut turn = angle(target) - angle(from);
                 turn = (turn + 180.0).rem_euclid(360.0) - 180.0;
-                if matches!(snapped.kind, SnapKind::Free | SnapKind::Angle) {
+                if matches!(
+                    snapped.kind,
+                    SnapKind::Free | SnapKind::Angle | SnapKind::Aligned
+                ) {
                     turn = turn.round();
                     let step = (turn / 15.0).round() * 15.0;
                     if (turn - step).abs() <= 2.5 {
