@@ -17,7 +17,7 @@ use crate::schedule_options;
 const TEXT_SIZE: f32 = 12.0;
 
 /// What plans can show, in the order listed.
-const CATEGORIES: [Category; 63] = [
+pub const CATEGORIES: [Category; 63] = [
     Category::Walls,
     Category::Doors,
     Category::Windows,
@@ -291,22 +291,53 @@ pub fn unused(settings: &ViewSettings, doc: &Document) -> Vec<FilterChoice> {
     existing.chain(usual.map(FilterChoice::New)).collect()
 }
 
+pub fn colors<'a, M: Clone + 'a>(
+    current: Option<Color>,
+    change: impl Fn(Option<Color>) -> M + 'a,
+) -> Element<'a, M> {
+    let mut colors = vec![ColorChoice(None, "Usual colour")];
+    colors.extend(COLORS.map(|(name, color)| ColorChoice(Some(color), name)));
+    let shown = colors.iter().find(|c| c.0 == current).copied();
+    pick_list(colors, shown, move |c| change(c.0))
+        .placeholder("Other colour")
+        .text_size(TEXT_SIZE)
+        .padding([1, 6])
+        .width(125)
+        .into()
+}
+
+pub fn pens<'a, M: Clone + 'a>(
+    current: Option<u8>,
+    change: impl Fn(Option<u8>) -> M + 'a,
+) -> Element<'a, M> {
+    pick_list(PenChoice::all(), Some(PenChoice(current)), move |c| {
+        change(c.0)
+    })
+    .text_size(TEXT_SIZE)
+    .padding([1, 6])
+    .width(115)
+    .into()
+}
+
+pub fn line_patterns<'a, M: Clone + 'a>(
+    current: Option<LinePattern>,
+    change: impl Fn(Option<LinePattern>) -> M + 'a,
+) -> Element<'a, M> {
+    let all = LinePattern::ALL.map(|p| PatternChoice(Some(p)));
+    let all: Vec<_> = std::iter::once(PatternChoice(None)).chain(all).collect();
+    pick_list(all, Some(PatternChoice(current)), move |c| change(c.0))
+        .text_size(TEXT_SIZE)
+        .padding([1, 6])
+        .width(115)
+        .into()
+}
+
 /// A colour and whether to fade, for a category or a filter, and a way to its lines.
 fn graphics<'a>(current: Graphics, of: Lines) -> Element<'a, Message> {
     let change = move |graphics| of.draw(graphics);
-    let mut colors = vec![ColorChoice(None, "Usual colour")];
-    colors.extend(COLORS.map(|(name, color)| ColorChoice(Some(color), name)));
-    let shown = colors.iter().find(|c| c.0 == current.color).copied();
-    let colors = pick_list(colors, shown, move |c| {
-        change(Graphics {
-            color: c.0,
-            ..current
-        })
-    })
-    .placeholder("Other colour")
-    .text_size(TEXT_SIZE)
-    .padding([1, 6])
-    .width(125);
+    let colors = colors(current.color, move |color| {
+        change(Graphics { color, ..current })
+    });
     let halftone = checkbox(current.halftone)
         .label("Faded")
         .size(14)
@@ -460,32 +491,18 @@ impl Visibility {
             Lines::Of(category) => category.name(),
             Lines::Found(i) => doc.name(settings.filters[i].filter).unwrap_or_default(),
         };
-        let pens = |shown, change: fn(Graphics, Option<u8>) -> Graphics| {
-            pick_list(PenChoice::all(), Some(PenChoice(shown)), move |c| {
-                of.draw(change(current, c.0))
-            })
-            .text_size(TEXT_SIZE)
-            .padding([3, 8])
-            .width(180)
-        };
-        let weight = pens(current.weight, |g, weight| Graphics { weight, ..g });
-        let cut = pens(current.cut_weight, |g, cut_weight| Graphics {
-            cut_weight,
-            ..g
+        let weight = pens(current.weight, move |weight| {
+            of.draw(Graphics { weight, ..current })
         });
-        let patterns = LinePattern::ALL.map(|p| PatternChoice(Some(p)));
-        let patterns: Vec<_> = std::iter::once(PatternChoice(None))
-            .chain(patterns)
-            .collect();
-        let pattern = pick_list(patterns, Some(PatternChoice(current.pattern)), move |c| {
+        let cut = pens(current.cut_weight, move |cut_weight| {
             of.draw(Graphics {
-                pattern: c.0,
+                cut_weight,
                 ..current
             })
-        })
-        .text_size(TEXT_SIZE)
-        .padding([3, 8])
-        .width(180);
+        });
+        let pattern = line_patterns(current.pattern, move |pattern| {
+            of.draw(Graphics { pattern, ..current })
+        });
         let line = |label| text(label).size(TEXT_SIZE).width(220);
         column![
             dialog::title(

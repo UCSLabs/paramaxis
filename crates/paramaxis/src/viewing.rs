@@ -69,11 +69,11 @@ pub fn as_shown(
     upright: &Upright,
     away: BTreeSet<ElementId>,
 ) -> Option<(BuildingModel, Arc<Scene>)> {
-    let is_plain = !upright.hides() && !upright.paints();
+    let is_plain = !upright.hides() && !doc.paints(upright);
     if is_plain && away.is_empty() && !doc.has_parts() {
         return None;
     }
-    let painted = doc.painted(upright, model);
+    let painted = doc.painted_solid(upright, model);
     let mut elements = away;
     elements.extend(&upright.elements);
     elements.extend(painted.gone);

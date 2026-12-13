@@ -43,8 +43,9 @@ use crate::{
 /// solid text, 52 how materials look, 53 parts of families for some levels of detail, 54 which scales those are for,
 /// 55 which sides of families show their parts, 56 3D views with names, 57 section boxes, 58 shadows on plans, 59 what materials are hatched with, 60 patterns of a project's own, 61 types of hatched region, 62 walkthroughs, 63 templates for
 /// elevations, sections and 3D views, 64 what templates leave to each view, 65
-/// colours and filters in elevations, sections and 3D views, and 66 pens and patterns of lines. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 66;
+/// colours and filters in elevations, sections and 3D views, 66 pens and patterns of lines,
+/// and 67 how the whole project draws each category. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 67;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

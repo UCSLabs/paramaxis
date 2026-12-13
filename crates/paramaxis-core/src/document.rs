@@ -15,9 +15,10 @@ use crate::parameter::{Binding, UserParameter};
 use crate::roof::roof_faces;
 use crate::wall::Wall;
 use crate::{
-    Boundary, BuildingModel, BuiltIn, Category, DataType, ElementId, Error, FamilyKind, Line2,
-    ObjectStyle, Parameter, ParameterId, ParameterScope, ParameterSource, Result, ShaftShape,
-    SlabShape, StairRules, TopConstraint, Transaction, Upright, Value, WallGeometry, WallStructure,
+    Boundary, BuildingModel, BuiltIn, Category, DataType, ElementId, Error, FamilyKind, Graphics,
+    Line2, ObjectStyle, Parameter, ParameterId, ParameterScope, ParameterSource, Result,
+    ShaftShape, SlabShape, StairRules, TopConstraint, Transaction, Upright, Value, WallGeometry,
+    WallStructure,
 };
 
 /// One record's state on either side of a transaction.
@@ -173,7 +174,7 @@ impl Document {
                         category,
                         subcategory,
                         built_in: true,
-                        style: ObjectStyle::default_for(category),
+                        style: ObjectStyle::default(),
                     }));
                 }
             }
@@ -1189,6 +1190,17 @@ impl Document {
             }
             _ => None,
         })
+    }
+
+    /// Categories that the whole project draws other than as usual.
+    pub fn restyled(&self) -> BTreeMap<Category, Graphics> {
+        let styles = self.others().filter_map(|(_, r)| match r {
+            Record::Style(s) if s.subcategory.is_none() && !s.style.graphics.is_usual() => {
+                Some((s.category, s.style.graphics))
+            }
+            _ => None,
+        });
+        styles.collect()
     }
 
     pub fn subcategories(&self, category: Category) -> Vec<&str> {

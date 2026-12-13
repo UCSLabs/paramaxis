@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ElementId, Error, Result};
+use crate::{ElementId, Error, Graphics, Result};
 
 /// How a category behaves across views.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,38 +148,24 @@ impl Color {
     };
 }
 
-/// Default graphics for a category or subcategory.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// How a category or subcategory is drawn wherever a view says nothing else.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ObjectStyle {
-    /// Line weight number, 1 to 16.
-    pub projection_weight: u8,
-    /// Line weight number when cut. `None` where the category is never cut.
-    pub cut_weight: Option<u8>,
-    pub color: Color,
-    /// Line pattern name.
-    pub pattern: String,
+    /// What it leaves out is as usual. Only views fade things.
+    #[serde(default, skip_serializing_if = "Graphics::is_usual")]
+    pub graphics: Graphics,
     pub material: Option<ElementId>,
 }
 
 impl ObjectStyle {
-    pub(crate) fn default_for(category: Category) -> Self {
-        Self {
-            projection_weight: 1,
-            cut_weight: category.is_cuttable().then_some(3),
-            color: Color { r: 0, g: 0, b: 0 },
-            pattern: "Solid".into(),
-            material: None,
-        }
-    }
-
     pub(crate) fn validate(&self, category: Category) -> Result<()> {
-        let in_range = |w: u8| (1..=16).contains(&w);
-        if !in_range(self.projection_weight) || !self.cut_weight.is_none_or(in_range) {
-            return Err(Error::InvalidValue("line weights run from 1 to 16".into()));
+        self.graphics.check()?;
+        if self.graphics.halftone {
+            return Err(Error::InvalidValue("only views fade things".into()));
         }
-        if self.cut_weight.is_some() != category.is_cuttable() {
+        if self.graphics.cut_weight.is_some() && !category.is_cuttable() {
             return Err(Error::InvalidValue(format!(
-                "cut line weight does not match whether {} can be cut",
+                "{} are never cut",
                 category.name()
             )));
         }

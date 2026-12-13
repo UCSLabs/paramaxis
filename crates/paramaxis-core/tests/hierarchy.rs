@@ -38,10 +38,13 @@ fn categories_cover_all_four_kinds() {
 fn object_styles_hold_category_and_subcategory_graphics() {
     let mut p = project();
     let style = ObjectStyle {
-        projection_weight: 4,
-        cut_weight: Some(6),
-        color: Color { r: 255, g: 0, b: 0 },
-        pattern: "Dash".into(),
+        graphics: Graphics {
+            color: Some(Color { r: 255, g: 0, b: 0 }),
+            weight: Some(4),
+            cut_weight: Some(6),
+            pattern: Some(LinePattern::Dashed),
+            ..Graphics::default()
+        },
         material: None,
     };
     p.doc
@@ -63,8 +66,11 @@ fn object_styles_hold_category_and_subcategory_graphics() {
 
     let mut t = p.doc.begin("Invalid");
     let mut heavy = style.clone();
-    heavy.projection_weight = 17;
+    heavy.graphics.weight = Some(17);
     assert!(t.set_object_style(Category::Walls, None, heavy).is_err());
+    let mut faded = style.clone();
+    faded.graphics.halftone = true;
+    assert!(t.set_object_style(Category::Walls, None, faded).is_err());
     // Furniture is never cut, so a cut weight makes no sense.
     assert!(
         t.set_object_style(Category::Furniture, None, style)

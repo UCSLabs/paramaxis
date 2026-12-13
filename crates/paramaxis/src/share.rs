@@ -228,6 +228,7 @@ impl App {
             Message::Materials(message) => self.update_materials(message),
             Message::Patterns(message) => return self.update_patterns(message),
             Message::Detail(message) => self.update_detail_levels(message),
+            Message::Styles(message) => self.update_object_styles(message),
             Message::ModelText(message) => self.update_model_text(message),
             Message::BoxSize(message) => self.update_box_size(message),
             Message::Templates(message) => self.update_templates(message),
@@ -468,6 +469,7 @@ impl App {
             Page::Frame => self.review.frame.analysis = None,
             Page::Links | Page::Shown | Page::DrawingLayers => {}
             Page::Sun => self.review.sun = crate::sun::Draft::new(&self.doc),
+            Page::Styles => self.review.styles = Default::default(),
             Page::Detail => self.review.detail = crate::detail_levels::Draft::new(&self.doc),
             Page::ModelText => self.edit_model_text(),
             Page::BoxSize => {

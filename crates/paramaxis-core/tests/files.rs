@@ -488,6 +488,14 @@ fn everything() -> (Project, ElementId) {
                 pattern: Some(LinePattern::Centre),
             };
             settings.set_graphics(Category::Walls, faded);
+            let style = ObjectStyle {
+                graphics: Graphics {
+                    halftone: false,
+                    ..faded
+                },
+                material: Some(brick),
+            };
+            t.set_object_style(Category::Walls, None, style)?;
             t.set_view_settings(plan, settings)?;
             let template = t.create_template("Template", plan)?;
             t.set_view_template(plan, Some(template))?;
@@ -1177,12 +1185,22 @@ fn files_saved_by_format_65_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_66_still_open() {
+    let doc = Document::from_file(include_str!("data/format-66.paramaxis")).unwrap();
+    assert!(
+        doc.restyled().is_empty(),
+        "older files draw everything as usual"
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_66_still_open() {
-    assert_eq!(FORMAT_VERSION, 66);
-    let text = include_str!("data/format-66.paramaxis");
+fn files_saved_by_format_67_still_open() {
+    assert_eq!(FORMAT_VERSION, 67);
+    let text = include_str!("data/format-67.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

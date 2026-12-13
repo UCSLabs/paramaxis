@@ -156,7 +156,7 @@ impl<'a> Transaction<'a> {
         Ok(self.add(Record::Material(crate::Material::named(name))))
     }
 
-    /// Adds a user subcategory with the category's default graphics.
+    /// Adds a user subcategory drawn as usual.
     pub fn add_subcategory(&mut self, category: Category, name: &str) -> Result<ElementId> {
         self.check_unique(
             name,
@@ -167,7 +167,7 @@ impl<'a> Transaction<'a> {
             category,
             subcategory: Some(name.into()),
             built_in: false,
-            style: ObjectStyle::default_for(category),
+            style: ObjectStyle::default(),
         })))
     }
 

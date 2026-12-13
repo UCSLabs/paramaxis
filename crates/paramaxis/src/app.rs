@@ -841,6 +841,7 @@ impl App {
                         | review::Message::Materials(crate::materials::Message::Help)
                         | review::Message::Patterns(crate::patterns::Message::Help)
                         | review::Message::Detail(crate::detail_levels::Message::Help)
+                        | review::Message::Styles(crate::object_styles::Message::Help)
                         | review::Message::ModelText(crate::model_text::Message::Help)
                         | review::Message::BoxSize(crate::box_size::Message::Help)
                         | review::Message::Templates(crate::templates::Message::Help)
@@ -5025,6 +5026,7 @@ impl App {
                         vec![open(i::MATERIALS, "Materials…", review::Page::Materials)],
                         vec![
                             open(i::PATTERNS, "Patterns…", review::Page::Patterns),
+                            open(i::EYE, "Object styles…", review::Page::Styles),
                             open(i::LAYERS, "Detail levels…", review::Page::Detail),
                         ],
                     ),
@@ -9060,6 +9062,7 @@ mod tests {
             P::Materials,
             P::Patterns,
             P::Detail,
+            P::Styles,
         ];
         for page in pages {
             app.run(Command::Review(page));
@@ -10794,6 +10797,78 @@ mod tests {
         let ink = iced::Color::from_rgb8(200, 0, 0);
         let drawing = crate::drawing::of(&ui.0.doc, &ui.0.model, &ui.0.scene, &sheet, &viewport);
         assert!(format!("{drawing:?}").contains(&format!("{ink:?}")));
+    }
+
+    #[test]
+    fn object_styles_are_for_the_whole_project() {
+        use crate::drawing::Item;
+        use crate::object_styles::Message as M;
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Styles(m)));
+        };
+        ui.0.run(Command::Review(review::Page::Styles));
+        ui.enter("Object Styles Search", "wall");
+        ui.centre_of("Wall Openings");
+        let red = Graphics {
+            color: Some(paramaxis_core::Color { r: 200, g: 0, b: 0 }),
+            weight: Some(8),
+            ..Graphics::default()
+        };
+        send(&mut ui, M::Draw(Category::Walls, red));
+        // On paper in an elevation that has nothing of its own.
+        let south = paramaxis_core::Facing::South;
+        let viewport = paramaxis_core::Viewport {
+            view: paramaxis_core::Placed::Elevation(south),
+            at: paramaxis_core::Point2::new(0.0, 0.0),
+            scale: 100,
+        };
+        let sheet = paramaxis_core::Sheet::default();
+        let ink = iced::Color::from_rgb8(200, 0, 0);
+        let lines = |ui: &Ui| {
+            let app = &ui.0;
+            let made = crate::drawing::of(&app.doc, &app.model, &app.scene, &sheet, &viewport);
+            let like =
+                |i: &&Item| matches!(i, Item::Line { width: 1.0, color, .. } if *color == ink);
+            made.items.iter().filter(like).count()
+        };
+        assert!(lines(&ui) >= 4, "{}", ui.0.status());
+        // A view has the last word, and only on what it says.
+        let plan = ui.0.active_plan().unwrap();
+        let mut settings = ui.0.doc.view_settings(plan).unwrap().into_owned();
+        settings.set_graphics(
+            Category::Walls,
+            Graphics {
+                weight: Some(2),
+                ..Graphics::default()
+            },
+        );
+        ui.0.change("Own", |t| t.set_view_settings(plan, settings));
+        let wall = *ui.0.model.walls().keys().next().unwrap();
+        let look = ui.0.doc.look(plan, &ui.0.model).unwrap();
+        let both = Graphics {
+            weight: Some(2),
+            ..red
+        };
+        assert_eq!(look.of(wall), Some(both));
+        drop(look);
+        // Faces keep the colours of what they are made of.
+        let mut upright = ui.0.doc.upright(None);
+        let color = |ui: &Ui, upright: &paramaxis_core::Upright| {
+            let paints = ui.0.doc.painted_solid(upright, &ui.0.model).paints;
+            paints[&wall].color
+        };
+        upright.style = Some(VisualStyle::Shaded);
+        assert_eq!(color(&ui, &upright), None);
+        upright.style = Some(VisualStyle::HiddenLine);
+        assert_eq!(color(&ui, &upright), red.color);
+        ui.choose("All as usual");
+        assert!(ui.0.doc.restyled().is_empty());
+        assert_eq!(lines(&ui), 0);
+        ui.choose("Done");
+        assert_eq!(ui.0.review.page, None);
     }
 
     #[test]

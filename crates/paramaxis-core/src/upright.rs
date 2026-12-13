@@ -231,7 +231,7 @@ impl Upright {
 
     /// Whether it draws anything other than as usual, or may leave it out by
     /// a filter.
-    pub fn paints(&self) -> bool {
+    fn paints(&self) -> bool {
         !self.graphics.is_empty() || !self.filters.is_empty()
     }
 
@@ -394,13 +394,32 @@ pub struct Painted {
 }
 
 impl Document {
+    /// Whether an elevation, section or 3D view may draw anything other than as
+    /// usual, or leave it out by a filter.
+    pub fn paints(&self, upright: &Upright) -> bool {
+        upright.paints() || !self.restyled().is_empty()
+    }
+
     /// What an elevation, section or 3D view draws other than as usual.
     pub fn painted(&self, upright: &Upright, model: &BuildingModel) -> Painted {
+        self.paint(upright, model, false)
+    }
+
+    /// The same for its solid picture. Where faces have colours, what the project
+    /// says is for lines alone, while what the view says is for both.
+    pub fn painted_solid(&self, upright: &Upright, model: &BuildingModel) -> Painted {
+        self.paint(upright, model, upright.visual_style().is_colored())
+    }
+
+    fn paint(&self, upright: &Upright, model: &BuildingModel, spare_faces: bool) -> Painted {
         let mut painted = Painted::default();
         let look = self.upright_look(upright, model);
-        let Some(look) = look.ok().filter(|_| upright.paints()) else {
+        let Some(mut look) = look.ok().filter(|_| self.paints(upright)) else {
             return painted;
         };
+        if spare_faces {
+            look.spare_faces();
+        }
         let openings = model.walls().values().flat_map(|w| w.openings());
         let openings = openings.map(|o| &o.id);
         let ids = model.walls().keys().chain(model.slabs().keys());

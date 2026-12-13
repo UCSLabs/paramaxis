@@ -202,7 +202,7 @@ impl Elevation {
             }
         }
         self.inks.clear();
-        if upright.paints()
+        if doc.paints(&upright)
             && !self.faces.is_empty()
             && let Ok(look) = doc.upright_look(&upright, model)
         {

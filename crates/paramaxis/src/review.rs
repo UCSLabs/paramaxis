@@ -55,6 +55,7 @@ pub enum Page {
     Patterns,
     /// How much plans show at each scale.
     Detail,
+    Styles,
 }
 
 /// What the dialogs remember, whether or not one is open.
@@ -95,6 +96,7 @@ pub struct Review {
     pub materials: crate::materials::Draft,
     pub patterns: crate::patterns::Draft,
     pub detail: crate::detail_levels::Draft,
+    pub styles: crate::object_styles::Draft,
 }
 
 #[derive(Debug, Clone)]
@@ -106,6 +108,7 @@ pub enum Message {
     Materials(crate::materials::Message),
     Patterns(crate::patterns::Message),
     Detail(crate::detail_levels::Message),
+    Styles(crate::object_styles::Message),
     ModelText(crate::model_text::Message),
     BoxSize(crate::box_size::Message),
     Templates(crate::templates::Message),
@@ -1057,6 +1060,7 @@ impl Review {
         ];
         let user = ["USER", "USERNAME"].map(std::env::var);
         Self {
+            styles: Default::default(),
             page: None,
             sides: [structure.into(), services.into()],
             clashes: None,
@@ -1110,6 +1114,7 @@ impl Review {
             Page::Materials => crate::materials::view(doc, &self.materials).map(Message::Materials),
             Page::Patterns => crate::patterns::view(doc, &self.patterns).map(Message::Patterns),
             Page::Detail => crate::detail_levels::view(&self.detail).map(Message::Detail),
+            Page::Styles => crate::object_styles::view(doc, &self.styles).map(Message::Styles),
             Page::ModelText => crate::model_text::view(doc, &self.text).map(Message::ModelText),
             Page::BoxSize => crate::box_size::view(&self.box_size).map(Message::BoxSize),
             Page::Templates => crate::templates::view(doc, &self.templates).map(Message::Templates),
@@ -1122,6 +1127,7 @@ impl Review {
             Page::Materials => (760.0, 560.0),
             Page::Patterns => (700.0, 500.0),
             Page::Detail => (560.0, 380.0),
+            Page::Styles => (820.0, 620.0),
             Page::ModelText => (600.0, 400.0),
             Page::BoxSize => (460.0, 300.0),
             Page::Templates => (700.0, 520.0),

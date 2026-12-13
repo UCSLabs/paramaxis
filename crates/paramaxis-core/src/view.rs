@@ -95,7 +95,7 @@ impl Graphics {
         }
     }
 
-    fn is_usual(&self) -> bool {
+    pub fn is_usual(&self) -> bool {
         *self == Self::default()
     }
 
@@ -544,6 +544,8 @@ pub struct ViewFilter {
 pub struct Look<'a> {
     doc: &'a Document,
     settings: Cow<'a, ViewSettings>,
+    /// What the whole project says of each category.
+    styles: BTreeMap<Category, Graphics>,
     hidden: &'a BTreeSet<ElementId>,
     filters: Vec<(FilterUse, &'a ViewFilter)>,
     /// `None` if everything is new, and so drawn as usual.
@@ -566,7 +568,12 @@ impl Look<'_> {
         if category.kind() == CategoryKind::Model && !self.only.is_none_or(collected) {
             return None;
         }
-        let mut graphics = self.settings.graphics.get(&category).copied();
+        let style = self.styles.get(&category).copied();
+        let own = self.settings.graphics.get(&category).copied();
+        let mut graphics = match (style, own) {
+            (Some(style), Some(own)) => Some(style.under(own)),
+            _ => own.or(style),
+        };
         if let Some(era) = &self.era
             // Parts are as old as what they are part of.
             && let Some(status) = era.status(self.doc, self.doc.host_of_part(id).unwrap_or(id))
@@ -593,6 +600,16 @@ impl Look<'_> {
             && self.filters.is_empty()
             && self.settings.hidden.is_empty()
             && self.settings.graphics.is_empty()
+            && self.styles.is_empty()
+    }
+
+    /// Keeps the colours of lines that the project chose off faces.
+    pub(crate) fn spare_faces(&mut self) {
+        for (category, style) in &mut self.styles {
+            if *category != Category::Lines {
+                style.color = None;
+            }
+        }
     }
 }
 
@@ -732,6 +749,7 @@ impl Document {
             hidden: &upright.elements,
             filters: filters.collect::<Result<_>>()?,
             settings: Cow::Owned(upright.settings()),
+            styles: self.restyled(),
             derived: Derived::new(self, Some(model), false),
         })
     }
@@ -764,6 +782,7 @@ impl Document {
             only,
             doc: self,
             settings,
+            styles: self.restyled(),
             hidden: self.hidden_in(view)?,
             filters: filters
                 .map(|used| self.filter(used.filter).map(|f| (used, f)))
