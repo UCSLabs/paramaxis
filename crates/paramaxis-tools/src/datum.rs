@@ -7,6 +7,7 @@ use paramaxis_core::{Document, ElementId, Error, Line2, Point2, Result};
 use crate::geometry::{point, vec};
 use crate::pick::{lines_on, picked_at};
 use crate::plan::{PlanWall, guides};
+use crate::shapes::{Drawn, Shape};
 use crate::snap::{Request, Snap, SnapOverride, length_increment, snap};
 use crate::wall_tool::{Pointer, parse_length};
 
@@ -32,7 +33,11 @@ const PAST: f64 = 1500.0;
 #[derive(Debug)]
 pub struct LineTool {
     pub kind: LineKind,
+    /// Straight, or for grids an arc.
+    shape: Shape,
     from: Option<Point2>,
+    /// The second click of an arc.
+    second: Option<Point2>,
     snap: Option<Snap>,
     override_next: Option<SnapOverride>,
     typed: String,
@@ -54,7 +59,9 @@ impl LineTool {
     pub fn new(kind: LineKind) -> Self {
         Self {
             kind,
+            shape: Shape::Line,
             from: None,
+            second: None,
             snap: None,
             override_next: None,
             typed: String::new(),
@@ -73,6 +80,26 @@ impl LineTool {
             self.kind,
             LineKind::Grid | LineKind::Plane | LineKind::Separator
         )
+    }
+
+    /// What it can draw.
+    pub fn shapes(&self) -> &'static [Shape] {
+        match self.kind {
+            LineKind::Grid => &[Shape::Line, Shape::EndsArc, Shape::CentreArc],
+            _ => &[Shape::Line],
+        }
+    }
+
+    /// What it is drawing, unless it is picking lines.
+    pub fn shape(&self) -> Option<Shape> {
+        (!self.picking).then_some(self.shape)
+    }
+
+    pub fn set_shape(&mut self, shape: Shape) {
+        self.set_picking(false);
+        if self.shapes().contains(&shape) {
+            self.shape = shape;
+        }
     }
 
     pub fn is_picking(&self) -> bool {
@@ -100,11 +127,19 @@ impl LineTool {
         if self.kind == LineKind::Separator {
             return line;
         }
+        if let Some((_, radius)) = line.circle() {
+            // Past its ends as well, unless they would nearly meet.
+            let long = line.length() + 2.0 * PAST;
+            return match long < 0.9 * std::f64::consts::TAU * radius {
+                true => line.part(-PAST, line.length() + PAST),
+                false => line,
+            };
+        }
         let (from, way) = (vec(line.start), vec(line.end) - vec(line.start));
         let way = way.normalize_or_zero();
         let parallel = |l: &Line2| {
             let other = (vec(l.end) - vec(l.start)).normalize_or_zero();
-            way.perp_dot(other).abs() < 1e-6
+            !l.is_arc() && way.perp_dot(other).abs() < 1e-6
         };
         let at = |d: f64| point(from + way * d);
         if let Some(other) = self.others(doc).into_iter().rfind(parallel) {
@@ -122,7 +157,11 @@ impl LineTool {
 
     pub fn prompt(&self) -> &'static str {
         if self.picking {
-            return "Click a straight line or edge to draw along it. With an offset, the side the pointer is on counts.";
+            return "Click a line or edge to draw along it. With an offset, the side the pointer is on counts.";
+        }
+        if self.shape != Shape::Line {
+            let clicks = usize::from(self.from.is_some()) + usize::from(self.second.is_some());
+            return self.shape.prompt(clicks);
         }
         match (self.kind, self.from) {
             (LineKind::Grid, None) => "Click the start of the grid line.",
@@ -152,19 +191,35 @@ impl LineTool {
         &self.typed
     }
 
+    fn drawn(&self) -> Option<Drawn> {
+        Some(Drawn {
+            shape: self.shape,
+            from: self.from?,
+            second: self.second,
+            through: vec![],
+            to: self.snap?.point,
+            sides: 0,
+            typed: parse_length(&self.typed),
+            tangent: None,
+        })
+    }
+
+    /// The size of what is being drawn, or what is typed for it.
+    pub fn size(&self) -> Option<String> {
+        match self.typed.is_empty() {
+            true => Some(self.drawn()?.size()),
+            false => Some(format!("{}|", self.typed)),
+        }
+    }
+
     /// The line a click would draw.
     pub fn preview(&self) -> Option<Line2> {
         if self.picking {
             return self.picked;
         }
-        let (from, to) = (self.from?, self.snap?.point);
-        let towards = (vec(to) - vec(from)).normalize_or_zero();
-        let to = match parse_length(&self.typed) {
-            Some(length) => point(vec(from) + towards * length),
-            None => to,
-        };
-        let line = Line2::new(from, to);
-        if self.offset == 0.0 || line.length() < 1.0 {
+        let drawn = self.drawn()?;
+        let line = *drawn.lines().first()?;
+        if self.offset == 0.0 || line.length() < 1.0 || !drawn.is_last() {
             return Some(line);
         }
         Some(line.offset_left(self.offset))
@@ -180,7 +235,8 @@ impl LineTool {
         self.level = Some(level);
         if self.picking {
             let mut lines = lines_on(doc, (None, level), walls, pointer, None);
-            lines.retain(|(_, line)| !line.is_arc());
+            let curves = self.kind == LineKind::Grid;
+            lines.retain(|(_, line)| curves || !line.is_arc());
             let found = picked_at(&lines, pointer, self.offset, &mut false);
             self.picked = found.first().map(|line| self.along(doc, *line));
             return;
@@ -190,7 +246,10 @@ impl LineTool {
             walls,
             &Request {
                 at: pointer.at,
-                from: self.from,
+                // The third click of an arc by its ends only bends it.
+                from: self
+                    .from
+                    .filter(|_| self.second.is_none() || self.shape == Shape::CentreArc),
                 tolerance: pointer.reach,
                 orthogonal: pointer.orthogonal,
                 rectangle: false,
@@ -216,7 +275,8 @@ impl LineTool {
                 return Ok(None);
             };
             let off = |p: Point2, l: &Line2| l.left_of(p).abs();
-            let over = |l: &Line2| off(line.start, l) < 1.0 && off(line.end, l) < 1.0;
+            let places = [line.start, line.at(line.length() / 2.0), line.end];
+            let over = |l: &Line2| places.iter().all(|p| off(*p, l) < 1.0);
             if self.others(doc).iter().any(over) {
                 let why = "there is one there already; type an offset to draw beside it";
                 return Err(Error::InvalidValue(why.into()));
@@ -231,6 +291,17 @@ impl LineTool {
     }
 
     fn place(&mut self, doc: &mut Document) -> Result<Option<ElementId>> {
+        if !self.picking
+            && let Some(drawn) = self.drawn()
+            && !drawn.is_last()
+        {
+            let to = drawn.target();
+            if vec(to).distance(vec(drawn.from)) >= 1.0 {
+                self.second = Some(to);
+                self.typed.clear();
+            }
+            return Ok(None);
+        }
         let Some(line) = self.preview().filter(|l| l.length() >= 1.0) else {
             return Ok(None);
         };
@@ -296,6 +367,7 @@ impl LineTool {
         *self = Self {
             parts: std::mem::take(&mut self.parts),
             picking: self.picking,
+            shape: self.shape,
             offset: self.offset,
             ..Self::new(self.kind)
         };

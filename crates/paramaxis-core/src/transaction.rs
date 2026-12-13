@@ -636,7 +636,7 @@ impl<'a> Transaction<'a> {
 
     /// Adds a grid line. Without a name, it follows on from the last one.
     pub fn create_grid(&mut self, name: Option<&str>, line: Line2) -> Result<ElementId> {
-        check_straight(line)?;
+        check_line(line)?;
         let mut shape = Shape::Grid(Grid {
             name: String::new(),
             line,

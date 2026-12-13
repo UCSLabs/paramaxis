@@ -119,3 +119,34 @@ fn reference_planes_are_drawn_and_have_no_ends() {
     let pick = |x| pick_all(&[], &[], &shown, Point2::new(x, 10.0), 50.0);
     assert_eq!((pick(500.0), pick(21_000.0)), (vec![id], vec![]));
 }
+
+#[test]
+fn grids_are_drawn_as_arcs() {
+    let (mut doc, level) = document();
+    let mut tool = LineTool::new(LineKind::Grid);
+    let click = |doc: &mut Document, tool: &mut LineTool, x, y| {
+        let made = tool.click(doc, level, &[], at(x, y)).unwrap();
+        made.is_some()
+    };
+    tool.set_shape(Shape::CentreArc);
+    assert!(!click(&mut doc, &mut tool, 0.0, 0.0));
+    tool.type_char('6');
+    tool.type_char('m');
+    assert!(!click(&mut doc, &mut tool, 4000.0, 0.0));
+    assert!(tool.typed().is_empty());
+    assert!(click(&mut doc, &mut tool, 0.0, 9000.0));
+    let (centre, radius) = doc.grids()[0].1.circle().unwrap();
+    assert!(centre.x.hypot(centre.y) < 1e-6 && (radius - 6000.0).abs() < 1e-6);
+    // It goes on with the same shape, and a click by the last picks beside it.
+    assert_eq!(tool.shape(), Some(Shape::CentreArc));
+    tool.set_picking(true);
+    tool.offset = 1000.0;
+    let by = 6050.0 * std::f64::consts::FRAC_1_SQRT_2;
+    assert!(click(&mut doc, &mut tool, by, by));
+    let (centre, radius) = doc.grids()[1].1.circle().unwrap();
+    assert!(centre.x.hypot(centre.y) < 1e-6 && (radius - 7000.0).abs() < 1e-6);
+    // Sections are only ever straight.
+    let mut tool = LineTool::new(LineKind::Section);
+    tool.set_shape(Shape::CentreArc);
+    assert_eq!(tool.shape(), Some(Shape::Line));
+}

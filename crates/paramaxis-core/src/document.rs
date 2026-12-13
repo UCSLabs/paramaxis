@@ -666,7 +666,7 @@ impl Document {
             | Shape::Plane(RefPlane { line, .. }),
         ) = self.instance(id).map(|i| &i.shape)
         {
-            return vec![line.start, line.end];
+            return line.points();
         }
         if let Ok(room) = self.room(id) {
             return vec![room.position];

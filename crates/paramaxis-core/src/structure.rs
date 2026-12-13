@@ -2026,7 +2026,12 @@ impl Transaction<'_> {
         let crossed = lines.iter().map(|(id, line)| {
             let others = lines.iter().filter(|(other, _)| other != id);
             let mut at: Vec<f64> = others
-                .filter_map(|(_, other)| line.crossing(*other, line.start))
+                .flat_map(|(_, other)| {
+                    // A curve can be crossed twice.
+                    let near = [0.0, 0.5, 1.0].map(|part| line.at(line.length() * part));
+                    near.map(|p| line.crossing(*other, p))
+                })
+                .flatten()
                 .map(|p| line.distance_along(p))
                 .filter(|d| (-1.0..=line.length() + 1.0).contains(d))
                 .collect();

@@ -177,3 +177,32 @@ fn copies_are_watched_for_changes() {
     assert!(p.doc.monitors().is_empty());
     assert_eq!(p.doc.levels().len(), 3);
 }
+
+#[test]
+fn curved_grids_are_copied_from_links_as_they_are() {
+    let (mut p, (mut other, _)) = (project(), other());
+    let at = Point2::new;
+    let round = Line2::around(at(0.0, 0.0), at(4000.0, 0.0), at(0.0, 4000.0), true);
+    other
+        .doc
+        .transact("Round", |t| t.create_grid(Some("R"), round))
+        .unwrap();
+    let link = linked(&mut p, &other, at(10_000.0, 2000.0));
+    let axis = line(10_000.0, 0.0, 10_000.0, 1000.0);
+    p.doc
+        .transact("Mirror", |t| {
+            t.transform(&[link].into(), &Transform::mirror(axis)?)
+        })
+        .unwrap();
+    p.doc
+        .transact("Copy", |t| t.copy_and_monitor(link))
+        .unwrap();
+    let copy = p.doc.grids().into_iter().find(|g| g.1.is_arc()).unwrap();
+    let (centre, radius) = copy.1.circle().unwrap();
+    assert!((centre.x - 10_000.0).hypot(centre.y - 2000.0) < 1e-6);
+    assert!((radius - 4000.0).abs() < 1e-6);
+    // Halfway round is up and, in the mirror, to the left.
+    let middle = copy.1.at(copy.1.length() / 2.0);
+    assert!(middle.x < 10_000.0 && middle.y > 2000.0, "{middle:?}");
+    assert!(p.doc.drifts().is_empty());
+}

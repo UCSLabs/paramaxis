@@ -63,7 +63,10 @@ const OPERATIONS: &[Operation] = &[
         name: "create_grid",
         about: "Adds a grid line.",
         required: &[("from", Point, ""), ("to", Point, "")],
-        optional: &[("name", Text, "")],
+        optional: &[
+            ("name", Text, ""),
+            ("through", Point, "Makes it an arc by way of this point."),
+        ],
     },
     Operation {
         name: "create_reference_plane",
@@ -1067,7 +1070,10 @@ fn run(
     match op {
         "create_level" => one(t.create_level(a.optional("name")?, a.number("elevation")?)?),
         "create_grid" => {
-            let line = Line2::new(a.point("from")?, a.point("to")?);
+            let mut line = Line2::new(a.point("from")?, a.point("to")?);
+            if a.get("through").is_some() {
+                line = Line2::through(line.start, a.point("through")?, line.end);
+            }
             one(t.create_grid(a.optional("name")?, line)?)
         }
         "create_reference_plane" => {

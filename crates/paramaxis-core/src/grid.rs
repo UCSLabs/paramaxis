@@ -76,9 +76,26 @@ impl Document {
         };
         let ends = |l: &Line2| [l.start, l.end];
         let own = like.iter().find(|(other, _)| *other == id);
-        let Some((_, own)) = own.filter(|(_, l)| !l.is_arc()) else {
+        let Some((_, own)) = own else {
             return Err(Error::NotFound(id));
         };
+        if own.is_arc() {
+            // Round the same circle, by itself.
+            let along = own.distance_along(to);
+            let line = own.with_end(end, own.at(along));
+            let is_whole = line
+                .circle()
+                .is_none_or(|(_, radius)| line.length() > 0.95 * std::f64::consts::TAU * radius);
+            let is_gone = match end {
+                0 => along > own.length() - SHORTEST,
+                _ => along < SHORTEST,
+            };
+            if is_gone || is_whole {
+                let why = "that would leave nothing of it to see, or go all the way round";
+                return Err(Error::InvalidValue(why.into()));
+            }
+            return Ok(vec![(id, line)]);
+        }
         let (way, corner) = (own.direction_at(0.0), ends(own)[end.min(1)]);
         let by = dot(to, corner, way);
         let outwards = if end == 0 { -1.0 } else { 1.0 };

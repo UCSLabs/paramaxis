@@ -1140,6 +1140,7 @@ impl Plan {
             let points = line(mark.line);
             let (start, end) = (points[0], points[points.len() - 1]);
             let (x, y) = mark.line.direction_at(0.0);
+            let last = mark.line.direction_at(mark.line.length());
             match mark.category {
                 Category::AreaBoundaries => d.line(points, MEDIUM, ink),
                 Category::PropertyLines => d.dashed(points, THICK, ink),
@@ -1148,7 +1149,8 @@ impl Plan {
                 Category::Lines | Category::ModelText => d.line(points, THIN, ink),
                 Category::Grids => {
                     d.dashed(points, THIN, ink);
-                    for (i, (at, way)) in [(start, -1.0), (end, 1.0)].into_iter().enumerate() {
+                    let ends = [(start, -1.0, (x, y)), (end, 1.0, last)];
+                    for (i, (at, way, (x, y))) in ends.into_iter().enumerate() {
                         if !mark.bubbles[i] {
                             continue;
                         }
@@ -1950,13 +1952,10 @@ impl Canvas<'_> {
         lines.find(|l| l.id == id && is_one(l.category))
     }
 
-    /// Both ends of that on the screen, and the way from one to the other.
-    fn upright_ends(&self, size: Size) -> Option<(&PlanLine, [Point; 2], iced::Vector)> {
+    /// Both ends of that on the screen.
+    fn upright_ends(&self, size: Size) -> Option<(&PlanLine, Ends)> {
         let on = self.upright()?;
-        let view = self.transform(size);
-        let [a, b] = [on.line.start, on.line.end].map(|p| view.to_screen(p, size));
-        let along = (b - a) * (1.0 / a.distance(b).max(1e-3));
-        Some((on, [a, b], along))
+        Some((on, Ends::of(on.line, self.transform(size), size)))
     }
 
     /// The section that is selected, if nothing else is.
@@ -1986,8 +1985,8 @@ impl Canvas<'_> {
             let grips = self.section_grips(size);
             return Some((id, grips.iter().position(|p| p.distance(at) <= 7.0)?));
         }
-        let (on, ends, _) = self.upright_ends(size)?;
-        if let Some(end) = ends.iter().position(|p| p.distance(at) <= 7.0) {
+        let (on, ends) = self.upright_ends(size)?;
+        if let Some(end) = ends.at.iter().position(|p| p.distance(at) <= 7.0) {
             return Some((on.id, end));
         }
         // Its names come after its ends.
@@ -1998,17 +1997,19 @@ impl Canvas<'_> {
 
     /// Where the tick for the name at each end of a grid is.
     fn ticks(&self, size: Size) -> Option<(&PlanLine, [Point; 2])> {
-        let (on, ends, along) = self.upright_ends(size)?;
+        let (on, ends) = self.upright_ends(size)?;
         (on.category == Category::Grids).then(|| {
             let [a, b] = Names::of(on).centres(ends);
-            (on, [a + along * -24.0, b + along * 24.0])
+            let [back, on_] = ends.along;
+            (on, [a + back * -24.0, b + on_ * 24.0])
         })
     }
 
     /// How far to the left of its grid a name that is held goes, on paper:
     /// whole millimetres, and straight in front if it is nearly so.
-    fn bent(&self, id: ElementId, at: Point, size: Size) -> Option<f64> {
-        let (on, [a, _], along) = self.upright_ends(size).filter(|(on, ..)| on.id == id)?;
+    fn bent(&self, id: ElementId, end: usize, at: Point, size: Size) -> Option<f64> {
+        let (on, ends) = self.upright_ends(size).filter(|(on, _)| on.id == id)?;
+        let (a, along) = (*ends.at.get(end)?, *ends.along.get(end)?);
         debug_assert_eq!(on.category, Category::Grids);
         let left = (at.x - a.x) * along.y - (at.y - a.y) * along.x;
         let aside = f64::from(left / PER_PAPER).round().clamp(-200.0, 200.0);
@@ -2027,6 +2028,9 @@ impl Canvas<'_> {
         let on = self.plan.lines.iter().find(|l| l.id == id && end < NAMES)?;
         let view = self.transform(size);
         let (way, at) = (on.line.direction_at(0.0), view.to_model(at, size));
+        if on.line.is_arc() {
+            return Some(on.line.at(on.line.distance_along(at)));
+        }
         let fixed = [on.line.end, on.line.start][end];
         let along = |p: Point2| (p.x - fixed.x) * way.0 + (p.y - fixed.y) * way.1;
         let (want, reach) = (along(at), f64::from(REACH) * view.scale);
@@ -2074,8 +2078,8 @@ impl Canvas<'_> {
         if let Some((id, end, from)) = state.grip
             && end >= NAMES
             && let Some(at) = cursor.filter(|at| from.distance(*at) >= BOX_THRESHOLD)
-            && let Some(aside) = self.bent(id, at, size)
-            && let Some((on, ends, _)) = self.upright_ends(size)
+            && let Some(aside) = self.bent(id, end - NAMES, at, size)
+            && let Some((on, ends)) = self.upright_ends(size)
         {
             let mut names = Names::of(on);
             names.aside[end - NAMES] = aside;
@@ -2090,14 +2094,13 @@ impl Canvas<'_> {
             && let Some(to) = self.gripped(id, end, at, size)
         {
             for (_, line) in self.doc.stretched(id, end, to).unwrap_or_default() {
-                let [a, b] = [line.start, line.end].map(|p| view.to_screen(p, size));
-                frame.stroke(&Path::line(a, b), stroke(ACCENT, 1.2));
+                frame.stroke(&path_of(line, view, size), stroke(ACCENT, 1.2));
             }
         }
-        let Some((_, ends, _)) = self.upright_ends(size) else {
+        let Some((_, ends)) = self.upright_ends(size) else {
             return;
         };
-        for at in ends {
+        for at in ends.at {
             let grip = Path::circle(at, 4.5);
             frame.fill(&grip, tone(SHEET));
             frame.stroke(&grip, stroke(ACCENT, 1.5));
@@ -2391,7 +2394,8 @@ impl canvas::Program<Message> for Canvas<'_> {
                     return publish(message).map(canvas::Action::and_capture);
                 }
                 if end >= NAMES {
-                    let message = Message::Elbow(id, end - NAMES, self.bent(id, at, size)?);
+                    let message =
+                        Message::Elbow(id, end - NAMES, self.bent(id, end - NAMES, at, size)?);
                     return publish(message).map(canvas::Action::and_capture);
                 }
                 let to = self.gripped(id, end, at, size)?;
@@ -3270,13 +3274,35 @@ const PER_PAPER: f32 = 3.0;
 /// What is added to which end of a grid it is when its name is held.
 const NAMES: usize = 2;
 
+/// The ends of a line on the screen, and which way it goes at each.
+#[derive(Debug, Clone, Copy)]
+struct Ends {
+    at: [Point; 2],
+    along: [iced::Vector; 2],
+}
+
+impl Ends {
+    fn of(line: Line2, view: Transform, size: Size) -> Self {
+        let way = |at: f64| {
+            let (p, (x, y)) = (line.at(at), line.direction_at(at));
+            let on = Point2::new(p.x + x * 1e3, p.y + y * 1e3);
+            let [p, on] = [p, on].map(|p| view.to_screen(p, size));
+            (on - p) * (1.0 / p.distance(on).max(1e-3))
+        };
+        Self {
+            at: [line.start, line.end].map(|p| view.to_screen(p, size)),
+            along: [way(0.0), way(line.length())],
+        }
+    }
+}
+
 /// Turns distances out from an end of a grid, and to its left, into places on
 /// the screen, given both ends there.
-fn beyond([a, b]: [Point; 2], end: usize) -> impl Fn([f64; 2]) -> Point {
-    let along = (b - a) * (1.0 / a.distance(b).max(1.0));
+fn beyond(ends: Ends, end: usize) -> impl Fn([f64; 2]) -> Point {
+    let along = ends.along[end];
     // On screen y runs down, so the left of the line is this way.
     let left = iced::Vector::new(along.y, -along.x);
-    let (at, way) = [(a, -PER_PAPER), (b, PER_PAPER)][end];
+    let (at, way) = (ends.at[end], [-PER_PAPER, PER_PAPER][end]);
     move |[out, aside]| at + along * (out as f32 * way) + left * (aside as f32 * PER_PAPER)
 }
 
@@ -3307,7 +3333,7 @@ impl Names {
     }
 
     /// The middle of the name at each end, whether it shows or not.
-    fn centres(self, ends: [Point; 2]) -> [Point; 2] {
+    fn centres(self, ends: Ends) -> [Point; 2] {
         [0, 1].map(|end| {
             // One that is not there has not been moved aside either.
             let aside = if self.shown[end] {
@@ -3319,7 +3345,7 @@ impl Names {
         })
     }
 
-    fn elbow(self, ends: [Point; 2], end: usize) -> Option<Path> {
+    fn elbow(self, ends: Ends, end: usize) -> Option<Path> {
         let corners = GridName::new(self.aside[end]).elbow?;
         let corners = corners.map(beyond(ends, end));
         Some(Path::new(|path| {
@@ -3378,13 +3404,14 @@ fn draw_line(frame: &mut Frame, mark: NamedLine<'_>, view: Transform, ink: Ink) 
     let length = a.distance(b).max(1.0);
     let along = iced::Vector::new((b.x - a.x) / length, (b.y - a.y) / length);
     if category == Category::Grids {
-        frame.stroke(&Path::line(a, b), ink.dashed());
-        let centres = names.centres([a, b]);
+        frame.stroke(&path_of(line, view, size), ink.dashed());
+        let ends = Ends::of(line, view, size);
+        let centres = names.centres(ends);
         for (end, bubble) in centres.into_iter().enumerate() {
             if !names.shown[end] {
                 continue;
             }
-            if let Some(elbow) = names.elbow([a, b], end) {
+            if let Some(elbow) = names.elbow(ends, end) {
                 frame.stroke(&elbow, ink.stroke(1.2));
             }
             frame.stroke(&Path::circle(bubble, 12.0), ink.stroke(1.2));
@@ -3476,11 +3503,8 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
             view.to_screen(line.start, size),
             view.to_screen(line.end, size),
         );
-        let length = if tool.typed().is_empty() {
-            format!("{:.0} mm", line.length())
-        } else {
-            format!("{}|", tool.typed())
-        };
+        let length = tool.size();
+        let length = length.unwrap_or_else(|| format!("{:.0} mm", line.length()));
         let middle = mid(a, b);
         label(frame, length, Point::new(middle.x, middle.y - 16.0), ACCENT);
     }

@@ -217,6 +217,9 @@ fn beside_guide(
     (id, line): (ElementId, Line2),
     to: Measures,
 ) -> Vec<Gauge> {
+    if line.is_arc() {
+        return vec![];
+    }
     let (x, y) = line.direction_at(0.0);
     let sides = [(-y, x), (y, -x)].into_iter().filter_map(|out| {
         let found = nearest(line, out, guide_lines(doc, id), true)

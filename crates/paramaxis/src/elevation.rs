@@ -366,7 +366,7 @@ impl Elevation {
             // Only those seen end on are a single line here.
             let (dx, dy) = (line.end.x - line.start.x, line.end.y - line.start.y);
             let along = (dx * fx + dy * fy).abs() / line.length();
-            (along > 0.9999).then(|| Datum {
+            (along > 0.9999 && !line.is_arc()).then(|| Datum {
                 id,
                 name: doc.name(id).unwrap_or_default().into(),
                 at: self.plane.across(line.start),

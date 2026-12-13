@@ -137,7 +137,8 @@ pub enum Message {
     Prefer(Prefer),
     Pen(tool_options::PenEdit),
     /// Grids and the like are to be drawn along lines that are there, or not.
-    LinePicks(bool),
+    LinePicks,
+    LineShape(paramaxis_tools::Shape),
     LineOffset(String),
     NoteOptions(crate::notes::Edit),
     TagLeader(bool),
@@ -1143,9 +1144,14 @@ impl App {
                 };
                 tool_options::edit_pen(pen, &mut self.texts, edit);
             }
-            Message::LinePicks(on) => {
+            Message::LinePicks => {
                 if let Some(Tool::Line(tool)) = &mut self.tool {
-                    tool.set_picking(on);
+                    tool.set_picking(true);
+                }
+            }
+            Message::LineShape(shape) => {
+                if let Some(Tool::Line(tool)) = &mut self.tool {
+                    tool.set_shape(shape);
                 }
             }
             Message::LineOffset(typed) => {
@@ -6372,13 +6378,13 @@ impl App {
             Some(Tool::Line(line)) if line.can_pick() => {
                 let field = tool_options::Field::Offset;
                 let offset = tool_options::length(field, line.offset, &self.texts);
+                let shapes = line.shapes().iter().map(|shape| {
+                    let is_on = line.shape() == Some(*shape);
+                    tool(shape.name(), is_on, Some(Message::LineShape(*shape))).into()
+                });
                 let all = row![
-                    tool("Line", !line.is_picking(), Some(Message::LinePicks(false))),
-                    tool(
-                        "Pick lines",
-                        line.is_picking(),
-                        Some(Message::LinePicks(true))
-                    ),
+                    row(shapes).spacing(4),
+                    tool("Pick lines", line.is_picking(), Some(Message::LinePicks)),
                     text("Offset").size(12),
                     container(offset.on_input(Message::LineOffset)).width(80),
                 ];

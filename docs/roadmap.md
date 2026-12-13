@@ -157,6 +157,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 146. Names of grids dragged to the side, with an elbow (2.3)
 147. No faint lines in PDFs where the fills of walls meet
 148. Grids, reference planes and room lines drawn along lines that are there, or to the side of them (2.3)
+149. Curved grids, drawn as arcs or picked (2.3)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -248,7 +249,8 @@ Cloud features are excluded, as in the spec (21).
   Properties. A box there can miss things of which hardly anything shows. Pipes, ducts and
   railings do not stretch to stay joined to what is moved, and raising one copy of a group leaves the
   others as they are until the group is next edited. Nothing is dragged in 3D but the section box.
-- Grids are straight. How long they are, which ends have names and how far aside those are is the same in every plan,
+- Grids are one line or one arc each, with no grids of several parts. Curved ones show in plans only, and are
+  neither dimensioned nor drawn on. How long grids are, which ends have names and how far aside those are is the same in every plan,
   and elevations and sections always have them at the top, straight above. Names of levels cannot be moved aside.
   Levels go right across every view, so they have no ends to drag. Ends that are level always move together, unless one is pinned.
 - Stairs have straight runs or a single spiral, and ramps straight runs only, with no sketched

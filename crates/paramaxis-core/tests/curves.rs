@@ -164,7 +164,7 @@ fn impossible_curves_are_refused() {
     let arc = Line2::arc(p(0.0, 0.0), p(5000.0, 0.0), 0.5);
     assert!(
         h.p.doc
-            .transact("Grid", |t| t.create_grid(None, arc))
+            .transact("Plane", |t| t.create_reference_plane(None, arc))
             .is_err()
     );
 }

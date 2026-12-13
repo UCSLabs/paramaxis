@@ -91,3 +91,65 @@ fn names_of_grids_go_to_the_side() {
     assert_eq!(name.centre[1], 12.0);
     assert_eq!(name.elbow.unwrap()[3][0] + GridName::RADIUS, name.centre[0]);
 }
+
+/// A quarter of a circle round the origin, from east to north.
+fn quarter(radius: f64) -> Line2 {
+    let at = Point2::new;
+    Line2::around(at(0.0, 0.0), at(radius, 0.0), at(0.0, radius), true)
+}
+
+#[test]
+fn grids_can_curve() {
+    let mut p = project();
+    let grid = p
+        .doc
+        .transact("Grid", |t| t.create_grid(None, quarter(5000.0)))
+        .unwrap();
+    // Further round, on the same circle.
+    let to = Point2::new(9000.0, -9000.0);
+    p.doc.transact("On", |t| t.stretch(grid, 0, to)).unwrap();
+    let line = p.doc.grids()[0].1;
+    let (centre, radius) = line.circle().unwrap();
+    assert!(centre.x.hypot(centre.y) < 1e-6 && (radius - 5000.0).abs() < 1e-6);
+    let eighth = std::f64::consts::FRAC_PI_4 * 5000.0;
+    assert!((line.length() - 3.0 * eighth).abs() < 1e-3, "{line:?}");
+    // Neither away altogether nor all the way round.
+    for to in [Point2::new(-1.0, 5000.0), Point2::new(-3000.0, 3.0)] {
+        assert!(p.doc.transact("No", |t| t.stretch(grid, 0, to)).is_err());
+    }
+    // It is nothing flat to draw on.
+    assert!(p.doc.plane_of(grid).is_err());
+    assert!(!p.doc.work_planes().contains(&WorkPlane::Datum(grid)));
+    let again = Document::from_file(&p.doc.to_file()).unwrap();
+    assert_eq!(again.grids(), p.doc.grids());
+}
+
+#[test]
+fn columns_go_wherever_a_curved_grid_is_crossed() {
+    let mut p = project();
+    let uc = |p: &common::Project| {
+        let all = p.doc.types_in(Category::StructuralColumns);
+        all.into_iter().next()
+    };
+    let grids = p.doc.transact("Grids", |t| {
+        let half = Line2::around(
+            Point2::new(0.0, 0.0),
+            Point2::new(5000.0, 0.0),
+            Point2::new(-5000.0, 0.0),
+            true,
+        );
+        // Through the half circle twice.
+        let across = line(-9000.0, 3000.0, 9000.0, 3000.0);
+        Ok([t.create_grid(None, half)?, t.create_grid(None, across)?].into())
+    });
+    let grids = grids.unwrap();
+    let kind = uc(&p).expect("every project has some");
+    let (l1, top) = (p.l1, TopConstraint::Unconnected { height: 3000.0 });
+    let made = p
+        .doc
+        .transact("Columns", |t| {
+            t.create_posts_at_grids(kind, l1, top, &grids)
+        })
+        .unwrap();
+    assert_eq!(made.len(), 2);
+}

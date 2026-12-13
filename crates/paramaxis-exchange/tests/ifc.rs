@@ -33,6 +33,9 @@ fn build(t: &mut Transaction<'_>) -> Result<()> {
     let first = t.create_level(Some("First"), 3000.0)?;
     t.create_grid(Some("A"), line(0.0, -2000.0, 0.0, 8000.0))?;
     t.create_grid(Some("1"), line(-2000.0, 0.0, 9000.0, 0.0))?;
+    let (east, north) = (Point2::new(9000.0, 0.0), Point2::new(0.0, 9000.0));
+    let round = Line2::around(Point2::new(0.0, 0.0), east, north, true);
+    t.create_grid(Some("R"), round)?;
 
     let brick = t.add_material("Brick")?;
     let cavity = t.duplicate_type(t.default_wall_type(), "Cavity")?;
@@ -228,7 +231,10 @@ fn a_house_comes_back_as_it_was() {
             .collect()
     };
     assert_eq!(levels(new), levels(&doc));
-    assert_eq!(new.grids().len(), 2);
+    assert_eq!(new.grids().len(), 3);
+    let round = new.grids().into_iter().find(|g| new.name(g.0) == Ok("R"));
+    let (centre, radius) = round.unwrap().1.circle().expect("it still curves");
+    assert!(centre.x.hypot(centre.y) < 0.1 && (radius - 9000.0).abs() < 0.1);
 
     let walls = |m: &BuildingModel| -> Vec<[f64; 3]> {
         let mut walls: Vec<_> = m

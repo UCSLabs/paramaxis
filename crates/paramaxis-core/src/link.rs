@@ -139,6 +139,14 @@ impl Linked {
 }
 
 impl Link {
+    fn place_line(&self, line: &Line2) -> Line2 {
+        let bulge = match self.mirrored {
+            true => -line.bulge,
+            false => line.bulge,
+        };
+        Line2::arc(self.place(line.start), self.place(line.end), bulge)
+    }
+
     fn place(&self, p: Point2) -> Point2 {
         let (sin, cos) = self.rotation.sin_cos();
         let x = if self.mirrored { -p.x } else { p.x };
@@ -299,7 +307,7 @@ impl Document {
         Ok(grid.map(|(_, name, line)| {
             Shape::Grid(Grid {
                 name: name.clone(),
-                line: Line2::new(link.place(line.start), link.place(line.end)),
+                line: link.place_line(line),
                 bubbles: self.grid_bubbles(monitor.copy).unwrap_or(Grid::usual()),
                 elbows: self.grid_elbows(monitor.copy).unwrap_or_default(),
             })

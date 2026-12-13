@@ -787,7 +787,8 @@ fn elevation(
         // Only grids seen end on are a single line here.
         let (dx, dy) = line.direction_at(0.0);
         let x = plane.across(line.start);
-        if (dx * fx + dy * fy).abs() < 0.9999 || x < left - 1.0 || x > right + 1.0 {
+        if line.is_arc() || (dx * fx + dy * fy).abs() < 0.9999 || x < left - 1.0 || x > right + 1.0
+        {
             continue;
         }
         let (x, high) = (x / scale, top / scale + margin);

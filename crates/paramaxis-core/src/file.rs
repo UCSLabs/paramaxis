@@ -69,9 +69,10 @@ use crate::{
 /// 92 sections that jog,
 /// 93 dimensions and tags that follow the model in elevations,
 /// 94 equal dimensions that say EQ,
-/// 95 which of two crossing walls runs through, and 96 names to the side
-/// of their grids. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 96;
+/// 95 which of two crossing walls runs through,
+/// 96 names to the side of their grids,
+/// and 97 curved grids. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 97;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -409,7 +410,7 @@ impl Document {
                                 return Err(Error::InvalidValue("a grid name is nowhere".into()));
                             }
                             unique("grid".into(), name)?;
-                            check_straight(*line)?;
+                            check_line(*line)?;
                             self.category(i.type_id)? == Category::Grids
                         }
                         Shape::Line(line) => {

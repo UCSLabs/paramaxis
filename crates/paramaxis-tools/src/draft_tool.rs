@@ -132,7 +132,7 @@ pub fn planes_facing(doc: &Document, side: Side) -> Result<Vec<(ElementId, Line2
     all.extend(doc.grids());
     all.retain(|(_, line)| {
         let (dx, dy) = line.direction_at(0.0);
-        (dx * x + dy * y).abs() < 1e-6
+        !line.is_arc() && (dx * x + dy * y).abs() < 1e-6
     });
     Ok(all)
 }
