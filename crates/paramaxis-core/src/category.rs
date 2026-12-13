@@ -49,7 +49,7 @@ macro_rules! categories {
 
             /// Whether elements of this category have a boundary and a thickness.
             pub fn is_slab(self) -> bool {
-                matches!(self, Self::Floors | Self::Roofs | Self::Ceilings)
+                matches!(self, Self::Floors | Self::Roofs | Self::Ceilings | Self::Soffits)
             }
 
             /// Subcategories every document starts with.
@@ -66,6 +66,7 @@ categories! {
     Floors, "Floors", Model, true, true, ["Common Edges", "Hidden Lines"];
     Roofs, "Roofs", Model, true, true, ["Common Edges", "Hidden Lines"];
     Ceilings, "Ceilings", Model, true, true, ["Common Edges", "Hidden Lines"];
+    Soffits, "Roof Soffits", Model, true, true, ["Common Edges", "Hidden Lines"];
     Doors, "Doors", Model, false, true, ["Frame/Mullion", "Glass", "Opening", "Panel"];
     Windows, "Windows", Model, false, true, ["Frame/Mullion", "Glass", "Opening", "Sill/Head"];
     WallOpenings, "Wall Openings", Model, true, true, [];

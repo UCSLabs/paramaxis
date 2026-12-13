@@ -2866,7 +2866,7 @@ fn slab_shade(category: Category) -> Option<Color> {
     Some(match category {
         Category::Floors => Color::from_rgb(0.91, 0.86, 0.76),
         Category::Roofs => Color::from_rgb(0.80, 0.62, 0.55),
-        Category::Ceilings => Color::from_rgb(0.93, 0.94, 0.95),
+        Category::Ceilings | Category::Soffits => Color::from_rgb(0.93, 0.94, 0.95),
         _ => return None,
     })
 }
@@ -2977,6 +2977,35 @@ pub fn draw_sketch(frame: &mut Frame, sketch: &Sketch, view: Transform) {
     }
     for line in sketch.preview() {
         frame.stroke(&path_of(*line, view, size), stroke(ACCENT, 2.0));
+    }
+    if let Some(arrow) = sketch.arrow() {
+        let (color, width) = match sketch.is_arrow_selected() {
+            true => (ACCENT, 4.0),
+            false => (SNAP, 2.0),
+        };
+        let (tail, head) = (screen(arrow.line.start), screen(arrow.line.end));
+        let angle = (head.y - tail.y).atan2(head.x - tail.x);
+        let barb = |turn: f32| {
+            let (y, x) = (angle + turn).sin_cos();
+            Point::new(head.x - x * 14.0, head.y - y * 14.0)
+        };
+        for (a, b) in [(tail, head), (barb(0.45), head), (barb(-0.45), head)] {
+            frame.stroke(&Path::line(a, b), stroke(color, width));
+        }
+        // Beyond each end, so that they are clear of the arrow itself.
+        let beyond = |p: Point, by: f32| Point::new(p.x + angle.cos() * by, p.y + angle.sin() * by);
+        label(
+            frame,
+            format!("{:+.0}", arrow.tail),
+            beyond(tail, -24.0),
+            color,
+        );
+        label(
+            frame,
+            format!("{:+.0}", arrow.head),
+            beyond(head, 24.0),
+            color,
+        );
     }
     if let (Some(line), Some(shown)) = (sketch.preview().first(), sketch.size()) {
         let middle = screen(line.at(line.length() / 2.0));

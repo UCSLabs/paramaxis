@@ -37,6 +37,9 @@ pub enum Field {
     /// Angle of a roof, in degrees.
     Slope,
     Overhang,
+    /// How high a slope arrow is at each end.
+    Tail,
+    Head,
     /// Width of a stair.
     Run,
 }
@@ -87,6 +90,8 @@ pub fn update(settings: &mut WallSettings, texts: &mut Texts, message: Message) 
                     | Field::SlabOffset
                     | Field::Slope
                     | Field::Overhang
+                    | Field::Tail
+                    | Field::Head
                     | Field::Run => {}
                     Field::Offset => settings.offset = v,
                     Field::Radius if v > 0.0 => settings.radius = v,

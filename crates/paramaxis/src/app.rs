@@ -1740,6 +1740,7 @@ impl App {
         let along: &[Category] = match kinds {
             Kinds::Of(Category::Walls) => &[Category::WallSweeps, Category::WallReveals],
             Kinds::Of(Category::Floors) => &[Category::SlabEdges],
+            Kinds::Of(Category::Roofs) => &[Category::Fascias, Category::Gutters],
             _ => &[],
         };
         let name = |id| self.doc.name(id).unwrap_or_default();
@@ -2469,6 +2470,38 @@ impl App {
                 let overhang = tool_options::length_of(&typed);
                 sketch.settings.overhang = overhang.unwrap_or(sketch.settings.overhang);
                 self.texts.insert(tool_options::Field::Overhang, typed);
+            }
+            M::Tail(typed) => {
+                use tool_options::Field;
+                if let (Some(tail), Some(arrow)) = (tool_options::length_of(&typed), sketch.arrow())
+                {
+                    sketch.set_arrow_rise(tail, arrow.head);
+                }
+                self.texts.remove(&Field::Slope);
+                self.texts.insert(Field::Tail, typed);
+            }
+            M::Head(typed) => {
+                use tool_options::Field;
+                if let (Some(head), Some(arrow)) = (tool_options::length_of(&typed), sketch.arrow())
+                {
+                    sketch.set_arrow_rise(arrow.tail, head);
+                }
+                self.texts.remove(&Field::Slope);
+                self.texts.insert(Field::Head, typed);
+            }
+            M::Rise(typed) => {
+                use tool_options::Field;
+                let angle = tool_options::angle_of(&typed);
+                let angle = angle.filter(|a| a.abs() <= 80f64.to_radians());
+                if let (Some(angle), Some(arrow)) = (angle, sketch.arrow()) {
+                    sketch.set_arrow_rise(arrow.tail, arrow.at_angle(angle).head);
+                }
+                self.texts.remove(&Field::Head);
+                self.texts.insert(Field::Slope, typed);
+            }
+            M::RemoveArrow => {
+                sketch.remove_arrow();
+                self.texts.clear();
             }
             M::Rounds(on) => sketch.settings.rounds = on,
             M::Radius(typed) => {
@@ -3511,7 +3544,7 @@ impl App {
                 };
                 self.run(Command::Hole);
             }
-            Category::Floors | Category::Roofs | Category::Ceilings => {
+            Category::Floors | Category::Roofs | Category::Ceilings | Category::Soffits => {
                 let settings = SketchSettings {
                     offset: length(BuiltIn::HeightOffset),
                     ..SketchSettings::new(category, type_id)
@@ -5114,14 +5147,13 @@ impl App {
                             .choices(Message::Kinds(Some(Kinds::Components))),
                         slab(i::FLOOR, "Floor", Category::Floors)
                             .choices(Message::Kinds(Some(Kinds::Of(Category::Floors)))),
+                        slab(i::ROOF, "Roof", Category::Roofs)
+                            .choices(Message::Kinds(Some(Kinds::Of(Category::Roofs)))),
                     ],
                     vec![
-                        slab(i::ROOF, "Roof", Category::Roofs),
                         draft(i::VAULT, "Extruded roof", DraftKind::Roof),
                         slab(i::CEILING, "Ceiling", Category::Ceilings),
-                        structure(i::FASCIA, "Fascia", StructureKind::Fascia),
-                        structure(i::GUTTER, "Gutter", StructureKind::Gutter),
-                        structure(i::SLAB_EDGE, "Slab edge", StructureKind::SlabEdge),
+                        slab(i::SOFFIT, "Soffit", Category::Soffits),
                     ],
                 ),
                 P::new(
@@ -11135,6 +11167,51 @@ mod tests {
     }
 
     #[test]
+    fn a_floor_is_sloped_with_an_arrow() {
+        use paramaxis_tools::{Shape, SketchMode};
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Slab(Category::Floors));
+        let mode = |ui: &mut Ui, mode| {
+            let _ =
+                ui.0.update(Message::Sketch(sketch_options::Message::Mode(mode)));
+        };
+        mode(&mut ui, SketchMode::Draw(Shape::Rectangle));
+        ui.click(a);
+        ui.click(b);
+        ui.act(|s| drop(s.click("Slope arrow").unwrap()));
+        let middle = (a.y + b.y) / 2.0;
+        ui.click(Point::new(a.x + 40.0, middle));
+        ui.click(Point::new(b.x - 40.0, middle));
+        let arrow = |ui: &Ui| match &ui.0.tool {
+            Some(Tool::Sketch(sketch)) => sketch.arrow(),
+            _ => panic!("no sketch"),
+        };
+        assert!((arrow(&ui).unwrap().angle().tan() - 0.025).abs() < 0.001);
+        ui.centre_of("Height at head");
+        // Deleted, and then brought back.
+        ui.0.run(Command::Delete);
+        assert_eq!(arrow(&ui), None);
+        let _ = ui.0.update(Message::History(history::Message::Undo(1)));
+        assert!(arrow(&ui).is_some());
+        for (typed, head) in [
+            (sketch_options::Message::Head("-150".into()), -150.0),
+            (sketch_options::Message::Head("-".into()), -150.0),
+            (sketch_options::Message::Tail("50".into()), -150.0),
+            (sketch_options::Message::Rise("0".into()), 50.0),
+            (sketch_options::Message::Head("-100".into()), -100.0),
+        ] {
+            let _ = ui.0.update(Message::Sketch(typed));
+            assert!((arrow(&ui).unwrap().head - head).abs() < 0.01);
+        }
+        let _ =
+            ui.0.update(Message::Sketch(sketch_options::Message::Finish));
+        assert!(!ui.0.is_sketching(), "{}", ui.0.status());
+        let slab = ui.0.model.slabs().values().next().unwrap();
+        assert!(!slab.faces.is_empty() && slab.top > 50.0);
+    }
+
+    #[test]
     fn boards_and_gutters_are_put_on_edges_by_clicking_them() {
         let (mut ui, [a, b]) = room();
         ui.named(key::Named::Escape);
@@ -11169,7 +11246,9 @@ mod tests {
         ui.0.model_changed();
 
         ui.act(|s| drop(s.click("Architecture").unwrap()));
-        ui.act(|s| drop(s.click("Fascia").unwrap()));
+        let _ =
+            ui.0.update(Message::Kinds(Some(Kinds::Of(Category::Roofs))));
+        ui.choose("Fascia: Timber 25 x 225");
         let side = Point::new(b.x, (a.y + b.y) / 2.0);
         let end = Point::new((a.x + b.x) / 2.0, b.y);
         ui.move_to(side);

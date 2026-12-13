@@ -352,6 +352,7 @@ impl Document {
                 "Generic - 50mm",
                 50.0,
             ),
+            (Category::Soffits, "Roof Soffit", "Generic - 20mm", 20.0),
         ] {
             if self.system_family(category).is_some() {
                 continue;
@@ -1086,13 +1087,27 @@ impl Document {
         let at = self.elevation(id)?;
         if let Some(profile) = &slab.profile {
             let loops = crate::slab::flatten(&slab.loops, &slab.bulges);
-            let faces = profile.faces(&loops)?;
+            let mut faces = profile.faces(&loops)?;
+            let corners = || faces.iter().flat_map(|f| &f.corners);
+            let lowest = corners().map(|(_, z)| *z).fold(0.0, f64::min);
+            if lowest < 0.0 {
+                // Everything relies on no part being below the bottom.
+                for face in &mut faces {
+                    face.base -= lowest;
+                    face.corners.iter_mut().for_each(|(_, z)| *z -= lowest);
+                }
+            }
             let flattest = faces.iter().map(|f| f.pitch).fold(f64::MAX, f64::min);
             let corners = faces.iter().flat_map(|f| &f.corners);
             let highest = corners.map(|(_, z)| *z).fold(0.0, f64::max);
             // Measured straight up, as everywhere. Curves would be far too
             // thick at the crown if it were right for where they are steepest.
             let thickness = thickness / flattest.atan().cos();
+            // It is the top of a floor that its height is given for.
+            let at = match category {
+                Category::Floors => at - thickness + lowest,
+                _ => at + lowest,
+            };
             return Ok(SlabShape {
                 id,
                 category,
@@ -1688,7 +1703,7 @@ impl Document {
                 PhaseCreated,
                 PhaseDemolished,
             ],
-            Category::Floors | Category::Roofs | Category::Ceilings => &[
+            Category::Floors | Category::Roofs | Category::Ceilings | Category::Soffits => &[
                 Level,
                 HeightOffset,
                 Perimeter,

@@ -34,6 +34,7 @@ pub(crate) fn lines_on(
         Category::Floors,
         Category::Roofs,
         Category::Ceilings,
+        Category::Soffits,
         Category::Shafts,
     ];
     let types = slabs.into_iter().flat_map(|c| doc.types_in(c));

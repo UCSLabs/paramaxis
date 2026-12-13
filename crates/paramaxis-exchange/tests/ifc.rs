@@ -521,6 +521,40 @@ fn trims_go_out_and_reveals_are_part_of_their_wall() {
     assert_eq!(widths(&walls), widths(&imported.doc.wall_shapes()));
 }
 
+#[test]
+fn what_slopes_one_way_comes_back_sloping() {
+    let mut doc = house();
+    let made = doc.transact("Slopes", |t| {
+        let level = t.levels()[0];
+        let arrow = SlopeArrow {
+            line: line(21_000.0, 1000.0, 23_000.0, 2000.0),
+            tail: 0.0,
+            head: 120.0,
+        };
+        let kinds = [Category::Floors, Category::Soffits, Category::Roofs];
+        let made = kinds.map(|category| {
+            let boundary = Boundary {
+                profile: Some(arrow.into()),
+                ..vec![rectangle(20_000.0, 0.0, 24_000.0, 3000.0)].into()
+            };
+            t.create_slab(t.types_in(category)[0], level, 2000.0, boundary)
+        });
+        made.into_iter().collect::<Result<Vec<_>>>()
+    });
+    fits_the_schema(&doc);
+    let (_, imported) = there_and_back(&doc);
+    let model = BuildingModel::new(&imported.doc);
+    let place = Point2::new(23_000.0, 2000.0);
+    for id in made.unwrap() {
+        let was = doc.slab_shape(id).unwrap();
+        let is = |s: &&SlabShape| s.category == was.category && s.covers(place);
+        let now = model.slabs().values().find(is).unwrap();
+        assert!((now.underside(place).unwrap() - was.underside(place).unwrap()).abs() < 0.1);
+        assert!((now.volume() / was.volume() - 1.0).abs() < 1e-3);
+        assert!((now.thickness - was.thickness).abs() < 1.0);
+    }
+}
+
 /// What another program might write: metres, the older schema, a wall whose
 /// type is shared, a solid on its side, and openings drawn as faces.
 const FOREIGN: &str = "ISO-10303-21;

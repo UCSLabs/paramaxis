@@ -136,6 +136,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 125. Phases of schedules and IFC files (2.6)
 126. Fascias, gutters and slab edges (9.1)
 127. Wall sweeps and reveals (9.1)
+128. Soffits and slope arrows (9.3)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -194,7 +195,10 @@ Cloud features are excluded, as in the spec (21).
   footprint can be changed afterwards, but not the shape, which has to be drawn again. Curved
   ones are flat strips, as thick measured straight up at the eaves as at the crown, so thinner
   than their type where they are steep.
-- Roofs have no slope arrows or soffits. Fascias, gutters and slab edges are picked in plans only,
+- One slope arrow slopes the whole of a floor, ceiling, roof or soffit. A roof cannot have an arrow
+  as well as edges that slope, or an arrow for part of an edge. Ground dug out for a sloping floor
+  is level, at its lowest point. Soffits do not follow the roof if it changes, and neither is cut
+  where they overlap. Fascias, gutters and slab edges are picked in plans only,
   have built-in shapes rather than drawn profiles, and the ground is not dug out for slab edges.
   Their ends are cut square, with no returns or downpipes. Where a sloping fascia meets a
   level one their edges differ by a little, as the slope goes on across the board's thickness. Eaves are cut upright, and an attached wall meets the roof at

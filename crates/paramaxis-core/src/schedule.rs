@@ -365,7 +365,7 @@ impl Schedule {
                 (Column::Parameter(B::Area.into()), "Area", true),
                 (Column::Parameter(B::Comments.into()), "Comments", false),
             ],
-            Category::Floors | Category::Roofs | Category::Ceilings => vec![
+            Category::Floors | Category::Roofs | Category::Ceilings | Category::Soffits => vec![
                 (Column::Parameter(B::Mark.into()), "Mark", false),
                 (Column::Parameter(B::Level.into()), "Level", false),
                 (Column::Type, "Type", false),

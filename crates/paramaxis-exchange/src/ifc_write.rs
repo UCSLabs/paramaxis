@@ -865,6 +865,8 @@ impl Export<'_> {
         let (kind, rest) = match slab.category {
             Category::Floors => ("IFCSLAB", ",.FLOOR."),
             Category::Ceilings => ("IFCCOVERING", ",.CEILING."),
+            // The format has no word of its own for these, so the type says it.
+            Category::Soffits => ("IFCCOVERING", ",.USERDEFINED."),
             _ => ("IFCROOF", ",.NOTDEFINED."),
         };
         let element = self.element([kind, rest], id, level, &parts, None, None);

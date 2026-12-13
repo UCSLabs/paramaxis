@@ -513,6 +513,16 @@ fn everything() -> (Project, ElementId) {
             let edges = std::collections::BTreeSet::from([0, 2]);
             let board = t.create_edging(of(t, Category::Fascias, 0), roof, &edges)?;
             t.set_parameter(board, BuiltIn::EdgeOffset, Value::Length(0.1 + 0.2))?;
+            let arrow = SlopeArrow {
+                line: line(-30_000.0, 0.0, -29_000.0, 1000.0 / 3.0),
+                tail: 0.1 + 0.2,
+                head: -50.0,
+            };
+            for category in [Category::Soffits, Category::Floors] {
+                let mut boundary = t.slab_boundary(roof)?;
+                boundary.profile = Some(arrow.into());
+                t.create_slab(of(t, category, 0), l1, 2000.0, boundary)?;
+            }
             let framing = of(t, Category::StructuralFraming, 0);
             let bay = [(0.0, 0.0), (4000.0, 0.0), (4000.0, 3000.0), (0.0, 3000.0)];
             for i in 0..4 {
@@ -1426,12 +1436,19 @@ fn files_saved_by_format_81_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_82_still_open() {
+    let doc = Document::from_file(include_str!("data/format-82.paramaxis")).unwrap();
+    assert_eq!(doc.types_in(Category::Soffits).len(), 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_82_still_open() {
-    assert_eq!(FORMAT_VERSION, 82);
-    let text = include_str!("data/format-82.paramaxis");
+fn files_saved_by_format_83_still_open() {
+    assert_eq!(FORMAT_VERSION, 83);
+    let text = include_str!("data/format-83.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

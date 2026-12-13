@@ -21,6 +21,41 @@ pub struct RoofProfile {
     pub bulges: Vec<f64>,
 }
 
+/// Slopes the whole of a floor, ceiling, roof or soffit one way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlopeArrow {
+    /// From its tail to its head, in plan.
+    pub line: Line2,
+    /// How far above the height of the whole thing it is at each end.
+    pub tail: f64,
+    pub head: f64,
+}
+
+impl SlopeArrow {
+    /// The angle it rises at from tail to head, in radians.
+    pub fn angle(&self) -> f64 {
+        ((self.head - self.tail) / self.line.length()).atan()
+    }
+
+    /// The same arrow with its head moved up or down to give it an angle.
+    pub fn at_angle(self, angle: f64) -> Self {
+        Self {
+            head: self.tail + self.line.length() * angle.tan(),
+            ..self
+        }
+    }
+}
+
+impl From<SlopeArrow> for RoofProfile {
+    fn from(arrow: SlopeArrow) -> Self {
+        Self {
+            across: arrow.line,
+            points: vec![Point2::new(0.0, arrow.tail), Point2::new(1.0, arrow.head)],
+            bulges: vec![],
+        }
+    }
+}
+
 fn invalid<T>(why: &str) -> Result<T> {
     Err(Error::InvalidValue(why.into()))
 }
@@ -42,6 +77,19 @@ pub fn profile_lines(points: &[Point2], curved: bool) -> Vec<Line2> {
 }
 
 impl RoofProfile {
+    /// The arrow that would give the same shape, if it is a single slope.
+    pub fn arrow(&self) -> Option<SlopeArrow> {
+        let ([a, b], []) = (&self.points[..], &self.bulges[..]) else {
+            return None;
+        };
+        let length = self.across.length();
+        Some(SlopeArrow {
+            line: Line2::new(self.across.at(a.x * length), self.across.at(b.x * length)),
+            tail: a.y,
+            head: b.y,
+        })
+    }
+
     /// Its points in millimetres, with curves as short straight parts.
     fn outline(&self) -> Vec<Point2> {
         let length = self.across.length();

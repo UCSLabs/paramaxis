@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use paramaxis_core::{
     Boundary, BuildingModel, BuiltIn, Category, Color, CurtainGrid, Design, Document, ElementId,
     Enclosure, Error, Layer, LayerFunction, Line2, Loop, OpeningPlacement, PhaseStatus, Point2,
-    ProjectInfo, Solid, SolidShape, TopConstraint, Transaction, Value as Setting, WallExtent,
-    WallPlacement, WallStructure,
+    ProjectInfo, SlopeArrow, Solid, SolidShape, TopConstraint, Transaction, Value as Setting,
+    WallExtent, WallPlacement, WallStructure,
 };
 
 use crate::ifc_write::{STATUSES, UNSPECIFIED};
@@ -383,6 +383,13 @@ impl<'a> Import<'a> {
                 "IFCROOF" => self.slab(t, id, Category::Roofs),
                 "IFCCOVERING" if self.word(id, 8) == "CEILING" => {
                     self.slab(t, id, Category::Ceilings)
+                }
+                "IFCCOVERING"
+                    if self.word(id, 8) == "USERDEFINED"
+                        && (self.entity(id).value(4).text())
+                            .is_some_and(|t| t.to_lowercase().contains("soffit")) =>
+                {
+                    self.slab(t, id, Category::Soffits)
                 }
                 _ => Err(Error::InvalidValue("not native".into())),
             };
@@ -910,10 +917,14 @@ impl<'a> Import<'a> {
                     self.slab_type(t, id, category, thickness)
                         .and_then(|k| t.create_slab(k, level, at - elevation, loops))
                 }
-                Shape::Mesh(mesh) if category == Category::Roofs => {
-                    self.sloping_roof(t, id, mesh, level, elevation)
+                Shape::Mesh(mesh) => {
+                    match self.tilted_slab(t, id, mesh, category, level, elevation) {
+                        Err(_) if category == Category::Roofs => {
+                            self.sloping_roof(t, id, mesh, level, elevation)
+                        }
+                        done => done,
+                    }
                 }
-                Shape::Mesh(_) => Err(Error::InvalidValue("it slopes".into())),
             };
             match result {
                 Ok(slab) => made.push(slab),
@@ -967,6 +978,59 @@ impl<'a> Import<'a> {
         let made = self.new_type(t, *from, &name, structure)?;
         self.made_types.insert(key, made);
         Ok(made)
+    }
+
+    /// Something whose top is all one slope.
+    fn tilted_slab(
+        &mut self,
+        t: &mut Transaction<'_>,
+        id: u64,
+        mesh: &Mesh,
+        category: Category,
+        level: ElementId,
+        elevation: f64,
+    ) -> Result<ElementId, Error> {
+        let odd = || Error::InvalidValue("it slopes more than one way".into());
+        let rim = mesh.top_rim().ok_or_else(odd)?;
+        let corners = || rim.iter().flatten();
+        let (lowest, normal) = corners()
+            .min_by(|a, b| a.0[2].total_cmp(&b.0[2]))
+            .ok_or_else(odd)?;
+        let same = |n: &[f64; 3]| (0..3).all(|i| (n[i] - normal[i]).abs() < 1e-4);
+        let (gx, gy) = (-normal[0] / normal[2], -normal[1] / normal[2]);
+        let steep = gx.hypot(gy);
+        let [low, high] = mesh.heights();
+        let thickness = lowest[2] - low;
+        if !corners().all(|(_, n)| same(n)) || steep < 1e-4 || thickness < 1.0 {
+            return Err(odd());
+        }
+        // Where it starts from, and a metre on up the slope.
+        let tail = Point2::new(lowest[0], lowest[1]);
+        let head = Point2::new(tail.x + gx / steep * 1000.0, tail.y + gy / steep * 1000.0);
+        let arrow = SlopeArrow {
+            line: Line2::new(tail, head),
+            tail: 0.0,
+            head: steep * 1000.0,
+        };
+        let outline = |l: &Vec<([f64; 3], [f64; 3])>| -> Loop {
+            let points = l.iter().map(|(p, _)| Point2::new(p[0], p[1]));
+            points.collect()
+        };
+        let boundary = Boundary {
+            profile: Some(arrow.into()),
+            ..Boundary::from(rim.iter().map(outline).collect::<Vec<_>>())
+        };
+        let kind = self.slab_type(t, id, category, thickness * steep.atan().cos())?;
+        let at = match category {
+            Category::Floors => lowest[2],
+            _ => low,
+        };
+        let slab = t.create_slab(kind, level, at - elevation, boundary)?;
+        if (t.slab_shape(slab)?.top - high).abs() > 50.0 {
+            t.delete(slab)?;
+            return Err(odd());
+        }
+        Ok(slab)
     }
 
     /// Works out the outline and slopes that would give a roof its shape.

@@ -56,8 +56,9 @@ use crate::{
 /// 79 sun studies and saved settings of the sun,
 /// 80 phases of schedules,
 /// 81 things along the edges of roofs and floors,
-/// and 82 sweeps and reveals on walls. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 82;
+/// 82 sweeps and reveals on walls,
+/// and 83 soffits, and slope arrows of floors and ceilings. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 83;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -208,6 +209,7 @@ impl Document {
             Category::Floors,
             Category::Roofs,
             Category::Ceilings,
+            Category::Soffits,
             Category::Grids,
             Category::Sections,
             Category::ReferencePlanes,

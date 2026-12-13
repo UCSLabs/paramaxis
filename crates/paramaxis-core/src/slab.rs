@@ -16,7 +16,8 @@ pub struct Boundary {
     pub slopes: Vec<Vec<Option<f64>>>,
     /// How each edge curves, as [`Line2::bulge`]. Empty if all are straight.
     pub bulges: Vec<Vec<f64>>,
-    /// For a roof shaped from the side instead.
+    /// For a roof shaped from the side instead, or anything that slopes one
+    /// way as a [`crate::SlopeArrow`] says.
     pub profile: Option<RoofProfile>,
 }
 
@@ -81,7 +82,13 @@ impl Boundary {
     pub(crate) fn check(&self, category: Category) -> Result<()> {
         self.check_edges()?;
         if let Some(profile) = &self.profile {
-            if category != Category::Roofs || !self.slopes.is_empty() {
+            let arrow = profile.arrow().is_some();
+            if arrow && !self.slopes.is_empty() {
+                return Err(Error::InvalidValue(
+                    "a roof slopes by its edges or by a slope arrow, not both".into(),
+                ));
+            }
+            if (category != Category::Roofs && !arrow) || !self.slopes.is_empty() {
                 return Err(Error::InvalidValue(
                     "only a roof whose edges do not slope can be shaped from the side".into(),
                 ));
@@ -95,7 +102,7 @@ impl Boundary {
         }
         let invalid = |why: &str| Err(Error::InvalidValue(why.into()));
         if category != Category::Roofs {
-            return invalid("only roofs can slope");
+            return invalid("only the edges of a roof can slope, but a slope arrow will do");
         }
         if self.bulges.iter().flatten().any(|b| *b != 0.0) {
             return invalid("a sloping roof cannot have curved edges");

@@ -366,6 +366,26 @@ fn edges_of_roofs_are_finished() {
 }
 
 #[test]
+fn slabs_slope_along_an_arrow() {
+    let mut server = opened();
+    let outline = json!([[0, 0], [6000, 0], [6000, 5000], [0, 5000]]);
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_slab", "category": "Roof Soffits", "level": "L2", "outline": outline,
+             "slope_from": [0, 0], "slope_to": [6000, 0], "rise": 300},
+        ]),
+    );
+    assert_eq!(
+        made.unwrap()["results"][0]["ids"].as_array().unwrap().len(),
+        1
+    );
+    let half = json!([{"op": "create_slab", "category": "Floors", "level": "L1",
+                       "outline": outline, "slope_from": [0, 0]}]);
+    assert!(edit(&mut server, half).unwrap_err().contains("slope_to"));
+}
+
+#[test]
 fn walls_are_given_mouldings() {
     let mut server = opened();
     let skirting = type_like(&mut server, "Wall Sweeps", "Skirting");

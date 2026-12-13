@@ -513,10 +513,9 @@ pub fn ceilings_on(
     let levels = doc.levels().into_iter();
     let above = levels.filter_map(|l| doc.elevation(l).ok().filter(|z| *z > bottom + 1.0));
     let top = above.fold(f64::INFINITY, f64::min);
-    let ceilings = model
-        .slabs()
-        .values()
-        .filter(|s| s.category == Category::Ceilings && s.bottom >= bottom && s.bottom < top);
+    let overhead = |s: &SlabShape| matches!(s.category, Category::Ceilings | Category::Soffits);
+    let ceilings = model.slabs().values();
+    let ceilings = ceilings.filter(|s| overhead(s) && s.bottom >= bottom && s.bottom < top);
     let ceilings = ceilings.map(plan_slab);
     let cut = bottom + cut_height;
     Ok(ceilings

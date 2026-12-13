@@ -270,6 +270,7 @@ fn about_category(category: Category) -> &'static str {
         C::Stairs | C::Ramps => "Stairs, ramps",
         C::Railings => "Railings",
         C::WallSweeps | C::WallReveals => "Wall sweeps, reveals",
+        C::Soffits => "Soffits",
         C::Fascias | C::Gutters | C::SlabEdges => "Fascias, gutters, slab edges",
         C::StructuralFraming
         | C::StructuralColumns

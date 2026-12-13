@@ -1067,6 +1067,7 @@ impl Review {
             Category::Floors,
             Category::Ceilings,
             Category::Roofs,
+            Category::Soffits,
             Category::StructuralFraming,
             Category::StructuralColumns,
             Category::Foundations,

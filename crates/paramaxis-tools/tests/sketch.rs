@@ -311,3 +311,34 @@ fn corners_of_a_boundary_are_rounded_as_it_is_drawn() {
         floor.area()
     );
 }
+
+#[test]
+fn an_arrow_takes_over_from_the_slopes_of_edges() {
+    let mut p = plan();
+    let type_id = p.doc.types_in(Category::Roofs)[0];
+    p.sketch = Sketch::new(
+        Category::Roofs,
+        SketchSettings::new(Category::Roofs, type_id),
+    );
+    p.sketch.set_mode(SketchMode::Draw(Shape::Rectangle));
+    p.draw(&[(0.0, 0.0), (5000.0, 4000.0)]);
+    assert!(p.sketch.slope(0).is_some());
+    p.sketch.set_mode(SketchMode::Arrow);
+    p.draw(&[(2500.0, 1000.0), (2500.0, 3000.0)]);
+    assert!(p.sketch.slope(0).is_none() && p.sketch.is_arrow_selected());
+    p.sketch.undo();
+    assert!(p.sketch.slope(0).is_some() && p.sketch.arrow().is_none());
+    p.sketch.redo();
+    p.sketch.set_arrow_rise(0.0, 500.0);
+    let roof = p.finish().unwrap();
+    assert_eq!(roof.faces.len(), 1);
+    assert!((roof.underside(Point2::new(2500.0, 3000.0)).unwrap() - 500.0).abs() < 0.01);
+
+    // It is there again when the roof is edited, can be picked, and taken away.
+    p.sketch = Sketch::edit(&p.doc, roof.id).unwrap();
+    assert_eq!(p.sketch.arrow().unwrap().head, 500.0);
+    p.click(2500.0, 2000.0).unwrap();
+    assert!(p.sketch.is_arrow_selected());
+    p.sketch.delete_selected();
+    assert!(p.finish().unwrap().faces.is_empty());
+}

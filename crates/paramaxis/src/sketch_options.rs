@@ -2,7 +2,7 @@
 
 use iced::widget::{button, checkbox, column, container, pick_list, row, text};
 use iced::{Center, Element, Fill, FillPortion};
-use paramaxis_core::{BuiltIn, Category, Document, EdgeLine, ElementId};
+use paramaxis_core::{BuiltIn, Category, Document, EdgeLine, ElementId, SlopeArrow};
 use paramaxis_tools::{Sketch, SketchMode};
 
 use crate::properties::{self, Choice};
@@ -22,6 +22,12 @@ pub enum Message {
     Slopes(bool),
     Slope(String),
     Overhang(String),
+    /// How high the slope arrow is where it starts and where it ends.
+    Tail(String),
+    Head(String),
+    /// The angle it rises at.
+    Rise(String),
+    RemoveArrow,
     /// Of the corners that are rounded.
     Radius(String),
     /// Whether corners are rounded as they are drawn.
@@ -80,6 +86,7 @@ pub fn strip<'a>(sketch: &Sketch, texts: &Texts) -> Element<'a, Message> {
             sketch.mode() == SketchMode::PickLines,
             Message::Mode(SketchMode::PickLines),
         ),
+        (sketch.takes_arrow()).then(|| mode("Slope arrow", SketchMode::Arrow)),
         mode("Trim", SketchMode::Trim),
         mode("Fillet", SketchMode::Fillet),
         radius,
@@ -94,6 +101,40 @@ pub fn strip<'a>(sketch: &Sketch, texts: &Texts) -> Element<'a, Message> {
     ]
     .spacing(6)
     .align_y(Center)
+    .into()
+}
+
+fn arrow_options<'a>(arrow: SlopeArrow, texts: &Texts) -> Element<'a, Message> {
+    let field = |label, input: Element<'a, Message>| {
+        let label = text(label).size(TEXT_SIZE).width(FillPortion(5));
+        row![label, container(input).width(FillPortion(6))]
+            .spacing(6)
+            .align_y(Center)
+    };
+    let tail = tool_options::length(Field::Tail, arrow.tail, texts).on_input(Message::Tail);
+    let head = tool_options::length(Field::Head, arrow.head, texts).on_input(Message::Head);
+    let rise = tool_options::angle(Field::Slope, arrow.angle(), texts).on_input(Message::Rise);
+    let run = arrow.line.length() / (arrow.head - arrow.tail).abs();
+    let fall = match run.is_finite() && run < 10_000.0 {
+        true => format!("Slopes 1 in {:.1}, up towards its head.", run),
+        false => "It is level.".into(),
+    };
+    let fall = match arrow.head < arrow.tail {
+        true => fall.replace("up towards", "down towards"),
+        false => fall,
+    };
+    column![
+        text("Slope arrow").size(13).style(text::primary),
+        field("Height at tail", tail.on_submit(Message::Submitted).into()),
+        field("Height at head", head.on_submit(Message::Submitted).into()),
+        field("Slope", rise.on_submit(Message::Submitted).into()),
+        text(fall).size(TEXT_SIZE).style(text::secondary),
+        button(text("Remove arrow").size(TEXT_SIZE))
+            .padding([3, 10])
+            .style(button::secondary)
+            .on_press(Message::RemoveArrow),
+    ]
+    .spacing(4)
     .into()
 }
 
@@ -257,7 +298,8 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
         .push(place)
         .push(is_region.then(|| look_options(doc, sketch)))
         .push(shaft)
-        .push(roof.then(|| slope_options(sketch, texts)))
+        .push(sketch.arrow().map(|arrow| arrow_options(arrow, texts)))
+        .push((roof && sketch.arrow().is_none()).then(|| slope_options(sketch, texts)))
         .spacing(4)
         .padding(8)
         .into()

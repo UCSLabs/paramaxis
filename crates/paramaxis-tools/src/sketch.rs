@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use paramaxis_core::{
     Boundary, BuiltIn, Category, Document, EdgeLine, ElementId, Error, Facing, Line2, Point2,
-    RegionShape, Result, RoofProfile, Side, Surface, TopConstraint, Value,
+    RegionShape, Result, RoofProfile, Side, SlopeArrow, Surface, TopConstraint, Value,
 };
 
 use crate::elevation::Plane;
@@ -33,6 +33,8 @@ pub enum SketchMode {
     Trim,
     /// Rounds the corner of two lines.
     Fillet,
+    /// Draws the arrow that the whole thing slopes along.
+    Arrow,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +87,9 @@ impl SketchSettings {
     }
 }
 
+/// What undo in a sketch goes back to.
+type Moment = (Vec<SketchLine>, Option<SlopeArrow>);
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SketchLine {
     line: Line2,
@@ -104,8 +109,10 @@ pub struct Sketch {
     /// The element whose boundary this is, if it exists already.
     editing: Option<ElementId>,
     lines: Vec<SketchLine>,
-    undo: Vec<Vec<SketchLine>>,
-    redo: Vec<Vec<SketchLine>>,
+    arrow: Option<SlopeArrow>,
+    arrow_selected: bool,
+    undo: Vec<Moment>,
+    redo: Vec<Moment>,
     from: Option<Point2>,
     /// The second click of a shape that takes three.
     second: Option<Point2>,
@@ -139,6 +146,8 @@ impl Sketch {
             side: None,
             editing: None,
             lines: vec![],
+            arrow: None,
+            arrow_selected: false,
             undo: vec![],
             redo: vec![],
             from: None,
@@ -204,7 +213,8 @@ impl Sketch {
             mode: SketchMode::Select,
             level: Some(doc.slab_level(id)?),
             editing: Some(id),
-            profile,
+            arrow: profile.as_ref().and_then(RoofProfile::arrow),
+            profile: profile.filter(|p| p.arrow().is_none()),
             lines: lines.collect(),
             ..Self::new(category, settings)
         })
@@ -350,6 +360,8 @@ impl Sketch {
                 let clicks = clicks.into_iter().filter(|c| *c).count();
                 shape.prompt(clicks + self.through.len())
             }
+            (SketchMode::Arrow, false) => "Click where the slope arrow starts.",
+            (SketchMode::Arrow, true) => "Click where the slope arrow ends, or type its length.",
             (SketchMode::PickWalls, _) => "Point to one side of a wall and click.",
             (SketchMode::PickLines, _) => {
                 "Click a line or an edge to draw along it. Tab takes all that follow on from it."
@@ -419,8 +431,46 @@ impl Sketch {
         let slope = self.settings.slope;
         SketchLine {
             line,
-            slope: slope.filter(|_| self.category == Category::Roofs),
+            slope: slope.filter(|_| self.category == Category::Roofs && self.arrow.is_none()),
             look: EdgeLine::Usual,
+        }
+    }
+
+    /// The arrow that the whole thing slopes along, instead of by its edges.
+    pub fn arrow(&self) -> Option<SlopeArrow> {
+        self.arrow
+    }
+
+    pub fn is_arrow_selected(&self) -> bool {
+        self.arrow_selected
+    }
+
+    /// Whether what is sketched can slope along an arrow.
+    pub fn takes_arrow(&self) -> bool {
+        self.category.is_slab() && self.profile.is_none()
+    }
+
+    /// Changes how the arrow rises. Nothing happens if there is none.
+    pub fn set_arrow_rise(&mut self, tail: f64, head: f64) {
+        if let Some(arrow) = &mut self.arrow {
+            (arrow.tail, arrow.head) = (tail, head);
+        }
+    }
+
+    pub fn remove_arrow(&mut self) {
+        if self.arrow.is_some() {
+            self.record();
+            self.arrow = None;
+            self.arrow_selected = false;
+        }
+    }
+
+    /// The shape being drawn, if one is.
+    fn shape(&self) -> Option<Shape> {
+        match self.mode {
+            SketchMode::Draw(shape) => Some(shape),
+            SketchMode::Arrow => Some(Shape::Line),
+            _ => None,
         }
     }
 
@@ -474,6 +524,7 @@ impl Sketch {
         self.stop();
         self.mode = mode;
         self.selected.clear();
+        self.arrow_selected = false;
     }
 
     pub fn override_snap(&mut self, mode: SnapOverride) {
@@ -500,6 +551,7 @@ impl Sketch {
         if !busy {
             self.mode = SketchMode::Select;
             self.selected.clear();
+            self.arrow_selected = false;
         }
     }
 
@@ -555,7 +607,8 @@ impl Sketch {
         self.preview.clear();
         self.snap = None;
         match self.mode {
-            SketchMode::Draw(shape) => {
+            SketchMode::Draw(_) | SketchMode::Arrow => {
+                let shape = self.shape().unwrap_or(Shape::Line);
                 let line = shape != Shape::Rectangle;
                 let across = matches!(shape, Shape::EndsArc | Shape::Ellipse | Shape::HalfEllipse);
                 let bending = across && self.second.is_some();
@@ -584,7 +637,7 @@ impl Sketch {
                 );
                 self.snap = Some(found);
                 let lines = self.drawn().map_or(vec![], |d| d.lines());
-                self.preview = match self.settings.rounds {
+                self.preview = match self.settings.rounds && self.mode != SketchMode::Arrow {
                     true => {
                         let all = self.with(&lines).into_iter().map(|l| l.line);
                         let new = |line: &Line2| !self.lines.iter().any(|l| l.line == *line);
@@ -619,7 +672,7 @@ impl Sketch {
 
     /// What is being drawn, with the pointer as its last point.
     fn drawn(&self) -> Option<Drawn> {
-        let (SketchMode::Draw(shape), Some(from)) = (self.mode, self.from) else {
+        let (Some(shape), Some(from)) = (self.shape(), self.from) else {
             return None;
         };
         let lines = self.lines.iter();
@@ -669,10 +722,10 @@ impl Sketch {
     fn clicked(&mut self, walls: &[PlanWall], pointer: Pointer) -> Result<()> {
         self.override_next = None;
         match self.mode {
-            SketchMode::Draw(_) if self.from.is_none() => {
+            SketchMode::Draw(_) | SketchMode::Arrow if self.from.is_none() => {
                 self.from = self.snap.map(|s| s.point);
             }
-            SketchMode::Draw(_) => self.place(),
+            SketchMode::Draw(_) | SketchMode::Arrow => self.place(),
             SketchMode::PickWalls => {
                 if let Some(line) = face_under(walls, pointer, self.settings.overhang) {
                     self.record();
@@ -698,6 +751,10 @@ impl Sketch {
             SketchMode::Trim | SketchMode::Fillet => self.trim(pointer)?,
             SketchMode::Select => {
                 let under = self.line_under(pointer);
+                let arrow = self.arrow.filter(|_| under.is_none() && !self.adding);
+                let gap = arrow.map(|a| nearest_on(a.line, vec(pointer.at)));
+                let gap = gap.map(|p| p.distance(vec(pointer.at)));
+                self.arrow_selected = gap.is_some_and(|gap| gap <= pointer.reach);
                 match under.filter(|_| self.adding) {
                     Some(line) if !self.selected.remove(&line) => {
                         self.selected.insert(line);
@@ -738,6 +795,11 @@ impl Sketch {
             self.typed.clear();
             return;
         }
+        if self.mode == SketchMode::Arrow {
+            self.record();
+            self.point_arrow(lines[0]);
+            return;
+        }
         let end = lines[0].end;
         // A line back to where others meet has closed the boundary.
         let closes = !drawn.shape.chains()
@@ -748,6 +810,28 @@ impl Sketch {
         self.lines = self.with(&lines);
         self.stop();
         self.from = (!closes).then_some(end);
+    }
+
+    /// Slopes everything along a line, which takes over from any edges that do.
+    fn point_arrow(&mut self, line: Line2) {
+        self.lines.iter_mut().for_each(|l| l.slope = None);
+        let arrow = SlopeArrow {
+            line,
+            tail: self.arrow.map_or(0.0, |a| a.tail),
+            head: 0.0,
+        };
+        // One that is drawn again keeps its angle.
+        let usual = match self.category {
+            Category::Roofs => 10f64.to_radians(),
+            _ => (1.0f64 / 40.0).atan(),
+        };
+        let mut arrow = arrow.at_angle(self.arrow.map_or(usual, |a| a.angle()));
+        arrow.head = arrow.head.round();
+        self.arrow = Some(arrow);
+        self.stop();
+        self.mode = SketchMode::Select;
+        self.selected.clear();
+        self.arrow_selected = true;
     }
 
     /// The sketch with more lines, their corners rounded if they are to be.
@@ -841,6 +925,10 @@ impl Sketch {
     }
 
     pub fn delete_selected(&mut self) {
+        if self.arrow_selected {
+            self.remove_arrow();
+            return;
+        }
         if self.selected.is_empty() {
             return;
         }
@@ -857,21 +945,25 @@ impl Sketch {
 
     /// Remembers the lines as they are, before a change.
     fn record(&mut self) {
-        self.undo.push(self.lines.clone());
+        self.undo.push((self.lines.clone(), self.arrow));
         self.redo.clear();
         self.faults.clear();
     }
 
     pub fn undo(&mut self) {
-        if let Some(lines) = self.undo.pop() {
-            self.redo.push(std::mem::replace(&mut self.lines, lines));
+        if let Some((lines, arrow)) = self.undo.pop() {
+            let now = std::mem::replace(&mut self.lines, lines);
+            self.redo
+                .push((now, std::mem::replace(&mut self.arrow, arrow)));
             self.moved_in_history();
         }
     }
 
     pub fn redo(&mut self) {
-        if let Some(lines) = self.redo.pop() {
-            self.undo.push(std::mem::replace(&mut self.lines, lines));
+        if let Some((lines, arrow)) = self.redo.pop() {
+            let now = std::mem::replace(&mut self.lines, lines);
+            self.undo
+                .push((now, std::mem::replace(&mut self.arrow, arrow)));
             self.moved_in_history();
         }
     }
@@ -879,6 +971,7 @@ impl Sketch {
     fn moved_in_history(&mut self) {
         self.stop();
         self.selected.clear();
+        self.arrow_selected = false;
         self.faults.clear();
     }
 
@@ -1040,7 +1133,7 @@ impl Sketch {
             return invalid("the boundary is empty");
         };
         let boundary = Boundary {
-            profile: self.profile.clone(),
+            profile: self.arrow.map(Into::into).or(self.profile.clone()),
             bulges: match self.lines.iter().any(|l| l.line.is_arc()) {
                 true => bulges.collect(),
                 false => vec![],
@@ -1086,6 +1179,7 @@ impl Sketch {
         let name = match self.category {
             Category::Roofs => "Roof",
             Category::Ceilings => "Ceiling",
+            Category::Soffits => "Soffit",
             _ => "Floor",
         };
         doc.transact(name, |t| t.create_slab(type_id, level, offset, boundary))

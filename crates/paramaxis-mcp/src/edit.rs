@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 use paramaxis_core::{
     Boundary, BuildingModel, BuiltIn, Category, Color, ConnectionKind, DataType, ElementId, Error,
     Hatch, Layer, LayerFunction, Line2, Load, LoadDirection, LoadKind, Loop, OpeningPlacement,
-    ParameterGroup, Pattern, Point2, RunKind, StructuralType, Texture, TopConstraint, Transaction,
-    Transform, Value, WallExtent, WallPlacement, WallStructure, starter,
+    ParameterGroup, Pattern, Point2, RoofProfile, RunKind, SlopeArrow, StructuralType, Texture,
+    TopConstraint, Transaction, Transform, Value, WallExtent, WallPlacement, WallStructure,
+    starter,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -136,9 +137,9 @@ const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "create_slab",
-        about: "Adds a floor, roof or ceiling.",
+        about: "Adds a floor, roof, ceiling or soffit.",
         required: &[
-            ("category", Text, "Floors, Roofs or Ceilings."),
+            ("category", Text, "Floors, Roofs, Ceilings or Roof Soffits."),
             LEVEL,
             (
                 "outline",
@@ -155,7 +156,7 @@ const OPERATIONS: &[Operation] = &[
             (
                 "offset",
                 Number,
-                "Height above the level of the top of a floor, or of the underside of a roof or ceiling.",
+                "Height above the level of the top of a floor, or of the underside of anything else.",
             ),
             ("type", Id, ""),
             (
@@ -167,6 +168,17 @@ const OPERATIONS: &[Operation] = &[
                 "slopes",
                 Slopes,
                 "The slope in degrees of each side of the outline in order, with null for a gable. The first side goes from the first corner to the second.",
+            ),
+            (
+                "slope_from",
+                Point,
+                "Slopes the whole thing one way instead, from this point to \"slope_to\".",
+            ),
+            ("slope_to", Point, ""),
+            (
+                "rise",
+                Number,
+                "How much higher it is at \"slope_to\" than at \"slope_from\", where it is at its offset.",
             ),
         ],
     },
@@ -1720,7 +1732,8 @@ fn create_slab(
     a: &Args<'_>,
 ) -> Result<Vec<ElementId>, Problem> {
     let category = a.category("category")?.filter(|c| c.is_slab());
-    let category = category.ok_or("\"category\" must be Floors, Roofs or Ceilings")?;
+    let category =
+        category.ok_or("\"category\" must be Floors, Roofs, Ceilings or Roof Soffits")?;
     let level = a.level(t, names, "level")?;
     let kind = kind_of(t, names, a, |c| c == category)?;
     let kind = kind.unwrap_or(t.types_in(category)[0]);
@@ -1750,8 +1763,17 @@ fn create_slab(
         // Nothing drains towards a hole.
         slopes.extend(loops[1..].iter().map(|l| vec![None; l.len()]));
     }
+    let arrow = ["slope_from", "slope_to", "rise"];
+    let profile = match arrow.iter().any(|k| a.get(k).is_some()) {
+        true => Some(RoofProfile::from(SlopeArrow {
+            line: Line2::new(a.point("slope_from")?, a.point("slope_to")?),
+            tail: 0.0,
+            head: a.number("rise")?,
+        })),
+        false => None,
+    };
     let boundary = Boundary {
-        profile: None,
+        profile,
         loops,
         slopes,
         bulges: vec![],
