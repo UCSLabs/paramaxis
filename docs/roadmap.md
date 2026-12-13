@@ -153,6 +153,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 142. Ends of sections, and how far they see, dragged in plan (15.3)
 143. Distances to wall centrelines and the middles of openings, and equal dimensions that say EQ (2.3, 15.42)
 144. Choosing which of two crossing walls runs through (9.14)
+145. Patterns saved to PAT files, one or all of them (15.39)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -186,7 +187,7 @@ Cloud features are excluded, as in the spec (21).
   fill where it is cut, and section boxes have none. Of surfaces that are not cut, only level floors in floor plans and level ceilings
   and soffits in ceiling plans have them: not walls, roofs, anything sloping, or any elevation, section or 3D view. They have no background or colour of their own,
   are moved by typing rather than dragging, and their lines cannot be snapped to or measured, so lights do not line up with tiles by themselves.
-  Patterns cannot be saved to a file, and real ones start from the origin of the project where things are cut. Materials have no physical or thermal properties. IFC files take their names and not how they look.
+  Real patterns start from the origin of the project where things are cut. Materials have no physical or thermal properties. IFC files take their names and not how they look.
 - One sun lights every view, and a study plays in all of them at once. Its pictures are of 3D views only, ten to
   the second, with no video. Leap days are left out. Shadows on a plan come only
   from what it shows and only as far up as it is cut, so roofs cast none, and ceiling plans have none. Glass lets all light through. Shadows are drawn from one

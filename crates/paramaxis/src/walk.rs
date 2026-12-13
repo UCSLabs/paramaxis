@@ -160,7 +160,7 @@ fn write(path: &Path, (width, height): (u32, u32), pixels: &[u8]) -> Result<(), 
 }
 
 /// A name that any computer takes for a file.
-fn plain(name: &str) -> String {
+pub fn plain(name: &str) -> String {
     let safe = |c: char| !c.is_control() && !"/\\:*?\"<>|".contains(c);
     let kept: String = name.chars().filter(|c| safe(*c)).collect();
     match kept.trim().trim_matches('.') {

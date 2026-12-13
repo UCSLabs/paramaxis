@@ -177,6 +177,24 @@ impl Pattern {
         }
     }
 
+    /// Whether its lines are the same, give or take what is lost when they are
+    /// written in a file.
+    pub fn is_drawn_like(&self, other: &Self) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-5;
+        let same = |a: &Family, b: &Family| {
+            let sizes = |f: &Family| [f.angle, f.spacing, f.start[0], f.start[1], f.shift];
+            a.dashes.len() == b.dashes.len()
+                && sizes(a).iter().zip(sizes(b)).all(|(a, b)| near(*a, b))
+                && a.dashes.iter().zip(&*b.dashes).all(|(a, b)| near(*a, *b))
+        };
+        self.families.len() == other.families.len()
+            && self
+                .families
+                .iter()
+                .zip(&other.families)
+                .all(|(a, b)| same(a, b))
+    }
+
     pub(crate) fn check(&self) -> Result<()> {
         let bad = |why: &str| Err(Error::InvalidValue(why.into()));
         if self.families.is_empty() {
@@ -261,6 +279,36 @@ pub fn read_patterns(text: &str) -> Result<Vec<Pattern>> {
         true => Err(Error::InvalidValue("there are no patterns in it".into())),
         false => Ok(found),
     }
+}
+
+/// Writes a pattern file that [`read_patterns`] and CAD programs read.
+pub fn write_patterns<'a>(patterns: impl IntoIterator<Item = &'a Pattern>) -> String {
+    let number = |v: f64| {
+        let written = format!("{v:.8}");
+        match written.trim_end_matches('0').trim_end_matches('.') {
+            "-0" => "0".to_string(),
+            short => short.to_string(),
+        }
+    };
+    let mut text = String::from(";%UNITS=MM\r\n");
+    for pattern in patterns {
+        // These would end the name early.
+        let name = pattern.name.replace([',', ';', '\r', '\n'], " ");
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        let name = if name.is_empty() { "Pattern" } else { &name };
+        let kind = if pattern.is_real { "MODEL" } else { "DRAFTING" };
+        text += &format!("*{name}\r\n;%TYPE={kind}\r\n");
+        for f in &pattern.families {
+            let (sin, cos) = f.angle.to_radians().sin_cos();
+            let [along, out] = f.start;
+            let start = [along * cos - out * sin, along * sin + out * cos];
+            let sizes = [f.angle, start[0], start[1], f.shift, f.spacing];
+            let all = sizes.iter().chain(&*f.dashes).map(|v| number(*v));
+            text += &all.collect::<Vec<_>>().join(", ");
+            text += "\r\n";
+        }
+    }
+    text
 }
 
 /// Every pattern of a project, to draw with.
@@ -709,6 +757,32 @@ mod tests {
         assert!(read_patterns("; nothing").is_err());
         // A line that goes nowhere is no pattern that can be kept.
         assert!(read_patterns("*A\n0,0,0,0,0").unwrap()[0].check().is_err());
+    }
+
+    #[test]
+    fn pattern_files_are_written_as_they_are_read() {
+        let mut all = read_patterns(FILE).unwrap();
+        let mut odd = Pattern::plain("Odd, with; marks", 26.565_051_177_08, 10.0 / 3.0, None);
+        odd.families.push(Family {
+            angle: 123.4,
+            spacing: 7.5,
+            start: [11.0, -4.0],
+            shift: 1.25,
+            dashes: vec![3.0, -1.0, 0.0, -1.0].into(),
+        });
+        all.push(odd);
+        let text = write_patterns(&all);
+        let back = read_patterns(&text).unwrap();
+        assert_eq!(back.len(), all.len());
+        for (a, b) in all.iter().zip(&back) {
+            assert!(a.is_drawn_like(b) && a.is_real == b.is_real, "{text}");
+        }
+        assert_eq!(back[0].name, "Courses");
+        assert_eq!(back[2].name, "Odd with marks");
+        assert!(!all[0].is_drawn_like(&all[1]));
+        assert!(!all[0].is_drawn_like(&all[0].scaled(2.0)));
+        // Written again it is the same.
+        assert_eq!(write_patterns(&back), text);
     }
 
     #[test]

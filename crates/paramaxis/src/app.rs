@@ -12977,6 +12977,47 @@ mod tests {
     }
 
     #[test]
+    fn patterns_go_from_one_project_to_another_in_a_file() {
+        use crate::patterns::Message as P;
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Patterns(m)));
+        };
+        let (mut ui, _) = room();
+        ui.0.run(Command::Review(review::Page::Patterns));
+        ui.act(|s| drop(s.click("New").unwrap()));
+        ui.enter("Pattern Name", "Tiles: small");
+        ui.enter("Pattern Across", "7 mm");
+        ui.act(|s| drop(s.click("New").unwrap()));
+        ui.enter("Pattern Name", "Slates");
+        ui.enter("Pattern Angle", "26.565");
+        send(&mut ui, P::Real(true));
+        let (name, one) = ui.0.patterns_to_save(false).unwrap();
+        assert_eq!(name, "Slates");
+        assert!(one.contains("*Slates") && !one.contains("Tiles"), "{one}");
+        let (name, all) = ui.0.patterns_to_save(true).unwrap();
+        assert_eq!(name, "Patterns");
+        ui.act(|s| drop(s.click("Save all…").unwrap()));
+        assert_eq!(ui.0.review.patterns.problem(), "");
+        // What is here already is not loaded twice.
+        send(&mut ui, P::Loaded(Ok(Some(all.clone()))));
+        let told = ui.0.review.patterns.problem();
+        assert!(told.contains("0 loaded. 2 already here"), "{told}");
+
+        let (mut other, _) = room();
+        other.0.run(Command::Review(review::Page::Patterns));
+        assert!(other.0.patterns_to_save(true).is_none());
+        send(&mut other, P::Loaded(Ok(Some(all))));
+        for name in ["Tiles: small", "Slates"] {
+            let find = |ui: &Ui| match ui.0.doc.hatch_named(name) {
+                Some(paramaxis_core::Hatch::Own(id)) => ui.0.doc.pattern(id).unwrap().clone(),
+                _ => panic!("{name}"),
+            };
+            let (here, there) = (find(&ui), find(&other));
+            assert!(here.is_drawn_like(&there) && here.is_real == there.is_real);
+        }
+    }
+
+    #[test]
     fn elevations_and_3d_views_have_colours_and_filters() {
         let (mut ui, _) = room();
         ui.named(key::Named::Escape);

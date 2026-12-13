@@ -107,7 +107,9 @@ pub use file::FORMAT_VERSION;
 pub use flows::{Branches, PanelRow, Section, Terminal};
 pub use geometry::{Line2, Point2};
 pub use group::{Assembly, Group};
-pub use hatch::{Family as LineFamily, Hatch, Laid, Pattern, Patterns, Sizes, read_patterns};
+pub use hatch::{
+    Family as LineFamily, Hatch, Laid, Pattern, Patterns, Sizes, read_patterns, write_patterns,
+};
 pub use import::{ImportedDrawing, ImportedPath, ImportedText, PlacedDrawing};
 pub use joins::{BuildingModel, RoomShape, RoomSpace, TopSlope, WallOpening, WallPiece, WallShape};
 pub use linework::{EdgeView, Place, Relined, ViewEdge, divide, whole_edge};

@@ -8,6 +8,7 @@ use iced::widget::{
 use iced::{Center, Element, Fill, Point, Rectangle, Renderer, Task, Theme, mouse};
 use paramaxis_core::{
     DataType, Document, ElementId, Hatch, Pattern, Patterns, Point2, Sizes, Value, read_patterns,
+    write_patterns,
 };
 
 use crate::app::{App, Message as AppMessage};
@@ -50,6 +51,8 @@ pub enum Message {
     Duplicate,
     Delete,
     Load,
+    /// Puts them all in a file, or only the chosen one.
+    Save(bool),
     /// What was in a file, or why it could not be read.
     Loaded(Result<Option<String>, String>),
     Close,
@@ -223,11 +226,11 @@ impl App {
         let there = there
             .iter()
             .filter_map(|(id, _)| self.doc.pattern(*id).ok());
-        let there: Vec<_> = there.map(|p| p.families.clone()).collect();
+        let there: Vec<_> = there.cloned().collect();
         let total = found.len();
         let new: Vec<_> = found
             .into_iter()
-            .filter(|p| !there.contains(&p.families))
+            .filter(|p| !there.iter().any(|t| t.is_drawn_like(p)))
             .collect();
         let (known, mut made, mut bad) = (total - new.len(), vec![], 0);
         if !new.is_empty() {
@@ -253,6 +256,19 @@ impl App {
             said += &format!(" {bad} left out, as their lines have no spacing.");
         }
         self.review.patterns.problem = Some(said);
+    }
+
+    /// A name for a file, and what is to be in it.
+    pub fn patterns_to_save(&self, all: bool) -> Option<(String, String)> {
+        let chosen = self.review.patterns.chosen;
+        let ids = sorted(&self.doc).into_iter().map(|(id, _)| id);
+        let ids = ids.filter(|id| all || Some(*id) == chosen);
+        let found: Vec<_> = ids.filter_map(|id| self.doc.pattern(id).ok()).collect();
+        let name = match all {
+            true => "Patterns".into(),
+            false => crate::walk::plain(&found.first()?.name),
+        };
+        (!found.is_empty()).then(|| (name, write_patterns(found)))
     }
 
     pub fn update_patterns(&mut self, message: Message) -> Task<AppMessage> {
@@ -309,6 +325,15 @@ impl App {
                 return Task::perform(read, |r| {
                     AppMessage::Review(crate::review::Message::Patterns(Message::Loaded(r)))
                 });
+            }
+            Message::Save(all) => {
+                if self.keep_pattern(|_| {})
+                    && let Some((name, text)) = self.patterns_to_save(all)
+                {
+                    let bytes = text.into_bytes();
+                    return crate::sheet::save(name, "Patterns", "pat", bytes)
+                        .map(AppMessage::Exported);
+                }
             }
             Message::Loaded(Ok(None)) => {}
             Message::Loaded(Ok(Some(text))) => self.load_patterns(&text),
@@ -377,6 +402,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
     let faint = |label: &'static str| text(label).size(TEXT_SIZE).style(text::secondary).width(90);
     let note = |said: &'static str| text(said).size(TEXT_SIZE).style(text::secondary);
     let own = sorted(doc);
+    let any = !own.is_empty();
     let list: Element<_> = match own.is_empty() {
         true => note("The project has none of its own yet.").into(),
         false => column(own.into_iter().map(|(id, name)| {
@@ -398,6 +424,11 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
         ]
         .spacing(6),
         action("Load a pattern file…", Some(Message::Load)),
+        row![
+            action("Save this…", draft.chosen.map(|_| Message::Save(false))),
+            action("Save all…", any.then_some(Message::Save(true))),
+        ]
+        .spacing(6),
     ];
     let field = |id: &'static str, field: Field| {
         text_input("", &draft.typed[field as usize])
