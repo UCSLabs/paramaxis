@@ -7,7 +7,7 @@ use crate::drafting::Draft;
 use crate::model::{Record, Shape};
 use crate::transaction::{Transaction, check_points, check_size};
 use crate::{
-    BuiltIn, Category, Document, ElementId, Error, ParameterId, Point2, Result, TextAlign,
+    BuiltIn, Category, Document, ElementId, Error, ParameterId, Point2, Result, Side, TextAlign,
     Transform, Value,
 };
 
@@ -81,6 +81,13 @@ impl Note {
     }
 }
 
+/// The view that a note is on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NoteOn {
+    Plan(ElementId),
+    Side(Side),
+}
+
 /// A note as it looks on paper.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NoteShape {
@@ -100,6 +107,20 @@ impl Document {
             },
             _ => Err(wrong_kind(id, "text note")),
         }
+    }
+
+    /// Every note there is, with the view it is on.
+    pub fn notes(&self) -> Vec<(ElementId, NoteOn, &Note)> {
+        let all = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Note(n) => Some((id, NoteOn::Plan(n.view), &n.note)),
+            Shape::Drafting(d) => match (&d.kind, d.side, d.view) {
+                (Draft::Text(note), Some(side), _) => Some((id, NoteOn::Side(side), note)),
+                (Draft::Text(note), None, Some(view)) => Some((id, NoteOn::Plan(view), note)),
+                _ => None,
+            },
+            _ => None,
+        });
+        all.collect()
     }
 
     /// How tall the capitals of a type of note are, in millimetres on paper.

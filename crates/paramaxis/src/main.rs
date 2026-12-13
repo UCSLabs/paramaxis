@@ -15,6 +15,7 @@ mod exchange;
 mod family;
 mod family_plan;
 mod files;
+mod find;
 mod help;
 mod history;
 mod icons;

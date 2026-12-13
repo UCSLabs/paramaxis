@@ -31,6 +31,8 @@ pub enum Panel {
     /// The editor of a family.
     Family(ElementId),
     History,
+    /// Finds words in text notes.
+    Find,
 }
 
 impl Panel {
@@ -70,6 +72,7 @@ impl Panel {
             Self::View => "3D View",
             Self::Properties => "Properties",
             Self::History => "History",
+            Self::Find => "Find/Replace",
         };
         name.into()
     }
@@ -222,8 +225,11 @@ impl Dock {
         // 3D views are beside each other, and dragged apart to see both.
         let is_3d = |p: &Panel| matches!(p, Panel::View | Panel::Saved(_));
         let solid = is_3d(&panel);
+        // Clear of the views, which show what it finds.
+        let finds = (panel == Panel::Find).then(|| holds(Self::is_palette));
         let home = beside
             .flatten()
+            .or(finds.flatten())
             .or_else(|| solid.then(|| holds(is_3d)).flatten())
             .or_else(|| holds(|p| matches!(p, Panel::Plan(_))))
             .or_else(|| holds(is_3d))
@@ -374,7 +380,14 @@ impl Dock {
     }
 
     fn is_project_view(panel: Panel) -> bool {
-        !matches!(panel, Panel::Browser | Panel::Properties | Panel::History)
+        !Self::is_palette(&panel)
+    }
+
+    fn is_palette(panel: &Panel) -> bool {
+        matches!(
+            panel,
+            Panel::Browser | Panel::Properties | Panel::History | Panel::Find
+        )
     }
 
     /// Views in the order of their tabs, with the panes they are in.

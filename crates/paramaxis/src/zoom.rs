@@ -91,6 +91,14 @@ impl App {
         }
     }
 
+    /// Puts a place in the middle of a flat view, as large as it was.
+    pub fn centre_on(&mut self, panel: Panel, place: paramaxis_core::Point2) {
+        self.remember_look(panel, false);
+        if let Some(now) = self.transform_of(panel, None) {
+            self.look_so(panel, Look::Flat(Some(now.centred_on(place))));
+        }
+    }
+
     /// Notes how a view is looked at now, if a message is about to change that.
     pub fn note_look(&mut self, message: &Message) {
         let panel = match message {

@@ -91,6 +91,7 @@ pub enum Message {
     Exchange(exchange::Message),
     Walk(walk::Message),
     Exported(std::result::Result<Option<std::path::PathBuf>, String>),
+    Find(crate::find::Message),
     History(history::Message),
     Run(Command),
     /// Shows another set of tools.
@@ -280,6 +281,8 @@ pub enum Command {
     Viewer,
     /// Tags every door and window on the plan in front.
     TagAll,
+    /// Opens the palette that finds words in notes.
+    FindText,
     Note,
     /// Angles, radii, spot heights, lines and hatching.
     Draft(DraftKind),
@@ -399,6 +402,7 @@ impl Command {
             Self::Dimension => "Dimension".into(),
             Self::Tag => "Tag".into(),
             Self::TagAll => "Tag all".into(),
+            Self::FindText => "Find/Replace".into(),
             Self::Note => "Text".into(),
             Self::ModelLine => "Model line".into(),
             Self::Draft(kind) => kind.name().into(),
@@ -419,7 +423,7 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 68] = [
+const SHORTCUTS: [(&str, Command); 69] = [
     ("LW", Command::Linework),
     ("WT", Command::Tile),
     ("BX", Command::SectionBox(Boxed::Selection)),
@@ -476,6 +480,7 @@ const SHORTCUTS: [(&str, Command); 68] = [
     ("ZO", Command::Zoom(Zoom::Out)),
     ("ZP", Command::Zoom(Zoom::Previous)),
     ("FF", Command::Find),
+    ("FR", Command::FindText),
     ("DE", Command::Delete),
     ("RC", Command::Repeat),
     ("CS", Command::CreateSimilar),
@@ -545,6 +550,7 @@ pub struct App {
     /// The last solid text placed, for the next to be like.
     pub last_text: Option<TextTool>,
     last_note: NoteTool,
+    pub find: crate::find::State,
     /// What the linework tool last drew edges as.
     pub linework: EdgeLine,
     pub show_plane: bool,
@@ -719,6 +725,7 @@ impl App {
             work_plane: None,
             last_text: None,
             last_note: NoteTool::default(),
+            find: Default::default(),
             linework: EdgeLine::Invisible,
             show_plane: false,
             picking_plane: false,
@@ -1309,6 +1316,7 @@ impl App {
             }
             Message::Properties(message) => self.edit_properties(message),
             Message::History(message) => self.travel(message),
+            Message::Find(message) => self.update_find(message),
             Message::Help(message) => self.update_help(message),
             Message::Run(command) => self.run(command),
             Message::Key(key, modifiers) => {
@@ -2421,6 +2429,7 @@ impl App {
                 | Command::Fit
                 | Command::Zoom(_)
                 | Command::Find
+                | Command::FindText
                 | Command::Delete
                 | Command::Cancel
                 | Command::Toggle(_)
@@ -2638,6 +2647,7 @@ impl App {
                 self.expect_plan();
             }
             Command::TagAll => self.tag_all(),
+            Command::FindText => self.open_find(),
             Command::Note => {
                 self.run(Command::Select);
                 self.select(None);
@@ -5140,7 +5150,11 @@ impl App {
                         run(i::TEXT, "Text", Command::Note)
                             .active(matches!(self.tool, Some(Tool::Note(_)))),
                     ],
-                    vec![draft(i::KEYNOTE, "Keynote", DraftKind::Keynote)],
+                    vec![
+                        draft(i::KEYNOTE, "Keynote", DraftKind::Keynote),
+                        run(i::FIND, "Find/Replace", Command::FindText)
+                            .active(self.dock.is_open(Panel::Find)),
+                    ],
                 ),
                 P::new(
                     "Tag",
@@ -6399,6 +6413,9 @@ impl App {
                 None => space().into(),
             },
             Panel::History => history::view(&self.doc).map(Message::History),
+            Panel::Find => {
+                crate::find::view(&self.doc, &self.find, &self.found()).map(Message::Find)
+            }
         }
     }
 }
@@ -11477,6 +11494,74 @@ mod tests {
         let edited = ui.0.doc.note(id).unwrap();
         assert_eq!((edited.width, edited.align), (None, TextAlign::Left));
         assert_eq!((&edited.text, &edited.leader), (&note.text, &note.leader));
+    }
+
+    #[test]
+    fn words_in_notes_are_found_and_replaced() {
+        use crate::find::{Message as M, Scope};
+        use paramaxis_core::{Draft, Note, Side};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let view = *ui.0.plans.keys().next().unwrap();
+        let mut made = vec![];
+        ui.0.change("Notes", |t| {
+            let at = |x: f64| paramaxis_core::Point2::new(x, 1000.0);
+            made.push(t.create_note(view, Note::new(at(0.0), "Oak door\nand door frame"))?);
+            let south = Side::Facing(Facing::South);
+            let note = Draft::Text(Note::new(at(9000.0), "Doors by others"));
+            made.push(t.create_draft_on(south, note)?);
+            Ok(())
+        });
+        let says = |ui: &Ui, id| ui.0.doc.note(id).unwrap().text.clone();
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Find(m)));
+        ui.type_keys("fr");
+        ui.enter("Find What", "door");
+        assert_eq!(ui.0.found().len(), 3);
+        // Enter has gone to the first. The next two take it to the elevation.
+        assert_eq!(ui.0.view.selected.first(), Some(&made[0]));
+        ui.choose("Find next");
+        ui.choose("Find next");
+        assert_eq!(ui.0.view.selected.first(), Some(&made[1]));
+        let south = Panel::Elevation(Source::Facing(Facing::South));
+        assert!(ui.0.dock.is_visible(south));
+        assert!(ui.0.dock.is_visible(Panel::Find));
+        ui.choose("Find next");
+        assert_eq!(ui.0.view.selected.first(), Some(&made[0]));
+
+        // One that has the words in it again is not found twice.
+        ui.enter("Replace With", "door leaf");
+        ui.choose("Replace");
+        assert_eq!(says(&ui, made[0]), "Oak door leaf\nand door frame");
+        ui.choose("Replace");
+        assert_eq!(says(&ui, made[0]), "Oak door leaf\nand door leaf frame");
+        ui.choose("Replace");
+        assert_eq!(says(&ui, made[1]), "door leafs by others");
+        ui.centre_of("That was the last one.");
+
+        send(&mut ui, M::What("door leaf".into()));
+        send(&mut ui, M::With("gate".into()));
+        let steps = ui.0.doc.undo_names().count();
+        ui.choose("Replace all");
+        ui.centre_of("Changed 3 places in 2 notes.");
+        assert_eq!(says(&ui, made[0]), "Oak gate\nand gate frame");
+        assert_eq!(ui.0.doc.undo_names().count(), steps + 1);
+
+        ui.0.select(Some(made[0]));
+        send(&mut ui, M::What("gate".into()));
+        send(&mut ui, M::Scope(Scope::Selection));
+        assert_eq!(ui.0.found().len(), 2);
+        // A note has to say something.
+        send(&mut ui, M::What("gates by others".into()));
+        send(&mut ui, M::With(String::new()));
+        send(&mut ui, M::Scope(Scope::Project));
+        send(&mut ui, M::ReplaceAll);
+        assert_eq!(says(&ui, made[1]), "gates by others");
+        ui.act(|s| {
+            drop(
+                s.find("That would leave a note with nothing in it. Delete the note instead.")
+                    .unwrap(),
+            )
+        });
     }
 
     #[test]

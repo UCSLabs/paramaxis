@@ -148,6 +148,10 @@ impl Transform {
         )
     }
 
+    pub fn centred_on(self, centre: Point2) -> Self {
+        Self { centre, ..self }
+    }
+
     /// What is in the middle.
     pub fn centre(self) -> Point2 {
         self.centre
