@@ -2,7 +2,7 @@
 
 use glam::{Vec2, Vec3};
 
-use paramaxis_core::DetailLevel;
+use paramaxis_core::Sight;
 
 use crate::Scene;
 
@@ -15,7 +15,7 @@ pub struct Viewpoint {
     pub up: Vec3,
     /// How far it sees.
     pub depth: f32,
-    pub detail: DetailLevel,
+    pub sight: Sight,
     /// Left and right limits, measured from the origin.
     pub crop: Option<(f32, f32)>,
 }
@@ -209,7 +209,7 @@ impl Scene {
         for chunk in self.chunks.values() {
             let points: Vec<_> = chunk.vertices.iter().map(|v| seen(v.position)).collect();
             let (corners, _) = chunk.triangles.as_chunks::<3>();
-            let shown = |i: u32| chunk.vertices[i as usize].skip & from.detail.bit() == 0;
+            let shown = |i: u32| chunk.vertices[i as usize].skip & from.sight.bits() == 0;
             let corners = corners.iter().filter(|t| shown(t[0]));
             let triangles = corners.map(|t| t.map(|i| points[i as usize]));
             let ahead = triangles.filter(|t| t.iter().any(|p| p.z > 0.0));

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use glam::{DVec3, Mat4, Vec2, Vec3};
-use paramaxis_core::{DetailLevel, ElementId, PlacedCloud, VisualStyle};
+use paramaxis_core::{ElementId, PlacedCloud, Sight, VisualStyle};
 use wgpu::util::DeviceExt;
 
 use crate::scene::{Chunk, Vertex};
@@ -77,7 +77,7 @@ struct SunMap {
     group: wgpu::BindGroup,
     size: u32,
     /// What it was last drawn from, with the scene of then.
-    drawn: Option<([[f32; 4]; 4], DetailLevel)>,
+    drawn: Option<([[f32; 4]; 4], Sight)>,
 }
 
 /// Everything one image depends on.
@@ -89,8 +89,8 @@ pub struct Frame {
     pub projection: Projection,
     pub selected: Arc<BTreeSet<ElementId>>,
     pub style: VisualStyle,
-    /// How much of everything it shows.
-    pub detail: DetailLevel,
+    /// Which parts of families it shows.
+    pub sight: Sight,
     /// On a dark background.
     pub dark: bool,
     /// What casts shadows, if anything does.
@@ -489,7 +489,7 @@ impl Renderer {
                 + 8 * u32::from(frame.style == VisualStyle::Wireframe)
                 + 16 * u32::from(sun.is_some())
                 + 32 * u32::from(is_real)
-                + 64 * frame.detail.bit(),
+                + 64 * frame.sight.bits(),
             size: view.to_array(),
             unused: [0.0; 2],
             inverse: matrix.inverse().to_cols_array_2d(),
@@ -532,9 +532,9 @@ impl Renderer {
                 (_, true) => DARK_BACKGROUND,
             };
             let see_through = frame.style == VisualStyle::Wireframe;
-            if sun.is_some() && self.sun_map.drawn != Some((globals.light, frame.detail)) {
+            if sun.is_some() && self.sun_map.drawn != Some((globals.light, frame.sight)) {
                 self.draw_sun_map(device, queue, view);
-                self.sun_map.drawn = Some((globals.light, frame.detail));
+                self.sun_map.drawn = Some((globals.light, frame.sight));
             }
             let view = &self.views[&frame.key];
             let shades = Shades {

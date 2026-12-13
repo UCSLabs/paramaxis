@@ -3,7 +3,7 @@ struct Globals {
     eye: vec3<f32>,
     // 1 for white with black edges, 2 more if that is dark, 4 more for
     // colours without light, 32 more for what things really look like,
-    // and the bit of the level of detail from 64 on.
+    // and from 64 on the bits of what the view looks at.
     style: u32,
     // Of the image, in pixels.
     size: vec2<f32>,
@@ -28,7 +28,7 @@ struct Vertex {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) material: u32,
-    // Levels of detail that leave it out.
+    // Views that leave it out.
     @location(3) skip: u32,
 }
 
@@ -124,7 +124,7 @@ fn ground(in: Fragment) -> @location(0) vec4<f32> {
 // Outside every view, so that what has all its corners here is not drawn.
 const NOWHERE: vec4<f32> = vec4(2.0, 2.0, 2.0, 1.0);
 
-// Whether a view with this much detail does not show it.
+// Whether the view does not show it.
 fn is_left_out(in: Vertex) -> bool {
     return (in.skip & (globals.style >> 6u)) != 0u;
 }

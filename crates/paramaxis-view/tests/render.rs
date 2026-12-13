@@ -113,7 +113,7 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
             dark: false,
             sun: None,
             sky: Arc::default(),
-            detail: DetailLevel::Fine,
+            sight: DetailLevel::Fine.into(),
             size: SIZE,
         };
         renderer.prepare(&device, &queue, &frame);
@@ -214,7 +214,7 @@ fn the_sun_casts_shadows_on_walls_and_the_ground() {
             dark: false,
             sun,
             sky: Arc::new(vec![[0.0; 3]; 2]),
-            detail: DetailLevel::Fine,
+            sight: DetailLevel::Fine.into(),
             size: SIZE,
         };
         renderer.prepare(&device, &queue, &frame);
@@ -421,6 +421,9 @@ fn parts_are_seen_only_at_their_levels_of_detail() {
         color: Color::GLASS,
         visible: String::new(),
         in_plan: true,
+        when_cut: false,
+        in_front: true,
+        in_side: true,
         levels: Levels::new(levels),
         void: false,
     };
@@ -431,7 +434,8 @@ fn parts_are_seen_only_at_their_levels_of_detail() {
         ["500", "500", "200"],
         vec![Medium, Fine],
     );
-    let post = part(["-50", "-50", "200"], ["50", "50", "1000"], vec![Fine]);
+    let mut post = part(["-50", "-50", "200"], ["50", "50", "1000"], vec![Fine]);
+    post.in_side = false;
     doc.transact("Thing", |t| {
         let level = t.create_level(None, 0.0)?;
         let family = t.load_family("Thing", paramaxis_core::Category::Furniture)?;
@@ -459,13 +463,16 @@ fn parts_are_seen_only_at_their_levels_of_detail() {
     ] {
         assert_eq!([Coarse, Medium, Fine].map(|d| seen(x, up, d)), shown);
     }
+    let other_way = paramaxis_core::Sight::along(Fine, (1.0, 0.0));
+    let ray = front.ray(Vec2::new(0.0, 0.2), 1.0);
+    assert!(scene.pick_at(ray, other_way).is_none(), "not from the side");
     let edges = [Coarse, Medium, Fine].map(|detail| {
         let lines = scene.outline(&paramaxis_view::Viewpoint {
             origin: front.centre,
             forward: front.forward,
             up: glam::Vec3::Z,
             depth: 10.0,
-            detail,
+            sight: detail.into(),
             crop: None,
         });
         let heights = lines.iter().flatten().map(|p| p.y);
@@ -484,14 +491,16 @@ fn parts_are_seen_only_at_their_levels_of_detail() {
         pollster::block_on(adapter.request_device(&Default::default())).expect("a device");
     let mut renderer = Renderer::new(&device, FORMAT);
     let scene = Arc::new(scene);
-    let drawn = [Coarse, Medium, Fine].map(|detail| {
+    let sights = [Coarse, Medium, Fine].map(paramaxis_core::Sight::from);
+    let [coarse, medium, fine] = sights;
+    let drawn = [coarse, medium, fine, other_way].map(|sight| {
         let frame = Frame {
             key: 7,
             scene: scene.clone(),
             projection: Projection::Flat(front),
             selected: Arc::default(),
             style: VisualStyle::Shaded,
-            detail,
+            sight,
             dark: false,
             sun: None,
             sky: Arc::default(),
@@ -502,6 +511,7 @@ fn parts_are_seen_only_at_their_levels_of_detail() {
         let (pixels, _) = image.as_chunks::<4>();
         pixels.iter().filter(|p| p[..3] != [255; 3]).count()
     });
+    assert_eq!(drawn[3], drawn[1], "without its post");
     assert!(
         drawn[0] > drawn[2] && drawn[2] > drawn[1] && drawn[1] > 100,
         "{drawn:?}"

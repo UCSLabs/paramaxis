@@ -5,7 +5,7 @@ use std::sync::Arc;
 use glam::{DVec3, Vec3};
 use paramaxis_core::{
     BuildingModel, Category, Coat, Color, ComponentShape, Design, DetailLevel, ElementId, Line2,
-    PlacedCloud, Point2, Prism, SlabShape, Texture, WallOpening, WallShape,
+    PlacedCloud, Point2, Prism, Sight, SlabShape, Texture, WallOpening, WallShape,
 };
 
 use crate::Ray;
@@ -18,7 +18,7 @@ pub(crate) struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub material: u32,
-    /// Levels of detail that leave it out, as [`DetailLevel::bit`] has them.
+    /// Views that leave it out, as [`Prism::unseen`] has them.
     pub skip: u32,
 }
 
@@ -104,7 +104,7 @@ pub(crate) struct Chunk {
     /// What scanners measured, which is drawn as it is.
     clouds: Vec<PlacedCloud>,
     origin: DVec3,
-    /// What is added now is left out at these levels of detail.
+    /// What is added now is left out of these views.
     skip: u32,
 }
 
@@ -332,15 +332,16 @@ impl Scene {
         self.pick_at(ray, DetailLevel::Fine)
     }
 
-    /// The same among what a view with some detail shows.
+    /// The same among what a view shows.
     // ponytail: linear scan; add a BVH if picking or hover gets slow on large models.
-    pub fn pick_at(&self, ray: Ray, detail: DetailLevel) -> Option<ElementId> {
+    pub fn pick_at(&self, ray: Ray, sight: impl Into<Sight>) -> Option<ElementId> {
+        let sight = sight.into().bits();
         self.elements()
             .filter(|(_, e)| !e.lines.is_empty() || enters_box(ray, e.low, e.high))
             .filter_map(|(chunk, e)| {
                 let (corners, _) = chunk.triangles[e.triangles.clone()].as_chunks::<3>();
                 let point = |i: u32| Vec3::from_array(chunk.vertices[i as usize].position);
-                let shown = |t: &&[u32; 3]| chunk.vertices[t[0] as usize].skip & detail.bit() == 0;
+                let shown = |t: &&[u32; 3]| chunk.vertices[t[0] as usize].skip & sight == 0;
                 let hits = corners
                     .iter()
                     .filter(shown)
@@ -654,7 +655,7 @@ impl Chunk {
             }
         }
         for prism in &shape.prisms {
-            self.skip = prism.levels.missing();
+            self.skip = prism.unseen();
             let material = match (shape.category, prism.texture) {
                 (Category::Topography, Texture::Grass) => Material::Ground(prism.color),
                 (_, texture) => Material::Coat(Coat {

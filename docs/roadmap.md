@@ -88,6 +88,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 77. A realistic style, and how materials look (13.1, 15.8)
 78. Parts of families for some detail levels, and detail levels in 3D, elevations and sections (13.1, 16.5)
 79. The detail level that suits each scale (15.45)
+80. Parts of families for some sides, or for plans that cut them (16.5)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -103,8 +104,8 @@ Cloud features are excluded, as in the spec (21).
   list of types under them. Tabs of palettes and views are cut off when there are too many for
   their pane. Changing which
   scales a detail level is for changes every plan that follows its scale, not only new ones. Layers of walls, and pipes as single lines, follow it in plans only.
-  Parts of families can be kept out of plans, but not out of front or side views, or shown only when
-  cut. Clashes, linked projects and IFC files go by the fine level. On sheets, elevations and 3D are always drawn with hidden lines. A template
+  In elevations at an angle to a family, its parts
+  go by the nearer side. Clashes, linked projects and IFC files go by the fine level. On sheets, elevations and 3D are always drawn with hidden lines. A template
   cannot set the style of an elevation, section or 3D view. The browser cannot be sorted by
   parameters of the user's own, as views and sheets have none. Most dialogs
   make their changes at once, without Cancel. Help is a paragraph on each subject, with no pictures,

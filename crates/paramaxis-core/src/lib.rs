@@ -124,8 +124,8 @@ pub use transaction::{OpeningPlacement, Transaction};
 pub use transform::Transform;
 pub use upright::{Orientation, Upright};
 pub use view::{
-    DetailLevel, DetailScales, FilterUse, Graphics, Levels, Look, ViewFilter, ViewSettings,
-    ViewTemplate, VisualStyle,
+    DetailLevel, DetailScales, FilterUse, Graphics, Levels, Look, Sides, Sight, ViewFilter,
+    ViewSettings, ViewTemplate, VisualStyle,
 };
 pub use wall::{
     Layer, LayerFunction, LocationLine, TopConstraint, WallExtent, WallGeometry, WallJoin,

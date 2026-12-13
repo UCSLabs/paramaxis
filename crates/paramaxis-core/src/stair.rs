@@ -11,7 +11,7 @@ use crate::slab::signed_area;
 use crate::transaction::{Transaction, check_points, check_straight};
 use crate::{
     Category, Color, ComponentShape, Document, ElementId, Error, Levels, Line2, Loop, Point2,
-    Prism, Result, Texture, TopConstraint,
+    Prism, Result, Sides, Texture, TopConstraint,
 };
 
 const CONCRETE: Color = Color {
@@ -174,6 +174,8 @@ pub(crate) fn prism(outline: Loop, low: f64, high: f64, color: Color) -> Prism {
         is_round: false,
         is_bare: false,
         levels: Levels::ALL,
+        when_cut: false,
+        sides: Sides::default(),
         texture: match color {
             CONCRETE => Texture::Concrete,
             STEEL => Texture::Metal,

@@ -72,6 +72,9 @@ pub enum Message {
     RemovePart(usize),
     Paint(usize, Paint),
     InPlan(usize, bool),
+    WhenCut(usize, bool),
+    InFront(usize, bool),
+    InSide(usize, bool),
     Level(usize, DetailLevel, bool),
     /// Looks at it as a view with this much detail would.
     Show(DetailLevel),
@@ -277,6 +280,9 @@ impl FamilyEditor {
             Message::RemovePart(i) => drop(solids.remove(*i)),
             Message::Paint(i, paint) => solids[*i].color = paint.1,
             Message::InPlan(i, on) => solids[*i].in_plan = *on,
+            Message::WhenCut(i, on) => solids[*i].when_cut = *on,
+            Message::InFront(i, on) => solids[*i].in_front = *on,
+            Message::InSide(i, on) => solids[*i].in_side = *on,
             Message::Level(i, level, on) => {
                 solids[*i].levels = solids[*i].levels.with(*level, *on);
             }
@@ -682,6 +688,24 @@ impl FamilyEditor {
                 .on_toggle(move |on| Message::Level(i, level, on))
                 .into()
         });
+        let view = |label: &'static str, on: bool, message: fn(usize, bool) -> Message| {
+            checkbox(on)
+                .label(label)
+                .size(14)
+                .text_size(TEXT_SIZE)
+                .on_toggle(move |on| message(i, on))
+        };
+        let views = row![
+            text("Shows in").size(TEXT_SIZE),
+            view("Plans", solid.in_plan, Message::InPlan),
+        ]
+        // Shown in all of them, it is in those that cut it as well.
+        .push((!solid.in_plan).then(|| view("If cut", solid.when_cut, Message::WhenCut)))
+        .push(view("Front", solid.in_front, Message::InFront))
+        .push(view("Sides", solid.in_side, Message::InSide))
+        .spacing(8)
+        .align_y(Center)
+        .wrap();
         let contents = column![
             row![
                 self.input(
@@ -707,11 +731,6 @@ impl FamilyEditor {
                     &solid.visible
                 ))
                 .width(FillPortion(8)),
-                checkbox(solid.in_plan)
-                    .label("In plans")
-                    .size(14)
-                    .text_size(TEXT_SIZE)
-                    .on_toggle(move |on| Message::InPlan(i, on)),
                 checkbox(solid.void)
                     .label("Void")
                     .size(14)
@@ -720,10 +739,14 @@ impl FamilyEditor {
             ]
             .spacing(4)
             .align_y(Center),
+        ]
+        // A void is wherever the parts that it cuts are.
+        .push((!solid.void).then_some(views))
+        .push(
             row![text("Shows at").size(TEXT_SIZE), row(levels).spacing(12)]
                 .spacing(12)
                 .align_y(Center),
-        ]
+        )
         .spacing(4);
         container(contents)
             .padding(8)
@@ -858,6 +881,9 @@ fn new_part(kind: PartKind, n: usize) -> Solid {
         color: PAINTS[0].1,
         visible: String::new(),
         in_plan: true,
+        when_cut: false,
+        in_front: true,
+        in_side: true,
         levels: Default::default(),
         void: false,
     }

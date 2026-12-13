@@ -179,6 +179,79 @@ impl From<Levels> for BTreeSet<DetailLevel> {
     }
 }
 
+/// Level views are told apart by which of these they look along, as axes: each
+/// is the next 9 degrees round from along the plan.
+const AXES: u32 = 20;
+
+/// What decides which parts of families a view shows: how detailed it is, and
+/// which way it looks if it is an elevation or a section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sight(u32);
+
+impl Sight {
+    /// For a view that looks level, along a direction in plan.
+    pub fn along(detail: DetailLevel, (x, y): (f64, f64)) -> Self {
+        let turn = y.atan2(x) / std::f64::consts::PI * f64::from(AXES);
+        let axis = turn.round().rem_euclid(f64::from(AXES)) as u32;
+        Self(detail.bit() | 1 << (DetailLevel::ALL.len() as u32 + axis))
+    }
+
+    /// As numbers whose bits are compared with those of [`Prism::unseen`].
+    ///
+    /// [`Prism::unseen`]: crate::Prism::unseen
+    pub fn bits(self) -> u32 {
+        self.0
+    }
+}
+
+/// For 3D views and plans.
+impl From<DetailLevel> for Sight {
+    fn from(detail: DetailLevel) -> Self {
+        Self(detail.bit())
+    }
+}
+
+/// Whether part of a family shows in elevations and sections, by the side of
+/// the family that they look at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sides {
+    /// From the front and the back.
+    pub front: bool,
+    /// From the left and the right.
+    pub side: bool,
+    /// The way from its front to its back, anticlockwise from along the plan.
+    pub turn: f64,
+}
+
+impl Default for Sides {
+    fn default() -> Self {
+        Self {
+            front: true,
+            side: true,
+            turn: std::f64::consts::FRAC_PI_2,
+        }
+    }
+}
+
+impl Sides {
+    /// The bits of the views that do not show it.
+    pub(crate) fn missing(self) -> u32 {
+        if self.front && self.side {
+            return 0;
+        }
+        let hides = |axis: &u32| {
+            let along = f64::from(*axis) * std::f64::consts::PI / f64::from(AXES);
+            // Half way between the two counts as the front.
+            let is_front = (along - self.turn).cos().abs() >= 0.5_f64.sqrt() - 1e-6;
+            !(if is_front { self.front } else { self.side })
+        };
+        let axes = (0..AXES).filter(hides);
+        axes.fold(0, |all, axis| {
+            all | 1 << (DetailLevel::ALL.len() as u32 + axis)
+        })
+    }
+}
+
 /// How a view fills in what it shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum VisualStyle {

@@ -373,9 +373,10 @@ impl Plan {
         }
         self.shades.clear();
         if self.style.is_colored() {
+            let elevation = doc.elevation(level).unwrap_or_default() + cut.unwrap_or(CUT_HEIGHT);
             let built = model.components().values();
             let built = built.filter_map(|c| {
-                let seen = c.parts_at(detail).filter(|p| p.in_plan);
+                let seen = c.parts_at(detail).filter(|p| p.is_on_plan(elevation));
                 let top = seen.max_by(|a, b| a.high.total_cmp(&b.high))?;
                 Some((c.id, rgb(top.color)))
             });

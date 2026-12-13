@@ -21,6 +21,9 @@ fn block(name: &str, from: [&str; 3], to: [&str; 3]) -> Solid {
         color: WOOD,
         visible: String::new(),
         in_plan: true,
+        when_cut: false,
+        in_front: true,
+        in_side: true,
         levels: Default::default(),
         void: false,
     }
@@ -608,4 +611,52 @@ fn parts_can_be_for_some_levels_of_detail() {
     never.levels = Levels::new([]);
     let refused = d.build(vec![never]).unwrap_err().to_string();
     assert!(refused.contains("one level of detail"), "{refused}");
+}
+
+#[test]
+fn parts_can_be_for_some_sides_and_plans() {
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+    let mut d = desk();
+    let slab = block("Slab", ["0", "0", "0"], ["1000", "600", "100"]);
+    let mut handle = block("Handle", ["0", "-20", "50"], ["100", "0", "60"]);
+    handle.in_side = false;
+    handle.in_plan = false;
+    handle.when_cut = true;
+    d.build(vec![slab, handle]).unwrap();
+    let looks = |doc: &Document, desk, (x, y): (f64, f64)| {
+        let shape = doc.component_as_built(desk).unwrap();
+        shape
+            .parts_at(Sight::along(DetailLevel::Coarse, (x, y)))
+            .count()
+    };
+    let (north, east) = ((0.0, 1.0), (1.0, 0.0));
+    let doc = &d.p.doc;
+    assert_eq!(looks(doc, d.desk, north), 2);
+    assert_eq!(looks(doc, d.desk, (0.0, -1.0)), 2, "and from the back");
+    assert_eq!(looks(doc, d.desk, east), 1);
+    assert_eq!(looks(doc, d.desk, (-1.0, 0.2)), 1, "nearer the side");
+    let shape = doc.component_as_built(d.desk).unwrap();
+    assert_eq!(shape.parts_at(DetailLevel::Coarse).count(), 2, "in 3D");
+    let on_plan = |cut| shape.prisms.iter().filter(|p| p.is_on_plan(cut)).count();
+    let floor = shape.extent().0;
+    assert_eq!([55.0, 80.0].map(|z| on_plan(floor + z)), [2, 1]);
+
+    // Turned and mirrored, its sides go with it.
+    let mut turn = |angle| {
+        let desk = d.desk;
+        let doc = &mut d.p.doc;
+        doc.transact("Turn", |t| t.set_rotation(desk, angle))
+            .unwrap();
+        [north, east].map(|way| looks(doc, desk, way))
+    };
+    assert_eq!(turn(FRAC_PI_2), [1, 2]);
+    assert_eq!(turn(FRAC_PI_4), [2, 2], "half way is the front");
+    assert_eq!(turn(FRAC_PI_4 - 0.4), [2, 1]);
+
+    let file = d.p.doc.family_to_file(d.family).unwrap();
+    let mut other = Document::new();
+    let loaded = other
+        .transact("Load", |t| t.load_family_file(&file))
+        .unwrap();
+    assert_eq!(other.solids(loaded), d.p.doc.solids(d.family));
 }

@@ -1078,6 +1078,9 @@ impl<'a> Import<'a> {
                 color: part.color.unwrap_or(GREY),
                 visible: String::new(),
                 in_plan: true,
+                when_cut: false,
+                in_front: true,
+                in_side: true,
                 levels: Default::default(),
                 void: false,
             });

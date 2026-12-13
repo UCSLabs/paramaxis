@@ -16,7 +16,8 @@ use crate::slab::signed_area;
 use crate::transaction::Transaction;
 use crate::{
     BuiltIn, Category, Color, DataType, Design, DetailLevel, Document, ElementId, Error,
-    FamilyKind, Levels, Line2, Loop, NewParameter, ParameterScope, Point2, Result, Texture, Value,
+    FamilyKind, Levels, Line2, Loop, NewParameter, ParameterScope, Point2, Result, Sides, Sight,
+    Texture, Value,
 };
 
 /// One part of a family. Its sizes are formulas, in which a number without a
@@ -31,12 +32,26 @@ pub struct Solid {
     pub visible: String,
     /// Whether plans show it.
     pub in_plan: bool,
+    /// Whether those that cut through it show it even so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub when_cut: bool,
+    /// Whether elevations and sections show it that look at the front or back
+    /// of what is placed. Those in between go by the nearer side.
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub in_front: bool,
+    /// The same for those that look at its left or right.
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub in_side: bool,
     /// How detailed a view has to be, or not be, to show it.
     #[serde(default, skip_serializing_if = "Levels::is_all")]
     pub levels: Levels,
     /// Whether it is taken out of the parts before it, rather than added.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub void: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// All shapes stand upright. In doors and windows, x runs along the wall from
@@ -99,6 +114,9 @@ pub struct Prism {
     pub top: Option<Loop>,
     pub color: Color,
     pub in_plan: bool,
+    /// Whether plans that cut through it show it even so.
+    pub when_cut: bool,
+    pub sides: Sides,
     /// Its sides stand for a curve, so the edges between them are not shown.
     pub is_round: bool,
     /// None of its edges are shown, as lines that go with it are there instead.
@@ -110,6 +128,17 @@ pub struct Prism {
 }
 
 impl Prism {
+    /// The bits of the views that do not show it, as [`Sight::bits`] gives them.
+    pub fn unseen(&self) -> u32 {
+        self.levels.missing() | self.sides.missing()
+    }
+
+    /// Whether plans cut at an elevation show it.
+    pub fn is_on_plan(&self, cut: f64) -> bool {
+        let (low, high) = self.extent();
+        self.in_plan || self.when_cut && low <= cut && high >= cut
+    }
+
     /// How much higher a point in plan is than the first corner.
     pub fn rise_at(&self, p: Point2) -> f64 {
         let from = self.outline[0];
@@ -158,9 +187,10 @@ pub struct ComponentShape {
 }
 
 impl ComponentShape {
-    /// Its parts that a view with some detail shows.
-    pub fn parts_at(&self, detail: DetailLevel) -> impl Iterator<Item = &Prism> + Clone {
-        self.prisms.iter().filter(move |p| p.levels.has(detail))
+    /// Its parts that a view shows, if it is not a plan that leaves them out.
+    pub fn parts_at(&self, sight: impl Into<Sight>) -> impl Iterator<Item = &Prism> + Clone {
+        let sight = sight.into().bits();
+        self.prisms.iter().filter(move |p| p.unseen() & sight == 0)
     }
 
     /// What it really is, rather than something simpler that stands for it.
@@ -680,6 +710,12 @@ impl Document {
                 tilt: (0.0, 0.0),
                 color: solid.color,
                 in_plan: solid.in_plan,
+                when_cut: solid.when_cut,
+                sides: Sides {
+                    front: solid.in_front,
+                    side: solid.in_side,
+                    ..Sides::default()
+                },
                 is_round: round,
                 is_bare: false,
                 levels: solid.levels,
@@ -836,6 +872,7 @@ impl Document {
                 position.y + x * along.1 + p.y * along.0,
             )
         };
+        let turn = along.1.atan2(along.0);
         let prisms = local.into_iter().map(|prism| {
             let placed = |outline: &Loop| {
                 let mut outline: Loop = outline.iter().map(place).collect();
@@ -849,6 +886,10 @@ impl Document {
                 top: prism.top.as_ref().map(placed),
                 low: prism.low + bottom,
                 high: prism.high + bottom,
+                sides: Sides {
+                    turn: prism.sides.turn + turn,
+                    ..prism.sides
+                },
                 ..prism
             }
         });
@@ -918,8 +959,9 @@ impl Transaction<'_> {
 
 const FORMAT: &str = "paramaxis-family";
 /// 2 has blends, turned parts, strips and voids, 3 reference
-/// planes, and 4 parts that only show at some levels of detail.
-const VERSION: u32 = 4;
+/// planes, 4 parts that only show at some levels of detail, and 5
+/// parts that some sides or plans do not show.
+const VERSION: u32 = 5;
 
 #[derive(Serialize, Deserialize)]
 struct FamilyFile {

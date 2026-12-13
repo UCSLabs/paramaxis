@@ -45,6 +45,9 @@ pub fn create(t: &mut Transaction<'_>, name: &str, category: Category) -> Result
         },
         visible: String::new(),
         in_plan: true,
+        when_cut: false,
+        in_front: true,
+        in_side: true,
         levels: Default::default(),
         void: false,
     };

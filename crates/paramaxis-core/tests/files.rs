@@ -114,6 +114,9 @@ fn everything() -> (Project, ElementId) {
                 color: Color { r: 9, g: 9, b: 9 },
                 visible: "1 < 2".into(),
                 in_plan: true,
+                when_cut: true,
+                in_front: false,
+                in_side: true,
                 levels: Levels::new([DetailLevel::Medium, DetailLevel::Fine]),
                 void: false,
             };
@@ -1033,12 +1036,22 @@ fn files_saved_by_format_53_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_54_still_open() {
+    let doc = Document::from_file(include_str!("data/format-54.paramaxis")).unwrap();
+    let all = |s: &Solid| s.in_front && s.in_side && !s.when_cut;
+    for (id, _) in doc.loaded_families() {
+        assert!(doc.solids(id).unwrap().iter().all(all));
+    }
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_54_still_open() {
-    assert_eq!(FORMAT_VERSION, 54);
-    let text = include_str!("data/format-54.paramaxis");
+fn files_saved_by_format_55_still_open() {
+    assert_eq!(FORMAT_VERSION, 55);
+    let text = include_str!("data/format-55.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

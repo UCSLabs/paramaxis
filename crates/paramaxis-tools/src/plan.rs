@@ -211,7 +211,10 @@ pub fn components_on(
         overhead(c) || low <= bottom + cut_height && high >= bottom - DEPTH
     });
     let shown = shown.map(|c| {
-        let mut parts: Vec<_> = c.parts_at(detail).filter(|p| p.in_plan).collect();
+        let mut parts: Vec<_> = {
+            let cut = bottom + cut_height;
+            c.parts_at(detail).filter(|p| p.is_on_plan(cut)).collect()
+        };
         // Only as much of a stair as is below the cut, and not far down.
         parts.retain(|p| {
             let (low, high) = p.extent();

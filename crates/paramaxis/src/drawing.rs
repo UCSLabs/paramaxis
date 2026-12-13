@@ -5,7 +5,7 @@ use glam::Vec3;
 use iced::Color;
 use paramaxis_core::{
     BuildingModel, Category, DetailLevel, Document, ElementId, Facing, Line2, Placed, Point2,
-    ScheduleRow, Sheet, Side, Viewport,
+    ScheduleRow, Sheet, Side, Sight, Viewport,
 };
 use paramaxis_tools::{Plane, cut_faces, depths, extent};
 use paramaxis_view::{Scene, Viewpoint};
@@ -423,12 +423,13 @@ fn elevation(
     let paper = |x: f64, z: f64| p(x / scale, z / scale);
 
     let (fx, fy) = plane.forward();
+    let sight = Sight::along(detail, (fx, fy));
     let lines = scene.outline(&Viewpoint {
         origin: scene.locate(plane.point(0.0, range.0), 0.0),
         forward: Vec3::new(fx as f32, fy as f32, 0.0),
         up: Vec3::Z,
         depth: (range.1 / 1000.0) as f32,
-        detail,
+        sight,
         crop: crop.map(|length| (0.0, (length / 1000.0) as f32)),
     });
     drawing.layer = "Outlines";
@@ -437,7 +438,7 @@ fn elevation(
         drawing.line(ends.to_vec(), THIN, INK);
     }
     if crop.is_some() {
-        let faces = cut_faces(model, &plane, detail);
+        let faces = cut_faces(model, &plane, sight);
         let shown = faces.iter().filter_map(|f| {
             let clip = |(x, z): &(f64, f64)| paper(x.clamp(left, right), *z);
             let outline: Vec<_> = f.outline.iter().map(clip).collect();
@@ -520,7 +521,7 @@ fn isometric(scene: &Scene, scale: f64, detail: DetailLevel) -> Drawing {
         forward,
         up: forward.cross(Vec3::Z).cross(forward).normalize(),
         depth: reach * 3.0,
-        detail,
+        sight: detail.into(),
         crop: None,
     });
     for line in lines {

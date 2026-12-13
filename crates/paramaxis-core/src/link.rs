@@ -13,7 +13,7 @@ use crate::stair::prism;
 use crate::transaction::Transaction;
 use crate::{
     BuildingModel, Category, Color, ComponentShape, Document, ElementId, Error, Line2, Loop,
-    PlacedCloud, Point2, PointCloud, Prism, Result, Texture,
+    PlacedCloud, Point2, PointCloud, Prism, Result, Sides, Texture,
 };
 
 /// Where another project is shown.
@@ -176,6 +176,13 @@ impl Link {
                 low: p.low + up,
                 high: p.high + up,
                 tilt,
+                sides: Sides {
+                    turn: match self.mirrored {
+                        true => std::f64::consts::PI - p.sides.turn,
+                        false => p.sides.turn,
+                    } + self.rotation,
+                    ..p.sides
+                },
                 ..p.clone()
             }
         });

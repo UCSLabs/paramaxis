@@ -154,6 +154,9 @@ fn build(t: &mut Transaction<'_>) -> Result<()> {
         },
         visible: String::new(),
         in_plan: true,
+        when_cut: false,
+        in_front: true,
+        in_side: true,
         levels: Default::default(),
         void: false,
     };

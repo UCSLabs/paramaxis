@@ -7689,11 +7689,24 @@ mod tests {
             ui.0.update(Message::UprightDetail(Panel::View, DetailLevel::Medium));
         assert_eq!(ui.0.view.detail, DetailLevel::Medium);
 
-        // A part always has to show somewhere.
         ui.0.open_family(family);
         let send = |ui: &mut Ui, m| {
             let _ = ui.0.update(Message::Family(family, m));
         };
+        // Without its doors from the front, and then the whole body from plans.
+        let _ =
+            ui.0.update(Message::UprightDetail(south, DetailLevel::Fine));
+        assert_eq!(lines(&ui), before);
+        send(&mut ui, M::InFront(1, false));
+        assert!(lines(&ui) < before);
+        send(&mut ui, M::InFront(1, true));
+        send(&mut ui, M::InPlan(0, false));
+        assert_eq!(loops(&ui), 2);
+        send(&mut ui, M::WhenCut(0, true));
+        assert_eq!(loops(&ui), 3, "it is cut");
+        ui.centre_of("If cut");
+
+        // A part always has to show somewhere.
         let levels = |ui: &Ui| ui.0.doc.solids(family).unwrap()[0].levels;
         send(&mut ui, M::Level(0, DetailLevel::Coarse, false));
         send(&mut ui, M::Level(0, DetailLevel::Medium, false));
