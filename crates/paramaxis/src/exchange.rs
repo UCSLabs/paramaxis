@@ -22,6 +22,8 @@ pub enum Message {
     Read(Result<Option<CadDrawing>, String>),
     /// The whole model.
     ExportIfc,
+    /// The energy model, which there has to be.
+    ExportGbxml,
     /// The plan in front, at its real size.
     ExportPlan(CadFormat),
 }
@@ -178,6 +180,13 @@ impl App {
                 let text = write_ifc(&self.doc, &self.model, &name, &when);
                 return sheet::save(name, "IFC model", "ifc", text.into_bytes())
                     .map(AppMessage::Exported);
+            }
+            Message::ExportGbxml => {
+                self.open_review(crate::review::Page::Energy);
+                if self.doc.energy().created {
+                    return self.update_review(crate::review::Message::ExportGbxml);
+                }
+                self.notice = Some("Create an energy model first, to export it.".into());
             }
             Message::ExportPlan(format) => {
                 self.apply_drafts();

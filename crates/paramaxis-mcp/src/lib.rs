@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use paramaxis_core::{BuildingModel, Document, ElementId, starter};
-use paramaxis_exchange::{read_ifc, timestamp, write_ifc};
+use paramaxis_exchange::{read_ifc, timestamp, write_gbxml, write_ifc};
 use serde_json::{Value as Json, json};
 
 use args::Args;
@@ -130,7 +130,7 @@ pub fn wants(line: &str) -> Wants {
     match message["params"]["name"].as_str() {
         Some("edit" | "undo" | "redo") => Wants::Change,
         Some("save_project") => Wants::Ask(Question::Save),
-        Some("export_ifc") => {
+        Some("export_ifc" | "export_gbxml") => {
             let path = given["path"].as_str().unwrap_or_default();
             Wants::Ask(Question::Export(path.into()))
         }
@@ -318,7 +318,7 @@ impl Server {
                 Ok(json!({"selected": count}))
             }
             "save_project" => self.save(&args),
-            "export_ifc" => self.export(&args),
+            "export_ifc" | "export_gbxml" => self.export(&args, name == "export_gbxml"),
             "overview" => read::overview(self.project()?),
             "list_elements" => read::list(self.project()?, &args),
             "get_elements" => read::get(self.project()?, &args),
@@ -326,6 +326,7 @@ impl Server {
             "get_schedule" => read::schedule(self.project()?, &args),
             "check_model" => read::check(self.project()?, &args),
             "get_room_loads" => read::loads(self.project()?, &args),
+            "get_energy" => read::energy(self.project()?),
             "analyse_structure" => read::structure(self.project()?, &args),
             "get_flows" => read::flows(self.project()?),
             "edit" => edit::edit(self.project()?, &args),
@@ -424,11 +425,14 @@ impl Server {
         Ok(json!({"saved": path.display().to_string()}))
     }
 
-    fn export(&mut self, args: &Args<'_>) -> Outcome {
+    fn export(&mut self, args: &Args<'_>, energy: bool) -> Outcome {
         let path = PathBuf::from(args.text("path")?);
         let overwrite = args.flag("overwrite")?;
         let project = self.project()?;
-        if !has_extension(&path, "ifc") {
+        if energy && !has_extension(&path, "xml") && !has_extension(&path, "gbxml") {
+            return Err("energy models are saved as .xml or .gbxml files".into());
+        }
+        if !energy && !has_extension(&path, "ifc") {
             return Err("IFC models are saved as .ifc files".into());
         }
         if path.exists() && !overwrite {
@@ -438,11 +442,21 @@ impl Server {
             ));
         }
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
-        let when = timestamp(SystemTime::now());
-        write(
-            &path,
-            &write_ifc(&project.doc, &project.model, &name, &when),
-        )?;
+        let text = match energy {
+            true => {
+                let settings = project.doc.energy();
+                let model = project.doc.energy_model(&project.model, &settings);
+                if model.spaces.is_empty() {
+                    return Err("there are no enclosed rooms to make an energy model from".into());
+                }
+                write_gbxml(&project.doc, &model, &settings, &name)
+            }
+            false => {
+                let when = timestamp(SystemTime::now());
+                write_ifc(&project.doc, &project.model, &name, &when)
+            }
+        };
+        write(&path, &text)?;
         Ok(json!({"exported": path.display().to_string()}))
     }
 }
@@ -503,6 +517,14 @@ fn tools() -> Vec<Json> {
             "Writes the whole model as an IFC4 file for other BIM programs.",
             false,
             json!({"path": text("Full path, ending in .ifc."), "overwrite": overwrite}),
+            &["path"],
+        ),
+        tool(
+            "export_gbxml",
+            "Writes an energy model of the enclosed rooms as gbXML 6.01, for energy analysis \
+             programs.",
+            false,
+            json!({"path": text("Full path, ending in .xml or .gbxml."), "overwrite": overwrite}),
             &["path"],
         ),
         tool(
@@ -579,7 +601,7 @@ fn tools() -> Vec<Json> {
             "get_room_loads",
             "A steady-state estimate of the heating and cooling that each enclosed room needs, \
              in watts, with areas in square metres. For early sizing only. Types with a number \
-             parameter called U-Value use that. Anything left out has a usual value.",
+             parameter called U-Value use that. Anything left out is as the project has it.",
             true,
             json!({
                 "winter_outside": number("In °C, as are the next three."),
@@ -594,6 +616,16 @@ fn tools() -> Vec<Json> {
                 "roof_u": number(""),
                 "floor_u": number("Of floors on the ground."),
             }),
+            &[],
+        ),
+        tool(
+            "get_energy",
+            "An estimate of the heating and cooling that the enclosed rooms need in a year, in \
+             kWh by month, by the monthly method of ISO 13790. For comparing early designs, \
+             not for showing that rules are met. set_energy_settings, an operation of edit, \
+             changes what it assumes.",
+            true,
+            json!({}),
             &[],
         ),
         tool(

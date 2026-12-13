@@ -4,11 +4,13 @@
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_4;
 
+use serde::{Deserialize, Serialize};
+
 use crate::slab::{contains, edges};
 use crate::{BuildingModel, Category, Document, ElementId, Loop, Point2, Value};
 
 /// What the sums go by. Temperatures are in °C.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Climate {
     pub winter_outside: f64,
     pub winter_inside: f64,
@@ -102,7 +104,7 @@ impl RoomLoad {
 }
 
 /// Heat held by air, in watts for a cubic metre an hour and a degree.
-const AIR: f64 = 0.33;
+pub(crate) const AIR: f64 = 0.33;
 
 /// The most sun on an upright square metre facing each way, from north round
 /// by east, in watts. Typical of the middle latitudes of the northern half of
@@ -112,15 +114,53 @@ const SUN: [f64; 8] = [120.0, 350.0, 530.0, 480.0, 420.0, 480.0, 530.0, 350.0];
 /// How far apart walls and floors are looked at.
 const STEP: f64 = 250.0;
 
-struct Barrier {
+pub(crate) struct Barrier {
     id: ElementId,
     outlines: Vec<Loop>,
     bounds: [f64; 4],
 }
 
+/// Walls as they are at the foot of a storey.
+pub(crate) fn barriers(model: &BuildingModel, base: f64) -> Vec<Barrier> {
+    let walls = model.walls().iter().map(|(id, wall)| {
+        let outlines = wall.outlines_at(base + 100.0);
+        let points = || outlines.iter().flatten();
+        let least = |of: fn(&Point2) -> f64| points().map(of).fold(f64::MAX, f64::min);
+        let most = |of: fn(&Point2) -> f64| points().map(of).fold(f64::MIN, f64::max);
+        let bounds = [least(|p| p.x), least(|p| p.y), most(|p| p.x), most(|p| p.y)];
+        Barrier {
+            id: *id,
+            bounds,
+            outlines,
+        }
+    });
+    walls.collect()
+}
+
+/// The wall that a point is inside.
+pub(crate) fn wall_at(model: &BuildingModel, walls: &[Barrier], p: Point2) -> Option<ElementId> {
+    let solid = walls.iter().find(|w| {
+        let [x0, y0, x1, y1] = w.bounds;
+        let near = (x0..=x1).contains(&p.x) && (y0..=y1).contains(&p.y);
+        near && w.outlines.iter().any(|l| contains(l, p))
+    });
+    // Doors that reach the floor leave a gap in the outline.
+    let wall = solid.or_else(|| {
+        walls.iter().filter(|w| !w.outlines.is_empty()).find(|w| {
+            let shape = &model.walls()[&w.id];
+            let line = shape.geometry.centerline;
+            let off = crate::Line2::new(line.nearest(p), p).length();
+            let along = line.distance_along(p);
+            let mut doors = shape.openings().iter();
+            off <= shape.geometry.width / 2.0 && doors.any(|o| o.from <= along && along <= o.to)
+        })
+    });
+    wall.map(|w| w.id)
+}
+
 impl Document {
     /// A type's own `U-Value`, or the usual one.
-    fn u_value(&self, id: ElementId, usual: f64) -> f64 {
+    pub(crate) fn u_value(&self, id: ElementId, usual: f64) -> f64 {
         let own = self.type_of(id).and_then(|t| self.parameters(t));
         let mut own = own.unwrap_or_default().into_iter();
         match own.find(|p| p.name == "U-Value").and_then(|p| p.value) {
@@ -144,27 +184,15 @@ impl Document {
         let mut known: BTreeMap<ElementId, f64> = BTreeMap::new();
         let mut u =
             |id: ElementId, usual: f64| *known.entry(id).or_insert_with(|| self.u_value(id, usual));
-        let mut barriers: BTreeMap<ElementId, Vec<Barrier>> = BTreeMap::new();
+        let mut around: BTreeMap<ElementId, Vec<Barrier>> = BTreeMap::new();
         let mut loads = vec![];
         for room in model.rooms().values().filter(|r| r.scheme.is_none()) {
             let (Some(space), Ok(base)) = (room.enclosure(), self.elevation(room.level)) else {
                 continue;
             };
-            let walls = barriers.entry(room.level).or_insert_with(|| {
-                let walls = model.walls().iter().map(|(id, wall)| {
-                    let outlines = wall.outlines_at(base + 100.0);
-                    let points = || outlines.iter().flatten();
-                    let least = |of: fn(&Point2) -> f64| points().map(of).fold(f64::MAX, f64::min);
-                    let most = |of: fn(&Point2) -> f64| points().map(of).fold(f64::MIN, f64::max);
-                    let bounds = [least(|p| p.x), least(|p| p.y), most(|p| p.x), most(|p| p.y)];
-                    Barrier {
-                        id: *id,
-                        bounds,
-                        outlines,
-                    }
-                });
-                walls.collect()
-            });
+            let walls = around
+                .entry(room.level)
+                .or_insert_with(|| barriers(model, base));
             let mut load = RoomLoad {
                 room: Some(room.id),
                 area: room.area() / 1e6,
@@ -185,25 +213,10 @@ impl Document {
                 for i in 0..count as u32 {
                     let at = edge.at((f64::from(i) + 0.5) * width);
                     let inside = out(at, 15.0);
-                    let wall = walls.iter().find(|w| {
-                        let [x0, y0, x1, y1] = w.bounds;
-                        let near = (x0..=x1).contains(&inside.x) && (y0..=y1).contains(&inside.y);
-                        near && w.outlines.iter().any(|l| contains(l, inside))
-                    });
-                    // Doors that reach the floor leave a gap in the outline.
-                    let wall = wall.or_else(|| {
-                        walls.iter().find(|w| {
-                            let shape = &model.walls()[&w.id];
-                            let line = shape.geometry.centerline;
-                            let off = crate::Line2::new(line.nearest(inside), inside).length();
-                            let along = line.distance_along(inside);
-                            let mut doors = shape.openings().iter();
-                            off <= shape.geometry.width / 2.0
-                                && doors.any(|o| o.from <= along && along <= o.to)
-                        })
-                    });
-                    let Some(wall) = wall else { continue };
-                    let shape = &model.walls()[&wall.id];
+                    let Some(wall) = wall_at(model, walls, inside) else {
+                        continue;
+                    };
+                    let shape = &model.walls()[&wall];
                     let beyond = out(at, shape.geometry.width + 60.0);
                     if within(&room.level, beyond) {
                         continue;
@@ -234,11 +247,11 @@ impl Document {
                     if shape.curtain.is_some() {
                         // Nearly all glass.
                         load.windows += solid;
-                        leak += solid * u(wall.id, climate.window);
+                        leak += solid * u(wall, climate.window);
                         load.sun += solid * sun * climate.solar_share;
                     } else {
                         load.walls += solid;
-                        leak += solid * u(wall.id, climate.wall);
+                        leak += solid * u(wall, climate.wall);
                     }
                 }
             }

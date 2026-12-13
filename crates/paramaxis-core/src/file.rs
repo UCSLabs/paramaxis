@@ -33,9 +33,9 @@ use crate::{
 /// 30 drafting on elevations, 31 keynotes and revisions, 32 what
 /// upright views hide, 33 slanted walls and tapering masses, 34 winders on stairs, 35 extruded roofs, 36 linked
 /// drawings and hidden layers of them, 37 cropped views and callouts,
-/// 38 title blocks of one's own, 39 blends, turned parts, strips and voids, and 40
-/// detail items and insulation. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 40;
+/// 38 title blocks of one's own, 39 blends, turned parts, strips and voids, 40
+/// detail items and insulation, and 41 the settings of an energy model. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 41;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -527,6 +527,9 @@ impl Document {
                 Record::Project(project) => {
                     if let Some(block) = &project.title_block {
                         block.check()?;
+                    }
+                    if let Some(problem) = project.energy.and_then(|e| e.problem()) {
+                        return bad(problem);
                     }
                 }
                 Record::Phase(phase) => {

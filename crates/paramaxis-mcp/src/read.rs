@@ -172,7 +172,7 @@ pub fn flows(project: &mut Project) -> Outcome {
 
 /// Steady-state heating and cooling for each room.
 pub fn loads(project: &mut Project, args: &Args<'_>) -> Outcome {
-    let mut climate = paramaxis_core::Climate::default();
+    let mut climate = project.doc.energy().climate;
     for (key, field) in [
         ("winter_outside", &mut climate.winter_outside),
         ("winter_inside", &mut climate.winter_inside),
@@ -202,6 +202,40 @@ pub fn loads(project: &mut Project, args: &Args<'_>) -> Outcome {
         })
     });
     Ok(json!({"rooms": rooms.collect::<Vec<_>>()}))
+}
+
+/// What the rooms need in a year, and what that assumes.
+pub fn energy(project: &mut Project) -> Outcome {
+    let settings = project.doc.energy();
+    let model = project.doc.energy_model(&project.model, &settings);
+    if model.spaces.is_empty() {
+        return Err("there are no enclosed rooms".into());
+    }
+    let year = model.year(&settings);
+    let [walls, glass, doors, roofs, floors] = model.envelope().map(tidy);
+    let months = year.months.iter().map(|m| {
+        json!({
+            "lost": tidy(m.loss), "sun": tidy(m.sun), "inside_gains": tidy(m.inside),
+            "heating": tidy(m.heating), "cooling": tidy(m.cooling),
+        })
+    });
+    let spaces = year.spaces.iter().map(|(room, heating, cooling)| {
+        json!({"room": room.number(), "heating": tidy(*heating), "cooling": tidy(*cooling)})
+    });
+    Ok(json!({
+        "heating_kwh": tidy(year.heating()),
+        "cooling_kwh": tidy(year.cooling()),
+        "bought_kwh": tidy(
+            year.heating() / settings.heating_efficiency
+                + year.cooling() / settings.cooling_efficiency
+        ),
+        "months_kwh": months.collect::<Vec<_>>(),
+        "rooms_kwh": spaces.collect::<Vec<_>>(),
+        "envelope_m2": {
+            "walls": walls, "glass": glass, "doors": doors, "roofs": roofs, "floors": floors,
+        },
+        "assumed": serde_json::to_value(settings).map_err(|e| e.to_string())?,
+    }))
 }
 
 fn used(check: MemberCheck) -> Json {

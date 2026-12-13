@@ -8,9 +8,9 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill, Theme};
 use paramaxis_core::{
-    Analysis, Branches, Category, Clash, Climate, ConcreteGrade, Document, ElementId, Fault, Grade,
-    Joints, LoadDirection, LoadKind, MemberCheck, MemberRules, RoomLoad, Side, TimberGrade,
-    Unsound,
+    Analysis, Branches, Category, Clash, Climate, ConcreteGrade, Document, ElementId, EnergyModel,
+    EnergySettings, EnergyYear, Fault, Grade, Joints, LoadDirection, LoadKind, MemberCheck,
+    MemberRules, RoomLoad, Side, TimberGrade, Unsound,
 };
 
 const TEXT_SIZE: f32 = 12.0;
@@ -24,6 +24,8 @@ pub enum Page {
     Panels,
     /// Heating and cooling for each room.
     Loads,
+    /// The energy model, and what it needs in a year.
+    Energy,
     /// Loads on the structure, and what they do.
     Frame,
     /// What elevations, sections and the 3D view show.
@@ -53,6 +55,11 @@ pub struct Review {
     pub shown: Option<Side>,
     /// What is typed for the climate, in the order of [`FIELDS`].
     pub climate: Vec<String>,
+    /// The same for the energy model, in the order of [`ENERGY`] and then the
+    /// temperatures and sunshine of each month.
+    pub energy: Vec<String>,
+    /// The energy model as it is now, if the project has one.
+    pub year: Option<(EnergyModel, EnergyYear)>,
     pub loads: Vec<RoomLoad>,
     pub frame: FrameDraft,
     /// What goes in the log with the next synchronising.
@@ -75,6 +82,12 @@ pub enum Message {
     ExportPanels,
     Climate(usize, String),
     WorkOutLoads,
+    Energy(usize, String),
+    /// Makes an energy model, or brings its settings up to date.
+    CreateEnergy,
+    DeleteEnergy,
+    ExportEnergy,
+    ExportGbxml,
     Frame(FrameMessage),
     ExportFrame,
     /// Chooses which view to set up.
@@ -409,6 +422,117 @@ pub const FIELDS: [Field; 12] = [
     ("Ground floor U-value, W/m²K", |c| &mut c.floor),
     ("Share of sun through glass", |c| &mut c.solar_share),
 ];
+
+/// The same for an energy model, beyond what the climate has.
+type EnergyField = (&'static str, fn(&mut EnergySettings) -> &mut f64);
+
+pub const ENERGY: [EnergyField; 8] = [
+    ("Latitude, °", |s| &mut s.latitude),
+    ("Longitude, °", |s| &mut s.longitude),
+    ("True north, ° clockwise", |s| &mut s.north),
+    ("Hours in use a week", |s| &mut s.hours),
+    ("Air changes when empty", |s| &mut s.leakage),
+    ("Heat stored, kJ/m²K", |s| &mut s.storage),
+    ("Heating efficiency", |s| &mut s.heating_efficiency),
+    ("Cooling efficiency", |s| &mut s.cooling_efficiency),
+];
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// A number for each month, as typed in one line.
+fn twelve(name: &str, typed: &str) -> Result<[f64; 12], String> {
+    let parts = typed.split([' ', ',', ';']).filter(|p| !p.is_empty());
+    let read: Option<Vec<f64>> = parts.map(|p| p.parse().ok()).collect();
+    let read = read.and_then(|v| <[f64; 12]>::try_from(v).ok());
+    read.ok_or_else(|| format!("{name} needs twelve numbers, from January"))
+}
+
+/// The energy model and its year, as a page for a browser.
+pub fn energy_report(
+    doc: &Document,
+    project: &str,
+    when: &str,
+    settings: &EnergySettings,
+    (model, year): &(EnergyModel, EnergyYear),
+) -> String {
+    let mut out = page(&format!("Energy in {project}"));
+    out += &format!(
+        "<p>{}. An estimate by the monthly method of ISO 13790, for comparing designs early \
+         on. It is not a simulation and not for showing that rules are met. Shading, \
+         thermal bridges, hot water and lighting are not counted.</p>\n",
+        safe(when)
+    );
+    let mut settings = *settings;
+    let mut assumed: Vec<Vec<String>> = vec![];
+    for (name, field) in &FIELDS {
+        assumed.push(vec![
+            (*name).into(),
+            field(&mut settings.climate).to_string(),
+        ]);
+    }
+    for (name, field) in &ENERGY {
+        assumed.push(vec![(*name).into(), field(&mut settings).to_string()]);
+    }
+    out += &table(&["Assumed", "Value"], assumed.into_iter());
+    out += "<h2>Envelope</h2>\n";
+    let names = ["Walls", "Glass", "Doors", "Roofs", "Floors"];
+    let areas = names.iter().zip(model.envelope());
+    out += &table(
+        &["Part", "Area (m²)"],
+        areas.map(|(n, a)| vec![(*n).to_string(), format!("{a:.1}")]),
+    );
+    out += "<h2>Months</h2>\n";
+    let rows = year.months.iter().enumerate().map(|(i, m)| {
+        let watts = [m.loss, m.sun, m.inside, m.heating, m.cooling].map(|v| format!("{v:.0}"));
+        let given = [settings.temperatures[i], settings.sunshine[i]].map(|v| format!("{v:.1}"));
+        let first = std::iter::once(MONTHS[i].to_string());
+        first.chain(given).chain(watts).collect()
+    });
+    out += &table(
+        &[
+            "Month",
+            "Outside (°C)",
+            "Sun on the level (kWh/m² a day)",
+            "Lost (kWh)",
+            "Sun (kWh)",
+            "Inside gains (kWh)",
+            "Heating (kWh)",
+            "Cooling (kWh)",
+        ],
+        rows,
+    );
+    out += "<h2>Spaces</h2>\n";
+    let rows = year.spaces.iter().map(|(room, heating, cooling)| {
+        let space = model.spaces.iter().find(|s| s.room == *room);
+        let name = space.map_or_else(|| title(doc, *room), |s| s.name.clone());
+        let area = space.map_or(0.0, |s| s.area);
+        vec![
+            name,
+            format!("{area:.1}"),
+            format!("{heating:.0}"),
+            format!("{cooling:.0}"),
+        ]
+    });
+    out += &table(
+        &["Space", "Area (m²)", "Heating (kWh)", "Cooling (kWh)"],
+        rows,
+    );
+    out += &format!("<p>{}</p>\n", safe(&energy_summary(&settings, model, year)));
+    out + "</body></html>\n"
+}
+
+fn energy_summary(settings: &EnergySettings, model: &EnergyModel, year: &EnergyYear) -> String {
+    let area: f64 = model.spaces.iter().map(|s| s.area).sum();
+    let (heating, cooling) = (year.heating(), year.cooling());
+    let bought = heating / settings.heating_efficiency + cooling / settings.cooling_efficiency;
+    format!(
+        "In a year: heating {heating:.0} kWh and cooling {cooling:.0} kWh, for which {bought:.0} \
+         kWh is bought, or {:.0} kWh/m².",
+        bought / area.max(1e-9)
+    )
+}
 
 /// What a room is called, with its number.
 fn room_title(doc: &Document, load: &RoomLoad) -> String {
@@ -867,10 +991,9 @@ impl Review {
             faults: vec![],
             flows: vec![],
             shown: None,
-            climate: FIELDS
-                .iter()
-                .map(|(_, f)| f(&mut Climate::default()).to_string())
-                .collect(),
+            climate: vec![],
+            energy: vec![],
+            year: None,
             loads: vec![],
             frame: FrameDraft::default(),
             comment: String::new(),
@@ -889,6 +1012,7 @@ impl Review {
             Page::Flows => self.flows(doc),
             Page::Panels => panels(doc),
             Page::Loads => self.loads(doc),
+            Page::Energy => self.energy_page(doc),
             Page::Frame => self.frame(doc, selected),
             Page::Links => links(doc),
             Page::DrawingLayers => match self.drawing {
@@ -1090,6 +1214,121 @@ impl Review {
                 action("Done", Some(Message::Close)),
             ]
             .spacing(6),
+        ]
+        .spacing(10)
+        .into()
+    }
+
+    /// Shows the settings that a project has.
+    pub fn fill_energy(&mut self, mut settings: EnergySettings) {
+        let climate = FIELDS
+            .iter()
+            .map(|(_, f)| f(&mut settings.climate).to_string());
+        self.climate = climate.collect();
+        let line = |v: [f64; 12]| v.map(|n| n.to_string()).join(" ");
+        let lines = [settings.temperatures, settings.sunshine].map(line);
+        let fields = ENERGY.iter().map(|(_, f)| f(&mut settings).to_string());
+        self.energy = fields.chain(lines).collect();
+    }
+
+    /// The settings of the energy model as typed. The climate is the project's.
+    pub fn energy_settings(&self, project: EnergySettings) -> Result<EnergySettings, String> {
+        let mut settings = project;
+        for ((name, field), typed) in ENERGY.iter().zip(&self.energy) {
+            let typed = typed.trim();
+            let value = typed.parse::<f64>().ok().filter(|v| v.is_finite());
+            *field(&mut settings) =
+                value.ok_or_else(|| format!("{typed:?} is no use as {name:?}"))?;
+        }
+        if let [.., temperatures, sunshine] = &self.energy[..] {
+            settings.temperatures = twelve("Outside temperature", temperatures)?;
+            settings.sunshine = twelve("Sunshine", sunshine)?;
+        }
+        match settings.problem() {
+            Some(problem) => Err(problem.into()),
+            None => Ok(settings),
+        }
+    }
+
+    fn energy_page<'a>(&'a self, doc: &'a Document) -> Element<'a, Message> {
+        let input = |i: usize, id: &'static str, width: iced::Length| {
+            text_input("", self.energy.get(i).map_or("", String::as_str))
+                .id(id)
+                .size(TEXT_SIZE)
+                .width(width)
+                .padding([3, 6])
+                .on_input(move |t| Message::Energy(i, t))
+                .on_submit(Message::CreateEnergy)
+        };
+        let mut columns = vec![vec![], vec![]];
+        for (i, (name, _)) in ENERGY.iter().enumerate() {
+            let field = row![
+                text(*name).size(TEXT_SIZE).width(Fill),
+                input(i, name, 70.into())
+            ];
+            columns[i / 4].push(field.spacing(6).align_y(Center).into());
+        }
+        let columns = columns
+            .into_iter()
+            .map(|c: Vec<Element<'a, Message>>| column(c).spacing(4).width(Fill).into());
+        let months = |i, name: &'static str| {
+            row![text(name).size(TEXT_SIZE).width(230), input(i, name, Fill)]
+                .spacing(6)
+                .align_y(Center)
+        };
+        let settings = doc.energy();
+        let results: Element<'a, Message> = match &self.year {
+            None => column![faint(
+                "There is no energy model yet. Create one to see what the rooms need in a year."
+            )]
+            .height(Fill)
+            .into(),
+            Some((model, year)) => {
+                let line = |cells: [String; 6]| row(cells.map(|c| cell(c, 1))).spacing(8).into();
+                let headings = ["", "Lost", "Sun", "Inside", "Heating", "Cooling"];
+                let mut rows: Vec<Element<'a, Message>> = vec![line(headings.map(String::from))];
+                for (name, m) in MONTHS.iter().zip(&year.months) {
+                    let [a, b, c, d, e] = [m.loss, m.sun, m.inside, m.heating, m.cooling]
+                        .map(|v| format!("{v:.0} kWh"));
+                    rows.push(line([(*name).into(), a, b, c, d, e]));
+                }
+                column![
+                    text(energy_summary(&settings, model, year)).size(TEXT_SIZE),
+                    faint(format!(
+                        "{} spaces and {} surfaces. An estimate for comparing designs, not a simulation.",
+                        model.spaces.len(),
+                        model.surfaces.len()
+                    )),
+                    scrollable(column(rows).spacing(3).padding([0, 14])).height(Fill),
+                ]
+                .spacing(6)
+                .height(Fill)
+                .into()
+            }
+        };
+        let made = self.year.is_some();
+        let create = if made { "Update" } else { "Create" };
+        let when = |message: Message| made.then_some(message);
+        column![
+            text("Energy Model").size(16),
+            row(columns).spacing(24),
+            months(ENERGY.len(), "Outside each month, °C"),
+            months(ENERGY.len() + 1, "Sun on level ground, kWh/m² a day"),
+            faint("Temperatures inside, gains and U-values are those of Heating and cooling."),
+            row![
+                action(create, Some(Message::CreateEnergy)),
+                action("Delete model", when(Message::DeleteEnergy)),
+            ]
+            .spacing(8),
+            rule::horizontal(1),
+            results,
+            row![
+                action("Save report…", when(Message::ExportEnergy)),
+                action("Export gbXML…", when(Message::ExportGbxml)),
+                space().width(Fill),
+                action("Done", Some(Message::Close)),
+            ]
+            .spacing(8),
         ]
         .spacing(10)
         .into()

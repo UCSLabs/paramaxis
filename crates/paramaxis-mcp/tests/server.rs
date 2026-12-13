@@ -558,3 +558,34 @@ fn structures_are_analysed() {
         .fold(0.0, f64::max);
     assert!((most - 45.0).abs() < 0.01, "{most}");
 }
+
+#[test]
+fn energy_is_worked_out_and_exported() {
+    let mut server = opened();
+    assert!(call(&mut server, "get_energy", json!({})).is_err());
+    edit(
+        &mut server,
+        json!([
+            {"op": "create_walls", "level": "L1", "points": [[0, 0], [6000, 0], [6000, 4000], [0, 4000], [0, 0]]},
+            {"op": "create_room", "level": "L1", "at": [3000, 2000]},
+        ]),
+    )
+    .unwrap();
+    let before = call(&mut server, "get_energy", json!({})).unwrap();
+    assert_eq!(before["months_kwh"].as_array().unwrap().len(), 12);
+    let colder = json!([{"op": "set_energy_settings", "temperatures": vec![0; 12]}]);
+    edit(&mut server, colder).unwrap();
+    let after = call(&mut server, "get_energy", json!({})).unwrap();
+    let heating = |v: &Json| v["heating_kwh"].as_f64().unwrap();
+    assert!(heating(&after) > heating(&before) && heating(&before) > 0.0);
+    let short = json!([{"op": "set_energy_settings", "temperatures": [1, 2]}]);
+    assert!(edit(&mut server, short).is_err());
+
+    let path = std::env::temp_dir().join(format!("paramaxis-energy-{}.xml", std::process::id()));
+    call(&mut server, "export_gbxml", json!({"path": path})).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert!(text.contains("version=\"6.01\"") && text.contains("SlabOnGrade"));
+    assert_eq!(text.matches("surfaceType=\"ExteriorWall\"").count(), 4);
+    assert!(call(&mut server, "export_gbxml", json!({"path": "/tmp/a.ifc"})).is_err());
+}

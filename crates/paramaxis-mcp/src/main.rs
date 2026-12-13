@@ -14,7 +14,8 @@ Paramaxis on the command line
   paramaxis-cli info FILE                 What is in a project
   paramaxis-cli check FILE                Services that clash with structure or lead
                                           nowhere. Fails if there are any
-  paramaxis-cli export FILE OUT.ifc       Writes the model for other programs
+  paramaxis-cli export FILE OUT           Writes the model for other programs, as .ifc,
+                                          or its energy model as .xml (gbXML)
   paramaxis-cli convert IN.ifc OUT.paramaxis
   paramaxis-cli edit FILE OPERATIONS.json [--save OUT] [--dry-run]
                                           Makes a list of changes, or none of them
@@ -156,7 +157,14 @@ fn run(typed: &Typed) -> Result<(), String> {
             let mut server = open(typed.word(1, "which file")?)?;
             let path = full(typed.word(2, "where to write it")?);
             let given = json!({"path": path, "overwrite": overwrite});
-            show(&on(&mut server, "export_ifc", &given)?)?;
+            let extension = Path::new(&path).extension().unwrap_or_default();
+            let tool = match extension.eq_ignore_ascii_case("xml")
+                || extension.eq_ignore_ascii_case("gbxml")
+            {
+                true => "export_gbxml",
+                false => "export_ifc",
+            };
+            show(&on(&mut server, tool, &given)?)?;
         }
         Some("convert") => {
             let mut server = open(typed.word(1, "which file")?)?;

@@ -10,7 +10,7 @@ use paramaxis_core::{
     BuiltIn, Document, ElementId, Load, Merge, Point2, Value, boundary_from_bearings,
     outline_round, read_bearings, read_survey,
 };
-use paramaxis_exchange::{read_links, timestamp};
+use paramaxis_exchange::{read_links, timestamp, write_gbxml};
 use paramaxis_view::Camera;
 
 use crate::app::{App, Command, Message as AppMessage};
@@ -226,6 +226,58 @@ impl App {
                 });
             }
             Message::WorkOutLoads => self.work_out_loads(),
+            Message::Energy(i, typed) => {
+                if let Some(field) = self.review.energy.get_mut(i) {
+                    *field = typed;
+                }
+            }
+            Message::CreateEnergy => match self.review.energy_settings(self.doc.energy()) {
+                Ok(settings) => {
+                    let created = paramaxis_core::EnergySettings {
+                        created: true,
+                        ..settings
+                    };
+                    let name = match self.doc.energy().created {
+                        true => "Energy Settings",
+                        false => "Create Energy Model",
+                    };
+                    if created != self.doc.energy() {
+                        self.change(name, |t| t.set_energy(created));
+                    }
+                    self.work_out_energy();
+                    let none =
+                        |(model, _): &(paramaxis_core::EnergyModel, _)| model.spaces.is_empty();
+                    if self.review.year.as_ref().is_some_and(none) {
+                        self.notice = Some("There are no enclosed rooms yet.".into());
+                    }
+                }
+                Err(problem) => self.notice = Some(problem),
+            },
+            Message::DeleteEnergy => {
+                let settings = paramaxis_core::EnergySettings {
+                    created: false,
+                    ..self.doc.energy()
+                };
+                self.change("Delete Energy Model", |t| t.set_energy(settings));
+                self.work_out_energy();
+            }
+            Message::ExportEnergy => {
+                if let Some(results) = &self.review.year {
+                    let (name, when) = (self.files.name(), timestamp(SystemTime::now()));
+                    let settings = self.doc.energy();
+                    let page = review::energy_report(&self.doc, &name, &when, &settings, results);
+                    return save_page(format!("{name} energy"), page);
+                }
+            }
+            Message::ExportGbxml => {
+                if let Some((model, _)) = &self.review.year {
+                    let name = self.files.name();
+                    let settings = self.doc.energy();
+                    let text = write_gbxml(&self.doc, model, &settings, &name);
+                    return sheet::save(name, "gbXML model", "xml", text.into_bytes())
+                        .map(AppMessage::Exported);
+                }
+            }
             Message::Frame(message) => self.update_frame(message),
             Message::ExportFrame => {
                 if let Some(analysis) = &self.review.frame.analysis {
@@ -371,7 +423,14 @@ impl App {
         match page {
             Page::Faults => self.review.faults = self.doc.faults(&self.model),
             Page::Flows => self.review.flows = self.doc.flows(&self.model),
-            Page::Loads => self.work_out_loads(),
+            Page::Loads => {
+                self.review.fill_energy(self.doc.energy());
+                self.work_out_loads();
+            }
+            Page::Energy => {
+                self.review.fill_energy(self.doc.energy());
+                self.work_out_energy();
+            }
             Page::Frame => self.review.frame.analysis = None,
             Page::Links | Page::Shown | Page::DrawingLayers => {}
             // What was found may not be there any more.
@@ -531,9 +590,29 @@ impl App {
         self.review.frame.analysis = None;
     }
 
+    /// The energy model of the rooms as they are, if the project has one.
+    fn work_out_energy(&mut self) {
+        let settings = self.doc.energy();
+        self.review.year = settings.created.then(|| {
+            let model = self.doc.energy_model(&self.model, &settings);
+            let year = model.year(&settings);
+            (model, year)
+        });
+    }
+
     fn work_out_loads(&mut self) {
         match self.review.climate() {
-            Ok(climate) => self.review.loads = self.doc.room_loads(&self.model, &climate),
+            Ok(climate) => {
+                let settings = self.doc.energy();
+                if climate != settings.climate {
+                    let settings = paramaxis_core::EnergySettings {
+                        climate,
+                        ..settings
+                    };
+                    self.change("Energy Settings", |t| t.set_energy(settings));
+                }
+                self.review.loads = self.doc.room_loads(&self.model, &climate);
+            }
             Err(problem) => {
                 self.review.loads.clear();
                 self.notice = Some(problem);

@@ -137,6 +137,9 @@ pub struct ProjectInfo {
     /// Words in it such as `{number}` stand for what they name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_block: Option<std::sync::Arc<crate::ImportedDrawing>>,
+    /// What the energy model and heat loads go by, once they are changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub energy: Option<crate::EnergySettings>,
 }
 
 /// The pairs in a list such as `P1 = First issue; P2 = Doors moved`.
@@ -252,6 +255,9 @@ impl Transaction<'_> {
     pub fn set_project(&mut self, project: ProjectInfo) -> Result<()> {
         if let Some(block) = &project.title_block {
             block.check()?;
+        }
+        if let Some(problem) = project.energy.and_then(|e| e.problem()) {
+            return Err(Error::InvalidValue(problem.into()));
         }
         let id = {
             let mut records = self.others();

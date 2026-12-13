@@ -70,6 +70,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 59. The window laid out as the spec describes, with our own icons, and a dark theme (3, 7, 8, 13, 14)
 60. Project Browser with search, pictures and menus; Properties that fold and narrow (11, 12)
 61. A dark canvas, types under buttons, and views dragged on to sheets (3.3, 8, 12)
+62. An energy model, what it needs in a year, and gbXML (9.8)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -261,7 +262,16 @@ Cloud features are excluded, as in the spec (21).
   is made from one covers all its floors, sides or top, and does not follow it afterwards.
 - Property lines have no table of bearings once drawn.
 - Of the analysis tools there are clash checks, checks of runs and circuits, and paths of
-  travel. There are no spaces, zones or energy model.
+  travel. There are no spaces or zones apart from rooms.
+- The energy model has one space for each enclosed room, all in one zone, and follows the
+  building rather than being a copy of it. Its year is by the monthly method of ISO 13790,
+  checked against sums done by hand and not against another program or measured buildings.
+  The weather it starts with is round figures typed in, not a weather file. Ceilings are flat
+  at the top of each room, so pitched roofs, rooflights, shading, thermal bridges, hot water
+  and lighting are not counted, nor is a storey above that has no rooms where another room
+  partly covers it. There are no perimeter zones, conceptual constructions or target glazing,
+  and gbXML results cannot be read back. The gbXML follows the published 6.01 schema, but has
+  not been opened in another program.
 - Clash checks treat sloping things as short level steps and round things as the polygons
   or slices they are drawn with, so a near miss can be reported or a graze overlooked.
   Walls, beams and runs are not checked against their own kind, as they are meant to join.
@@ -287,4 +297,4 @@ Cloud features are excluded, as in the spec (21).
   data or locations, and layers of a wall do not give its U-value. The sun is one fixed
   figure for each direction, for the northern half of the world and with plan north taken
   as true north, with every room at its worst at once. Thermal bridges, shading, rooflights
-  and unheated neighbours are not counted. The settings are not saved with the project.
+  and unheated neighbours are not counted.

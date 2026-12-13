@@ -14,6 +14,7 @@ mod cut;
 mod dig;
 mod document;
 mod drafting;
+mod energy;
 mod error;
 mod extrude;
 mod family;
@@ -64,6 +65,10 @@ pub use concrete::{ConcreteGrade, ConcreteUse};
 pub use cut::ShaftShape;
 pub use document::{DeletionImpact, Document};
 pub use drafting::{Draft, Drawn, Side};
+pub use energy::{
+    Beyond, EnergyModel, EnergyMonth, EnergyOpening, EnergySettings, EnergySpace, EnergySurface,
+    EnergyYear, SurfaceKind, upright_sun,
+};
 pub use error::{Error, Result};
 pub use extrude::{RoofProfile, profile_lines};
 pub use family::{ComponentShape, Prism, Solid, SolidShape};

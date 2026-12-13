@@ -629,6 +629,59 @@ const OPERATIONS: &[Operation] = &[
         optional: &[],
     },
     Operation {
+        name: "set_energy_settings",
+        about: "Changes what heat loads and the energy model assume. Anything left out stays.",
+        required: &[],
+        optional: &[
+            ("winter_outside", Number, "In °C, as are the next three."),
+            ("winter_inside", Number, ""),
+            ("summer_outside", Number, ""),
+            ("summer_inside", Number, ""),
+            ("air_changes", Number, "An hour, when in use."),
+            ("leakage", Number, "Air changes an hour when not in use."),
+            ("gains", Number, "People and equipment, in W/m²."),
+            ("wall_u", Number, "In W/m²K, as are the next four."),
+            ("window_u", Number, ""),
+            ("door_u", Number, ""),
+            ("roof_u", Number, ""),
+            ("floor_u", Number, "Of floors on the ground."),
+            (
+                "solar_share",
+                Number,
+                "Of the sun that comes through glass, from 0 to 1.",
+            ),
+            ("latitude", Number, "In degrees north."),
+            ("longitude", Number, "In degrees east."),
+            (
+                "north",
+                Number,
+                "Degrees clockwise from up the plan to true north.",
+            ),
+            (
+                "temperatures",
+                Numbers,
+                "The mean outside in each of the twelve months, in °C.",
+            ),
+            (
+                "sunshine",
+                Numbers,
+                "On level ground on a usual day of each month, in kWh/m².",
+            ),
+            ("hours", Number, "In use each week."),
+            (
+                "storage",
+                Number,
+                "Heat held, in kJ/K for each m² of floor.",
+            ),
+            ("heating_efficiency", Number, "Heat for each unit bought."),
+            (
+                "cooling_efficiency",
+                Number,
+                "Cooling for each unit bought.",
+            ),
+        ],
+    },
+    Operation {
         name: "set_project_information",
         about: "Sets what title blocks say about the project.",
         required: &[],
@@ -1350,6 +1403,45 @@ fn run(
             let kind = t.group(a.id(t, names, "group")?)?.kind;
             let level = a.level(t, names, "level")?;
             one(t.place_group(kind, level, a.point("at")?)?)
+        }
+        "set_energy_settings" => {
+            let mut s = t.energy();
+            for (key, field) in [
+                ("winter_outside", &mut s.climate.winter_outside),
+                ("winter_inside", &mut s.climate.winter_inside),
+                ("summer_outside", &mut s.climate.summer_outside),
+                ("summer_inside", &mut s.climate.summer_inside),
+                ("air_changes", &mut s.climate.air_changes),
+                ("gains", &mut s.climate.gains),
+                ("wall_u", &mut s.climate.wall),
+                ("window_u", &mut s.climate.window),
+                ("door_u", &mut s.climate.door),
+                ("roof_u", &mut s.climate.roof),
+                ("floor_u", &mut s.climate.floor),
+                ("solar_share", &mut s.climate.solar_share),
+                ("leakage", &mut s.leakage),
+                ("latitude", &mut s.latitude),
+                ("longitude", &mut s.longitude),
+                ("north", &mut s.north),
+                ("hours", &mut s.hours),
+                ("storage", &mut s.storage),
+                ("heating_efficiency", &mut s.heating_efficiency),
+                ("cooling_efficiency", &mut s.cooling_efficiency),
+            ] {
+                *field = a.number_or(key, *field)?;
+            }
+            for (key, field) in [
+                ("temperatures", &mut s.temperatures),
+                ("sunshine", &mut s.sunshine),
+            ] {
+                if let Some(given) = a.numbers(key)? {
+                    let given = <[f64; 12]>::try_from(given);
+                    *field = given.map_err(|_| format!("{key} needs twelve numbers"))?;
+                }
+            }
+            s.created = true;
+            t.set_energy(s)?;
+            Ok(vec![])
         }
         "set_project_information" => {
             let mut info = t.project();

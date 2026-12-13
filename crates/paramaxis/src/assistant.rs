@@ -43,7 +43,7 @@ impl Assistant {
         let asks = match question {
             Question::Save => "An assistant wants to save this project.".into(),
             Question::Export(path) => format!(
-                "An assistant wants to write the model as an IFC file:\n{}",
+                "An assistant wants to write the model to a file:\n{}",
                 path.display()
             ),
         };

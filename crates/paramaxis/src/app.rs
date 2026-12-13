@@ -4293,7 +4293,14 @@ impl App {
                     vec![
                         open(i::FLOW, "Flow and pressure…", review::Page::Flows),
                         open(i::PANEL, "Panels…", review::Page::Panels),
+                    ],
+                    vec![],
+                ),
+                P::new(
+                    "Energy",
+                    vec![
                         open(i::HEAT, "Heating and cooling…", review::Page::Loads),
+                        open(i::SUN, "Energy model…", review::Page::Energy),
                     ],
                     vec![],
                 ),
@@ -4865,6 +4872,7 @@ impl App {
             Item::Rule,
             item("Import CAD…", "", Message::Exchange(X::ImportCad)),
             item("Export IFC…", "", Message::Exchange(X::ExportIfc)),
+            item("Export gbXML…", "", Message::Exchange(X::ExportGbxml)),
             item(
                 "Export plan to DWG…",
                 "",
@@ -7789,6 +7797,48 @@ mod tests {
         assert!(page.contains("Heating (W)") && page.contains("steady-state"));
         ui.act(|s| drop(s.click("Show").unwrap()));
         assert_eq!(ui.selected(), 1);
+    }
+
+    #[test]
+    fn energy_models_are_made_and_deleted() {
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        ui.choose("Architecture");
+        ui.choose("Fill every space");
+        ui.choose("Analyse");
+        ui.choose("Energy model…");
+        assert!(ui.0.review.year.is_none());
+        ui.enter("Latitude, °", "95");
+        assert!(ui.0.status().contains("latitude"), "{}", ui.0.status());
+        ui.enter("Latitude, °", "55");
+        let (model, year) = ui.0.review.year.clone().unwrap();
+        assert!(ui.0.doc.energy().created && ui.0.doc.energy().latitude == 55.0);
+        assert_eq!(model.spaces.len(), 1);
+        assert!(year.heating() > 0.0);
+        ui.enter("Outside each month, °C", "1 2 3");
+        assert!(ui.0.status().contains("twelve"), "{}", ui.0.status());
+        ui.enter("Outside each month, °C", &["-5"; 12].join(" "));
+        let colder = ui.0.review.year.clone().unwrap();
+        assert!(colder.1.heating() > year.heating());
+        let settings = ui.0.doc.energy();
+        let page = review::energy_report(&ui.0.doc, "Hut", "now", &settings, &colder);
+        assert!(page.contains("ISO 13790") && page.contains("Dec"));
+
+        // The same climate as the heat loads, which are saved too.
+        ui.0.open_review(review::Page::Loads);
+        ui.enter("Winter inside, °C", "25");
+        assert_eq!(ui.0.doc.energy().climate.winter_inside, 25.0);
+        ui.0.open_review(review::Page::Energy);
+        assert!(ui.0.review.year.as_ref().unwrap().1.heating() > colder.1.heating());
+        ui.choose("Delete model");
+        assert!(ui.0.review.year.is_none() && !ui.0.doc.energy().created);
+        assert_eq!(ui.0.doc.energy().latitude, 55.0);
+        // Exporting needs one.
+        ui.0.review.page = None;
+        let _ =
+            ui.0.update(Message::Exchange(exchange::Message::ExportGbxml));
+        assert_eq!(ui.0.review.page, Some(review::Page::Energy));
     }
 
     #[test]
