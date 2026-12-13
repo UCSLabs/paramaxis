@@ -62,8 +62,9 @@ use crate::{
 /// 85 edges of floors that follow walls,
 /// 86 patterns on the faces of things,
 /// 87 openings through one floor, ceiling or roof,
-/// and 88 walls that stand on a roof. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 88;
+/// 88 walls that stand on a roof,
+/// and 89 roofs that stop at another. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 89;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -542,6 +543,9 @@ impl Document {
                                 profile: slab.profile.clone(),
                             };
                             boundary.check(self.category(i.type_id)?)?;
+                            if let Some(roof) = slab.joined {
+                                self.slab(roof)?;
+                            }
                             self.level(slab.level)?;
                             kind.structure.is_some() && kind.family != self.wall_family
                         }

@@ -46,6 +46,8 @@ pub enum Message {
     /// What the tops of the walls selected follow, and then their feet.
     FollowTop(Option<ElementId>),
     FollowBase(Option<ElementId>),
+    /// The roof that the roofs selected stop at.
+    JoinRoof(Option<ElementId>),
     TypeNamed(String),
     /// Colours the rooms or areas of a view by a parameter.
     ViewColor(ElementId, Option<ParameterId>),
@@ -233,65 +235,92 @@ fn picture<'a>(art: &'static str) -> Element<'a, Message> {
 }
 
 /// What the tops and the feet of walls follow, to choose from all that is in
-/// line with the first of them.
+/// line with the first of them, or the roof that roofs stop at.
 fn followed<'a>(doc: &Document, selected: &BTreeSet<ElementId>) -> Option<Element<'a, Message>> {
+    let first = *selected.first()?;
+    let are_roofs = || {
+        let mut all = selected.iter();
+        all.all(|id| doc.joined_to(*id).is_ok() && doc.category(*id) == Ok(Category::Roofs))
+    };
+    if are_roofs() {
+        let roofs = doc.types_in(Category::Roofs).into_iter();
+        let others = roofs
+            .flat_map(|kind| doc.instances_of(kind))
+            .filter(|id| !selected.contains(id) && doc.joined_to(*id) != Ok(Some(first)));
+        return follow_row(
+            doc,
+            "Stops at",
+            "(nothing)",
+            others.collect(),
+            shared(selected.iter().map(|id| doc.joined_to(*id).ok())),
+            |c| Message::JoinRoof(c.id),
+        );
+    }
     if !selected.iter().all(|id| doc.attached_to(*id).is_ok()) {
         return None;
     }
-    let name = |id: ElementId| {
+    let top = follow_row(
+        doc,
+        "Top follows",
+        "(its own height)",
+        doc.slabs_in_line(first),
+        shared(selected.iter().map(|id| doc.attached_to(*id).ok())),
+        |c| Message::FollowTop(c.id),
+    );
+    let base = follow_row(
+        doc,
+        "Base follows",
+        "(its own base)",
+        doc.slabs_in_line(first),
+        shared(selected.iter().map(|id| doc.stands_on(*id).ok())),
+        |c| Message::FollowBase(c.id),
+    );
+    (top.is_some() || base.is_some()).then(|| column![].push(top).push(base).spacing(3).into())
+}
+
+/// A dropdown of floors, ceilings and roofs, with what they all have now if
+/// they agree. None if there is nothing to choose.
+fn follow_row<'a>(
+    doc: &Document,
+    label: &'a str,
+    nothing: &str,
+    mut all: Vec<ElementId>,
+    now: Option<Option<ElementId>>,
+    choose: fn(Choice) -> Message,
+) -> Option<Element<'a, Message>> {
+    let choice = |id| {
         let kind = doc.type_of(id).and_then(|t| doc.name(t)).unwrap_or("");
         let what = doc.category(id).map_or("", |c| c.name());
         let height = doc.elevation(id).unwrap_or_default();
-        format!("{} at {height:.0}, {kind}", what.trim_end_matches('s'))
-    };
-    let choice = |id| Choice {
-        id: Some(id),
-        name: name(id),
-    };
-    let field = |label,
-                 own: &str,
-                 of: &dyn Fn(ElementId) -> Option<ElementId>,
-                 choose: fn(Choice) -> Message| {
-        let own = Choice {
-            id: None,
-            name: own.into(),
-        };
-        let now = shared(selected.iter().map(|id| Some(of(*id))));
-        let mut all: Vec<_> = doc.slabs_in_line(*selected.first()?);
-        if let Some(id) = now.flatten().filter(|id| !all.contains(id)) {
-            all.push(id);
+        Choice {
+            id: Some(id),
+            name: format!("{} at {height:.0}, {kind}", what.trim_end_matches('s')),
         }
-        let shown = now.map(|id| id.map_or(own.clone(), choice));
-        let choices: Vec<_> = std::iter::once(own)
-            .chain(all.into_iter().map(choice))
-            .collect();
-        // Nothing to say if there is nothing that they could follow.
-        (choices.len() > 1).then(|| {
-            row![
-                text(label).size(TEXT_SIZE).width(FillPortion(5)),
-                pick_list(choices, shown, choose)
-                    .placeholder("(several)")
-                    .text_size(TEXT_SIZE)
-                    .padding([2, 6])
-                    .width(FillPortion(6)),
-            ]
-            .spacing(6)
-            .align_y(iced::Center)
-        })
     };
-    let top = field(
-        "Top follows",
-        "(its own height)",
-        &|id| doc.attached_to(id).ok().flatten(),
-        |c: Choice| Message::FollowTop(c.id),
-    );
-    let base = field(
-        "Base follows",
-        "(its own base)",
-        &|id| doc.stands_on(id).ok().flatten(),
-        |c: Choice| Message::FollowBase(c.id),
-    );
-    (top.is_some() || base.is_some()).then(|| column![].push(top).push(base).spacing(3).into())
+    let nothing = Choice {
+        id: None,
+        name: nothing.into(),
+    };
+    if let Some(id) = now.flatten().filter(|id| !all.contains(id)) {
+        all.push(id);
+    }
+    let shown = now.map(|id| id.map_or(nothing.clone(), choice));
+    let choices: Vec<_> = std::iter::once(nothing)
+        .chain(all.into_iter().map(choice))
+        .collect();
+    (choices.len() > 1).then(|| {
+        row![
+            text(label).size(TEXT_SIZE).width(FillPortion(5)),
+            pick_list(choices, shown, choose)
+                .placeholder("(several)")
+                .text_size(TEXT_SIZE)
+                .padding([2, 6])
+                .width(FillPortion(6)),
+        ]
+        .spacing(6)
+        .align_y(iced::Center)
+        .into()
+    })
 }
 
 /// The circuits that a panel feeds, or the one that feeds a device.

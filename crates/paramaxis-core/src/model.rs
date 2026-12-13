@@ -424,6 +424,9 @@ pub(crate) struct Slab {
     pub walls: Vec<Vec<Option<crate::follow::EdgeWall>>>,
     #[serde(default, skip_serializing_if = "PatternPlace::is_usual")]
     pub pattern: PatternPlace,
+    /// The roof that this one stops at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined: Option<ElementId>,
 }
 
 /// Where the pattern of a face starts from its middle, and how far that is

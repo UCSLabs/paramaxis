@@ -136,6 +136,8 @@ pub struct SlabShape {
     /// How its top and its bottom look, where a material says.
     pub coats: [Option<Coat>; 2],
     pub layers: Layers,
+    /// The roof that it stops at.
+    pub joined: Option<ElementId>,
 }
 
 /// One connected part of a slab.

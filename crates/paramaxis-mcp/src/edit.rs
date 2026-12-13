@@ -546,6 +546,28 @@ const OPERATIONS: &[Operation] = &[
         )],
     },
     Operation {
+        name: "join_roof",
+        about: "Makes a roof stop where it goes into another, with only its largest part kept.",
+        required: &[("roof", Id, "The one that stops.")],
+        optional: &[(
+            "to",
+            Id,
+            "The one it stops at. Without it, it goes on as drawn.",
+        )],
+    },
+    Operation {
+        name: "create_dormer",
+        about: "Makes a small roof and the walls under it into a dormer on a main roof, and opens \
+                the main roof inside them. Draw the small roof and its front and side walls \
+                first, the roof and sides going back into the main roof, and the walls tall \
+                enough to come out through it. Gives the opening.",
+        required: &[
+            ("main", Id, "The main roof."),
+            ("small", Id, "The small roof."),
+        ],
+        optional: &[],
+    },
+    Operation {
         name: "create_type",
         about: "Copies a type under a new name, perhaps with other layers or sizes.",
         required: &[("from", Id, "The type to copy."), ("name", Text, "")],
@@ -1473,6 +1495,15 @@ fn run(
                 is_square: a.flag("square")?,
             };
             one(t.create_opening_through(through, vec![a.points("outline")?])?)
+        }
+        "join_roof" => {
+            let to = a.get("to").map(|_| a.id(t, names, "to")).transpose()?;
+            t.join_roof(a.id(t, names, "roof")?, to)?;
+            Ok(vec![])
+        }
+        "create_dormer" => {
+            let (main, small) = (a.id(t, names, "main")?, a.id(t, names, "small")?);
+            one(t.create_dormer(main, small)?)
         }
         "create_type" => create_type(t, names, a),
         "set_parameter" => {

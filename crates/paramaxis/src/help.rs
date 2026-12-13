@@ -238,6 +238,7 @@ fn about_tool(doc: &paramaxis_core::Document, tool: &Tool) -> &'static str {
         Tool::Hole(..) => "Plain wall openings",
         Tool::Dimension(_) => "Dimensions",
         Tool::Tag(_) | Tool::Note(_) => "Tags, text",
+        Tool::Through(pick) if pick.dormer => "Dormers",
         Tool::Through(_) => "Openings in roofs and floors",
         Tool::Draft(tool, _) => match tool.kind {
             DraftKind::Roof => "Extruded roof",

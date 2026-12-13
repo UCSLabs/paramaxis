@@ -77,7 +77,12 @@ impl Plane {
         for outline in outlines {
             let next = outline.iter().cycle().skip(1);
             for (a, b) in outline.iter().zip(next) {
-                let (p, q) = (self.beyond(*a), self.beyond(*b));
+                // Rounding must not put the ends of an edge that is along the
+                // plane, such as a ridge, on either side of it.
+                let [p, q] = [a, b].map(|p| {
+                    let beyond = self.beyond(*p);
+                    if beyond.abs() < 0.01 { 0.0 } else { beyond }
+                });
                 if (p > 0.0) != (q > 0.0) {
                     let part = p / (p - q);
                     at.push(self.across(*a) * (1.0 - part) + self.across(*b) * part);
@@ -592,6 +597,21 @@ mod tests {
         let wall = faces.iter().find(|f| f.id == walls[1]).unwrap();
         assert!((wall.outline[2].1 - 8500.0).abs() < 1.0, "{wall:?}");
         assert!(wall.contains(6000.0, 8000.0) && !wall.contains(6000.0, 8600.0));
+    }
+
+    #[test]
+    fn an_edge_along_a_section_is_on_one_side_of_it() {
+        // Its ends are out by less than anyone could mean.
+        let line = Line2::new(Point2::new(5.0, -1e3), Point2::new(5.0, 5e3));
+        let plane = Plane::section(line);
+        let corner = Point2::new;
+        let ridge = [corner(5.0 - 1e-7, 0.0), corner(5.0 + 1e-7, 2e3)];
+        let left = [corner(-1e3, 2e3), corner(-1e3, 0.0), ridge[0], ridge[1]];
+        let right = [corner(1e3, 0.0), corner(1e3, 2e3), ridge[1], ridge[0]];
+        let cuts = [left, right].map(|f| plane.crossings(&[&f]));
+        let lengths: Vec<_> = cuts.iter().flatten().map(|(a, b)| b - a).collect();
+        assert_eq!(lengths.len(), 1, "{cuts:?}");
+        assert!((lengths[0] - 2e3).abs() < 1e-3);
     }
 
     #[test]

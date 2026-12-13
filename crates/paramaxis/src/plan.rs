@@ -801,13 +801,14 @@ impl Plan {
     }
 
     /// The floor, ceiling, roof or soffit at a point, the newest first.
-    pub fn slab_at(&self, at: Point2) -> Option<ElementId> {
+    pub fn slab_at(&self, at: Point2, but: Option<ElementId>) -> Option<ElementId> {
         let all = faces_at(&self.slabs, at).into_iter();
         let is_slab = |id: &ElementId| {
             let mut slabs = self.slabs.iter();
             slabs.any(|s| s.id == *id && s.category.is_slab())
         };
-        all.filter(|_| self.is_shown(at)).find(is_slab)
+        all.filter(|id| self.is_shown(at) && Some(*id) != but)
+            .find(is_slab)
     }
 
     /// All that a click there could select.
@@ -2258,8 +2259,10 @@ impl canvas::Program<Message> for Canvas<'_> {
                     draw_dimensions(&mut overlay, shape, view, self.plan.scale, ACCENT);
                 }
             }
-            Some(Tool::Through(target)) => {
-                let slabs = self.plan.slabs.iter().filter(|s| Some(s.id) == *target);
+            Some(Tool::Through(pick)) => {
+                let picked = [pick.main, pick.over];
+                let slabs = self.plan.slabs.iter();
+                let slabs = slabs.filter(|s| picked.contains(&Some(s.id)));
                 for outline in slabs.flat_map(|s| &s.loops) {
                     let sides = outline.iter().zip(outline.iter().cycle().skip(1));
                     for (a, b) in sides {

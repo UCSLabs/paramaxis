@@ -97,6 +97,15 @@ fn everything() -> (Project, ElementId) {
             )?;
             t.attach_top(wall, Some(roof))?;
             t.attach_base(wall, Some(tiled))?;
+            let cabin = [
+                (1000.0, 500.0),
+                (2500.0, 500.0),
+                (2500.0, 4000.0),
+                (1000.0, 4000.0),
+            ];
+            let cabin = vec![cabin.map(|(x, y)| corner(x, y)).to_vec()];
+            let cabin = t.create_slab(roofs, l1, 3400.0, cabin)?;
+            t.join_roof(cabin, Some(roof))?;
             let side = line(0.0, -170_000.0, 1000.0, -170_000.0);
             let vault = [corner(0.0, 0.1), corner(1500.0, 700.0), corner(3000.0, 0.0)];
             t.create_extruded_roof(roofs, l1, side, &vault, 1000.0 / 3.0, true)?;
@@ -1508,12 +1517,19 @@ fn files_saved_by_format_87_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_88_still_open() {
+    let doc = Document::from_file(include_str!("data/format-88.paramaxis")).unwrap();
+    assert!(doc.to_file().contains("standing"));
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_88_still_open() {
-    assert_eq!(FORMAT_VERSION, 88);
-    let text = include_str!("data/format-88.paramaxis");
+fn files_saved_by_format_89_still_open() {
+    assert_eq!(FORMAT_VERSION, 89);
+    let text = include_str!("data/format-89.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

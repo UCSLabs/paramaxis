@@ -15,6 +15,36 @@ use paramaxis_tools::{
 use crate::linework::LineworkTool;
 use crate::tool_options::{self, Field, Texts};
 
+/// What [`Tool::Through`] has been given, and what it is for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlabPick {
+    pub dormer: bool,
+    /// The main roof of a dormer, once that is picked.
+    pub main: Option<ElementId>,
+    /// What is under the pointer.
+    pub over: Option<ElementId>,
+}
+
+impl SlabPick {
+    pub fn new(dormer: bool) -> Self {
+        Self {
+            dormer,
+            main: None,
+            over: None,
+        }
+    }
+
+    fn prompt(&self) -> &'static str {
+        match (self.dormer, self.main) {
+            (false, _) => "Click the floor, ceiling, roof or soffit to make an opening in.",
+            (true, None) => "Click the main roof, away from the small one.",
+            (true, Some(_)) => {
+                "Click the small roof of the dormer. Its walls are found by themselves."
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum Tool {
     Wall(WallTool),
@@ -30,9 +60,9 @@ pub enum Tool {
     Hole(HoleTool, ElementId),
     Dimension(DimensionTool),
     Tag(TagTool),
-    /// Picks the one floor, ceiling, roof or soffit to make an opening in, and
-    /// holds what is under the pointer.
-    Through(Option<ElementId>),
+    /// Picks the one floor, ceiling, roof or soffit to make an opening in, or
+    /// the two roofs of a dormer.
+    Through(SlabPick),
     Note(NoteTool),
     /// Angles, radii, spot heights, lines and hatching, on the view that the
     /// pointer was last in.
@@ -127,7 +157,7 @@ impl Tool {
             Self::Hole(t, _) => t.prompt(),
             Self::Dimension(t) => t.prompt(),
             Self::Tag(_) => "Click an element to tag it.",
-            Self::Through(_) => "Click the floor, ceiling, roof or soffit to make an opening in.",
+            Self::Through(pick) => pick.prompt(),
             Self::Group(_) => "Click where the middle of the group goes.",
             Self::Note(t) => t.prompt(),
             Self::Draft(t, _) => t.prompt(),

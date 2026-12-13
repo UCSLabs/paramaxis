@@ -1018,6 +1018,7 @@ impl<'a> Transaction<'a> {
                 profile: boundary.profile,
                 walls: vec![],
                 pattern: Default::default(),
+                joined: None,
             }),
             Values::new(),
         ))

@@ -80,6 +80,7 @@ icons! {
     VAULT = "f M3 14c2-12 16-12 18 0h-3c-2-8-10-8-12 0z|i M4 14v6M20 14v6";
     CEILING = "i M2 5h20|f M5 9h14v10H5z|a M12 9v10M5 14h14";
     SLAB_OPENING = "f M2 15L14 5l8 5-12 10z|h M9 13l5-4 3 2-5 4z";
+    DORMER = "f M2 19L9 5h8l5 14z|s M8 17v-5l3.500-3 3.500 3v5z";
     SHAFT = "i M2 6h6M16 6h6M2 12h6M16 12h6M2 18h6M16 18h6|f M8 3h8v18H8z|a M8 3l8 18M16 3L8 21";
     STAIR = "f M3 20v-4h5v-4h5V8h5V4h3v16z|a M4 11l8-7";
     RAMP = "f M2 19h20V8z|a M6 12l8-5";

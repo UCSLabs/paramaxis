@@ -465,6 +465,11 @@ impl Transaction<'_> {
                     self.update_wall(*copy, |w| (w.attached, w.standing) = (top, foot))?;
                 }
             }
+            if let Ok(joined) = self.slab(*copy).map(|s| s.joined)
+                && let Some(main) = joined.and_then(|id| copies.get(&id))
+            {
+                self.update_slab(*copy, |s| s.joined = Some(*main))?;
+            }
             if let Ok(through) = self.shaft(*copy).map(|s| s.through)
                 && let Some(host) = through.and_then(|t| copies.get(&t.host))
             {

@@ -143,6 +143,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 132. Patterns on the faces of floors and ceilings, and ceilings of tiles in a grid (9.1, 15.8, 15.39)
 133. Openings through one floor, ceiling, roof or soffit, straight down or square to its slope (9.1)
 134. Walls that stand on a floor, ceiling or roof, with a foot that follows its top (9.1)
+135. Roofs that stop where they go into another, and dormers (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -200,7 +201,10 @@ Cloud features are excluded, as in the spec (21).
   nothing says so. Splitting a wall leaves its edge following the first part. Shafts and extruded roofs
   follow nothing, and an assistant cannot ask for it. A shaft
   that stops part way through a floor still cuts all of it, and shafts are not
-  shown in 3D or elevations. There are no dormers. Openings in one floor, ceiling or roof are
+  shown in 3D or elevations. A roof
+  that stops at another keeps only its largest part, ends upright there, and is not made longer to reach it; fascias and
+  gutters on it still go all the way along. The opening of a dormer stays as it was made when the roofs or walls are moved,
+  until its boundary is edited. Openings in one floor, ceiling or roof are
   drawn in plan, so an outline on a steep roof looks shorter than it is, and are not made in beams or columns.
   Those square to a slope have to be within one slope, go straight down if the roof changes so that they no longer are,
   are drawn upright in linked projects and clash checks, and have no rooflight to put in them.
@@ -311,11 +315,10 @@ Cloud features are excluded, as in the spec (21).
 - Moving a wall along its own length takes the walls at its corners with it and stretches any in line,
   but curved neighbours, and the side of a wall that its end runs into, are left behind.
 - Walls cannot be hosted on other walls.
+- The foot of a wall that stands on a roof is level across its thickness, low enough to meet a slope all the way
+  across, and ignores openings in the roof. Where such a wall runs through another, neither is divided, and clash checks
+  and linked projects take it as level at its lowest point. Walls cannot stand on terrain.
 - Curved walls, curtain walls and walls attached to a roof at top or base cannot slant, and no wall tapers.
-- The foot of a wall that stands on a roof is level across its thickness, at the height of the roof under its middle,
-  so one that runs across a slope leaves a thin wedge under its lower face. It ignores openings in the roof. Where such a
-  wall runs through another, neither is divided, and clash checks and linked projects take it as level at its lowest point.
-  Walls cannot stand on terrain.
   A slanted wall's thickness is measured level. Where it meets walls, only corners of two and
   walls ending on its side are followed; three or more at a point may leave gaps. Its length
   and volume in schedules are those at its foot. Rooms, floors and heat loads take walls at

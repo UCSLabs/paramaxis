@@ -52,7 +52,7 @@ use crate::settings::Settings;
 use crate::sheet::{self, SheetView};
 use crate::sketch_options;
 use crate::strip::{Preference, Strip};
-use crate::tool::{self, Done, RoomTool, TagTool, Tool};
+use crate::tool::{self, Done, RoomTool, SlabPick, TagTool, Tool};
 use crate::tool_options::{self, Texts};
 use crate::viewing::{self, Temporary};
 use crate::viewport::{self, View};
@@ -235,6 +235,8 @@ pub enum Command {
     Hole,
     /// Cuts an opening in one floor, ceiling, roof or soffit.
     Through,
+    /// Makes a dormer of two roofs and the walls between them.
+    Dormer,
     /// Sketches a floor, roof or ceiling.
     Slab(Category),
     /// Draws grids or sections in a plan.
@@ -393,6 +395,7 @@ impl Command {
             Self::Wall => "Wall".into(),
             Self::Hole => "Wall opening".into(),
             Self::Through => "Slab opening".into(),
+            Self::Dormer => "Dormer".into(),
             Self::Component => "Component".into(),
             Self::Stair(Category::Ramps) => "Ramp".into(),
             Self::Stair(_) => "Stair".into(),
@@ -2289,8 +2292,13 @@ impl App {
                 // Otherwise the plan would refit, and move under the pointer, as walls appear.
                 plan.set_view(Some(view));
                 self.pointer = Some((id, pointer));
-                if let Tool::Through(_) = tool {
-                    match plan.slab_at(pointer.at) {
+                if let Tool::Through(pick) = tool {
+                    let pick = *pick;
+                    match plan.slab_at(pointer.at, pick.main) {
+                        Some(roof) if pick.dormer => self.dormer_picked(pick, roof),
+                        None if pick.main.is_some() => {
+                            self.notice = Some("There is no small roof there.".into());
+                        }
                         Some(host) => self.open_through(host),
                         None => {
                             self.notice = Some("There is no floor, ceiling or roof there.".into())
@@ -2358,7 +2366,7 @@ impl App {
             let level = plan.level();
             let selected = &self.view.selected;
             if let Tool::Through(target) = tool {
-                *target = plan.slab_at(pointer.at);
+                target.over = plan.slab_at(pointer.at, target.main);
                 return;
             }
             if let Tool::Tag(tool) = tool {
@@ -2457,6 +2465,38 @@ impl App {
             self.notice = Some("Finish or cancel the sketch first.".into());
         }
         sketching
+    }
+
+    /// The main roof is picked first, and then the small one.
+    fn dormer_picked(&mut self, pick: SlabPick, roof: ElementId) {
+        if self.doc.category(roof) != Ok(Category::Roofs) {
+            self.notice = Some("That is not a roof.".into());
+            return;
+        }
+        match pick.main {
+            None => {
+                self.tool = Some(Tool::Through(SlabPick {
+                    main: Some(roof),
+                    ..pick
+                }));
+            }
+            Some(main) => self.make_dormer(main, roof),
+        }
+    }
+
+    /// If it cannot be done, the small roof can be picked again.
+    fn make_dormer(&mut self, main: ElementId, small: ElementId) {
+        match self
+            .doc
+            .transact("Dormer", |t| t.create_dormer(main, small))
+        {
+            Ok(opening) => {
+                self.run(Command::Select);
+                self.model_changed();
+                self.select(Some(opening));
+            }
+            Err(error) => self.notice = Some(format!("No dormer was made: {error}")),
+        }
     }
 
     /// Starts drawing an opening in one floor, ceiling, roof or soffit.
@@ -2682,10 +2722,30 @@ impl App {
                     Some(host) if selected.len() == 1 => self.open_through(host),
                     _ => {
                         self.select(None);
-                        self.tool = Some(Tool::Through(None));
+                        self.tool = Some(Tool::Through(SlabPick::new(false)));
                         self.expect_plan();
                     }
                 }
+            }
+            Command::Dormer => {
+                let is_roof = |id: &ElementId| self.doc.category(*id) == Ok(Category::Roofs);
+                let area = |id: &ElementId| self.model.slabs().get(id).map_or(0.0, |s| s.area());
+                let roofs: Vec<_> = self.view.selected.iter().copied().collect();
+                // Two roofs selected will do, so that they can be picked in 3D.
+                let pair = match roofs[..] {
+                    [a, b] if is_roof(&a) && is_roof(&b) => {
+                        Some(if area(&a) < area(&b) { (b, a) } else { (a, b) })
+                    }
+                    _ => None,
+                };
+                self.run(Command::Select);
+                if let Some((main, small)) = pair {
+                    self.make_dormer(main, small);
+                    return;
+                }
+                self.select(None);
+                self.tool = Some(Tool::Through(SlabPick::new(true)));
+                self.expect_plan();
             }
             Command::Hole => {
                 self.run(Command::Select);
@@ -4269,6 +4329,13 @@ impl App {
                     walls.iter().try_for_each(|w| t.attach_top(*w, to))
                 });
             }
+            M::JoinRoof(to) => {
+                self.apply_drafts();
+                let roofs = self.view.selected.clone();
+                self.change("Join Roof", |t| {
+                    roofs.iter().try_for_each(|r| t.join_roof(*r, to))
+                });
+            }
             M::FollowBase(to) => {
                 self.apply_drafts();
                 let walls = self.view.selected.clone();
@@ -5213,8 +5280,9 @@ impl App {
         let work_plane = || {
             P::new(
                 "Work Plane",
-                vec![open(i::WORK_PLANE, "Set…", review::Page::WorkPlane)],
+                vec![],
                 vec![
+                    open(i::WORK_PLANE, "Set…", review::Page::WorkPlane),
                     run(i::PLANE_GRID, "Show", Command::ShowPlane).active(self.show_plane),
                     run(i::PLANE_VIEWER, "Viewer", Command::Viewer)
                         .active(self.dock.is_visible(Panel::Elevation(Source::WorkPlane))),
@@ -5270,18 +5338,20 @@ impl App {
                             .active(matches!(self.tool, Some(Tool::Hole(..)))),
                         slab(i::SHAFT, "Shaft", Category::Shafts),
                         run(i::SLAB_OPENING, "In a slab", Command::Through)
-                            .active(matches!(self.tool, Some(Tool::Through(_)))),
+                            .active(matches!(self.tool, Some(Tool::Through(p)) if !p.dormer)),
+                        run(i::DORMER, "Dormer", Command::Dormer)
+                            .active(matches!(self.tool, Some(Tool::Through(p)) if p.dormer)),
                     ],
                 ),
                 P::new(
                     "Model",
+                    vec![],
                     vec![
                         run(i::MODEL_LINE, "Model line", Command::ModelLine)
                             .active(matches!(self.tool, Some(Tool::ModelLine(_)))),
                         open(i::MODEL_TEXT, "Model text", review::Page::ModelText)
                             .active(matches!(self.tool, Some(Tool::Text(_)))),
                     ],
-                    vec![],
                 ),
                 P::new(
                     "Room & Area",
@@ -5893,6 +5963,7 @@ impl App {
             Tool::Hole(..) => "Place Opening".into(),
             Tool::Dimension(_) => "Place Dimension".into(),
             Tool::Tag(_) => "Place Tag".into(),
+            Tool::Through(pick) if pick.dormer => "Dormer".into(),
             Tool::Through(_) => "Slab Opening".into(),
             Tool::Join(_) => "Wall Joins".into(),
             Tool::Linework(_) => "Linework".into(),
@@ -10653,6 +10724,79 @@ mod tests {
         assert!(after < before && after > 0.5 * before, "{before} {after}");
         ui.named(key::Named::Delete);
         assert_eq!(ui.0.model.slabs()[&ceiling].area(), before);
+    }
+
+    #[test]
+    fn a_dormer_is_made_by_picking_two_roofs() {
+        use paramaxis_core::{Boundary, Line2, Point2, WallPlacement};
+        let at = Point2::new;
+        let mut doc = paramaxis_core::starter::empty().unwrap();
+        let levels = doc.levels();
+        let (roofs, kind) = (doc.types_in(Category::Roofs)[0], doc.default_wall_type());
+        let roof = |[x, y]: [f64; 2], [u, v]: [f64; 2], slopes: [Option<f64>; 4]| Boundary {
+            loops: vec![vec![at(x, y), at(u, y), at(u, v), at(x, v)]],
+            slopes: vec![slopes.to_vec()],
+            bulges: vec![],
+            profile: None,
+        };
+        let (main, small) = doc
+            .transact("Parts", |t| {
+                let s = Some(0.7);
+                let main = roof([0.0, 0.0], [10e3, 8e3], [s, None, s, None]);
+                let main = t.create_slab(roofs, levels[1], 0.0, main)?;
+                let s = Some(0.4);
+                let small = roof([3e3, 700.0], [7e3, 4e3], [None, s, None, s]);
+                let small = t.create_slab(roofs, levels[1], 1400.0, small)?;
+                for (a, b) in [
+                    (at(3300.0, 1e3), at(6700.0, 1e3)),
+                    (at(3300.0, 1e3), at(3300.0, 3e3)),
+                    (at(6700.0, 1e3), at(6700.0, 3e3)),
+                ] {
+                    let extent = paramaxis_core::WallExtent::Up(5200.0);
+                    let wall = WallPlacement::new(kind, levels[0], Line2::new(a, b), extent);
+                    t.create_wall(&wall)?;
+                }
+                Ok((main, small))
+            })
+            .unwrap();
+        let mut ui = Ui::with(doc);
+        let whole = ui.0.model.slabs()[&main].area();
+        ui.0.tab = Tab::Architecture;
+        ui.act(|s| drop(s.click("Dormer").unwrap()));
+        let pick = |ui: &Ui| match &ui.0.tool {
+            Some(Tool::Through(pick)) => *pick,
+            _ => panic!("not picking"),
+        };
+        assert!(ui.0.status().contains("main roof"), "{}", ui.0.status());
+        // The wrong way round says so, and can be put right.
+        ui.0.dormer_picked(pick(&ui), small);
+        ui.0.dormer_picked(pick(&ui), main);
+        assert!(ui.0.status().starts_with("No dormer was made"));
+        assert_eq!(ui.0.model.slabs()[&main].area(), whole);
+
+        ui.0.run(Command::Dormer);
+        ui.0.dormer_picked(pick(&ui), main);
+        assert_eq!(pick(&ui).main, Some(main));
+        ui.0.dormer_picked(pick(&ui), small);
+        assert!(ui.0.tool.is_none(), "{}", ui.0.status());
+        assert!(ui.0.model.slabs()[&main].area() < whole);
+        let opening = *ui.0.view.selected.first().unwrap();
+        assert_eq!(ui.0.doc.opening_through(opening).unwrap().host, main);
+
+        // All of it is one step to undo, and two roofs selected do as well.
+        let _ = ui.0.doc.undo(1);
+        ui.0.model_changed();
+        assert_eq!(ui.0.model.slabs()[&main].area(), whole);
+        ui.0.set_selection([small, main].into());
+        ui.0.run(Command::Dormer);
+        assert!(ui.0.model.slabs()[&main].area() < whole);
+
+        // By itself, a roof is let go of in Properties.
+        ui.0.select(Some(small));
+        ui.centre_of("Stops at");
+        let free = properties::Message::JoinRoof(None);
+        let _ = ui.0.update(Message::Properties(free));
+        assert_eq!(ui.0.doc.joined_to(small), Ok(None));
     }
 
     #[test]

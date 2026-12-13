@@ -1019,8 +1019,22 @@ impl Document {
     /// A floor, roof or ceiling as built.
     pub fn slab_shape(&self, id: ElementId) -> Result<SlabShape> {
         let shafts: Vec<_> = self.shafts().collect();
-        let mut shape = self.uncut_slab(id)?;
+        let mut shape = self.trimmed_slab(id)?;
         shape.cut(&shafts);
+        Ok(shape)
+    }
+
+    /// The roof that a roof stops at.
+    pub fn joined_to(&self, roof: ElementId) -> Result<Option<ElementId>> {
+        Ok(self.slab(roof)?.joined)
+    }
+
+    /// Without any openings, but only as far as the roof that it stops at.
+    pub(crate) fn trimmed_slab(&self, id: ElementId) -> Result<SlabShape> {
+        let mut shape = self.uncut_slab(id)?;
+        if let Some(main) = shape.joined {
+            shape.stop_at(&self.uncut_slab(main)?);
+        }
         Ok(shape)
     }
 
@@ -1165,6 +1179,7 @@ impl Document {
                 thickness,
                 coats,
                 layers,
+                joined: slab.joined,
             });
         }
         if !slab.slopes.is_empty() {
@@ -1184,6 +1199,7 @@ impl Document {
                 thickness,
                 coats,
                 layers,
+                joined: slab.joined,
             });
         }
         let (bottom, top) = if category == Category::Floors {
@@ -1201,6 +1217,7 @@ impl Document {
             thickness,
             coats,
             layers,
+            joined: slab.joined,
         })
     }
 
@@ -2498,6 +2515,11 @@ impl Document {
                     && let crate::Draft::Region(shape) = &mut d.kind
                 {
                     shape.forget(|id| deleted.contains(id));
+                }
+                if let Shape::Slab(slab) = &mut i.shape
+                    && gone(&slab.joined)
+                {
+                    slab.joined = None;
                 }
                 if let Shape::Wall(wall) = &mut i.shape {
                     if gone(&wall.attached) {

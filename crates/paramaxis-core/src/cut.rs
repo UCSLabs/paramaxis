@@ -85,6 +85,27 @@ pub(crate) fn outsides(shapes: impl Iterator<Item = Loop>) -> Vec<Loop> {
     loops.filter(|l| l.len() >= 3).collect()
 }
 
+/// The first set without the second, as separate shapes.
+pub(crate) fn less(a: &[Loop], b: &[Loop]) -> Vec<Vec<Loop>> {
+    combine(a, b, OverlayRule::Difference)
+}
+
+/// Everything in any of several outlines, with the gaps left between them as holes.
+pub(crate) fn union(outlines: &[Loop]) -> Vec<Loop> {
+    // All the same way round, so that where they overlap still counts as inside.
+    let mut outlines = outlines.to_vec();
+    for outline in &mut outlines {
+        if signed_area(outline) < 0.0 {
+            outline.reverse();
+        }
+    }
+    let nothing: Vec<Contour> = vec![];
+    let merged = contours(&outlines).overlay(&nothing, OverlayRule::Union, FillRule::NonZero);
+    let back = |c: Contour| -> Loop { c.into_iter().map(|[x, y]| Point2::new(x, y)).collect() };
+    let loops = merged.into_iter().flatten().map(back);
+    loops.filter(|l| signed_area(l).abs() > 1.0).collect()
+}
+
 /// Divides a shape until none of its parts has a hole.
 fn without_holes(shape: Vec<Loop>) -> Vec<Loop> {
     let Some(hole) = shape.get(1) else {
@@ -124,7 +145,7 @@ fn lean_at(face: &RoofFace, p: Point2) -> f64 {
     found.next().unwrap_or(0.0)
 }
 
-fn is_around(loops: &[Loop], p: Point2) -> bool {
+pub(crate) fn is_around(loops: &[Loop], p: Point2) -> bool {
     let mut sides = loops.iter().flat_map(|l| crate::slab::edges(l));
     sides.any(|e| {
         let along = e.distance_along(p);

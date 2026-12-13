@@ -452,3 +452,170 @@ fn a_wall_goes_down_to_what_it_stands_on() {
     assert_eq!(shape.geometry.base_elevation, top);
     assert!((shape.area() - (3000.0 - top) * 6000.0).abs() < 1.0);
 }
+
+/// A gabled roof from the eaves side of the main one, with its ridge running
+/// back into that, and a front and two sides under it. They are 3 m apart at
+/// their middles and the front is 1 m back from the eaves.
+fn dormer_parts(p: &mut Project, back: f64) -> (ElementId, [ElementId; 3]) {
+    let placement = p.placement(WallExtent::Up(5000.0));
+    let (roofs, level) = (p.doc.types_in(Category::Roofs)[0], p.l2);
+    let corners = [
+        (3300.0, 800.0),
+        (6700.0, 800.0),
+        (6700.0, back),
+        (3300.0, back),
+    ];
+    let slope = Some(0.5);
+    let boundary = Boundary {
+        profile: None,
+        bulges: vec![],
+        loops: vec![corners.map(|(x, y)| Point2::new(x, y)).to_vec()],
+        slopes: vec![vec![None, slope, None, slope]],
+    };
+    p.doc
+        .transact("Parts", |t| {
+            let roof = t.create_slab(roofs, level, 1800.0, boundary)?;
+            let mut wall = |x: f64, y: f64, to: f64, up: f64| {
+                let line = line(x, y, to, up);
+                t.create_wall(&WallPlacement { line, ..placement })
+            };
+            let walls = [
+                wall(3500.0, 1000.0, 3500.0, 2800.0)?,
+                wall(3500.0, 1000.0, 6500.0, 1000.0)?,
+                wall(6500.0, 1000.0, 6500.0, 2800.0)?,
+            ];
+            Ok((roof, walls))
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_roof_stops_at_another() {
+    // The ridge of the small one is under that of the main one, so that it only
+    // comes out in front, however far back it was drawn.
+    let mut areas = vec![];
+    for back in [4000.0, 4800.0] {
+        let mut p = project();
+        let main = gabled(&mut p);
+        let (small, _) = dormer_parts(&mut p, back);
+        let mut model = BuildingModel::new(&p.doc);
+        p.doc.take_changes();
+        let whole = p.doc.slab_shape(small).unwrap();
+        p.doc
+            .transact("Join", |t| t.join_roof(small, Some(main)))
+            .unwrap();
+        let shape = p.doc.slab_shape(small).unwrap();
+        assert!(shape.area() < whole.area());
+        assert_eq!((shape.regions().len(), shape.loops[0].len()), (1, 5));
+        // Along the ridge, up to where the tops are level with each other.
+        let thick = |id| {
+            let s = p.doc.slab_shape(id).unwrap();
+            s.thickness
+        };
+        let ridge = 4800.0 + 1700.0 * 0.5f64.tan() + thick(small);
+        let meets = ridge - 3000.0 - thick(main);
+        let covers = |y: f64| shape.covers(Point2::new(5000.0, y));
+        assert!(covers(meets - 5.0) && !covers(meets + 5.0), "{meets}");
+        areas.push(shape.area());
+
+        let changed = p.doc.take_changes();
+        model.update(&p.doc, Some(&changed));
+        assert_eq!(model.slabs()[&small], shape);
+        // It goes back and forth as the main one goes down and up.
+        p.doc
+            .transact("Up", |t| t.set_slab_offset(main, 200.0))
+            .unwrap();
+        let changed = p.doc.take_changes();
+        model.update(&p.doc, Some(&changed));
+        assert!(model.slabs()[&small].area() < shape.area());
+
+        let refused = p.doc.transact("Both", |t| t.join_roof(main, Some(small)));
+        assert!(refused.is_err());
+        p.doc.transact("Delete", |t| t.delete(main)).unwrap();
+        assert_eq!(p.doc.slab_shape(small).unwrap(), whole);
+    }
+    assert!((areas[0] - areas[1]).abs() < 10.0, "{areas:?}");
+}
+
+#[test]
+fn a_dormer_is_made_of_a_small_roof_and_its_walls() {
+    let mut p = project();
+    let main = gabled(&mut p);
+    let (small, walls) = dormer_parts(&mut p, 4000.0);
+    let inner = gable_wall(&mut p, 1000.0);
+    let mut model = BuildingModel::new(&p.doc);
+    p.doc.take_changes();
+    let opening = p
+        .doc
+        .transact("Dormer", |t| t.create_dormer(main, small))
+        .unwrap();
+    for wall in walls {
+        assert_eq!(p.doc.attached_to(wall), Ok(Some(small)));
+        assert_eq!(p.doc.stands_on(wall), Ok(Some(main)));
+    }
+    assert_eq!(p.doc.stands_on(inner), Ok(None));
+    // Inside the walls, and back to where the undersides meet.
+    let outline = &p.doc.slab_boundary(opening).unwrap().loops[0];
+    let range = |of: fn(&Point2) -> f64| {
+        let all = || outline.iter().map(of);
+        (
+            all().fold(f64::MAX, f64::min),
+            all().fold(f64::MIN, f64::max),
+        )
+    };
+    let (x, y) = (range(|p| p.x), range(|p| p.y));
+    assert!(
+        (x.0 - 3600.0).abs() < 1.0 && (x.1 - 6400.0).abs() < 1.0,
+        "{x:?}"
+    );
+    let back = 1800.0 + 1700.0 * 0.5f64.tan();
+    assert!(
+        (y.0 - 1100.0).abs() < 1.0 && (y.1 - back).abs() < 1.0,
+        "{y:?}"
+    );
+    assert_eq!(outline.len(), 5);
+
+    // The sides go from one roof to the other and no further.
+    let side = p.doc.wall_shape(walls[0]).unwrap();
+    let (small, main) = (
+        p.doc.slab_shape(small).unwrap(),
+        p.doc.slab_shape(main).unwrap(),
+    );
+    assert!(!main.covers(Point2::new(5000.0, 2000.0)));
+    assert!(
+        (side.top_at(500.0) - small.underside(Point2::new(3500.0, 1500.0)).unwrap()).abs() < 1.0
+    );
+    let drop = 1800.0 + 200.0 * 0.5f64.tan() - 1000.0 - main.thickness;
+    let expected = drop * drop / 2.0;
+    assert!(
+        (side.area() - expected).abs() < 100.0,
+        "{} {expected}",
+        side.area()
+    );
+
+    let changed = p.doc.take_changes();
+    model.update(&p.doc, Some(&changed));
+    assert_eq!(model.walls(), &p.doc.wall_shapes());
+    assert_eq!(model.slabs()[&main.id], main);
+}
+
+#[test]
+fn a_dormer_needs_walls_that_shut_it_in() {
+    let mut p = project();
+    let main = gabled(&mut p);
+    let (small, walls) = dormer_parts(&mut p, 4000.0);
+    let before = p.doc.to_file();
+    let mut fails = |walls: &[ElementId]| {
+        let made = p.doc.transact("Dormer", |t| {
+            for wall in walls {
+                t.delete(*wall)?;
+            }
+            t.create_dormer(main, small)
+        });
+        let why = made.unwrap_err().to_string();
+        assert_eq!(p.doc.to_file(), before);
+        why
+    };
+    assert!(fails(&walls[..1]).contains("shut in"));
+    assert!(fails(&walls).contains("no walls"));
+}

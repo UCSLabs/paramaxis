@@ -111,6 +111,29 @@ fn a_small_house_can_be_built() {
     assert_eq!(result["results"][1]["ids"].as_array().unwrap().len(), 4);
     assert_eq!(result["results"][8]["ids"].as_array().unwrap().len(), 2);
 
+    // A dormer on it, which is then taken away again.
+    let before = call(&mut server, "overview", json!({})).unwrap()["elements"].clone();
+    let dormer = edit(
+        &mut server,
+        json!([
+            {"op": "create_slab", "category": "Roofs", "level": "L2", "as": "small", "offset": 1000,
+             "outline": [[2000, 0], [5000, 0], [5000, 2900], [2000, 2900]],
+             "slopes": [null, 15, null, 15]},
+            {"op": "create_walls", "level": "L1", "height": 5000, "as": "sides",
+             "points": [[2300, 2500], [2300, 300], [4700, 300], [4700, 2500]]},
+            {"op": "create_dormer", "main": result["results"][5]["ids"][0], "small": "$small"},
+            {"op": "join_roof", "roof": "$small"},
+        ]),
+    )
+    .unwrap();
+    assert_eq!(dormer["results"][2]["ids"].as_array().unwrap().len(), 1);
+    let made: Vec<_> = (0..3)
+        .flat_map(|i| dormer["results"][i]["ids"].as_array().unwrap().clone())
+        .collect();
+    edit(&mut server, json!([{"op": "delete", "ids": made}])).unwrap();
+    let after = call(&mut server, "overview", json!({})).unwrap()["elements"].clone();
+    assert_eq!(before, after);
+
     let south = result["results"][1]["ids"][3].clone();
     edit(
         &mut server,
@@ -159,11 +182,11 @@ fn a_small_house_can_be_built() {
     );
 
     // All of the first edit is one step.
-    call(&mut server, "undo", json!({"count": 2})).unwrap();
+    call(&mut server, "undo", json!({"count": 4})).unwrap();
     let overview = call(&mut server, "overview", json!({})).unwrap();
     assert_eq!(overview["elements"]["Walls"], Json::Null);
-    let redone = call(&mut server, "redo", json!({"count": 5})).unwrap();
-    assert_eq!(redone["steps"], 2);
+    let redone = call(&mut server, "redo", json!({"count": 9})).unwrap();
+    assert_eq!(redone["steps"], 4);
 }
 
 #[test]

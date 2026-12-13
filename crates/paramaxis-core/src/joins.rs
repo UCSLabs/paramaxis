@@ -585,7 +585,7 @@ impl WallShape {
     /// of the wall.
     fn follow(&mut self, slab: &SlabShape) {
         let (top, base) = (self.geometry.top_elevation, self.geometry.base_elevation);
-        self.tops = self.slopes_along(slab, 0.0, top);
+        self.tops = self.slopes_along(slab, top, |_| 0.0);
         // Never below its own foot.
         for height in self.tops.iter_mut().flat_map(|t| &mut t.height) {
             *height = height.max(base);
@@ -596,14 +596,30 @@ impl WallShape {
     /// under it or through it.
     fn stand_on(&mut self, slab: &SlabShape) {
         let base = self.geometry.base_elevation;
-        self.feet = self.slopes_along(slab, slab.thickness, base);
+        // Low enough to meet a slope all the way across, but not to come out
+        // underneath.
+        let (x, y) = self.normal();
+        let half = self.geometry.width / 2.0;
+        let up = |face: Option<&crate::RoofFace>| {
+            let across = face.map_or(0.0, |f| {
+                let (along, up) = f.edge.direction_at(0.0);
+                f.pitch * (up * x - along * y).abs()
+            });
+            slab.thickness - (across * half).min(slab.thickness)
+        };
+        self.feet = self.slopes_along(slab, base, up);
         let feet = self.feet.iter().flat_map(|t| t.height);
         self.geometry.base_elevation = feet.fold(base, f64::min);
     }
 
     /// The underside of a slab along the middle of the wall, or so far above
-    /// that, and a height for where there is none.
-    fn slopes_along(&self, slab: &SlabShape, up: f64, otherwise: f64) -> Vec<TopSlope> {
+    /// each part of that, and a height for where there is none.
+    fn slopes_along(
+        &self,
+        slab: &SlabShape,
+        otherwise: f64,
+        up: impl Fn(Option<&crate::RoofFace>) -> f64,
+    ) -> Vec<TopSlope> {
         let mut found = vec![];
         let g = &self.geometry;
         let length = g.centerline.length();
@@ -645,10 +661,11 @@ impl WallShape {
         for pair in cuts.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             let middle = g.centerline.at((a + b) / 2.0);
+            let face = slab.faces.iter().find(|f| f.covers(middle));
+            let up = up(face);
             let top = if slab.faces.is_empty() {
                 slab.covers(middle).then_some([slab.bottom; 2])
             } else {
-                let face = slab.faces.iter().find(|f| f.covers(middle));
                 face.map(|f| [a, b].map(|x| slab.bottom + f.height_at(g.centerline.at(x))))
             };
             let height = top.map_or([otherwise; 2], |t| t.map(|z| z + up));
@@ -981,6 +998,9 @@ struct Candidate {
     g: WallGeometry,
     /// What its top follows.
     attached: Option<ElementId>,
+    /// The same, in full, if that is a roof that stops at another. Where one
+    /// is inside the other, the wall is not there to go any higher.
+    over: Option<Box<SlabShape>>,
     /// What its foot stands on, without any openings.
     standing: Option<Box<SlabShape>>,
     /// Whether rooms stop at it.
@@ -1823,8 +1843,8 @@ impl BuildingModel {
                 {
                     // What stands on something goes up and down with it.
                     let on = |w: &&std::sync::Arc<Candidate>| {
-                        let slab = w.standing.as_ref();
-                        slab.is_some_and(|s| ids.contains(&s.id))
+                        let slabs = [w.attached, w.standing.as_ref().map(|s| s.id)];
+                        slabs.into_iter().flatten().any(|id| ids.contains(&id))
                     };
                     let standing = self.walls.values().filter(on).map(|w| w.id);
                     let all: BTreeSet<_> = ids.iter().copied().chain(standing).collect();
@@ -1850,7 +1870,7 @@ impl BuildingModel {
             let state = |w: &Candidate| {
                 (
                     (w.g, w.slant, w.joins),
-                    (w.attached, w.standing.clone()),
+                    (w.attached, w.over.clone(), w.standing.clone()),
                     w.bounding,
                     (w.curtain, w.coats, w.layers.clone()),
                     w.leaving,
@@ -1923,7 +1943,11 @@ impl BuildingModel {
             self.shafts = shafts.map(|s| (s.id, s)).collect();
         }
         let slabs: Vec<_> = match contained {
-            Some(ids) if !holed => ids.iter().copied().collect(),
+            Some(ids) if !holed => {
+                let stop = |s: &&SlabShape| s.joined.is_some_and(|to| ids.contains(&to));
+                let joined = self.slabs.values().filter(stop).map(|s| s.id);
+                ids.iter().copied().chain(joined).collect()
+            }
             _ => {
                 let now = doc.instances().map(|(id, _)| id);
                 now.filter(|id| doc.slab(*id).is_ok())
@@ -1933,7 +1957,7 @@ impl BuildingModel {
         };
         let mut covered = false;
         for id in slabs {
-            let mut new = doc.uncut_slab(id).ok().filter(|_| era.includes(doc, id));
+            let mut new = doc.trimmed_slab(id).ok().filter(|_| era.includes(doc, id));
             if let Some(slab) = &mut new {
                 slab.cut(self.shafts.values());
             }
@@ -2233,8 +2257,9 @@ impl BuildingModel {
             })
         };
         for (id, shape) in &mut made {
-            let roof = self.walls[id].attached;
-            if let Some(slab) = roof.and_then(|r| self.slabs.get(&r)) {
+            let wall = &self.walls[id];
+            let whole = wall.over.as_deref();
+            if let Some(slab) = whole.or_else(|| self.slabs.get(&wall.attached?)) {
                 shape.follow(slab);
             }
             if let Some(slab) = &self.walls[id].standing {
@@ -2289,6 +2314,13 @@ impl Document {
             .map(|(id, _)| id)
     }
 
+    /// What the top of a wall follows, if that is a roof that stops at another.
+    fn roof_over(&self, wall: ElementId) -> Option<Box<SlabShape>> {
+        let roof = self.wall(wall).ok()?.attached?;
+        self.slab(roof).ok()?.joined?;
+        self.uncut_slab(roof).ok().map(Box::new)
+    }
+
     fn wall_candidate(&self, id: ElementId) -> Option<Candidate> {
         let layers = self.made_of(self.type_of(id).ok()?);
         let standing = self.wall(id).ok()?.standing;
@@ -2297,6 +2329,7 @@ impl Document {
             coats: crate::material::coats(&layers),
             layers,
             standing: standing.map(Box::new),
+            over: self.roof_over(id),
             ..self.plain_candidate(id)?
         })
     }
@@ -2312,6 +2345,7 @@ impl Document {
             id,
             g,
             attached,
+            over: None,
             standing: None,
             bounding,
             joins: wall.joins,
@@ -2337,6 +2371,7 @@ impl Document {
             id: wall,
             g: self.wall_geometry(wall)?,
             attached: self.attached_to(wall)?,
+            over: self.roof_over(wall),
             standing: self
                 .stands_on(wall)?
                 .and_then(|s| Some(Box::new(self.uncut_slab(s).ok()?))),
@@ -2356,7 +2391,9 @@ impl Document {
         near.retain(|o| overlaps(o, &wall));
         let mut shape = shape(&wall, |_| near.iter().collect());
         shape.crossings = crossings(&wall, &shape, near.iter());
-        if let Some(slab) = wall.attached.and_then(|r| self.slab_shape(r).ok()) {
+        let over = wall.over.as_deref().cloned();
+        let over = over.or_else(|| self.slab_shape(wall.attached?).ok());
+        if let Some(slab) = over {
             shape.follow(&slab);
         }
         if let Some(slab) = &wall.standing {

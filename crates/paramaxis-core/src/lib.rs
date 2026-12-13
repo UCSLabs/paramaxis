@@ -15,6 +15,7 @@ mod concrete;
 mod cut;
 mod dig;
 mod document;
+mod dormer;
 mod drafting;
 mod edging;
 mod energy;

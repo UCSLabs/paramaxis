@@ -74,7 +74,7 @@ impl WallShape {
     }
 
     /// Towards the exterior.
-    fn normal(&self) -> Vector {
+    pub(crate) fn normal(&self) -> Vector {
         let g = &self.geometry;
         let (a, b) = (g.interior_face.start, g.exterior_face.start);
         let (x, y) = (b.x - a.x, b.y - a.y);
