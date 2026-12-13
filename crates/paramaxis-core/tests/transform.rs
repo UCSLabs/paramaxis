@@ -196,3 +196,86 @@ fn splitting_gives_two_walls_end_to_end() {
         assert!(p.doc.transact("Split", |t| t.split_wall(w[0], at)).is_err());
     }
 }
+
+#[test]
+fn things_go_up_by_their_offsets() {
+    let mut p = project();
+    let wall = p.wall_to_l2();
+    let floor_type = p.doc.types_in(Category::Floors)[0];
+    p.doc
+        .transact("Load", |t| starter::load_families(t, Category::Windows))
+        .unwrap();
+    let window_type = p.doc.types_in(Category::Windows)[0];
+    let (l1, square) = (p.l1, [(0.0, 0.0), (5000.0, 0.0), (5000.0, 4000.0)]);
+    let outline = square.map(|(x, y)| Point2::new(x, y)).to_vec();
+    let (window, floor, grid) = p
+        .doc
+        .transact("More", |t| {
+            Ok((
+                t.place_opening(&OpeningPlacement {
+                    type_id: window_type,
+                    host: wall,
+                    level: l1,
+                    along: 2500.0,
+                    sill: 900.0,
+                    opens_out: true,
+                    hinge_far: false,
+                })?,
+                t.create_slab(floor_type, l1, 0.0, vec![outline])?,
+                t.create_grid(None, line(0.0, 0.0, 0.0, 5000.0))?,
+            ))
+        })
+        .unwrap();
+    let raise =
+        |p: &mut Project, ids: &[ElementId], by| p.doc.transact("Move", |t| t.raise(&set(ids), by));
+    let sill = |p: &Project| match p.value(window, BuiltIn::SillHeight) {
+        Value::Length(v) => v,
+        other => panic!("{other:?}"),
+    };
+    let before = sill(&p);
+    raise(&mut p, &[window], 150.0).unwrap();
+    assert_eq!(sill(&p), before + 150.0);
+    assert_eq!(p.extent(wall), (0.0, 3000.0));
+
+    // A wall takes its window along once, even where both are chosen.
+    raise(&mut p, &[wall, window, floor, grid], 200.0).unwrap();
+    assert_eq!(p.extent(wall), (200.0, 3200.0));
+    assert_eq!(sill(&p), before + 350.0);
+    let up = p.value(floor, BuiltIn::HeightOffset);
+    assert_eq!(up, Value::Length(200.0));
+
+    // Nothing moves if any of it is pinned, or is a level.
+    p.doc
+        .transact("Pin", |t| t.set_pinned(&set(&[floor]), true))
+        .unwrap();
+    assert!(raise(&mut p, &[wall, floor], 100.0).is_err());
+    assert!(raise(&mut p, &[wall, l1], 100.0).is_err());
+    assert!(raise(&mut p, &[wall], f64::NAN).is_err());
+    assert_eq!(p.extent(wall), (200.0, 3200.0));
+}
+
+#[test]
+fn drawings_on_elevations_move_on_them() {
+    let mut p = project();
+    let wall = p.wall_to_l2();
+    let south = Side::Facing(Facing::South);
+    let points = [(0.0, 0.0), (1000.0, 0.0)].map(|(x, y)| Point2::new(x, y));
+    let drawn = Draft::Line {
+        points: points.to_vec(),
+        bulges: vec![],
+        dashed: false,
+    };
+    let id = p
+        .doc
+        .transact("Line", |t| t.create_draft_on(south, drawn))
+        .unwrap();
+    let shift = |p: &mut Project, side, id| {
+        p.doc
+            .transact("Move", |t| t.move_drawn(side, &set(&[id]), 200.0, -50.0))
+    };
+    shift(&mut p, south, id).unwrap();
+    let lines = p.doc.detail_lines_at(south);
+    assert_eq!(lines, [(id, line(200.0, -50.0, 1200.0, -50.0))]);
+    assert!(shift(&mut p, Side::Facing(Facing::North), id).is_err());
+    assert!(shift(&mut p, south, wall).is_err());
+}

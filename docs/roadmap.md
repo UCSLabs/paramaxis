@@ -138,6 +138,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 127. Wall sweeps and reveals (9.1)
 128. Soffits and slope arrows (9.1)
 129. Room areas and volumes, and area schemes (15.41)
+130. Things dragged across and up in elevations and sections (4.2)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -212,8 +213,11 @@ Cloud features are excluded, as in the spec (21).
   way. They have built-in shapes, are placed in elevations and sections only, and belong to one wall
   rather than its type. Sweeps go on through a wall that ends on the same face. Curtain walls and
   walls that lean have neither. IFC files have reveals as part of the shape of their wall.
-- Elevations always show the whole building from one of four sides, and only
-  levels can be edited in them. Sections cannot jog.
+- Elevations always look at the building from one of four sides. Sections cannot jog.
+- What is dragged in an elevation or a section is shown on the way as a box, not as itself. There is
+  no box selection there, no typing of a distance, and grids cannot be picked. Pipes, ducts and
+  railings do not stretch to stay joined to what is moved, and raising one copy of a group leaves the
+  others as they are until the group is next edited. Nothing is dragged in 3D but the section box.
 - Grids are straight, and their bubbles cannot be moved or hidden.
 - Stairs have straight runs or a single spiral, and ramps straight runs only, with no sketched
   runs. Winders are always three steps, at turns of about a right angle, and narrow to a point at

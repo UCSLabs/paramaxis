@@ -19,6 +19,7 @@ mod plan;
 mod plane_tool;
 mod run_tool;
 mod shapes;
+mod side_drag;
 mod site_tool;
 mod sketch;
 mod snap;
@@ -46,6 +47,7 @@ pub use plan::{
 pub use plane_tool::ModelLineTool;
 pub use run_tool::{RunSettings, RunTool};
 pub use shapes::Shape;
+pub use side_drag::{SideBox, SideDrag, SideMove, move_from_side, side_boxes};
 pub use site_tool::{SiteKind, SiteTool};
 pub use sketch::{Sketch, SketchMode, SketchSettings};
 pub use snap::{Snap, SnapKind, SnapOverride, length_increment};

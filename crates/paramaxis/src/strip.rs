@@ -176,6 +176,7 @@ impl App {
         }
         for elevation in self.elevations.values_mut() {
             elevation.skip = skip.clone();
+            elevation.drags = now.drags;
         }
         self.view.skip = skip.clone();
         for waiting in self.waiting.values_mut() {

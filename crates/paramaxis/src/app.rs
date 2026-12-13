@@ -25,7 +25,7 @@ use paramaxis_tools::{
     ModelLineTool, ModifySettings, ModifyTool, NoteTool, Op, OpeningSettings, OpeningTool, Outcome,
     Pointer, Prefer, RailingTool, RunSettings, RunTool, SiteKind, SiteTool, Sketch, SketchSettings,
     SnapKind, SnapOverride, StairSettings, StairTool, StructureKind, StructureSettings,
-    StructureTool, TextTool, WallSettings, WallTool, elements_in, planes_facing,
+    StructureTool, TextTool, WallSettings, WallTool, elements_in, move_from_side, planes_facing,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -2011,6 +2011,19 @@ impl App {
             M::LevelDragged(level, to) => {
                 self.notice = None;
                 self.change("Move Level", |t| t.move_level(level, to));
+            }
+            M::Moved(held, by) => {
+                self.notice = None;
+                if !self.view.selected.contains(&held) {
+                    self.choose(vec![held], Choice::Replace);
+                }
+                self.apply_drafts();
+                let Some(elevation) = self.elevations.get(&source) else {
+                    return Task::none();
+                };
+                let (plane, side) = (*elevation.plane(), elevation.side());
+                let ids = self.view.selected.clone();
+                self.change("Move", |t| move_from_side(t, (&plane, side), &ids, by));
             }
             M::Drawing(at, reach) => {
                 let Some(elevation) = self.elevations.get(&source) else {
@@ -6545,7 +6558,10 @@ impl App {
                     let selected = &self.view.selected;
                     elevation
                         .view(
-                            self.partial.get(&source).map_or(&self.scene, |(_, s)| s),
+                            (
+                                self.partial.get(&source).map_or(&self.scene, |(_, s)| s),
+                                &self.model,
+                            ),
                             selected,
                             level_tool,
                             draws,
@@ -7558,6 +7574,92 @@ mod tests {
         // A click alone moves nothing.
         ui.drag(to, to, keyboard::Modifiers::empty());
         assert_eq!(ui.0.doc.elevation(levels[2]), Ok(moved));
+    }
+
+    #[test]
+    fn things_are_dragged_in_an_elevation() {
+        use crate::settings::Switch;
+        type Shape = paramaxis_core::WallShape;
+        let (mut ui, _) = room();
+        let line_of = |w: &Shape| w.geometry.location_line;
+        let walls = ui.0.model.walls().iter();
+        let walls = walls.filter(|(_, w)| (line_of(w).start.y - line_of(w).end.y).abs() < 1.0);
+        let (wall, shape) = walls
+            .min_by(|a, b| line_of(a.1).start.y.total_cmp(&line_of(b.1).start.y))
+            .unwrap();
+        let (wall, line) = (*wall, line_of(shape));
+        let level = ui.0.doc.levels()[0];
+        let type_id = ui.0.doc.types_in(Category::Windows)[0];
+        let mut window = None;
+        ui.0.change("Window", |t| {
+            window = Some(t.place_opening(&paramaxis_core::OpeningPlacement {
+                type_id,
+                host: wall,
+                level,
+                along: line.length() / 2.0,
+                sill: 900.0,
+                opens_out: true,
+                hinge_far: false,
+            })?);
+            Ok(())
+        });
+        let window = window.unwrap();
+        let source = Source::Facing(Facing::South);
+        ui.0.dock.open(Panel::Elevation(source));
+        ui.0.sync_views();
+        ui.named(key::Named::Escape);
+        ui.move_to(PLAN);
+        let hole = |ui: &Ui| {
+            let wall = &ui.0.model.walls()[&wall];
+            let o = wall.openings().iter().find(|o| o.id == window).unwrap();
+            (o.from, o.bottom, (o.bottom + o.top) / 2.0)
+        };
+        let place = |ui: &Ui, x: f64, z: f64| {
+            let on = &ui.0.elevations[&source];
+            let size = on.seen.get();
+            in_pane(
+                on.transform(size)
+                    .to_screen(paramaxis_core::Point2::new(x, z), size),
+                size,
+            )
+        };
+        let none = keyboard::Modifiers::empty();
+        let middle = (line.start.x + line.end.x) / 2.0;
+        let before = hole(&ui);
+        let at = place(&ui, middle, before.2);
+        let to = place(&ui, middle, before.2 + 400.0);
+
+        // The first click selects, and only then does it move.
+        ui.drag(at, to, none);
+        assert!(ui.0.view.selected.contains(&window), "{}", ui.0.status());
+        assert_eq!(hole(&ui), before);
+        ui.drag(at, at, none);
+        assert_eq!((hole(&ui), ui.selected()), (before, 1));
+        let steps = ui.0.doc.undo_names().count();
+        ui.drag(at, to, none);
+        let up = hole(&ui);
+        assert!((up.1 - before.1 - 400.0).abs() < 150.0, "{up:?} {before:?}");
+        assert!((up.0 - before.0).abs() < 0.01);
+        assert_eq!(ui.0.doc.undo_names().count(), steps + 1);
+        let _ = ui.0.update(Message::History(history::Message::Undo(1)));
+        assert_eq!(hole(&ui), before);
+
+        // A wall takes it along, without being selected first if so switched.
+        ui.named(key::Named::Escape);
+        let drags = Preference::Switch(Switch::Drags);
+        let _ = ui.0.update(Message::Preference(drags));
+        let shown = |ui: &Ui| {
+            let g = &ui.0.model.walls()[&wall].geometry;
+            (g.location_line.start.x, g.base_elevation)
+        };
+        let was = shown(&ui);
+        let at = place(&ui, middle - 1500.0, 1500.0);
+        ui.drag(at, place(&ui, middle - 1500.0, 2300.0), none);
+        let now = shown(&ui);
+        assert_eq!(now.0, was.0, "{}", ui.0.status());
+        assert!((now.1 - was.1 - 800.0).abs() < 150.0, "{now:?}");
+        assert!((hole(&ui).1 - before.1 - (now.1 - was.1)).abs() < 0.01);
+        assert_eq!(ui.selected(), 1);
     }
 
     #[test]

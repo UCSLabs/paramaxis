@@ -15,7 +15,8 @@ use paramaxis_core::{
 };
 use paramaxis_tools::{
     CutFace, CutLayers, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, Pointer,
-    Sketch, StructureTool, TextTool, cut_faces, cut_layers, depths, extent, round_elevation,
+    SideBox, SideDrag, SideMove, Sketch, StructureTool, TextTool, cut_faces, cut_layers, depths,
+    extent, round_elevation, side_boxes,
 };
 use paramaxis_view::{FlatView, Projection, Ray, Scene};
 
@@ -74,6 +75,8 @@ pub enum Message {
     ViewChanged(Transform),
     Picked(Option<ElementId>, Choice),
     LevelDragged(ElementId, f64),
+    /// Something was dragged, with all that is selected if it is too.
+    Moved(ElementId, SideMove),
     /// The pointer's elevation, and how far 10 pixels is.
     Pointer(f64, f64),
     Clicked(f64, f64),
@@ -106,6 +109,8 @@ pub struct Elevation {
     drawn: Vec<Line2>,
     /// What clicks do not pick.
     pub skip: Arc<BTreeSet<ElementId>>,
+    /// Whether dragging moves what was not selected before.
+    pub drags: bool,
     style: VisualStyle,
     /// What draws its lines.
     pens: Arc<Pens>,
@@ -170,6 +175,7 @@ impl Elevation {
             seen: Cell::new(Size::new(800.0, 600.0)),
             drawn: vec![],
             skip: Arc::default(),
+            drags: false,
             style: VisualStyle::default(),
             pens: Arc::default(),
             detail: DetailLevel::Fine,
@@ -587,19 +593,20 @@ impl Elevation {
 
     pub fn view<'a>(
         &'a self,
-        scene: &'a Arc<Scene>,
+        (scene, model): (&'a Arc<Scene>, &'a BuildingModel),
         selected: &'a Arc<BTreeSet<ElementId>>,
         tool: Option<&'a LevelTool>,
         draws: Option<Draws<'a>>,
         picking: bool,
     ) -> Element<'a, Message> {
-        let model = shader(Model {
+        let built = shader(Model {
             elevation: self,
             scene,
             selected,
         });
         let overlay = canvas::Canvas::new(Overlay {
             elevation: self,
+            model,
             scene,
             selected,
             tool,
@@ -607,7 +614,7 @@ impl Elevation {
             picking,
         });
         stack![
-            model.width(Fill).height(Fill),
+            built.width(Fill).height(Fill),
             overlay.width(Fill).height(Fill)
         ]
         .into()
@@ -646,6 +653,7 @@ impl shader::Program<Message> for Model<'_> {
 /// Everything drawn over the model, and all the input.
 struct Overlay<'a> {
     elevation: &'a Elevation,
+    model: &'a BuildingModel,
     scene: &'a Arc<Scene>,
     selected: &'a Arc<BTreeSet<ElementId>>,
     tool: Option<&'a LevelTool>,
@@ -654,11 +662,22 @@ struct Overlay<'a> {
     picking: bool,
 }
 
+/// Something that may be on its way elsewhere.
+struct Held {
+    id: ElementId,
+    /// Where the pointer started, and where it is.
+    start: Point,
+    at: Point,
+    has_moved: bool,
+    drag: SideDrag,
+}
+
 #[derive(Default)]
 struct State {
     pan: Option<Drag>,
     /// A level being dragged: where the pointer started, and whether it has moved.
     level: Option<(ElementId, Point, bool)>,
+    held: Option<Held>,
     /// The edge of the frame that is held.
     edge: Option<usize>,
     modifiers: keyboard::Modifiers,
@@ -746,6 +765,111 @@ impl Overlay<'_> {
         })
     }
 
+    /// What can be dragged from a place: anything that is selected, unless a
+    /// click is to add to that.
+    fn held_at(&self, id: ElementId, start: Point, choice: Choice) -> Option<Held> {
+        let on = self.elevation;
+        let is_chosen = self.selected.contains(&id);
+        if choice != Choice::Replace || !(is_chosen || on.drags) {
+            return None;
+        }
+        let moving = |other: &ElementId| match is_chosen {
+            true => self.selected.contains(other),
+            false => *other == id,
+        };
+        let mut boxes = side_boxes(self.model, &on.plane);
+        let drawn = on.marks.iter();
+        boxes.extend(drawn.filter_map(|(id, mark)| Some((*id, mark_box(mark)?))));
+        // Its own doors and windows go with a wall.
+        let walls = self.model.walls().iter().filter(|(id, _)| moving(id));
+        let carried: BTreeSet<_> = walls
+            .flat_map(|(_, w)| w.openings().iter().map(|o| o.id))
+            .collect();
+        let (own, others): (Vec<_>, Vec<_>) = boxes
+            .into_iter()
+            .filter(|(id, _)| moving(id) || !carried.contains(id))
+            .partition(|(id, _)| moving(id));
+        let others = others.into_iter().map(|(_, seen)| seen);
+        let others = others.filter(|[a, b]| {
+            let (x, z) = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+            on.keeps(Point2::new(x, z))
+        });
+        let upright = on.grids.iter().chain(&on.planes);
+        let across: Vec<_> = upright.filter(|d| !moving(&d.id)).map(|d| d.at).collect();
+        let heights = on.levels.iter().map(|d| d.at);
+        Some(Held {
+            id,
+            start,
+            at: start,
+            has_moved: false,
+            drag: SideDrag::new(
+                own.into_iter().map(|(_, seen)| seen).collect(),
+                others,
+                across,
+                heights,
+            ),
+        })
+    }
+
+    /// How far something held has been taken.
+    fn moved(&self, held: &Held, state: &State, size: Size) -> SideMove {
+        let view = self.elevation.transform(size);
+        let (from, to) = (
+            view.to_model(held.start, size),
+            view.to_model(held.at, size),
+        );
+        let by = (to.x - from.x, to.y - from.y);
+        let reach = f64::from(REACH) * view.scale();
+        held.drag.moved(by, reach, state.modifiers.shift())
+    }
+
+    /// Where what is held would go, and what it has lined up with.
+    fn draw_held(&self, frame: &mut Frame, held: &Held, by: SideMove, view: Transform) {
+        let size = frame.size();
+        let screen = |x, z| view.to_screen(Point2::new(x, z), size);
+        for [low, high] in &held.drag.boxes {
+            let (a, b) = (
+                screen(low.x + by.across, high.y + by.up),
+                screen(high.x + by.across, low.y + by.up),
+            );
+            let path = Path::rectangle(a, Size::new(b.x - a.x, b.y - a.y));
+            frame.fill(&path, ACCENT.scale_alpha(0.15));
+            frame.stroke(&path, stroke(ACCENT, 1.2));
+        }
+        if let Some(x) = by.on[0] {
+            let x = screen(x, 0.0).x;
+            let line = Path::line(Point::new(x, 0.0), Point::new(x, size.height));
+            frame.stroke(&line, dashed(ACCENT));
+        }
+        if let Some(z) = by.on[1] {
+            let y = screen(0.0, z).y;
+            let line = Path::line(Point::new(0.0, y), Point::new(size.width, y));
+            frame.stroke(&line, dashed(ACCENT));
+        }
+        let Some([low, high]) = held.drag.boxes.first() else {
+            return;
+        };
+        let number = |v: f64| crate::properties::number(v.abs(), "");
+        let across = match by.across {
+            0.0 => None,
+            x if x < 0.0 => Some(format!("{} left", number(x))),
+            x => Some(format!("{} right", number(x))),
+        };
+        let up = match by.up {
+            0.0 => None,
+            z if z < 0.0 => Some(format!("{} down", number(z))),
+            z => Some(format!("{} up", number(z))),
+        };
+        let said: Vec<_> = across.into_iter().chain(up).collect();
+        if !said.is_empty() {
+            let middle = (low.x + high.x) / 2.0 + by.across;
+            let top = screen(middle, high.y + by.up);
+            // Kept in sight, even if its top is not.
+            let y = (top.y - 14.0).clamp(14.0, (size.height - 14.0).max(14.0));
+            label(frame, said.join(", "), Point::new(top.x, y), ACCENT);
+        }
+    }
+
     /// Where a level being dragged has got to.
     fn dragged_to(&self, at: Point, size: Size) -> f64 {
         let view = self.elevation.transform(size);
@@ -801,8 +925,13 @@ impl canvas::Program<Message> for Overlay<'_> {
                     return publish(Message::Picked(Some(level), choice))
                         .map(canvas::Action::and_capture);
                 }
-                publish(Message::Picked(self.pick(at, size), choice))
-                    .map(canvas::Action::and_capture)
+                let picked = self.pick(at, size);
+                if let Some(held) = picked.and_then(|id| self.held_at(id, at, choice)) {
+                    // Whether that is a click is known once it is let go.
+                    state.held = Some(held);
+                    return Some(canvas::Action::capture());
+                }
+                publish(Message::Picked(picked, choice)).map(canvas::Action::and_capture)
             }
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
                 inside?;
@@ -814,6 +943,27 @@ impl canvas::Program<Message> for Overlay<'_> {
             {
                 state.edge = None;
                 publish(Message::Cropped).map(canvas::Action::and_capture)
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if state.held.is_some() =>
+            {
+                let held = state.held.take()?;
+                if !held.has_moved {
+                    let picked = Message::Picked(Some(held.id), Choice::Replace);
+                    return publish(picked).map(canvas::Action::and_capture);
+                }
+                let by = self.moved(&held, state, size);
+                match (by.across, by.up) {
+                    (0.0, 0.0) => Some(canvas::Action::request_redraw()),
+                    _ => publish(Message::Moved(held.id, by)),
+                }
+            }
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                ..
+            }) if state.held.is_some() => {
+                state.held = None;
+                Some(canvas::Action::request_redraw().and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(button)) => {
                 if state.pan.as_ref().is_some_and(|d| d.button() == button) {
@@ -842,6 +992,11 @@ impl canvas::Program<Message> for Overlay<'_> {
                 if let Some(drag) = &mut state.pan {
                     let moved = drag.moved(position)?;
                     return publish(Message::ViewChanged(view.panned(moved)));
+                }
+                if let Some(held) = &mut state.held {
+                    held.at = cursor.position_from(bounds.position())?;
+                    held.has_moved |= held.start.distance(held.at) > DRAG_THRESHOLD;
+                    return Some(canvas::Action::request_redraw());
                 }
                 if let Some((_, start, moved)) = &mut state.level {
                     let at = cursor.position_from(bounds.position())?;
@@ -1110,6 +1265,10 @@ impl canvas::Program<Message> for Overlay<'_> {
             draw_level(&mut frame, &name, at, screen(0.0, at).y, ACCENT);
         }
         let mut over = Frame::new(renderer, size);
+        if let Some(held) = state.held.as_ref().filter(|h| h.has_moved) {
+            let by = self.moved(held, state, size);
+            self.draw_held(&mut over, held, by, view);
+        }
         if let Some(edges) = self.frame_on_screen(size) {
             let near = cursor.position_in(bounds);
             let near = state.edge.or(near.and_then(|at| self.edge_at(at, size)));
@@ -1131,7 +1290,8 @@ impl canvas::Program<Message> for Overlay<'_> {
         let Some(at) = cursor.position_in(bounds) else {
             return mouse::Interaction::default();
         };
-        if state.pan.is_some() || state.edge.is_some() {
+        let is_moving = state.held.as_ref().is_some_and(|h| h.has_moved);
+        if state.pan.is_some() || state.edge.is_some() || is_moving {
             mouse::Interaction::Grabbing
         } else if self.edge_at(at, bounds.size()).is_some() {
             mouse::Interaction::Grab
@@ -1153,6 +1313,27 @@ impl Overlay<'_> {
             FAINT
         }
     }
+}
+
+/// How much of the view something drawn on it takes up.
+fn mark_box(mark: &Mark) -> Option<SideBox> {
+    let Mark::Drawn(_, drawn) = mark else {
+        return None;
+    };
+    let region = drawn.region.iter().flat_map(|r| &r.loops).flatten();
+    let fills = drawn.fills.iter().flat_map(|(outline, _)| outline);
+    let lines = drawn.lines.iter().flat_map(|(points, _)| points);
+    let edges = drawn.edges.iter().flat_map(|e| &e.points);
+    let written = drawn.note.iter().map(|n| &n.note.at);
+    let written = written.chain(drawn.label.iter().map(|(at, _)| at));
+    let mut points = region.chain(fills).chain(lines).chain(edges).chain(written);
+    let first = *points.next()?;
+    Some(points.fold([first, first], |[a, b], p| {
+        [
+            Point2::new(a.x.min(p.x), a.y.min(p.y)),
+            Point2::new(b.x.max(p.x), b.y.max(p.y)),
+        ]
+    }))
 }
 
 fn draw_level(frame: &mut Frame, name: &str, at: f64, y: f32, color: iced::Color) {

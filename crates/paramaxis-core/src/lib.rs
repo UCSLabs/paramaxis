@@ -45,6 +45,7 @@ mod part;
 mod pens;
 mod phase;
 mod plane;
+mod raise;
 mod region_type;
 mod regions;
 mod roof;
