@@ -823,7 +823,7 @@ fn panels<'a>(doc: &Document) -> Element<'a, Message> {
     let summary = match none {
         true => {
             "There are no circuits yet. Select a distribution board with devices, and press \
-                 Circuit under SERVICES."
+                 Circuit under Systems."
         }
         false => "Currents are at 230 V, single phase.",
     };
