@@ -52,8 +52,10 @@ pub fn convert(text: &str) -> Result<Imported, String> {
 /// A drawing in the terms that CAD files have.
 pub fn cad_items(drawing: &Drawing) -> Vec<CadItem> {
     let items = drawing.items.iter().zip(drawing.layers());
-    let items = items.map(|(item, layer)| {
+    let items = items.filter_map(|(item, layer)| {
         let (color, shape) = match item {
+            // CAD files keep those beside them, not in them.
+            Item::Picture { .. } => return None,
             Item::Line {
                 points,
                 closed,
@@ -102,11 +104,11 @@ pub fn cad_items(drawing: &Drawing) -> Vec<CadItem> {
             }
         };
         let [r, g, b, _] = color.into_rgba8();
-        CadItem {
+        Some(CadItem {
             layer: layer.to_string(),
             color: paramaxis_core::Color { r, g, b },
             shape,
-        }
+        })
     });
     items.collect()
 }

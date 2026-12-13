@@ -78,8 +78,8 @@ impl FlatView {
     fn view_projection(&self, aspect: f32) -> Mat4 {
         let (h, w) = (self.half_height, self.half_height * aspect);
         // Far and near are swapped to match the reversed depth of the camera.
-        // The margin keeps depths above zero, which edges rely on.
-        Mat4::orthographic_rh(-w, w, -h, h, self.depth * 1.2, 0.0)
+        // The margin keeps depths above zero, which is where nothing is.
+        Mat4::orthographic_rh(-w, w, -h, h, self.depth * 1.001, 0.0)
             * Mat4::look_to_rh(self.centre, self.forward, Vec3::Z)
     }
 

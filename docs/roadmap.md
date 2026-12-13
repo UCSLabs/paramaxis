@@ -89,6 +89,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 78. Parts of families for some detail levels, and detail levels in 3D, elevations and sections (13.1, 16.5)
 79. The detail level that suits each scale (15.45)
 80. Parts of families for some sides, or for plans that cut them (16.5)
+81. Shading, shadows and materials on sheets and in PDFs (9.11, 13.1, 15.28)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -105,7 +106,10 @@ Cloud features are excluded, as in the spec (21).
   their pane. Changing which
   scales a detail level is for changes every plan that follows its scale, not only new ones. Layers of walls, and pipes as single lines, follow it in plans only.
   In elevations at an angle to a family, its parts
-  go by the nearer side. Clashes, linked projects and IFC files go by the fine level. On sheets, elevations and 3D are always drawn with hidden lines. A template
+  go by the nearer side. Clashes, linked projects and IFC files go by the fine level. Styles and shadows of
+  elevations, sections and 3D go on sheets and into PDFs as pictures of up to 200 dots to the inch, with
+  fewer for very large views, and edges as lines over them. CAD files get only the lines, as does a computer
+  with no graphics processor. On sheets the 3D view is always seen from the south east. A template
   cannot set the style of an elevation, section or 3D view. The browser cannot be sorted by
   parameters of the user's own, as views and sheets have none. Most dialogs
   make their changes at once, without Cancel. Help is a paragraph on each subject, with no pictures,
@@ -117,7 +121,7 @@ Cloud features are excluded, as in the spec (21).
   rather than materials, though glass is seen through. Materials have no patterns for drawings, and
   no physical or thermal properties. IFC files take their names and not how they look.
 - One sun lights every view, at one moment: there are no studies over a day or year, and no saved
-  sets of settings. Plans, sheets and PDFs have no shadows. Glass lets all light through. Shadows are drawn from one
+  sets of settings. Plans have no shadows. Glass lets all light through. Shadows are drawn from one
   map of the whole model, so they are coarser on large sites. Sun positions are good to about
   a degree, with no refraction, and summer time has to be typed as part of the hours from UTC.
   There is one 3D view, with one saved place to look from.

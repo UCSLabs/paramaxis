@@ -53,6 +53,7 @@ struct Shades {
     on_ground: bool,
     is_real: bool,
     has_sky: bool,
+    has_edges: bool,
 }
 
 /// How far apart the same places in every pattern are, in metres. All their
@@ -93,6 +94,8 @@ pub struct Frame {
     pub sight: Sight,
     /// On a dark background.
     pub dark: bool,
+    /// With no background at all, nor edges if those of the style are lines.
+    pub on_paper: bool,
     /// What casts shadows, if anything does.
     pub sun: Option<Sunlight>,
     /// Lines in the sky, as pairs of points.
@@ -531,6 +534,10 @@ impl Renderer {
                 // As dark as a dark plan, which is beside it.
                 (_, true) => DARK_BACKGROUND,
             };
+            let background = match frame.on_paper {
+                true => wgpu::Color::TRANSPARENT,
+                false => background,
+            };
             let see_through = frame.style == VisualStyle::Wireframe;
             if sun.is_some() && self.sun_map.drawn != Some((globals.light, frame.sight)) {
                 self.draw_sun_map(device, queue, view);
@@ -543,6 +550,7 @@ impl Renderer {
                 is_real,
                 // The sky is only there to be seen by eye.
                 has_sky: is_real && !is_flat,
+                has_edges: is_real || !frame.on_paper,
             };
             self.draw_scene(device, queue, view, background, shades);
         }
@@ -729,7 +737,7 @@ impl Renderer {
                 pass.draw(0..4, 0..1);
             }
             pass.set_pipeline(&self.edges);
-            for mesh in self.meshes.values() {
+            for mesh in self.meshes.values().filter(|_| shades.has_edges) {
                 match shades.is_real {
                     true => mesh.draw(&mut pass, &mesh.loose.0, mesh.loose.1),
                     false => mesh.draw(&mut pass, &mesh.lines, mesh.chunk.lines.len()),

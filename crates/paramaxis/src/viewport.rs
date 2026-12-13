@@ -232,6 +232,7 @@ impl shader::Primitive for Primitive {
             sun: self.sun,
             sky: self.sky.clone(),
             dark: self.dark,
+            on_paper: false,
             size: (
                 (bounds.width * scale).round() as u32,
                 (bounds.height * scale).round() as u32,

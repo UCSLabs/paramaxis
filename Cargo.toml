@@ -15,11 +15,12 @@ paramaxis-tools = { path = "crates/paramaxis-tools" }
 paramaxis-exchange = { path = "crates/paramaxis-exchange" }
 paramaxis-view = { path = "crates/paramaxis-view" }
 # Pinned: iced is pre-1.0, and wgpu must be the version iced uses so both share one GPU device.
-iced = { version = "=0.14.0", features = ["canvas", "svg"] }
+iced = { version = "=0.14.0", features = ["canvas", "image-without-codecs", "svg"] }
 wgpu = { version = "27.0", default-features = false, features = ["std", "wgsl"] }
 bytemuck = { version = "1", features = ["derive"] }
 earcut = "0.4"
 glam = "0.30"
+miniz_oxide = "0.8"
 pdf-writer = "0.15"
 pollster = "0.4"
 rfd = "0.18"

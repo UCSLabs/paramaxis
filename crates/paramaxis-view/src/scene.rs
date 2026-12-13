@@ -299,6 +299,11 @@ impl Scene {
         self.chunks.is_empty()
     }
 
+    /// Whether it has anything that a scanner measured.
+    pub fn has_clouds(&self) -> bool {
+        self.clouds().next().is_some()
+    }
+
     pub(crate) fn clouds(&self) -> impl Iterator<Item = &PlacedCloud> {
         self.chunks.values().flat_map(|c| &c.clouds)
     }

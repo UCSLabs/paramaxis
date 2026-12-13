@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 glam.workspace = true
 iced.workspace = true
+miniz_oxide.workspace = true
 paramaxis-core.workspace = true
 paramaxis-exchange.workspace = true
 paramaxis-mcp = { version = "0.1.0", path = "../paramaxis-mcp" }

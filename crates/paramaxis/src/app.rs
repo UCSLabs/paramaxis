@@ -7584,6 +7584,83 @@ mod tests {
     }
 
     #[test]
+    fn sheets_show_views_in_their_style() {
+        use crate::drawing::Item;
+        use paramaxis_core::{Placed, Point2, Sheet, Side, Upright, Viewport, VisualStyle};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let mut made = None;
+        ui.0.change("Sheet", |t| {
+            let view = |view, y| Viewport {
+                view,
+                at: Point2::new(200.0, y),
+                scale: 100,
+            };
+            made = Some(t.create_sheet(Sheet {
+                number: "A1".into(),
+                name: "Views".into(),
+                viewports: vec![
+                    view(Placed::Elevation(Facing::South), 100.0),
+                    view(Placed::Model, 300.0),
+                ],
+                ..Default::default()
+            })?);
+            Ok(())
+        });
+        let id = made.unwrap();
+        let set = |ui: &mut Ui, style, shadows| {
+            ui.0.change("Style", |t| {
+                for on in [None, Some(Side::Facing(Facing::South))] {
+                    let upright = Upright {
+                        style: Some(style),
+                        shadows,
+                        ..t.upright(on)
+                    };
+                    t.set_upright(upright)?;
+                }
+                Ok(())
+            });
+        };
+        let count = |ui: &Ui| {
+            let drawing = sheet::drawing(&ui.0.doc, &ui.0.model, &ui.0.scene, id);
+            let is_picture = |i: &&Item| matches!(i, Item::Picture { .. });
+            let pictures = drawing.items.iter().filter(is_picture).count();
+            assert_eq!(
+                crate::exchange::cad_items(&drawing).len(),
+                drawing.items.len() - pictures,
+                "CAD files take the lines"
+            );
+            (pictures, drawing.items.len() - pictures)
+        };
+        set(&mut ui, VisualStyle::HiddenLine, false);
+        let (none, hidden) = count(&ui);
+        assert_eq!(none, 0);
+        set(&mut ui, VisualStyle::Wireframe, true);
+        let (none, through) = count(&ui);
+        assert!(none == 0 && through > hidden, "{through} and {hidden}");
+
+        set(&mut ui, VisualStyle::HiddenLine, true);
+        if count(&ui).0 == 0 {
+            eprintln!("skipped: no GPU available");
+            return;
+        }
+        assert_eq!(count(&ui), (2, hidden), "for the shadows");
+        set(&mut ui, VisualStyle::Shaded, false);
+        assert_eq!(count(&ui), (2, hidden));
+        let pdf = sheet::pdf(&ui.0.doc, &ui.0.model, &ui.0.scene, &[id]);
+        let text = String::from_utf8_lossy(&pdf);
+        assert_eq!(
+            text.matches("/Subtype /Image").count(),
+            4,
+            "each with a mask"
+        );
+        assert!(text.contains("/P0 Do") && text.contains("/P1 Do"));
+        set(&mut ui, VisualStyle::Realistic, false);
+        let (two, few) = count(&ui);
+        assert!(two == 2 && few < hidden, "no edges");
+    }
+
+    #[test]
     fn scales_are_given_levels_of_detail() {
         use crate::detail_levels::Message as M;
         use paramaxis_core::{DetailLevel, DetailScales, Layer, LayerFunction, WallStructure};

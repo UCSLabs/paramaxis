@@ -1,9 +1,10 @@
-//! Writes drawings to a PDF, as lines and text rather than pictures.
+//! Writes drawings to a PDF, as lines and text, with pictures only of
+//! what those cannot show.
 
 use iced::Color;
 use paramaxis_core::Point2;
 use pdf_writer::types::{LineCapStyle, LineJoinStyle};
-use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref, Str};
+use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str};
 
 use crate::drawing::{Align, Drawing, Item, width_of};
 
@@ -80,14 +81,46 @@ pub fn write(title: &str, pages: &[((f64, f64), Drawing)]) -> Vec<u8> {
         .title(pdf_writer::TextStr(title))
         .producer(pdf_writer::TextStr(paramaxis_core::APP_NAME));
     for (((width, height), drawing), (page, contents)) in pages.iter().zip(&ids) {
+        let pictures = drawing.items.iter().filter_map(|item| match item {
+            Item::Picture { picture, .. } => Some(picture),
+            _ => None,
+        });
+        let pictures: Vec<_> = pictures.map(|p| (reference(), reference(), p)).collect();
         let mut written = pdf.page(*page);
         written
             .parent(tree)
             .media_box(Rect::new(0.0, 0.0, points(*width), points(*height)))
             .contents(*contents);
-        written.resources().fonts().pair(Name(b"F1"), font);
+        let mut resources = written.resources();
+        resources.fonts().pair(Name(b"F1"), font);
+        if !pictures.is_empty() {
+            let mut named = resources.x_objects();
+            for (i, (image, ..)) in pictures.iter().enumerate() {
+                named.pair(Name(picture_name(i).as_bytes()), *image);
+            }
+        }
+        resources.finish();
         written.finish();
         pdf.stream(*contents, &draw(drawing));
+        for (image, mask, picture) in pictures {
+            let (width, height) = (picture.size.0 as i32, picture.size.1 as i32);
+            let (pixels, _) = picture.pixels().as_chunks::<4>();
+            let colors: Vec<u8> = pixels.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+            let solid: Vec<u8> = pixels.iter().map(|p| p[3]).collect();
+            let packed = |bytes: &[u8]| miniz_oxide::deflate::compress_to_vec_zlib(bytes, 6);
+            let colors = packed(&colors);
+            let mut written = pdf.image_xobject(image, &colors);
+            written.filter(Filter::FlateDecode);
+            written.width(width).height(height).bits_per_component(8);
+            written.color_space().device_rgb();
+            written.s_mask(mask);
+            written.finish();
+            let solid = packed(&solid);
+            let mut written = pdf.image_xobject(mask, &solid);
+            written.filter(Filter::FlateDecode);
+            written.width(width).height(height).bits_per_component(8);
+            written.color_space().device_gray();
+        }
     }
     pdf.finish()
 }
@@ -103,12 +136,27 @@ fn follow(content: &mut Content, path: &[Point2]) {
     }
 }
 
+/// What a page calls the pictures on it, in order.
+fn picture_name(i: usize) -> String {
+    format!("P{i}")
+}
+
 fn draw(drawing: &Drawing) -> Vec<u8> {
+    let mut pictures = 0;
     let mut content = Content::new();
     content.set_line_cap(LineCapStyle::RoundCap);
     content.set_line_join(LineJoinStyle::RoundJoin);
     for item in &drawing.items {
         match item {
+            Item::Picture { low, high, .. } => {
+                let (x, y) = (points(low.x), points(low.y));
+                let size = [points(high.x - low.x), points(high.y - low.y)];
+                content.save_state();
+                content.transform([size[0], 0.0, 0.0, size[1], x, y]);
+                content.x_object(Name(picture_name(pictures).as_bytes()));
+                content.restore_state();
+                pictures += 1;
+            }
             Item::Line {
                 points: path,
                 closed,

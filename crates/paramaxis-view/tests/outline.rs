@@ -27,6 +27,7 @@ fn lines(walls: &[(f64, f64, f64, f64)], start: f64, depth: f32) -> Vec<[Vec2; 2
         up: Vec3::Z,
         depth,
         sight: paramaxis_core::DetailLevel::Fine.into(),
+        see_through: false,
         crop: None,
     })
 }

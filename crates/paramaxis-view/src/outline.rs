@@ -16,6 +16,8 @@ pub struct Viewpoint {
     /// How far it sees.
     pub depth: f32,
     pub sight: Sight,
+    /// Whether faces hide nothing.
+    pub see_through: bool,
     /// Left and right limits, measured from the origin.
     pub crop: Option<(f32, f32)>,
 }
@@ -224,6 +226,9 @@ impl Scene {
                     None => Some(line),
                 }
             }));
+        }
+        if from.see_through {
+            faces.clear();
         }
         let grid = Grid::new(faces);
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());

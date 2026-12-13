@@ -111,6 +111,7 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
             selected: Arc::new(selected.iter().copied().collect()),
             style,
             dark: false,
+            on_paper: false,
             sun: None,
             sky: Arc::default(),
             sight: DetailLevel::Fine.into(),
@@ -212,6 +213,7 @@ fn the_sun_casts_shadows_on_walls_and_the_ground() {
             selected: Arc::default(),
             style,
             dark: false,
+            on_paper: false,
             sun,
             sky: Arc::new(vec![[0.0; 3]; 2]),
             sight: DetailLevel::Fine.into(),
@@ -473,6 +475,7 @@ fn parts_are_seen_only_at_their_levels_of_detail() {
             up: glam::Vec3::Z,
             depth: 10.0,
             sight: detail.into(),
+            see_through: false,
             crop: None,
         });
         let heights = lines.iter().flatten().map(|p| p.y);
@@ -502,6 +505,7 @@ fn parts_are_seen_only_at_their_levels_of_detail() {
             style: VisualStyle::Shaded,
             sight,
             dark: false,
+            on_paper: false,
             sun: None,
             sky: Arc::default(),
             size: SIZE,
@@ -516,4 +520,60 @@ fn parts_are_seen_only_at_their_levels_of_detail() {
         drawn[0] > drawn[2] && drawn[2] > drawn[1] && drawn[1] > 100,
         "{drawn:?}"
     );
+}
+
+#[test]
+fn pictures_for_paper_have_no_background() {
+    let (doc, _) = model();
+    let scene = Arc::new(Scene::new(&BuildingModel::new(&doc)));
+    let shot = |style, sun, size| paramaxis_view::Shot {
+        scene: scene.clone(),
+        view: FlatView {
+            // Twice as high as the wall, whose foot is in the middle.
+            centre: scene.locate(Point2::new(500_003_000.0, 179_999_000.0), 0.0),
+            forward: glam::Vec3::Y,
+            half_height: 3.0,
+            depth: 20.0,
+        },
+        style,
+        sight: DetailLevel::Fine.into(),
+        sun,
+        dark: false,
+        size,
+    };
+    let sun = Sunlight {
+        direction: glam::Vec3::new(0.0, 0.7, 0.7).normalize(),
+        ground: None,
+    };
+    // Not a multiple of what rows are padded to.
+    let Some(pixels) = shot(VisualStyle::Shaded, None, (101, 101)).take() else {
+        eprintln!("skipped: no GPU available");
+        return;
+    };
+    assert_eq!(pixels.len(), 101 * 101 * 4);
+    let at = |pixels: &[u8], x: usize, y: usize| {
+        let i = (y * 101 + x) * 4;
+        [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+    };
+    assert_eq!(at(&pixels, 50, 80), [0; 4], "nothing under the wall");
+    let wall = at(&pixels, 50, 25);
+    assert!(wall[3] == 255 && wall[0] > 120, "{wall:?}");
+    // Its edges are left to be drawn as lines.
+    assert!(
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[3] == 0 || p[0] > 100)
+    );
+    // White is in shade with the sun behind it.
+    let flat = |sun| {
+        shot(VisualStyle::HiddenLine, sun, (101, 101))
+            .take()
+            .unwrap()
+    };
+    assert_eq!(at(&flat(None), 50, 25), [255; 4]);
+    let shaded = at(&flat(Some(sun)), 50, 25);
+    assert!(shaded[3] == 255 && shaded[0] < 220, "{shaded:?}");
+    assert!(shot(VisualStyle::Shaded, None, (0, 9)).take().is_none());
 }

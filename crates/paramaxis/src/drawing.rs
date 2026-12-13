@@ -1,14 +1,16 @@
-//! Drawings as lines, fills and text, in millimetres on paper. The same ones
+//! Drawings as lines, fills, text and pictures, in millimetres on paper. The same ones
 //! go on the screen and into PDFs.
+
+use std::sync::Arc;
 
 use glam::Vec3;
 use iced::Color;
 use paramaxis_core::{
-    BuildingModel, Category, DetailLevel, Document, ElementId, Facing, Line2, Placed, Point2,
-    ScheduleRow, Sheet, Side, Sight, Viewport,
+    BuildingModel, Category, Document, ElementId, Facing, Line2, Placed, Point2, ScheduleRow,
+    Sheet, Side, Sight, Viewport, VisualStyle,
 };
 use paramaxis_tools::{Plane, cut_faces, depths, extent};
-use paramaxis_view::{Scene, Viewpoint};
+use paramaxis_view::{FlatView, Scene, Shot, Viewpoint};
 
 use crate::plan::{CUT_FILL, FAINT, INK, Plan};
 use crate::schedule;
@@ -27,8 +29,41 @@ pub enum Align {
     Right,
 }
 
+/// Pixels from the top left, with how solid each is.
+pub struct Picture {
+    pub size: (u32, u32),
+    /// Which the screen keeps it by.
+    pub handle: iced::widget::image::Handle,
+    /// The same for a dark screen, if white would be wrong there.
+    pub dark: Option<iced::widget::image::Handle>,
+}
+
+impl Picture {
+    /// Red, green, blue and solidity of each.
+    pub fn pixels(&self) -> &[u8] {
+        match &self.handle {
+            iced::widget::image::Handle::Rgba { pixels, .. } => pixels,
+            _ => &[],
+        }
+    }
+}
+
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Picture({:?})", self.size)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Item {
+    /// Under everything else, between two corners.
+    Picture {
+        low: Point2,
+        high: Point2,
+        /// Corners of what is in it, which can have nothing round it but shadows.
+        within: [Point2; 2],
+        picture: Arc<Picture>,
+    },
     Line {
         points: Vec<Point2>,
         closed: bool,
@@ -150,6 +185,7 @@ impl Drawing {
         };
         for item in &self.items {
             match item {
+                Item::Picture { within, .. } => within.iter().copied().for_each(&mut take),
                 Item::Line { points, .. } => points.iter().copied().for_each(&mut take),
                 Item::Fill { loops, .. } => loops.iter().flatten().copied().for_each(&mut take),
                 Item::Text {
@@ -186,6 +222,8 @@ impl Drawing {
         for (item, layer) in self.items.into_iter().zip(self.layers) {
             kept.layer = layer;
             match item {
+                // Plans have none.
+                Item::Picture { .. } => kept.push(item),
                 Item::Line {
                     mut points,
                     closed,
@@ -238,6 +276,9 @@ impl Drawing {
         let shifted = |q: &mut Point2| *q = p(q.x + x, q.y + y);
         for item in &mut self.items {
             match item {
+                Item::Picture {
+                    low, high, within, ..
+                } => [low, high].into_iter().chain(within).for_each(shifted),
                 Item::Line { points, .. } => points.iter_mut().for_each(shifted),
                 Item::Fill { loops, .. } => loops.iter_mut().flatten().for_each(shifted),
                 Item::Text { at, .. } => shifted(at),
@@ -331,7 +372,7 @@ pub fn width_of(text: &str, height: f64) -> f64 {
 pub fn of(
     doc: &Document,
     model: &BuildingModel,
-    scene: &Scene,
+    scene: &Arc<Scene>,
     sheet: &Sheet,
     viewport: &Viewport,
 ) -> Drawing {
@@ -345,7 +386,7 @@ pub fn of(
     let upright = side.map(|s| doc.upright(s)).unwrap_or_default();
     let without = (upright.hides() || doc.has_parts()).then(|| {
         let (model, gone) = model.hiding(doc, &upright.hidden, &upright.elements);
-        let scene = scene.updated(&model, &gone);
+        let scene = Arc::new(scene.updated(&model, &gone));
         (model, scene)
     });
     let (model, scene) = without.as_ref().map_or((model, scene), |(m, s)| (m, s));
@@ -360,7 +401,7 @@ pub fn of(
         Placed::Elevation(facing) => elevation(doc, model, scene, scale, Source::Facing(facing)),
         Placed::Section(id) => elevation(doc, model, scene, scale, Source::Section(id)),
         Placed::Schedule(id) => table(doc, model, id),
-        Placed::Model => isometric(scene, scale, doc.upright(None).detail_level()),
+        Placed::Model => isometric(doc, scene, scale),
         Placed::Keynotes => keynotes(doc, sheet),
     }
 }
@@ -390,7 +431,7 @@ enum Source {
 fn elevation(
     doc: &Document,
     model: &BuildingModel,
-    scene: &Scene,
+    scene: &Arc<Scene>,
     scale: f64,
     source: Source,
 ) -> Drawing {
@@ -398,7 +439,7 @@ fn elevation(
         Source::Facing(facing) => Side::Facing(facing),
         Source::Section(id) => Side::Section(id),
     };
-    let detail = doc.upright(Some(side)).detail_level();
+    let upright = doc.upright(Some(side));
     let mut drawing = Drawing::default();
     let (plane, range, crop) = match source {
         Source::Facing(facing) => {
@@ -423,15 +464,53 @@ fn elevation(
     let paper = |x: f64, z: f64| p(x / scale, z / scale);
 
     let (fx, fy) = plane.forward();
-    let sight = Sight::along(detail, (fx, fy));
-    let lines = scene.outline(&Viewpoint {
+    let sight = Sight::along(upright.detail_level(), (fx, fy));
+    let style = upright.visual_style();
+    let forward = Vec3::new(fx as f32, fy as f32, 0.0);
+    let depth = (range.1 / 1000.0) as f32;
+    let middle = plane.point((left + right) / 2.0, range.0);
+    let size = (right - left, top - bottom);
+    let picture = picture(
+        &Shot {
+            view: FlatView {
+                centre: scene.locate(middle, (bottom + top) / 2.0),
+                forward,
+                half_height: (size.1 / 2000.0) as f32,
+                depth,
+            },
+            scene: scene.clone(),
+            style,
+            sight,
+            sun: crate::sun::light_of(doc, &upright, None),
+            dark: false,
+            size: (0, 0),
+        },
+        (size.0 / scale, size.1 / scale),
+    );
+    let has_picture = picture.is_some();
+    if let Some(picture) = picture {
+        drawing.layer = "Pictures";
+        drawing.push(Item::Picture {
+            low: paper(left, bottom),
+            high: paper(right, top),
+            within: [paper(left, bottom), paper(right, top)],
+            picture,
+        });
+    }
+    let viewpoint = Viewpoint {
         origin: scene.locate(plane.point(0.0, range.0), 0.0),
-        forward: Vec3::new(fx as f32, fy as f32, 0.0),
+        forward,
         up: Vec3::Z,
-        depth: (range.1 / 1000.0) as f32,
+        depth,
         sight,
+        see_through: style == VisualStyle::Wireframe,
         crop: crop.map(|length| (0.0, (length / 1000.0) as f32)),
-    });
+    };
+    // Realistic pictures go without.
+    let lines = match style == VisualStyle::Realistic && has_picture {
+        true => vec![],
+        false => scene.outline(&viewpoint),
+    };
     drawing.layer = "Outlines";
     for [a, b] in lines {
         let ends = [a, b].map(|q| paper(f64::from(q.x) * 1000.0, f64::from(q.y) * 1000.0));
@@ -511,24 +590,109 @@ fn keynotes(doc: &Document, sheet: &Sheet) -> Drawing {
     drawing
 }
 
+/// Dots for each millimetre, which is 200 to the inch, and the most in all.
+const DOTS: f64 = 200.0 / 25.4;
+const MOST_DOTS: f64 = 8.0e6;
+
+/// What is more than lines in a view, as so many millimetres on paper. `None`
+/// if it is only lines, or there is nothing to draw it with.
+fn picture(shot: &Shot, (width, height): (f64, f64)) -> Option<Arc<Picture>> {
+    let is_lines = match shot.style {
+        VisualStyle::Wireframe => true,
+        style => !style.is_colored() && shot.sun.is_none(),
+    };
+    if is_lines && !shot.scene.has_clouds() || !(width * height).is_finite() {
+        return None;
+    }
+    let dots = DOTS.min((MOST_DOTS / (width * height).max(1e-6)).sqrt());
+    let dots = dots.min(8000.0 / width.max(height).max(1e-6));
+    let size = [width, height].map(|v| (v * dots).round().max(1.0) as u32);
+    let size = (size[0], size[1]);
+    let shot = Shot {
+        size,
+        ..shot.clone()
+    };
+    let take = |shot: &Shot| {
+        let pixels = shot.take()?;
+        Some(iced::widget::image::Handle::from_rgba(
+            size.0, size.1, pixels,
+        ))
+    };
+    let handle = take(&shot)?;
+    let is_white = !shot.style.is_colored();
+    let dark = is_white.then(|| take(&Shot { dark: true, ..shot }));
+    let dark = dark.flatten();
+    Some(Arc::new(Picture { size, handle, dark }))
+}
+
 /// The whole model from the south east and above.
-fn isometric(scene: &Scene, scale: f64, detail: DetailLevel) -> Drawing {
+fn isometric(doc: &Document, scene: &Arc<Scene>, scale: f64) -> Drawing {
     let mut drawing = Drawing::on("Outlines");
+    let upright = doc.upright(None);
+    let (style, sight) = (upright.visual_style(), Sight::from(upright.detail_level()));
+    let sun = crate::sun::light_of(doc, &upright, Some(scene));
     let forward = Vec3::new(-1.0, 1.0, -1.0).normalize();
     let reach = scene.radius() * 2.0 + 1.0;
-    let lines = scene.outline(&Viewpoint {
+    let viewpoint = Viewpoint {
         origin: scene.centre() - forward * reach,
         forward,
         up: forward.cross(Vec3::Z).cross(forward).normalize(),
         depth: reach * 3.0,
-        sight: detail.into(),
+        sight,
+        see_through: style == VisualStyle::Wireframe,
         crop: None,
-    });
-    for line in lines {
-        let ends = line.map(|q| {
-            let paper = |v: f32| f64::from(v) * 1000.0 / scale;
-            p(paper(q.x), paper(q.y))
+    };
+    let paper = |x: f32, y: f32| {
+        let on_paper = |v: f32| f64::from(v) * 1000.0 / scale;
+        p(on_paper(x), on_paper(y))
+    };
+    // All that there is, with room for the shadows beside it.
+    let around = match sun.as_ref().and_then(|s| s.ground) {
+        Some(_) => scene.radius() * 1.6,
+        None => scene.radius(),
+    }
+    .max(0.1);
+    let side = f64::from(around) * 2000.0 / scale;
+    let picture = picture(
+        &Shot {
+            scene: scene.clone(),
+            view: FlatView {
+                centre: viewpoint.origin,
+                forward,
+                half_height: around,
+                depth: viewpoint.depth,
+            },
+            style,
+            sight,
+            sun,
+            dark: false,
+            size: (0, 0),
+        },
+        (side, side),
+    );
+    let mut lines = scene.outline(&viewpoint);
+    let ends = || lines.iter().flatten();
+    let mut low = ends().fold(glam::Vec2::INFINITY, |a, q| a.min(*q));
+    let mut high = ends().fold(glam::Vec2::NEG_INFINITY, |a, q| a.max(*q));
+    if lines.is_empty() {
+        // A scan has no edges.
+        (low, high) = (glam::Vec2::splat(-around), glam::Vec2::splat(around));
+    }
+    if picture.is_some() && style == VisualStyle::Realistic {
+        lines.clear();
+    }
+    if let Some(picture) = picture {
+        drawing.layer = "Pictures";
+        drawing.push(Item::Picture {
+            low: paper(-around, -around),
+            high: paper(around, around),
+            within: [paper(low.x, low.y), paper(high.x, high.y)],
+            picture,
         });
+        drawing.layer = "Outlines";
+    }
+    for line in lines {
+        let ends = line.map(|q| paper(q.x, q.y));
         drawing.line(ends.to_vec(), THIN, INK);
     }
     drawing

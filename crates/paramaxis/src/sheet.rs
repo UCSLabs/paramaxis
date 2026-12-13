@@ -1,8 +1,10 @@
 //! A sheet on screen, its settings in the Properties palette, and its PDF.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use iced::widget::canvas::{self, Frame, Path, Text};
 use iced::widget::{
@@ -52,6 +54,9 @@ pub struct SheetView {
     pub selected: Option<usize>,
     view: Option<Transform>,
     cache: canvas::Cache,
+    /// A view being dragged, and how far in pixels. The paper is drawn apart
+    /// from what takes the input, and shows its picture there meanwhile.
+    lifted: Cell<Option<(usize, iced::Vector)>>,
 }
 
 impl SheetView {
@@ -66,10 +71,11 @@ impl SheetView {
             selected: None,
             view: None,
             cache: canvas::Cache::new(),
+            lifted: Cell::new(None),
         }
     }
 
-    pub fn refresh(&mut self, doc: &Document, model: &BuildingModel, scene: &Scene) {
+    pub fn refresh(&mut self, doc: &Document, model: &BuildingModel, scene: &Arc<Scene>) {
         let Ok(sheet) = doc.sheet(self.id) else {
             return;
         };
@@ -138,10 +144,14 @@ impl SheetView {
 
     /// `catching` if something is being dragged that could go on it.
     pub fn view(&self, catching: bool) -> Element<'_, Message> {
-        canvas::Canvas::new(Paper(self, catching))
-            .width(Fill)
-            .height(Fill)
-            .into()
+        // What is in one canvas has its pictures over its lines.
+        iced::widget::stack![
+            canvas::Canvas::new(Under(self)).width(Fill).height(Fill),
+            canvas::Canvas::new(Paper(self, catching))
+                .width(Fill)
+                .height(Fill),
+        ]
+        .into()
     }
 }
 
@@ -360,6 +370,8 @@ fn draw(frame: &mut Frame, drawing: &Drawing, view: Transform, (dx, dy): (f64, f
     };
     for item in &drawing.items {
         match item {
+            // On the paper, under all of this.
+            Item::Picture { .. } => {}
             Item::Line {
                 points,
                 closed,
@@ -430,6 +442,55 @@ fn draw(frame: &mut Frame, drawing: &Drawing, view: Transform, (dx, dy): (f64, f
     }
 }
 
+/// The paper itself and the pictures on it.
+struct Under<'a>(&'a SheetView);
+
+impl canvas::Program<Message> for Under<'_> {
+    type State = ();
+
+    fn draw(
+        &self,
+        _: &(),
+        renderer: &Renderer,
+        theme: &Theme,
+        bounds: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let (sheet, size) = (self.0, bounds.size());
+        let view = sheet.transform(size);
+        let mut frame = Frame::new(renderer, size);
+        let behind = theme.extended_palette().background.weak.color;
+        frame.fill_rectangle(Point::ORIGIN, size, behind);
+        let (w, h) = sheet.size;
+        let corner = view.to_screen(p(0.0, h), size);
+        let paper = Size::new((w / view.scale()) as f32, (h / view.scale()) as f32);
+        frame.fill_rectangle(corner, paper, tone(SHEET));
+        for (i, (viewport, part)) in sheet.parts.iter().enumerate() {
+            let lifted = sheet.lifted.get().filter(|(held, _)| *held == i);
+            let by = lifted.map_or(iced::Vector::ZERO, |(_, by)| by);
+            for item in &part.items {
+                let Item::Picture {
+                    low, high, picture, ..
+                } = item
+                else {
+                    continue;
+                };
+                let screen = |q: Point2| {
+                    let on = p(q.x + viewport.at.x, q.y + viewport.at.y);
+                    view.to_screen(on, size) + by
+                };
+                let corner = screen(p(low.x, high.y));
+                let other = screen(p(high.x, low.y));
+                let within =
+                    Rectangle::new(corner, Size::new(other.x - corner.x, other.y - corner.y));
+                let dark = picture.dark.as_ref().filter(|_| crate::plan::is_dark());
+                frame.draw_image(within, dark.unwrap_or(&picture.handle));
+            }
+        }
+        vec![frame.into_geometry()]
+    }
+}
+
 struct Paper<'a>(&'a SheetView, bool);
 
 #[derive(Default)]
@@ -493,6 +554,7 @@ impl canvas::Program<Message> for Paper<'_> {
                     return publish(Message::Dropped(view.to_model(at, size)));
                 }
                 let (i, from, to, moved) = state.drag.take()?;
+                self.0.lifted.set(None);
                 let by = to - from;
                 let (x, y) = (f64::from(by.x), f64::from(-by.y));
                 moved
@@ -505,9 +567,10 @@ impl canvas::Program<Message> for Paper<'_> {
                     *last = position;
                     return publish(Message::ViewChanged(view.panned(moved)));
                 }
-                let (_, from, to, moved) = state.drag.as_mut()?;
+                let (i, from, to, moved) = state.drag.as_mut()?;
                 *to = cursor.position_from(bounds.position())?;
                 *moved |= from.distance(*to) > THRESHOLD;
+                self.0.lifted.set(moved.then_some((*i, *to - *from)));
                 Some(canvas::Action::request_redraw())
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
@@ -522,7 +585,7 @@ impl canvas::Program<Message> for Paper<'_> {
         &self,
         state: &State,
         renderer: &Renderer,
-        theme: &Theme,
+        _theme: &Theme,
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
@@ -531,15 +594,6 @@ impl canvas::Program<Message> for Paper<'_> {
         let sheet = self.0;
         let dragging = state.drag.filter(|(.., moved)| *moved).map(|(i, ..)| i);
         let paint = |frame: &mut Frame| {
-            frame.fill_rectangle(
-                Point::ORIGIN,
-                size,
-                theme.extended_palette().background.weak.color,
-            );
-            let (w, h) = sheet.size;
-            let corner = view.to_screen(p(0.0, h), size);
-            let paper = Size::new((w / view.scale()) as f32, (h / view.scale()) as f32);
-            frame.fill_rectangle(corner, paper, tone(SHEET));
             draw(frame, &sheet.frame, view, (0.0, 0.0));
             for (i, (viewport, part)) in sheet.parts.iter().enumerate() {
                 if dragging != Some(i) {
@@ -844,14 +898,24 @@ pub fn palette<'a>(
 // ---- Output ----
 
 /// A whole sheet as one drawing.
-pub fn drawing(doc: &Document, model: &BuildingModel, scene: &Scene, id: ElementId) -> Drawing {
+pub fn drawing(
+    doc: &Document,
+    model: &BuildingModel,
+    scene: &Arc<Scene>,
+    id: ElementId,
+) -> Drawing {
     let mut view = SheetView::new(id);
     view.refresh(doc, model, scene);
     view.whole()
 }
 
 /// Some sheets as a PDF, a page each.
-pub fn pdf(doc: &Document, model: &BuildingModel, scene: &Scene, ids: &[ElementId]) -> Vec<u8> {
+pub fn pdf(
+    doc: &Document,
+    model: &BuildingModel,
+    scene: &Arc<Scene>,
+    ids: &[ElementId],
+) -> Vec<u8> {
     let pages: Vec<_> = ids
         .iter()
         .map(|id| {
