@@ -41,6 +41,18 @@ struct Fragment {
     @location(0) normal: vec3<f32>,
     @location(1) world: vec3<f32>,
     @location(2) @interpolate(flat) material: u32,
+    // What a view says about it: 1 if it is faded, 2 more if it is a line that
+    // belongs to nothing with faces.
+    @location(3) @interpolate(flat) paint: u32,
+}
+
+// Part way to the background, if a view fades it.
+fn faded(colour: vec4<f32>, in: Fragment) -> vec4<f32> {
+    if (in.paint & 1u) == 0u {
+        return colour;
+    }
+    let paper = select(vec3(0.96), vec3(0.130, 0.138, 0.155), is_dark());
+    return vec4(mix(colour.rgb, paper, 0.65), colour.a);
 }
 
 fn is_flat() -> bool {
@@ -152,7 +164,8 @@ fn project(in: Vertex) -> Fragment {
     }
     out.normal = in.normal;
     out.world = in.position;
-    out.material = in.material;
+    out.material = in.material & 0x9fffffffu;
+    out.paint = ((in.material >> 30u) & 1u) | ((in.material >> 28u) & 2u);
     return out;
 }
 
@@ -206,6 +219,14 @@ fn colour_of(material: u32) -> vec3<f32> {
 
 @fragment
 fn face(in: Fragment) -> @location(0) vec4<f32> {
+    let colour = plain_face(in);
+    if globals.only_shadows > 0.0 {
+        return colour;
+    }
+    return faded(colour, in);
+}
+
+fn plain_face(in: Fragment) -> vec4<f32> {
     let at = flattened(in);
     // How much of the pattern one pixel covers.
     let blur = max(fwidth(at), vec2(0.0002));
@@ -488,10 +509,19 @@ fn sky(in: Fragment) -> @location(0) vec4<f32> {
 
 @fragment
 fn edge(in: Fragment) -> @location(0) vec4<f32> {
+    var ink = vec3(0.23, 0.25, 0.28);
     if is_flat() && is_dark() {
-        return vec4(0.74, 0.77, 0.82, 1.0);
+        ink = vec3(0.74, 0.77, 0.82);
     }
-    return vec4(0.23, 0.25, 0.28, 1.0);
+    // Where faces have the colour, edges of the same would be lost on them.
+    let has_colour = (in.material & 0x80000000u) != 0u;
+    if has_colour && (is_flat() || (in.paint & 2u) != 0u) {
+        ink = colour_of(in.material);
+        if is_dark() {
+            ink = mix(ink, vec3(1.0), 0.35);
+        }
+    }
+    return faded(vec4(ink, 1.0), in);
 }
 
 // Points of a scan, each a small square that stays the same size on the screen.

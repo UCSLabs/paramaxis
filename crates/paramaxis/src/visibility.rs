@@ -7,7 +7,8 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill};
 use paramaxis_core::{
-    Category, Color, Document, ElementId, FilterUse, Graphics, Schedule, ViewFilter, ViewSettings,
+    Category, Color, Document, ElementId, FilterUse, Graphics, Result, Schedule, Side, Transaction,
+    Upright, ViewFilter, ViewSettings,
 };
 
 use crate::dialog::{self, action};
@@ -97,11 +98,53 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color { r, g, b }
 }
 
+/// Whose settings the dialog changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// A plan, or the template that a view of any kind follows.
+    Named(ElementId),
+    /// An elevation, section or 3D view.
+    Upright(Option<Side>),
+}
+
+impl Target {
+    pub fn settings(self, doc: &Document) -> Option<ViewSettings> {
+        match self {
+            Self::Named(id) => match doc.template(id) {
+                Ok(template) => Some(template.settings.clone()),
+                Err(_) => doc.view_settings(id).ok().map(|s| s.into_owned()),
+            },
+            Self::Upright(side) => Some(doc.upright(side).settings()),
+        }
+    }
+
+    pub fn set(self, t: &mut Transaction<'_>, settings: ViewSettings) -> Result<()> {
+        match self {
+            Self::Named(id) => t.set_view_settings(id, settings),
+            Self::Upright(side) => {
+                let upright = Upright {
+                    hidden: settings.hidden,
+                    graphics: settings.graphics,
+                    filters: settings.filters,
+                    ..t.upright(side)
+                };
+                t.set_upright(upright)
+            }
+        }
+    }
+
+    fn is_upright(self, doc: &Document) -> bool {
+        match self {
+            Self::Named(id) => doc.template(id).is_ok_and(|t| t.upright),
+            Self::Upright(_) => true,
+        }
+    }
+}
+
 /// The dialog while it is open.
 #[derive(Debug, Clone)]
 pub struct Visibility {
-    /// A view, or the template it follows.
-    pub target: ElementId,
+    pub target: Target,
     /// The filter whose rules are being edited.
     pub filter: Option<ElementId>,
     pub texts: schedule_options::Texts,
@@ -220,7 +263,7 @@ fn graphics<'a>(
 }
 
 impl Visibility {
-    pub fn new(target: ElementId) -> Self {
+    pub fn new(target: Target) -> Self {
         Self {
             target,
             filter: None,
@@ -237,22 +280,25 @@ impl Visibility {
     }
 
     fn settings_page<'a>(&'a self, doc: &'a Document) -> Element<'a, Message> {
-        let (title, settings) = match doc.template(self.target) {
-            Ok(template) => (
-                format!("Visibility in every view that follows {:?}", template.name),
-                template.settings.clone(),
-            ),
-            Err(_) => (
-                format!(
-                    "Visibility in {}",
-                    doc.name(self.target).unwrap_or_default()
-                ),
-                doc.view_settings(self.target)
-                    .map(|s| s.into_owned())
-                    .unwrap_or_default(),
-            ),
+        let settings = self.target.settings(doc).unwrap_or_default();
+        let title = match self.target {
+            Target::Named(id) => match doc.template(id) {
+                Ok(template) => {
+                    format!("Visibility in every view that follows {:?}", template.name)
+                }
+                Err(_) => format!("Visibility in {}", doc.name(id).unwrap_or_default()),
+            },
+            Target::Upright(side) => {
+                format!("Visibility in {}", crate::review::side_name(doc, side))
+            }
         };
-        let categories = CATEGORIES.map(|category| {
+        let mut categories = CATEGORIES.to_vec();
+        if self.target.is_upright(doc) {
+            // Only what there is to see in them.
+            let all = crate::review::upright_categories(doc, &settings.hidden);
+            categories.retain(|c| all.contains(c));
+        }
+        let categories = categories.into_iter().map(|category| {
             let current = settings.graphics.get(&category).copied();
             let show = checkbox(!settings.hidden.contains(&category))
                 .label(category.name())

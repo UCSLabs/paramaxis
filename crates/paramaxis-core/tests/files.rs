@@ -209,6 +209,14 @@ fn everything() -> (Project, ElementId) {
             t.set_hidden_on(None, [Category::Roofs, Category::Ceilings].into())?;
             t.set_upright(Upright {
                 elements: [wall].into(),
+                graphics: [(
+                    Category::Floors,
+                    Graphics {
+                        color: Some(Color { r: 9, g: 8, b: 7 }),
+                        halftone: false,
+                    },
+                )]
+                .into(),
                 style: Some(VisualStyle::Wireframe),
                 detail: Some(DetailLevel::Medium),
                 shadows: true,
@@ -1151,12 +1159,19 @@ fn files_saved_by_format_63_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_64_still_open() {
+    let doc = Document::from_file(include_str!("data/format-64.paramaxis")).unwrap();
+    assert!(doc.upright(None).graphics.is_empty() && doc.upright(None).filters.is_empty());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_64_still_open() {
-    assert_eq!(FORMAT_VERSION, 64);
-    let text = include_str!("data/format-64.paramaxis");
+fn files_saved_by_format_65_still_open() {
+    assert_eq!(FORMAT_VERSION, 65);
+    let text = include_str!("data/format-65.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

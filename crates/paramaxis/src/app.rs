@@ -2630,18 +2630,11 @@ impl App {
                 self.set_selection(left.collect());
             }
             Command::Visibility => {
-                let plan = self.active_plan();
-                if plan.is_none() {
+                let Some(view) = self.active_view() else {
                     self.open_review(review::Page::Shown);
-                }
-                if let Some(view) = plan {
-                    // Where it says what is shown.
-                    let template = self.doc.template_of(view);
-                    let template =
-                        template.filter(|t| self.doc.governs(Some(*t), Setting::Visibility));
-                    let target = template.unwrap_or(view);
-                    self.visibility = Some(Visibility::new(target));
-                }
+                    return;
+                };
+                self.open_visibility(view);
             }
             Command::HideSelection(hidden) => self.hide_selection(hidden),
             Command::HideCategory => self.hide_categories(),
@@ -2950,11 +2943,7 @@ impl App {
             return;
         };
         let target = dialog.target;
-        let settings = match self.doc.template(target) {
-            Ok(template) => Ok(template.settings.clone()),
-            Err(_) => self.doc.view_settings(target).map(|s| s.into_owned()),
-        };
-        let Ok(mut settings) = settings else {
+        let Some(mut settings) = target.settings(&self.doc) else {
             self.visibility = None;
             return;
         };
@@ -2996,7 +2985,7 @@ impl App {
                         visible: true,
                         graphics: Graphics::default(),
                     });
-                    t.set_view_settings(target, settings)
+                    target.set(t, settings)
                 });
                 if let Some(dialog) = &mut self.visibility {
                     dialog.filter = made;
@@ -3004,7 +2993,7 @@ impl App {
             }
             change => {
                 visibility::apply(&mut settings, &change);
-                self.change("Visibility", |t| t.set_view_settings(target, settings));
+                self.change("Visibility", |t| target.set(t, settings));
             }
         }
     }
@@ -5805,7 +5794,7 @@ impl App {
             }
             Panel::Elevation(_) | Panel::View | Panel::Saved(_) => {
                 let solid = view_of(panel);
-                let shown = Message::Run(Command::Review(review::Page::Shown));
+                let shown = Message::InView(panel, Command::Visibility);
                 let upright = self.doc.upright(self.side_of(panel)?);
                 let locked = |setting| self.doc.governs(upright.template, setting);
                 bar = bar
@@ -5819,7 +5808,7 @@ impl App {
                         upright.visual_style(),
                         locked(Setting::Style),
                     ))
-                    .push(press(i::EYE, "What views show", shown, false));
+                    .push(press(i::EYE, "Visibility", shown, false));
                 let run = |command| Message::InView(panel, command);
                 bar = bar.push(press(
                     i::SHADOWS,
@@ -10731,6 +10720,78 @@ mod tests {
         assert!((loaded.spacing - 50.8).abs() < 1e-9);
         ui.0.change("Delete", |t| t.delete(id));
         assert_eq!((hatch(&ui), lines(&ui)), (Hatch::None, 0));
+    }
+
+    #[test]
+    fn elevations_and_3d_views_have_colours_and_filters() {
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let all = ui.0.view.scene.len();
+        let red = Graphics {
+            color: Some(paramaxis_core::Color { r: 200, g: 0, b: 0 }),
+            halftone: false,
+        };
+        ui.0.last_view = Some(Panel::View);
+        ui.type_keys("vg");
+        ui.centre_of("Visibility in 3D view");
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Visibility(m)));
+        send(&mut ui, visibility::Message::Draw(Category::Walls, red));
+        let upright = ui.0.doc.upright(None);
+        assert_eq!(upright.graphics[&Category::Walls], red, "{}", ui.0.status());
+        assert_eq!(upright.style, None, "nothing else is settled");
+        let new = visibility::FilterChoice::New(Category::Walls);
+        send(&mut ui, visibility::Message::AddFilter(new));
+        send(&mut ui, visibility::Message::Back);
+        assert_eq!(ui.0.view.scene.len(), all);
+        send(&mut ui, visibility::Message::ShowFilter(0, false));
+        assert!(ui.0.view.scene.len() < all, "{}", ui.0.status());
+        send(&mut ui, visibility::Message::RemoveFilter(0));
+        assert_eq!(ui.0.view.scene.len(), all);
+        send(&mut ui, visibility::Message::Close);
+        // Plans are as they were.
+        let plan = ui.0.active_plan().unwrap();
+        assert!(ui.0.doc.view_settings(plan).unwrap().graphics.is_empty());
+
+        // Doors go by themselves, though they are with their walls.
+        let host = *ui.0.model.walls().keys().next().unwrap();
+        ui.0.change("Window", |t| {
+            t.place_opening(&paramaxis_core::OpeningPlacement {
+                type_id: t.types_in(Category::Windows)[0],
+                host,
+                level: t.levels()[0],
+                along: 1500.0,
+                sill: 900.0,
+                opens_out: false,
+                hinge_far: false,
+            })
+        });
+        let upright = paramaxis_core::Upright {
+            graphics: [(Category::Doors, red), (Category::Windows, red)].into(),
+            ..Default::default()
+        };
+        let painted = ui.0.doc.painted(&upright, &ui.0.model).paints;
+        let openings = ui.0.model.walls().values().flat_map(|w| w.openings());
+        let openings: BTreeSet<_> = openings.map(|o| o.id).collect();
+        assert_eq!(openings.len(), 1, "{}", ui.0.status());
+        assert_eq!(painted.into_keys().collect::<BTreeSet<_>>(), openings);
+
+        // On paper, its lines are in that colour if it has only lines.
+        let sheet = paramaxis_core::Sheet::default();
+        let south = paramaxis_core::Facing::South;
+        ui.0.last_view = Some(Panel::Elevation(Source::Facing(south)));
+        ui.0.dock.open(Panel::Elevation(Source::Facing(south)));
+        ui.0.sync_views();
+        ui.type_keys("vg");
+        send(&mut ui, visibility::Message::Draw(Category::Walls, red));
+        let viewport = paramaxis_core::Viewport {
+            view: paramaxis_core::Placed::Elevation(south),
+            at: paramaxis_core::Point2::new(0.0, 0.0),
+            scale: 100,
+        };
+        let ink = iced::Color::from_rgb8(200, 0, 0);
+        let drawing = crate::drawing::of(&ui.0.doc, &ui.0.model, &ui.0.scene, &sheet, &viewport);
+        assert!(format!("{drawing:?}").contains(&format!("{ink:?}")));
     }
 
     #[test]

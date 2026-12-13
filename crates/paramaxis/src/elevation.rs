@@ -1,13 +1,13 @@
 //! Elevation and section views: the model drawn flat by the GPU, with cut
 //! faces, levels and grids drawn over it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
 use iced::widget::canvas::{self, Frame, Path};
 use iced::widget::{shader, stack};
-use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
+use iced::{Color, Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 use paramaxis_core::{
     BuildingModel, Category, DetailLevel, Document, Drawn, ElementId, Line2, Point2, Side, Sight,
     Surface, VisualStyle,
@@ -92,6 +92,8 @@ pub struct Elevation {
     crop: Option<(f64, f64)>,
     extent: Option<[(f64, f64); 2]>,
     faces: Vec<CutFace>,
+    /// What some of those are outlined in, if not in black.
+    inks: BTreeMap<ElementId, Color>,
     /// What those are made of, if it is detailed enough to show that.
     layers: CutLayers,
     patterns: paramaxis_core::Patterns,
@@ -135,6 +137,7 @@ impl Elevation {
             crop: None,
             extent: None,
             faces: vec![],
+            inks: BTreeMap::new(),
             layers: CutLayers::default(),
             patterns: Default::default(),
             levels: vec![],
@@ -197,6 +200,15 @@ impl Elevation {
                 self.extent = extent(model, &self.plane);
                 self.faces = cut_faces(model, &self.plane, self.sight());
             }
+        }
+        self.inks.clear();
+        if upright.paints()
+            && !self.faces.is_empty()
+            && let Ok(look) = doc.upright_look(&upright, model)
+        {
+            let ids = self.faces.iter().map(|f| f.id);
+            let ink = |id| Some((id, plan::ink_of(look.of(id)?)?));
+            self.inks = ids.filter_map(ink).collect();
         }
         self.patterns = doc.patterns();
         self.layers = match self.detail >= DetailLevel::Medium && !self.faces.is_empty() {
@@ -573,7 +585,13 @@ impl canvas::Program<Message> for Overlay<'_> {
             (self.elevation.faces.iter()).partition(|f| self.selected.contains(&f.id));
         for (faces, fill) in [(rest, CUT_FILL), (chosen, ACCENT.scale_alpha(0.5))] {
             let path = outlines(&faces);
-            frame.stroke(&path, stroke(INK, 3.0));
+            let inks = &self.elevation.inks;
+            let (own, usual): (Vec<_>, Vec<_>) =
+                faces.into_iter().partition(|f| inks.contains_key(&f.id));
+            frame.stroke(&outlines(&usual), stroke(INK, 3.0));
+            for face in own {
+                frame.stroke(&outlines(&[face]), stroke(inks[&face.id], 3.0));
+            }
             frame.fill(&path, tone(fill));
         }
         let layers = &self.elevation.layers;

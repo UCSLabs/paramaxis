@@ -341,12 +341,7 @@ impl Plan {
             }
             None => false,
             Some(graphics) => {
-                let color = graphics.color.map(|c| Color::from_rgb8(c.r, c.g, c.b));
-                let faded = graphics.halftone;
-                if color.is_some() || faded {
-                    let color = color.unwrap_or(INK);
-                    let fade = |v: f32| if faded { 1.0 - (1.0 - v) * 0.35 } else { v };
-                    let color = Color::from_rgb(fade(color.r), fade(color.g), fade(color.b));
+                if let Some(color) = ink_of(graphics) {
                     looks.insert(id, color);
                 }
                 true
@@ -1869,6 +1864,17 @@ pub fn set_dark(dark: bool) {
 
 pub fn is_dark() -> bool {
     DARK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The colour that a view draws something in, if not the usual one.
+pub fn ink_of(graphics: paramaxis_core::Graphics) -> Option<Color> {
+    let color = graphics.color.map(|c| Color::from_rgb8(c.r, c.g, c.b));
+    if !graphics.halftone {
+        return color;
+    }
+    let color = color.unwrap_or(INK);
+    let fade = |v: f32| 1.0 - (1.0 - v) * 0.35;
+    Some(Color::from_rgb(fade(color.r), fade(color.g), fade(color.b)))
 }
 
 /// A colour as it is on the screen: as given, or turned over for a dark canvas.

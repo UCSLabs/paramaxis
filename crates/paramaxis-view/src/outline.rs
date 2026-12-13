@@ -2,9 +2,10 @@
 
 use glam::{Vec2, Vec3};
 
-use paramaxis_core::Sight;
+use paramaxis_core::{Graphics, Sight};
 
 use crate::Scene;
+use crate::scene::paint_of;
 
 /// A level or tilted view without perspective, from which lines are drawn.
 #[derive(Debug, Clone, Copy)]
@@ -139,7 +140,7 @@ impl Grid {
     }
 
     /// The parts of a line that can be seen.
-    fn visible(&self, a: Vec3, b: Vec3, found: &mut Vec<[Vec2; 2]>) {
+    fn visible(&self, [a, b]: [Vec3; 2], mut found: impl FnMut([Vec2; 2])) {
         let length = (b - a).truncate().length();
         if length < 1e-4 {
             return;
@@ -170,13 +171,13 @@ impl Grid {
                 };
                 match from.take() {
                     None => from = Some(change),
-                    Some(start) => found.push([at(start), at(change)].map(Vec3::truncate)),
+                    Some(start) => found([at(start), at(change)].map(Vec3::truncate)),
                 }
                 hidden = now;
             }
         }
         if let Some(start) = from {
-            found.push([at(start).truncate(), b.truncate()]);
+            found([at(start).truncate(), b.truncate()]);
         }
     }
 }
@@ -201,6 +202,12 @@ impl Scene {
     /// Every edge that can be seen from a viewpoint, in metres to the right of
     /// its origin and up from it.
     pub fn outline(&self, from: &Viewpoint) -> Vec<[Vec2; 2]> {
+        let lines = self.painted_outline(from).into_iter();
+        lines.map(|(ends, _)| ends).collect()
+    }
+
+    /// The same, with how the view draws each.
+    pub fn painted_outline(&self, from: &Viewpoint) -> Vec<([Vec2; 2], Graphics)> {
         let right = from.forward.cross(from.up).normalize();
         let up = right.cross(from.forward);
         let seen = |p: [f32; 3]| {
@@ -219,12 +226,14 @@ impl Scene {
             let (ends, _) = chunk.lines.as_chunks::<2>();
             let ends = ends.iter().filter(|e| shown(e[0]));
             lines.extend(ends.filter_map(|e| {
+                let paint = paint_of(chunk.vertices[e[0] as usize].material);
                 let line = e.map(|i| points[i as usize]);
                 let line = clip(line, |p| p.z, 0.0, from.depth)?;
-                match from.crop {
-                    Some((left, right)) => clip(line, |p| p.x, left, right),
-                    None => Some(line),
-                }
+                let line = match from.crop {
+                    Some((left, right)) => clip(line, |p| p.x, left, right)?,
+                    None => line,
+                };
+                Some((line, paint))
             }));
         }
         if from.see_through {
@@ -238,8 +247,8 @@ impl Scene {
                 let grid = &grid;
                 scope.spawn(move || {
                     let mut found = vec![];
-                    for [a, b] in part {
-                        grid.visible(*a, *b, &mut found);
+                    for (line, paint) in part {
+                        grid.visible(*line, |seen| found.push((seen, *paint)));
                     }
                     found
                 })

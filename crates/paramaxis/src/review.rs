@@ -799,6 +799,12 @@ impl std::fmt::Display for UprightView {
     }
 }
 
+/// What an elevation, section or 3D view goes by.
+pub fn side_name(doc: &Document, side: Option<Side>) -> String {
+    let found = uprights(doc).into_iter().find(|v| v.0 == side);
+    found.map(|v| v.1).unwrap_or_default()
+}
+
 pub fn uprights(doc: &Document) -> Vec<UprightView> {
     let sides = paramaxis_core::Facing::ALL.into_iter();
     let sides =

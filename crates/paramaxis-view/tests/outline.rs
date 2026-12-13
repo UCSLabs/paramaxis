@@ -73,3 +73,53 @@ fn sections_leave_out_what_is_nearer_or_too_far() {
     assert!((at_height(&drawn, 2.5) - 4.0).abs() < 0.02);
     assert_eq!(at_height(&drawn, 3.0), 0.0);
 }
+
+#[test]
+fn lines_keep_the_colours_a_view_gives_them() {
+    use paramaxis_core::{Color, Graphics, SectionBox};
+    let mut doc = Document::new();
+    let kind = doc.default_wall_type();
+    let mut walls = vec![];
+    doc.transact("Walls", |t| {
+        let level = t.create_level(None, 0.0)?;
+        for x in [0.0, 8000.0] {
+            let line = Line2::new(Point2::new(x, 0.0), Point2::new(x + 4000.0, 0.0));
+            let up = WallExtent::Up(3000.0);
+            walls.push(t.create_wall(&WallPlacement::new(kind, level, line, up))?);
+        }
+        Ok(())
+    })
+    .unwrap();
+    let paint = Graphics {
+        color: Some(Color { r: 1, g: 2, b: 3 }),
+        halftone: true,
+    };
+    let scene = Scene::new(&BuildingModel::new(&doc)).painted(&[(walls[1], paint)].into());
+    let within = SectionBox {
+        low: [-1000.0, -1000.0, 500.0],
+        high: [20_000.0, 1000.0, 2000.0],
+        turn: 0.0,
+        off: false,
+    };
+    // Cut or not, each wall's lines are its own colour.
+    for scene in [scene.cut(&within), scene] {
+        let lines = scene.painted_outline(&Viewpoint {
+            origin: scene.locate(Point2::new(0.0, -2000.0), 0.0),
+            forward: Vec3::Y,
+            up: Vec3::Z,
+            depth: 10.0,
+            sight: paramaxis_core::DetailLevel::Fine.into(),
+            see_through: false,
+            crop: None,
+        });
+        assert!(lines.len() >= 8);
+        for ([a, _], found) in lines {
+            let expected = if a.x > 6.0 {
+                paint
+            } else {
+                Graphics::default()
+            };
+            assert_eq!(found, expected, "{a}");
+        }
+    }
+}

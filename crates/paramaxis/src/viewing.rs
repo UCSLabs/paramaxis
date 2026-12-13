@@ -60,6 +60,31 @@ pub fn side_of(panel: Panel) -> Option<Option<Side>> {
     }
 }
 
+/// A model and its scene as an upright view shows them, less some things that
+/// are away. `None` if that is all of it, as it is.
+pub fn as_shown(
+    doc: &Document,
+    model: &BuildingModel,
+    scene: &Scene,
+    upright: &Upright,
+    away: BTreeSet<ElementId>,
+) -> Option<(BuildingModel, Arc<Scene>)> {
+    let is_plain = !upright.hides() && !upright.paints();
+    if is_plain && away.is_empty() && !doc.has_parts() {
+        return None;
+    }
+    let painted = doc.painted(upright, model);
+    let mut elements = away;
+    elements.extend(&upright.elements);
+    elements.extend(painted.gone);
+    let (model, gone) = model.hiding(doc, &upright.hidden, &elements);
+    let mut scene = scene.updated(&model, &gone);
+    if !painted.paints.is_empty() {
+        scene = scene.painted(&painted.paints);
+    }
+    Some((model, Arc::new(scene)))
+}
+
 impl App {
     /// `None` for a plan, or anything else that is not an upright view.
     pub fn side_of(&self, panel: Panel) -> Option<Option<Side>> {
@@ -85,14 +110,13 @@ impl App {
     /// The model as an upright view shows it, unless it shows all of it.
     pub fn without(&self, panel: Panel) -> Option<(BuildingModel, Arc<Scene>)> {
         let upright = self.doc.upright(self.side_of(panel)?);
-        let mut elements = self.away(panel);
-        if !upright.hides() && elements.is_empty() && !self.doc.has_parts() {
-            return None;
-        }
-        elements.extend(&upright.elements);
-        let (model, gone) = self.model.hiding(&self.doc, &upright.hidden, &elements);
-        let scene = Arc::new(self.scene.updated(&model, &gone));
-        Some((model, scene))
+        as_shown(
+            &self.doc,
+            &self.model,
+            &self.scene,
+            &upright,
+            self.away(panel),
+        )
     }
 
     fn selected_categories(&self) -> BTreeSet<Category> {

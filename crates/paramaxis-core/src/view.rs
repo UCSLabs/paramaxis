@@ -641,6 +641,25 @@ impl Document {
         Ok(&self.view(view)?.hidden_elements)
     }
 
+    /// How an elevation, section or 3D view shows things.
+    pub fn upright_look<'a>(
+        &'a self,
+        upright: &'a crate::Upright,
+        model: &'a BuildingModel,
+    ) -> Result<Look<'a>> {
+        let filters = upright.filters.iter();
+        let filters = filters.map(|used| Ok((used.clone(), self.filter(used.filter)?)));
+        Ok(Look {
+            era: None,
+            only: None,
+            doc: self,
+            hidden: &upright.elements,
+            filters: filters.collect::<Result<_>>()?,
+            settings: Cow::Owned(upright.settings()),
+            derived: Derived::new(self, Some(model), false),
+        })
+    }
+
     pub fn look<'a>(&'a self, view: ElementId, model: &'a BuildingModel) -> Result<Look<'a>> {
         let settings = self.view_settings(view)?;
         let filters = settings.filters.clone().into_iter();

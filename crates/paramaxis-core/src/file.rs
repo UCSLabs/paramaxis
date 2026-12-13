@@ -42,8 +42,9 @@ use crate::{
 /// and a locked 3D view, 50 reference planes in families, 51
 /// solid text, 52 how materials look, 53 parts of families for some levels of detail, 54 which scales those are for,
 /// 55 which sides of families show their parts, 56 3D views with names, 57 section boxes, 58 shadows on plans, 59 what materials are hatched with, 60 patterns of a project's own, 61 types of hatched region, 62 walkthroughs, 63 templates for
-/// elevations, sections and 3D views, and 64 what templates leave to each view. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 64;
+/// elevations, sections and 3D views, 64 what templates leave to each view, and 65
+/// colours and filters in elevations, sections and 3D views. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 65;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

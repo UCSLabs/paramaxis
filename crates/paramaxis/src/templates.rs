@@ -15,7 +15,7 @@ use crate::dialog::{action, main, title};
 use crate::dock::Panel;
 use crate::properties::{SCALES, Scale};
 use crate::viewing::{Named, is_view, side_of};
-use crate::visibility::Visibility;
+use crate::visibility::{Target, Visibility};
 
 const TEXT_SIZE: f32 = 12.0;
 
@@ -113,6 +113,22 @@ impl App {
         }
     }
 
+    /// Opens the dialog for what a view shows, or for its template if that says.
+    pub fn open_visibility(&mut self, view: Panel) {
+        let template = self.template_on(view);
+        let template = template.filter(|t| self.doc.governs(Some(*t), Setting::Visibility));
+        let target = match (template, view) {
+            (Some(template), _) => Target::Named(template),
+            (None, Panel::Plan(plan)) => Target::Named(plan),
+            (None, _) => match side_of(view) {
+                Some(side) => Target::Upright(side),
+                None => return,
+            },
+        };
+        self.review.page = None;
+        self.visibility = Some(Visibility::new(target));
+    }
+
     /// Changes what a template says.
     pub fn edit_template(&mut self, id: ElementId, edit: impl FnOnce(&mut ViewSettings)) {
         if let Ok(template) = self.doc.template(id) {
@@ -177,7 +193,7 @@ impl App {
             }
             (M::Categories, _, Some(id)) => {
                 self.review.page = None;
-                self.visibility = Some(Visibility::new(id));
+                self.visibility = Some(Visibility::new(Target::Named(id)));
             }
             _ => {}
         }
@@ -404,7 +420,10 @@ fn said<'a>(
             });
             let what = text("Those ticked are shown:").size(TEXT_SIZE);
             let heading = field("Categories", Setting::Visibility, what.into());
-            column![heading, column(all).spacing(6)].spacing(6).into()
+            let more = action("Colours and filters…", Some(Message::Categories));
+            column![heading, column(all).spacing(6), more]
+                .spacing(6)
+                .into()
         }
     };
     let rows = column![

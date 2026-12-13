@@ -266,6 +266,64 @@ fn templates_leave_some_settings_to_each_view() {
 }
 
 #[test]
+fn other_views_have_colours_and_filters_too() {
+    let mut h = plan();
+    let [plain, marked] = h.walls;
+    let filter = h.edit(|t| {
+        t.create_filter(ViewFilter {
+            name: "All".into(),
+            category: Category::Walls,
+            rules: vec![],
+        })
+    });
+    let green = Graphics {
+        color: Some(Color { r: 0, g: 200, b: 0 }),
+        halftone: false,
+    };
+    let faded = Graphics {
+        color: None,
+        halftone: true,
+    };
+    let south = Some(Side::Facing(Facing::South));
+    let painted = |h: &Plan| {
+        let model = BuildingModel::new(&h.p.doc);
+        h.p.doc.painted(&h.p.doc.upright(south), &model)
+    };
+    assert!(painted(&h).paints.is_empty());
+    let used = |visible, graphics| FilterUse {
+        filter,
+        visible,
+        graphics,
+    };
+    let set = |h: &mut Plan, filters| {
+        let upright = Upright {
+            graphics: [(Category::Walls, green)].into(),
+            filters,
+            ..h.p.doc.upright(south)
+        };
+        h.edit(|t| t.set_upright(upright));
+    };
+    set(&mut h, vec![]);
+    assert_eq!(painted(&h).paints, [(plain, green), (marked, green)].into());
+    set(&mut h, vec![used(true, faded)]);
+    let both = Graphics {
+        halftone: true,
+        ..green
+    };
+    assert_eq!(painted(&h).paints[&plain], both);
+    set(&mut h, vec![used(false, faded)]);
+    assert_eq!(painted(&h).gone, [plain, marked].into());
+    // A template has them as well, and they go with the filter.
+    let template = h.edit(|t| t.create_upright_template("T", south));
+    h.edit(|t| t.set_upright_template(None, Some(template)));
+    assert_eq!(h.p.doc.upright(None).filters.len(), 1);
+    h.edit(|t| t.delete(filter));
+    assert!(painted(&h).gone.is_empty());
+    assert!(h.p.doc.upright(None).filters.is_empty());
+    assert_eq!(h.p.doc.upright(None).graphics.len(), 1);
+}
+
+#[test]
 fn views_are_copied_and_named() {
     let mut h = plan();
     let view = h.view;

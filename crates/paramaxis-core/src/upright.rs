@@ -1,6 +1,6 @@
 //! What elevations, sections and the 3D view leave out.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -9,8 +9,8 @@ use crate::geometry::MIN_SIZE;
 use crate::model::{Record, Shape};
 use crate::transaction::{Transaction, check_name};
 use crate::{
-    BuildingModel, Category, DetailLevel, Document, ElementId, Error, Result, Side, ViewSettings,
-    ViewTemplate, VisualStyle, Walk,
+    BuildingModel, Category, DetailLevel, Document, ElementId, Error, FilterUse, Graphics, Result,
+    Side, ViewSettings, ViewTemplate, VisualStyle, Walk,
 };
 
 /// What one view leaves out, and how it shows the rest.
@@ -22,6 +22,12 @@ pub struct Upright {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub hidden: BTreeSet<Category>,
+    /// Categories drawn in some colour, or faded.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub graphics: BTreeMap<Category, Graphics>,
+    /// The first has the last word.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<FilterUse>,
     /// What it takes what is hidden, the detail, the style and shadows from,
     /// if not its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -174,6 +180,8 @@ impl Upright {
     pub fn styled(self, like: &ViewSettings) -> Self {
         Self {
             hidden: like.hidden.clone(),
+            graphics: like.graphics.clone(),
+            filters: like.filters.clone(),
             style: Some(like.style),
             detail: like.detail,
             shadows: like.shadows,
@@ -188,9 +196,11 @@ impl Upright {
     }
 
     /// What a template can say, as this view has it.
-    fn settings(&self) -> ViewSettings {
+    pub fn settings(&self) -> ViewSettings {
         ViewSettings {
             hidden: self.hidden.clone(),
+            graphics: self.graphics.clone(),
+            filters: self.filters.clone(),
             style: self.visual_style(),
             detail: self.detail.filter(|d| *d != DetailLevel::Fine),
             shadows: self.shadows,
@@ -217,6 +227,12 @@ impl Upright {
     /// Whether it leaves anything out.
     pub fn hides(&self) -> bool {
         !self.hidden.is_empty() || !self.elements.is_empty()
+    }
+
+    /// Whether it draws anything other than as usual, or may leave it out by
+    /// a filter.
+    pub fn paints(&self) -> bool {
+        !self.graphics.is_empty() || !self.filters.is_empty()
     }
 
     pub(crate) fn section(&self) -> Option<ElementId> {
@@ -352,6 +368,9 @@ impl Document {
         if let Some(template) = upright.template {
             self.check_template(template, true)?;
         }
+        for used in &upright.filters {
+            self.filter(used.filter)?;
+        }
         for id in &upright.elements {
             self.instance(*id)?;
         }
@@ -366,6 +385,39 @@ impl Document {
             (Some(Side::Section(section)), None) => self.section_cut(section).map(|_| ()),
             _ => Ok(()),
         }
+    }
+}
+
+/// How a view draws some things, and what its filters leave out of it.
+#[derive(Debug, Clone, Default)]
+pub struct Painted {
+    pub gone: BTreeSet<ElementId>,
+    pub paints: BTreeMap<ElementId, Graphics>,
+}
+
+impl Document {
+    /// What an elevation, section or 3D view draws other than as usual.
+    pub fn painted(&self, upright: &Upright, model: &BuildingModel) -> Painted {
+        let mut painted = Painted::default();
+        let look = self.upright_look(upright, model);
+        let Some(look) = look.ok().filter(|_| upright.paints()) else {
+            return painted;
+        };
+        let openings = model.walls().values().flat_map(|w| w.openings());
+        let openings = openings.map(|o| &o.id);
+        let ids = model.walls().keys().chain(model.slabs().keys());
+        for id in ids.chain(model.components().keys()).chain(openings) {
+            match look.of(*id) {
+                None => {
+                    painted.gone.insert(*id);
+                }
+                Some(graphics) if graphics != Graphics::default() => {
+                    painted.paints.insert(*id, graphics);
+                }
+                Some(_) => {}
+            }
+        }
+        painted
     }
 }
 

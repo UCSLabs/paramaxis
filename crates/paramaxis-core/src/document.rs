@@ -2372,12 +2372,14 @@ impl Document {
             }
             Record::Upright(u) => {
                 u.elements.retain(|id| !deleted.contains(id));
+                u.filters.retain(|f| !deleted.contains(&f.filter));
                 if let Some(template) = u.template.filter(|t| deleted.contains(t)) {
                     // Looks the same without it.
                     *u = Upright {
                         template: None,
                         ..u.clone().following(self.template(template)?)
                     };
+                    u.filters.retain(|f| !deleted.contains(&f.filter));
                 }
             }
             Record::Group(g) => g.members.retain(|id| !deleted.contains(id)),

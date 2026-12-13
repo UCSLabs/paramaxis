@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use glam::{DVec3, Vec3};
 use paramaxis_core::{
-    BuildingModel, Category, Coat, Color, ComponentShape, Design, DetailLevel, ElementId, Hatch,
-    Layers, Line2, PartShape, PlacedCloud, Point2, Prism, SectionBox, Sight, SlabShape, Texture,
-    WallOpening, WallShape,
+    BuildingModel, Category, Coat, Color, ComponentShape, Design, DetailLevel, ElementId, Graphics,
+    Hatch, Layers, Line2, PartShape, PlacedCloud, Point2, Prism, SectionBox, Sight, SlabShape,
+    Texture, WallOpening, WallShape,
 };
 
 use crate::Ray;
@@ -77,6 +77,53 @@ impl Material {
     }
 }
 
+/// Set on what a view fades, and on lines of things that are nothing else.
+/// The first bit of all says that there is a colour.
+const FADED: u32 = 1 << 30;
+const LOOSE: u32 = 1 << 29;
+const COLORED: u32 = 1 << 31;
+
+fn in_color(c: Color) -> u32 {
+    COLORED | u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b)
+}
+
+/// A face's material as a view has it, with the texture that it had.
+pub(crate) fn painted_face(material: u32, paint: Graphics) -> u32 {
+    let faded = if paint.halftone { FADED } else { 0 };
+    let Some(color) = paint.color else {
+        return material | faded;
+    };
+    let texture = match material & COLORED {
+        // Glass stays glass.
+        0 if material == Material::Glass.code() => 11,
+        0 => 0,
+        _ => material >> 24 & 0x1f,
+    };
+    in_color(color) | texture << 24 | faded
+}
+
+/// The same for the ends of a line, which are made of nothing.
+pub(crate) fn painted_line(paint: Option<Graphics>, is_loose: bool) -> u32 {
+    let paint = paint.unwrap_or_default();
+    let color = paint.color.map_or(0, in_color);
+    let faded = if paint.halftone { FADED } else { 0 };
+    let loose = if is_loose { LOOSE } else { 0 };
+    color | faded | loose
+}
+
+/// What [`painted_line`] was given.
+pub(crate) fn paint_of(line: u32) -> Graphics {
+    let color = Color {
+        r: (line >> 16) as u8,
+        g: (line >> 8) as u8,
+        b: line as u8,
+    };
+    Graphics {
+        color: (line & COLORED != 0).then_some(color),
+        halftone: line & FADED != 0,
+    }
+}
+
 /// Walls whose numbers share this many high bits are drawn together, so that
 /// an edit sends only a small part of the model to the GPU again.
 const CHUNK_BITS: u32 = 8;
@@ -98,7 +145,7 @@ pub struct Scene {
 
 /// Part of a scene. Never changed once made, so its address says whether it
 /// is the one already on the GPU.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct Chunk {
     pub vertices: Vec<Vertex>,
     pub triangles: Vec<u32>,
@@ -120,6 +167,10 @@ pub(crate) struct Element {
     pub layered: Option<Arc<PartShape>>,
     /// Its share of `lines`, if it is nothing else.
     pub lines: Range<usize>,
+    /// Its share of `vertices`, until it is cut.
+    pub vertices: Range<usize>,
+    /// How a view draws it, if not as usual.
+    pub paint: Option<Graphics>,
     pub low: Vec3,
     pub high: Vec3,
 }
@@ -217,6 +268,23 @@ impl Scene {
             ..Self::default()
         };
         scene.rebuild(model, changed.iter().map(|id| chunk_of(*id)).collect());
+        scene
+    }
+
+    /// The same scene with some things in other colours, or faded.
+    pub fn painted(&self, paints: &BTreeMap<ElementId, Graphics>) -> Self {
+        let mut scene = Self {
+            chunks: self.chunks.clone(),
+            origin: self.origin,
+            ..Self::default()
+        };
+        // Doors and windows are with their walls, wherever those are.
+        for chunk in scene.chunks.values_mut() {
+            if chunk.elements.iter().any(|e| paints.contains_key(&e.id)) {
+                *chunk = Arc::new(chunk.painted(paints));
+            }
+        }
+        scene.measure();
         scene
     }
 
@@ -370,6 +438,28 @@ impl Scene {
 }
 
 impl Chunk {
+    fn painted(&self, paints: &BTreeMap<ElementId, Graphics>) -> Self {
+        let mut chunk = self.clone();
+        let mut on_line = vec![false; chunk.vertices.len()];
+        for i in &chunk.lines {
+            on_line[*i as usize] = true;
+        }
+        for element in &mut chunk.elements {
+            let Some(paint) = paints.get(&element.id) else {
+                continue;
+            };
+            element.paint = Some(*paint);
+            for i in element.vertices.clone() {
+                let material = &mut chunk.vertices[i].material;
+                *material = match on_line[i] {
+                    true => painted_line(Some(*paint), !element.lines.is_empty()),
+                    false => painted_face(*material, *paint),
+                };
+            }
+        }
+        chunk
+    }
+
     /// Triangles of some of the elements.
     pub fn triangles_of(&self, ids: &BTreeSet<ElementId>) -> Vec<u32> {
         let chosen = self.elements.iter().filter(|e| ids.contains(&e.id));
@@ -456,6 +546,8 @@ impl Chunk {
             triangles: first..self.triangles.len(),
             layered: None,
             lines: 0..0,
+            vertices: vertex..self.vertices.len(),
+            paint: None,
             low: points().fold(Vec3::INFINITY, Vec3::min),
             high: points().fold(Vec3::NEG_INFINITY, Vec3::max),
         });
@@ -661,6 +753,8 @@ impl Chunk {
                 triangles: here..here,
                 layered: None,
                 lines: 0..0,
+                vertices: 0..0,
+                paint: None,
                 low: corners().fold(Vec3::INFINITY, Vec3::min),
                 high: corners().fold(Vec3::NEG_INFINITY, Vec3::max),
             });

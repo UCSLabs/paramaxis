@@ -446,11 +446,7 @@ pub fn of(
         _ => None,
     };
     let upright = side.map(|s| doc.upright(s)).unwrap_or_default();
-    let without = (upright.hides() || doc.has_parts()).then(|| {
-        let (model, gone) = model.hiding(doc, &upright.hidden, &upright.elements);
-        let scene = Arc::new(scene.updated(&model, &gone));
-        (model, scene)
-    });
+    let without = crate::viewing::as_shown(doc, model, scene, &upright, Default::default());
     let (model, scene) = without.as_ref().map_or((model, scene), |(m, s)| (m, s));
     let cut = upright.cut_to().map(|within| Arc::new(scene.cut(&within)));
     let scene = cut.as_ref().unwrap_or(scene);
@@ -590,28 +586,30 @@ fn elevation(
     // Realistic pictures go without.
     let lines = match style == VisualStyle::Realistic && has_picture {
         true => vec![],
-        false => scene.outline(&viewpoint),
+        false => scene.painted_outline(&viewpoint),
     };
     drawing.layer = "Outlines";
-    for [a, b] in lines {
+    for ([a, b], paint) in lines {
         let ends = [a, b].map(|q| paper(f64::from(q.x) * 1000.0, f64::from(q.y) * 1000.0));
-        drawing.line(ends.to_vec(), THIN, INK);
+        drawing.line(ends.to_vec(), THIN, edge_ink(paint, style));
     }
     if crop.is_some() {
         let faces = cut_faces(model, &plane, sight);
+        let paints = doc.painted(&upright, model).paints;
         let shown = faces.iter().filter_map(|f| {
             let clip = |(x, z): &(f64, f64)| paper(x.clamp(left, right), *z);
             let outline: Vec<_> = f.outline.iter().map(clip).collect();
             let wide = outline.iter().any(|q| (q.x - outline[0].x).abs() > 1e-6);
-            wide.then_some(outline)
+            let ink = paints.get(&f.id).and_then(|g| crate::plan::ink_of(*g));
+            wide.then_some((outline, ink.unwrap_or(INK)))
         });
         let shown: Vec<_> = shown.collect();
         drawing.layer = "Cut";
         // Outlines go under the fills, so what is joined reads as one.
-        for outline in &shown {
-            drawing.outline(outline.clone(), THICK, INK);
+        for (outline, ink) in &shown {
+            drawing.outline(outline.clone(), THICK, *ink);
         }
-        for outline in shown {
+        for (outline, _) in shown {
             drawing.fill(vec![outline], CUT_FILL);
         }
         if upright.detail_level() >= paramaxis_core::DetailLevel::Medium {
@@ -690,6 +688,15 @@ fn keynotes(doc: &Document, sheet: &Sheet) -> Drawing {
         drawing.text(p(widest + 4.0, y), TEXT, says, INK, Align::Left);
     }
     drawing
+}
+
+/// What an edge is drawn in. Where faces have the colour, edges are as usual.
+fn edge_ink(paint: paramaxis_core::Graphics, style: VisualStyle) -> Color {
+    let paint = paramaxis_core::Graphics {
+        color: paint.color.filter(|_| !style.is_colored()),
+        ..paint
+    };
+    crate::plan::ink_of(paint).unwrap_or(INK)
 }
 
 /// Dots for each millimetre, which is 200 to the inch, and the most in all.
@@ -798,8 +805,8 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
         },
         (side, side),
     );
-    let mut lines = scene.outline(&viewpoint);
-    let ends = || lines.iter().flatten();
+    let mut lines = scene.painted_outline(&viewpoint);
+    let ends = || lines.iter().flat_map(|(ends, _)| ends);
     let mut low = ends().fold(glam::Vec2::INFINITY, |a, q| a.min(*q));
     let mut high = ends().fold(glam::Vec2::NEG_INFINITY, |a, q| a.max(*q));
     if lines.is_empty() {
@@ -820,9 +827,9 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
         });
         drawing.layer = "Outlines";
     }
-    for line in lines {
+    for (line, paint) in lines {
         let ends = line.map(|q| paper(q.x, q.y));
-        drawing.line(ends.to_vec(), THIN, INK);
+        drawing.line(ends.to_vec(), THIN, edge_ink(paint, style));
     }
     drawing
 }
