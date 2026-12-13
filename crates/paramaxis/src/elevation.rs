@@ -13,8 +13,8 @@ use paramaxis_core::{
     ElementId, Line2, Pens, Place, Point2, Side, Sight, Surface, VisualStyle,
 };
 use paramaxis_tools::{
-    CutFace, CutLayers, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, TextTool,
-    cut_faces, cut_layers, depths, extent, round_elevation,
+    CutFace, CutLayers, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, Pointer,
+    Sketch, TextTool, cut_faces, cut_layers, depths, extent, round_elevation,
 };
 use paramaxis_view::{FlatView, Projection, Ray, Scene};
 
@@ -48,6 +48,15 @@ impl Source {
         }
     }
 
+    /// The view that shows a side, if it is not a 3D view.
+    pub fn of(side: Side) -> Option<Self> {
+        match side {
+            Side::Facing(facing) => Some(Self::Facing(facing)),
+            Side::Section(id) => Some(Self::Section(id)),
+            _ => None,
+        }
+    }
+
     /// A number that no other view of the model has. The 3D view is 0.
     fn key(self) -> u64 {
         match self {
@@ -69,6 +78,9 @@ pub enum Message {
     /// The same while drawing, with a place across and up.
     Drawing(Point2, f64),
     Drew(Point2, f64),
+    /// The same in a sketch, which does its own snapping.
+    Sketching(Pointer),
+    Sketched(Pointer, Choice),
     /// A right click on something, and where in the window.
     Menu(Option<ElementId>, Point),
 }
@@ -122,6 +134,7 @@ pub enum Draws<'a> {
     Note(&'a NoteTool),
     Line(&'a Document, &'a ModelLineTool),
     Text(&'a TextTool),
+    Sketch(&'a Sketch),
     /// Changes what is there, so it goes by the place itself and not by what
     /// is near it.
     Edges(&'a LineworkTool),
@@ -340,6 +353,17 @@ impl Elevation {
         Point2::new(x, onto(&self.levels, at.y))
     }
 
+    /// What a sketch on it snaps to: places, and lines right across it.
+    pub fn guides(&self) -> (&[Point2], Vec<Line2>) {
+        let [low, high] = self.built();
+        let upright = self.grids.iter().chain(&self.planes);
+        let upright =
+            upright.map(|d| Line2::new(Point2::new(d.at, low.y), Point2::new(d.at, high.y)));
+        let level = self.levels.iter();
+        let level = level.map(|d| Line2::new(Point2::new(low.x, d.at), Point2::new(high.x, d.at)));
+        (&self.corners, upright.chain(level).collect())
+    }
+
     /// The outline of where a face is cut, in the model.
     fn cut_outline(&self, face: &CutFace) -> Vec<Place> {
         let corners = face.outline.iter().chain(face.outline.first());
@@ -506,6 +530,15 @@ struct State {
 }
 
 impl Overlay<'_> {
+    fn sketching(&self, state: &State, at: Point, size: Size) -> Pointer {
+        let view = self.elevation.transform(size);
+        Pointer {
+            at: view.to_model(at, size),
+            reach: f64::from(REACH) * view.scale(),
+            orthogonal: state.modifiers.shift(),
+        }
+    }
+
     fn drawn_at(&self, at: Point2, reach: f64) -> Point2 {
         match self.draws {
             Some(Draws::Edges(_)) => at,
@@ -589,6 +622,11 @@ impl canvas::Program<Message> for Overlay<'_> {
                     let z = view.to_model(at, size).y;
                     return publish(Message::Clicked(z, reach)).map(canvas::Action::and_capture);
                 }
+                if matches!(self.draws, Some(Draws::Sketch(_))) {
+                    let pointer = self.sketching(state, at, size);
+                    return publish(Message::Sketched(pointer, Choice::from(state.modifiers)))
+                        .map(canvas::Action::and_capture);
+                }
                 if self.draws.is_some() {
                     let at = self.drawn_at(view.to_model(at, size), reach);
                     return publish(Message::Drew(at, reach)).map(canvas::Action::and_capture);
@@ -636,6 +674,9 @@ impl canvas::Program<Message> for Overlay<'_> {
                     let at = cursor.position_from(bounds.position())?;
                     *moved |= start.distance(at) > DRAG_THRESHOLD;
                     return Some(canvas::Action::request_redraw());
+                }
+                if matches!(self.draws, Some(Draws::Sketch(_))) {
+                    return publish(Message::Sketching(self.sketching(state, inside?, size)));
                 }
                 if self.draws.is_some() {
                     let at = self.drawn_at(view.to_model(inside?, size), reach);
@@ -806,6 +847,7 @@ impl canvas::Program<Message> for Overlay<'_> {
                     frame.stroke(&Path::line(a, b), stroke(ACCENT, 2.0));
                 }
             }
+            Some(Draws::Sketch(sketch)) => plan::draw_sketch(&mut frame, sketch, view),
             Some(Draws::Edges(tool)) => {
                 if let Some(side) = side {
                     let view = EdgeView::Upright(Some(side));

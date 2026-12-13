@@ -1946,6 +1946,8 @@ impl canvas::Program<Message> for Canvas<'_> {
                 }
             }
             Some(Tool::Hole(tool, _)) => draw_hole_tool(&mut overlay, tool, view),
+            // One on an elevation or a section is drawn there.
+            Some(Tool::Sketch(sketch)) if sketch.side().is_some() => {}
             Some(Tool::Sketch(sketch)) => draw_sketch(&mut overlay, sketch, view),
             Some(Tool::Line(tool)) => draw_line_tool(&mut overlay, tool, view),
             Some(Tool::Level(_)) => {}
@@ -2490,7 +2492,7 @@ fn path_of(line: Line2, view: Transform, size: Size) -> Path {
 }
 
 /// The building fades back, and the sketch is drawn over it.
-fn draw_sketch(frame: &mut Frame, sketch: &Sketch, view: Transform) {
+pub fn draw_sketch(frame: &mut Frame, sketch: &Sketch, view: Transform) {
     let size = frame.size();
     let screen = |p| view.to_screen(p, size);
     frame.fill_rectangle(Point::ORIGIN, size, tone(SHEET.scale_alpha(0.6)));

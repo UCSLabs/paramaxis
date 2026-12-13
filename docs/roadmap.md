@@ -112,6 +112,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 101. Thickness and pattern of every line in elevations, sections and 3D views on screen (15.3)
 102. Regions with holes, curves and a line style for each edge, and pens for 3D views (9.7, 15.36)
 103. Linework: edges of the building drawn in a line style, or left out, in one view (9.14)
+104. Regions on elevations and sections sketched again, and several lines of a sketch selected at once (9.7, 10)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -221,7 +222,7 @@ Cloud features are excluded, as in the spec (21).
   which stay where they are when the model moves, and cannot be moved but only redrawn.
   Typing a new value does not move anything. Angles are between
   straight walls and grids. Spot heights read floors, then ground, and are measured from
-  zero. Regions on elevations and sections cannot be sketched again, so they have one loop and one line style. There are no arcs in detail lines. Tags say
+  zero. There are no arcs in detail lines. Tags say
   the mark, or the type of a wall or floor. Text is a single line in one size. Keynotes
   are typed in by key, with one short list for the project rather than a file or a tree, and
   the list on a sheet has the keys used on that sheet. The north arrow is the only symbol, and turns nothing else. Detail items are parts of a family seen from above, so they have no

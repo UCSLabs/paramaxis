@@ -135,7 +135,8 @@ pub fn view<'a>(
     let rows = column![header]
         .push(
             shared(selected.iter().map(|id| doc.type_of(*id).ok())).map(|id| {
-                let boundary = selected.len() == 1 && doc.slab_level(*first).is_ok();
+                let has_one = doc.slab_level(*first).is_ok() || doc.region_shape(*first).is_ok();
+                let boundary = selected.len() == 1 && has_one;
                 let family = doc.family_of(*first).ok();
                 let loaded = doc.loaded_families();
                 let editable = family.filter(|f| loaded.iter().any(|(id, _)| id == f));

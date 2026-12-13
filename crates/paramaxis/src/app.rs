@@ -1903,7 +1903,7 @@ impl App {
 
     fn update_elevation(&mut self, source: Source, message: elevation::Message) -> Task<Message> {
         use elevation::Message as M;
-        if !matches!(message, M::Drawing(..) | M::Pointer(..)) {
+        if !matches!(message, M::Drawing(..) | M::Sketching(_) | M::Pointer(..)) {
             self.last_view = Some(Panel::Elevation(source));
         }
         match message {
@@ -1940,6 +1940,26 @@ impl App {
                         tool.side_pointer(&self.doc, elevation.plane(), at);
                     }
                     _ => {}
+                }
+            }
+            M::Sketching(pointer) => {
+                if let (Some(Tool::Sketch(sketch)), Some(elevation)) =
+                    (&mut self.tool, self.elevations.get(&source))
+                {
+                    let (corners, lines) = elevation.guides();
+                    sketch.side_pointer((corners, &lines), pointer);
+                }
+            }
+            M::Sketched(pointer, choice) => {
+                self.notice = None;
+                if let (Some(Tool::Sketch(sketch)), Some(elevation)) =
+                    (&mut self.tool, self.elevations.get(&source))
+                {
+                    let (corners, lines) = elevation.guides();
+                    sketch.adding = choice == Choice::Add;
+                    if let Err(error) = sketch.side_click((corners, &lines), pointer) {
+                        self.notice = Some(format!("Not drawn: {error}"));
+                    }
                 }
             }
             M::Drew(at, reach) => {
@@ -2082,6 +2102,9 @@ impl App {
                 // Otherwise the plan would refit, and move under the pointer, as walls appear.
                 plan.set_view(Some(view));
                 self.pointer = Some((id, pointer));
+                if let Tool::Sketch(sketch) = tool {
+                    sketch.adding = choice == Choice::Add;
+                }
                 if let Tool::Linework(tool) = tool {
                     let found = plan.edge_at(pointer, tool.line);
                     return self.restyle_edge(EdgeView::Plan(id), found);
@@ -2222,8 +2245,11 @@ impl App {
 
     fn start_sketch(&mut self, sketch: Sketch) {
         self.select(None);
+        let on_plan = sketch.side().is_none();
         self.tool = Some(Tool::Sketch(Box::new(sketch)));
-        self.expect_plan();
+        if on_plan {
+            self.expect_plan();
+        }
     }
 
     fn update_sketch(&mut self, message: sketch_options::Message) {
@@ -2274,7 +2300,8 @@ impl App {
                     let seen = |(view, plan): (&ElementId, &Plan)| {
                         self.dock.is_visible(Panel::Plan(*view)) && plan.shows(id)
                     };
-                    if !self.plans.iter().any(seen) {
+                    let on_side = self.doc.region_side(id).is_some();
+                    if !on_side && !self.plans.iter().any(seen) {
                         self.notice =
                             Some("It is out of range of the open plans. See the 3D view.".into());
                     }
@@ -3768,6 +3795,9 @@ impl App {
                     if let Some(view) = self.doc.region_plan(id) {
                         self.dock.open(Panel::Plan(view));
                         self.sync_views();
+                    } else if let Some(source) = sketch.side().and_then(Source::of) {
+                        self.dock.open(Panel::Elevation(source));
+                        self.sync_views();
                     } else if let Some(level) = sketch.level() {
                         self.open_plan_for(sketch.category, level);
                     }
@@ -5239,7 +5269,7 @@ impl App {
             own.push(B::new(i::DETACH, "Detach top", attach(false)));
         }
         if let (1, Some(first)) = (selected.len(), selected.first()) {
-            if self.doc.slab_level(*first).is_ok() || self.doc.region_plan(*first).is_some() {
+            if self.doc.slab_level(*first).is_ok() || self.doc.region_shape(*first).is_ok() {
                 let edit = about(properties::Message::EditBoundary(*first));
                 own.push(B::new(i::EDIT, "Edit boundary", edit));
             }
@@ -6001,6 +6031,11 @@ impl App {
                             Some(elevation::Draws::Draft(tool))
                         }
                         Some(Tool::Note(tool)) => Some(elevation::Draws::Note(tool)),
+                        Some(Tool::Sketch(sketch))
+                            if sketch.side().is_some() && sketch.side() == elevation.side() =>
+                        {
+                            Some(elevation::Draws::Sketch(sketch))
+                        }
                         Some(Tool::ModelLine(tool)) => {
                             Some(elevation::Draws::Line(&self.doc, tool))
                         }
@@ -11043,6 +11078,103 @@ mod tests {
         send(&mut ui, M::DeleteStyle(style));
         assert_eq!(ui.0.doc.line_styles().len(), 8);
         assert_eq!(ui.0.doc.lines_with(style), 0);
+    }
+
+    #[test]
+    fn regions_on_elevations_are_sketched_again() {
+        use paramaxis_core::{Draft, Point2, Side};
+        let mut ui = Ui::with(sample::floors(1).unwrap());
+        let side = Side::Facing(Facing::South);
+        let source = Source::Facing(Facing::South);
+        let at = Point2::new;
+        let mut made = None;
+        ui.0.change("Region", |t| {
+            let corners = [
+                (0.0, 500.0),
+                (3000.0, 500.0),
+                (3000.0, 2500.0),
+                (0.0, 2500.0),
+            ];
+            let outline = corners.map(|(x, y)| at(x, y)).to_vec();
+            made = Some(t.create_draft_on(side, Draft::Region(outline.into()))?);
+            Ok(())
+        });
+        let region = made.unwrap();
+        let edit = Message::Properties(properties::Message::EditBoundary(region));
+        // The view it is on opens by itself.
+        let _ = ui.0.update(edit.clone());
+        assert!(ui.0.elevations.contains_key(&source), "{}", ui.0.status());
+        assert!(ui.0.is_sketching());
+        let message = |ui: &mut Ui, m| drop(ui.0.update(Message::Elevation(source, m)));
+        let pointer = |x, y| Pointer {
+            at: at(x, y),
+            reach: 60.0,
+            orthogonal: false,
+        };
+        let click = |ui: &mut Ui, x, y| {
+            message(ui, elevation::Message::Sketching(pointer(x, y)));
+            message(
+                ui,
+                elevation::Message::Sketched(pointer(x, y), Choice::Replace),
+            );
+        };
+        let mode = |ui: &mut Ui, mode| {
+            let _ =
+                ui.0.update(Message::Sketch(sketch_options::Message::Mode(mode)));
+        };
+        // Two edges are left out, and a hole goes in, with a corner on a level.
+        click(&mut ui, 1500.0, 500.0);
+        let also = |x, y| elevation::Message::Sketched(pointer(x, y), Choice::Add);
+        // Added, then taken away again by the same click.
+        message(&mut ui, also(1500.0, 2500.0));
+        message(&mut ui, also(0.0, 1500.0));
+        message(&mut ui, also(0.0, 1500.0));
+        // A click on nothing while adding changes nothing.
+        message(&mut ui, also(1500.0, 1500.0));
+        let look = sketch_options::Message::Look(EdgeLine::Invisible);
+        let _ = ui.0.update(Message::Sketch(look));
+        use paramaxis_tools::{Shape, SketchMode};
+        mode(&mut ui, SketchMode::Draw(Shape::Rectangle));
+        click(&mut ui, 1000.0, 1000.0);
+        click(&mut ui, 2000.0, 2000.0);
+        // A plan has nothing to do with it.
+        let plan = *ui.0.plans.keys().next().unwrap();
+        let before = match &ui.0.tool {
+            Some(Tool::Sketch(sketch)) => sketch.lines().len(),
+            _ => 0,
+        };
+        assert_eq!(before, 8);
+        let view =
+            plan::Transform::fit(&[at(0.0, 0.0), at(9000.0, 9000.0)], Size::new(400.0, 400.0));
+        let on_plan = plan::Message::Clicked(pointer(0.0, 0.0), view, Choice::Replace);
+        let _ = ui.0.update(Message::Plan(plan, on_plan));
+        assert!(ui.0.status().contains("elevation"), "{}", ui.0.status());
+        let _ =
+            ui.0.update(Message::Sketch(sketch_options::Message::Finish));
+        assert!(!ui.0.is_sketching(), "{}", ui.0.status());
+        let shape = ui.0.doc.region_shape(region).unwrap();
+        assert_eq!(shape.loops().count(), 2);
+        let unseen = shape.lines.iter().flatten();
+        assert_eq!(unseen.filter(|l| **l == EdgeLine::Invisible).count(), 2);
+        assert_eq!(ui.0.doc.region_side(region), Some(side));
+        assert!(ui.0.view.selected.contains(&region));
+
+        // A typed length, seen before it is drawn.
+        let _ = ui.0.update(edit);
+        mode(&mut ui, SketchMode::Draw(Shape::Line));
+        click(&mut ui, 4000.0, 1000.0);
+        message(
+            &mut ui,
+            elevation::Message::Sketching(pointer(5000.0, 1000.0)),
+        );
+        ui.type_keys("750");
+        let Some(Tool::Sketch(sketch)) = &ui.0.tool else {
+            panic!("no sketch");
+        };
+        assert!((sketch.preview()[0].length() - 750.0).abs() < 1e-6);
+        let _ =
+            ui.0.update(Message::Sketch(sketch_options::Message::Cancel));
+        assert_eq!(ui.0.doc.region_shape(region).unwrap().loops().count(), 2);
     }
 
     #[test]

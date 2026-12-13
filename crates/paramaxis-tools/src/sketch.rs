@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use paramaxis_core::{
     Boundary, BuiltIn, Category, Document, EdgeLine, ElementId, Error, Line2, Point2, RegionShape,
-    Result, RoofProfile, TopConstraint, Value,
+    Result, RoofProfile, Side, TopConstraint, Value,
 };
 
 use crate::geometry::{keep, nearest_on, point, vec};
@@ -86,6 +86,8 @@ pub struct Sketch {
     pub settings: SketchSettings,
     mode: SketchMode,
     level: Option<ElementId>,
+    /// The elevation or section it is drawn on, if that is not a plan.
+    side: Option<Side>,
     /// The element whose boundary this is, if it exists already.
     editing: Option<ElementId>,
     lines: Vec<SketchLine>,
@@ -96,6 +98,8 @@ pub struct Sketch {
     second: Option<Point2>,
     picked: Option<(usize, Point2)>,
     selected: BTreeSet<usize>,
+    /// Whether clicks add to what is selected, or take from it.
+    pub adding: bool,
     /// Lines that stopped the sketch from being finished.
     faults: BTreeSet<usize>,
     snap: Option<Snap>,
@@ -113,6 +117,7 @@ impl Sketch {
             settings,
             mode: SketchMode::Draw(Shape::Line),
             level: None,
+            side: None,
             editing: None,
             lines: vec![],
             undo: vec![],
@@ -121,6 +126,7 @@ impl Sketch {
             second: None,
             picked: None,
             selected: BTreeSet::new(),
+            adding: false,
             faults: BTreeSet::new(),
             snap: None,
             override_next: None,
@@ -180,8 +186,9 @@ impl Sketch {
     }
 
     fn edit_region(doc: &Document, id: ElementId, shape: &RegionShape) -> Result<Self> {
-        let Some(view) = doc.region_plan(id) else {
-            return invalid("only a region on a plan can be sketched");
+        let level = match doc.region_plan(id) {
+            Some(view) => Some(doc.view_kind(view)?.level()),
+            None => None,
         };
         let settings = SketchSettings::new(Category::FilledRegions, doc.type_of(id)?);
         let lines = shape.edges().into_iter().flatten();
@@ -192,7 +199,8 @@ impl Sketch {
         });
         Ok(Self {
             mode: SketchMode::Select,
-            level: Some(doc.view_kind(view)?.level()),
+            level,
+            side: doc.region_side(id),
             editing: Some(id),
             lines: lines.collect(),
             ..Self::new(Category::FilledRegions, settings)
@@ -204,7 +212,7 @@ impl Sketch {
     pub fn prompt(&self) -> &'static str {
         match (self.mode, self.from.is_some() || self.picked.is_some()) {
             (SketchMode::Select, _) => {
-                "Click a line to select it. Finish when the boundary is closed."
+                "Click a line to select it, with Ctrl or Cmd for more. Finish when the boundary is closed."
             }
             (SketchMode::Draw(shape), _) => {
                 let clicks = [self.from.is_some(), self.second.is_some()];
@@ -305,6 +313,10 @@ impl Sketch {
         self.level
     }
 
+    pub fn side(&self) -> Option<Side> {
+        self.side
+    }
+
     pub fn editing(&self) -> Option<ElementId> {
         self.editing
     }
@@ -358,17 +370,36 @@ impl Sketch {
         walls: &[PlanWall],
         pointer: Pointer,
     ) {
-        self.preview.clear();
-        self.snap = None;
-        if self.level.is_some_and(|l| l != level) {
+        if self.side.is_some() {
             return;
         }
+        if self.level.is_some_and(|l| l != level) {
+            self.preview.clear();
+            self.snap = None;
+            return;
+        }
+        self.follow(walls, (&[], &guides(doc, Some(level), pointer)), pointer);
+    }
+
+    /// The same on an elevation or a section, with what there is to snap to.
+    pub fn side_pointer(&mut self, to: (&[Point2], &[Line2]), pointer: Pointer) {
+        self.follow(&[], to, pointer);
+    }
+
+    fn follow(
+        &mut self,
+        walls: &[PlanWall],
+        (points, guides): (&[Point2], &[Line2]),
+        pointer: Pointer,
+    ) {
+        self.preview.clear();
+        self.snap = None;
         match self.mode {
             SketchMode::Draw(shape) => {
                 let line = shape != Shape::Rectangle;
                 let bending = shape == Shape::EndsArc && self.second.is_some();
-                let grids = guides(doc, Some(level), pointer);
-                let lines: Vec<_> = self.lines().into_iter().chain(grids).collect();
+                let guides = guides.iter().copied();
+                let lines: Vec<_> = self.lines().into_iter().chain(guides).collect();
                 let found = snap(
                     walls,
                     &Request {
@@ -378,7 +409,7 @@ impl Sketch {
                         orthogonal: pointer.orthogonal && line,
                         rectangle: !line,
                         mode: self.override_next,
-                        points: &[],
+                        points,
                         lines: &lines,
                     },
                 );
@@ -430,11 +461,23 @@ impl Sketch {
         walls: &[PlanWall],
         pointer: Pointer,
     ) -> Result<()> {
+        if self.side.is_some() {
+            return invalid("this sketch belongs to an elevation or a section");
+        }
         if self.level.is_some_and(|l| l != level) {
             return invalid("this sketch belongs to another floor plan");
         }
         self.level = Some(level);
         self.pointer(doc, level, walls, pointer);
+        self.clicked(walls, pointer)
+    }
+
+    pub fn side_click(&mut self, to: (&[Point2], &[Line2]), pointer: Pointer) -> Result<()> {
+        self.side_pointer(to, pointer);
+        self.clicked(&[], pointer)
+    }
+
+    fn clicked(&mut self, walls: &[PlanWall], pointer: Pointer) -> Result<()> {
         self.override_next = None;
         match self.mode {
             SketchMode::Draw(_) if self.from.is_none() => {
@@ -449,7 +492,16 @@ impl Sketch {
             }
             SketchMode::Trim => self.trim(pointer)?,
             SketchMode::Select => {
-                self.selected = self.line_under(pointer).into_iter().collect();
+                let under = self.line_under(pointer);
+                match under.filter(|_| self.adding) {
+                    Some(line) if !self.selected.remove(&line) => {
+                        self.selected.insert(line);
+                    }
+                    Some(_) => {}
+                    // A miss while adding is most likely a slip.
+                    None if self.adding => {}
+                    None => self.selected = under.into_iter().collect(),
+                }
             }
         }
         self.preview.clear();
@@ -502,12 +554,20 @@ impl Sketch {
         let used = drawing && (c.is_ascii_digit() || c == '.' || unit);
         if used {
             self.typed.push(c);
+            self.show_drawn();
         }
         used
     }
 
     pub fn backspace(&mut self) {
         self.typed.pop();
+        self.show_drawn();
+    }
+
+    fn show_drawn(&mut self) {
+        if let Some(drawn) = self.drawn() {
+            self.preview = drawn.lines();
+        }
     }
 
     pub fn delete_selected(&mut self) {
@@ -633,9 +693,6 @@ impl Sketch {
             self.faults = loose;
             return invalid("the marked lines do not form closed loops");
         }
-        let Some(level) = self.level else {
-            return invalid("the boundary is empty");
-        };
         let SketchSettings {
             type_id, offset, ..
         } = self.settings;
@@ -678,6 +735,9 @@ impl Sketch {
             })?;
             return Ok(id);
         }
+        let Some(level) = self.level else {
+            return invalid("the boundary is empty");
+        };
         let boundary = Boundary {
             profile: self.profile.clone(),
             bulges: match self.lines.iter().any(|l| l.line.is_arc()) {

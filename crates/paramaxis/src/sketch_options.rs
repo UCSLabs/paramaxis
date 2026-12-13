@@ -41,6 +41,8 @@ pub fn strip(sketch: &Sketch) -> Element<'_, Message> {
             })
             .on_press(Message::Mode(mode))
     };
+    let walls = sketch.side().is_none();
+    let walls = walls.then(|| mode("Pick walls", SketchMode::PickWalls));
     row![
         mode("Select lines", SketchMode::Select),
         tool_options::shapes(
@@ -52,7 +54,8 @@ pub fn strip(sketch: &Sketch) -> Element<'_, Message> {
             |shape| Message::Mode(SketchMode::Draw(shape)),
             Message::Sides,
         ),
-        mode("Pick walls", SketchMode::PickWalls),
+        // Only a plan has walls to pick one side of.
+        walls,
         mode("Trim", SketchMode::Trim),
         button(text("✓ Finish").size(TEXT_SIZE))
             .padding([4, 10])
@@ -138,7 +141,12 @@ fn look_options<'a>(doc: &Document, sketch: &Sketch) -> Element<'a, Message> {
     let all = looks(doc, "As the region");
     let shown = all.iter().find(|c| c.0 == look).cloned();
     column![
-        text("Selected line").size(13).style(text::primary),
+        text(match sketch.selected_count() {
+            1 => "Selected line",
+            _ => "Selected lines",
+        })
+        .size(13)
+        .style(text::primary),
         pick_list(all, shown, |c| Message::Look(c.0))
             .text_size(TEXT_SIZE)
             .padding([2, 6])
