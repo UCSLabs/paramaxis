@@ -527,28 +527,39 @@ impl<'a> Shapes<'a> {
         self.plan_line(*curve, frame)
     }
 
+    /// The lines and arcs that a curve is made of, each as long as can be.
+    pub fn plan_lines(&self, curve: u64, frame: &Frame) -> Vec<Line2> {
+        let points = self.plan_points(curve, frame).unwrap_or_default();
+        let (mut from, mut parts) = (0, vec![]);
+        while from + 1 < points.len() {
+            let fits = |to: &usize| {
+                let on = &points[from..=*to];
+                // A few corners can be on a circle without being an arc.
+                let line = one_line(on).filter(|l| on.len() >= 5 || !l.is_arc());
+                line.map(|line| (*to, line))
+            };
+            let longest = (from + 1..points.len()).rev().find_map(|to| fits(&to));
+            let Some((to, line)) = longest else {
+                // Too short to be anything.
+                from += 1;
+                continue;
+            };
+            parts.push(line);
+            from = to;
+        }
+        parts
+    }
+
+    fn plan_points(&self, curve: u64, frame: &Frame) -> Option<Vec<Point2>> {
+        let points = self.curve(curve, 0)?.into_iter().map(|p| {
+            let [x, y, _] = frame.apply([p.x, p.y, 0.0]);
+            Point2::new(x, y)
+        });
+        Some(points.collect())
+    }
+
     pub fn plan_line(&self, curve: u64, frame: &Frame) -> Option<Line2> {
-        let points = self.curve(curve, 0)?;
-        let points: Vec<_> = points
-            .into_iter()
-            .map(|p| {
-                let [x, y, _] = frame.apply([p.x, p.y, 0.0]);
-                Point2::new(x, y)
-            })
-            .collect();
-        let (first, last) = (*points.first()?, *points.last()?);
-        let straight = Line2::new(first, last);
-        if straight.length() < 1.0 {
-            return None;
-        }
-        if points.iter().all(|p| straight.left_of(*p).abs() < 0.5) {
-            return Some(straight);
-        }
-        // An arc that all of the points are on.
-        let arc = Line2::through(first, points[points.len() / 2], last);
-        let (centre, radius) = arc.circle()?;
-        let off = |p: &Point2| (Line2::new(centre, *p).length() - radius).abs();
-        points.iter().all(|p| off(p) < 1.0).then_some(arc)
+        one_line(&self.plan_points(curve, frame)?)
     }
 
     fn item(
@@ -1068,6 +1079,23 @@ fn extrude(frame: &Frame, outline: Loop, holes: Vec<Loop>, by: Vec3) -> Vec<Shap
     mesh.map_or(vec![], |m| {
         m.upright().unwrap_or_else(|| vec![Shape::Mesh(m)])
     })
+}
+
+/// The line or arc that all of some points are on.
+fn one_line(points: &[Point2]) -> Option<Line2> {
+    let (first, last) = (*points.first()?, *points.last()?);
+    let straight = Line2::new(first, last);
+    if straight.length() < 1.0 {
+        return None;
+    }
+    if points.iter().all(|p| straight.left_of(*p).abs() < 0.5) {
+        return Some(straight);
+    }
+    // An arc that all of the points are on.
+    let arc = Line2::through(first, points[points.len() / 2], last);
+    let (centre, radius) = arc.circle()?;
+    let off = |p: &Point2| (Line2::new(centre, *p).length() - radius).abs();
+    points.iter().all(|p| off(p) < 1.0).then_some(arc)
 }
 
 #[cfg(test)]

@@ -372,9 +372,21 @@ pub(crate) struct Grid {
     /// How far to the left of it, in millimetres on paper, its name is at each end.
     #[serde(default, skip_serializing_if = "Grid::is_straight")]
     pub elbows: [f64; 2],
+    /// The lines and arcs that it goes on to, each from the end of the last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<crate::Line2>,
 }
 
 impl Grid {
+    pub fn parts(&self) -> impl Iterator<Item = crate::Line2> {
+        [self.line].into_iter().chain(self.more.iter().copied())
+    }
+
+    /// The line that it is, unless it curves or turns.
+    pub fn straight(&self) -> Option<crate::Line2> {
+        (!self.line.is_arc() && self.more.is_empty()).then_some(self.line)
+    }
+
     pub fn usual() -> [bool; 2] {
         [false, true]
     }

@@ -440,7 +440,7 @@ impl Elevation {
             // Only those seen end on are a single line here.
             let (dx, dy) = (line.end.x - line.start.x, line.end.y - line.start.y);
             let along = (dx * fx + dy * fy).abs() / line.length();
-            (along > 0.9999 && !line.is_arc()).then(|| Datum {
+            (along > 0.9999).then(|| Datum {
                 id,
                 name: doc.name(id).unwrap_or_default().into(),
                 at: self.plane.across(line.start),
@@ -448,7 +448,11 @@ impl Elevation {
                 elbows: [0.0; 2],
             })
         };
-        self.grids = doc.grids().into_iter().filter_map(end_on).collect();
+        self.grids = doc
+            .straight_grids()
+            .into_iter()
+            .filter_map(end_on)
+            .collect();
         let planes = doc.reference_planes().into_iter();
         self.planes = planes.filter_map(end_on).collect();
         let marks = self.side().map(|side| doc.written_on(side, 100.0, model));

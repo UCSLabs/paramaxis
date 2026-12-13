@@ -160,6 +160,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 149. Curved grids, drawn as arcs or picked (2.3)
 150. Openings of dormers that follow their walls and roofs (9.1)
 151. Names of levels at either side, and dragged up or down with an elbow (2.2)
+152. Grids of several lines and arcs (2.3)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -251,8 +252,9 @@ Cloud features are excluded, as in the spec (21).
   Properties. A box there can miss things of which hardly anything shows. Pipes, ducts and
   railings do not stretch to stay joined to what is moved, and raising one copy of a group leaves the
   others as they are until the group is next edited. Nothing is dragged in 3D but the section box.
-- Grids are one line or one arc each, with no grids of several parts. Curved ones show in plans only, and are
-  neither dimensioned nor drawn on. How long grids are, which ends have names and how far aside those are is the same in every plan,
+- Grids that curve or turn show in plans only, and are neither dimensioned nor drawn on. The corners of one that
+  turns cannot be moved, and none of its parts is drawn to the side of where it is clicked.
+  How long grids are, which ends have names and how far aside those are is the same in every plan,
   and elevations and sections always have them at the top, straight above. Names of levels
   are at the same sides and as far up or down in every elevation and section.
   Levels go right across every view, so they have no ends to drag. Ends that are level always move together, unless one is pinned.
@@ -318,7 +320,7 @@ Cloud features are excluded, as in the spec (21).
   are only those between two straight lines. Ellipses and splines are made of arcs that run into each other, which is how
   they are edited and how many walls go round one. Walls cannot follow a spline. Curves are built from short straight parts, so their areas are
   a fraction of a percent out. Doors and windows in them are straight. Roofs with
-  sloping edges, grids, sections and room lines cannot curve.
+  sloping edges, sections and room lines cannot curve.
 - Linework is measured from the start of each element, so it follows one that
   moves or turns, but a wall made longer is drawn as usual past where its
   edge ended. Nothing shows which edge is under the pointer in 3D. Realistic

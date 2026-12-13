@@ -45,7 +45,7 @@ pub struct Monitor {
 pub struct Linked {
     prisms: Vec<Prism>,
     levels: Vec<(ElementId, String, f64)>,
-    grids: Vec<(ElementId, String, Line2)>,
+    grids: Vec<(ElementId, String, Vec<Line2>)>,
     cloud: Option<Arc<PointCloud>>,
 }
 
@@ -119,8 +119,11 @@ impl Linked {
             let name = doc.name(id).ok()?.to_string();
             Some((id, name, doc.elevation(id).ok()?))
         });
-        let grids = doc.grids().into_iter();
-        let grids = grids.filter_map(|(id, line)| Some((id, doc.name(id).ok()?.into(), line)));
+        let grids: BTreeSet<_> = doc.grids().into_iter().map(|(id, _)| id).collect();
+        let grids = grids.into_iter().filter_map(|id| {
+            let parts = doc.grid_parts(id).ok()?;
+            Some((id, doc.name(id).ok()?.into(), parts))
+        });
         Self {
             prisms,
             levels: levels.collect(),
@@ -304,10 +307,12 @@ impl Document {
             ))));
         }
         let grid = linked.grids.iter().find(|(id, ..)| *id == monitor.source);
-        Ok(grid.map(|(_, name, line)| {
+        Ok(grid.map(|(_, name, parts)| {
+            let parts: Vec<_> = parts.iter().map(|line| link.place_line(line)).collect();
             Shape::Grid(Grid {
                 name: name.clone(),
-                line: link.place_line(line),
+                line: parts[0],
+                more: parts[1..].to_vec(),
                 bubbles: self.grid_bubbles(monitor.copy).unwrap_or(Grid::usual()),
                 elbows: self.grid_elbows(monitor.copy).unwrap_or_default(),
             })
@@ -328,6 +333,23 @@ impl Document {
                     match by.abs() < 0.01 {
                         true => return None,
                         false => format!("{name} has moved by {by:+.0} mm there"),
+                    }
+                }
+                (Shape::Grid(now), Some(Shape::Grid(to)))
+                    if !(now.more.is_empty() && to.more.is_empty()) =>
+                {
+                    let apart = |p, q| Line2::new(p, q).length();
+                    let parts = now.parts().zip(to.parts());
+                    let by = parts.map(|(a, b)| {
+                        let half = |l: Line2| l.at(l.length() / 2.0);
+                        let ends = apart(a.start, b.start).max(apart(a.end, b.end));
+                        ends.max(apart(half(a), half(b)))
+                    });
+                    let by = by.fold(0.0, f64::max);
+                    match now.more.len() == to.more.len() {
+                        true if by < 0.5 => return None,
+                        true => format!("{name} has moved by up to {by:.0} mm there"),
+                        false => format!("{name} turns in other places there"),
                     }
                 }
                 (Shape::Grid(now), Some(Shape::Grid(to))) => {
@@ -407,7 +429,9 @@ impl Transaction<'_> {
                 (Shape::Level(a), Shape::Level(b)) => (a.elevation - b.elevation).abs() < 1.0,
                 (Shape::Grid(a), Shape::Grid(b)) => {
                     let near = |p, q| Line2::new(p, q).length() < 1.0;
-                    near(a.line.start, b.line.start) && near(a.line.end, b.line.end)
+                    let is_same =
+                        |(a, b): (Line2, Line2)| near(a.start, b.start) && near(a.end, b.end);
+                    a.more.len() == b.more.len() && a.parts().zip(b.parts()).all(is_same)
                 }
                 _ => false,
             });
@@ -420,7 +444,7 @@ impl Transaction<'_> {
                 }
                 (None, Shape::Grid(grid)) => {
                     let name = self.free_datum_name(&grid.name);
-                    self.create_grid(Some(&name), grid.line)?
+                    self.create_jointed_grid(Some(&name), &grid.parts().collect::<Vec<_>>())?
                 }
                 _ => continue,
             };

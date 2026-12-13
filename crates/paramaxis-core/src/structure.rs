@@ -2029,9 +2029,13 @@ impl Transaction<'_> {
                 .flat_map(|(_, other)| {
                     // A curve can be crossed twice.
                     let near = [0.0, 0.5, 1.0].map(|part| line.at(line.length() * part));
-                    near.map(|p| line.crossing(*other, p))
+                    let met = near.map(|p| line.crossing(*other, p));
+                    // Where they would only meet if the other went on is no crossing.
+                    let reach = -1.0..=other.length() + 1.0;
+                    met.into_iter()
+                        .flatten()
+                        .filter(move |p| reach.contains(&other.distance_along(*p)))
                 })
-                .flatten()
                 .map(|p| line.distance_along(p))
                 .filter(|d| (-1.0..=line.length() + 1.0).contains(d))
                 .collect();

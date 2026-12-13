@@ -185,7 +185,14 @@ fn curved_grids_are_copied_from_links_as_they_are() {
     let round = Line2::around(at(0.0, 0.0), at(4000.0, 0.0), at(0.0, 4000.0), true);
     other
         .doc
-        .transact("Round", |t| t.create_grid(Some("R"), round))
+        .transact("Round", |t| {
+            t.create_grid(Some("R"), round)?;
+            let turned = [
+                line(0.0, -900.0, 50.0, -900.0),
+                line(50.0, -900.0, 50.0, -500.0),
+            ];
+            t.create_jointed_grid(Some("T"), &turned)
+        })
         .unwrap();
     let link = linked(&mut p, &other, at(10_000.0, 2000.0));
     let axis = line(10_000.0, 0.0, 10_000.0, 1000.0);
@@ -205,4 +212,22 @@ fn curved_grids_are_copied_from_links_as_they_are() {
     let middle = copy.1.at(copy.1.length() / 2.0);
     assert!(middle.x < 10_000.0 && middle.y > 2000.0, "{middle:?}");
     assert!(p.doc.drifts().is_empty());
+    let grids: Vec<_> = p.doc.grids();
+    let turned = grids.iter().find(|g| p.doc.name(g.0) == Ok("T")).unwrap().0;
+    let parts = p.doc.grid_parts(turned).unwrap();
+    assert_eq!(parts.len(), 2);
+    assert!((parts[1].end.x - 9950.0).abs() < 1e-6 && (parts[1].end.y - 1500.0).abs() < 1e-6);
+    let away = Transform::translation(0.0, 30.0);
+    p.doc
+        .transact("Move", |t| t.transform(&[turned].into(), &away))
+        .unwrap();
+    let drifts = p.doc.drifts();
+    assert!(
+        drifts.len() == 1 && drifts[0].change.contains("30 mm"),
+        "{drifts:?}"
+    );
+    p.doc
+        .transact("Accept", |t| t.accept_drift(drifts[0].monitor))
+        .unwrap();
+    assert_eq!(p.doc.grid_parts(turned), Ok(parts));
 }

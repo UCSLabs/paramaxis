@@ -129,7 +129,7 @@ pub fn planes_facing(doc: &Document, side: Side) -> Result<Vec<(ElementId, Line2
     let plane = seen_from(doc, side)?;
     let (x, y) = plane.forward();
     let mut all = doc.reference_planes();
-    all.extend(doc.grids());
+    all.extend(doc.straight_grids());
     all.retain(|(_, line)| {
         let (dx, dy) = line.direction_at(0.0);
         !line.is_arc() && (dx * x + dy * y).abs() < 1e-6

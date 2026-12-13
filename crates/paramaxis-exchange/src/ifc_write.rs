@@ -578,11 +578,14 @@ impl Export<'_> {
     fn grids(&mut self) {
         let mut sets = [vec![], vec![]];
         let mut first = None;
-        for (id, line) in self.doc.grids() {
+        let grids: BTreeSet<_> = self.doc.grids().into_iter().map(|(id, _)| id).collect();
+        for id in grids {
+            let parts = self.doc.grid_parts(id).unwrap_or_default();
+            let Some(line) = parts.first() else { continue };
             let (x, y) = line.direction_at(0.0);
             let (a, b) = *first.get_or_insert((x, y));
             let across = (a * x + b * y).abs() < 0.7;
-            sets[usize::from(across)].push((id, line));
+            sets[usize::from(across)].push((id, parts));
         }
         if sets[1].is_empty() {
             let spare = if sets[0].len() > 1 {
@@ -597,8 +600,8 @@ impl Export<'_> {
         }
         let mut curves = vec![];
         let sets = sets.map(|set| {
-            let axes = set.into_iter().map(|(id, line)| {
-                let curve = self.line(line);
+            let axes = set.into_iter().map(|(id, parts)| {
+                let curve = self.lines(&parts);
                 curves.push(curve);
                 let name = text(&self.name(id));
                 self.w.add(format!("IFCGRIDAXIS({name},{curve},.T.)"))
@@ -727,6 +730,32 @@ impl Export<'_> {
                 .map(|p| self.w.add(format!("IFCCARTESIANPOINT({})", corner(p))));
             self.w.add(format!("IFCPOLYLINE({})", list(ends)))
         }
+    }
+
+    /// Lines and arcs that follow on from each other, as one curve.
+    fn lines(&mut self, parts: &[Line2]) -> Ref {
+        if let [line] = parts {
+            return self.line(*line);
+        }
+        let mut points = vec![corner(parts[0].start)];
+        let mut segments = vec![];
+        for part in parts {
+            let from = points.len();
+            if part.is_arc() {
+                points.push(corner(part.at(part.length() / 2.0)));
+                segments.push(format!("IFCARCINDEX(({from},{},{}))", from + 1, from + 2));
+            } else {
+                segments.push(format!("IFCLINEINDEX(({from},{}))", from + 1));
+            }
+            points.push(corner(part.end));
+        }
+        let points = self
+            .w
+            .add(format!("IFCCARTESIANPOINTLIST2D({})", list(points)));
+        self.w.add(format!(
+            "IFCINDEXEDPOLYCURVE({points},{},.F.)",
+            list(segments)
+        ))
     }
 
     fn wall_axis(&mut self, line: Line2) -> Ref {

@@ -937,7 +937,11 @@ impl Plan {
         let walls = self.walls.iter().flat_map(|w| w.faces);
         let walls = walls.flat_map(|f| f.points());
         let slabs = self.slabs.iter().flat_map(|s| &s.loops).flatten().copied();
-        let lines = self.lines.iter().flat_map(|l| [l.line.start, l.line.end]);
+        let lines = self
+            .lines
+            .iter()
+            .flat_map(|l| [l.line].into_iter().chain(l.more.iter().copied()));
+        let lines = lines.flat_map(|l| [l.start, l.end]);
         let all = walls.chain(slabs).chain(lines);
         let corners = all.fold(None, |found: Option<[Point2; 2]>, p| {
             let [a, b] = found.unwrap_or([p, p]);
@@ -961,7 +965,11 @@ impl Plan {
         let walls = self.walls.iter().flat_map(|w| w.faces);
         let walls = walls.flat_map(|f| f.points());
         let slabs = self.slabs.iter().flat_map(|s| &s.loops).flatten().copied();
-        let lines = self.lines.iter().flat_map(|l| [l.line.start, l.line.end]);
+        let lines = self
+            .lines
+            .iter()
+            .flat_map(|l| [l.line].into_iter().chain(l.more.iter().copied()));
+        let lines = lines.flat_map(|l| [l.start, l.end]);
         let drawings = self.drawings.iter().flat_map(PlacedDrawing::extent);
         let clouds = self.clouds.iter().flat_map(|(_, c)| c).copied();
         let built = walls
@@ -1137,10 +1145,14 @@ impl Plan {
         for mark in &self.lines {
             d.layer = mark.category.name();
             let ink = self.take_pen(&mut d, mark.id, false);
-            let points = line(mark.line);
+            let mut points = line(mark.line);
+            for part in &mark.more {
+                points.extend(line(*part).into_iter().skip(1));
+            }
             let (start, end) = (points[0], points[points.len() - 1]);
             let (x, y) = mark.line.direction_at(0.0);
-            let last = mark.line.direction_at(mark.line.length());
+            let last = mark.more.last().unwrap_or(&mark.line);
+            let last = last.direction_at(last.length());
             match mark.category {
                 Category::AreaBoundaries => d.line(points, MEDIUM, ink),
                 Category::PropertyLines => d.dashed(points, THICK, ink),
@@ -1955,7 +1967,8 @@ impl Canvas<'_> {
     /// Both ends of that on the screen.
     fn upright_ends(&self, size: Size) -> Option<(&PlanLine, Ends)> {
         let on = self.upright()?;
-        Some((on, Ends::of(on.line, self.transform(size), size)))
+        let last = *on.more.last().unwrap_or(&on.line);
+        Some((on, Ends::of(on.line, last, self.transform(size), size)))
     }
 
     /// The section that is selected, if nothing else is.
@@ -2027,11 +2040,15 @@ impl Canvas<'_> {
     fn gripped(&self, id: ElementId, end: usize, at: Point, size: Size) -> Option<Point2> {
         let on = self.plan.lines.iter().find(|l| l.id == id && end < NAMES)?;
         let view = self.transform(size);
-        let (way, at) = (on.line.direction_at(0.0), view.to_model(at, size));
-        if on.line.is_arc() {
-            return Some(on.line.at(on.line.distance_along(at)));
+        let own = match end {
+            0 => on.line,
+            _ => *on.more.last().unwrap_or(&on.line),
+        };
+        let (way, at) = (own.direction_at(0.0), view.to_model(at, size));
+        if own.is_arc() {
+            return Some(own.at(own.distance_along(at)));
         }
-        let fixed = [on.line.end, on.line.start][end];
+        let fixed = [own.end, own.start][end];
         let along = |p: Point2| (p.x - fixed.x) * way.0 + (p.y - fixed.y) * way.1;
         let (want, reach) = (along(at), f64::from(REACH) * view.scale);
         let others = self.plan.lines.iter();
@@ -3287,16 +3304,17 @@ struct Ends {
 }
 
 impl Ends {
-    fn of(line: Line2, view: Transform, size: Size) -> Self {
-        let way = |at: f64| {
+    /// Of what starts with one line and ends with another, or the same.
+    fn of(first: Line2, last: Line2, view: Transform, size: Size) -> Self {
+        let way = |line: Line2, at: f64| {
             let (p, (x, y)) = (line.at(at), line.direction_at(at));
             let on = Point2::new(p.x + x * 1e3, p.y + y * 1e3);
             let [p, on] = [p, on].map(|p| view.to_screen(p, size));
             (on - p) * (1.0 / p.distance(on).max(1e-3))
         };
         Self {
-            at: [line.start, line.end].map(|p| view.to_screen(p, size)),
-            along: [way(0.0), way(line.length())],
+            at: [first.start, last.end].map(|p| view.to_screen(p, size)),
+            along: [way(first, 0.0), way(last, last.length())],
         }
     }
 }
@@ -3367,6 +3385,7 @@ struct NamedLine<'a> {
     name: &'a str,
     line: Line2,
     path: &'a [Point2],
+    more: &'a [Line2],
     names: Names,
 }
 
@@ -3377,6 +3396,7 @@ impl<'a> NamedLine<'a> {
             name: &line.name,
             line: line.line,
             path: &line.path,
+            more: &line.more,
             names: Names::of(line),
         }
     }
@@ -3398,6 +3418,7 @@ fn draw_line(frame: &mut Frame, mark: NamedLine<'_>, view: Transform, ink: Ink) 
         name,
         line,
         path,
+        more,
         names,
     } = mark;
     let color = ink.color();
@@ -3409,8 +3430,10 @@ fn draw_line(frame: &mut Frame, mark: NamedLine<'_>, view: Transform, ink: Ink) 
     let length = a.distance(b).max(1.0);
     let along = iced::Vector::new((b.x - a.x) / length, (b.y - a.y) / length);
     if category == Category::Grids {
-        frame.stroke(&path_of(line, view, size), ink.dashed());
-        let ends = Ends::of(line, view, size);
+        for part in [line].iter().chain(more) {
+            frame.stroke(&path_of(*part, view, size), ink.dashed());
+        }
+        let ends = Ends::of(line, *more.last().unwrap_or(&line), view, size);
         let centres = names.centres(ends);
         for (end, bubble) in centres.into_iter().enumerate() {
             if !names.shown[end] {
@@ -3485,6 +3508,9 @@ fn draw_line(frame: &mut Frame, mark: NamedLine<'_>, view: Transform, ink: Ink) 
 
 fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
     let size = frame.size();
+    for part in tool.joined().unwrap_or_default() {
+        frame.stroke(&path_of(*part, view, size), stroke(ACCENT, 1.5));
+    }
     if let Some(line) = tool.preview() {
         let category = match tool.kind {
             LineKind::Grid => Category::Grids,
@@ -3499,6 +3525,7 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
                 name: "",
                 line,
                 path: &[],
+                more: &[],
                 names: Names::default(),
             },
             view,

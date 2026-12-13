@@ -36,6 +36,17 @@ fn build(t: &mut Transaction<'_>) -> Result<()> {
     let (east, north) = (Point2::new(9000.0, 0.0), Point2::new(0.0, 9000.0));
     let round = Line2::around(Point2::new(0.0, 0.0), east, north, true);
     t.create_grid(Some("R"), round)?;
+    // Three corners, which would all be on a circle as well, and an arc.
+    let turned = [
+        line(-2000.0, 9000.0, 1000.0, 9000.0),
+        line(1000.0, 9000.0, 1000.0, 12_000.0),
+        Line2::arc(
+            Point2::new(1000.0, 12_000.0),
+            Point2::new(5000.0, 13_000.0),
+            0.3,
+        ),
+    ];
+    t.create_jointed_grid(Some("T"), &turned)?;
 
     let brick = t.add_material("Brick")?;
     let cavity = t.duplicate_type(t.default_wall_type(), "Cavity")?;
@@ -231,7 +242,12 @@ fn a_house_comes_back_as_it_was() {
             .collect()
     };
     assert_eq!(levels(new), levels(&doc));
-    assert_eq!(new.grids().len(), 3);
+    assert_eq!(new.grids().len(), 6);
+    let turned = new.grids().into_iter().find(|g| new.name(g.0) == Ok("T"));
+    let turned = new.grid_parts(turned.unwrap().0).unwrap();
+    assert_eq!(turned.len(), 3, "{turned:?}");
+    assert!((turned[2].bulge - 0.3).abs() < 1e-3 && !turned[1].is_arc());
+    assert!((turned[1].end.y - 12_000.0).abs() < 0.1);
     let round = new.grids().into_iter().find(|g| new.name(g.0) == Ok("R"));
     let (centre, radius) = round.unwrap().1.circle().expect("it still curves");
     assert!(centre.x.hypot(centre.y) < 0.1 && (radius - 9000.0).abs() < 0.1);

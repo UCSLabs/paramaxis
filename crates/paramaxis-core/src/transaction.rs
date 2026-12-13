@@ -644,12 +644,22 @@ impl<'a> Transaction<'a> {
 
     /// Adds a grid line. Without a name, it follows on from the last one.
     pub fn create_grid(&mut self, name: Option<&str>, line: Line2) -> Result<ElementId> {
-        check_line(line)?;
+        self.create_jointed_grid(name, &[line])
+    }
+
+    /// Adds a grid of several lines and arcs, each from the end of the last.
+    pub fn create_jointed_grid(
+        &mut self,
+        name: Option<&str>,
+        parts: &[Line2],
+    ) -> Result<ElementId> {
+        check_jointed(parts)?;
         let mut shape = Shape::Grid(Grid {
             name: String::new(),
-            line,
+            line: parts[0],
             bubbles: Grid::usual(),
             elbows: [0.0; 2],
+            more: parts[1..].to_vec(),
         });
         let name = name.map_or_else(|| self.next_name(&shape), String::from);
         shape.set_name(&name);
@@ -1951,6 +1961,21 @@ pub(crate) fn check_line(line: Line2) -> Result<()> {
         return Err(Error::InvalidValue("the line is too short".into()));
     }
     Ok(())
+}
+
+/// For grids, whose parts follow on from each other.
+pub(crate) fn check_jointed(parts: &[Line2]) -> Result<()> {
+    if parts.is_empty() {
+        return Err(Error::InvalidValue("a grid has to have a line".into()));
+    }
+    parts.iter().try_for_each(|line| check_line(*line))?;
+    let is_joined = |w: &[Line2]| Line2::new(w[0].end, w[1].start).length() < 0.01;
+    match parts.windows(2).all(is_joined) {
+        true => Ok(()),
+        false => Err(Error::InvalidValue(
+            "each part of a grid has to start where the last one ends".into(),
+        )),
+    }
 }
 
 /// For elements that cannot curve.

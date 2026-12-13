@@ -50,6 +50,8 @@ pub struct LineTool {
     /// Whether clicks pick lines that are there already, to draw along.
     picking: bool,
     picked: Option<Line2>,
+    /// What there is so far of a grid that turns, if it is drawing those.
+    joined: Option<Vec<Line2>>,
     /// How far to the left of the clicks it goes, or to the side that the
     /// pointer is on of what is picked.
     pub offset: f64,
@@ -70,6 +72,7 @@ impl LineTool {
             parts: BTreeSet::new(),
             picking: false,
             picked: None,
+            joined: None,
             offset: 0.0,
         }
     }
@@ -85,6 +88,8 @@ impl LineTool {
     /// What it can draw.
     pub fn shapes(&self) -> &'static [Shape] {
         match self.kind {
+            // One by its centre does not start where the last part ends.
+            LineKind::Grid if self.joined.is_some() => &[Shape::Line, Shape::EndsArc],
             LineKind::Grid => &[Shape::Line, Shape::EndsArc, Shape::CentreArc],
             _ => &[Shape::Line],
         }
@@ -95,7 +100,39 @@ impl LineTool {
         (!self.picking).then_some(self.shape)
     }
 
+    /// The parts so far of a grid that turns. `None` if each is one line.
+    pub fn joined(&self) -> Option<&[Line2]> {
+        self.joined.as_deref()
+    }
+
+    /// Whether to draw grids that turn, which go on until they are finished.
+    pub fn set_joined(&mut self, on: bool) {
+        self.set_picking(false);
+        self.joined = (on && self.kind == LineKind::Grid).then(Vec::new);
+        if !self.shapes().contains(&self.shape) {
+            self.shape = Shape::Line;
+        }
+    }
+
+    /// Makes a grid of the parts so far.
+    pub fn finish(&mut self, doc: &mut Document) -> Result<Option<ElementId>> {
+        let parts = self.joined.clone().unwrap_or_default();
+        if parts.is_empty() {
+            return Ok(None);
+        }
+        let made = doc.transact("Grid", |t| t.create_jointed_grid(None, &parts))?;
+        self.escape();
+        Ok(Some(made))
+    }
+
     pub fn set_shape(&mut self, shape: Shape) {
+        if self.joined.as_ref().is_some_and(|parts| !parts.is_empty()) {
+            // The next part goes on from the last, as whatever it is to be.
+            if self.shapes().contains(&shape) {
+                (self.shape, self.second) = (shape, None);
+            }
+            return;
+        }
         self.set_picking(false);
         if self.shapes().contains(&shape) {
             self.shape = shape;
@@ -109,6 +146,9 @@ impl LineTool {
     pub fn set_picking(&mut self, on: bool) {
         self.escape();
         self.picking = on && self.can_pick();
+        if self.picking {
+            self.joined = None;
+        }
     }
 
     /// Others like the one being drawn.
@@ -158,6 +198,9 @@ impl LineTool {
     pub fn prompt(&self) -> &'static str {
         if self.picking {
             return "Click a line or edge to draw along it. With an offset, the side the pointer is on counts.";
+        }
+        if self.joined().is_some_and(|parts| !parts.is_empty()) && self.second.is_none() {
+            return "Click where the next part ends. Enter, or a click on the last point, finishes the grid.";
         }
         if self.shape != Shape::Line {
             let clicks = usize::from(self.from.is_some()) + usize::from(self.second.is_some());
@@ -219,7 +262,7 @@ impl LineTool {
         }
         let drawn = self.drawn()?;
         let line = *drawn.lines().first()?;
-        if self.offset == 0.0 || line.length() < 1.0 || !drawn.is_last() {
+        if self.joined.is_some() || self.offset == 0.0 || line.length() < 1.0 || !drawn.is_last() {
             return Some(line);
         }
         Some(line.offset_left(self.offset))
@@ -296,15 +339,23 @@ impl LineTool {
             && !drawn.is_last()
         {
             let to = drawn.target();
-            if vec(to).distance(vec(drawn.from)) >= 1.0 {
-                self.second = Some(to);
-                self.typed.clear();
+            if vec(to).distance(vec(drawn.from)) < 1.0 {
+                return self.finish(doc);
             }
+            self.second = Some(to);
+            self.typed.clear();
             return Ok(None);
         }
         let Some(line) = self.preview().filter(|l| l.length() >= 1.0) else {
-            return Ok(None);
+            // A second click on the same place, which is how runs end.
+            return self.finish(doc);
         };
+        if let Some(parts) = &mut self.joined {
+            parts.push(line);
+            (self.from, self.second) = (Some(line.end), None);
+            self.typed.clear();
+            return Ok(None);
+        }
         let Some(level) = self.level else {
             return Ok(None);
         };
@@ -335,7 +386,7 @@ impl LineTool {
 
     pub fn enter(&mut self, doc: &mut Document) -> Result<Option<ElementId>> {
         if self.typed.is_empty() {
-            return Ok(None);
+            return self.finish(doc);
         }
         if parse_length(&self.typed).is_none() {
             let typed = std::mem::take(&mut self.typed);
@@ -353,8 +404,14 @@ impl LineTool {
         used
     }
 
+    /// Takes back a character, or else the last part of a grid that turns.
     pub fn backspace(&mut self) {
-        self.typed.pop();
+        if self.typed.pop().is_some() || self.second.take().is_some() {
+            return;
+        }
+        if let Some(last) = self.joined.as_mut().and_then(Vec::pop) {
+            self.from = Some(last.start);
+        }
     }
 
     pub fn override_snap(&mut self, mode: SnapOverride) {
@@ -368,6 +425,7 @@ impl LineTool {
             parts: std::mem::take(&mut self.parts),
             picking: self.picking,
             shape: self.shape,
+            joined: self.joined.take().map(|_| vec![]),
             offset: self.offset,
             ..Self::new(self.kind)
         };

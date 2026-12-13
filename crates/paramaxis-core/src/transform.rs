@@ -293,7 +293,12 @@ impl Transaction<'_> {
                 if transform.is_mirrored() {
                     grid.elbows = grid.elbows.map(|e| if e == 0.0 { e } else { -e });
                 }
-                check_points(&ends(grid.line))?;
+                for line in &mut grid.more {
+                    *line = transform.apply_line(*line);
+                }
+                for line in grid.parts() {
+                    check_points(&ends(line))?;
+                }
             }
             Shape::Plane(crate::model::RefPlane { line, .. }) => {
                 *line = transform.apply_line(*line);

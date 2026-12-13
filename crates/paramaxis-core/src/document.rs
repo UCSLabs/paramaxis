@@ -7,9 +7,8 @@ use std::sync::Arc;
 use crate::formula::Formula;
 use crate::geometry::MIN_SIZE;
 use crate::model::{
-    Design, Dimension, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Opening,
-    OpeningSize, Record, RefPlane, Room, Section, Separator, Shaft, Shape, Slab, Style, Tag,
-    Values, ViewKind,
+    Design, Dimension, Family, FamilyType, GlobalParameter, Instance, Level, Opening, OpeningSize,
+    Record, RefPlane, Room, Section, Separator, Shaft, Shape, Slab, Style, Tag, Values, ViewKind,
 };
 use crate::parameter::{Binding, UserParameter};
 use crate::roof::roof_faces;
@@ -659,9 +658,11 @@ impl Document {
             let middle = host.map(|g| g.centerline.at(opening.along));
             return middle.into_iter().collect();
         }
+        if let Ok(parts) = self.grid_parts(id) {
+            return parts.into_iter().flat_map(Line2::points).collect();
+        }
         if let Ok(
-            Shape::Grid(Grid { line, .. })
-            | Shape::Section(Section { line, .. })
+            Shape::Section(Section { line, .. })
             | Shape::Separator(Separator { line, .. })
             | Shape::Plane(RefPlane { line, .. }),
         ) = self.instance(id).map(|i| &i.shape)
@@ -902,13 +903,30 @@ impl Document {
     }
 
     /// Every grid line, in order of creation.
+    /// One that turns is there once for each of its parts.
     pub fn grids(&self) -> Vec<(ElementId, Line2)> {
-        self.instances()
-            .filter_map(|(id, i)| match &i.shape {
-                Shape::Grid(grid) => Some((id, grid.line)),
-                _ => None,
-            })
-            .collect()
+        let parts = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Grid(grid) => Some(grid.parts().map(move |line| (id, line))),
+            _ => None,
+        });
+        parts.flatten().collect()
+    }
+
+    /// The grids that are a single straight line.
+    pub fn straight_grids(&self) -> Vec<(ElementId, Line2)> {
+        let all = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Grid(grid) => Some((id, grid.straight()?)),
+            _ => None,
+        });
+        all.collect()
+    }
+
+    /// The lines and arcs that a grid is made of, from its start to its end.
+    pub fn grid_parts(&self, id: ElementId) -> Result<Vec<Line2>> {
+        match &self.instance(id)?.shape {
+            Shape::Grid(grid) => Ok(grid.parts().collect()),
+            _ => Err(wrong_kind(id, "grid")),
+        }
     }
 
     /// Every reference plane, with the part of it that is shown in plan.
@@ -2749,9 +2767,10 @@ impl Document {
                 Shape::Line(line) => line.check().is_ok() && self.surface(&line.plane).is_ok(),
                 Shape::Text(_) => self.check_text(id)?,
                 Shape::Separator(separator) => separator.line.length() >= MIN_SIZE,
-                Shape::Grid(Grid { line, .. })
-                | Shape::Section(Section { line, .. })
-                | Shape::Plane(RefPlane { line, .. }) => line.length() >= MIN_SIZE,
+                Shape::Grid(grid) => grid.parts().all(|line| line.length() >= MIN_SIZE),
+                Shape::Section(Section { line, .. }) | Shape::Plane(RefPlane { line, .. }) => {
+                    line.length() >= MIN_SIZE
+                }
             };
             if !ok {
                 bad.push(id);

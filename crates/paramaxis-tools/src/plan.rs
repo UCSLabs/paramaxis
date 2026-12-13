@@ -306,13 +306,18 @@ pub struct PlanLine {
     pub elbows: [f64; 2],
     /// Its corners, if it is a section that jogs.
     pub path: Vec<Point2>,
+    /// What it goes on to after `line`, if it is a grid that turns.
+    pub more: Vec<Line2>,
 }
 
 impl PlanLine {
     /// The straight or curved lines that it is made of.
     pub fn sides(&self) -> Vec<Line2> {
         match self.path.len() {
-            0 => vec![self.line],
+            0 => [self.line]
+                .into_iter()
+                .chain(self.more.iter().copied())
+                .collect(),
             _ => self
                 .path
                 .windows(2)
@@ -335,9 +340,15 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         bubbles: doc.grid_bubbles(id).unwrap_or([false, true]),
         elbows: doc.grid_elbows(id).unwrap_or_default(),
         path: vec![],
+        more: vec![],
     };
-    let grids = doc.grids().into_iter();
-    let grids = grids.map(|(id, line)| plan_line(id, Category::Grids, line));
+    let mut grids: Vec<PlanLine> = vec![];
+    for (id, line) in doc.grids() {
+        match grids.last_mut().filter(|last| last.id == id) {
+            Some(last) => last.more.push(line),
+            None => grids.push(plan_line(id, Category::Grids, line)),
+        }
+    }
     let planes = doc.reference_planes().into_iter();
     let planes = planes.map(|(id, line)| plan_line(id, Category::ReferencePlanes, line));
     let sections = doc.sections().into_iter().filter_map(|id| {
@@ -361,6 +372,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         bubbles: [false; 2],
         elbows: [0.0; 2],
         path: vec![],
+        more: vec![],
     });
     // Those on the land mean nothing among the areas of a scheme.
     let site = doc.site_lines(level).into_iter();
@@ -374,8 +386,10 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         bubbles: [false; 2],
         elbows: [0.0; 2],
         path: vec![],
+        more: vec![],
     });
     grids
+        .into_iter()
         .chain(planes)
         .chain(sections)
         .chain(separators)
@@ -421,6 +435,7 @@ pub fn model_lines_on(
                 bubbles: [false; 2],
                 elbows: [0.0; 2],
                 path: vec![],
+                more: vec![],
             })
         })
     });
@@ -442,6 +457,7 @@ pub fn model_lines_on(
                 bubbles: [false; 2],
                 elbows: [0.0; 2],
                 path: vec![],
+                more: vec![],
             })
         })
     });

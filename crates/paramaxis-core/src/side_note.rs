@@ -158,7 +158,7 @@ impl Document {
                     }
                     continue;
                 }
-                Ok(Shape::Grid(grid)) => Some(grid.line),
+                Ok(Shape::Grid(grid)) => grid.straight(),
                 Ok(Shape::Plane(plane)) => Some(plane.line),
                 _ => None,
             };

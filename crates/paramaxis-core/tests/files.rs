@@ -760,6 +760,13 @@ fn everything() -> (Project, ElementId) {
             let grid = t.create_grid(Some("A"), line(0.0, 0.0, 0.0, 9000.0))?;
             t.set_grid_bubble(grid, 0, true)?;
             t.set_grid_elbow(grid, 0, -9.0)?;
+            let on = [
+                corner(8e5, 0.0),
+                corner(8e5, 5000.0),
+                corner(8.1e5, 0.1 + 0.2),
+            ];
+            let round = Line2::arc(on[1], on[2], -0.3);
+            t.create_jointed_grid(None, &[Line2::new(on[0], on[1]), round])?;
             t.set_level_bubble(l1, 0, true)?;
             t.set_level_elbow(l1, 1, 0.1 + 7.0)?;
             t.create_grid(None, Line2::arc(corner(7e5, 0.0), corner(7.1e5, 0.0), 0.4))?;
@@ -1666,12 +1673,20 @@ fn files_saved_by_format_98_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_99_still_open() {
+    let doc = Document::from_file(include_str!("data/format-99.paramaxis")).unwrap();
+    let parts = |g: ElementId| doc.grid_parts(g).unwrap().len();
+    assert!(doc.grids().iter().all(|g| parts(g.0) == 1));
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_99_still_open() {
-    assert_eq!(FORMAT_VERSION, 99);
-    let text = include_str!("data/format-99.paramaxis");
+fn files_saved_by_format_100_still_open() {
+    assert_eq!(FORMAT_VERSION, 100);
+    let text = include_str!("data/format-100.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

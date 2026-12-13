@@ -183,3 +183,55 @@ fn names_of_levels_go_to_the_side() {
     let none = p.doc.transact("No", |t| t.set_level_bubble(l2, 2, true));
     assert!(none.is_err());
 }
+
+#[test]
+fn grids_can_turn() {
+    let mut p = project();
+    let at = Point2::new;
+    let round = Line2::around(at(0.0, 9000.0), at(0.0, 5000.0), at(4000.0, 9000.0), true);
+    let parts = [line(-5000.0, 0.0, 0.0, 5000.0), round];
+    let grid = p
+        .doc
+        .transact("Grid", |t| t.create_jointed_grid(Some("A"), &parts))
+        .unwrap();
+    assert_eq!(p.doc.grid_parts(grid).unwrap(), parts);
+    assert_eq!(p.doc.grids().len(), 2);
+    assert!(p.doc.straight_grids().is_empty());
+    assert!(p.doc.plane_of(grid).is_err() && p.doc.work_planes().len() == 2);
+    // Each end goes along its own part, and where they meet stays.
+    p.doc
+        .transact("Ends", |t| {
+            t.stretch(grid, 0, at(-7000.0, -2000.0))?;
+            t.stretch(grid, 1, at(3000.0, 10_000.0))
+        })
+        .unwrap();
+    let now = p.doc.grid_parts(grid).unwrap();
+    assert!((now[0].start.x + 7000.0).abs() < 1e-6 && (now[0].start.y + 2000.0).abs() < 1e-6);
+    assert_eq!((now[0].end, now[1].start), (parts[0].end, parts[1].start));
+    assert!(now[1].length() > parts[1].length() + 100.0);
+    // All of it moves and turns over together.
+    let mirror = Transform::mirror(line(0.0, 0.0, 0.0, 1.0)).unwrap();
+    p.doc
+        .transact("Over", |t| t.transform(&[grid].into(), &mirror))
+        .unwrap();
+    let over = p.doc.grid_parts(grid).unwrap();
+    assert!((over[0].start.x - 7000.0).abs() < 1e-6);
+    assert!((over[1].bulge + now[1].bulge).abs() < 1e-9);
+    let again = Document::from_file(&p.doc.to_file()).unwrap();
+    assert_eq!(again.grid_parts(grid), Ok(over));
+
+    let apart = [line(0.0, 0.0, 1000.0, 0.0), line(1500.0, 0.0, 3000.0, 0.0)];
+    for parts in [&apart[..], &[]] {
+        let made = p.doc.transact("No", |t| t.create_jointed_grid(None, parts));
+        assert!(made.is_err());
+    }
+    // Columns go where others cross any part of it.
+    let kind = p.doc.types_in(Category::StructuralColumns)[0];
+    let (l1, top) = (p.l1, TopConstraint::Unconnected { height: 3000.0 });
+    let made = p.doc.transact("Columns", |t| {
+        let first = t.create_grid(None, line(5000.0, -9000.0, 5000.0, 9000.0))?;
+        let second = t.create_grid(None, line(-1000.0, -9000.0, -1000.0, 12_000.0))?;
+        t.create_posts_at_grids(kind, l1, top, &[grid, first, second].into())
+    });
+    assert_eq!(made.unwrap().len(), 2);
+}

@@ -150,3 +150,54 @@ fn grids_are_drawn_as_arcs() {
     tool.set_shape(Shape::CentreArc);
     assert_eq!(tool.shape(), Some(Shape::Line));
 }
+
+#[test]
+fn grids_that_turn_are_drawn_part_by_part() {
+    let (mut doc, level) = document();
+    let mut tool = LineTool::new(LineKind::Grid);
+    let click = |doc: &mut Document, tool: &mut LineTool, x, y| {
+        let made = tool.click(doc, level, &[], at(x, y)).unwrap();
+        made.is_some()
+    };
+    tool.set_shape(Shape::CentreArc);
+    tool.set_joined(true);
+    assert_eq!(
+        tool.shape(),
+        Some(Shape::Line),
+        "that has no start to go on from"
+    );
+    for (x, y) in [
+        (0.0, 0.0),
+        (0.0, 6000.0),
+        (5000.0, 6000.0),
+        (7000.0, 1000.0),
+    ] {
+        assert!(!click(&mut doc, &mut tool, x, y));
+    }
+    // The last is taken back, and an arc goes there instead.
+    tool.backspace();
+    assert_eq!(tool.joined().unwrap().len(), 2);
+    tool.set_shape(Shape::EndsArc);
+    assert!(!click(&mut doc, &mut tool, 9000.0, 10_000.0));
+    assert!(!click(&mut doc, &mut tool, 8000.0, 7000.0));
+    assert!(doc.grids().is_empty());
+    let made = tool.enter(&mut doc).unwrap().unwrap();
+    let parts = doc.grid_parts(made).unwrap();
+    assert_eq!(parts.len(), 3);
+    assert!(parts[2].is_arc() && parts[2].start == parts[1].end);
+    assert!((parts[2].end.x - 9000.0).abs() < 100.0);
+
+    // So does a second click on the last point, and Escape drops the rest.
+    tool.set_shape(Shape::Line);
+    for (x, y) in [(20e3, 0.0), (20e3, 6000.0), (25e3, 6000.0)] {
+        assert!(!click(&mut doc, &mut tool, x, y));
+    }
+    assert!(click(&mut doc, &mut tool, 25e3, 6000.0));
+    assert_eq!(doc.grids().len(), 5);
+    click(&mut doc, &mut tool, 40e3, 0.0);
+    click(&mut doc, &mut tool, 40e3, 5000.0);
+    assert!(tool.escape());
+    assert_eq!(tool.joined().map(<[Line2]>::len), Some(0));
+    assert!(tool.enter(&mut doc).unwrap().is_none());
+    assert_eq!(doc.grids().len(), 5);
+}

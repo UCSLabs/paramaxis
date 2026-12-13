@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::{Grid, OpeningSize, Record, RefPlane, Shape};
 use crate::parameter::Binding;
 use crate::transaction::{
-    check_line, check_name, check_points, check_size, check_straight, is_stored,
+    check_jointed, check_line, check_name, check_points, check_size, check_straight, is_stored,
 };
 use crate::{
     Boundary, Category, DataType, Document, ElementId, Error, FamilyKind, ParameterId, PhaseFilter,
@@ -73,8 +73,9 @@ use crate::{
 /// 96 names to the side of their grids,
 /// 97 curved grids,
 /// 98 openings that follow their dormer,
-/// and 99 names to the side of their levels. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 99;
+/// 99 names to the side of their levels,
+/// and 100 grids that turn. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 100;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -405,14 +406,13 @@ impl Document {
                             self.level(c.level)?;
                             !system && kind.size.is_none()
                         }
-                        Shape::Grid(Grid {
-                            name, line, elbows, ..
-                        }) => {
+                        Shape::Grid(grid) => {
+                            let Grid { name, elbows, .. } = grid;
                             if elbows.iter().any(|e| !e.is_finite()) {
                                 return Err(Error::InvalidValue("a grid name is nowhere".into()));
                             }
                             unique("grid".into(), name)?;
-                            check_line(*line)?;
+                            check_jointed(&grid.parts().collect::<Vec<_>>())?;
                             self.category(i.type_id)? == Category::Grids
                         }
                         Shape::Line(line) => {

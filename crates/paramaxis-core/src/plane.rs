@@ -136,8 +136,8 @@ impl Document {
         Ok(match plane {
             WorkPlane::Level(id) => Surface::Flat(self.level(*id)?.elevation),
             WorkPlane::Datum(id) => Surface::Upright(match &self.instance(*id)?.shape {
-                Shape::Grid(grid) if grid.line.is_arc() => {
-                    let why = "a curved grid is not a flat surface to draw on";
+                Shape::Grid(grid) if grid.straight().is_none() => {
+                    let why = "a grid that curves or turns is not a flat surface to draw on";
                     return Err(Error::InvalidValue(why.into()));
                 }
                 Shape::Grid(grid) => grid.line,
@@ -167,7 +167,7 @@ impl Document {
     /// Every level, grid and reference plane, as something to draw on.
     pub fn work_planes(&self) -> Vec<WorkPlane> {
         let levels = self.levels().into_iter().map(WorkPlane::Level);
-        let grids = self.grids().into_iter().filter(|(_, l)| !l.is_arc());
+        let grids = self.straight_grids().into_iter();
         let upright = grids.chain(self.reference_planes());
         levels
             .chain(upright.map(|(id, _)| WorkPlane::Datum(id)))
@@ -180,7 +180,7 @@ impl Document {
         let none = || Error::InvalidValue("that has no flat surface to draw on".into());
         Ok(match &self.instance(id)?.shape {
             Shape::Level(_) => WorkPlane::Level(id),
-            Shape::Grid(grid) if grid.line.is_arc() => return Err(none()),
+            Shape::Grid(grid) if grid.straight().is_none() => return Err(none()),
             Shape::Grid(_) | Shape::Plane(_) => WorkPlane::Datum(id),
             Shape::Line(line) => line.plane,
             Shape::Text(text) => text.plane,

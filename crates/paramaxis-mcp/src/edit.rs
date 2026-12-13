@@ -66,6 +66,11 @@ const OPERATIONS: &[Operation] = &[
         optional: &[
             ("name", Text, ""),
             ("through", Point, "Makes it an arc by way of this point."),
+            (
+                "then",
+                Points,
+                "Where it goes on to from there in straight lines, if it turns.",
+            ),
         ],
     },
     Operation {
@@ -1074,7 +1079,13 @@ fn run(
             if a.get("through").is_some() {
                 line = Line2::through(line.start, a.point("through")?, line.end);
             }
-            one(t.create_grid(a.optional("name")?, line)?)
+            let mut parts = vec![line];
+            if a.get("then").is_some() {
+                for to in a.points("then")? {
+                    parts.push(Line2::new(parts[parts.len() - 1].end, to));
+                }
+            }
+            one(t.create_jointed_grid(a.optional("name")?, &parts)?)
         }
         "create_reference_plane" => {
             let line = Line2::new(a.point("from")?, a.point("to")?);

@@ -35,7 +35,7 @@ pub(crate) fn straight_under(
     });
     let planes = doc.reference_planes();
     let grids = doc
-        .grids()
+        .straight_grids()
         .into_iter()
         .chain(planes)
         .map(|(element, line)| {
@@ -136,7 +136,11 @@ impl DimensionTool {
                 found.push((gap(&line), Reference { element, part }, line));
             }
         };
-        for (id, line) in doc.grids().into_iter().chain(doc.reference_planes()) {
+        for (id, line) in doc
+            .straight_grids()
+            .into_iter()
+            .chain(doc.reference_planes())
+        {
             offer(id, Part::Centre, line);
         }
         if let Some(host) = pick_wall(walls, pointer.at, pointer.reach)

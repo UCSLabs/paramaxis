@@ -91,7 +91,17 @@ impl Document {
         to: Point2,
     ) -> Result<Vec<(ElementId, Line2)>> {
         let like = match &self.instance(id)?.shape {
-            Shape::Grid(_) => self.grids(),
+            // Only the part at that end, and none of the others with it.
+            Shape::Grid(grid) if !grid.more.is_empty() => {
+                let parts = [Some(&grid.line), grid.more.last()];
+                let part = parts.get(end).copied().flatten();
+                vec![(id, *part.ok_or(Error::NotFound(id))?)]
+            }
+            Shape::Grid(_) => {
+                let mut all = self.grids();
+                all.retain(|(id, _)| self.grid_parts(*id).is_ok_and(|p| p.len() == 1));
+                all
+            }
             Shape::Plane(_) => self.reference_planes(),
             _ => return Err(wrong_kind(id, "grid or reference plane")),
         };
@@ -195,7 +205,12 @@ impl Transaction<'_> {
         }
         for (id, new) in self.stretched(id, end, to)? {
             self.update_instance(id, |i| {
-                if let Shape::Grid(crate::model::Grid { line, .. })
+                if let Shape::Grid(grid) = &mut i.shape
+                    && end == 1
+                    && let Some(line) = grid.more.last_mut()
+                {
+                    *line = new;
+                } else if let Shape::Grid(crate::model::Grid { line, .. })
                 | Shape::Plane(crate::model::RefPlane { line, .. }) = &mut i.shape
                 {
                     *line = new;

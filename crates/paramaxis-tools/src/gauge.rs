@@ -146,7 +146,10 @@ pub fn gauges(
             false => along_wall(walls, host, id, clear, to),
         };
     }
-    let guides = doc.grids().into_iter().chain(doc.reference_planes());
+    let guides = doc
+        .straight_grids()
+        .into_iter()
+        .chain(doc.reference_planes());
     if let Some((_, line)) = guides.into_iter().find(|(other, _)| *other == id) {
         return beside_guide(doc, walls, (id, line), to);
     }
@@ -180,7 +183,10 @@ fn nearest(
 }
 
 fn guide_lines(doc: &Document, but: ElementId) -> impl Iterator<Item = (Reference, Line2)> {
-    let all = doc.grids().into_iter().chain(doc.reference_planes());
+    let all = doc
+        .straight_grids()
+        .into_iter()
+        .chain(doc.reference_planes());
     all.filter(move |(id, _)| *id != but)
         .map(|(element, line)| {
             let part = Part::Centre;

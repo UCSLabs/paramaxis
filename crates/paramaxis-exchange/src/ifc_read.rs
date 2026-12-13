@@ -469,14 +469,12 @@ impl<'a> Import<'a> {
                     continue;
                 };
                 let curve = axis.value(1).reference();
-                let line = curve.and_then(|c| self.shapes.plan_line(c, &frame));
-                let Some(line) = line else {
-                    continue;
-                };
+                let parts = curve.map(|c| self.shapes.plan_lines(c, &frame));
+                let parts = parts.unwrap_or_default();
                 let name = axis.value(0).text().unwrap_or("").trim();
                 let name = if name.is_empty() { "Grid" } else { name };
                 let name = unique(name, |n| names.insert(n.to_string()));
-                let _ = t.create_grid(Some(&name), line);
+                let _ = t.create_jointed_grid(Some(&name), &parts);
             }
         }
     }

@@ -139,6 +139,10 @@ pub enum Message {
     /// Grids and the like are to be drawn along lines that are there, or not.
     LinePicks,
     LineShape(paramaxis_tools::Shape),
+    /// Makes a grid of the parts drawn so far.
+    LineFinish,
+    /// Draws grids that turn, or ones that are a single line.
+    LineJoined(bool),
     LineOffset(String),
     NoteOptions(crate::notes::Edit),
     TagLeader(bool),
@@ -1152,6 +1156,18 @@ impl App {
             Message::LineShape(shape) => {
                 if let Some(Tool::Line(tool)) = &mut self.tool {
                     tool.set_shape(shape);
+                }
+            }
+            Message::LineFinish => {
+                if let Some(Tool::Line(tool)) = &mut self.tool {
+                    let made = tool.finish(&mut self.doc);
+                    self.notice = None;
+                    self.marked(made);
+                }
+            }
+            Message::LineJoined(on) => {
+                if let Some(Tool::Line(tool)) = &mut self.tool {
+                    tool.set_joined(on);
                 }
             }
             Message::LineOffset(typed) => {
@@ -6390,12 +6406,24 @@ impl App {
                     let is_on = line.shape() == Some(*shape);
                     tool(shape.name(), is_on, Some(Message::LineShape(*shape))).into()
                 });
-                let all = row![
+                let mut all = row![
                     row(shapes).spacing(4),
                     tool("Pick lines", line.is_picking(), Some(Message::LinePicks)),
-                    text("Offset").size(12),
-                    container(offset.on_input(Message::LineOffset)).width(80),
                 ];
+                if line.kind == LineKind::Grid {
+                    let is_on = line.joined().is_some();
+                    all = all.push(check("Several parts", is_on, Message::LineJoined));
+                }
+                all = match line.joined() {
+                    Some(parts) => {
+                        let is_ready = !parts.is_empty();
+                        let finish = Message::LineFinish;
+                        all.push(tool("Finish", false, is_ready.then_some(finish)))
+                    }
+                    None => all
+                        .push(text("Offset").size(12))
+                        .push(container(offset.on_input(Message::LineOffset)).width(80)),
+                };
                 Some(all.spacing(8).align_y(Center).into())
             }
             Some(Tool::Dimension(_)) => {
@@ -8263,6 +8291,34 @@ mod tests {
         ui.0.select(Some(ui.0.doc.sections()[0]));
         ui.named(key::Named::Delete);
         assert!(ui.0.elevations.is_empty());
+    }
+
+    #[test]
+    fn grids_of_several_parts_are_finished_by_a_button() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        ui.type_keys("gr");
+        ui.centre_of("Offset");
+        ui.act(|s| drop(s.click("Several parts").unwrap()));
+        let by = |x: f32, y: f32| Point::new(PLAN.x + x, PLAN.y + y);
+        for to in [by(0.0, 100.0), by(0.0, 0.0), by(80.0, -60.0)] {
+            ui.click(to);
+        }
+        assert!(ui.0.doc.grids().is_empty());
+        assert!(ui.0.status().contains("Enter"), "{}", ui.0.status());
+        ui.act(|s| drop(s.click("Finish").unwrap()));
+        let grids = ui.0.doc.grids();
+        assert_eq!(grids.len(), 2);
+        // Clicked on its second part, it is all one thing with one name.
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        ui.click(by(40.0, -30.0));
+        ui.centre_of("Grids (1)");
+        // Its last end is dragged along its last part.
+        let none = keyboard::Modifiers::empty();
+        ui.drag(by(80.0, -60.0), by(120.0, -90.0), none);
+        let now = ui.0.doc.grids();
+        assert_eq!(now[0], grids[0]);
+        assert!(now[1].1.length() > grids[1].1.length() + 100.0);
     }
 
     #[test]
