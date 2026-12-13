@@ -17,7 +17,7 @@ use crate::transaction::{Transaction, check_points};
 use crate::transform::Transform;
 use crate::{
     BuildingModel, BuiltIn, Category, Color, ComponentShape, Document, ElementId, Error, Line2,
-    LocationLine, Loop, Point2, Prism, Result, Value, WallExtent, WallPlacement,
+    LocationLine, Loop, Point2, Prism, Result, Texture, Value, WallExtent, WallPlacement,
 };
 
 /// Ground: an outline with heights measured here and there.
@@ -547,6 +547,7 @@ impl Document {
                 in_plan: false,
                 // So that the edges between them are not drawn.
                 is_round: true,
+                texture: Texture::Grass,
                 ..prism(vec![a.0, b.0, c.0], top - terrain.depth, top, EARTH)
             }
         });

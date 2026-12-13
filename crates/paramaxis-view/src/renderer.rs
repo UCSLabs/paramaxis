@@ -36,11 +36,28 @@ struct Globals {
     /// Of the image, in pixels.
     size: [f32; 2],
     unused: [f32; 2],
+    /// Back from the image to the scene.
+    inverse: [[f32; 4]; 4],
+    /// Where the scene's origin is, as far as patterns that repeat need to know.
+    origin: [f32; 4],
     light: [[f32; 4]; 4],
     sun: [f32; 3],
     texel: f32,
     ground: [f32; 4],
 }
+
+/// What a pass draws besides faces and edges, and how.
+#[derive(Clone, Copy)]
+struct Shades {
+    see_through: bool,
+    on_ground: bool,
+    is_real: bool,
+    has_sky: bool,
+}
+
+/// How far apart the same places in every pattern are, in metres. All their
+/// sizes in the shader go into it.
+const PERIOD: f64 = 3.6;
 
 /// A sun that casts shadows.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -88,6 +105,8 @@ pub struct Renderer {
     format: wgpu::TextureFormat,
     faces: wgpu::RenderPipeline,
     selected_faces: wgpu::RenderPipeline,
+    glass: wgpu::RenderPipeline,
+    backdrop: wgpu::RenderPipeline,
     edges: wgpu::RenderPipeline,
     selected_edges: wgpu::RenderPipeline,
     sky: wgpu::RenderPipeline,
@@ -124,6 +143,8 @@ struct Mesh {
     vertices: wgpu::Buffer,
     triangles: wgpu::Buffer,
     lines: wgpu::Buffer,
+    /// Lines of things that are nothing else, and how many corners they have.
+    loose: (wgpu::Buffer, usize),
 }
 
 /// A point of a scan.
@@ -285,43 +306,68 @@ impl Renderer {
             &dot_layout,
         );
         let sky = pipeline("edge_vertex", "sky", Topology::LineList, &mesh_layout);
-        let ground = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("ground"),
-            layout: Some(&lit_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("ground_vertex"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: Topology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::Greater,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: SAMPLES,
-                ..Default::default()
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("ground"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview: None,
-            cache: None,
-        });
+        // Things blended over what is there already, without hiding each other.
+        let over = |vertex, fragment, topology, buffers: &[wgpu::VertexBufferLayout<'_>], depth| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(fragment),
+                layout: Some(&lit_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(vertex),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: false,
+                    depth_compare: depth,
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: SAMPLES,
+                    ..Default::default()
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview: None,
+                cache: None,
+            })
+        };
+        use wgpu::CompareFunction::{Always, Greater};
+        let ground = over(
+            "ground_vertex",
+            "ground",
+            Topology::TriangleStrip,
+            &[],
+            Greater,
+        );
+        let glass = over(
+            "vertex",
+            "glass",
+            Topology::TriangleList,
+            &mesh_layout,
+            Greater,
+        );
+        let backdrop = over(
+            "backdrop_vertex",
+            "backdrop",
+            Topology::TriangleStrip,
+            &[],
+            Always,
+        );
         let sunlit = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sun map"),
             layout: Some(&scene_layout),
@@ -359,6 +405,8 @@ impl Renderer {
             format,
             faces,
             selected_faces,
+            glass,
+            backdrop,
             edges,
             selected_edges,
             sky,
@@ -428,16 +476,25 @@ impl Renderer {
         // Just under what stands on it. A low sun casts shadows a long way.
         let ground = ground.map(|z| [centre.x, centre.y, z - 0.01, radius * 12.0]);
         let view = Vec2::new(size.0 as f32, size.1 as f32);
+        let matrix = frame.projection.matrix(view.x / view.y);
+        let is_real = frame.style == VisualStyle::Realistic;
         let globals = Globals {
-            view_projection: frame.projection.matrix(view.x / view.y).to_cols_array_2d(),
+            view_projection: matrix.to_cols_array_2d(),
             eye: frame.projection.eye().to_array(),
             style: u32::from(!frame.style.is_colored())
                 + 2 * u32::from(frame.dark)
                 + 4 * u32::from(frame.style == VisualStyle::Consistent)
                 + 8 * u32::from(frame.style == VisualStyle::Wireframe)
-                + 16 * u32::from(sun.is_some()),
+                + 16 * u32::from(sun.is_some())
+                + 32 * u32::from(is_real),
             size: view.to_array(),
             unused: [0.0; 2],
+            inverse: matrix.inverse().to_cols_array_2d(),
+            origin: {
+                // Every pattern repeats in this many metres.
+                let o = frame.scene.origin().rem_euclid(DVec3::splat(PERIOD));
+                o.as_vec3().extend(0.0).to_array()
+            },
             light: light.to_cols_array_2d(),
             sun: sun.map_or(Vec3::Z, |s| s.direction).to_array(),
             texel: 2.0 * radius / self.sun_map.size as f32,
@@ -476,7 +533,13 @@ impl Renderer {
                 self.sun_map.drawn = Some(globals.light);
             }
             let view = &self.views[&frame.key];
-            let shades = (see_through, ground.is_some());
+            let shades = Shades {
+                see_through,
+                on_ground: ground.is_some(),
+                is_real,
+                // The sky is only there to be seen by eye.
+                has_sky: is_real && !is_flat,
+            };
             self.draw_scene(device, queue, view, background, shades);
         }
         if let Some(view) = self.views.get_mut(&frame.key) {
@@ -613,7 +676,7 @@ impl Renderer {
         queue: &wgpu::Queue,
         view: &View,
         background: wgpu::Color,
-        (see_through, on_ground): (bool, bool),
+        shades: Shades,
     ) {
         let target = &view.target;
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -641,7 +704,11 @@ impl Renderer {
             });
             pass.set_bind_group(0, &view.globals_group, &[]);
             pass.set_bind_group(1, &self.sun_map.group, &[]);
-            if !see_through {
+            if shades.has_sky {
+                pass.set_pipeline(&self.backdrop);
+                pass.draw(0..4, 0..1);
+            }
+            if !shades.see_through {
                 pass.set_pipeline(&self.faces);
                 for mesh in self.meshes.values() {
                     mesh.draw(&mut pass, &mesh.triangles, mesh.chunk.triangles.len());
@@ -653,13 +720,16 @@ impl Renderer {
                 let (indices, count) = &highlight.triangles;
                 mesh.draw(&mut pass, indices, *count);
             }
-            if on_ground {
+            if shades.on_ground {
                 pass.set_pipeline(&self.ground);
                 pass.draw(0..4, 0..1);
             }
             pass.set_pipeline(&self.edges);
             for mesh in self.meshes.values() {
-                mesh.draw(&mut pass, &mesh.lines, mesh.chunk.lines.len());
+                match shades.is_real {
+                    true => mesh.draw(&mut pass, &mesh.loose.0, mesh.loose.1),
+                    false => mesh.draw(&mut pass, &mesh.lines, mesh.chunk.lines.len()),
+                }
             }
             pass.set_pipeline(&self.selected_edges);
             for highlight in &self.highlights {
@@ -676,6 +746,13 @@ impl Renderer {
             for cloud in self.clouds.iter().filter(|c| c.idle == 0) {
                 pass.set_vertex_buffer(0, cloud.dots.slice(..));
                 pass.draw(0..4, 0..cloud.placed.cloud.len() as u32);
+            }
+            // Last, so that all that is behind it shows through.
+            if shades.is_real {
+                pass.set_pipeline(&self.glass);
+                for mesh in self.meshes.values() {
+                    mesh.draw(&mut pass, &mesh.triangles, mesh.chunk.triangles.len());
+                }
             }
         }
         queue.submit([encoder.finish()]);
@@ -804,6 +881,7 @@ impl Mesh {
                 usage,
             })
         };
+        let loose = chunk.loose_lines();
         Self {
             vertices: buffer(
                 bytemuck::cast_slice(&chunk.vertices),
@@ -816,6 +894,10 @@ impl Mesh {
             lines: buffer(
                 bytemuck::cast_slice(&chunk.lines),
                 wgpu::BufferUsages::INDEX,
+            ),
+            loose: (
+                buffer(bytemuck::cast_slice(&loose), wgpu::BufferUsages::INDEX),
+                loose.len(),
             ),
             chunk,
         }

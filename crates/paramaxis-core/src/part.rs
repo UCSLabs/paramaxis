@@ -240,6 +240,10 @@ impl Document {
         let whole: f64 = layers.iter().map(|l| l.thickness).sum();
         let upto = |n: usize| layers[..n].iter().map(|l| l.thickness).sum::<f64>() / whole;
         let (from, to) = (upto(part.first), upto(part.last + 1));
+        let coats = [part.first, part.last].map(|i| {
+            let material = self.material(layers[i].material?).ok()?;
+            Some(material.coat)
+        });
         if let Some(wall) = wall {
             if wall.is_in_parts() {
                 return None;
@@ -248,7 +252,9 @@ impl Document {
             for (line, left) in &part.cuts {
                 span = trimmed(wall, span, *line, *left)?;
             }
-            return Some(PartShape::Wall(Box::new(wall.sliced([from, to], span))));
+            let mut piece = wall.sliced([from, to], span);
+            piece.coats = coats;
+            return Some(PartShape::Wall(Box::new(piece)));
         }
         let mut slab = slab?.clone();
         for (line, left) in &part.cuts {
@@ -264,6 +270,7 @@ impl Document {
             }
         }
         slab.id = id;
+        slab.coats = coats;
         slab.bottom += slab.thickness * (1.0 - to);
         slab.top -= slab.thickness * from;
         slab.thickness *= to - from;

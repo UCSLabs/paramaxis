@@ -16,7 +16,7 @@ use crate::slab::signed_area;
 use crate::transaction::Transaction;
 use crate::{
     BuiltIn, Category, Color, DataType, Design, Document, ElementId, Error, FamilyKind, Line2,
-    Loop, NewParameter, ParameterScope, Point2, Result, Value,
+    Loop, NewParameter, ParameterScope, Point2, Result, Texture, Value,
 };
 
 /// One part of a family. Its sizes are formulas, in which a number without a
@@ -100,6 +100,8 @@ pub struct Prism {
     pub is_round: bool,
     /// None of its edges are shown, as lines that go with it are there instead.
     pub is_bare: bool,
+    /// What it looks like close to.
+    pub texture: Texture,
 }
 
 impl Prism {
@@ -659,6 +661,11 @@ impl Document {
                 in_plan: solid.in_plan,
                 is_round: round,
                 is_bare: false,
+                // Glass is all that is told from its colour.
+                texture: match solid.color == Color::GLASS {
+                    true => Texture::Glass,
+                    false => Texture::Plain,
+                },
             });
             if !solid.void {
                 prisms.extend(built);

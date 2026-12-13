@@ -19,6 +19,7 @@ mod icons;
 mod layers;
 mod library;
 mod manage;
+mod materials;
 mod menu;
 mod model_text;
 mod pdf;

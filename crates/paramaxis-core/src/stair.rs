@@ -11,7 +11,7 @@ use crate::slab::signed_area;
 use crate::transaction::{Transaction, check_points, check_straight};
 use crate::{
     Category, Color, ComponentShape, Document, ElementId, Error, Line2, Loop, Point2, Prism,
-    Result, TopConstraint,
+    Result, Texture, TopConstraint,
 };
 
 const CONCRETE: Color = Color {
@@ -23,11 +23,6 @@ const STEEL: Color = Color {
     r: 110,
     g: 114,
     b: 120,
-};
-const GLASS: Color = Color {
-    r: 168,
-    g: 206,
-    b: 226,
 };
 
 /// What every stair or ramp of a type keeps to.
@@ -178,6 +173,12 @@ pub(crate) fn prism(outline: Loop, low: f64, high: f64, color: Color) -> Prism {
         in_plan: true,
         is_round: false,
         is_bare: false,
+        texture: match color {
+            CONCRETE => Texture::Concrete,
+            STEEL => Texture::Metal,
+            Color::GLASS => Texture::Glass,
+            _ => Texture::Plain,
+        },
     }
 }
 
@@ -576,7 +577,7 @@ pub(crate) fn curtain(id: ElementId, wall: &WallShape, grid: &CurtainGrid) -> Co
             return;
         }
         let (depth, color) = match glass {
-            true => ([0.4, 0.6], GLASS),
+            true => ([0.4, 0.6], Color::GLASS),
             false => ([0.0, 1.0], STEEL),
         };
         prisms.push(prism(part(from, to, depth), low, high, color));

@@ -281,6 +281,28 @@ fn things_are_demolished_and_grouped() {
 }
 
 #[test]
+fn materials_are_given_a_look() {
+    let mut server = opened();
+    let look = |surface: &str, colour: Json| json!([{"op": "set_material", "name": "Cedar", "surface": surface, "colour": colour}]);
+    let wrong = edit(&mut server, look("Fur", json!([1, 2, 3])));
+    assert!(wrong.unwrap_err().contains("Fur"));
+    let wrong = edit(&mut server, look("Boards", json!([1, 2, 300])));
+    assert!(wrong.unwrap_err().contains("255"));
+    edit(&mut server, look("Boards", json!([170, 110, 70]))).unwrap();
+    edit(
+        &mut server,
+        json!([{"op": "set_material", "name": "cedar", "manufacturer": "Mill"}]),
+    )
+    .unwrap();
+    let overview = call(&mut server, "overview", json!({})).unwrap();
+    let all = overview["materials"].as_array().unwrap();
+    let cedar: Vec<_> = all.iter().filter(|m| m["name"] == "Cedar").collect();
+    assert_eq!(cedar.len(), 1);
+    assert_eq!(cedar[0]["surface"], "Boards");
+    assert_eq!(cedar[0]["colour"], json!([170, 110, 70]));
+}
+
+#[test]
 fn a_frame_can_be_built() {
     let mut server = opened();
     let concrete = type_like(&mut server, "Structural Columns", "Concrete 400");

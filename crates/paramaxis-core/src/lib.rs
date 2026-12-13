@@ -31,6 +31,7 @@ mod joins;
 mod joint;
 mod link;
 mod loads;
+mod material;
 mod model;
 mod option;
 mod parameter;
@@ -91,6 +92,7 @@ pub use import::{ImportedDrawing, ImportedPath, ImportedText, PlacedDrawing};
 pub use joins::{BuildingModel, RoomShape, RoomSpace, TopSlope, WallOpening, WallPiece, WallShape};
 pub use link::{Drift, Linked, Monitor};
 pub use loads::{Climate, RoomLoad};
+pub use material::{Coat, Material, Texture, USUAL};
 pub use model::{Design, ElementId, FamilyKind, ViewKind};
 pub use option::{DesignOption, OptionSet};
 pub use parameter::{

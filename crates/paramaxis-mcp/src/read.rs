@@ -111,7 +111,13 @@ pub fn overview(project: &mut Project) -> Outcome {
         "elements": counts,
         "schedules": schedules.collect::<Vec<_>>(),
         "materials": doc.materials().into_iter().map(|m| {
-            json!({"id": m.number(), "name": doc.name(m).unwrap_or_default()})
+            let coat = doc.material(m).map(|m| m.coat).ok();
+            json!({
+                "id": m.number(),
+                "name": doc.name(m).unwrap_or_default(),
+                "surface": coat.map(|c| c.texture.name()),
+                "colour": coat.map(|c| [c.color.r, c.color.g, c.color.b]),
+            })
         }).collect::<Vec<_>>(),
         "library": starter::LIBRARY.iter().map(|e| e.name).collect::<Vec<_>>(),
         "can_undo": doc.undo_names().take(10).collect::<Vec<_>>(),

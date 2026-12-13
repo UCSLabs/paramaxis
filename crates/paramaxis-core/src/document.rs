@@ -748,7 +748,7 @@ impl Document {
         match self.record(id)? {
             Record::Family(f) => Ok(&f.name),
             Record::Type(t) => Ok(&t.name),
-            Record::Material(name) => Ok(name),
+            Record::Material(material) => Ok(&material.name),
             Record::Parameter(p) => Ok(&p.def.name),
             Record::Global(g) => Ok(&g.name),
             Record::Schedule(s) => Ok(&s.name),
@@ -1066,7 +1066,9 @@ impl Document {
     pub(crate) fn uncut_slab(&self, id: ElementId) -> Result<SlabShape> {
         let slab = self.slab(id)?;
         let category = self.category(id)?;
-        let thickness = self.structure(self.type_of(id)?)?.width();
+        let type_id = self.type_of(id)?;
+        let thickness = self.structure(type_id)?.width();
+        let coats = self.coats(type_id);
         let at = self.elevation(id)?;
         if let Some(profile) = &slab.profile {
             let loops = crate::slab::flatten(&slab.loops, &slab.bulges);
@@ -1085,6 +1087,7 @@ impl Document {
                 top: at + highest + thickness,
                 faces,
                 thickness,
+                coats,
             });
         }
         if !slab.slopes.is_empty() {
@@ -1102,6 +1105,7 @@ impl Document {
                 top: at + ridge + thickness,
                 faces,
                 thickness,
+                coats,
             });
         }
         let (bottom, top) = if category == Category::Floors {
@@ -1117,6 +1121,7 @@ impl Document {
             top,
             faces: vec![],
             thickness,
+            coats,
         })
     }
 

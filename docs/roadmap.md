@@ -85,6 +85,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 74. Shadows by date, time and place, the sun's path, and locking the 3D view (13.1, 15.44)
 75. Families tied to reference planes, which resize them when dragged (16.2, 16.8)
 76. Solid text on levels, walls and work planes (9.1)
+77. A realistic style, and how materials look (13.1, 15.8)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -98,14 +99,19 @@ Cloud features are excluded, as in the spec (21).
 - Whole tabs of the ribbon can be put away, but not single panels, and buttons added to the top
   bar go in the order they were added. Only the large buttons that place things have a
   list of types under them. Tabs of palettes and views are cut off when there are too many for
-  their pane. There is no realistic
-  style, and detail level is for plans
+  their pane. Detail level is for plans
   only: it sets the layers of walls and how pipes and conduits are drawn, not which parts of
   a family show. On sheets, elevations and 3D are always drawn with hidden lines. A template
   cannot set the style of an elevation, section or 3D view. The browser cannot be sorted by
   parameters of the user's own, as views and sheets have none. Most dialogs
   make their changes at once, without Cancel. Help is a paragraph on each subject, with no pictures,
   and has none for single buttons. Our names for commands are mostly the spec's own.
+- The realistic style draws fifteen kinds of surface worked out from their colour, each at one size,
+  with no pictures of one's own, relief or lamps. Its sky does not change with the sun, and things
+  are not reflected in each other. Both ends and the top of a wall look like its outside, as does
+  the inside of one that leans. Doors, windows, families, structure and stairs have fixed looks
+  rather than materials, though glass is seen through. Materials have no patterns for drawings, and
+  no physical or thermal properties. IFC files take their names and not how they look.
 - One sun lights every view, at one moment: there are no studies over a day or year, and no saved
   sets of settings. Plans, sheets and PDFs have no shadows. Glass lets all light through. Shadows are drawn from one
   map of the whole model, so they are coarser on large sites. Sun positions are good to about

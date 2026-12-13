@@ -139,6 +139,15 @@ pub struct Color {
     pub b: u8,
 }
 
+impl Color {
+    /// What glass is drawn in wherever it is.
+    pub const GLASS: Self = Self {
+        r: 160,
+        g: 204,
+        b: 228,
+    };
+}
+
 /// Default graphics for a category or subcategory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObjectStyle {

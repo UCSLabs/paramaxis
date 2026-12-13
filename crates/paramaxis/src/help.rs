@@ -186,6 +186,7 @@ impl App {
                 Page::Browsing => "Sorting the browser",
                 Page::WorkPlane => "Work planes",
                 Page::Sun => "Sun and shadows",
+                Page::Materials => "Materials",
                 Page::ModelText => "Model text",
             };
         }

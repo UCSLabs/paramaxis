@@ -225,6 +225,7 @@ impl App {
             Message::Browsing(message) => self.update_browsing(message),
             Message::WorkPlane(message) => self.update_work_plane(message),
             Message::Sun(message) => self.update_sun(message),
+            Message::Materials(message) => self.update_materials(message),
             Message::ModelText(message) => self.update_model_text(message),
             Message::Choose(view) => self.review.shown = view,
             Message::ShowCategory(category, on) => {
@@ -454,6 +455,7 @@ impl App {
             Page::Links | Page::Shown | Page::DrawingLayers => {}
             Page::Sun => self.review.sun = crate::sun::Draft::new(&self.doc),
             Page::ModelText => self.edit_model_text(),
+            Page::Materials => self.open_materials(),
             Page::WorkPlane => self.review.plane = crate::work_plane::Draft::new(self),
             Page::Browsing => {
                 self.review.browsing = crate::browsing::Draft::new(&self.doc, Shelf::Views);

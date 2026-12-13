@@ -13,7 +13,7 @@ use crate::stair::prism;
 use crate::transaction::Transaction;
 use crate::{
     BuildingModel, Category, Color, ComponentShape, Document, ElementId, Error, Line2, Loop,
-    PlacedCloud, Point2, PointCloud, Prism, Result,
+    PlacedCloud, Point2, PointCloud, Prism, Result, Texture,
 };
 
 /// Where another project is shown.
@@ -107,6 +107,7 @@ impl Linked {
         prisms.extend(parts.flat_map(|c| c.prisms.clone()));
         for prism in &mut prisms {
             prism.color = faded(prism.color);
+            prism.texture = Texture::Plain;
         }
         let levels = doc.levels().into_iter().filter_map(|id| {
             let name = doc.name(id).ok()?.to_string();

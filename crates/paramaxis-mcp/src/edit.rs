@@ -3,10 +3,10 @@
 use std::collections::BTreeSet;
 
 use paramaxis_core::{
-    Boundary, BuildingModel, BuiltIn, Category, ConnectionKind, DataType, ElementId, Error, Layer,
-    LayerFunction, Line2, Load, LoadDirection, LoadKind, Loop, OpeningPlacement, ParameterGroup,
-    Point2, RunKind, StructuralType, TopConstraint, Transaction, Transform, Value, WallExtent,
-    WallPlacement, WallStructure, starter,
+    Boundary, BuildingModel, BuiltIn, Category, Color, ConnectionKind, DataType, ElementId, Error,
+    Layer, LayerFunction, Line2, Load, LoadDirection, LoadKind, Loop, OpeningPlacement,
+    ParameterGroup, Point2, RunKind, StructuralType, Texture, TopConstraint, Transaction,
+    Transform, Value, WallExtent, WallPlacement, WallStructure, starter,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -605,6 +605,27 @@ const OPERATIONS: &[Operation] = &[
         about: "Deletes elements, and whatever cannot exist without them, such as the doors in a wall.",
         required: &[("ids", Ids, "")],
         optional: &[],
+    },
+    Operation {
+        name: "set_material",
+        about: "Says how a material looks, adding it if there is none of that name. Give it to \
+                things as the material of a layer of their type.",
+        required: &[("name", Text, "")],
+        optional: &[
+            (
+                "surface",
+                Text,
+                "Plain, Plaster, Concrete, Brickwork, Blockwork, Stone, Timber, Boards, Tiles, \
+                 Roof tiles, Metal, Glass, Grass, Gravel or Carpet.",
+            ),
+            (
+                "colour",
+                Numbers,
+                "Red, green and blue, each from 0 to 255.",
+            ),
+            ("description", Text, ""),
+            ("manufacturer", Text, ""),
+        ],
     },
     Operation {
         name: "create_phase",
@@ -1400,6 +1421,36 @@ fn run(
                 }
             }
             Ok(vec![])
+        }
+        "set_material" => {
+            let id = material(t, a.text("name")?)?;
+            let mut new = t.material(id)?.clone();
+            if let Some(name) = a.optional("surface")? {
+                let found = Texture::named(name);
+                new.coat.texture =
+                    found.ok_or_else(|| format!("there is no surface called {name:?}"))?;
+            }
+            if let Some(parts) = a.numbers("colour")? {
+                let fits = |v: &f64| v.fract() == 0.0 && (0.0..=255.0).contains(v);
+                let [r, g, b] = parts[..] else {
+                    return Err("\"colour\" must be three numbers".into());
+                };
+                if ![r, g, b].iter().all(fits) {
+                    return Err("\"colour\" must be whole numbers from 0 to 255".into());
+                }
+                let [r, g, b] = [r, g, b].map(|v| v as u8);
+                new.coat.color = Color { r, g, b };
+            }
+            for (key, field) in [
+                ("description", &mut new.description),
+                ("manufacturer", &mut new.manufacturer),
+            ] {
+                if let Some(text) = a.optional(key)? {
+                    *field = text.into();
+                }
+            }
+            t.set_material(id, new)?;
+            Ok(vec![id])
         }
         "create_phase" => {
             let after = match a.get("after") {

@@ -13,7 +13,7 @@ use crate::model::{Record, Shape};
 use crate::transaction::{check_points, check_size, check_straight};
 use crate::{
     BuiltIn, Category, Color, ComponentShape, Document, ElementId, Error, Line2, Loop, ParameterId,
-    Point2, Prism, Result, Surface, Transaction, Transform, Value, WorkPlane,
+    Point2, Prism, Result, Surface, Texture, Transaction, Transform, Value, WorkPlane,
 };
 
 /// Which part of each line of text is where it was placed.
@@ -84,6 +84,14 @@ impl TextFinish {
             Self::Red => "Red paint",
             Self::Green => "Green paint",
             Self::Blue => "Blue paint",
+        }
+    }
+
+    pub fn texture(self) -> Texture {
+        match self {
+            Self::Steel | Self::Brass | Self::Bronze => Texture::Metal,
+            Self::Oak => Texture::Timber,
+            _ => Texture::Plain,
         }
     }
 
@@ -442,6 +450,7 @@ impl Lie {
             in_plan: false,
             is_round: false,
             is_bare: true,
+            texture: Texture::Plain,
         }
     }
 
@@ -523,7 +532,12 @@ impl Document {
             id,
             category: Category::ModelText,
             position: lie.origin.0,
-            prisms: solids.map(|s| lie.solid(&s, color)).collect(),
+            prisms: solids
+                .map(|s| Prism {
+                    texture: text.finish.texture(),
+                    ..lie.solid(&s, color)
+                })
+                .collect(),
             symbol: vec![],
             strokes: letters
                 .iter()

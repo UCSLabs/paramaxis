@@ -94,14 +94,17 @@ pub enum VisualStyle {
     Shaded,
     /// Each colour the same whichever way it faces.
     Consistent,
+    /// As what it is made of would look, without its edges.
+    Realistic,
 }
 
 impl VisualStyle {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Wireframe,
         Self::HiddenLine,
         Self::Shaded,
         Self::Consistent,
+        Self::Realistic,
     ];
 
     pub fn name(self) -> &'static str {
@@ -110,12 +113,13 @@ impl VisualStyle {
             Self::HiddenLine => "Hidden line",
             Self::Shaded => "Shaded",
             Self::Consistent => "Consistent colours",
+            Self::Realistic => "Realistic",
         }
     }
 
     /// Whether things have colours of their own.
     pub fn is_colored(self) -> bool {
-        matches!(self, Self::Shaded | Self::Consistent)
+        matches!(self, Self::Shaded | Self::Consistent | Self::Realistic)
     }
 
     fn is_usual(&self) -> bool {

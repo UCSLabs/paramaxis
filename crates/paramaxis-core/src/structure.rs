@@ -14,7 +14,7 @@ use crate::stair::{Frame, prism};
 use crate::transaction::{Transaction, check_line, check_points, check_straight};
 use crate::{
     BuiltIn, Category, Color, ComponentShape, Document, ElementId, Enclosure, Error, Line2, Loop,
-    Point2, Prism, Result, TopConstraint, Transform, Value,
+    Point2, Prism, Result, Texture, TopConstraint, Transform, Value,
 };
 
 // ---- Sections ----
@@ -201,6 +201,14 @@ impl Stuff {
             Self::Steel => 7850.0,
             Self::Concrete => 2400.0,
             Self::Timber => 450.0,
+        }
+    }
+
+    fn texture(self) -> Texture {
+        match self {
+            Self::Steel => Texture::Metal,
+            Self::Concrete => Texture::Concrete,
+            Self::Timber => Texture::Timber,
         }
     }
 
@@ -977,7 +985,7 @@ impl Document {
         let structural = self.structural(id).ok()?;
         let kind = self.structural_type(self.type_of(id).ok()?)?;
         let mut symbol = vec![];
-        let prisms: Vec<Prism> = match (structural, kind) {
+        let mut prisms: Vec<Prism> = match (structural, kind) {
             (Structural::Beam(_), _) => {
                 let (line, [from, to], profile, stuff) = self.beam_middle(id)?;
                 let points = line.points();
@@ -1090,6 +1098,11 @@ impl Document {
             [first, ..] => first,
             [] => prisms.first()?.outline[0],
         };
+        // Each material has a colour of its own.
+        for prism in &mut prisms {
+            let made = Stuff::ALL.into_iter().find(|s| s.color() == prism.color);
+            prism.texture = made.map_or(Texture::Metal, Stuff::texture);
+        }
         Some(ComponentShape {
             id,
             category: self.category(id).ok()?,

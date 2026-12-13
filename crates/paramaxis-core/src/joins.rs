@@ -14,8 +14,8 @@ use std::sync::Arc;
 use crate::WallJoin;
 use crate::wall::WallGeometry;
 use crate::{
-    Category, ComponentShape, CurtainGrid, Design, Document, ElementId, Enclosure, Line2, Loop,
-    Point2, Result, ShaftShape, SlabShape,
+    Category, Coat, ComponentShape, CurtainGrid, Design, Document, ElementId, Enclosure, Line2,
+    Loop, Point2, Result, ShaftShape, SlabShape,
 };
 
 /// How close two points must be to count as the same.
@@ -143,6 +143,8 @@ pub struct WallShape {
     /// Clear of each other, though not always of openings.
     crossings: Vec<Crossing>,
     pub(crate) role: Role,
+    /// How its exterior and its interior look, where a material says.
+    pub coats: [Option<Coat>; 2],
 }
 
 impl WallShape {
@@ -162,6 +164,7 @@ impl WallShape {
             limits: None,
             crossings: vec![],
             role: Role::Whole,
+            coats: [None; 2],
             geometry,
         }
     }
@@ -701,6 +704,7 @@ struct Candidate {
     bounding: bool,
     curtain: Option<CurtainGrid>,
     joins: [WallJoin; 2],
+    coats: [Option<Coat>; 2],
     /// The tangent of its slant.
     slant: f64,
     /// Whether it is taken down, or only put up, in the phase being shown.
@@ -1021,6 +1025,7 @@ fn shape<'a>(wall: &Candidate, near: impl Fn(Point2) -> Vec<&'a Candidate>) -> W
     let mut shape = WallShape::unjoined(wall.g);
     shape.curtain = wall.curtain;
     shape.slant = wall.slant;
+    shape.coats = wall.coats;
     shape.leans = [0, 1].map(|i| wall.lean(i, &near));
     let line = wall.g.location_line;
     for (i, at) in [line.start, line.end].into_iter().enumerate() {
@@ -1053,6 +1058,7 @@ fn shape<'a>(wall: &Candidate, near: impl Fn(Point2) -> Vec<&'a Candidate>) -> W
         return WallShape {
             curtain: wall.curtain,
             slant: wall.slant,
+            coats: wall.coats,
             leans: [wall.leaning(); 2],
             ..WallShape::unjoined(wall.g)
         };
@@ -1495,7 +1501,7 @@ impl BuildingModel {
                     (w.g, w.slant, w.joins),
                     w.attached,
                     w.bounding,
-                    w.curtain,
+                    (w.curtain, w.coats),
                     w.leaving,
                     w.arriving,
                 )
@@ -1879,6 +1885,7 @@ impl Document {
         let g = self.wall_geometry(id).ok()?;
         // Mid-transaction, a wall may be briefly impossible.
         let wall = self.wall(id).ok()?;
+        let type_id = self.type_of(id).ok()?;
         let (attached, bounding) = (wall.attached, wall.room_bounding);
         (g.length() > 0.0).then_some(Candidate {
             id,
@@ -1886,7 +1893,8 @@ impl Document {
             attached,
             bounding,
             joins: wall.joins,
-            curtain: self.curtain_grid(self.type_of(id).ok()?),
+            curtain: self.curtain_grid(type_id),
+            coats: self.coats(type_id),
             slant: wall.slant.tan(),
             leaving: false,
             arriving: false,
@@ -1906,6 +1914,7 @@ impl Document {
             g: self.wall_geometry(wall)?,
             attached: self.attached_to(wall)?,
             bounding: self.wall(wall)?.room_bounding,
+            coats: self.coats(self.type_of(wall)?),
             joins: self.wall(wall)?.joins,
             curtain: self.curtain_grid(self.type_of(wall)?),
             slant: self.wall(wall)?.slant.tan(),

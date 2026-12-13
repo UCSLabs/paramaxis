@@ -39,9 +39,9 @@ use crate::{
 /// detail items and insulation, 41 the settings of an energy model, 42 point clouds, 43
 /// reference planes, 44 parts, 45 detail levels, visual styles and elements hidden on upright
 /// views, 46 ways to sort the browser, 47 how walls join, 48 lines on work planes, 49 the sun, shadows
-/// and a locked 3D view, 50 reference planes in families, and 51
-/// solid text. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 51;
+/// and a locked 3D view, 50 reference planes in families, 51
+/// solid text, and 52 how materials look. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 52;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -626,7 +626,7 @@ impl Document {
                     unique("filter".into(), &filter.name)?;
                 }
                 Record::AreaScheme(name) => unique("area scheme".into(), name)?,
-                Record::Material(name) => unique("material".into(), name)?,
+                Record::Material(m) => unique("material".into(), &m.name)?,
                 Record::Style(s) => {
                     s.style.validate(s.category)?;
                     self.check_material(s.style.material)?;

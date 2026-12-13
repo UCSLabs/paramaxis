@@ -790,6 +790,7 @@ impl App {
                         | review::Message::Browsing(crate::browsing::Message::Help)
                         | review::Message::WorkPlane(crate::work_plane::Message::Help)
                         | review::Message::Sun(crate::sun::Message::Help)
+                        | review::Message::Materials(crate::materials::Message::Help)
                         | review::Message::ModelText(crate::model_text::Message::Help)
                 )
         );
@@ -4858,6 +4859,11 @@ impl App {
                 groups.more = Some(place.into());
                 vec![
                     P::new(
+                        "Settings",
+                        vec![open(i::MATERIALS, "Materials…", review::Page::Materials)],
+                        vec![],
+                    ),
+                    P::new(
                         "Phasing",
                         vec![run(
                             i::PHASES,
@@ -7445,6 +7451,52 @@ mod tests {
     }
 
     #[test]
+    fn materials_are_made_and_shown() {
+        use crate::materials::Message as M;
+        use paramaxis_core::Texture;
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Review(review::Page::Materials));
+        ui.centre_of("There are no materials yet.");
+        ui.choose("Add the usual ones");
+        let count = |ui: &Ui| ui.0.doc.materials().len();
+        assert_eq!(count(&ui), paramaxis_core::USUAL.len());
+        ui.choose("Facing Brick");
+        ui.centre_of("No type of wall, floor, ceiling or roof has it yet.");
+        ui.enter("Material Colour", "brown");
+        ui.centre_of("A colour is six digits, such as #A65844.");
+        // What is wrong has to be put right first.
+        ui.choose("Done");
+        assert!(ui.0.review.page.is_some());
+        ui.enter("Material Colour", "102030");
+        ui.enter("Material Name", "Engineering Brick");
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Materials(m)));
+        };
+        send(&mut ui, M::Texture(Texture::Block));
+        let named = |ui: &Ui, name: &str| {
+            let mut all = ui.0.doc.materials().into_iter();
+            all.find(|m| ui.0.doc.name(*m) == Ok(name))
+        };
+        let brick = named(&ui, "Engineering Brick").unwrap();
+        let coat = ui.0.doc.material(brick).unwrap().coat;
+        assert_eq!((coat.color.g, coat.texture), (0x20, Texture::Block));
+        send(&mut ui, M::Duplicate);
+        let copy = named(&ui, "Engineering Brick 2").unwrap();
+        assert_eq!(ui.0.doc.material(copy).unwrap().coat, coat);
+        send(&mut ui, M::Delete);
+        assert_eq!(count(&ui), paramaxis_core::USUAL.len());
+        // A name that is taken is not.
+        ui.choose("Engineering Brick");
+        ui.enter("Material Name", "Oak");
+        assert_eq!(ui.0.doc.name(brick), Ok("Engineering Brick"));
+        ui.centre_of("Not changed: the name \"Oak\" is already in use");
+        ui.enter("Material Name", "Engineering Brick");
+        ui.choose("Done");
+        assert!(ui.0.review.page.is_none());
+    }
+
+    #[test]
     fn solid_text_is_written_placed_and_edited() {
         use crate::model_text::Message as M;
         let (mut ui, [a, b]) = room();
@@ -8024,6 +8076,7 @@ mod tests {
             P::WorkPlane,
             P::Sun,
             P::ModelText,
+            P::Materials,
         ];
         for page in pages {
             app.run(Command::Review(page));

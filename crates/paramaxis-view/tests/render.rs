@@ -173,12 +173,14 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
             pixels.collect::<std::collections::BTreeSet<_>>().len(),
         )
     };
-    let [wire, lines, shaded, even] = VisualStyle::ALL.map(&mut look);
+    let [wire, lines, shaded, even, real] = VisualStyle::ALL.map(&mut look);
     // More edges are seen when faces do not hide them.
     assert!(wire.0 < lines.0 && wire.0 > 1000, "{wire:?} {lines:?}");
     assert_eq!((shaded.0, even.0), (0, 0));
     // Without light, sides that face different ways are alike.
     assert!(even.1 < shaded.1, "{even:?} {shaded:?}");
+    // Surfaces and the sky are never one colour all over.
+    assert!(real.1 > shaded.1 * 2, "{real:?} {shaded:?}");
 }
 
 #[test]
@@ -234,11 +236,16 @@ fn the_sun_casts_shadows_on_walls_and_the_ground() {
         VisualStyle::Shaded,
         VisualStyle::HiddenLine,
         VisualStyle::Consistent,
+        VisualStyle::Realistic,
     ] {
         let with = bright(between, Some(sun), style, &face);
         assert!(with[0] + 30 < with[1], "{style:?}: {with:?}");
         let without = bright(between, None, style, &face);
-        assert_eq!(without[0], without[1], "{style:?}");
+        // Plaster is a little uneven.
+        assert!(
+            (without[0] - without[1]).abs() < 12,
+            "{style:?}: {without:?}"
+        );
     }
 
     // From high in the north-east, the ground behind the second wall is in its

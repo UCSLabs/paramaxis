@@ -3,7 +3,8 @@
 
 use crate::stair::prism;
 use crate::{
-    Category, Color, ComponentShape, ElementId, Loop, Point2, Prism, WallOpening, WallShape,
+    Category, Coat, Color, ComponentShape, ElementId, Loop, Point2, Prism, Texture, WallOpening,
+    WallShape,
 };
 
 /// As walls are drawn in 3D.
@@ -16,11 +17,6 @@ const LEAF: Color = Color {
     r: 184,
     g: 135,
     b: 92,
-};
-const GLASS: Color = Color {
-    r: 160,
-    g: 204,
-    b: 228,
 };
 
 pub(crate) type Vector = (f64, f64);
@@ -135,10 +131,14 @@ pub(crate) fn filling(wall: &WallShape, o: &WallOpening) -> Option<ComponentShap
     ];
     let color = match design.category() {
         Category::Doors => LEAF,
-        _ => GLASS,
+        _ => Color::GLASS,
     };
     let (low, high) = (o.bottom - base, o.top - base);
-    let leaf = leaning(&outline, &[lean; 4], low, high, color);
+    let mut leaf = leaning(&outline, &[lean; 4], low, high, color);
+    leaf.texture = match design.category() {
+        Category::Doors => Texture::Timber,
+        _ => Texture::Glass,
+    };
     Some(ComponentShape {
         id: o.id,
         category: o.category,
@@ -156,16 +156,25 @@ pub(crate) fn slanted(id: ElementId, wall: &WallShape) -> ComponentShape {
     let pieces = wall.pieces();
     let count = pieces.len();
     let mut prisms = vec![];
+    // Each is one solid, so it looks the same on both sides.
+    let plain = Coat {
+        color: BODY,
+        texture: Texture::Plaster,
+    };
+    let coat = wall.coats[0].unwrap_or(plain);
     for (i, piece) in pieces.iter().enumerate() {
         let outline = piece.outline();
         let leans = wall.leans(i, count, [piece.near.len(), piece.far.len()]);
         for (low, high) in &piece.solid {
             let (low, high) = (low - base, high - base);
             prisms.push(anticlockwise(
-                leaning(&outline, &leans, low, high, BODY),
+                leaning(&outline, &leans, low, high, coat.color),
                 base,
             ));
         }
+    }
+    for prism in &mut prisms {
+        prism.texture = coat.texture;
     }
     ComponentShape {
         id,

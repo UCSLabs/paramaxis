@@ -1,0 +1,333 @@
+//! What things are made of, as far as it can be seen.
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::Record;
+use crate::{Color, Document, ElementId, Error, Result, Transaction};
+
+/// What a material looks like close to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Texture {
+    /// One colour all over, like paint.
+    #[default]
+    Plain,
+    Plaster,
+    Concrete,
+    Brick,
+    Block,
+    Stone,
+    /// Wood in one piece.
+    Timber,
+    /// Wood side by side.
+    Boards,
+    Tiles,
+    RoofTiles,
+    Metal,
+    Glass,
+    Grass,
+    Gravel,
+    Carpet,
+}
+
+impl Texture {
+    pub const ALL: [Self; 15] = [
+        Self::Plain,
+        Self::Plaster,
+        Self::Concrete,
+        Self::Brick,
+        Self::Block,
+        Self::Stone,
+        Self::Timber,
+        Self::Boards,
+        Self::Tiles,
+        Self::RoofTiles,
+        Self::Metal,
+        Self::Glass,
+        Self::Grass,
+        Self::Gravel,
+        Self::Carpet,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Plain => "Plain",
+            Self::Plaster => "Plaster",
+            Self::Concrete => "Concrete",
+            Self::Brick => "Brickwork",
+            Self::Block => "Blockwork",
+            Self::Stone => "Stone",
+            Self::Timber => "Timber",
+            Self::Boards => "Boards",
+            Self::Tiles => "Tiles",
+            Self::RoofTiles => "Roof tiles",
+            Self::Metal => "Metal",
+            Self::Glass => "Glass",
+            Self::Grass => "Grass",
+            Self::Gravel => "Gravel",
+            Self::Carpet => "Carpet",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        let mut all = Self::ALL.into_iter();
+        all.find(|s| s.name().eq_ignore_ascii_case(name.trim()))
+    }
+}
+
+/// How one face of something looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Coat {
+    pub color: Color,
+    pub texture: Texture,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Stored")]
+pub struct Material {
+    pub name: String,
+    #[serde(flatten)]
+    pub coat: Coat,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub manufacturer: String,
+}
+
+/// Materials were once only names.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Stored {
+    Name(String),
+    Whole {
+        name: String,
+        color: Color,
+        texture: Texture,
+        #[serde(default)]
+        description: String,
+        #[serde(default)]
+        manufacturer: String,
+    },
+}
+
+impl From<Stored> for Material {
+    fn from(stored: Stored) -> Self {
+        match stored {
+            Stored::Name(name) => Self::named(name),
+            Stored::Whole {
+                name,
+                color,
+                texture,
+                description,
+                manufacturer,
+            } => Self {
+                name,
+                coat: Coat { color, texture },
+                description,
+                manufacturer,
+            },
+        }
+    }
+}
+
+/// Words, and what something looks like that has one of them in its name.
+type Hint = (&'static [&'static str], Texture, (u8, u8, u8));
+
+/// Words that say what something is made of, the more telling first.
+const LOOKS: [Hint; 24] = [
+    (
+        &["roof tile", "roof tiles", "pantile", "pantiles"],
+        Texture::RoofTiles,
+        (164, 88, 64),
+    ),
+    (&["slate", "slates"], Texture::RoofTiles, (88, 96, 108)),
+    (
+        &["plasterboard", "plaster", "gypsum", "render", "stucco"],
+        Texture::Plaster,
+        (236, 232, 224),
+    ),
+    (
+        &["blockwork", "block", "blocks"],
+        Texture::Block,
+        (176, 176, 172),
+    ),
+    (
+        &["brickwork", "brick", "bricks"],
+        Texture::Brick,
+        (166, 88, 68),
+    ),
+    (
+        &["concrete", "screed", "cement"],
+        Texture::Concrete,
+        (178, 176, 170),
+    ),
+    (
+        &["stone", "limestone", "sandstone", "granite", "marble"],
+        Texture::Stone,
+        (206, 194, 170),
+    ),
+    (
+        &["cladding", "boards", "boarding", "decking", "floorboards"],
+        Texture::Boards,
+        (178, 132, 88),
+    ),
+    (&["oak"], Texture::Timber, (176, 137, 92)),
+    (&["walnut"], Texture::Timber, (108, 76, 54)),
+    (
+        &["timber", "wood", "softwood", "hardwood", "pine", "studs"],
+        Texture::Timber,
+        (205, 170, 125),
+    ),
+    (&["plywood", "osb", "mdf"], Texture::Timber, (212, 184, 142)),
+    (&["glass", "glazing"], Texture::Glass, (160, 204, 228)),
+    (&["copper"], Texture::Metal, (184, 115, 80)),
+    (&["brass"], Texture::Metal, (191, 160, 84)),
+    (&["zinc", "lead"], Texture::Metal, (132, 138, 146)),
+    (
+        &["steel", "metal", "aluminium", "aluminum"],
+        Texture::Metal,
+        (158, 163, 170),
+    ),
+    (
+        &["tile", "tiles", "ceramic", "porcelain"],
+        Texture::Tiles,
+        (226, 224, 218),
+    ),
+    (&["carpet"], Texture::Carpet, (112, 118, 130)),
+    (&["grass", "turf", "lawn"], Texture::Grass, (106, 142, 74)),
+    (
+        &["gravel", "hardcore", "ballast"],
+        Texture::Gravel,
+        (168, 160, 146),
+    ),
+    (&["asphalt", "bitumen"], Texture::Gravel, (78, 80, 84)),
+    (&["insulation", "wool"], Texture::Plain, (232, 206, 120)),
+    (&["membrane", "barrier"], Texture::Plain, (84, 92, 110)),
+];
+
+impl Material {
+    /// One that looks as its name suggests, or grey if that says nothing.
+    pub fn named(name: impl Into<String>) -> Self {
+        let name = name.into();
+        let words = name.to_lowercase();
+        let words: Vec<_> = words
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let says = |phrase: &&str| {
+            let phrase: Vec<_> = phrase.split(' ').collect();
+            words.windows(phrase.len()).any(|w| w == phrase)
+        };
+        let look = LOOKS.iter().find(|(all, ..)| all.iter().any(says));
+        let (texture, (r, g, b)) =
+            look.map_or((Texture::Plain, (200, 200, 198)), |(_, s, c)| (*s, *c));
+        let color = Color { r, g, b };
+        Self {
+            name,
+            coat: Coat { color, texture },
+            description: String::new(),
+            manufacturer: String::new(),
+        }
+    }
+}
+
+/// Materials that most buildings need.
+pub const USUAL: [&str; 15] = [
+    "Facing Brick",
+    "Concrete Block",
+    "Concrete",
+    "Limestone",
+    "White Render",
+    "Plaster",
+    "Timber Cladding",
+    "Oak",
+    "Floorboards",
+    "Ceramic Tile",
+    "Clay Roof Tile",
+    "Slate",
+    "Steel",
+    "Insulation",
+    "Carpet",
+];
+
+impl Document {
+    pub fn material(&self, id: ElementId) -> Result<&Material> {
+        match self.record(id)? {
+            Record::Material(material) => Ok(material),
+            _ => Err(crate::document::wrong_kind(id, "material")),
+        }
+    }
+
+    /// The types with a layer of a material, and how many there are of each.
+    pub fn uses_of_material(&self, id: ElementId) -> Vec<(ElementId, usize)> {
+        let types = self.others().filter_map(|(kind, record)| {
+            let structure = match record {
+                Record::Type(_) => self.structure(kind).ok()?,
+                _ => return None,
+            };
+            let all = [structure.exterior(), structure.core(), structure.interior()];
+            let mut layers = all.into_iter().flatten();
+            layers.any(|l| l.material == Some(id)).then_some(kind)
+        });
+        types.map(|k| (k, self.instances_of(k).len())).collect()
+    }
+
+    /// How the two sides of a type with layers look: the exterior or top, and
+    /// the interior or bottom. `None` where nothing says.
+    pub(crate) fn coats(&self, type_id: ElementId) -> [Option<Coat>; 2] {
+        let Ok(structure) = self.structure(type_id) else {
+            return [None; 2];
+        };
+        let all = [structure.exterior(), structure.core(), structure.interior()];
+        let layers = all.into_iter().flatten().filter(|l| l.thickness > 0.0);
+        let mut layers = layers.map(|l| Some(self.material(l.material?).ok()?.coat));
+        let first = layers.next().flatten();
+        // Where there is only one layer, it is seen from both sides.
+        [first, layers.next_back().unwrap_or(first)]
+    }
+}
+
+impl Transaction<'_> {
+    /// Changes how a material looks and what is said about it, and its name.
+    pub fn set_material(&mut self, id: ElementId, material: Material) -> Result<()> {
+        if self.material(id)?.name != material.name {
+            self.rename(id, &material.name)?;
+        }
+        let name = self.material(id)?.name.clone();
+        self.write(id, Some(Record::Material(Material { name, ..material })));
+        Ok(())
+    }
+
+    /// Adds the materials that most buildings need, if they are not there.
+    pub fn add_usual_materials(&mut self) -> Result<Vec<ElementId>> {
+        let mut made = vec![];
+        for name in USUAL {
+            match self.add_material(name) {
+                Ok(id) => made.push(id),
+                Err(Error::DuplicateName(_)) => {}
+                Err(problem) => return Err(problem),
+            }
+        }
+        Ok(made)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_say_what_materials_look_like() {
+        let look = |name: &str| Material::named(name).coat.texture;
+        assert_eq!(look("Brick, Common"), Texture::Brick);
+        assert_eq!(look("Plasterboard 12.5mm"), Texture::Plaster);
+        assert_eq!(look("Clay Roof Tile"), Texture::RoofTiles);
+        assert_eq!(look("Ceramic Tile"), Texture::Tiles);
+        assert_eq!(look("Concrete Block"), Texture::Block);
+        // Not "lead", nor "oak".
+        assert_eq!(look("Leaden Soakaway"), Texture::Plain);
+        for name in USUAL {
+            let is_plain = look(name) == Texture::Plain;
+            assert_eq!(is_plain, name == "Insulation", "{name}");
+        }
+    }
+}

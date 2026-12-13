@@ -1,11 +1,15 @@
 struct Globals {
     view_projection: mat4x4<f32>,
     eye: vec3<f32>,
-    // 1 for white with black edges, 2 more if that is dark, and 4 more for
-    // colours without light.
+    // 1 for white with black edges, 2 more if that is dark, 4 more for
+    // colours without light, and 32 more for what things really look like.
     style: u32,
     // Of the image, in pixels.
     size: vec2<f32>,
+    // Back from the image to the scene.
+    inverse: mat4x4<f32>,
+    // Where the scene is, for patterns.
+    origin: vec4<f32>,
     // From the scene to the map of what the sun sees.
     light: mat4x4<f32>,
     // Towards the sun, and how much of the scene a texel of the map covers.
@@ -42,6 +46,14 @@ fn is_dark() -> bool {
 
 fn has_shadows() -> bool {
     return (globals.style & 16u) != 0u;
+}
+
+fn is_real() -> bool {
+    return (globals.style & 32u) != 0u;
+}
+
+fn is_glass(material: u32) -> bool {
+    return material == 3u || (material >> 24u) == 0x8bu;
 }
 
 // How much of the sun reaches a place on a face, from none to 1.
@@ -81,7 +93,7 @@ fn sun_vertex(in: Vertex) -> Fragment {
 @fragment
 fn sun_face(in: Fragment) {
     // Light goes through glass.
-    if in.material == 3u {
+    if is_glass(in.material) {
         discard;
     }
 }
@@ -142,8 +154,8 @@ fn lit(base: vec3<f32>, in: Fragment) -> vec4<f32> {
     return vec4(base * light, 1.0);
 }
 
-@fragment
-fn face(in: Fragment) -> @location(0) vec4<f32> {
+// The colour of a material, between 0 and 1.
+fn colour_of(material: u32) -> vec3<f32> {
     var colours = array(
         vec3(0.90, 0.89, 0.86), // wall
         vec3(0.97, 0.97, 0.97), // frame
@@ -153,19 +165,256 @@ fn face(in: Fragment) -> @location(0) vec4<f32> {
         vec3(0.66, 0.48, 0.42), // roof
         vec3(0.95, 0.95, 0.93), // ceiling
     );
+    if (material & 0x80000000u) != 0u {
+        let parts = vec3(material >> 16u, material >> 8u, material) & vec3(0xffu);
+        return vec3<f32>(parts) / 255.0;
+    }
+    return colours[min(material, 6u)];
+}
+
+@fragment
+fn face(in: Fragment) -> @location(0) vec4<f32> {
+    let at = flattened(in);
+    // How much of the pattern one pixel covers.
+    let blur = max(fwidth(at), vec2(0.0002));
+    if is_real() {
+        if is_glass(in.material) {
+            discard;
+        }
+        return vec4(real(in, at, blur), 1.0);
+    }
     if is_flat() {
         // Glass keeps a tint, so that windows read at a glance.
-        let glass = in.material == 3u;
+        let glass = is_glass(in.material);
         if is_dark() {
             return shaded(select(vec3(0.130, 0.138, 0.155), vec3(0.17, 0.25, 0.33), glass), in);
         }
         return shaded(select(vec3(1.0), vec3(0.87, 0.93, 0.97), glass), in);
     }
+    let colour = colour_of(in.material);
     if (in.material & 0x80000000u) != 0u {
-        let parts = vec3(in.material >> 16u, in.material >> 8u, in.material) & vec3(0xffu);
-        return lit(pow(vec3<f32>(parts) / 255.0, vec3(0.9)), in);
+        return lit(pow(colour, vec3(0.9)), in);
     }
-    return lit(colours[min(in.material, 6u)], in);
+    return lit(colour, in);
+}
+
+// What things look like close to. Lengths are in metres, and every size that
+// repeats goes into 3.6, so that patterns stay put wherever the scene is.
+
+// A place on a face, across and up it.
+fn flattened(in: Fragment) -> vec2<f32> {
+    let at = in.world + globals.origin.xyz;
+    let n = normalize(in.normal);
+    if abs(n.z) > 0.999 {
+        return at.xy;
+    }
+    let across = normalize(vec3(-n.y, n.x, 0.0));
+    return vec2(dot(at, across), dot(at, cross(n, across)));
+}
+
+// Between 0 and 1, the same each time for the same whole numbers.
+fn chance(cell: vec2<f32>) -> f32 {
+    let p = fract(cell * vec2(0.1031, 0.1137) + 0.17);
+    let q = p + dot(p, p.yx + 33.33);
+    return fract((q.x + q.y) * q.x * 7.31);
+}
+
+// The same, going smoothly from one to the next.
+fn noise(at: vec2<f32>) -> f32 {
+    let cell = floor(at);
+    let part = at - cell;
+    let t = part * part * (3.0 - 2.0 * part);
+    let low = mix(chance(cell), chance(cell + vec2(1.0, 0.0)), t.x);
+    let high = mix(chance(cell + vec2(0.0, 1.0)), chance(cell + vec2(1.0, 1.0)), t.x);
+    return mix(low, high, t.y);
+}
+
+// Noise about nothing, gone where it is too fine to see.
+fn grain(at: vec2<f32>, size: vec2<f32>, blur: vec2<f32>) -> f32 {
+    let fine = max(blur.x / size.x, blur.y / size.y);
+    return (noise(at / size) - 0.5) * (1.0 - smoothstep(0.4, 1.0, fine));
+}
+
+// How much of a pixel is on a joint, where they are so far apart and so wide.
+fn joint(at: f32, apart: f32, wide: f32, blur: f32) -> f32 {
+    let off = abs(fract(at / apart + 0.5) - 0.5) * apart;
+    let soft = max(blur, 0.001);
+    let near = 1.0 - smoothstep(wide * 0.5 - soft * 0.5, wide * 0.5 + soft * 0.5, off);
+    // Only its share of the whole when they run together.
+    return mix(near, wide / apart, smoothstep(0.25, 0.7, blur / apart));
+}
+
+// Pieces of a size laid in courses, each course half a piece along from the
+// last. Gives how far each differs from the rest, and how much is joint.
+fn courses(at: vec2<f32>, size: vec2<f32>, wide: f32, blur: vec2<f32>, half: f32) -> vec2<f32> {
+    let row = floor(at.y / size.y);
+    let x = at.x + (row - 2.0 * floor(row * 0.5)) * half * size.x;
+    let fine = smoothstep(0.3, 0.9, max(blur.x / size.x, blur.y / size.y));
+    let own = (chance(vec2(floor(x / size.x), row)) - 0.5) * (1.0 - fine);
+    let gap = max(joint(x, size.x, wide, blur.x), joint(at.y, size.y, wide, blur.y));
+    return vec2(own, gap);
+}
+
+// What a material is made to look like, and how much it shines.
+fn patterned(material: u32, at: vec2<f32>, blur: vec2<f32>) -> vec4<f32> {
+    // For wall, frame, leaf, glass, floor, roof and ceiling.
+    var usual = array(1u, 0u, 6u, 11u, 2u, 9u, 1u);
+    var texture = (material >> 24u) & 0x7fu;
+    if (material & 0x80000000u) == 0u {
+        texture = usual[min(material, 6u)];
+    }
+    let base = colour_of(material);
+    let mortar = vec3(0.74, 0.72, 0.68);
+    switch texture {
+        case 1u: {
+            let rough = grain(at, vec2(0.6), blur) * 0.04 + grain(at, vec2(0.012), blur) * 0.05;
+            return vec4(base * (1.0 + rough), 0.0);
+        }
+        case 2u: {
+            let blotch = grain(at, vec2(0.9), blur) * 0.12 + grain(at, vec2(0.15), blur) * 0.07;
+            return vec4(base * (1.0 + blotch + grain(at, vec2(0.01), blur) * 0.10), 0.05);
+        }
+        case 3u: {
+            let c = courses(at, vec2(0.225, 0.075), 0.010, blur, 0.5);
+            let brick = base * (1.0 + c.x * 0.36 + grain(at, vec2(0.012), blur) * 0.18);
+            return vec4(mix(brick, mortar, c.y), 0.0);
+        }
+        case 4u: {
+            let c = courses(at, vec2(0.45, 0.225), 0.010, blur, 0.5);
+            let block = base * (1.0 + c.x * 0.12 + grain(at, vec2(0.010), blur) * 0.16);
+            return vec4(mix(block, mortar * 0.92, c.y), 0.0);
+        }
+        case 5u: {
+            let c = courses(at, vec2(0.6, 0.3), 0.006, blur, 0.5);
+            let veins = grain(at, vec2(0.25, 0.08), blur) * 0.12 + grain(at, vec2(0.02), blur) * 0.06;
+            return vec4(mix(base * (1.0 + c.x * 0.16 + veins), base * 0.62, c.y), 0.03);
+        }
+        case 6u: {
+            let lines = grain(at, vec2(0.012, 0.9), blur) * 0.22 + grain(at, vec2(0.05, 1.8), blur) * 0.16;
+            return vec4(base * (1.0 + lines), 0.12);
+        }
+        case 7u: {
+            // Long boards, across walls and along floors.
+            let c = courses(at, vec2(3.6, 0.15), 0.005, blur, 0.5);
+            let own = vec2(at.x, at.y + c.x * 7.0);
+            let lines = grain(own, vec2(0.9, 0.010), blur) * 0.20;
+            return vec4(mix(base * (1.0 + c.x * 0.26 + lines), base * 0.35, c.y), 0.08);
+        }
+        case 8u: {
+            let c = courses(at, vec2(0.3, 0.3), 0.004, blur, 0.0);
+            return vec4(mix(base * (1.0 + c.x * 0.05), base * 0.66, c.y), 0.35);
+        }
+        case 9u: {
+            let size = vec2(0.3, 0.2);
+            let c = courses(at, size, 0.006, blur, 0.5);
+            // Each lies on the one below, so it is darkest just under an edge.
+            let up = fract(at.y / size.y);
+            let lap = mix(0.86 + 0.2 * (1.0 - up), 0.96, smoothstep(0.3, 0.9, blur.y / size.y));
+            let tile = base * lap * (1.0 + c.x * 0.28);
+            return vec4(mix(tile, base * 0.45, c.y), 0.06);
+        }
+        case 10u: {
+            return vec4(base * (1.0 + grain(at, vec2(0.6, 0.004), blur) * 0.08), 0.7);
+        }
+        case 12u, 15u: {
+            // Ground is drawn paler in other styles than grass ever is.
+            let green = select(base, base * vec3(0.72, 0.82, 0.62), texture == 15u);
+            let clumps = grain(at, vec2(1.8), blur) * 0.22 + grain(at, vec2(0.2), blur) * 0.22;
+            let blades = grain(at, vec2(0.02), blur) * 0.5;
+            return vec4(green * (1.0 + clumps + blades), 0.0);
+        }
+        case 13u: {
+            let stones = grain(at, vec2(0.025), blur) * 0.55 + grain(at, vec2(0.06), blur) * 0.3;
+            return vec4(base * (1.0 + stones), 0.0);
+        }
+        case 14u: {
+            return vec4(base * (1.0 + grain(at, vec2(0.006), blur) * 0.4), 0.0);
+        }
+        default: {
+            return vec4(base, 0.04);
+        }
+    }
+}
+
+// The sky in a direction, with the ground under it.
+fn sky_in(way: vec3<f32>) -> vec3<f32> {
+    let up = way.z;
+    let sky = mix(vec3(0.86, 0.91, 0.96), vec3(0.40, 0.61, 0.86), smoothstep(0.0, 0.7, up));
+    let land = mix(vec3(0.74, 0.75, 0.73), vec3(0.62, 0.63, 0.60), smoothstep(0.0, 0.6, -up));
+    return mix(land, sky, smoothstep(-0.015, 0.015, up));
+}
+
+fn to_light(colour: vec3<f32>) -> vec3<f32> {
+    return pow(max(colour, vec3(0.0)), vec3(2.2));
+}
+
+fn from_light(light: vec3<f32>) -> vec3<f32> {
+    return pow(clamp(light, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2));
+}
+
+// Towards the sun, or where it is taken to be if none is set.
+fn sunwards() -> vec3<f32> {
+    if has_shadows() {
+        return globals.sun;
+    }
+    return normalize(vec3(-0.4, -0.7, 0.9));
+}
+
+fn sun_on(in: Fragment) -> f32 {
+    if has_shadows() {
+        return sunlight(in.world, in.normal);
+    }
+    return 1.0;
+}
+
+// A face under the sun and the sky.
+fn real(in: Fragment, at: vec2<f32>, blur: vec2<f32>) -> vec3<f32> {
+    let made = patterned(in.material, at, blur);
+    let n = normalize(in.normal);
+    let to_eye = normalize(globals.eye - in.world);
+    let sun = sunwards();
+    let direct = sun_on(in) * max(dot(n, sun), 0.0);
+    let around = mix(vec3(0.34, 0.32, 0.30), vec3(0.50, 0.55, 0.62), 0.5 + 0.5 * n.z);
+    var light = to_light(made.rgb) * (around + vec3(0.86, 0.82, 0.74) * direct);
+    // More of the sky shows in it the flatter it is looked along.
+    let graze = pow(1.0 - clamp(dot(n, to_eye), 0.0, 1.0), 5.0);
+    let mirrored = to_light(sky_in(reflect(-to_eye, n)));
+    light = mix(light, mirrored * mix(vec3(1.0), made.rgb, 0.6), made.a * (0.25 + 0.6 * graze));
+    let glint = pow(max(dot(n, normalize(sun + to_eye)), 0.0), 60.0);
+    return from_light(light + glint * made.a * 0.6 * direct);
+}
+
+// Glass, over all that is behind it.
+@fragment
+fn glass(in: Fragment) -> @location(0) vec4<f32> {
+    if !is_glass(in.material) {
+        discard;
+    }
+    let n = normalize(in.normal);
+    let to_eye = normalize(globals.eye - in.world);
+    let graze = pow(1.0 - abs(dot(n, to_eye)), 4.0);
+    let mirrored = sky_in(reflect(-to_eye, n));
+    let colour = mix(colour_of(in.material) * 0.75, mirrored, 0.35 + 0.6 * graze);
+    let glint = pow(max(dot(n, normalize(sunwards() + to_eye)), 0.0), 200.0) * sun_on(in);
+    return vec4(colour + glint, clamp(0.28 + 0.6 * graze + glint, 0.0, 1.0));
+}
+
+// The sky behind everything.
+@vertex
+fn backdrop_vertex(@builtin(vertex_index) i: u32) -> Fragment {
+    let corner = vec2(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0;
+    var out: Fragment;
+    out.clip = vec4(corner, 0.5, 1.0);
+    // Somewhere that this corner of the image looks at.
+    let there = globals.inverse * vec4(corner, 1.0, 1.0);
+    out.world = there.xyz / there.w;
+    out.normal = vec3(0.0, 0.0, 1.0);
+    return out;
+}
+
+@fragment
+fn backdrop(in: Fragment) -> @location(0) vec4<f32> {
+    return vec4(sky_in(normalize(in.world - globals.eye)), 1.0);
 }
 
 @fragment

@@ -2,7 +2,7 @@
 
 use crate::geometry::{MAX_BULGE, MIN_SIZE};
 use crate::roof::{RoofFace, SLOPES, roof_faces};
-use crate::{Category, ElementId, Error, Line2, Point2, Result, RoofProfile};
+use crate::{Category, Coat, ElementId, Error, Line2, Point2, Result, RoofProfile};
 
 /// A closed outline. The last point joins back to the first.
 pub type Loop = Vec<Point2>;
@@ -115,6 +115,8 @@ pub struct SlabShape {
     pub faces: Vec<RoofFace>,
     /// Measured straight up.
     pub thickness: f64,
+    /// How its top and its bottom look, where a material says.
+    pub coats: [Option<Coat>; 2],
 }
 
 /// One connected part of a slab.

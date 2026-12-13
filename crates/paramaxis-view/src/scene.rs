@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use glam::{DVec3, Vec3};
 use paramaxis_core::{
-    BuildingModel, Category, Color, ComponentShape, Design, ElementId, Line2, PlacedCloud, Point2,
-    Prism, SlabShape, WallOpening, WallShape,
+    BuildingModel, Category, Coat, Color, ComponentShape, Design, ElementId, Line2, PlacedCloud,
+    Point2, Prism, SlabShape, Texture, WallOpening, WallShape,
 };
 
 use crate::Ray;
@@ -30,8 +30,10 @@ pub(crate) enum Material {
     Floor,
     Roof,
     Ceiling,
-    /// A colour of its own.
-    Plain(Color),
+    /// Open ground, which is grass.
+    Ground(Color),
+    /// A look of its own.
+    Coat(Coat),
 }
 
 impl Material {
@@ -44,7 +46,30 @@ impl Material {
             Self::Floor => 4,
             Self::Roof => 5,
             Self::Ceiling => 6,
-            Self::Plain(c) => 1 << 31 | u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b),
+            Self::Ground(c) => {
+                1 << 31 | 15 << 24 | u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b)
+            }
+            Self::Coat(Coat { color, texture }) => {
+                let Color { r, g, b } = color;
+                let texture = match texture {
+                    Texture::Plain => 0,
+                    Texture::Plaster => 1,
+                    Texture::Concrete => 2,
+                    Texture::Brick => 3,
+                    Texture::Block => 4,
+                    Texture::Stone => 5,
+                    Texture::Timber => 6,
+                    Texture::Boards => 7,
+                    Texture::Tiles => 8,
+                    Texture::RoofTiles => 9,
+                    Texture::Metal => 10,
+                    Texture::Glass => 11,
+                    Texture::Grass => 12,
+                    Texture::Gravel => 13,
+                    Texture::Carpet => 14,
+                };
+                1 << 31 | texture << 24 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
+            }
         }
     }
 }
@@ -345,6 +370,14 @@ impl Chunk {
         passes.min_by(f32::total_cmp)
     }
 
+    /// The same for everything that is only lines.
+    pub fn loose_lines(&self) -> Vec<u32> {
+        let all = self.elements.iter();
+        all.flat_map(|e| &self.lines[e.lines.clone()])
+            .copied()
+            .collect()
+    }
+
     fn vertex(&mut self, position: Vec3, normal: Vec3, material: Material) -> u32 {
         self.vertices.push(Vertex {
             position: position.to_array(),
@@ -419,6 +452,9 @@ impl Chunk {
 
     fn add_wall(&mut self, shape: &WallShape) {
         let pieces = shape.pieces();
+        let [outside, inside] = shape
+            .coats
+            .map(|c| c.map_or(Material::Wall, Material::Coat));
         let base = shape.geometry.base_elevation;
         let joined = shape.joined();
         for (i, piece) in pieces.iter().enumerate() {
@@ -442,8 +478,8 @@ impl Chunk {
                 };
                 let (under, over) = (ring(&|_| low), ring(&height));
                 let centre = self.point(middle, low);
-                self.face(&under, -Vec3::Z, Material::Wall);
-                self.face(&over, Vec3::Z, Material::Wall);
+                self.face(&under, -Vec3::Z, outside);
+                self.face(&over, Vec3::Z, outside);
                 for e in 0..=last {
                     let next = (e + 1) % outline.len();
                     // Edges run along the exterior, round the far end, back
@@ -465,7 +501,7 @@ impl Chunk {
                         self.face(
                             &[under[e], under[next], over[next], over[e]],
                             outward,
-                            Material::Wall,
+                            if e == 0 { outside } else { inside },
                         );
                         self.line(under[e], under[next]);
                         self.line(over[e], over[next]);
@@ -482,7 +518,7 @@ impl Chunk {
                     for (from, to) in without(low, upper[end], &beyond) {
                         let [a, b] = [e, next].map(|i| self.point(outline[i], from));
                         let [c, d] = [next, e].map(|i| self.point(outline[i], to));
-                        self.face(&[a, b, c, d], outward, Material::Wall);
+                        self.face(&[a, b, c, d], outward, outside);
                         // The cut between joined walls is not an edge of either,
                         // but the corners on their faces are.
                         let (starts, ends) = match e < piece.far.len() {
@@ -515,8 +551,9 @@ impl Chunk {
             Category::Roofs => Material::Roof,
             _ => Material::Ceiling,
         };
+        let [top, bottom] = shape.coats.map(|c| c.map_or(material, Material::Coat));
         if !shape.faces.is_empty() {
-            self.add_roof(shape);
+            self.add_roof(shape, [top, bottom]);
             self.finish(shape.id, first, vertex);
             return;
         }
@@ -537,7 +574,9 @@ impl Chunk {
             let flat = points.iter().map(|p| [p.x - o.x, p.y - o.y]);
             let mut triangles: Vec<u32> = vec![];
             earcut::Earcut::new().earcut(flat, &starts, &mut triangles);
-            for (z, normal) in [(shape.bottom, -Vec3::Z), (shape.top, Vec3::Z)] {
+            for (z, normal, material) in
+                [(shape.bottom, -Vec3::Z, bottom), (shape.top, Vec3::Z, top)]
+            {
                 let base = self.vertices.len() as u32;
                 for p in &points {
                     self.vertex(self.point(*p, z), normal, material);
@@ -559,7 +598,7 @@ impl Chunk {
                 } else {
                     normal
                 };
-                self.face(&[a, b, c, d], normal, material);
+                self.face(&[a, b, c, d], normal, top);
                 self.line(a, b);
                 self.line(c, d);
                 self.line(a, d);
@@ -601,7 +640,13 @@ impl Chunk {
             }
         }
         for prism in &shape.prisms {
-            let material = Material::Plain(prism.color);
+            let material = match (shape.category, prism.texture) {
+                (Category::Topography, Texture::Grass) => Material::Ground(prism.color),
+                (_, texture) => Material::Coat(Coat {
+                    color: prism.color,
+                    texture,
+                }),
+            };
             let points = &prism.outline;
             let o = points[0];
             let flat = points.iter().map(|p| [p.x - o.x, p.y - o.y]);
@@ -654,7 +699,7 @@ impl Chunk {
         }
     }
 
-    fn add_roof(&mut self, shape: &SlabShape) {
+    fn add_roof(&mut self, shape: &SlabShape, [top, bottom]: [Material; 2]) {
         for face in &shape.faces {
             let o = face.corners[0].0;
             let flat = face.corners.iter().map(|(p, _)| [p.x - o.x, p.y - o.y]);
@@ -666,10 +711,10 @@ impl Chunk {
             let inwards = Vec3::Z.cross(along);
             let up = (Vec3::Z - inwards * face.pitch as f32).normalize();
             let heights = [shape.bottom, shape.bottom + shape.thickness];
-            for (z, normal) in heights.into_iter().zip([-up, up]) {
+            for (z, (normal, material)) in heights.into_iter().zip([(-up, bottom), (up, top)]) {
                 let base = self.vertices.len() as u32;
                 for (p, rise) in &face.corners {
-                    self.vertex(self.point(*p, z + rise), normal, Material::Roof);
+                    self.vertex(self.point(*p, z + rise), normal, material);
                 }
                 self.triangles.extend(triangles.iter().map(|i| base + i));
             }
@@ -683,7 +728,7 @@ impl Chunk {
                 if shape.is_rim(Line2::new(*p, q)) {
                     // The face is on the left, so outwards is to the right.
                     let normal = (b - a).with_z(0.0).cross(Vec3::Z).normalize_or_zero();
-                    self.face(&[a, b, c, d], normal, Material::Roof);
+                    self.face(&[a, b, c, d], normal, top);
                     self.line(a, d);
                 }
             }

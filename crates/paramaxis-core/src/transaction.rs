@@ -153,7 +153,7 @@ impl<'a> Transaction<'a> {
 
     pub fn add_material(&mut self, name: &str) -> Result<ElementId> {
         self.check_unique(name, None, |r| matches!(r, Record::Material(_)))?;
-        Ok(self.add(Record::Material(name.into())))
+        Ok(self.add(Record::Material(crate::Material::named(name))))
     }
 
     /// Adds a user subcategory with the category's default graphics.
@@ -298,7 +298,7 @@ impl<'a> Transaction<'a> {
             }
             Record::Material(current) => {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::Material(_)))?;
-                *current = name.into();
+                current.name = name.into();
             }
             Record::Instance(i) if i.shape.name().is_some() => {
                 self.check_unique(name, Some(id), same_kind(&i.shape))?;
