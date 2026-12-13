@@ -300,6 +300,8 @@ pub struct PlanLine {
     pub name: String,
     pub line: Line2,
     pub dashed: bool,
+    /// Whether its name is at its start, and at its end.
+    pub bubbles: [bool; 2],
 }
 
 /// Every grid, reference plane and section, which show in all plans, and the lines on this level
@@ -311,6 +313,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         name: doc.name(id).unwrap_or_default().into(),
         line,
         dashed: true,
+        bubbles: doc.grid_bubbles(id).unwrap_or([false, true]),
     };
     let grids = doc.grids().into_iter();
     let grids = grids.map(|(id, line)| plan_line(id, Category::Grids, line));
@@ -330,6 +333,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         name: String::new(),
         line,
         dashed: scheme.is_none(),
+        bubbles: [false; 2],
     });
     // Those on the land mean nothing among the areas of a scheme.
     let site = doc.site_lines(level).into_iter();
@@ -340,6 +344,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         name: String::new(),
         line,
         dashed: true,
+        bubbles: [false; 2],
     });
     grids
         .chain(planes)
@@ -384,6 +389,7 @@ pub fn model_lines_on(
                 name: String::new(),
                 line,
                 dashed: false,
+                bubbles: [false; 2],
             })
         })
     });
@@ -402,6 +408,7 @@ pub fn model_lines_on(
                 name: String::new(),
                 line,
                 dashed,
+                bubbles: [false; 2],
             })
         })
     });

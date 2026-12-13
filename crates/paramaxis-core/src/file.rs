@@ -64,8 +64,9 @@ use crate::{
 /// 87 openings through one floor, ceiling or roof,
 /// 88 walls that stand on a roof,
 /// 89 roofs that stop at another,
-/// and 90 locked and equal dimensions. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 90;
+/// 90 locked and equal dimensions,
+/// and 91 names at either end of grids. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 91;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -393,7 +394,7 @@ impl Document {
                             self.level(c.level)?;
                             !system && kind.size.is_none()
                         }
-                        Shape::Grid(Grid { name, line }) => {
+                        Shape::Grid(Grid { name, line, .. }) => {
                             unique("grid".into(), name)?;
                             check_straight(*line)?;
                             self.category(i.type_id)? == Category::Grids

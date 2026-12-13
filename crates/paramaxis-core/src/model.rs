@@ -360,6 +360,19 @@ pub(crate) struct Separator {
 pub(crate) struct Grid {
     pub name: String,
     pub line: crate::Line2,
+    /// Whether its name is at its start, and at its end.
+    #[serde(default = "Grid::usual", skip_serializing_if = "Grid::is_usual")]
+    pub bubbles: [bool; 2],
+}
+
+impl Grid {
+    pub fn usual() -> [bool; 2] {
+        [false, true]
+    }
+
+    fn is_usual(bubbles: &[bool; 2]) -> bool {
+        *bubbles == Self::usual()
+    }
 }
 
 /// An upright plane to draw and measure from. It has no end, but is shown

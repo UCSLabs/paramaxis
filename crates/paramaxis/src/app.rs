@@ -2297,6 +2297,19 @@ impl App {
                 };
                 self.change(name, |t| t.lock_dimension(dimension, between, on));
             }
+            plan::Message::Stretched(line, end, to) => {
+                self.notice = None;
+                // Otherwise it would refit, and move under the pointer.
+                if let Some(plan) = self.plans.get_mut(&id) {
+                    let view = plan.transform(plan.seen.get());
+                    plan.set_view(Some(view));
+                }
+                self.change("Stretch", |t| t.stretch(line, end, to));
+            }
+            plan::Message::Bubble(grid, end, on) => {
+                self.notice = None;
+                self.change("Grid Bubble", |t| t.set_grid_bubble(grid, end, on));
+            }
             plan::Message::Equal(dimension, on) => {
                 self.notice = None;
                 self.change("Equal Spacing", |t| t.space_equally(dimension, on));
@@ -8290,6 +8303,51 @@ mod tests {
         if ui.0.view.selected.contains(&dimension) {
             assert!(ui.0.status().contains("select what should move"));
         }
+    }
+
+    #[test]
+    fn the_ends_of_grids_are_dragged() {
+        let (mut ui, [a, b]) = room();
+        let plan = *ui.0.plans.keys().next().unwrap();
+        ui.named(key::Named::Escape);
+        let size = ui.0.plans[&plan].seen.get();
+        let view = ui.0.plans[&plan].transform(size);
+        ui.0.plans.get_mut(&plan).unwrap().set_view(Some(view));
+        let model =
+            |p: Point| view.to_model(Point::new(p.x - 1075.0 + size.width, p.y - 208.0), size);
+        let screen = |p| in_pane(view.to_screen(p, size), size);
+        let mut grids = vec![];
+        for x in [a.x + 30.0, b.x - 30.0] {
+            let ends = [b.y - 20.0, a.y + 20.0].map(|y| model(Point::new(x, y)));
+            let line = paramaxis_core::Line2::new(ends[0], ends[1]);
+            ui.0.change("Grid", |t| {
+                grids.push((t.create_grid(None, line)?, line));
+                Ok(())
+            });
+        }
+        let (first, line) = grids[0];
+        ui.0.select(Some(first));
+        let from = screen(line.end);
+        ui.drag(
+            from,
+            Point::new(from.x + 9.0, from.y + 25.0),
+            keyboard::Modifiers::empty(),
+        );
+        let now = ui.0.doc.grids();
+        assert_eq!(
+            ui.0.doc.undo_names().next(),
+            Some("Stretch"),
+            "{}",
+            ui.0.status()
+        );
+        assert!((now[0].1.end.y - line.end.y).abs() > 100.0);
+        assert!((now[0].1.end.x - line.end.x).abs() < 0.01);
+        assert!((now[1].1.end.y - now[0].1.end.y).abs() < 0.01, "both went");
+        // The tick beyond its start puts its name there as well.
+        let start = screen(now[0].1.start);
+        let away = (start.y - screen(now[0].1.end).y).signum();
+        ui.click(Point::new(start.x, start.y + 36.0 * away));
+        assert_eq!(ui.0.doc.grid_bubbles(first), Ok([true, true]));
     }
 
     #[test]

@@ -300,6 +300,7 @@ impl Document {
             Shape::Grid(Grid {
                 name: name.clone(),
                 line: Line2::new(link.place(line.start), link.place(line.end)),
+                bubbles: self.grid_bubbles(monitor.copy).unwrap_or(Grid::usual()),
             })
         }))
     }

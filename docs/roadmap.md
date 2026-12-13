@@ -147,6 +147,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 136. Distances from what is selected to what is beside it, typed to move it or kept as dimensions (4.3, 10.1)
 137. Dimensions that are locked or equally spaced, and move what they measure to stay so (10.1, 16.8)
 138. Box selection, typed distances and picking grids in elevations and sections (4.2)
+139. Ends of grids dragged together, with their names at either end (2.3)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -237,7 +238,9 @@ Cloud features are excluded, as in the spec (21).
   Properties. A box there can miss things of which hardly anything shows. Pipes, ducts and
   railings do not stretch to stay joined to what is moved, and raising one copy of a group leaves the
   others as they are until the group is next edited. Nothing is dragged in 3D but the section box.
-- Grids are straight, and their bubbles cannot be moved or hidden.
+- Grids are straight. How long they are and which ends have names is the same in every plan, names
+  cannot be moved aside with an elbow, and elevations and sections always have them at the top.
+  The ends of levels and sections cannot be dragged. Ends that are level always move together, unless one is pinned.
 - Stairs have straight runs or a single spiral, and ramps straight runs only, with no sketched
   runs. Winders are always three steps, at turns of about a right angle, and narrow to a point at
   the inner corner. Building rules usually want some width there, and nothing checks for it.

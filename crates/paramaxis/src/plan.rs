@@ -109,6 +109,10 @@ pub enum Message {
     /// equal spacing.
     Lock(ElementId, [Reference; 2], bool),
     Equal(ElementId, bool),
+    /// The end of a grid or reference plane was dragged to a place.
+    Stretched(ElementId, usize, Point2),
+    /// The name at an end of a grid is to show, or not.
+    Bubble(ElementId, usize, bool),
     /// A distance is to be kept as a dimension.
     KeepGauge(Box<Gauge>),
     /// What is being typed for a distance, and that it is finished.
@@ -1134,10 +1138,13 @@ impl Plan {
                 Category::Lines if mark.dashed => d.dashed(points, THIN, ink),
                 Category::Lines | Category::ModelText => d.line(points, THIN, ink),
                 Category::Grids => {
-                    let bubble = p(end.x + x * 4.0, end.y + y * 4.0);
                     d.dashed(points, THIN, ink);
-                    d.circle(bubble, 4.0, MEDIUM, ink);
-                    d.text(bubble, TEXT, &mark.name, ink, Align::Centre);
+                    let ends = [(start, -4.0), (end, 4.0)].into_iter().zip(mark.bubbles);
+                    for ((at, out), _) in ends.filter(|(_, on)| *on) {
+                        let bubble = p(at.x + x * out, at.y + y * out);
+                        d.circle(bubble, 4.0, MEDIUM, ink);
+                        d.text(bubble, TEXT, &mark.name, ink, Align::Centre);
+                    }
                 }
                 Category::Sections => {
                     d.dashed(points, MEDIUM, ink);
@@ -1884,6 +1891,8 @@ struct State {
     /// The last click, as the next may make a double one.
     last: Option<(Instant, Point)>,
     modifiers: keyboard::Modifiers,
+    /// The end of a grid that is held, and where that was.
+    grip: Option<(ElementId, usize, Point)>,
 }
 
 impl Canvas<'_> {
@@ -1900,6 +1909,105 @@ impl Canvas<'_> {
                 self.plan.gauges(self.doc, *id, clear)
             }
             _ => vec![],
+        }
+    }
+
+    /// The grid or reference plane that is selected, if nothing else is.
+    fn upright(&self) -> Option<&PlanLine> {
+        let id = match self.selected.first() {
+            Some(id) if self.selected.len() == 1 && self.tool.is_none() => *id,
+            _ => return None,
+        };
+        let is_one = |c| matches!(c, Category::Grids | Category::ReferencePlanes);
+        let mut lines = self.plan.lines.iter();
+        lines.find(|l| l.id == id && is_one(l.category))
+    }
+
+    /// Both ends of that on the screen, and the way from one to the other.
+    fn upright_ends(&self, size: Size) -> Option<(&PlanLine, [Point; 2], iced::Vector)> {
+        let on = self.upright()?;
+        let view = self.transform(size);
+        let [a, b] = [on.line.start, on.line.end].map(|p| view.to_screen(p, size));
+        let along = (b - a) * (1.0 / a.distance(b).max(1e-3));
+        Some((on, [a, b], along))
+    }
+
+    /// The end of it that is at a place.
+    fn grip_at(&self, at: Point, size: Size) -> Option<(ElementId, usize)> {
+        let (on, ends, _) = self.upright_ends(size)?;
+        let end = ends.iter().position(|p| p.distance(at) <= 7.0)?;
+        Some((on.id, end))
+    }
+
+    /// Where the tick for the name at each end of a grid is.
+    fn ticks(&self, size: Size) -> Option<(&PlanLine, [Point; 2])> {
+        let (on, [a, b], along) = self.upright_ends(size)?;
+        (on.category == Category::Grids).then(|| (on, [a + along * -36.0, b + along * 36.0]))
+    }
+
+    fn bubble_at(&self, at: Point, size: Size) -> Option<Message> {
+        let (on, ticks) = self.ticks(size)?;
+        let end = ticks.iter().position(|p| p.distance(at) <= 9.0)?;
+        Some(Message::Bubble(on.id, end, !on.bubbles[end]))
+    }
+
+    /// Where an end that is held goes: level with that of another of its kind,
+    /// or else so that its length is round.
+    fn gripped(&self, id: ElementId, end: usize, at: Point, size: Size) -> Option<Point2> {
+        let on = self.plan.lines.iter().find(|l| l.id == id)?;
+        let view = self.transform(size);
+        let (way, at) = (on.line.direction_at(0.0), view.to_model(at, size));
+        let fixed = [on.line.end, on.line.start][end];
+        let along = |p: Point2| (p.x - fixed.x) * way.0 + (p.y - fixed.y) * way.1;
+        let (want, reach) = (along(at), f64::from(REACH) * view.scale);
+        let others = self.plan.lines.iter();
+        let others = others.filter(|l| l.id != id && l.category == on.category);
+        let ends = others
+            .filter(|l| !l.line.is_arc())
+            .flat_map(|l| [l.line.start, l.line.end]);
+        let near = ends.map(along).filter(|d| (d - want).abs() <= reach);
+        let near = near.min_by(|a, b| (a - want).abs().total_cmp(&(b - want).abs()));
+        let step = paramaxis_tools::length_increment(reach);
+        let to = near.unwrap_or_else(|| (want / step).round() * step);
+        Some(Point2::new(fixed.x + way.0 * to, fixed.y + way.1 * to))
+    }
+
+    fn draw_grips(&self, frame: &mut Frame, state: &State, cursor: Option<Point>) {
+        let size = frame.size();
+        let view = self.transform(size);
+        if let Some((id, end, from)) = state.grip
+            && let Some(at) = cursor.filter(|at| from.distance(*at) >= BOX_THRESHOLD)
+            && let Some(to) = self.gripped(id, end, at, size)
+        {
+            for (_, line) in self.doc.stretched(id, end, to).unwrap_or_default() {
+                let [a, b] = [line.start, line.end].map(|p| view.to_screen(p, size));
+                frame.stroke(&Path::line(a, b), stroke(ACCENT, 1.2));
+            }
+        }
+        let Some((_, ends, _)) = self.upright_ends(size) else {
+            return;
+        };
+        for at in ends {
+            let grip = Path::circle(at, 4.5);
+            frame.fill(&grip, tone(SHEET));
+            frame.stroke(&grip, stroke(ACCENT, 1.5));
+        }
+        let Some((on, ticks)) = self.ticks(size) else {
+            return;
+        };
+        for (at, is_on) in ticks.into_iter().zip(on.bubbles) {
+            let corner = Point::new(at.x - 5.5, at.y - 5.5);
+            let square = Path::rectangle(corner, Size::new(11.0, 11.0));
+            frame.fill(&square, tone(SHEET));
+            frame.stroke(&square, stroke(ACCENT, 1.2));
+            if is_on {
+                let tick = Path::new(|path| {
+                    path.move_to(Point::new(at.x - 3.0, at.y));
+                    path.line_to(Point::new(at.x - 0.5, at.y + 3.0));
+                    path.line_to(Point::new(at.x + 3.5, at.y - 3.0));
+                });
+                frame.stroke(&tick, stroke(ACCENT, 1.5));
+            }
         }
     }
 
@@ -2076,6 +2184,17 @@ impl canvas::Program<Message> for Canvas<'_> {
                     return Some(canvas::Action::capture());
                 }
                 if button == mouse::Button::Left
+                    && let Some(message) = self.bubble_at(at, size)
+                {
+                    return publish(message).map(canvas::Action::and_capture);
+                }
+                if button == mouse::Button::Left
+                    && let Some((id, end)) = self.grip_at(at, size)
+                {
+                    state.grip = Some((id, end, at));
+                    return Some(canvas::Action::capture());
+                }
+                if button == mouse::Button::Left
                     && let Some((message, _)) = self.hold_at(at, size)
                 {
                     return publish(message).map(canvas::Action::and_capture);
@@ -2146,6 +2265,27 @@ impl canvas::Program<Message> for Canvas<'_> {
             {
                 state.callout = None;
                 publish(Message::CalloutMoved).map(canvas::Action::and_capture)
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if state.grip.is_some() =>
+            {
+                let (id, end, from) = state.grip.take()?;
+                let at = cursor.position_from(bounds.position())?;
+                if from.distance(at) < BOX_THRESHOLD {
+                    return Some(canvas::Action::request_redraw());
+                }
+                let to = self.gripped(id, end, at, size)?;
+                publish(Message::Stretched(id, end, to)).map(canvas::Action::and_capture)
+            }
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                ..
+            }) if state.grip.is_some() => {
+                state.grip = None;
+                Some(canvas::Action::request_redraw().and_capture())
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.grip.is_some() => {
+                Some(canvas::Action::request_redraw())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.dragging => {
                 state.dragging = false;
@@ -2352,7 +2492,14 @@ impl canvas::Program<Message> for Canvas<'_> {
                         continue;
                     }
                     let color = plan.ink(line.id, color);
-                    draw_line(frame, line.category, &line.name, line.line, view, color);
+                    draw_line(
+                        frame,
+                        line.category,
+                        (&line.name, line.bubbles),
+                        line.line,
+                        view,
+                        color,
+                    );
                 }
                 for (id, mark) in &plan.marks {
                     mark.draw(frame, view, plan.scale, plan.ink(*id, INK));
@@ -2486,7 +2633,7 @@ impl canvas::Program<Message> for Canvas<'_> {
             draw_line(
                 &mut overlay,
                 line.category,
-                &line.name,
+                (&line.name, line.bubbles),
                 line.line,
                 view,
                 ACCENT.into(),
@@ -2723,6 +2870,7 @@ impl canvas::Program<Message> for Canvas<'_> {
         for gauge in self.gauges(size) {
             draw_gauge(&mut overlay, &gauge, view, self.plan.scale);
         }
+        self.draw_grips(&mut overlay, state, cursor.position_from(bounds.position()));
         for (message, place) in self.holds(size) {
             draw_hold(&mut overlay, &message, place);
         }
@@ -2745,13 +2893,17 @@ impl canvas::Program<Message> for Canvas<'_> {
             let size = bounds.size();
             let callout = || self.callout_edge_at(at, size, self.pointer(state, at, size));
             let walk = || self.walk_at(at, size).map(|_| 0);
-            self.edge_at(at, size).or_else(walk).or_else(callout)
+            let grip = || self.grip_at(at, size).map(|_| 0);
+            let over = self.edge_at(at, size).or_else(walk).or_else(grip);
+            over.or_else(callout)
         });
         let number = cursor.position_in(bounds);
         let number = number.filter(|_| state.press.is_none() && !state.dragging);
         if number.is_some_and(|at| {
             let size = bounds.size();
-            self.gauge_at(at, size).is_some() || self.hold_at(at, size).is_some()
+            self.gauge_at(at, size).is_some()
+                || self.hold_at(at, size).is_some()
+                || self.bubble_at(at, size).is_some()
         }) {
             return mouse::Interaction::Pointer;
         }
@@ -2759,6 +2911,7 @@ impl canvas::Program<Message> for Canvas<'_> {
             _ if state.edge.is_some() || state.callout.is_some() || state.walk.is_some() => {
                 mouse::Interaction::Grabbing
             }
+            _ if state.grip.is_some() => mouse::Interaction::Grabbing,
             _ if over.is_some() => mouse::Interaction::Grab,
             (Some(_), _) => mouse::Interaction::Grabbing,
             (None, Some(_)) if cursor.is_over(bounds) => mouse::Interaction::Crosshair,
@@ -3010,7 +3163,7 @@ fn draw_model_line(frame: &mut Frame, line: &PlanLine, view: Transform, ink: Ink
 fn draw_line(
     frame: &mut Frame,
     category: Category,
-    name: &str,
+    (name, bubbles): (&str, [bool; 2]),
     line: Line2,
     view: Transform,
     ink: Ink,
@@ -3025,17 +3178,11 @@ fn draw_line(
     let along = iced::Vector::new((b.x - a.x) / length, (b.y - a.y) / length);
     if category == Category::Grids {
         frame.stroke(&Path::line(a, b), ink.dashed());
-        let bubble = b + along * 12.0;
-        frame.stroke(&Path::circle(bubble, 12.0), ink.stroke(1.2));
-        frame.fill_text(Text {
-            content: name.into(),
-            position: bubble,
-            color: tone(color),
-            size: 12.0.into(),
-            align_x: iced::widget::text::Alignment::Center,
-            align_y: alignment::Vertical::Center,
-            ..Text::default()
-        });
+        let ends = [a + along * -12.0, b + along * 12.0];
+        for (bubble, _) in ends.into_iter().zip(bubbles).filter(|(_, on)| *on) {
+            frame.stroke(&Path::circle(bubble, 12.0), ink.stroke(1.2));
+            bare_label(frame, name.into(), bubble, color);
+        }
         return;
     }
     if category == Category::ReferencePlanes {
@@ -3090,7 +3237,14 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
             LineKind::Separator => Category::RoomSeparation,
             LineKind::Section => Category::Sections,
         };
-        draw_line(frame, category, "", line, view, ACCENT.into());
+        draw_line(
+            frame,
+            category,
+            ("", [false, true]),
+            line,
+            view,
+            ACCENT.into(),
+        );
         let (a, b) = (
             view.to_screen(line.start, size),
             view.to_screen(line.end, size),

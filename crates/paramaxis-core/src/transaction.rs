@@ -640,6 +640,7 @@ impl<'a> Transaction<'a> {
         let mut shape = Shape::Grid(Grid {
             name: String::new(),
             line,
+            bubbles: Grid::usual(),
         });
         let name = name.map_or_else(|| self.next_name(&shape), String::from);
         shape.set_name(&name);
