@@ -103,12 +103,13 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
     let scene = Arc::new(Scene::new(&BuildingModel::new(&doc)));
     let camera = Camera::fit(scene.centre(), scene.radius());
     let mut renderer = Renderer::new(&device, FORMAT);
-    let mut image = |selected: &[ElementId]| {
+    let mut image = |selected: &[ElementId], style: VisualStyle| {
         let frame = Frame {
             key: 7,
             scene: scene.clone(),
             projection: Projection::Perspective(camera),
             selected: Arc::new(selected.iter().copied().collect()),
+            style,
             dark: false,
             size: SIZE,
         };
@@ -116,8 +117,8 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
         read(&device, &queue, &renderer)
     };
 
-    let plain = image(&[]);
-    let picked = image(&[walls[1]]);
+    let plain = image(&[], VisualStyle::Shaded);
+    let picked = image(&[walls[1]], VisualStyle::Shaded);
     let pixel = |image: &[u8], x: u32, y: u32| -> [u8; 3] {
         let i = ((y * SIZE.0 + x) * 4) as usize;
         [image[i], image[i + 1], image[i + 2]]
@@ -151,7 +152,7 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
         }
     }
     assert!(empty > 20, "only {empty} background samples");
-    let both = image(&walls);
+    let both = image(&walls, VisualStyle::Shaded);
     let blues = |image: &[u8]| {
         (0..SIZE.0 * SIZE.1)
             .filter(|i| blue(pixel(image, i % SIZE.0, i / SIZE.0)))
@@ -159,6 +160,23 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
     };
     assert!(blues(&both) > blues(&picked) + 100);
     assert!(agreed > 20, "only {agreed} highlighted samples");
+
+    // How many pixels are white, and how many colours there are.
+    let mut look = |style| {
+        let image = image(&[], style);
+        let pixels = (0..SIZE.0 * SIZE.1).map(|i| pixel(&image, i % SIZE.0, i / SIZE.0));
+        let white = pixels.clone().filter(|p| *p == [255; 3]).count();
+        (
+            white,
+            pixels.collect::<std::collections::BTreeSet<_>>().len(),
+        )
+    };
+    let [wire, lines, shaded, even] = VisualStyle::ALL.map(&mut look);
+    // More edges are seen when faces do not hide them.
+    assert!(wire.0 < lines.0 && wire.0 > 1000, "{wire:?} {lines:?}");
+    assert_eq!((shaded.0, even.0), (0, 0));
+    // Without light, sides that face different ways are alike.
+    assert!(even.1 < shaded.1, "{even:?} {shaded:?}");
 }
 
 /// Copies the renderer's image through a host pass, as a UI would, and reads it.

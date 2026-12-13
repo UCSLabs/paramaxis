@@ -32,6 +32,7 @@ mod sketch_options;
 mod theme;
 mod tool;
 mod tool_options;
+mod viewing;
 mod viewport;
 mod visibility;
 

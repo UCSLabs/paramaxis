@@ -1,0 +1,334 @@
+//! How each view shows things: how much of them, how they are filled in, and
+//! what is out of sight, for good or for a while.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::sync::Arc;
+
+use iced::widget::{column, container, pick_list, space, stack, text};
+use iced::{Element, Fill, Theme};
+use paramaxis_core::{
+    BuildingModel, Category, CategoryKind, DetailLevel, ElementId, Side, Upright, ViewSettings,
+    VisualStyle,
+};
+use paramaxis_view::Scene;
+
+use crate::app::{App, Command, Message, model_in};
+use crate::dock::Panel;
+use crate::plan::Plan;
+
+/// What can be done about what a view leaves out for now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Temporary {
+    Hide,
+    /// Leaves out everything but the selection.
+    Isolate,
+    HideCategory,
+    IsolateCategory,
+    Reset,
+    /// Goes on leaving it out, and saves that.
+    Apply,
+}
+
+impl fmt::Display for Temporary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Hide => "Hide selected (HH)",
+            Self::Isolate => "Isolate selected (HI)",
+            Self::HideCategory => "Hide category (HC)",
+            Self::IsolateCategory => "Isolate category (IC)",
+            Self::Reset => "Reset (HR)",
+            Self::Apply => "Keep it hidden",
+        })
+    }
+}
+
+/// `None` for a plan, or anything else that is not an upright view.
+pub fn side_of(panel: Panel) -> Option<Option<Side>> {
+    match panel {
+        Panel::View => Some(None),
+        Panel::Elevation(source) => Some(Some(source.side())),
+        _ => None,
+    }
+}
+
+pub fn is_view(panel: Panel) -> bool {
+    matches!(panel, Panel::View | Panel::Plan(_) | Panel::Elevation(_))
+}
+
+impl App {
+    /// The view last worked in, or else a plan that is in sight.
+    pub fn active_view(&self) -> Option<Panel> {
+        let usable = |p: &Panel| is_view(*p) && self.dock.is_visible(*p);
+        let last = self.last_view.filter(usable);
+        last.or_else(|| self.active_plan().map(Panel::Plan))
+    }
+
+    fn away(&self, panel: Panel) -> BTreeSet<ElementId> {
+        let found = self.temporary.iter().find(|(p, _)| *p == panel);
+        found.map(|(_, ids)| ids.clone()).unwrap_or_default()
+    }
+
+    pub fn is_temporary(&self, panel: Panel) -> bool {
+        self.temporary.iter().any(|(p, _)| *p == panel)
+    }
+
+    /// The model as an upright view shows it, unless it shows all of it.
+    pub fn without(&self, panel: Panel) -> Option<(BuildingModel, Arc<Scene>)> {
+        let upright = self.doc.upright(side_of(panel)?);
+        let mut elements = self.away(panel);
+        if !upright.hides() && elements.is_empty() && !self.doc.has_parts() {
+            return None;
+        }
+        elements.extend(&upright.elements);
+        let (model, gone) = self.model.hiding(&self.doc, &upright.hidden, &elements);
+        let scene = Arc::new(self.scene.updated(&model, &gone));
+        Some((model, scene))
+    }
+
+    fn selected_categories(&self) -> BTreeSet<Category> {
+        let selected = self.view.selected.iter();
+        selected
+            .filter_map(|id| self.doc.category(*id).ok())
+            .collect()
+    }
+
+    pub fn hide_for_now(&mut self, what: Temporary) {
+        let Some(panel) = self.active_view() else {
+            return;
+        };
+        let selected = (*self.view.selected).clone();
+        let mut away = self.away(panel);
+        match what {
+            Temporary::Reset => away.clear(),
+            Temporary::Apply => {
+                self.keep_hidden(panel, away);
+                return;
+            }
+            _ if selected.is_empty() => {
+                self.notice = Some("Select something in the view first.".into());
+                return;
+            }
+            Temporary::Hide => away.extend(self.doc.with_tags(selected)),
+            Temporary::Isolate => away.extend(self.doc.all_but(&selected)),
+            Temporary::HideCategory => {
+                away.extend(self.doc.all_in(&self.selected_categories()));
+            }
+            Temporary::IsolateCategory => {
+                let alike = self.doc.all_in(&self.selected_categories());
+                away.extend(self.doc.all_but(&alike));
+            }
+        }
+        self.set_away(panel, away);
+        if matches!(what, Temporary::Hide | Temporary::HideCategory) {
+            self.select(None);
+        }
+        self.notice = match what {
+            Temporary::Reset => None,
+            _ => Some("Hidden for now, in this view only. Type HR to bring it back.".into()),
+        };
+    }
+
+    fn set_away(&mut self, panel: Panel, away: BTreeSet<ElementId>) {
+        self.temporary.retain(|(p, _)| *p != panel);
+        if let Panel::Plan(view) = panel
+            && let Some(plan) = self.plans.get_mut(&view)
+        {
+            plan.temporary = away.clone();
+            let model = model_in(&self.doc, &self.model, &self.moments, view);
+            plan.refresh(&self.doc, model);
+        }
+        if !away.is_empty() {
+            self.temporary.push((panel, away));
+        }
+        if side_of(panel).is_some() {
+            self.refresh_partial();
+            if let Panel::Elevation(source) = panel
+                && let Some(elevation) = self.elevations.get_mut(&source)
+            {
+                let model = self.partial.get(&source).map_or(&self.model, |(m, _)| m);
+                elevation.refresh(&self.doc, model);
+            }
+        }
+    }
+
+    /// Goes on hiding in a view what was hidden in it for a while.
+    fn keep_hidden(&mut self, panel: Panel, mut away: BTreeSet<ElementId>) {
+        if away.is_empty() {
+            return;
+        }
+        // Only what the view would show, as isolating hides the whole project.
+        match panel {
+            Panel::Plan(view) => {
+                let model = model_in(&self.doc, &self.model, &self.moments, view);
+                let whole = Plan::new(&self.doc, model, view);
+                let shown = whole.map(|p| p.ids()).unwrap_or_default();
+                away.retain(|id| shown.contains(id));
+            }
+            _ => away.retain(|id| {
+                let kind = self.doc.category(*id).map(|c| c.kind());
+                kind == Ok(CategoryKind::Model)
+            }),
+        }
+        self.notice = None;
+        self.hide(panel, away);
+        if self.notice.is_none() {
+            self.set_away(panel, BTreeSet::new());
+        }
+    }
+
+    fn hide(&mut self, panel: Panel, ids: BTreeSet<ElementId>) {
+        if let Panel::Plan(view) = panel {
+            self.change("Hide in View", |t| t.set_hidden(view, &ids, true));
+        } else if let Some(side) = side_of(panel) {
+            let mut upright = self.doc.upright(side);
+            upright.elements.extend(ids);
+            self.change("Hide in View", |t| t.set_upright(upright));
+        }
+    }
+
+    pub fn hide_selection(&mut self, hidden: bool) {
+        let selected = (*self.view.selected).clone();
+        let Some(panel) = self.active_view().filter(|_| !selected.is_empty()) else {
+            return;
+        };
+        match panel {
+            Panel::Plan(view) if !hidden => {
+                self.change("Unhide in View", |t| t.set_hidden(view, &selected, false));
+            }
+            _ => self.hide(panel, selected),
+        }
+        self.select(None);
+    }
+
+    pub fn hide_categories(&mut self) {
+        let more = self.selected_categories();
+        let Some(panel) = self.active_view().filter(|_| !more.is_empty()) else {
+            return;
+        };
+        if let Panel::Plan(view) = panel {
+            if let Ok(mut settings) = self.doc.view_settings(view).cloned() {
+                settings.hidden.extend(more);
+                self.change("Hide Category", |t| t.set_view_settings(view, settings));
+            }
+        } else if let Some(side) = side_of(panel) {
+            let mut hidden = self.doc.hidden_on(side);
+            hidden.extend(more);
+            self.change("Hide Category", |t| t.set_hidden_on(side, hidden));
+        }
+        self.select(None);
+    }
+
+    /// Brings back everything hidden one by one in an upright view.
+    pub fn show_again(&mut self) {
+        let Some(side) = self.active_view().and_then(side_of) else {
+            return;
+        };
+        let upright = self.doc.upright(side);
+        let n = upright.elements.len();
+        if n == 0 {
+            self.notice = Some("Nothing is hidden by itself in this view.".into());
+            return;
+        }
+        let shown = Upright {
+            elements: BTreeSet::new(),
+            ..upright
+        };
+        self.change("Unhide in View", |t| t.set_upright(shown));
+        if self.notice.is_none() {
+            self.notice = Some(format!("{n} shown again."));
+        }
+    }
+
+    pub fn set_style(&mut self, panel: Panel, style: VisualStyle) {
+        if let Panel::Plan(view) = panel {
+            self.change_settings(view, |s| s.style = style);
+        } else if let Some(side) = side_of(panel) {
+            let upright = Upright {
+                style: Some(style),
+                ..self.doc.upright(side)
+            };
+            self.change("Visual Style", |t| t.set_upright(upright));
+        }
+    }
+
+    pub fn set_detail(&mut self, view: ElementId, detail: Option<DetailLevel>) {
+        self.change_settings(view, |s| s.detail = detail);
+    }
+
+    fn change_settings(&mut self, view: ElementId, edit: impl FnOnce(&mut ViewSettings)) {
+        if let Ok(mut settings) = self.doc.view_settings(view).cloned() {
+            edit(&mut settings);
+            self.change("View Settings", |t| t.set_view_settings(view, settings));
+        }
+    }
+}
+
+/// Something to pick from a list, by the name it has there.
+#[derive(Debug, Clone, PartialEq)]
+struct Named<T>(T, String);
+
+impl<T> fmt::Display for Named<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+/// A list of how much a plan can show.
+pub fn details<'a>(view: ElementId, settings: &ViewSettings) -> Element<'a, Message> {
+    let suits = DetailLevel::at_scale(settings.scale).name().to_lowercase();
+    let mut choices = vec![Named(None, format!("By scale: {suits}"))];
+    choices.extend(DetailLevel::ALL.map(|d| Named(Some(d), d.name().into())));
+    let current = choices.iter().find(|c| c.0 == settings.detail).cloned();
+    pick_list(choices, current, move |c| Message::Detail(view, c.0))
+        .text_size(11)
+        .padding([1, 6])
+        .into()
+}
+
+/// A list of the ways to fill a view in, unless its template says which.
+pub fn styles<'a>(panel: Panel, current: VisualStyle, locked: bool) -> Element<'a, Message> {
+    if locked {
+        return text(current.name()).size(11).style(text::secondary).into();
+    }
+    let choices = VisualStyle::ALL.map(|s| Named(s, s.name().into()));
+    let current = Named(current, current.name().into());
+    pick_list(choices, Some(current), move |c| {
+        Message::InView(panel, Command::Style(c.0))
+    })
+    .text_size(11)
+    .padding([1, 6])
+    .into()
+}
+
+/// A list of ways to leave things out for a while.
+pub fn temporary<'a>(panel: Panel, is_on: bool) -> Element<'a, Message> {
+    use Temporary as T;
+    let mut choices = vec![T::Hide, T::Isolate, T::HideCategory, T::IsolateCategory];
+    if is_on {
+        choices.extend([T::Reset, T::Apply]);
+    }
+    let pick = move |t| Message::InView(panel, Command::Temporary(t));
+    pick_list(choices, None::<Temporary>, pick)
+        .placeholder("Hide for now")
+        .text_size(11)
+        .padding([1, 6])
+        .into()
+}
+
+/// A view with a border and a caption that say something is missing from it.
+pub fn marked(view: Element<'_, Message>) -> Element<'_, Message> {
+    let color = |theme: &Theme| theme.extended_palette().warning.base.color;
+    let caption = container(text("Some things are hidden for now").size(11))
+        .padding([2, 8])
+        .style(move |theme: &Theme| {
+            container::background(color(theme)).color(theme.extended_palette().warning.base.text)
+        });
+    let border = container(space())
+        .width(Fill)
+        .height(Fill)
+        .style(move |theme: &Theme| {
+            container::Style::default().border(iced::border::width(2).color(color(theme)))
+        });
+    stack![view, border, column![caption]].into()
+}

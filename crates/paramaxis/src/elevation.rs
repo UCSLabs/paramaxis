@@ -8,7 +8,9 @@ use glam::{Vec2, Vec3};
 use iced::widget::canvas::{self, Frame, Path};
 use iced::widget::{shader, stack};
 use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
-use paramaxis_core::{BuildingModel, Category, Document, Drawn, ElementId, Line2, Point2, Side};
+use paramaxis_core::{
+    BuildingModel, Category, Document, Drawn, ElementId, Line2, Point2, Side, VisualStyle,
+};
 use paramaxis_tools::{
     CutFace, DraftTool, Facing, LevelTool, NoteTool, Plane, cut_faces, depths, extent,
     round_elevation,
@@ -73,6 +75,7 @@ struct Datum {
 }
 
 pub struct Elevation {
+    style: VisualStyle,
     source: Source,
     plane: Plane,
     /// How far beyond the plane the view starts, and how far it then sees.
@@ -101,6 +104,7 @@ impl Elevation {
     /// `None` if the section it is for no longer exists.
     pub fn new(doc: &Document, model: &BuildingModel, source: Source) -> Option<Self> {
         let mut elevation = Self {
+            style: VisualStyle::default(),
             source,
             plane: Plane::facing(Facing::South),
             range: (0.0, 1.0),
@@ -119,6 +123,7 @@ impl Elevation {
 
     /// Follows the document. Returns false if there is nothing left to show.
     pub fn refresh(&mut self, doc: &Document, model: &BuildingModel) -> bool {
+        self.style = doc.upright(Some(self.side())).visual_style();
         match self.source {
             Source::Facing(facing) => {
                 self.plane = Plane::facing(facing);
@@ -290,6 +295,7 @@ impl shader::Program<Message> for Model<'_> {
             scene: self.scene.clone(),
             projection: Projection::Flat(view),
             selected: self.selected.clone(),
+            style: self.elevation.style,
             dark: crate::plan::is_dark(),
         }
     }

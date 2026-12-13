@@ -5,18 +5,37 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::model::Record;
+use crate::model::Shape;
 use crate::transaction::Transaction;
-use crate::{BuildingModel, Category, Document, ElementId, Result, Side};
+use crate::{BuildingModel, Category, Document, ElementId, Result, Side, VisualStyle};
 
-/// The categories that one view leaves out.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// What one view leaves out, and how it shows the rest.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Upright {
     /// `None` for the 3D view.
     pub on: Option<Side>,
     pub hidden: BTreeSet<Category>,
+    /// Hidden one by one.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub elements: BTreeSet<ElementId>,
+    /// `None` for what is usual: shaded in 3D, and hidden lines elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<VisualStyle>,
 }
 
 impl Upright {
+    pub fn visual_style(&self) -> VisualStyle {
+        self.style.unwrap_or(match self.on {
+            None => VisualStyle::Shaded,
+            Some(_) => VisualStyle::HiddenLine,
+        })
+    }
+
+    /// Whether it leaves anything out.
+    pub fn hides(&self) -> bool {
+        !self.hidden.is_empty() || !self.elements.is_empty()
+    }
+
     pub(crate) fn section(&self) -> Option<ElementId> {
         match self.on {
             Some(Side::Section(id)) => Some(id),
@@ -33,13 +52,62 @@ impl Document {
         })
     }
 
-    /// What an elevation or section leaves out, or the 3D view if `None`.
-    pub fn hidden_on(&self, view: Option<Side>) -> BTreeSet<Category> {
+    /// How an elevation or section is shown, or the 3D view if `None`.
+    pub fn upright(&self, view: Option<Side>) -> Upright {
         let found = self.uprights().find(|(_, u)| u.on == view);
-        found.map(|(_, u)| u.hidden.clone()).unwrap_or_default()
+        found.map(|(_, u)| u.clone()).unwrap_or(Upright {
+            on: view,
+            ..Default::default()
+        })
+    }
+
+    /// The categories that an elevation, section or the 3D view leaves out.
+    pub fn hidden_on(&self, view: Option<Side>) -> BTreeSet<Category> {
+        self.upright(view).hidden
+    }
+
+    /// Everything placed that is in some categories, and its tags.
+    pub fn all_in(&self, categories: &BTreeSet<Category>) -> BTreeSet<ElementId> {
+        let placed = self.instances().map(|(id, _)| id);
+        let found = placed.filter(|id| self.category(*id).is_ok_and(|c| categories.contains(&c)));
+        self.with_tags(found.collect())
+    }
+
+    /// Everything placed but some things and what they cannot be seen without,
+    /// such as the wall that a door is in. Levels are never among it.
+    pub fn all_but(&self, kept: &BTreeSet<ElementId>) -> BTreeSet<ElementId> {
+        let hosts = kept.iter().filter_map(|id| {
+            let host = self.host_of(*id).ok();
+            host.or_else(|| self.host_of_part(*id).ok())
+        });
+        let seen: BTreeSet<_> = hosts.chain(kept.iter().copied()).collect();
+        let others = self.instances().filter(|(id, i)| match &i.shape {
+            Shape::Level(_) => false,
+            Shape::Tag(tag) => !seen.contains(id) && !kept.contains(&tag.target),
+            Shape::Part(_) => {
+                let host = self.host_of_part(*id);
+                !seen.contains(id) && !host.is_ok_and(|h| kept.contains(&h))
+            }
+            _ => !seen.contains(id),
+        });
+        others.map(|(id, _)| id).collect()
+    }
+
+    /// Some things, and the tags that say something about them.
+    pub fn with_tags(&self, mut ids: BTreeSet<ElementId>) -> BTreeSet<ElementId> {
+        let tags = self.instances().filter(|(_, i)| match &i.shape {
+            Shape::Tag(tag) => ids.contains(&tag.target),
+            _ => false,
+        });
+        let tags: Vec<_> = tags.map(|(id, _)| id).collect();
+        ids.extend(tags);
+        ids
     }
 
     pub(crate) fn check_upright(&self, upright: &Upright) -> Result<()> {
+        for id in &upright.elements {
+            self.instance(*id)?;
+        }
         match upright.section() {
             Some(section) => self.section_cut(section).map(|_| ()),
             None => Ok(()),
@@ -49,9 +117,13 @@ impl Document {
 
 impl Transaction<'_> {
     pub fn set_hidden_on(&mut self, view: Option<Side>, hidden: BTreeSet<Category>) -> Result<()> {
-        let upright = Upright { on: view, hidden };
+        let upright = self.upright(view);
+        self.set_upright(Upright { hidden, ..upright })
+    }
+
+    pub fn set_upright(&mut self, upright: Upright) -> Result<()> {
         self.check_upright(&upright)?;
-        let found = self.uprights().find(|(_, u)| u.on == view);
+        let found = self.uprights().find(|(_, u)| u.on == upright.on);
         match found.map(|(id, _)| id) {
             Some(id) => self.write(id, Some(Record::Upright(upright))),
             None => drop(self.add(Record::Upright(upright))),
@@ -61,20 +133,27 @@ impl Transaction<'_> {
 }
 
 impl BuildingModel {
-    /// A copy to show without some categories, and what differs in it. Doors and
+    /// A copy to show without some categories and elements, and what differs in it. Doors and
     /// windows leave their holes behind. Parts are shown in place of what they
     /// are part of, unless they are hidden.
     pub fn hiding(
         &self,
         doc: &Document,
         hidden: &BTreeSet<Category>,
+        elements: &BTreeSet<ElementId>,
     ) -> (Self, BTreeSet<ElementId>) {
         let mut model = self.clone();
         let mut gone = BTreeSet::new();
         if !hidden.contains(&Category::Parts) {
             model.divide(doc, &mut gone);
         }
-        let hides = |id: &ElementId| doc.category(*id).is_ok_and(|c| hidden.contains(&c));
+        // Parts go with what they are part of.
+        let host = |id: &ElementId| doc.host_of_part(*id);
+        let hides = |id: &ElementId| {
+            doc.category(*id).is_ok_and(|c| hidden.contains(&c))
+                || elements.contains(id)
+                || !elements.is_empty() && host(id).is_ok_and(|h| elements.contains(&h))
+        };
         model.leave_out(&hides, &mut gone);
         (model, gone)
     }

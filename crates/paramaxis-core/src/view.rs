@@ -51,6 +51,78 @@ pub struct FilterUse {
     pub graphics: Graphics,
 }
 
+/// How much of everything a view shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DetailLevel {
+    Coarse,
+    /// With the layers of walls.
+    Medium,
+    /// With pipes and conduits as wide as they are.
+    Fine,
+}
+
+impl DetailLevel {
+    pub const ALL: [Self; 3] = [Self::Coarse, Self::Medium, Self::Fine];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Coarse => "Coarse",
+            Self::Medium => "Medium",
+            Self::Fine => "Fine",
+        }
+    }
+
+    /// What suits a scale.
+    pub fn at_scale(scale: u32) -> Self {
+        match scale {
+            0..=20 => Self::Fine,
+            21..=50 => Self::Medium,
+            _ => Self::Coarse,
+        }
+    }
+}
+
+/// How a view fills in what it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum VisualStyle {
+    /// Edges alone, so that everything is seen through.
+    Wireframe,
+    /// Edges, and white faces that hide what is behind them.
+    #[default]
+    HiddenLine,
+    /// Coloured, with light falling on it.
+    Shaded,
+    /// Each colour the same whichever way it faces.
+    Consistent,
+}
+
+impl VisualStyle {
+    pub const ALL: [Self; 4] = [
+        Self::Wireframe,
+        Self::HiddenLine,
+        Self::Shaded,
+        Self::Consistent,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Wireframe => "Wireframe",
+            Self::HiddenLine => "Hidden line",
+            Self::Shaded => "Shaded",
+            Self::Consistent => "Consistent colours",
+        }
+    }
+
+    /// Whether things have colours of their own.
+    pub fn is_colored(self) -> bool {
+        matches!(self, Self::Shaded | Self::Consistent)
+    }
+
+    fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// The settings that a template can share between views.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ViewSettings {
@@ -69,6 +141,11 @@ pub struct ViewSettings {
     pub filters: Vec<FilterUse>,
     #[serde(default, skip_serializing_if = "is_usual_filter")]
     pub phase_filter: PhaseFilter,
+    /// `None` for what suits the scale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<DetailLevel>,
+    #[serde(default, skip_serializing_if = "VisualStyle::is_usual")]
+    pub style: VisualStyle,
 }
 
 fn is_usual_filter(filter: &PhaseFilter) -> bool {
@@ -88,11 +165,18 @@ impl Default for ViewSettings {
             graphics: BTreeMap::new(),
             filters: vec![],
             phase_filter: PhaseFilter::default(),
+            detail: None,
+            style: VisualStyle::default(),
         }
     }
 }
 
 impl ViewSettings {
+    pub fn detail_level(&self) -> DetailLevel {
+        let suits = || DetailLevel::at_scale(self.scale);
+        self.detail.unwrap_or_else(suits)
+    }
+
     /// Sets how a category is drawn, forgetting it if that is the usual way.
     pub fn set_graphics(&mut self, category: Category, graphics: Graphics) {
         if graphics.is_usual() {

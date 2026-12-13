@@ -6,7 +6,7 @@ use std::sync::Arc;
 use glam::Vec2;
 use iced::widget::shader::{self, Viewport};
 use iced::{Element, Event, Fill, Point, Rectangle, keyboard, mouse, wgpu};
-use paramaxis_core::ElementId;
+use paramaxis_core::{ElementId, VisualStyle};
 use paramaxis_view::{Camera, Frame, Projection, Renderer, Scene};
 
 use crate::menu::Drag;
@@ -41,6 +41,7 @@ pub struct View {
     pub scene: Arc<Scene>,
     pub camera: Camera,
     pub selected: Arc<BTreeSet<ElementId>>,
+    pub style: VisualStyle,
 }
 
 impl View {
@@ -153,6 +154,7 @@ impl shader::Program<Message> for &View {
             scene: self.scene.clone(),
             projection: Projection::Perspective(self.camera),
             selected: self.selected.clone(),
+            style: self.style,
             dark: crate::plan::is_dark(),
         }
     }
@@ -177,6 +179,7 @@ pub struct Primitive {
     pub scene: Arc<Scene>,
     pub projection: Projection,
     pub selected: Arc<BTreeSet<ElementId>>,
+    pub style: VisualStyle,
     pub dark: bool,
 }
 
@@ -209,6 +212,7 @@ impl shader::Primitive for Primitive {
             key: self.key,
             projection: self.projection,
             selected: self.selected.clone(),
+            style: self.style,
             dark: self.dark,
             size: (
                 (bounds.width * scale).round() as u32,

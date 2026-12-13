@@ -269,10 +269,10 @@ fn parts_are_left_out_restored_and_deleted() {
 
     // What is shown has the parts, and the wall without a body.
     let model = BuildingModel::new(&p.doc);
-    let (shown, _) = model.hiding(&p.doc, &BTreeSet::new());
+    let (shown, _) = model.hiding(&p.doc, &BTreeSet::new(), &BTreeSet::new());
     assert_eq!(shown.walls().len(), 3);
     assert!(shown.walls()[&host].is_divided() && shown.walls()[&parts[1]].is_part());
-    let (whole, _) = model.hiding(&p.doc, &BTreeSet::from([Category::Parts]));
+    let (whole, _) = model.hiding(&p.doc, &BTreeSet::from([Category::Parts]), &BTreeSet::new());
     assert_eq!(whole.walls().len(), 1);
 
     // A schedule has only those that are there.
@@ -295,7 +295,13 @@ fn parts_are_left_out_restored_and_deleted() {
         .unwrap();
     let model = BuildingModel::new(&p.doc);
     assert!(model.parts(&p.doc).is_empty());
-    assert!(!model.hiding(&p.doc, &BTreeSet::new()).0.walls()[&host].is_divided());
+    assert!(
+        !model
+            .hiding(&p.doc, &BTreeSet::new(), &BTreeSet::new())
+            .0
+            .walls()[&host]
+            .is_divided()
+    );
     p.doc.undo(1);
 
     let again = Document::from_file(&p.doc.to_file()).unwrap();

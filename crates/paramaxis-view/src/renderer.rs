@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use glam::{DVec3, Vec2};
-use paramaxis_core::{ElementId, PlacedCloud};
+use paramaxis_core::{ElementId, PlacedCloud, VisualStyle};
 use wgpu::util::DeviceExt;
 
 use crate::scene::{Chunk, Vertex};
@@ -30,8 +30,8 @@ const DARK_BACKGROUND: wgpu::Color = wgpu::Color {
 struct Globals {
     view_projection: [[f32; 4]; 4],
     eye: [f32; 3],
-    /// 1 to draw white faces with black edges, as in an elevation, and 2 more
-    /// for light on dark.
+    /// 1 to draw white faces with black edges, 2 more for light on dark, and 4
+    /// more for colours that no light falls on.
     style: u32,
     /// Of the image, in pixels.
     size: [f32; 2],
@@ -46,6 +46,7 @@ pub struct Frame {
     pub scene: Arc<Scene>,
     pub projection: Projection,
     pub selected: Arc<BTreeSet<ElementId>>,
+    pub style: VisualStyle,
     /// On a dark background.
     pub dark: bool,
     /// Size in physical pixels.
@@ -258,21 +259,25 @@ impl Renderer {
         let globals = Globals {
             view_projection: frame.projection.matrix(view.x / view.y).to_cols_array_2d(),
             eye: frame.projection.eye().to_array(),
-            style: u32::from(matches!(frame.projection, Projection::Flat(_)))
-                + 2 * u32::from(frame.dark),
+            style: u32::from(!frame.style.is_colored())
+                + 2 * u32::from(frame.dark)
+                + 4 * u32::from(frame.style == VisualStyle::Consistent)
+                + 8 * u32::from(frame.style == VisualStyle::Wireframe),
             size: view.to_array(),
             unused: [0.0; 2],
         };
         let view = &self.views[&frame.key];
         if view.drawn != Some(globals) {
             queue.write_buffer(&view.globals, 0, bytemuck::bytes_of(&globals));
-            let background = match (globals.style & 1 == 1, frame.dark) {
+            let is_flat = matches!(frame.projection, Projection::Flat(_));
+            let background = match (is_flat || !frame.style.is_colored(), frame.dark) {
                 (true, false) => wgpu::Color::WHITE,
                 (false, false) => BACKGROUND,
                 // As dark as a dark plan, which is beside it.
                 (_, true) => DARK_BACKGROUND,
             };
-            self.draw_scene(device, queue, view, background);
+            let see_through = frame.style == VisualStyle::Wireframe;
+            self.draw_scene(device, queue, view, background, see_through);
         }
         if let Some(view) = self.views.get_mut(&frame.key) {
             view.drawn = Some(globals);
@@ -378,6 +383,7 @@ impl Renderer {
         queue: &wgpu::Queue,
         view: &View,
         background: wgpu::Color,
+        see_through: bool,
     ) {
         let target = &view.target;
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -404,9 +410,11 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_bind_group(0, &view.globals_group, &[]);
-            pass.set_pipeline(&self.faces);
-            for mesh in self.meshes.values() {
-                mesh.draw(&mut pass, &mesh.triangles, mesh.chunk.triangles.len());
+            if !see_through {
+                pass.set_pipeline(&self.faces);
+                for mesh in self.meshes.values() {
+                    mesh.draw(&mut pass, &mesh.triangles, mesh.chunk.triangles.len());
+                }
             }
             pass.set_pipeline(&self.selected_faces);
             for highlight in &self.highlights {

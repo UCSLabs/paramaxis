@@ -171,6 +171,11 @@ fn everything() -> (Project, ElementId) {
             };
             t.create_draft_on(Side::Facing(Facing::West), note)?;
             t.set_hidden_on(None, [Category::Roofs, Category::Ceilings].into())?;
+            t.set_upright(Upright {
+                elements: [wall].into(),
+                style: Some(VisualStyle::Wireframe),
+                ..t.upright(None)
+            })?;
             let key = Draft::Keynote {
                 at: corner(0.0, 0.0),
                 to: corner(1.0 / 3.0, 0.0),
@@ -373,6 +378,8 @@ fn everything() -> (Project, ElementId) {
             let mut settings = ViewSettings {
                 scale: 50,
                 cut_height: Some(1500.0),
+                detail: Some(DetailLevel::Fine),
+                style: VisualStyle::Shaded,
                 hidden: [Category::Grids].into(),
                 filters: vec![FilterUse {
                     filter,
@@ -877,12 +884,21 @@ fn files_saved_by_format_43_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_44_still_open() {
+    let doc = Document::from_file(include_str!("data/format-44.paramaxis")).unwrap();
+    assert!(doc.has_parts());
+    assert!(!doc.upright(None).hidden.is_empty());
+    assert_eq!(doc.upright(None).style, None);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_44_still_open() {
-    assert_eq!(FORMAT_VERSION, 44);
-    let text = include_str!("data/format-44.paramaxis");
+fn files_saved_by_format_45_still_open() {
+    assert_eq!(FORMAT_VERSION, 45);
+    let text = include_str!("data/format-45.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -143,6 +143,7 @@ impl FamilyEditor {
             id,
             type_id: None,
             view: View {
+                style: paramaxis_core::VisualStyle::Shaded,
                 // No other view has a number this large.
                 key: 1 << 40 | id.number(),
                 scene: Arc::new(Scene::of_components(&[])),

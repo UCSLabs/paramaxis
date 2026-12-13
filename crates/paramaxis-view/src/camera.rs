@@ -45,7 +45,8 @@ impl Projection {
     pub fn eye(&self) -> Vec3 {
         match self {
             Self::Perspective(camera) => camera.eye(),
-            Self::Flat(view) => view.centre,
+            // Far off, so that it looks the same way at everything.
+            Self::Flat(view) => view.centre - view.forward * 1.0e6,
         }
     }
 }

@@ -486,6 +486,20 @@ impl Document {
         self.run(id).ok().map(|r| r.system)
     }
 
+    /// The middles of the pipes and conduits on a level.
+    pub fn thin_runs(&self, level: ElementId) -> Vec<(ElementId, Line2)> {
+        let thin = |i: &crate::model::Instance| {
+            let category = self.run_kind(i.type_id).map(|k| k.category());
+            matches!(category, Some(Category::Pipes | Category::Conduits))
+        };
+        let lines = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Run(r) if r.level == level && thin(i) => Some((id, Line2::new(r.from, r.to))),
+            _ => None,
+        });
+        // Those that go straight up are still shown as they are.
+        lines.filter(|(_, l)| l.length() >= MIN_SIZE).collect()
+    }
+
     /// Where runs go on a level, for snapping to.
     pub fn run_lines(&self, level: ElementId) -> Vec<Line2> {
         let lines = self.instances().filter_map(|(_, i)| match &i.shape {

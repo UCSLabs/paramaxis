@@ -342,9 +342,9 @@ pub fn of(
         Placed::Model => Some(None),
         _ => None,
     };
-    let hidden = side.map(|s| doc.hidden_on(s)).unwrap_or_default();
-    let without = (!hidden.is_empty() || doc.has_parts()).then(|| {
-        let (model, gone) = model.hiding(doc, &hidden);
+    let upright = side.map(|s| doc.upright(s)).unwrap_or_default();
+    let without = (upright.hides() || doc.has_parts()).then(|| {
+        let (model, gone) = model.hiding(doc, &upright.hidden, &upright.elements);
         let scene = scene.updated(&model, &gone);
         (model, scene)
     });

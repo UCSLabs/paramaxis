@@ -2248,6 +2248,7 @@ impl Document {
                 let column = rule.column;
                 !matches!(column, crate::Column::Parameter(ParameterId::User(id)) if deleted.contains(&id))
             }),
+            Record::Upright(u) => u.elements.retain(|id| !deleted.contains(id)),
             Record::Group(g) => g.members.retain(|id| !deleted.contains(id)),
             Record::Assembly(a) => a.members.retain(|id| !deleted.contains(id)),
             Record::Circuit(c) => c.members.retain(|id| !deleted.contains(id)),
@@ -2265,7 +2266,6 @@ impl Document {
             | Record::LoadCase(_)
             | Record::Load(_)
             | Record::Monitor(_)
-            | Record::Upright(_)
             | Record::Project(_) => {}
         }
         Ok(record)

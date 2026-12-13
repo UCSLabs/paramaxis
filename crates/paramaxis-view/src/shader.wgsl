@@ -1,7 +1,8 @@
 struct Globals {
     view_projection: mat4x4<f32>,
     eye: vec3<f32>,
-    // 1 for an elevation, white with black edges, and 2 more if that is dark.
+    // 1 for white with black edges, 2 more if that is dark, and 4 more for
+    // colours without light.
     style: u32,
     // Of the image, in pixels.
     size: vec2<f32>,
@@ -45,6 +46,9 @@ fn vertex(in: Vertex) -> Fragment {
 }
 
 fn lit(base: vec3<f32>, in: Fragment) -> vec4<f32> {
+    if (globals.style & 4u) != 0u {
+        return vec4(base, 1.0);
+    }
     let to_eye = normalize(globals.eye - in.world);
     let sun = max(dot(in.normal, normalize(vec3(-0.4, -0.7, 0.9))), 0.0);
     let light = 0.55 + 0.3 * sun + 0.15 * abs(dot(in.normal, to_eye));

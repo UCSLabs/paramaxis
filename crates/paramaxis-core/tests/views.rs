@@ -193,3 +193,67 @@ fn settings_have_to_make_sense() {
         assert!(set.is_err());
     }
 }
+
+#[test]
+fn upright_views_hide_elements_one_by_one() {
+    let Plan { mut p, walls, .. } = plan();
+    let [wall, other] = walls;
+    let l1 = p.l1;
+    let door = p.doc.transact("Door", |t| {
+        let doors = t.load_family("Door", Category::Doors)?;
+        let door = t.create_type(doors, "1000")?;
+        t.set_parameter(door, BuiltIn::Width, Value::Length(1000.0))?;
+        t.set_parameter(door, BuiltIn::Height, Value::Length(2000.0))?;
+        t.place_opening(&OpeningPlacement {
+            type_id: door,
+            host: wall,
+            level: l1,
+            along: 2000.0,
+            sill: 0.0,
+            opens_out: false,
+            hinge_far: false,
+        })
+    });
+    let door = door.unwrap();
+    let model = BuildingModel::new(&p.doc);
+    // A door on its own keeps the wall that it is in, but not others.
+    let rest = p.doc.all_but(&[door].into());
+    assert!(rest.contains(&other) && !rest.contains(&wall) && !rest.contains(&l1));
+    let (shown, gone) = model.hiding(&p.doc, &Default::default(), &rest);
+    assert_eq!(shown.walls().keys().collect::<Vec<_>>(), [&wall]);
+    assert!(gone.contains(&other));
+    assert_eq!(
+        p.doc.all_in(&[Category::Walls].into()),
+        [wall, other].into()
+    );
+
+    let usual = p.doc.upright(None);
+    assert_eq!(usual.visual_style(), VisualStyle::Shaded);
+    let side = p.doc.upright(Some(Side::Facing(Facing::North)));
+    assert_eq!(side.visual_style(), VisualStyle::HiddenLine);
+    let hide = |p: &mut Project, id| {
+        let upright = Upright {
+            elements: [id].into(),
+            ..p.doc.upright(None)
+        };
+        p.doc.transact("Hide", |t| t.set_upright(upright))
+    };
+    hide(&mut p, other).unwrap();
+    assert!(p.doc.upright(None).hides());
+    p.doc.transact("Delete", |t| t.delete(other)).unwrap();
+    assert!(!p.doc.upright(None).hides(), "forgotten once it is gone");
+    assert!(hide(&mut p, other).is_err());
+}
+
+#[test]
+fn detail_suits_the_scale_unless_it_is_chosen() {
+    let at = |scale, detail| ViewSettings {
+        scale,
+        detail,
+        ..Default::default()
+    };
+    let levels = [100, 50, 20].map(|s| at(s, None).detail_level());
+    assert_eq!(levels, DetailLevel::ALL);
+    let chosen = at(100, Some(DetailLevel::Fine));
+    assert_eq!(chosen.detail_level(), DetailLevel::Fine);
+}

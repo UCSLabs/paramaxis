@@ -74,6 +74,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 63. Scans linked from E57, LAS, LAZ, PLY and text files (2.9, 4.5)
 64. Reference planes to draw, snap, measure and start roofs from (9.1)
 65. Parts: layered elements taken apart, divided, merged and left out (9.14)
+66. View bars: detail level, visual styles, and hiding or isolating for a while in any view (13.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -83,7 +84,10 @@ Cloud features are excluded, as in the spec (21).
   list of types under them. Tabs in
   a narrow window are cut off rather than folded up. Sheets stay white in the
   dark theme, as paper is. View bars have no
-  detail level, visual style, sun, shadows or temporary hiding. Views cannot be
+  sun, shadows, realistic style, or locking of the 3D view, and detail level is for plans
+  only: it sets the layers of walls and how pipes and conduits are drawn, not which parts of
+  a family show. On sheets, elevations and 3D are always drawn with hidden lines. A template
+  cannot set the style of an elevation, section or 3D view. Views cannot be
   grouped another way in the Project Browser, and dialogs have not been redrawn beyond their
   colours. Our names
   for commands are mostly the spec's own.

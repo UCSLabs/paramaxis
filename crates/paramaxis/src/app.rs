@@ -16,7 +16,7 @@ use iced::{
 use paramaxis_core::{
     BuildingModel, BuiltIn, Category, ConnectionKind, Document, ElementId, Enclosure, FilterUse,
     Graphics, LocationLine, Moment, Parameter, ParameterGroup, ParameterId, Result, RunKind,
-    StructuralType, TopConstraint, Transaction, Value, ViewFilter, ViewKind,
+    StructuralType, TopConstraint, Transaction, Value, ViewFilter, ViewKind, VisualStyle,
 };
 use paramaxis_tools::{
     Clicked, ComponentSettings, ComponentTool, DimensionTool, DraftKind, DraftTool, Facing,
@@ -50,6 +50,7 @@ use crate::sheet::{self, SheetView};
 use crate::sketch_options;
 use crate::tool::{self, Done, RoomTool, TagTool, Tool};
 use crate::tool_options::{self, Texts};
+use crate::viewing::{self, Temporary};
 use crate::viewport::{self, View};
 use crate::visibility::{self, Visibility};
 use crate::{browser, exchange, history, icons, library, ribbon, sample};
@@ -104,7 +105,9 @@ pub enum Message {
     /// Selects everything of a type.
     SelectType(ElementId),
     /// Does something in one plan, whichever was used last.
-    InView(ElementId, Command),
+    InView(Panel, Command),
+    /// How much a plan shows. `None` is what suits its scale.
+    Detail(ElementId, Option<paramaxis_core::DetailLevel>),
     /// Starts drawing the only part of a plan to show.
     CropView(ElementId),
     /// Brings the whole model into the 3D view.
@@ -268,6 +271,9 @@ pub enum Command {
     /// Hides the selection in the active plan, or shows it again.
     HideSelection(bool),
     HideCategory,
+    /// Hides things in the view last worked in, for a while.
+    Temporary(Temporary),
+    Style(paramaxis_core::VisualStyle),
     /// Shows what the active plan hides, or stops.
     Reveal,
     /// Opens the dialogs for phases or design options.
@@ -351,7 +357,7 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 52] = [
+const SHORTCUTS: [(&str, Command); 60] = [
     ("DT", Command::Services(RunKind::Duct)),
     ("PI", Command::Services(RunKind::Pipe)),
     ("CT", Command::Services(RunKind::CableTray)),
@@ -375,6 +381,14 @@ const SHORTCUTS: [(&str, Command); 52] = [
     ("EH", Command::HideSelection(true)),
     ("VH", Command::HideCategory),
     ("RH", Command::Reveal),
+    ("HH", Command::Temporary(Temporary::Hide)),
+    ("HI", Command::Temporary(Temporary::Isolate)),
+    ("HC", Command::Temporary(Temporary::HideCategory)),
+    ("IC", Command::Temporary(Temporary::IsolateCategory)),
+    ("HR", Command::Temporary(Temporary::Reset)),
+    ("WF", Command::Style(VisualStyle::Wireframe)),
+    ("HL", Command::Style(VisualStyle::HiddenLine)),
+    ("SD", Command::Style(VisualStyle::Shaded)),
     ("TG", Command::Tag),
     ("TX", Command::Note),
     ("MD", Command::Select),
@@ -416,16 +430,20 @@ pub struct App {
     pub doc: Document,
     pub files: Files,
     pub view: View,
+    /// What some views leave out until they are reset. It is not saved.
+    pub temporary: Vec<(Panel, BTreeSet<ElementId>)>,
+    /// The view last worked in.
+    pub last_view: Option<Panel>,
     /// Whether the 3D view still frames the whole model by itself.
     pub auto_fit: bool,
     /// Every wall after joining, kept up to date with the document.
     pub model: BuildingModel,
     pub plans: BTreeMap<ElementId, Plan>,
-    elevations: BTreeMap<Source, Elevation>,
+    pub elevations: BTreeMap<Source, Elevation>,
     /// The whole building in 3D, whatever the 3D view leaves out.
-    scene: Arc<Scene>,
+    pub scene: Arc<Scene>,
     /// The building as open views that leave something out show it.
-    partial: BTreeMap<Source, (BuildingModel, Arc<Scene>)>,
+    pub partial: BTreeMap<Source, (BuildingModel, Arc<Scene>)>,
     pub schedules: BTreeMap<ElementId, Schedule>,
     sheets: BTreeMap<ElementId, SheetView>,
     families: BTreeMap<ElementId, FamilyEditor>,
@@ -439,7 +457,7 @@ pub struct App {
     /// The sheet last worked on, unless a plan has been since.
     active_sheet: Option<ElementId>,
     sheet_texts: sheet::Texts,
-    dock: Dock,
+    pub dock: Dock,
     /// The active tool, if not simply selecting.
     pub tool: Option<Tool>,
     /// The tool is waiting for the user to select what it will act on.
@@ -473,7 +491,7 @@ pub struct App {
     /// The last selection that was not empty.
     previous: BTreeSet<ElementId>,
     /// The plan last worked in.
-    active: Option<ElementId>,
+    pub active: Option<ElementId>,
     browser: browser::State,
     /// The menu opened on something in the browser, and where.
     node_menu: Option<(Node, Point)>,
@@ -502,7 +520,7 @@ pub struct App {
     editing_group: Option<(ElementId, u64)>,
     /// The building at other moments than when it is finished, for the open
     /// plans that show one.
-    moments: BTreeMap<Moment, BuildingModel>,
+    pub moments: BTreeMap<Moment, BuildingModel>,
     view_draft: ViewDraft,
     bench: Option<Bench>,
 }
@@ -550,7 +568,10 @@ impl App {
         let mut app = Self {
             scene: scene.clone(),
             partial: BTreeMap::new(),
+            temporary: vec![],
+            last_view: None,
             view: View {
+                style: paramaxis_core::VisualStyle::Shaded,
                 key: 0,
                 camera: Camera::fit(scene.centre(), scene.radius()),
                 scene,
@@ -817,10 +838,14 @@ impl App {
             Message::SelectType(kind) => {
                 self.set_selection(self.doc.instances_of(kind).into_iter().collect());
             }
-            Message::InView(view, command) => {
-                self.active = Some(view);
+            Message::InView(panel, command) => {
+                if let Panel::Plan(view) = panel {
+                    self.active = Some(view);
+                }
+                self.last_view = Some(panel);
                 self.run(command);
             }
+            Message::Detail(view, detail) => self.set_detail(view, detail),
             Message::CropView(view) => {
                 self.active = Some(view);
                 self.run(Command::Draft(DraftKind::Crop));
@@ -872,6 +897,7 @@ impl App {
                     }
                     _ => {}
                 }
+                self.last_view = Some(panel);
                 self.dock.open(panel);
                 self.sync_views();
                 return self.restore_schedules();
@@ -916,6 +942,7 @@ impl App {
                 }
             }
             Message::View(message) => {
+                self.last_view = Some(Panel::View);
                 self.auto_fit &= matches!(message, viewport::Message::Pick { .. });
                 if let Some((picked, choice)) = self.view.update(message) {
                     return self.pick(picked, choice);
@@ -1074,6 +1101,8 @@ impl App {
     /// Keeps a drawing for each plan and elevation that has a tab, and no others.
     /// Schedules are only worked out while they can be seen.
     fn sync_views(&mut self) {
+        let dock = &self.dock;
+        self.temporary.retain(|(panel, _)| dock.is_open(*panel));
         let open = self.dock.open_schedules();
         self.schedules.retain(|id, _| open.contains(id));
         for id in open {
@@ -1546,7 +1575,7 @@ impl App {
         self.active_plan()
     }
 
-    fn active_plan(&self) -> Option<ElementId> {
+    pub fn active_plan(&self) -> Option<ElementId> {
         let visible = |id: &ElementId| self.dock.is_visible(Panel::Plan(*id));
         let active = self.active.filter(visible);
         active.or_else(|| self.plans.keys().copied().find(visible))
@@ -1615,6 +1644,9 @@ impl App {
 
     fn update_elevation(&mut self, source: Source, message: elevation::Message) -> Task<Message> {
         use elevation::Message as M;
+        if !matches!(message, M::Drawing(_) | M::Pointer(..)) {
+            self.last_view = Some(Panel::Elevation(source));
+        }
         match message {
             M::ViewChanged(view) => {
                 if let Some(elevation) = self.elevations.get_mut(&source) {
@@ -1702,6 +1734,9 @@ impl App {
         self.active = Some(id);
         if !matches!(message, plan::Message::Hovered(_)) {
             self.active_sheet = None;
+            if !matches!(message, plan::Message::Pointer(_)) {
+                self.last_view = Some(Panel::Plan(id));
+            }
         }
         // What is drawn in a plan is built in the phase that it shows.
         self.doc.set_working_phase(self.doc.phase_of(id));
@@ -2308,29 +2343,12 @@ impl App {
                     self.visibility = Some(Visibility::new(target));
                 }
             }
-            Command::HideSelection(hidden) => {
-                let selected = self.view.selected.clone();
-                if let Some(view) = self.active_plan().filter(|_| !selected.is_empty()) {
-                    let name = if hidden {
-                        "Hide in View"
-                    } else {
-                        "Unhide in View"
-                    };
-                    self.change(name, |t| t.set_hidden(view, &selected, hidden));
-                    self.select(None);
-                }
-            }
-            Command::HideCategory => {
-                let selected = self.view.selected.iter();
-                let hidden: Vec<_> = selected
-                    .filter_map(|id| self.doc.category(*id).ok())
-                    .collect();
-                if let Some(view) = self.active_plan().filter(|_| !hidden.is_empty())
-                    && let Ok(mut settings) = self.doc.view_settings(view).cloned()
-                {
-                    settings.hidden.extend(hidden);
-                    self.change("Hide Category", |t| t.set_view_settings(view, settings));
-                    self.select(None);
+            Command::HideSelection(hidden) => self.hide_selection(hidden),
+            Command::HideCategory => self.hide_categories(),
+            Command::Temporary(what) => self.hide_for_now(what),
+            Command::Style(style) => {
+                if let Some(view) = self.active_view() {
+                    self.set_style(view, style);
                 }
             }
             Command::Manage(page) => {
@@ -2348,6 +2366,9 @@ impl App {
             | Command::ExcludeParts
             | Command::RestoreParts
             | Command::Disassemble => self.organise(command),
+            Command::Reveal if !matches!(self.active_view(), Some(Panel::Plan(_)) | None) => {
+                self.show_again();
+            }
             Command::Reveal => {
                 if let Some(view) = self.active_plan()
                     && let Some(plan) = self.plans.get_mut(&view)
@@ -2403,6 +2424,7 @@ impl App {
         if let Panel::Plan(view) = panel {
             self.active = Some(view);
         }
+        self.last_view = Some(panel);
         if self.tool.is_none()
             && let Some(id) = under
             && !self.view.selected.contains(&id)
@@ -2538,6 +2560,22 @@ impl App {
                 }
                 items.push(action("Hide category in view", Command::HideCategory, any));
                 items.push(action("Reveal hidden", Command::Reveal, true));
+            } else if let Some(side) = viewing::side_of(menu.panel) {
+                items.push(action("Hide in view", Command::HideSelection(true), any));
+                items.push(action("Hide category in view", Command::HideCategory, any));
+                let hidden = !self.doc.upright(side).elements.is_empty();
+                items.push(action(
+                    "Show hidden elements again",
+                    Command::Reveal,
+                    hidden,
+                ));
+            }
+            if viewing::is_view(menu.panel) {
+                let isolate = Command::Temporary(Temporary::Isolate);
+                items.push(action("Isolate for now", isolate, any));
+                let reset = Command::Temporary(Temporary::Reset);
+                let away = self.is_temporary(menu.panel);
+                items.push(action("Reset temporary hiding", reset, away));
             }
             let pinned = selected.iter().any(|id| self.doc.is_pinned(*id));
             let label = if pinned { "Unpin" } else { "Pin" };
@@ -4045,14 +4083,11 @@ impl App {
     }
 
     /// Works out again what every view that leaves something out shows.
-    fn refresh_partial(&mut self) {
-        let hidden = self.doc.hidden_on(None);
-        self.view.scene = match hidden.is_empty() && !self.doc.has_parts() {
-            true => self.scene.clone(),
-            false => {
-                let (model, gone) = self.model.hiding(&self.doc, &hidden);
-                Arc::new(self.scene.updated(&model, &gone))
-            }
+    pub fn refresh_partial(&mut self) {
+        self.view.style = self.doc.upright(None).visual_style();
+        self.view.scene = match self.without(Panel::View) {
+            Some((_, scene)) => scene,
+            None => self.scene.clone(),
         };
         self.partial.clear();
         for source in self.dock.open_elevations() {
@@ -4061,11 +4096,8 @@ impl App {
     }
 
     fn hide_on(&mut self, source: Source) {
-        let hidden = self.doc.hidden_on(Some(source.side()));
-        if !hidden.is_empty() || self.doc.has_parts() {
-            let (model, gone) = self.model.hiding(&self.doc, &hidden);
-            let scene = Arc::new(self.scene.updated(&model, &gone));
-            self.partial.insert(source, (model, scene));
+        if let Some(shown) = self.without(Panel::Elevation(source)) {
+            self.partial.insert(source, shown);
         }
     }
 
@@ -5234,9 +5266,17 @@ impl App {
                 } else {
                     "Crop view"
                 };
-                let named = |message| Message::InView(view, message);
+                let named = |message| Message::InView(panel, message);
+                bar = bar.push(press(i::CROP, what, crop, cropped));
+                let settings = self.doc.view_settings(view).ok()?;
+                if locked {
+                    let shown = settings.detail_level().name();
+                    bar = bar.push(text(shown).size(11).style(text::secondary));
+                } else {
+                    bar = bar.push(viewing::details(view, settings));
+                }
+                bar = bar.push(viewing::styles(panel, settings.style, locked));
                 bar = bar
-                    .push(press(i::CROP, what, crop, cropped))
                     .push(press(
                         i::EYE,
                         "Visibility",
@@ -5249,6 +5289,7 @@ impl App {
                         named(Command::Reveal),
                         plan.reveal,
                     ))
+                    .push(viewing::temporary(panel, self.is_temporary(panel)))
                     .push(press(i::FIT, "Zoom to fit", named(Command::Fit), false));
                 let color = self.doc.view_color(view).is_some();
                 bar =
@@ -5256,7 +5297,15 @@ impl App {
             }
             Panel::Elevation(_) | Panel::View => {
                 let shown = Message::Run(Command::Review(review::Page::Shown));
-                bar = bar.push(press(i::EYE, "What views show", shown, false));
+                let upright = self.doc.upright(viewing::side_of(panel)?);
+                bar = bar
+                    .push(viewing::styles(panel, upright.visual_style(), false))
+                    .push(press(i::EYE, "What views show", shown, false));
+                if !upright.elements.is_empty() {
+                    let again = Message::InView(panel, Command::Reveal);
+                    bar = bar.push(press(i::REVEAL, "Show hidden elements again", again, true));
+                }
+                bar = bar.push(viewing::temporary(panel, self.is_temporary(panel)));
                 if panel == Panel::View {
                     let fit = Message::FitModel;
                     bar = bar.push(press(i::FIT, "Zoom to fit", fit, false));
@@ -5273,7 +5322,10 @@ impl App {
 
     /// What is in a tab, and the bar under it if it is a view.
     fn panel(&self, panel: Panel) -> Element<'_, Message> {
-        let inside = self.contents(panel);
+        let mut inside = self.contents(panel);
+        if self.is_temporary(panel) {
+            inside = viewing::marked(inside);
+        }
         match self.view_bar(panel) {
             Some(bar) => column![container(inside).height(Fill), bar].into(),
             None => inside,
@@ -5440,7 +5492,7 @@ fn new_filter(doc: &Document, category: Category) -> ViewFilter {
 
 /// The building as a plan shows it, which is when it is finished unless the
 /// plan is of another phase or of demolition.
-fn model_in<'a>(
+pub fn model_in<'a>(
     doc: &Document,
     finished: &'a BuildingModel,
     moments: &'a BTreeMap<Moment, BuildingModel>,
@@ -7484,7 +7536,7 @@ mod tests {
     fn the_menu_stays_on_screen_and_toggles_palettes() {
         let mut ui = Ui::new();
         ui.right_click(Point::new(1590.0, 816.0));
-        let item = ui.centre_of("Filter selection…");
+        let item = ui.centre_of("Reset temporary hiding");
         assert!(item.x < SIZE.width && item.y > 500.0);
         let toggle = Point::new(item.x, item.y + 110.0);
         ui.click(toggle);
@@ -8641,6 +8693,70 @@ mod tests {
         assert_eq!(shown(&ui), 3);
         ui.named(key::Named::Escape);
         assert!(ui.0.visibility.is_none());
+    }
+
+    #[test]
+    fn things_are_hidden_for_a_while_and_kept_hidden() {
+        let (mut ui, [a, b]) = room();
+        let top = Point::new((a.x + b.x) / 2.0, a.y);
+        let view = ui.0.active_plan().unwrap();
+        let shown = |ui: &Ui| ui.0.plans[&view].walls.len();
+        ui.click(top);
+        let wall = *ui.0.view.selected.first().unwrap();
+        ui.type_keys("hh");
+        assert_eq!((shown(&ui), ui.selected()), (3, 0));
+        ui.centre_of("Some things are hidden for now");
+        assert!(ui.0.doc.hidden_in(view).unwrap().is_empty(), "not saved");
+        ui.click(top);
+        assert_eq!(ui.selected(), 0, "it is not there to click on");
+        // Reset, then leave only that wall.
+        ui.type_keys("hr");
+        assert_eq!(shown(&ui), 4);
+        ui.click(top);
+        assert_eq!(ui.selected(), 1);
+        ui.type_keys("hi");
+        assert_eq!((shown(&ui), ui.selected()), (1, 1));
+        let keep = Command::Temporary(Temporary::Apply);
+        let _ = ui.0.update(Message::InView(Panel::Plan(view), keep));
+        assert_eq!(shown(&ui), 1);
+        assert!(!ui.0.is_temporary(Panel::Plan(view)));
+        assert!(ui.0.doc.hidden_in(view).unwrap().len() >= 3);
+        assert!(
+            ui.0.without(Panel::View).is_none(),
+            "other views have it all"
+        );
+        ui.0.doc.undo(1);
+        ui.0.model_changed();
+        assert_eq!(shown(&ui), 4);
+
+        // The same in 3D, once that was the last view worked in.
+        ui.0.last_view = Some(Panel::View);
+        ui.0.select(Some(wall));
+        ui.type_keys("eh");
+        let (model, _) = ui.0.without(Panel::View).unwrap();
+        assert_eq!((model.walls().len(), shown(&ui)), (3, 4));
+        ui.type_keys("rh");
+        assert!(ui.0.without(Panel::View).is_none());
+        ui.type_keys("wf");
+        assert_eq!(ui.0.view.style, VisualStyle::Wireframe);
+        assert_eq!(
+            ui.0.doc.view_settings(view).unwrap().style,
+            VisualStyle::HiddenLine
+        );
+    }
+
+    #[test]
+    fn detail_shows_layers_at_any_scale() {
+        let (mut ui, _) = room();
+        layer_walls(&mut ui);
+        let view = ui.0.active_plan().unwrap();
+        let layers = |ui: &Ui| ui.0.plans[&view].layers.len();
+        assert_eq!(layers(&ui), 0);
+        let medium = Some(paramaxis_core::DetailLevel::Medium);
+        let _ = ui.0.update(Message::Detail(view, medium));
+        assert!(layers(&ui) > 0);
+        let _ = ui.0.update(Message::Detail(view, None));
+        assert_eq!(layers(&ui), 0);
     }
 
     #[test]

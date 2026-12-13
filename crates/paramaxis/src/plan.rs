@@ -8,9 +8,9 @@ use iced::{
     mouse,
 };
 use paramaxis_core::{
-    Annotation, BuildingModel, CLOUD_SLICE, Category, ComponentShape, Design, DimensionShape,
-    Document, Drawn, ElementId, Enclosure, ImportedPath, ImportedText, Line2, PlacedDrawing,
-    Point2, RoomShape, RoomSpace, ViewKind, WallShape,
+    Annotation, BuildingModel, CLOUD_SLICE, Category, ComponentShape, Design, DetailLevel,
+    DimensionShape, Document, Drawn, ElementId, Enclosure, ImportedPath, ImportedText, Line2,
+    PlacedDrawing, Point2, RoomShape, RoomSpace, ViewKind, VisualStyle, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, HoleTool, LineKind, LineTool, ModifyTool, OpeningTool, PlanLine,
@@ -176,9 +176,6 @@ impl Transform {
     }
 }
 
-/// Plans at this scale or larger show the layers of walls.
-const LAYERS_FROM: u32 = 50;
-
 pub struct Plan {
     pub walls: Vec<PlanWall>,
     /// Where the layers of walls meet, at scales large enough to show it.
@@ -205,6 +202,13 @@ pub struct Plan {
     pub crop: Option<[Point2; 2]>,
     /// Parts that other views show larger, and the names of those.
     callouts: Vec<(String, [Point2; 2])>,
+    /// Colours of what is built, if the view shows them.
+    shades: HashMap<ElementId, Color>,
+    style: VisualStyle,
+    /// The middles of pipes and conduits that are shown as no more than a line.
+    thin: HashMap<ElementId, Line2>,
+    /// Out of sight for now.
+    pub temporary: BTreeSet<ElementId>,
     /// Show what is hidden too, so that it can be shown again.
     pub reveal: bool,
     /// How many times smaller than life it is when printed.
@@ -238,6 +242,10 @@ impl Plan {
             looks: HashMap::new(),
             crop: None,
             callouts: vec![],
+            shades: HashMap::new(),
+            style: VisualStyle::default(),
+            thin: HashMap::new(),
+            temporary: BTreeSet::new(),
             reveal: false,
             scale: 100,
             view: None,
@@ -264,11 +272,13 @@ impl Plan {
         let Ok(look) = doc.look(self.id, model) else {
             return;
         };
-        if look.is_plain() {
+        if look.is_plain() && self.temporary.is_empty() {
             return;
         }
-        let (reveal, looks) = (self.reveal, &mut self.looks);
+        let (reveal, looks, away) = (self.reveal, &mut self.looks, &self.temporary);
+        let part_away = |id| doc.host_of_part(id).is_ok_and(|h| away.contains(&h));
         let mut shown = |id: ElementId| match look.of(id) {
+            _ if away.contains(&id) || !away.is_empty() && part_away(id) => false,
             None if reveal => {
                 looks.insert(id, HIDDEN);
                 true
@@ -299,6 +309,40 @@ impl Plan {
         self.marks.retain(|(id, _)| shown(*id));
     }
 
+    /// What to fill a cut or uncut wall with, usually `fill`.
+    fn wall_fill(&self, cut: bool, fill: Color) -> Option<Color> {
+        match self.style {
+            VisualStyle::Wireframe => None,
+            VisualStyle::HiddenLine => Some(fill),
+            _ if cut => Some(CUT_WALL),
+            _ => Some(LOW_WALL),
+        }
+    }
+
+    /// A fill as it is on the screen. Colours of things are only dimmed for a
+    /// dark canvas, as pale lines go over them.
+    fn shade(&self, fill: Color) -> Color {
+        match self.style.is_colored() && is_dark() {
+            true => {
+                let [r, g, b] = [fill.r, fill.g, fill.b].map(|v| v * 0.42);
+                Color::from_rgb(r, g, b)
+            }
+            false => tone(fill),
+        }
+    }
+
+    fn fill_of(&self, slab: &PlanSlab) -> Option<Color> {
+        match self.style {
+            VisualStyle::Wireframe => None,
+            VisualStyle::HiddenLine => solid_fill(slab.category),
+            // The colours of rooms would be lost under that of the floor.
+            _ if slab.category.is_slab() && !self.colors.is_empty() => None,
+            // These are looked through.
+            _ if slab.category.is_run() || slab.category == Category::Mass => None,
+            _ => self.shades.get(&slab.id).copied(),
+        }
+    }
+
     /// The colour to draw something in, usually `ink`.
     fn ink(&self, id: ElementId, ink: Color) -> Color {
         let own = self.looks.get(&id).or(self.tints.get(&id));
@@ -309,12 +353,35 @@ impl Plan {
         let settings = doc.view_settings(self.id);
         let parts = settings.is_ok_and(|s| !s.hidden.contains(&Category::Parts));
         // Shown in place of what they are part of.
-        let divided = (parts && doc.has_parts()).then(|| model.hiding(doc, &BTreeSet::new()).0);
+        let divided = (parts && doc.has_parts())
+            .then(|| model.hiding(doc, &BTreeSet::new(), &BTreeSet::new()).0);
         let model = divided.as_ref().unwrap_or(model);
         let level = self.level();
         let cut = doc.view_settings(self.id).ok().and_then(|s| s.cut_height);
         self.scale = doc.view_scale(self.id).unwrap_or(100);
         self.crop = doc.crop(self.id);
+        let settings = doc.view_settings(self.id).ok();
+        let detail = settings.map_or(DetailLevel::Coarse, |s| s.detail_level());
+        self.style = settings.map_or(VisualStyle::default(), |s| s.style);
+        self.thin.clear();
+        if detail < DetailLevel::Fine {
+            self.thin = doc.thin_runs(level).into_iter().collect();
+        }
+        self.shades.clear();
+        if self.style.is_colored() {
+            let built = model.components().values();
+            let built = built.filter_map(|c| {
+                let seen = c.prisms.iter().filter(|p| p.in_plan);
+                let top = seen.max_by(|a, b| a.high.total_cmp(&b.high))?;
+                Some((c.id, rgb(top.color)))
+            });
+            self.shades.extend(built);
+            let slabs = model.slabs().keys().filter_map(|id| {
+                let category = doc.category(doc.host_of_part(*id).unwrap_or(*id)).ok()?;
+                Some((*id, slab_shade(category)?))
+            });
+            self.shades.extend(slabs);
+        }
         let callouts = doc.callouts_in(self.id).into_iter();
         let callouts = callouts.map(|(id, part)| (doc.name(id).unwrap_or_default().into(), part));
         self.callouts = callouts.collect();
@@ -372,7 +439,7 @@ impl Plan {
         }
         self.walls =
             walls_on(doc, model.walls(), level, cut.unwrap_or(CUT_HEIGHT)).unwrap_or_default();
-        if self.scale <= LAYERS_FROM {
+        if detail >= DetailLevel::Medium {
             let cut = cut.unwrap_or(CUT_HEIGHT);
             self.layers = layers_on(doc, model.walls(), &self.walls, level, cut);
         }
@@ -413,6 +480,19 @@ impl Plan {
             }
         });
         self.legend = names.collect();
+    }
+
+    /// Everything in sight.
+    pub fn ids(&self) -> BTreeSet<ElementId> {
+        let walls = self.walls.iter();
+        let built = walls.flat_map(|w| w.openings.iter().map(|o| o.id).chain([w.id]));
+        let built = built.chain(self.slabs.iter().map(|s| s.id));
+        let drawn = self.lines.iter().map(|l| l.id);
+        let drawn = drawn.chain(self.drawings.iter().map(|d| d.id));
+        let drawn = drawn.chain(self.clouds.iter().map(|(id, _)| *id));
+        let named = self.rooms.iter().map(|r| r.id);
+        let named = named.chain(self.marks.iter().map(|(id, _)| *id));
+        built.chain(drawn).chain(named).collect()
     }
 
     pub fn shows(&self, id: ElementId) -> bool {
@@ -572,8 +652,18 @@ impl Plan {
         for slab in &self.slabs {
             d.layer = slab.category.name();
             let ink = self.ink(slab.id, INK);
+            if let Some(middle) = self.thin.get(&slab.id) {
+                d.line(line(*middle), MEDIUM, ink);
+                continue;
+            }
+            let fill = self.fill_of(slab);
+            if slab.category.is_slab()
+                && let Some(fill) = fill
+            {
+                d.fill(slab.loops.iter().map(|l| path(l)).collect(), fill);
+            }
             for outline in &slab.loops {
-                if let Some(fill) = solid_fill(slab.category) {
+                if let Some(fill) = fill.filter(|_| !slab.category.is_slab()) {
                     d.fill(vec![path(outline)], fill);
                 }
                 d.outline(path(outline), THIN, ink);
@@ -593,7 +683,9 @@ impl Plan {
                 }
             }
             for wall in walls() {
-                d.fill(wall.outlines.iter().map(|o| path(o)).collect(), fill);
+                if let Some(fill) = self.wall_fill(cut, fill) {
+                    d.fill(wall.outlines.iter().map(|o| path(o)).collect(), fill);
+                }
             }
         }
         for (id, layer) in &self.layers {
@@ -1240,10 +1332,24 @@ impl canvas::Program<Message> for Canvas<'_> {
                     draw_imported(frame, placed, view, plan.looks.get(&placed.id).copied());
                 }
                 for slab in &plan.slabs {
-                    draw_slab(frame, slab, view, plan.ink(slab.id, INK));
+                    let ink = plan.ink(slab.id, INK);
+                    match plan.thin.get(&slab.id) {
+                        Some(middle) => {
+                            let path = path_of(*middle, view, frame.size());
+                            frame.stroke(&path, stroke(ink, 1.5));
+                        }
+                        None => draw_slab(
+                            frame,
+                            slab,
+                            view,
+                            ink,
+                            plan.fill_of(slab).map(|f| plan.shade(f)),
+                        ),
+                    }
                 }
                 for room in &plan.rooms {
-                    draw_room(frame, room, view, plan.ink(room.id, INK));
+                    let bare = plan.style.is_colored();
+                    draw_room(frame, room, view, plan.ink(room.id, INK), bare);
                 }
                 draw_walls(frame, plan, view);
                 for wire in &plan.wires {
@@ -1369,7 +1475,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                     ACCENT.scale_alpha(strength / 2.0),
                 );
             }
-            draw_room(&mut overlay, room, view, ACCENT);
+            draw_room(&mut overlay, room, view, ACCENT, false);
         }
         for line in lines {
             draw_line(
@@ -1668,7 +1774,7 @@ fn draw_legend(frame: &mut Frame, legend: &[String]) {
 }
 
 /// A room's name, number and area, at the point it was placed.
-fn draw_room(frame: &mut Frame, room: &RoomShape, view: Transform, color: Color) {
+fn draw_room(frame: &mut Frame, room: &RoomShape, view: Transform, color: Color, bare: bool) {
     let at = view.to_screen(room.position, frame.size());
     let (last, color) = match &room.space {
         RoomSpace::Enclosed(e) => (format!("{:.1} m²", e.area() / 1e6), color),
@@ -1677,12 +1783,11 @@ fn draw_room(frame: &mut Frame, room: &RoomShape, view: Transform, color: Color)
     };
     let lines = [room.name.clone(), room.number.clone(), last];
     for (i, shown) in lines.into_iter().enumerate() {
-        label(
-            frame,
-            shown,
-            Point::new(at.x, at.y + (i as f32 - 1.0) * 15.0),
-            color,
-        );
+        let at = Point::new(at.x, at.y + (i as f32 - 1.0) * 15.0);
+        match bare {
+            true => bare_label(frame, shown, at, color),
+            false => label(frame, shown, at, color),
+        }
     }
 }
 
@@ -1801,6 +1906,20 @@ fn draw_parts(frame: &mut Frame, shape: &ComponentShape, view: Transform) {
     }
 }
 
+/// Walls where they are cut, and seen from above, in views with colours.
+const CUT_WALL: Color = Color::from_rgb(0.72, 0.66, 0.58);
+const LOW_WALL: Color = Color::from_rgb(0.90, 0.87, 0.80);
+
+/// The colour of a floor and so on, in views with colours.
+fn slab_shade(category: Category) -> Option<Color> {
+    Some(match category {
+        Category::Floors => Color::from_rgb(0.91, 0.86, 0.76),
+        Category::Roofs => Color::from_rgb(0.80, 0.62, 0.55),
+        Category::Ceilings => Color::from_rgb(0.93, 0.94, 0.95),
+        _ => return None,
+    })
+}
+
 /// What fills things in a plan that are not seen through.
 fn solid_fill(category: Category) -> Option<Color> {
     match category {
@@ -1811,13 +1930,27 @@ fn solid_fill(category: Category) -> Option<Color> {
     }
 }
 
-fn draw_slab(frame: &mut Frame, slab: &PlanSlab, view: Transform, ink: Color) {
+fn draw_slab(frame: &mut Frame, slab: &PlanSlab, view: Transform, ink: Color, fill: Option<Color>) {
     let size = frame.size();
-    let fill = solid_fill(slab.category);
+    let is_slab = slab.category.is_slab();
+    if is_slab && let Some(color) = fill {
+        let path = Path::new(|path| {
+            for points in &slab.loops {
+                let points: Vec<_> = points.iter().map(|p| view.to_screen(*p, size)).collect();
+                add_outline(path, &points);
+            }
+        });
+        // Holes are left out, whichever way round they run.
+        let fill = canvas::Fill {
+            rule: canvas::fill::Rule::EvenOdd,
+            ..color.into()
+        };
+        frame.fill(&path, fill);
+    }
     for points in &slab.loops {
         let path = outline(points, view, size);
-        if let Some(fill) = fill {
-            frame.fill(&path, tone(fill));
+        if let Some(fill) = fill.filter(|_| !is_slab) {
+            frame.fill(&path, fill);
         }
         frame.stroke(&path, stroke(ink, 1.0));
     }
@@ -2018,8 +2151,13 @@ fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
                 }
             }
         });
+        let fill = plan.wall_fill(cut, fill);
+        // With no fill, the whole width of the line is seen.
+        let width = if fill.is_some() { width } else { width / 2.0 };
         frame.stroke(&path, stroke(ink, width));
-        frame.fill(&path, tone(fill));
+        if let Some(fill) = fill {
+            frame.fill(&path, plan.shade(fill));
+        }
     }
     for (id, line) in &plan.layers {
         let points = [line.start, line.end].map(|p| view.to_screen(p, size));
@@ -2246,6 +2384,11 @@ pub fn label(frame: &mut Frame, content: String, at: Point, color: Color) {
         Size::new(width, 16.0),
         tone(SHEET.scale_alpha(0.85)),
     );
+    bare_label(frame, content, at, color);
+}
+
+/// The same with nothing behind it.
+fn bare_label(frame: &mut Frame, content: String, at: Point, color: Color) {
     frame.fill_text(Text {
         content,
         position: at,
