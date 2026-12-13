@@ -25,10 +25,13 @@ pub enum StructureKind {
     Fascia,
     Gutter,
     SlabEdge,
+    /// These go along the faces of walls, in elevations and sections.
+    Sweep,
+    Reveal,
 }
 
 impl StructureKind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Beam,
         Self::Brace,
         Self::Column,
@@ -38,6 +41,8 @@ impl StructureKind {
         Self::Fascia,
         Self::Gutter,
         Self::SlabEdge,
+        Self::Sweep,
+        Self::Reveal,
     ];
 
     pub fn name(self) -> &'static str {
@@ -51,6 +56,8 @@ impl StructureKind {
             Self::Fascia => "Fascia",
             Self::Gutter => "Gutter",
             Self::SlabEdge => "Slab edge",
+            Self::Sweep => "Wall sweep",
+            Self::Reveal => "Reveal",
         }
     }
 
@@ -64,6 +71,8 @@ impl StructureKind {
             Self::Fascia => Category::Fascias,
             Self::Gutter => Category::Gutters,
             Self::SlabEdge => Category::SlabEdges,
+            Self::Sweep => Category::WallSweeps,
+            Self::Reveal => Category::WallReveals,
         }
     }
 
@@ -75,6 +84,11 @@ impl StructureKind {
     /// Whether it goes along the edge of something.
     pub fn is_edge(self) -> bool {
         matches!(self, Self::Fascia | Self::Gutter | Self::SlabEdge)
+    }
+
+    /// Whether it goes along the face of a wall, and so is placed from the side.
+    pub fn is_trim(self) -> bool {
+        matches!(self, Self::Sweep | Self::Reveal)
     }
 
     /// Types that the tool can place.
@@ -160,6 +174,9 @@ impl StructureTool {
             (StructureKind::System, _) => {
                 "Click inside a bay with beams or walls all round. Space turns the beams."
             }
+            (StructureKind::Sweep | StructureKind::Reveal, _) => {
+                "Click a wall in an elevation or section, at the height of the lower edge."
+            }
             (StructureKind::SlabEdge, _) => {
                 "Click an edge of a floor on this level, or again to take it off."
             }
@@ -207,7 +224,7 @@ impl StructureTool {
         walls: &[PlanWall],
         pointer: Pointer,
     ) {
-        if self.level.is_some_and(|l| l != level) {
+        if self.level.is_some_and(|l| l != level) || self.kind.is_trim() {
             return;
         }
         let mode = match self.kind {
@@ -224,6 +241,63 @@ impl StructureTool {
         let mut t = doc.begin("Preview");
         let made = self.build(&mut t, level);
         self.preview = made.ok().flatten().and_then(|id| t.component_as_built(id));
+    }
+
+    /// Shows one on a wall's exterior or interior, seen from the side, with its
+    /// underside at an elevation. Close to the top or the foot it goes right to it.
+    pub fn side_pointer(
+        &mut self,
+        doc: &mut Document,
+        on: Option<(ElementId, bool)>,
+        z: f64,
+        reach: f64,
+    ) {
+        self.reach = reach;
+        self.preview = on.and_then(|on| {
+            let mut t = doc.begin("Preview");
+            let made = self.trim(&mut t, on, z).ok()?;
+            t.component_as_built(made)
+        });
+    }
+
+    pub fn side_click(
+        &mut self,
+        doc: &mut Document,
+        on: Option<(ElementId, bool)>,
+        z: f64,
+        reach: f64,
+    ) -> Result<Option<ElementId>> {
+        let Some(on) = on else {
+            return Ok(None);
+        };
+        self.reach = reach;
+        self.preview = None;
+        let name = format!("Add {}", self.kind.name());
+        doc.transact(&name, |t| self.trim(t, on, z)).map(Some)
+    }
+
+    fn trim(
+        &self,
+        t: &mut Transaction<'_>,
+        (wall, interior): (ElementId, bool),
+        z: f64,
+    ) -> Result<ElementId> {
+        use paramaxis_core::{BuiltIn, Value};
+        let shape = t.wall_shape(wall)?;
+        let tall = t.parameter(self.settings.type_id, BuiltIn::Height)?;
+        let tall = match tall.value {
+            Some(Value::Length(v)) => v,
+            _ => 0.0,
+        };
+        let base = shape.geometry.base_elevation;
+        let full = shape.highest() - base;
+        let up = z - base;
+        let up = match () {
+            () if up.abs() <= self.reach => 0.0,
+            () if up + tall >= full - self.reach => (full - tall).max(0.0),
+            () => up.max(0.0).round(),
+        };
+        t.create_wall_trim(self.settings.type_id, wall, interior, up)
     }
 
     fn build(&self, t: &mut Transaction<'_>, level: ElementId) -> Result<Option<ElementId>> {

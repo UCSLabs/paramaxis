@@ -1766,6 +1766,28 @@ impl Document {
                 PhaseDemolished,
             ],
             Category::Connections => &[Weight, Mark, Comments, PhaseCreated, PhaseDemolished],
+            Category::WallSweeps => &[
+                BaseOffset,
+                WallOffset,
+                OnInterior,
+                Length,
+                Volume,
+                Weight,
+                Mark,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
+            Category::WallReveals => &[
+                BaseOffset,
+                OnInterior,
+                Length,
+                Volume,
+                Mark,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
             Category::Fascias | Category::Gutters | Category::SlabEdges => &[
                 UpOffset,
                 EdgeOffset,
@@ -1802,7 +1824,8 @@ impl Document {
                 &[Width, Height, StructuralMaterial, TypeMark, TypeComments]
             }
             Category::Trusses => &[Height, Panels, TypeMark, TypeComments],
-            Category::Fascias | Category::SlabEdges => {
+            Category::WallReveals => &[Width, Height, TypeMark, TypeComments],
+            Category::Fascias | Category::SlabEdges | Category::WallSweeps => {
                 &[Width, Height, StructuralMaterial, TypeMark, TypeComments]
             }
             Category::Gutters => &[
@@ -2117,6 +2140,8 @@ impl Document {
             | B::Cover
             | B::EdgeOffset
             | B::UpOffset
+            | B::WallOffset
+            | B::OnInterior
             | B::Quantity
             | B::TotalLength
             | B::Weight

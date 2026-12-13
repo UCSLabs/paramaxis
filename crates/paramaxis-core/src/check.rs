@@ -56,7 +56,10 @@ impl BuildingModel {
         if let Some(wall) = self.walls().get(&id)
             && !wall.is_in_parts()
         {
-            let pieces = wall.pieces();
+            let pieces = match wall.courses() {
+                Some(courses) => courses.iter().flat_map(crate::WallShape::pieces).collect(),
+                None => wall.pieces(),
+            };
             let blocks = pieces.iter().flat_map(|piece| {
                 let ranges = piece.solid.iter();
                 ranges.filter_map(|(low, high)| Block::new(vec![piece.outline()], *low, *high))

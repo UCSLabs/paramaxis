@@ -662,7 +662,8 @@ impl Export<'_> {
         }
         let flat =
             wall.highest() == g.top_elevation && wall.top_at(g.length() / 2.0) == g.top_elevation;
-        let parts = if flat && !wall.is_crossed() {
+        let courses = wall.courses();
+        let parts = if flat && !wall.is_crossed() && courses.is_none() {
             vec![(
                 Body::Extrusion {
                     outline: anticlockwise(wall.outline()),
@@ -673,9 +674,12 @@ impl Export<'_> {
                 None,
             )]
         } else {
-            // Under a roof or crossed by another wall, as the pieces between
-            // openings, changes of slope and the other wall.
-            let pieces = wall.pieces();
+            // Under a roof, crossed by another wall or with reveals, as the pieces
+            // between openings, changes of slope and of thickness, and the other wall.
+            let pieces: Vec<_> = match &courses {
+                Some(courses) => courses.iter().flat_map(WallShape::pieces).collect(),
+                None => wall.pieces(),
+            };
             let pieces = pieces.iter().flat_map(|piece| {
                 piece.solid.iter().map(|(low, high)| {
                     let upper = piece.upper(*high);
@@ -871,7 +875,8 @@ impl Export<'_> {
         let category = component.category;
         let prisms: Vec<_> = component.real_parts().collect();
         // Other projects are for their own files.
-        if prisms.is_empty() || category == Category::Links {
+        // Reveals are part of the shape of their walls.
+        if prisms.is_empty() || matches!(category, Category::Links | Category::WallReveals) {
             return;
         }
         let (kind, rest) = match category {
@@ -885,6 +890,7 @@ impl Export<'_> {
             Category::Stairs => ("IFCSTAIR", ",.NOTDEFINED."),
             Category::Ramps => ("IFCRAMP", ",.NOTDEFINED."),
             Category::Railings => ("IFCRAILING", ",.NOTDEFINED."),
+            Category::WallSweeps => ("IFCCOVERING", ",.MOLDING."),
             Category::Fascias => ("IFCMEMBER", ",.NOTDEFINED."),
             Category::Gutters => ("IFCPIPESEGMENT", ",.GUTTER."),
             Category::Furniture | Category::Casework => ("IFCFURNITURE", ",.NOTDEFINED."),

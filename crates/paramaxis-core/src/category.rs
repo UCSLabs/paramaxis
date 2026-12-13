@@ -73,6 +73,8 @@ categories! {
     Stairs, "Stairs", Model, true, true, [];
     Ramps, "Ramps", Model, true, true, [];
     Railings, "Railings", Model, true, false, [];
+    WallSweeps, "Wall Sweeps", Model, true, true, [];
+    WallReveals, "Reveals", Model, true, true, [];
     Fascias, "Fascias", Model, true, true, [];
     Gutters, "Gutters", Model, true, true, [];
     SlabEdges, "Slab Edges", Model, true, true, [];

@@ -366,6 +366,26 @@ fn edges_of_roofs_are_finished() {
 }
 
 #[test]
+fn walls_are_given_mouldings() {
+    let mut server = opened();
+    let skirting = type_like(&mut server, "Wall Sweeps", "Skirting");
+    let groove = type_like(&mut server, "Reveals", "Groove");
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_walls", "level": "L1", "as": "walls", "closed": true,
+             "points": [[0, 0], [0, 6000], [8000, 6000], [8000, 0]]},
+            {"op": "create_wall_trim", "ids": "$walls", "type": skirting, "interior": true},
+            {"op": "create_wall_trim", "ids": "$walls", "type": groove, "height": 2000},
+        ]),
+    )
+    .unwrap();
+    for i in [1, 2] {
+        assert_eq!(made["results"][i]["ids"].as_array().unwrap().len(), 4);
+    }
+}
+
+#[test]
 fn services_can_be_run() {
     let mut server = opened();
     let made = edit(

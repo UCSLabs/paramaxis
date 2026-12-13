@@ -135,6 +135,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 124. Sun studies, and saved settings of the sun (15.44)
 125. Phases of schedules and IFC files (2.6)
 126. Fascias, gutters and slab edges (9.1)
+127. Wall sweeps and reveals (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -200,8 +201,12 @@ Cloud features are excluded, as in the spec (21).
   the height of the wall's middle rather than following it across its thickness.
 - Layers show in plans at 1:50 and larger, and where sections and section boxes cut, unless the view is
   coarse. Those of a wall that ends on the side of another stop at its face rather
-  than joining its layers, and layers do not wrap at openings. There are no sweeps, reveals or
+  than joining its layers, and layers do not wrap at openings. There are no
   layers of varying thickness.
+- Wall sweeps and reveals are level and run the whole length of a wall, not upright or part of the
+  way. They have built-in shapes, are placed in elevations and sections only, and belong to one wall
+  rather than its type. Sweeps go on through a wall that ends on the same face. Curtain walls and
+  walls that lean have neither. IFC files have reveals as part of the shape of their wall.
 - Elevations always show the whole building from one of four sides, and only
   levels can be edited in them. Sections cannot jog.
 - Grids are straight, and their bubbles cannot be moved or hidden.

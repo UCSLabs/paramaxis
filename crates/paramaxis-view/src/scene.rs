@@ -613,6 +613,28 @@ impl Chunk {
     }
 
     pub(crate) fn add_wall(&mut self, shape: &WallShape) {
+        let Some(courses) = shape.courses() else {
+            return self.add_body(shape);
+        };
+        for course in &courses {
+            self.add_body(course);
+        }
+        // Along the ends of the steps between them.
+        for (below, above) in courses.iter().zip(&courses[1..]) {
+            let z = above.lowest();
+            let corners = [below, above].map(WallShape::end_corners);
+            for (end, joined) in shape.joined().into_iter().enumerate() {
+                for side in 0..2 {
+                    let [a, b] = corners.map(|c| c[end][side]);
+                    if !joined && above.is_met(z) && !above.is_seam(z, side == 1) {
+                        self.line(self.point(a, z), self.point(b, z));
+                    }
+                }
+            }
+        }
+    }
+
+    fn add_body(&mut self, shape: &WallShape) {
         let pieces = shape.pieces();
         let [outside, inside] = shape
             .coats
@@ -665,8 +687,13 @@ impl Chunk {
                             outward,
                             if e == 0 { outside } else { inside },
                         );
-                        self.line(under[e], under[next]);
-                        self.line(over[e], over[next]);
+                        let interior = e != 0;
+                        if !shape.is_seam(low, interior) {
+                            self.line(under[e], under[next]);
+                        }
+                        if !shape.is_seam(high, interior) {
+                            self.line(over[e], over[next]);
+                        }
                         continue;
                     };
                     // Across the wall: shown where there is nothing beyond it.
@@ -694,10 +721,11 @@ impl Chunk {
                             self.line(b, c);
                         }
                         let is_end = neighbour.is_none() && !joined;
-                        if is_end || (neighbour.is_some() && from > base) {
+                        let (sits, carries) = (shape.is_met(from), shape.is_met(to));
+                        if !sits && (is_end || (neighbour.is_some() && from > base)) {
                             self.line(a, b);
                         }
-                        if is_end || (neighbour.is_some() && to < top) {
+                        if !carries && (is_end || (neighbour.is_some() && to < top)) {
                             self.line(c, d);
                         }
                     }

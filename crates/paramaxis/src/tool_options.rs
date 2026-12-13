@@ -832,7 +832,7 @@ pub fn structure_palette<'a>(
         .text_size(13)
         .width(Fill),
     ]
-    .push((kind != StructureKind::Column).then(|| {
+    .push((kind != StructureKind::Column && !kind.is_trim()).then(|| {
         let name = match kind {
             StructureKind::Brace => "Start offset",
             kind if kind.is_edge() => "Vertical offset",

@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::WallJoin;
+use crate::trim::Groove;
 use crate::wall::WallGeometry;
 use crate::{
     Category, Coat, ComponentShape, CurtainGrid, Design, Document, ElementId, Enclosure, Layers,
@@ -120,6 +121,18 @@ pub(crate) enum Role {
     Part,
 }
 
+/// A height of a wall with grooves in it, between which its thickness is the same.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Course {
+    low: f64,
+    high: f64,
+    /// How far across the whole wall it is from and to.
+    share: [f64; 2],
+    /// Whether the exterior and interior go on without a step, below and above
+    /// it. `None` where nothing is there.
+    flush: [Option<[bool; 2]>; 2],
+}
+
 /// A wall's body after joining its neighbours.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WallShape {
@@ -146,6 +159,8 @@ pub struct WallShape {
     /// How its exterior and its interior look, where a material says.
     pub coats: [Option<Coat>; 2],
     pub layers: Layers,
+    pub(crate) grooves: Vec<Groove>,
+    course: Option<Course>,
 }
 
 impl WallShape {
@@ -167,6 +182,8 @@ impl WallShape {
             role: Role::Whole,
             coats: [None; 2],
             layers: Layers::default(),
+            grooves: vec![],
+            course: None,
             geometry,
         }
     }
@@ -191,7 +208,7 @@ impl WallShape {
 
     /// Where to divide it so that each part is nearly straight, as distances
     /// along the location line. None if it is straight, and none within its joins.
-    fn facets(&self) -> Vec<f64> {
+    pub(crate) fn facets(&self) -> Vec<f64> {
         let line = self.geometry.location_line;
         let g = &self.geometry;
         let end = |i: usize, longest: fn(f64, f64) -> f64| {
@@ -336,6 +353,12 @@ impl WallShape {
             if from < top {
                 solid.push((from, top));
             }
+            if let Some(course) = self.course {
+                for (low, high) in &mut solid {
+                    (*low, *high) = (low.max(course.low), high.min(course.high));
+                }
+                solid.retain(|(low, high)| low < high);
+            }
             pieces.push(WallPiece {
                 near: match i {
                     0 => self.ends[0].clone(),
@@ -384,6 +407,111 @@ impl WallShape {
     pub fn highest(&self) -> f64 {
         let tops = self.tops.iter().flat_map(|t| t.top);
         tops.reduce(f64::max).unwrap_or(self.geometry.top_elevation)
+    }
+
+    /// However thin the wall, some of it is left.
+    fn add_groove(&mut self, groove: Groove) {
+        let depth = groove.depth.min(self.geometry.width - crate::trim::LEFT);
+        if depth > 0.0 {
+            self.grooves.push(Groove { depth, ..groove });
+        }
+    }
+
+    /// If it has reveals, the wall without them as a stack of parts from the
+    /// bottom up, each as thick as it is there.
+    pub fn courses(&self) -> Option<Vec<Self>> {
+        if self.grooves.is_empty() || self.curtain.is_some() || self.is_leaning() {
+            return None;
+        }
+        let (base, top) = (self.geometry.base_elevation, self.highest());
+        let width = self.geometry.width;
+        let grooves = self.grooves.iter();
+        let mut breaks: Vec<f64> = grooves
+            .flat_map(|g| [base + g.low, base + g.high])
+            .filter(|z| *z > base + TOLERANCE && *z < top - TOLERANCE)
+            .collect();
+        breaks.sort_by(f64::total_cmp);
+        breaks.dedup_by(|a, b| *a - *b < TOLERANCE);
+        let share = |z: f64| {
+            let deepest = |interior: bool| {
+                let here = self
+                    .grooves
+                    .iter()
+                    .filter(|g| g.interior == interior && base + g.low < z && z < base + g.high);
+                here.map(|g| g.depth / width).fold(0.0, f64::max).min(1.0)
+            };
+            [deepest(false), 1.0 - deepest(true)]
+        };
+        let mut courses: Vec<Course> = vec![];
+        for i in 0..=breaks.len() {
+            let low = if i == 0 { base } else { breaks[i - 1] };
+            let high = breaks.get(i).copied().unwrap_or(top);
+            let share = share((low + high) / 2.0);
+            match courses.last_mut() {
+                Some(last) if last.share == share => last.high = high,
+                _ => courses.push(Course {
+                    low,
+                    high,
+                    share,
+                    flush: [None; 2],
+                }),
+            }
+        }
+        for i in 0..courses.len() {
+            let beside = |j: Option<usize>| {
+                let next = courses.get(j?)?;
+                let is_there = next.share[0] < next.share[1] - 1e-9;
+                let same = |k: usize| (next.share[k] - courses[i].share[k]).abs() < 1e-9;
+                is_there.then(|| [same(0), same(1)])
+            };
+            let flush = [beside(i.checked_sub(1)), beside(Some(i + 1))];
+            courses[i].flush = flush;
+        }
+        // The top can slope, and the lowest goes down as far as there is wall.
+        if let Some(last) = courses.last_mut() {
+            last.high = f64::INFINITY;
+        }
+        courses[0].low = f64::NEG_INFINITY;
+        let span = self.limits.unwrap_or([0.0, self.geometry.length()]);
+        let solid = courses
+            .into_iter()
+            .filter(|c| c.share[0] < c.share[1] - 1e-9);
+        let parts = solid.map(|course| Self {
+            grooves: vec![],
+            course: Some(course),
+            ..self.sliced(course.share, span)
+        });
+        Some(parts.collect())
+    }
+
+    /// Whether the line along the lower or upper edge of one of its faces, at an
+    /// elevation, is only where one part of it stops and the next goes on.
+    pub fn is_seam(&self, elevation: f64, interior: bool) -> bool {
+        self.course.is_some_and(|c| {
+            let ends = [(c.low, c.flush[0]), (c.high, c.flush[1])];
+            let mut met = ends.iter().filter(|(z, _)| (z - elevation).abs() < 1e-6);
+            met.any(|(_, flush)| flush.is_some_and(|f| f[usize::from(interior)]))
+        })
+    }
+
+    /// Whether another part of the same wall is against it at an elevation.
+    pub fn is_met(&self, elevation: f64) -> bool {
+        self.course.is_some_and(|c| {
+            let ends = [(c.low, c.flush[0]), (c.high, c.flush[1])];
+            let mut met = ends.iter().filter(|(z, _)| (z - elevation).abs() < 1e-6);
+            met.any(|(_, flush)| flush.is_some())
+        })
+    }
+
+    /// Elevation of the lowest point, for one of [`Self::courses`].
+    pub fn lowest(&self) -> f64 {
+        let course = self.course.map_or(f64::NEG_INFINITY, |c| c.low);
+        course.max(self.geometry.base_elevation)
+    }
+
+    /// Corners of each end, on its exterior and interior faces.
+    pub fn end_corners(&self) -> [[Point2; 2]; 2] {
+        [0, 1].map(|i| [self.ends[i][0], self.ends[i][self.ends[i].len() - 1]])
     }
 
     /// Makes the top follow the underside of a slab, judged along the middle
@@ -450,6 +578,10 @@ impl WallShape {
         if self.is_leaning() {
             return self.leaning_outlines(elevation);
         }
+        if let Some(courses) = self.courses() {
+            let outlines = courses.iter().map(|c| c.outlines_at(elevation));
+            return outlines.flatten().collect();
+        }
         let pieces = self.pieces();
         let is_solid = |p: &WallPiece| {
             let mut ranges = p.solid.iter();
@@ -472,6 +604,15 @@ impl WallShape {
     /// Lines along the wall where it is cut at an elevation, each some share of
     /// the way from its exterior to its interior.
     pub fn lines_at(&self, elevation: f64, shares: &[f64]) -> Vec<Line2> {
+        if let Some(courses) = self.courses() {
+            let lines = courses.iter().flat_map(|part| {
+                let [from, to] = part.course.map_or([0.0, 1.0], |c| c.share);
+                let within = shares.iter().filter(|s| **s > from && **s < to);
+                let within: Vec<_> = within.map(|s| (s - from) / (to - from)).collect();
+                part.lines_at(elevation, &within)
+            });
+            return lines.collect();
+        }
         let up = elevation - self.geometry.base_elevation;
         let pieces = self.pieces();
         let mut lines: Vec<Line2> = vec![];
@@ -577,6 +718,11 @@ impl WallShape {
             opening.has_parts = false;
         }
         part.role = Role::Part;
+        for groove in &mut part.grooves {
+            let before = if groove.interior { 1.0 - to } else { from };
+            groove.depth = (groove.depth - before * g.width).min(part.geometry.width);
+        }
+        part.grooves.retain(|groove| groove.depth > 1e-6);
         part.layers = Layers::default();
         part
     }
@@ -622,7 +768,14 @@ impl WallShape {
     }
 
     pub fn volume(&self) -> f64 {
-        if self.openings.is_empty() && self.tops.is_empty() && !self.is_crossed() {
+        if let Some(courses) = self.courses() {
+            return courses.iter().map(Self::volume).sum();
+        }
+        if self.course.is_none()
+            && self.openings.is_empty()
+            && self.tops.is_empty()
+            && !self.is_crossed()
+        {
             return plan_area(&self.outline()) * self.geometry.height();
         }
         let pieces = self.pieces();
@@ -639,6 +792,14 @@ impl WallShape {
 
     /// Face area, less openings: the volume over the thickness, so both faces count equally.
     pub fn area(&self) -> f64 {
+        // Reveals make no difference to how much there is to paint or lay.
+        if !self.grooves.is_empty() {
+            let plain = Self {
+                grooves: vec![],
+                ..self.clone()
+            };
+            return plain.area();
+        }
         // A face that leans is longer than it is high.
         self.volume() / self.geometry.width * self.slant.hypot(1.0)
     }
@@ -1192,6 +1353,7 @@ pub struct BuildingModel {
     walls: BTreeMap<ElementId, Arc<Candidate>>,
     index: Index,
     openings: BTreeMap<ElementId, (ElementId, WallOpening)>,
+    grooves: BTreeMap<ElementId, (ElementId, Groove)>,
     shapes: BTreeMap<ElementId, WallShape>,
     slabs: BTreeMap<ElementId, SlabShape>,
     rooms: BTreeMap<ElementId, RoomShape>,
@@ -1484,6 +1646,7 @@ impl BuildingModel {
                             || self.shafts.contains_key(id)
                             || self.components.contains_key(id)
                             || self.openings.contains_key(id)
+                            || self.grooves.contains_key(id)
                             || self.slabs.contains_key(id)))
             })
         });
@@ -1558,6 +1721,27 @@ impl BuildingModel {
             match new {
                 Some(new) => self.openings.insert(id, new),
                 None => self.openings.remove(&id),
+            };
+        }
+        let groove = |id: ElementId| doc.wall_groove(id).filter(|_| era.includes(doc, id));
+        let grooves: Vec<_> = match contained {
+            Some(ids) => ids.iter().map(|id| (*id, groove(*id))).collect(),
+            None => {
+                let gone = self.grooves.keys().map(|id| (*id, groove(*id)));
+                let all = doc.trims().map(|(id, _)| (id, groove(id)));
+                gone.chain(all).collect()
+            }
+        };
+        for (id, new) in grooves {
+            let old = self.grooves.get(&id);
+            if old == new.as_ref() {
+                continue;
+            }
+            touched.extend(old.map(|(host, _)| *host));
+            touched.extend(new.map(|(host, _)| host));
+            match new {
+                Some(new) => self.grooves.insert(id, new),
+                None => self.grooves.remove(&id),
             };
         }
         // A shaft can reach any slab.
@@ -1647,12 +1831,26 @@ impl BuildingModel {
                 let hosted = hosted.map(|(id, _)| *id);
                 let walls = touched.iter().copied();
                 let mut all: BTreeSet<_> = ids.iter().copied().chain(hosted).chain(walls).collect();
+                let mut trimmed: Vec<ElementId> = vec![];
                 for id in ids {
+                    let was_trim = self.components.get(id).is_some_and(|c| {
+                        matches!(c.category, Category::WallSweeps | Category::WallReveals)
+                    });
+                    trimmed.extend(self.supports.get(id).filter(|_| was_trim));
+                    trimmed.extend(doc.trimmed_wall(*id).map(|(wall, _)| wall));
                     let structural = doc.structural(*id).ok();
                     match structural.and_then(|s| s.host()) {
                         Some(host) => self.supports.insert(*id, host),
                         None => self.supports.remove(id),
                     };
+                }
+                // Those that go on round a corner meet each other there.
+                if !trimmed.is_empty() {
+                    let beside = doc.trims().filter(|(_, t)| {
+                        let mut walls = trimmed.iter();
+                        walls.any(|w| *w == t.wall || doc.walls_may_meet(*w, t.wall))
+                    });
+                    all.extend(beside.map(|(id, _)| id));
                 }
                 let datum = |id: &ElementId| {
                     use crate::model::Shape::{Grid, Plane};
@@ -1734,6 +1932,11 @@ impl BuildingModel {
                 {
                     let wall = self.shapes.get(host).filter(|w| w.is_leaning());
                     wall.and_then(|w| crate::slant::filling(w, o))
+                }
+                None if doc.trim(id).is_ok() => {
+                    let there = self.era.includes(doc, id);
+                    let wall = |id: ElementId| self.shapes.get(&id).cloned();
+                    there.then(|| doc.trim_shape(id, &wall)).flatten()
                 }
                 None => {
                     let built = built.get_or_insert_with(|| crate::family::Built::new(doc));
@@ -1865,6 +2068,11 @@ impl BuildingModel {
                 shape.openings.push(*opening);
             }
         }
+        for (host, groove) in self.grooves.values() {
+            if let Some(shape) = made.get_mut(host) {
+                shape.add_groove(*groove);
+            }
+        }
         for id in touched {
             match made.remove(id) {
                 Some(shape) => self.shapes.insert(*id, shape),
@@ -1969,6 +2177,9 @@ impl Document {
         let own = self.openings().filter(|(_, o)| o.host == wall.id);
         let own = own.filter_map(|(id, _)| self.wall_opening(id));
         shape.openings = own.map(|(_, opening)| opening).collect();
+        let own = self.trims().filter(|(_, t)| t.wall == wall.id);
+        let own = own.filter_map(|(id, _)| self.wall_groove(id));
+        own.for_each(|(_, groove)| shape.add_groove(groove));
         Ok(shape)
     }
 }

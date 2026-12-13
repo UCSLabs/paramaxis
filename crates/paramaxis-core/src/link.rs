@@ -74,7 +74,11 @@ impl Linked {
         let grey = |v| Color { r: v, g: v, b: v };
         let mut prisms = vec![];
         for wall in model.walls().values().filter(|w| !w.is_in_parts()) {
-            for piece in wall.pieces() {
+            let pieces = match wall.courses() {
+                Some(courses) => courses.iter().flat_map(crate::WallShape::pieces).collect(),
+                None => wall.pieces(),
+            };
+            for piece in pieces {
                 let solid = piece.solid.iter();
                 let blocks = solid.map(|(a, b)| prism(piece.outline(), *a, *b, grey(215)));
                 prisms.extend(blocks);

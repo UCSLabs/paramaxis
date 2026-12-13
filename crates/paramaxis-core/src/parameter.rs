@@ -179,6 +179,8 @@ built_ins! {
     OpeningHeight, "Height", Length, Dimensions, Instance;
     HeightOffset, "Height Offset From Level", Length, Constraints, Instance;
     EdgeOffset, "Offset From Edge", Length, Constraints, Instance;
+    WallOffset, "Offset From Wall", Length, Constraints, Instance;
+    OnInterior, "On Interior Face", YesNo, Constraints, Instance;
     UpOffset, "Vertical Offset", Length, Constraints, Instance;
     FarClip, "Far Clip Offset", Length, Constraints, Instance;
     RunWidth, "Run Width", Length, Dimensions, Instance;

@@ -30,6 +30,16 @@ pub enum EdgeProfile {
         width: f64,
         web: f64,
     },
+    /// Wider in steps towards its top, for where a wall meets a ceiling.
+    Cornice {
+        width: f64,
+        height: f64,
+    },
+    /// Taken out of a wall, as deep as it is wide.
+    Groove {
+        width: f64,
+        height: f64,
+    },
     /// More of a floor under its edge, as far in as it is wide.
     Under {
         width: f64,
@@ -40,7 +50,9 @@ pub enum EdgeProfile {
 impl EdgeProfile {
     pub(crate) fn suits(&self, category: Category) -> bool {
         match self {
-            Self::Board { .. } => category == Category::Fascias,
+            Self::Board { .. } => matches!(category, Category::Fascias | Category::WallSweeps),
+            Self::Cornice { .. } => category == Category::WallSweeps,
+            Self::Groove { .. } => category == Category::WallReveals,
             Self::Box { .. } | Self::HalfRound { .. } => category == Category::Gutters,
             Self::Under { .. } => category == Category::SlabEdges,
         }
@@ -50,9 +62,10 @@ impl EdgeProfile {
         let sized = |v: f64| v.is_finite() && (MIN_SIZE..=5000.0).contains(&v);
         let thin = |web: f64, of: f64| web.is_finite() && web >= 0.5 && web * 2.0 < of;
         let fits = match *self {
-            Self::Board { width, height } | Self::Under { width, height } => {
-                sized(width) && sized(height)
-            }
+            Self::Board { width, height }
+            | Self::Under { width, height }
+            | Self::Cornice { width, height }
+            | Self::Groove { width, height } => sized(width) && sized(height),
             Self::Box { width, height, web } => {
                 sized(width) && sized(height) && thin(web, width.min(height))
             }
@@ -66,11 +79,36 @@ impl EdgeProfile {
         }
     }
 
+    pub(crate) fn height(&self) -> f64 {
+        match *self {
+            Self::Board { height, .. }
+            | Self::Box { height, .. }
+            | Self::Under { height, .. }
+            | Self::Cornice { height, .. }
+            | Self::Groove { height, .. } => height,
+            Self::HalfRound { width, .. } => width / 2.0,
+        }
+    }
+
     /// Rectangles that make it up: out from the edge, and up from its top.
-    fn strips(&self) -> Vec<Strip> {
+    pub(crate) fn strips(&self) -> Vec<Strip> {
         match *self {
             Self::Board { width, height } => vec![[0.0, width, -height, 0.0]],
             Self::Under { width, height } => vec![[-width, 0.0, -height, 0.0]],
+            Self::Cornice { width, height } => {
+                const STEPS: i32 = 4;
+                let step = |i: i32| {
+                    let [low, high] = [i, i + 1].map(|i| f64::from(i) / f64::from(STEPS));
+                    [
+                        0.0,
+                        width * high,
+                        (low - 1.0) * height,
+                        (high - 1.0) * height,
+                    ]
+                };
+                (0..STEPS).map(step).collect()
+            }
+            Self::Groove { .. } => vec![],
             Self::Box { width, height, web } => vec![
                 [0.0, width, -height, web - height],
                 [0.0, web, web - height, 0.0],
@@ -209,7 +247,7 @@ fn along_faces(edge: Line2, slab: &SlabShape) -> Vec<Piece> {
 
 /// How far each step out from a corner goes, to meet the same from the piece
 /// next to it.
-fn mitre(own: (f64, f64), other: Option<(f64, f64)>) -> (f64, f64) {
+pub(crate) fn mitre(own: (f64, f64), other: Option<(f64, f64)>) -> (f64, f64) {
     match other {
         Some(other) if own.0 * other.0 + own.1 * other.1 > -0.9 => {
             let share = 1.0 + own.0 * other.0 + own.1 * other.1;

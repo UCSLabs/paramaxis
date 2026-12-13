@@ -150,6 +150,46 @@ fn prism_faces(id: ElementId, prism: &Prism, plane: &Plane, faces: &mut Vec<CutF
 }
 
 fn wall_faces(id: ElementId, wall: &WallShape, plane: &Plane, faces: &mut Vec<CutFace>) {
+    let Some(courses) = wall.courses() else {
+        return body_faces(id, wall, plane, faces);
+    };
+    // One outline for what is one above the other, with a step where a reveal
+    // starts or stops: up its left, and up its right.
+    let mut stacks: Vec<[Vec<(f64, f64)>; 2]> = vec![];
+    for course in &courses {
+        let mut own = vec![];
+        body_faces(id, course, plane, &mut own);
+        for face in own {
+            let [a, b, c, d] = face.outline[..] else {
+                continue;
+            };
+            let on = |[left, right]: &&mut [Vec<(f64, f64)>; 2]| {
+                let (l, r) = (left[left.len() - 1], right[right.len() - 1]);
+                let level = [l.1, r.1].iter().all(|z| (z - a.1).abs() < 1e-6);
+                level && l.0 < b.0 && a.0 < r.0
+            };
+            match stacks.iter_mut().find(on) {
+                Some([left, right]) => {
+                    for (side, [low, high]) in [(left, [a, d]), (right, [b, c])] {
+                        if (side[side.len() - 1].0 - low.0).abs() < 1e-6 {
+                            side.pop();
+                        } else {
+                            side.push(low);
+                        }
+                        side.push(high);
+                    }
+                }
+                None => stacks.push([vec![a, d], vec![b, c]]),
+            }
+        }
+    }
+    faces.extend(stacks.into_iter().map(|[left, mut outline]| {
+        outline.extend(left.into_iter().rev());
+        CutFace { id, outline }
+    }));
+}
+
+fn body_faces(id: ElementId, wall: &WallShape, plane: &Plane, faces: &mut Vec<CutFace>) {
     for piece in wall.pieces() {
         for across in plane.crossings(&[&piece.outline()]) {
             let tops = [across.0, across.1].map(|x| {

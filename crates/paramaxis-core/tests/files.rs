@@ -505,6 +505,8 @@ fn everything() -> (Project, ElementId) {
             t.create_connection(of(t, Category::Connections, 2), post, 0)?;
             t.create_pad(of(t, Category::Foundations, 0), l1, place)?;
             t.create_strip(of(t, Category::Foundations, 1), wall)?;
+            t.create_wall_trim(of(t, Category::WallSweeps, 0), wall, true, 0.1 + 0.2)?;
+            t.create_wall_trim(of(t, Category::WallReveals, 0), wall, false, 900.0)?;
             let square = [(0.0, 0.0), (4000.0, 0.0), (4000.0, 3000.0), (0.0, 3000.0)];
             let square = square.map(|(x, y)| corner(x - 30_000.0, y)).to_vec();
             let roof = t.create_slab(of(t, Category::Roofs, 0), l1, 3000.0, vec![square])?;
@@ -1414,12 +1416,22 @@ fn files_saved_by_format_80_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_81_still_open() {
+    let doc = Document::from_file(include_str!("data/format-81.paramaxis")).unwrap();
+    assert!(
+        doc.types_in(Category::WallSweeps).len() == 4
+            && doc.types_in(Category::WallReveals).len() == 2
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_81_still_open() {
-    assert_eq!(FORMAT_VERSION, 81);
-    let text = include_str!("data/format-81.paramaxis");
+fn files_saved_by_format_82_still_open() {
+    assert_eq!(FORMAT_VERSION, 82);
+    let text = include_str!("data/format-82.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

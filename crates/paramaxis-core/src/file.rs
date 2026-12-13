@@ -55,8 +55,9 @@ use crate::{
 /// 78 levels under those of plans,
 /// 79 sun studies and saved settings of the sun,
 /// 80 phases of schedules,
-/// and 81 things along the edges of roofs and floors. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 81;
+/// 81 things along the edges of roofs and floors,
+/// and 82 sweeps and reveals on walls. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 82;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -233,6 +234,8 @@ impl Document {
             Category::Foundations,
             Category::Rebar,
             Category::Connections,
+            Category::WallSweeps,
+            Category::WallReveals,
             Category::Fascias,
             Category::Gutters,
             Category::SlabEdges,

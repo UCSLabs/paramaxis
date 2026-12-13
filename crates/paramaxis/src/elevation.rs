@@ -15,7 +15,7 @@ use paramaxis_core::{
 };
 use paramaxis_tools::{
     CutFace, CutLayers, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, Pointer,
-    Sketch, TextTool, cut_faces, cut_layers, depths, extent, round_elevation,
+    Sketch, StructureTool, TextTool, cut_faces, cut_layers, depths, extent, round_elevation,
 };
 use paramaxis_view::{FlatView, Projection, Ray, Scene};
 
@@ -148,6 +148,8 @@ pub struct Elevation {
 pub enum Draws<'a> {
     Draft(&'a DraftTool),
     Note(&'a Document, &'a NoteTool),
+    /// Something to go along a wall.
+    Trim(&'a StructureTool),
     Line(&'a Document, &'a ModelLineTool),
     Text(&'a TextTool),
     Sketch(&'a Sketch),
@@ -514,6 +516,29 @@ impl Elevation {
         scene.edge_at(ray, self.sight(), shown, &self.linework.edges, line)
     }
 
+    /// The wall seen at a place, and whether that is its interior.
+    pub fn wall_at(
+        &self,
+        scene: &Scene,
+        model: &BuildingModel,
+        at: Point2,
+    ) -> Option<(ElementId, bool)> {
+        if !self.keeps(at) {
+            return None;
+        }
+        let (fx, fy) = self.plane.forward();
+        let ray = Ray {
+            origin: scene.locate(self.plane.point(at.x, self.range.0), at.y),
+            direction: Vec3::new(fx as f32, fy as f32, 0.0),
+            reach: (self.range.1 / 1000.0) as f32,
+            slack: (0.0, 0.0),
+        };
+        let id = scene.pick_but(ray, self.sight(), &self.skip)?;
+        let g = model.walls().get(&id)?.geometry;
+        let (a, b) = (g.interior_face.start, g.exterior_face.start);
+        Some((id, (b.x - a.x) * fx + (b.y - a.y) * fy > 0.0))
+    }
+
     /// How it is looked at, unless it shows everything by itself.
     pub fn looked_at(&self) -> Option<Transform> {
         self.view
@@ -651,7 +676,7 @@ impl Overlay<'_> {
 
     fn drawn_at(&self, at: Point2, reach: f64) -> Point2 {
         match self.draws {
-            Some(Draws::Edges(_)) => at,
+            Some(Draws::Edges(_) | Draws::Trim(_)) => at,
             _ => self.elevation.snapped(at, reach),
         }
     }
@@ -1036,6 +1061,18 @@ impl canvas::Program<Message> for Overlay<'_> {
                         let at = Point2::new(q[0], q[1]);
                         screen(self.elevation.plane.across(at), q[2])
                     });
+                }
+            }
+            Some(Draws::Trim(tool)) => {
+                for prism in tool.preview().iter().flat_map(|s| &s.prisms) {
+                    let across = prism.outline.iter();
+                    let across = across.map(|p| self.elevation.plane.across(*p));
+                    let low = across.clone().fold(f64::MAX, f64::min);
+                    let high = across.fold(f64::MIN, f64::max);
+                    let (a, b) = (screen(low, prism.high), screen(high, prism.low));
+                    let path = Path::rectangle(a, Size::new(b.x - a.x, b.y - a.y));
+                    frame.fill(&path, ACCENT.scale_alpha(0.15));
+                    frame.stroke(&path, stroke(ACCENT, 1.2));
                 }
             }
             Some(Draws::Text(tool)) => {

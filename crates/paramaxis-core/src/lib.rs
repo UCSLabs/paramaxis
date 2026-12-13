@@ -65,6 +65,7 @@ mod text;
 mod timber;
 mod transaction;
 mod transform;
+mod trim;
 mod underlay;
 mod upright;
 mod view;

@@ -1736,10 +1736,18 @@ impl App {
                 all.collect::<BTreeSet<_>>().into_iter().collect()
             }
         };
+        // What goes along them is under the same button.
+        let along: &[Category] = match kinds {
+            Kinds::Of(Category::Walls) => &[Category::WallSweeps, Category::WallReveals],
+            Kinds::Of(Category::Floors) => &[Category::SlabEdges],
+            _ => &[],
+        };
         let name = |id| self.doc.name(id).unwrap_or_default();
         let types = categories.into_iter().flat_map(|c| self.doc.types_in(c));
+        let along = along.iter().flat_map(|c| self.doc.types_in(*c)).take(10);
         // No more than there is room for on a small screen.
-        let types = types.take(24).map(|id| {
+        let room = 24 - along.clone().count();
+        let types = types.take(room).chain(along).map(|id| {
             let family = self.doc.family_of(id).map_or("", name);
             Item::Action {
                 label: format!("{family}: {}", name(id)),
@@ -2013,6 +2021,12 @@ impl App {
                     tool.edge = found.map(|found| (view, found));
                     return Task::none();
                 }
+                if let Some(Tool::Structure(tool)) = &mut self.tool {
+                    let scene = self.partial.get(&source).map_or(&self.scene, |(_, s)| s);
+                    let on = elevation.wall_at(scene, &self.model, at);
+                    tool.side_pointer(&mut self.doc, on, at.y, reach);
+                    return Task::none();
+                }
                 match (&mut self.tool, elevation.side()) {
                     (Some(Tool::Draft(tool, _)), Some(side)) => {
                         tool.side_pointer(&self.doc, side, at);
@@ -2058,6 +2072,16 @@ impl App {
                     let scene = self.partial.get(&source).map_or(&self.scene, |(_, s)| s);
                     let found = elevation.edge_at(scene, at, reach, tool.line);
                     return self.restyle_edge(EdgeView::Upright(Some(side)), found);
+                }
+                if let Some(Tool::Structure(tool)) = &mut self.tool {
+                    let scene = self.partial.get(&source).map_or(&self.scene, |(_, s)| s);
+                    let on = elevation.wall_at(scene, &self.model, at);
+                    let made = tool.side_click(&mut self.doc, on, at.y, reach);
+                    if on.is_none() {
+                        self.notice = Some("Click a wall.".into());
+                    }
+                    self.marked(made);
+                    return Task::none();
                 }
                 let made = match (&mut self.tool, elevation.side()) {
                     (Some(Tool::ModelLine(tool)), _) => {
@@ -2594,7 +2618,10 @@ impl App {
                 let saved = saved.filter(|s| types.contains(&s.type_id));
                 let settings = saved.unwrap_or_else(|| StructureSettings::new(usual));
                 self.tool = Some(Tool::Structure(StructureTool::new(kind, settings)));
-                self.expect_plan();
+                match kind.is_trim() {
+                    true => self.expect_upright(),
+                    false => self.expect_plan(),
+                }
             }
             Command::Support(support) => self.support(support),
             Command::Services(kind) => {
@@ -3529,6 +3556,8 @@ impl App {
             | Category::StructuralColumns
             | Category::BeamSystems
             | Category::Trusses
+            | Category::WallSweeps
+            | Category::WallReveals
             | Category::Fascias
             | Category::Gutters
             | Category::SlabEdges
@@ -3745,6 +3774,13 @@ impl App {
         let mut open = open.into_iter();
         if !upright_will_do || !open.any(|s| self.dock.is_visible(Panel::Elevation(s))) {
             self.expect_plan();
+        }
+    }
+
+    fn expect_upright(&mut self) {
+        let mut sources = self.elevations.keys();
+        if !sources.any(|s| self.dock.is_visible(Panel::Elevation(*s))) {
+            self.notice = Some("Open an elevation or a section to use this tool in.".into());
         }
     }
 
@@ -6465,6 +6501,9 @@ impl App {
                             Some(elevation::Draws::Line(&self.doc, tool))
                         }
                         Some(Tool::Text(tool)) => Some(elevation::Draws::Text(tool)),
+                        Some(Tool::Structure(tool)) if tool.kind.is_trim() => {
+                            Some(elevation::Draws::Trim(tool))
+                        }
                         Some(Tool::Linework(tool)) => Some(elevation::Draws::Edges(tool)),
                         _ => None,
                     };
@@ -11158,6 +11197,53 @@ mod tests {
         // Nothing is there.
         ui.click(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
         assert!(count(&ui).is_empty());
+    }
+
+    #[test]
+    fn sweeps_and_reveals_are_put_on_walls_in_elevations() {
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let menu = Message::Kinds(Some(Kinds::Of(Category::Walls)));
+        let _ = ui.0.update(menu.clone());
+        ui.choose("Reveal: Recess 40 x 150");
+        assert!(ui.0.status().contains("elevation"), "{}", ui.0.status());
+        let source = Source::Facing(Facing::South);
+        ui.0.open_view(Panel::Elevation(source));
+        ui.0.sync_views();
+        let walls = ui.0.model.walls().iter();
+        let middle = |w: &paramaxis_core::WallShape| {
+            let g = &w.geometry.centerline;
+            g.at(g.length() / 2.0)
+        };
+        let south = walls.min_by(|(_, a), (_, b)| middle(a).y.total_cmp(&middle(b).y));
+        let (wall, shape) = south.map(|(id, w)| (*id, w.clone())).unwrap();
+        let (x, base) = (middle(&shape).x, shape.geometry.base_elevation);
+        let outside = shape.exterior_face().start.y < shape.interior_face().start.y;
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Elevation(source, m)));
+        let at = |up: f64| paramaxis_core::Point2::new(x, base + up);
+        send(&mut ui, elevation::Message::Drawing(at(1000.0), 50.0));
+        let Some(Tool::Structure(tool)) = &ui.0.tool else {
+            panic!()
+        };
+        assert!(tool.preview().is_some());
+        send(&mut ui, elevation::Message::Drew(at(1000.0), 50.0));
+        let volume = |ui: &Ui| ui.0.model.walls()[&wall].volume();
+        assert!(volume(&ui) < shape.volume(), "{}", ui.0.status());
+
+        let _ = ui.0.update(menu);
+        ui.choose("Wall Sweep: Skirting 20 x 150");
+        // Near enough to the foot to go right down to it.
+        send(&mut ui, elevation::Message::Drew(at(30.0), 50.0));
+        let made = ui.0.model.components().values();
+        let mut made = made.filter(|c| c.category == Category::WallSweeps);
+        let sweep = made.next().unwrap();
+        assert_eq!(sweep.extent().0, base);
+        assert_eq!(ui.0.doc.trimmed_wall(sweep.id), Some((wall, !outside)));
+        // Beside the walls there is nothing to put one on.
+        let off = paramaxis_core::Point2::new(x + 1e6, base + 1000.0);
+        send(&mut ui, elevation::Message::Drew(off, 50.0));
+        assert_eq!(ui.0.status(), "Click a wall.");
     }
 
     #[test]

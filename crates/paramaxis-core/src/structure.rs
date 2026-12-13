@@ -13,6 +13,7 @@ use crate::model::{Record, Shape};
 use crate::slab::{edges, signed_area};
 use crate::stair::{Frame, prism};
 use crate::transaction::{Transaction, check_line, check_points, check_straight};
+use crate::trim::Trim;
 use crate::{
     BuiltIn, Category, Color, ComponentShape, Document, ElementId, Enclosure, Error, Line2, Loop,
     Point2, Prism, Result, Texture, TopConstraint, Transform, Value,
@@ -213,7 +214,7 @@ impl Stuff {
         }
     }
 
-    fn color(self) -> Color {
+    pub(crate) fn color(self) -> Color {
         let (r, g, b) = match self {
             Self::Steel => (122, 134, 150),
             Self::Concrete => (190, 188, 180),
@@ -321,7 +322,10 @@ impl StructuralType {
             Self::Rebar { .. } => &[Diameter, TypeMark, TypeComments],
             Self::Connection { .. } => &[Thickness, Diameter, TypeMark, TypeComments],
             Self::Edge { profile, .. } => match profile {
-                EdgeProfile::Board { .. } | EdgeProfile::Under { .. } => {
+                EdgeProfile::Groove { .. } => &[Width, Height, TypeMark, TypeComments],
+                EdgeProfile::Board { .. }
+                | EdgeProfile::Under { .. }
+                | EdgeProfile::Cornice { .. } => {
                     &[Width, Height, StructuralMaterial, TypeMark, TypeComments]
                 }
                 EdgeProfile::Box { .. } => &[
@@ -357,13 +361,17 @@ impl StructuralType {
                     EdgeProfile::Board { width, .. }
                     | EdgeProfile::Box { width, .. }
                     | EdgeProfile::HalfRound { width, .. }
-                    | EdgeProfile::Under { width, .. },
+                    | EdgeProfile::Under { width, .. }
+                    | EdgeProfile::Cornice { width, .. }
+                    | EdgeProfile::Groove { width, .. },
                 ) => Some(width),
                 (
                     BuiltIn::Height,
                     EdgeProfile::Board { height, .. }
                     | EdgeProfile::Box { height, .. }
-                    | EdgeProfile::Under { height, .. },
+                    | EdgeProfile::Under { height, .. }
+                    | EdgeProfile::Cornice { height, .. }
+                    | EdgeProfile::Groove { height, .. },
                 ) => Some(height),
                 (
                     BuiltIn::Thickness,
@@ -547,6 +555,7 @@ pub(crate) enum Structural {
     Rebar(Rebar),
     Connection(Connection),
     Edging(Edging),
+    Trim(Trim),
 }
 
 impl Structural {
@@ -557,6 +566,7 @@ impl Structural {
             Self::Rebar(rebar) => Some(rebar.host),
             Self::Connection(connection) => Some(connection.member),
             Self::Edging(edging) => Some(edging.host),
+            Self::Trim(trim) => Some(trim.wall),
             _ => None,
         }
     }
@@ -567,6 +577,7 @@ impl Structural {
             Self::Rebar(rebar) => rebar.host = to,
             Self::Connection(connection) => connection.member = to,
             Self::Edging(edging) => edging.host = to,
+            Self::Trim(trim) => trim.wall = to,
             _ => {}
         }
     }
@@ -580,6 +591,9 @@ impl Structural {
             Self::Pad(_) | Self::Strip { .. } => Category::Foundations,
             Self::Rebar(_) => Category::Rebar,
             Self::Connection(_) => Category::Connections,
+            Self::Trim(_) => {
+                return matches!(category, Category::WallSweeps | Category::WallReveals);
+            }
             Self::Edging(_) => {
                 let all = [Category::Fascias, Category::Gutters, Category::SlabEdges];
                 return all.contains(&category);
@@ -611,6 +625,7 @@ impl Structural {
             Self::System(s) => Some(&mut s.offset),
             Self::Truss(t) => Some(&mut t.offset),
             Self::Pad(p) => Some(&mut p.offset),
+            Self::Trim(t) => Some(&mut t.up),
             _ => None,
         }
     }
@@ -663,6 +678,18 @@ impl Structural {
     pub(crate) fn built_ins(&self) -> &'static [BuiltIn] {
         use BuiltIn::*;
         match self {
+            Self::Trim(_) => &[
+                BaseOffset,
+                WallOffset,
+                OnInterior,
+                Length,
+                Volume,
+                Weight,
+                Mark,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
             Self::Edging(_) => &[
                 UpOffset,
                 EdgeOffset,
@@ -1045,6 +1072,9 @@ impl Document {
     /// What a structural element is made of.
     pub(crate) fn structural_shape(&self, id: ElementId) -> Option<ComponentShape> {
         let structural = self.structural(id).ok()?;
+        if let Structural::Trim(_) = structural {
+            return self.trim_shape(id, &|wall| self.wall_shape(wall).ok());
+        }
         let kind = self.structural_type(self.type_of(id).ok()?)?;
         let mut symbol = vec![];
         let mut prisms: Vec<Prism> = match (structural, kind) {
@@ -1519,6 +1549,10 @@ impl Document {
                 let length: f64 = bars.iter().map(bar_length).sum();
                 (length * diameter * diameter * TAU / 8.0, length, bars.len())
             }
+            (Structural::Trim(_), _) => {
+                let (volume, long) = self.trim_size(id)?;
+                (volume, long, 1)
+            }
             (Structural::Edging(edging), _) => (solid(&built()?), self.edging_length(edging)?, 1),
             _ => (solid(&built()?), 0.0, 1),
         })
@@ -1543,6 +1577,8 @@ impl Document {
             (B::Spacing, Structural::System(system)) => length(system.spacing),
             (B::Spacing, Structural::Rebar(rebar)) => length(rebar.spacing),
             (B::Cover, Structural::Rebar(rebar)) => length(rebar.cover),
+            (B::WallOffset, Structural::Trim(trim)) => length(trim.out),
+            (B::OnInterior, Structural::Trim(trim)) => Value::YesNo(trim.interior),
             (B::UpOffset, Structural::Edging(edging)) => length(edging.up),
             (B::EdgeOffset, Structural::Edging(edging)) => length(edging.out),
             (B::Volume, _) => Value::Volume(self.quantities(id)?.0),
@@ -1621,6 +1657,7 @@ impl Document {
                 };
                 fits && self.structural_shape(id).is_some()
             }
+            Structural::Trim(trim) => [trim.up, trim.out].iter().all(|v| v.abs() <= 100_000.0),
             Structural::Edging(edging) => {
                 [edging.up, edging.out].iter().all(|v| v.abs() <= 10_000.0)
                     && self.structural_shape(id).is_some()
@@ -1904,6 +1941,13 @@ impl Transaction<'_> {
             (B::Spacing, Structural::System(system)) => Some(&mut system.spacing),
             (B::Spacing, Structural::Rebar(rebar)) => Some(&mut rebar.spacing),
             (B::Cover, Structural::Rebar(rebar)) => Some(&mut rebar.cover),
+            (B::WallOffset, Structural::Trim(trim)) => Some(&mut trim.out),
+            (B::OnInterior, Structural::Trim(trim)) => {
+                if let Value::YesNo(on) = value {
+                    trim.interior = *on;
+                }
+                None
+            }
             (B::UpOffset, Structural::Edging(edging)) => Some(&mut edging.up),
             (B::EdgeOffset, Structural::Edging(edging)) => Some(&mut edging.out),
             // The rest are shared with other kinds of element.
@@ -2132,6 +2176,78 @@ pub(crate) fn usual_types() -> Vec<UsualFamily> {
                 ("End plate", plate(ConnectionKind::EndPlate, 10.0, 20.0)),
                 ("Fin plate", plate(ConnectionKind::FinPlate, 10.0, 20.0)),
                 ("Base plate", plate(ConnectionKind::BasePlate, 20.0, 24.0)),
+            ],
+        ),
+        (
+            Category::WallSweeps,
+            "Wall Sweep",
+            vec![
+                (
+                    "Skirting 20 x 150",
+                    edge(
+                        Stuff::Timber,
+                        EdgeProfile::Board {
+                            width: 20.0,
+                            height: 150.0,
+                        },
+                    ),
+                ),
+                (
+                    "Dado Rail 25 x 60",
+                    edge(
+                        Stuff::Timber,
+                        EdgeProfile::Board {
+                            width: 25.0,
+                            height: 60.0,
+                        },
+                    ),
+                ),
+                (
+                    "Cornice 120 x 120",
+                    edge(
+                        Stuff::Timber,
+                        EdgeProfile::Cornice {
+                            width: 120.0,
+                            height: 120.0,
+                        },
+                    ),
+                ),
+                (
+                    "String Course 75 x 225",
+                    edge(
+                        Stuff::Concrete,
+                        EdgeProfile::Board {
+                            width: 75.0,
+                            height: 225.0,
+                        },
+                    ),
+                ),
+            ],
+        ),
+        (
+            Category::WallReveals,
+            "Reveal",
+            vec![
+                (
+                    "Groove 20 x 20",
+                    edge(
+                        Stuff::Concrete,
+                        EdgeProfile::Groove {
+                            width: 20.0,
+                            height: 20.0,
+                        },
+                    ),
+                ),
+                (
+                    "Recess 40 x 150",
+                    edge(
+                        Stuff::Concrete,
+                        EdgeProfile::Groove {
+                            width: 40.0,
+                            height: 150.0,
+                        },
+                    ),
+                ),
             ],
         ),
         (

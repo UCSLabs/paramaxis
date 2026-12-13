@@ -71,6 +71,8 @@ icons! {
     OPENING = "f M3 8h6v8H3zM15 8h6v8h-6z|h M9 8h6M9 16h6";
     FLOOR = "f M12 5l9 5-9 5-9-5z|i M3 10v4l9 5 9-5v-4M12 15v4";
     ROOF = "f M2 13L12 4l10 9z|i M5 13v7h14v-7";
+    SWEEP = "f M4 3h6v18H4z|a M10 9h6v5h-6z";
+    GROOVE = "f M6 3h10v5h-4v6h4v7H6z|a M16 8h-4v6h4";
     FASCIA = "i M3 14L12 5l9 9|f M3 14h18v5H3z";
     GUTTER = "i M3 5l11 7v3|f M11 13h10a5 5 0 0 1-10 0z";
     SLAB_EDGE = "f M3 6h18v5H10v8H3z|i M3 11h7";
@@ -220,6 +222,8 @@ pub fn of(category: Category) -> &'static str {
         C::Stairs => STAIR,
         C::Ramps => RAMP,
         C::Railings => RAILING,
+        C::WallSweeps => SWEEP,
+        C::WallReveals => GROOVE,
         C::Fascias => FASCIA,
         C::Gutters => GUTTER,
         C::SlabEdges => SLAB_EDGE,

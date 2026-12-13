@@ -289,6 +289,23 @@ const OPERATIONS: &[Operation] = &[
         ],
     },
     Operation {
+        name: "create_wall_trim",
+        about: "Runs a sweep (a moulding, such as a skirting or cornice) along one face of \
+                walls, or cuts a reveal (a groove) in it.",
+        required: &[
+            ("ids", Ids, "The walls."),
+            ("type", Id, "Of the category Wall Sweeps or Reveals."),
+        ],
+        optional: &[
+            (
+                "height",
+                Number,
+                "From the foot of the wall to its underside. 0 if left out.",
+            ),
+            ("interior", Flag, "On the interior face, not the exterior."),
+        ],
+    },
+    Operation {
         name: "create_edging",
         about: "Runs a fascia or gutter along edges of roofs, or a slab edge along edges of \
                 floors, which it follows when they change.",
@@ -1183,6 +1200,14 @@ fn run(
                 true => Err("give at, with level, or walls".into()),
                 false => Ok(made),
             }
+        }
+        "create_wall_trim" => {
+            let trim = |c| matches!(c, Category::WallSweeps | Category::WallReveals);
+            let kind = kind_of(t, names, a, trim)?.ok_or(Problem::from("it needs a type"))?;
+            let (up, interior) = (a.number_or("height", 0.0)?, a.flag("interior")?);
+            let walls = a.ids(t, names, "ids")?.into_iter();
+            let made = walls.map(|wall| t.create_wall_trim(kind, wall, interior, up));
+            Ok(made.collect::<Result<_, _>>()?)
         }
         "create_edging" => {
             let edge = |c| {

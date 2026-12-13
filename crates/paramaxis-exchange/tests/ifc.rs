@@ -402,10 +402,12 @@ const COUNTS: &[(&str, usize)] = &[
     ("IFCMATERIALLAYERSET", 3),
     ("IFCMATERIALLAYERSETUSAGE", 5),
     ("IFCOPENINGELEMENT", 9),
+    ("IFCMEMBER", 9),
     ("IFCORGANIZATION", 5),
     ("IFCOWNERHISTORY", 8),
     ("IFCPERSON", 8),
     ("IFCPERSONANDORGANIZATION", 3),
+    ("IFCPIPESEGMENT", 9),
     ("IFCPOLYGONALFACESET", 4),
     ("IFCPOLYLINE", 1),
     ("IFCPRODUCTDEFINITIONSHAPE", 3),
@@ -454,7 +456,11 @@ fn entity(line: &str) -> Option<(u64, &str, Vec<String>)> {
 
 #[test]
 fn what_is_written_fits_the_schema() {
-    let (text, _) = there_and_back(&house());
+    fits_the_schema(&house());
+}
+
+fn fits_the_schema(doc: &Document) {
+    let (text, _) = there_and_back(doc);
     assert!(text.starts_with("ISO-10303-21;\nHEADER;") && text.is_ascii());
     assert!(text.trim_end().ends_with("END-ISO-10303-21;"));
     let lines = text.lines().filter(|l| l.starts_with('#'));
@@ -482,8 +488,37 @@ fn what_is_written_fits_the_schema() {
     }
     assert!(guids.len() > 50);
     // Saved again, everything keeps its identifier.
-    let (again, _) = there_and_back(&house());
+    let (again, _) = there_and_back(doc);
     assert_eq!(text, again);
+}
+
+#[test]
+fn trims_go_out_and_reveals_are_part_of_their_wall() {
+    let mut doc = house();
+    let walls = doc.wall_shapes();
+    let wall = *walls.keys().next().unwrap();
+    doc.transact("Trim", |t| {
+        let of = |t: &Transaction<'_>, c| t.types_in(c)[0];
+        t.create_wall_trim(of(t, Category::WallSweeps), wall, true, 0.0)?;
+        t.create_wall_trim(of(t, Category::WallReveals), wall, false, 500.0)?;
+        let level = t.levels()[1];
+        let outline = vec![rectangle(20_000.0, 0.0, 24_000.0, 3000.0)];
+        let roof = t.create_slab(of(t, Category::Roofs), level, 0.0, outline)?;
+        t.create_edging(of(t, Category::Fascias), roof, &[0, 2].into())?;
+        t.create_edging(of(t, Category::Gutters), roof, &[0].into())
+    })
+    .unwrap();
+    fits_the_schema(&doc);
+    let (text, imported) = there_and_back(&doc);
+    assert!(text.contains(".MOLDING.") && text.contains(".GUTTER."));
+    // The wall comes back as thick as it is.
+    let widths = |walls: &BTreeMap<ElementId, WallShape>| {
+        let all = walls.values().map(|w| w.geometry.width.round() as i64);
+        let mut all: Vec<_> = all.collect();
+        all.sort_unstable();
+        all
+    };
+    assert_eq!(widths(&walls), widths(&imported.doc.wall_shapes()));
 }
 
 /// What another program might write: metres, the older schema, a wall whose
