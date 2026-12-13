@@ -570,6 +570,16 @@ pub fn pick_all(
     found
 }
 
+/// Floors, roofs and the like with `at` anywhere within them, the newest first.
+pub fn faces_at(slabs: &[PlanSlab], at: Point2) -> Vec<ElementId> {
+    let within = |s: &&PlanSlab| {
+        // Inside an odd number of loops is not in a hole.
+        let loops = s.loops.iter().filter(|l| contains(l, vec(at)));
+        loops.count() % 2 == 1
+    };
+    slabs.iter().rev().filter(within).map(|s| s.id).collect()
+}
+
 /// The wall under `at`, or failing that the nearest within `tolerance`.
 pub(crate) fn pick_wall(walls: &[PlanWall], at: Point2, tolerance: f64) -> Option<ElementId> {
     walls_near(walls, at, tolerance).first().copied()

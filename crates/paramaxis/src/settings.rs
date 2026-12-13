@@ -4,6 +4,71 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
+/// What can be selected by clicking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Selecting {
+    /// Linked models, drawings and scans.
+    pub links: bool,
+    pub pinned: bool,
+    /// Floors and the like by clicking anywhere in them, rather than an edge.
+    pub faces: bool,
+    /// Whether dragging moves things that were not selected before.
+    pub drags: bool,
+}
+
+impl Default for Selecting {
+    fn default() -> Self {
+        Self {
+            links: true,
+            pinned: true,
+            faces: false,
+            drags: false,
+        }
+    }
+}
+
+impl Selecting {
+    pub const ALL: [Switch; 4] = [Switch::Links, Switch::Pinned, Switch::Faces, Switch::Drags];
+
+    pub fn of(&mut self, switch: Switch) -> &mut bool {
+        match switch {
+            Switch::Links => &mut self.links,
+            Switch::Pinned => &mut self.pinned,
+            Switch::Faces => &mut self.faces,
+            Switch::Drags => &mut self.drags,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Switch {
+    Links,
+    Pinned,
+    Faces,
+    Drags,
+}
+
+impl Switch {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Links => "Select links",
+            Self::Pinned => "Select pinned elements",
+            Self::Faces => "Select elements by face",
+            Self::Drags => "Drag elements on selection",
+        }
+    }
+
+    /// What it is called in the file of settings.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Links => "links",
+            Self::Pinned => "pinned",
+            Self::Faces => "faces",
+            Self::Drags => "drags",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Settings {
     pub dark: bool,
@@ -13,6 +78,7 @@ pub struct Settings {
     pub hidden: Vec<String>,
     /// Buttons added to the bar along the top: the tab each is on, and its name.
     pub quick: Vec<(String, String)>,
+    pub selecting: Selecting,
 }
 
 impl Settings {
@@ -22,7 +88,14 @@ impl Settings {
         let list = |name: &str| said[name].as_array().cloned().unwrap_or_default();
         let hidden = list("hidden tabs").into_iter();
         let quick = list("quick buttons").into_iter();
+        let mut selecting = Selecting::default();
+        for switch in Selecting::ALL {
+            if let Some(on) = said["selecting"][switch.key()].as_bool() {
+                *selecting.of(switch) = on;
+            }
+        }
         Self {
+            selecting,
             dark: said["dark"].as_bool().unwrap_or_default(),
             folded: said["folded ribbon"].as_bool().unwrap_or_default(),
             hidden: hidden.filter_map(|v| Some(v.as_str()?.into())).collect(),
@@ -33,7 +106,10 @@ impl Settings {
     }
 
     fn write(&self) -> String {
+        let mut selecting = self.selecting;
+        let selecting = Selecting::ALL.map(|s| (s.key().to_string(), json!(*selecting.of(s))));
         json!({
+            "selecting": Value::Object(selecting.into_iter().collect()),
             "dark": self.dark,
             "folded ribbon": self.folded,
             "hidden tabs": self.hidden,
@@ -77,6 +153,11 @@ mod tests {
             folded: true,
             hidden: vec!["Systems".into()],
             quick: vec![("View".into(), "History".into())],
+            selecting: Selecting {
+                pinned: false,
+                drags: true,
+                ..Selecting::default()
+            },
         };
         assert_eq!(Settings::read(&all.write()), all);
         // As written before there was anything else to remember.
@@ -86,6 +167,7 @@ mod tests {
             "nonsense",
             "[]",
             "{\"dark\": 7}",
+            "{\"selecting\": {\"links\": 3}}",
             "{\"quick buttons\": [3, [\"a\"]]}",
         ] {
             assert_eq!(Settings::read(text), Settings::default());

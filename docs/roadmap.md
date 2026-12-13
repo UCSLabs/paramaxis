@@ -115,6 +115,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 104. Regions on elevations and sections sketched again, and several lines of a sketch selected at once (9.7, 10)
 105. Modify button at the left end of every ribbon tab (8)
 106. Phases and phase filters of elevations, sections and 3D views (2.6, 15.48)
+107. Switches for what clicks select, and things dragged on plans (4.2, 8)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -242,8 +243,8 @@ Cloud features are excluded, as in the spec (21).
   views draw no edges at all, so none that were changed. Lines between layers
   in sections, and edges where a section box cuts, cannot be changed. An edge
   of a section's cut face goes back to usual if the section moves.
-- There are no switches for whether clicks select linked or pinned things, pick things by
-  their faces, or drag what they select.
+- Things are dragged on plans only. In 3D, elevations and sections, clicks always select by
+  face.
 - The right-click menu has no zoom to a region, previous zoom, or Find in Project Browser.
 - Calculated columns refer to others by name, so renaming a parameter leaves them blank until
   the formula is put right, and they cannot refer to each other or to totals. Schedules have no blank lines or manual column widths, and cells showing type parameters, levels, choices or yes/no values cannot be edited in the table.

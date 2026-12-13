@@ -1,6 +1,7 @@
 //! Floor plan view: pan, zoom, pick, and draw.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use iced::widget::canvas::{self, Frame, LineDash, LineJoin, Path, Stroke, Text};
 use iced::widget::{shader, stack};
@@ -17,8 +18,8 @@ use paramaxis_core::{
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, HoleTool, LayerShape, LineKind, LineTool, ModifyTool, OpeningTool,
     PlanLine, PlanOpening, PlanSlab, PlanWall, Pointer, Sketch, Snap, SnapKind, WallTool, can_tag,
-    ceilings_on, components_on, layer_shapes_on, layers_on, lines_on, model_lines_on, pick_all,
-    slabs_on, tag_place, walls_on,
+    ceilings_on, components_on, faces_at, layer_shapes_on, layers_on, lines_on, model_lines_on,
+    pick_all, slabs_on, tag_place, walls_on,
 };
 
 use crate::drawing::{
@@ -27,6 +28,7 @@ use crate::drawing::{
 use crate::linework::{Linework, beside, closed, sides};
 use crate::menu::Drag;
 use crate::plan_shadows::{Cast, Over};
+use crate::settings::Selecting;
 use crate::tool::Tool;
 use crate::walk::Trail;
 
@@ -72,6 +74,9 @@ pub enum Message {
     },
     /// A right click on something, and where in the window.
     Menu(Option<ElementId>, Point),
+    /// Something was taken hold of, in a view, and is being dragged.
+    Grabbed(ElementId, Pointer, Transform),
+    Dropped(Pointer),
 }
 
 /// What a pick does to the selection.
@@ -233,6 +238,9 @@ pub struct Plan {
     pub temporary: BTreeSet<ElementId>,
     /// Show what is hidden too, so that it can be shown again.
     pub reveal: bool,
+    /// What clicks do not pick.
+    pub skip: Arc<BTreeSet<ElementId>>,
+    pub selecting: Selecting,
     /// What lines are drawn on, if that is to be seen.
     pub work: Option<crate::work_plane::Shown>,
     /// How many times smaller than life it is when printed.
@@ -285,6 +293,8 @@ impl Plan {
             cast: None,
             temporary: BTreeSet::new(),
             reveal: false,
+            skip: Arc::default(),
+            selecting: Selecting::default(),
             work: None,
             scale: 100,
             view: None,
@@ -704,11 +714,27 @@ impl Plan {
 
     /// What is at a point, allowing for any steps made with Tab.
     pub fn pick(&self, pointer: Pointer) -> Option<ElementId> {
-        let under = self.under(pointer);
+        let under = self.pickable(pointer);
         if under == self.candidates {
             return self.hovered();
         }
         under.first().copied()
+    }
+
+    /// All that a click there could select.
+    fn pickable(&self, pointer: Pointer) -> Vec<ElementId> {
+        let mut found = self.under(pointer);
+        if self.selecting.faces && self.crop.is_none_or(|c| is_in(pointer.at, c)) {
+            let faces = faces_at(&self.slabs, pointer.at);
+            found.extend(
+                faces
+                    .into_iter()
+                    .filter(|id| !found.contains(id))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        found.retain(|id| !self.skip.contains(id));
+        found
     }
 
     fn under(&self, pointer: Pointer) -> Vec<ElementId> {
@@ -1490,12 +1516,25 @@ struct State {
     pan: Option<Drag>,
     /// Where the left button went down, when selecting.
     press: Option<Point>,
+    /// Whether something is being dragged with it.
+    dragging: bool,
     modifiers: keyboard::Modifiers,
 }
 
 impl Canvas<'_> {
     fn transform(&self, size: Size) -> Transform {
         self.plan.transform(size)
+    }
+
+    /// What dragging from a point moves, rather than drawing a box.
+    fn held_at(&self, pointer: Pointer, state: &State) -> Option<ElementId> {
+        if Choice::from(state.modifiers) != Choice::Replace {
+            return None;
+        }
+        let under = self.plan.pickable(pointer);
+        let held = under.iter().find(|id| self.selected.contains(id));
+        let first = under.first().filter(|_| self.plan.selecting.drags);
+        held.or(first).copied()
     }
 
     fn pointer(&self, state: &State, at: Point, size: Size) -> Pointer {
@@ -1543,6 +1582,11 @@ impl canvas::Program<Message> for Canvas<'_> {
                 state.pan = Some(Drag::new(button, cursor.position()?));
                 Some(canvas::Action::capture())
             }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.dragging => {
+                state.dragging = false;
+                let at = cursor.position_from(bounds.position())?;
+                publish(Message::Dropped(self.pointer(state, at, size)))
+            }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
                 if state.press.is_some() =>
             {
@@ -1568,7 +1612,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                     return Some(canvas::Action::capture());
                 };
                 let local = at - (bounds.position() - Point::ORIGIN);
-                let under = self.plan.under(self.pointer(state, local, size));
+                let under = self.plan.pickable(self.pointer(state, local, size));
                 publish(Message::Menu(under.first().copied(), at)).map(canvas::Action::and_capture)
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
@@ -1577,13 +1621,23 @@ impl canvas::Program<Message> for Canvas<'_> {
                     let view = self.transform(size).panned(moved);
                     return publish(Message::ViewChanged(view));
                 }
+                if let Some(start) = state.press
+                    && let Some(at) = inside
+                    && start.distance(at) >= BOX_THRESHOLD
+                    && let Some(id) = self.held_at(self.pointer(state, start, size), state)
+                {
+                    state.press = None;
+                    state.dragging = true;
+                    let from = self.pointer(state, start, size);
+                    return publish(Message::Grabbed(id, from, self.transform(size)));
+                }
                 if state.press.is_some() {
                     return Some(canvas::Action::request_redraw());
                 }
                 if self.tool.is_some() {
                     return publish(Message::Pointer(self.pointer(state, inside?, size)));
                 }
-                let under = inside.map(|at| self.plan.under(self.pointer(state, at, size)));
+                let under = inside.map(|at| self.plan.pickable(self.pointer(state, at, size)));
                 let under = under.unwrap_or_default();
                 (under != self.plan.candidates)
                     .then(|| canvas::Action::publish(Message::Hovered(under)))

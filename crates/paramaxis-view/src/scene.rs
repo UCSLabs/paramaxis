@@ -442,8 +442,19 @@ impl Scene {
     /// The same among what a view shows.
     // ponytail: linear scan; add a BVH if picking or hover gets slow on large models.
     pub fn pick_at(&self, ray: Ray, sight: impl Into<Sight>) -> Option<ElementId> {
+        self.pick_but(ray, sight, &BTreeSet::new())
+    }
+
+    /// The same, looking through some things at what is behind them.
+    pub fn pick_but(
+        &self,
+        ray: Ray,
+        sight: impl Into<Sight>,
+        skip: &BTreeSet<ElementId>,
+    ) -> Option<ElementId> {
         let sight = sight.into().bits();
         self.elements()
+            .filter(|(_, e)| !skip.contains(&e.id))
             .filter(|(_, e)| !e.lines.is_empty() || enters_box(ray, e.low, e.high))
             .filter_map(|(chunk, e)| {
                 let (corners, _) = chunk.triangles[e.triangles.clone()].as_chunks::<3>();

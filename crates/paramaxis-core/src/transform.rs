@@ -166,6 +166,20 @@ impl crate::Document {
         self.instance(id).is_ok_and(|i| i.pinned)
     }
 
+    /// All that is linked or pinned, for views that are not to pick those.
+    pub fn held_back(&self, links: bool, pinned: bool) -> BTreeSet<ElementId> {
+        let is_link = |id| {
+            let category = self.category(id);
+            category.is_ok_and(|c| {
+                use crate::Category::{ImportedDrawings, Links, PointClouds};
+                matches!(c, Links | ImportedDrawings | PointClouds)
+            })
+        };
+        let held = self.instances();
+        let held = held.filter(|(id, i)| pinned && i.pinned || links && is_link(*id));
+        held.map(|(id, _)| id).collect()
+    }
+
     pub(crate) fn check_unpinned<'a>(
         &self,
         ids: impl IntoIterator<Item = &'a ElementId>,

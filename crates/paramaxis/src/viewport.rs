@@ -68,6 +68,8 @@ pub struct View {
     pub locked: bool,
     /// It is looked about in from one place, not from all round.
     pub on_foot: bool,
+    /// What clicks do not pick.
+    pub skip: Arc<BTreeSet<ElementId>>,
 }
 
 impl View {
@@ -116,7 +118,7 @@ impl View {
 
     pub fn under(&self, at: Vec2, aspect: f32) -> Option<ElementId> {
         let ray = self.camera.ray(at, aspect);
-        self.scene.pick_at(ray, self.detail)
+        self.scene.pick_but(ray, self.detail, &self.skip)
     }
 
     pub fn view(&self) -> Element<'_, Message> {

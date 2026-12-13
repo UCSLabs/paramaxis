@@ -94,6 +94,8 @@ struct Datum {
 }
 
 pub struct Elevation {
+    /// What clicks do not pick.
+    pub skip: Arc<BTreeSet<ElementId>>,
     style: VisualStyle,
     /// What draws its lines.
     pens: Arc<Pens>,
@@ -149,6 +151,7 @@ impl Elevation {
         surface: Option<Surface>,
     ) -> Option<Self> {
         let mut elevation = Self {
+            skip: Arc::default(),
             style: VisualStyle::default(),
             pens: Arc::default(),
             detail: DetailLevel::Fine,
@@ -549,7 +552,9 @@ impl Overlay<'_> {
     fn level_under(&self, at: Point, size: Size) -> Option<ElementId> {
         let view = self.elevation.transform(size);
         let gap = |l: &Datum| (view.to_screen(Point2::new(0.0, l.at), size).y - at.y).abs();
-        let levels = self.elevation.levels.iter().map(|l| (gap(l), l.id));
+        let levels = self.elevation.levels.iter();
+        let levels = levels.filter(|l| !self.elevation.skip.contains(&l.id));
+        let levels = levels.map(|l| (gap(l), l.id));
         levels
             .filter(|(gap, _)| *gap <= REACH / 2.0)
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -561,7 +566,8 @@ impl Overlay<'_> {
         let here = view.to_model(at, size);
         let across = here.x;
         let reach = f64::from(REACH) / 2.0 * view.scale();
-        let mut marks = self.elevation.marks.iter().rev();
+        let free = |id: &ElementId| !self.elevation.skip.contains(id);
+        let mut marks = self.elevation.marks.iter().rev().filter(|(id, _)| free(id));
         if let Some((id, _)) = marks.find(|(_, m)| m.is_at(here, 250.0, reach)) {
             return Some(*id);
         }
@@ -570,14 +576,14 @@ impl Overlay<'_> {
             return None;
         }
         let planes = self.elevation.planes.iter();
-        let mut planes = planes.filter(|p| (p.at - across).abs() <= reach / 2.0);
+        let mut planes = planes.filter(|p| (p.at - across).abs() <= reach / 2.0 && free(&p.id));
         if let Some(plane) = planes.next() {
             return Some(plane.id);
         }
         // Cut faces are on the plane itself, so nothing is in front of them.
         let height = view.to_model(at, size).y;
         let faces = self.elevation.faces.iter();
-        let faces = faces.filter(|f| f.contains(across, height));
+        let faces = faces.filter(|f| f.contains(across, height) && free(&f.id));
         faces.map(|f| f.id).next_back().or_else(|| {
             let ndc = Vec2::new(
                 at.x / size.width * 2.0 - 1.0,
@@ -585,7 +591,8 @@ impl Overlay<'_> {
             );
             let flat = self.elevation.flat_view(self.scene, size);
             let ray = flat.ray(ndc, size.width / size.height);
-            self.scene.pick_at(ray, self.elevation.sight())
+            let skip = &self.elevation.skip;
+            self.scene.pick_but(ray, self.elevation.sight(), skip)
         })
     }
 

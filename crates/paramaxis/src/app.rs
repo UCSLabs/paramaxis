@@ -167,6 +167,8 @@ pub enum Message {
 pub enum Kinds {
     Of(Category),
     Components,
+    /// Not types, but what can be selected.
+    Switches,
 }
 
 /// A set of tools on the toolbar.
@@ -570,7 +572,7 @@ pub struct App {
     /// The menu opened on something in the browser, and where.
     node_menu: Option<(Node, Point)>,
     /// The list of types open under a button, and where.
-    type_menu: Option<(Kinds, Point)>,
+    pub type_menu: Option<(Kinds, Point)>,
     /// A view being dragged from the browser on to a sheet.
     dragging: Option<Panel>,
     /// Linked scans that are yet to be read, and where they are.
@@ -603,6 +605,8 @@ pub struct App {
     pub moments: BTreeMap<Moment, BuildingModel>,
     /// Those of the moments that elevations, sections and 3D views show.
     pub moment_scenes: BTreeMap<Moment, Arc<Scene>>,
+    /// Whether the move that is going on is of something dragged.
+    grabbed: bool,
     view_draft: ViewDraft,
     bench: Option<Bench>,
 }
@@ -667,6 +671,7 @@ impl App {
                 pens: Arc::default(),
                 locked: false,
                 on_foot: false,
+                skip: Arc::default(),
                 key: 0,
                 camera: Camera::fit(scene.centre(), scene.radius()),
                 whole: scene.clone(),
@@ -740,6 +745,7 @@ impl App {
             editing_group: None,
             moments: BTreeMap::new(),
             moment_scenes: BTreeMap::new(),
+            grabbed: false,
             view_draft: ViewDraft::default(),
             bench: bench.then(Bench::new),
             files: Files::new(&doc),
@@ -1416,6 +1422,7 @@ impl App {
             }
         }
         self.sync_work_plane();
+        self.hold_back();
     }
 
     fn restore_schedules(&self) -> Task<Message> {
@@ -1656,6 +1663,7 @@ impl App {
     /// The types that a button can start with.
     fn types_for(&self, kinds: Kinds) -> Vec<Item<Message>> {
         let categories = match kinds {
+            Kinds::Switches => return self.switches(),
             Kinds::Of(category) => vec![category],
             Kinds::Components => {
                 let all = self.doc.loaded_families().into_iter().map(|(_, c)| c);
@@ -2090,8 +2098,30 @@ impl App {
                 let mut caught =
                     elements_in(&plan.walls, &plan.slabs, &plan.lines, from, to, crossing);
                 caught.extend(plan.marks_in(&self.doc, from, to));
+                caught.retain(|id| !plan.skip.contains(id));
                 self.notice = None;
                 self.choose(caught, choice);
+            }
+            plan::Message::Grabbed(held, pointer, view) => {
+                self.notice = None;
+                plan.set_view(Some(view));
+                if !self.view.selected.contains(&held) {
+                    self.choose(vec![held], Choice::Replace);
+                }
+                self.apply_drafts();
+                // A move as by the tool for it, from where it was taken hold of.
+                let mut tool = ModifyTool::new(Op::Move);
+                tool.settings.copy = false;
+                self.tool = Some(Tool::Modify(tool));
+                self.grabbed = true;
+                self.click_grabbed(id, pointer);
+            }
+            plan::Message::Dropped(pointer) => {
+                // It may have been given up on the way.
+                if std::mem::take(&mut self.grabbed) {
+                    self.click_grabbed(id, pointer);
+                    self.tool = None;
+                }
             }
             plan::Message::Menu(under, at) => {
                 self.open_menu(Panel::Plan(id), under, at);
@@ -2135,6 +2165,19 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    /// Where something dragged starts from, and then where it is put down.
+    fn click_grabbed(&mut self, view: ElementId, pointer: Pointer) {
+        let (Some(Tool::Modify(tool)), Some(plan)) = (&mut self.tool, self.plans.get(&view)) else {
+            return;
+        };
+        let done = tool.click(&mut self.doc, &plan.walls, &self.view.selected, pointer);
+        match done {
+            Ok(Outcome::Changed { .. }) => self.model_changed(),
+            Ok(_) => {}
+            Err(error) => self.notice = Some(format!("Not moved: {error}")),
+        }
     }
 
     fn joined(&mut self, done: Result<()>) {
@@ -2686,6 +2729,7 @@ impl App {
                 self.picking_plane = false;
                 self.texts.clear();
             }
+            Command::Cancel if std::mem::take(&mut self.grabbed) => self.tool = None,
             Command::Cancel if self.picking_plane => self.picking_plane = false,
             Command::Cancel => {
                 let choosing = self.choosing;
@@ -4668,7 +4712,8 @@ impl App {
         let message = Message::Run(Command::Select);
         let modify = ribbon::Button::new(icons::SELECT, "Modify", Some(message))
             .keys(Command::Select.shortcut())
-            .active(self.is_selecting());
+            .active(self.is_selecting())
+            .choices(Message::Kinds(Some(Kinds::Switches)));
         let mut panels = vec![ribbon::Panel::new("Select", vec![modify], vec![])];
         panels.extend(self.own_panels(tab));
         panels
@@ -5777,6 +5822,8 @@ impl App {
             )
             .push(divide())
             .push(text(format!("{} walls", self.model.walls().len())).size(11))
+            .push(divide())
+            .push(self.switch_buttons(&theme))
             .push(divide())
             .push(chosen)
             .push(ribbon::icon(
@@ -11202,6 +11249,59 @@ mod tests {
         );
         assert!(ui.0.moment_scenes.is_empty());
         assert_eq!(chunks(&ui), finished);
+    }
+
+    #[test]
+    fn switches_say_what_clicks_select() {
+        use crate::settings::Switch;
+        let (mut ui, [a, b]) = room();
+        let switch = |ui: &mut Ui, s| drop(ui.0.update(Message::Preference(Preference::Switch(s))));
+        let middle = Point::new((a.x + b.x) / 2.0, a.y);
+        ui.click(middle);
+        let wall = *ui.0.view.selected.first().unwrap();
+        ui.0.run(Command::Pin(true));
+        // A pinned one is not picked, boxed or grabbed while they are left out.
+        let _ = ui.0.update(Message::Kinds(Some(Kinds::Switches)));
+        ui.choose("Select pinned elements");
+        assert!(ui.0.type_menu.is_none());
+        ui.named(key::Named::Escape);
+        ui.click(middle);
+        assert_eq!(ui.selected(), 0);
+        let none = keyboard::Modifiers::empty();
+        let out = |p: Point, by| Point::new(p.x + by, p.y + by);
+        ui.drag(out(a, -20.0), out(b, 20.0), none);
+        assert_eq!(ui.selected(), 3);
+        assert!(!ui.0.view.selected.contains(&wall));
+        switch(&mut ui, Switch::Pinned);
+        ui.click(middle);
+        assert_eq!(ui.selected(), 1);
+        ui.0.run(Command::Pin(false));
+
+        // Dragging what is selected moves it, in one step that can be undone.
+        let at = |ui: &Ui| ui.0.model.walls()[&wall].geometry.location_line.start;
+        let (before, steps) = (at(&ui), ui.0.doc.undo_names().count());
+        let to = Point::new(middle.x, middle.y - 60.0);
+        ui.drag(middle, to, none);
+        assert!(
+            at(&ui).y > before.y + 100.0,
+            "{:?} {}",
+            at(&ui),
+            ui.0.status()
+        );
+        assert!(ui.0.tool.is_none() && ui.selected() == 1);
+        assert_eq!(ui.0.doc.undo_names().count(), steps + 1);
+        let _ = ui.0.update(Message::History(history::Message::Undo(1)));
+        assert_eq!(at(&ui), before);
+
+        // What is not selected is boxed instead, unless dragging is to pick it.
+        ui.named(key::Named::Escape);
+        ui.drag(middle, to, none);
+        assert_eq!(at(&ui), before);
+        ui.named(key::Named::Escape);
+        switch(&mut ui, Switch::Drags);
+        ui.drag(middle, to, none);
+        assert!(at(&ui).y > before.y + 100.0);
+        assert_eq!(ui.selected(), 1);
     }
 
     #[test]

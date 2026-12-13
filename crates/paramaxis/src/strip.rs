@@ -1,6 +1,9 @@
 //! The tabs of the ribbon, and what happens when there is no room for it all:
 //! what is folded away, and what opens over the rest.
 
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
 use iced::widget::{
     button, column, container, mouse_area, opaque, pin, responsive, row, space, stack, text,
 };
@@ -8,7 +11,7 @@ use iced::{Element, Fill, Point, Theme};
 
 use crate::app::{App, Message, Tab};
 use crate::menu::{self, Item};
-use crate::settings::Settings;
+use crate::settings::{Selecting, Settings, Switch};
 use crate::{icons, ribbon};
 
 /// Down to the bottom of the tabs.
@@ -38,6 +41,7 @@ pub enum Preference {
     ShowTab(Tab, bool),
     AddQuick(String),
     RemoveQuick(usize),
+    Switch(Switch),
 }
 
 impl Settings {
@@ -148,8 +152,63 @@ impl App {
                     preferences.quick.remove(i);
                 }
             }
+            Preference::Switch(switch) => {
+                let on = preferences.selecting.of(switch);
+                *on = !*on;
+                self.type_menu = None;
+                self.hold_back();
+            }
         }
         self.preferences.save();
+    }
+
+    /// Has every view pick only what can be selected.
+    pub fn hold_back(&mut self) {
+        let now = self.preferences.selecting;
+        let skip = match now.links && now.pinned {
+            true => BTreeSet::new(),
+            false => self.doc.held_back(!now.links, !now.pinned),
+        };
+        let skip = Arc::new(skip);
+        for plan in self.plans.values_mut() {
+            plan.selecting = now;
+            plan.skip = skip.clone();
+        }
+        for elevation in self.elevations.values_mut() {
+            elevation.skip = skip.clone();
+        }
+        self.view.skip = skip.clone();
+        for waiting in self.waiting.values_mut() {
+            waiting.view.skip = skip.clone();
+        }
+    }
+
+    /// What can be selected, as a list to turn on and off.
+    pub fn switches(&self) -> Vec<Item<Message>> {
+        let mut now = self.preferences.selecting;
+        let items = Selecting::ALL.map(|switch| Item::Action {
+            label: switch.name().into(),
+            shortcut: if *now.of(switch) { "✓" } else { "" }.into(),
+            message: Some(Message::Preference(Preference::Switch(switch))),
+        });
+        items.into()
+    }
+
+    /// The same as pictures, for along the bottom.
+    pub fn switch_buttons(&self, theme: &Theme) -> Element<'_, Message> {
+        let mut now = self.preferences.selecting;
+        let shown = Selecting::ALL.map(|switch| {
+            let art = match switch {
+                Switch::Links => icons::IMPORT,
+                Switch::Pinned => icons::PIN,
+                Switch::Faces => icons::FLOOR,
+                Switch::Drags => icons::MOVE,
+            };
+            let message = Message::Preference(Preference::Switch(switch));
+            let button = ribbon::Button::new(art, switch.name(), Some(message));
+            ribbon::icon(theme, button.active(*now.of(switch)), false)
+        });
+        row(shown).spacing(1).into()
     }
 
     /// The buttons that were added along the top, where they can be found now.
