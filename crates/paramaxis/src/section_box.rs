@@ -105,11 +105,6 @@ impl App {
         }
     }
 
-    /// Whether the open 3D view is cut down now.
-    pub fn is_boxed(&self) -> bool {
-        self.doc.upright(self.shown_3d()).cut_to().is_some()
-    }
-
     /// Whether there are walls or anything else to put a box round.
     pub fn can_box(&self) -> bool {
         let selected = self.view.selected.iter();

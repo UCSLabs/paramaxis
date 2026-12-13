@@ -229,8 +229,6 @@ struct Tree<'a> {
     theme: &'a Theme,
     /// What is searched for, without space round it.
     search: &'a str,
-    /// The 3D view that is open.
-    model: Panel,
 }
 
 impl<'a> Tree<'a> {
@@ -258,9 +256,6 @@ impl<'a> Tree<'a> {
             return Some(row![picture, input].spacing(6).align_y(Center).into());
         }
         let open = match node {
-            Node::View(panel @ (Panel::View | Panel::Saved(_))) => {
-                panel == self.model && self.dock.is_visible(Panel::View)
-            }
             Node::View(panel) => self.dock.is_visible(panel),
             _ => false,
         };
@@ -484,7 +479,6 @@ pub fn view<'a>(
     dock: &'a Dock,
     state: &'a State,
     theme: &'a Theme,
-    model: Panel,
 ) -> Element<'a, Message> {
     let tree = Tree {
         doc,
@@ -492,7 +486,6 @@ pub fn view<'a>(
         state,
         theme,
         search: state.search.trim(),
-        model,
     };
     let searching = !tree.search.is_empty();
     let all_views = doc.views();

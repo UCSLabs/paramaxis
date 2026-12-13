@@ -55,6 +55,7 @@ use crate::tool::{self, Done, RoomTool, TagTool, Tool};
 use crate::tool_options::{self, Texts};
 use crate::viewing::{self, Temporary};
 use crate::viewport::{self, View};
+use crate::views_3d::{Waiting, view_of};
 use crate::visibility::{self, Visibility};
 use crate::{browser, exchange, help, history, icons, library, ribbon, sample, walk};
 
@@ -64,6 +65,8 @@ pub enum Message {
     File(files::Message),
     Browser(browser::Message),
     View(viewport::Message),
+    /// Something done in one of the 3D views, which is then the one worked in.
+    In3d(Option<ElementId>, Box<Message>),
     Plan(ElementId, plan::Message),
     Elevation(Source, elevation::Message),
     ToolOptions(tool_options::Message),
@@ -306,6 +309,14 @@ pub enum Command {
     Shadows,
     /// Draws where the sun goes in the 3D view, or stops.
     SunPath,
+    /// Gives the view last worked in a pane of its own, beside the others.
+    Beside,
+    /// Every view in a pane of its own.
+    Tile,
+    /// Every view as a tab in one pane.
+    TabViews,
+    /// Closes views that are behind others.
+    CloseBehind,
     /// Keeps the 3D view looking the way it does, or lets it turn.
     Lock(crate::sun::Lock),
     /// Shows what the active plan hides, or stops.
@@ -394,7 +405,8 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 62] = [
+const SHORTCUTS: [(&str, Command); 63] = [
+    ("WT", Command::Tile),
     ("BX", Command::SectionBox(Boxed::Selection)),
     ("DT", Command::Services(RunKind::Duct)),
     ("PI", Command::Services(RunKind::Pipe)),
@@ -471,8 +483,10 @@ pub struct App {
     pub view: View,
     /// What some views leave out until they are reset. It is not saved.
     pub temporary: Vec<(Panel, BTreeSet<ElementId>)>,
-    /// The 3D view that is open, if not the usual one.
+    /// The 3D view being worked in, if not the usual one.
     pub saved_view: Option<ElementId>,
+    /// The other 3D views that are open.
+    pub waiting: BTreeMap<Option<ElementId>, Waiting>,
     /// Where the other 3D views were looked at from before they were left.
     pub looked_from: HashMap<Option<ElementId>, paramaxis_core::Orientation>,
     /// How far the walkthrough that is open has got.
@@ -631,6 +645,7 @@ impl App {
             partial: BTreeMap::new(),
             temporary: vec![],
             saved_view: None,
+            waiting: BTreeMap::new(),
             walking: Default::default(),
             looked_from: HashMap::new(),
             last_view: None,
@@ -804,6 +819,13 @@ impl App {
     }
 
     fn respond(&mut self, message: Message) -> Task<Message> {
+        let message = match message {
+            Message::In3d(id, message) => {
+                self.turn_to(id);
+                *message
+            }
+            message => message,
+        };
         let wanted = matches!(
             message,
             Message::Filter(menu::FilterMessage::Help)
@@ -869,6 +891,7 @@ impl App {
         let before = self.view.selected.is_empty();
         let task = self.handle(message);
         self.follow_selection(before);
+        self.share_selection();
         task
     }
 
@@ -895,7 +918,14 @@ impl App {
                 if matches!(message, dock::Message::Released) && self.dragging.take().is_some() {
                     self.notice = None;
                 }
+                let pressed = match message {
+                    dock::Message::Pressed(_, panel) => view_of(panel),
+                    _ => None,
+                };
                 if self.dock.update(message) {
+                    if let Some(id) = pressed {
+                        self.show_3d(id);
+                    }
                     self.sync_views();
                     return self.restore_schedules();
                 }
@@ -970,7 +1000,12 @@ impl App {
             Message::SelectType(kind) => {
                 self.set_selection(self.doc.instances_of(kind).into_iter().collect());
             }
+            // Taken apart before it gets here.
+            Message::In3d(_, message) => return self.handle(*message),
             Message::InView(panel, command) => {
+                if let Some(id) = view_of(panel) {
+                    self.turn_to(id);
+                }
                 if let Panel::Plan(view) = panel {
                     self.active = Some(view);
                 }
@@ -1044,11 +1079,7 @@ impl App {
                 self.apply_drafts();
                 match panel {
                     Panel::View | Panel::Saved(_) => {
-                        let named = match panel {
-                            Panel::Saved(id) => Some(id),
-                            _ => None,
-                        };
-                        self.show_3d(named);
+                        self.show_3d(view_of(panel).flatten());
                         self.sync_views();
                         return Task::none();
                     }
@@ -1067,7 +1098,7 @@ impl App {
             Message::Browser(message) => drop(self.browser.look(&message)),
             Message::View(viewport::Message::Menu { at, aspect, window }) => {
                 let under = self.view.under(at, aspect);
-                self.open_menu(Panel::View, under, window);
+                self.open_menu(self.panel_3d(), under, window);
             }
             Message::CloseMenu => self.menu = None,
             Message::Filter(message) => self.update_filter(message),
@@ -1104,7 +1135,7 @@ impl App {
                 }
             }
             Message::View(message) => {
-                self.last_view = Some(Panel::View);
+                self.last_view = Some(self.panel_3d());
                 if self.view.locked && matches!(message, viewport::Message::Orbit(_)) {
                     self.notice = Some(
                         "The 3D view is locked. Unlock it, under the view, to turn it.".into(),
@@ -1333,6 +1364,7 @@ impl App {
             }
         }
         self.cast_shadows();
+        self.sync_3d();
         let open = self.dock.open_elevations();
         self.elevations.retain(|source, _| open.contains(source));
         let surface = self.work_plane.and_then(|p| self.doc.surface(&p).ok());
@@ -2615,6 +2647,33 @@ impl App {
             }
             Command::Shadows => self.toggle_shadows(),
             Command::SunPath => self.toggle_sun_path(),
+            Command::Tile => {
+                self.dock.tile();
+                self.sync_views();
+            }
+            Command::TabViews => {
+                if let Some(front) = self.active_view() {
+                    self.dock.tab(front);
+                    self.sync_views();
+                }
+            }
+            Command::CloseBehind => {
+                let count = self.dock.close_behind();
+                self.sync_views();
+                self.notice = Some(match count {
+                    0 => "No views are behind others.".into(),
+                    1 => "Closed 1 view. It is still in the Project Browser.".into(),
+                    n => format!("Closed {n} views. They are still in the Project Browser."),
+                });
+            }
+            Command::Beside => {
+                let split = self.active_view().is_some_and(|v| self.dock.split_off(v));
+                if split {
+                    self.sync_views();
+                } else {
+                    self.notice = Some("That view has no others in front of or behind it.".into());
+                }
+            }
             Command::Lock(lock) => self.lock_view(lock),
             Command::SectionBox(what) => {
                 self.show_3d(self.saved_view);
@@ -2718,14 +2777,8 @@ impl App {
         match node {
             Node::View(panel) => {
                 let mut items = vec![item("Open", Some(Message::Browser(B::Open(panel))))];
-                // 3D views take turns in one tab.
-                let tab = match panel == self.view_in(Panel::View) {
-                    true => Panel::View,
-                    false => panel,
-                };
-                let elsewhere = panel == Panel::View && tab == panel && self.saved_view.is_some();
-                if self.dock.is_open(tab) && !elsewhere {
-                    let close = Message::Dock(dock::Message::Closed(tab));
+                if self.dock.is_open(panel) {
+                    let close = Message::Dock(dock::Message::Closed(panel));
                     items.push(item("Close", Some(close)));
                 }
                 match panel {
@@ -2855,7 +2908,7 @@ impl App {
                 let isolate = Command::Temporary(Temporary::Isolate);
                 items.push(action("Isolate for now", isolate, any));
                 let reset = Command::Temporary(Temporary::Reset);
-                if menu.panel == Panel::View {
+                if view_of(menu.panel).is_some() {
                     let round = Command::SectionBox(Boxed::Selection);
                     items.push(action("Section box round this", round, self.can_box()));
                     let all = Command::SectionBox(Boxed::All);
@@ -3917,7 +3970,7 @@ impl App {
             self.scene = Arc::new(self.scene.updated(&self.model, &touched));
         }
         self.refresh_partial();
-        if self.auto_fit {
+        if self.fits_itself() {
             self.fit_scene();
         }
         self.dock.close_missing(&self.doc);
@@ -4402,16 +4455,7 @@ impl App {
 
     /// Works out again what every view that leaves something out shows.
     pub fn refresh_partial(&mut self) {
-        self.check_3d();
-        let upright = self.doc.upright(self.shown_3d());
-        self.view.style = upright.visual_style();
-        self.view.detail = upright.detail_level();
-        let scene = match self.without(Panel::View) {
-            Some((_, scene)) => scene,
-            None => self.scene.clone(),
-        };
-        self.view.show(scene, upright.cut_to());
-        self.sync_sun();
+        self.refresh_3d();
         self.partial.clear();
         for source in self.dock.open_elevations() {
             self.hide_on(source);
@@ -4430,7 +4474,7 @@ impl App {
             self.scene = Arc::new(Scene::new(&self.model));
             self.refresh_partial();
         }
-        self.fit_view();
+        self.fit_again();
     }
 
     fn status(&self) -> String {
@@ -4940,8 +4984,14 @@ impl App {
                     ),
                     P::new(
                         "Windows",
-                        vec![palette(i::MODEL, "3D", Panel::View)],
                         vec![
+                            palette(i::MODEL, "3D", Panel::View),
+                            run(i::BESIDE, "Side by side", Command::Beside),
+                        ],
+                        vec![
+                            run(i::TILES, "Tile views", Command::Tile),
+                            run(i::TABS, "Tab views", Command::TabViews),
+                            run(i::CLOSE_BEHIND, "Close hidden views", Command::CloseBehind),
                             palette(i::PALETTE, "Properties", Panel::Properties),
                             palette(i::SCHEDULE, "Project Browser", Panel::Browser),
                             palette(i::HISTORY, "History", Panel::History),
@@ -5617,7 +5667,7 @@ impl App {
         let grid = pane_grid(&self.dock.panes, |pane, tabs, _| {
             let labels = tabs.panels.iter().map(|&panel| {
                 let active = panel == tabs.active();
-                let title = self.view_in(panel).title(&self.doc);
+                let title = panel.title(&self.doc);
                 let label = container(text(title).size(12)).padding([4, 8]);
                 let close = button(text("×").size(13))
                     .padding([2, 6])
@@ -5737,7 +5787,8 @@ impl App {
                 bar =
                     bar.push(color.then(|| text("Rooms coloured").size(11).style(text::secondary)));
             }
-            Panel::Elevation(_) | Panel::View => {
+            Panel::Elevation(_) | Panel::View | Panel::Saved(_) => {
+                let solid = view_of(panel);
                 let shown = Message::Run(Command::Review(review::Page::Shown));
                 let upright = self.doc.upright(self.side_of(panel)?);
                 bar = bar
@@ -5751,9 +5802,14 @@ impl App {
                     run(Command::Shadows),
                     upright.shadows,
                 ));
-                if panel == Panel::View {
+                if solid.is_some() {
                     let cut = run(Command::SectionBox(Boxed::Toggle));
-                    bar = bar.push(press(i::SECTION_BOX, "Section box", cut, self.is_boxed()));
+                    bar = bar.push(press(
+                        i::SECTION_BOX,
+                        "Section box",
+                        cut,
+                        upright.cut_to().is_some(),
+                    ));
                     let path = run(Command::SunPath);
                     bar = bar.push(press(i::SUN_PATH, "Sun path", path, upright.sun_path));
                 }
@@ -5764,9 +5820,9 @@ impl App {
                     bar = bar.push(press(i::REVEAL, "Show hidden elements again", again, true));
                 }
                 bar = bar.push(viewing::temporary(panel, self.is_temporary(panel)));
-                if panel == Panel::View {
-                    bar = bar.push(crate::sun::locks(&upright));
-                    let fit = Message::FitModel;
+                if let Some(id) = solid {
+                    bar = bar.push(crate::sun::locks(panel, &upright));
+                    let fit = Message::In3d(id, Box::new(Message::FitModel));
                     bar = bar.push(press(i::FIT, "Zoom to fit", fit, false));
                 }
             }
@@ -5790,7 +5846,7 @@ impl App {
         }
         match self.view_bar(panel) {
             Some(bar) => {
-                let walk = (panel == Panel::View).then(|| self.walk_bar()).flatten();
+                let walk = self.walk_bar(panel);
                 column![container(inside).height(Fill)]
                     .push(walk)
                     .push(bar)
@@ -5803,7 +5859,15 @@ impl App {
     fn contents(&self, panel: Panel) -> Element<'_, Message> {
         let selected = &*self.view.selected;
         match panel {
-            Panel::View | Panel::Saved(_) => self.view.view().map(Message::View),
+            Panel::View | Panel::Saved(_) => {
+                let id = view_of(panel).flatten();
+                match self.open_3d(id) {
+                    Some((view, _)) => view
+                        .view()
+                        .map(move |m| Message::In3d(id, Box::new(Message::View(m)))),
+                    None => space().into(),
+                }
+            }
             Panel::Plan(level) => match self.plans.get(&level) {
                 Some(plan) => plan
                     .view(
@@ -5848,14 +5912,7 @@ impl App {
             },
             Panel::Browser => {
                 let theme = crate::theme::of(self.dark);
-                browser::view(
-                    &self.doc,
-                    &self.dock,
-                    &self.browser,
-                    theme,
-                    self.view_in(Panel::View),
-                )
-                .map(Message::Browser)
+                browser::view(&self.doc, &self.dock, &self.browser, theme).map(Message::Browser)
             }
             Panel::Properties => match &self.tool {
                 Some(Tool::Wall(tool)) => {
@@ -6014,34 +6071,55 @@ fn tab_style(theme: &Theme, active: bool) -> container::Style {
     }
 }
 
-/// Whether the left button is down, kept for the same reason as [`POINTER`].
-static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-fn is_held() -> bool {
-    HELD.load(std::sync::atomic::Ordering::Relaxed)
+/// Where the pointer is in the window, and whether its left button is down.
+struct Hand {
+    at: Point,
+    held: bool,
 }
 
-/// Where the pointer is in the window, kept here because widgets that are only
-/// pressed do not say, and a message for every move would redraw everything.
-static POINTER: std::sync::Mutex<Point> = std::sync::Mutex::new(Point::ORIGIN);
+const AWAY: Hand = Hand {
+    at: Point::ORIGIN,
+    held: false,
+};
+
+/// Reads or changes it. It is kept here because widgets that are only pressed
+/// do not say, and a message for every move would redraw everything.
+#[cfg(not(test))]
+fn with_hand<T>(does: impl FnOnce(&mut Hand) -> T) -> T {
+    static HAND: std::sync::Mutex<Hand> = std::sync::Mutex::new(AWAY);
+    does(&mut HAND.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Each test has a hand of its own, as many run at once.
+#[cfg(test)]
+fn with_hand<T>(does: impl FnOnce(&mut Hand) -> T) -> T {
+    thread_local! {
+        static HAND: std::cell::RefCell<Hand> = const { std::cell::RefCell::new(AWAY) };
+    }
+    HAND.with_borrow_mut(does)
+}
+
+fn is_held() -> bool {
+    with_hand(|hand| hand.held)
+}
 
 fn pointer() -> Point {
-    *POINTER.lock().unwrap_or_else(|e| e.into_inner())
+    with_hand(|hand| hand.at)
 }
 
 fn global_input(event: Event, status: event::Status, _: window::Id) -> Option<Message> {
     match event {
         Event::Mouse(mouse::Event::CursorMoved { position }) => {
-            *POINTER.lock().unwrap_or_else(|e| e.into_inner()) = position;
+            with_hand(|hand| hand.at = position);
             None
         }
         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-            HELD.store(true, std::sync::atomic::Ordering::Relaxed);
+            with_hand(|hand| hand.held = true);
             None
         }
         // A tab drag ends wherever the button comes up, whoever else handled it.
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-            HELD.store(false, std::sync::atomic::Ordering::Relaxed);
+            with_hand(|hand| hand.held = false);
             Some(Message::Dock(dock::Message::Released))
         }
         // Help can be wanted in the middle of typing.
@@ -8486,7 +8564,7 @@ mod tests {
     }
 
     #[test]
-    fn named_3d_views_take_turns_and_keep_their_own_look() {
+    fn named_3d_views_keep_their_own_look() {
         use crate::sun::Lock;
         use glam::Vec2;
         let (mut ui, _) = room();
@@ -8507,21 +8585,21 @@ mod tests {
         let _ = ui.0.update(orbit(120.0));
         let garden = turned(&ui);
         let _ =
-            ui.0.update(Message::InView(Panel::View, Command::Lock(Lock::Keep)));
+            ui.0.update(Message::InView(Panel::Saved(id), Command::Lock(Lock::Keep)));
         assert!(!ui.0.view.locked);
-        ui.0.set_style(Panel::View, paramaxis_core::VisualStyle::Wireframe);
+        ui.0.set_style(Panel::Saved(id), paramaxis_core::VisualStyle::Wireframe);
         let wall = *ui.0.model.walls().keys().next().unwrap();
         ui.0.select(Some(wall));
-        ui.0.last_view = Some(Panel::View);
+        ui.0.last_view = Some(Panel::Saved(id));
         ui.0.hide_for_now(viewing::Temporary::Hide);
-        assert!(ui.0.is_temporary(Panel::View));
+        assert!(ui.0.is_temporary(Panel::Saved(id)));
         let _ = ui.0.update(open(Panel::View));
         assert!(same(turned(&ui), usual));
         assert!(!ui.0.is_temporary(Panel::View));
         assert_eq!(ui.0.view.style, paramaxis_core::VisualStyle::Shaded);
         let _ = ui.0.update(open(Panel::Saved(id)));
         assert!(same(turned(&ui), garden));
-        assert!(ui.0.is_temporary(Panel::View));
+        assert!(ui.0.is_temporary(Panel::Saved(id)));
         assert_eq!(ui.0.view.style, paramaxis_core::VisualStyle::Wireframe);
 
         // Another session finds it from where it was saved.
@@ -8550,15 +8628,116 @@ mod tests {
         ];
         assert_ne!(drawn(garden), drawn(usual));
 
-        // When it goes, the usual one is there instead.
+        // When one goes, the one behind it is there instead.
         let _ = ui.0.update(Message::Duplicate3d(id));
         assert_eq!(ui.0.doc.named_views().len(), 2);
         let copy = ui.0.saved_view.unwrap();
         let _ = ui.0.update(Message::DeleteNode(copy));
-        assert_eq!(ui.0.saved_view, None);
-        assert_eq!(ui.0.view.style, paramaxis_core::VisualStyle::Shaded);
+        assert_eq!(ui.0.saved_view, Some(id));
+        assert_eq!(ui.0.view.style, paramaxis_core::VisualStyle::Wireframe);
         ui.0.travel(history::Message::Undo(1));
         assert_eq!(ui.0.doc.named_views().len(), 2);
+    }
+
+    #[test]
+    fn several_3d_views_are_seen_at_once() {
+        use glam::Vec2;
+        let (mut ui, _) = room();
+        let _ = ui.0.update(Message::Browser(browser::Message::New3d));
+        let id = ui.0.doc.named_views()[0];
+        ui.named(key::Named::Enter);
+        assert!(!ui.0.dock.is_visible(Panel::View));
+        ui.0.run(Command::Beside);
+        assert!(ui.0.dock.is_visible(Panel::View) && ui.0.dock.is_visible(Panel::Saved(id)));
+        ui.0.run(Command::Beside);
+        assert!(ui.0.status().contains("no others"), "{}", ui.0.status());
+        ui.centre_of("3D View: View 1");
+        ui.centre_of("3D View");
+        let camera = |ui: &Ui, id| ui.0.open_3d(id).unwrap().0.camera;
+        let key = |ui: &Ui, id| ui.0.open_3d(id).unwrap().0.key;
+        assert_ne!(key(&ui, None), key(&ui, Some(id)));
+
+        // Turning one leaves the other, and whichever is turned is worked in.
+        let orbit = |ui: &mut Ui, id| {
+            let orbit = Message::View(viewport::Message::Orbit(Vec2::new(90.0, 10.0)));
+            let _ = ui.0.update(Message::In3d(id, Box::new(orbit)));
+        };
+        let (usual, named) = (camera(&ui, None), camera(&ui, Some(id)));
+        orbit(&mut ui, None);
+        assert_eq!(ui.0.saved_view, None);
+        assert_ne!(camera(&ui, None), usual);
+        assert_eq!(camera(&ui, Some(id)), named);
+        let usual = camera(&ui, None);
+        orbit(&mut ui, Some(id));
+        assert_eq!(camera(&ui, None), usual);
+        assert_ne!(camera(&ui, Some(id)), named);
+
+        // Both show what is selected and what has changed, each in its way.
+        let wall = *ui.0.model.walls().keys().next().unwrap();
+        ui.0.run(Command::Select);
+        ui.0.set_selection([wall].into());
+        ui.0.share_selection();
+        assert!(ui.0.open_3d(None).unwrap().0.selected.contains(&wall));
+        ui.0.set_style(Panel::View, VisualStyle::Wireframe);
+        let count = |ui: &Ui, id| ui.0.open_3d(id).unwrap().0.scene.len();
+        let before = count(&ui, None);
+        assert_eq!(before, count(&ui, Some(id)));
+        ui.0.run(Command::Delete);
+        assert!(count(&ui, None) < before, "{}", ui.0.status());
+        assert_eq!(count(&ui, None), count(&ui, Some(id)));
+        assert_eq!(ui.0.open_3d(None).unwrap().0.style, VisualStyle::Wireframe);
+        assert_eq!(ui.0.view.style, VisualStyle::Shaded);
+
+        // All apart, all together, and then only one.
+        let [usual, named] = [Panel::View, Panel::Saved(id)];
+        ui.type_keys("wt");
+        let plan = Panel::Plan(ui.0.active_plan().unwrap());
+        assert!(
+            [usual, named, plan]
+                .iter()
+                .all(|p| ui.0.dock.is_visible(*p))
+        );
+        ui.0.last_view = Some(named);
+        ui.0.run(Command::TabViews);
+        assert!(ui.0.dock.is_visible(named));
+        assert!(
+            [usual, plan]
+                .iter()
+                .all(|p| !ui.0.dock.is_visible(*p) && ui.0.dock.is_open(*p))
+        );
+        ui.type_keys("wt");
+        assert!(
+            [usual, named, plan]
+                .iter()
+                .all(|p| ui.0.dock.is_visible(*p))
+        );
+        assert!(ui.0.dock.is_visible(Panel::Properties));
+        ui.0.last_view = Some(named);
+        ui.0.run(Command::TabViews);
+        ui.0.run(Command::CloseBehind);
+        assert!(ui.0.status().contains("Closed"), "{}", ui.0.status());
+        assert!(!ui.0.dock.is_open(usual) && !ui.0.dock.is_open(plan));
+        ui.0.run(Command::Toggle(plan));
+        ui.0.dock.open(usual);
+        ui.0.sync_views();
+
+        // Behind another tab it waits, and catches up once it is seen again.
+        ui.0.dock.close(Panel::Saved(id));
+        ui.0.sync_views();
+        assert_eq!(ui.0.saved_view, None);
+        ui.0.show_3d(Some(id));
+        ui.0.sync_views();
+        assert!(!ui.0.dock.is_visible(Panel::View));
+        ui.0.travel(history::Message::Undo(1));
+        assert_eq!(count(&ui, Some(id)), before);
+        assert!(count(&ui, None) < before);
+        let _ =
+            ui.0.update(Message::Browser(browser::Message::Open(Panel::View)));
+        assert_eq!(ui.0.saved_view, None);
+        assert_eq!(count(&ui, None), before);
+        let _ = ui.0.update(Message::DeleteNode(id));
+        assert!(!ui.0.dock.is_open(Panel::Saved(id)));
+        assert!(ui.0.open_3d(Some(id)).is_none());
     }
 
     #[test]
@@ -8577,7 +8756,7 @@ mod tests {
         assert_eq!(ui.0.doc.named_views().len(), 1, "{}", ui.0.status());
         let camera = ui.0.saved_view.unwrap();
         assert_eq!(ui.0.doc.name(camera), Ok("Camera 1"));
-        assert!(ui.0.tool.is_none() && ui.0.walk_bar().is_none());
+        assert!(ui.0.tool.is_none() && ui.0.walk_bar(ui.0.panel_3d()).is_none());
         let eye = |ui: &Ui| paramaxis_core::Stop::of(&ui.0.orientation()).eye;
         assert!((eye(&ui)[2] - paramaxis_core::EYE_HEIGHT).abs() < 1.0);
 

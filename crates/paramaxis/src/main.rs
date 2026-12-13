@@ -46,6 +46,7 @@ mod tool;
 mod tool_options;
 mod viewing;
 mod viewport;
+mod views_3d;
 mod visibility;
 mod walk;
 mod work_plane;

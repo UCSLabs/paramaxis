@@ -44,25 +44,20 @@ impl fmt::Display for Temporary {
 }
 
 pub fn is_view(panel: Panel) -> bool {
-    matches!(panel, Panel::View | Panel::Plan(_) | Panel::Elevation(_))
+    matches!(
+        panel,
+        Panel::View | Panel::Saved(_) | Panel::Plan(_) | Panel::Elevation(_)
+    )
 }
 
 impl App {
     /// `None` for a plan, or anything else that is not an upright view.
     pub fn side_of(&self, panel: Panel) -> Option<Option<Side>> {
         match panel {
-            Panel::View => Some(self.shown_3d()),
+            Panel::View => Some(None),
             Panel::Saved(id) => Some(Some(Side::Model(id))),
             Panel::Elevation(source) => Some(source.side()),
             _ => None,
-        }
-    }
-
-    /// Which view it is that a panel shows, as several take turns in 3D.
-    pub fn view_in(&self, panel: Panel) -> Panel {
-        match (panel, self.saved_view) {
-            (Panel::View, Some(id)) => Panel::Saved(id),
-            _ => panel,
         }
     }
 
@@ -74,17 +69,12 @@ impl App {
     }
 
     fn away(&self, panel: Panel) -> BTreeSet<ElementId> {
-        let found = self
-            .temporary
-            .iter()
-            .find(|(p, _)| *p == self.view_in(panel));
+        let found = self.temporary.iter().find(|(p, _)| *p == panel);
         found.map(|(_, ids)| ids.clone()).unwrap_or_default()
     }
 
     pub fn is_temporary(&self, panel: Panel) -> bool {
-        self.temporary
-            .iter()
-            .any(|(p, _)| *p == self.view_in(panel))
+        self.temporary.iter().any(|(p, _)| *p == panel)
     }
 
     /// The model as an upright view shows it, unless it shows all of it.
@@ -144,8 +134,7 @@ impl App {
     }
 
     fn set_away(&mut self, panel: Panel, away: BTreeSet<ElementId>) {
-        let view = self.view_in(panel);
-        self.temporary.retain(|(p, _)| *p != view);
+        self.temporary.retain(|(p, _)| *p != panel);
         if let Panel::Plan(view) = panel
             && let Some(plan) = self.plans.get_mut(&view)
         {
@@ -155,7 +144,7 @@ impl App {
         }
         self.cast_shadows();
         if !away.is_empty() {
-            self.temporary.push((view, away));
+            self.temporary.push((panel, away));
         }
         if self.side_of(panel).is_some() {
             self.refresh_partial();

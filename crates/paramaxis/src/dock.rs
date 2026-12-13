@@ -18,8 +18,7 @@ const DRAG_THRESHOLD: f32 = 6.0;
 pub enum Panel {
     /// Whichever 3D view is open.
     View,
-    /// A 3D view with a name of its own. It opens in the place of [`Panel::View`],
-    /// and never has a tab itself.
+    /// A 3D view with a name of its own.
     Saved(ElementId),
     /// A floor plan or ceiling plan.
     Plan(ElementId),
@@ -220,10 +219,14 @@ impl Dock {
         };
         let schedule = matches!(panel, Panel::Schedule(_));
         let beside = schedule.then(|| holds(|p| matches!(p, Panel::Schedule(_))));
+        // 3D views are beside each other, and dragged apart to see both.
+        let is_3d = |p: &Panel| matches!(p, Panel::View | Panel::Saved(_));
+        let solid = is_3d(&panel);
         let home = beside
             .flatten()
+            .or_else(|| solid.then(|| holds(is_3d)).flatten())
             .or_else(|| holds(|p| matches!(p, Panel::Plan(_))))
-            .or_else(|| holds(|p| *p == Panel::View))
+            .or_else(|| holds(is_3d))
             .or_else(|| self.panes.iter().next().map(|(p, _)| *p));
         if let Some(tabs) = home.and_then(|pane| self.panes.get_mut(pane)) {
             tabs.panels.push(panel);
@@ -253,6 +256,11 @@ impl Dock {
         self.panes.iter().any(|(_, t)| t.active() == panel)
     }
 
+    /// What is in front in each pane.
+    pub fn visible(&self) -> Vec<Panel> {
+        self.panes.iter().map(|(_, t)| t.active()).collect()
+    }
+
     /// Closes views of things that no longer exist.
     pub fn close_missing(&mut self, doc: &Document) {
         let missing = |panel: &Panel| match panel {
@@ -261,6 +269,7 @@ impl Dock {
             | Panel::Sheet(id)
             | Panel::Family(id)
             | Panel::Elevation(Source::Section(id)) => doc.name(*id).is_err(),
+            Panel::Saved(id) => !doc.is_named_view(*id),
             _ => false,
         };
         let panels = self.panes.iter().flat_map(|(_, t)| &t.panels);
@@ -362,6 +371,81 @@ impl Dock {
                 ..r
             },
         })
+    }
+
+    fn is_project_view(panel: Panel) -> bool {
+        !matches!(panel, Panel::Browser | Panel::Properties | Panel::History)
+    }
+
+    /// Views in the order of their tabs, with the panes they are in.
+    fn views(&self) -> Vec<(Pane, Panel)> {
+        let panes = self.panes.iter();
+        let all = panes.flat_map(|(pane, t)| t.panels.iter().map(|p| (*pane, *p)));
+        all.filter(|(_, p)| Self::is_project_view(*p)).collect()
+    }
+
+    /// Gives every view a pane of its own, each time halving the largest
+    /// that has any to spare.
+    pub fn tile(&mut self) {
+        loop {
+            let regions = self.regions();
+            let size = |pane: &Pane| regions.get(pane).map_or(0.0, |r| r.width * r.height);
+            let views = self.views();
+            let spare = views.iter().filter(|(pane, _)| {
+                let tabs = self.panes.get(*pane);
+                tabs.is_some_and(|t| t.panels.len() > 1)
+            });
+            // Not the one in front, which stays where it is.
+            let mut spare: Vec<_> = spare
+                .filter(|(_, panel)| !self.is_visible(*panel))
+                .collect();
+            spare.sort_by(|a, b| size(&b.0).total_cmp(&size(&a.0)));
+            let Some((_, panel)) = spare.first() else {
+                return;
+            };
+            if !self.split_off(*panel) {
+                return;
+            }
+        }
+    }
+
+    /// Brings every view into one pane as tabs, with one of them in front.
+    pub fn tab(&mut self, front: Panel) {
+        let Some((home, _)) = self.find(front) else {
+            return;
+        };
+        for (pane, panel) in self.views() {
+            if pane != home {
+                self.move_tab(panel, pane, home, Region::Center);
+            }
+        }
+        self.open(front);
+    }
+
+    /// Closes the views that are behind others.
+    pub fn close_behind(&mut self) -> usize {
+        let behind = self.views().into_iter().map(|(_, p)| p);
+        let behind: Vec<_> = behind.filter(|p| !self.is_visible(*p)).collect();
+        behind.iter().for_each(|p| self.close(*p));
+        behind.len()
+    }
+
+    /// Gives a tab a pane of its own beside the others it is with, or under
+    /// them where there is more room. False if it has no others with it.
+    pub fn split_off(&mut self, panel: Panel) -> bool {
+        let Some((pane, _)) = self.find(panel) else {
+            return false;
+        };
+        if self.panes.get(pane).is_none_or(|t| t.panels.len() < 2) {
+            return false;
+        }
+        let area = self.regions().get(&pane).copied().unwrap_or_default();
+        let edge = match area.height > area.width {
+            true => Edge::Bottom,
+            false => Edge::Right,
+        };
+        self.move_tab(panel, pane, pane, Region::Edge(edge));
+        true
     }
 
     fn move_tab(&mut self, panel: Panel, from: Pane, to: Pane, region: Region) {

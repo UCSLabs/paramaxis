@@ -46,6 +46,10 @@ icons! {
     EYE = "f M2 12c5-8 15-8 20 0-5 8-15 8-20 0z|s M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z";
     REVEAL = "f M8 15a6 6 0 1 1 8 0v2H8z|i M9 20h6|a M12 8v5";
     CROP = "i M7 2v15h15|a M2 7h15v15";
+    BESIDE = "f M3 4h8v16H3zM13 4h8v16h-8z|a M5 8h4M15 8h4";
+    TILES = "f M3 4h8v7H3zM13 4h8v7h-8zM3 13h8v7H3zM13 13h8v7h-8z";
+    TABS = "f M3 8h18v12H3z|a M3 8V4h6v4M9 5h6v3";
+    CLOSE_BEHIND = "f M3 8h12v12H3z|h M8 4h13v12|a M6 11l6 6M12 11l-6 6";
     CAMERA = "f M3 7h4l2-3h6l2 3h4v12H3z|a M12 9a4 4 0 1 0 0 8a4 4 0 1 0 0-8z";
     WALK = "h M4 20c0-8 8-4 8-10|f M11 3h7l3 3-3 3h-7z|d M4 20h.01M12 11h.01";
     PLAY = "s M7 4l13 8-13 8z";

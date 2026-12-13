@@ -67,6 +67,11 @@ impl Walking {
         self.playing.is_some()
     }
 
+    /// Takes over the saving of pictures from another.
+    pub fn take_saving(&mut self, from: &mut Self) {
+        self.saving = from.saving.take().or(self.saving.take());
+    }
+
     /// The user is looking about for themselves.
     pub fn pause(&mut self) {
         self.playing = None;
@@ -152,20 +157,27 @@ pub fn save_all(
 }
 
 impl App {
-    /// The walkthrough that is open in the 3D view.
+    /// The walkthrough that is open in the 3D view being worked in.
     pub fn open_walk(&self) -> Option<(ElementId, Walk)> {
-        let id = self.saved_view.filter(|id| self.doc.is_walk(*id))?;
-        let walk = self.doc.upright(Some(Side::Model(id))).walk?;
-        Some((id, walk))
+        let id = self.saved_view?;
+        Some((id, self.walk_of(id)?))
+    }
+
+    fn walk_of(&self, id: ElementId) -> Option<Walk> {
+        self.doc.upright(Some(Side::Model(id))).walk
     }
 
     /// What plans show of it, while it can be seen.
     pub fn trail(&self) -> Option<Trail> {
-        let (_, walk) = self.open_walk()?;
-        if !self.dock.is_visible(Panel::View) {
-            return None;
-        }
-        let now = Stop::of(&self.orientation());
+        // The one worked in comes first, if there are several.
+        let open = std::iter::once(&self.saved_view).chain(self.waiting.keys());
+        let mut open = open.copied().flatten();
+        let (id, walk) = open.find_map(|id| {
+            let is_seen = self.dock.is_visible(Panel::Saved(id));
+            Some((id, self.walk_of(id).filter(|_| is_seen)?))
+        })?;
+        let (view, _) = self.open_3d(Some(id))?;
+        let now = Stop::of(&self.orientation_of(Some(id), view));
         let on_plan = |eye: [f64; 3]| Point2::new(eye[0], eye[1]);
         Some(Trail {
             path: walk.path(),
@@ -368,7 +380,7 @@ impl App {
 
     fn save_picture(&mut self) -> Task<AppMessage> {
         let shot = self.shot();
-        let name = self.view_in(Panel::View).title(&self.doc);
+        let name = self.panel_3d().title(&self.doc);
         let dialog = rfd::AsyncFileDialog::new()
             .add_filter("PNG picture", &["png"])
             .set_file_name(format!("{}.png", plain(&name)));
@@ -385,13 +397,16 @@ impl App {
     }
 
     /// What is under a walkthrough, to play and change it.
-    pub fn walk_bar(&self) -> Option<Element<'_, AppMessage>> {
-        let (_, walk) = self.open_walk()?;
+    pub fn walk_bar(&self, panel: Panel) -> Option<Element<'_, AppMessage>> {
+        let Panel::Saved(id) = panel else {
+            return None;
+        };
+        let walk = self.walk_of(id)?;
+        let (_, walking) = self.open_3d(Some(id))?;
         let theme = self.theme();
         let press = |art, label: &str, message: Option<Message>| {
             ribbon::icon(&theme, Button::new(art, label, message), false)
         };
-        let walking = &self.walking;
         let (frame, last) = (walking.frame, walk.last());
         let (art, label) = match walking.is_playing() {
             true => (icons::PAUSE, "Pause"),
@@ -419,7 +434,7 @@ impl App {
                 .on_submit(Message::Set)
         };
         let remove = here.filter(|_| walk.stops.len() > 2);
-        let save = match &walking.saving {
+        let save = match &self.walking.saving {
             Some((count, all, _)) => format!("Stop saving ({count} of {all})"),
             None => "Save pictures…".into(),
         };
@@ -472,6 +487,9 @@ impl App {
             .width(iced::Fill)
             .style(shade);
         let bar: Element<'_, Message> = bar.into();
-        Some(bar.map(AppMessage::Walk))
+        Some(
+            bar.map(AppMessage::Walk)
+                .map(move |m| AppMessage::In3d(Some(id), Box::new(m))),
+        )
     }
 }

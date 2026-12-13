@@ -100,6 +100,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 89. Types of hatched region with a pattern, a background and an outline, masking regions, and cut ground drawn as earth (9.7, 15.39)
 90. Layers of walls that lean, in plans, sections and section boxes (13.1)
 91. Cameras, and walkthroughs that play, take key frames and are saved as pictures (9.11, 10.4)
+92. Several 3D views open at once, and tiling, tabbing and closing views (9.11)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -136,8 +137,7 @@ Cloud features are excluded, as in the spec (21).
   from what it shows and only as far up as it is cut, so roofs cast none, and ceiling plans have none. Glass lets all light through. Shadows are drawn from one
   map of the whole model, so they are coarser on large sites. Sun positions are good to about
   a degree, with no refraction, and summer time has to be typed as part of the hours from UTC.
-  3D views take turns in one tab, so two cannot be seen side by side, and they have no edges to crop
-  them to. The way a walkthrough goes cannot be dragged about in a plan, only changed from where the camera
+  3D views have no edges to crop them to, and nothing marks which of several the ribbon acts on. The way a walkthrough goes cannot be dragged about in a plan, only changed from where the camera
   is. It is saved as pictures and not as a video, all of one size. Doors stay shut
   as it goes through them, and how wide a camera sees cannot be set.
 - Which of two crossing walls runs through cannot be chosen. They still overlap if either curves,
