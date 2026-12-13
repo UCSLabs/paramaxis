@@ -3,15 +3,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use iced::widget::{
-    button, center, checkbox, column, container, opaque, pick_list, row, rule, scrollable, space,
-    text, text_input,
+    button, checkbox, column, container, pick_list, row, rule, scrollable, space, text, text_input,
 };
-use iced::{Center, Element, Fill, Theme};
+use iced::{Center, Element, Fill, FillPortion};
 use paramaxis_core::{
     Analysis, Branches, Category, Clash, Climate, ConcreteGrade, Document, ElementId, EnergyModel,
     EnergySettings, EnergyYear, Fault, Grade, Joints, LoadDirection, LoadKind, MemberCheck,
     MemberRules, RoomLoad, Side, TimberGrade, Unsound,
 };
+
+use crate::dialog::{self, action};
 
 const TEXT_SIZE: f32 = 12.0;
 
@@ -219,14 +220,6 @@ pub enum FrameMessage {
 
 /// How many results are listed. More would only be scrolled past.
 const SHOWN: usize = 300;
-
-fn action<'a>(label: &'a str, message: Option<Message>) -> Element<'a, Message> {
-    button(text(label).size(TEXT_SIZE))
-        .padding([4, 10])
-        .style(button::secondary)
-        .on_press_maybe(message)
-        .into()
-}
 
 fn faint<'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     text(label).size(11).style(text::secondary).into()
@@ -867,7 +860,7 @@ fn links<'a>(doc: &Document) -> Element<'a, Message> {
         .into()
     });
     column![
-        text("Links").size(16),
+        dialog::title("Links", Some(Message::Close)),
         text(match none {
             true =>
                 "Projects, IFC models and DWG or DXF drawings can be shown in this one, each at its \
@@ -875,7 +868,7 @@ fn links<'a>(doc: &Document) -> Element<'a, Message> {
             false => "Links are read again when this project is opened, or on Reload.",
         })
         .size(TEXT_SIZE),
-        scrollable(column(rows).spacing(4).padding([0, 14])).height(200),
+        scrollable(column(rows).spacing(4).padding([0, 14])).height(Fill),
         row![
             action("Link a file…", Some(Message::Link)),
             action("Reload", (!none).then_some(Message::ReloadLinks)),
@@ -888,7 +881,7 @@ fn links<'a>(doc: &Document) -> Element<'a, Message> {
         row![
             action("Accept all", any.then_some(Message::AcceptAll)),
             space().width(Fill),
-            action("Done", Some(Message::Close)),
+            dialog::main("Done", Some(Message::Close)),
         ],
     ]
     .spacing(10)
@@ -914,13 +907,16 @@ fn drawing_layers<'a>(doc: &Document, id: ElementId) -> Element<'a, Message> {
             .into()
     });
     column![
-        text(format!("Layers of {}", placed.drawing.name)).size(16),
+        dialog::title(
+            format!("Layers of {}", placed.drawing.name),
+            Some(Message::Close)
+        ),
         text("Those ticked show in plans.").size(TEXT_SIZE),
         scrollable(column(rows).spacing(6).padding([0, 14])).height(Fill),
         row![
             action("Back", Some(Message::OpenLinks)),
             space().width(Fill),
-            action("Done", Some(Message::Close)),
+            dialog::main("Done", Some(Message::Close)),
         ],
     ]
     .spacing(10)
@@ -963,14 +959,14 @@ fn panels<'a>(doc: &Document) -> Element<'a, Message> {
         false => "Currents are at 230 V, single phase.",
     };
     column![
-        text("Panel Schedules").size(16),
+        dialog::title("Panel Schedules", Some(Message::Close)),
         text(summary).size(TEXT_SIZE),
         rule::horizontal(1),
         scrollable(rows.width(Fill).padding([0, 14])).height(Fill),
         row![
             action("Save report…", (!none).then_some(Message::ExportPanels)),
             space().width(Fill),
-            action("Done", Some(Message::Close)),
+            dialog::main("Done", Some(Message::Close)),
         ],
     ]
     .spacing(10)
@@ -1037,13 +1033,14 @@ impl Review {
             Page::Backups => self.backups(),
             Page::Browsing => crate::browsing::view(doc, &self.browsing).map(Message::Browsing),
         };
-        let card = container(contents)
-            .width(820)
-            .height(620)
-            .padding(18)
-            .style(container::bordered_box);
-        let shade = |theme: &Theme| container::background(theme.palette().text.scale_alpha(0.35));
-        Some(opaque(center(card).style(shade)))
+        // As large as what is in it needs.
+        let (width, height) = match self.page? {
+            Page::Bearings => (560.0, 230.0),
+            Page::Worksets if doc.sharing().is_none() => (560.0, 270.0),
+            Page::Shown | Page::Backups => (560.0, 560.0),
+            _ => (820.0, 620.0),
+        };
+        Some(dialog::show(contents, width, height))
     }
 
     fn clashes<'a>(&'a self, doc: &'a Document) -> Element<'a, Message> {
@@ -1074,7 +1071,7 @@ impl Review {
                 });
             column![
                 text(label).size(TEXT_SIZE),
-                scrollable(column(choices).spacing(4).width(Fill)).height(150),
+                scrollable(column(choices).spacing(4).width(Fill)).height(Fill),
             ]
             .spacing(4)
             .width(Fill)
@@ -1114,7 +1111,7 @@ impl Review {
             Some(found) => format!("{} clashes.", found.len()),
         };
         column![
-            text("Clashes").size(16),
+            dialog::title("Clashes", Some(Message::Close)),
             row![side(0, "Any of these"), side(1, "with any of these")].spacing(16),
             row![
                 action("Look for clashes", Some(Message::Look)),
@@ -1123,14 +1120,14 @@ impl Review {
             .spacing(10)
             .align_y(Center),
             rule::horizontal(1),
-            scrollable(rows.width(Fill).padding([0, 14])).height(Fill),
+            scrollable(rows.width(Fill).padding([0, 14])).height(FillPortion(2)),
             row![
                 action(
                     "Save report…",
                     self.clashes.is_some().then_some(Message::Export)
                 ),
                 space().width(Fill),
-                action("Done", Some(Message::Close)),
+                dialog::main("Done", Some(Message::Close)),
             ],
         ]
         .spacing(10)
@@ -1154,11 +1151,14 @@ impl Review {
             n => format!("{n} things to look at."),
         };
         column![
-            text("Check Services").size(16),
+            dialog::title("Check Services", Some(Message::Close)),
             text(summary).size(TEXT_SIZE),
             rule::horizontal(1),
             scrollable(column(rows).spacing(4).padding([0, 14])).height(Fill),
-            row![space().width(Fill), action("Done", Some(Message::Close))],
+            row![
+                space().width(Fill),
+                dialog::main("Done", Some(Message::Close))
+            ],
         ]
         .spacing(10)
         .into()
@@ -1216,7 +1216,7 @@ impl Review {
         };
         let any = self.flows.iter().any(|b| !b.sections.is_empty());
         column![
-            text("Flow and Pressure").size(16),
+            dialog::title("Flow and Pressure", Some(Message::Close)),
             text(summary).size(TEXT_SIZE),
             rule::horizontal(1),
             scrollable(rows.width(Fill).padding([0, 14])).height(Fill),
@@ -1224,7 +1224,7 @@ impl Review {
                 action("Save report…", any.then_some(Message::ExportFlows)),
                 action("Put flows on runs", any.then_some(Message::SetFlows)),
                 space().width(Fill),
-                action("Done", Some(Message::Close)),
+                dialog::main("Done", Some(Message::Close)),
             ]
             .spacing(6),
         ]
@@ -1323,7 +1323,7 @@ impl Review {
         let create = if made { "Update" } else { "Create" };
         let when = |message: Message| made.then_some(message);
         column![
-            text("Energy Model").size(16),
+            dialog::title("Energy Model", Some(Message::Close)),
             row(columns).spacing(24),
             months(ENERGY.len(), "Outside each month, °C"),
             months(ENERGY.len() + 1, "Sun on level ground, kWh/m² a day"),
@@ -1339,7 +1339,7 @@ impl Review {
                 action("Save report…", when(Message::ExportEnergy)),
                 action("Export gbXML…", when(Message::ExportGbxml)),
                 space().width(Fill),
-                action("Done", Some(Message::Close)),
+                dialog::main("Done", Some(Message::Close)),
             ]
             .spacing(8),
         ]
@@ -1408,7 +1408,7 @@ impl Review {
             ),
         };
         column![
-            text("Heating and Cooling").size(16),
+            dialog::title("Heating and Cooling", Some(Message::Close)),
             row(columns).spacing(24),
             faint("A type with a number parameter called U-Value uses its own."),
             row![
@@ -1425,7 +1425,7 @@ impl Review {
                     (!self.loads.is_empty()).then_some(Message::ExportLoads)
                 ),
                 space().width(Fill),
-                action("Done", Some(Message::Close)),
+                dialog::main("Done", Some(Message::Close)),
             ],
         ]
         .spacing(10)
@@ -1502,7 +1502,7 @@ impl Review {
             let style = if shown == Some(*id) {
                 button::primary
             } else {
-                button::secondary
+                dialog::plain
             };
             let label = format!("{}: {}", c.name, doc.combination_text(c));
             button(text(label).size(11))
@@ -1579,9 +1579,9 @@ impl Review {
             }
         }
         column![
-            text("Structural Analysis").size(16),
+            dialog::title("Structural Analysis", Some(Message::Close)),
             add,
-            scrollable(column(loads).spacing(3).padding([0, 14])).height(90),
+            scrollable(column(loads).spacing(3).padding([0, 14])).height(FillPortion(1)),
             rule::horizontal(1),
             row![
                 field(
@@ -1652,7 +1652,7 @@ impl Review {
             ]
             .spacing(12)
             .align_y(Center),
-            scrollable(results.width(Fill).padding([0, 14])).height(Fill),
+            scrollable(results.width(Fill).padding([0, 14])).height(FillPortion(3)),
             faint(CAUTION),
             row![
                 action(
@@ -1660,7 +1660,7 @@ impl Review {
                     draft.analysis.is_some().then_some(Message::ExportFrame)
                 ),
                 space().width(Fill),
-                action("Done", Some(Message::Close)),
+                dialog::main("Done", Some(Message::Close)),
             ],
         ]
         .spacing(8)
@@ -1686,11 +1686,14 @@ impl Review {
             false => "The central file as it was before each synchronising, in universal time.",
         };
         column![
-            text("Backups").size(16),
+            dialog::title("Backups", Some(Message::Close)),
             text(summary).size(TEXT_SIZE),
             scrollable(column(rows).spacing(4).padding([0, 14])).height(Fill),
             faint("One opens on its own, apart from the shared project, which is left as it is."),
-            row![space().width(Fill), action("Done", Some(Message::Close))],
+            row![
+                space().width(Fill),
+                dialog::main("Done", Some(Message::Close))
+            ],
         ]
         .spacing(10)
         .into()
@@ -1730,7 +1733,7 @@ impl Review {
                 .into()
         });
         column![
-            text("What Views Show").size(16),
+            dialog::title("What Views Show", Some(Message::Close)),
             row![
                 picker,
                 space().width(Fill),
@@ -1740,7 +1743,10 @@ impl Review {
             faint("For elevations, sections and 3D. Plans have their own, under Visibility."),
             rule::horizontal(1),
             scrollable(column(rows).spacing(6).width(Fill)).height(Fill),
-            row![space().width(Fill), action("Done", Some(Message::Close))],
+            row![
+                space().width(Fill),
+                dialog::main("Done", Some(Message::Close))
+            ],
         ]
         .spacing(10)
         .into()
@@ -1748,7 +1754,7 @@ impl Review {
 
     fn bearings(&self) -> Element<'_, Message> {
         column![
-            text("Property Line from Bearings").size(16),
+            dialog::title("Property Line from Bearings", Some(Message::Close)),
             text(
                 "Type each side as its length in metres, @ and its bearing in degrees clockwise \
                  from north. Put ; between sides."
@@ -1766,8 +1772,8 @@ impl Review {
             space().height(Fill),
             row![
                 space().width(Fill),
-                action("Draw it", Some(Message::DrawBearings)),
-                action("Cancel", Some(Message::Close)),
+                dialog::cancel("Cancel", Message::Close),
+                dialog::main("Draw it", Some(Message::DrawBearings)),
             ]
             .spacing(6),
         ]
@@ -1783,7 +1789,7 @@ impl Review {
             .on_input(Message::User);
         let Some(sharing) = doc.sharing() else {
             return column![
-                text("Share This Project").size(16),
+                dialog::title("Share This Project", Some(Message::Close)),
                 text(
                     "Several people can work on a shared project at once. This file becomes the \
                      central one, which nobody works in directly. Everyone makes a copy of it, and \
@@ -1798,8 +1804,8 @@ impl Review {
                 space().height(Fill),
                 row![
                     space().width(Fill),
-                    action("Share and start a copy", Some(Message::Share)),
-                    action("Cancel", Some(Message::Close)),
+                    dialog::cancel("Cancel", Message::Close),
+                    dialog::main("Share and start a copy", Some(Message::Share)),
                 ]
                 .spacing(6),
             ]
@@ -1889,11 +1895,11 @@ impl Review {
             .into(),
         };
         column![
-            text("Worksharing").size(16),
+            dialog::title("Worksharing", Some(Message::Close)),
             place,
             rule::horizontal(1),
             faint("WORKSETS"),
-            scrollable(column(worksets).spacing(4)).height(190),
+            scrollable(column(worksets).spacing(4)).height(Fill),
             row![
                 text_input("New workset", &self.workset)
                     .id("workset")
@@ -1918,7 +1924,7 @@ impl Review {
             row![
                 action("Backups…", Some(Message::ListBackups)),
                 space().width(Fill),
-                action("Done", Some(Message::Close))
+                dialog::main("Done", Some(Message::Close))
             ],
         ]
         .spacing(8)

@@ -3,12 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use iced::widget::{
-    Column, button, center, checkbox, column, container, mouse_area, opaque, pin, responsive, row,
-    rule, space, text,
+    Column, button, checkbox, column, container, mouse_area, opaque, pin, responsive, row, rule,
+    space, text,
 };
-use iced::{Center, Element, Fill, Point, Theme, Vector, mouse};
+use iced::{Center, Element, Fill, Point, Vector, mouse};
 use paramaxis_core::{Category, Document, ElementId};
 
+use crate::dialog::{self, action};
 use crate::dock::Panel;
 
 const WIDTH: f32 = 250.0;
@@ -203,19 +204,14 @@ impl Filter {
                 .on_toggle(move |on| FilterMessage::Check(category, on));
             row![check, space().width(Fill), text(count).size(13)].into()
         });
-        let action = |label, message, style: fn(&Theme, button::Status) -> button::Style| {
-            button(text(label).size(13))
-                .padding([5, 12])
-                .style(style)
-                .on_press(message)
-        };
         let card = column![
-            text("Filter selection").size(16),
+            dialog::title("Filter selection", Some(FilterMessage::Cancel)),
             column(rows).spacing(6),
             row![
-                action("Check all", FilterMessage::CheckAll(true), button::subtle),
-                action("Check none", FilterMessage::CheckAll(false), button::subtle),
-            ],
+                action("Check all", Some(FilterMessage::CheckAll(true))),
+                action("Check none", Some(FilterMessage::CheckAll(false))),
+            ]
+            .spacing(6),
             rule::horizontal(1),
             row![
                 text("Total selected").size(13),
@@ -223,20 +219,15 @@ impl Filter {
                 text(total).size(13)
             ],
             row![
-                action("OK", FilterMessage::Ok, button::primary),
-                action("Cancel", FilterMessage::Cancel, button::secondary),
-                action("Apply", FilterMessage::Apply, button::secondary),
+                action("Apply", Some(FilterMessage::Apply)),
+                space().width(Fill),
+                dialog::cancel("Cancel", FilterMessage::Cancel),
+                dialog::main("OK", Some(FilterMessage::Ok)),
             ]
             .spacing(8),
         ]
-        .spacing(12)
-        .width(300);
-        let card = container(card).padding(20).style(container::bordered_box);
-        opaque(
-            center(card).style(|theme: &Theme| {
-                container::background(theme.palette().text.scale_alpha(0.35))
-            }),
-        )
+        .spacing(12);
+        dialog::ask(card, 360.0)
     }
 }
 

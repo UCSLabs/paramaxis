@@ -2,11 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use iced::widget::{
-    button, center, column, container, opaque, row, rule, scrollable, space, text, text_input,
-};
-use iced::{Center, Element, Fill, Theme};
+use iced::widget::{column, row, rule, scrollable, space, text, text_input};
+use iced::{Center, Element, Fill};
 use paramaxis_core::{Document, ElementId};
+
+use crate::dialog::{self, action};
 
 const TEXT_SIZE: f32 = 12.0;
 
@@ -46,14 +46,6 @@ pub enum Message {
     Close,
 }
 
-fn action<'a>(label: &'a str, message: Option<Message>) -> Element<'a, Message> {
-    button(text(label).size(TEXT_SIZE))
-        .padding([4, 10])
-        .style(button::secondary)
-        .on_press_maybe(message)
-        .into()
-}
-
 impl Manage {
     pub fn new(page: Page) -> Self {
         Self {
@@ -67,16 +59,7 @@ impl Manage {
             Page::Phases => self.phases(doc),
             Page::Options => self.options(doc, selected),
         };
-        let card = container(contents)
-            .width(720)
-            .height(520)
-            .padding(18)
-            .style(container::bordered_box);
-        opaque(
-            center(card).style(|theme: &Theme| {
-                container::background(theme.palette().text.scale_alpha(0.35))
-            }),
-        )
+        dialog::show(contents, 720.0, 520.0)
     }
 
     fn name<'a>(&'a self, doc: &'a Document, id: ElementId) -> Element<'a, Message> {
@@ -109,7 +92,7 @@ impl Manage {
         });
         let faint = |label| text(label).size(11).style(text::secondary);
         column![
-            text("Phases").size(16),
+            dialog::title("Phases", Some(Message::Close)),
             text("The stages of the work, from the earliest to the latest.").size(TEXT_SIZE),
             row![
                 faint("PAST"),
@@ -119,7 +102,10 @@ impl Manage {
             .align_y(Center),
             scrollable(column(rows).spacing(6)).height(Fill),
             faint("FUTURE"),
-            row![space().width(Fill), action("Done", Some(Message::Close))],
+            row![
+                space().width(Fill),
+                dialog::main("Done", Some(Message::Close))
+            ],
         ]
         .spacing(10)
         .into()
@@ -177,7 +163,7 @@ impl Manage {
             None => "Main Model",
         };
         column![
-            text("Design Options").size(16),
+            dialog::title("Design Options", Some(Message::Close)),
             row![
                 text(format!("Now editing: {editing}"))
                     .size(TEXT_SIZE)
@@ -195,7 +181,10 @@ impl Manage {
             text("Views show the option being edited, and the primary one of every other set.")
                 .size(11)
                 .style(text::secondary),
-            row![space().width(Fill), action("Done", Some(Message::Close))],
+            row![
+                space().width(Fill),
+                dialog::main("Done", Some(Message::Close))
+            ],
         ]
         .spacing(10)
         .into()

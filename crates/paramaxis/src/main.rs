@@ -5,6 +5,7 @@ mod assistant;
 mod bench;
 mod browser;
 mod browsing;
+mod dialog;
 mod dock;
 mod drawing;
 mod elevation;

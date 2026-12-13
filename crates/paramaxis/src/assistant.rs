@@ -4,14 +4,15 @@ use std::collections::BTreeSet;
 
 use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream, StreamExt};
-use iced::widget::{button, center, column, container, opaque, row, space, text};
-use iced::{Element, Fill, Task, Theme};
+use iced::widget::{column, row, space, text};
+use iced::{Element, Fill, Task};
 use paramaxis_core::Document;
 use paramaxis_mcp::live::{self, Call};
 use paramaxis_mcp::{Open, Question, Server, Wants, result_of, wants};
 use serde_json::json;
 
 use crate::app::{App, Message as AppMessage};
+use crate::dialog;
 use crate::files;
 
 #[derive(Debug, Clone)]
@@ -47,29 +48,18 @@ impl Assistant {
                 path.display()
             ),
         };
-        let answer = |label, yes, style: fn(&Theme, button::Status) -> button::Style| {
-            button(text(label).size(13))
-                .padding([6, 14])
-                .style(style)
-                .on_press(Message::Answered(yes))
-        };
-        let card = container(
-            column![
-                text(asks).size(14),
-                row![
-                    space().width(Fill),
-                    answer("Don't allow", false, button::secondary),
-                    answer("Allow", true, button::primary),
-                ]
-                .spacing(8),
+        let card = column![
+            dialog::title("An Assistant Asks", None),
+            text(asks).size(13),
+            row![
+                space().width(Fill),
+                dialog::cancel("Don't allow", Message::Answered(false)),
+                dialog::main("Allow", Some(Message::Answered(true))),
             ]
-            .spacing(18),
-        )
-        .width(440)
-        .padding(20)
-        .style(container::bordered_box);
-        let shade = |theme: &Theme| container::background(theme.palette().text.scale_alpha(0.35));
-        Some(opaque(center(card).style(shade)))
+            .spacing(8),
+        ]
+        .spacing(14);
+        Some(dialog::ask(card, 440.0))
     }
 }
 

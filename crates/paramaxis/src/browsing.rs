@@ -10,6 +10,7 @@ use paramaxis_core::browse::{
 };
 
 use crate::app::App;
+use crate::dialog::{self, action};
 use crate::dock::Panel;
 use crate::elevation::Source;
 
@@ -249,12 +250,6 @@ fn preview<'a>(doc: &Document, branches: &[Branch], depth: f32) -> Vec<Element<'
 
 pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
     let faint = |label: &'static str| text(label).size(TEXT_SIZE).style(text::secondary);
-    let plain = |label: &'static str, message: Option<Message>| {
-        button(text(label).size(TEXT_SIZE))
-            .padding([5, 12])
-            .style(button::secondary)
-            .on_press_maybe(message)
-    };
     let shelves = Shelf::ALL.into_iter().map(|shelf| {
         button(text(shelf.name()).size(TEXT_SIZE))
             .padding([5, 14])
@@ -275,8 +270,8 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
     let top = row![
         faint("Sort by"),
         which,
-        plain("New", Some(Message::New)),
-        plain("Delete", current.map(|_| Message::Delete)),
+        action("New", Some(Message::New)),
+        action("Delete", current.map(|_| Message::Delete)),
     ]
     .spacing(8)
     .align_y(Center);
@@ -365,7 +360,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
         }
     };
     column![
-        text("Browser Organisation").size(16),
+        dialog::title("Browser Organisation", Some(Message::Cancel)),
         row(shelves).spacing(4),
         rule::horizontal(1),
         top,
@@ -375,10 +370,8 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
                 .size(TEXT_SIZE)
                 .style(text::danger)
                 .width(Fill),
-            plain("Cancel", Some(Message::Cancel)),
-            button(text("OK").size(TEXT_SIZE))
-                .padding([5, 18])
-                .on_press(Message::Apply),
+            dialog::cancel("Cancel", Message::Cancel),
+            dialog::main("OK", Some(Message::Apply)),
         ]
         .spacing(8),
     ]

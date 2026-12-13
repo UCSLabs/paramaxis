@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use iced::keyboard::{self, key};
-use iced::widget::{button, center, column, container, opaque, row, space, text};
-use iced::{Element, Fill, Task, Theme};
+use iced::widget::{column, opaque, row, space, text};
+use iced::{Element, Fill, Task};
 use paramaxis_core::Document;
 
 use crate::app::App;
+use crate::dialog;
 use crate::exchange;
 use crate::sample;
 
@@ -130,29 +131,22 @@ impl Files {
             return Some(opaque(space().width(Fill).height(Fill)));
         }
         self.asking.then(|| {
-            let answer = |label, answer, style: fn(&Theme, button::Status) -> button::Style| {
-                button(text(label).size(13))
-                    .padding([6, 14])
-                    .style(style)
-                    .on_press(Message::Answered(answer))
-            };
             let question = column![
-                text(format!("Save changes to {}?", self.name())).size(16),
+                dialog::title(
+                    format!("Save changes to {}?", self.name()),
+                    Some(Message::Answered(Answer::Cancel))
+                ),
                 text("Anything since the last save will be lost if you don't.").size(13),
                 row![
-                    answer("Save", Answer::Save, button::primary),
-                    answer("Don't save", Answer::Discard, button::secondary),
-                    answer("Cancel", Answer::Cancel, button::secondary),
+                    dialog::cancel("Don't save", Message::Answered(Answer::Discard)),
+                    space().width(Fill),
+                    dialog::cancel("Cancel", Message::Answered(Answer::Cancel)),
+                    dialog::main("Save", Some(Message::Answered(Answer::Save))),
                 ]
                 .spacing(8),
             ]
             .spacing(14);
-            let card = container(question)
-                .padding(20)
-                .style(container::bordered_box);
-            opaque(center(card).style(|theme: &Theme| {
-                container::background(theme.palette().text.scale_alpha(0.35))
-            }))
+            dialog::ask(question, 440.0)
         })
     }
 }

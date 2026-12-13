@@ -7383,6 +7383,50 @@ mod tests {
     }
 
     #[test]
+    fn dialogs_fit_a_small_window_and_close_by_their_cross() {
+        use review::Page as P;
+        let (ui, _) = room();
+        let mut app = ui.0;
+        let size = Size::new(640.0, 420.0);
+        let pages = [
+            P::Clashes,
+            P::Faults,
+            P::Flows,
+            P::Panels,
+            P::Loads,
+            P::Energy,
+            P::Frame,
+            P::Links,
+            P::Shown,
+            P::Bearings,
+            P::Worksets,
+            P::Browsing,
+        ];
+        for page in pages {
+            app.run(Command::Review(page));
+            let mut s = Simulator::with_size(Settings::default(), size, app.view());
+            let closes = match page {
+                P::Bearings | P::Worksets | P::Browsing => "Cancel",
+                _ => "Done",
+            };
+            let found = s.find(closes).unwrap();
+            let bounds = found.visible_bounds();
+            let bounds = bounds.unwrap_or_else(|| panic!("{page:?} hides its button"));
+            assert!(bounds.x + bounds.width < size.width, "{page:?}");
+            assert!(bounds.y + bounds.height < size.height, "{page:?}");
+            drop(s);
+            app.review.page = None;
+        }
+        let mut ui = Ui(app);
+        ui.0.run(Command::Manage(manage::Page::Phases));
+        let title = ui.centre_of("Phases");
+        // The card is 720 wide in the middle, and the cross is at its right.
+        let middle = SIZE.width / 2.0;
+        ui.click(Point::new(middle + 360.0 - 16.0 - 14.0, title.y));
+        assert!(ui.0.manage.is_none());
+    }
+
+    #[test]
     fn the_browser_is_sorted_from_its_dialog() {
         use crate::browsing::Message as M;
         use paramaxis_core::browse::{Fact, Shelf};

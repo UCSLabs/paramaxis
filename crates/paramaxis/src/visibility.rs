@@ -3,14 +3,14 @@
 use std::fmt;
 
 use iced::widget::{
-    button, center, checkbox, column, container, opaque, pick_list, row, rule, scrollable, space,
-    text, text_input,
+    checkbox, column, container, pick_list, row, rule, scrollable, space, text, text_input,
 };
-use iced::{Center, Element, Fill, Theme};
+use iced::{Center, Element, Fill};
 use paramaxis_core::{
     Category, Color, Document, ElementId, FilterUse, Graphics, Schedule, ViewFilter, ViewSettings,
 };
 
+use crate::dialog::{self, action};
 use crate::schedule_options;
 
 const TEXT_SIZE: f32 = 12.0;
@@ -216,14 +216,6 @@ fn graphics<'a>(
     row![colors, halftone].spacing(8).align_y(Center).into()
 }
 
-fn action<'a>(label: &'a str, message: Message) -> Element<'a, Message> {
-    button(text(label).size(TEXT_SIZE))
-        .padding([4, 10])
-        .style(button::secondary)
-        .on_press(message)
-        .into()
-}
-
 impl Visibility {
     pub fn new(target: ElementId) -> Self {
         Self {
@@ -238,16 +230,7 @@ impl Visibility {
             Some(filter) => self.filter_page(doc, filter),
             None => self.settings_page(doc),
         };
-        let card = container(contents)
-            .width(820)
-            .height(620)
-            .padding(18)
-            .style(container::bordered_box);
-        opaque(
-            center(card).style(|theme: &Theme| {
-                container::background(theme.palette().text.scale_alpha(0.35))
-            }),
-        )
+        dialog::show(contents, 820.0, 620.0)
     }
 
     fn settings_page<'a>(&'a self, doc: &'a Document) -> Element<'a, Message> {
@@ -295,8 +278,8 @@ impl Visibility {
                         .text_size(TEXT_SIZE)
                         .on_toggle(move |on| Message::ShowFilter(i, on)),
                     space().width(Fill),
-                    action("Rules…", Message::EditFilter(filter)),
-                    action("×", Message::RemoveFilter(i)),
+                    action("Rules…", Some(Message::EditFilter(filter))),
+                    action("×", Some(Message::RemoveFilter(i))),
                 ]
                 .spacing(4)
                 .align_y(Center),
@@ -316,7 +299,7 @@ impl Visibility {
         .width(Fill);
         let heading = |label| text(label).size(13).style(text::primary);
         column![
-            text(title).size(16),
+            dialog::title(title, Some(Message::Close)),
             row![
                 column![
                     heading("Categories"),
@@ -335,7 +318,10 @@ impl Visibility {
             ]
             .spacing(14)
             .height(Fill),
-            row![space().width(Fill), action("Done", Message::Close)],
+            row![
+                space().width(Fill),
+                dialog::main("Done", Some(Message::Close))
+            ],
         ]
         .spacing(12)
         .into()
@@ -356,11 +342,10 @@ impl Visibility {
         };
         let rules = schedule_options::rules(doc, &as_schedule(filter), &self.texts);
         column![
-            text(format!(
-                "A filter of {}",
-                filter.category.name().to_lowercase()
-            ))
-            .size(16),
+            dialog::title(
+                format!("A filter of {}", filter.category.name().to_lowercase()),
+                Some(Message::Close)
+            ),
             text_input("Name", name)
                 .id("Filter Name")
                 .size(13)
@@ -368,7 +353,10 @@ impl Visibility {
                 .on_submit(Message::Rules(schedule_options::Message::Submitted)),
             text("It finds whatever passes all of these:").size(TEXT_SIZE),
             scrollable(rules.map(Message::Rules)).height(Fill),
-            row![space().width(Fill), action("Back", Message::Back)],
+            row![
+                space().width(Fill),
+                dialog::main("Back", Some(Message::Back))
+            ],
         ]
         .spacing(12)
         .into()

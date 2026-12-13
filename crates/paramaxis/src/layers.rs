@@ -1,15 +1,13 @@
 //! The dialog for what a wall, floor, roof or ceiling type is made of.
 
-use iced::widget::{
-    button, center, column, container, opaque, pick_list, row, rule, scrollable, space, text,
-    text_input,
-};
-use iced::{Center, Color, Element, Fill, FillPortion, Theme};
+use iced::widget::{column, container, pick_list, row, rule, scrollable, space, text, text_input};
+use iced::{Center, Color, Element, Fill, FillPortion};
 use paramaxis_core::{
     Category, DataType, Document, ElementId, Error, Layer, LayerFunction, Result, Value,
     WallStructure,
 };
 
+use crate::dialog::{self, action};
 use crate::properties::{Choice, number, parse};
 
 const TEXT_SIZE: f32 = 12.0;
@@ -59,14 +57,6 @@ impl std::fmt::Display for Function {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.0.name())
     }
-}
-
-fn action<'a>(label: &'a str, message: Option<Message>) -> Element<'a, Message> {
-    button(text(label).size(TEXT_SIZE))
-        .padding([4, 10])
-        .style(button::secondary)
-        .on_press_maybe(message)
-        .into()
 }
 
 impl Layers {
@@ -253,7 +243,7 @@ impl Layers {
         let used = doc.instances_of(self.type_id).len();
         let name = doc.name(self.type_id).unwrap_or_default();
         let contents = column![
-            text(format!("Layers of {name}")).size(16),
+            dialog::title(format!("Layers of {name}"), Some(Message::Close)),
             text(format!("Everything of this type changes: {used} so far.")).size(TEXT_SIZE),
             self.preview(),
             row![
@@ -280,23 +270,14 @@ impl Layers {
             .spacing(6),
             row![
                 said.size(TEXT_SIZE).width(Fill),
-                action("Cancel", Some(Message::Close)),
-                action("OK", self.structure().is_ok().then_some(Message::Ok)),
+                dialog::cancel("Cancel", Message::Close),
+                dialog::main("OK", self.structure().is_ok().then_some(Message::Ok)),
             ]
             .spacing(6)
             .align_y(Center),
         ]
         .spacing(10);
-        let card = container(contents)
-            .width(780)
-            .height(540)
-            .padding(18)
-            .style(container::bordered_box);
-        opaque(
-            center(card).style(|theme: &Theme| {
-                container::background(theme.palette().text.scale_alpha(0.35))
-            }),
-        )
+        dialog::show(contents, 780.0, 540.0)
     }
 
     /// Every layer side by side, as thick as it is beside the others.
