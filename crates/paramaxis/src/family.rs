@@ -171,7 +171,9 @@ impl FamilyEditor {
                 locked: false,
                 // No other view has a number this large.
                 key: 1 << 40 | id.number(),
-                scene: Arc::new(Scene::of_components(&[])),
+                scene: Arc::default(),
+                whole: Arc::default(),
+                section_box: None,
                 camera: Camera::fit(Default::default(), 1.0),
                 selected: Arc::default(),
             },
@@ -201,7 +203,8 @@ impl FamilyEditor {
             strokes: vec![],
             cloud: None,
         };
-        self.view.scene = Arc::new(Scene::of_components(&[shape]));
+        let scene = Arc::new(Scene::of_components(&[shape]));
+        self.view.show(scene, None);
         self.plan.refresh(doc, self.id, self.type_id);
     }
 

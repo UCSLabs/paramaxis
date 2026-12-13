@@ -172,6 +172,13 @@ impl Camera {
             * Mat4::look_at_rh(self.eye(), self.target, Vec3::Z)
     }
 
+    /// Where something is seen, in normalised device coordinates, if it is
+    /// ahead at all.
+    pub fn see(&self, p: Vec3, aspect: f32) -> Option<Vec2> {
+        let p = self.view_projection(aspect) * p.extend(1.0);
+        (p.w > 1e-3).then(|| p.truncate().truncate() / p.w)
+    }
+
     /// The ray through a point given in normalised device coordinates.
     pub fn ray(&self, at: Vec2, aspect: f32) -> Ray {
         let half = half_height(aspect);

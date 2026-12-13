@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use glam::{DVec3, Mat4, Vec2, Vec3};
-use paramaxis_core::{ElementId, PlacedCloud, Sight, VisualStyle};
+use paramaxis_core::{ElementId, PlacedCloud, SectionBox, Sight, VisualStyle};
 use wgpu::util::DeviceExt;
 
 use crate::scene::{Chunk, Vertex};
@@ -165,6 +165,7 @@ struct Dot {
 struct Cloud {
     placed: PlacedCloud,
     origin: DVec3,
+    within: Option<SectionBox>,
     dots: wgpu::Buffer,
     /// How many scenes have gone by without it. It is drawn if that is none.
     idle: u32,
@@ -604,12 +605,18 @@ impl Renderer {
         self.clouds.iter_mut().for_each(|c| c.idle += 1);
         for placed in scene.clouds() {
             let mut held = self.clouds.iter_mut();
-            let held = held.find(|c| c.origin == scene.origin() && c.placed == *placed);
+            let held = held.find(|c| {
+                c.origin == scene.origin() && c.within == scene.within && c.placed == *placed
+            });
             match held {
                 Some(held) => held.idle = 0,
                 None => {
                     let dots: Vec<Dot> = placed
                         .points()
+                        .filter(|(p, z, _)| {
+                            let within = scene.within.as_ref();
+                            within.is_none_or(|b| b.holds([p.x, p.y, *z]))
+                        })
                         .map(|(p, z, c)| Dot {
                             position: scene.locate(p, z).to_array(),
                             color: [c.r, c.g, c.b, 255],
@@ -618,6 +625,7 @@ impl Renderer {
                     self.clouds.push(Cloud {
                         placed: placed.clone(),
                         origin: scene.origin(),
+                        within: scene.within,
                         dots: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                             label: Some("scan"),
                             contents: bytemuck::cast_slice(&dots),

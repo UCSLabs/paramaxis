@@ -31,6 +31,7 @@ mod ribbon;
 mod sample;
 mod schedule;
 mod schedule_options;
+mod section_box;
 mod settings;
 mod share;
 mod sheet;

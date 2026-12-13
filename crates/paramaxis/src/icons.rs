@@ -41,6 +41,7 @@ icons! {
     UNFOLD = "a M6 9l6 6 6-6";
     SUNSHINE = "s M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z|i M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2";
     SUN_PATH = "i M2 18h20|a M3 18a9 11 0 0 1 18 0|s M17 6a2.500 2.500 0 1 0 0 5a2.500 2.500 0 1 0 0-5z";
+    SECTION_BOX = "i M4 8l8-4 8 4v8l-8 4-8-4z|f M4 12l8-4 8 4-8 4z|a M4 12l8 4 8-4";
     SHADOWS = "f M4 4h9v12H4z|s M13 8l8 8v4H8l-4-4h9z";
     EYE = "f M2 12c5-8 15-8 20 0-5 8-15 8-20 0z|s M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z";
     REVEAL = "f M8 15a6 6 0 1 1 8 0v2H8z|i M9 20h6|a M12 8v5";

@@ -46,6 +46,7 @@ use crate::properties::{self, Drafts, ViewDraft};
 use crate::review::{self, Review};
 use crate::schedule::{self, Schedule};
 use crate::schedule_options;
+use crate::section_box::Boxed;
 use crate::settings::Settings;
 use crate::sheet::{self, SheetView};
 use crate::sketch_options;
@@ -296,6 +297,8 @@ pub enum Command {
     /// Hides things in the view last worked in, for a while.
     Temporary(Temporary),
     Style(paramaxis_core::VisualStyle),
+    /// Cuts the 3D view down to a box, or stops.
+    SectionBox(Boxed),
     /// Casts shadows in the view last worked in, or stops.
     Shadows,
     /// Draws where the sun goes in the 3D view, or stops.
@@ -386,7 +389,8 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 61] = [
+const SHORTCUTS: [(&str, Command); 62] = [
+    ("BX", Command::SectionBox(Boxed::Selection)),
     ("DT", Command::Services(RunKind::Duct)),
     ("PI", Command::Services(RunKind::Pipe)),
     ("CT", Command::Services(RunKind::CableTray)),
@@ -630,6 +634,8 @@ impl App {
                 locked: false,
                 key: 0,
                 camera: Camera::fit(scene.centre(), scene.radius()),
+                whole: scene.clone(),
+                section_box: None,
                 scene,
                 selected: Arc::default(),
             },
@@ -1093,7 +1099,12 @@ impl App {
                         "The 3D view is locked. Unlock it, under the view, to turn it.".into(),
                     );
                 }
-                self.auto_fit &= matches!(message, viewport::Message::Pick { .. });
+                use viewport::Message as V;
+                if matches!(message, V::Stretched) {
+                    self.keep_section_box();
+                    return Task::none();
+                }
+                self.auto_fit &= matches!(message, V::Pick { .. });
                 if let Some((picked, choice)) = self.view.update(message) {
                     return self.pick(picked, choice);
                 }
@@ -2575,6 +2586,10 @@ impl App {
             Command::Shadows => self.toggle_shadows(),
             Command::SunPath => self.toggle_sun_path(),
             Command::Lock(lock) => self.lock_view(lock),
+            Command::SectionBox(what) => {
+                self.show_3d(self.saved_view);
+                self.set_section_box(what);
+            }
             Command::Manage(page) => {
                 if !self.blocked_by_sketch() {
                     self.manage = Some(Manage::new(page));
@@ -2809,6 +2824,12 @@ impl App {
                 let isolate = Command::Temporary(Temporary::Isolate);
                 items.push(action("Isolate for now", isolate, any));
                 let reset = Command::Temporary(Temporary::Reset);
+                if menu.panel == Panel::View {
+                    let round = Command::SectionBox(Boxed::Selection);
+                    items.push(action("Section box round this", round, self.can_box()));
+                    let all = Command::SectionBox(Boxed::All);
+                    items.push(action("Section box round everything", all, true));
+                }
                 let away = self.is_temporary(menu.panel);
                 items.push(action("Reset temporary hiding", reset, away));
             }
@@ -4346,10 +4367,11 @@ impl App {
         let upright = self.doc.upright(self.shown_3d());
         self.view.style = upright.visual_style();
         self.view.detail = upright.detail_level();
-        self.view.scene = match self.without(Panel::View) {
+        let scene = match self.without(Panel::View) {
             Some((_, scene)) => scene,
             None => self.scene.clone(),
         };
+        self.view.show(scene, upright.cut_to());
         self.sync_sun();
         self.partial.clear();
         for source in self.dock.open_elevations() {
@@ -5663,6 +5685,8 @@ impl App {
                     upright.shadows,
                 ));
                 if panel == Panel::View {
+                    let cut = run(Command::SectionBox(Boxed::Toggle));
+                    bar = bar.push(press(i::SECTION_BOX, "Section box", cut, self.is_boxed()));
                     let path = run(Command::SunPath);
                     bar = bar.push(press(i::SUN_PATH, "Sun path", path, upright.sun_path));
                 }
@@ -8400,6 +8424,97 @@ mod tests {
         assert_eq!(ui.0.view.style, paramaxis_core::VisualStyle::Shaded);
         ui.0.travel(history::Message::Undo(1));
         assert_eq!(ui.0.doc.named_views().len(), 2);
+    }
+
+    #[test]
+    fn a_section_box_cuts_the_3d_view_and_is_dragged_by_its_sides() {
+        use glam::Vec2;
+        let (mut ui, _) = room();
+        let view = |command| Message::InView(Panel::View, command);
+        let all = ui.0.view.scene.len();
+        ui.type_keys("bx");
+        assert!(ui.0.status().contains("Select what"), "{}", ui.0.status());
+        assert!(ui.0.view.section_box.is_none());
+        ui.0.run(Command::SectionBox(Boxed::All));
+        let around = ui.0.view.section_box.expect("a box");
+        assert_eq!(ui.0.view.scene.len(), all, "{}", ui.0.status());
+
+        // Its top is dragged down as the view would send it, and let go.
+        let aspect = 1.0;
+        let top = |ui: &Ui, z: f64| {
+            let of = ui.0.view.section_box.unwrap();
+            let [x, y] = [0, 1].map(|i| (of.low[i] + of.high[i]) / 2.0);
+            let at = of.place([x, y, z]);
+            let at = paramaxis_core::Point2::new(at[0], at[1]);
+            let p = ui.0.view.scene.locate(at, z);
+            ui.0.view.camera.see(p, aspect).unwrap()
+        };
+        let at = top(&ui, 1000.0);
+        let stretch = |at: Vec2| viewport::Message::Stretch {
+            side: 5,
+            at,
+            aspect,
+        };
+        let _ = ui.0.update(Message::View(stretch(at)));
+        let kept = |ui: &Ui| ui.0.doc.upright(None).section_box.unwrap();
+        assert_eq!(kept(&ui), around, "not until it is let go");
+        let _ = ui.0.update(Message::View(viewport::Message::Stretched));
+        assert!((kept(&ui).high[2] - 1000.0).abs() < 2.0, "{:?}", kept(&ui));
+        let left = ui.0.view.scene.extent(None, 0.0).unwrap();
+        assert!((left.high[2] - 1000.0).abs() < 2.0);
+        // It cannot be turned inside out.
+        let _ = ui.0.update(Message::View(stretch(top(&ui, -9000.0))));
+        let of = ui.0.view.section_box.unwrap();
+        assert!((of.high[2] - of.low[2] - 100.0).abs() < 1e-6);
+        ui.0.travel(history::Message::Undo(1));
+        assert_eq!(kept(&ui), around);
+
+        // The pointer takes hold of a handle, and of nothing beside it.
+        {
+            use iced::widget::shader::Program;
+            let view = &ui.0.view;
+            let bounds = iced::Rectangle::new(Point::new(50.0, 80.0), Size::new(400.0, 400.0));
+            let on = top(&ui, around.high[2]);
+            let on = Point::new(250.0 + on.x * 200.0, 280.0 - on.y * 200.0);
+            let mut state = viewport::State::default();
+            let mut send = |event, at| {
+                let cursor = mouse::Cursor::Available(at);
+                let action =
+                    Program::update(&view, &mut state, &Event::Mouse(event), bounds, cursor);
+                action.and_then(|a| a.into_inner().0)
+            };
+            let left = mouse::Button::Left;
+            let beside = Point::new(on.x + 40.0, on.y);
+            let pick = send(mouse::Event::ButtonPressed(left), beside);
+            assert!(matches!(pick, Some(viewport::Message::Pick { .. })));
+            assert!(send(mouse::Event::ButtonPressed(left), on).is_none());
+            let position = Point::new(on.x, on.y + 30.0);
+            let moved = send(mouse::Event::CursorMoved { position }, position);
+            let Some(viewport::Message::Stretch { side: 5, at, .. }) = moved else {
+                panic!("{moved:?}");
+            };
+            assert!((at.y - (on.y + 30.0 - 280.0) / -200.0).abs() < 1e-3);
+            let gone = send(mouse::Event::ButtonReleased(left), position);
+            assert!(matches!(gone, Some(viewport::Message::Stretched)));
+        }
+
+        // Off it goes, and back to where it was.
+        let _ = ui.0.update(view(Command::SectionBox(Boxed::Toggle)));
+        assert!(ui.0.view.section_box.is_none() && kept(&ui).off);
+        let _ = ui.0.update(view(Command::SectionBox(Boxed::Toggle)));
+        assert_eq!(ui.0.view.section_box, Some(around));
+
+        // Round one wall, which leaves only the ends of those it meets.
+        let wall = *ui.0.model.walls().keys().next().unwrap();
+        ui.0.select(Some(wall));
+        ui.type_keys("bx");
+        let of = ui.0.view.section_box.unwrap();
+        let volume =
+            |b: &paramaxis_core::SectionBox| (0..3).map(|i| b.high[i] - b.low[i]).product::<f64>();
+        assert!(volume(&of) < volume(&around) / 2.0, "{of:?} {around:?}");
+        // Elevations still show all of it.
+        let south = Source::Facing(paramaxis_core::Facing::South);
+        assert_eq!(ui.0.doc.upright(south.side()).section_box, None);
     }
 
     #[test]

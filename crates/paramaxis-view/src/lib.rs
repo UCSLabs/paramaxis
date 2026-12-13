@@ -5,6 +5,7 @@
 //! [`Shot`], which is a picture for paper, finds a device for itself.
 
 mod camera;
+mod cut;
 mod outline;
 mod picture;
 mod renderer;

@@ -391,6 +391,8 @@ pub fn of(
         (model, scene)
     });
     let (model, scene) = without.as_ref().map_or((model, scene), |(m, s)| (m, s));
+    let cut = upright.cut_to().map(|within| Arc::new(scene.cut(&within)));
+    let scene = cut.as_ref().unwrap_or(scene);
     match viewport.view {
         Placed::Plan(view) => {
             // As it is in the phase that the plan shows.

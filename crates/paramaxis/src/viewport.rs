@@ -6,11 +6,12 @@ use std::sync::Arc;
 use glam::Vec2;
 use iced::widget::shader::{self, Viewport};
 use iced::{Element, Event, Fill, Point, Rectangle, keyboard, mouse, wgpu};
-use paramaxis_core::{DetailLevel, ElementId, Sight, VisualStyle};
+use paramaxis_core::{DetailLevel, ElementId, SectionBox, Sight, VisualStyle};
 use paramaxis_view::{Camera, Frame, Projection, Renderer, Scene, Sunlight};
 
 use crate::menu::Drag;
 use crate::plan::Choice;
+use crate::section_box;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -32,6 +33,14 @@ pub enum Message {
         aspect: f32,
         window: Point,
     },
+    /// Drags a side of the section box to where the pointer is.
+    Stretch {
+        side: usize,
+        at: Vec2,
+        aspect: f32,
+    },
+    /// Lets go of it.
+    Stretched,
 }
 
 #[derive(Debug, Clone)]
@@ -39,6 +48,9 @@ pub struct View {
     /// A number that no other view has.
     pub key: u64,
     pub scene: Arc<Scene>,
+    /// The same before it was cut down to the section box.
+    pub whole: Arc<Scene>,
+    pub section_box: Option<SectionBox>,
     pub camera: Camera,
     pub selected: Arc<BTreeSet<ElementId>>,
     pub style: VisualStyle,
@@ -52,6 +64,20 @@ pub struct View {
 }
 
 impl View {
+    /// Shows something else, or no more of it than is in a box.
+    pub fn show(&mut self, whole: Arc<Scene>, within: Option<SectionBox>) {
+        let is_same = Arc::ptr_eq(&whole, &self.whole) && within == self.section_box;
+        if within.is_some() && is_same {
+            return;
+        }
+        self.scene = match &within {
+            Some(within) => Arc::new(whole.cut(within)),
+            None => whole.clone(),
+        };
+        self.whole = whole;
+        self.section_box = within;
+    }
+
     /// Applies a camera move, or returns what a pick found.
     pub fn update(&mut self, message: Message) -> Option<(Option<ElementId>, Choice)> {
         match message {
@@ -62,8 +88,21 @@ impl View {
             Message::Pick { at, aspect, choice } => {
                 return Some((self.under(at, aspect), choice));
             }
-            // Opened by the app.
-            Message::Menu { .. } => {}
+            Message::Stretch { side, at, aspect } => {
+                let ray = self.camera.ray(at, aspect);
+                if let Some(mut within) = self.section_box
+                    && let Some(to) = section_box::dragged(&self.scene, &within, side, ray)
+                {
+                    let end = match side % 2 {
+                        0 => &mut within.low,
+                        _ => &mut within.high,
+                    };
+                    end[side / 2] = to;
+                    self.show(self.whole.clone(), Some(within));
+                }
+            }
+            // Those are for the app.
+            Message::Menu { .. } | Message::Stretched => {}
         }
         None
     }
@@ -74,13 +113,20 @@ impl View {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        iced::widget::shader(self).width(Fill).height(Fill).into()
+        let model = iced::widget::shader(self).width(Fill).height(Fill);
+        if self.section_box.is_none() {
+            return model.into();
+        }
+        let overlay = iced::widget::canvas(section_box::Overlay(self));
+        iced::widget::stack![model, overlay.width(Fill).height(Fill)].into()
     }
 }
 
 #[derive(Debug, Default)]
 pub struct State {
     drag: Option<Drag>,
+    /// The side of the section box that is held.
+    side: Option<usize>,
     modifiers: keyboard::Modifiers,
 }
 
@@ -113,6 +159,12 @@ impl shader::Program<Message> for &View {
             Event::Mouse(event) => match *event {
                 mouse::Event::ButtonPressed(button) => {
                     let at = cursor.position_in(bounds)?;
+                    if button == mouse::Button::Left
+                        && let Some(side) = section_box::handle_at(self, at, bounds.size())
+                    {
+                        state.side = Some(side);
+                        return Some(shader::Action::capture());
+                    }
                     if button == mouse::Button::Left {
                         let at = normalised(at, bounds);
                         let choice = Choice::from(state.modifiers);
@@ -120,6 +172,10 @@ impl shader::Program<Message> for &View {
                     }
                     state.drag = Some(Drag::new(button, cursor.position()?));
                     Some(shader::Action::capture())
+                }
+                mouse::Event::ButtonReleased(mouse::Button::Left) if state.side.is_some() => {
+                    state.side = None;
+                    publish(Message::Stretched)
                 }
                 mouse::Event::ButtonReleased(button)
                     if state.drag.as_ref().is_some_and(|d| d.button() == button) =>
@@ -131,6 +187,15 @@ impl shader::Program<Message> for &View {
                     publish(Message::Menu { at, aspect, window })
                 }
                 mouse::Event::CursorMoved { position } => {
+                    if let Some(side) = state.side {
+                        let at = Point::ORIGIN + (position - bounds.position());
+                        let at = normalised(at, bounds);
+                        return publish(Message::Stretch { side, at, aspect });
+                    }
+                    // What the pointer is over is drawn larger.
+                    if state.drag.is_none() && self.section_box.is_some() {
+                        return Some(shader::Action::request_redraw());
+                    }
                     let drag = state.drag.as_mut()?;
                     let moved = drag.moved(position)?;
                     let delta = Vec2::new(moved.x, moved.y);
@@ -174,11 +239,14 @@ impl shader::Program<Message> for &View {
     fn mouse_interaction(
         &self,
         state: &State,
-        _bounds: Rectangle,
-        _cursor: mouse::Cursor,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if state.drag.is_some() {
+        let over = || section_box::handle_at(self, cursor.position_in(bounds)?, bounds.size());
+        if state.drag.is_some() || state.side.is_some() {
             mouse::Interaction::Grabbing
+        } else if over().is_some() {
+            mouse::Interaction::Grab
         } else {
             mouse::Interaction::default()
         }

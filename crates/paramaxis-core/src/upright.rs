@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::document::wrong_kind;
+use crate::geometry::MIN_SIZE;
 use crate::model::{Record, Shape};
 use crate::transaction::{Transaction, check_name};
 use crate::{
@@ -37,6 +38,9 @@ pub struct Upright {
     /// Where the 3D view was last locked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved: Option<Orientation>,
+    /// All that a 3D view shows, if not everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_box: Option<SectionBox>,
     /// Whether it can only be moved and zoomed, not turned.
     #[serde(default, skip_serializing_if = "is_off")]
     pub locked: bool,
@@ -58,6 +62,59 @@ pub struct Orientation {
     pub pitch: f64,
 }
 
+/// A box that a 3D view shows the inside of, in millimetres.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SectionBox {
+    /// Along each of its [axes](Self::axes), from the origin of the project.
+    pub low: [f64; 3],
+    pub high: [f64; 3],
+    /// Radians round from along the plan.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub turn: f64,
+    /// Whether it is kept for later, and cuts nothing now.
+    #[serde(default, skip_serializing_if = "is_off")]
+    pub off: bool,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+impl SectionBox {
+    /// The least that it can be across.
+    pub const LEAST: f64 = 100.0;
+
+    /// The directions of its sides, the last of which is up.
+    pub fn axes(&self) -> [[f64; 3]; 3] {
+        let (sin, cos) = self.turn.sin_cos();
+        [[cos, sin, 0.0], [-sin, cos, 0.0], [0.0, 0.0, 1.0]]
+    }
+
+    /// Whether a place in the project is in it.
+    pub fn holds(&self, p: [f64; 3]) -> bool {
+        let axes = self.axes();
+        (0..3).all(|i| {
+            let at: f64 = axes[i].iter().zip(p).map(|(a, p)| a * p).sum();
+            (self.low[i]..=self.high[i]).contains(&at)
+        })
+    }
+
+    /// Where something that far along each of its axes is in the project.
+    pub fn place(&self, at: [f64; 3]) -> [f64; 3] {
+        let axes = self.axes();
+        std::array::from_fn(|i| (0..3).map(|a| axes[a][i] * at[a]).sum())
+    }
+
+    /// The same box with more room on every side.
+    pub fn grown(&self, by: f64) -> Self {
+        Self {
+            low: self.low.map(|v| v - by),
+            high: self.high.map(|v| v + by),
+            ..*self
+        }
+    }
+}
+
 impl Orientation {
     /// Which way round and up it looks from, as cameras take it.
     pub fn turned(&self) -> [f32; 2] {
@@ -75,6 +132,11 @@ impl Upright {
 
     pub fn detail_level(&self) -> DetailLevel {
         self.detail.unwrap_or(DetailLevel::Fine)
+    }
+
+    /// What it is cut down to now, if anything.
+    pub fn cut_to(&self) -> Option<SectionBox> {
+        self.section_box.filter(|b| !b.off)
     }
 
     /// Whether it leaves anything out.
@@ -178,6 +240,19 @@ impl Document {
             let all = [x, y, z, saved.distance, saved.yaw, saved.pitch];
             if !all.iter().all(|v| v.is_finite()) || saved.distance <= 0.0 {
                 return Err(Error::InvalidValue("a view must be from somewhere".into()));
+            }
+        }
+        if let Some(within) = &upright.section_box {
+            let [low, high] = [within.low, within.high];
+            let all = low.iter().chain(&high).chain([&within.turn]);
+            let is_open = low.iter().zip(high).all(|(a, b)| b - a >= MIN_SIZE);
+            if !all.into_iter().all(|v| v.is_finite()) || !is_open {
+                return Err(Error::InvalidValue("a section box needs a size".into()));
+            }
+            if matches!(upright.on, Some(Side::Facing(_) | Side::Section(_))) {
+                return Err(Error::InvalidValue(
+                    "only 3D views have a section box".into(),
+                ));
             }
         }
         for id in &upright.elements {

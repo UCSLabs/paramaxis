@@ -122,7 +122,7 @@ pub use text::{ModelText, TextAlign, TextFinish, TextStyle, runs_backwards};
 pub use timber::{TimberGrade, TimberUse};
 pub use transaction::{OpeningPlacement, Transaction};
 pub use transform::Transform;
-pub use upright::{Orientation, Upright};
+pub use upright::{Orientation, SectionBox, Upright};
 pub use view::{
     DetailLevel, DetailScales, FilterUse, Graphics, Levels, Look, Sides, Sight, ViewFilter,
     ViewSettings, ViewTemplate, VisualStyle,

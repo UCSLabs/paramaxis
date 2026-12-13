@@ -209,6 +209,12 @@ fn everything() -> (Project, ElementId) {
                     yaw: -2.2,
                     pitch: 1.0 / 3.0,
                 }),
+                section_box: Some(SectionBox {
+                    low: [0.1 + 0.2, -500.0, 0.0],
+                    high: [4000.0, 1.0e4 / 3.0, 2500.0],
+                    turn: 0.1,
+                    off: true,
+                }),
                 locked: true,
                 ..t.upright(None)
             })?;
@@ -1055,12 +1061,19 @@ fn files_saved_by_format_55_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_56_still_open() {
+    let doc = Document::from_file(include_str!("data/format-56.paramaxis")).unwrap();
+    assert!(doc.upright(None).section_box.is_none());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_56_still_open() {
-    assert_eq!(FORMAT_VERSION, 56);
-    let text = include_str!("data/format-56.paramaxis");
+fn files_saved_by_format_57_still_open() {
+    assert_eq!(FORMAT_VERSION, 57);
+    let text = include_str!("data/format-57.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

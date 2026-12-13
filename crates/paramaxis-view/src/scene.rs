@@ -5,12 +5,12 @@ use std::sync::Arc;
 use glam::{DVec3, Vec3};
 use paramaxis_core::{
     BuildingModel, Category, Coat, Color, ComponentShape, Design, DetailLevel, ElementId, Line2,
-    PlacedCloud, Point2, Prism, Sight, SlabShape, Texture, WallOpening, WallShape,
+    PlacedCloud, Point2, Prism, SectionBox, Sight, SlabShape, Texture, WallOpening, WallShape,
 };
 
 use crate::Ray;
 
-const MM_PER_M: f64 = 1000.0;
+pub(crate) const MM_PER_M: f64 = 1000.0;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -39,7 +39,7 @@ pub(crate) enum Material {
 }
 
 impl Material {
-    fn code(self) -> u32 {
+    pub fn code(self) -> u32 {
         match self {
             Self::Wall => 0,
             Self::Frame => 1,
@@ -88,9 +88,11 @@ const CHUNK_BITS: u32 = 8;
 pub struct Scene {
     pub(crate) chunks: BTreeMap<u64, Arc<Chunk>>,
     /// Where the scene's origin is in the model, in metres.
-    origin: DVec3,
-    centre: Vec3,
-    radius: f32,
+    pub(crate) origin: DVec3,
+    /// What it was cut down to, if it was.
+    pub(crate) within: Option<SectionBox>,
+    pub(crate) centre: Vec3,
+    pub(crate) radius: f32,
 }
 
 /// Part of a scene. Never changed once made, so its address says whether it
@@ -100,23 +102,23 @@ pub(crate) struct Chunk {
     pub vertices: Vec<Vertex>,
     pub triangles: Vec<u32>,
     pub lines: Vec<u32>,
-    elements: Vec<Element>,
+    pub elements: Vec<Element>,
     /// What scanners measured, which is drawn as it is.
-    clouds: Vec<PlacedCloud>,
-    origin: DVec3,
+    pub clouds: Vec<PlacedCloud>,
+    pub origin: DVec3,
     /// What is added now is left out of these views.
-    skip: u32,
+    pub skip: u32,
 }
 
-#[derive(Debug)]
-struct Element {
-    id: ElementId,
+#[derive(Debug, Clone)]
+pub(crate) struct Element {
+    pub id: ElementId,
     /// The element's share of `triangles`.
-    triangles: Range<usize>,
+    pub triangles: Range<usize>,
     /// Its share of `lines`, if it is nothing else.
-    lines: Range<usize>,
-    low: Vec3,
-    high: Vec3,
+    pub lines: Range<usize>,
+    pub low: Vec3,
+    pub high: Vec3,
 }
 
 /// Width of door and window frames, in millimetres.
@@ -274,7 +276,7 @@ impl Scene {
         scene
     }
 
-    fn measure(&mut self) {
+    pub(crate) fn measure(&mut self) {
         let (low, high) = self
             .elements()
             .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(a, b), (_, e)| {
