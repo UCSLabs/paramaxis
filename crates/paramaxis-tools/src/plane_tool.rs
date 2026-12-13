@@ -4,6 +4,7 @@ use paramaxis_core::{Document, ElementId, Error, Line2, Point2, Result, Surface,
 
 use crate::elevation::Plane;
 use crate::pen::{Pen, run_of};
+use crate::pick::line_under;
 use crate::plan::PlanWall;
 use crate::shapes::{Shape, tangent_at};
 use crate::snap::{Snap, SnapOverride};
@@ -91,6 +92,12 @@ impl ModelLineTool {
         if !doc.surface(&plane).is_ok_and(|s| s.is_flat()) {
             return;
         }
+        if self.pen.picking {
+            self.place(Some((plane, pointer.at)));
+            let found = line_under(doc, (None, level), walls, pointer, None);
+            self.pen.offer(found, pointer.at);
+            return;
+        }
         let pointer = Pointer {
             orthogonal: pointer.orthogonal && self.pen.shape() != Shape::Rectangle,
             ..pointer
@@ -157,7 +164,11 @@ impl ModelLineTool {
         self.begun = Some(plane);
         match self.pen.click(at, reach, tangent) {
             Some(lines) => self.draw(doc, plane, &lines).map(Some),
-            None => Ok(None),
+            None => {
+                // Nothing was there to pick.
+                self.begun = self.begun.filter(|_| self.pen.is_busy());
+                Ok(None)
+            }
         }
     }
 
@@ -187,7 +198,9 @@ impl ModelLineTool {
 
     /// What is being drawn, in plan and by elevation.
     pub fn preview(&self, doc: &Document) -> Vec<(Point2, f64)> {
-        let Some(surface) = self.surface(doc) else {
+        // One to pick shows before anything is begun.
+        let plane = self.begun.or(self.at.map(|(plane, _)| plane));
+        let Some(surface) = plane.and_then(|p| doc.surface(&p).ok()) else {
             return vec![];
         };
         let lines = self.pen.lines();

@@ -14,6 +14,7 @@ mod join_tool;
 mod modify;
 mod opening_tool;
 mod pen;
+mod pick;
 mod plan;
 mod plane_tool;
 mod run_tool;

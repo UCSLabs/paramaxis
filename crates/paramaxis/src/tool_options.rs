@@ -42,6 +42,7 @@ pub enum Field {
 #[derive(Debug, Clone)]
 pub enum Message {
     Shape(Shape),
+    PickLines,
     Sides(u32),
     Chain(bool),
     Joins(bool),
@@ -61,7 +62,8 @@ pub type Texts = BTreeMap<Field, String>;
 
 pub fn update(settings: &mut WallSettings, texts: &mut Texts, message: Message) {
     match message {
-        Message::Shape(shape) => settings.shape = shape,
+        Message::Shape(shape) => (settings.shape, settings.picking) = (shape, false),
+        Message::PickLines => settings.picking = true,
         Message::Sides(sides) => settings.sides = sides,
         Message::Chain(chain) => settings.chain = chain,
         Message::Joins(on) => settings.joins = on,
@@ -159,6 +161,15 @@ fn setting<'a>(settings: &WallSettings, texts: &Texts, field: Field) -> Element<
         .into()
 }
 
+/// The button for drawing along lines that are there already.
+pub fn pick_lines<'a, M: Clone + 'a>(on: bool, message: M) -> Element<'a, M> {
+    button(text("Pick lines").size(TEXT_SIZE))
+        .padding([4, 10])
+        .style(if on { button::primary } else { button::subtle })
+        .on_press(message)
+        .into()
+}
+
 /// Buttons for the usual shapes to draw, and a list of the rest. `current` is
 /// `None` if nothing is being drawn.
 pub fn shapes<'a, M: Clone + 'a>(
@@ -214,6 +225,7 @@ pub fn shapes<'a, M: Clone + 'a>(
 #[derive(Debug, Clone)]
 pub enum PenEdit {
     Shape(Shape),
+    PickLines,
     Sides(u32),
     Chain(bool),
     Offset(String),
@@ -222,6 +234,7 @@ pub enum PenEdit {
 pub fn edit_pen(pen: &mut Pen, texts: &mut Texts, edit: PenEdit) {
     match edit {
         PenEdit::Shape(shape) => pen.set_shape(shape),
+        PenEdit::PickLines => pen.start_picking(),
         PenEdit::Sides(sides) => pen.sides = sides,
         PenEdit::Chain(chain) => pen.chain = chain,
         PenEdit::Offset(typed) => {
@@ -235,12 +248,13 @@ pub fn pen<'a>(pen: &Pen, texts: &Texts) -> Element<'a, PenEdit> {
     let offset = length(Field::Offset, pen.offset, texts).on_input(PenEdit::Offset);
     row![
         shapes(
-            Some(pen.shape()),
+            (!pen.picking).then_some(pen.shape()),
             pen.sides,
             true,
             PenEdit::Shape,
             PenEdit::Sides
         ),
+        pick_lines(pen.picking, PenEdit::PickLines),
         checkbox(pen.chain)
             .label("Chain")
             .size(14)
@@ -269,13 +283,14 @@ pub fn strip<'a>(
     let to = levels.iter().find(|c| c.id == settings.to_level).cloned();
     let mut strip = row![
         shapes(
-            Some(settings.shape),
+            (!settings.picking).then_some(settings.shape),
             settings.sides,
             // Walls cannot follow one.
             false,
             Message::Shape,
             Message::Sides,
         ),
+        pick_lines(settings.picking, Message::PickLines),
         checkbox(settings.chain)
             .label("Chain")
             .size(14)

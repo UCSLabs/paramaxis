@@ -3,6 +3,7 @@
 use paramaxis_core::{Error, Line2, Point2, Result};
 
 use crate::geometry::vec;
+use crate::pick::beside;
 use crate::shapes::{Drawn, Shape, spline, tangent_at};
 use crate::wall_tool::parse_length;
 
@@ -21,6 +22,9 @@ pub struct Pen {
     pub sides: u32,
     /// Whether each line carries on from the last.
     pub chain: bool,
+    /// Whether clicks pick lines that are there already, to draw along.
+    pub picking: bool,
+    picked: Option<Line2>,
     /// How far to the left of the clicks it goes.
     pub offset: f64,
     /// As clicked, before any offset.
@@ -42,6 +46,8 @@ impl Default for Pen {
             shape: Shape::Line,
             sides: 6,
             chain: true,
+            picking: false,
+            picked: None,
             offset: 0.0,
             lines: vec![],
             from: None,
@@ -64,7 +70,7 @@ impl Pen {
         if !(self.shape.chains() && shape.chains()) {
             self.escape();
         }
-        (self.shape, self.second) = (shape, None);
+        (self.shape, self.second, self.picking) = (shape, None, false);
         self.through.clear();
         self.typed.clear();
     }
@@ -91,6 +97,9 @@ impl Pen {
     }
 
     pub fn prompt(&self) -> &'static str {
+        if self.picking {
+            return "Click a line or an edge on a plan to draw along it.";
+        }
         match (self.from, self.second) {
             (Some(_), None) if self.shape == Shape::Line && !self.lines.is_empty() => {
                 "Click the next point, or press Enter to finish."
@@ -102,9 +111,20 @@ impl Pen {
         }
     }
 
+    /// Notes the line under the pointer, when picking them.
+    pub(crate) fn offer(&mut self, line: Option<Line2>, at: Point2) {
+        self.picked = line.map(|l| beside(l, at, self.offset));
+    }
+
+    pub fn start_picking(&mut self) {
+        self.escape();
+        self.picking = true;
+    }
+
     /// The pointer has moved, or left.
     pub fn hover(&mut self, at: Option<Point2>) {
         self.at = at;
+        self.picked = None;
     }
 
     fn drawn(&self) -> Option<Drawn> {
@@ -124,6 +144,9 @@ impl Pen {
 
     /// All there would be with a click where the pointer is.
     pub fn lines(&self) -> Vec<Line2> {
+        if self.picking {
+            return self.picked.into_iter().collect();
+        }
         let next = self.drawn().map_or(vec![], |d| d.lines());
         let next = next.into_iter().filter(is_worth_drawing);
         offset_run(
@@ -152,6 +175,9 @@ impl Pen {
         tangent: Option<(f64, f64)>,
     ) -> Option<Vec<Line2>> {
         self.at = Some(at);
+        if self.picking {
+            return self.picked.take().map(|line| vec![line]);
+        }
         if self.from.is_none() {
             (self.from, self.tangent) = (Some(at), tangent);
             return None;
@@ -253,6 +279,7 @@ impl Pen {
             shape: self.shape,
             sides: self.sides,
             chain: self.chain,
+            picking: self.picking,
             offset: self.offset,
             ..Self::default()
         };

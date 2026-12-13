@@ -9,8 +9,9 @@ use paramaxis_core::{
 };
 
 use crate::elevation::Plane;
-use crate::geometry::{keep, nearest_on, point, vec};
+use crate::geometry::{fillet, keep, nearest_on, point, vec};
 use crate::pen::run_of;
+use crate::pick::{line_under, nearest_line};
 use crate::plan::{PlanWall, guides, pick_wall};
 use crate::shapes::{Drawn, Shape, spline, tangent_at};
 use crate::snap::{Request, Snap, SnapOverride, snap};
@@ -27,7 +28,11 @@ pub enum SketchMode {
     Draw(Shape),
     /// Takes the face of a wall on the side pointed at.
     PickWalls,
+    /// Takes lines and edges that are there already.
+    PickLines,
     Trim,
+    /// Rounds the corner of two lines.
+    Fillet,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +49,8 @@ pub struct SketchSettings {
     pub height: f64,
     /// Number of sides of a polygon.
     pub sides: u32,
+    /// Of the corners that Fillet makes.
+    pub radius: f64,
 }
 
 impl SketchSettings {
@@ -61,6 +68,7 @@ impl SketchSettings {
             to_level: None,
             height: 6000.0,
             sides: 6,
+            radius: 500.0,
         }
     }
 
@@ -337,8 +345,13 @@ impl Sketch {
                 shape.prompt(clicks + self.through.len())
             }
             (SketchMode::PickWalls, _) => "Point to one side of a wall and click.",
-            (SketchMode::Trim, false) => "Click the part of the first line to keep.",
-            (SketchMode::Trim, true) => "Click the part of the second line to keep.",
+            (SketchMode::PickLines, _) => "Click a line or an edge to draw along it.",
+            (SketchMode::Trim | SketchMode::Fillet, false) => {
+                "Click the part of the first line to keep."
+            }
+            (SketchMode::Trim | SketchMode::Fillet, true) => {
+                "Click the part of the second line to keep."
+            }
         }
     }
 
@@ -503,6 +516,12 @@ impl Sketch {
         let drawn = plan.map(|view| doc.detail_lines_on(view));
         let drawn = drawn.into_iter().flatten();
         lines.extend(drawn.filter(|d| Some(d.0) != self.editing).map(|d| d.1));
+        if self.mode == SketchMode::PickLines {
+            self.snap = None;
+            let found = line_under(doc, (plan, level), walls, pointer, self.editing);
+            self.preview = found.into_iter().collect();
+            return;
+        }
         self.follow(walls, (&[], &lines), pointer);
     }
 
@@ -558,6 +577,16 @@ impl Sketch {
                 if let Some(lines) = self.trimmed(pointer) {
                     self.preview.extend(lines.map(|(_, line)| line));
                 }
+            }
+            SketchMode::Fillet => {
+                if let Some((lines, arc)) = self.rounded(pointer) {
+                    self.preview.extend(lines.map(|(_, line)| line));
+                    self.preview.push(arc);
+                }
+            }
+            // From a plan, they have been found already.
+            SketchMode::PickLines => {
+                self.preview.extend(nearest_line(guides, pointer));
             }
             SketchMode::Select => {}
         }
@@ -625,7 +654,16 @@ impl Sketch {
                     self.add_picked(line);
                 }
             }
-            SketchMode::Trim => self.trim(pointer)?,
+            SketchMode::PickLines => {
+                if let Some(line) = self.preview.first().copied() {
+                    self.record();
+                    match self.is_of_lines() {
+                        true => self.lines.push(self.sloped(line)),
+                        false => self.add_picked(line),
+                    }
+                }
+            }
+            SketchMode::Trim | SketchMode::Fillet => self.trim(pointer)?,
             SketchMode::Select => {
                 let under = self.line_under(pointer);
                 match under.filter(|_| self.adding) {
@@ -822,6 +860,17 @@ impl Sketch {
         ])
     }
 
+    /// The same with an arc between them.
+    fn rounded(&self, pointer: Pointer) -> Option<([(usize, Line2); 2], Line2)> {
+        let (first, first_at) = self.picked?;
+        let second = self.line_under(pointer).filter(|i| *i != first)?;
+        let (a, b) = (self.lines[first].line, self.lines[second].line);
+        let meet = vec(a.crossing(b, pointer.at)?);
+        let kept = [(a, first_at), (b, pointer.at)];
+        let ([a, b], arc) = fillet(kept, meet, self.settings.radius)?;
+        Some(([(first, a), (second, b)], arc))
+    }
+
     fn trim(&mut self, pointer: Pointer) -> Result<()> {
         let Some(under) = self.line_under(pointer) else {
             return Ok(());
@@ -830,10 +879,26 @@ impl Sketch {
             self.picked = Some((under, pointer.at));
             return Ok(());
         }
-        let Some(lines) = self.trimmed(pointer) else {
-            return invalid("those lines have no corner to meet at");
+        let (lines, arc) = if self.mode == SketchMode::Fillet {
+            let Some((lines, arc)) = self.rounded(pointer) else {
+                return invalid("those lines have no straight corner with room for that radius");
+            };
+            (lines, Some(arc))
+        } else {
+            let Some(lines) = self.trimmed(pointer) else {
+                return invalid("those lines have no corner to meet at");
+            };
+            (lines, None)
         };
         self.record();
+        if let Some(line) = arc {
+            let like = self.lines[lines[0].0];
+            self.lines.push(SketchLine {
+                line,
+                slope: None,
+                ..like
+            });
+        }
         for (i, line) in lines {
             self.lines[i].line = line;
         }

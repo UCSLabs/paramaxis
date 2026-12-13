@@ -2358,6 +2358,11 @@ impl App {
                 sketch.settings.overhang = overhang.unwrap_or(sketch.settings.overhang);
                 self.texts.insert(tool_options::Field::Overhang, typed);
             }
+            M::Radius(typed) => {
+                let radius = tool_options::length_of(&typed).filter(|v| *v > 0.0);
+                sketch.settings.radius = radius.unwrap_or(sketch.settings.radius);
+                self.texts.insert(tool_options::Field::Radius, typed);
+            }
             M::ToLevel(level) => sketch.settings.to_level = level,
             M::Height(typed) => {
                 let height = tool_options::length_of(&typed).filter(|v| *v > 0.0);
@@ -5677,7 +5682,9 @@ impl App {
                 let strip = tool::strip(tool.op, &tool.settings, &self.texts);
                 Some(strip.map(Message::ModifyOptions))
             }
-            Some(Tool::Sketch(sketch)) => Some(sketch_options::strip(sketch).map(Message::Sketch)),
+            Some(Tool::Sketch(sketch)) => {
+                Some(sketch_options::strip(sketch, &self.texts).map(Message::Sketch))
+            }
             Some(Tool::Wall(tool)) => {
                 let strip = tool_options::strip(&self.doc, &tool.settings, &self.texts);
                 Some(strip.map(Message::ToolOptions))
@@ -11384,6 +11391,35 @@ mod tests {
         let walls = ui.0.model.walls();
         assert_eq!(walls.len(), 32, "{}", ui.0.status());
         assert!(walls.values().all(|w| w.geometry.location_line.is_arc()));
+    }
+
+    #[test]
+    fn lines_are_picked_and_corners_rounded() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        let before = ui.0.model.walls().len();
+        ui.type_keys("wa");
+        ui.choose("Pick lines");
+        ui.click(Point::new((a.x + b.x) / 2.0, a.y));
+        assert_eq!(ui.0.model.walls().len(), before + 1, "{}", ui.0.status());
+        ui.choose("Line");
+        assert!(!ui.wall_tool().settings.picking);
+        ui.named(key::Named::Escape);
+
+        ui.0.run(Command::Slab(Category::Floors));
+        ui.choose("Rectangle");
+        let corner = |x: f32, y: f32| Point::new(a.x + x, b.y + y);
+        ui.click(corner(0.0, 60.0));
+        ui.click(corner(160.0, 160.0));
+        ui.choose("Fillet");
+        ui.enter("Radius", "600");
+        ui.click(corner(80.0, 60.0));
+        ui.click(corner(0.0, 110.0));
+        let Some(Tool::Sketch(sketch)) = &ui.0.tool else {
+            panic!("{}", ui.0.status())
+        };
+        let arc = sketch.lines().into_iter().find_map(|l| l.circle());
+        assert!((arc.expect("a round corner").1 - 600.0).abs() < 1e-6);
     }
 
     #[test]

@@ -120,6 +120,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 109. Arcs, circles, polygons, offsets and typed lengths in detail and model lines (9.1, 9.7, 10.5)
 110. Detail and model lines sketched again, and snapped to (9.1, 9.7, 10)
 111. Ellipses, half ellipses and splines (10.5)
+112. Pick Lines, and rounded corners in sketches (10.5)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -238,8 +239,9 @@ Cloud features are excluded, as in the spec (21).
 - There are two area schemes, Gross Building and Rentable, with no way to add
   more, and area boundaries do not follow walls that move. Colour fills use
   colours of their own choosing, one for each value rather than for ranges.
-- There is no Pick Lines, and Fillet works on walls but
-  not in sketches. Ellipses and splines are made of arcs that run into each other, which is how
+- Pick Lines takes one line at a time, not a chain of them, and what is drawn does not follow
+  it when it moves. New lines and walls can only pick on plans. No radius can be set to round each
+  corner while drawing. Ellipses and splines are made of arcs that run into each other, which is how
   they are edited and how many walls go round one. Walls cannot follow a spline. Curves are built from short straight parts, so their areas are
   a fraction of a percent out. Doors and windows in them are straight. Roofs with
   sloping edges, grids, sections and room lines cannot curve.

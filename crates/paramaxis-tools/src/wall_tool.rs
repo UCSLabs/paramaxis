@@ -6,6 +6,7 @@ use paramaxis_core::{
 };
 
 use crate::geometry::vec;
+use crate::pick::{beside, line_under};
 use crate::plan::{PlanWall, guides};
 use crate::shapes::{Drawn, Shape, offset_loop, tangent_at};
 use crate::snap::{Request, Snap, SnapOverride, snap};
@@ -29,6 +30,8 @@ pub struct WallSettings {
     pub sides: u32,
     /// Start each segment where the last one ended.
     pub chain: bool,
+    /// Whether clicks pick lines that are there already, to build along.
+    pub picking: bool,
     /// Distance from the drawn line to the location line, positive towards the exterior.
     pub offset: f64,
     pub direction: Direction,
@@ -52,6 +55,7 @@ impl WallSettings {
             shape: Shape::Line,
             sides: 6,
             chain: true,
+            picking: false,
             offset: 0.0,
             direction: Direction::Height,
             to_level: None,
@@ -135,18 +139,24 @@ pub struct WallTool {
     override_next: Option<SnapOverride>,
     typed: String,
     preview: Vec<WallShape>,
+    /// The line under the pointer when picking, with the level it is on.
+    picked: Option<(ElementId, Line2)>,
 }
 
 impl WallTool {
     pub fn new(settings: WallSettings) -> Self {
         Self {
-            settings,
+            settings: WallSettings {
+                picking: false,
+                ..settings
+            },
             flipped: false,
             chain: None,
             snap: None,
             override_next: None,
             typed: String::new(),
             preview: vec![],
+            picked: None,
         }
     }
 
@@ -154,6 +164,9 @@ impl WallTool {
 
     pub fn prompt(&self) -> &'static str {
         match (&self.chain, self.settings.shape) {
+            _ if self.settings.picking => {
+                "Click a line or an edge to build along it. Space flips the wall."
+            }
             (None, Shape::Line) => "Click the start of the wall. Esc exits the tool.",
             (Some(_), Shape::Line) => {
                 "Click the end of the wall, or type a length and press Enter. Space flips it."
@@ -227,6 +240,15 @@ impl WallTool {
             // Moving to another plan starts afresh there.
             self.restart();
         }
+        self.picked = None;
+        if self.settings.picking {
+            (self.snap, self.chain) = (None, None);
+            let found = line_under(doc, (None, level), walls, pointer, None);
+            let along = |line| (level, beside(line, pointer.at, self.settings.offset));
+            self.picked = found.map(along);
+            self.refresh_preview(doc);
+            return;
+        }
         let first = self
             .chain
             .iter()
@@ -258,6 +280,14 @@ impl WallTool {
     /// Recomputes the preview, as after a setting changes.
     pub fn refresh_preview(&mut self, doc: &mut Document) {
         self.preview.clear();
+        if let Some((level, line)) = self.picked {
+            let placement = self.settings.placement(level, line, self.flipped);
+            let mut t = doc.begin("Preview");
+            if let Ok(id) = t.create_wall(&placement) {
+                self.preview.extend(t.wall_shape(id).ok());
+            }
+            return;
+        }
         let Some((chain, drawn)) = self.chain.as_ref().and_then(|c| Some((c, self.drawn(c)?)))
         else {
             return;
@@ -283,6 +313,12 @@ impl WallTool {
     ) -> Result<Clicked> {
         // A click can arrive without a move to its position first.
         self.pointer(doc, level, walls, pointer);
+        if let Some((level, line)) = self.picked.take() {
+            let placement = self.settings.placement(level, line, self.flipped);
+            let id = doc.transact("Wall - Pick Lines", |t| t.create_wall(&placement))?;
+            self.preview.clear();
+            return Ok(Clicked::Placed(vec![id]));
+        }
         let Some(snap) = self.snap else {
             return Ok(Clicked::Ignored);
         };
@@ -352,6 +388,7 @@ impl WallTool {
     /// Forgets the chain but keeps the settings, as after an undo.
     pub fn restart(&mut self) {
         self.chain = None;
+        self.picked = None;
         self.snap = None;
         self.override_next = None;
         self.typed.clear();

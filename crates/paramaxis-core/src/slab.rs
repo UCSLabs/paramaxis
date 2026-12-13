@@ -49,6 +49,17 @@ impl From<Vec<Loop>> for Boundary {
 }
 
 impl Boundary {
+    /// Every edge of every loop, curves and all.
+    pub fn edges(&self) -> Vec<Line2> {
+        let loops = self.loops.iter().enumerate().flat_map(|(l, points)| {
+            edges(points).enumerate().map(move |(i, edge)| {
+                let bulge = self.bulges.get(l).and_then(|b| b.get(i));
+                Line2::arc(edge.start, edge.end, bulge.copied().unwrap_or_default())
+            })
+        });
+        loops.collect()
+    }
+
     /// Checks the loops alone, curves and all.
     pub(crate) fn check_edges(&self) -> Result<()> {
         if self.bulges.is_empty() {

@@ -22,6 +22,8 @@ pub enum Message {
     Slopes(bool),
     Slope(String),
     Overhang(String),
+    /// Of the corners that Fillet makes.
+    Radius(String),
     /// How far up a shaft goes.
     ToLevel(Option<ElementId>),
     Height(String),
@@ -30,7 +32,7 @@ pub enum Message {
     Submitted,
 }
 
-pub fn strip(sketch: &Sketch) -> Element<'_, Message> {
+pub fn strip<'a>(sketch: &Sketch, texts: &Texts) -> Element<'a, Message> {
     let mode = |label, mode| {
         button(text(label).size(TEXT_SIZE))
             .padding([4, 10])
@@ -43,6 +45,14 @@ pub fn strip(sketch: &Sketch) -> Element<'_, Message> {
     };
     let walls = sketch.side().is_none();
     let walls = walls.then(|| mode("Pick walls", SketchMode::PickWalls));
+    let radius = (sketch.mode() == SketchMode::Fillet).then(|| {
+        let input = tool_options::length(Field::Radius, sketch.settings.radius, texts)
+            .on_input(Message::Radius)
+            .on_submit(Message::Submitted);
+        row![text("Radius").size(TEXT_SIZE), container(input).width(80)]
+            .spacing(6)
+            .align_y(Center)
+    });
     row![
         mode("Select lines", SketchMode::Select),
         tool_options::shapes(
@@ -57,7 +67,13 @@ pub fn strip(sketch: &Sketch) -> Element<'_, Message> {
         ),
         // Only a plan has walls to pick one side of.
         walls,
+        tool_options::pick_lines(
+            sketch.mode() == SketchMode::PickLines,
+            Message::Mode(SketchMode::PickLines),
+        ),
         mode("Trim", SketchMode::Trim),
+        mode("Fillet", SketchMode::Fillet),
+        radius,
         button(text("✓ Finish").size(TEXT_SIZE))
             .padding([4, 10])
             .style(button::success)

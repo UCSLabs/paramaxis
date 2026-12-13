@@ -8,6 +8,7 @@ use paramaxis_core::{
 use crate::annotate::straight_under;
 use crate::elevation::Plane;
 use crate::pen::{Pen, run_of};
+use crate::pick::line_under;
 use crate::plan::{PlanWall, pick_wall};
 use crate::shapes::{Shape, tangent_at};
 use crate::snap::{Snap, SnapOverride};
@@ -521,6 +522,12 @@ impl DraftTool {
             }
         }
         self.pen.hover(self.side.is_none().then_some(at));
+        if self.kind == DraftKind::Line && self.pen.picking {
+            self.snap = None;
+            let on = (Some(view), level);
+            let found = line_under(doc, on, walls, pointer, None);
+            self.pen.offer(found, pointer.at);
+        }
         let draft = self.draft(at);
         // Heights need the whole model, so they are left until the click.
         self.preview = draft.and_then(|d| self.seen(&d).or_else(|| doc.drawn(view, &d, None)));

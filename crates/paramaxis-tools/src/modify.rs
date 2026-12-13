@@ -10,7 +10,7 @@ use paramaxis_core::{
     Document, ElementId, Error, Line2, Point2, Result, SlabShape, Transaction, Transform, WallShape,
 };
 
-use crate::geometry::{crossing, direction, keep, nearest_on, point, vec};
+use crate::geometry::{crossing, direction, fillet, keep, nearest_on, point, vec};
 use crate::plan::{PlanWall, guides, pick_wall};
 use crate::snap::{Request, Snap, SnapKind, SnapOverride, snap};
 use crate::wall_tool::{Pointer, parse_length};
@@ -856,36 +856,6 @@ impl ModifyTool {
             }
         }
     }
-}
-
-/// Two straight lines cut back from where they meet, and the arc of some radius
-/// between them. `None` if there is no room for it.
-fn fillet(
-    [(a, a_at), (b, b_at)]: [(Line2, Point2); 2],
-    meet: DVec2,
-    radius: f64,
-) -> Option<([Line2; 2], Line2)> {
-    if a.is_arc() || b.is_arc() {
-        return None;
-    }
-    let lines = [keep(a, a_at, meet), keep(b, b_at, meet)];
-    // Each line's far end, and whether it starts at the corner.
-    let sides = lines.map(|l| {
-        let starts = vec(l.start).distance(meet) < vec(l.end).distance(meet);
-        (starts, vec(if starts { l.end } else { l.start }) - meet)
-    });
-    let [u, v] = sides.map(|(_, side)| side.normalize_or_zero());
-    let angle = u.angle_to(v).abs();
-    let back = radius / (angle / 2.0).tan();
-    if sides.iter().any(|(_, side)| side.length() <= back + 1.0) {
-        return None;
-    }
-    let [p, q] = [u, v].map(|way| point(meet + way * back));
-    let turn = (-u).perp_dot(v).signum() * (std::f64::consts::PI - angle);
-    let arc = Line2::arc(p, q, (turn / 4.0).tan());
-    let cut = |line: Line2, starts: bool, to| line.with_end(usize::from(!starts), to);
-    let [a, b] = lines;
-    Some(([cut(a, sides[0].0, p), cut(b, sides[1].0, q)], arc))
 }
 
 fn invalid<T>(why: impl Into<String>) -> Result<T> {
