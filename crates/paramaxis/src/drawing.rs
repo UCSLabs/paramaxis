@@ -968,6 +968,7 @@ fn table(doc: &Document, model: &BuildingModel, id: ElementId) -> Drawing {
     const ROW: f64 = 6.0;
     const GAP: f64 = 2.0;
     let mut drawing = Drawing::on("Schedules");
+    let model = &*doc.model_listed(id, model);
     let (Ok(schedule), Ok(rows)) = (doc.schedule(id), doc.schedule_rows(id, model)) else {
         return drawing;
     };

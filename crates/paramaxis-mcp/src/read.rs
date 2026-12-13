@@ -548,7 +548,7 @@ pub fn types(project: &mut Project, args: &Args<'_>) -> Outcome {
 
 pub fn schedule(project: &mut Project, args: &Args<'_>) -> Outcome {
     const MOST: usize = 1000;
-    let (doc, model) = (&project.doc, &project.model);
+    let doc = &project.doc;
     let name = args.text("name")?;
     let all = doc.schedules();
     let named = |s: &&ElementId| doc.name(**s).is_ok_and(|n| n.eq_ignore_ascii_case(name));
@@ -561,6 +561,7 @@ pub fn schedule(project: &mut Project, args: &Args<'_>) -> Outcome {
     })?;
     let wrong = |e: paramaxis_core::Error| e.to_string();
     let schedule = doc.schedule(*id).map_err(wrong)?;
+    let model = &*doc.model_listed(*id, &project.model);
     let rows = doc.schedule_rows(*id, model).map_err(wrong)?;
     let total = rows.len();
     let shown = |v: Option<&Value>| match v.map(|v| value(doc, v)) {

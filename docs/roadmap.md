@@ -133,6 +133,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 122. Walkthroughs changed by dragging in plans (9.11)
 123. Underlays, and how light faded things are (15.43)
 124. Sun studies, and saved settings of the sun (15.44)
+125. Phases of schedules and IFC files (2.6)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -309,8 +310,8 @@ Cloud features are excluded, as in the spec (21).
   the one opened last. Undo does not tell an assistant's changes from the person's. It has been
   driven by tests and by hand with the real app on macOS, not yet by an assistant.
 - Phases have the usual seven filters and fixed colours for what they single out,
-  with no way to make others. Schedules and IFC have
-  the finished building only, and separation lines, grids and annotation have no phase.
+  with no way to make others. Categories with no status of their own in
+  IFC, such as furniture and services, are written without one, and a file read back has two phases whatever it came from. Separation lines, grids and annotation have no phase.
 - Every view shows the same design option: the one being edited, or the primary. A view
   cannot be set to show another, and an element can be in only one option.
 - Groups hold model elements, not annotation. Finishing an edit rebuilds the other copies,

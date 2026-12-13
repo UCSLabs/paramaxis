@@ -1432,7 +1432,12 @@ impl App {
             let schedule = self.schedules.entry(id);
             let schedule = schedule.or_insert_with(|| Schedule::new(id));
             if schedule.stale && self.dock.is_visible(Panel::Schedule(id)) {
-                schedule.refresh(&self.doc, &self.model);
+                let moment = self.doc.moment_listed(id);
+                let model = moment.map(|moment| {
+                    let made = || BuildingModel::at(&self.doc, Some(moment));
+                    &*self.moments.entry(moment).or_insert_with(made)
+                });
+                schedule.refresh(&self.doc, model.unwrap_or(&self.model));
             }
         }
         let open = self.dock.open_families();
@@ -4376,6 +4381,9 @@ impl App {
         let upright = self.upright_moments();
         self.moment_scenes.retain(|m, _| upright.contains(m));
         wanted.extend(upright);
+        let listed = self.schedules.keys();
+        let listed = listed.filter(|id| self.dock.is_visible(Panel::Schedule(**id)));
+        wanted.extend(listed.filter_map(|id| self.doc.moment_listed(*id)));
         self.moments.retain(|moment, _| wanted.contains(moment));
         for moment in wanted {
             match self.moments.get_mut(&moment) {
@@ -6553,7 +6561,7 @@ impl App {
             },
             Panel::Schedule(id) => match self.schedules.get(&id) {
                 Some(schedule) => schedule
-                    .view(&self.doc, &self.model, selected)
+                    .view(&self.doc, self.model_listed(id), selected)
                     .map(move |m| Message::Schedule(id, m)),
                 None => space().into(),
             },
@@ -9122,6 +9130,65 @@ mod tests {
         assert!(ui.0.help.is_none() && ui.0.manage.is_some());
         ui.named(key::Named::Escape);
         assert!(ui.0.manage.is_none());
+    }
+
+    #[test]
+    fn schedules_and_ifc_files_are_of_a_phase() {
+        use paramaxis_core::{Category, PhaseFilter};
+        let (mut ui, _) = room();
+        ui.0.run(Command::Select);
+        let walls: Vec<_> = ui.0.model.walls().keys().copied().collect();
+        let [existing, new] = ui.0.doc.phases()[..] else {
+            panic!()
+        };
+        let mut made = None;
+        ui.0.change("Phases", |t| {
+            t.set_phases(walls[0], existing, Some(new))?;
+            made = Some(t.create_schedule(paramaxis_core::Schedule {
+                name: "Phased".into(),
+                ..paramaxis_core::Schedule::standard(Category::Walls)
+            })?);
+            Ok(())
+        });
+        let id = made.unwrap();
+        ui.0.open_view(Panel::Schedule(id));
+        let listed = |ui: &Ui| -> Vec<ElementId> {
+            let rows = ui.0.schedules[&id].rows.iter();
+            let all = rows.flat_map(|r| match r {
+                paramaxis_core::ScheduleRow::Elements(ids) => ids.clone(),
+                _ => vec![],
+            });
+            all.collect()
+        };
+        assert_eq!(listed(&ui), walls[1..]);
+        let _ = ui.0.update(Message::Schedule(id, schedule::Message::Edit));
+        let set = |ui: &mut Ui, change| {
+            let message = crate::schedule_options::Message::Change(change);
+            let _ = ui.0.update(Message::ScheduleOptions(message));
+        };
+        use crate::schedule_options::Change;
+        set(&mut ui, Change::PhaseFilter(PhaseFilter::ShowAll));
+        assert_eq!(listed(&ui).len(), walls.len(), "{}", ui.0.status());
+        set(&mut ui, Change::Phase(existing));
+        assert_eq!(listed(&ui), walls[..1]);
+        let csv = schedule::delimited(&ui.0.doc, &ui.0.model, id).unwrap();
+        assert_eq!(csv.lines().count(), 2, "{csv}");
+        // It follows changes to the building as it was then.
+        ui.0.change("Phases", |t| t.set_phases(walls[1], existing, None));
+        assert_eq!(listed(&ui), walls[..2]);
+
+        let _ = ui.0.update(Message::Exchange(exchange::Message::ExportIfc));
+        assert_eq!(ui.0.review.page, Some(review::Page::Ifc));
+        let count = |ui: &Ui| ui.0.ifc_text("House").matches("IFCWALL(").count();
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Review(review::Message::Ifc(m))));
+        assert_eq!(count(&ui), walls.len() - 1);
+        ui.act(|s| drop(s.click("Also what is taken down during it").unwrap()));
+        assert_eq!(count(&ui), walls.len());
+        send(&mut ui, crate::ifc_export::Message::Demolition(false));
+        send(&mut ui, crate::ifc_export::Message::Phase(existing));
+        assert_eq!(count(&ui), 2);
+        ui.act(|s| drop(s.click("Cancel").unwrap()));
+        assert_eq!(ui.0.review.page, None);
     }
 
     #[test]

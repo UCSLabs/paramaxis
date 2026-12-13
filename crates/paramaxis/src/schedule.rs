@@ -460,6 +460,7 @@ pub fn delimited(doc: &Document, model: &BuildingModel, id: ElementId) -> Option
     let headings = columns(doc, schedule).into_iter().map(|h| h.heading);
     // So that spreadsheets know it is UTF-8.
     let mut out = String::from("\u{feff}") + &line(headings.collect());
+    let model = &*doc.model_listed(id, model);
     for row in doc.schedule_rows(id, model).ok()? {
         out += &line(cells(doc, model, schedule, &row));
     }

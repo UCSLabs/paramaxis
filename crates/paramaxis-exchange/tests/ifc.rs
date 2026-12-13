@@ -412,6 +412,7 @@ const COUNTS: &[(&str, usize)] = &[
     ("IFCPROJECT", 9),
     ("IFCPROPERTYSET", 5),
     ("IFCPROPERTYSINGLEVALUE", 4),
+    ("IFCPROPERTYENUMERATEDVALUE", 4),
     ("IFCRELAGGREGATES", 6),
     ("IFCRELASSOCIATESMATERIAL", 6),
     ("IFCRELCONTAINEDINSPATIALSTRUCTURE", 6),
@@ -672,4 +673,58 @@ fn solid_text_goes_out_as_it_is_built() {
         "{low} {high} {:?}",
         back.notes
     );
+}
+
+#[test]
+fn how_things_stand_goes_there_and_back() {
+    let mut doc = house();
+    let [existing, new] = doc.phases()[..] else {
+        panic!()
+    };
+    let model = BuildingModel::new(&doc);
+    let walls: Vec<_> = model.walls().keys().copied().collect();
+    let [stays, goes] = walls[..2] else { panic!() };
+    doc.transact("Phases", |t| {
+        t.set_phases(stays, existing, None)?;
+        t.set_phases(goes, existing, Some(new))
+    })
+    .unwrap();
+    let written = |phase, demolition| {
+        let moment = Moment { phase, demolition };
+        write_ifc(&doc, &BuildingModel::at(&doc, Some(moment)), "House", WHEN)
+    };
+    let standing = |text: &str| {
+        let back = read_ifc(text).unwrap().doc;
+        let [first, last] = back.phases()[..] else {
+            panic!()
+        };
+        let moment = Moment {
+            phase: last,
+            demolition: true,
+        };
+        let all = BuildingModel::at(&back, Some(moment));
+        let mut counts = [0; 3];
+        for id in all.walls().keys().copied() {
+            let of = |p| match back.parameter(id, p).unwrap().value {
+                Some(Value::Element(phase)) => phase,
+                _ => None,
+            };
+            let life = (of(BuiltIn::PhaseCreated), of(BuiltIn::PhaseDemolished));
+            let which = [
+                (Some(last), None),
+                (Some(first), None),
+                (Some(first), Some(last)),
+            ];
+            counts[which.iter().position(|w| *w == life).unwrap()] += 1;
+        }
+        counts
+    };
+    let all = written(new, true);
+    assert!(all.contains("'Pset_WallCommon'") && all.contains("'DEMOLISH'"));
+    assert!(all.contains("'Pset_DoorCommon'"));
+    let n = walls.len();
+    assert_eq!(standing(&all), [n - 2, 1, 1]);
+    assert_eq!(standing(&written(new, false)), [n - 2, 1, 0]);
+    // They were all new once.
+    assert_eq!(standing(&written(existing, false)), [2, 0, 0]);
 }

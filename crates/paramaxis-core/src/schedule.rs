@@ -1,5 +1,6 @@
 //! Schedules: tables of the elements in a category.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
@@ -9,8 +10,8 @@ use crate::document::Derived;
 use crate::formula::{Formula, Symbol, is_referable};
 use crate::transaction::check_name;
 use crate::{
-    BuildingModel, BuiltIn, Category, Color, DataType, Document, ElementId, Error, ParameterId,
-    ParameterScope, Result, Value,
+    BuildingModel, BuiltIn, Category, Color, DataType, Document, ElementId, Error, Moment,
+    ParameterId, ParameterScope, PhaseFilter, Result, Value,
 };
 
 /// What a column shows.
@@ -183,6 +184,20 @@ pub struct Schedule {
     pub grand_total: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calculations: Vec<Calculation>,
+    /// The phase it lists things in, or the last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<ElementId>,
+    /// Which of them, by how they stand then.
+    #[serde(default = "complete", skip_serializing_if = "is_complete")]
+    pub phase_filter: PhaseFilter,
+}
+
+fn complete() -> PhaseFilter {
+    PhaseFilter::ShowComplete
+}
+
+fn is_complete(filter: &PhaseFilter) -> bool {
+    *filter == complete()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -380,6 +395,8 @@ impl Schedule {
             itemize: true,
             grand_total: false,
             calculations: vec![],
+            phase: None,
+            phase_filter: complete(),
         }
     }
 
@@ -401,6 +418,7 @@ impl Schedule {
     pub(crate) fn check(&self, doc: &Document) -> Result<()> {
         check_name(&self.name)?;
         check_rules(doc, &self.filters)?;
+        self.phase.map_or(Ok(()), |p| doc.phase(p).map(|_| ()))?;
         if self.filters.len() > MAX_RULES || self.sorting.len() > MAX_RULES {
             return Err(Error::InvalidValue(format!(
                 "a schedule can have up to {MAX_RULES} filters, and as many levels of sorting"
@@ -702,13 +720,37 @@ impl Document {
         })
     }
 
-    /// The rows of a schedule.
+    /// The moment that a schedule lists things at, or `None` for the building
+    /// as it is when everything is done.
+    pub fn moment_listed(&self, id: ElementId) -> Option<Moment> {
+        let schedule = self.schedule(id).ok()?;
+        let phase = schedule.phase.or_else(|| self.phases().last().copied())?;
+        self.moment_in(phase, schedule.phase_filter)
+    }
+
+    /// The model that a schedule is worked out from, given the finished one.
+    pub fn model_listed<'a>(
+        &self,
+        id: ElementId,
+        finished: &'a BuildingModel,
+    ) -> Cow<'a, BuildingModel> {
+        match self.moment_listed(id) {
+            Some(moment) => Cow::Owned(BuildingModel::at(self, Some(moment))),
+            None => Cow::Borrowed(finished),
+        }
+    }
+
+    /// The rows of a schedule, from the model at [`Self::moment_listed`].
     pub fn schedule_rows(&self, id: ElementId, model: &BuildingModel) -> Result<Vec<ScheduleRow>> {
         let schedule = self.schedule(id)?;
         let derived = Derived::new(self, Some(model), false);
         let types: HashSet<_> = self.types_in(schedule.category).into_iter().collect();
         let instances = self.instances().filter(|(_, i)| types.contains(&i.type_id));
         let instances = instances.filter(|(id, i)| model.includes_instance(self, *id, i));
+        let instances = instances.filter(|(id, _)| {
+            let status = model.status_of(self, *id);
+            status.is_none_or(|s| schedule.phase_filter.graphics(s).is_some())
+        });
         // Only the parts that are there, of what is there.
         let parts = (schedule.category == Category::Parts).then(|| model.parts(self));
         let parts = parts.map(|all| -> HashSet<ElementId> {

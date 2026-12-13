@@ -34,7 +34,7 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Rooms | `RM`, then click in an enclosed space, or Fill every space. Boundary line divides a space without a wall. Pick a room by its label. |
 | Area plans | Choose one under New area plan in the Project Browser. It starts with a boundary round the building; the room tools then make areas. |
 | Colour fills | With nothing selected, choose what to colour rooms by in Properties. |
-| Schedules | Choose a category under New schedule in the Project Browser, or Edit schedule on an open one. Select a row, then type in its cells. |
+| Schedules | Choose a category under New schedule in the Project Browser, or Edit schedule on an open one. Select a row, then type in its cells. Phase, under Edit schedule, lists an earlier stage, or only what is new, existing or to come down. |
 | Grids, sections | `GR`, or Section under View, then click two points in a plan. A section looks to the left of the way it is drawn; Space turns it round. |
 | Ribbon | The arrow at its right end folds it away; pressing a tab then shows it for one command. In a narrow window, panels fold into single buttons and tabs go under More. Right-click a button to add it to the top bar, or the tabs to choose which to have. These choices are remembered on this computer. |
 | Wall corners | Modify > Wall joins, then click a corner. Choose Mitred, Butted, Squared off or Not joined; Previous and Next change which wall it is about. Untick Join ends while drawing walls to keep new ones apart. Where two walls cross, the taller runs through, or else the thicker, or else the older. |
@@ -89,7 +89,7 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Phases | Phases, under Manage, lists the stages of the work. The phase and phase filter of a plan, elevation, section or 3D view are in Properties while nothing is selected, and what is drawn in a plan is built in its phase. Demolish takes down the selection: red in the plan, and gone from other views until their filter is Show All. |
 | Design options | Click Main Model in the status bar. While an option is being edited, new elements go in it and views show it instead of the primary one. |
 | Groups, assemblies | `GP` groups the selection, and Place group, under Manage, puts down more. Edit group, then Finish group, changes every copy. Assembly gives the selection a plan and a sheet of its own. |
-| IFC | Open takes `.ifc` files (2x3 and 4) and makes a new project of them. Export IFC, under Insert or File, writes the whole model. |
+| IFC | Open takes `.ifc` files (2x3 and 4) and makes a new project of them. Export IFC, under Insert or File, writes the model as it is in a phase, with what comes down in it if you like. Each wall, floor, door and so on says whether it is new, existing or demolished, which is read back too. |
 | DWG and DXF | Import CAD, under Insert, puts a drawing on the level of the plan in front, to snap to and draw over. Plan to DWG or DXF writes that plan at its real size, and sheets have the same in Properties. |
 | Stairs, ramps | Click the foot and the top of each run. A landing joins one run to the next, and it finishes by itself at the top, or when you press Enter. |
 | Railings | Click each corner, then press Enter. |

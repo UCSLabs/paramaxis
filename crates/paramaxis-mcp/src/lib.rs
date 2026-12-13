@@ -13,7 +13,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use paramaxis_core::{BuildingModel, Document, ElementId, starter};
+use paramaxis_core::{BuildingModel, Document, ElementId, Moment, starter};
 use paramaxis_exchange::{read_ifc, timestamp, write_gbxml, write_ifc};
 use serde_json::{Value as Json, json};
 
@@ -453,7 +453,26 @@ impl Server {
             }
             false => {
                 let when = timestamp(SystemTime::now());
-                write_ifc(&project.doc, &project.model, &name, &when)
+                let doc = &project.doc;
+                let demolition = args.flag("demolished")?;
+                let phases = doc.phases();
+                let phase = match args.optional("phase")? {
+                    None => phases.last().copied(),
+                    Some(name) => {
+                        let named = |p: &&ElementId| {
+                            doc.name(**p).is_ok_and(|n| n.eq_ignore_ascii_case(name))
+                        };
+                        let found = phases.iter().find(named).copied();
+                        Some(found.ok_or_else(|| {
+                            let all = phases.iter().filter_map(|p| doc.name(*p).ok());
+                            let all: Vec<_> = all.collect();
+                            format!("there is no phase {name:?}. There are: {}", all.join(", "))
+                        })?)
+                    }
+                };
+                let moment = phase.map(|phase| Moment { phase, demolition });
+                let model = BuildingModel::at(doc, moment);
+                write_ifc(doc, &model, &name, &when)
             }
         };
         write(&path, &text)?;
@@ -514,9 +533,18 @@ fn tools() -> Vec<Json> {
         ),
         tool(
             "export_ifc",
-            "Writes the whole model as an IFC4 file for other BIM programs.",
+            "Writes the model as an IFC4 file for other BIM programs, as it is at the end \
+             or in an earlier phase.",
             false,
-            json!({"path": text("Full path, ending in .ifc."), "overwrite": overwrite}),
+            json!({
+                "path": text("Full path, ending in .ifc."),
+                "overwrite": overwrite,
+                "phase": text("The name of the phase to write it in. The last, if not given."),
+                "demolished": {
+                    "type": "boolean",
+                    "description": "Include what is taken down during that phase.",
+                },
+            }),
             &["path"],
         ),
         tool(

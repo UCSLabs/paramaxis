@@ -154,6 +154,13 @@ impl App {
         model.unwrap_or(&self.model)
     }
 
+    /// What an open schedule is of.
+    pub fn model_listed(&self, id: paramaxis_core::ElementId) -> &BuildingModel {
+        let moment = self.doc.moment_listed(id);
+        let model = moment.and_then(|m| self.moments.get(&m));
+        model.unwrap_or(&self.model)
+    }
+
     /// The moments that the open elevations, sections and 3D views show.
     pub fn upright_moments(&self) -> BTreeSet<Moment> {
         let elevations = self

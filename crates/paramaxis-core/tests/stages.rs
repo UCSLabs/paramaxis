@@ -190,6 +190,61 @@ fn views_show_the_building_as_it_is_in_their_phase() {
 }
 
 #[test]
+fn schedules_list_a_phase() {
+    let mut p = project();
+    let [existing, new] = p.doc.phases()[..] else {
+        panic!()
+    };
+    let walls = [0, 1, 2, 3].map(|_| p.wall_to_l2());
+    let [stays, goes, added, brief] = walls;
+    let schedule = p.doc.transact("Phases", |t| {
+        t.set_phases(stays, existing, None)?;
+        t.set_phases(goes, existing, Some(new))?;
+        t.set_phases(brief, new, Some(new))?;
+        t.create_schedule(Schedule::standard(Category::Walls))
+    });
+    let schedule = schedule.unwrap();
+    let done = BuildingModel::new(&p.doc);
+    let mut listed = |phase, filter| {
+        let settings = Schedule {
+            phase,
+            phase_filter: filter,
+            ..p.doc.schedule(schedule).unwrap().clone()
+        };
+        p.doc
+            .transact("S", |t| t.set_schedule(schedule, settings))
+            .unwrap();
+        let model = p.doc.model_listed(schedule, &done);
+        let rows = p.doc.schedule_rows(schedule, &model).unwrap();
+        let ids = rows.into_iter().flat_map(|r| match r {
+            ScheduleRow::Elements(ids) => ids,
+            _ => vec![],
+        });
+        ids.collect::<Vec<_>>()
+    };
+    use PhaseFilter as F;
+    assert_eq!(listed(None, F::ShowComplete), [stays, added]);
+    assert_eq!(listed(None, F::ShowAll), walls);
+    assert_eq!(listed(None, F::ShowNew), [added]);
+    assert_eq!(listed(None, F::ShowPrevious), [stays]);
+    assert_eq!(listed(None, F::ShowDemolitionAndNew), [goes, added, brief]);
+    assert_eq!(listed(Some(existing), F::ShowComplete), [stays, goes]);
+    assert_eq!(p.doc.moment_listed(schedule).unwrap().phase, existing);
+
+    // Combining phases takes it along, and it has to be a phase.
+    p.doc
+        .transact("Combine", |t| t.combine_phases(existing, new))
+        .unwrap();
+    assert_eq!(p.doc.schedule(schedule).unwrap().phase, Some(new));
+    let wrong = Schedule {
+        phase: Some(stays),
+        ..p.doc.schedule(schedule).unwrap().clone()
+    };
+    let set = p.doc.transact("S", |t| t.set_schedule(schedule, wrong));
+    assert!(set.is_err());
+}
+
+#[test]
 fn doors_keep_to_the_life_of_their_wall() {
     let mut p = project();
     let [existing, new] = p.doc.phases()[..] else {

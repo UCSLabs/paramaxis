@@ -4,13 +4,43 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use paramaxis_core::{
     BuildingModel, Category, Color, ComponentShape, Design, Document, ElementId, Line2, Loop,
-    Point2, Prism, Region, SlabShape, Value, WallOpening, WallShape,
+    PhaseStatus, Point2, Prism, Region, SlabShape, Value, WallOpening, WallShape,
 };
 
 use crate::step::{Ref, Writer, list, real, text};
 
 /// The material of layers that have none, as the format insists on one.
 pub const UNSPECIFIED: &str = "Unspecified";
+
+/// What the format calls how things stand in a phase.
+pub const STATUSES: [(PhaseStatus, &str); 4] = [
+    (PhaseStatus::New, "NEW"),
+    (PhaseStatus::Existing, "EXISTING"),
+    (PhaseStatus::Demolished, "DEMOLISH"),
+    (PhaseStatus::Temporary, "TEMPORARY"),
+];
+
+/// The format's own set of properties for a kind of element that has a status
+/// in it.
+fn status_set(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "IFCWALL" => "Pset_WallCommon",
+        "IFCCURTAINWALL" => "Pset_CurtainWallCommon",
+        "IFCDOOR" => "Pset_DoorCommon",
+        "IFCWINDOW" => "Pset_WindowCommon",
+        "IFCSLAB" => "Pset_SlabCommon",
+        "IFCCOVERING" => "Pset_CoveringCommon",
+        "IFCROOF" => "Pset_RoofCommon",
+        "IFCCOLUMN" => "Pset_ColumnCommon",
+        "IFCBEAM" => "Pset_BeamCommon",
+        "IFCFOOTING" => "Pset_FootingCommon",
+        "IFCSTAIR" => "Pset_StairCommon",
+        "IFCRAMP" => "Pset_RampCommon",
+        "IFCRAILING" => "Pset_RailingCommon",
+        "IFCBUILDINGELEMENTPROXY" => "Pset_BuildingElementProxyCommon",
+        _ => return None,
+    })
+}
 
 /// Something solid to write, with heights as elevations.
 enum Body {
@@ -319,6 +349,7 @@ impl Export<'_> {
             text(&type_name)
         ));
         self.properties(id, element);
+        self.status(kind, id, element);
         element
     }
 
@@ -517,6 +548,26 @@ impl Export<'_> {
             .w
             .add(format!("IFCPROPERTYSET({root},{})", list(written)));
         let root = self.root("has properties", id.number(), "");
+        self.w.add(format!(
+            "IFCRELDEFINESBYPROPERTIES({root},({element}),{set})"
+        ));
+    }
+
+    /// Whether it is new, was there before or is taken down, in the set that
+    /// other programs look for that in.
+    fn status(&mut self, kind: &str, id: ElementId, element: Ref) {
+        let (Some(set), Some(status)) = (status_set(kind), self.model.status_of(self.doc, id))
+        else {
+            return;
+        };
+        let word = STATUSES.iter().find(|(s, _)| *s == status);
+        let word = word.map_or("NOTKNOWN", |(_, word)| word);
+        let value = self.w.add(format!(
+            "IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('{word}')),$)"
+        ));
+        let root = self.root("status", id.number(), set);
+        let set = self.w.add(format!("IFCPROPERTYSET({root},({value}))"));
+        let root = self.root("has status", id.number(), "");
         self.w.add(format!(
             "IFCRELDEFINESBYPROPERTIES({root},({element}),{set})"
         ));

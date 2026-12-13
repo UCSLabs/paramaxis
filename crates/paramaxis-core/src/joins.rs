@@ -1270,6 +1270,11 @@ impl BuildingModel {
         }
     }
 
+    /// How something stands at the moment this is of, if phases concern it.
+    pub fn status_of(&self, doc: &Document, id: ElementId) -> Option<crate::PhaseStatus> {
+        self.era.status(doc, id)
+    }
+
     /// Whether an element is there at all, in this phase and these options.
     pub fn includes(&self, doc: &Document, id: ElementId) -> bool {
         self.era.includes(doc, id)

@@ -493,6 +493,14 @@ fn files_are_never_lost_by_accident() {
     let ifc = folder.path("House.ifc");
     call(&mut server, "export_ifc", json!({"path": ifc})).unwrap();
     assert!(call(&mut server, "export_ifc", json!({"path": ifc})).is_err());
+    let before = json!({"path": ifc, "overwrite": true, "phase": "existing"});
+    call(&mut server, "export_ifc", before).unwrap();
+    assert!(!std::fs::read_to_string(&ifc).unwrap().contains("IFCWALL("));
+    let wrong = json!({"path": ifc, "overwrite": true, "phase": "Later"});
+    let problem = call(&mut server, "export_ifc", wrong).unwrap_err();
+    assert!(problem.contains("New Construction"), "{problem}");
+    let again = json!({"path": ifc, "overwrite": true, "demolished": true});
+    call(&mut server, "export_ifc", again).unwrap();
     let overview = call(&mut server, "open_project", json!({"path": ifc})).unwrap();
     assert_eq!(overview["elements"]["Walls"], 2);
     assert_eq!(overview["file"], Json::Null);

@@ -1,12 +1,8 @@
 //! Bringing in and sending out files that other programs use.
 
-use std::time::SystemTime;
-
 use iced::Task;
 use paramaxis_core::{ElementId, Point2};
-use paramaxis_exchange::{
-    CadDrawing, CadFormat, CadItem, CadShape, Imported, read_cad, timestamp, write_cad, write_ifc,
-};
+use paramaxis_exchange::{CadDrawing, CadFormat, CadItem, CadShape, Imported, read_cad, write_cad};
 
 use crate::app::{App, Message as AppMessage};
 use crate::drawing::{Align, Drawing, Item, width_of};
@@ -191,11 +187,7 @@ impl App {
             Message::Read(Ok(Some(read))) => self.place_drawing(read),
             Message::ExportIfc => {
                 self.apply_drafts();
-                let name = self.files.name();
-                let when = timestamp(SystemTime::now());
-                let text = write_ifc(&self.doc, &self.model, &name, &when);
-                return sheet::save(name, "IFC model", "ifc", text.into_bytes())
-                    .map(AppMessage::Exported);
+                self.open_review(crate::review::Page::Ifc);
             }
             Message::ExportGbxml => {
                 self.open_review(crate::review::Page::Energy);

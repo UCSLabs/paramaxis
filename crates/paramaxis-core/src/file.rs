@@ -53,8 +53,9 @@ use crate::{
 /// crops of 3D views, 76 crops of plans that are off or have no edges,
 /// 77 crops of elevations and sections,
 /// 78 levels under those of plans,
-/// and 79 sun studies and saved settings of the sun. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 79;
+/// 79 sun studies and saved settings of the sun,
+/// and 80 phases of schedules. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 80;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

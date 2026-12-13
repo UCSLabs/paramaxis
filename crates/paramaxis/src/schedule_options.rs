@@ -9,8 +9,8 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill};
 use paramaxis_core::{
-    Calculation, Color, Column, DataType, Document, ElementId, Highlight, Schedule, ScheduleField,
-    ScheduleFilter, ScheduleSort, Test, Value,
+    Calculation, Color, Column, DataType, Document, ElementId, Highlight, PhaseFilter, Schedule,
+    ScheduleField, ScheduleFilter, ScheduleSort, Test, Value,
 };
 
 use crate::properties;
@@ -68,6 +68,8 @@ pub enum Change {
     RemoveSort(usize),
     Itemize(bool),
     GrandTotal(bool),
+    Phase(ElementId),
+    PhaseFilter(PhaseFilter),
 }
 
 /// A column on offer.
@@ -88,6 +90,32 @@ impl fmt::Display for Choice {
 struct TestChoice(Test);
 
 impl fmt::Display for TestChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.name())
+    }
+}
+
+/// A phase, by its name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhaseName(pub ElementId, String);
+
+impl fmt::Display for PhaseName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+/// Every phase, the earliest first.
+pub fn named_phases(doc: &Document) -> Vec<PhaseName> {
+    let phases = doc.phases().into_iter();
+    let name = |id| doc.name(id).unwrap_or_default().to_string();
+    phases.map(|id| PhaseName(id, name(id))).collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct FilterName(PhaseFilter);
+
+impl fmt::Display for FilterName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.0.name())
     }
@@ -224,6 +252,8 @@ pub fn apply(schedule: &mut Schedule, change: Change) {
         Change::RemoveSort(i) => drop(schedule.sorting.remove(i)),
         Change::Itemize(on) => schedule.itemize = on,
         Change::GrandTotal(on) => schedule.grand_total = on,
+        Change::Phase(phase) => schedule.phase = Some(phase),
+        Change::PhaseFilter(filter) => schedule.phase_filter = filter,
     }
 }
 
@@ -366,6 +396,24 @@ pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'
                 .size(10)
                 .style(text::secondary),
         );
+    rows = heading(rows, "Phase");
+    let phases = named_phases(doc);
+    let phase = schedule.phase.or_else(|| doc.phases().last().copied());
+    let phase = phases.iter().find(|p| Some(p.0) == phase).cloned();
+    let filters = PhaseFilter::ALL.map(FilterName);
+    let pick = |name: &'static str, list: Element<'a, Message>| {
+        let name = text(name).size(TEXT_SIZE).width(50);
+        row![name, list].spacing(4).align_y(Center)
+    };
+    let phase = pick_list(phases, phase, |p| Message::Change(Change::Phase(p.0)));
+    let filter = pick_list(filters, Some(FilterName(schedule.phase_filter)), |f| {
+        Message::Change(Change::PhaseFilter(f.0))
+    });
+    let phase = phase.text_size(TEXT_SIZE).padding([2, 6]).width(Fill);
+    let filter = filter.text_size(TEXT_SIZE).padding([2, 6]).width(Fill);
+    rows = rows
+        .push(pick("Phase", phase.into()))
+        .push(pick("Filter", filter.into()));
     rows = heading(rows, "Filters");
     rows = rows.push(rules(doc, schedule, texts));
 

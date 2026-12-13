@@ -195,6 +195,7 @@ impl App {
                 Page::Patterns => "Patterns",
                 Page::Detail => "Detail levels",
                 Page::Underlay => "Underlays",
+                Page::Ifc => "IFC",
                 Page::Styles => "Object styles",
                 Page::LinePatterns | Page::LineWeights => "Line weights and patterns",
                 Page::ModelText => "Model text",

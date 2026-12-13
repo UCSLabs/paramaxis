@@ -364,7 +364,7 @@ impl Document {
         Some(Era::new(self, Some(moment)))
     }
 
-    fn moment_in(&self, phase: ElementId, filter: PhaseFilter) -> Option<Moment> {
+    pub(crate) fn moment_in(&self, phase: ElementId, filter: PhaseFilter) -> Option<Moment> {
         let mut taken = self.instances();
         let demolition =
             filter.shows_demolition() && taken.any(|(_, i)| i.demolished == Some(phase));
@@ -446,6 +446,16 @@ impl Transaction<'_> {
         for view in views {
             if self.view(view)?.phase == Some(phase) {
                 self.set_view_phase(view, Some(into))?;
+            }
+        }
+        for id in self.schedules() {
+            let schedule = self.schedule(id)?;
+            if schedule.phase == Some(phase) {
+                let schedule = crate::Schedule {
+                    phase: Some(into),
+                    ..schedule.clone()
+                };
+                self.write(id, Some(Record::Schedule(schedule)));
             }
         }
         let uprights = self.others().filter_map(|(_, r)| match r {

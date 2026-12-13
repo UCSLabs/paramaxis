@@ -4,12 +4,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use paramaxis_core::{
     Boundary, BuildingModel, BuiltIn, Category, Color, CurtainGrid, Design, Document, ElementId,
-    Enclosure, Error, Layer, LayerFunction, Line2, Loop, OpeningPlacement, Point2, ProjectInfo,
-    Solid, SolidShape, TopConstraint, Transaction, Value as Setting, WallExtent, WallPlacement,
-    WallStructure,
+    Enclosure, Error, Layer, LayerFunction, Line2, Loop, OpeningPlacement, PhaseStatus, Point2,
+    ProjectInfo, Solid, SolidShape, TopConstraint, Transaction, Value as Setting, WallExtent,
+    WallPlacement, WallStructure,
 };
 
-use crate::ifc_write::UNSPECIFIED;
+use crate::ifc_write::{STATUSES, UNSPECIFIED};
 use crate::solid::{Frame, Mesh, Part, Shape, Shapes, area, hull, inside, tidy};
 use crate::step::{self, Entities, Entity, Value};
 
@@ -102,6 +102,20 @@ fn size(entities: &Entities, unit: &Entity, depth: usize) -> Option<f64> {
     }
 }
 
+/// How a set of properties says that something stands.
+fn status_in(entities: &Entities, set: u64) -> Option<PhaseStatus> {
+    let set = entities.get(&set).filter(|s| s.kind == "IFCPROPERTYSET")?;
+    let mut all = set.value(4).references().filter_map(|id| entities.get(&id));
+    let status = all.find(|p| p.value(0).text() == Some("Status"))?;
+    let value = match status.value(2) {
+        Value::List(all) => all.first()?,
+        one => one,
+    };
+    let word = value.text()?;
+    let known = STATUSES.iter().find(|(_, w)| w.eq_ignore_ascii_case(word));
+    known.map(|(status, _)| *status)
+}
+
 struct Level {
     storey: u64,
     id: ElementId,
@@ -146,6 +160,8 @@ struct Import<'a> {
     made_materials: HashMap<String, ElementId>,
     /// Taken off every position, so that sites far from the origin are near it.
     shift: [f64; 2],
+    /// How things stand, where the file says.
+    statuses: HashMap<u64, PhaseStatus>,
     simplified: usize,
     skipped: BTreeMap<String, usize>,
 }
@@ -167,6 +183,7 @@ impl<'a> Import<'a> {
             made_types: HashMap::new(),
             made_materials: HashMap::new(),
             shift: [0.0; 2],
+            statuses: HashMap::new(),
             simplified: 0,
             skipped: BTreeMap::new(),
         };
@@ -179,12 +196,20 @@ impl<'a> Import<'a> {
                 | "IFCRELFILLSELEMENT" => (e.value(4), e.value(5)),
                 "IFCRELCONTAINEDINSPATIALSTRUCTURE"
                 | "IFCRELDEFINESBYTYPE"
-                | "IFCRELASSOCIATESMATERIAL" => (e.value(5), e.value(4)),
+                | "IFCRELASSOCIATESMATERIAL"
+                | "IFCRELDEFINESBYPROPERTIES" => (e.value(5), e.value(4)),
                 _ => continue,
             };
             let Some(one) = one.reference() else {
                 continue;
             };
+            if e.kind == "IFCRELDEFINESBYPROPERTIES" {
+                if let Some(status) = status_in(entities, one) {
+                    let all = many.references().chain(many.reference());
+                    import.statuses.extend(all.map(|id| (id, status)));
+                }
+                continue;
+            }
             for other in many.references().chain(many.reference()) {
                 match e.kind.as_str() {
                     "IFCRELAGGREGATES" | "IFCRELNESTS" => {
@@ -1125,8 +1150,18 @@ impl<'a> Import<'a> {
         Ok(())
     }
 
-    /// Keeps the mark that something was given.
+    /// Keeps the mark that something was given, and how it stands.
     fn mark(&self, t: &mut Transaction<'_>, from: u64, to: ElementId) {
+        if let (Some(status), [first, .., last]) = (self.statuses.get(&from), &t.phases()[..]) {
+            let (built, gone) = match status {
+                PhaseStatus::New => (*last, None),
+                PhaseStatus::Existing => (*first, None),
+                PhaseStatus::Demolished => (*first, Some(*last)),
+                PhaseStatus::Temporary => (*last, Some(*last)),
+            };
+            // Where phases mean nothing, it is as good without.
+            let _ = t.set_phases(to, built, gone);
+        }
         let Some(mark) = self.entity(from).value(7).text().filter(|m| !m.is_empty()) else {
             return;
         };

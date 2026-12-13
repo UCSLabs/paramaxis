@@ -181,7 +181,8 @@ impl App {
         let upright = upright.chain([Panel::View]).chain(named);
         panels.extend(upright.filter(|panel| self.is_on_upright(id, *panel)));
         let schedules = self.doc.schedules().into_iter().filter(|schedule| {
-            let rows = self.doc.schedule_rows(*schedule, &self.model);
+            let model = self.doc.model_listed(*schedule, &self.model);
+            let rows = self.doc.schedule_rows(*schedule, &model);
             let mut rows = rows.into_iter().flatten();
             rows.any(|r| matches!(r, ScheduleRow::Elements(ids) if ids.contains(&id)))
         });

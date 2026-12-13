@@ -229,6 +229,7 @@ impl App {
             Message::Patterns(message) => return self.update_patterns(message),
             Message::Detail(message) => self.update_detail_levels(message),
             Message::Underlay(message) => self.update_underlay(message),
+            Message::Ifc(message) => return self.update_ifc(message),
             Message::Styles(message) => self.update_object_styles(message),
             Message::LinePatterns(message) => self.update_line_patterns(message),
             Message::LineWeights(message) => self.update_line_weights(message),
@@ -483,6 +484,7 @@ impl App {
                 self.review.line_weights = crate::line_weights::Draft::new(weights);
             }
             Page::Detail => self.review.detail = crate::detail_levels::Draft::new(&self.doc),
+            Page::Ifc => self.review.ifc = Default::default(),
             Page::Underlay => {
                 self.review.underlay = crate::underlay::Draft(self.doc.underlay_style());
             }

@@ -21,6 +21,7 @@ mod find;
 mod help;
 mod history;
 mod icons;
+mod ifc_export;
 mod layers;
 mod library;
 mod line_patterns;
