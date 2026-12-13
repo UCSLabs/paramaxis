@@ -9,6 +9,8 @@ struct Globals {
     size: vec2<f32>,
     // More than 0 to draw nothing but shadows.
     only_shadows: f32,
+    // How many of those a millimetre on paper is.
+    per_mm: f32,
     // Back from the image to the scene.
     inverse: mat4x4<f32>,
     // Where the scene is, for patterns.
@@ -509,6 +511,10 @@ fn sky(in: Fragment) -> @location(0) vec4<f32> {
 
 @fragment
 fn edge(in: Fragment) -> @location(0) vec4<f32> {
+    return edge_colour(in);
+}
+
+fn edge_colour(in: Fragment) -> vec4<f32> {
     var ink = vec3(0.23, 0.25, 0.28);
     if is_flat() && is_dark() {
         ink = vec3(0.74, 0.77, 0.82);
@@ -522,6 +528,103 @@ fn edge(in: Fragment) -> @location(0) vec4<f32> {
         }
     }
     return faded(vec4(ink, 1.0), in);
+}
+
+// Edges with a width or a pattern. Each is a strip of two triangles as wide on
+// the screen wherever it is.
+
+struct Marks {
+    // The length of them all in millimetres, and how many there are.
+    all: vec4<f32>,
+    lengths: array<vec4<f32>, 8>,
+}
+
+@group(1) @binding(2) var<uniform> patterns: array<Marks, 255>;
+
+struct Stroke {
+    // The width is last.
+    @location(0) start: vec4<f32>,
+    // How far along a curve it starts is last.
+    @location(1) end: vec4<f32>,
+    // The material, the views that leave it out, and the pattern.
+    @location(2) what: vec3<u32>,
+}
+
+struct StrokeFragment {
+    @builtin(position) clip: vec4<f32>,
+    // In millimetres on the screen, from where dashes start.
+    @location(0) @interpolate(linear) along: f32,
+    @location(1) @interpolate(flat) material: u32,
+    @location(2) @interpolate(flat) paint: u32,
+    @location(3) @interpolate(flat) pattern: u32,
+}
+
+// Nearer the eye than this, or behind it, lines have no place on the screen.
+const NEAREST: f32 = 0.01;
+
+@vertex
+fn stroke_vertex(@builtin(vertex_index) i: u32, in: Stroke) -> StrokeFragment {
+    var out: StrokeFragment;
+    let ends = array(
+        globals.view_projection * vec4(in.start.xyz, 1.0),
+        globals.view_projection * vec4(in.end.xyz, 1.0),
+    );
+    let left_out = (in.what.y & (globals.style >> 6u)) != 0u;
+    if left_out || max(ends[0].w, ends[1].w) <= NEAREST {
+        out.clip = NOWHERE;
+        return out;
+    }
+    // Only as much of it as is in front of the eye.
+    let reach = (NEAREST - ends[0].w) / (ends[1].w - ends[0].w);
+    let from_ = select(0.0, reach, ends[0].w < NEAREST);
+    let to_ = select(1.0, reach, ends[1].w < NEAREST);
+    let a = mix(ends[0], ends[1], from_);
+    let b = mix(ends[0], ends[1], to_);
+    let half_size = globals.size * 0.5;
+    let between = (b.xy / b.w - a.xy / a.w) * half_size;
+    let length = length(between);
+    let way = select(vec2(1.0, 0.0), between / max(length, 1e-6), length > 1e-6);
+    let half_width = max(in.start.w * globals.per_mm, 1.0) * 0.5;
+
+    let is_end = (i & 1u) == 1u;
+    let side = f32(i >> 1u) * 2.0 - 1.0;
+    // Solid ones go on a little, so that corners are filled.
+    let on = select(0.0, half_width, in.what.z == 0u);
+    let off = vec2(-way.y, way.x) * side * half_width + way * select(-on, on, is_end);
+    var clip = select(a, b, is_end);
+    clip = vec4(clip.xy + off / half_size * clip.w, clip.zw);
+    // As for thin ones.
+    clip.z *= 1.0005;
+    out.clip = clip;
+
+    let metres = max(distance(in.start.xyz, in.end.xyz), 1e-6);
+    let pixels = length / max(metres * (to_ - from_), 1e-6);
+    let before = (in.end.w + metres * from_) * pixels;
+    out.along = (before + select(0.0, length, is_end)) / globals.per_mm;
+    out.material = in.what.x & 0x9fffffffu;
+    out.paint = ((in.what.x >> 30u) & 1u) | ((in.what.x >> 28u) & 2u);
+    out.pattern = in.what.z;
+    return out;
+}
+
+@fragment
+fn stroke(in: StrokeFragment) -> @location(0) vec4<f32> {
+    if in.pattern > 0u {
+        let marks = &patterns[in.pattern - 1u];
+        let total = (*marks).all.x;
+        var at = in.along - floor(in.along / total) * total;
+        for (var i = 0u; i < u32((*marks).all.y); i++) {
+            let length = (*marks).lengths[i / 4u][i % 4u];
+            if at < length {
+                if i % 2u == 1u {
+                    discard;
+                }
+                break;
+            }
+            at -= length;
+        }
+    }
+    return edge_colour(Fragment(in.clip, vec3(0.0), vec3(0.0), in.material, in.paint));
 }
 
 // Points of a scan, each a small square that stays the same size on the screen.

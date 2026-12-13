@@ -109,13 +109,14 @@ tested and committed before the next begins. Section numbers refer to the spec.
 98. Object styles: how the whole project draws each category (15.18)
 99. Line styles for model and detail lines (15.35)
 100. Thicknesses of pens by scale, and line patterns of a project's own (15.36, 15.37)
+101. Thickness and pattern of every line in elevations, sections and 3D views on screen (15.3)
 
 Cloud features are excluded, as in the spec (21).
 
 ## Known gaps in finished slices
 
 - Model lines are drawn as straight lines, rectangles or circles made of short lines, with no arcs,
-  offset or typed lengths. In 3D views on screen a line style shows only its colour. They have no phase and
+  offset or typed lengths. They have no phase and
   cannot be drawn in the 3D view, which does not show the grid of the work plane either. Model text is in Fira Sans
   only, without kerning or letters that join, and reads from left to right. Its material is a colour
   from a short list, not one of the project's materials.
@@ -207,9 +208,9 @@ Cloud features are excluded, as in the spec (21).
 - Pens have no thicknesses of their own for perspective views, and the five usual line
   patterns cannot be changed. A dot is a very short dash. Object
   styles are for whole categories, not the parts of them such as frames and glass, and have no
-  materials. On screen, elevations, sections
-  and 3D views show them only round what is cut through, though sheets and PDFs show them all.
-  Plans on screen draw a line as thick however far in or out they are zoomed.
+  materials. On screen a line is as thick however far in or out a view is zoomed, and those of
+  elevations, sections and 3D views are as at 1:100. Half of a thick one can be hidden where a
+  face in front of it meets it.
 - Only plans can be cropped or enlarged in callouts, and only to upright rectangles. Sections
   are as wide as their line. A crop is changed by drawing it again, and a callout's outline
   cannot be picked in its plan: open it from the Project Browser. Writing that starts inside a

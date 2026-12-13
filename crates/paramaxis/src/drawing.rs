@@ -11,7 +11,7 @@ use paramaxis_core::{
     Viewport, VisualStyle,
 };
 use paramaxis_tools::{Plane, cut_faces, cut_layers, depths, extent};
-use paramaxis_view::{Camera, FlatView, Projection, Scene, Shot, Viewpoint};
+use paramaxis_view::{Camera, FlatView, Lines, Projection, Scene, Shot, Viewpoint};
 
 use crate::plan::{CUT_FILL, FAINT, INK, Plan};
 use crate::plan_shadows::Cast;
@@ -586,6 +586,7 @@ fn elevation(
             sun: crate::sun::light_of(doc, &upright, None),
             only_shadows: None,
             dark: false,
+            lines: Lines::on_paper(Arc::new(pens.clone()), 1.0),
             size: (0, 0),
         },
         (size.0 / scale, size.1 / scale),
@@ -757,6 +758,10 @@ fn picture(shot: &Shot, (width, height): (f64, f64)) -> Option<Arc<Picture>> {
     let size = (size[0], size[1]);
     let shot = Shot {
         size,
+        lines: Lines {
+            pixels: dots as f32,
+            ..shot.lines.clone()
+        },
         ..shot.clone()
     };
     let take = |shot: &Shot| {
@@ -839,6 +844,7 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
             sun,
             only_shadows: None,
             dark: false,
+            lines: Lines::on_paper(Arc::new(pens.clone()), 1.0),
             size: (0, 0),
         },
         (side, side),

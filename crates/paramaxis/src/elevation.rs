@@ -9,8 +9,8 @@ use iced::widget::canvas::{self, Frame, Path};
 use iced::widget::{shader, stack};
 use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 use paramaxis_core::{
-    BuildingModel, Category, CategoryKind, DetailLevel, Document, Drawn, ElementId, Line2, Point2,
-    Side, Sight, Surface, VisualStyle,
+    BuildingModel, Category, CategoryKind, DetailLevel, Document, Drawn, ElementId, Line2, Pens,
+    Point2, Side, Sight, Surface, VisualStyle,
 };
 use paramaxis_tools::{
     CutFace, CutLayers, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, TextTool,
@@ -82,6 +82,8 @@ struct Datum {
 
 pub struct Elevation {
     style: VisualStyle,
+    /// What draws its lines.
+    pens: Arc<Pens>,
     detail: DetailLevel,
     sun: Option<paramaxis_view::Sunlight>,
     source: Source,
@@ -129,6 +131,7 @@ impl Elevation {
     ) -> Option<Self> {
         let mut elevation = Self {
             style: VisualStyle::default(),
+            pens: Arc::default(),
             detail: DetailLevel::Fine,
             sun: None,
             source,
@@ -203,7 +206,8 @@ impl Elevation {
         }
         self.inks.clear();
         // Those that suit the size that writing is shown at.
-        let pens = doc.pens(100);
+        let pens = Arc::new(doc.pens(100));
+        self.pens = pens.clone();
         if doc.paints(&upright)
             && !self.faces.is_empty()
             && let Ok(look) = doc.upright_look(&upright, model)
@@ -408,6 +412,7 @@ impl shader::Program<Message> for Model<'_> {
             sight: self.elevation.sight(),
             sun: self.elevation.sun,
             sky: Arc::default(),
+            pens: self.elevation.pens.clone(),
             dark: crate::plan::is_dark(),
             only_shadows: None,
         }

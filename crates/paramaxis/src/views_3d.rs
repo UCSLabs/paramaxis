@@ -89,6 +89,10 @@ impl App {
         let upright = self.doc.upright(id.map(Side::Model));
         view.style = upright.visual_style();
         view.detail = upright.detail_level();
+        let pens = self.doc.pens(100);
+        if *view.pens != pens {
+            view.pens = pens.into();
+        }
         let (target, distance, turned) = view.camera.parts();
         let (origin, target) = (view.scene.place(Vec3::ZERO), view.scene.place(target));
         let scene = match self.without(panel_of(id)) {

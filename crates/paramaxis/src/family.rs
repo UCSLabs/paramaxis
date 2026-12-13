@@ -168,6 +168,7 @@ impl FamilyEditor {
                 detail: DetailLevel::Fine,
                 sun: None,
                 sky: Arc::default(),
+                pens: Arc::default(),
                 locked: false,
                 on_foot: false,
                 // No other view has a number this large.

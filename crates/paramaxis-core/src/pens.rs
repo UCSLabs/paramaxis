@@ -134,6 +134,11 @@ impl LinePattern {
     }
 }
 
+fn usual_patterns() -> impl Iterator<Item = (LinePattern, Dashes)> {
+    let all = LinePattern::ALL.into_iter();
+    all.filter_map(|p| Some((p, p.usual()?)))
+}
+
 const CODES: u64 = 1 << 20;
 
 /// A line pattern worked out, ready to be drawn.
@@ -240,11 +245,21 @@ impl OwnLinePattern {
 }
 
 /// How wide lines are at one scale, and what their patterns are.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Pens {
     model: [f64; 16],
     annotation: [f64; 16],
     own: BTreeMap<ElementId, Dashes>,
+}
+
+impl Default for Pens {
+    fn default() -> Self {
+        Self {
+            model: PENS,
+            annotation: PENS,
+            own: BTreeMap::new(),
+        }
+    }
 }
 
 impl Pens {
@@ -259,6 +274,12 @@ impl Pens {
             _ => &self.model,
         };
         pens.get(usize::from(pen?).checked_sub(1)?).copied()
+    }
+
+    /// Every pattern there is.
+    pub fn patterns(&self) -> Vec<(LinePattern, Dashes)> {
+        let own = self.own.iter().map(|(id, d)| (LinePattern::Own(*id), *d));
+        usual_patterns().chain(own).collect()
     }
 
     pub fn dashes(&self, pattern: LinePattern) -> Dashes {
@@ -304,14 +325,12 @@ impl Document {
 
     /// Every pattern there is, those of every project first.
     pub fn line_patterns(&self) -> Vec<(LinePattern, Dashes)> {
-        let usual = LinePattern::ALL.into_iter();
-        let usual = usual.filter_map(|p| Some((p, p.usual()?)));
         let mut own: Vec<_> = self
             .own_line_patterns()
             .map(|(id, p)| (LinePattern::Own(id), p.dashes()))
             .collect();
         own.sort_by_key(|(_, d)| d.name.to_lowercase());
-        usual.chain(own).collect()
+        usual_patterns().chain(own).collect()
     }
 
     pub(crate) fn check_graphics(&self, graphics: &Graphics) -> Result<()> {

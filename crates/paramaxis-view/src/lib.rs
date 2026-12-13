@@ -10,9 +10,11 @@ mod outline;
 mod picture;
 mod renderer;
 mod scene;
+mod strokes;
 
 pub use camera::{Camera, FlatView, Projection, Ray};
 pub use outline::Viewpoint;
 pub use picture::Shot;
 pub use renderer::{Frame, Renderer, Sunlight};
 pub use scene::Scene;
+pub use strokes::Lines;

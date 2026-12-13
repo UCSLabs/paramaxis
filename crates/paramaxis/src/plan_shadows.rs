@@ -118,6 +118,7 @@ impl Cast {
             sun: Some(self.sun),
             only_shadows: Some(self.within),
             dark: false,
+            lines: Default::default(),
             size: (0, 0),
         };
         let corner = |by: f64| Point2::new(x + by, y + by);
@@ -148,6 +149,7 @@ impl<Message> shader::Program<Message> for Over<'_> {
             sight: self.plan.detail.into(),
             sun: Some(self.cast.sun),
             sky: Arc::default(),
+            pens: Arc::default(),
             dark: crate::plan::is_dark(),
             only_shadows: Some(self.cast.within),
         }

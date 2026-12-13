@@ -502,14 +502,6 @@ impl Chunk {
         passes.min_by(f32::total_cmp)
     }
 
-    /// The same for everything that is only lines.
-    pub fn loose_lines(&self) -> Vec<u32> {
-        let all = self.elements.iter();
-        all.flat_map(|e| &self.lines[e.lines.clone()])
-            .copied()
-            .collect()
-    }
-
     fn vertex(&mut self, position: Vec3, normal: Vec3, material: Material) -> u32 {
         self.vertices.push(Vertex {
             position: position.to_array(),

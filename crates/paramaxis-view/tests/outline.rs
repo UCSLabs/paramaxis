@@ -94,8 +94,8 @@ fn lines_keep_the_colours_a_view_gives_them() {
         color: Some(Color { r: 1, g: 2, b: 3 }),
         halftone: true,
         weight: Some(7),
+        cut_weight: Some(9),
         pattern: Some(LinePattern::Centre),
-        ..Graphics::default()
     };
     let scene = Scene::new(&BuildingModel::new(&doc)).painted(&[(walls[1], paint)].into());
     let within = SectionBox {
@@ -104,8 +104,9 @@ fn lines_keep_the_colours_a_view_gives_them() {
         turn: 0.0,
         off: false,
     };
-    // Cut or not, each wall's lines are its own colour.
-    for scene in [scene.cut(&within), scene] {
+    // Cut or not, each wall's lines are its own colour. Those round what is cut
+    // through have the pen for that.
+    for (scene, pens) in [(scene.cut(&within), vec![7, 9]), (scene, vec![7])] {
         let lines = scene.painted_outline(&Viewpoint {
             origin: scene.locate(Point2::new(0.0, -2000.0), 0.0),
             forward: Vec3::Y,
@@ -117,12 +118,17 @@ fn lines_keep_the_colours_a_view_gives_them() {
         });
         assert!(lines.len() >= 8);
         for ([a, _], found) in lines {
-            let expected = if a.x > 6.0 {
-                paint
-            } else {
-                Graphics::default()
+            if a.x < 6.0 {
+                assert_eq!(found, Graphics::default(), "{a}");
+                continue;
+            }
+            let expected = Graphics {
+                weight: found.weight,
+                cut_weight: None,
+                ..paint
             };
             assert_eq!(found, expected, "{a}");
+            assert!(pens.contains(&found.weight.unwrap()), "{a}");
         }
     }
 }

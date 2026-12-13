@@ -508,7 +508,11 @@ impl Chunk {
                     });
                 }
             }
-            let paint = element.paint;
+            // What is cut through has a pen of its own.
+            let paint = element.paint.map(|p| Graphics {
+                weight: p.cut_weight,
+                ..p
+            });
             fresh.extend(lines.into_iter().map(|l| Line { paint, ..l }));
             if triangles.is_empty() {
                 // A scan, or only lines. Those are measured again below.

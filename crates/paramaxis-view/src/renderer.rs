@@ -6,6 +6,7 @@ use paramaxis_core::{ElementId, PlacedCloud, SectionBox, Sight, VisualStyle};
 use wgpu::util::DeviceExt;
 
 use crate::scene::{Chunk, Vertex};
+use crate::strokes::{Lines, Marks, Sorted, Stroke, Table};
 use crate::{Projection, Scene};
 
 const SAMPLES: u32 = 4;
@@ -37,7 +38,8 @@ struct Globals {
     size: [f32; 2],
     /// More than 0 to draw nothing but shadows.
     only_shadows: f32,
-    unused: f32,
+    /// How many of those a millimetre on paper is, where lines have a width.
+    per_mm: f32,
     /// Back from the image to the scene.
     inverse: [[f32; 4]; 4],
     /// Where the scene's origin is, as far as patterns that repeat need to know.
@@ -107,6 +109,8 @@ pub struct Frame {
     pub only_shadows: Option<[Vec2; 2]>,
     /// Lines in the sky, as pairs of points.
     pub sky: Arc<Vec<[f32; 3]>>,
+    /// How edges are drawn that have a pen or pattern.
+    pub lines: Lines,
     /// Size in physical pixels.
     pub size: (u32, u32),
 }
@@ -121,6 +125,10 @@ pub struct Renderer {
     backdrop: wgpu::RenderPipeline,
     edges: wgpu::RenderPipeline,
     selected_edges: wgpu::RenderPipeline,
+    strokes: wgpu::RenderPipeline,
+    patterns_layout: wgpu::BindGroupLayout,
+    /// What edges were last sorted by, with their patterns on the GPU.
+    drawn_with: Option<(Lines, Table, wgpu::BindGroup)>,
     sky: wgpu::RenderPipeline,
     ground: wgpu::RenderPipeline,
     sunlit: wgpu::RenderPipeline,
@@ -146,7 +154,7 @@ struct View {
     target: Target,
     drawn: Option<Globals>,
     /// The scene that was drawn, and what was selected in it.
-    from: Option<(Arc<Scene>, Arc<BTreeSet<ElementId>>)>,
+    from: Option<(Arc<Scene>, Arc<BTreeSet<ElementId>>, Lines)>,
     /// Lines in the sky, on the GPU.
     sky: Option<(Arc<Vec<[f32; 3]>>, wgpu::Buffer)>,
     used: bool,
@@ -156,9 +164,17 @@ struct Mesh {
     chunk: Arc<Chunk>,
     vertices: wgpu::Buffer,
     triangles: wgpu::Buffer,
-    lines: wgpu::Buffer,
-    /// Lines of things that are nothing else, and how many corners they have.
+    edges: Edges,
+}
+
+/// The edges of a mesh, with how many corners or lines each buffer has.
+struct Edges {
+    thin: (wgpu::Buffer, usize),
+    /// Only those of things that are nothing but lines.
     loose: (wgpu::Buffer, usize),
+    /// Those with a pen or pattern. The loose ones are first.
+    strokes: (wgpu::Buffer, usize),
+    loose_strokes: usize,
 }
 
 /// A point of a scan.
@@ -259,12 +275,37 @@ impl Renderer {
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4],
         }];
+        let patterns_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("line patterns"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let stroke_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("strokes"),
+            bind_group_layouts: &[&globals_layout, &patterns_layout],
+            push_constant_ranges: &[],
+        });
+        // The same for edges with a width.
+        let stroke_buffer = [wgpu::VertexBufferLayout {
+            array_stride: size_of::<Stroke>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Uint32x3],
+        }];
         let pipeline = |vertex, fragment, topology, buffers: &[wgpu::VertexBufferLayout<'_>]| {
             let scene_pass = !buffers.is_empty();
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fragment),
                 layout: match fragment {
                     "face" | "selected_face" => Some(&lit_layout),
+                    "stroke" => Some(&stroke_layout),
                     _ => scene_pass.then_some(&scene_layout),
                 },
                 vertex: wgpu::VertexState {
@@ -319,6 +360,12 @@ impl Renderer {
             "selected_edge",
             Topology::LineList,
             &mesh_layout,
+        );
+        let strokes = pipeline(
+            "stroke_vertex",
+            "stroke",
+            Topology::TriangleStrip,
+            &stroke_buffer,
         );
         let dots = pipeline(
             "dot_vertex",
@@ -430,6 +477,9 @@ impl Renderer {
             backdrop,
             edges,
             selected_edges,
+            strokes,
+            patterns_layout,
+            drawn_with: None,
             sky,
             ground,
             sunlit,
@@ -497,7 +547,7 @@ impl Renderer {
                 + 64 * frame.sight.bits(),
             size: view.to_array(),
             only_shadows: f32::from(u8::from(frame.only_shadows.is_some())),
-            unused: 0.0,
+            per_mm: frame.lines.pixels,
             inverse: matrix.inverse().to_cols_array_2d(),
             origin: {
                 // Every pattern repeats in this many metres.
@@ -531,8 +581,8 @@ impl Renderer {
             view.sky = Some((frame.sky.clone(), buffer));
         }
         let view = &self.views[&frame.key];
-        let is_same = view.from.as_ref().is_some_and(|(scene, selected)| {
-            Arc::ptr_eq(scene, &frame.scene) && *selected == frame.selected
+        let is_same = view.from.as_ref().is_some_and(|(scene, selected, lines)| {
+            Arc::ptr_eq(scene, &frame.scene) && *selected == frame.selected && *lines == frame.lines
         });
         if view.drawn != Some(globals) || !is_same {
             // Only now, as several views of different scenes can be open, and
@@ -570,13 +620,45 @@ impl Renderer {
         }
         if let Some(view) = self.views.get_mut(&frame.key) {
             view.drawn = Some(globals);
-            view.from = Some((frame.scene.clone(), frame.selected.clone()));
+            view.from = Some((
+                frame.scene.clone(),
+                frame.selected.clone(),
+                frame.lines.clone(),
+            ));
             view.used = true;
         }
     }
 
     /// Sends a frame's scene to the GPU, unless it is there.
     fn load(&mut self, device: &wgpu::Device, frame: &Frame) {
+        let lines = &frame.lines;
+        let same = |(held, ..): &(Lines, _, _)| {
+            held.on_paper == lines.on_paper
+                && (Arc::ptr_eq(&held.pens, &lines.pens) || held.pens == lines.pens)
+        };
+        // Shadows alone have no edges, so any will do.
+        let will_do = |held| frame.only_shadows.is_some() || same(held);
+        if !self.drawn_with.as_ref().is_some_and(will_do) {
+            let table = Table::new(&lines.pens);
+            let marks: Vec<Marks> = table.marks(lines.on_paper);
+            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("line patterns"),
+                contents: bytemuck::cast_slice(&marks),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("line patterns"),
+                layout: &self.patterns_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: buffer.as_entire_binding(),
+                }],
+            });
+            for mesh in self.meshes.values_mut() {
+                mesh.edges = Edges::new(device, &mesh.chunk, lines, &table);
+            }
+            self.drawn_with = Some((lines.clone(), table, group));
+        }
         let uploaded = self.scene.as_ref();
         let is_new = uploaded.is_none_or(|scene| !Arc::ptr_eq(scene, &frame.scene));
         if is_new {
@@ -629,7 +711,10 @@ impl Renderer {
             current.is_some_and(|chunk| Arc::ptr_eq(chunk, &mesh.chunk))
         });
         for (key, chunk) in &scene.chunks {
-            let mesh = || Mesh::new(device, chunk.clone());
+            let Some((lines, table, _)) = &self.drawn_with else {
+                continue;
+            };
+            let mesh = || Mesh::new(device, chunk.clone(), lines, table);
             self.meshes.entry(*key).or_insert_with(mesh);
         }
         self.clouds.iter_mut().for_each(|c| c.idle += 1);
@@ -776,10 +861,28 @@ impl Renderer {
             }
             pass.set_pipeline(&self.edges);
             for mesh in self.meshes.values().filter(|_| shades.has_edges) {
-                match shades.is_real {
-                    true => mesh.draw(&mut pass, &mesh.loose.0, mesh.loose.1),
-                    false => mesh.draw(&mut pass, &mesh.lines, mesh.chunk.lines.len()),
+                let (indices, count) = match shades.is_real {
+                    true => &mesh.edges.loose,
+                    false => &mesh.edges.thin,
+                };
+                mesh.draw(&mut pass, indices, *count);
+            }
+            if let Some((_, _, patterns)) = &self.drawn_with
+                && shades.has_edges
+            {
+                pass.set_pipeline(&self.strokes);
+                pass.set_bind_group(1, patterns, &[]);
+                for Mesh { edges, .. } in self.meshes.values() {
+                    let count = match shades.is_real {
+                        true => edges.loose_strokes,
+                        false => edges.strokes.1,
+                    };
+                    if count > 0 {
+                        pass.set_vertex_buffer(0, edges.strokes.0.slice(..));
+                        pass.draw(0..4, 0..count as u32);
+                    }
                 }
+                pass.set_bind_group(1, &self.sun_map.group, &[]);
             }
             pass.set_pipeline(&self.selected_edges);
             for highlight in &self.highlights {
@@ -927,7 +1030,7 @@ impl Mesh {
         pass.draw_indexed(0..count as u32, 0, 0..1);
     }
 
-    fn new(device: &wgpu::Device, chunk: Arc<Chunk>) -> Self {
+    fn new(device: &wgpu::Device, chunk: Arc<Chunk>, lines: &Lines, table: &Table) -> Self {
         let buffer = |contents: &[u8], usage| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("mesh"),
@@ -935,7 +1038,6 @@ impl Mesh {
                 usage,
             })
         };
-        let loose = chunk.loose_lines();
         Self {
             vertices: buffer(
                 bytemuck::cast_slice(&chunk.vertices),
@@ -945,15 +1047,35 @@ impl Mesh {
                 bytemuck::cast_slice(&chunk.triangles),
                 wgpu::BufferUsages::INDEX,
             ),
-            lines: buffer(
-                bytemuck::cast_slice(&chunk.lines),
-                wgpu::BufferUsages::INDEX,
-            ),
-            loose: (
-                buffer(bytemuck::cast_slice(&loose), wgpu::BufferUsages::INDEX),
-                loose.len(),
-            ),
+            edges: Edges::new(device, &chunk, lines, table),
             chunk,
+        }
+    }
+}
+
+impl Edges {
+    fn new(device: &wgpu::Device, chunk: &Chunk, lines: &Lines, table: &Table) -> Self {
+        let sorted = Sorted::new(chunk, &lines.pens, table);
+        let buffer = |contents: &[u8], usage| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("edges"),
+                contents,
+                usage,
+            })
+        };
+        let corners = |indices: &[u32]| {
+            let contents = bytemuck::cast_slice(indices);
+            (buffer(contents, wgpu::BufferUsages::INDEX), indices.len())
+        };
+        let strokes = bytemuck::cast_slice(&sorted.strokes);
+        Self {
+            thin: corners(&sorted.thin),
+            loose: corners(&sorted.thin_loose),
+            strokes: (
+                buffer(strokes, wgpu::BufferUsages::VERTEX),
+                sorted.strokes.len(),
+            ),
+            loose_strokes: sorted.loose,
         }
     }
 }

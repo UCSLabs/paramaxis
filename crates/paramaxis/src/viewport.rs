@@ -6,8 +6,8 @@ use std::sync::Arc;
 use glam::Vec2;
 use iced::widget::shader::{self, Viewport};
 use iced::{Element, Event, Fill, Point, Rectangle, keyboard, mouse, wgpu};
-use paramaxis_core::{DetailLevel, ElementId, SectionBox, Sight, VisualStyle};
-use paramaxis_view::{Camera, Frame, Projection, Renderer, Scene, Sunlight};
+use paramaxis_core::{DetailLevel, ElementId, Pens, SectionBox, Sight, VisualStyle};
+use paramaxis_view::{Camera, Frame, Lines, Projection, Renderer, Scene, Sunlight};
 
 use crate::menu::Drag;
 use crate::plan::Choice;
@@ -62,6 +62,8 @@ pub struct View {
     pub sun: Option<Sunlight>,
     /// The sun's path, as pairs of points.
     pub sky: Arc<Vec<[f32; 3]>>,
+    /// What draws its lines.
+    pub pens: Arc<Pens>,
     /// It can be moved and zoomed, but not turned.
     pub locked: bool,
     /// It is looked about in from one place, not from all round.
@@ -237,6 +239,7 @@ impl shader::Program<Message> for &View {
             sight: self.detail.into(),
             sun: self.sun,
             sky: self.sky.clone(),
+            pens: self.pens.clone(),
             dark: crate::plan::is_dark(),
             only_shadows: None,
         }
@@ -269,6 +272,7 @@ pub struct Primitive {
     pub sight: Sight,
     pub sun: Option<Sunlight>,
     pub sky: Arc<Vec<[f32; 3]>>,
+    pub pens: Arc<Pens>,
     pub dark: bool,
     /// Nothing but shadows, between two corners seen from above.
     pub only_shadows: Option<[Vec2; 2]>,
@@ -307,6 +311,7 @@ impl shader::Primitive for Primitive {
             sight: self.sight,
             sun: self.sun,
             sky: self.sky.clone(),
+            lines: Lines::on_screen(self.pens.clone(), scale),
             dark: self.dark,
             on_paper: false,
             only_shadows: self.only_shadows,

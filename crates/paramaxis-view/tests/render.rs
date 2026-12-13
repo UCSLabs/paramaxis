@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use glam::Vec2;
 use paramaxis_core::*;
-use paramaxis_view::{Camera, FlatView, Frame, Projection, Renderer, Scene, Sunlight};
+use paramaxis_view::{Camera, FlatView, Frame, Lines, Projection, Renderer, Scene, Sunlight};
 
 const SIZE: (u32, u32) = (256, 256);
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -115,6 +115,7 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
             only_shadows: None,
             sun: None,
             sky: Arc::default(),
+            lines: Default::default(),
             sight: DetailLevel::Fine.into(),
             size: SIZE,
         };
@@ -214,6 +215,7 @@ fn the_sun_casts_shadows_on_walls_and_the_ground() {
             selected: Arc::default(),
             style,
             dark: false,
+            lines: Default::default(),
             on_paper: false,
             only_shadows: None,
             sun,
@@ -511,6 +513,7 @@ fn parts_are_seen_only_at_their_levels_of_detail() {
             only_shadows: None,
             sun: None,
             sky: Arc::default(),
+            lines: Default::default(),
             size: SIZE,
         };
         renderer.prepare(&device, &queue, &frame);
@@ -543,6 +546,7 @@ fn pictures_for_paper_have_no_background() {
         sun,
         only_shadows: None,
         dark: false,
+        lines: Default::default(),
         size,
     };
     let sun = Sunlight {
@@ -605,6 +609,7 @@ fn shadows_can_be_drawn_by_themselves_from_above() {
             }),
             only_shadows: Some([low, at(1.0e6, 1.0e6)].map(|p| scene.locate(p, 0.0).truncate())),
             dark: false,
+            lines: Default::default(),
             size: (100, 100),
         }
         .take()
@@ -635,4 +640,117 @@ fn shadows_can_be_drawn_by_themselves_from_above() {
     let cropped = seen(at(-1.0e6, -1000.0)).unwrap();
     assert_eq!(pixel(&cropped, 50, -1500.0)[3], 0);
     assert!(pixel(&cropped, 50, 2000.0)[3] > 40);
+}
+
+/// A picture of one level line 4 m long, 100 pixels to the metre, seen from
+/// above or by eye.
+fn one_line(
+    points: Vec<Point2>,
+    paint: Graphics,
+    lines: Lines,
+    view: Projection,
+) -> Option<Vec<u8>> {
+    let mut doc = Document::new();
+    let id = doc
+        .transact("Line", |t| {
+            let level = t.create_level(None, 0.0)?;
+            t.create_model_line(WorkPlane::Level(level), points, false)
+        })
+        .unwrap();
+    let scene = Scene::new(&BuildingModel::new(&doc)).painted(&[(id, paint)].into());
+    let shot = paramaxis_view::Shot {
+        // Realistic ones have these lines even on paper.
+        style: VisualStyle::Realistic,
+        scene: Arc::new(scene),
+        view,
+        sight: DetailLevel::Fine.into(),
+        sun: None,
+        only_shadows: None,
+        dark: false,
+        lines,
+        size: (500, 500),
+    };
+    shot.take()
+}
+
+#[test]
+fn edges_are_as_wide_and_as_dashed_as_their_pens() {
+    let from_above = Projection::Flat(FlatView {
+        centre: glam::Vec3::Z,
+        forward: -glam::Vec3::Z,
+        half_height: 2.5,
+        depth: 5.0,
+    });
+    let red = Graphics {
+        color: Some(Color { r: 255, g: 0, b: 0 }),
+        ..Graphics::default()
+    };
+    let is_there = |pixels: &[u8], x: usize, y: usize| pixels[(y * 500 + x) * 4 + 3] > 128;
+    let across = |pixels: &[u8]| (0..500).filter(|y| is_there(pixels, 250, *y)).count();
+    // Lengths of what is and is not drawn, from left to right.
+    let along = |pixels: &[u8]| {
+        let y = (0..500).max_by_key(|y| (0..500).filter(|x| is_there(pixels, *x, *y)).count());
+        let mut runs: Vec<(bool, usize)> = vec![];
+        for x in 0..500 {
+            let on = is_there(pixels, x, y.unwrap());
+            match runs.last_mut().filter(|r| r.0 == on) {
+                Some(run) => run.1 += 1,
+                None => runs.push((on, 1)),
+            }
+        }
+        runs
+    };
+    let p = Point2::new;
+    let level = || vec![p(-2000.0, 0.0), p(2000.0, 0.0)];
+    let paper = || Lines::on_paper(Arc::default(), 10.0);
+
+    let Some(thin) = one_line(level(), red, paper(), from_above) else {
+        eprintln!("skipped: no GPU available");
+        return;
+    };
+    assert!(across(&thin) <= 2, "{}", across(&thin));
+    // Pen 8 is 1 mm wide, which is 10 pixels.
+    let heavy = Graphics {
+        weight: Some(8),
+        ..red
+    };
+    let wide = one_line(level(), heavy, paper(), from_above).unwrap();
+    assert!((9..=11).contains(&across(&wide)), "{}", across(&wide));
+    let [(false, _), (true, length), (false, _)] = along(&wide)[..] else {
+        panic!("{:?}", along(&wide));
+    };
+    // With half its width more at each end.
+    assert!((408..=412).contains(&length), "{length}");
+
+    // Dashes of 21 pixels with 10 and a half between.
+    let dashed = Graphics {
+        pattern: Some(LinePattern::Dashed),
+        ..heavy
+    };
+    let check = |pixels: &[u8]| {
+        let runs = along(pixels);
+        let inner = &runs[1..runs.len() - 2];
+        assert!(inner.len() > 20, "{runs:?}");
+        for (on, length) in inner {
+            let expected = if *on { 20..=22 } else { 9..=12 };
+            assert!(expected.contains(length), "{runs:?}");
+        }
+    };
+    check(&one_line(level(), dashed, paper(), from_above).unwrap());
+    // Pieces shorter than a dash carry on from each other.
+    let pieces = (0..=80).map(|i| p(-2000.0 + 50.0 * f64::from(i), 0.0));
+    check(&one_line(pieces.collect(), dashed, paper(), from_above).unwrap());
+
+    // One that starts behind the eye is drawn from where it comes into view.
+    let camera = Camera::from_parts(glam::Vec3::ZERO, 1.0, [0.0, 0.3]);
+    let eye = camera.eye();
+    let way = -eye.truncate().normalize() * 20_000.0;
+    let ends = vec![
+        p(f64::from(-way.x), f64::from(-way.y)),
+        p(f64::from(way.x), f64::from(way.y)),
+    ];
+    let seen = one_line(ends, heavy, paper(), Projection::Perspective(camera)).unwrap();
+    let is_red = |i: usize| seen[i * 4] > 150 && seen[i * 4 + 1] < 90;
+    let red = (0..250_000).filter(|i| is_red(*i)).count();
+    assert!((1000..12_000).contains(&red), "{red}");
 }

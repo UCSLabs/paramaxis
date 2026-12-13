@@ -656,6 +656,7 @@ impl App {
                 detail: paramaxis_core::DetailLevel::Fine,
                 sun: None,
                 sky: Arc::default(),
+                pens: Arc::default(),
                 locked: false,
                 on_foot: false,
                 key: 0,

@@ -11,7 +11,7 @@ use iced::futures::channel::mpsc;
 use iced::widget::{column, container, row, scrollable, slider, text, text_input};
 use iced::{Center, Element, Task, Theme};
 use paramaxis_core::{ElementId, Orientation, Point2, Side, Stop, Walk};
-use paramaxis_view::{Camera, Projection, Scene, Shot};
+use paramaxis_view::{Camera, Lines, Projection, Scene, Shot};
 
 use crate::app::{App, Message as AppMessage};
 use crate::dock::Panel;
@@ -350,6 +350,7 @@ impl App {
             sun: self.view.sun,
             only_shadows: None,
             dark: false,
+            lines: Lines::on_screen(self.view.pens.clone(), 1.0),
             size: SIZE,
         }
     }

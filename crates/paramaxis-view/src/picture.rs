@@ -7,7 +7,7 @@ use glam::Vec2;
 use paramaxis_core::{Sight, VisualStyle};
 
 use crate::renderer::{Frame, Renderer, Sunlight};
-use crate::{Projection, Scene};
+use crate::{Lines, Projection, Scene};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -25,6 +25,8 @@ pub struct Shot {
     pub only_shadows: Option<[Vec2; 2]>,
     /// For paper that is shown dark.
     pub dark: bool,
+    /// How edges are drawn that have a pen or pattern.
+    pub lines: Lines,
     /// In pixels.
     pub size: (u32, u32),
 }
@@ -72,6 +74,7 @@ impl Studio {
             only_shadows: shot.only_shadows,
             sun: shot.sun,
             sky: Arc::default(),
+            lines: shot.lines.clone(),
             size: shot.size,
         };
         self.renderer.prepare(device, queue, &frame);
