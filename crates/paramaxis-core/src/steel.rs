@@ -24,7 +24,7 @@ impl Grade {
     }
 
     /// Yield strength of steel so thick, by EN 10025-2, in N/mm².
-    fn strength(self, thickness: f64) -> f64 {
+    pub(crate) fn strength(self, thickness: f64) -> f64 {
         let full = match self {
             Self::S275 => 275.0,
             Self::S355 => 355.0,

@@ -59,6 +59,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 48. Winders on stairs (9.1)
 49. Extruded roofs, straight and curved (9.1)
 50. Links to DWG and DXF drawings, and their layers (9.10)
+51. Simple steel connection checks to EN 1993-1-8 (9.8)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -172,8 +173,13 @@ Cloud features are excluded, as in the spec (21).
   worked separately for a few cases, but not held against published tables or other software.
   Every member is taken to buckle over its whole length and to be bent as if evenly. That is
   mostly on the safe side, but a column in a frame that sways can need more than its own
-  length, and that is left to the engineer. Sag limits, fire and connections are not checked.
+  length, and that is left to the engineer. Sag limits and fire are not checked.
 - Steel checks are for I and hollow sections only, and not those of class 4.
+- Connection checks are for fin and end plates on I-section beams that are free to turn, and
+  base plates under columns that are only pushed, with S275 plates and grade 8.8 bolts. The
+  greatest shear anywhere in the member is used for each end. Welds, what the beam is fixed
+  to, notches, tying forces, block tearing, connections that bend, trusses and foundations
+  are not checked.
 - Concrete checks need reinforcement in the member, which has links and main bars of one
   size, and cover rectangular beams and rectangular or round columns. Cracking, twisting,
   laps and anchorage, bar spacing, walls, slabs and footings are not checked. Sags are those

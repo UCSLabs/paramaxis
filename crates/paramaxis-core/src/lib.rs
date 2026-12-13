@@ -24,6 +24,7 @@ mod geometry;
 mod group;
 mod import;
 mod joins;
+mod joint;
 mod link;
 mod loads;
 mod model;

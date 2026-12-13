@@ -411,13 +411,13 @@ fn plates_go_at_the_ends_of_beams() {
         let range = x.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
         (range, built.prisms.len())
     };
-    // A plate and two columns of four bolts, right at the start.
+    // A plate and two columns of five bolts, right at the start.
     let ((from, to), parts) = xs(&p, a);
     assert!(from < 0.0 && to < 50.0);
-    assert_eq!(parts, 1 + 8);
+    assert_eq!(parts, 1 + 10);
     let ((from, to), parts) = xs(&p, b);
     assert!(from >= 5899.0 && to <= 6000.1, "{from} {to}");
-    assert_eq!(parts, 1 + 4);
+    assert_eq!(parts, 1 + 5);
     let text = p.doc.to_file();
     assert_eq!(Document::from_file(&text).unwrap().to_file(), text);
 }

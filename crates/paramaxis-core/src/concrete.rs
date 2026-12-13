@@ -29,7 +29,7 @@ impl ConcreteGrade {
     }
 
     /// Of cylinders, in N/mm².
-    fn strength(self) -> f64 {
+    pub(crate) fn strength(self) -> f64 {
         match self {
             Self::C25 => 25.0,
             Self::C30 => 30.0,

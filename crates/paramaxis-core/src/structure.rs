@@ -838,6 +838,14 @@ fn bar_prism(bar: &Bar, diameter: f64) -> Vec<Prism> {
     member(&square, line, [za, zb], BAR)
 }
 
+/// From one row of bolts to the next.
+pub(crate) const BOLT_PITCH: f64 = 70.0;
+
+/// How many rows of bolts there are at the end of a beam so high.
+pub(crate) fn bolt_rows(height: f64) -> u32 {
+    ((height - 60.0) / BOLT_PITCH).floor().clamp(1.0, 12.0) as u32
+}
+
 /// Bars round a rectangular or round column or beam, as places across it.
 fn ring(profile: &Profile, inset: f64, spacing: f64) -> Vec<(f64, f64)> {
     let (w, h) = profile.size();
@@ -1141,8 +1149,8 @@ impl Document {
             _ => (line.reversed(), heights[1]),
         };
         let (w, h) = profile.size();
-        let rows = ((h - 60.0) / 90.0).floor().clamp(1.0, 10.0) as i32;
-        let row = |i: i32| height + (f64::from(i) - f64::from(rows - 1) / 2.0) * 90.0;
+        let rows = bolt_rows(h) as i32;
+        let row = |i: i32| height + (f64::from(i) - f64::from(rows - 1) / 2.0) * BOLT_PITCH;
         let mut prisms = vec![];
         if kind == ConnectionKind::FinPlate {
             let web = match profile {
@@ -1151,7 +1159,8 @@ impl Document {
             };
             let side = web / 2.0 + thickness / 2.0;
             let plate = line.part(0.0, 100.0).offset_left(side);
-            let tall = (f64::from(rows) * 90.0).min(h * 0.9);
+            // With 40 mm past the bolts at each end.
+            let tall = f64::from(rows - 1) * BOLT_PITCH + 80.0;
             prisms.extend(member(&block(thickness, tall), plate, [height; 2], steel));
             let across = Frame::new(line);
             let reach = side + thickness / 2.0 + bolt;
@@ -1180,6 +1189,14 @@ impl Document {
             }
         }
         Some(prisms)
+    }
+
+    pub(crate) fn connections(&self) -> Vec<(ElementId, &Connection)> {
+        let found = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Structural(Structural::Connection(connection)) => Some((id, connection)),
+            _ => None,
+        });
+        found.collect()
     }
 
     /// The bars in every column and beam that has them.

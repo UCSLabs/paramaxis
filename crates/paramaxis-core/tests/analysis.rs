@@ -392,3 +392,55 @@ fn timber_is_weaker_under_loads_that_last() {
     near(share, moment / 5.5995 / 0.75, 1e-3);
     assert_eq!(used(&mut p, "Live", false).1, "buckling");
 }
+
+#[test]
+fn connections_are_checked_where_they_are_simple() {
+    let mut p = project();
+    let a = post(&mut p, 0.0, 0.0);
+    post(&mut p, 6000.0, 0.0);
+    let b = beam(&mut p, (0.0, 0.0), (6000.0, 0.0));
+    load(&mut p, b, LoadKind::Spread(20.0), LoadDirection::Down);
+    let [fin, end, base] = ["Fin", "End", "Base"].map(|n| kind(&p, Category::Connections, n));
+    let made = p
+        .doc
+        .transact("Plates", |t| {
+            Ok([
+                t.create_connection(fin, b, 0)?,
+                t.create_connection(end, b, 1)?,
+                t.create_connection(base, a, 0)?,
+            ])
+        })
+        .unwrap();
+    let rules = MemberRules::default();
+    let checks = |p: &mut Project, typed: &str, joints: Joints| {
+        let result = under(p, typed, joints);
+        let found = p.doc.check_connections(&result, &joints, &rules);
+        assert_eq!(found.len(), 3);
+        made.map(|id| found.iter().find(|f| f.0 == id).unwrap().2)
+    };
+    let share = |check: MemberCheck| match check {
+        MemberCheck::Used { share, .. } => share,
+        other => panic!("{other:?}"),
+    };
+    let once = checks(&mut p, "Live", Joints::default()).map(share);
+    // 60 kN at each end, on three bolts that press on the 6 mm web until 180.3 kN.
+    near(once[0], 60.0 / 180.31, 0.001);
+    assert!(
+        once[1] < once[0] && once[2] > 0.0 && once[2] < 0.2,
+        "{once:?}"
+    );
+    let twice = checks(&mut p, "2 Live", Joints::default()).map(share);
+    for (one, two) in once.into_iter().zip(twice) {
+        near(two, one * 2.0, 1e-6);
+    }
+    // Beams that cannot turn bend their connections, which is not covered.
+    let rigid = Joints {
+        beams_pinned: false,
+        ..Joints::default()
+    };
+    let rigid = checks(&mut p, "Live", rigid);
+    assert!(
+        rigid.iter().all(|c| *c == MemberCheck::NotCovered),
+        "{rigid:?}"
+    );
+}

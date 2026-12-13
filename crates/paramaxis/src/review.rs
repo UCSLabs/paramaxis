@@ -513,8 +513,9 @@ fn load_text(doc: &Document, load: &paramaxis_core::Load) -> String {
 }
 
 const CAUTION: &str = "Linear elastic forces, for early sizing. Steel I and hollow sections are \
-                       checked by EN 1993-1-1, and solid concrete with rebar by EN 1992-1-1 \
-                       and rectangular timber by EN 1995-1-1, with the UK annexes. An engineer must confirm it.";
+                       checked by EN 1993-1-1, and solid concrete with rebar by EN 1992-1-1, \
+                       rectangular timber by EN 1995-1-1, and simple connections by EN 1993-1-8, with \
+                       the UK annexes. An engineer must confirm it.";
 
 /// Forces in every member under every combination, as a page for a browser.
 pub fn frame_report(
@@ -538,7 +539,7 @@ pub fn frame_report(
     out += &format!(
         "<p>Concrete is taken as {} with B500 bars, timber as dry {} and steel as {}, with beams {} along their length and every member free to \
          buckle over the whole of its own. Use is the share of its strength that is needed; \
-         over 100% fails. Sag, cracking and fire are not checked.</p>\n",
+         over 100% fails. Plates are taken as S275 with grade 8.8 bolts. Welds, sag, cracking and fire are not checked.</p>\n",
         rules.concrete.name(),
         rules.timber.name(),
         rules.steel.grade.name(),
@@ -602,6 +603,14 @@ pub fn frame_report(
             ],
             rows,
         );
+        let checks = doc.check_connections(result, joints, rules);
+        if !checks.is_empty() {
+            out += "<h3>Connections</h3>\n";
+            let rows = checks.into_iter().map(|(id, member, check)| {
+                vec![title(doc, id), title(doc, member), check_text(check)]
+            });
+            out += &table(&["Connection", "On", "Use"], rows);
+        }
         out += "<h3>Held up by</h3>\n";
         let rows = result.reactions.iter().map(|r| {
             vec![
@@ -1274,6 +1283,7 @@ impl Review {
                 .results
                 .iter()
                 .find(|r| Some(r.combination) == shown);
+            let connections = found.map(|r| doc.check_connections(r, &draft.joints, &draft.rules));
             let checked = found.map(|r| r.members.iter().zip(doc.check_strength(r, &draft.rules)));
             for (m, check) in checked.into_iter().flatten().take(SHOWN) {
                 results = results.push(
@@ -1293,6 +1303,23 @@ impl Review {
                             }
                         },
                         action("Show", Some(Message::Show(vec![m.element]))),
+                    ]
+                    .spacing(6)
+                    .align_y(Center),
+                );
+            }
+            for (id, member, check) in connections.into_iter().flatten().take(SHOWN) {
+                let (over, shown) = (check.fails(), check_text(check));
+                let shown = text(shown).size(TEXT_SIZE).width(iced::FillPortion(5));
+                results = results.push(
+                    row![
+                        cell(title(doc, id), 6),
+                        cell(format!("on {}", title(doc, member)), 6),
+                        match over {
+                            true => shown.style(text::danger),
+                            false => shown,
+                        },
+                        action("Show", Some(Message::Show(vec![id]))),
                     ]
                     .spacing(6)
                     .align_y(Center),
