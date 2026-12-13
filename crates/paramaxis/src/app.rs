@@ -3529,6 +3529,9 @@ impl App {
             | Category::StructuralColumns
             | Category::BeamSystems
             | Category::Trusses
+            | Category::Fascias
+            | Category::Gutters
+            | Category::SlabEdges
             | Category::Foundations => {
                 let mut kinds = StructureKind::ALL.into_iter();
                 let kind = kinds.find(|k| k.types(&self.doc).contains(&type_id));
@@ -5080,6 +5083,9 @@ impl App {
                         slab(i::ROOF, "Roof", Category::Roofs),
                         draft(i::VAULT, "Extruded roof", DraftKind::Roof),
                         slab(i::CEILING, "Ceiling", Category::Ceilings),
+                        structure(i::FASCIA, "Fascia", StructureKind::Fascia),
+                        structure(i::GUTTER, "Gutter", StructureKind::Gutter),
+                        structure(i::SLAB_EDGE, "Slab edge", StructureKind::SlabEdge),
                     ],
                 ),
                 P::new(
@@ -11087,6 +11093,71 @@ mod tests {
         assert_eq!(ui.0.model.components().len(), 8);
         ui.0.run(Command::Delete);
         assert!(ui.0.model.components().is_empty());
+    }
+
+    #[test]
+    fn boards_and_gutters_are_put_on_edges_by_clicking_them() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let level = ui.0.doc.levels()[0];
+        let lines =
+            ui.0.model
+                .walls()
+                .values()
+                .map(|w| w.geometry.centerline.start);
+        let xs = || lines.clone().map(|p| p.x);
+        let ys = || lines.clone().map(|p| p.y);
+        let low = paramaxis_core::Point2::new(
+            xs().fold(f64::MAX, f64::min),
+            ys().fold(f64::MAX, f64::min),
+        );
+        let high = paramaxis_core::Point2::new(
+            xs().fold(f64::MIN, f64::max),
+            ys().fold(f64::MIN, f64::max),
+        );
+        let outline = vec![
+            low,
+            paramaxis_core::Point2::new(high.x, low.y),
+            high,
+            paramaxis_core::Point2::new(low.x, high.y),
+        ];
+        let roofs = ui.0.doc.types_in(Category::Roofs)[0];
+        let made =
+            ui.0.doc
+                .transact("Roof", |t| t.create_slab(roofs, level, 0.0, vec![outline]));
+        let roof = made.unwrap();
+        ui.0.model_changed();
+
+        ui.act(|s| drop(s.click("Architecture").unwrap()));
+        ui.act(|s| drop(s.click("Fascia").unwrap()));
+        let side = Point::new(b.x, (a.y + b.y) / 2.0);
+        let end = Point::new((a.x + b.x) / 2.0, b.y);
+        ui.move_to(side);
+        let Some(Tool::Structure(tool)) = &ui.0.tool else {
+            panic!()
+        };
+        assert_eq!(tool.preview().unwrap().prisms.len(), 1);
+        let count = |ui: &Ui| {
+            let all = ui.0.doc.edgings_on(roof, Category::Fascias).into_iter();
+            let edges = all.map(|id| ui.0.doc.edges_followed(id).unwrap().1.len());
+            edges.collect::<Vec<_>>()
+        };
+        ui.click(side);
+        assert_eq!(count(&ui), [1]);
+        // The same one goes on round the corner, and can be taken off again.
+        ui.click(end);
+        assert_eq!(count(&ui), [2]);
+        ui.click(side);
+        assert_eq!(count(&ui), [1]);
+        ui.click(end);
+        assert!(count(&ui).is_empty());
+        ui.click(end);
+        let _ = ui.0.update(Message::History(history::Message::Undo(1)));
+        assert!(count(&ui).is_empty());
+        // Nothing is there.
+        ui.click(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
+        assert!(count(&ui).is_empty());
     }
 
     #[test]

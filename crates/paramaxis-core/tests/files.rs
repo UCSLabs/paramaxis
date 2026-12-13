@@ -505,6 +505,12 @@ fn everything() -> (Project, ElementId) {
             t.create_connection(of(t, Category::Connections, 2), post, 0)?;
             t.create_pad(of(t, Category::Foundations, 0), l1, place)?;
             t.create_strip(of(t, Category::Foundations, 1), wall)?;
+            let square = [(0.0, 0.0), (4000.0, 0.0), (4000.0, 3000.0), (0.0, 3000.0)];
+            let square = square.map(|(x, y)| corner(x - 30_000.0, y)).to_vec();
+            let roof = t.create_slab(of(t, Category::Roofs, 0), l1, 3000.0, vec![square])?;
+            let edges = std::collections::BTreeSet::from([0, 2]);
+            let board = t.create_edging(of(t, Category::Fascias, 0), roof, &edges)?;
+            t.set_parameter(board, BuiltIn::EdgeOffset, Value::Length(0.1 + 0.2))?;
             let framing = of(t, Category::StructuralFraming, 0);
             let bay = [(0.0, 0.0), (4000.0, 0.0), (4000.0, 3000.0), (0.0, 3000.0)];
             for i in 0..4 {
@@ -1399,12 +1405,21 @@ fn files_saved_by_format_79_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_80_still_open() {
+    let doc = Document::from_file(include_str!("data/format-80.paramaxis")).unwrap();
+    assert!(
+        doc.types_in(Category::Gutters).len() == 2 && doc.types_in(Category::SlabEdges).len() == 1
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_80_still_open() {
-    assert_eq!(FORMAT_VERSION, 80);
-    let text = include_str!("data/format-80.paramaxis");
+fn files_saved_by_format_81_still_open() {
+    assert_eq!(FORMAT_VERSION, 81);
+    let text = include_str!("data/format-81.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

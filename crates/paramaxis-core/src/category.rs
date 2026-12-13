@@ -73,6 +73,9 @@ categories! {
     Stairs, "Stairs", Model, true, true, [];
     Ramps, "Ramps", Model, true, true, [];
     Railings, "Railings", Model, true, false, [];
+    Fascias, "Fascias", Model, true, true, [];
+    Gutters, "Gutters", Model, true, true, [];
+    SlabEdges, "Slab Edges", Model, true, true, [];
     StructuralFraming, "Structural Framing", Model, true, true, [];
     StructuralColumns, "Structural Columns", Model, true, true, [];
     BeamSystems, "Structural Beam Systems", Model, true, true, [];

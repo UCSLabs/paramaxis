@@ -7,6 +7,7 @@ use std::f64::consts::TAU;
 use serde::{Deserialize, Serialize};
 
 use crate::document::wrong_kind;
+use crate::edging::{EdgeProfile, Edging};
 use crate::geometry::MIN_SIZE;
 use crate::model::{Record, Shape};
 use crate::slab::{edges, signed_area};
@@ -267,6 +268,11 @@ pub enum StructuralType {
         thickness: f64,
         bolt: f64,
     },
+    /// Runs along the edge of a roof or a floor.
+    Edge {
+        profile: EdgeProfile,
+        stuff: Stuff,
+    },
 }
 
 impl StructuralType {
@@ -279,7 +285,7 @@ impl StructuralType {
             Category::Foundations => matches!(self, Self::Pad { .. } | Self::Strip { .. }),
             Category::Rebar => matches!(self, Self::Rebar { .. }),
             Category::Connections => matches!(self, Self::Connection { .. }),
-            _ => false,
+            _ => matches!(self, Self::Edge { profile, .. } if profile.suits(category)),
         }
     }
 
@@ -314,6 +320,22 @@ impl StructuralType {
             Self::Strip { .. } => &[Width, Thickness, TypeMark, TypeComments],
             Self::Rebar { .. } => &[Diameter, TypeMark, TypeComments],
             Self::Connection { .. } => &[Thickness, Diameter, TypeMark, TypeComments],
+            Self::Edge { profile, .. } => match profile {
+                EdgeProfile::Board { .. } | EdgeProfile::Under { .. } => {
+                    &[Width, Height, StructuralMaterial, TypeMark, TypeComments]
+                }
+                EdgeProfile::Box { .. } => &[
+                    Width,
+                    Height,
+                    Thickness,
+                    StructuralMaterial,
+                    TypeMark,
+                    TypeComments,
+                ],
+                EdgeProfile::HalfRound { .. } => {
+                    &[Width, Thickness, StructuralMaterial, TypeMark, TypeComments]
+                }
+            },
         }
     }
 
@@ -329,15 +351,36 @@ impl StructuralType {
             (BuiltIn::Thickness, Self::Connection { thickness, .. }) => Some(thickness),
             (BuiltIn::Diameter, Self::Rebar { diameter }) => Some(diameter),
             (BuiltIn::Diameter, Self::Connection { bolt, .. }) => Some(bolt),
+            (b, Self::Edge { profile, .. }) => match (b, profile) {
+                (
+                    BuiltIn::Width,
+                    EdgeProfile::Board { width, .. }
+                    | EdgeProfile::Box { width, .. }
+                    | EdgeProfile::HalfRound { width, .. }
+                    | EdgeProfile::Under { width, .. },
+                ) => Some(width),
+                (
+                    BuiltIn::Height,
+                    EdgeProfile::Board { height, .. }
+                    | EdgeProfile::Box { height, .. }
+                    | EdgeProfile::Under { height, .. },
+                ) => Some(height),
+                (
+                    BuiltIn::Thickness,
+                    EdgeProfile::Box { web, .. } | EdgeProfile::HalfRound { web, .. },
+                ) => Some(web),
+                _ => None,
+            },
             _ => None,
         }
     }
 
     pub(crate) fn value(mut self, b: BuiltIn) -> Option<Value> {
         match (b, self) {
-            (BuiltIn::StructuralMaterial, Self::Member { stuff, .. }) => {
-                Some(Value::Choice(stuff.name().into()))
-            }
+            (
+                BuiltIn::StructuralMaterial,
+                Self::Member { stuff, .. } | Self::Edge { stuff, .. },
+            ) => Some(Value::Choice(stuff.name().into())),
             (BuiltIn::Panels, Self::Truss { panels, .. }) => {
                 Some(Value::Integer(i64::from(panels)))
             }
@@ -348,7 +391,7 @@ impl StructuralType {
     /// The same but for one value. `None` if it has no such thing.
     pub(crate) fn with(mut self, b: BuiltIn, value: &Value) -> Option<Self> {
         match (&mut self, value) {
-            (Self::Member { stuff, .. }, Value::Choice(name)) => {
+            (Self::Member { stuff, .. } | Self::Edge { stuff, .. }, Value::Choice(name)) => {
                 *stuff = Stuff::ALL.into_iter().find(|s| s.name() == name)?;
             }
             (Self::Truss { panels, .. }, Value::Integer(v)) => *panels = u32::try_from(*v).ok()?,
@@ -363,6 +406,7 @@ impl StructuralType {
         let usable = |all: &[f64]| all.iter().all(|v| v.is_finite() && *v >= MIN_SIZE);
         match self {
             Self::Member { profile, .. } => profile.check(),
+            Self::Edge { profile, .. } => profile.check(),
             Self::Truss {
                 height,
                 panels,
@@ -502,6 +546,7 @@ pub(crate) enum Structural {
     },
     Rebar(Rebar),
     Connection(Connection),
+    Edging(Edging),
 }
 
 impl Structural {
@@ -511,6 +556,7 @@ impl Structural {
             Self::Strip { wall } => Some(*wall),
             Self::Rebar(rebar) => Some(rebar.host),
             Self::Connection(connection) => Some(connection.member),
+            Self::Edging(edging) => Some(edging.host),
             _ => None,
         }
     }
@@ -520,6 +566,7 @@ impl Structural {
             Self::Strip { wall } => *wall = to,
             Self::Rebar(rebar) => rebar.host = to,
             Self::Connection(connection) => connection.member = to,
+            Self::Edging(edging) => edging.host = to,
             _ => {}
         }
     }
@@ -533,6 +580,10 @@ impl Structural {
             Self::Pad(_) | Self::Strip { .. } => Category::Foundations,
             Self::Rebar(_) => Category::Rebar,
             Self::Connection(_) => Category::Connections,
+            Self::Edging(_) => {
+                let all = [Category::Fascias, Category::Gutters, Category::SlabEdges];
+                return all.contains(&category);
+            }
         };
         own == category
     }
@@ -612,6 +663,17 @@ impl Structural {
     pub(crate) fn built_ins(&self) -> &'static [BuiltIn] {
         use BuiltIn::*;
         match self {
+            Self::Edging(_) => &[
+                UpOffset,
+                EdgeOffset,
+                Length,
+                Volume,
+                Weight,
+                Mark,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
             Self::Beam(_) => &[
                 Level,
                 StartOffset,
@@ -1092,6 +1154,9 @@ impl Document {
             (Structural::Connection(connection), StructuralType::Connection { .. }) => {
                 self.plates(connection, kind)?
             }
+            (Structural::Edging(edging), StructuralType::Edge { profile, stuff }) => {
+                self.edging_prisms(edging, &profile, stuff.color())?
+            }
             _ => return None,
         };
         let position = match structural.points()[..] {
@@ -1454,6 +1519,7 @@ impl Document {
                 let length: f64 = bars.iter().map(bar_length).sum();
                 (length * diameter * diameter * TAU / 8.0, length, bars.len())
             }
+            (Structural::Edging(edging), _) => (solid(&built()?), self.edging_length(edging)?, 1),
             _ => (solid(&built()?), 0.0, 1),
         })
     }
@@ -1477,12 +1543,16 @@ impl Document {
             (B::Spacing, Structural::System(system)) => length(system.spacing),
             (B::Spacing, Structural::Rebar(rebar)) => length(rebar.spacing),
             (B::Cover, Structural::Rebar(rebar)) => length(rebar.cover),
+            (B::UpOffset, Structural::Edging(edging)) => length(edging.up),
+            (B::EdgeOffset, Structural::Edging(edging)) => length(edging.out),
             (B::Volume, _) => Value::Volume(self.quantities(id)?.0),
             (B::Length | B::TotalLength, _) => length(self.quantities(id)?.1),
             (B::Quantity, _) => Value::Integer(self.quantities(id)?.2 as i64),
             (B::Weight, _) => {
                 let stuff = match self.structural_type(self.type_of(id)?) {
-                    Some(StructuralType::Member { stuff, .. }) => stuff,
+                    Some(
+                        StructuralType::Member { stuff, .. } | StructuralType::Edge { stuff, .. },
+                    ) => stuff,
                     _ => Stuff::Steel,
                 };
                 let weight = self.quantities(id)?.0 / 1e9 * stuff.density();
@@ -1550,6 +1620,10 @@ impl Document {
                     _ => false,
                 };
                 fits && self.structural_shape(id).is_some()
+            }
+            Structural::Edging(edging) => {
+                [edging.up, edging.out].iter().all(|v| v.abs() <= 10_000.0)
+                    && self.structural_shape(id).is_some()
             }
         };
         Ok(built)
@@ -1621,7 +1695,11 @@ impl Document {
 }
 
 impl Transaction<'_> {
-    fn add_structural(
+    pub(crate) fn set_structural(&mut self, id: ElementId, to: Structural) -> Result<()> {
+        self.update_instance(id, |i| i.shape = Shape::Structural(to))
+    }
+
+    pub(crate) fn add_structural(
         &mut self,
         type_id: ElementId,
         category: Category,
@@ -1826,6 +1904,8 @@ impl Transaction<'_> {
             (B::Spacing, Structural::System(system)) => Some(&mut system.spacing),
             (B::Spacing, Structural::Rebar(rebar)) => Some(&mut rebar.spacing),
             (B::Cover, Structural::Rebar(rebar)) => Some(&mut rebar.cover),
+            (B::UpOffset, Structural::Edging(edging)) => Some(&mut edging.up),
+            (B::EdgeOffset, Structural::Edging(edging)) => Some(&mut edging.out),
             // The rest are shared with other kinds of element.
             _ => return Ok(false),
         };
@@ -1952,6 +2032,7 @@ pub(crate) fn usual_types() -> Vec<UsualFamily> {
         profile: Profile::Rectangle { width, height },
         stuff: Stuff::Timber,
     };
+    let edge = |stuff, profile| StructuralType::Edge { profile, stuff };
     let plate = |kind, thickness, bolt| StructuralType::Connection {
         kind,
         thickness,
@@ -2052,6 +2133,73 @@ pub(crate) fn usual_types() -> Vec<UsualFamily> {
                 ("Fin plate", plate(ConnectionKind::FinPlate, 10.0, 20.0)),
                 ("Base plate", plate(ConnectionKind::BasePlate, 20.0, 24.0)),
             ],
+        ),
+        (
+            Category::Fascias,
+            "Fascia",
+            vec![
+                (
+                    "Timber 25 x 225",
+                    edge(
+                        Stuff::Timber,
+                        EdgeProfile::Board {
+                            width: 25.0,
+                            height: 225.0,
+                        },
+                    ),
+                ),
+                (
+                    "Timber 25 x 300",
+                    edge(
+                        Stuff::Timber,
+                        EdgeProfile::Board {
+                            width: 25.0,
+                            height: 300.0,
+                        },
+                    ),
+                ),
+            ],
+        ),
+        (
+            Category::Gutters,
+            "Gutter",
+            vec![
+                (
+                    "Half round 125",
+                    edge(
+                        Stuff::Steel,
+                        EdgeProfile::HalfRound {
+                            width: 125.0,
+                            web: 2.0,
+                        },
+                    ),
+                ),
+                (
+                    "Box 125 x 100",
+                    edge(
+                        Stuff::Steel,
+                        EdgeProfile::Box {
+                            width: 125.0,
+                            height: 100.0,
+                            web: 2.0,
+                        },
+                    ),
+                ),
+            ],
+        ),
+        (
+            Category::SlabEdges,
+            "Slab Edge",
+            vec![(
+                "Thickened 300 x 300",
+                edge(
+                    Stuff::Concrete,
+                    EdgeProfile::Under {
+                        width: 300.0,
+                        height: 300.0,
+                    },
+                ),
+            )],
         ),
     ]
 }

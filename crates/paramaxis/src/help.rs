@@ -269,6 +269,7 @@ fn about_category(category: Category) -> &'static str {
         C::Areas | C::AreaBoundaries => "Area plans",
         C::Stairs | C::Ramps => "Stairs, ramps",
         C::Railings => "Railings",
+        C::Fascias | C::Gutters | C::SlabEdges => "Fascias, gutters, slab edges",
         C::StructuralFraming
         | C::StructuralColumns
         | C::BeamSystems

@@ -21,16 +21,23 @@ pub enum StructureKind {
     Footing,
     /// Fills a bay with beams.
     System,
+    /// These go along the edges of roofs, and the last along those of floors.
+    Fascia,
+    Gutter,
+    SlabEdge,
 }
 
 impl StructureKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Beam,
         Self::Brace,
         Self::Column,
         Self::Truss,
         Self::System,
         Self::Footing,
+        Self::Fascia,
+        Self::Gutter,
+        Self::SlabEdge,
     ];
 
     pub fn name(self) -> &'static str {
@@ -41,6 +48,9 @@ impl StructureKind {
             Self::Column => "Structural column",
             Self::Footing => "Footing",
             Self::System => "Beam system",
+            Self::Fascia => "Fascia",
+            Self::Gutter => "Gutter",
+            Self::SlabEdge => "Slab edge",
         }
     }
 
@@ -51,12 +61,20 @@ impl StructureKind {
             Self::Column => Category::StructuralColumns,
             Self::Footing => Category::Foundations,
             Self::System => Category::BeamSystems,
+            Self::Fascia => Category::Fascias,
+            Self::Gutter => Category::Gutters,
+            Self::SlabEdge => Category::SlabEdges,
         }
     }
 
     /// Whether it is drawn from one point to another.
     fn is_line(self) -> bool {
         matches!(self, Self::Beam | Self::Brace | Self::Truss)
+    }
+
+    /// Whether it goes along the edge of something.
+    pub fn is_edge(self) -> bool {
+        matches!(self, Self::Fascia | Self::Gutter | Self::SlabEdge)
     }
 
     /// Types that the tool can place.
@@ -110,6 +128,8 @@ pub struct StructureTool {
     pub kind: StructureKind,
     pub settings: StructureSettings,
     level: Option<ElementId>,
+    /// How far off an edge can be picked from.
+    reach: f64,
     from: Option<Point2>,
     snap: Option<Snap>,
     override_next: Option<SnapOverride>,
@@ -123,6 +143,7 @@ impl StructureTool {
             kind,
             settings,
             level: None,
+            reach: 0.0,
             from: None,
             snap: None,
             override_next: None,
@@ -139,6 +160,12 @@ impl StructureTool {
             (StructureKind::System, _) => {
                 "Click inside a bay with beams or walls all round. Space turns the beams."
             }
+            (StructureKind::SlabEdge, _) => {
+                "Click an edge of a floor on this level, or again to take it off."
+            }
+            (StructureKind::Fascia | StructureKind::Gutter, _) => {
+                "Click an edge of a roof on this level, or again to take it off."
+            }
             (_, None) => "Click where it starts.",
             (_, Some(_)) => "Click where it ends.",
         }
@@ -149,7 +176,8 @@ impl StructureTool {
     }
 
     pub fn snap(&self) -> Option<Snap> {
-        self.snap.filter(|_| self.kind != StructureKind::System)
+        let picks = self.kind == StructureKind::System || self.kind.is_edge();
+        self.snap.filter(|_| !picks)
     }
 
     /// How long it is, and where to say so.
@@ -184,6 +212,7 @@ impl StructureTool {
         }
         let mode = match self.kind {
             StructureKind::System => Some(SnapOverride::Off),
+            kind if kind.is_edge() => Some(SnapOverride::Off),
             _ => self.override_next,
         };
         self.snap = Some(find_snap(doc, level, walls, pointer, self.from, mode));
@@ -191,6 +220,7 @@ impl StructureTool {
             let length = Line2::new(from, to.point).length();
             (to.point, format!("{length:.0}"))
         });
+        self.reach = pointer.reach;
         let mut t = doc.begin("Preview");
         let made = self.build(&mut t, level);
         self.preview = made.ok().flatten().and_then(|id| t.component_as_built(id));
@@ -205,6 +235,9 @@ impl StructureTool {
         let line = self.from.map(|from| Line2::new(from, at));
         if self.kind.is_line() && line.is_none_or(|l| l.length() < 1.0) {
             return Ok(None);
+        }
+        if self.kind.is_edge() {
+            return self.follow(t, level, at);
         }
         let made = match (self.kind, line) {
             (StructureKind::Beam, Some(line)) => {
@@ -237,6 +270,44 @@ impl StructureTool {
             }
             _ => return Ok(None),
         };
+        Ok(Some(made))
+    }
+
+    /// Runs it along the edge at a point as well, or takes it off there if that
+    /// has one. There is one for each type on each roof or floor.
+    fn follow(
+        &self,
+        t: &mut Transaction<'_>,
+        level: ElementId,
+        at: Point2,
+    ) -> Result<Option<ElementId>> {
+        let (kind, category) = (self.settings.type_id, self.kind.category());
+        let Some((host, edge)) = t.edge_near(category, level, at, self.reach) else {
+            return Ok(None);
+        };
+        let there = t.edgings_on(host, category);
+        let edges_of = |t: &Transaction<'_>, id| t.edges_followed(id).map(|(_, e)| e.clone());
+        for id in &there {
+            let mut edges = edges_of(t, *id)?;
+            if edges.remove(&edge) {
+                match edges.is_empty() {
+                    true => drop(t.delete(*id)?),
+                    false => t.set_edges_followed(*id, &edges)?,
+                }
+                return Ok(Some(*id));
+            }
+        }
+        for id in &there {
+            if t.type_of(*id)? == kind {
+                let mut edges = edges_of(t, *id)?;
+                edges.insert(edge);
+                t.set_edges_followed(*id, &edges)?;
+                return Ok(Some(*id));
+            }
+        }
+        let made = t.create_edging(kind, host, &[edge].into())?;
+        let offset = paramaxis_core::Value::Length(self.settings.offset);
+        t.set_parameter(made, paramaxis_core::BuiltIn::UpOffset, offset)?;
         Ok(Some(made))
     }
 

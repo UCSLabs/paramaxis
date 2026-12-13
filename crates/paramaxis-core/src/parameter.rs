@@ -178,6 +178,8 @@ built_ins! {
     OpeningWidth, "Width", Length, Dimensions, Instance;
     OpeningHeight, "Height", Length, Dimensions, Instance;
     HeightOffset, "Height Offset From Level", Length, Constraints, Instance;
+    EdgeOffset, "Offset From Edge", Length, Constraints, Instance;
+    UpOffset, "Vertical Offset", Length, Constraints, Instance;
     FarClip, "Far Clip Offset", Length, Constraints, Instance;
     RunWidth, "Run Width", Length, Dimensions, Instance;
     HasRailings, "Railings", YesNo, Construction, Instance;

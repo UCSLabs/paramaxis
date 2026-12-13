@@ -345,6 +345,27 @@ fn a_frame_can_be_built() {
 }
 
 #[test]
+fn edges_of_roofs_are_finished() {
+    let mut server = opened();
+    let board = type_like(&mut server, "Fascias", "Timber 25 x 225");
+    let gutter = type_like(&mut server, "Gutters", "Box");
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_slab", "category": "Roofs", "level": "L2", "as": "roof",
+             "outline": [[0, 0], [6000, 0], [6000, 5000], [0, 5000]]},
+            {"op": "create_edging", "ids": "$roof", "type": board},
+            {"op": "create_edging", "ids": "$roof", "type": gutter, "at": [[3000, 0]]},
+        ]),
+    )
+    .unwrap();
+    assert_eq!(made["results"][2]["ids"].as_array().unwrap().len(), 1);
+    let roof = &made["results"][0]["ids"][0];
+    let again = json!([{"op": "create_edging", "ids": [roof], "type": board}]);
+    assert!(edit(&mut server, again).unwrap_err().contains("already"));
+}
+
+#[test]
 fn services_can_be_run() {
     let mut server = opened();
     let made = edit(

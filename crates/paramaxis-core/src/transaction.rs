@@ -971,6 +971,7 @@ impl<'a> Transaction<'a> {
     ) -> Result<()> {
         let boundary = boundary.into();
         boundary.check(self.category(slab)?)?;
+        self.follow_edges(slab, &boundary)?;
         self.update_slab(slab, |s| {
             s.loops = boundary.loops;
             s.slopes = boundary.slopes;

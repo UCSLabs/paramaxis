@@ -71,6 +71,9 @@ icons! {
     OPENING = "f M3 8h6v8H3zM15 8h6v8h-6z|h M9 8h6M9 16h6";
     FLOOR = "f M12 5l9 5-9 5-9-5z|i M3 10v4l9 5 9-5v-4M12 15v4";
     ROOF = "f M2 13L12 4l10 9z|i M5 13v7h14v-7";
+    FASCIA = "i M3 14L12 5l9 9|f M3 14h18v5H3z";
+    GUTTER = "i M3 5l11 7v3|f M11 13h10a5 5 0 0 1-10 0z";
+    SLAB_EDGE = "f M3 6h18v5H10v8H3z|i M3 11h7";
     VAULT = "f M3 14c2-12 16-12 18 0h-3c-2-8-10-8-12 0z|i M4 14v6M20 14v6";
     CEILING = "i M2 5h20|f M5 9h14v10H5z|a M12 9v10M5 14h14";
     SHAFT = "i M2 6h6M16 6h6M2 12h6M16 12h6M2 18h6M16 18h6|f M8 3h8v18H8z|a M8 3l8 18M16 3L8 21";
@@ -217,6 +220,9 @@ pub fn of(category: Category) -> &'static str {
         C::Stairs => STAIR,
         C::Ramps => RAMP,
         C::Railings => RAILING,
+        C::Fascias => FASCIA,
+        C::Gutters => GUTTER,
+        C::SlabEdges => SLAB_EDGE,
         C::StructuralFraming => BEAM,
         C::StructuralColumns | C::Columns => COLUMN,
         C::BeamSystems => BEAM_SYSTEM,

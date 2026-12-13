@@ -835,6 +835,7 @@ pub fn structure_palette<'a>(
     .push((kind != StructureKind::Column).then(|| {
         let name = match kind {
             StructureKind::Brace => "Start offset",
+            kind if kind.is_edge() => "Vertical offset",
             _ => "Height offset",
         };
         field(name, Field::BaseOffset, settings.offset)

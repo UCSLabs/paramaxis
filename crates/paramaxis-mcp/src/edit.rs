@@ -289,6 +289,24 @@ const OPERATIONS: &[Operation] = &[
         ],
     },
     Operation {
+        name: "create_edging",
+        about: "Runs a fascia or gutter along edges of roofs, or a slab edge along edges of \
+                floors, which it follows when they change.",
+        required: &[
+            ("ids", Ids, "The roofs or floors."),
+            (
+                "type",
+                Id,
+                "Of the category Fascias, Gutters or Slab Edges.",
+            ),
+        ],
+        optional: &[(
+            "at",
+            Points,
+            "A point on each edge it goes along, in plan. Every level edge if left out.",
+        )],
+    },
+    Operation {
         name: "create_rebar",
         about: "Puts bars in concrete: walls, level slabs, footings, and concrete beams and \
                 columns.",
@@ -1165,6 +1183,29 @@ fn run(
                 true => Err("give at, with level, or walls".into()),
                 false => Ok(made),
             }
+        }
+        "create_edging" => {
+            let edge = |c| {
+                use Category::{Fascias, Gutters, SlabEdges};
+                matches!(c, Fascias | Gutters | SlabEdges)
+            };
+            let kind = kind_of(t, names, a, edge)?.ok_or(Problem::from("it needs a type"))?;
+            let category = t.category(kind)?;
+            let mut made = vec![];
+            for host in a.ids(t, names, "ids")? {
+                let edges = match a.get("at") {
+                    None => t.level_edges(host)?,
+                    Some(_) => {
+                        let level = t.level_of(host);
+                        let level = level.ok_or(Problem::from("that stands on no level"))?;
+                        let near = a.points("at")?.into_iter();
+                        let near = near.filter_map(|p| t.edge_near(category, level, p, 100.0));
+                        near.filter(|(id, _)| *id == host).map(|(_, e)| e).collect()
+                    }
+                };
+                made.push(t.create_edging(kind, host, &edges)?);
+            }
+            Ok(made)
         }
         "create_rebar" => {
             let kind = first_kind(t, names, a, Category::Rebar)?;

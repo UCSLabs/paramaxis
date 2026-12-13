@@ -16,6 +16,7 @@ mod cut;
 mod dig;
 mod document;
 mod drafting;
+mod edging;
 mod energy;
 mod error;
 mod extrude;
@@ -84,6 +85,7 @@ pub use concrete::{ConcreteGrade, ConcreteUse};
 pub use cut::ShaftShape;
 pub use document::{DeletionImpact, Document};
 pub use drafting::{Draft, Drawn, DrawnEdge, RegionFill, Side};
+pub use edging::EdgeProfile;
 pub use energy::{
     Beyond, EnergyModel, EnergyMonth, EnergyOpening, EnergySettings, EnergySpace, EnergySurface,
     EnergyYear, SurfaceKind, upright_sun,

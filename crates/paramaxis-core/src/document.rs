@@ -1766,6 +1766,17 @@ impl Document {
                 PhaseDemolished,
             ],
             Category::Connections => &[Weight, Mark, Comments, PhaseCreated, PhaseDemolished],
+            Category::Fascias | Category::Gutters | Category::SlabEdges => &[
+                UpOffset,
+                EdgeOffset,
+                Length,
+                Volume,
+                Weight,
+                Mark,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
             _ => &[
                 BaseConstraint,
                 BaseOffset,
@@ -1791,6 +1802,17 @@ impl Document {
                 &[Width, Height, StructuralMaterial, TypeMark, TypeComments]
             }
             Category::Trusses => &[Height, Panels, TypeMark, TypeComments],
+            Category::Fascias | Category::SlabEdges => {
+                &[Width, Height, StructuralMaterial, TypeMark, TypeComments]
+            }
+            Category::Gutters => &[
+                Width,
+                Height,
+                Thickness,
+                StructuralMaterial,
+                TypeMark,
+                TypeComments,
+            ],
             Category::Foundations => &[Width, PlanLength, Thickness, TypeMark, TypeComments],
             Category::Rebar => &[Diameter, TypeMark, TypeComments],
             Category::ModelText => &[TextHeight, TextBold, TextItalic, TypeMark, TypeComments],
@@ -2093,6 +2115,8 @@ impl Document {
             | B::EndExtension
             | B::Spacing
             | B::Cover
+            | B::EdgeOffset
+            | B::UpOffset
             | B::Quantity
             | B::TotalLength
             | B::Weight

@@ -54,8 +54,9 @@ use crate::{
 /// 77 crops of elevations and sections,
 /// 78 levels under those of plans,
 /// 79 sun studies and saved settings of the sun,
-/// and 80 phases of schedules. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 80;
+/// 80 phases of schedules,
+/// and 81 things along the edges of roofs and floors. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 81;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -232,6 +233,9 @@ impl Document {
             Category::Foundations,
             Category::Rebar,
             Category::Connections,
+            Category::Fascias,
+            Category::Gutters,
+            Category::SlabEdges,
             Category::Ducts,
             Category::Pipes,
             Category::CableTrays,
