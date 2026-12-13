@@ -8,6 +8,7 @@ mod drawing;
 mod elevation;
 mod exchange;
 mod family;
+mod family_plan;
 mod files;
 mod history;
 mod layers;

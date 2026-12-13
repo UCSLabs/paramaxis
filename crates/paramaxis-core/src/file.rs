@@ -33,8 +33,8 @@ use crate::{
 /// 30 drafting on elevations, 31 keynotes and revisions, 32 what
 /// upright views hide, 33 slanted walls and tapering masses, 34 winders on stairs, 35 extruded roofs, 36 linked
 /// drawings and hidden layers of them, 37 cropped views and callouts,
-/// and 38 title blocks of one's own. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 38;
+/// 38 title blocks of one's own, and 39 blends, turned parts, strips and voids. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 39;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

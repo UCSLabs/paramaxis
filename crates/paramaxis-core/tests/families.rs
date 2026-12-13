@@ -21,6 +21,7 @@ fn block(name: &str, from: [&str; 3], to: [&str; 3]) -> Solid {
         color: WOOD,
         visible: String::new(),
         in_plan: true,
+        void: false,
     }
 }
 
@@ -263,4 +264,159 @@ fn families_move_between_projects_as_files() {
                 .is_err()
         );
     }
+}
+
+fn area(l: &[Point2]) -> f64 {
+    let next = l.iter().cycle().skip(1);
+    let pairs = l.iter().zip(next);
+    pairs.map(|(a, b)| a.x * b.y - b.x * a.y).sum::<f64>() / 2.0
+}
+
+/// Of a solid that may taper, by the rule for frusta of the same shape or not.
+fn volume(p: &Prism) -> f64 {
+    let middle = p.outline_at((p.low + p.high) / 2.0);
+    (area(&p.outline) + 4.0 * area(&middle) + area(p.top_outline())) / 6.0 * (p.high - p.low)
+}
+
+fn list(points: &[[&str; 2]]) -> Vec<[String; 2]> {
+    points.iter().map(|p| p.map(String::from)).collect()
+}
+
+fn part(shape: SolidShape) -> Solid {
+    Solid {
+        shape,
+        ..block("Part", ["0"; 3], ["1"; 3])
+    }
+}
+
+impl Desk {
+    fn build(&mut self, solids: Vec<Solid>) -> Result<Vec<Prism>> {
+        let family = self.family;
+        self.p
+            .doc
+            .transact("Parts", |t| t.set_solids(family, solids))?;
+        self.p.doc.prisms(self.kind, None, 0.0)
+    }
+}
+
+fn near(a: f64, b: f64) {
+    assert!((a / b - 1.0).abs() < 1e-9, "{a} is not {b}");
+}
+
+#[test]
+fn blends_go_from_one_outline_to_another() {
+    let mut d = desk();
+    let square = [
+        ["-100", "-100"],
+        ["100", "-100"],
+        ["100", "100"],
+        ["-100", "100"],
+    ];
+    let small = [["-50", "-50"], ["50", "-50"], ["50", "50"], ["-50", "50"]];
+    let blend = |top: &[[&str; 2]]| {
+        part(SolidShape::Blend {
+            corners: list(&square),
+            top: list(top),
+            from: "0".into(),
+            to: "300".into(),
+        })
+    };
+    let prisms = d.build(vec![blend(&small)]).unwrap();
+    near(volume(&prisms[0]), 100.0 * (40_000.0 + 20_000.0 + 10_000.0));
+    // Mirrored, it is still over itself, and its sides still face outwards.
+    let (desk, across) = (d.desk, Transform::mirror(line(0.0, 0.0, 0.0, 1.0)));
+    let ids = [desk].into_iter().collect();
+    d.p.doc
+        .transact("Mirror", |t| t.transform(&ids, &across.unwrap()))
+        .unwrap();
+    let shape = d.p.doc.component_as_built(desk).unwrap();
+    near(volume(&shape.prisms[0]), 7e6);
+    let why = d.build(vec![blend(&small[..3])]).unwrap_err().to_string();
+    assert!(why.contains("as many corners"), "{why}");
+}
+
+#[test]
+fn turned_parts_are_round_at_every_height() {
+    let mut d = desk();
+    // A cone on a drum, with a flat step between them.
+    let shape = SolidShape::Turned {
+        centre: ["0".into(), "0".into()],
+        profile: list(&[["50", "0"], ["50", "100"], ["80", "100"], ["0", "400"]]),
+    };
+    let prisms = d.build(vec![part(shape)]).unwrap();
+    assert_eq!(prisms.len(), 2);
+    assert!(prisms.iter().all(|p| p.is_round));
+    // With 24 sides, a circle has a little less area.
+    let round = 12.0 * (std::f64::consts::TAU / 24.0).sin();
+    near(volume(&prisms[0]), round * 2500.0 * 100.0);
+    let cone = volume(&prisms[1]) / (round * 6400.0 * 100.0);
+    assert!((cone - 1.0).abs() < 0.01, "{cone}");
+}
+
+#[test]
+fn strips_turn_corners_without_gaps() {
+    let mut d = desk();
+    let strip = |path: &[[&str; 2]]| {
+        part(SolidShape::Strip {
+            path: list(path),
+            width: "20".into(),
+            from: "0".into(),
+            to: "10".into(),
+        })
+    };
+    let around = [
+        ["0", "0"],
+        ["Width", "0"],
+        ["Width", "500"],
+        ["0", "500"],
+        ["0", "0"],
+    ];
+    let prisms = d.build(vec![strip(&around)]).unwrap();
+    assert_eq!(prisms.len(), 4);
+    let total: f64 = prisms.iter().map(|p| area(&p.outline)).sum();
+    // As a frame: 1620 by 520 less 1580 by 480.
+    near(total, 1620.0 * 520.0 - 1580.0 * 480.0);
+    let open = d.build(vec![strip(&around[..3])]).unwrap();
+    let total: f64 = open.iter().map(|p| area(&p.outline)).sum();
+    near(total, 20.0 * (1600.0 + 500.0));
+}
+
+#[test]
+fn voids_are_taken_out_of_what_is_before_them() {
+    let mut d = desk();
+    let slab = block("Slab", ["0", "0", "0"], ["1000", "600", "100"]);
+    let mut sink = block("Sink", ["200", "100", "40"], ["800", "500", "200"]);
+    sink.void = true;
+    let tap = block("Tap", ["400", "200", "40"], ["440", "240", "300"]);
+    let prisms = d
+        .build(vec![slab.clone(), sink.clone(), tap.clone()])
+        .unwrap();
+    let total: f64 = prisms.iter().map(volume).sum();
+    let (slab_volume, hole, tap_volume) = (6e7, 600.0 * 400.0 * 60.0, 40.0 * 40.0 * 260.0);
+    near(total, slab_volume - hole + tap_volume);
+    // Last, it takes the tap too.
+    let prisms = d.build(vec![slab.clone(), tap, sink.clone()]).unwrap();
+    let total: f64 = prisms.iter().map(volume).sum();
+    near(total, slab_volume - hole + 40.0 * 40.0 * 100.0);
+    let file = d.p.doc.family_to_file(d.family).unwrap();
+    let mut other = Document::new();
+    let loaded = other
+        .transact("Load", |t| t.load_family_file(&file))
+        .unwrap();
+    assert_eq!(other.solids(loaded), d.p.doc.solids(d.family));
+
+    sink.shape = SolidShape::Box {
+        from: ["-1", "-1", "-1"].map(String::from),
+        to: ["9999", "9999", "9999"].map(String::from),
+    };
+    let why = d.build(vec![slab, sink]).unwrap_err().to_string();
+    assert!(why.contains("leave nothing"), "{why}");
+}
+
+#[test]
+fn formulas_can_be_worked_out_on_their_own() {
+    let d = desk();
+    let ask = ["Width/2", "-Width", "40", "Nothing"].map(String::from);
+    let found = d.p.doc.family_lengths(d.kind, &ask);
+    assert_eq!(found, [Some(800.0), Some(-1600.0), Some(40.0), None]);
 }

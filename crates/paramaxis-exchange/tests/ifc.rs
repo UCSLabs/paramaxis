@@ -154,6 +154,7 @@ fn build(t: &mut Transaction<'_>) -> Result<()> {
         },
         visible: String::new(),
         in_plan: true,
+        void: false,
     };
     t.set_solids(chair, vec![seat])?;
     let chair = t.create_type(chair, "Oak")?;

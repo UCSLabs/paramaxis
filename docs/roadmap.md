@@ -62,6 +62,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 51. Simple steel connection checks to EN 1993-1-8 (9.8)
 52. Cropped plans, and callouts (9.7, 9.11)
 53. Title blocks from CAD files (9.7)
+54. Families drawn with the mouse, with blends, turned parts, strips and voids (16.5)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -97,10 +98,13 @@ Cloud features are excluded, as in the spec (21).
   floor above; use a shaft. Once drawn, runs can be moved but not redrawn.
   Railings on their own are level. Curtain walls have an even grid of glass, with
   no way to move a line or swap a panel, and a door takes out every panel it meets.
-- Family parts are upright boxes, cylinders and extrusions typed as numbers and
-  formulas. They cannot be drawn with the mouse, there are no blends, sweeps,
-  revolves or voids, and no families inside families or lookup tables. A door or
-  window with parts of its own still shows its usual symbol in plans.
+- Parts of a family are drawn and dragged from above only: heights, blends and turned parts are
+  typed. Turned parts have an upright axis, go all the way round and have no hollows. Strips are
+  flat, with a rectangular section. Voids take out of the parts before them in the list, have to
+  be upright, and leave blends and turned parts whole. Nothing is tied to reference planes or
+  dimensions; corners follow the formulas they were dropped on. There are no families inside
+  families or lookup tables. A door or window with parts of its own still shows its usual
+  symbol in plans.
 - Title blocks are the one built in, or one for the whole project from a DWG or DXF file at
   its size on paper. Sheets of other sizes need it changed. Its lines are all one width, filled
   shapes are left out, only the latest revision can be shown, and long names run on. Revisions are typed on each sheet, and clouds are

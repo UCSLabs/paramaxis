@@ -5814,6 +5814,83 @@ mod tests {
     }
 
     #[test]
+    fn parts_of_a_family_are_drawn() {
+        use crate::family::Message as M;
+        use crate::family_plan::{self, Draws, Mark, Spot};
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let mut made = None;
+        ui.0.change("New", |t| {
+            made = Some(library::create(t, "Shelf", Category::Furniture)?);
+            Ok(())
+        });
+        let family = made.unwrap();
+        ui.0.open_family(family);
+        let send = |ui: &mut Ui, message| {
+            let _ = ui.0.update(Message::Family(family, message));
+        };
+        let spot = |x: &str, at_x, y: &str, at_y| {
+            let mark = |formula: &str, at| Mark {
+                formula: formula.into(),
+                at,
+            };
+            Spot {
+                x: mark(x, at_x),
+                y: mark(y, at_y),
+            }
+        };
+        let click = |ui: &mut Ui, s: Spot| {
+            send(ui, M::Plan(family_plan::Message::Clicked(s)));
+        };
+        ui.choose("Box");
+        click(&mut ui, spot("-Width/2", -300.0, "0", 0.0));
+        assert_eq!(ui.0.doc.solids(family).unwrap().len(), 1, "half drawn");
+        click(&mut ui, spot("Width/2", 300.0, "40", 40.0));
+        let solids = ui.0.doc.solids(family).unwrap();
+        assert_eq!(solids.len(), 2, "{}", ui.0.status());
+        assert_eq!(
+            solids[1].shape,
+            paramaxis_core::SolidShape::Box {
+                from: ["-Width/2", "0", "0"].map(String::from),
+                to: ["Width/2", "40", "Height"].map(String::from),
+            }
+        );
+        // Dragging a corner back changes only the way that it went.
+        let handle = family_plan::Handle {
+            solid: 1,
+            formulas: (3, 4),
+            at: paramaxis_core::Point2::new(300.0, 40.0),
+        };
+        let to = spot("Width/2", 300.0, "Depth/2", 300.0);
+        send(&mut ui, M::Plan(family_plan::Message::Dragged(handle, to)));
+        let formulas = |ui: &Ui| -> Vec<String> {
+            let solids = ui.0.doc.solids(family).unwrap();
+            solids[1].shape.formulas().into_iter().cloned().collect()
+        };
+        assert_eq!(formulas(&ui)[3..5], ["Width/2", "Depth/2"]);
+        ui.choose("Strip");
+        click(&mut ui, spot("0", 0.0, "0", 0.0));
+        click(&mut ui, spot("100", 100.0, "0", 0.0));
+        ui.choose("Finish");
+        assert_eq!(
+            ui.0.doc.solids(family).unwrap().len(),
+            3,
+            "{}",
+            ui.0.status()
+        );
+        send(&mut ui, M::Draw(Some(Draws::Outline)));
+        click(&mut ui, spot("0", 0.0, "0", 0.0));
+        ui.choose("Outline");
+        assert_eq!(ui.0.doc.solids(family).unwrap().len(), 3, "given up");
+        let kinds = [family::PartKind::Blend, family::PartKind::Turned];
+        for (i, kind) in kinds.into_iter().enumerate() {
+            // Their buttons are further down than there is room for here.
+            send(&mut ui, M::AddPart(kind));
+            let solids = ui.0.doc.solids(family).unwrap();
+            assert_eq!(solids.len(), 4 + i, "{}", ui.0.status());
+        }
+    }
+
+    #[test]
     fn a_wall_type_is_built_from_layers() {
         let (mut ui, _) = room();
         ui.named(key::Named::Escape);

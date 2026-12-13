@@ -15,6 +15,7 @@ use paramaxis_core::{
 };
 use paramaxis_view::{Camera, Scene};
 
+use crate::family_plan::{self, Draws, Plan, Spot};
 use crate::properties::{self, Choice};
 use crate::viewport::{self, View};
 
@@ -32,8 +33,8 @@ pub enum Slot {
     PartName(usize),
     /// One of a part's formulas, in the order that it lists them.
     Part(usize, usize),
-    /// The corners of an extrusion, all together.
-    Corners(usize),
+    /// A list of corners, all together. A blend has two: its bottom and top.
+    Corners(usize, usize),
     Visible(usize),
 }
 
@@ -42,6 +43,9 @@ pub enum PartKind {
     Box,
     Cylinder,
     Extrusion,
+    Blend,
+    Turned,
+    Strip,
 }
 
 #[derive(Debug, Clone)]
@@ -62,6 +66,12 @@ pub enum Message {
     RemovePart(usize),
     Paint(usize, Paint),
     InPlan(usize, bool),
+    Void(usize, bool),
+    /// Starts drawing a part, or stops.
+    Draw(Option<Draws>),
+    /// Ends an outline or a strip.
+    Finish,
+    Plan(family_plan::Message),
     /// Saves the family as a file of its own.
     Save,
 }
@@ -124,6 +134,7 @@ pub struct FamilyEditor {
     texts: BTreeMap<Slot, String>,
     kind: Kind,
     per_instance: bool,
+    plan: Plan,
 }
 
 impl FamilyEditor {
@@ -141,6 +152,7 @@ impl FamilyEditor {
             texts: BTreeMap::new(),
             kind: Kind(DataType::Length),
             per_instance: false,
+            plan: Plan::default(),
         };
         editor.refresh(doc);
         let scene = &editor.view.scene;
@@ -162,6 +174,7 @@ impl FamilyEditor {
             symbol: vec![],
         };
         self.view.scene = Arc::new(Scene::of_components(&[shape]));
+        self.plan.refresh(doc, self.id, self.type_id);
     }
 
     /// What has been typed, as a change to make. `None` if nothing has.
@@ -227,6 +240,34 @@ impl FamilyEditor {
             Message::RemovePart(i) => drop(solids.remove(*i)),
             Message::Paint(i, paint) => solids[*i].color = paint.1,
             Message::InPlan(i, on) => solids[*i].in_plan = *on,
+            Message::Void(i, on) => solids[*i].void = *on,
+            Message::Finish | Message::Plan(family_plan::Message::Clicked(_)) => {
+                let has_height = t.category(family).is_ok_and(Category::is_hosted)
+                    || family_plan::has_length(t, family, "Height");
+                let top = if has_height { "Height" } else { "500" };
+                let corners = std::mem::take(&mut self.plan.corners);
+                let drawn = self.plan.draws.take();
+                let Some(shape) = drawn.and_then(|d| drawn_shape(d, &corners, top)) else {
+                    return Ok(());
+                };
+                let n = solids.len() + 1;
+                solids.push(Solid {
+                    shape,
+                    ..new_part(PartKind::Box, n)
+                });
+            }
+            Message::Plan(family_plan::Message::Dragged(handle, to)) => {
+                let (x, y) = handle.formulas;
+                let mut formulas = solids[handle.solid].shape.formulas_mut();
+                let [to_x, to_y] = to.formulas();
+                // Only what moved, so that the other stays as it was typed.
+                if (to.x.at - handle.at.x).abs() > 0.01 {
+                    *formulas[x] = to_x;
+                }
+                if (to.y.at - handle.at.y).abs() > 0.01 {
+                    *formulas[y] = to_y;
+                }
+            }
             _ => return Ok(()),
         }
         t.set_solids(family, solids)
@@ -247,6 +288,18 @@ impl FamilyEditor {
             }
             Message::NewKind(kind) => self.kind = *kind,
             Message::PerInstance(on) => self.per_instance = *on,
+            Message::Draw(draws) => self.plan.start(*draws),
+            Message::Plan(family_plan::Message::ViewChanged(view)) => {
+                self.plan.view = Some(*view);
+            }
+            Message::Plan(family_plan::Message::Pointer(spot)) => {
+                self.plan.pointer = Some(spot.clone());
+            }
+            // Until it is complete, what is drawn is only here.
+            Message::Plan(family_plan::Message::Clicked(spot)) => {
+                return !self.plan.click(spot.clone());
+            }
+            Message::Finish => return !self.plan.can_finish(),
             _ => return false,
         }
         true
@@ -255,10 +308,45 @@ impl FamilyEditor {
     pub fn view<'a>(&'a self, doc: &'a Document) -> Element<'a, Message> {
         let settings = container(scrollable(self.settings(doc)).height(Fill));
         row![
-            container(self.view.view().map(Message::View)).width(FillPortion(4)),
+            column![
+                container(self.view.view().map(Message::View)).height(FillPortion(4)),
+                self.tools(),
+                container(self.plan.view().map(Message::Plan)).height(FillPortion(5)),
+                text(self.plan.prompt()).size(11).style(text::secondary),
+            ]
+            .width(FillPortion(5)),
             settings.width(FillPortion(5)),
         ]
         .into()
+    }
+
+    /// What can be drawn in the plan under the 3D view.
+    fn tools(&self) -> Element<'_, Message> {
+        let drawing = self.plan.draws;
+        let draw = |label, kind| {
+            let active = drawing == Some(kind);
+            let style = if active {
+                button::primary
+            } else {
+                button::subtle
+            };
+            button(text(label).size(TEXT_SIZE))
+                .padding([3, 8])
+                .style(style)
+                .on_press(Message::Draw((!active).then_some(kind)))
+                .into()
+        };
+        let mut tools: Vec<Element<'_, Message>> = vec![
+            text("Draw").size(TEXT_SIZE).into(),
+            draw("Box", Draws::Box),
+            draw("Cylinder", Draws::Cylinder),
+            draw("Outline", Draws::Outline),
+            draw("Strip", Draws::Strip),
+        ];
+        if self.plan.can_finish() {
+            tools.push(small_button("Finish", Message::Finish));
+        }
+        row(tools).spacing(4).padding(4).align_y(Center).into()
     }
 
     fn input<'a>(&self, slot: Slot, id: String, current: &str) -> Element<'a, Message> {
@@ -364,8 +452,12 @@ impl FamilyEditor {
                 small_button("Add box", Message::AddPart(PartKind::Box)),
                 small_button("Add cylinder", Message::AddPart(PartKind::Cylinder)),
                 small_button("Add extrusion", Message::AddPart(PartKind::Extrusion)),
+                small_button("Add blend", Message::AddPart(PartKind::Blend)),
+                small_button("Add turned", Message::AddPart(PartKind::Turned)),
+                small_button("Add strip", Message::AddPart(PartKind::Strip)),
             ]
-            .spacing(6),
+            .spacing(2)
+            .wrap(),
         )
     }
 
@@ -417,6 +509,18 @@ impl FamilyEditor {
             .spacing(4)
             .align_y(Center)
         };
+        let list = |which: usize, label: &'a str, corners: &[[String; 2]]| {
+            let id = match which {
+                0 => format!("Part {} corners", i + 1),
+                _ => format!("Part {} top corners", i + 1),
+            };
+            let written = write_corners(corners);
+            column![
+                text(label).size(TEXT_SIZE),
+                self.input(Slot::Corners(i, which), id, &written),
+            ]
+            .spacing(4)
+        };
         let shape = match &solid.shape {
             SolidShape::Box { .. } => column![
                 row![field(0, "Left"), field(3, "Right")].spacing(8),
@@ -429,15 +533,41 @@ impl FamilyEditor {
             ],
             SolidShape::Extrusion { corners, .. } => {
                 let n = corners.len() * 2;
-                let written = write_corners(corners);
                 column![
-                    text("Corners, each as x, y and then a semicolon").size(TEXT_SIZE),
-                    self.input(
-                        Slot::Corners(i),
-                        format!("Part {} corners", i + 1),
-                        &written
-                    ),
+                    list(0, "Corners, each as x, y and then a semicolon", corners),
                     row![field(n, "Bottom"), field(n + 1, "Top")].spacing(8),
+                ]
+            }
+            SolidShape::Blend { corners, top, .. } => {
+                let n = (corners.len() + top.len()) * 2;
+                column![
+                    list(
+                        0,
+                        "Corners at the bottom, each as x, y and then a semicolon",
+                        corners
+                    ),
+                    list(1, "Corners at the top, as many and in the same order", top),
+                    row![field(n, "Bottom"), field(n + 1, "Top")].spacing(8),
+                ]
+            }
+            SolidShape::Turned { profile, .. } => column![
+                row![field(0, "X"), field(1, "Y")].spacing(8),
+                list(
+                    0,
+                    "Radius, height and then a semicolon, from the bottom up",
+                    profile
+                ),
+            ],
+            SolidShape::Strip { path, .. } => {
+                let n = path.len() * 2;
+                column![
+                    list(0, "Path, each as x, y and then a semicolon", path),
+                    row![
+                        field(n, "Width"),
+                        field(n + 1, "Bottom"),
+                        field(n + 2, "Top")
+                    ]
+                    .spacing(8),
                 ]
             }
         };
@@ -452,11 +582,6 @@ impl FamilyEditor {
                     .placeholder("Colour")
                     .text_size(TEXT_SIZE)
                     .padding([2, 6]),
-                checkbox(solid.in_plan)
-                    .label("In plans")
-                    .size(14)
-                    .text_size(TEXT_SIZE)
-                    .on_toggle(move |on| Message::InPlan(i, on)),
                 small_button("Copy", Message::CopyPart(i)),
                 small_button("×", Message::RemovePart(i)),
             ]
@@ -470,7 +595,17 @@ impl FamilyEditor {
                     format!("Part {} condition", i + 1),
                     &solid.visible
                 ))
-                .width(FillPortion(12)),
+                .width(FillPortion(8)),
+                checkbox(solid.in_plan)
+                    .label("In plans")
+                    .size(14)
+                    .text_size(TEXT_SIZE)
+                    .on_toggle(move |on| Message::InPlan(i, on)),
+                checkbox(solid.void)
+                    .label("Void")
+                    .size(14)
+                    .text_size(TEXT_SIZE)
+                    .on_toggle(move |on| Message::Void(i, on)),
             ]
             .spacing(4)
             .align_y(Center),
@@ -506,10 +641,70 @@ fn read_corners(typed: &str) -> Option<Vec<[String; 2]>> {
     corners.collect()
 }
 
+/// What has been drawn, as high as `top`.
+fn drawn_shape(draws: Draws, corners: &[Spot], top: &str) -> Option<SolidShape> {
+    let (from, to) = ("0".to_string(), top.to_string());
+    let all = || corners.iter().map(Spot::formulas).collect::<Vec<_>>();
+    Some(match (draws, corners) {
+        (Draws::Box, [a, b]) => {
+            let ([ax, ay], [bx, by]) = (a.formulas(), b.formulas());
+            SolidShape::Box {
+                from: [ax, ay, from],
+                to: [bx, by, to],
+            }
+        }
+        (Draws::Cylinder, [centre, edge]) => SolidShape::Cylinder {
+            centre: centre.formulas(),
+            radius: family_plan::radius(centre, edge),
+            from,
+            to,
+        },
+        (Draws::Outline, [_, _, _, ..]) => SolidShape::Extrusion {
+            corners: all(),
+            from,
+            to,
+        },
+        (Draws::Strip, [_, _, ..]) => SolidShape::Strip {
+            path: all(),
+            width: "50".into(),
+            from,
+            to,
+        },
+        _ => return None,
+    })
+}
+
 fn new_part(kind: PartKind, n: usize) -> Solid {
     let s = |v: &str| v.to_string();
     let (from, to) = (s("0"), s("500"));
+    let list = |points: &[[&str; 2]]| points.iter().map(|c| c.map(String::from)).collect();
     let shape = match kind {
+        PartKind::Blend => SolidShape::Blend {
+            corners: list(&[
+                ["-250", "-250"],
+                ["250", "-250"],
+                ["250", "250"],
+                ["-250", "250"],
+            ]),
+            top: list(&[
+                ["-150", "-150"],
+                ["150", "-150"],
+                ["150", "150"],
+                ["-150", "150"],
+            ]),
+            from,
+            to,
+        },
+        PartKind::Turned => SolidShape::Turned {
+            centre: [s("0"), s("0")],
+            profile: list(&[["200", "0"], ["60", "80"], ["60", "400"], ["250", "500"]]),
+        },
+        PartKind::Strip => SolidShape::Strip {
+            path: list(&[["-250", "-250"], ["250", "-250"], ["250", "250"]]),
+            width: s("50"),
+            from,
+            to,
+        },
         PartKind::Box => SolidShape::Box {
             from: ["-250", "-250", "0"].map(String::from),
             to: ["250", "250", "500"].map(String::from),
@@ -534,6 +729,7 @@ fn new_part(kind: PartKind, n: usize) -> Solid {
         color: PAINTS[0].1,
         visible: String::new(),
         in_plan: true,
+        void: false,
     }
 }
 
@@ -597,12 +793,22 @@ fn apply(
                     *formula = typed.into();
                 }
             }
-            Slot::Corners(i) => {
+            Slot::Corners(i, which) => {
                 let Some(new) = read_corners(typed) else {
                     return invalid(typed, "a list of corners");
                 };
-                if let SolidShape::Extrusion { corners, .. } = &mut solids[i].shape {
-                    *corners = new;
+                match (&mut solids[i].shape, which) {
+                    (SolidShape::Extrusion { corners, .. }, _)
+                    | (SolidShape::Blend { corners, .. }, 0)
+                    | (SolidShape::Blend { top: corners, .. }, _)
+                    | (
+                        SolidShape::Turned {
+                            profile: corners, ..
+                        },
+                        _,
+                    )
+                    | (SolidShape::Strip { path: corners, .. }, _) => *corners = new,
+                    (SolidShape::Box { .. } | SolidShape::Cylinder { .. }, _) => {}
                 }
             }
         }

@@ -108,8 +108,45 @@ fn everything() -> (Project, ElementId) {
                 color: Color { r: 9, g: 9, b: 9 },
                 visible: "1 < 2".into(),
                 in_plan: true,
+                void: false,
             };
-            t.set_solids(stool, vec![seat])?;
+            let place = |x: &str, y: &str| [x.to_string(), y.to_string()];
+            let path = vec![place("0", "0"), place("0.1 + 0.2", "90"), place("90", "90")];
+            let shaped = |shape, void| Solid {
+                shape,
+                void,
+                ..seat.clone()
+            };
+            let (from, to) = ("0".to_string(), "40".to_string());
+            let solids = vec![
+                seat.clone(),
+                shaped(
+                    SolidShape::Blend {
+                        corners: path.clone(),
+                        top: path.clone(),
+                        from: from.clone(),
+                        to: to.clone(),
+                    },
+                    false,
+                ),
+                shaped(
+                    SolidShape::Turned {
+                        centre: place("0", "0"),
+                        profile: vec![place("30", "0"), place("20", "300")],
+                    },
+                    false,
+                ),
+                shaped(
+                    SolidShape::Strip {
+                        path,
+                        width: "9".into(),
+                        from,
+                        to,
+                    },
+                    true,
+                ),
+            ];
+            t.set_solids(stool, solids)?;
             let stool = t.create_type(stool, "Stool")?;
             let stool = t.place_component(stool, l1, 0.0, corner(9.0, 9.0))?;
             t.set_rotation(stool, 0.5)?;
@@ -764,12 +801,19 @@ fn files_saved_by_format_37_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_38_still_open() {
+    let doc = Document::from_file(include_str!("data/format-38.paramaxis")).unwrap();
+    assert_eq!(doc.hidden_on(None).len(), 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_38_still_open() {
-    assert_eq!(FORMAT_VERSION, 38);
-    let text = include_str!("data/format-38.paramaxis");
+fn files_saved_by_format_39_still_open() {
+    assert_eq!(FORMAT_VERSION, 39);
+    let text = include_str!("data/format-39.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

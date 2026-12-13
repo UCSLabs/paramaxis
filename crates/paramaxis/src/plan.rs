@@ -149,6 +149,14 @@ impl Transform {
         self.zoomed(0.88f64.powf(f64::from(steps)), at, size)
     }
 
+    /// With so many times as much in it.
+    pub fn widened(self, by: f64) -> Self {
+        Self {
+            scale: self.scale * by,
+            ..self
+        }
+    }
+
     /// Changes the scale, holding the point under the pointer still.
     fn zoomed(self, factor: f64, at: Point, size: Size) -> Self {
         let scale = (self.scale * factor).clamp(0.1, 10_000.0);

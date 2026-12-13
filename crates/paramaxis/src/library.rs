@@ -44,6 +44,7 @@ pub fn create(t: &mut Transaction<'_>, name: &str, category: Category) -> Result
         },
         visible: String::new(),
         in_plan: true,
+        void: false,
     };
     let solid = if category.is_hosted() {
         // These have a width and height already.

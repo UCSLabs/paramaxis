@@ -30,6 +30,9 @@ pub struct Solid {
     pub visible: String,
     /// Whether plans show it.
     pub in_plan: bool,
+    /// Whether it is taken out of the parts before it, rather than added.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub void: bool,
 }
 
 /// All shapes stand upright. In doors and windows, x runs along the wall from
@@ -50,6 +53,28 @@ pub enum SolidShape {
     /// A closed outline, with its corners in order.
     Extrusion {
         corners: Vec<[String; 2]>,
+        from: String,
+        to: String,
+    },
+    /// From one outline at the bottom to another at the top. Each corner goes
+    /// straight to the one in the same place in the other list.
+    Blend {
+        corners: Vec<[String; 2]>,
+        top: Vec<[String; 2]>,
+        from: String,
+        to: String,
+    },
+    /// Turned about an upright axis, as on a lathe.
+    Turned {
+        centre: [String; 2],
+        /// Its radius at each height, from the bottom up.
+        profile: Vec<[String; 2]>,
+    },
+    /// So wide and high all along a path in plan. It is closed if the path ends
+    /// where it starts.
+    Strip {
+        path: Vec<[String; 2]>,
+        width: String,
         from: String,
         to: String,
     },
@@ -168,6 +193,24 @@ impl SolidShape {
             Self::Extrusion { corners, from, to } => {
                 corners.iter().flatten().chain([from, to]).collect()
             }
+            Self::Blend {
+                corners,
+                top,
+                from,
+                to,
+            } => {
+                let both = corners.iter().chain(top);
+                both.flatten().chain([from, to]).collect()
+            }
+            Self::Turned { centre, profile } => {
+                centre.iter().chain(profile.iter().flatten()).collect()
+            }
+            Self::Strip {
+                path,
+                width,
+                from,
+                to,
+            } => path.iter().flatten().chain([width, from, to]).collect(),
         }
     }
 
@@ -183,12 +226,110 @@ impl SolidShape {
             Self::Extrusion { corners, from, to } => {
                 corners.iter_mut().flatten().chain([from, to]).collect()
             }
+            Self::Blend {
+                corners,
+                top,
+                from,
+                to,
+            } => {
+                let both = corners.iter_mut().chain(top);
+                both.flatten().chain([from, to]).collect()
+            }
+            Self::Turned { centre, profile } => centre
+                .iter_mut()
+                .chain(profile.iter_mut().flatten())
+                .collect(),
+            Self::Strip {
+                path,
+                width,
+                from,
+                to,
+            } => path.iter_mut().flatten().chain([width, from, to]).collect(),
         }
     }
 
-    /// Builds it from the values of its formulas, in order. Gives the outline,
-    /// the bottom and the top.
-    fn build(&self, v: &[f64]) -> (Loop, f64, f64) {
+    /// Places of its formulas that are an x and a y, such as those of a corner.
+    pub fn points(&self) -> Vec<(usize, usize)> {
+        let pairs = |count: usize| (0..count).map(|i| (2 * i, 2 * i + 1)).collect();
+        match self {
+            Self::Box { .. } => vec![(0, 1), (3, 1), (3, 4), (0, 4)],
+            Self::Cylinder { .. } | Self::Turned { .. } => vec![(0, 1)],
+            Self::Extrusion { corners, .. } => pairs(corners.len()),
+            Self::Blend { corners, top, .. } => pairs(corners.len() + top.len()),
+            Self::Strip { path, .. } => pairs(path.len()),
+        }
+    }
+
+    /// Builds it from the values of its formulas, in order: each part of it as
+    /// an outline, that of its top if it differs, its bottom and its height.
+    fn build(&self, v: &[f64]) -> Vec<(Loop, Option<Loop>, f64, f64)> {
+        let pairs = |from: usize, count: usize| -> Loop {
+            let at = |i: usize| Point2::new(v[from + 2 * i], v[from + 2 * i + 1]);
+            (0..count).map(at).collect()
+        };
+        let round = |centre: Point2, radius: f64| -> Loop {
+            let corner = |i| {
+                let turn = std::f64::consts::TAU * f64::from(i) / f64::from(SIDES);
+                Point2::new(
+                    centre.x + radius * turn.cos(),
+                    centre.y + radius * turn.sin(),
+                )
+            };
+            (0..SIDES).map(corner).collect()
+        };
+        match self {
+            Self::Blend { corners, top, .. } => {
+                let mut low = pairs(0, corners.len());
+                let mut high = pairs(corners.len() * 2, top.len());
+                if low.len() > 2 && signed_area(&low) < 0.0 {
+                    low.reverse();
+                    high.reverse();
+                }
+                vec![(low, Some(high), v[v.len() - 2], v[v.len() - 1])]
+            }
+            Self::Turned { profile, .. } => {
+                let centre = Point2::new(v[0], v[1]);
+                let steps = pairs(2, profile.len());
+                // A point would have no area to draw.
+                let ring = |p: Point2| round(centre, p.x.max(0.5));
+                let steps = steps.windows(2).filter(|w| w[1].y - w[0].y > 0.01);
+                steps
+                    .map(|w| (ring(w[0]), Some(ring(w[1])), w[0].y, w[1].y))
+                    .collect()
+            }
+            Self::Strip { path, .. } => {
+                let path = pairs(0, path.len());
+                let half = v[v.len() - 3] / 2.0;
+                let parts = strip(&path, half).into_iter();
+                parts
+                    .map(|outline| (outline, None, v[v.len() - 2], v[v.len() - 1]))
+                    .collect()
+            }
+            _ => {
+                let (outline, low, high) = self.upright(v);
+                vec![(outline, None, low, high)]
+            }
+        }
+    }
+
+    fn check_lists(&self) -> Result<()> {
+        let invalid = |why: &str| Err(Error::InvalidValue(why.into()));
+        match self {
+            Self::Blend { corners, top, .. } if corners.len() != top.len() => {
+                invalid("the top of a blend needs as many corners as its bottom")
+            }
+            Self::Turned { profile, .. } if profile.len() < 2 => {
+                invalid("a turned part needs its radius at two heights or more")
+            }
+            Self::Strip { path, .. } if path.len() < 2 => {
+                invalid("a strip needs a path of two points or more")
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Those with one outline from top to bottom.
+    fn upright(&self, v: &[f64]) -> (Loop, f64, f64) {
         match self {
             Self::Box { .. } => {
                 let (x, y) = (
@@ -214,11 +355,137 @@ impl SolidShape {
                 }
                 (outline, v[v.len() - 2], v[v.len() - 1])
             }
+            _ => (vec![], 0.0, 0.0),
         }
     }
 }
 
+/// Each length of a strip along a path, cut to meet the next.
+fn strip(path: &[Point2], half: f64) -> Vec<Loop> {
+    let mut path = path.to_vec();
+    path.dedup_by(|a, b| (a.x - b.x).hypot(a.y - b.y) < 0.01);
+    let count = path.len();
+    if count < 2 {
+        return vec![];
+    }
+    let near = |a: Point2, b: Point2| (a.x - b.x).hypot(a.y - b.y) < 0.01;
+    let closed = count > 3 && near(path[0], path[count - 1]);
+    let way = |i: usize| Line2::new(path[i], path[i + 1]).direction_at(0.0);
+    // From the middle to the left edge, where one length meets another.
+    let reach = |before: Option<(f64, f64)>, after: Option<(f64, f64)>| {
+        let (a, b) = match (before, after) {
+            (Some(a), Some(b)) => (a, b),
+            (Some(a), None) | (None, Some(a)) => (a, a),
+            (None, None) => ((1.0, 0.0), (1.0, 0.0)),
+        };
+        let (x, y) = (-a.1 - b.1, a.0 + b.0);
+        let size = (x * x + y * y) / 2.0;
+        // Doubling back on itself would make a spike without end.
+        let k = half / size.max(0.1);
+        (x * k, y * k)
+    };
+    let lengths = (0..count - 1).map(|i| {
+        let previous = match i {
+            0 if closed => Some(way(count - 2)),
+            0 => None,
+            _ => Some(way(i - 1)),
+        };
+        let next = match i + 2 == count {
+            true if closed => Some(way(0)),
+            true => None,
+            false => Some(way(i + 1)),
+        };
+        let (a, b) = (path[i], path[i + 1]);
+        let (p, q) = (reach(previous, Some(way(i))), reach(Some(way(i)), next));
+        vec![
+            Point2::new(a.x - p.0, a.y - p.1),
+            Point2::new(b.x - q.0, b.y - q.1),
+            Point2::new(b.x + q.0, b.y + q.1),
+            Point2::new(a.x + p.0, a.y + p.1),
+        ]
+    });
+    lengths.collect()
+}
+
+/// Takes one upright solid out of another.
+fn hollowed(from: Prism, void: &Prism) -> Vec<Prism> {
+    let (low, high) = (from.low.max(void.low), from.high.min(void.high));
+    let (solid, hole) = ([from.outline.clone()], [void.outline.clone()]);
+    let apart = high - low < 1e-6 || crate::cut::pieces(&solid, &hole, true).is_empty();
+    // Those whose tops are not over their bottoms stay whole.
+    if apart || from.top.is_some() {
+        return vec![from];
+    }
+    let between = |low: f64, high: f64| {
+        let part = Prism {
+            low,
+            high,
+            ..from.clone()
+        };
+        (high - low > 1e-6).then_some(part)
+    };
+    let left = crate::cut::pieces(&solid, &hole, false).into_iter();
+    let left = left.filter_map(|outline| {
+        Some(Prism {
+            outline,
+            is_round: false,
+            ..between(low, high)?
+        })
+    });
+    let left: Vec<_> = left.collect();
+    let below = between(from.low, low);
+    below
+        .into_iter()
+        .chain(left)
+        .chain(between(high, from.high))
+        .collect()
+}
+
 impl Document {
+    /// What some formulas come to in a type of a family, or `None` for any that
+    /// cannot be worked out.
+    pub fn family_lengths(&self, type_id: ElementId, formulas: &[String]) -> Vec<Option<f64>> {
+        let Ok(kind) = self.type_record(type_id) else {
+            return vec![None; formulas.len()];
+        };
+        let symbols = self.part_symbols(kind.family).unwrap_or_default();
+        let cache = RefCell::default();
+        let resolve = |id| self.part_value(type_id, None, 200.0, id, &cache);
+        let length = |text: &String| {
+            let formula = Formula::parse_in_family(text, &symbols, DataType::Length).ok()?;
+            match formula.evaluate(DataType::Length, &resolve).ok()? {
+                Value::Length(v) => Some(v),
+                _ => None,
+            }
+        };
+        formulas.iter().map(length).collect()
+    }
+
+    /// What something that a part's formula refers to is.
+    fn part_value(
+        &self,
+        type_id: ElementId,
+        instance: Option<ElementId>,
+        depth: f64,
+        id: ElementId,
+        cache: &RefCell<BTreeMap<ElementId, Value>>,
+    ) -> Result<Value> {
+        match (id, self.type_record(type_id)?.size) {
+            (WIDTH, Some(size)) => return Ok(Value::Length(size.width)),
+            (HEIGHT, Some(size)) => return Ok(Value::Length(size.height)),
+            (DEPTH, _) => return Ok(Value::Length(depth)),
+            _ => {}
+        }
+        let parameter = self.user_parameter(id)?;
+        let value = match (parameter.def.scope, instance) {
+            // Before anything is placed, there is only the usual value.
+            (ParameterScope::Instance, None) => parameter.default.clone(),
+            (ParameterScope::Type, _) => self.user_value(type_id, id, cache)?,
+            (ParameterScope::Instance, Some(placed)) => self.user_value(placed, id, cache)?,
+        };
+        value.ok_or_else(|| Error::Formula("a referenced parameter has no value".into()))
+    }
+
     /// The parts of a family, in the order they were added.
     pub fn solids(&self, family: ElementId) -> Result<&[Solid]> {
         Ok(&self.family_record(family)?.solids)
@@ -300,22 +567,7 @@ impl Document {
         }
         let symbols = self.part_symbols(kind.family)?;
         let cache = RefCell::default();
-        let resolve = |id: ElementId| -> Result<Value> {
-            match (id, kind.size) {
-                (WIDTH, Some(size)) => return Ok(Value::Length(size.width)),
-                (HEIGHT, Some(size)) => return Ok(Value::Length(size.height)),
-                (DEPTH, _) => return Ok(Value::Length(depth)),
-                _ => {}
-            }
-            let parameter = self.user_parameter(id)?;
-            let value = match (parameter.def.scope, instance) {
-                // Before anything is placed, there is only the usual value.
-                (ParameterScope::Instance, None) => parameter.default.clone(),
-                (ParameterScope::Type, _) => self.user_value(type_id, id, &cache)?,
-                (ParameterScope::Instance, Some(placed)) => self.user_value(placed, id, &cache)?,
-            };
-            value.ok_or_else(|| Error::Formula("a referenced parameter has no value".into()))
-        };
+        let resolve = |id| self.part_value(type_id, instance, depth, id, &cache);
         let length = |text: &String| -> Result<f64> {
             let formula = Formula::parse_in_family(text, &symbols, DataType::Length)?;
             match formula.evaluate(DataType::Length, &resolve)? {
@@ -323,7 +575,7 @@ impl Document {
                 _ => Err(Error::Formula("the result is not a length".into())),
             }
         };
-        let mut prisms = vec![];
+        let mut prisms: Vec<Prism> = vec![];
         for solid in &family.solids {
             let named = |e: Error| Error::Formula(format!("{}: {e}", solid.name));
             if !solid.visible.trim().is_empty() {
@@ -336,26 +588,59 @@ impl Document {
             }
             let values = solid.shape.formulas().into_iter().map(length);
             let values: Vec<f64> = values.collect::<Result<_>>().map_err(named)?;
-            let (outline, low, high) = solid.shape.build(&values);
-            let solid_enough = outline.len() >= 3
-                && signed_area(&outline).abs() >= MIN_SIZE * MIN_SIZE
-                && high - low >= MIN_SIZE;
-            if !solid_enough {
+            solid.shape.check_lists().map_err(named)?;
+            let built = solid.shape.build(&values);
+            let solid_enough = |(outline, top, low, high): &(Loop, Option<Loop>, f64, f64)| {
+                let areas = [Some(outline), top.as_ref()].into_iter().flatten();
+                let mut areas = areas.map(|l| match l.len() {
+                    3.. => signed_area(l).abs(),
+                    _ => 0.0,
+                });
+                // Turned parts are in slices, which can be thin, and come to a point.
+                let turned = matches!(solid.shape, SolidShape::Turned { .. });
+                let least = if turned { 0.01 } else { MIN_SIZE };
+                areas.any(|a| a >= MIN_SIZE * MIN_SIZE) && high - low >= least
+            };
+            if built.is_empty() || !built.iter().all(solid_enough) {
                 return Err(Error::InvalidValue(format!(
                     "{:?} would have no size in type {:?}",
                     solid.name, kind.name
                 )));
             }
-            prisms.push(Prism {
-                top: None,
+            let round = matches!(
+                solid.shape,
+                SolidShape::Cylinder { .. } | SolidShape::Turned { .. }
+            );
+            let built = built.into_iter().map(|(outline, top, low, high)| Prism {
+                top,
                 outline,
                 low,
                 high,
                 tilt: (0.0, 0.0),
                 color: solid.color,
                 in_plan: solid.in_plan,
-                is_round: matches!(solid.shape, SolidShape::Cylinder { .. }),
+                is_round: round,
             });
+            if !solid.void {
+                prisms.extend(built);
+                continue;
+            }
+            for void in built {
+                if void.top.is_some() {
+                    return Err(Error::InvalidValue(format!(
+                        "{:?} cannot be a void, as its sides are not upright",
+                        solid.name
+                    )));
+                }
+                let cut = std::mem::take(&mut prisms).into_iter();
+                prisms = cut.flat_map(|p| hollowed(p, &void)).collect();
+            }
+        }
+        if prisms.is_empty() && family.solids.iter().any(|s| s.void) {
+            return Err(Error::InvalidValue(format!(
+                "voids would leave nothing of type {:?}",
+                kind.name
+            )));
         }
         Ok(prisms)
     }
@@ -465,12 +750,16 @@ impl Document {
             )
         };
         let prisms = local.into_iter().map(|prism| {
-            let mut outline: Loop = prism.outline.iter().map(place).collect();
-            if mirrored {
-                outline.reverse();
-            }
+            let placed = |outline: &Loop| {
+                let mut outline: Loop = outline.iter().map(place).collect();
+                if mirrored {
+                    outline.reverse();
+                }
+                outline
+            };
             Prism {
-                outline,
+                outline: placed(&prism.outline),
+                top: prism.top.as_ref().map(placed),
                 low: prism.low + bottom,
                 high: prism.high + bottom,
                 ..prism
@@ -556,7 +845,8 @@ impl Transaction<'_> {
 // ---- Files ----
 
 const FORMAT: &str = "paramaxis-family";
-const VERSION: u32 = 1;
+/// 2 has blends, turned parts, strips and voids.
+const VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct FamilyFile {

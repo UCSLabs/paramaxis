@@ -1078,6 +1078,7 @@ impl<'a> Import<'a> {
                 color: part.color.unwrap_or(GREY),
                 visible: String::new(),
                 in_plan: true,
+                void: false,
             });
         }
         if solids.is_empty() {
