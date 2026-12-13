@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use iced::widget::canvas::{self, Frame, LineDash, LineJoin, Path, Stroke, Text};
 use iced::widget::{shader, stack};
@@ -23,6 +24,7 @@ use paramaxis_tools::{
     pick_all, slabs_on, tag_place, walls_on,
 };
 
+use crate::callouts::{self, Callout};
 use crate::cropping;
 use crate::drawing::{
     Align, Drawing, Item, MEDIUM, Pen, TEXT, THICK, THIN, circle, has_room, is_round, on_paper, p,
@@ -38,6 +40,8 @@ use crate::walk::Trail;
 /// How near the pointer must be to pick or snap, in pixels.
 pub const REACH: f32 = 10.0;
 /// How far the pointer must be dragged to make a box, in pixels.
+/// Clicks closer together than this are one double click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const BOX_THRESHOLD: f32 = 5.0;
 pub const SHEET: Color = Color::WHITE;
 /// Lines that fill something in. They are thin, so they are dark enough to be
@@ -77,6 +81,16 @@ pub enum Message {
     },
     /// A right click on something, and where in the window.
     Menu(Option<ElementId>, Point),
+    /// A callout was chosen by its outline, or none, as nothing else was there.
+    Callout(Option<ElementId>),
+    /// A right click on the outline of one, and where in the window.
+    CalloutMenu(ElementId, Point),
+    /// One is being dragged, in a view.
+    CalloutTo(ElementId, [Point2; 2], Transform),
+    /// It was let go.
+    CalloutMoved,
+    /// A double click on what stands for another view.
+    Opened(ElementId),
     /// Something was taken hold of, in a view, and is being dragged.
     Grabbed(ElementId, Pointer, Transform),
     Dropped(Pointer),
@@ -238,7 +252,9 @@ pub struct Plan {
     /// Whether its edges are left out.
     pub hides_crop: bool,
     /// Parts that other views show larger, and the names of those.
-    callouts: Vec<(String, [Point2; 2])>,
+    pub callouts: Vec<Callout>,
+    /// The one of them that was clicked.
+    pub chosen: Option<ElementId>,
     /// Colours of what is built, if the view shows them.
     shades: HashMap<ElementId, Color>,
     style: VisualStyle,
@@ -302,6 +318,7 @@ impl Plan {
             crop: None,
             hides_crop: false,
             callouts: vec![],
+            chosen: None,
             shades: HashMap::new(),
             style: VisualStyle::default(),
             thin: HashMap::new(),
@@ -564,7 +581,11 @@ impl Plan {
             self.shades.extend(slabs);
         }
         let callouts = doc.callouts_in(self.id).into_iter();
-        let callouts = callouts.map(|(id, part)| (doc.name(id).unwrap_or_default().into(), part));
+        let callouts = callouts.map(|(id, part)| Callout {
+            id,
+            name: doc.name(id).unwrap_or_default().into(),
+            part,
+        });
         self.callouts = callouts.collect();
         let marks = doc.annotations(self.id, model).into_iter();
         self.marks = marks.map(|(id, a)| (id, Mark::new(doc, a))).collect();
@@ -732,6 +753,11 @@ impl Plan {
     }
 
     /// What is at a point, allowing for any steps made with Tab.
+    /// Whether a place is not cut off.
+    pub fn is_shown(&self, at: Point2) -> bool {
+        self.crop.is_none_or(|c| is_in(at, c))
+    }
+
     pub fn pick(&self, pointer: Pointer) -> Option<ElementId> {
         let under = self.pickable(pointer);
         if under == self.candidates {
@@ -1020,7 +1046,7 @@ impl Plan {
         }
         d.pen = Pen::default();
         d.layer = "Callouts";
-        for (name, part) in &self.callouts {
+        for Callout { name, part, .. } in &self.callouts {
             let corners = corners(*part).map(paper);
             d.dashed([&corners[..], &corners[..1]].concat(), MEDIUM, INK);
             let at = p(corners[3].x, corners[3].y + TEXT);
@@ -1608,6 +1634,11 @@ struct State {
     dragging: bool,
     /// The edge of the crop that is held.
     edge: Option<usize>,
+    /// The edge of a callout that is held, or all of it, and where it was
+    /// taken to last.
+    callout: Option<(usize, Point2)>,
+    /// The last click, as the next may make a double one.
+    last: Option<(Instant, Point)>,
     modifiers: keyboard::Modifiers,
 }
 
@@ -1628,6 +1659,38 @@ impl Canvas<'_> {
     fn edge_at(&self, at: Point, size: Size) -> Option<usize> {
         let crop = self.crop_on_screen(size).filter(|_| self.tool.is_none())?;
         cropping::nearest(crop, at, size)
+    }
+
+    /// The callout that was chosen, and where it is on the screen.
+    fn callout_on_screen(&self, size: Size) -> Option<(&Callout, [f32; 4])> {
+        let is_free = self.tool.is_none() && self.selected.is_empty();
+        let callout = self.plan.chosen_callout().filter(|_| is_free)?;
+        let view = self.transform(size);
+        let [a, b] = callout.part.map(|q| view.to_screen(q, size));
+        Some((callout, [a.x, b.y, b.x, a.y]))
+    }
+
+    /// What of the callout that was chosen would be dragged from a place.
+    fn callout_edge_at(&self, at: Point, size: Size, pointer: Pointer) -> Option<usize> {
+        let (callout, edges) = self.callout_on_screen(size)?;
+        let whole = || {
+            let under = self.plan.callout_at(pointer)?;
+            (under.id == callout.id).then_some(callouts::WHOLE)
+        };
+        cropping::nearest(edges, at, size).or_else(whole)
+    }
+
+    /// What a double click would open.
+    fn opens(&self, pointer: Pointer) -> Option<ElementId> {
+        let first = self.plan.pickable(pointer).first().copied();
+        let is_section = |id: &ElementId| {
+            let mut lines = self.plan.lines.iter();
+            lines.any(|l| l.id == *id && l.category == Category::Sections)
+        };
+        match first {
+            Some(id) => Some(id).filter(is_section),
+            None => Some(self.plan.callout_at(pointer)?.id),
+        }
     }
 
     /// What dragging from a point moves, rather than drawing a box.
@@ -1679,6 +1742,19 @@ impl canvas::Program<Message> for Canvas<'_> {
                     return Some(canvas::Action::capture());
                 }
                 if button == mouse::Button::Left && self.tool.is_none() {
+                    let now = Instant::now();
+                    let is_double = state.last.take().is_some_and(|(then, place)| {
+                        now - then < DOUBLE_CLICK && place.distance(at) < BOX_THRESHOLD
+                    });
+                    state.last = (!is_double).then_some((now, at));
+                    let pointer = self.pointer(state, at, size);
+                    if is_double && let Some(id) = self.opens(pointer) {
+                        return publish(Message::Opened(id)).map(canvas::Action::and_capture);
+                    }
+                    if let Some(edge) = self.callout_edge_at(at, size, pointer) {
+                        state.callout = Some((edge, pointer.at));
+                        return Some(canvas::Action::capture());
+                    }
                     // Whether this is a click or a box is not known until it ends.
                     state.press = Some(at);
                     return Some(canvas::Action::capture());
@@ -1698,6 +1774,12 @@ impl canvas::Program<Message> for Canvas<'_> {
                 state.edge = None;
                 publish(Message::Cropped).map(canvas::Action::and_capture)
             }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if state.callout.is_some() =>
+            {
+                state.callout = None;
+                publish(Message::CalloutMoved).map(canvas::Action::and_capture)
+            }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.dragging => {
                 state.dragging = false;
                 let at = cursor.position_from(bounds.position())?;
@@ -1710,15 +1792,20 @@ impl canvas::Program<Message> for Canvas<'_> {
                 let end = cursor.position_from(bounds.position())?;
                 let choice = Choice::from(state.modifiers);
                 let view = self.transform(size);
-                publish(if start.distance(end) < BOX_THRESHOLD {
-                    Message::Clicked(self.pointer(state, start, size), view, choice)
-                } else {
+                let pointer = self.pointer(state, start, size);
+                let callout = self.plan.callout_at(pointer);
+                let is_bare = || self.plan.pickable(pointer).is_empty();
+                publish(if start.distance(end) >= BOX_THRESHOLD {
                     Message::Boxed {
                         from: view.to_model(start, size),
                         to: view.to_model(end, size),
                         crossing: end.x < start.x,
                         choice,
                     }
+                } else if let Some(callout) = callout.filter(|_| is_bare()) {
+                    Message::Callout(Some(callout.id))
+                } else {
+                    Message::Clicked(pointer, view, choice)
                 })
             }
             Event::Mouse(mouse::Event::ButtonReleased(button))
@@ -1728,7 +1815,13 @@ impl canvas::Program<Message> for Canvas<'_> {
                     return Some(canvas::Action::capture());
                 };
                 let local = at - (bounds.position() - Point::ORIGIN);
-                let under = self.plan.pickable(self.pointer(state, local, size));
+                let pointer = self.pointer(state, local, size);
+                let under = self.plan.pickable(pointer);
+                let callout = self.plan.callout_at(pointer).filter(|_| under.is_empty());
+                if let Some(callout) = callout.filter(|_| self.tool.is_none()) {
+                    return publish(Message::CalloutMenu(callout.id, at))
+                        .map(canvas::Action::and_capture);
+                }
                 publish(Message::Menu(under.first().copied(), at)).map(canvas::Action::and_capture)
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
@@ -1738,6 +1831,14 @@ impl canvas::Program<Message> for Canvas<'_> {
                     let to = view.to_model(at, size);
                     let crop = cropping::moved(self.plan.crop?, edge, to);
                     return publish(Message::CropTo(crop, view));
+                }
+                if let Some((edge, from)) = state.callout {
+                    let (callout, _) = self.callout_on_screen(size)?;
+                    let view = self.transform(size);
+                    let to = view.to_model(position - (bounds.position() - Point::ORIGIN), size);
+                    state.callout = Some((edge, to));
+                    let part = callout.dragged(edge, from, to);
+                    return publish(Message::CalloutTo(callout.id, part, view));
                 }
                 if let Some(drag) = &mut state.pan {
                     let moved = drag.moved(position)?;
@@ -1866,7 +1967,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                 for (id, mark) in &plan.marks {
                     mark.draw(frame, view, plan.scale, plan.ink(*id, INK));
                 }
-                for (name, part) in &plan.callouts {
+                for Callout { name, part, .. } in &plan.callouts {
                     let [a, b, c, d] = corners(*part).map(|q| view.to_screen(q, size));
                     let path = Path::new(|path| {
                         path.move_to(a);
@@ -1906,6 +2007,15 @@ impl canvas::Program<Message> for Canvas<'_> {
             let near = cursor.position_in(bounds);
             let near = state.edge.or(near.and_then(|at| self.edge_at(at, size)));
             cropping::draw_handles(&mut overlay, crop, (tone(ACCENT), tone(SHEET)), near);
+        }
+        if let Some((_, [left, top, right, bottom])) = self.callout_on_screen(size) {
+            let (at, across) = (Point::new(left, top), Size::new(right - left, bottom - top));
+            overlay.stroke(&Path::rectangle(at, across), stroke(ACCENT, 1.5));
+            let near = cursor.position_in(bounds);
+            let edges = [left, top, right, bottom];
+            let near = near.and_then(|at| cropping::nearest(edges, at, size));
+            let near = state.callout.map(|c| c.0).or(near);
+            cropping::draw_handles(&mut overlay, edges, (tone(ACCENT), tone(SHEET)), near);
         }
         let strength = |id: &ElementId| {
             if self.selected.contains(id) {
@@ -2205,9 +2315,13 @@ impl canvas::Program<Message> for Canvas<'_> {
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
         let over = cursor.position_in(bounds);
-        let over = over.and_then(|at| self.edge_at(at, bounds.size()));
+        let over = over.and_then(|at| {
+            let size = bounds.size();
+            let callout = || self.callout_edge_at(at, size, self.pointer(state, at, size));
+            self.edge_at(at, size).or_else(callout)
+        });
         match (&state.pan, self.tool) {
-            _ if state.edge.is_some() => mouse::Interaction::Grabbing,
+            _ if state.edge.is_some() || state.callout.is_some() => mouse::Interaction::Grabbing,
             _ if over.is_some() => mouse::Interaction::Grab,
             (Some(_), _) => mouse::Interaction::Grabbing,
             (None, Some(_)) if cursor.is_over(bounds) => mouse::Interaction::Crosshair,

@@ -229,7 +229,7 @@ impl App {
         }
     }
 
-    fn open_view(&mut self, panel: Panel) {
+    pub fn open_view(&mut self, panel: Panel) {
         match crate::views_3d::view_of(panel) {
             Some(view) => self.show_3d(view),
             None => self.dock.open(panel),

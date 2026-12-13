@@ -129,6 +129,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 118. Crops of 3D views (4, 9.7)
 119. Crops of plans that are dragged, switched off and have their edges hidden (9.7)
 120. Crops of elevations and sections (4, 9.7)
+121. Callouts dragged, opened and deleted from their parent plan, and sections opened by a double click (9.11)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -233,7 +234,7 @@ Cloud features are excluded, as in the spec (21).
   face in front of it meets it.
 - Only plans can be enlarged in callouts, and crops are always upright rectangles. Sections
   are never wider than their line, whatever their crop. A callout's outline
-  cannot be picked or dragged in its plan: open it from the Project Browser. Writing that starts inside a
+  is not selected along with other things, only by itself. Writing that starts inside a
   crop is printed whole, but cut off at the edge on screen.
 - Dimensions that follow walls, angles, radii, spot heights and tags are for plans only.
   Elevations and sections take measurements between two points, text, lines and regions,

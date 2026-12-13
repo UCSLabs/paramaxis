@@ -281,6 +281,8 @@ pub enum Command {
     Viewer,
     /// Tags every door and window on the plan in front.
     TagAll,
+    /// Opens the view that the callout or section in hand stands for.
+    OpenMarked,
     /// Opens the sheet that the view in hand is on.
     OpenSheet,
     /// Opens the palette that finds words in notes.
@@ -412,6 +414,7 @@ impl Command {
             Self::TagAll => "Tag all".into(),
             Self::Crop3d(_) | Self::CropPlan(_) | Self::CropSide(_) => "Crop view".into(),
             Self::FindText => "Find/Replace".into(),
+            Self::OpenMarked => "Open its view".into(),
             Self::OpenSheet => "Open sheet".into(),
             Self::Note => "Text".into(),
             Self::ModelLine => "Model line".into(),
@@ -2155,6 +2158,7 @@ impl App {
                     elements_in(&plan.walls, &plan.slabs, &plan.lines, from, to, crossing);
                 caught.extend(plan.marks_in(&self.doc, from, to));
                 caught.retain(|id| !plan.skip.contains(id));
+                plan.chosen = None;
                 self.notice = None;
                 self.choose(caught, choice);
             }
@@ -2185,13 +2189,39 @@ impl App {
                 plan.set_view(Some(view));
             }
             plan::Message::Cropped => self.keep_crop_plan(id),
+            plan::Message::Callout(callout) => {
+                self.notice = None;
+                self.choose(vec![], Choice::Replace);
+                self.choose_callout(id, callout);
+            }
+            plan::Message::CalloutMenu(callout, at) => {
+                self.choose(vec![], Choice::Replace);
+                self.choose_callout(id, Some(callout));
+                self.open_menu(Panel::Plan(id), None, at);
+            }
+            plan::Message::CalloutTo(callout, part, view) => {
+                // Otherwise it would refit, and move under the pointer.
+                plan.set_view(Some(view));
+                let mut callouts = plan.callouts.iter_mut();
+                if let Some(callout) = callouts.find(|c| c.id == callout) {
+                    callout.part = part;
+                }
+            }
+            plan::Message::CalloutMoved => self.keep_callout(id),
+            plan::Message::Opened(mark) => {
+                if let Some(panel) = self.view_of_mark(mark) {
+                    self.open_view(panel);
+                }
+            }
             plan::Message::Menu(under, at) => {
+                plan.chosen = None;
                 self.open_menu(Panel::Plan(id), under, at);
             }
             plan::Message::Clicked(pointer, view, choice) => {
                 self.notice = None;
                 self.keys.clear();
                 let Some(tool) = self.tool.as_mut().filter(|_| !self.choosing) else {
+                    plan.chosen = None;
                     let picked = plan.pick(pointer);
                     return self.pick(picked, choice);
                 };
@@ -2671,6 +2701,11 @@ impl App {
             }
             Command::TagAll => self.tag_all(),
             Command::FindText => self.open_find(),
+            Command::OpenMarked => {
+                if let Some(panel) = self.view_in_hand() {
+                    self.open_view(panel);
+                }
+            }
             Command::OpenSheet => {
                 if let Some(view) = self.active_view() {
                     self.open_sheet_of(view);
@@ -2816,7 +2851,12 @@ impl App {
                     // The first Esc only ends the chain, or forgets what was picked.
                     Some(true) => {}
                     Some(false) => self.run(Command::Select),
-                    None => self.select(None),
+                    None => {
+                        self.select(None);
+                        for plan in self.plans.values_mut() {
+                            plan.chosen = None;
+                        }
+                    }
                 }
             }
             Command::Zoom(zoom) => self.zoom(zoom),
@@ -2840,7 +2880,9 @@ impl App {
                     sketch.delete_selected();
                     return;
                 }
-                if !self.view.selected.is_empty() && (self.tool.is_none() || self.choosing) {
+                if let Some(callout) = self.callout_in_hand() {
+                    self.change("Delete Callout", |t| t.delete(callout));
+                } else if !self.view.selected.is_empty() && (self.tool.is_none() || self.choosing) {
                     self.delete_selection();
                 }
             }
@@ -3118,6 +3160,9 @@ impl App {
         }
         items.push(Item::Rule);
         if self.tool.is_none() {
+            if self.view_in_hand().is_some() {
+                items.push(action("Open its view", Command::OpenMarked, true));
+            }
             let selected = &self.view.selected;
             let any = !selected.is_empty();
             let turns = |id: &ElementId| {
@@ -3193,7 +3238,8 @@ impl App {
             let pinned = selected.iter().any(|id| self.doc.is_pinned(*id));
             let label = if pinned { "Unpin" } else { "Pin" };
             items.push(action(label, Command::Pin(!pinned), any));
-            items.push(action("Delete", Command::Delete, any));
+            let deletes = any || self.callout_in_hand().is_some();
+            items.push(action("Delete", Command::Delete, deletes));
             items.push(Item::Rule);
         }
         let find = self.node_in_hand(menu.panel).is_some();
@@ -8056,6 +8102,58 @@ mod tests {
         ui.0.run(Command::CropPlan(Cropping::Toggle));
         assert_eq!(ui.0.doc.crop(callout), Some([low, high]));
 
+        // The plan it is of has its outline to take hold of.
+        ui.0.open_view(Panel::Plan(plan));
+        ui.move_to(PLAN);
+        let on_plan = |ui: &Ui, x: f64, y: f64| {
+            let plan = &ui.0.plans[&plan];
+            let size = plan.seen.get();
+            let at = paramaxis_core::Point2::new(x, y);
+            in_pane(plan.transform(size).to_screen(at, size), size)
+        };
+        let none = keyboard::Modifiers::empty();
+        // On its right side, but away from any wall and from its middle.
+        let quarter = low.y + (high.y - low.y) * 0.25;
+        let side = on_plan(&ui, high.x, quarter);
+        // The place of the pane is only known within a few pixels.
+        let found = (-9..10).map(|x| Point::new(side.x + x as f32, side.y));
+        let found = found.into_iter().find(|at| {
+            ui.click(*at);
+            ui.0.callout_in_hand() == Some(callout)
+        });
+        let side = found.unwrap_or_else(|| panic!("{}", ui.0.status()));
+        assert!(ui.0.status().contains(&name), "{}", ui.0.status());
+        let before = ui.0.doc.crop(callout).unwrap();
+        ui.drag(side, Point::new(side.x + 30.0, side.y - 20.0), none);
+        let after = ui.0.doc.crop(callout).unwrap();
+        let size = |[a, b]: [paramaxis_core::Point2; 2]| (b.x - a.x, b.y - a.y);
+        assert!(after[0].x > before[0].x && after[0].y > before[0].y);
+        assert!((size(after).0 - size(before).0).abs() < 1e-6);
+        ui.0.travel(history::Message::Undo(1));
+        // By the dot, only that side goes.
+        let dot = Point::new(side.x, on_plan(&ui, high.x, (low.y + high.y) / 2.0).y);
+        ui.drag(dot, Point::new(dot.x + 30.0, dot.y), none);
+        let after = ui.0.doc.crop(callout).unwrap();
+        assert!(after[0] == before[0] && after[1].x > before[1].x && after[1].y == before[1].y);
+        ui.0.travel(history::Message::Undo(1));
+        // A double click opens it, and Delete takes it away.
+        let twice = |ui: &mut Ui, at: Point| {
+            ui.act(|s| {
+                s.point_at(at);
+                s.simulate(simulator::click());
+                s.simulate(simulator::click());
+            });
+        };
+        twice(&mut ui, side);
+        assert_eq!(ui.0.front_plan(), Some(callout));
+        ui.0.open_view(Panel::Plan(plan));
+        assert_eq!(ui.0.callout_in_hand(), Some(callout));
+        ui.named(key::Named::Delete);
+        assert!(ui.0.doc.view_kind(callout).is_err() && ui.0.callout_in_hand().is_none());
+        ui.0.travel(history::Message::Undo(1));
+        ui.named(key::Named::Escape);
+        ui.0.open_view(Panel::Plan(callout));
+
         // Its right edge is dragged, by the dot in the middle of that.
         let plans = |ui: &Ui| ui.0.plans[&callout].crop.unwrap();
         ui.move_to(PLAN);
@@ -11550,6 +11648,49 @@ mod tests {
             assert!(ui.0.elevations[&source].frame.is_none() && kept(&ui).off);
             assert_eq!(bounds(&ui), whole);
         }
+    }
+
+    #[test]
+    fn a_double_click_on_a_section_line_opens_it() {
+        use paramaxis_core::{Line2, Point2};
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let plan = ui.0.front_plan().unwrap();
+        ui.move_to(PLAN);
+        let seen = ui.0.plans[&plan].seen.get();
+        let view = ui.0.plans[&plan].transform(seen);
+        // Across the room, and on out of it to where nothing else is.
+        let place = |x: f32| {
+            let off = in_pane(Point::ORIGIN, seen);
+            let y = (a.y + b.y) / 2.0;
+            view.to_model(Point::new(x - off.x, y - off.y), seen)
+        };
+        let line = Line2::new(place(a.x - 120.0), place(b.x + 120.0));
+        let mut section = None;
+        ui.0.change("Section", |t| {
+            section = Some(t.create_section(line, 20_000.0)?);
+            Ok(())
+        });
+        let section = section.unwrap();
+        ui.0.plans.get_mut(&plan).unwrap().set_view(Some(view));
+        let middle: Point2 = place(a.x - 60.0);
+        let at = in_pane(view.to_screen(middle, seen), seen);
+        let found = (-9..10).map(|y| Point::new(at.x, at.y + y as f32));
+        let found = found.into_iter().find(|at| {
+            ui.click(*at);
+            ui.0.view.selected.contains(&section)
+        });
+        let at = found.expect("the section line");
+        let panel = Panel::Elevation(Source::Section(section));
+        assert_eq!(ui.0.view_in_hand(), Some(panel));
+        assert_ne!(ui.0.active_view(), Some(panel));
+        ui.act(|s| {
+            s.point_at(at);
+            s.simulate(simulator::click());
+            s.simulate(simulator::click());
+        });
+        assert_eq!(ui.0.active_view(), Some(panel));
     }
 
     #[test]
