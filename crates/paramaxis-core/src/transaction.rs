@@ -155,7 +155,11 @@ impl<'a> Transaction<'a> {
         self.update_instance(id, |i| i.shape = Shape::Wall(wall))
     }
 
-    fn update_level(&mut self, id: ElementId, edit: impl FnOnce(&mut Level)) -> Result<()> {
+    pub(crate) fn update_level(
+        &mut self,
+        id: ElementId,
+        edit: impl FnOnce(&mut Level),
+    ) -> Result<()> {
         let mut level = self.level(id)?.clone();
         edit(&mut level);
         self.update_instance(id, |i| i.shape = Shape::Level(level))
@@ -456,12 +460,9 @@ impl<'a> Transaction<'a> {
         check_finite(elevation, "elevation")?;
         let name = match name {
             Some(name) => name.to_string(),
-            None => self.next_name(&Shape::Level(Level {
-                name: String::new(),
-                elevation,
-            })),
+            None => self.next_name(&Shape::Level(Level::new(String::new(), elevation))),
         };
-        let shape = Shape::Level(Level { name, elevation });
+        let shape = Shape::Level(Level::new(name, elevation));
         let level = self.add_named(Category::Levels, shape)?;
         self.add_plans(level);
         Ok(level)

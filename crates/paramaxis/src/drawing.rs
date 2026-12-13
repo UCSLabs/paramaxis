@@ -7,8 +7,8 @@ use glam::Vec3;
 use iced::Color;
 use paramaxis_core::{
     BuildingModel, Category, CategoryKind, CropFrame, Dashes, Document, EdgeView, ElementId,
-    Facing, Graphics, Hatch, Line2, Patterns, Pens, Placed, Point2, ScheduleRow, Sheet, Side,
-    Sight, Sizes, Upright, Viewport, VisualStyle,
+    Facing, Graphics, GridName, Hatch, Line2, Patterns, Pens, Placed, Point2, ScheduleRow, Sheet,
+    Side, Sight, Sizes, Upright, Viewport, VisualStyle,
 };
 use paramaxis_tools::{Plane, depths, extent, stepped_faces, stepped_layers};
 use paramaxis_view::{Camera, FlatView, Lines, Projection, Scene, Shot, Viewpoint};
@@ -778,9 +778,21 @@ fn elevation(
         let y = height / scale;
         drawing.dashed(vec![p(from, y), p(to, y)], THIN, FAINT);
         let name = doc.name(level).unwrap_or_default();
-        drawing.text(p(to + 1.5, y + 1.8), TEXT, name, INK, Align::Left);
         let shown = crate::properties::number(height, "");
-        drawing.text(p(to + 1.5, y - 1.8), TEXT * 0.8, &shown, INK, Align::Left);
+        let (bubbles, elbows) = (doc.level_bubbles(level), doc.level_elbows(level));
+        let (bubbles, elbows) = (bubbles.unwrap_or_default(), elbows.unwrap_or_default());
+        for side in (0..2).filter(|side| bubbles[*side]) {
+            let (end, way, align) = [(from, -1.0, Align::Right), (to, 1.0, Align::Left)][side];
+            let mut at = (end, y);
+            if let Some(elbow) = GridName::new(elbows[side]).elbow {
+                let corners = elbow.map(|[out, up]| (end + out * way, y + up));
+                drawing.line(corners.map(|(x, y)| p(x, y)).to_vec(), THIN, FAINT);
+                at = corners[3];
+            }
+            let x = at.0 + 1.5 * way;
+            drawing.text(p(x, at.1 + 1.8), TEXT, name, INK, align);
+            drawing.text(p(x, at.1 - 1.8), TEXT * 0.8, &shown, INK, align);
+        }
     }
     drawing.layer = Category::Grids.name();
     for (id, line) in doc.grids() {

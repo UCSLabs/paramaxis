@@ -159,6 +159,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 148. Grids, reference planes and room lines drawn along lines that are there, or to the side of them (2.3)
 149. Curved grids, drawn as arcs or picked (2.3)
 150. Openings of dormers that follow their walls and roofs (9.1)
+151. Names of levels at either side, and dragged up or down with an elbow (2.2)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -252,7 +253,8 @@ Cloud features are excluded, as in the spec (21).
   others as they are until the group is next edited. Nothing is dragged in 3D but the section box.
 - Grids are one line or one arc each, with no grids of several parts. Curved ones show in plans only, and are
   neither dimensioned nor drawn on. How long grids are, which ends have names and how far aside those are is the same in every plan,
-  and elevations and sections always have them at the top, straight above. Names of levels cannot be moved aside.
+  and elevations and sections always have them at the top, straight above. Names of levels
+  are at the same sides and as far up or down in every elevation and section.
   Levels go right across every view, so they have no ends to drag. Ends that are level always move together, unless one is pinned.
 - Stairs have straight runs or a single spiral, and ramps straight runs only, with no sketched
   runs. Winders are always three steps, at turns of about a right angle, and narrow to a point at

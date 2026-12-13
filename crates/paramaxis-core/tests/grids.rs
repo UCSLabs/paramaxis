@@ -153,3 +153,33 @@ fn columns_go_wherever_a_curved_grid_is_crossed() {
         .unwrap();
     assert_eq!(made.len(), 2);
 }
+
+#[test]
+fn names_of_levels_go_to_the_side() {
+    let mut p = project();
+    let l2 = p.l2;
+    assert_eq!(p.doc.level_bubbles(l2), Ok([false, true]));
+    p.doc
+        .transact("Names", |t| {
+            t.set_level_bubble(l2, 0, true)?;
+            t.set_level_elbow(l2, 0, -8.0)?;
+            // Hardly to be seen, so in line.
+            t.set_level_elbow(l2, 1, 0.3)
+        })
+        .unwrap();
+    // They stay as they are when the level goes elsewhere.
+    p.doc
+        .transact("Move", |t| t.move_level(l2, 3500.0))
+        .unwrap();
+    let again = Document::from_file(&p.doc.to_file()).unwrap();
+    for doc in [&p.doc, &again] {
+        assert_eq!(doc.level_bubbles(l2), Ok([true, true]));
+        assert_eq!(doc.level_elbows(l2), Ok([-8.0, 0.0]));
+    }
+    for above in [201.0, f64::NAN] {
+        let far = p.doc.transact("Far", |t| t.set_level_elbow(l2, 1, above));
+        assert!(far.is_err());
+    }
+    let none = p.doc.transact("No", |t| t.set_level_bubble(l2, 2, true));
+    assert!(none.is_err());
+}

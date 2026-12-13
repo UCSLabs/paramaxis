@@ -79,6 +79,10 @@ pub enum Message {
     /// Everything that a box takes in.
     Boxed(Vec<ElementId>, Choice),
     LevelDragged(ElementId, f64),
+    /// Shows the name of a level at its left (0) or right (1), or not.
+    LevelBubble(ElementId, usize, bool),
+    /// Puts it so far above the level, in millimetres on paper.
+    LevelElbow(ElementId, usize, f64),
     /// Something was dragged, with all that is selected if it is too.
     Moved(ElementId, SideMove),
     /// The pointer's elevation, and how far 10 pixels is.
@@ -104,6 +108,74 @@ struct Datum {
     name: String,
     /// Elevation of a level, or distance across of a grid.
     at: f64,
+    /// Whether the name of a level is at its left and right, and how far above
+    /// it there, in millimetres on paper.
+    bubbles: [bool; 2],
+    elbows: [f64; 2],
+}
+
+/// Where the name of a level is on the screen, at one side of a view.
+struct LevelName {
+    shown: String,
+    centre: Point,
+    /// Where the line of the level gives way to the elbow, and that from there.
+    elbow: Option<[Point; 4]>,
+    /// The box that shows the name or not.
+    tick: Point,
+    half: f32,
+}
+
+impl LevelName {
+    fn is_at(&self, at: Point) -> bool {
+        (at.x - self.centre.x).abs() <= self.half && (at.y - self.centre.y).abs() <= 7.0
+    }
+}
+
+/// What is written at the sides of a level.
+#[derive(Clone, Copy)]
+struct LevelNames<'a> {
+    name: &'a str,
+    bubbles: [bool; 2],
+    elbows: [f64; 2],
+}
+
+impl Datum {
+    fn names(&self) -> LevelNames<'_> {
+        LevelNames {
+            name: &self.name,
+            bubbles: self.bubbles,
+            elbows: self.elbows,
+        }
+    }
+}
+
+impl LevelNames<'_> {
+    /// The name at a side of a view so wide, with the line at `y` for a height.
+    fn at(&self, side: usize, at: f64, y: f32, width: f32) -> LevelName {
+        let shown = format!("{}   {}", self.name, crate::properties::number(at, ""));
+        let half = shown.chars().count() as f32 * 3.4 + 8.0;
+        // One that is not there has not been moved aside either.
+        let above = if self.bubbles[side] {
+            self.elbows[side]
+        } else {
+            0.0
+        };
+        let up = y - above as f32 * plan::PER_PAPER;
+        let from_side = |x: f32| if side == 0 { x } else { width - x };
+        let corners = [
+            (half * 2.0 + 30.0, y),
+            (half * 2.0 + 24.0, y),
+            (half * 2.0 + 6.0, up),
+            (0.0, up),
+        ];
+        LevelName {
+            shown,
+            centre: Point::new(from_side(half), up - 10.0),
+            elbow: (above != 0.0).then(|| corners.map(|(x, y)| Point::new(from_side(x), y))),
+            tick: Point::new(from_side(half * 2.0 + 12.0), up - 10.0),
+            half,
+        }
+    }
 }
 
 pub struct Elevation {
@@ -359,6 +431,8 @@ impl Elevation {
             id,
             name: doc.name(id).unwrap_or_default().into(),
             at: doc.elevation(id).unwrap_or_default(),
+            bubbles: doc.level_bubbles(id).unwrap_or_default(),
+            elbows: doc.level_elbows(id).unwrap_or_default(),
         });
         self.levels = levels.collect();
         let (fx, fy) = self.plane.forward();
@@ -370,6 +444,8 @@ impl Elevation {
                 id,
                 name: doc.name(id).unwrap_or_default().into(),
                 at: self.plane.across(line.start),
+                bubbles: [false; 2],
+                elbows: [0.0; 2],
             })
         };
         self.grids = doc.grids().into_iter().filter_map(end_on).collect();
@@ -789,6 +865,8 @@ struct State {
     pan: Option<Drag>,
     /// A level being dragged: where the pointer started, and whether it has moved.
     level: Option<(ElementId, Point, bool)>,
+    /// The same for the name of one, with the side that it is at.
+    name: Option<(ElementId, usize, Point, bool)>,
     held: Option<Held>,
     /// Where a click or a box was begun, and what was there.
     press: Option<(Point, Option<ElementId>)>,
@@ -829,13 +907,53 @@ impl Overlay<'_> {
         cropping::nearest(self.frame_on_screen(size)?, at, size)
     }
 
+    /// The levels that can be picked.
+    fn free_levels(&self) -> impl Iterator<Item = &Datum> {
+        let on = self.elevation;
+        let all = on.levels.iter();
+        all.filter(|l| !on.skip.contains(&l.id) && on.rises_to(l.at))
+    }
+
+    fn name_of(&self, level: &Datum, side: usize, size: Size) -> LevelName {
+        let view = self.elevation.transform(size);
+        let y = view.to_screen(Point2::new(0.0, level.at), size).y;
+        level.names().at(side, level.at, y, size.width)
+    }
+
+    /// The level whose name is under the pointer, and the side it is at.
+    fn name_under(&self, at: Point, size: Size) -> Option<(ElementId, usize)> {
+        let names = self.free_levels().flat_map(|l| [(l, 0), (l, 1)]);
+        let mut names = names.filter(|(l, side)| l.bubbles[*side]);
+        let (level, side) = names.find(|(l, side)| self.name_of(l, *side, size).is_at(at))?;
+        Some((level.id, side))
+    }
+
+    /// The level that is selected by itself, which has boxes to tick.
+    fn ticked(&self) -> Option<&Datum> {
+        let id = self.selected.first().filter(|_| self.selected.len() == 1)?;
+        let is_free = self.picking && self.tool.is_none() && self.draws.is_none();
+        self.free_levels().find(|l| is_free && l.id == *id)
+    }
+
+    fn tick_at(&self, at: Point, size: Size) -> Option<Message> {
+        let level = self.ticked()?;
+        let is_near = |side: &usize| self.name_of(level, *side, size).tick.distance(at) <= 9.0;
+        let side = (0..2).find(is_near)?;
+        Some(Message::LevelBubble(level.id, side, !level.bubbles[side]))
+    }
+
+    /// How far above its level a name that is dragged goes, in whole
+    /// millimetres on paper, and back in line if it is nearly so.
+    fn lifted(&self, level: &Datum, side: usize, start: Point, at: Point) -> f64 {
+        let by = f64::from((start.y - at.y) / plan::PER_PAPER);
+        let above = (level.elbows[side] + by).round().clamp(-200.0, 200.0);
+        if above.abs() < 3.0 { 0.0 } else { above }
+    }
+
     fn level_under(&self, at: Point, size: Size) -> Option<ElementId> {
         let view = self.elevation.transform(size);
         let gap = |l: &Datum| (view.to_screen(Point2::new(0.0, l.at), size).y - at.y).abs();
-        let levels = self.elevation.levels.iter();
-        let levels = levels
-            .filter(|l| !self.elevation.skip.contains(&l.id) && self.elevation.rises_to(l.at));
-        let levels = levels.map(|l| (gap(l), l.id));
+        let levels = self.free_levels().map(|l| (gap(l), l.id));
         levels
             .filter(|(gap, _)| *gap <= REACH / 2.0)
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -1146,6 +1264,14 @@ impl canvas::Program<Message> for Overlay<'_> {
                     return None;
                 }
                 let choice = Choice::from(state.modifiers);
+                if let Some(message) = self.tick_at(at, size) {
+                    return publish(message).map(canvas::Action::and_capture);
+                }
+                if let Some((level, side)) = self.name_under(at, size) {
+                    state.name = Some((level, side, at, false));
+                    return publish(Message::Picked(Some(level), choice))
+                        .map(canvas::Action::and_capture);
+                }
                 if let Some(level) = self.level_under(at, size) {
                     state.level = Some((level, at, false));
                     return publish(Message::Picked(Some(level), choice))
@@ -1200,8 +1326,9 @@ impl canvas::Program<Message> for Overlay<'_> {
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
                 ..
-            }) if state.held.is_some() || state.press.is_some() => {
+            }) if state.held.is_some() || state.press.is_some() || state.name.is_some() => {
                 state.held = None;
+                state.name = None;
                 state.press = None;
                 Some(canvas::Action::request_redraw().and_capture())
             }
@@ -1232,9 +1359,19 @@ impl canvas::Program<Message> for Overlay<'_> {
                         return Some(canvas::Action::capture());
                     };
                     let local = at - (bounds.position() - Point::ORIGIN);
-                    let under = self.level_under(local, size);
+                    let named = self.name_under(local, size).map(|(id, _)| id);
+                    let under = named.or_else(|| self.level_under(local, size));
                     let under = under.or_else(|| self.pick(local, size));
                     return publish(Message::Menu(under, at)).map(canvas::Action::and_capture);
+                }
+                if let Some((id, side, start, moved)) = state.name.take() {
+                    let at = cursor.position_from(bounds.position())?;
+                    let level = self.free_levels().find(|l| l.id == id && moved)?;
+                    let to = self.lifted(level, side, start, at);
+                    return match to == level.elbows[side] {
+                        true => Some(canvas::Action::request_redraw()),
+                        false => publish(Message::LevelElbow(id, side, to)),
+                    };
                 }
                 let (level, _, moved) = state.level.take()?;
                 let at = cursor.position_from(bounds.position())?;
@@ -1260,6 +1397,11 @@ impl canvas::Program<Message> for Overlay<'_> {
                 if let Some(held) = &mut state.held {
                     held.at = cursor.position_from(bounds.position())?;
                     held.has_moved |= held.start.distance(held.at) > DRAG_THRESHOLD;
+                    return Some(canvas::Action::request_redraw());
+                }
+                if let Some((_, _, start, moved)) = &mut state.name {
+                    let at = cursor.position_from(bounds.position())?;
+                    *moved |= start.distance(at) > DRAG_THRESHOLD;
                     return Some(canvas::Action::request_redraw());
                 }
                 if let Some((_, start, moved)) = &mut state.level {
@@ -1419,18 +1561,24 @@ impl canvas::Program<Message> for Overlay<'_> {
                 .level
                 .filter(|(id, _, moved)| *id == level.id && *moved);
             let at = moving.and_then(|_| cursor.position_from(bounds.position()));
-            match at.map(|at| self.dragged_to(at, size)) {
-                Some(to) => draw_level(&mut frame, &level.name, to, screen(0.0, to).y, ACCENT),
-                None => {
-                    let y = screen(0.0, level.at).y;
-                    draw_level(
-                        &mut frame,
-                        &level.name,
-                        level.at,
-                        y,
-                        self.color_of(level.id),
-                    );
-                }
+            let (to, color) = match at.map(|at| self.dragged_to(at, size)) {
+                Some(to) => (to, ACCENT),
+                None => (level.at, self.color_of(level.id)),
+            };
+            let held = state
+                .name
+                .filter(|(id, .., moved)| *id == level.id && *moved);
+            let held = held.zip(cursor.position_from(bounds.position()));
+            let mut names = level.names();
+            if let Some(((_, side, start, _), at)) = held {
+                names.elbows[side] = self.lifted(level, side, start, at);
+            }
+            draw_level(&mut frame, names, to, screen(0.0, to).y, color);
+        }
+        if let Some(level) = self.ticked().filter(|_| state.name.is_none()) {
+            for side in 0..2 {
+                let tick = self.name_of(level, side, size).tick;
+                plan::draw_tick(&mut frame, tick, level.bubbles[side]);
             }
         }
         let draw_marks = |frame: &mut Frame, view: Transform| {
@@ -1555,7 +1703,12 @@ impl canvas::Program<Message> for Overlay<'_> {
             } else {
                 format!("{}|", tool.typed())
             };
-            draw_level(&mut frame, &name, at, screen(0.0, at).y, ACCENT);
+            let names = LevelNames {
+                name: &name,
+                bubbles: [false, true],
+                elbows: [0.0; 2],
+            };
+            draw_level(&mut frame, names, at, screen(0.0, at).y, ACCENT);
         }
         let mut over = Frame::new(renderer, size);
         if let Some(held) = state.held.as_ref().filter(|h| h.has_moved) {
@@ -1596,7 +1749,10 @@ impl canvas::Program<Message> for Overlay<'_> {
             mouse::Interaction::Grab
         } else if self.tool.is_some() || self.draws.is_some() {
             mouse::Interaction::Crosshair
-        } else if self.picking && self.level_under(at, bounds.size()).is_some() {
+        } else if self.picking
+            && (self.level_under(at, bounds.size()).is_some()
+                || self.name_under(at, bounds.size()).is_some())
+        {
             mouse::Interaction::ResizingVertically
         } else {
             mouse::Interaction::default()
@@ -1662,13 +1818,22 @@ fn mark_box(mark: &Mark) -> Option<SideBox> {
     }))
 }
 
-fn draw_level(frame: &mut Frame, name: &str, at: f64, y: f32, color: iced::Color) {
+/// A level right across a view, with its names.
+fn draw_level(frame: &mut Frame, names: LevelNames<'_>, at: f64, y: f32, color: iced::Color) {
     let width = frame.width();
-    frame.stroke(
-        &Path::line(Point::new(0.0, y), Point::new(width, y)),
-        dashed(color),
-    );
-    let shown = format!("{name}   {}", crate::properties::number(at, ""));
-    let half = shown.chars().count() as f32 * 3.4 + 8.0;
-    label(frame, shown, Point::new(width - half, y - 10.0), color);
+    let mut ends = [0.0, width];
+    for side in (0..2).filter(|side| names.bubbles[*side]) {
+        let name = names.at(side, at, y, width);
+        if let Some(corners) = name.elbow {
+            ends[side] = corners[0].x;
+            let elbow = Path::new(|path| {
+                path.move_to(corners[0]);
+                corners[1..].iter().for_each(|p| path.line_to(*p));
+            });
+            frame.stroke(&elbow, stroke(color, 1.2));
+        }
+        label(frame, name.shown, name.centre, color);
+    }
+    let line = Path::line(Point::new(ends[0], y), Point::new(ends[1], y));
+    frame.stroke(&line, dashed(color));
 }

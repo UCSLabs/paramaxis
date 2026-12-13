@@ -298,10 +298,10 @@ impl Document {
         let up = self.level(link.level)?.elevation + link.offset;
         let level = linked.levels.iter().find(|(id, ..)| *id == monitor.source);
         if let Some((_, name, elevation)) = level {
-            return Ok(Some(Shape::Level(crate::model::Level {
-                name: name.clone(),
-                elevation: elevation + up,
-            })));
+            return Ok(Some(Shape::Level(crate::model::Level::new(
+                name.clone(),
+                elevation + up,
+            ))));
         }
         let grid = linked.grids.iter().find(|(id, ..)| *id == monitor.source);
         Ok(grid.map(|(_, name, line)| {

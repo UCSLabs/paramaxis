@@ -16,6 +16,15 @@ fn dot(a: Point2, from: Point2, way: (f64, f64)) -> f64 {
 /// No name is further aside than this, in millimetres on paper.
 const FURTHEST: f64 = 200.0;
 
+fn checked(aside: f64) -> Result<f64> {
+    if !(-FURTHEST..=FURTHEST).contains(&aside) {
+        let why = "a name can be up to 200 mm to the side of its line";
+        return Err(Error::InvalidValue(why.into()));
+    }
+    // Less than this would hardly be seen.
+    Ok(if aside.abs() < 0.5 { 0.0 } else { aside })
+}
+
 /// Where the name at an end of a grid is, in millimetres on paper: how far out
 /// from the end, and how far to the left of the grid.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,6 +60,18 @@ impl Document {
             Shape::Grid(grid) => Ok(grid.elbows),
             _ => Err(wrong_kind(id, "grid")),
         }
+    }
+
+    /// Whether the name of a level is at the left, and at the right, of any
+    /// elevation or section.
+    pub fn level_bubbles(&self, id: ElementId) -> Result<[bool; 2]> {
+        Ok(self.level(id)?.bubbles)
+    }
+
+    /// How far above a level its name is at the left and at the right, in
+    /// millimetres on paper.
+    pub fn level_elbows(&self, id: ElementId) -> Result<[f64; 2]> {
+        Ok(self.level(id)?.elbows)
     }
 
     /// Whether the name of a grid is at its start, and at its end.
@@ -140,19 +161,30 @@ impl Transaction<'_> {
     /// Puts the name at the start (0) or end (1) of a grid so far to the left of
     /// it, in millimetres on paper.
     pub fn set_grid_elbow(&mut self, id: ElementId, end: usize, aside: f64) -> Result<()> {
-        if !(-FURTHEST..=FURTHEST).contains(&aside) {
-            let why = "a name can be up to 200 mm to the side of its grid";
-            return Err(Error::InvalidValue(why.into()));
-        }
+        let aside = checked(aside)?;
         let mut elbows = self.grid_elbows(id)?;
-        // Less than this would hardly be seen.
-        let aside = if aside.abs() < 0.5 { 0.0 } else { aside };
         *elbows.get_mut(end).ok_or(Error::NotFound(id))? = aside;
         self.update_instance(id, |i| {
             if let Shape::Grid(grid) = &mut i.shape {
                 grid.elbows = elbows;
             }
         })
+    }
+
+    /// Shows the name of a level at the left (0) or right (1), or not.
+    pub fn set_level_bubble(&mut self, id: ElementId, side: usize, on: bool) -> Result<()> {
+        let mut bubbles = self.level_bubbles(id)?;
+        *bubbles.get_mut(side).ok_or(Error::NotFound(id))? = on;
+        self.update_level(id, |level| level.bubbles = bubbles)
+    }
+
+    /// Puts the name at the left (0) or right (1) of a level so far above it,
+    /// in millimetres on paper.
+    pub fn set_level_elbow(&mut self, id: ElementId, side: usize, above: f64) -> Result<()> {
+        let above = checked(above)?;
+        let mut elbows = self.level_elbows(id)?;
+        *elbows.get_mut(side).ok_or(Error::NotFound(id))? = above;
+        self.update_level(id, |level| level.elbows = elbows)
     }
 
     /// Draws a grid or reference plane as far as a point, and others that end

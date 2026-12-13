@@ -2053,6 +2053,14 @@ impl App {
                 self.notice = None;
                 self.change("Move Level", |t| t.move_level(level, to));
             }
+            M::LevelBubble(level, side, on) => {
+                self.notice = None;
+                self.change("Level Name", |t| t.set_level_bubble(level, side, on));
+            }
+            M::LevelElbow(level, side, above) => {
+                self.notice = None;
+                self.change("Move Level Name", |t| t.set_level_elbow(level, side, above));
+            }
             M::Moved(held, by) => {
                 self.notice = None;
                 if !self.view.selected.contains(&held) {
@@ -8017,6 +8025,39 @@ mod tests {
         // A click alone moves nothing.
         ui.drag(to, to, keyboard::Modifiers::empty());
         assert_eq!(ui.0.doc.elevation(levels[2]), Ok(moved));
+    }
+
+    #[test]
+    fn names_of_levels_are_dragged_aside() {
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.open_view(Panel::Elevation(Source::Facing(Facing::South)));
+        ui.0.sync_views();
+        let l2 = ui.0.doc.levels()[1];
+        let y = height_of(&mut ui, l2);
+        // The name is by the right edge of the pane, wherever that is.
+        let on_name = |ui: &mut Ui, up: f32| {
+            let mut across = (420..1500).rev().step_by(6).map(|x| x as f32);
+            let at = across.find_map(|x| {
+                ui.0.select(None);
+                let at = Point::new(x, y - up);
+                ui.drag(at, at, keyboard::Modifiers::empty());
+                ui.0.view.selected.contains(&l2).then_some(at)
+            });
+            at.expect("the name is somewhere")
+        };
+        let none = keyboard::Modifiers::empty();
+        let at = on_name(&mut ui, 10.0);
+        let at = Point::new(at.x - 20.0, at.y);
+        ui.drag(at, Point::new(at.x, at.y - 30.0), none);
+        let elbow = |ui: &Ui| ui.0.doc.level_elbows(l2).unwrap();
+        assert_eq!(elbow(&ui), [0.0, 10.0]);
+        assert_eq!(ui.0.doc.undo_names().next(), Some("Move Level Name"));
+        assert_eq!(ui.0.doc.elevation(l2), Ok(3000.0), "the level stays");
+        // Nearly back is all the way back.
+        let up = Point::new(at.x, at.y - 30.0);
+        ui.drag(up, Point::new(at.x, at.y - 2.0), none);
+        assert_eq!(elbow(&ui), [0.0, 0.0]);
     }
 
     #[test]

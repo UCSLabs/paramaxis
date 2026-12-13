@@ -72,8 +72,9 @@ use crate::{
 /// 95 which of two crossing walls runs through,
 /// 96 names to the side of their grids,
 /// 97 curved grids,
-/// and 98 openings that follow their dormer. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 98;
+/// 98 openings that follow their dormer,
+/// and 99 names to the side of their levels. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 99;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

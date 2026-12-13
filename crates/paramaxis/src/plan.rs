@@ -2109,18 +2109,7 @@ impl Canvas<'_> {
             return;
         };
         for (at, is_on) in ticks.into_iter().zip(on.bubbles) {
-            let corner = Point::new(at.x - 5.5, at.y - 5.5);
-            let square = Path::rectangle(corner, Size::new(11.0, 11.0));
-            frame.fill(&square, tone(SHEET));
-            frame.stroke(&square, stroke(ACCENT, 1.2));
-            if is_on {
-                let tick = Path::new(|path| {
-                    path.move_to(Point::new(at.x - 3.0, at.y));
-                    path.line_to(Point::new(at.x - 0.5, at.y + 3.0));
-                    path.line_to(Point::new(at.x + 3.5, at.y - 3.0));
-                });
-                frame.stroke(&tick, stroke(ACCENT, 1.5));
-            }
+            draw_tick(frame, at, is_on);
         }
     }
 
@@ -3269,8 +3258,24 @@ fn draw_room(frame: &mut Frame, room: &RoomShape, view: Transform, color: Color,
     }
 }
 
+/// A box that can be ticked, on the screen.
+pub fn draw_tick(frame: &mut Frame, at: Point, is_on: bool) {
+    let corner = Point::new(at.x - 5.5, at.y - 5.5);
+    let square = Path::rectangle(corner, Size::new(11.0, 11.0));
+    frame.fill(&square, tone(SHEET));
+    frame.stroke(&square, stroke(ACCENT, 1.2));
+    if is_on {
+        let tick = Path::new(|path| {
+            path.move_to(Point::new(at.x - 3.0, at.y));
+            path.line_to(Point::new(at.x - 0.5, at.y + 3.0));
+            path.line_to(Point::new(at.x + 3.5, at.y - 3.0));
+        });
+        frame.stroke(&tick, stroke(ACCENT, 1.5));
+    }
+}
+
 /// How large a millimetre of paper is on the screen, for the names of grids.
-const PER_PAPER: f32 = 3.0;
+pub const PER_PAPER: f32 = 3.0;
 /// What is added to which end of a grid it is when its name is held.
 const NAMES: usize = 2;
 

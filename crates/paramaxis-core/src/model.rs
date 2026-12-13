@@ -509,6 +509,23 @@ pub(crate) struct Opening {
 pub(crate) struct Level {
     pub name: String,
     pub elevation: f64,
+    /// Whether its name is at the left and at the right of what it is seen in.
+    #[serde(default = "Grid::usual", skip_serializing_if = "Grid::is_usual")]
+    pub bubbles: [bool; 2],
+    /// How far above it, in millimetres on paper, its name is at each side.
+    #[serde(default, skip_serializing_if = "Grid::is_straight")]
+    pub elbows: [f64; 2],
+}
+
+impl Level {
+    pub fn new(name: String, elevation: f64) -> Self {
+        Self {
+            name,
+            elevation,
+            bubbles: Grid::usual(),
+            elbows: [0.0; 2],
+        }
+    }
 }
 
 /// A point-placed instance of a loadable or in-place family.
