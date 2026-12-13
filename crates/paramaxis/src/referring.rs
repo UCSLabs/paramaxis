@@ -119,7 +119,7 @@ impl App {
                 let saved = self.doc.upright(side).saved;
                 let saved = saved.map(|from| (crate::walk::camera_at(scene, &from), scene));
                 if let Some((camera, scene)) = open.or(saved)
-                    && !crate::crop_3d::could_see(&camera, scene, &crop, id)
+                    && !crate::cropping::could_see(&camera, scene, &crop, id)
                 {
                     return false;
                 }

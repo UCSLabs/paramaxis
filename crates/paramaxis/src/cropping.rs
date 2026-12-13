@@ -1,17 +1,17 @@
-//! The frame that a 3D view is cut off at, and dragging its edges.
+//! The frame that a plan or a 3D view is cut off at, and dragging its edges.
 
 use glam::{Vec2, Vec3};
 use iced::widget::canvas::{Frame, Path, Stroke};
-use iced::{Point, Size, Theme, Vector};
-use paramaxis_core::{CropFrame, ElementId};
+use iced::{Color, Point, Size, Theme};
+use paramaxis_core::{CropFrame, ElementId, Point2};
 use paramaxis_view::{Camera, Scene};
 
 use crate::app::App;
 use crate::viewport::View;
 
-/// What to do with the crop of the 3D view.
+/// What to do with the crop of a view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Crop3d {
+pub enum Cropping {
     /// Turns it on or off, where it was before if it ever was.
     Toggle,
     /// Shows its edges, or leaves them out.
@@ -36,7 +36,7 @@ fn corners(scene: &Scene, of: Option<ElementId>) -> Option<Vec<Vec3>> {
     let only = of.map(|id| [id].into());
     let found = scene.extent(only.as_ref(), 0.0)?;
     let corner = |i: usize| std::array::from_fn(|a| [found.low, found.high][i >> a & 1][a]);
-    let place = |[x, y, z]: [f64; 3]| scene.locate(paramaxis_core::Point2::new(x, y), z);
+    let place = |[x, y, z]: [f64; 3]| scene.locate(Point2::new(x, y), z);
     Some((0..8).map(corner).map(place).collect())
 }
 
@@ -85,23 +85,23 @@ fn round(view: &View) -> CropFrame {
 }
 
 impl App {
-    pub fn set_crop_3d(&mut self, what: Crop3d) {
+    pub fn set_crop_3d(&mut self, what: Cropping) {
         self.notice = None;
         let mut upright = self.doc.upright(self.shown_3d());
         let name = match (what, &mut upright.crop) {
-            (Crop3d::Toggle, Some(crop)) => {
+            (Cropping::Toggle, Some(crop)) => {
                 crop.off = !crop.off;
                 match crop.off {
                     true => "Crop View Off",
                     false => "Crop View",
                 }
             }
-            (Crop3d::Edges, Some(crop)) => {
+            (Cropping::Edges, Some(crop)) => {
                 crop.unseen = !crop.unseen;
                 "Crop Region"
             }
-            (Crop3d::Edges, None) => return,
-            (Crop3d::Toggle | Crop3d::Round, crop) => {
+            (Cropping::Edges, None) => return,
+            (Cropping::Toggle | Cropping::Round, crop) => {
                 let unseen = crop.is_some_and(|c| c.unseen);
                 *crop = Some(CropFrame {
                     unseen,
@@ -115,6 +115,38 @@ impl App {
             upright.saved = Some(self.orientation());
         }
         self.change(name, |t| t.set_upright(upright));
+    }
+
+    pub fn set_crop_plan(&mut self, what: Cropping) {
+        let Some(view) = self.active_plan() else {
+            return;
+        };
+        self.notice = None;
+        let stored = self.doc.stored_crop(view);
+        let is_on = self.doc.crop(view).is_some();
+        match what {
+            Cropping::Toggle if stored.is_some() => {
+                let name = if is_on { "Crop View Off" } else { "Crop View" };
+                self.change(name, |t| t.set_crop_off(view, is_on));
+            }
+            Cropping::Toggle | Cropping::Round => {
+                if let Some(round) = self.plans.get(&view).map(|p| p.built()) {
+                    self.change("Crop View", |t| t.set_crop(view, Some(round)));
+                }
+            }
+            Cropping::Edges => {
+                let hidden = !self.doc.hides_crop(view);
+                self.change("Crop Region", |t| t.hide_crop(view, hidden));
+            }
+        }
+    }
+
+    /// Keeps the crop of a plan as it was dragged.
+    pub fn keep_crop_plan(&mut self, view: ElementId) {
+        let crop = self.plans.get(&view).and_then(|p| p.crop);
+        if crop.is_some() && crop != self.doc.crop(view) {
+            self.change("Crop Region", |t| t.set_crop(view, crop));
+        }
     }
 
     /// Keeps the frame as it was dragged.
@@ -141,8 +173,7 @@ fn on_screen(view: &View, crop: &CropFrame, size: Size) -> [f32; 4] {
 }
 
 /// Where each handle is, always in sight: left, right, bottom and top.
-fn handles(view: &View, crop: &CropFrame, size: Size) -> [Point; 4] {
-    let [left, top, right, bottom] = on_screen(view, crop, size);
+fn handles([left, top, right, bottom]: [f32; 4], size: Size) -> [Point; 4] {
     let inside = |v: f32, whole: f32| v.clamp(INSIDE, (whole - INSIDE).max(INSIDE));
     let x = |v| inside(v, size.width);
     let y = |v| inside(v, size.height);
@@ -158,10 +189,42 @@ fn handles(view: &View, crop: &CropFrame, size: Size) -> [Point; 4] {
 /// Which handle is at a place in a view.
 pub fn handle_at(view: &View, at: Point, size: Size) -> Option<usize> {
     let crop = view.crop.as_ref().filter(|c| !c.unseen)?;
-    let away = handles(view, crop, size).map(|p| p.distance(at));
+    nearest(on_screen(view, crop, size), at, size).map(|i| FIRST + i)
+}
+
+/// Which edge has its handle at a place: left, right, bottom or top.
+pub fn nearest(crop: [f32; 4], at: Point, size: Size) -> Option<usize> {
+    let away = handles(crop, size).map(|p| p.distance(at));
     let near = (0..4).filter(|i| away[*i] <= REACH);
-    let nearest = near.min_by(|a, b| away[*a].total_cmp(&away[*b]));
-    nearest.map(|i| FIRST + i)
+    near.min_by(|a, b| away[*a].total_cmp(&away[*b]))
+}
+
+/// The crop of a plan with one of its edges taken to a place.
+pub fn moved([mut low, mut high]: [Point2; 2], edge: usize, to: Point2) -> [Point2; 2] {
+    // The least that a plan can show.
+    const LEAST: f64 = 100.0;
+    match edge {
+        0 => low.x = to.x.min(high.x - LEAST),
+        1 => high.x = to.x.max(low.x + LEAST),
+        2 => low.y = to.y.min(high.y - LEAST),
+        _ => high.y = to.y.max(low.y + LEAST),
+    }
+    [low, high]
+}
+
+/// Draws a dot on each edge, the nearest to the pointer larger.
+pub fn draw_handles(
+    frame: &mut Frame,
+    crop: [f32; 4],
+    (color, rim): (Color, Color),
+    near: Option<usize>,
+) {
+    for (i, p) in handles(crop, frame.size()).into_iter().enumerate() {
+        let size = if near == Some(i) { 1.35 } else { 1.0 } * HANDLE;
+        let dot = Path::circle(p, size);
+        frame.fill(&dot, color);
+        frame.stroke(&dot, Stroke::default().with_color(rim).with_width(1.0));
+    }
 }
 
 /// The frame with one of its handles dragged to a place in the view.
@@ -209,11 +272,6 @@ pub fn draw(view: &View, crop: &CropFrame, frame: &mut Frame, theme: &Theme, nea
     let color = theme.palette().primary;
     let edges = Path::rectangle(Point::new(left, top), Size::new(right - left, bottom - top));
     frame.stroke(&edges, Stroke::default().with_color(color).with_width(1.0));
-    for (i, p) in handles(view, crop, size).into_iter().enumerate() {
-        let size = if near == Some(FIRST + i) { 1.35 } else { 1.0 } * HANDLE;
-        let dot = Path::circle(p + Vector::ZERO, size);
-        frame.fill(&dot, color);
-        let rim = Stroke::default().with_color(blank).with_width(1.0);
-        frame.stroke(&dot, rim);
-    }
+    let near = near.and_then(|side| side.checked_sub(FIRST));
+    draw_handles(frame, [left, top, right, bottom], (color, blank), near);
 }

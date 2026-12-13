@@ -671,7 +671,18 @@ impl Document {
 
     /// Opposite corners of the only part that a view shows, lowest first.
     pub fn crop(&self, view: ElementId) -> Option<[Point2; 2]> {
+        self.stored_crop(view)
+            .filter(|_| self.view(view).is_ok_and(|v| !v.crop_off))
+    }
+
+    /// The same whether or not it is on now.
+    pub fn stored_crop(&self, view: ElementId) -> Option<[Point2; 2]> {
         self.view(view).ok()?.crop
+    }
+
+    /// Whether a view leaves out the edges of its crop.
+    pub fn hides_crop(&self, view: ElementId) -> bool {
+        self.view(view).is_ok_and(|v| v.crop_unseen)
     }
 
     /// The views that enlarge parts of another, and which parts.
@@ -870,7 +881,17 @@ impl Transaction<'_> {
     pub fn set_crop(&mut self, view: ElementId, corners: Option<[Point2; 2]>) -> Result<()> {
         let crop = corners.map(ordered);
         crop.map_or(Ok(()), check_crop)?;
-        self.update_view(view, |v| v.crop = crop)
+        self.update_view(view, |v| (v.crop, v.crop_off) = (crop, false))
+    }
+
+    /// Has a view show everything for now, or no more than its crop again.
+    pub fn set_crop_off(&mut self, view: ElementId, off: bool) -> Result<()> {
+        self.update_view(view, |v| v.crop_off = off)
+    }
+
+    /// Leaves out the edges of a crop, or shows them.
+    pub fn hide_crop(&mut self, view: ElementId, hidden: bool) -> Result<()> {
+        self.update_view(view, |v| v.crop_unseen = hidden)
     }
 
     /// Adds a view of part of another, at the next larger scale.
@@ -890,6 +911,7 @@ impl Transaction<'_> {
         let view = View {
             name: Some(name.into()),
             crop: Some(crop),
+            crop_off: false,
             callout_of: Some(of),
             color_by: None,
             template: None,

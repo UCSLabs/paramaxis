@@ -23,6 +23,7 @@ use paramaxis_tools::{
     pick_all, slabs_on, tag_place, walls_on,
 };
 
+use crate::cropping;
 use crate::drawing::{
     Align, Drawing, Item, MEDIUM, Pen, TEXT, THICK, THIN, circle, has_room, is_round, on_paper, p,
 };
@@ -79,6 +80,10 @@ pub enum Message {
     /// Something was taken hold of, in a view, and is being dragged.
     Grabbed(ElementId, Pointer, Transform),
     Dropped(Pointer),
+    /// An edge of the crop is being dragged, in a view.
+    CropTo([Point2; 2], Transform),
+    /// It was let go.
+    Cropped,
 }
 
 /// What a pick does to the selection.
@@ -230,6 +235,8 @@ pub struct Plan {
     pub linework: Linework,
     /// Opposite corners of the only part to show.
     pub crop: Option<[Point2; 2]>,
+    /// Whether its edges are left out.
+    pub hides_crop: bool,
     /// Parts that other views show larger, and the names of those.
     callouts: Vec<(String, [Point2; 2])>,
     /// Colours of what is built, if the view shows them.
@@ -293,6 +300,7 @@ impl Plan {
             looks: HashMap::new(),
             linework: Linework::default(),
             crop: None,
+            hides_crop: false,
             callouts: vec![],
             shades: HashMap::new(),
             style: VisualStyle::default(),
@@ -528,6 +536,7 @@ impl Plan {
         let cut = doc.view_settings(self.id).ok().and_then(|s| s.cut_height);
         self.scale = self.scale_of(doc);
         self.crop = doc.crop(self.id);
+        self.hides_crop = doc.hides_crop(self.id);
         let settings = doc.view_settings(self.id).ok();
         let detail = settings
             .as_ref()
@@ -776,7 +785,7 @@ impl Plan {
     }
 
     /// Opposite corners of what is built here, with a little room round it.
-    fn built(&self) -> [Point2; 2] {
+    pub fn built(&self) -> [Point2; 2] {
         let walls = self.walls.iter().flat_map(|w| w.faces);
         let walls = walls.flat_map(|f| f.points());
         let slabs = self.slabs.iter().flat_map(|s| &s.loops).flatten().copied();
@@ -1597,12 +1606,28 @@ struct State {
     press: Option<Point>,
     /// Whether something is being dragged with it.
     dragging: bool,
+    /// The edge of the crop that is held.
+    edge: Option<usize>,
     modifiers: keyboard::Modifiers,
 }
 
 impl Canvas<'_> {
     fn transform(&self, size: Size) -> Transform {
         self.plan.transform(size)
+    }
+
+    /// Where the crop is on the screen: left, top, right and bottom.
+    fn crop_on_screen(&self, size: Size) -> Option<[f32; 4]> {
+        let [low, high] = self.plan.crop.filter(|_| !self.plan.hides_crop)?;
+        let view = self.transform(size);
+        let (a, b) = (view.to_screen(low, size), view.to_screen(high, size));
+        Some([a.x, b.y, b.x, a.y])
+    }
+
+    /// The edge of the crop whose handle is at a place. Tools come first.
+    fn edge_at(&self, at: Point, size: Size) -> Option<usize> {
+        let crop = self.crop_on_screen(size).filter(|_| self.tool.is_none())?;
+        cropping::nearest(crop, at, size)
     }
 
     /// What dragging from a point moves, rather than drawing a box.
@@ -1647,6 +1672,12 @@ impl canvas::Program<Message> for Canvas<'_> {
             }
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
                 let at = inside?;
+                if button == mouse::Button::Left
+                    && let Some(edge) = self.edge_at(at, size)
+                {
+                    state.edge = Some(edge);
+                    return Some(canvas::Action::capture());
+                }
                 if button == mouse::Button::Left && self.tool.is_none() {
                     // Whether this is a click or a box is not known until it ends.
                     state.press = Some(at);
@@ -1660,6 +1691,12 @@ impl canvas::Program<Message> for Canvas<'_> {
                 }
                 state.pan = Some(Drag::new(button, cursor.position()?));
                 Some(canvas::Action::capture())
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if state.edge.is_some() =>
+            {
+                state.edge = None;
+                publish(Message::Cropped).map(canvas::Action::and_capture)
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.dragging => {
                 state.dragging = false;
@@ -1695,6 +1732,13 @@ impl canvas::Program<Message> for Canvas<'_> {
                 publish(Message::Menu(under.first().copied(), at)).map(canvas::Action::and_capture)
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                if let Some(edge) = state.edge {
+                    let view = self.transform(size);
+                    let at = position - (bounds.position() - Point::ORIGIN);
+                    let to = view.to_model(at, size);
+                    let crop = cropping::moved(self.plan.crop?, edge, to);
+                    return publish(Message::CropTo(crop, view));
+                }
                 if let Some(drag) = &mut state.pan {
                     let moved = drag.moved(position)?;
                     let view = self.transform(size).panned(moved);
@@ -1846,16 +1890,23 @@ impl canvas::Program<Message> for Canvas<'_> {
                         let centre = view.to_model(region.center(), size);
                         draw(frame, Transform { centre, ..view });
                     });
-                    frame.stroke(
-                        &Path::rectangle(region.position(), region.size()),
-                        dashed(FAINT),
-                    );
+                    if !self.plan.hides_crop {
+                        frame.stroke(
+                            &Path::rectangle(region.position(), region.size()),
+                            dashed(FAINT),
+                        );
+                    }
                 }
             }
             draw_legend(frame, &self.plan.legend);
         });
 
         let mut overlay = Frame::new(renderer, size);
+        if let Some(crop) = self.crop_on_screen(size).filter(|_| self.tool.is_none()) {
+            let near = cursor.position_in(bounds);
+            let near = state.edge.or(near.and_then(|at| self.edge_at(at, size)));
+            cropping::draw_handles(&mut overlay, crop, (tone(ACCENT), tone(SHEET)), near);
+        }
         let strength = |id: &ElementId| {
             if self.selected.contains(id) {
                 Some(0.4)
@@ -2153,7 +2204,11 @@ impl canvas::Program<Message> for Canvas<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
+        let over = cursor.position_in(bounds);
+        let over = over.and_then(|at| self.edge_at(at, bounds.size()));
         match (&state.pan, self.tool) {
+            _ if state.edge.is_some() => mouse::Interaction::Grabbing,
+            _ if over.is_some() => mouse::Interaction::Grab,
             (Some(_), _) => mouse::Interaction::Grabbing,
             (None, Some(_)) if cursor.is_over(bounds) => mouse::Interaction::Crosshair,
             _ => mouse::Interaction::default(),

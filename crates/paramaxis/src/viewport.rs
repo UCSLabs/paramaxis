@@ -11,7 +11,7 @@ use paramaxis_view::{Camera, Frame, Lines, Projection, Renderer, Scene, Sunlight
 
 use crate::menu::Drag;
 use crate::plan::Choice;
-use crate::{crop_3d, section_box};
+use crate::{cropping, section_box};
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -104,8 +104,8 @@ impl View {
             Message::Pick { at, aspect, choice } => {
                 return Some((self.under(at, aspect), choice));
             }
-            Message::Stretch { side, at, aspect } if side >= crop_3d::FIRST => {
-                if let Some(changed) = crop_3d::changed(self, side, at, aspect) {
+            Message::Stretch { side, at, aspect } if side >= cropping::FIRST => {
+                if let Some(changed) = cropping::changed(self, side, at, aspect) {
                     self.crop = Some(changed);
                 }
             }
@@ -125,12 +125,12 @@ impl View {
 
     /// Which handle is at a place in it.
     pub fn handle_at(&self, at: Point, size: iced::Size) -> Option<usize> {
-        let crop = crop_3d::handle_at(self, at, size);
+        let crop = cropping::handle_at(self, at, size);
         crop.or_else(|| section_box::handle_at(self, at, size))
     }
 
     pub fn under(&self, at: Vec2, aspect: f32) -> Option<ElementId> {
-        if !crop_3d::keeps(self, at, aspect) {
+        if !cropping::keeps(self, at, aspect) {
             return None;
         }
         let ray = self.camera.ray(at, aspect);

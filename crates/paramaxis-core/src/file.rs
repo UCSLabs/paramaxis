@@ -49,9 +49,9 @@ use crate::{
 /// patterns of a project's own, 70 pens for 3D views, holes in
 /// regions and lines for each edge, 71 edges that one view draws in its own way,
 /// 72 phases of elevations, sections and 3D views, 73 curves in detail
-/// and model lines, 74 notes of several lines that can point to things, and 75
-/// crops of 3D views. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 75;
+/// and model lines, 74 notes of several lines that can point to things, 75
+/// crops of 3D views, and 76 crops of plans that are off or have no edges. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 76;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

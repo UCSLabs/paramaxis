@@ -243,7 +243,7 @@ impl<Message> canvas::Program<Message> for Overlay<'_> {
         let near = near.and_then(|p| view.handle_at(p, bounds.size()));
         let crop = |frame: &mut canvas::Frame| {
             if let Some(crop) = &view.crop {
-                crate::crop_3d::draw(view, crop, frame, theme, near);
+                crate::cropping::draw(view, crop, frame, theme, near);
             }
         };
         let Some(of) = &view.section_box else {

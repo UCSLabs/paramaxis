@@ -241,6 +241,12 @@ pub(crate) struct View {
     /// Opposite corners of the only part that it shows, lowest first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crop: Option<[Point2; 2]>,
+    /// Whether that is kept for later, and the view shows everything now.
+    #[serde(default, skip_serializing_if = "crate::upright::is_off")]
+    pub crop_off: bool,
+    /// Whether the edges of it are left out.
+    #[serde(default, skip_serializing_if = "crate::upright::is_off")]
+    pub crop_unseen: bool,
     /// The view that it enlarges part of, which shows where.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callout_of: Option<ElementId>,
@@ -262,6 +268,8 @@ impl View {
             phase: None,
             only: None,
             crop: None,
+            crop_off: false,
+            crop_unseen: false,
             callout_of: None,
             linework: vec![],
             settings: Default::default(),

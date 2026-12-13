@@ -348,11 +348,13 @@ fn everything() -> (Project, ElementId) {
             t.set_view_edges(EdgeView::Plan(plan), &model, wall, &[edge], own)?;
             let on = EdgeView::Upright(north);
             t.set_view_edges(on, &model, wall, &[edge], EdgeLine::Invisible)?;
-            t.create_callout(
+            let enlarged = t.create_callout(
                 plan,
                 "Enlarged",
                 [corner(900.0, 0.1 + 0.2), corner(0.0, 700.0)],
             )?;
+            t.set_crop_off(enlarged, true)?;
+            t.hide_crop(enlarged, true)?;
             let black = Color { r: 0, g: 0, b: 0 };
             let drawing = ImportedDrawing {
                 origin: corner(0.1 + 0.2, 5e6),
@@ -1321,12 +1323,23 @@ fn files_saved_by_format_74_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_75_still_open() {
+    let doc = Document::from_file(include_str!("data/format-75.paramaxis")).unwrap();
+    assert!(
+        doc.views()
+            .iter()
+            .all(|(v, _)| doc.crop(*v) == doc.stored_crop(*v))
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_75_still_open() {
-    assert_eq!(FORMAT_VERSION, 75);
-    let text = include_str!("data/format-75.paramaxis");
+fn files_saved_by_format_76_still_open() {
+    assert_eq!(FORMAT_VERSION, 76);
+    let text = include_str!("data/format-76.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

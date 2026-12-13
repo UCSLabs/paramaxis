@@ -72,7 +72,7 @@ pub struct Upright {
     pub linework: Vec<crate::ViewEdge>,
 }
 
-fn is_off(on: &bool) -> bool {
+pub(crate) fn is_off(on: &bool) -> bool {
     !on
 }
 

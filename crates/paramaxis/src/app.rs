@@ -34,7 +34,7 @@ use paramaxis_exchange::CadFormat;
 use crate::assistant::{self, Assistant};
 use crate::bench::Bench;
 use crate::browser::Node;
-use crate::crop_3d::Crop3d;
+use crate::cropping::Cropping;
 use crate::dock::{self, Dock, Panel};
 use crate::elevation::{self, Elevation, Source};
 use crate::family::{self, FamilyEditor};
@@ -126,7 +126,6 @@ pub enum Message {
     Detail(ElementId, Option<paramaxis_core::DetailLevel>),
     UprightDetail(Panel, paramaxis_core::DetailLevel),
     /// Starts drawing the only part of a plan to show.
-    CropView(ElementId),
     /// Brings the whole model into the 3D view.
     FitModel,
     CloseMenu,
@@ -325,7 +324,10 @@ pub enum Command {
     Style(paramaxis_core::VisualStyle),
     /// Cuts the 3D view down to a box, or stops.
     SectionBox(Boxed),
-    Crop3d(Crop3d),
+    /// The crop of the 3D view.
+    Crop3d(Cropping),
+    /// The crop of the plan in hand.
+    CropPlan(Cropping),
     /// Casts shadows in the view last worked in, or stops.
     Shadows,
     /// Draws where the sun goes in the 3D view, or stops.
@@ -406,7 +408,7 @@ impl Command {
             Self::Dimension => "Dimension".into(),
             Self::Tag => "Tag".into(),
             Self::TagAll => "Tag all".into(),
-            Self::Crop3d(_) => "Crop view".into(),
+            Self::Crop3d(_) | Self::CropPlan(_) => "Crop view".into(),
             Self::FindText => "Find/Replace".into(),
             Self::OpenSheet => "Open sheet".into(),
             Self::Note => "Text".into(),
@@ -1080,10 +1082,6 @@ impl App {
             }
             Message::Detail(view, detail) => self.set_detail(view, detail),
             Message::UprightDetail(panel, detail) => self.set_upright_detail(panel, detail),
-            Message::CropView(view) => {
-                self.active = Some(view);
-                self.run(Command::Draft(DraftKind::Crop));
-            }
             Message::FitModel => {
                 self.auto_fit = true;
                 self.fit_view();
@@ -2172,6 +2170,12 @@ impl App {
                     self.tool = None;
                 }
             }
+            plan::Message::CropTo(crop, view) => {
+                // Otherwise it would refit, and move under the pointer.
+                plan.crop = Some(crop);
+                plan.set_view(Some(view));
+            }
+            plan::Message::Cropped => self.keep_crop_plan(id),
             plan::Message::Menu(under, at) => {
                 self.open_menu(Panel::Plan(id), under, at);
             }
@@ -2889,6 +2893,7 @@ impl App {
                 }
             }
             Command::Lock(lock) => self.lock_view(lock),
+            Command::CropPlan(what) => self.set_crop_plan(what),
             Command::Crop3d(what) => {
                 self.show_3d(self.saved_view);
                 self.set_crop_3d(what);
@@ -3152,12 +3157,16 @@ impl App {
                 let isolate = Command::Temporary(Temporary::Isolate);
                 items.push(action("Isolate for now", isolate, any));
                 let reset = Command::Temporary(Temporary::Reset);
+                if let Panel::Plan(_) = menu.panel {
+                    let round = Command::CropPlan(Cropping::Round);
+                    items.push(action("Crop round everything", round, true));
+                }
                 if view_of(menu.panel).is_some() {
                     let round = Command::SectionBox(Boxed::Selection);
                     items.push(action("Section box round this", round, self.can_box()));
                     let all = Command::SectionBox(Boxed::All);
                     items.push(action("Section box round everything", all, true));
-                    let crop = Command::Crop3d(Crop3d::Round);
+                    let crop = Command::Crop3d(Cropping::Round);
                     items.push(action("Crop round everything", crop, true));
                     let size = Command::Review(review::Page::BoxSize);
                     items.push(action("Section box size…", size, true));
@@ -4072,7 +4081,7 @@ impl App {
             }
             M::Crop => self.run(Command::Draft(DraftKind::Crop)),
             M::Uncrop(view) => {
-                self.change("Crop View", |t| t.set_crop(view, None));
+                self.change("Crop View Off", |t| t.set_crop_off(view, true));
                 if let Some(plan) = self.plans.get_mut(&view) {
                     plan.set_view(None);
                 }
@@ -6144,7 +6153,6 @@ impl App {
         match panel {
             Panel::Plan(view) => {
                 let plan = self.plans.get(&view)?;
-                let properties = Message::Properties;
                 // One that follows a template is set there.
                 let template = self.doc.template_of(view);
                 let locked = |setting| self.doc.governs(template, setting);
@@ -6159,17 +6167,14 @@ impl App {
                     bar = bar.push(scales.text_size(11).padding([1, 6]));
                 }
                 let cropped = plan.crop.is_some();
-                let crop = match cropped {
-                    true => properties(properties::Message::Uncrop(view)),
-                    false => Message::CropView(view),
-                };
-                let what = if cropped {
-                    "Show all of it"
-                } else {
-                    "Crop view"
-                };
                 let named = |message| Message::InView(panel, message);
-                bar = bar.push(press(i::CROP, what, crop, cropped));
+                let crop = named(Command::CropPlan(Cropping::Toggle));
+                bar = bar.push(press(i::CROP, "Crop view", crop, cropped));
+                if cropped {
+                    let edges = named(Command::CropPlan(Cropping::Edges));
+                    let label = "Show crop edges";
+                    bar = bar.push(press(i::CROP_EDGES, label, edges, !plan.hides_crop));
+                }
                 let settings = self.doc.view_settings(view).ok()?;
                 if locked(Setting::Detail) {
                     let shown = self.doc.detail_level(&settings).name();
@@ -6233,11 +6238,11 @@ impl App {
                     let crop = upright.cropped_to();
                     // Each picture of a walkthrough is whole.
                     if upright.walk.is_none() {
-                        let toggle = run(Command::Crop3d(Crop3d::Toggle));
+                        let toggle = run(Command::Crop3d(Cropping::Toggle));
                         bar = bar.push(press(i::CROP, "Crop view", toggle, crop.is_some()));
                     }
                     if let Some(crop) = crop {
-                        let edges = run(Command::Crop3d(Crop3d::Edges));
+                        let edges = run(Command::Crop3d(Cropping::Edges));
                         let label = "Show crop edges";
                         bar = bar.push(press(i::CROP_EDGES, label, edges, !crop.unseen));
                     }
@@ -8014,6 +8019,35 @@ mod tests {
         ui.0.run(Command::Select);
         ui.choose("Show all of it");
         assert_eq!(ui.0.doc.crop(callout), None);
+        assert_eq!(ui.0.doc.stored_crop(callout), Some([low, high]));
+        ui.0.run(Command::CropPlan(Cropping::Toggle));
+        assert_eq!(ui.0.doc.crop(callout), Some([low, high]));
+
+        // Its right edge is dragged, the dot being in the middle of that. The
+        // plan is as wide as its tab, and the crop fits in it.
+        let plans = |ui: &Ui| ui.0.plans[&callout].crop.unwrap();
+        let rows = (400..560).step_by(16).map(|y| y as f32);
+        let columns = (340..1140).rev().step_by(10);
+        let spots = rows.flat_map(|y| columns.clone().map(move |x| (x as f32, y)));
+        let found = spots.into_iter().find(|(x, y)| {
+            ui.drag(
+                Point::new(*x, *y),
+                Point::new(*x - 40.0, *y),
+                keyboard::Modifiers::empty(),
+            );
+            ui.0.doc.crop(callout) != Some([low, high])
+        });
+        assert!(found.is_some(), "{}", ui.0.status());
+        let now = ui.0.doc.crop(callout).unwrap();
+        assert_eq!(now, plans(&ui));
+        ui.0.travel(history::Message::Undo(1));
+        assert_eq!(plans(&ui), [low, high]);
+
+        ui.0.run(Command::CropPlan(Cropping::Edges));
+        assert!(ui.0.doc.hides_crop(callout) && ui.0.plans[&callout].hides_crop);
+        ui.0.run(Command::CropPlan(Cropping::Round));
+        let [a, b] = ui.0.doc.crop(callout).unwrap();
+        assert!(a.x <= low.x + 1e3 && b.x >= high.x && b.y >= high.y);
         ui.0.change("Delete", |t| t.delete(plan));
         assert!(ui.0.doc.view_kind(callout).is_ok());
     }
@@ -11389,11 +11423,11 @@ mod tests {
 
     #[test]
     fn views_in_3d_are_cropped() {
-        use crate::crop_3d::{self, Crop3d};
+        use crate::cropping::{self, Cropping};
         use glam::Vec2;
         let mut ui = Ui::with(sample::floors(1).unwrap());
         let kept = |ui: &Ui| ui.0.doc.upright(None).crop.unwrap();
-        let toggle = Command::Crop3d(Crop3d::Toggle);
+        let toggle = Command::Crop3d(Cropping::Toggle);
         ui.0.run(toggle);
         let round = kept(&ui);
         assert_eq!(ui.0.view.crop, Some(round), "{}", ui.0.status());
@@ -11413,7 +11447,7 @@ mod tests {
         let aspect = 1.5;
         let drag = |ui: &mut Ui, side: usize, at: Vec2| {
             let stretch = viewport::Message::Stretch {
-                side: crop_3d::FIRST + side,
+                side: cropping::FIRST + side,
                 at,
                 aspect,
             };
@@ -11462,10 +11496,10 @@ mod tests {
         let size = Size::new(600.0, 400.0);
         let grab = |ui: &Ui| {
             let mut along = (0..400).map(|y| Point::new(10.0, y as f32));
-            along.any(|at| crop_3d::handle_at(&ui.0.view, at, size) == Some(crop_3d::FIRST))
+            along.any(|at| cropping::handle_at(&ui.0.view, at, size) == Some(cropping::FIRST))
         };
         assert!(grab(&ui));
-        ui.0.run(Command::Crop3d(Crop3d::Edges));
+        ui.0.run(Command::Crop3d(Cropping::Edges));
         assert!(kept(&ui).unseen && !grab(&ui));
 
         ui.0.run(toggle);
