@@ -465,7 +465,16 @@ fn everything() -> (Project, ElementId) {
             let parts = std::collections::BTreeSet::from_iter(t.create_parts(&[parted].into())?);
             t.divide_parts(&parts, line(42_000.0, -900.0, 42_000.0, 900.0))?;
             t.create_section(line(0.0, 500.0, 9000.0, 500.0), 5000.0)?;
-            t.create_reference_plane(None, line(0.0, 700.0, 900.0, 700.0))?;
+            let plane = t.create_reference_plane(None, line(0.0, 700.0, 900.0, 700.0))?;
+            let corners = || vec![Point2::new(0.0, 0.0), Point2::new(900.0, 400.0)];
+            for plane in [
+                WorkPlane::Level(l1),
+                WorkPlane::Datum(plane),
+                WorkPlane::Flat(1200.0),
+                WorkPlane::Upright(line(0.0, 0.0, 800.0, 600.0)),
+            ] {
+                t.create_model_line(plane, corners(), plane == WorkPlane::Level(l1))?;
+            }
 
             let bay = t.add_global_parameter("Bay", Value::Length(6000.0))?;
             let double = t.add_global_parameter("Two Bays", Value::Length(0.0))?;
@@ -921,12 +930,19 @@ fn files_saved_by_format_46_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_47_still_open() {
+    let doc = Document::from_file(include_str!("data/format-47.paramaxis")).unwrap();
+    assert_eq!(doc.model_lines().count(), 0);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_47_still_open() {
-    assert_eq!(FORMAT_VERSION, 47);
-    let text = include_str!("data/format-47.paramaxis");
+fn files_saved_by_format_48_still_open() {
+    assert_eq!(FORMAT_VERSION, 48);
+    let text = include_str!("data/format-48.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

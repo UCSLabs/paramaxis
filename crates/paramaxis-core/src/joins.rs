@@ -1461,6 +1461,17 @@ impl BuildingModel {
                         None => self.supports.remove(id),
                     };
                 }
+                let datum = |id: &ElementId| {
+                    use crate::model::Shape::{Grid, Plane};
+                    let found = doc.instance(*id);
+                    found.is_ok_and(|i| matches!(i.shape, Grid(_) | Plane(_)))
+                };
+                if ids.iter().any(datum) {
+                    let lines = doc.model_lines().map(|(id, _)| id);
+                    let on =
+                        |id: &ElementId| doc.datum_under(*id).is_some_and(|d| ids.contains(&d));
+                    all.extend(lines.filter(on));
+                }
                 if !self.supports.is_empty() {
                     loop {
                         let resting = self.supports.iter();
@@ -1488,11 +1499,12 @@ impl BuildingModel {
                 self.supports = doc.supported().collect();
                 let placed = doc.instances().filter(|(_, i)| {
                     use crate::model::Shape::{
-                        Component, Opening, Railing, Run, Site, Stair, Structural, Wall,
+                        Component, Line, Opening, Railing, Run, Site, Stair, Structural, Wall,
                     };
                     matches!(
                         i.shape,
                         Component(_)
+                            | Line(_)
                             | Opening(_)
                             | Railing(_)
                             | Stair(_)

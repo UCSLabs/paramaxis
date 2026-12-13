@@ -17,14 +17,15 @@ use paramaxis_core::{
     BuildingModel, BuiltIn, Category, ConnectionKind, Document, ElementId, Enclosure, FilterUse,
     Graphics, LocationLine, Moment, Parameter, ParameterGroup, ParameterId, Result, RunKind,
     StructuralType, TopConstraint, Transaction, Value, ViewFilter, ViewKind, VisualStyle, WallJoin,
+    WorkPlane,
 };
 use paramaxis_tools::{
     Clicked, ComponentSettings, ComponentTool, DimensionTool, DraftKind, DraftTool, Facing,
-    HoleSettings, HoleTool, JoinTool, LevelTool, LineKind, LineTool, ModifySettings, ModifyTool,
-    NoteTool, Op, OpeningSettings, OpeningTool, Outcome, Pointer, Prefer, RailingTool, RunSettings,
-    RunTool, SiteKind, SiteTool, Sketch, SketchSettings, SnapKind, SnapOverride, StairSettings,
-    StairTool, StructureKind, StructureSettings, StructureTool, WallSettings, WallTool,
-    elements_in, planes_facing,
+    HoleSettings, HoleTool, JoinTool, LevelTool, LineKind, LineShape, LineTool, ModelLineTool,
+    ModifySettings, ModifyTool, NoteTool, Op, OpeningSettings, OpeningTool, Outcome, Pointer,
+    Prefer, RailingTool, RunSettings, RunTool, SiteKind, SiteTool, Sketch, SketchSettings,
+    SnapKind, SnapOverride, StairSettings, StairTool, StructureKind, StructureSettings,
+    StructureTool, WallSettings, WallTool, elements_in, planes_facing,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -120,6 +121,7 @@ pub enum Message {
     Filter(menu::FilterMessage),
     /// Whether dimensions measure to the faces or the middles of walls.
     Prefer(Prefer),
+    LineShape(LineShape),
     TagLeader(bool),
     /// Joins the picked corner in another way.
     Join(WallJoin),
@@ -248,6 +250,12 @@ pub enum Command {
     Tag,
     /// Chooses how walls meet.
     WallJoins,
+    /// Draws lines on the work plane.
+    ModelLine,
+    /// Shows the work plane as a grid, or stops.
+    ShowPlane,
+    /// Opens or closes a view straight at the work plane.
+    Viewer,
     /// Tags every door and window on the plan in front.
     TagAll,
     Note,
@@ -349,6 +357,7 @@ impl Command {
             Self::Tag => "Tag".into(),
             Self::TagAll => "Tag all".into(),
             Self::Note => "Text".into(),
+            Self::ModelLine => "Model line".into(),
             Self::Draft(kind) => kind.name().into(),
             Self::Room => "Room".into(),
             Self::AllRooms => "All rooms".into(),
@@ -367,7 +376,7 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 60] = [
+const SHORTCUTS: [(&str, Command); 61] = [
     ("DT", Command::Services(RunKind::Duct)),
     ("PI", Command::Services(RunKind::Pipe)),
     ("CT", Command::Services(RunKind::CableTray)),
@@ -384,6 +393,7 @@ const SHORTCUTS: [(&str, Command); 60] = [
     ("GR", Command::Line(LineKind::Grid)),
     ("RP", Command::Line(LineKind::Plane)),
     ("LL", Command::Level),
+    ("LI", Command::ModelLine),
     ("RM", Command::Room),
     ("CM", Command::Component),
     ("DI", Command::Dimension),
@@ -472,6 +482,11 @@ pub struct App {
     pub tool: Option<Tool>,
     /// The tool is waiting for the user to select what it will act on.
     choosing: bool,
+    /// What lines are drawn on. Without one, plans draw on their own level.
+    pub work_plane: Option<WorkPlane>,
+    pub show_plane: bool,
+    /// Whether the next thing clicked gives the work plane.
+    pub picking_plane: bool,
     /// Where the pointer last was while a tool was active.
     pointer: Option<(ElementId, Pointer)>,
     /// Parameters shared by everything selected.
@@ -613,6 +628,9 @@ impl App {
             dock: Dock::new(plan, doc.schedules().first().copied()),
             tool: None,
             choosing: false,
+            work_plane: None,
+            show_plane: false,
+            picking_plane: false,
             pointer: None,
             common: vec![],
             modify_settings: HashMap::new(),
@@ -916,7 +934,16 @@ impl App {
                     tool.curved = on;
                 }
             }
+            Message::LineShape(shape) => {
+                if let Some(Tool::ModelLine(tool)) = &mut self.tool {
+                    tool.escape();
+                    tool.shape = shape;
+                }
+            }
             Message::Dashed(on) => {
+                if let Some(Tool::ModelLine(tool)) = &mut self.tool {
+                    tool.dashed = on;
+                }
                 if let Some(Tool::Draft(tool, _)) = &mut self.tool {
                     tool.dashed = on;
                 }
@@ -1151,7 +1178,7 @@ impl App {
 
     /// Keeps a drawing for each plan and elevation that has a tab, and no others.
     /// Schedules are only worked out while they can be seen.
-    fn sync_views(&mut self) {
+    pub fn sync_views(&mut self) {
         let dock = &self.dock;
         self.temporary.retain(|(panel, _)| dock.is_open(*panel));
         let open = self.dock.open_schedules();
@@ -1194,17 +1221,19 @@ impl App {
         }
         let open = self.dock.open_elevations();
         self.elevations.retain(|source, _| open.contains(source));
+        let surface = self.work_plane.and_then(|p| self.doc.surface(&p).ok());
         for source in open {
             if !self.elevations.contains_key(&source) {
                 self.hide_on(source);
             }
             let model = self.partial.get(&source).map_or(&self.model, |(m, _)| m);
             if !self.elevations.contains_key(&source)
-                && let Some(view) = Elevation::new(&self.doc, model, source)
+                && let Some(view) = Elevation::new(&self.doc, model, source, surface)
             {
                 self.elevations.insert(source, view);
             }
         }
+        self.sync_work_plane();
     }
 
     fn restore_schedules(&self) -> Task<Message> {
@@ -1711,19 +1740,39 @@ impl App {
                 self.change("Move Level", |t| t.move_level(level, to));
             }
             M::Drawing(at) => {
-                let side = self.elevations.get(&source).map(Elevation::side);
-                if let (Some(Tool::Draft(tool, _)), Some(side)) = (&mut self.tool, side) {
-                    tool.side_pointer(&self.doc, side, at);
+                let Some(elevation) = self.elevations.get(&source) else {
+                    return Task::none();
+                };
+                match (&mut self.tool, elevation.side()) {
+                    (Some(Tool::Draft(tool, _)), Some(side)) => {
+                        tool.side_pointer(&self.doc, side, at);
+                    }
+                    (Some(Tool::ModelLine(tool)), _) => {
+                        tool.side_pointer(&self.doc, elevation.plane(), at);
+                    }
+                    _ => {}
                 }
             }
             M::Drew(at, reach) => {
                 self.notice = None;
-                let Some(side) = self.elevations.get(&source).map(Elevation::side) else {
+                let Some(elevation) = self.elevations.get(&source) else {
                     return Task::none();
                 };
-                let made = match &mut self.tool {
-                    Some(Tool::Draft(tool, _)) => tool.side_click(&mut self.doc, side, at, reach),
-                    Some(Tool::Note(tool)) => tool.side_click(&mut self.doc, side, at),
+                let made = match (&mut self.tool, elevation.side()) {
+                    (Some(Tool::ModelLine(tool)), _) => {
+                        tool.side_click(&mut self.doc, elevation.plane(), at, reach)
+                    }
+                    (_, None) => {
+                        let why = "Only model lines can be drawn here, as this view is not kept.";
+                        self.notice = Some(why.into());
+                        Ok(None)
+                    }
+                    (Some(Tool::Draft(tool, _)), Some(side)) => {
+                        tool.side_click(&mut self.doc, side, at, reach)
+                    }
+                    (Some(Tool::Note(tool)), Some(side)) => {
+                        tool.side_click(&mut self.doc, side, at)
+                    }
                     _ => Ok(None),
                 };
                 self.marked(made);
@@ -2213,6 +2262,17 @@ impl App {
                 self.tool = Some(Tool::Dimension(DimensionTool::new(self.prefer)));
                 self.expect_plan();
             }
+            Command::ModelLine => {
+                self.run(Command::Select);
+                self.select(None);
+                self.tool = Some(Tool::ModelLine(ModelLineTool::new(self.work_plane)));
+                self.expect_view(true);
+            }
+            Command::ShowPlane => {
+                self.show_plane = !self.show_plane;
+                self.sync_work_plane();
+            }
+            Command::Viewer => self.toggle_viewer(),
             Command::WallJoins => {
                 self.run(Command::Select);
                 self.select(None);
@@ -2324,6 +2384,7 @@ impl App {
                         | Tool::Dimension(_)
                         | Tool::Tag(_)
                         | Tool::Join(_)
+                        | Tool::ModelLine(_)
                         | Tool::Note(_)
                         | Tool::Draft(..)
                         | Tool::Site(_)
@@ -2352,6 +2413,7 @@ impl App {
                 self.choosing = false;
                 self.texts.clear();
             }
+            Command::Cancel if self.picking_plane => self.picking_plane = false,
             Command::Cancel => {
                 let choosing = self.choosing;
                 match self.tool.as_mut().map(|tool| !choosing && tool.escape()) {
@@ -2928,6 +2990,13 @@ impl App {
             Category::Tags => self.run(Command::Tag),
             Category::TextNotes => self.run(Command::Note),
             Category::SpotElevations => self.run(Command::Draft(DraftKind::Spot)),
+            Category::Lines => {
+                let like = self.doc.model_line(id).cloned();
+                self.run(Command::ModelLine);
+                if let (Some(Tool::ModelLine(tool)), Ok(like)) = (&mut self.tool, like) {
+                    (tool.plane, tool.dashed) = (Some(like.plane), like.dashed);
+                }
+            }
             Category::DetailLines => self.run(Command::Draft(DraftKind::Line)),
             Category::FilledRegions => self.run(Command::Draft(DraftKind::Region)),
             Category::DetailItems => {
@@ -3049,7 +3118,7 @@ impl App {
     }
 
     /// Opens the plan of a level that shows a kind of element, unless one is open.
-    fn open_plan_for(&mut self, category: Category, level: ElementId) {
+    pub fn open_plan_for(&mut self, category: Category, level: ElementId) {
         let kind = match category {
             Category::Ceilings => ViewKind::CeilingPlan { level },
             _ => ViewKind::FloorPlan { level },
@@ -3245,6 +3314,12 @@ impl App {
             return Task::none();
         }
         self.notice = None;
+        if self.picking_plane {
+            if let Some(id) = picked {
+                self.take_plane_of(id);
+            }
+            return Task::none();
+        }
         self.choose(picked.into_iter().collect(), choice);
         match picked {
             Some(id) if choice != Choice::Remove => {
@@ -4178,6 +4253,10 @@ impl App {
         if let Some(notice) = &self.notice {
             return notice.clone();
         }
+        if self.picking_plane {
+            return "Click what to draw on: a level, grid, plane, wall, floor or model line."
+                .into();
+        }
         if self.choosing {
             return "Select what to change, then press Enter.".into();
         }
@@ -4269,6 +4348,17 @@ impl App {
                 ],
             )
         };
+        let work_plane = || {
+            P::new(
+                "Work Plane",
+                vec![open(i::WORK_PLANE, "Set…", review::Page::WorkPlane)],
+                vec![
+                    run(i::PLANE_GRID, "Show", Command::ShowPlane).active(self.show_plane),
+                    run(i::PLANE_VIEWER, "Viewer", Command::Viewer)
+                        .active(self.dock.is_visible(Panel::Elevation(Source::WorkPlane))),
+                ],
+            )
+        };
         let exchange =
             |art, label: &str, message| B::new(art, label, Some(Message::Exchange(message)));
         match tab {
@@ -4318,6 +4408,14 @@ impl App {
                     ],
                 ),
                 P::new(
+                    "Model",
+                    vec![
+                        run(i::MODEL_LINE, "Model line", Command::ModelLine)
+                            .active(matches!(self.tool, Some(Tool::ModelLine(_)))),
+                    ],
+                    vec![],
+                ),
+                P::new(
                     "Room & Area",
                     vec![
                         run(i::ROOM, "Room or area", Command::Room)
@@ -4329,6 +4427,7 @@ impl App {
                     ],
                 ),
                 datum(),
+                work_plane(),
             ],
             Tab::Structure => vec![
                 P::new(
@@ -4384,6 +4483,7 @@ impl App {
                     vec![],
                 ),
                 datum(),
+                work_plane(),
             ],
             Tab::Systems => vec![
                 P::new(
@@ -4867,6 +4967,7 @@ impl App {
             Tool::Dimension(_) => "Place Dimension".into(),
             Tool::Tag(_) => "Place Tag".into(),
             Tool::Join(_) => "Wall Joins".into(),
+            Tool::ModelLine(_) => "Place Model Lines".into(),
             Tool::Note(_) => "Place Text".into(),
             Tool::Draft(t, _) => t.kind.name().into(),
             Tool::Component(_) => "Place Component".into(),
@@ -5042,8 +5143,9 @@ impl App {
                     };
                     let seen = self.dock.open_elevations().into_iter();
                     let seen = seen.filter(|s| self.dock.is_visible(Panel::Elevation(*s)));
-                    let planes = seen.flat_map(|s| planes_facing(&self.doc, s.side()));
-                    let planes: BTreeSet<_> = planes.flatten().map(|(id, _)| id).collect();
+                    let planes = seen.flat_map(|s| s.side().map(|s| planes_facing(&self.doc, s)));
+                    let planes: BTreeSet<_> =
+                        planes.flatten().flatten().map(|(id, _)| id).collect();
                     let planes = planes.into_iter().map(|id| choice(Some(id)));
                     let all: Vec<_> = std::iter::once(choice(None)).chain(planes).collect();
                     let start =
@@ -5055,6 +5157,29 @@ impl App {
                 DraftKind::Line => Some(check("Dashed", draft.dashed, Message::Dashed).into()),
                 _ => None,
             },
+            Some(Tool::ModelLine(lines)) => {
+                let shape = |one: LineShape| {
+                    tool(
+                        one.name(),
+                        lines.shape == one,
+                        Some(Message::LineShape(one)),
+                    )
+                    .into()
+                };
+                let plane = match lines.plane {
+                    Some(plane) => self.doc.plane_name(&plane),
+                    None => "The level of each plan".into(),
+                };
+                let set = Message::Run(Command::Review(review::Page::WorkPlane));
+                let all = row![
+                    row(LineShape::ALL.map(shape)).spacing(2),
+                    check("Dashed", lines.dashed, Message::Dashed),
+                    text("Drawing on").size(12).style(text::secondary),
+                    text(plane).size(12).wrapping(text::Wrapping::None),
+                    crate::dialog::action("Change…", Some(set)),
+                ];
+                Some(all.spacing(14).align_y(Center).into())
+            }
             Some(Tool::Join(tool)) => tool.picked(&self.doc).map(|corner| {
                 let (join, _) = corner.join(&self.doc);
                 let alone = corner.ends.len() < 2;
@@ -5425,6 +5550,9 @@ impl App {
                             Some(elevation::Draws::Draft(tool))
                         }
                         Some(Tool::Note(tool)) => Some(elevation::Draws::Note(tool)),
+                        Some(Tool::ModelLine(tool)) => {
+                            Some(elevation::Draws::Line(&self.doc, tool))
+                        }
                         _ => None,
                     };
                     let picking = self.tool.is_none() || self.choosing;
@@ -6916,7 +7044,7 @@ mod tests {
         assert_eq!(ui.0.view.scene.centre(), ui.0.scene.centre());
         assert_eq!(format!("{:?}", ui.0.view.camera), format!("{camera:?}"));
         let again = Document::from_file(&ui.0.doc.to_file()).unwrap();
-        let side = Some(source.side());
+        let side = source.side();
         assert!(again.hidden_on(side).contains(&Category::Walls));
     }
 
@@ -6955,7 +7083,7 @@ mod tests {
             t.create_reference_plane(None, square)
         });
         let near = near - 500.0;
-        let facing = planes_facing(&ui.0.doc, source.side()).unwrap();
+        let facing = planes_facing(&ui.0.doc, source.side().unwrap()).unwrap();
         assert_eq!(facing.len(), 1, "only the one square to the view");
         let _ = ui.0.update(Message::StartAt(Some(facing[0].0)));
         ui.named(key::Named::Enter);
@@ -7468,12 +7596,13 @@ mod tests {
             P::Bearings,
             P::Worksets,
             P::Browsing,
+            P::WorkPlane,
         ];
         for page in pages {
             app.run(Command::Review(page));
             let mut s = Simulator::with_size(Settings::default(), size, app.view());
             let closes = match page {
-                P::Bearings | P::Worksets | P::Browsing => "Cancel",
+                P::Bearings | P::Worksets | P::Browsing | P::WorkPlane => "Cancel",
                 _ => "Done",
             };
             let found = s.find(closes).unwrap();
@@ -9205,5 +9334,106 @@ mod tests {
         ui.named(key::Named::Escape);
         ui.click(Point::new(PLAN.x + 70.0, PLAN.y));
         assert_eq!(ui.0.view.selected.first(), Some(&wall));
+    }
+
+    #[test]
+    fn lines_are_drawn_on_the_work_plane() {
+        use paramaxis_core::Line2;
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let lines = |ui: &Ui| -> Vec<_> { ui.0.doc.model_lines().map(|(id, _)| id).collect() };
+        // A plan draws on its own level.
+        let middle = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        ui.choose("Model line");
+        ui.click(middle);
+        ui.click(Point::new(middle.x + 60.0, middle.y));
+        ui.named(key::Named::Enter);
+        let first = lines(&ui)[0];
+        let level = ui.0.doc.model_line(first).unwrap().plane;
+        assert!(matches!(level, WorkPlane::Level(_)), "{}", ui.0.status());
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        // It can be picked, and drawn on from then on.
+        ui.click(Point::new(middle.x + 25.0, middle.y));
+        assert!(ui.0.view.selected.contains(&first));
+
+        // The face of a wall, looked at squarely.
+        ui.0.run(Command::Review(review::Page::WorkPlane));
+        ui.choose("Pick in a view…");
+        ui.click(a);
+        let Some(WorkPlane::Upright(face)) = ui.0.work_plane else {
+            panic!("{}", ui.0.status());
+        };
+        ui.0.run(Command::ShowPlane);
+        ui.0.run(Command::Viewer);
+        let source = Source::WorkPlane;
+        assert!(ui.0.elevations.contains_key(&source));
+        ui.type_keys("li");
+        ui.choose("Rectangle");
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Elevation(source, m)));
+        let across = |ui: &Ui, d: f64| ui.0.elevations[&source].plane().across(face.at(d));
+        for (along, z) in [(1000.0, 500.0), (2000.0, 1500.0)] {
+            let at = paramaxis_core::Point2::new(across(&ui, along), z);
+            send(&mut ui, elevation::Message::Drawing(at));
+            send(&mut ui, elevation::Message::Drew(at, 20.0));
+        }
+        let all = lines(&ui);
+        assert_eq!(all.len(), 2, "{}", ui.0.status());
+        let points = ui.0.doc.model_line_points(all[1]).unwrap();
+        assert!(points.iter().all(|(p, _)| face.left_of(*p).abs() < 1e-6));
+        assert!((points[2].1 - 1500.0).abs() < 1e-6);
+        // Nothing else can be left on a view that is not kept.
+        ui.0.run(Command::Note);
+        send(
+            &mut ui,
+            elevation::Message::Drew(paramaxis_core::Point2::new(0.0, 0.0), 20.0),
+        );
+        assert!(ui.0.status().starts_with("Only model lines"));
+        ui.0.run(Command::Select);
+
+        // A plane that goes takes the viewer with it, and what was on it.
+        let line = Line2::new(
+            paramaxis_core::Point2::new(0.0, 0.0),
+            paramaxis_core::Point2::new(0.0, 4000.0),
+        );
+        ui.0.change("Plane", |t| t.create_reference_plane(Some("P"), line));
+        let plane = ui.0.doc.reference_planes()[0].0;
+        ui.0.set_work_plane(Some(WorkPlane::Datum(plane)));
+        assert!(ui.0.elevations.contains_key(&source));
+        ui.0.change("Delete", |t| t.delete(plane));
+        assert_eq!(ui.0.work_plane, None);
+        assert!(!ui.0.dock.is_open(Panel::Elevation(source)));
+        ui.0.run(Command::Viewer);
+        assert!(ui.0.status().starts_with("Set a work plane"));
+    }
+
+    #[test]
+    fn lines_move_to_another_plane_from_the_dialog() {
+        use crate::work_plane::Message as M;
+        let mut ui = Ui::with(sample::floors(2).unwrap());
+        let levels = ui.0.doc.levels();
+        let at = paramaxis_core::Point2::new;
+        ui.0.change("Line", |t| {
+            let points = vec![at(0.0, 0.0), at(900.0, 0.0)];
+            t.create_model_line(WorkPlane::Level(levels[0]), points, false)
+        });
+        let line = ui.0.doc.model_lines().next().unwrap().0;
+        ui.0.select(Some(line));
+        let wanted = WorkPlane::Level(levels[1]);
+        ui.0.run(Command::Review(review::Page::WorkPlane));
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::WorkPlane(m)));
+        };
+        send(&mut ui, M::Choose(Some(wanted)));
+        ui.choose("Stop following it");
+        let height = ui.0.doc.elevation(levels[1]).unwrap();
+        ui.choose("Move selected lines onto it");
+        let flat = WorkPlane::Flat(height);
+        assert_eq!(ui.0.doc.model_line(line).unwrap().plane, flat);
+        assert_eq!(ui.0.work_plane, Some(flat));
+        assert_eq!(ui.0.review.page, None);
+        ui.0.run(Command::CreateSimilar);
+        assert!(matches!(&ui.0.tool, Some(Tool::ModelLine(t)) if t.plane == Some(flat)));
     }
 }

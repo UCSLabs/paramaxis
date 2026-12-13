@@ -42,6 +42,8 @@ pub enum Page {
     Bearings,
     /// How the browser is sorted.
     Browsing,
+    /// What lines are drawn on.
+    WorkPlane,
 }
 
 /// What the dialogs remember, whether or not one is open.
@@ -74,11 +76,13 @@ pub struct Review {
     /// The imported drawing whose layers are being chosen.
     pub drawing: Option<ElementId>,
     pub browsing: crate::browsing::Draft,
+    pub plane: crate::work_plane::Draft,
 }
 
 #[derive(Debug, Clone)]
 pub enum Message {
     Browsing(crate::browsing::Message),
+    WorkPlane(crate::work_plane::Message),
     Compare(usize, Category, bool),
     Look,
     Show(Vec<ElementId>),
@@ -1010,6 +1014,7 @@ impl Review {
             bearings: String::new(),
             drawing: None,
             browsing: Default::default(),
+            plane: Default::default(),
         }
     }
 
@@ -1032,10 +1037,12 @@ impl Review {
             Page::Bearings => self.bearings(),
             Page::Backups => self.backups(),
             Page::Browsing => crate::browsing::view(doc, &self.browsing).map(Message::Browsing),
+            Page::WorkPlane => crate::work_plane::view(doc, &self.plane).map(Message::WorkPlane),
         };
         // As large as what is in it needs.
         let (width, height) = match self.page? {
             Page::Bearings => (560.0, 230.0),
+            Page::WorkPlane => (560.0, 290.0),
             Page::Worksets if doc.sharing().is_none() => (560.0, 270.0),
             Page::Shown | Page::Backups => (560.0, 560.0),
             _ => (820.0, 620.0),
@@ -1054,6 +1061,7 @@ impl Review {
                     | Category::RoomSeparation
                     | Category::AreaBoundaries
                     | Category::PropertyLines
+                    | Category::Lines
             ) && (c.kind() == paramaxis_core::CategoryKind::Model || *c == Category::Links)
         };
         let side = |i: usize, label| {
@@ -1716,6 +1724,7 @@ impl Review {
                     | Category::RoomSeparation
                     | Category::AreaBoundaries
                     | Category::PropertyLines
+                    | Category::Lines
                     | Category::Shafts
                     | Category::WallOpenings
             );

@@ -525,6 +525,7 @@ impl Document {
                     ..prism(outline, low, low + mass.height, BLOCK)
                 }],
                 symbol: vec![],
+                strokes: vec![],
                 cloud: None,
             };
             return Some((shape, 0.0));
@@ -583,6 +584,7 @@ impl Document {
             position: terrain.outline[0],
             prisms,
             symbol,
+            strokes: vec![],
             cloud: None,
         };
         Some((shape, dug))

@@ -7,8 +7,9 @@ use iced::{Center, Element};
 use paramaxis_core::{Document, ElementId, Enclosure, Point2, Result};
 use paramaxis_tools::{
     Clicked, ComponentTool, DimensionTool, DraftTool, HoleTool, JoinTool, LevelTool, LineTool,
-    ModifySettings, ModifyTool, NoteTool, Op, OpeningTool, Outcome, PlanWall, Pointer, RailingTool,
-    RunTool, SiteTool, Sketch, SnapOverride, StairTool, StructureTool, WallTool,
+    ModelLineTool, ModifySettings, ModifyTool, NoteTool, Op, OpeningTool, Outcome, PlanWall,
+    Pointer, RailingTool, RunTool, SiteTool, Sketch, SnapOverride, StairTool, StructureTool,
+    WallTool,
 };
 
 use crate::tool_options::{self, Field, Texts};
@@ -42,6 +43,8 @@ pub enum Tool {
     Run(RunTool),
     /// Ground, property lines and ways to walk.
     Site(SiteTool),
+    /// Lines on the work plane.
+    ModelLine(ModelLineTool),
     /// How walls meet at a corner.
     Join(JoinTool),
     /// Places copies of a group, each with one click.
@@ -113,6 +116,7 @@ impl Tool {
             Self::Run(t) => t.prompt(),
             Self::Site(t) => t.prompt(),
             Self::Join(t) => t.prompt(),
+            Self::ModelLine(t) => t.prompt(),
         }
     }
 
@@ -150,6 +154,7 @@ impl Tool {
             Self::Run(t) => t.pointer(doc, level, walls, pointer),
             Self::Site(t) => t.pointer(doc, level, walls, pointer),
             Self::Join(t) => t.pointer(doc, walls, pointer),
+            Self::ModelLine(t) => t.pointer(doc, level, walls, pointer),
             // Handled by the app, which has the regions and what can be tagged.
             Self::Level(_) | Self::Room(_) | Self::Tag(_) | Self::Note(_) | Self::Group(_) => {}
         }
@@ -182,6 +187,7 @@ impl Tool {
             Self::Structure(t) => Done::Marked(t.click(doc, level, walls, pointer)),
             Self::Run(t) => Done::Marked(t.click(doc, level, walls, pointer)),
             Self::Site(t) => Done::Marked(t.click(doc, level, walls, pointer)),
+            Self::ModelLine(t) => Done::Marked(t.click(doc, level, walls, pointer)),
             Self::Join(t) => {
                 t.click(doc, walls, pointer);
                 Done::Marked(Ok(None))
@@ -234,6 +240,7 @@ impl Tool {
             Self::Stair(t) => Done::Marked(t.finish(doc)),
             Self::Railing(t) => Done::Marked(t.finish(doc)),
             Self::Site(t) => Done::Marked(t.finish(doc)),
+            Self::ModelLine(t) => Done::Marked(t.finish(doc)),
             Self::Note(t) => Done::Marked(t.enter(doc, view)),
             Self::Draft(t, _) => Done::Marked(t.finish(doc, view)),
         }
@@ -258,6 +265,7 @@ impl Tool {
             | Self::Stair(_)
             | Self::Site(_)
             | Self::Join(_)
+            | Self::ModelLine(_)
             | Self::Railing(_) => false,
             Self::Hole(t, level) => {
                 let used = t.type_char(c);
@@ -287,6 +295,7 @@ impl Tool {
             | Self::Stair(_)
             | Self::Site(_)
             | Self::Join(_)
+            | Self::ModelLine(_)
             | Self::Railing(_) => {}
             Self::Hole(t, level) => {
                 t.backspace();
@@ -318,6 +327,7 @@ impl Tool {
             Self::Run(t) => t.escape(),
             Self::Site(t) => t.escape(),
             Self::Join(t) => t.escape(),
+            Self::ModelLine(t) => t.escape(),
             Self::Tag(_) | Self::Component(_) | Self::Group(_) => false,
             Self::Hole(t, _) => t.escape(),
             Self::Room(_) => false,
@@ -339,6 +349,7 @@ impl Tool {
             Self::Structure(t) => drop(t.escape()),
             Self::Run(t) => drop(t.escape()),
             Self::Site(t) => drop(t.escape()),
+            Self::ModelLine(t) => drop(t.escape()),
             // It looks again whether the walls still meet there.
             Self::Join(_) => {}
             Self::Tag(_) | Self::Component(_) | Self::Group(_) => {}
@@ -361,6 +372,7 @@ impl Tool {
             Self::Structure(t) => t.override_snap(mode),
             Self::Run(t) => t.override_snap(mode),
             Self::Site(t) => t.override_snap(mode),
+            Self::ModelLine(t) => t.override_snap(mode),
             Self::Level(_)
             | Self::Room(_)
             | Self::Hole(..)

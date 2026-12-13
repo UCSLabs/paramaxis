@@ -234,6 +234,8 @@ built_ins! {
     PartMaterial, "Material", Text, Construction, Instance;
     PartThickness, "Part Thickness", Length, Dimensions, Instance;
     PartOf, "Part Of", Text, IdentityData, Instance;
+    WorkPlane, "Work Plane", Text, Constraints, Instance;
+    IsDashed, "Dashed", YesNo, Graphics, Instance;
     Thickness, "Thickness", Length, Construction, Type;
     Width, "Width", Length, Construction, Type;
     Height, "Height", Length, Construction, Type;

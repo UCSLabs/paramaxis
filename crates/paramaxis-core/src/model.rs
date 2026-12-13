@@ -167,6 +167,7 @@ pub(crate) enum Shape {
     Drafting(crate::drafting::Drafting),
     Plane(RefPlane),
     Part(crate::part::Part),
+    Line(crate::plane::ModelLine),
 }
 
 /// Distances between parallel things, in a string.

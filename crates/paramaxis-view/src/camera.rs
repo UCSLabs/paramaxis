@@ -19,12 +19,18 @@ pub struct Camera {
     pitch: f32,
 }
 
+/// What counts as close to a line, as part of half the height of a view.
+const CLOSE: f32 = 0.015;
+
 #[derive(Debug, Clone, Copy)]
 pub struct Ray {
     pub origin: Vec3,
     pub direction: Vec3,
     /// How far it goes.
     pub reach: f32,
+    /// How close it must pass to a line to pick it, and how much more for
+    /// every metre along.
+    pub slack: (f32, f32),
 }
 
 /// How a scene is seen.
@@ -84,6 +90,7 @@ impl FlatView {
             origin: self.centre + across + Vec3::Z * (at.y * self.half_height),
             direction: self.forward,
             reach: self.depth,
+            slack: (self.half_height * CLOSE, 0.0),
         }
     }
 }
@@ -158,6 +165,7 @@ impl Camera {
             origin: self.eye(),
             direction: direction.normalize(),
             reach: f32::INFINITY,
+            slack: (0.0, half * CLOSE),
         }
     }
 }

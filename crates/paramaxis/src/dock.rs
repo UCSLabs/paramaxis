@@ -47,6 +47,7 @@ impl Panel {
             Self::Elevation(Source::Facing(facing)) => {
                 return format!("Elevation: {}", facing.name());
             }
+            Self::Elevation(Source::WorkPlane) => "Work Plane Viewer",
             Self::Elevation(Source::Section(id)) => {
                 return format!("Section: {}", doc.name(id).unwrap_or_default());
             }

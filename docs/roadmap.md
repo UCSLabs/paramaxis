@@ -79,11 +79,16 @@ tested and committed before the next begins. Section numbers refer to the spec.
 68. The Project Browser filtered, grouped and sorted in named ways (12, 15.17)
 69. One layout for every dialog, sized to fit its contents and the window (15)
 70. Wall corners mitred, butted, squared off or left unjoined (9.14)
+71. Work planes to set, show and look straight at, and model lines drawn on them (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
 ## Known gaps in finished slices
 
+- Model lines are drawn as straight lines, rectangles or circles made of short lines, with no arcs,
+  offset or typed lengths, and are solid or dashed with no other styles. They have no phase and
+  cannot be drawn in the 3D view, which does not show the grid of the work plane either. There is
+  no model text.
 - Whole tabs of the ribbon can be put away, but not single panels, and buttons added to the top
   bar go in the order they were added. Only the large buttons that place things have a
   list of types under them. Tabs of palettes and views are cut off when there are too many for
@@ -127,9 +132,10 @@ Cloud features are excluded, as in the spec (21).
   Railings on their own are level. Curtain walls have an even grid of glass, with
   no way to move a line or swap a panel, and a door takes out every panel it meets.
 - Reference planes are upright only, and drawn in plans: there are no sloping or level ones,
-  and no picking of lines, offset or subcategory while drawing. They are not printed. There is
-  no work plane to set, show as a grid or look square on to; extruded roofs can start at a
-  plane or grid that faces the view, and everything else goes on a level.
+  and no picking of lines, offset or subcategory while drawing. They are not printed. Work planes are
+  level or upright too, never sloping, and one taken from a wall, floor or section stays where that
+  was. Only model lines use them: everything else goes on a level, except that extruded roofs can start
+  at a plane or grid that faces the view.
 - Parts of a family are drawn and dragged from above only: heights, blends and turned parts are
   typed. Turned parts have an upright axis, go all the way round and have no hollows. Strips are
   flat, with a rectangular section. Voids take out of the parts before them in the list, have to

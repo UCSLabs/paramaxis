@@ -35,6 +35,7 @@ mod option;
 mod parameter;
 mod part;
 mod phase;
+mod plane;
 mod regions;
 mod roof;
 mod schedule;
@@ -94,6 +95,7 @@ pub use parameter::{
 };
 pub use part::PartShape;
 pub use phase::{Moment, Phase, PhaseFilter, PhaseStatus};
+pub use plane::{ModelLine, Surface, WorkPlane};
 pub use regions::Enclosure;
 pub use roof::RoofFace;
 pub use schedule::{

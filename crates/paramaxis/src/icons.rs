@@ -102,6 +102,10 @@ icons! {
     RADIUS = "i M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z|a M12 12l6.400-6.400|d M12 12h.01";
     SPOT = "i M12 3v18M3 12h18|f M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10z|d M12 12h.01";
     MEASURE = "f M2 15L15 2l7 7L9 22z|i M6 11l2.500 2.500M9 8l3 3M12 5l2.500 2.500";
+    MODEL_LINE = "i M3 8l9-4 9 4-9 4z|a M4 19l7-5 9 4|d M4 19h.01M20 18h.01";
+    WORK_PLANE = "f M3 14l8-5 10 4-8 6z|a M12 13V3M9 6l3-3 3 3";
+    PLANE_GRID = "f M3 5h18v14H3z|a M9 5v14M15 5v14M3 12h18";
+    PLANE_VIEWER = "f M3 4h13v13H3z|i M7 4v13M3 10h13|a M14 20a5 5 0 1 1 5-5M18 18l4 4";
     DETAIL_LINE = "a M4 20L20 4|d M4 20h.01M20 4h.01";
     REGION = "i M4 4h16v16H4z|a M4 12l8-8M4 20L20 4M12 20l8-8";
     KEYNOTE = "f M3 4h12v8H3z|a M6 8h6|i M15 9l6 11";
@@ -220,6 +224,7 @@ pub fn of(category: Category) -> &'static str {
         C::Sections => SECTION,
         C::Dimensions => DIMENSION,
         C::SpotElevations => SPOT,
+        C::Lines => MODEL_LINE,
         C::DetailLines => DETAIL_LINE,
         C::DetailItems => DETAIL_ITEM,
         C::FilledRegions => REGION,

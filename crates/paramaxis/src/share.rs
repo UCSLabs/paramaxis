@@ -222,6 +222,7 @@ impl App {
                 drifts.iter().try_for_each(|d| t.accept_drift(d.monitor))
             }),
             Message::Browsing(message) => self.update_browsing(message),
+            Message::WorkPlane(message) => self.update_work_plane(message),
             Message::Choose(view) => self.review.shown = view,
             Message::ShowCategory(category, on) => {
                 let view = self.review.shown;
@@ -448,6 +449,7 @@ impl App {
             }
             Page::Frame => self.review.frame.analysis = None,
             Page::Links | Page::Shown | Page::DrawingLayers => {}
+            Page::WorkPlane => self.review.plane = crate::work_plane::Draft::new(self),
             Page::Browsing => {
                 self.review.browsing = crate::browsing::Draft::new(&self.doc, Shelf::Views);
             }

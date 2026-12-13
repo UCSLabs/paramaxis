@@ -1096,6 +1096,7 @@ impl Document {
             position,
             prisms,
             symbol,
+            strokes: vec![],
             cloud: None,
         })
     }

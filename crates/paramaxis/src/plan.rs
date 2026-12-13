@@ -15,7 +15,8 @@ use paramaxis_core::{
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, HoleTool, LineKind, LineTool, ModifyTool, OpeningTool, PlanLine,
     PlanOpening, PlanSlab, PlanWall, Pointer, Sketch, Snap, SnapKind, WallTool, can_tag,
-    ceilings_on, components_on, layers_on, lines_on, pick_all, slabs_on, tag_place, walls_on,
+    ceilings_on, components_on, layers_on, lines_on, model_lines_on, pick_all, slabs_on, tag_place,
+    walls_on,
 };
 
 use crate::drawing::{
@@ -211,6 +212,8 @@ pub struct Plan {
     pub temporary: BTreeSet<ElementId>,
     /// Show what is hidden too, so that it can be shown again.
     pub reveal: bool,
+    /// What lines are drawn on, if that is to be seen.
+    pub work: Option<crate::work_plane::Shown>,
     /// How many times smaller than life it is when printed.
     pub scale: u32,
     /// `None` until the user moves the view, which keeps everything in sight.
@@ -247,6 +250,7 @@ impl Plan {
             thin: HashMap::new(),
             temporary: BTreeSet::new(),
             reveal: false,
+            work: None,
             scale: 100,
             view: None,
             candidates: vec![],
@@ -460,6 +464,10 @@ impl Plan {
         self.slabs.extend(placed.unwrap_or_default());
         let scheme = self.kind.scheme();
         self.lines = lines_on(doc, level, scheme);
+        if scheme.is_none() {
+            let cut = cut.unwrap_or(CUT_HEIGHT);
+            self.lines.extend(model_lines_on(doc, model, level, cut));
+        }
         let rooms = model.rooms().values();
         let rooms = rooms.filter(|r| r.level == level && r.scheme == scheme);
         self.rooms = rooms.cloned().collect();
@@ -580,6 +588,28 @@ impl Plan {
         let clouds = self.clouds.iter().filter(|(_, c)| c.iter().any(near));
         found.extend(clouds.map(|(id, _)| *id));
         found
+    }
+
+    /// Opposite corners of what is built here, with a little room round it.
+    fn built(&self) -> [Point2; 2] {
+        let walls = self.walls.iter().flat_map(|w| w.faces);
+        let walls = walls.flat_map(|f| f.points());
+        let slabs = self.slabs.iter().flat_map(|s| &s.loops).flatten().copied();
+        let lines = self.lines.iter().flat_map(|l| [l.line.start, l.line.end]);
+        let all = walls.chain(slabs).chain(lines);
+        let corners = all.fold(None, |found: Option<[Point2; 2]>, p| {
+            let [a, b] = found.unwrap_or([p, p]);
+            Some([
+                Point2::new(a.x.min(p.x), a.y.min(p.y)),
+                Point2::new(b.x.max(p.x), b.y.max(p.y)),
+            ])
+        });
+        let [a, b] = corners.unwrap_or([Point2::new(0.0, 0.0), Point2::new(10_000.0, 10_000.0)]);
+        let room = 500.0;
+        [
+            Point2::new(a.x - room, a.y - room),
+            Point2::new(b.x + room, b.y + room),
+        ]
     }
 
     fn fitted(&self, size: Size) -> Transform {
@@ -714,6 +744,8 @@ impl Plan {
                 Category::AreaBoundaries => d.line(points, MEDIUM, ink),
                 Category::PropertyLines => d.dashed(points, THICK, ink),
                 Category::PathsOfTravel => d.dashed(points, MEDIUM, ink),
+                Category::Lines if mark.dashed => d.dashed(points, THIN, ink),
+                Category::Lines => d.line(points, THIN, ink),
                 Category::Grids => {
                     let bubble = p(end.x + x * 4.0, end.y + y * 4.0);
                     d.dashed(points, THIN, ink);
@@ -1377,6 +1409,10 @@ impl canvas::Program<Message> for Canvas<'_> {
                         Category::PathsOfTravel => TRAVEL,
                         _ => FAINT,
                     };
+                    if line.category == Category::Lines {
+                        draw_model_line(frame, line, view, plan.ink(line.id, INK));
+                        continue;
+                    }
                     let color = plan.ink(line.id, color);
                     draw_line(frame, line.category, &line.name, line.line, view, color);
                 }
@@ -1478,6 +1514,10 @@ impl canvas::Program<Message> for Canvas<'_> {
             draw_room(&mut overlay, room, view, ACCENT, false);
         }
         for line in lines {
+            if line.category == Category::Lines {
+                draw_model_line(&mut overlay, line, view, ACCENT);
+                continue;
+            }
             draw_line(
                 &mut overlay,
                 line.category,
@@ -1486,6 +1526,9 @@ impl canvas::Program<Message> for Canvas<'_> {
                 view,
                 ACCENT,
             );
+        }
+        if let Some(work) = &self.plan.work {
+            work.draw_in_plan(&mut overlay, self.plan.built(), view);
         }
         match self.tool {
             Some(Tool::Wall(tool)) => draw_wall_tool(&mut overlay, tool, view),
@@ -1525,6 +1568,15 @@ impl canvas::Program<Message> for Canvas<'_> {
                 if let Some(drawn) = tool.preview().filter(|_| tool.side().is_none()) {
                     let mark = Mark::Drawn(Category::DetailLines, drawn.clone());
                     mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
+                }
+                if let Some(snap) = tool.snap() {
+                    draw_snap(&mut overlay, snap, view);
+                }
+            }
+            Some(Tool::ModelLine(tool)) => {
+                for side in tool.preview(self.doc).windows(2) {
+                    let line = Line2::new(side[0].0, side[1].0);
+                    overlay.stroke(&path_of(line, view, size), stroke(ACCENT, 2.0));
                 }
                 if let Some(snap) = tool.snap() {
                     draw_snap(&mut overlay, snap, view);
@@ -1808,6 +1860,15 @@ fn draw_room(frame: &mut Frame, room: &RoomShape, view: Transform, color: Color,
 }
 
 /// A grid with its name in a bubble, or a section with arrows the way it looks.
+fn draw_model_line(frame: &mut Frame, line: &PlanLine, view: Transform, color: Color) {
+    let path = path_of(line.line, view, frame.size());
+    let pen = match line.dashed {
+        true => dashed(color),
+        false => stroke(color, 1.5),
+    };
+    frame.stroke(&path, pen);
+}
+
 fn draw_line(
     frame: &mut Frame,
     category: Category,

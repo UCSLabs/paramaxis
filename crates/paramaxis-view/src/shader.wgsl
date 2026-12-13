@@ -100,6 +100,12 @@ fn edge_vertex(in: Vertex) -> Fragment {
     return out;
 }
 
+// An edge of something selected that has no faces to show it by.
+@fragment
+fn selected_edge(in: Fragment) -> @location(0) vec4<f32> {
+    return vec4(0.16, 0.48, 0.98, 1.0);
+}
+
 @fragment
 fn edge(in: Fragment) -> @location(0) vec4<f32> {
     if is_flat() && is_dark() {

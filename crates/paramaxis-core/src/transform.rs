@@ -261,6 +261,7 @@ impl Transaction<'_> {
                 *line = transform.apply_line(*line);
                 check_points(&ends(*line))?;
             }
+            Shape::Line(line) => *line = self.transformed_line(line, transform)?,
             Shape::Part(_) => return Err(wrong_kind(id, "element that can move by itself")),
             Shape::Dimension(Dimension { at, .. })
             | Shape::Tag(Tag { at, .. })
@@ -303,8 +304,10 @@ impl Transaction<'_> {
         self.check_unpinned(ids)?;
         let mut records = vec![];
         for id in ids {
-            // What is set into a moving wall goes with it.
-            if !self.host_of(*id).is_ok_and(|host| ids.contains(&host)) {
+            // What is set into a moving wall goes with it, and lines with their plane.
+            let datum = self.datum_under(*id);
+            let carried = self.host_of(*id).ok().or(datum);
+            if !carried.is_some_and(|host| ids.contains(&host)) {
                 records.push((*id, self.transformed(*id, transform)?));
             }
         }
@@ -414,6 +417,7 @@ impl Transaction<'_> {
             }
             copies.insert(id, self.add(record));
         }
+        self.follow_planes(&copies)?;
         for (id, host, mut record) in hosted {
             fresh(&mut record);
             if let Record::Instance(i) = &mut record

@@ -292,3 +292,32 @@ fn slabs_have_holes_that_can_be_seen_through() {
     assert_eq!(pick(0.38, 0.0), Some(floor));
     assert_eq!(pick(0.0, -0.38), Some(floor));
 }
+
+#[test]
+fn lines_by_themselves_are_drawn_and_picked() {
+    let (mut doc, walls) = model();
+    let at = |x: f64, y: f64| Point2::new(500_000_000.0 + x, 180_000_000.0 + y);
+    let line = doc
+        .transact("Line", |t| {
+            t.create_model_line(
+                WorkPlane::Upright(Line2::new(at(0.0, 2000.0), at(6000.0, 2000.0))),
+                vec![Point2::new(0.0, 1000.0), Point2::new(6000.0, 1000.0)],
+                false,
+            )
+        })
+        .unwrap();
+    let scene = Scene::new(&BuildingModel::new(&doc));
+    assert_eq!(scene.len(), 3);
+    // North from in front of everything: the first wall hides the line.
+    let view = |y: f64| FlatView {
+        centre: scene.locate(at(3000.0, y), 1500.0),
+        forward: glam::Vec3::Y,
+        half_height: 3.0,
+        depth: 20.0,
+    };
+    let pick = |y: f64, up: f32| scene.pick(view(y).ray(Vec2::new(0.0, up), 1.0));
+    let there = -1.0 / 6.0;
+    assert_eq!(pick(-1000.0, there), Some(walls[0]));
+    assert_eq!(pick(1000.0, there), Some(line));
+    assert_eq!(pick(1000.0, there + 0.1), Some(walls[1]));
+}

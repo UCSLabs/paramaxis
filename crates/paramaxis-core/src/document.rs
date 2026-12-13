@@ -209,6 +209,7 @@ impl Document {
             (Category::PropertyLines, "Property Line"),
             (Category::PathsOfTravel, "Path of Travel"),
             (Category::Parts, "Part"),
+            (Category::Lines, "Model Line"),
         ] {
             if self.system_family(category).is_none() {
                 let family = self.seed(Record::Family(Family {
@@ -627,6 +628,9 @@ impl Document {
         }
         if let Ok(site) = self.site(id) {
             return site.points().to_vec();
+        }
+        if let Ok(points) = self.model_line_points(id) {
+            return points.into_iter().map(|(p, _)| p).collect();
         }
         if let Ok(import) = self.placed_drawing(id) {
             return import.extent();
@@ -1202,7 +1206,9 @@ impl Document {
             Shape::Stair(s) => Ok(self.level(s.level)?.elevation + s.base_offset),
             Shape::Railing(s) => Ok(self.level(s.level)?.elevation + s.offset),
             Shape::Room(room) => Ok(self.level(room.level)?.elevation + room.base_offset),
+            Shape::Line(line) if let crate::Surface::Flat(z) = self.surface(&line.plane)? => Ok(z),
             Shape::Grid(_)
+            | Shape::Line(_)
             | Shape::Section(_)
             | Shape::Separator(_)
             | Shape::Dimension(_)
@@ -1227,6 +1233,10 @@ impl Document {
             Shape::Room(r) => Some(r.level),
             Shape::Run(r) => Some(r.level),
             Shape::Site(s) => Some(s.level()),
+            Shape::Line(line) => match line.plane {
+                crate::WorkPlane::Level(level) => Some(level),
+                _ => None,
+            },
             Shape::Structural(s) => match s.host() {
                 Some(host) => self.base_level(host),
                 None => s.level(),
@@ -1512,6 +1522,7 @@ impl Document {
                 Mark,
                 Comments,
             ],
+            Category::Lines => &[WorkPlane, IsDashed, Length, Comments],
             Category::Dimensions
             | Category::SpotElevations
             | Category::DetailLines
@@ -1773,6 +1784,7 @@ impl Document {
                 Shape::Grid(_) | Shape::Plane(_) => Self::instance_built_ins(Category::Grids),
                 Shape::Section(_) => Self::instance_built_ins(Category::Sections),
                 Shape::Part(_) => Self::instance_built_ins(Category::Parts),
+                Shape::Line(_) => Self::instance_built_ins(Category::Lines),
                 Shape::Separator(_) => Self::instance_built_ins(Category::RoomSeparation),
                 Shape::Room(Room {
                     scheme: Some(_), ..
@@ -1816,7 +1828,7 @@ impl Document {
             Quantity | TotalLength | Weight | Slope | Velocity | WalkingTime => true,
             Excavation | GrossFloorArea => true,
             Length | Area | Volume | Perimeter | RiserCount | RiserHeight => true,
-            PartMaterial | PartThickness | PartOf => true,
+            PartMaterial | PartThickness | PartOf | WorkPlane => true,
             Level if self.import(target).is_ok() => true,
             // A wall type's width can be set only if it is clear which layer should change.
             Width | Thickness => {
@@ -1914,6 +1926,9 @@ impl Document {
             })),
             B::HeightOffset => Value::Length(self.slab(target)?.offset),
             B::PartMaterial => Value::Text(self.part_material(target)?),
+            B::WorkPlane => Value::Text(self.plane_name(&self.model_line(target)?.plane)),
+            B::IsDashed => Value::YesNo(self.model_line(target)?.dashed),
+            B::Length if let Ok(line) = self.model_line(target) => Value::Length(line.length()),
             B::PartOf => {
                 let host = self.host_of_part(target)?;
                 Value::Text(self.name(self.type_of(host)?)?.into())
@@ -2347,6 +2362,7 @@ impl Document {
                 | Shape::Drafting(_)
                 | Shape::Import(_) => true,
                 Shape::Part(part) => part.check().is_ok(),
+                Shape::Line(line) => line.check().is_ok() && self.surface(&line.plane).is_ok(),
                 Shape::Separator(separator) => separator.line.length() >= MIN_SIZE,
                 Shape::Grid(Grid { line, .. })
                 | Shape::Section(Section { line, .. })
@@ -2492,6 +2508,12 @@ impl Record {
                             false
                         }
                         Shape::Part(part) => ids.contains(&part.host),
+                        Shape::Line(line) => match &line.plane {
+                            crate::WorkPlane::Level(id) | crate::WorkPlane::Datum(id) => {
+                                ids.contains(id)
+                            }
+                            _ => false,
+                        },
                         Shape::Room(room) => ids.contains(&room.level),
                         Shape::Separator(separator) => ids.contains(&separator.level),
                         Shape::Wall(w) => ids.contains(&w.base_level),

@@ -9,11 +9,11 @@ use iced::widget::canvas::{self, Frame, Path};
 use iced::widget::{shader, stack};
 use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 use paramaxis_core::{
-    BuildingModel, Category, Document, Drawn, ElementId, Line2, Point2, Side, VisualStyle,
+    BuildingModel, Category, Document, Drawn, ElementId, Line2, Point2, Side, Surface, VisualStyle,
 };
 use paramaxis_tools::{
-    CutFace, DraftTool, Facing, LevelTool, NoteTool, Plane, cut_faces, depths, extent,
-    round_elevation,
+    CutFace, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, cut_faces, depths,
+    extent, round_elevation,
 };
 use paramaxis_view::{FlatView, Projection, Scene};
 
@@ -32,13 +32,17 @@ const DRAG_THRESHOLD: f32 = 4.0;
 pub enum Source {
     Facing(Facing),
     Section(ElementId),
+    /// Straight at the work plane, for as long as it is wanted.
+    WorkPlane,
 }
 
 impl Source {
-    pub fn side(self) -> Side {
+    /// What drawings on it belong to. Nothing can be left on the work plane's.
+    pub fn side(self) -> Option<Side> {
         match self {
-            Self::Facing(facing) => Side::Facing(facing),
-            Self::Section(id) => Side::Section(id),
+            Self::Facing(facing) => Some(Side::Facing(facing)),
+            Self::Section(id) => Some(Side::Section(id)),
+            Self::WorkPlane => None,
         }
     }
 
@@ -46,6 +50,7 @@ impl Source {
     fn key(self) -> u64 {
         match self {
             Self::Facing(facing) => 1 + facing as u64,
+            Self::WorkPlane => 8,
             Self::Section(id) => 16 + id.number(),
         }
     }
@@ -92,17 +97,27 @@ pub struct Elevation {
     marks: Vec<(ElementId, Mark)>,
     /// Places that drawing snaps to, across and up.
     corners: Vec<Point2>,
+    /// What the work plane's own view looks at.
+    pub surface: Option<Surface>,
+    /// What lines are drawn on, if that is to be seen.
+    pub work: Option<crate::work_plane::Shown>,
 }
 
 /// What drawing on it would do.
 pub enum Draws<'a> {
     Draft(&'a DraftTool),
     Note(&'a NoteTool),
+    Line(&'a Document, &'a ModelLineTool),
 }
 
 impl Elevation {
     /// `None` if the section it is for no longer exists.
-    pub fn new(doc: &Document, model: &BuildingModel, source: Source) -> Option<Self> {
+    pub fn new(
+        doc: &Document,
+        model: &BuildingModel,
+        source: Source,
+        surface: Option<Surface>,
+    ) -> Option<Self> {
         let mut elevation = Self {
             style: VisualStyle::default(),
             source,
@@ -117,13 +132,15 @@ impl Elevation {
             view: None,
             marks: vec![],
             corners: vec![],
+            surface,
+            work: None,
         };
         elevation.refresh(doc, model).then_some(elevation)
     }
 
     /// Follows the document. Returns false if there is nothing left to show.
     pub fn refresh(&mut self, doc: &Document, model: &BuildingModel) -> bool {
-        self.style = doc.upright(Some(self.side())).visual_style();
+        self.style = doc.upright(self.side()).visual_style();
         match self.source {
             Source::Facing(facing) => {
                 self.plane = Plane::facing(facing);
@@ -142,6 +159,23 @@ impl Elevation {
                     // What lies outside the line is not shown.
                     [(0.0, line.length()), heights]
                 });
+                self.faces = cut_faces(model, &self.plane);
+            }
+            Source::WorkPlane => {
+                let Some(Surface::Upright(line)) = self.surface else {
+                    return false;
+                };
+                let seen = Plane::section(line);
+                let range = depths(model, &seen);
+                let back = range.is_some_and(|(near, far)| far < 1.0 && near < -1.0);
+                // From the other side, if there is nothing on this one.
+                self.plane = match back {
+                    true => Plane::section(Line2::new(line.end, line.start)),
+                    false => seen,
+                };
+                let far = range.map_or(1000.0, |(near, far)| if back { -near } else { far });
+                self.range = (0.0, far.max(0.0) + 1000.0);
+                self.extent = extent(model, &self.plane);
                 self.faces = cut_faces(model, &self.plane);
             }
         }
@@ -165,7 +199,8 @@ impl Elevation {
         self.grids = doc.grids().into_iter().filter_map(end_on).collect();
         let planes = doc.reference_planes().into_iter();
         self.planes = planes.filter_map(end_on).collect();
-        let marks = doc.drawn_on(self.side()).into_iter();
+        let marks = self.side().map(|side| doc.drawn_on(side));
+        let marks = marks.into_iter().flatten();
         let marks = marks.map(|(id, category, drawn)| (id, Mark::Drawn(category, drawn)));
         self.marks = marks.collect();
         self.corners = self
@@ -191,11 +226,32 @@ impl Elevation {
         });
         let edges: Vec<_> = edges.collect();
         self.corners.extend(edges);
+        let lines = doc.model_lines().map(|(id, _)| id);
+        let lines = lines.filter_map(|id| doc.model_line_points(id).ok());
+        let ends = lines
+            .flatten()
+            .map(|(p, z)| Point2::new(self.plane.across(p), z));
+        let ends: Vec<_> = ends.collect();
+        self.corners.extend(ends);
         true
     }
 
-    pub fn side(&self) -> Side {
+    pub fn side(&self) -> Option<Side> {
         self.source.side()
+    }
+
+    pub fn plane(&self) -> &Plane {
+        &self.plane
+    }
+
+    /// Opposite corners of what there is to see, with a little room round it.
+    fn built(&self) -> [Point2; 2] {
+        let [(left, right), (low, high)] = self.extent.unwrap_or([(0.0, 10_000.0), (0.0, 3000.0)]);
+        let room = 500.0;
+        [
+            Point2::new(left - room, low - room),
+            Point2::new(right + room, high + room),
+        ]
     }
 
     /// The nearest corner to a place, or else the level or grid it is on.
@@ -540,15 +596,28 @@ impl canvas::Program<Message> for Overlay<'_> {
             let color = if chosen { ACCENT } else { INK };
             mark.draw(&mut frame, view, 100, color);
         }
-        let side = Some(self.elevation.side());
+        if let Some(work) = &self.elevation.work {
+            let within = self.elevation.built();
+            work.draw_in_upright(&mut frame, &self.elevation.plane, within, view);
+        }
+        let side = self.elevation.side();
         match &self.draws {
-            Some(Draws::Draft(tool)) if tool.side().is_none() || tool.side() == side => {
+            Some(Draws::Line(doc, tool)) => {
+                for side in tool.preview(doc).windows(2) {
+                    let [a, b] =
+                        [side[0], side[1]].map(|(p, z)| screen(self.elevation.plane.across(p), z));
+                    frame.stroke(&Path::line(a, b), stroke(ACCENT, 2.0));
+                }
+            }
+            Some(Draws::Draft(tool))
+                if side.is_some() && (tool.side().is_none() || tool.side() == side) =>
+            {
                 if let Some(drawn) = tool.preview() {
                     let mark = Mark::Drawn(Category::DetailLines, drawn.clone());
                     mark.draw(&mut frame, view, 100, ACCENT);
                 }
             }
-            Some(Draws::Note(tool)) if tool.side() == side => {
+            Some(Draws::Note(tool)) if side.is_some() && tool.side() == side => {
                 if let Some((at, text)) = tool.writing() {
                     let label = Some((at, format!("{text}|")));
                     let mark = Mark::Drawn(

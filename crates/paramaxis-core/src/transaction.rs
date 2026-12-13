@@ -1427,6 +1427,7 @@ impl<'a> Transaction<'a> {
                 check_size(v, "run width")?;
                 self.update_stair(target, |s| s.width = v)
             }
+            (B::IsDashed, Value::YesNo(on)) => self.set_line_dashed(target, on),
             (B::HasRailings, Value::YesNo(on)) => self.update_stair(target, |s| s.railings = on),
             (B::HasWinders, Value::YesNo(on)) => self.update_stair(target, |s| s.winders = on),
             (B::RailHeight, Value::Length(v)) => {

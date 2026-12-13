@@ -60,6 +60,7 @@ pub struct Renderer {
     faces: wgpu::RenderPipeline,
     selected_faces: wgpu::RenderPipeline,
     edges: wgpu::RenderPipeline,
+    selected_edges: wgpu::RenderPipeline,
     dots: wgpu::RenderPipeline,
     copy: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
@@ -113,8 +114,10 @@ const IDLE: u32 = 8;
 /// Selected triangles of one chunk.
 struct Highlight {
     chunk: u64,
-    triangles: wgpu::Buffer,
-    count: u32,
+    /// Indices of the corners, and how many there are.
+    triangles: (wgpu::Buffer, usize),
+    /// The same for things that are only lines.
+    lines: (wgpu::Buffer, usize),
 }
 
 struct Target {
@@ -204,6 +207,12 @@ impl Renderer {
             &mesh_layout,
         );
         let edges = pipeline("edge_vertex", "edge", Topology::LineList, &mesh_layout);
+        let selected_edges = pipeline(
+            "edge_vertex",
+            "selected_edge",
+            Topology::LineList,
+            &mesh_layout,
+        );
         let dots = pipeline(
             "dot_vertex",
             "dot_face",
@@ -217,6 +226,7 @@ impl Renderer {
             faces,
             selected_faces,
             edges,
+            selected_edges,
             dots,
             copy,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
@@ -362,17 +372,21 @@ impl Renderer {
         }
         for (key, mesh) in &self.meshes {
             let triangles = mesh.chunk.triangles_of(&self.selected);
-            if triangles.is_empty() {
+            let lines = mesh.chunk.lines_of(&self.selected);
+            if triangles.is_empty() && lines.is_empty() {
                 continue;
             }
+            let indices = |contents: &[u32]| {
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("highlight"),
+                    contents: bytemuck::cast_slice(contents),
+                    usage: wgpu::BufferUsages::INDEX,
+                })
+            };
             self.highlights.push(Highlight {
                 chunk: *key,
-                count: triangles.len() as u32,
-                triangles: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("highlight"),
-                    contents: bytemuck::cast_slice(&triangles),
-                    usage: wgpu::BufferUsages::INDEX,
-                }),
+                triangles: (indices(&triangles), triangles.len()),
+                lines: (indices(&lines), lines.len()),
             });
         }
     }
@@ -419,11 +433,18 @@ impl Renderer {
             pass.set_pipeline(&self.selected_faces);
             for highlight in &self.highlights {
                 let mesh = &self.meshes[&highlight.chunk];
-                mesh.draw(&mut pass, &highlight.triangles, highlight.count as usize);
+                let (indices, count) = &highlight.triangles;
+                mesh.draw(&mut pass, indices, *count);
             }
             pass.set_pipeline(&self.edges);
             for mesh in self.meshes.values() {
                 mesh.draw(&mut pass, &mesh.lines, mesh.chunk.lines.len());
+            }
+            pass.set_pipeline(&self.selected_edges);
+            for highlight in &self.highlights {
+                let mesh = &self.meshes[&highlight.chunk];
+                let (indices, count) = &highlight.lines;
+                mesh.draw(&mut pass, indices, *count);
             }
             pass.set_pipeline(&self.dots);
             for cloud in self.clouds.iter().filter(|c| c.idle == 0) {

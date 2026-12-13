@@ -36,8 +36,8 @@ use crate::{
 /// 38 title blocks of one's own, 39 blends, turned parts, strips and voids, 40
 /// detail items and insulation, 41 the settings of an energy model, 42 point clouds, 43
 /// reference planes, 44 parts, 45 detail levels, visual styles and elements hidden on upright
-/// views, 46 ways to sort the browser, and 47 how walls join. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 47;
+/// views, 46 ways to sort the browser, 47 how walls join, and 48 lines on work planes. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 48;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -209,6 +209,7 @@ impl Document {
             Category::PropertyLines,
             Category::PathsOfTravel,
             Category::Parts,
+            Category::Lines,
             Category::Mass,
             Category::Links,
             Category::PointClouds,
@@ -341,6 +342,11 @@ impl Document {
                             unique("grid".into(), name)?;
                             check_straight(*line)?;
                             self.category(i.type_id)? == Category::Grids
+                        }
+                        Shape::Line(line) => {
+                            line.check()?;
+                            self.surface(&line.plane)?;
+                            self.category(i.type_id)? == Category::Lines
                         }
                         Shape::Part(part) => {
                             part.check()?;

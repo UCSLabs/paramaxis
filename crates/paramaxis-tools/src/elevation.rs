@@ -61,6 +61,13 @@ impl Plane {
         point(self.origin + self.right() * across + self.forward * beyond)
     }
 
+    /// How far along a line in plan the place is that shows `across` this view,
+    /// or `None` if the line is seen end on.
+    pub fn meets(&self, line: Line2, across: f64) -> Option<f64> {
+        let along = direction(line).dot(self.right());
+        (along.abs() > 1e-4).then(|| (across - self.across(line.start)) / along)
+    }
+
     /// Where the plane crosses an outline in plan, as pairs of entry and exit.
     fn crossings(&self, outlines: &[&[Point2]]) -> Vec<(f64, f64)> {
         let mut at: Vec<f64> = vec![];
@@ -208,7 +215,9 @@ pub fn extent(model: &BuildingModel, plane: &Plane) -> Option<[(f64, f64); 2]> {
         let points = p.outline.iter().chain(p.top_outline());
         points.copied().zip(heights)
     });
-    let built = walls.chain(slabs).chain(components);
+    let strokes = model.components().values().flat_map(|c| &c.strokes);
+    let strokes = strokes.flatten().copied();
+    let built = walls.chain(slabs).chain(components).chain(strokes);
     built.fold(None, |extent, (p, z)| {
         let x = plane.across(p);
         Some(match extent {
@@ -224,7 +233,10 @@ pub fn depths(model: &BuildingModel, plane: &Plane) -> Option<(f64, f64)> {
     let slabs = model.slabs().values().flat_map(|s| &s.loops);
     let components = model.components().values().flat_map(|c| &c.prisms);
     let components = components.flat_map(|p| p.outline.iter().chain(p.top_outline()).copied());
+    let strokes = model.components().values().flat_map(|c| &c.strokes);
+    let strokes = strokes.flatten().map(|(p, _)| *p);
     let points = walls.chain(slabs.flatten().copied()).chain(components);
+    let points = points.chain(strokes);
     points.map(|p| plane.beyond(p)).fold(None, |range, d| {
         let (a, b) = range.unwrap_or((d, d));
         Some((a.min(d), b.max(d)))

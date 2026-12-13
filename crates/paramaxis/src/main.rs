@@ -38,6 +38,7 @@ mod tool_options;
 mod viewing;
 mod viewport;
 mod visibility;
+mod work_plane;
 
 use app::App;
 

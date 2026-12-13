@@ -84,6 +84,8 @@ struct Element {
     id: ElementId,
     /// The element's share of `triangles`.
     triangles: Range<usize>,
+    /// Its share of `lines`, if it is nothing else.
+    lines: Range<usize>,
     low: Vec3,
     high: Vec3,
 }
@@ -107,6 +109,22 @@ fn without(low: f64, high: f64, beyond: &[(f64, f64)]) -> Vec<(f64, f64)> {
     gaps
 }
 
+/// How far along a ray it passes a line between two points, if close enough.
+fn passes(ray: Ray, a: Vec3, b: Vec3) -> Option<f32> {
+    let (line, between) = (b - a, a - ray.origin);
+    let slant = line.dot(ray.direction);
+    let spread = line.length_squared() - slant * slant;
+    // Where they run the same way, any place on the line will do.
+    let on = match spread > 1e-9 {
+        true => (slant * between.dot(ray.direction) - line.dot(between)) / spread,
+        false => 0.0,
+    };
+    let at = a + line * on.clamp(0.0, 1.0);
+    let t = (at - ray.origin).dot(ray.direction);
+    let gap = at.distance(ray.origin + ray.direction * t);
+    (t >= 0.0 && gap <= ray.slack.0 + ray.slack.1 * t).then_some(t)
+}
+
 fn chunk_of(wall: ElementId) -> u64 {
     wall.number() >> CHUNK_BITS
 }
@@ -126,11 +144,13 @@ impl Scene {
         let (mut low, mut high) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
         let components = model.components().values().flat_map(|c| {
             let prisms = c.prisms.iter();
-            prisms.flat_map(|p| {
+            let ends = c.strokes.iter().flatten().map(|(p, z)| (*p, *z, *z));
+            let built = prisms.flat_map(|p| {
                 let (low, high) = p.extent();
                 let points = p.outline.iter().chain(p.top_outline());
                 points.map(move |q| (*q, low, high))
-            })
+            });
+            built.chain(ends)
         });
         let clouds = model.components().values();
         let clouds = clouds.filter_map(|c| c.cloud.as_ref()).flat_map(|c| {
@@ -277,11 +297,12 @@ impl Scene {
     // ponytail: linear scan; add a BVH if picking or hover gets slow on large models.
     pub fn pick(&self, ray: Ray) -> Option<ElementId> {
         self.elements()
-            .filter(|(_, e)| enters_box(ray, e.low, e.high))
+            .filter(|(_, e)| !e.lines.is_empty() || enters_box(ray, e.low, e.high))
             .filter_map(|(chunk, e)| {
                 let (corners, _) = chunk.triangles[e.triangles.clone()].as_chunks::<3>();
                 let point = |i: u32| Vec3::from_array(chunk.vertices[i as usize].position);
                 let hits = corners.iter().filter_map(|t| hit(ray, t.map(point)));
+                let hits = hits.chain(chunk.near(ray, e));
                 let nearest = hits.min_by(f32::total_cmp)?;
                 (nearest <= ray.reach).then_some((nearest, e.id))
             })
@@ -298,6 +319,25 @@ impl Chunk {
             .flat_map(|e| &self.triangles[e.triangles.clone()])
             .copied()
             .collect()
+    }
+
+    /// The same for those that are only lines.
+    pub fn lines_of(&self, ids: &BTreeSet<ElementId>) -> Vec<u32> {
+        let chosen = self.elements.iter().filter(|e| ids.contains(&e.id));
+        chosen
+            .flat_map(|e| &self.lines[e.lines.clone()])
+            .copied()
+            .collect()
+    }
+
+    /// How far along a ray its nearest pass to an element's lines is, if close.
+    fn near(&self, ray: Ray, e: &Element) -> Option<f32> {
+        let (lines, _) = self.lines[e.lines.clone()].as_chunks::<2>();
+        let at = |i: u32| Vec3::from_array(self.vertices[i as usize].position);
+        let passes = lines
+            .iter()
+            .filter_map(|[a, b]| passes(ray, at(*a), at(*b)));
+        passes.min_by(f32::total_cmp)
     }
 
     fn vertex(&mut self, position: Vec3, normal: Vec3, material: Material) -> u32 {
@@ -347,6 +387,7 @@ impl Chunk {
         self.elements.push(Element {
             id,
             triangles: first..self.triangles.len(),
+            lines: 0..0,
             low: points().fold(Vec3::INFINITY, Vec3::min),
             high: points().fold(Vec3::NEG_INFINITY, Vec3::max),
         });
@@ -532,6 +573,7 @@ impl Chunk {
             self.elements.push(Element {
                 id: shape.id,
                 triangles: here..here,
+                lines: 0..0,
                 low: corners().fold(Vec3::INFINITY, Vec3::min),
                 high: corners().fold(Vec3::NEG_INFINITY, Vec3::max),
             });
@@ -590,7 +632,17 @@ impl Chunk {
                 }
             }
         }
+        let line = self.lines.len();
+        for stroke in &shape.strokes {
+            let [a, b] = stroke.map(|(p, z)| self.point(p, z));
+            self.line(a, b);
+        }
         self.finish(shape.id, first, vertex);
+        if shape.prisms.is_empty()
+            && let Some(element) = self.elements.last_mut()
+        {
+            element.lines = line..self.lines.len();
+        }
     }
 
     fn add_roof(&mut self, shape: &SlabShape) {

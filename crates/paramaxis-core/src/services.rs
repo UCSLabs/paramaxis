@@ -629,6 +629,7 @@ impl Document {
             } else {
                 vec![line]
             },
+            strokes: vec![],
             cloud: None,
         })
     }

@@ -259,6 +259,7 @@ pub struct PlanLine {
     pub category: Category,
     pub name: String,
     pub line: Line2,
+    pub dashed: bool,
 }
 
 /// Every grid, reference plane and section, which show in all plans, and the lines on this level
@@ -269,6 +270,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         category,
         name: doc.name(id).unwrap_or_default().into(),
         line,
+        dashed: true,
     };
     let grids = doc.grids().into_iter();
     let grids = grids.map(|(id, line)| plan_line(id, Category::Grids, line));
@@ -287,6 +289,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         },
         name: String::new(),
         line,
+        dashed: scheme.is_none(),
     });
     // Those on the land mean nothing among the areas of a scheme.
     let site = doc.site_lines(level).into_iter();
@@ -296,6 +299,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         category,
         name: String::new(),
         line,
+        dashed: true,
     });
     grids
         .chain(planes)
@@ -305,6 +309,41 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         .collect()
 }
 
+/// The model lines that a plan cut at a height shows, side by side. Those
+/// that are upright in space can be no more than a point.
+pub fn model_lines_on(
+    doc: &Document,
+    model: &BuildingModel,
+    level: ElementId,
+    cut_height: f64,
+) -> Vec<PlanLine> {
+    let Ok(bottom) = doc.elevation(level) else {
+        return vec![];
+    };
+    let (low, high) = (bottom - DEPTH, bottom + cut_height);
+    let shown = model.components().values();
+    let shown = shown.filter(|c| c.category == Category::Lines);
+    let lines = shown.flat_map(|c| {
+        let dashed = doc.model_line(c.id).is_ok_and(|l| l.dashed);
+        let points = doc.model_line_points(c.id).unwrap_or_default();
+        let sides: Vec<_> = points.windows(2).map(|w| [w[0], w[1]]).collect();
+        let sides = sides
+            .into_iter()
+            .filter(move |[(_, a), (_, b)]| a.min(*b) <= high && a.max(*b) >= low);
+        sides.filter_map(move |[(a, _), (b, _)]| {
+            let line = Line2::new(a, b);
+            (line.length() >= 1.0).then(|| PlanLine {
+                id: c.id,
+                category: Category::Lines,
+                name: String::new(),
+                line,
+                dashed,
+            })
+        })
+    });
+    lines.collect()
+}
+
 /// How far past its ends a reference plane can be snapped to.
 const ENDLESS: f64 = 1e6;
 
@@ -312,6 +351,11 @@ const ENDLESS: f64 = 1e6;
 /// the pointer. The nearest point of a scan is among them, as a line with no length.
 pub(crate) fn guides(doc: &Document, level: Option<ElementId>, pointer: Pointer) -> Vec<Line2> {
     let mut lines: Vec<_> = doc.grids().into_iter().map(|(_, line)| line).collect();
+    lines.extend(
+        level
+            .into_iter()
+            .flat_map(|l| model_guides(doc, l, pointer)),
+    );
     lines.extend(doc.reference_planes().into_iter().map(|(_, line)| {
         // They have no ends to speak of.
         let (x, y) = line.direction_at(0.0);
@@ -332,6 +376,25 @@ pub(crate) fn guides(doc: &Document, level: Option<ElementId>, pointer: Pointer)
         lines.extend(near.map(|p| Line2::new(p, p)));
     }
     lines
+}
+
+/// Model lines near the pointer, if they are near a level too.
+fn model_guides(doc: &Document, level: ElementId, pointer: Pointer) -> Vec<Line2> {
+    let base = doc.elevation(level).unwrap_or_default();
+    let mut found = vec![];
+    for (id, _) in doc.model_lines() {
+        let points = doc.model_line_points(id).unwrap_or_default();
+        let shown = |z: f64| z >= base - DEPTH && z <= base + CUT_HEIGHT;
+        let sides = points
+            .windows(2)
+            .filter(|w| w.iter().any(|(_, z)| shown(*z)));
+        let sides = sides.map(|w| Line2::new(w[0].0, w[1].0));
+        found.extend(sides.filter(|line| {
+            let at = vec(pointer.at);
+            line.length() >= 1.0 && nearest_on(*line, at).distance(at) <= pointer.reach
+        }));
+    }
+    found
 }
 
 /// How far below its level a plan still shows things, so that steps down in a

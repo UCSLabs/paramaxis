@@ -141,6 +141,8 @@ pub struct ComponentShape {
     pub prisms: Vec<Prism>,
     /// Lines that plans show on top, such as the way up a stair.
     pub symbol: Vec<Line2>,
+    /// Lines by themselves, by the ends of each in plan and their elevations.
+    pub strokes: Vec<[(Point2, f64); 2]>,
     /// What a scanner measured, in place of any of those.
     pub cloud: Option<crate::PlacedCloud>,
 }
@@ -151,8 +153,9 @@ impl ComponentShape {
         if let Some(cloud) = &self.cloud {
             return cloud.extent();
         }
-        let low = self.prisms.iter().map(|p| p.extent().0);
-        let high = self.prisms.iter().map(|p| p.extent().1);
+        let ends = || self.strokes.iter().flatten().map(|(_, z)| *z);
+        let low = self.prisms.iter().map(|p| p.extent().0).chain(ends());
+        let high = self.prisms.iter().map(|p| p.extent().1).chain(ends());
         (
             low.fold(f64::INFINITY, f64::min),
             high.fold(f64::NEG_INFINITY, f64::max),
@@ -693,6 +696,9 @@ impl Document {
         if matches!(instance.shape, Shape::Site(_)) {
             return self.site_shape(id, &[]).map(|(shape, _)| shape);
         }
+        if matches!(instance.shape, Shape::Line(_)) {
+            return self.model_line_shape(id);
+        }
         if matches!(instance.shape, Shape::Structural(_)) {
             return self.structural_shape(id);
         }
@@ -776,6 +782,7 @@ impl Document {
             position,
             prisms: prisms.collect(),
             symbol: vec![],
+            strokes: vec![],
             cloud: None,
         })
     }

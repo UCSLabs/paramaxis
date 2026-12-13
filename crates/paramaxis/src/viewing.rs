@@ -47,7 +47,7 @@ impl fmt::Display for Temporary {
 pub fn side_of(panel: Panel) -> Option<Option<Side>> {
     match panel {
         Panel::View => Some(None),
-        Panel::Elevation(source) => Some(Some(source.side())),
+        Panel::Elevation(source) => Some(source.side()),
         _ => None,
     }
 }

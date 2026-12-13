@@ -117,6 +117,7 @@ categories! {
     Dimensions, "Dimensions", Annotation, true, false, [];
     Tags, "Tags", Annotation, true, false, [];
     SpotElevations, "Spot Elevations", Annotation, true, false, [];
+    Lines, "Lines", Model, true, false, [];
     DetailLines, "Detail Lines", Annotation, true, false, [];
     FilledRegions, "Filled Regions", Annotation, true, false, [];
     DetailItems, "Detail Items", Annotation, false, false, [];

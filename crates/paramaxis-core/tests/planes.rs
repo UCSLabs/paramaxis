@@ -1,0 +1,191 @@
+//! Work planes, and lines drawn on them.
+
+use paramaxis_core::BuiltIn;
+use paramaxis_core::{
+    BuildingModel, Category, Document, ElementId, Error, Line2, ParameterId, Point2, Surface,
+    Transform, Value, WallExtent, WallPlacement, WorkPlane,
+};
+
+fn p(x: f64, y: f64) -> Point2 {
+    Point2::new(x, y)
+}
+
+fn close(a: &[(Point2, f64)], b: &[(f64, f64, f64)]) -> bool {
+    let near = |((p, z), q): (&(Point2, f64), &(f64, f64, f64))| {
+        (p.x - q.0).abs() < 1e-6 && (p.y - q.1).abs() < 1e-6 && (z - q.2).abs() < 1e-6
+    };
+    a.len() == b.len() && a.iter().zip(b).all(near)
+}
+
+/// A level at 3 m, and a plane that runs north at x = 2 m.
+fn setting() -> (Document, ElementId, ElementId) {
+    let mut doc = Document::new();
+    let (level, plane) = doc
+        .transact("Start", |t| {
+            let level = t.create_level(None, 3000.0)?;
+            let line = Line2::new(p(2000.0, 0.0), p(2000.0, 5000.0));
+            Ok((level, t.create_reference_plane(Some("Side"), line)?))
+        })
+        .unwrap();
+    (doc, level, plane)
+}
+
+#[test]
+fn lines_stay_on_the_plane_they_were_drawn_on() {
+    let (mut doc, level, plane) = setting();
+    let points = vec![p(500.0, 1000.0), p(1500.0, 2000.0)];
+    let (flat, upright) = doc
+        .transact("Lines", |t| {
+            Ok((
+                t.create_model_line(WorkPlane::Level(level), points.clone(), false)?,
+                t.create_model_line(WorkPlane::Datum(plane), points.clone(), false)?,
+            ))
+        })
+        .unwrap();
+    let at = |doc: &Document, id| doc.model_line_points(id).unwrap();
+    assert!(close(
+        &at(&doc, flat),
+        &[(500.0, 1000.0, 3000.0), (1500.0, 2000.0, 3000.0)]
+    ));
+    assert!(close(
+        &at(&doc, upright),
+        &[(2000.0, 500.0, 1000.0), (2000.0, 1500.0, 2000.0)]
+    ));
+    let mut model = BuildingModel::new(&doc);
+    doc.take_changes();
+    // Both follow.
+    let height = ParameterId::from(BuiltIn::Elevation);
+    doc.transact("Raise", |t| {
+        t.set_parameter(level, height, Value::Length(3500.0))
+    })
+    .unwrap();
+    doc.transact("Move", |t| {
+        t.transform(&[plane].into(), &Transform::translation(100.0, 50.0))
+    })
+    .unwrap();
+    let changes = doc.take_changes();
+    let touched = model.update(&doc, Some(&changes));
+    assert!(touched.contains(&upright) && touched.contains(&flat));
+    let shown = model.components()[&upright].strokes.clone();
+    assert!(close(
+        &shown[0],
+        &[(2100.0, 550.0, 1000.0), (2100.0, 1550.0, 2000.0)]
+    ));
+    assert_eq!(model.components()[&flat].extent(), (3500.0, 3500.0));
+    assert_eq!(model.components(), BuildingModel::new(&doc).components());
+    // They cannot be without what they are drawn on.
+    doc.transact("Delete", |t| t.delete(plane)).unwrap();
+    assert!(doc.model_line(upright).is_err() && doc.model_line(flat).is_ok());
+    let changes = doc.take_changes();
+    model.update(&doc, Some(&changes));
+    assert!(!model.components().contains_key(&upright));
+    doc.undo(1);
+    assert!(doc.model_line(upright).is_ok());
+}
+
+#[test]
+fn moving_and_copying_keeps_lines_on_their_planes() {
+    let (mut doc, _, plane) = setting();
+    let points = vec![p(0.0, 0.0), p(1000.0, 2000.0)];
+    let line = doc
+        .transact("Line", |t| {
+            t.create_model_line(WorkPlane::Datum(plane), points, true)
+        })
+        .unwrap();
+    let by = Transform::translation(700.0, 300.0);
+    // By itself it can only slide along the plane.
+    doc.transact("Move", |t| t.transform(&[line].into(), &by))
+        .unwrap();
+    let here = [(2000.0, 300.0, 0.0), (2000.0, 1300.0, 2000.0)];
+    assert!(close(&doc.model_line_points(line).unwrap(), &here));
+    // With the plane it goes just as far as that does.
+    doc.transact("Move", |t| t.transform(&[line, plane].into(), &by))
+        .unwrap();
+    let there = [(2700.0, 600.0, 0.0), (2700.0, 1600.0, 2000.0)];
+    assert!(close(&doc.model_line_points(line).unwrap(), &there));
+    let copies = doc
+        .transact("Copy", |t| t.copy(&[line, plane].into(), &by))
+        .unwrap();
+    let copy = copies.iter().find(|c| doc.model_line(**c).is_ok()).unwrap();
+    let other = doc.model_line(*copy).unwrap().plane;
+    assert!(matches!(other, WorkPlane::Datum(id) if copies.contains(&id)));
+    let there = [(3400.0, 900.0, 0.0), (3400.0, 1900.0, 2000.0)];
+    assert!(close(&doc.model_line_points(*copy).unwrap(), &there));
+}
+
+#[test]
+fn planes_are_found_on_what_is_there() {
+    let (mut doc, level, plane) = setting();
+    let kind = doc.default_wall_type();
+    let line = Line2::new(p(0.0, 0.0), p(4000.0, 0.0));
+    let wall = doc
+        .transact("Wall", |t| {
+            t.create_wall(&WallPlacement::new(
+                kind,
+                level,
+                line,
+                WallExtent::Up(3000.0),
+            ))
+        })
+        .unwrap();
+    let WorkPlane::Upright(face) = doc.plane_of(wall).unwrap() else {
+        panic!("walls stand up");
+    };
+    assert!((face.start.y.abs() - 100.0).abs() < 1e-6);
+    assert_eq!(doc.plane_of(level), Ok(WorkPlane::Level(level)));
+    assert_eq!(
+        doc.plane_name(&WorkPlane::Datum(plane)),
+        "Reference plane: Side"
+    );
+    assert_eq!(
+        doc.surface(&WorkPlane::Level(level)),
+        Ok(Surface::Flat(3000.0))
+    );
+    assert_eq!(doc.work_planes().len(), doc.levels().len() + 1);
+    assert!(doc.surface(&WorkPlane::Level(plane)).is_err());
+    assert!(doc.surface(&WorkPlane::Datum(level)).is_err());
+}
+
+#[test]
+fn lines_are_dashed_and_put_on_other_planes() {
+    let (mut doc, level, plane) = setting();
+    let points = vec![p(0.0, 0.0), p(1000.0, 0.0), p(1000.0, 500.0)];
+    let line = doc
+        .transact("Line", |t| {
+            t.create_model_line(WorkPlane::Level(level), points, false)
+        })
+        .unwrap();
+    let strokes = |doc: &Document| BuildingModel::new(doc).components()[&line].strokes.clone();
+    assert_eq!(strokes(&doc).len(), 2);
+    let length = |doc: &Document| doc.parameter(line, BuiltIn::Length).unwrap().value;
+    assert_eq!(length(&doc), Some(Value::Length(1500.0)));
+    let dashed = ParameterId::from(BuiltIn::IsDashed);
+    doc.transact("Dash", |t| {
+        t.set_parameter(line, dashed, Value::YesNo(true))
+    })
+    .unwrap();
+    // Dashes go on round the corner.
+    let drawn = strokes(&doc);
+    let total: f64 = drawn
+        .iter()
+        .map(|[a, b]| Line2::new(a.0, b.0).length())
+        .sum();
+    assert!(
+        drawn.len() == 6 && (total - 1000.0).abs() < 1e-6,
+        "{drawn:?}"
+    );
+    let wrong = doc.transact("Turn", |t| t.set_work_plane(line, WorkPlane::Datum(plane)));
+    assert!(matches!(wrong, Err(Error::InvalidValue(_))));
+    doc.transact("Lift", |t| t.set_work_plane(line, WorkPlane::Flat(900.0)))
+        .unwrap();
+    assert_eq!(doc.elevation(line), Ok(900.0));
+    let short = doc.transact("Short", |t| {
+        t.create_model_line(
+            WorkPlane::Level(level),
+            vec![p(0.0, 0.0), p(0.2, 0.0)],
+            false,
+        )
+    });
+    assert!(short.is_err());
+    assert_eq!(doc.category(line), Ok(Category::Lines));
+}

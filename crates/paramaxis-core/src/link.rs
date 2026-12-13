@@ -187,6 +187,7 @@ impl Link {
             position: self.position,
             prisms: prisms.collect(),
             symbol: vec![],
+            strokes: vec![],
             cloud,
         }
     }

@@ -1,0 +1,323 @@
+//! Flat surfaces to draw on, and the lines drawn on them, which every view
+//! shows where they are in space.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::document::{Document, wrong_kind};
+use crate::geometry::MIN_SIZE;
+use crate::model::{Record, Shape};
+use crate::transaction::{check_points, check_straight};
+use crate::{Category, ElementId, Error, Line2, Point2, Result, Transaction, Transform};
+
+/// A surface to draw on. One that belongs to something goes where that goes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum WorkPlane {
+    Level(ElementId),
+    /// Upright, through a grid or a reference plane.
+    Datum(ElementId),
+    /// Level, at an elevation.
+    Flat(f64),
+    /// Upright, through a straight line in plan.
+    Upright(Line2),
+}
+
+/// Where a work plane is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Surface {
+    /// At an elevation. Places on it are as in plan.
+    Flat(f64),
+    /// Through a line in plan. Places on it are how far along that line they
+    /// are, and their elevation.
+    Upright(Line2),
+}
+
+impl Surface {
+    /// Where a place on it is in plan, and its elevation.
+    pub fn locate(&self, p: Point2) -> (Point2, f64) {
+        match self {
+            Self::Flat(z) => (p, *z),
+            Self::Upright(line) => {
+                let (x, y) = line.direction_at(0.0);
+                let at = Point2::new(line.start.x + x * p.x, line.start.y + y * p.x);
+                (at, p.y)
+            }
+        }
+    }
+
+    /// The place on it that is nearest to a point.
+    pub fn nearest(&self, at: Point2, elevation: f64) -> Point2 {
+        match self {
+            Self::Flat(_) => at,
+            Self::Upright(line) => {
+                let (x, y) = line.direction_at(0.0);
+                let (dx, dy) = (at.x - line.start.x, at.y - line.start.y);
+                Point2::new(dx * x + dy * y, elevation)
+            }
+        }
+    }
+
+    pub fn is_flat(&self) -> bool {
+        matches!(self, Self::Flat(_))
+    }
+}
+
+/// Lines through some points on a plane, one after the other.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelLine {
+    pub plane: WorkPlane,
+    pub points: Vec<Point2>,
+    pub dashed: bool,
+}
+
+/// Lengths of the dashes, and of the gaps between them.
+const DASH: (f64, f64) = (200.0, 100.0);
+
+/// More than this many would only be a grey line.
+const MOST_DASHES: f64 = 2000.0;
+
+impl ModelLine {
+    pub(crate) fn check(&self) -> Result<()> {
+        check_points(&self.points)?;
+        if let WorkPlane::Flat(z) = self.plane
+            && !z.is_finite()
+        {
+            return Err(Error::InvalidValue("a plane needs a height".into()));
+        }
+        if let WorkPlane::Upright(line) = self.plane {
+            check_straight(line)?;
+        }
+        let short = |w: &[Point2]| Line2::new(w[0], w[1]).length() < MIN_SIZE;
+        if self.points.len() < 2 || self.points.windows(2).any(short) {
+            return Err(Error::InvalidValue("a line needs some length".into()));
+        }
+        Ok(())
+    }
+
+    pub fn length(&self) -> f64 {
+        let sides = self.points.windows(2);
+        sides.map(|w| Line2::new(w[0], w[1]).length()).sum()
+    }
+
+    /// What there is to see of it, on the plane.
+    fn strokes(&self) -> Vec<[Point2; 2]> {
+        let whole = self.points.windows(2).map(|w| [w[0], w[1]]);
+        let (dash, gap) = DASH;
+        if !self.dashed || self.length() > MOST_DASHES * (dash + gap) {
+            return whole.collect();
+        }
+        let mut strokes = vec![];
+        // How far through a dash and gap the last corner was.
+        let mut begun = 0.0;
+        for [a, b] in whole {
+            let side = Line2::new(a, b);
+            let length = side.length();
+            let mut from = -begun;
+            while from < length {
+                let (low, high) = (from.max(0.0), (from + dash).min(length));
+                if high > low {
+                    strokes.push([side.at(low), side.at(high)]);
+                }
+                from += dash + gap;
+            }
+            begun = (begun + length) % (dash + gap);
+        }
+        strokes
+    }
+}
+
+impl Document {
+    /// Where a work plane is, or an error if what it belongs to has gone.
+    pub fn surface(&self, plane: &WorkPlane) -> Result<Surface> {
+        Ok(match plane {
+            WorkPlane::Level(id) => Surface::Flat(self.level(*id)?.elevation),
+            WorkPlane::Datum(id) => Surface::Upright(match &self.instance(*id)?.shape {
+                Shape::Grid(grid) => grid.line,
+                Shape::Plane(plane) => plane.line,
+                _ => return Err(wrong_kind(*id, "grid or reference plane")),
+            }),
+            WorkPlane::Flat(z) => Surface::Flat(*z),
+            WorkPlane::Upright(line) => Surface::Upright(*line),
+        })
+    }
+
+    /// What to call a work plane.
+    pub fn plane_name(&self, plane: &WorkPlane) -> String {
+        let named = |kind, id: &ElementId| match self.name(*id) {
+            Ok("") | Err(_) => format!("{kind} (not named)"),
+            Ok(name) => format!("{kind}: {name}"),
+        };
+        match plane {
+            WorkPlane::Level(id) => named("Level", id),
+            WorkPlane::Datum(id) if self.category(*id) == Ok(Category::Grids) => named("Grid", id),
+            WorkPlane::Datum(id) => named("Reference plane", id),
+            WorkPlane::Flat(z) => format!("Level surface at {z:.0} mm"),
+            WorkPlane::Upright(_) => "Upright surface".into(),
+        }
+    }
+
+    /// Every level, grid and reference plane, as something to draw on.
+    pub fn work_planes(&self) -> Vec<WorkPlane> {
+        let levels = self.levels().into_iter().map(WorkPlane::Level);
+        let grids = self.grids().into_iter();
+        let upright = grids.chain(self.reference_planes());
+        levels
+            .chain(upright.map(|(id, _)| WorkPlane::Datum(id)))
+            .collect()
+    }
+
+    /// The plane that something is, or lies on: a datum, a section, the
+    /// outside of a straight wall, the top of a level floor, or a model line.
+    pub fn plane_of(&self, id: ElementId) -> Result<WorkPlane> {
+        let none = || Error::InvalidValue("that has no flat surface to draw on".into());
+        Ok(match &self.instance(id)?.shape {
+            Shape::Level(_) => WorkPlane::Level(id),
+            Shape::Grid(_) | Shape::Plane(_) => WorkPlane::Datum(id),
+            Shape::Line(line) => line.plane,
+            Shape::Section(section) => WorkPlane::Upright(section.line),
+            Shape::Wall(wall) if wall.slant == 0.0 => {
+                let face = self.wall_geometry(id)?.exterior_face;
+                if face.is_arc() {
+                    return Err(none());
+                }
+                WorkPlane::Upright(face)
+            }
+            Shape::Slab(slab) if slab.profile.is_none() && slab.slopes.is_empty() => {
+                let top = match self.category(id)? {
+                    // Measured to its underside, where the others are to their tops.
+                    Category::Floors => 0.0,
+                    _ => self.structure(self.type_of(id)?)?.width(),
+                };
+                WorkPlane::Flat(self.elevation(id)? + top)
+            }
+            _ => return Err(none()),
+        })
+    }
+
+    pub fn model_line(&self, id: ElementId) -> Result<&ModelLine> {
+        match &self.instance(id)?.shape {
+            Shape::Line(line) => Ok(line),
+            _ => Err(wrong_kind(id, "model line")),
+        }
+    }
+
+    pub fn model_lines(&self) -> impl Iterator<Item = (ElementId, &ModelLine)> {
+        self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Line(line) => Some((id, line)),
+            _ => None,
+        })
+    }
+
+    /// The corners of a model line, in plan and by elevation.
+    pub fn model_line_points(&self, id: ElementId) -> Result<Vec<(Point2, f64)>> {
+        let line = self.model_line(id)?;
+        let surface = self.surface(&line.plane)?;
+        Ok(line.points.iter().map(|p| surface.locate(*p)).collect())
+    }
+
+    /// The grid or reference plane that a model line is on.
+    pub(crate) fn datum_under(&self, id: ElementId) -> Option<ElementId> {
+        match self.model_line(id).ok()?.plane {
+            WorkPlane::Datum(datum) => Some(datum),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn model_line_shape(&self, id: ElementId) -> Option<crate::ComponentShape> {
+        let line = self.model_line(id).ok()?;
+        let surface = self.surface(&line.plane).ok()?;
+        let strokes = line.strokes().into_iter();
+        Some(crate::ComponentShape {
+            id,
+            category: Category::Lines,
+            position: surface.locate(line.points[0]).0,
+            prisms: vec![],
+            symbol: vec![],
+            strokes: strokes.map(|s| s.map(|p| surface.locate(p))).collect(),
+            cloud: None,
+        })
+    }
+
+    /// The same line after a move in plan. One on a datum stays on it.
+    pub(crate) fn transformed_line(&self, line: &ModelLine, by: &Transform) -> Result<ModelLine> {
+        let mut line = line.clone();
+        if let WorkPlane::Upright(through) = &mut line.plane {
+            *through = by.apply_line(*through);
+            return Ok(line);
+        }
+        let surface = self.surface(&line.plane)?;
+        for p in &mut line.points {
+            let (at, z) = surface.locate(*p);
+            *p = surface.nearest(by.apply(at), z);
+        }
+        line.check()?;
+        Ok(line)
+    }
+}
+
+impl Transaction<'_> {
+    /// Draws lines through some points on a plane.
+    pub fn create_model_line(
+        &mut self,
+        plane: WorkPlane,
+        points: Vec<Point2>,
+        dashed: bool,
+    ) -> Result<ElementId> {
+        self.surface(&plane)?;
+        let line = ModelLine {
+            plane,
+            points,
+            dashed,
+        };
+        line.check()?;
+        self.add_to(Category::Lines, Shape::Line(line))
+    }
+
+    /// Puts a model line on another plane, as near as it can be to where it was.
+    pub fn set_work_plane(&mut self, id: ElementId, plane: WorkPlane) -> Result<()> {
+        let (from, to) = (self.model_line(id)?.clone(), self.surface(&plane)?);
+        let was = self.surface(&from.plane)?;
+        if was.is_flat() != to.is_flat() {
+            return Err(Error::InvalidValue(
+                "a line can only go on a plane that faces the same way".into(),
+            ));
+        }
+        let points = from.points.iter().map(|p| {
+            let (at, z) = was.locate(*p);
+            to.nearest(at, z)
+        });
+        let line = ModelLine {
+            plane,
+            points: points.collect(),
+            ..from
+        };
+        line.check()?;
+        self.edit_line(id, line)
+    }
+
+    pub fn set_line_dashed(&mut self, id: ElementId, dashed: bool) -> Result<()> {
+        let line = self.model_line(id)?.clone();
+        self.edit_line(id, ModelLine { dashed, ..line })
+    }
+
+    /// Puts copies of lines on the copies of their planes, where there are such.
+    pub(crate) fn follow_planes(&mut self, copies: &BTreeMap<ElementId, ElementId>) -> Result<()> {
+        for (id, copy) in copies {
+            let datum = self.datum_under(*id).and_then(|d| copies.get(&d));
+            if let Some(datum) = datum {
+                let plane = WorkPlane::Datum(*datum);
+                let line = self.model_line(*id)?.clone();
+                self.edit_line(*copy, ModelLine { plane, ..line })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn edit_line(&mut self, id: ElementId, line: ModelLine) -> Result<()> {
+        let mut instance = self.instance(id)?.clone();
+        instance.shape = Shape::Line(line);
+        self.write(id, Some(Record::Instance(instance)));
+        Ok(())
+    }
+}
