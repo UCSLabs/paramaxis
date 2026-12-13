@@ -91,3 +91,38 @@ pub(crate) fn fillet(
     let [a, b] = lines;
     Some(([cut(a, sides[0].0, p), cut(b, sides[1].0, q)], arc))
 }
+
+/// The corner where one straight line ends and another starts, rounded.
+/// `None` if it cannot be.
+pub(crate) fn rounded(a: Line2, b: Line2, radius: f64) -> Option<([Line2; 2], Line2)> {
+    let halves = [a, b].map(|l| (l, l.at(l.length() / 2.0)));
+    let turn = direction(a).perp_dot(direction(b));
+    if a.is_arc() || b.is_arc() || turn.abs() < 1e-3 {
+        return None;
+    }
+    fillet(halves, vec(a.end), radius)
+}
+
+/// Rounds every corner that it can of lines that follow each other.
+pub(crate) fn rounded_run(mut lines: Vec<Line2>, radius: f64) -> Vec<Line2> {
+    let Some((first, last)) = lines.first().copied().zip(lines.last().copied()) else {
+        return lines;
+    };
+    let meets = |a: Line2, b: Line2| vec(a.end).distance(vec(b.start)) < 1e-6;
+    let closing = lines.len() > 2 && meets(last, first);
+    let mut arcs = vec![];
+    for i in 0..lines.len() - usize::from(!closing) {
+        let next = (i + 1) % lines.len();
+        if !meets(lines[i], lines[next]) {
+            continue;
+        }
+        if let Some(([a, b], arc)) = rounded(lines[i], lines[next], radius) {
+            (lines[i], lines[next]) = (a, b);
+            arcs.push((i, arc));
+        }
+    }
+    for (i, arc) in arcs.into_iter().rev() {
+        lines.insert(i + 1, arc);
+    }
+    lines
+}

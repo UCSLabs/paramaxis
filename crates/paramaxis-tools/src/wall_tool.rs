@@ -5,7 +5,7 @@ use paramaxis_core::{
     WallPlacement, WallShape,
 };
 
-use crate::geometry::vec;
+use crate::geometry::{rounded, rounded_run, vec};
 use crate::pick::{beside, line_under};
 use crate::plan::{PlanWall, guides};
 use crate::shapes::{Drawn, Shape, offset_loop, tangent_at};
@@ -32,6 +32,9 @@ pub struct WallSettings {
     pub chain: bool,
     /// Whether clicks pick lines that are there already, to build along.
     pub picking: bool,
+    /// Whether corners are rounded, and how much.
+    pub rounds: bool,
+    pub radius: f64,
     /// Distance from the drawn line to the location line, positive towards the exterior.
     pub offset: f64,
     pub direction: Direction,
@@ -56,6 +59,8 @@ impl WallSettings {
             sides: 6,
             chain: true,
             picking: false,
+            rounds: false,
+            radius: 1000.0,
             offset: 0.0,
             direction: Direction::Height,
             to_level: None,
@@ -445,15 +450,47 @@ impl WallTool {
         lines: &[Line2],
     ) -> Result<Vec<ElementId>> {
         if let ([line], false) = (lines, self.settings.shape.is_closed()) {
-            return self.build_segment(t, chain, *line).map(|id| vec![id]);
+            let new = self.build_segment(t, chain, *line)?;
+            let mut made = vec![new];
+            if self.settings.rounds {
+                let last = chain.segments.last().map(|s| s.wall);
+                made.extend(self.round(t, last, Some(new))?);
+                let first = chain.segments.first().filter(|_| chain.closes_at(line.end));
+                made.extend(self.round(t, Some(new), first.map(|s| s.wall))?);
+            }
+            return Ok(made);
         }
-        offset_loop(lines, self.outward())
+        let mut lines = offset_loop(lines, self.outward());
+        if self.settings.rounds {
+            lines = rounded_run(lines, self.settings.radius);
+        }
+        lines
             .into_iter()
             .map(|line| {
                 let placement = self.settings.placement(chain.level, line, self.flipped);
                 t.create_wall(&placement)
             })
             .collect()
+    }
+
+    /// Rounds the corner where one wall ends and another starts, if there is
+    /// room, with a wall between them.
+    fn round(
+        &self,
+        t: &mut Transaction<'_>,
+        from: Option<ElementId>,
+        to: Option<ElementId>,
+    ) -> Result<Option<ElementId>> {
+        let Some((from, to)) = from.zip(to) else {
+            return Ok(None);
+        };
+        let [a, b] = [from, to].map(|id| t.wall_geometry(id).map(|g| g.location_line));
+        let Some(([a, b], arc)) = rounded(a?, b?, self.settings.radius) else {
+            return Ok(None);
+        };
+        t.set_wall_line(from, a)?;
+        t.set_wall_line(to, b)?;
+        t.create_wall_like(to, arc).map(Some)
     }
 
     /// The offset as a distance to the left of the drawing direction.

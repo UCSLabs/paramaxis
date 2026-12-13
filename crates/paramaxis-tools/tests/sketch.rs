@@ -263,3 +263,51 @@ fn roofs_take_slopes_from_their_lines() {
     p.sketch.finish(&mut p.doc).unwrap();
     assert!(p.doc.slab_shape(id).unwrap().faces.is_empty());
 }
+
+#[test]
+fn corners_of_a_boundary_are_rounded_as_it_is_drawn() {
+    let lost = |r: f64| (4.0 - std::f64::consts::PI) * r * r;
+    let mut p = plan();
+    (p.sketch.settings.rounds, p.sketch.settings.radius) = (true, 500.0);
+    // Whichever way round it is drawn.
+    for corners in [
+        [
+            (8e3, 0.0),
+            (11e3, 0.0),
+            (11e3, 2e3),
+            (8e3, 2e3),
+            (8010.0, 10.0),
+        ],
+        [
+            (8e3, 4e3),
+            (8e3, 6e3),
+            (11e3, 6e3),
+            (11e3, 4e3),
+            (8010.0, 4010.0),
+        ],
+    ] {
+        p.draw(&corners);
+    }
+    assert_eq!(p.sketch.lines().len(), 16);
+    p.sketch.undo();
+    assert_eq!(p.sketch.lines().len(), 13, "one step back opens it again");
+    p.sketch.redo();
+    let floor = p.finish().unwrap();
+    assert!(
+        (floor.area() - 2.0 * (6e6 - lost(500.0))).abs() < 5e3,
+        "{}",
+        floor.area()
+    );
+
+    let mut p = plan();
+    (p.sketch.settings.rounds, p.sketch.settings.radius) = (true, 500.0);
+    p.sketch.set_mode(SketchMode::Draw(Shape::Rectangle));
+    p.draw(&[(8e3, 0.0), (11e3, 2e3)]);
+    assert_eq!(p.sketch.lines().len(), 8);
+    let floor = p.finish().unwrap();
+    assert!(
+        (floor.area() - (6e6 - lost(500.0))).abs() < 5e3,
+        "{}",
+        floor.area()
+    );
+}

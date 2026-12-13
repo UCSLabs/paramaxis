@@ -362,3 +362,65 @@ fn arcs_take_three_clicks_and_typed_radii() {
     assert_eq!(p.undo_names()[0], "Wall - Polygon to corner");
     assert_eq!(p.tool.start(), None);
 }
+
+/// How many of the walls curve, each by the radius given.
+fn curved(p: &Plan, radius: f64) -> usize {
+    let walls = p.walls();
+    let arcs = walls.iter().filter_map(|g| g.location_line.circle());
+    let radii: Vec<_> = arcs.map(|(_, r)| r).collect();
+    assert!(radii.iter().all(|r| (r - radius).abs() < 1e-6), "{radii:?}");
+    radii.len()
+}
+
+fn length(p: &Plan) -> f64 {
+    let walls = p.walls();
+    walls.iter().map(|g| g.location_line.length()).sum()
+}
+
+#[test]
+fn corners_of_walls_are_rounded_as_they_are_drawn() {
+    let quarter = 2.0 * 500.0 - 500.0 * std::f64::consts::FRAC_PI_2;
+    let mut p = plan();
+    (p.tool.settings.rounds, p.tool.settings.radius) = (true, 500.0);
+    for (x, y) in [(0.0, 0.0), (0.0, 3000.0)] {
+        p.click(x, y);
+    }
+    assert_eq!(p.walls().len(), 1);
+    p.hover(at(4000.0, 3000.0));
+    assert_eq!(
+        p.tool.preview().len(),
+        2,
+        "the corner shows before the click"
+    );
+    assert_eq!(p.walls().len(), 1);
+    p.click(4000.0, 3000.0);
+    assert_eq!((p.walls().len(), curved(&p, 500.0)), (3, 1));
+    // One step takes back the wall and its corner.
+    assert_eq!(p.doc.undo(1), 1);
+    assert_eq!(p.lines(), [[0.0, 0.0, 0.0, 3000.0]]);
+    assert_eq!(p.doc.redo(1), 1);
+    p.click(4000.0, 0.0);
+    p.click(40.0, 30.0);
+    assert_eq!((p.walls().len(), curved(&p, 500.0)), (8, 4));
+    assert_eq!(p.tool.start(), None, "it is closed");
+    assert!((length(&p) - (14_000.0 - 4.0 * quarter)).abs() < 1e-6);
+
+    // A rectangle is rounded in one step, to one side as well.
+    let mut p = plan();
+    (p.tool.settings.rounds, p.tool.settings.radius) = (true, 500.0);
+    p.tool.settings.shape = Shape::Rectangle;
+    p.tool.settings.offset = 100.0;
+    p.click(0.0, 0.0);
+    p.click(4000.0, 3000.0);
+    assert_eq!((p.walls().len(), curved(&p, 500.0)), (8, 4));
+    assert!((length(&p) - (14_800.0 - 4.0 * quarter)).abs() < 1e-6);
+    assert_eq!(p.undo_names().len(), 1);
+
+    // Where there is no room, the corner stays as it was drawn.
+    let mut p = plan();
+    (p.tool.settings.rounds, p.tool.settings.radius) = (true, 5000.0);
+    for (x, y) in [(0.0, 0.0), (0.0, 3000.0), (4000.0, 3000.0)] {
+        p.click(x, y);
+    }
+    assert_eq!((p.walls().len(), curved(&p, 5000.0)), (2, 0));
+}

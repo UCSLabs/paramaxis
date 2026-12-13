@@ -22,8 +22,10 @@ pub enum Message {
     Slopes(bool),
     Slope(String),
     Overhang(String),
-    /// Of the corners that Fillet makes.
+    /// Of the corners that are rounded.
     Radius(String),
+    /// Whether corners are rounded as they are drawn.
+    Rounds(bool),
     /// How far up a shaft goes.
     ToLevel(Option<ElementId>),
     Height(String),
@@ -53,6 +55,12 @@ pub fn strip<'a>(sketch: &Sketch, texts: &Texts) -> Element<'a, Message> {
             .spacing(6)
             .align_y(Center)
     });
+    let rounding = matches!(sketch.mode(), SketchMode::Draw(_)).then(|| {
+        let input = tool_options::length(Field::Radius, sketch.settings.radius, texts)
+            .on_input(Message::Radius)
+            .on_submit(Message::Submitted);
+        tool_options::rounding(sketch.settings.rounds, input, Message::Rounds)
+    });
     row![
         mode("Select lines", SketchMode::Select),
         tool_options::shapes(
@@ -65,6 +73,7 @@ pub fn strip<'a>(sketch: &Sketch, texts: &Texts) -> Element<'a, Message> {
             |shape| Message::Mode(SketchMode::Draw(shape)),
             Message::Sides,
         ),
+        rounding,
         // Only a plan has walls to pick one side of.
         walls,
         tool_options::pick_lines(

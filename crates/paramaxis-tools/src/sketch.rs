@@ -9,7 +9,7 @@ use paramaxis_core::{
 };
 
 use crate::elevation::Plane;
-use crate::geometry::{fillet, keep, nearest_on, point, vec};
+use crate::geometry::{fillet, keep, nearest_on, point, rounded, vec};
 use crate::pen::run_of;
 use crate::pick::{line_under, nearest_line};
 use crate::plan::{PlanWall, guides, pick_wall};
@@ -49,8 +49,10 @@ pub struct SketchSettings {
     pub height: f64,
     /// Number of sides of a polygon.
     pub sides: u32,
-    /// Of the corners that Fillet makes.
+    /// Of the corners that Fillet makes, and of those drawn if they are rounded.
     pub radius: f64,
+    /// Whether corners are rounded as they are drawn.
+    pub rounds: bool,
 }
 
 impl SketchSettings {
@@ -69,6 +71,7 @@ impl SketchSettings {
             height: 6000.0,
             sides: 6,
             radius: 500.0,
+            rounds: false,
         }
     }
 
@@ -567,7 +570,15 @@ impl Sketch {
                     },
                 );
                 self.snap = Some(found);
-                self.preview = self.drawn().map_or(vec![], |d| d.lines());
+                let lines = self.drawn().map_or(vec![], |d| d.lines());
+                self.preview = match self.settings.rounds {
+                    true => {
+                        let all = self.with(&lines).into_iter().map(|l| l.line);
+                        let new = |line: &Line2| !self.lines.iter().any(|l| l.line == *line);
+                        all.filter(new).collect()
+                    }
+                    false => lines,
+                };
             }
             SketchMode::PickWalls => {
                 self.preview
@@ -713,10 +724,51 @@ impl Sketch {
                 .flat_map(|l| [l.line.start, l.line.end])
                 .any(|p| near(p, end));
         self.record();
-        let drawn: Vec<_> = lines.into_iter().map(|l| self.sloped(l)).collect();
-        self.lines.extend(drawn);
+        self.lines = self.with(&lines);
         self.stop();
         self.from = (!closes).then_some(end);
+    }
+
+    /// The sketch with more lines, their corners rounded if they are to be.
+    fn with(&self, more: &[Line2]) -> Vec<SketchLine> {
+        let mut all = self.lines.clone();
+        let first = all.len();
+        all.extend(more.iter().map(|l| self.sloped(*l)));
+        if !self.settings.rounds {
+            return all;
+        }
+        for new in first..first + more.len() {
+            for end in [0, 1] {
+                let ends = |l: Line2| [l.start, l.end];
+                let at = ends(all[new].line)[end];
+                let others = (0..all.len()).filter(|i| *i != new);
+                let meeting: Vec<_> = others
+                    .filter_map(|i| {
+                        let met = ends(all[i].line).into_iter().position(|p| near(p, at));
+                        met.map(|end| (i, end))
+                    })
+                    .collect();
+                // Where more meet there is no one corner.
+                let [(other, met)] = meeting[..] else {
+                    continue;
+                };
+                // Both as if they ran through the corner, to be put back after.
+                let turned = |l: Line2, back: bool| if back { l.reversed() } else { l };
+                let into = turned(all[new].line, end == 0);
+                let out = turned(all[other].line, met == 1);
+                if let Some(([a, b], arc)) = rounded(into, out, self.settings.radius) {
+                    all[new].line = turned(a, end == 0);
+                    all[other].line = turned(b, met == 1);
+                    let like = all[new];
+                    all.push(SketchLine {
+                        line: arc,
+                        slope: None,
+                        ..like
+                    });
+                }
+            }
+        }
+        all
     }
 
     /// Adds a spline through what has been clicked.

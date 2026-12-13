@@ -47,6 +47,7 @@ pub enum Message {
     PickLines,
     Sides(u32),
     Chain(bool),
+    Rounds(bool),
     Joins(bool),
     Direction(Direction),
     ToLevel(Option<ElementId>),
@@ -68,6 +69,7 @@ pub fn update(settings: &mut WallSettings, texts: &mut Texts, message: Message) 
         Message::PickLines => settings.picking = true,
         Message::Sides(sides) => settings.sides = sides,
         Message::Chain(chain) => settings.chain = chain,
+        Message::Rounds(on) => settings.rounds = on,
         Message::Joins(on) => settings.joins = on,
         Message::Direction(direction) => settings.direction = direction,
         Message::ToLevel(level) => settings.to_level = level,
@@ -81,13 +83,14 @@ pub fn update(settings: &mut WallSettings, texts: &mut Texts, message: Message) 
                 match field {
                     Field::Distance
                     | Field::Wrap
-                    | Field::Radius
                     | Field::Sill
                     | Field::SlabOffset
                     | Field::Slope
                     | Field::Overhang
                     | Field::Run => {}
                     Field::Offset => settings.offset = v,
+                    Field::Radius if v > 0.0 => settings.radius = v,
+                    Field::Radius => {}
                     Field::Height if v > 0.0 => settings.unconnected_height = v,
                     Field::Height => {}
                     Field::BaseOffset => settings.base_offset = v,
@@ -224,6 +227,29 @@ pub fn shapes<'a, M: Clone + 'a>(
         .into()
 }
 
+/// Reads how much to round corners by.
+pub fn radius_of(typed: &str) -> Option<f64> {
+    length_of(typed).filter(|v| *v > 0.0)
+}
+
+/// Whether corners are rounded as they are drawn, and by how much if so.
+pub fn rounding<'a, M: Clone + 'a>(
+    on: bool,
+    radius: TextInput<'a, M>,
+    toggle: fn(bool) -> M,
+) -> Element<'a, M> {
+    let check = checkbox(on)
+        .label("Radius")
+        .size(14)
+        .text_size(TEXT_SIZE)
+        .on_toggle(toggle);
+    row![check]
+        .push(on.then(|| container(radius).width(80)))
+        .spacing(6)
+        .align_y(Center)
+        .into()
+}
+
 /// Changes to how detail and model lines are drawn.
 #[derive(Debug, Clone)]
 pub enum PenEdit {
@@ -232,6 +258,8 @@ pub enum PenEdit {
     Sides(u32),
     Chain(bool),
     Offset(String),
+    Rounds(bool),
+    Radius(String),
 }
 
 pub fn edit_pen(pen: &mut Pen, texts: &mut Texts, edit: PenEdit) {
@@ -240,6 +268,11 @@ pub fn edit_pen(pen: &mut Pen, texts: &mut Texts, edit: PenEdit) {
         PenEdit::PickLines => pen.start_picking(),
         PenEdit::Sides(sides) => pen.sides = sides,
         PenEdit::Chain(chain) => pen.chain = chain,
+        PenEdit::Rounds(on) => pen.rounds = on,
+        PenEdit::Radius(typed) => {
+            pen.radius = radius_of(&typed).unwrap_or(pen.radius);
+            texts.insert(Field::Radius, typed);
+        }
         PenEdit::Offset(typed) => {
             pen.offset = length_of(&typed).unwrap_or(pen.offset);
             texts.insert(Field::Offset, typed);
@@ -265,6 +298,11 @@ pub fn pen<'a>(pen: &Pen, texts: &Texts) -> Element<'a, PenEdit> {
             .on_toggle(PenEdit::Chain),
         text("Offset").size(TEXT_SIZE),
         container(offset).width(80),
+        rounding(
+            pen.rounds,
+            length(Field::Radius, pen.radius, texts).on_input(PenEdit::Radius),
+            PenEdit::Rounds
+        ),
     ]
     .spacing(8)
     .align_y(Center)
@@ -306,6 +344,13 @@ pub fn strip<'a>(
             .on_toggle(Message::Joins),
         label("Offset"),
         container(setting(settings, texts, Field::Offset)).width(80),
+        rounding(
+            settings.rounds,
+            length(Field::Radius, settings.radius, texts)
+                .on_input(|typed| Message::Typed(Field::Radius, typed))
+                .on_submit(Message::Submitted),
+            Message::Rounds
+        ),
         pick_list(directions, Some(direction(settings.direction)), |name| {
             Message::Direction(if name == "Depth" {
                 Direction::Depth

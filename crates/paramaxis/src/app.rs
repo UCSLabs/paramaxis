@@ -2376,8 +2376,9 @@ impl App {
                 sketch.settings.overhang = overhang.unwrap_or(sketch.settings.overhang);
                 self.texts.insert(tool_options::Field::Overhang, typed);
             }
+            M::Rounds(on) => sketch.settings.rounds = on,
             M::Radius(typed) => {
-                let radius = tool_options::length_of(&typed).filter(|v| *v > 0.0);
+                let radius = tool_options::radius_of(&typed);
                 sketch.settings.radius = radius.unwrap_or(sketch.settings.radius);
                 self.texts.insert(tool_options::Field::Radius, typed);
             }
@@ -11356,6 +11357,38 @@ mod tests {
         send(&mut ui, M::DeleteStyle(style));
         assert_eq!(ui.0.doc.line_styles().len(), 8);
         assert_eq!(ui.0.doc.lines_with(style), 0);
+    }
+
+    #[test]
+    fn corners_are_rounded_while_drawing() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let walls = |ui: &Ui| ui.0.model.walls().len();
+        ui.type_keys("wa");
+        ui.choose("Rectangle");
+        ui.choose("Radius");
+        ui.click(PLAN);
+        ui.click(Point::new(PLAN.x + 150.0, PLAN.y + 120.0));
+        assert_eq!(walls(&ui), 8, "{}", ui.0.status());
+        // Nonsense leaves the size as it was.
+        for (typed, radius) in [("700", 700.0), ("0", 700.0), ("x", 700.0)] {
+            let message = tool_options::Message::Typed(tool_options::Field::Radius, typed.into());
+            let _ = ui.0.update(Message::ToolOptions(message));
+            let Some(Tool::Wall(tool)) = &ui.0.tool else {
+                panic!("the wall tool is still in use");
+            };
+            assert_eq!(tool.settings.radius, radius);
+        }
+
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Draft(DraftKind::Line));
+        ui.choose("Radius");
+        for (x, y) in [(200.0, 0.0), (260.0, 0.0), (260.0, 60.0)] {
+            ui.click(Point::new(PLAN.x + x, PLAN.y + y));
+        }
+        ui.named(key::Named::Enter);
+        let types = ui.0.doc.types_in(Category::DetailLines).into_iter();
+        let lines: Vec<_> = types.flat_map(|t| ui.0.doc.instances_of(t)).collect();
+        assert_eq!(ui.0.doc.detail_line(lines[0]).unwrap().len(), 3);
     }
 
     #[test]

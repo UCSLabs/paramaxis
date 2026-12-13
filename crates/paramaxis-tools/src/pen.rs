@@ -2,7 +2,7 @@
 
 use paramaxis_core::{Error, Line2, Point2, Result};
 
-use crate::geometry::vec;
+use crate::geometry::{rounded_run, vec};
 use crate::pick::beside;
 use crate::shapes::{Drawn, Shape, spline, tangent_at};
 use crate::wall_tool::parse_length;
@@ -27,6 +27,9 @@ pub struct Pen {
     picked: Option<Line2>,
     /// How far to the left of the clicks it goes.
     pub offset: f64,
+    /// Whether corners are rounded, and how much.
+    pub rounds: bool,
+    pub radius: f64,
     /// As clicked, before any offset.
     lines: Vec<Line2>,
     from: Option<Point2>,
@@ -49,6 +52,8 @@ impl Default for Pen {
             picking: false,
             picked: None,
             offset: 0.0,
+            rounds: false,
+            radius: 500.0,
             lines: vec![],
             from: None,
             second: None,
@@ -149,10 +154,7 @@ impl Pen {
         }
         let next = self.drawn().map_or(vec![], |d| d.lines());
         let next = next.into_iter().filter(is_worth_drawing);
-        offset_run(
-            self.lines.iter().copied().chain(next).collect(),
-            self.offset,
-        )
+        self.finished(self.lines.iter().copied().chain(next).collect())
     }
 
     /// The size of what is being drawn or has been typed for it, and where.
@@ -247,8 +249,18 @@ impl Pen {
         self.take()
     }
 
+    /// Lines as they will be, from how they were clicked.
+    fn finished(&self, lines: Vec<Line2>) -> Vec<Line2> {
+        let lines = offset_run(lines, self.offset);
+        match self.rounds {
+            true => rounded_run(lines, self.radius),
+            false => lines,
+        }
+    }
+
     fn take(&mut self) -> Vec<Line2> {
-        let lines = offset_run(std::mem::take(&mut self.lines), self.offset);
+        let lines = std::mem::take(&mut self.lines);
+        let lines = self.finished(lines);
         self.escape();
         lines
     }
@@ -281,6 +293,8 @@ impl Pen {
             chain: self.chain,
             picking: self.picking,
             offset: self.offset,
+            rounds: self.rounds,
+            radius: self.radius,
             ..Self::default()
         };
         busy
@@ -387,6 +401,42 @@ mod tests {
         let inside = offset_run(all, 100.0);
         let length: f64 = inside.iter().map(|l| l.length()).sum();
         assert!((length - 2000.0 - PI * 800.0).abs() < 1e-6, "{length}");
+    }
+
+    #[test]
+    fn corners_are_rounded_where_there_is_room() {
+        let mut pen = pen(Shape::Line);
+        (pen.rounds, pen.radius) = (true, 200.0);
+        click(&mut pen, 0.0, 0.0);
+        for (x, y) in [
+            (1000.0, 0.0),
+            (2000.0, 0.0),
+            (2000.0, 1000.0),
+            (2100.0, 1000.0),
+        ] {
+            assert_eq!(click(&mut pen, x, y), None);
+        }
+        // Not where it goes straight on, nor where a line is too short.
+        let all = pen.enter().unwrap().unwrap();
+        assert_eq!(all.len(), 5);
+        assert!((all[2].circle().unwrap().1 - 200.0).abs() < 1e-6);
+        assert_eq!(all.iter().filter(|l| l.is_arc()).count(), 1);
+        assert!(
+            all.windows(2)
+                .all(|w| vec(w[0].end).distance(vec(w[1].start)) < 1e-6)
+        );
+
+        // All round a closed shape, as large as asked for once it is offset.
+        pen.set_shape(Shape::Rectangle);
+        pen.offset = 100.0;
+        click(&mut pen, 0.0, 0.0);
+        let all = click(&mut pen, 2000.0, 1000.0).unwrap();
+        let arcs: Vec<_> = all.iter().filter_map(|l| l.circle()).collect();
+        assert_eq!((all.len(), arcs.len()), (8, 4));
+        assert!(arcs.iter().all(|(_, radius)| (radius - 200.0).abs() < 1e-6));
+        let length: f64 = all.iter().map(|l| l.length()).sum();
+        let sides = 2.0 * (2200.0 + 1200.0) - 8.0 * 200.0;
+        assert!((length - sides - 2.0 * PI * 200.0).abs() < 1e-6, "{length}");
     }
 
     #[test]

@@ -124,6 +124,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 113. Text notes of several lines, with leaders, sizes and wrapping (9.7)
 114. Find and replace in text notes (9.7, 15.31)
 115. Every view that something is in, and the sheets those are on (4)
+116. Corners rounded by a set radius while drawing (10.5)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -243,8 +244,8 @@ Cloud features are excluded, as in the spec (21).
   more, and area boundaries do not follow walls that move. Colour fills use
   colours of their own choosing, one for each value rather than for ranges.
 - Pick Lines takes one line at a time, not a chain of them, and what is drawn does not follow
-  it when it moves. New lines and walls can only pick on plans. No radius can be set to round each
-  corner while drawing. Ellipses and splines are made of arcs that run into each other, which is how
+  it when it moves. New lines and walls can only pick on plans. Corners rounded as they are drawn
+  are only those between two straight lines. Ellipses and splines are made of arcs that run into each other, which is how
   they are edited and how many walls go round one. Walls cannot follow a spline. Curves are built from short straight parts, so their areas are
   a fraction of a percent out. Doors and windows in them are straight. Roofs with
   sloping edges, grids, sections and room lines cannot curve.
