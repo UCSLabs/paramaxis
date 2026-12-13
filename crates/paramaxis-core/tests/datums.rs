@@ -154,7 +154,7 @@ fn sections_jog() {
     );
     let path = p.doc.section_path(id).unwrap();
     assert_eq!(path[1..3], [at(4000.0, 0.0), at(4000.0, 1500.0)]);
-    assert_eq!(p.doc.section_grips(id).unwrap().len(), 3);
+    assert_eq!(p.doc.section_grips(id).unwrap().len(), 6);
     // The jog goes along, but never to the end.
     let mut edit = |f: &dyn Fn(&mut Transaction<'_>) -> Result<()>| p.doc.transact("Edit", f);
     edit(&|t| t.drag_section(id, 2, at(20_000.0, 0.0), 100.0)).unwrap();
@@ -191,4 +191,64 @@ fn sections_jog() {
         .unwrap();
     assert_eq!(steps(&p.doc), [[0.0, 9000.0, 0.0]]);
     assert_eq!(p.doc.section_path(id).unwrap().len(), 2);
+}
+
+#[test]
+fn the_ends_and_depth_of_sections_are_dragged() {
+    let mut p = project();
+    let at = Point2::new;
+    let id = p
+        .doc
+        .transact("Section", |t| {
+            let id = t.create_section(line(0.0, 0.0, 9000.0, 0.0), 5000.0)?;
+            t.split_section(id, at(4000.0, 0.0))?;
+            t.drag_section(id, 1, at(0.0, 1500.0), 100.0)?;
+            let note = Draft::Text(Note::new(at(2000.0, 500.0), "Here"));
+            t.create_draft_on(Side::Section(id), note)?;
+            let mut upright = t.upright(Some(Side::Section(id)));
+            upright.crop = Some(CropFrame {
+                low: [1000.0, 0.0],
+                high: [8000.0, 3000.0],
+                off: false,
+                unseen: false,
+            });
+            t.set_upright(upright)?;
+            Ok(id)
+        })
+        .unwrap();
+    let mut drag = |grip, x, y| {
+        let done = p
+            .doc
+            .transact("Drag", |t| t.drag_section(id, grip, at(x, y), 100.0));
+        done.unwrap();
+    };
+    // Two parts and a jog, then the start, the end and the depth.
+    drag(3, -1020.0, 700.0);
+    drag(4, 12_030.0, 0.0);
+    drag(5, 0.0, 7960.0);
+    let steps = p.doc.section_steps(id).unwrap();
+    let steps: Vec<_> = steps.iter().map(|s| [s.from, s.to, s.beyond]).collect();
+    assert_eq!(steps, [[0.0, 5000.0, 0.0], [5000.0, 13_000.0, 1500.0]]);
+    let (cut, depth) = p.doc.section_cut(id).unwrap();
+    assert_eq!((cut.start, cut.end), (at(-1000.0, 0.0), at(12_000.0, 0.0)));
+    assert_eq!(depth, 8000.0);
+    assert_eq!(p.doc.section_reach(id).unwrap()[1], at(-1000.0, 8000.0));
+    // What is on it has not moved in the building.
+    let drawn = p.doc.drawn_on(Side::Section(id), 100.0);
+    assert_eq!(drawn[0].2.note.as_ref().unwrap().note.at, at(3000.0, 500.0));
+    let crop = p.doc.upright(Some(Side::Section(id))).crop.unwrap();
+    assert_eq!((crop.low[0], crop.high[0]), (2000.0, 9000.0));
+    // Never past the jog, nor nearer than what it cuts.
+    let mut drag = |grip, x, y| {
+        let done = p
+            .doc
+            .transact("Drag", |t| t.drag_section(id, grip, at(x, y), 100.0));
+        done.unwrap();
+    };
+    drag(3, 8000.0, 0.0);
+    drag(4, 0.0, 0.0);
+    drag(5, 0.0, -500.0);
+    let (cut, depth) = p.doc.section_cut(id).unwrap();
+    assert_eq!((cut.start, cut.end), (at(3900.0, 0.0), at(4100.0, 0.0)));
+    assert_eq!(depth, 1600.0);
 }

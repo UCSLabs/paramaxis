@@ -1956,7 +1956,7 @@ impl Canvas<'_> {
         paramaxis_tools::length_increment(f64::from(REACH) * self.transform(size).scale)
     }
 
-    /// Where the parts and jogs of that can be taken hold of.
+    /// Where that can be taken hold of.
     fn section_grips(&self, size: Size) -> Vec<Point> {
         let view = self.transform(size);
         let grips = self.section().map(|id| self.doc.section_grips(id));
@@ -2012,15 +2012,23 @@ impl Canvas<'_> {
         let size = frame.size();
         let view = self.transform(size);
         if let Some(id) = self.section() {
+            let draw = |frame: &mut Frame, corners: &[Point2], pen: canvas::Stroke<'static>| {
+                for side in corners.windows(2) {
+                    let [a, b] = [side[0], side[1]].map(|p| view.to_screen(p, size));
+                    frame.stroke(&Path::line(a, b), pen);
+                }
+            };
             if let Some((_, grip, from)) = state.grip
                 && let Some(at) = cursor.filter(|at| from.distance(*at) >= BOX_THRESHOLD)
             {
                 let to = view.to_model(at, size);
-                let path = self.doc.section_dragged(id, grip, to, self.step(size));
-                for side in path.unwrap_or_default().windows(2) {
-                    let [a, b] = [side[0], side[1]].map(|p| view.to_screen(p, size));
-                    frame.stroke(&Path::line(a, b), stroke(ACCENT, 1.5));
+                let dragged = self.doc.section_dragged(id, grip, to, self.step(size));
+                if let Ok([path, reach]) = dragged {
+                    draw(frame, &path, stroke(ACCENT, 1.5));
+                    draw(frame, &reach, dashed(ACCENT));
                 }
+            } else if let Ok(reach) = self.doc.section_reach(id) {
+                draw(frame, &reach, dashed(ACCENT));
             }
             for at in self.section_grips(size) {
                 let grip = Path::circle(at, 4.5);

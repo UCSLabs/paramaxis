@@ -150,6 +150,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 139. Ends of grids dragged together, with their names at either end (2.3)
 140. Sections that jog, cutting each part of their line in a different place (15.3)
 141. Dimensions and tags on elevations and sections that follow the model (9.1, 9.7)
+142. Ends of sections, and how far they see, dragged in plan (15.3)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -243,7 +244,7 @@ Cloud features are excluded, as in the spec (21).
   others as they are until the group is next edited. Nothing is dragged in 3D but the section box.
 - Grids are straight. How long they are and which ends have names is the same in every plan, names
   cannot be moved aside with an elbow, and elevations and sections always have them at the top.
-  The ends of levels and sections cannot be dragged. Ends that are level always move together, unless one is pinned.
+  Levels go right across every view, so they have no ends to drag. Ends that are level always move together, unless one is pinned.
 - Stairs have straight runs or a single spiral, and ramps straight runs only, with no sketched
   runs. Winders are always three steps, at turns of about a right angle, and narrow to a point at
   the inner corner. Building rules usually want some width there, and nothing checks for it.
@@ -287,7 +288,7 @@ Cloud features are excluded, as in the spec (21).
 - Angles, radii and spot heights are for plans only. Elevations and sections have dimensions
   and tags that follow the model, but those dimensions are not locked or spaced equally, go to
   how far a thing reaches and not to a sloping edge or a layer, and stay at the same place
-  across when a section is moved. Rooms are not tagged there. Text, lines, regions and
+  across when a section is moved or turned round. Rooms are not tagged there. Text, lines, regions and
   measurements between two points stay where they are when the model moves.
   Typing a new value moves one thing that is selected, in plans only. Distances beside it are measured to the nearest faces of
   walls and edges of openings, with no choice of their middles instead, not for curved walls or sloping neighbours,

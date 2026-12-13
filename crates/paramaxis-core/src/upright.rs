@@ -358,7 +358,7 @@ impl Document {
     }
 
     /// The same as it would be without its template.
-    fn own_upright(&self, view: Option<Side>) -> Upright {
+    pub(crate) fn own_upright(&self, view: Option<Side>) -> Upright {
         let found = self.uprights().find(|(_, u)| u.on == view);
         found.map(|(_, u)| u.clone()).unwrap_or(Upright {
             on: view,
@@ -605,7 +605,7 @@ impl Transaction<'_> {
         Ok(())
     }
 
-    fn write_upright(&mut self, upright: Upright) {
+    pub(crate) fn write_upright(&mut self, upright: Upright) {
         let found = self.uprights().find(|(_, u)| u.on == upright.on);
         match found.map(|(id, _)| id) {
             Some(id) => self.write(id, Some(Record::Upright(upright))),

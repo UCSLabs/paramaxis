@@ -8496,7 +8496,7 @@ mod tests {
         let ends = [a.x - 40.0, b.x + 40.0].map(|x| model(Point::new(x, y)));
         let mut id = None;
         ui.0.change("Section", |t| {
-            id = Some(t.create_section(paramaxis_core::Line2::new(ends[0], ends[1]), 9000.0)?);
+            id = Some(t.create_section(paramaxis_core::Line2::new(ends[0], ends[1]), 2000.0)?);
             Ok(())
         });
         let id = id.unwrap();
@@ -8521,6 +8521,20 @@ mod tests {
         );
         let steps = ui.0.doc.section_steps(id).unwrap();
         assert!(steps[1].beyond > 100.0, "{steps:?} {}", ui.0.status());
+        // Its end and how far it sees are dragged in the same way.
+        for (grip, dx, dy) in [(4, 30.0, 0.0), (5, 0.0, -30.0)] {
+            let was = ui.0.doc.section_cut(id).unwrap();
+            let place = ui.0.doc.section_grips(id).unwrap()[grip];
+            let place = in_pane(view.to_screen(place, size), size);
+            let to = Point::new(place.x + dx, place.y + dy);
+            ui.drag(place, to, keyboard::Modifiers::empty());
+            let now = ui.0.doc.section_cut(id).unwrap();
+            let grew = match grip {
+                4 => now.0.length() > was.0.length() + 10.0,
+                _ => now.1 > was.1 + 10.0,
+            };
+            assert!(grew, "{grip} {was:?} {now:?} {}", ui.0.status());
+        }
         // It is picked where it goes, and opens as a view with both parts.
         ui.0.select(None);
         ui.click(Point::new(from.x, from.y - 40.0));
