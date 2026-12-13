@@ -108,6 +108,8 @@ pub enum Message {
     /// Goes to draw something of a type.
     Start(ElementId),
     DeleteNode(ElementId),
+    /// Copies a 3D view that has a name.
+    Duplicate3d(ElementId),
     /// Selects everything of a type.
     SelectType(ElementId),
     /// Does something in one plan, whichever was used last.
@@ -460,6 +462,10 @@ pub struct App {
     pub view: View,
     /// What some views leave out until they are reset. It is not saved.
     pub temporary: Vec<(Panel, BTreeSet<ElementId>)>,
+    /// The 3D view that is open, if not the usual one.
+    pub saved_view: Option<ElementId>,
+    /// Where the other 3D views were looked at from before they were left.
+    pub looked_from: HashMap<Option<ElementId>, paramaxis_core::Orientation>,
     /// The view last worked in.
     pub last_view: Option<Panel>,
     /// Whether the 3D view still frames the whole model by itself.
@@ -527,7 +533,7 @@ pub struct App {
     previous: BTreeSet<ElementId>,
     /// The plan last worked in.
     pub active: Option<ElementId>,
-    browser: browser::State,
+    pub browser: browser::State,
     /// The menu opened on something in the browser, and where.
     node_menu: Option<(Node, Point)>,
     /// The list of types open under a button, and where.
@@ -613,6 +619,8 @@ impl App {
             scene: scene.clone(),
             partial: BTreeMap::new(),
             temporary: vec![],
+            saved_view: None,
+            looked_from: HashMap::new(),
             last_view: None,
             view: View {
                 style: paramaxis_core::VisualStyle::Shaded,
@@ -809,6 +817,7 @@ impl App {
                 | Message::Run(_)
                 | Message::SelectType(_)
                 | Message::DeleteNode(_)
+                | Message::Duplicate3d(_)
                 | Message::Key(..)
         );
         if menu_done {
@@ -880,6 +889,14 @@ impl App {
             }
             Message::Browser(browser::Message::NewAreaPlan(plan)) => self.add_area_plan(&plan),
             Message::Browser(browser::Message::NewSheet) => self.add_sheet(),
+            Message::Browser(browser::Message::New3d) => {
+                self.add_3d(None);
+                return iced::widget::operation::focus("rename");
+            }
+            Message::Duplicate3d(id) => {
+                self.add_3d(Some(id));
+                return iced::widget::operation::focus("rename");
+            }
             Message::Browser(browser::Message::Left(panel)) => {
                 // Only a sheet that can be seen can be dropped on.
                 let sheets = self.sheets.keys().copied();
@@ -1009,6 +1026,15 @@ impl App {
             Message::Browser(browser::Message::Open(panel)) => {
                 self.apply_drafts();
                 match panel {
+                    Panel::View | Panel::Saved(_) => {
+                        let named = match panel {
+                            Panel::Saved(id) => Some(id),
+                            _ => None,
+                        };
+                        self.show_3d(named);
+                        self.sync_views();
+                        return Task::none();
+                    }
                     Panel::Sheet(id) => self.active_sheet = Some(id),
                     Panel::Plan(id) => {
                         self.active = Some(id);
@@ -1238,7 +1264,10 @@ impl App {
     /// Schedules are only worked out while they can be seen.
     pub fn sync_views(&mut self) {
         let dock = &self.dock;
-        self.temporary.retain(|(panel, _)| dock.is_open(*panel));
+        self.temporary.retain(|(panel, _)| match panel {
+            Panel::Saved(id) => self.doc.is_named_view(*id),
+            _ => dock.is_open(*panel),
+        });
         let open = self.dock.open_schedules();
         self.schedules.retain(|id, _| open.contains(id));
         for id in open {
@@ -1476,6 +1505,7 @@ impl App {
             Some(Panel::Elevation(Source::Section(view))) => Placed::Section(view),
             Some(Panel::Schedule(table)) => Placed::Schedule(table),
             Some(Panel::View) => Placed::Model,
+            Some(Panel::Saved(id)) => Placed::Saved(id),
             _ => return,
         };
         let Ok(mut sheet) = self.doc.sheet(id).cloned() else {
@@ -2642,11 +2672,22 @@ impl App {
         match node {
             Node::View(panel) => {
                 let mut items = vec![item("Open", Some(Message::Browser(B::Open(panel))))];
-                if self.dock.is_open(panel) {
-                    let close = Message::Dock(dock::Message::Closed(panel));
+                // 3D views take turns in one tab.
+                let tab = match panel == self.view_in(Panel::View) {
+                    true => Panel::View,
+                    false => panel,
+                };
+                let elsewhere = panel == Panel::View && tab == panel && self.saved_view.is_some();
+                if self.dock.is_open(tab) && !elsewhere {
+                    let close = Message::Dock(dock::Message::Closed(tab));
                     items.push(item("Close", Some(close)));
                 }
                 match panel {
+                    Panel::Saved(id) => {
+                        let copy = Message::Duplicate3d(id);
+                        let copy = item("Duplicate", Some(copy));
+                        items.extend([Item::Rule, copy, rename(id), delete(id)]);
+                    }
                     Panel::Plan(id) => {
                         let copy =
                             |writing| Some(Message::Properties(P::DuplicateView(id, writing)));
@@ -2754,7 +2795,7 @@ impl App {
                 }
                 items.push(action("Hide category in view", Command::HideCategory, any));
                 items.push(action("Reveal hidden", Command::Reveal, true));
-            } else if let Some(side) = viewing::side_of(menu.panel) {
+            } else if let Some(side) = self.side_of(menu.panel) {
                 items.push(action("Hide in view", Command::HideSelection(true), any));
                 items.push(action("Hide category in view", Command::HideCategory, any));
                 let hidden = !self.doc.upright(side).elements.is_empty();
@@ -4301,7 +4342,8 @@ impl App {
 
     /// Works out again what every view that leaves something out shows.
     pub fn refresh_partial(&mut self) {
-        let upright = self.doc.upright(None);
+        self.check_3d();
+        let upright = self.doc.upright(self.shown_3d());
         self.view.style = upright.visual_style();
         self.view.detail = upright.detail_level();
         self.view.scene = match self.without(Panel::View) {
@@ -4798,6 +4840,7 @@ impl App {
                     run(art, label, Command::Toggle(panel)).active(self.dock.is_open(panel))
                 };
                 let sheet = Message::Browser(browser::Message::NewSheet);
+                let another = Message::Browser(browser::Message::New3d);
                 vec![
                     P::new(
                         "Graphics",
@@ -4813,6 +4856,7 @@ impl App {
                         vec![
                             line(i::SECTION, "Section", LineKind::Section),
                             draft(i::CALLOUT, "Callout", DraftKind::Callout),
+                            press(i::MODEL, "3D view", Some(another)),
                         ],
                         vec![draft(i::CROP, "Crop view", DraftKind::Crop)],
                     ),
@@ -5488,7 +5532,8 @@ impl App {
         let grid = pane_grid(&self.dock.panes, |pane, tabs, _| {
             let labels = tabs.panels.iter().map(|&panel| {
                 let active = panel == tabs.active();
-                let label = container(text(panel.title(&self.doc)).size(12)).padding([4, 8]);
+                let title = self.view_in(panel).title(&self.doc);
+                let label = container(text(title).size(12)).padding([4, 8]);
                 let close = button(text("×").size(13))
                     .padding([2, 6])
                     .style(button::text)
@@ -5605,7 +5650,7 @@ impl App {
             }
             Panel::Elevation(_) | Panel::View => {
                 let shown = Message::Run(Command::Review(review::Page::Shown));
-                let upright = self.doc.upright(viewing::side_of(panel)?);
+                let upright = self.doc.upright(self.side_of(panel)?);
                 bar = bar
                     .push(viewing::upright_details(panel, upright.detail_level()))
                     .push(viewing::styles(panel, upright.visual_style(), false))
@@ -5661,7 +5706,7 @@ impl App {
     fn contents(&self, panel: Panel) -> Element<'_, Message> {
         let selected = &*self.view.selected;
         match panel {
-            Panel::View => self.view.view().map(Message::View),
+            Panel::View | Panel::Saved(_) => self.view.view().map(Message::View),
             Panel::Plan(level) => match self.plans.get(&level) {
                 Some(plan) => plan
                     .view(
@@ -5705,7 +5750,14 @@ impl App {
             },
             Panel::Browser => {
                 let theme = crate::theme::of(self.dark);
-                browser::view(&self.doc, &self.dock, &self.browser, theme).map(Message::Browser)
+                browser::view(
+                    &self.doc,
+                    &self.dock,
+                    &self.browser,
+                    theme,
+                    self.view_in(Panel::View),
+                )
+                .map(Message::Browser)
             }
             Panel::Properties => match &self.tool {
                 Some(Tool::Wall(tool)) => {
@@ -8272,6 +8324,82 @@ mod tests {
         let _ = ui.0.update(lock(Lock::Restore));
         assert_eq!(turned(&ui), kept);
         assert!(ui.0.view.locked);
+    }
+
+    #[test]
+    fn named_3d_views_take_turns_and_keep_their_own_look() {
+        use crate::sun::Lock;
+        use glam::Vec2;
+        let (mut ui, _) = room();
+        let turned = |ui: &Ui| ui.0.view.camera.parts().2;
+        let orbit = |by: f32| Message::View(viewport::Message::Orbit(Vec2::new(by, 10.0)));
+        let open = |panel| Message::Browser(browser::Message::Open(panel));
+        let same = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() < 1e-4;
+        let usual = turned(&ui);
+        ui.0.browser.folded.extend(["Floor Plans", "Elevations"]);
+        ui.choose("New 3D view");
+        let id = ui.0.doc.named_views()[0];
+        ui.enter("rename", "Garden");
+        ui.named(key::Named::Enter);
+        assert_eq!(ui.0.doc.name(id), Ok("Garden"), "{}", ui.0.status());
+        ui.centre_of("3D View: Garden");
+
+        // It turns, hides and is styled without the usual one changing.
+        let _ = ui.0.update(orbit(120.0));
+        let garden = turned(&ui);
+        let _ =
+            ui.0.update(Message::InView(Panel::View, Command::Lock(Lock::Keep)));
+        assert!(!ui.0.view.locked);
+        ui.0.set_style(Panel::View, paramaxis_core::VisualStyle::Wireframe);
+        let wall = *ui.0.model.walls().keys().next().unwrap();
+        ui.0.select(Some(wall));
+        ui.0.last_view = Some(Panel::View);
+        ui.0.hide_for_now(viewing::Temporary::Hide);
+        assert!(ui.0.is_temporary(Panel::View));
+        let _ = ui.0.update(open(Panel::View));
+        assert!(same(turned(&ui), usual));
+        assert!(!ui.0.is_temporary(Panel::View));
+        assert_eq!(ui.0.view.style, paramaxis_core::VisualStyle::Shaded);
+        let _ = ui.0.update(open(Panel::Saved(id)));
+        assert!(same(turned(&ui), garden));
+        assert!(ui.0.is_temporary(Panel::View));
+        assert_eq!(ui.0.view.style, paramaxis_core::VisualStyle::Wireframe);
+
+        // Another session finds it from where it was saved.
+        let doc = Document::from_file(&ui.0.doc.to_file()).unwrap();
+        let mut later = App::with_document(doc, false);
+        let _ = later.update(open(Panel::Saved(id)));
+        assert!(same(later.view.camera.parts().2, garden));
+
+        // On a sheet it looks the same way, and the usual view does not.
+        let choices = sheet::choices(&ui.0.doc, &paramaxis_core::Sheet::default());
+        assert!(choices.iter().any(|c| c.to_string() == "Garden"));
+        let drawn = |view| {
+            let viewport = paramaxis_core::Viewport {
+                view,
+                at: paramaxis_core::Point2::new(0.0, 0.0),
+                scale: 100,
+            };
+            let sheet = paramaxis_core::Sheet::default();
+            let drawing =
+                crate::drawing::of(&ui.0.doc, &ui.0.model, &ui.0.scene, &sheet, &viewport);
+            format!("{drawing:?}")
+        };
+        let [garden, usual] = [
+            paramaxis_core::Placed::Saved(id),
+            paramaxis_core::Placed::Model,
+        ];
+        assert_ne!(drawn(garden), drawn(usual));
+
+        // When it goes, the usual one is there instead.
+        let _ = ui.0.update(Message::Duplicate3d(id));
+        assert_eq!(ui.0.doc.named_views().len(), 2);
+        let copy = ui.0.saved_view.unwrap();
+        let _ = ui.0.update(Message::DeleteNode(copy));
+        assert_eq!(ui.0.saved_view, None);
+        assert_eq!(ui.0.view.style, paramaxis_core::VisualStyle::Shaded);
+        ui.0.travel(history::Message::Undo(1));
+        assert_eq!(ui.0.doc.named_views().len(), 2);
     }
 
     #[test]

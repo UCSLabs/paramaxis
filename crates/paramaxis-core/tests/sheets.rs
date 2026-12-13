@@ -153,3 +153,68 @@ fn the_browser_is_sorted_into_folders() {
     });
     assert_eq!(names.collect::<Vec<_>>(), ["L1", "L2", ""]);
 }
+
+#[test]
+fn named_3d_views_keep_their_own_look_and_go_on_one_sheet() {
+    let mut p = project();
+    let from = Orientation {
+        target: [0.0; 3],
+        distance: 9000.0,
+        yaw: 1.0,
+        pitch: 0.4,
+    };
+    let mut made = vec![];
+    p.doc
+        .transact("Views", |t| {
+            for name in ["Garden", "Attic"] {
+                let like = Upright {
+                    saved: Some(from),
+                    ..t.upright(None)
+                };
+                made.push(t.create_named_view(name, like)?);
+            }
+            Ok(())
+        })
+        .unwrap();
+    let [garden, attic] = made[..] else { panic!() };
+    assert_eq!(p.doc.named_views(), [attic, garden]);
+    let twice = |t: &mut Transaction| t.create_named_view("Attic", t.upright(None)).map(drop);
+    assert!(p.doc.transact("Again", twice).is_err());
+    assert!(
+        p.doc
+            .transact("Same", |t| t.rename(garden, "Attic"))
+            .is_err()
+    );
+    p.doc
+        .transact("Rename", |t| t.rename(garden, "Lawn"))
+        .unwrap();
+
+    // What one hides, the others still show.
+    let side = Some(Side::Model(garden));
+    let hide = |t: &mut Transaction| t.set_hidden_on(side, [Category::Roofs].into());
+    p.doc.transact("Hide", hide).unwrap();
+    assert_eq!(p.doc.upright(side).name.as_deref(), Some("Lawn"));
+    assert_eq!(p.doc.upright(side).saved, Some(from));
+    assert!(p.doc.hidden_on(None).is_empty());
+    assert!(p.doc.hidden_on(Some(Side::Model(attic))).is_empty());
+
+    let on = [Placed::Saved(garden)];
+    let first = p.doc.transact("Sheet", |t| t.create_sheet(sheet("1", &on)));
+    let first = first.unwrap();
+    assert!(
+        p.doc
+            .transact("Sheet", |t| t.create_sheet(sheet("2", &on)))
+            .is_err()
+    );
+    let doc = Document::from_file(&p.doc.to_file()).unwrap();
+    assert_eq!(doc.sheet_of(Placed::Saved(garden)), Some(first));
+    p.doc.transact("Delete", |t| t.delete(garden)).unwrap();
+    assert_eq!(p.doc.named_views(), [attic]);
+    assert!(p.doc.sheet(first).unwrap().viewports.is_empty());
+    let note = Draft::Text {
+        at: Point2::new(0.0, 0.0),
+        text: "No".into(),
+    };
+    let on_it = |t: &mut Transaction| t.create_draft_on(Side::Model(attic), note).map(drop);
+    assert!(p.doc.transact("Note", on_it).is_err());
+}

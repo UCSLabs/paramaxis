@@ -7,10 +7,10 @@ use glam::Vec3;
 use iced::Color;
 use paramaxis_core::{
     BuildingModel, Category, Document, ElementId, Facing, Line2, Placed, Point2, ScheduleRow,
-    Sheet, Side, Sight, Viewport, VisualStyle,
+    Sheet, Side, Sight, Upright, Viewport, VisualStyle,
 };
 use paramaxis_tools::{Plane, cut_faces, depths, extent};
-use paramaxis_view::{FlatView, Scene, Shot, Viewpoint};
+use paramaxis_view::{Camera, FlatView, Scene, Shot, Viewpoint};
 
 use crate::plan::{CUT_FILL, FAINT, INK, Plan};
 use crate::schedule;
@@ -381,6 +381,7 @@ pub fn of(
         Placed::Elevation(facing) => Some(Some(Side::Facing(facing))),
         Placed::Section(id) => Some(Some(Side::Section(id))),
         Placed::Model => Some(None),
+        Placed::Saved(id) => Some(Some(Side::Model(id))),
         _ => None,
     };
     let upright = side.map(|s| doc.upright(s)).unwrap_or_default();
@@ -401,7 +402,7 @@ pub fn of(
         Placed::Elevation(facing) => elevation(doc, model, scene, scale, Source::Facing(facing)),
         Placed::Section(id) => elevation(doc, model, scene, scale, Source::Section(id)),
         Placed::Schedule(id) => table(doc, model, id),
-        Placed::Model => isometric(doc, scene, scale),
+        Placed::Model | Placed::Saved(_) => model_view(doc, scene, scale, &upright),
         Placed::Keynotes => keynotes(doc, sheet),
     }
 }
@@ -417,8 +418,15 @@ pub fn title(doc: &Document, viewport: &Viewport) -> (String, Option<u32>) {
         ),
         Placed::Elevation(facing) => (format!("{} Elevation", facing.name()), scale),
         Placed::Section(id) => (name(id), scale),
-        Placed::Schedule(id) => (name(id), None),
-        Placed::Model => ("Isometric".into(), None),
+        // Nothing can be measured off a view at an angle.
+        Placed::Schedule(id) | Placed::Saved(id) => (name(id), None),
+        Placed::Model => {
+            let title = match doc.upright(None).saved {
+                Some(_) => "3D View",
+                None => "Isometric",
+            };
+            (title.into(), None)
+        }
         Placed::Keynotes => ("Keynotes".into(), None),
     }
 }
@@ -625,13 +633,17 @@ fn picture(shot: &Shot, (width, height): (f64, f64)) -> Option<Arc<Picture>> {
     Some(Arc::new(Picture { size, handle, dark }))
 }
 
-/// The whole model from the south east and above.
-fn isometric(doc: &Document, scene: &Arc<Scene>, scale: f64) -> Drawing {
+/// The whole model, from where the view was saved or else from the south east
+/// and above. Nothing is smaller for being further off.
+fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright) -> Drawing {
     let mut drawing = Drawing::on("Outlines");
-    let upright = doc.upright(None);
     let (style, sight) = (upright.visual_style(), Sight::from(upright.detail_level()));
-    let sun = crate::sun::light_of(doc, &upright, Some(scene));
-    let forward = Vec3::new(-1.0, 1.0, -1.0).normalize();
+    let sun = crate::sun::light_of(doc, upright, Some(scene));
+    let forward = match &upright.saved {
+        Some(saved) => -Camera::from_parts(Vec3::ZERO, 1.0, saved.turned()).eye(),
+        None => Vec3::new(-1.0, 1.0, -1.0),
+    }
+    .normalize();
     let reach = scene.radius() * 2.0 + 1.0;
     let viewpoint = Viewpoint {
         origin: scene.centre() - forward * reach,

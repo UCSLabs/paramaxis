@@ -90,6 +90,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 79. The detail level that suits each scale (15.45)
 80. Parts of families for some sides, or for plans that cut them (16.5)
 81. Shading, shadows and materials on sheets and in PDFs (9.11, 13.1, 15.28)
+82. 3D views with names, each on a sheet from where it was saved (9.11, 15.44)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -109,7 +110,8 @@ Cloud features are excluded, as in the spec (21).
   go by the nearer side. Clashes, linked projects and IFC files go by the fine level. Styles and shadows of
   elevations, sections and 3D go on sheets and into PDFs as pictures of up to 200 dots to the inch, with
   fewer for very large views, and edges as lines over them. CAD files get only the lines, as does a computer
-  with no graphics processor. On sheets the 3D view is always seen from the south east. A template
+  with no graphics processor. On sheets a 3D view shows the whole model without
+  perspective, whatever part of it was in sight when it was saved. A template
   cannot set the style of an elevation, section or 3D view. The browser cannot be sorted by
   parameters of the user's own, as views and sheets have none. Most dialogs
   make their changes at once, without Cancel. Help is a paragraph on each subject, with no pictures,
@@ -124,7 +126,8 @@ Cloud features are excluded, as in the spec (21).
   sets of settings. Plans have no shadows. Glass lets all light through. Shadows are drawn from one
   map of the whole model, so they are coarser on large sites. Sun positions are good to about
   a degree, with no refraction, and summer time has to be typed as part of the hours from UTC.
-  There is one 3D view, with one saved place to look from.
+  3D views take turns in one tab, so two cannot be seen side by side, and they have no edges to crop
+  them to, section box or walkthrough.
 - Which of two crossing walls runs through cannot be chosen. They still overlap if either curves,
   leans or is a curtain wall, if a door or window of the one that stops is there, if a third wall
   passes through the same place, or if they are under different roofs. Where walls of different heights
@@ -178,7 +181,7 @@ Cloud features are excluded, as in the spec (21).
   not tied to them. There are no guide grids or
   matchlines. Print opens a PDF to print from rather than a print dialog. Text in
   PDFs is Helvetica, with no letters beyond western European ones.
-- Elevations, sections and the one 3D view can hide whole categories, on sheets too, but
+- Elevations, sections and 3D views can hide whole categories, on sheets too, but
   single elements, colours, filters and templates are for plans only. They change colours and fading but not line weights, patterns or detail
   level, and there are no underlays.
 - Only plans can be cropped or enlarged in callouts, and only to upright rectangles. Sections

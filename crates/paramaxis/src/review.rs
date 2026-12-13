@@ -796,8 +796,13 @@ pub fn uprights(doc: &Document) -> Vec<UprightView> {
         let name = doc.name(id).unwrap_or_default().to_string();
         UprightView(Some(Side::Section(id)), name)
     });
+    let named = doc.named_views().into_iter().map(|id| {
+        let name = doc.name(id).unwrap_or_default();
+        UprightView(Some(Side::Model(id)), format!("3D view: {name}"))
+    });
     let model = UprightView(None, "3D view".into());
     std::iter::once(model)
+        .chain(named)
         .chain(sides)
         .chain(sections)
         .collect()

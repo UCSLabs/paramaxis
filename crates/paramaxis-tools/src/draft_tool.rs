@@ -84,6 +84,11 @@ fn seen_from(doc: &Document, side: Side) -> Result<Plane> {
     Ok(match side {
         Side::Facing(facing) => Plane::facing(facing),
         Side::Section(id) => Plane::section(doc.section_cut(id)?.0),
+        Side::Model(_) => {
+            return Err(paramaxis_core::Error::InvalidValue(
+                "nothing can be drawn on a 3D view".into(),
+            ));
+        }
     })
 }
 

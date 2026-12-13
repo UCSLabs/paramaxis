@@ -310,7 +310,12 @@ impl Document {
                 let plans = self.views().into_iter().map(|(id, _)| Listed::Plan(id));
                 let sides = crate::Facing::ALL.map(Side::Facing).into_iter();
                 let sides = sides.chain(self.sections().into_iter().map(Side::Section));
-                let uprights = sides.map(Some).chain([None]).map(Listed::Upright);
+                let named = self.named_views().into_iter().map(Side::Model).map(Some);
+                let uprights = sides
+                    .map(Some)
+                    .chain([None])
+                    .chain(named)
+                    .map(Listed::Upright);
                 plans.chain(uprights).collect()
             }
             Shelf::Sheets => self.sheets().into_iter().map(Listed::Sheet).collect(),
@@ -330,6 +335,7 @@ impl Document {
                 Listed::Plan(id) => Placed::Plan(id),
                 Listed::Upright(Some(Side::Facing(facing))) => Placed::Elevation(facing),
                 Listed::Upright(Some(Side::Section(id))) => Placed::Section(id),
+                Listed::Upright(Some(Side::Model(id))) => Placed::Saved(id),
                 Listed::Upright(None) => Placed::Model,
                 Listed::Schedule(id) => Placed::Schedule(id),
                 Listed::Sheet(_) => return None,
@@ -364,11 +370,11 @@ impl Document {
             }
             Listed::Upright(side) => match (fact, side) {
                 (Fact::Name, Some(Side::Facing(facing))) => Some(facing.name().into()),
-                (Fact::Name, Some(Side::Section(id))) => name(id),
+                (Fact::Name, Some(Side::Section(id) | Side::Model(id))) => name(id),
                 (Fact::Name, None) => Some("3D View".into()),
                 (Fact::Kind, Some(Side::Facing(_))) => Some("Elevations".into()),
                 (Fact::Kind, Some(Side::Section(_))) => Some("Sections".into()),
-                (Fact::Kind, None) => Some("3D Views".into()),
+                (Fact::Kind, None | Some(Side::Model(_))) => Some("3D Views".into()),
                 _ => None,
             },
             Listed::Sheet(id) => {

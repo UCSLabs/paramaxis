@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::document::wrong_kind;
 use crate::model::{Record, Shape, View};
 use crate::transaction::{Transaction, check_name};
-use crate::{Document, ElementId, Error, Result};
+use crate::{Document, ElementId, Error, Result, Upright};
 
 /// A part of a project that one person at a time can keep to themselves.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -615,6 +615,7 @@ fn name_in(record: &Record) -> Option<&str> {
         Record::Filter(f) => Some(&f.name),
         Record::Sheet(s) => Some(&s.number),
         Record::View(v) => v.name.as_deref(),
+        Record::Upright(u) => u.name.as_deref(),
         Record::Phase(p) => Some(&p.name),
         Record::OptionSet(s) => Some(&s.name),
         Record::DesignOption(o) => Some(&o.name),
@@ -642,6 +643,9 @@ fn set_name_in(record: &mut Record, to: &str) -> bool {
         Record::Filter(f) => &mut f.name,
         Record::Sheet(s) => &mut s.number,
         Record::View(View {
+            name: Some(name), ..
+        })
+        | Record::Upright(Upright {
             name: Some(name), ..
         }) => name,
         Record::Phase(p) => &mut p.name,

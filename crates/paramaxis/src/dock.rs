@@ -16,8 +16,11 @@ const DRAG_THRESHOLD: f32 = 6.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
-    /// The 3D view.
+    /// Whichever 3D view is open.
     View,
+    /// A 3D view with a name of its own. It opens in the place of [`Panel::View`],
+    /// and never has a tab itself.
+    Saved(ElementId),
     /// A floor plan or ceiling plan.
     Plan(ElementId),
     /// An elevation or a section.
@@ -50,6 +53,9 @@ impl Panel {
             Self::Elevation(Source::WorkPlane) => "Work Plane Viewer",
             Self::Elevation(Source::Section(id)) => {
                 return format!("Section: {}", doc.name(id).unwrap_or_default());
+            }
+            Self::Saved(id) => {
+                return format!("3D View: {}", doc.name(id).unwrap_or_default());
             }
             Self::Schedule(id) => return doc.name(id).unwrap_or_default().into(),
             Self::Sheet(id) => {

@@ -764,7 +764,9 @@ pub fn choices(doc: &Document, sheet: &Sheet) -> Vec<Choice> {
     let views = views
         .chain(Facing::ALL.map(Placed::Elevation))
         .chain(doc.sections().into_iter().map(Placed::Section))
-        .chain([Placed::Model, Placed::Keynotes])
+        .chain([Placed::Model])
+        .chain(doc.named_views().into_iter().map(Placed::Saved))
+        .chain([Placed::Keynotes])
         .chain(doc.schedules().into_iter().map(Placed::Schedule));
     let free = views.filter(|view| {
         doc.sheet_of(*view).is_none() && !sheet.viewports.iter().any(|v| v.view == *view)

@@ -40,9 +40,9 @@ use crate::{
 /// reference planes, 44 parts, 45 detail levels, visual styles and elements hidden on upright
 /// views, 46 ways to sort the browser, 47 how walls join, 48 lines on work planes, 49 the sun, shadows
 /// and a locked 3D view, 50 reference planes in families, 51
-/// solid text, 52 how materials look, 53 parts of families for some levels of detail, 54 which scales those are for, and
-/// 55 which sides of families show their parts. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 55;
+/// solid text, 52 how materials look, 53 parts of families for some levels of detail, 54 which scales those are for,
+/// 55 which sides of families show their parts, and 56 3D views with names. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 56;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -610,6 +610,12 @@ impl Document {
                 Record::Upright(upright) => {
                     self.check_upright(upright)?;
                     unique("upright view".into(), &format!("{:?}", upright.on))?;
+                    if let Some(name) = &upright.name {
+                        unique("3D view".into(), name)?;
+                        if upright.on != Some(crate::Side::Model(id)) {
+                            return bad("a 3D view is kept under another number");
+                        }
+                    }
                 }
                 Record::Circuit(circuit) => self.check_circuit(id, circuit)?,
                 Record::Assembly(assembly) => {

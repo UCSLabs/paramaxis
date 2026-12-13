@@ -73,8 +73,11 @@ pub enum Placed {
     Elevation(Facing),
     Section(ElementId),
     Schedule(ElementId),
-    /// The whole model from above one corner.
+    /// The whole model, as the usual 3D view was last saved. If it never was,
+    /// from above one corner.
     Model,
+    /// The same from where a 3D view with a name looks.
+    Saved(ElementId),
     /// What each keynote used anywhere stands for.
     Keynotes,
 }
@@ -82,7 +85,7 @@ pub enum Placed {
 impl Placed {
     fn element(self) -> Option<ElementId> {
         match self {
-            Self::Plan(id) | Self::Section(id) | Self::Schedule(id) => Some(id),
+            Self::Plan(id) | Self::Section(id) | Self::Schedule(id) | Self::Saved(id) => Some(id),
             Self::Elevation(_) | Self::Model | Self::Keynotes => None,
         }
     }
@@ -191,6 +194,7 @@ impl Sheet {
                 Placed::Plan(id) => drop(doc.view_kind(id)?),
                 Placed::Section(id) => drop(doc.section_cut(id)?),
                 Placed::Schedule(id) => drop(doc.schedule(id)?.name.len()),
+                Placed::Saved(id) => doc.check_named_view(id)?,
                 Placed::Elevation(_) | Placed::Model | Placed::Keynotes => {}
             }
         }

@@ -43,20 +43,29 @@ impl fmt::Display for Temporary {
     }
 }
 
-/// `None` for a plan, or anything else that is not an upright view.
-pub fn side_of(panel: Panel) -> Option<Option<Side>> {
-    match panel {
-        Panel::View => Some(None),
-        Panel::Elevation(source) => Some(source.side()),
-        _ => None,
-    }
-}
-
 pub fn is_view(panel: Panel) -> bool {
     matches!(panel, Panel::View | Panel::Plan(_) | Panel::Elevation(_))
 }
 
 impl App {
+    /// `None` for a plan, or anything else that is not an upright view.
+    pub fn side_of(&self, panel: Panel) -> Option<Option<Side>> {
+        match panel {
+            Panel::View => Some(self.shown_3d()),
+            Panel::Saved(id) => Some(Some(Side::Model(id))),
+            Panel::Elevation(source) => Some(source.side()),
+            _ => None,
+        }
+    }
+
+    /// Which view it is that a panel shows, as several take turns in 3D.
+    pub fn view_in(&self, panel: Panel) -> Panel {
+        match (panel, self.saved_view) {
+            (Panel::View, Some(id)) => Panel::Saved(id),
+            _ => panel,
+        }
+    }
+
     /// The view last worked in, or else a plan that is in sight.
     pub fn active_view(&self) -> Option<Panel> {
         let usable = |p: &Panel| is_view(*p) && self.dock.is_visible(*p);
@@ -65,17 +74,22 @@ impl App {
     }
 
     fn away(&self, panel: Panel) -> BTreeSet<ElementId> {
-        let found = self.temporary.iter().find(|(p, _)| *p == panel);
+        let found = self
+            .temporary
+            .iter()
+            .find(|(p, _)| *p == self.view_in(panel));
         found.map(|(_, ids)| ids.clone()).unwrap_or_default()
     }
 
     pub fn is_temporary(&self, panel: Panel) -> bool {
-        self.temporary.iter().any(|(p, _)| *p == panel)
+        self.temporary
+            .iter()
+            .any(|(p, _)| *p == self.view_in(panel))
     }
 
     /// The model as an upright view shows it, unless it shows all of it.
     pub fn without(&self, panel: Panel) -> Option<(BuildingModel, Arc<Scene>)> {
-        let upright = self.doc.upright(side_of(panel)?);
+        let upright = self.doc.upright(self.side_of(panel)?);
         let mut elements = self.away(panel);
         if !upright.hides() && elements.is_empty() && !self.doc.has_parts() {
             return None;
@@ -130,7 +144,8 @@ impl App {
     }
 
     fn set_away(&mut self, panel: Panel, away: BTreeSet<ElementId>) {
-        self.temporary.retain(|(p, _)| *p != panel);
+        let view = self.view_in(panel);
+        self.temporary.retain(|(p, _)| *p != view);
         if let Panel::Plan(view) = panel
             && let Some(plan) = self.plans.get_mut(&view)
         {
@@ -139,9 +154,9 @@ impl App {
             plan.refresh(&self.doc, model);
         }
         if !away.is_empty() {
-            self.temporary.push((panel, away));
+            self.temporary.push((view, away));
         }
-        if side_of(panel).is_some() {
+        if self.side_of(panel).is_some() {
             self.refresh_partial();
             if let Panel::Elevation(source) = panel
                 && let Some(elevation) = self.elevations.get_mut(&source)
@@ -180,7 +195,7 @@ impl App {
     fn hide(&mut self, panel: Panel, ids: BTreeSet<ElementId>) {
         if let Panel::Plan(view) = panel {
             self.change("Hide in View", |t| t.set_hidden(view, &ids, true));
-        } else if let Some(side) = side_of(panel) {
+        } else if let Some(side) = self.side_of(panel) {
             let mut upright = self.doc.upright(side);
             upright.elements.extend(ids);
             self.change("Hide in View", |t| t.set_upright(upright));
@@ -211,7 +226,7 @@ impl App {
                 settings.hidden.extend(more);
                 self.change("Hide Category", |t| t.set_view_settings(view, settings));
             }
-        } else if let Some(side) = side_of(panel) {
+        } else if let Some(side) = self.side_of(panel) {
             let mut hidden = self.doc.hidden_on(side);
             hidden.extend(more);
             self.change("Hide Category", |t| t.set_hidden_on(side, hidden));
@@ -221,7 +236,7 @@ impl App {
 
     /// Brings back everything hidden one by one in an upright view.
     pub fn show_again(&mut self) {
-        let Some(side) = self.active_view().and_then(side_of) else {
+        let Some(side) = self.active_view().and_then(|p| self.side_of(p)) else {
             return;
         };
         let upright = self.doc.upright(side);
@@ -243,7 +258,7 @@ impl App {
     pub fn set_style(&mut self, panel: Panel, style: VisualStyle) {
         if let Panel::Plan(view) = panel {
             self.change_settings(view, |s| s.style = style);
-        } else if let Some(side) = side_of(panel) {
+        } else if let Some(side) = self.side_of(panel) {
             let upright = Upright {
                 style: Some(style),
                 ..self.doc.upright(side)
@@ -257,7 +272,7 @@ impl App {
     }
 
     pub fn set_upright_detail(&mut self, panel: Panel, detail: DetailLevel) {
-        if let Some(side) = side_of(panel) {
+        if let Some(side) = self.side_of(panel) {
             let upright = Upright {
                 detail: Some(detail).filter(|d| *d != DetailLevel::Fine),
                 ..self.doc.upright(side)

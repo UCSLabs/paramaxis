@@ -220,6 +220,7 @@ pub fn opens(doc: &Document, listed: Listed) -> (Panel, String) {
         Listed::Sheet(id) => Panel::Sheet(id),
         Listed::Schedule(id) => Panel::Schedule(id),
         Listed::Upright(None) => Panel::View,
+        Listed::Upright(Some(Side::Model(id))) => Panel::Saved(id),
         Listed::Upright(Some(Side::Facing(f))) => Panel::Elevation(Source::Facing(f)),
         Listed::Upright(Some(Side::Section(id))) => Panel::Elevation(Source::Section(id)),
     };

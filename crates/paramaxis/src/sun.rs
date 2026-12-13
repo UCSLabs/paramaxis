@@ -8,14 +8,14 @@ use glam::Vec3;
 use iced::widget::{column, pick_list, radio, row, space, text, text_input};
 use iced::{Center, Element, Fill};
 use paramaxis_core::{
-    Document, GroundPlane, Orientation, SunPosition, SunSettings, Upright, VisualStyle,
+    Document, ElementId, GroundPlane, Orientation, Side, SunPosition, SunSettings, Upright,
+    VisualStyle,
 };
 use paramaxis_view::{Camera, Scene, Sunlight};
 
 use crate::app::App;
 use crate::dialog::{cancel, main, title};
 use crate::dock::Panel;
-use crate::viewing::side_of;
 
 const TEXT_SIZE: f32 = 12.0;
 
@@ -74,6 +74,8 @@ pub enum Message {
 /// What can be done about which way the 3D view looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lock {
+    /// Remembers where it looks from, without locking it.
+    Keep,
     Save,
     Restore,
     Off,
@@ -82,6 +84,7 @@ pub enum Lock {
 impl fmt::Display for Lock {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Keep => "Save where it looks",
             Self::Save => "Lock as it is",
             Self::Restore => "Go back and lock",
             Self::Off => "Unlock",
@@ -250,7 +253,7 @@ fn sky(doc: &Document, scene: &Scene) -> Vec<[f32; 3]> {
 impl App {
     /// Lights the 3D view as the project now says.
     pub fn sync_sun(&mut self) {
-        let upright = self.doc.upright(None);
+        let upright = self.doc.upright(self.shown_3d());
         self.view.sun = light_of(&self.doc, &upright, Some(&self.view.scene));
         let lines = match upright.sun_path {
             true => sky(&self.doc, &self.view.scene),
@@ -266,7 +269,7 @@ impl App {
         let Some(panel) = self.active_view() else {
             return;
         };
-        let Some(side) = side_of(panel) else {
+        let Some(side) = self.side_of(panel) else {
             self.notice = Some("Shadows are for 3D, elevations and sections, not plans.".into());
             return;
         };
@@ -286,34 +289,120 @@ impl App {
     }
 
     pub fn toggle_sun_path(&mut self) {
-        let mut upright = self.doc.upright(None);
+        let mut upright = self.doc.upright(self.shown_3d());
         upright.sun_path = !upright.sun_path;
         self.change("Sun Path", |t| t.set_upright(upright));
     }
 
     /// The 3D view as it was saved, if it was.
     fn saved_camera(&self) -> Option<Camera> {
-        let saved = self.doc.upright(None).saved?;
-        let [x, y, z] = saved.target;
+        let saved = self.doc.upright(self.shown_3d()).saved?;
+        Some(self.camera_at(&saved))
+    }
+
+    fn camera_at(&self, from: &Orientation) -> Camera {
+        let [x, y, z] = from.target;
         let target = self.view.scene.locate(paramaxis_core::Point2::new(x, y), z);
-        let turned = [saved.yaw, saved.pitch].map(|v| v as f32);
-        let distance = (saved.distance / 1000.0) as f32;
-        Some(Camera::from_parts(target, distance, turned))
+        let distance = (from.distance / 1000.0) as f32;
+        Camera::from_parts(target, distance, from.turned())
+    }
+
+    /// Where the 3D view looks from now.
+    fn orientation(&self) -> Orientation {
+        let (target, distance, [yaw, pitch]) = self.view.camera.parts();
+        Orientation {
+            target: self.view.scene.place(target),
+            distance: f64::from(distance) * 1000.0,
+            yaw: f64::from(yaw),
+            pitch: f64::from(pitch),
+        }
+    }
+
+    /// Which of the 3D views is open, or `None` for the usual one.
+    pub fn shown_3d(&self) -> Option<Side> {
+        self.saved_view.map(Side::Model)
+    }
+
+    /// Opens another 3D view, where it was last looked at from. `None` for the
+    /// usual one.
+    pub fn show_3d(&mut self, view: Option<ElementId>) {
+        if view != self.saved_view {
+            let left = self.orientation();
+            self.looked_from.insert(self.saved_view, left);
+            self.saved_view = view;
+            self.refresh_partial();
+            let before = self.looked_from.get(&view).copied();
+            match before.map(|from| self.camera_at(&from)) {
+                Some(camera) => {
+                    self.auto_fit = false;
+                    self.view.camera = camera;
+                }
+                None if self.saved_camera().is_some() => self.restore_view(),
+                None => self.fit_view(),
+            }
+        }
+        self.last_view = Some(Panel::View);
+        self.dock.open(Panel::View);
+    }
+
+    /// Goes back to the usual 3D view if the one that is open has gone.
+    pub fn check_3d(&mut self) {
+        if let Some(id) = self.saved_view
+            && !self.doc.is_named_view(id)
+        {
+            let from = self.orientation();
+            self.looked_from.remove(&Some(id));
+            self.saved_view = None;
+            // Left as it looks, unless it is meant to stay put.
+            let locked = self.doc.upright(None).locked;
+            let before = self.looked_from.get(&None).copied();
+            let from = before.filter(|_| locked).unwrap_or(from);
+            self.view.camera = self.camera_at(&from);
+        }
+    }
+
+    /// Makes a 3D view of its own from how one looks now, and lets it be named.
+    /// `None` for the one that is open.
+    pub fn add_3d(&mut self, of: Option<ElementId>) {
+        let mut like = match of {
+            Some(id) => self.doc.upright(Some(Side::Model(id))),
+            None => self.doc.upright(self.shown_3d()),
+        };
+        if of.is_none() || of == self.saved_view {
+            like.saved = Some(self.orientation());
+        }
+        like.locked = false;
+        let views = self.doc.named_views();
+        let mut names = (1..).map(|n| format!("View {n}"));
+        let name = names.find(|n| !views.iter().any(|id| self.doc.name(*id) == Ok(n)));
+        let name = name.unwrap_or_default();
+        let mut made = None;
+        self.notice = None;
+        self.change("New 3D View", |t| {
+            made = Some(t.create_named_view(&name, like)?);
+            Ok(())
+        });
+        if let Some(id) = made {
+            self.show_3d(Some(id));
+            self.browser.folded.remove("Views");
+            self.browser.folded.remove("3D Views");
+            self.browser.renaming = Some((id, name));
+        }
     }
 
     pub fn lock_view(&mut self, lock: Lock) {
-        let mut upright = self.doc.upright(None);
-        upright.locked = lock != Lock::Off;
-        if lock == Lock::Save {
-            let (target, distance, [yaw, pitch]) = self.view.camera.parts();
-            upright.saved = Some(Orientation {
-                target: self.view.scene.place(target),
-                distance: f64::from(distance) * 1000.0,
-                yaw: f64::from(yaw),
-                pitch: f64::from(pitch),
-            });
+        let mut upright = self.doc.upright(self.shown_3d());
+        if lock != Lock::Keep {
+            upright.locked = lock != Lock::Off;
         }
-        self.change("Lock 3D View", |t| t.set_upright(upright));
+        if matches!(lock, Lock::Save | Lock::Keep) {
+            upright.saved = Some(self.orientation());
+        }
+        let what = match lock {
+            Lock::Keep => "Save 3D View",
+            _ => "Lock 3D View",
+        };
+        self.change(what, |t| t.set_upright(upright));
         if lock == Lock::Restore {
             self.restore_view();
         }
@@ -517,7 +606,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
 
 /// What can be done about the lock, under the 3D view.
 pub fn locks<'a>(upright: &Upright) -> Element<'a, crate::app::Message> {
-    let mut choices = vec![Lock::Save];
+    let mut choices = vec![Lock::Keep, Lock::Save];
     if upright.saved.is_some() {
         choices.push(Lock::Restore);
     }

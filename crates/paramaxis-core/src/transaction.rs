@@ -345,6 +345,10 @@ impl<'a> Transaction<'a> {
                 )?;
                 option.name = name.into();
             }
+            Record::Upright(view) if view.name.is_some() => {
+                self.check_unique(name, Some(id), |r| matches!(r, Record::Upright(_)))?;
+                view.name = Some(name.into());
+            }
             Record::GroupKind(current) => {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::GroupKind(_)))?;
                 *current = name.into();

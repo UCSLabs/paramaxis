@@ -34,6 +34,7 @@ impl Node {
             Self::View(
                 Panel::Plan(id) | Panel::Schedule(id) | Panel::Elevation(Source::Section(id)),
             ) => Some(id),
+            Self::View(Panel::Saved(id)) => Some(id),
             Self::View(_) => None,
         }
     }
@@ -45,6 +46,8 @@ pub enum Message {
     NewSchedule(Category),
     NewAreaPlan(AreaPlan),
     NewSheet,
+    /// A 3D view like the one that is open.
+    New3d,
     /// Folds or unfolds the group under a heading.
     Fold(&'static str),
     /// The same for a folder, by all the names down to it.
@@ -226,6 +229,8 @@ struct Tree<'a> {
     theme: &'a Theme,
     /// What is searched for, without space round it.
     search: &'a str,
+    /// The 3D view that is open.
+    model: Panel,
 }
 
 impl<'a> Tree<'a> {
@@ -252,7 +257,13 @@ impl<'a> Tree<'a> {
                 .on_submit(Message::Renamed);
             return Some(row![picture, input].spacing(6).align_y(Center).into());
         }
-        let open = matches!(node, Node::View(panel) if self.dock.is_visible(panel));
+        let open = match node {
+            Node::View(panel @ (Panel::View | Panel::Saved(_))) => {
+                panel == self.model && self.dock.is_visible(Panel::View)
+            }
+            Node::View(panel) => self.dock.is_visible(panel),
+            _ => false,
+        };
         let plain = |part: &str| {
             text(part.to_string())
                 .size(TEXT_SIZE)
@@ -302,6 +313,7 @@ impl<'a> Tree<'a> {
             Panel::Plan(id) => Some(Placed::Plan(id)),
             Panel::Elevation(Source::Facing(facing)) => Some(Placed::Elevation(facing)),
             Panel::Elevation(Source::Section(id)) => Some(Placed::Section(id)),
+            Panel::Saved(id) => Some(Placed::Saved(id)),
             _ => None,
         };
         // Only these are drawings that a sheet should have once.
@@ -472,6 +484,7 @@ pub fn view<'a>(
     dock: &'a Dock,
     state: &'a State,
     theme: &'a Theme,
+    model: Panel,
 ) -> Element<'a, Message> {
     let tree = Tree {
         doc,
@@ -479,6 +492,7 @@ pub fn view<'a>(
         state,
         theme,
         search: state.search.trim(),
+        model,
     };
     let searching = !tree.search.is_empty();
     let all_views = doc.views();
@@ -517,6 +531,13 @@ pub fn view<'a>(
             .width(Fill);
         adding(container(new).into())
     };
+    let new_3d = || {
+        let new = button(text("New 3D view").size(TEXT_SIZE))
+            .padding([2, 8])
+            .style(button::subtle)
+            .on_press(Message::New3d);
+        adding(new.into())
+    };
     let new_sheet = || {
         let new = button(text("New sheet").size(TEXT_SIZE))
             .padding([2, 8])
@@ -554,7 +575,10 @@ pub fn view<'a>(
             tree.group("3D Views", || {
                 let title = Panel::View.title(doc);
                 let model = tree.view(icons::MODEL, &title, Panel::View);
-                model.into_iter().collect()
+                let named = doc.named_views().into_iter();
+                let named =
+                    named.filter_map(|id| tree.view(icons::MODEL, name(id), Panel::Saved(id)));
+                model.into_iter().chain(named).chain(new_3d()).collect()
             }),
         ]
     };
@@ -579,7 +603,10 @@ pub fn view<'a>(
             sheets
         })
     };
-    let mut groups = match tree.shelf(Shelf::Views, new_area) {
+    let mut groups = match tree.shelf(Shelf::Views, || {
+        let both = column![].push(new_area()).push(new_3d());
+        (!searching).then(|| both.into())
+    }) {
         Some(sorted) => vec![sorted],
         None => views(),
     };

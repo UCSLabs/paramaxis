@@ -31,6 +31,8 @@ pub(crate) struct Drafting {
 pub enum Side {
     Facing(Facing),
     Section(ElementId),
+    /// A 3D view with a name of its own. Nothing can be drawn on it.
+    Model(ElementId),
 }
 
 /// Upright views are written on as if to be printed at this scale.

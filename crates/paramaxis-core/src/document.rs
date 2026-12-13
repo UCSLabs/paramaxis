@@ -17,7 +17,7 @@ use crate::wall::Wall;
 use crate::{
     Boundary, BuildingModel, BuiltIn, Category, DataType, ElementId, Error, FamilyKind, Line2,
     ObjectStyle, Parameter, ParameterId, ParameterScope, ParameterSource, Result, ShaftShape,
-    SlabShape, StairRules, TopConstraint, Transaction, Value, WallGeometry, WallStructure,
+    SlabShape, StairRules, TopConstraint, Transaction, Upright, Value, WallGeometry, WallStructure,
 };
 
 /// One record's state on either side of a transaction.
@@ -782,6 +782,9 @@ impl Document {
             Record::Workset(workset) => Ok(&workset.name),
             Record::LoadCase(case) => Ok(&case.name),
             Record::Combination(combination) => Ok(&combination.name),
+            Record::Upright(Upright {
+                name: Some(name), ..
+            }) => Ok(name),
             Record::Circuit(_) | Record::Load(_) | Record::Monitor(_) | Record::Upright(_) => {
                 Err(wrong_kind(id, "named element"))
             }

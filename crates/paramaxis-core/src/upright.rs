@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::Record;
-use crate::model::Shape;
-use crate::transaction::Transaction;
+use crate::document::wrong_kind;
+use crate::model::{Record, Shape};
+use crate::transaction::{Transaction, check_name};
 use crate::{
     BuildingModel, Category, DetailLevel, Document, ElementId, Error, Result, Side, VisualStyle,
 };
@@ -14,8 +14,11 @@ use crate::{
 /// What one view leaves out, and how it shows the rest.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Upright {
-    /// `None` for the 3D view.
+    /// `None` for the usual 3D view.
     pub on: Option<Side>,
+    /// What a 3D view other than the usual one goes by. No other view has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub hidden: BTreeSet<Category>,
     /// Hidden one by one.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -55,10 +58,17 @@ pub struct Orientation {
     pub pitch: f64,
 }
 
+impl Orientation {
+    /// Which way round and up it looks from, as cameras take it.
+    pub fn turned(&self) -> [f32; 2] {
+        [self.yaw, self.pitch].map(|v| v as f32)
+    }
+}
+
 impl Upright {
     pub fn visual_style(&self) -> VisualStyle {
         self.style.unwrap_or(match self.on {
-            None => VisualStyle::Shaded,
+            None | Some(Side::Model(_)) => VisualStyle::Shaded,
             Some(_) => VisualStyle::HiddenLine,
         })
     }
@@ -86,6 +96,28 @@ impl Document {
             Record::Upright(upright) => Some((id, upright)),
             _ => None,
         })
+    }
+
+    /// The 3D views that have names, in order of those.
+    pub fn named_views(&self) -> Vec<ElementId> {
+        let named = self
+            .uprights()
+            .filter_map(|(id, u)| Some((id, u.name.as_ref()?)));
+        let mut named: Vec<_> = named.collect();
+        named.sort_by(|a, b| crate::schedule::natural(a.1, b.1));
+        named.into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// Whether there is such a 3D view, with a name of its own.
+    pub fn is_named_view(&self, id: ElementId) -> bool {
+        matches!(self.record(id), Ok(Record::Upright(u)) if u.name.is_some())
+    }
+
+    pub(crate) fn check_named_view(&self, id: ElementId) -> Result<()> {
+        match self.is_named_view(id) {
+            true => Ok(()),
+            false => Err(wrong_kind(id, "3D view")),
+        }
     }
 
     /// How an elevation or section is shown, or the 3D view if `None`.
@@ -151,9 +183,16 @@ impl Document {
         for id in &upright.elements {
             self.instance(*id)?;
         }
-        match upright.section() {
-            Some(section) => self.section_cut(section).map(|_| ()),
-            None => Ok(()),
+        match (upright.on, &upright.name) {
+            (Some(Side::Model(id)), Some(name)) => {
+                check_name(name)?;
+                self.check_named_view(id)
+            }
+            (Some(Side::Model(_)), None) | (_, Some(_)) => Err(Error::InvalidValue(
+                "only a 3D view has a name of its own".into(),
+            )),
+            (Some(Side::Section(section)), None) => self.section_cut(section).map(|_| ()),
+            _ => Ok(()),
         }
     }
 }
@@ -162,6 +201,21 @@ impl Transaction<'_> {
     pub fn set_hidden_on(&mut self, view: Option<Side>, hidden: BTreeSet<Category>) -> Result<()> {
         let upright = self.upright(view);
         self.set_upright(Upright { hidden, ..upright })
+    }
+
+    /// Adds a 3D view that looks like another, under a name of its own.
+    pub fn create_named_view(&mut self, name: &str, like: Upright) -> Result<ElementId> {
+        self.check_unique(name, None, |r| matches!(r, Record::Upright(_)))?;
+        let mut view = Upright {
+            on: None,
+            name: Some(name.into()),
+            ..like
+        };
+        let id = self.add(Record::Upright(view.clone()));
+        view.on = Some(Side::Model(id));
+        self.check_upright(&view)?;
+        self.write(id, Some(Record::Upright(view)));
+        Ok(id)
     }
 
     pub fn set_upright(&mut self, upright: Upright) -> Result<()> {
