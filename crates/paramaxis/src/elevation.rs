@@ -74,6 +74,8 @@ impl Source {
 pub enum Message {
     ViewChanged(Transform),
     Picked(Option<ElementId>, Choice),
+    /// Everything that a box takes in.
+    Boxed(Vec<ElementId>, Choice),
     LevelDragged(ElementId, f64),
     /// Something was dragged, with all that is selected if it is too.
     Moved(ElementId, SideMove),
@@ -670,6 +672,10 @@ struct Held {
     at: Point,
     has_moved: bool,
     drag: SideDrag,
+    /// Whether it can only go across, as grids do.
+    is_upright: bool,
+    /// A distance typed on the way, to go that far and not to the pointer.
+    typed: String,
 }
 
 #[derive(Default)]
@@ -678,6 +684,8 @@ struct State {
     /// A level being dragged: where the pointer started, and whether it has moved.
     level: Option<(ElementId, Point, bool)>,
     held: Option<Held>,
+    /// Where a click or a box was begun, and what was there.
+    press: Option<(Point, Option<ElementId>)>,
     /// The edge of the frame that is held.
     edge: Option<usize>,
     modifiers: keyboard::Modifiers,
@@ -745,12 +753,27 @@ impl Overlay<'_> {
             return None;
         }
         let planes = self.elevation.planes.iter();
+        let planes = self.elevation.grids.iter().chain(planes);
         let mut planes = planes.filter(|p| (p.at - across).abs() <= reach / 2.0 && free(&p.id));
         if let Some(plane) = planes.next() {
             return Some(plane.id);
         }
+        self.pick_built(at, size)
+    }
+
+    /// The nearest thing built at a place.
+    fn pick_built(&self, at: Point, size: Size) -> Option<ElementId> {
+        let view = self.elevation.transform(size);
+        let here = view.to_model(at, size);
+        if !self.elevation.keeps(here)
+            || !self.elevation.reaches(here.x)
+            || !self.elevation.rises_to(here.y)
+        {
+            return None;
+        }
+        let (across, height) = (here.x, here.y);
+        let free = |id: &ElementId| !self.elevation.skip.contains(id);
         // Cut faces are on the plane itself, so nothing is in front of them.
-        let height = view.to_model(at, size).y;
         let faces = self.elevation.faces.iter();
         let faces = faces.filter(|f| f.contains(across, height) && free(&f.id));
         faces.map(|f| f.id).next_back().or_else(|| {
@@ -763,6 +786,74 @@ impl Overlay<'_> {
             let skip = &self.elevation.skip;
             self.scene.pick_but(ray, self.elevation.sight(), skip)
         })
+    }
+
+    /// What a box takes in, out of what can be seen: all that is inside, or
+    /// also what it touches if drawn leftwards.
+    fn caught(&self, from: Point, to: Point, size: Size) -> Vec<ElementId> {
+        let on = self.elevation;
+        let is_crossing = to.x < from.x;
+        let view = on.transform(size);
+        let (a, b) = (view.to_model(from, size), view.to_model(to, size));
+        let low = Point2::new(a.x.min(b.x), a.y.min(b.y));
+        let high = Point2::new(a.x.max(b.x), a.y.max(b.y));
+        let is_in = |[p, q]: &SideBox| match is_crossing {
+            true => p.x <= high.x && q.x >= low.x && p.y <= high.y && q.y >= low.y,
+            false => p.x >= low.x && q.x <= high.x && p.y >= low.y && q.y <= high.y,
+        };
+        let free = |id: &ElementId| !on.skip.contains(id);
+        let drawn = on
+            .marks
+            .iter()
+            .filter_map(|(id, m)| Some((*id, mark_box(m)?)));
+        let upright = on.grids.iter().chain(&on.planes);
+        let upright = upright.filter(|_| is_crossing && b.x != a.x);
+        let upright = upright.filter(|d| d.at >= low.x && d.at <= high.x);
+        let levels = on.levels.iter().filter(|_| is_crossing);
+        let levels = levels.filter(|l| l.at >= low.y && l.at <= high.y && on.rises_to(l.at));
+        let mut caught: BTreeSet<_> = drawn
+            .filter(|(_, seen)| is_in(seen))
+            .map(|(id, _)| id)
+            .chain(upright.chain(levels).map(|d| d.id))
+            .filter(free)
+            .collect();
+
+        // Looking at places all over it finds most of what is in front, and
+        // closer looks at the rest find what is small or mostly hidden.
+        let boxes = side_boxes(self.model, &on.plane);
+        let mut rest: BTreeMap<_, _> = boxes
+            .into_iter()
+            .filter(|(id, seen)| free(id) && is_in(seen))
+            .collect();
+        let mut look = |[p, q]: SideBox, count: usize, rest: &mut BTreeMap<_, SideBox>, only| {
+            for i in 0..count * count {
+                let part = |i: usize| (i as f64 + 0.5) / count as f64;
+                let (x, y) = (part(i % count), part(i / count));
+                let at = Point2::new(p.x + (q.x - p.x) * x, p.y + (q.y - p.y) * y);
+                if let Some(id) = self.pick_built(view.to_screen(at, size), size)
+                    && rest.remove(&id).is_some()
+                {
+                    caught.insert(id);
+                }
+                if rest.is_empty() || only_gone(only, rest) {
+                    return;
+                }
+            }
+        };
+        let within = |[p, q]: SideBox| {
+            [
+                Point2::new(p.x.max(low.x), p.y.max(low.y)),
+                Point2::new(q.x.min(high.x), q.y.min(high.y)),
+            ]
+        };
+        look([low, high], 24, &mut rest, None);
+        // Enough for any drawing that can be made out, and still at once.
+        for (id, seen) in rest.clone().into_iter().take(400) {
+            if rest.contains_key(&id) {
+                look(within(seen), 5, &mut rest, Some(id));
+            }
+        }
+        caught.into_iter().collect()
     }
 
     /// What can be dragged from a place: anything that is selected, unless a
@@ -780,6 +871,17 @@ impl Overlay<'_> {
         let mut boxes = side_boxes(self.model, &on.plane);
         let drawn = on.marks.iter();
         boxes.extend(drawn.filter_map(|(id, mark)| Some((*id, mark_box(mark)?))));
+        // Grids and planes as far as they are drawn, though not to line up with.
+        let upright = on.grids.iter().chain(&on.planes);
+        let [low, high] = on.built();
+        let strips = upright.filter(|d| moving(&d.id)).map(|d| {
+            let seen = [Point2::new(d.at, low.y), Point2::new(d.at, high.y)];
+            (d.id, seen)
+        });
+        let strips: Vec<_> = strips.collect();
+        let is_upright =
+            !strips.is_empty() && strips.len() == boxes_moving(&boxes, moving) + strips.len();
+        boxes.extend(strips);
         // Its own doors and windows go with a wall.
         let walls = self.model.walls().iter().filter(|(id, _)| moving(id));
         let carried: BTreeSet<_> = walls
@@ -802,6 +904,8 @@ impl Overlay<'_> {
             start,
             at: start,
             has_moved: false,
+            is_upright,
+            typed: String::new(),
             drag: SideDrag::new(
                 own.into_iter().map(|(_, seen)| seen).collect(),
                 others,
@@ -820,7 +924,20 @@ impl Overlay<'_> {
         );
         let by = (to.x - from.x, to.y - from.y);
         let reach = f64::from(REACH) * view.scale();
-        held.drag.moved(by, reach, state.modifiers.shift())
+        let by = if held.is_upright { (by.0, 0.0) } else { by };
+        let moved = held.drag.moved(by, reach, state.modifiers.shift());
+        match typed(&held.typed) {
+            // That far, the way that the pointer has mostly gone.
+            Some(length) if by.0.abs() >= by.1.abs() => SideMove {
+                across: length.copysign(length * by.0),
+                ..SideMove::default()
+            },
+            Some(length) => SideMove {
+                up: length.copysign(length * by.1),
+                ..SideMove::default()
+            },
+            None => moved,
+        }
     }
 
     /// Where what is held would go, and what it has lined up with.
@@ -860,7 +977,10 @@ impl Overlay<'_> {
             z if z < 0.0 => Some(format!("{} down", number(z))),
             z => Some(format!("{} up", number(z))),
         };
-        let said: Vec<_> = across.into_iter().chain(up).collect();
+        let said: Vec<_> = match held.typed.is_empty() {
+            true => across.into_iter().chain(up).collect(),
+            false => vec![format!("{}|", held.typed)],
+        };
         if !said.is_empty() {
             let middle = (low.x + high.x) / 2.0 + by.across;
             let top = screen(middle, high.y + by.up);
@@ -931,7 +1051,20 @@ impl canvas::Program<Message> for Overlay<'_> {
                     state.held = Some(held);
                     return Some(canvas::Action::capture());
                 }
-                publish(Message::Picked(picked, choice)).map(canvas::Action::and_capture)
+                state.press = Some((at, picked));
+                Some(canvas::Action::capture())
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if state.press.is_some() =>
+            {
+                let (start, picked) = state.press.take()?;
+                let end = cursor.position_from(bounds.position())?;
+                let choice = Choice::from(state.modifiers);
+                let message = match start.distance(end) >= plan::BOX_THRESHOLD {
+                    true => Message::Boxed(self.caught(start, end, size), choice),
+                    false => Message::Picked(picked, choice),
+                };
+                publish(message).map(canvas::Action::and_capture)
             }
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
                 inside?;
@@ -961,8 +1094,30 @@ impl canvas::Program<Message> for Overlay<'_> {
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
                 ..
-            }) if state.held.is_some() => {
+            }) if state.held.is_some() || state.press.is_some() => {
                 state.held = None;
+                state.press = None;
+                Some(canvas::Action::request_redraw().and_capture())
+            }
+            Event::Keyboard(keyboard::Event::KeyPressed { ref key, .. })
+                if state.held.as_ref().is_some_and(|h| h.has_moved) =>
+            {
+                use keyboard::key::Named;
+                let held = state.held.as_mut()?;
+                match key {
+                    keyboard::Key::Named(Named::Backspace) => drop(held.typed.pop()),
+                    keyboard::Key::Named(Named::Enter) => {
+                        let held = state.held.take()?;
+                        let by = self.moved(&held, state, size);
+                        return publish(Message::Moved(held.id, by))
+                            .map(canvas::Action::and_capture);
+                    }
+                    keyboard::Key::Character(c) => {
+                        let wanted = |c: &char| c.is_ascii_digit() || ".m".contains(*c);
+                        held.typed.extend(c.chars().filter(wanted));
+                    }
+                    _ => return None,
+                }
                 Some(canvas::Action::request_redraw().and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(button)) => {
@@ -992,6 +1147,9 @@ impl canvas::Program<Message> for Overlay<'_> {
                 if let Some(drag) = &mut state.pan {
                     let moved = drag.moved(position)?;
                     return publish(Message::ViewChanged(view.panned(moved)));
+                }
+                if state.press.is_some() {
+                    return Some(canvas::Action::request_redraw());
                 }
                 if let Some(held) = &mut state.held {
                     held.at = cursor.position_from(bounds.position())?;
@@ -1269,6 +1427,12 @@ impl canvas::Program<Message> for Overlay<'_> {
             let by = self.moved(held, state, size);
             self.draw_held(&mut over, held, by, view);
         }
+        if let Some((start, _)) = state.press
+            && let Some(end) = cursor.position_from(bounds.position())
+            && start.distance(end) >= plan::BOX_THRESHOLD
+        {
+            plan::draw_box(&mut over, start, end);
+        }
         if let Some(edges) = self.frame_on_screen(size) {
             let near = cursor.position_in(bounds);
             let near = state.edge.or(near.and_then(|at| self.edge_at(at, size)));
@@ -1315,8 +1479,32 @@ impl Overlay<'_> {
     }
 }
 
+/// Whether the one thing that is looked for has been found.
+fn only_gone(only: Option<ElementId>, rest: &BTreeMap<ElementId, SideBox>) -> bool {
+    only.is_some_and(|id| !rest.contains_key(&id))
+}
+
+fn boxes_moving(
+    boxes: &BTreeMap<ElementId, SideBox>,
+    moving: impl Fn(&ElementId) -> bool,
+) -> usize {
+    boxes.keys().filter(|id| moving(id)).count()
+}
+
+/// A distance that was typed, if it is one.
+fn typed(text: &str) -> Option<f64> {
+    use paramaxis_core::{DataType, Value};
+    match crate::properties::parse(DataType::Length, text) {
+        Some(Value::Length(length)) if length.is_finite() && length > 0.0 => Some(length),
+        _ => None,
+    }
+}
+
 /// How much of the view something drawn on it takes up.
 fn mark_box(mark: &Mark) -> Option<SideBox> {
+    if let Mark::Note(note) = mark {
+        return Some([note.note.at; 2]);
+    }
     let Mark::Drawn(_, drawn) = mark else {
         return None;
     };

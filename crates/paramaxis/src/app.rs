@@ -2009,6 +2009,10 @@ impl App {
                 }
             }
             M::Picked(picked, choice) => return self.pick(picked, choice),
+            M::Boxed(caught, choice) => {
+                self.notice = None;
+                self.choose(caught, choice);
+            }
             M::Menu(under, at) => self.open_menu(Panel::Elevation(source), under, at),
             M::CropTo(frame, view) => {
                 if let Some(elevation) = self.elevations.get_mut(&source) {
@@ -7864,6 +7868,8 @@ mod tests {
 
         // The first click selects, and only then does it move.
         ui.drag(at, to, none);
+        assert_eq!((hole(&ui), ui.selected()), (before, 0));
+        ui.click(at);
         assert!(ui.0.view.selected.contains(&window), "{}", ui.0.status());
         assert_eq!(hole(&ui), before);
         ui.drag(at, at, none);
@@ -7876,6 +7882,72 @@ mod tests {
         assert_eq!(ui.0.doc.undo_names().count(), steps + 1);
         let _ = ui.0.update(Message::History(history::Message::Undo(1)));
         assert_eq!(hole(&ui), before);
+
+        // A distance typed on the way is how far it goes.
+        let left = mouse::Button::Left;
+        let key = |key: keyboard::Key| {
+            let text = match &key {
+                keyboard::Key::Character(c) => Some(c.clone()),
+                _ => None,
+            };
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                modified_key: key.clone(),
+                physical_key: keyboard::key::Physical::Unidentified(
+                    keyboard::key::NativeCode::Unidentified,
+                ),
+                location: keyboard::Location::Standard,
+                modifiers: none,
+                repeat: false,
+                key,
+                text,
+            })
+        };
+        ui.act(|s| {
+            s.point_at(at);
+            s.simulate([Event::Mouse(mouse::Event::ButtonPressed(left))]);
+            s.point_at(to);
+            s.simulate([Event::Mouse(mouse::Event::CursorMoved { position: to })]);
+            s.simulate(["2", "5", "7", "9"].map(|c| key(keyboard::Key::Character(c.into()))));
+            s.simulate([key(keyboard::Key::Named(key::Named::Backspace))]);
+            s.simulate([key(keyboard::Key::Named(key::Named::Enter))]);
+            s.simulate([Event::Mouse(mouse::Event::ButtonReleased(left))]);
+        });
+        assert!(
+            (hole(&ui).1 - before.1 - 257.0).abs() < 0.01,
+            "{:?}",
+            hole(&ui)
+        );
+        let _ = ui.0.update(Message::History(history::Message::Undo(1)));
+
+        // A box drawn rightwards takes what is inside it, and leftwards also
+        // what it touches. The wall behind cannot be seen, and is left.
+        let (a, b) = (
+            place(&ui, middle - 1000.0, before.2 + 900.0),
+            place(&ui, middle + 1000.0, before.2 - 900.0),
+        );
+        ui.drag(a, b, none);
+        assert_eq!(*ui.0.view.selected, [window].into());
+        ui.drag(b, a, none);
+        assert_eq!(*ui.0.view.selected, [window, wall].into());
+        ui.drag(a, b, keyboard::Modifiers::SHIFT);
+        assert_eq!(*ui.0.view.selected, [wall].into());
+
+        // Grids can be picked, and go across only.
+        let mut grid = None;
+        let x = middle - 1200.0;
+        ui.0.change("Grid", |t| {
+            let at = paramaxis_core::Point2::new;
+            let line = paramaxis_core::Line2::new(at(x, -5e3), at(x, 5e3));
+            grid = Some(t.create_grid(None, line)?);
+            Ok(())
+        });
+        let at_grid = place(&ui, x, 1500.0);
+        ui.click(at_grid);
+        assert_eq!(*ui.0.view.selected, [grid.unwrap()].into());
+        ui.drag(at_grid, place(&ui, x + 700.0, 1600.0), none);
+        let grids = ui.0.doc.grids();
+        assert!((grids[0].1.start.x - x - 700.0).abs() < 200.0, "{grids:?}");
+        assert!((grids[0].1.start.x - x).abs() > 1.0);
 
         // A wall takes it along, without being selected first if so switched.
         ui.named(key::Named::Escape);
@@ -7933,8 +8005,7 @@ mod tests {
         // Across the view it meets a cut wall, the wall behind, and a cut wall.
         let mut met = vec![];
         for x in (360..1060).step_by(4) {
-            ui.press(Point::new(x as f32, 481.0), mouse::Button::Left);
-            ui.release(Point::new(x as f32, 481.0), mouse::Button::Left);
+            ui.click(Point::new(x as f32, 481.0));
             let picked = ui.0.view.selected.first().copied();
             if picked.is_some() && met.last() != Some(&picked) {
                 met.push(picked);

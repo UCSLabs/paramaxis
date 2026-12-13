@@ -43,7 +43,7 @@ pub const REACH: f32 = 10.0;
 /// Clicks closer together than this are one double click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// How far the pointer must be dragged to make a box, in pixels.
-const BOX_THRESHOLD: f32 = 5.0;
+pub const BOX_THRESHOLD: f32 = 5.0;
 pub const SHEET: Color = Color::WHITE;
 /// Lines that fill something in. They are thin, so they are dark enough to be
 /// seen on brick.
@@ -3747,7 +3747,7 @@ pub fn dashed(color: Color) -> Stroke<'static> {
 }
 
 /// Solid when it takes only what is inside, dashed when it takes what it touches.
-fn draw_box(frame: &mut Frame, start: Point, end: Point) {
+pub fn draw_box(frame: &mut Frame, start: Point, end: Point) {
     let corner = Point::new(start.x.min(end.x), start.y.min(end.y));
     let size = Size::new((end.x - start.x).abs(), (end.y - start.y).abs());
     let outline = Path::rectangle(corner, size);
