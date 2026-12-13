@@ -352,7 +352,12 @@ fn shorten_all(side: &Side, lines: &mut Vec<Line>) {
 
 impl Chunk {
     /// What the cut faces of an element are made of, with the lines between.
-    fn cut_layers(&self, of: &PartShape, sides: &[&Side]) -> (Vec<Triangle>, Vec<Line>) {
+    fn cut_layers(
+        &self,
+        id: ElementId,
+        of: &PartShape,
+        sides: &[&Side],
+    ) -> (Vec<Triangle>, Vec<Line>) {
         let mut faces = vec![];
         let mut lines: Vec<Line> = vec![];
         let mut add = |fill: &dyn Fn(&mut Self), coat: Option<Coat>| {
@@ -387,7 +392,12 @@ impl Chunk {
         match of {
             PartShape::Wall(wall) => {
                 for (layer, coat) in wall.each_layer() {
-                    add(&|chunk| chunk.add_wall(&layer), coat);
+                    let solids = layer.solids(id);
+                    let fill = |chunk: &mut Self| match &solids {
+                        Some(solids) => chunk.add_component(solids),
+                        None => chunk.add_wall(&layer),
+                    };
+                    add(&fill, coat);
                 }
             }
             PartShape::Slab(slab) => {
@@ -460,7 +470,7 @@ impl Chunk {
                 let crossed = sides.iter().zip(&reach);
                 let crossed = crossed.filter(|(_, (least, _))| *least <= EDGE);
                 let crossed: Vec<_> = crossed.map(|(side, _)| side).collect();
-                let (faces, between) = self.cut_layers(of, &crossed);
+                let (faces, between) = self.cut_layers(element.id, of, &crossed);
                 if !faces.is_empty() {
                     // Seen instead of the plain ones, except from afar.
                     let detailed = DetailLevel::Medium.bit() | DetailLevel::Fine.bit();
@@ -908,5 +918,72 @@ mod tests {
             );
             assert_eq!(made.len(), 5);
         }
+    }
+
+    #[test]
+    fn walls_that_lean_show_their_layers_where_cut() {
+        let mut doc = Document::new();
+        let (wall, coats) = doc
+            .transact("Wall", |t| {
+                let usual = t.add_usual_materials()?;
+                let layer = |function, thickness, i: usize| Layer {
+                    material: Some(usual[i]),
+                    ..Layer::new(function, thickness)
+                };
+                let outer = layer(LayerFunction::Finish, 50.0, 0);
+                let core = layer(LayerFunction::Structure, 150.0, 1);
+                let kind = t.default_wall_type();
+                t.set_structure(kind, WallStructure::new(vec![outer], vec![core], vec![])?)?;
+                let level = t.create_level(None, 0.0)?;
+                let line = Line2::new(Point2::new(0.0, 0.0), Point2::new(4000.0, 0.0));
+                let place = WallPlacement::new(kind, level, line, WallExtent::Up(3000.0));
+                let wall = t.create_wall(&place)?;
+                t.set_parameter(wall, BuiltIn::Slant, Value::Angle(0.3))?;
+                let coat = |i: usize| t.material(usual[i]).map(|m| m.coat);
+                Ok((wall, [coat(0)?, coat(1)?]))
+            })
+            .unwrap();
+        let model = BuildingModel::new(&doc);
+        assert!(model.walls()[&wall].is_leaning());
+        let whole = Scene::new(&model);
+        let around = whole.extent(None, 0.0).unwrap();
+        let half = SectionBox {
+            high: [1.0e5, 1.0e5, 1500.0],
+            ..around
+        };
+        let cut = whole.cut(&half);
+        let area = |coat: Coat| -> f64 {
+            let coat = Coat {
+                texture: Texture::Plain,
+                ..coat
+            };
+            let code = crate::scene::Material::Coat(coat).code();
+            let mut all = 0.0;
+            for chunk in cut.chunks.values() {
+                let (corners, _) = chunk.triangles.as_chunks::<3>();
+                for t in corners {
+                    let v = t.map(|i| chunk.vertices[i as usize]);
+                    let is_seen = v[0].skip & DetailLevel::Fine.bit() == 0;
+                    if v[0].normal[2] > 0.9 && v[0].material == code && is_seen {
+                        let [a, b, c] = v.map(|v| Vec3::from_array(v.position));
+                        all += f64::from((b - a).cross(c - a).length()) / 2.0;
+                    }
+                }
+            }
+            all
+        };
+        near(area(coats[0]), 4.0 * 0.05, 0.002);
+        near(area(coats[1]), 4.0 * 0.15, 0.002);
+        // Its two sides look like what is on each, and face opposite ways.
+        let ways = coats.map(|coat| {
+            let code = crate::scene::Material::Coat(Coat {
+                hatch: Hatch::None,
+                ..coat
+            });
+            let all = whole.chunks.values().flat_map(|c| &c.vertices);
+            let mut side = all.filter(|v| v.material == code.code() && v.normal[1].abs() > 0.9);
+            side.next().unwrap().normal[1]
+        });
+        assert!(ways[0] * ways[1] < 0.0, "{ways:?}");
     }
 }

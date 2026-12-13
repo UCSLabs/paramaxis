@@ -582,9 +582,9 @@ impl WallShape {
     }
 
     /// Its layers by themselves, from the exterior, with how each looks. None
-    /// if there is only one and no material for it, or if it leans.
+    /// if there is only one and no material for it.
     pub fn each_layer(&self) -> Vec<(Self, Option<Coat>)> {
-        if self.is_in_parts() {
+        if self.is_in_parts() && !self.is_leaning() {
             return vec![];
         }
         // Parts of a wall may be only some of its length already.

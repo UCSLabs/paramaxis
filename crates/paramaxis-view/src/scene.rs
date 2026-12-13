@@ -255,6 +255,10 @@ impl Scene {
             }
             for shape in components.get(&key).into_iter().flatten() {
                 chunk.add_component(shape);
+                // One that leans is drawn as solids, but made of layers.
+                if let Some(wall) = model.walls().get(&shape.id).filter(|w| w.is_leaning()) {
+                    chunk.keep_layers(&wall.layers, || PartShape::Wall(Box::new(wall.clone())));
+                }
             }
             if chunk.elements.is_empty() {
                 self.chunks.remove(&key);
@@ -645,7 +649,7 @@ impl Chunk {
         self.keep_layers(&shape.layers, || PartShape::Slab(shape.clone()));
     }
 
-    fn add_component(&mut self, shape: &ComponentShape) {
+    pub(crate) fn add_component(&mut self, shape: &ComponentShape) {
         if let Some(cloud) = &shape.cloud {
             let (bottom, top) = cloud.extent();
             let corners = cloud.corners();
@@ -716,6 +720,17 @@ impl Chunk {
                     true => (c - a).cross(d - b).normalize_or_zero(),
                     false => (b - a).with_z(0.0).cross(Vec3::Z).normalize_or_zero(),
                 };
+                let flat = normal.with_z(0.0).normalize_or_zero();
+                let inside = prism
+                    .inside
+                    .filter(|i| flat.dot(Vec3::new(i.way.0 as f32, i.way.1 as f32, 0.0)) > 0.95);
+                let material = inside.map_or(material, |i| {
+                    Material::Coat(Coat {
+                        color: i.color,
+                        texture: i.texture,
+                        hatch: Hatch::None,
+                    })
+                });
                 self.face(&[a, b, c, d], normal, material);
                 if prism.is_bare {
                     continue;

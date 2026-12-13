@@ -84,7 +84,7 @@ pub use energy::{
 };
 pub use error::{Error, Result};
 pub use extrude::{RoofProfile, profile_lines};
-pub use family::{ComponentShape, Prism, Solid, SolidShape};
+pub use family::{ComponentShape, Inside, Prism, Solid, SolidShape};
 pub use family_plane::{FamilyAxis, FamilyPlane};
 pub use file::FORMAT_VERSION;
 pub use flows::{Branches, PanelRow, Section, Terminal};

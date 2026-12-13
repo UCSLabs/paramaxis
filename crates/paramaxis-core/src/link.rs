@@ -108,6 +108,7 @@ impl Linked {
         for prism in &mut prisms {
             prism.color = faded(prism.color);
             prism.texture = Texture::Plain;
+            prism.inside = None;
         }
         let levels = doc.levels().into_iter().filter_map(|id| {
             let name = doc.name(id).ok()?.to_string();

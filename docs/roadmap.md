@@ -98,6 +98,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 87. Hatching for materials that plans and sections cut (13.1, 15.39)
 88. Patterns of a project's own, made by angle and spacing or loaded from PAT files, on paper or of real things (15.39)
 89. Types of hatched region with a pattern, a background and an outline, masking regions, and cut ground drawn as earth (9.7, 15.39)
+90. Layers of walls that lean, in plans, sections and section boxes (13.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -125,8 +126,7 @@ Cloud features are excluded, as in the spec (21).
   and has none for single buttons. Our names for commands are mostly the spec's own.
 - The realistic style draws fifteen kinds of surface worked out from their colour, each at one size,
   with no pictures of one's own, relief or lamps. Its sky does not change with the sun, and things
-  are not reflected in each other. Both ends and the top of a wall look like its outside, as does
-  the inside of one that leans. Doors, windows, families, structure and stairs have fixed looks
+  are not reflected in each other. Both ends and the top of a wall look like its outside. Doors, windows, families, structure and stairs have fixed looks
   rather than materials, though glass is seen through. Patterns do not turn with what they
   fill, surfaces that are not cut have none, and neither do section boxes. They cannot be saved to a file. Patterns of real things start from the
   origin of the project, and cannot be lined up with a wall. Materials have no physical or thermal properties. IFC files take their names and not how they look.
@@ -156,7 +156,7 @@ Cloud features are excluded, as in the spec (21).
 - Roofs have no slope arrows, soffits, fascias or gutters. Their eaves are cut upright, and an attached wall meets the roof at
   the height of the wall's middle rather than following it across its thickness.
 - Layers show in plans at 1:50 and larger, and where sections and section boxes cut, unless the view is
-  coarse. Walls that lean do not show theirs. Those of a wall that ends on the side of another stop at its face rather
+  coarse. Those of a wall that ends on the side of another stop at its face rather
   than joining its layers, and layers do not wrap at openings. There are no sweeps, reveals or
   layers of varying thickness.
 - Elevations always show the whole building from one of four sides, and only

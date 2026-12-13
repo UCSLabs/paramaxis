@@ -123,8 +123,19 @@ pub struct Prism {
     pub is_bare: bool,
     /// What it looks like close to.
     pub texture: Texture,
+    /// How the sides that face one way look, if not like the rest.
+    pub inside: Option<Inside>,
     /// The levels of detail that show it.
     pub levels: Levels,
+}
+
+/// The look of the sides of a solid that face one way in plan.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Inside {
+    /// One unit long.
+    pub way: (f64, f64),
+    pub color: Color,
+    pub texture: Texture,
 }
 
 impl Prism {
@@ -703,6 +714,8 @@ impl Document {
                 SolidShape::Cylinder { .. } | SolidShape::Turned { .. }
             );
             let built = built.into_iter().map(|(outline, top, low, high)| Prism {
+                inside: None,
+
                 top,
                 outline,
                 low,

@@ -3,8 +3,8 @@
 
 use crate::stair::prism;
 use crate::{
-    Category, Coat, Color, ComponentShape, ElementId, Loop, Point2, Prism, Texture, WallOpening,
-    WallShape,
+    Category, Coat, Color, ComponentShape, ElementId, Inside, Loop, Point2, Prism, Texture,
+    WallOpening, WallShape,
 };
 
 /// As walls are drawn in 3D.
@@ -59,6 +59,11 @@ impl WallShape {
         let follows = self.leans != [(0.0, 0.0); 2];
         let plain = !self.has_sloping_top() && !self.geometry.location_line.is_arc();
         self.curtain.is_none() && (self.slant != 0.0 || follows && plain)
+    }
+
+    /// The solids that it is made of, if it leans.
+    pub fn solids(&self, id: ElementId) -> Option<ComponentShape> {
+        self.is_leaning().then(|| slanted(id, self))
     }
 
     /// How far its faces have moved sideways at an elevation.
@@ -156,13 +161,18 @@ pub(crate) fn slanted(id: ElementId, wall: &WallShape) -> ComponentShape {
     let pieces = wall.pieces();
     let count = pieces.len();
     let mut prisms = vec![];
-    // Each is one solid, so it looks the same on both sides.
     let plain = Coat {
         color: BODY,
         texture: Texture::Plaster,
         hatch: crate::Hatch::None,
     };
-    let coat = wall.coats[0].unwrap_or(plain);
+    let [coat, inner] = wall.coats.map(|c| c.unwrap_or(plain));
+    let (x, y) = wall.normal();
+    let inside = (coat != inner).then_some(Inside {
+        way: (-x, -y),
+        color: inner.color,
+        texture: inner.texture,
+    });
     for (i, piece) in pieces.iter().enumerate() {
         let outline = piece.outline();
         let leans = wall.leans(i, count, [piece.near.len(), piece.far.len()]);
@@ -176,6 +186,7 @@ pub(crate) fn slanted(id: ElementId, wall: &WallShape) -> ComponentShape {
     }
     for prism in &mut prisms {
         prism.texture = coat.texture;
+        prism.inside = inside;
     }
     ComponentShape {
         id,
