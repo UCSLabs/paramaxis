@@ -7,8 +7,8 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill};
 use paramaxis_core::{
-    Category, Color, Document, ElementId, FilterUse, Graphics, Result, Schedule, Side, Transaction,
-    Upright, ViewFilter, ViewSettings,
+    Category, Color, Document, ElementId, FilterUse, Graphics, LinePattern, PENS, Result, Schedule,
+    Side, Transaction, Upright, ViewFilter, ViewSettings,
 };
 
 use crate::dialog::{self, action};
@@ -147,7 +147,37 @@ pub struct Visibility {
     pub target: Target,
     /// The filter whose rules are being edited.
     pub filter: Option<ElementId>,
+    /// What has the pens of its lines being chosen.
+    pub lines: Option<Lines>,
     pub texts: schedule_options::Texts,
+}
+
+/// What lines belong to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Lines {
+    Of(Category),
+    /// What a filter finds, by its place in the list.
+    Found(usize),
+}
+
+impl Lines {
+    fn graphics(self, settings: &ViewSettings) -> Option<Graphics> {
+        Some(match self {
+            Self::Of(category) => settings
+                .graphics
+                .get(&category)
+                .copied()
+                .unwrap_or_default(),
+            Self::Found(i) => settings.filters.get(i)?.graphics,
+        })
+    }
+
+    fn draw(self, graphics: Graphics) -> Message {
+        match self {
+            Self::Of(category) => Message::Draw(category, graphics),
+            Self::Found(i) => Message::DrawFilter(i, graphics),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -161,9 +191,10 @@ pub enum Message {
     DrawFilter(usize, Graphics),
     RemoveFilter(usize),
     EditFilter(ElementId),
+    EditLines(Lines),
     /// A change to the rules of the filter being edited.
     Rules(schedule_options::Message),
-    /// Goes back from a filter to the view.
+    /// Goes back from a filter or lines to the view.
     Back,
     Close,
 }
@@ -189,6 +220,35 @@ struct ColorChoice(Option<Color>, &'static str);
 impl fmt::Display for ColorChoice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.1)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PenChoice(Option<u8>);
+
+impl PenChoice {
+    fn all() -> Vec<Self> {
+        let pens = (1..=PENS.len()).map(|n| Self(Some(n as u8)));
+        std::iter::once(Self(None)).chain(pens).collect()
+    }
+}
+
+impl fmt::Display for PenChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let width = |n: u8| PENS.get(usize::from(n).checked_sub(1)?);
+        match self.0.and_then(|n| Some((n, width(n)?))) {
+            Some((n, width)) => write!(f, "{n}: {width} mm"),
+            None => f.write_str("Usual"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PatternChoice(Option<LinePattern>);
+
+impl fmt::Display for PatternChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.map_or("Usual", LinePattern::name))
     }
 }
 
@@ -231,11 +291,9 @@ pub fn unused(settings: &ViewSettings, doc: &Document) -> Vec<FilterChoice> {
     existing.chain(usual.map(FilterChoice::New)).collect()
 }
 
-/// A colour and whether to fade, for a category or a filter.
-fn graphics<'a>(
-    current: Graphics,
-    change: impl Fn(Graphics) -> Message + Copy + 'a,
-) -> Element<'a, Message> {
+/// A colour and whether to fade, for a category or a filter, and a way to its lines.
+fn graphics<'a>(current: Graphics, of: Lines) -> Element<'a, Message> {
+    let change = move |graphics| of.draw(graphics);
     let mut colors = vec![ColorChoice(None, "Usual colour")];
     colors.extend(COLORS.map(|(name, color)| ColorChoice(Some(color), name)));
     let shown = colors.iter().find(|c| c.0 == current.color).copied();
@@ -259,7 +317,14 @@ fn graphics<'a>(
                 ..current
             })
         });
-    row![colors, halftone].spacing(8).align_y(Center).into()
+    let is_set = [current.weight, current.cut_weight] != [None; 2] || current.pattern.is_some();
+    // A dot says that there is something to find there.
+    let lines = if is_set { "Lines… •" } else { "Lines…" };
+    let lines = action(lines, Some(Message::EditLines(of)));
+    row![colors, halftone, container(lines).width(72)]
+        .spacing(8)
+        .align_y(Center)
+        .into()
 }
 
 impl Visibility {
@@ -267,6 +332,7 @@ impl Visibility {
         Self {
             target,
             filter: None,
+            lines: None,
             texts: Default::default(),
         }
     }
@@ -274,9 +340,16 @@ impl Visibility {
     pub fn view<'a>(&'a self, doc: &'a Document) -> Element<'a, Message> {
         let contents = match self.filter.and_then(|id| doc.filter(id).ok()) {
             Some(filter) => self.filter_page(doc, filter),
-            None => self.settings_page(doc),
+            None => {
+                let settings = self.target.settings(doc).unwrap_or_default();
+                let lines = self.lines.and_then(|l| Some((l, l.graphics(&settings)?)));
+                match lines {
+                    Some((of, current)) => self.lines_page(doc, &settings, of, current),
+                    None => self.settings_page(doc),
+                }
+            }
         };
-        dialog::show(contents, 820.0, 620.0)
+        dialog::show(contents, 960.0, 620.0)
     }
 
     fn settings_page<'a>(&'a self, doc: &'a Document) -> Element<'a, Message> {
@@ -307,9 +380,7 @@ impl Visibility {
                 .on_toggle(move |on| Message::Show(category, on));
             row![
                 container(show).width(Fill),
-                graphics(current.unwrap_or_default(), move |g| Message::Draw(
-                    category, g
-                )),
+                graphics(current.unwrap_or_default(), Lines::Of(category)),
             ]
             .align_y(Center)
             .into()
@@ -334,7 +405,7 @@ impl Visibility {
                 ]
                 .spacing(4)
                 .align_y(Center),
-                graphics(current, move |g| Message::DrawFilter(i, g)),
+                graphics(current, Lines::Found(i)),
             ]
             .spacing(4)
             .into()
@@ -372,6 +443,77 @@ impl Visibility {
             row![
                 space().width(Fill),
                 dialog::main("Done", Some(Message::Close))
+            ],
+        ]
+        .spacing(12)
+        .into()
+    }
+
+    fn lines_page<'a>(
+        &'a self,
+        doc: &'a Document,
+        settings: &ViewSettings,
+        of: Lines,
+        current: Graphics,
+    ) -> Element<'a, Message> {
+        let name = match of {
+            Lines::Of(category) => category.name(),
+            Lines::Found(i) => doc.name(settings.filters[i].filter).unwrap_or_default(),
+        };
+        let pens = |shown, change: fn(Graphics, Option<u8>) -> Graphics| {
+            pick_list(PenChoice::all(), Some(PenChoice(shown)), move |c| {
+                of.draw(change(current, c.0))
+            })
+            .text_size(TEXT_SIZE)
+            .padding([3, 8])
+            .width(180)
+        };
+        let weight = pens(current.weight, |g, weight| Graphics { weight, ..g });
+        let cut = pens(current.cut_weight, |g, cut_weight| Graphics {
+            cut_weight,
+            ..g
+        });
+        let patterns = LinePattern::ALL.map(|p| PatternChoice(Some(p)));
+        let patterns: Vec<_> = std::iter::once(PatternChoice(None))
+            .chain(patterns)
+            .collect();
+        let pattern = pick_list(patterns, Some(PatternChoice(current.pattern)), move |c| {
+            of.draw(Graphics {
+                pattern: c.0,
+                ..current
+            })
+        })
+        .text_size(TEXT_SIZE)
+        .padding([3, 8])
+        .width(180);
+        let line = |label| text(label).size(TEXT_SIZE).width(220);
+        column![
+            dialog::title(
+                format!("Lines of {name}"),
+                Some(Message::Close),
+                Some(Message::Help)
+            ),
+            row![line("Thickness"), weight].align_y(Center),
+            row![line("Thickness where cut through"), cut].align_y(Center),
+            row![line("Pattern"), pattern].align_y(Center),
+            text(
+                "Thicknesses are on paper. Elevations, sections and 3D views show them on \
+                 sheets and in PDFs; on the screen, only for what is cut through."
+            )
+            .size(TEXT_SIZE),
+            space().height(Fill),
+            row![
+                action(
+                    "As usual",
+                    Some(of.draw(Graphics {
+                        weight: None,
+                        cut_weight: None,
+                        pattern: None,
+                        ..current
+                    }))
+                ),
+                space().width(Fill),
+                dialog::main("Back", Some(Message::Back))
             ],
         ]
         .spacing(12)

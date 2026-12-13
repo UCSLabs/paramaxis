@@ -162,12 +162,12 @@ fn draw(drawing: &Drawing) -> Vec<u8> {
                 closed,
                 width,
                 color: Color { r, g, b, .. },
-                dashed,
+                pattern,
             } => {
                 content.set_stroke_rgb(*r, *g, *b);
                 content.set_line_width(points(*width));
-                let dashes: &[f32] = if *dashed { &[6.0, 3.0] } else { &[] };
-                content.set_dash_pattern(dashes.iter().copied(), 0.0);
+                let dashes = pattern.dashes().iter();
+                content.set_dash_pattern(dashes.map(|d| points(f64::from(*d))), 0.0);
                 follow(&mut content, path);
                 if *closed {
                     content.close_path();

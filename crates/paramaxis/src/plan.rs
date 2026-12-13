@@ -11,8 +11,8 @@ use iced::{
 use paramaxis_core::{
     Annotation, BuildingModel, CLOUD_SLICE, Category, ComponentShape, Design, DetailLevel,
     DimensionShape, Document, Drawn, ElementId, Enclosure, Hatch, ImportedPath, ImportedText,
-    Line2, Patterns, PlacedDrawing, Point2, RoomShape, RoomSpace, Sizes, ViewKind, VisualStyle,
-    WallShape,
+    Line2, LinePattern, Patterns, PlacedDrawing, Point2, RoomShape, RoomSpace, Sizes, ViewKind,
+    VisualStyle, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, HoleTool, LayerShape, LineKind, LineTool, ModifyTool, OpeningTool,
@@ -22,7 +22,7 @@ use paramaxis_tools::{
 };
 
 use crate::drawing::{
-    Align, Drawing, Item, MEDIUM, TEXT, THICK, THIN, circle, has_room, is_round, on_paper, p,
+    Align, Drawing, Item, MEDIUM, Pen, TEXT, THICK, THIN, circle, has_room, is_round, on_paper, p,
 };
 use crate::menu::Drag;
 use crate::plan_shadows::{Cast, Over};
@@ -213,7 +213,7 @@ pub struct Plan {
     /// The way wires go between what each circuit feeds.
     wires: Vec<Vec<Point2>>,
     /// How things are drawn, where that is not the usual way.
-    looks: HashMap<ElementId, Color>,
+    looks: HashMap<ElementId, Ink>,
     /// Opposite corners of the only part to show.
     pub crop: Option<[Point2; 2]>,
     /// Parts that other views show larger, and the names of those.
@@ -336,13 +336,13 @@ impl Plan {
         let mut shown = |id: ElementId| match look.of(id) {
             _ if away.contains(&id) || !away.is_empty() && part_away(id) => false,
             None if reveal => {
-                looks.insert(id, HIDDEN);
+                looks.insert(id, HIDDEN.into());
                 true
             }
             None => false,
             Some(graphics) => {
-                if let Some(color) = ink_of(graphics) {
-                    looks.insert(id, color);
+                if graphics != paramaxis_core::Graphics::default() {
+                    looks.insert(id, Ink::new(graphics));
                 }
                 true
             }
@@ -396,9 +396,23 @@ impl Plan {
     }
 
     /// The colour to draw something in, usually `ink`.
-    fn ink(&self, id: ElementId, ink: Color) -> Color {
-        let own = self.looks.get(&id).or(self.tints.get(&id));
-        own.copied().unwrap_or(ink)
+    fn ink(&self, id: ElementId, ink: Color) -> Ink {
+        let own = self.looks.get(&id).copied().unwrap_or_default();
+        let color = own.color.or(self.tints.get(&id).copied());
+        Ink {
+            color: color.or(Some(ink)),
+            ..own
+        }
+    }
+
+    /// Takes up the pen for something on paper, and gives its colour.
+    fn take_pen(&self, d: &mut Drawing, id: ElementId, is_cut: bool) -> Color {
+        let own = self.looks.get(&id).copied().unwrap_or_default();
+        d.pen = match is_cut {
+            true => own.cut,
+            false => own.pen,
+        };
+        self.ink(id, INK).color()
     }
 
     fn gather(&mut self, doc: &Document, model: &BuildingModel) {
@@ -715,7 +729,8 @@ impl Plan {
         }
         d.layer = Category::ImportedDrawings.name();
         for placed in &self.drawings {
-            let own = self.looks.get(&placed.id).copied();
+            let own = self.looks.get(&placed.id).and_then(|l| l.color);
+            self.take_pen(&mut d, placed.id, false);
             for shape in placed.paths() {
                 let points = placed_points(placed, shape);
                 d.line(path(&points), THIN, own.unwrap_or(rgb(shape.color)));
@@ -735,7 +750,7 @@ impl Plan {
         }
         for slab in &self.slabs {
             d.layer = slab.category.name();
-            let ink = self.ink(slab.id, INK);
+            let ink = self.take_pen(&mut d, slab.id, false);
             if let Some(middle) = self.thin.get(&slab.id) {
                 d.line(line(*middle), MEDIUM, ink);
                 continue;
@@ -763,7 +778,11 @@ impl Plan {
             // Outlines go under all the fills, so walls that meet read as one.
             for wall in walls() {
                 for outline in &wall.outlines {
-                    d.outline(path(outline), width, self.ink(wall.id, INK));
+                    let ink = self.take_pen(&mut d, wall.id, cut);
+                    if self.wall_fill(cut, fill).is_some() {
+                        d.pen = d.pen.covered();
+                    }
+                    d.outline(path(outline), width, ink);
                 }
             }
             for wall in walls() {
@@ -780,24 +799,26 @@ impl Plan {
             d.hatch(&outlines, layer.coat.hatch, &self.patterns, scale);
         }
         for (id, layer) in &self.layers {
-            d.line(line(*layer), THIN, self.ink(*id, INK));
+            let ink = self.take_pen(&mut d, *id, false);
+            d.line(line(*layer), THIN, ink);
         }
         for opening in self.walls.iter().flat_map(|w| &w.openings) {
             if opening.is_cut {
                 d.layer = opening.category.name();
-                let ink = self.ink(opening.id, INK);
+                let ink = self.take_pen(&mut d, opening.id, false);
                 for points in opening_lines(opening) {
                     d.line(path(&points), THIN, ink);
                 }
             }
         }
         d.layer = Category::Wires.name();
+        d.pen = Pen::default();
         for wire in &self.wires {
             d.dashed(path(wire), THIN, INK);
         }
         for mark in &self.lines {
             d.layer = mark.category.name();
-            let ink = self.ink(mark.id, INK);
+            let ink = self.take_pen(&mut d, mark.id, false);
             let points = line(mark.line);
             let (start, end) = (points[0], points[points.len() - 1]);
             let (x, y) = mark.line.direction_at(0.0);
@@ -836,7 +857,7 @@ impl Plan {
             let at = paper(room.position);
             let area = format!("{:.1} m²", room.area() / 1e6);
             let shown = [&room.name, &room.number, &area];
-            let ink = self.ink(room.id, INK);
+            let ink = self.ink(room.id, INK).color();
             for (i, shown) in shown.into_iter().enumerate() {
                 let at = p(at.x, at.y + (1.0 - i as f64) * TEXT * 1.6);
                 d.text(at, TEXT, shown, ink, Align::Centre);
@@ -844,8 +865,10 @@ impl Plan {
         }
         for (id, mark) in &self.marks {
             d.layer = mark.layer();
-            mark.add_to(&mut d, scale, self.ink(*id, INK));
+            let ink = self.take_pen(&mut d, *id, false);
+            mark.add_to(&mut d, scale, ink);
         }
+        d.pen = Pen::default();
         d.layer = "Callouts";
         for (name, part) in &self.callouts {
             let corners = corners(*part).map(paper);
@@ -1138,7 +1161,9 @@ impl Mark {
         }
     }
 
-    pub fn draw(&self, frame: &mut Frame, view: Transform, scale: u32, color: Color) {
+    pub fn draw(&self, frame: &mut Frame, view: Transform, scale: u32, ink: impl Into<Ink>) {
+        let own: Ink = ink.into();
+        let color = own.color();
         let size = frame.size();
         let height = (PAPER_TEXT * f64::from(scale) / view.scale) as f32;
         let screen = |p| view.to_screen(p, size);
@@ -1152,7 +1177,7 @@ impl Mark {
             } => {
                 let at = screen(*at);
                 if let Some(target) = leader {
-                    frame.stroke(&Path::line(at, screen(*target)), stroke(color, 0.8));
+                    frame.stroke(&Path::line(at, screen(*target)), own.stroke(0.8));
                 }
                 let half = (text.chars().count() as f32 * height * 0.4).max(height * 0.5);
                 let (w, h) = (half + height * 0.5, height);
@@ -1164,7 +1189,7 @@ impl Mark {
                     }
                 };
                 frame.fill(&shape, tone(SHEET));
-                frame.stroke(&shape, stroke(color, 1.0));
+                frame.stroke(&shape, own.stroke(1.0));
                 write(frame, text, at, 0.0, height, color, true);
             }
             Self::Note { at, text } => {
@@ -1198,7 +1223,7 @@ impl Mark {
                         frame.stroke(&lines, stroke(ink, 0.5));
                     }
                     if d.lines.is_empty() && color != INK {
-                        frame.stroke(&edge, stroke(color, 0.8));
+                        frame.stroke(&edge, own.stroke(0.8));
                     }
                 }
                 for (outline, fill) in &d.fills {
@@ -1210,7 +1235,7 @@ impl Mark {
                     frame.fill(&path, tone(rgb(*fill)));
                     // One that is picked has to show somehow.
                     if !is_cover(*fill) || color != INK {
-                        frame.stroke(&path, stroke(color, 0.8));
+                        frame.stroke(&path, own.stroke(0.8));
                     }
                 }
                 for (points, is_dashed) in &d.lines {
@@ -1219,8 +1244,8 @@ impl Mark {
                         points[1..].iter().for_each(|p| path.line_to(screen(*p)));
                     });
                     let style = match is_dashed {
-                        true => dashed(color),
-                        false => stroke(color, 0.8),
+                        true => own.dashed(),
+                        false => own.stroke(0.8),
                     };
                     frame.stroke(&path, style);
                 }
@@ -1472,7 +1497,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                 }
                 let plan = self.plan;
                 for (id, cloud) in &plan.clouds {
-                    draw_cloud(frame, cloud, view, plan.ink(*id, SCAN));
+                    draw_cloud(frame, cloud, view, plan.ink(*id, SCAN).color());
                 }
                 for placed in &plan.drawings {
                     draw_imported(frame, placed, view, plan.looks.get(&placed.id).copied());
@@ -1482,7 +1507,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                     match plan.thin.get(&slab.id) {
                         Some(middle) => {
                             let path = path_of(*middle, view, frame.size());
-                            frame.stroke(&path, stroke(ink, 1.5));
+                            frame.stroke(&path, ink.stroke(1.5));
                         }
                         None => draw_slab(
                             frame,
@@ -1495,7 +1520,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                 }
                 for room in &plan.rooms {
                     let bare = plan.style.is_colored();
-                    draw_room(frame, room, view, plan.ink(room.id, INK), bare);
+                    draw_room(frame, room, view, plan.ink(room.id, INK).color(), bare);
                 }
                 draw_walls(frame, plan, view);
                 for wire in &plan.wires {
@@ -1605,7 +1630,7 @@ impl canvas::Program<Message> for Canvas<'_> {
         }
         for placed in &self.plan.drawings {
             if strength(&placed.id).is_some() {
-                draw_imported(&mut overlay, placed, view, Some(ACCENT));
+                draw_imported(&mut overlay, placed, view, Some(ACCENT.into()));
             }
         }
         for (id, mark) in &self.plan.marks {
@@ -1629,7 +1654,7 @@ impl canvas::Program<Message> for Canvas<'_> {
         }
         for line in lines {
             if matches!(line.category, Category::Lines | Category::ModelText) {
-                draw_model_line(&mut overlay, line, view, ACCENT);
+                draw_model_line(&mut overlay, line, view, ACCENT.into());
                 continue;
             }
             draw_line(
@@ -1638,7 +1663,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                 &line.name,
                 line.line,
                 view,
-                ACCENT,
+                ACCENT.into(),
             );
         }
         if let Some(work) = &self.plan.work {
@@ -1866,6 +1891,82 @@ pub fn is_dark() -> bool {
     DARK.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// How a view draws something, as far as it is not as usual.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Ink {
+    color: Option<Color>,
+    pen: Pen,
+    /// For the outline of what is cut.
+    cut: Pen,
+}
+
+impl From<Color> for Ink {
+    fn from(color: Color) -> Self {
+        Self {
+            color: Some(color),
+            ..Self::default()
+        }
+    }
+}
+
+impl Ink {
+    pub fn new(graphics: paramaxis_core::Graphics) -> Self {
+        Self {
+            color: ink_of(graphics),
+            pen: Pen::of(&graphics, false),
+            cut: Pen::of(&graphics, true),
+        }
+    }
+
+    pub fn color(&self) -> Color {
+        self.color.unwrap_or(INK)
+    }
+
+    /// For the outline of what is cut, whose own pen that is.
+    pub fn cutting(self) -> Self {
+        Self {
+            pen: self.cut,
+            ..self
+        }
+    }
+
+    /// A line so many pixels wide, if nothing else is said.
+    pub fn stroke(&self, width: f32) -> Stroke<'static> {
+        // As wide beside the usual lines as it is on paper.
+        let own = self.pen.width.map(|w| (w as f32 * 4.0).max(0.5));
+        Stroke {
+            line_dash: dashes_of(self.pen.pattern.unwrap_or_default()),
+            ..stroke(self.color(), own.unwrap_or(width))
+        }
+    }
+
+    /// The same where dashes are usual.
+    pub fn dashed(&self) -> Stroke<'static> {
+        let line = self.stroke(1.0);
+        match self.pen.pattern {
+            Some(_) => line,
+            None => Stroke {
+                line_dash: dashed(INK).line_dash,
+                ..line
+            },
+        }
+    }
+}
+
+/// Dashes on the screen, in pixels.
+fn dashes_of(pattern: LinePattern) -> LineDash<'static> {
+    LineDash {
+        segments: match pattern {
+            LinePattern::Solid => &[],
+            LinePattern::Dashed => &[5.0, 4.0],
+            LinePattern::LongDashed => &[14.0, 5.0],
+            LinePattern::Dotted => &[1.5, 3.5],
+            LinePattern::Centre => &[14.0, 4.0, 2.0, 4.0],
+        },
+        offset: 0,
+    }
+}
+
 /// The colour that a view draws something in, if not the usual one.
 pub fn ink_of(graphics: paramaxis_core::Graphics) -> Option<Color> {
     let color = graphics.color.map(|c| Color::from_rgb8(c.r, c.g, c.b));
@@ -2011,11 +2112,11 @@ fn draw_room(frame: &mut Frame, room: &RoomShape, view: Transform, color: Color,
 }
 
 /// A grid with its name in a bubble, or a section with arrows the way it looks.
-fn draw_model_line(frame: &mut Frame, line: &PlanLine, view: Transform, color: Color) {
+fn draw_model_line(frame: &mut Frame, line: &PlanLine, view: Transform, ink: Ink) {
     let path = path_of(line.line, view, frame.size());
     let pen = match line.dashed {
-        true => dashed(color),
-        false => stroke(color, 1.5),
+        true => ink.dashed(),
+        false => ink.stroke(1.5),
     };
     frame.stroke(&path, pen);
 }
@@ -2026,8 +2127,9 @@ fn draw_line(
     name: &str,
     line: Line2,
     view: Transform,
-    color: Color,
+    ink: Ink,
 ) {
+    let color = ink.color();
     let size = frame.size();
     let (a, b) = (
         view.to_screen(line.start, size),
@@ -2036,9 +2138,9 @@ fn draw_line(
     let length = a.distance(b).max(1.0);
     let along = iced::Vector::new((b.x - a.x) / length, (b.y - a.y) / length);
     if category == Category::Grids {
-        frame.stroke(&Path::line(a, b), dashed(color));
+        frame.stroke(&Path::line(a, b), ink.dashed());
         let bubble = b + along * 12.0;
-        frame.stroke(&Path::circle(bubble, 12.0), stroke(color, 1.2));
+        frame.stroke(&Path::circle(bubble, 12.0), ink.stroke(1.2));
         frame.fill_text(Text {
             content: name.into(),
             position: bubble,
@@ -2051,14 +2153,14 @@ fn draw_line(
         return;
     }
     if category == Category::ReferencePlanes {
-        frame.stroke(&Path::line(a, b), dashed(color));
+        frame.stroke(&Path::line(a, b), ink.dashed());
         if !name.is_empty() {
             label(frame, name.into(), b + along * 8.0, color);
         }
         return;
     }
     if category == Category::RoomSeparation {
-        frame.stroke(&Path::line(a, b), dashed(color));
+        frame.stroke(&Path::line(a, b), ink.dashed());
         return;
     }
     if matches!(category, Category::PropertyLines | Category::PathsOfTravel) {
@@ -2068,19 +2170,19 @@ fn draw_line(
             2.0
         };
         let stroke = Stroke {
-            width,
-            ..dashed(color)
+            width: ink.stroke(width).width,
+            ..ink.dashed()
         };
         frame.stroke(&Path::line(a, b), stroke);
         return;
     }
     if category == Category::AreaBoundaries {
-        frame.stroke(&Path::line(a, b), stroke(color, 2.0));
+        frame.stroke(&Path::line(a, b), ink.stroke(2.0));
         return;
     }
     // On screen y runs down, so the left of the line is this way.
     let left = iced::Vector::new(along.y, -along.x);
-    frame.stroke(&Path::line(a, b), dashed(color));
+    frame.stroke(&Path::line(a, b), ink.dashed());
     for end in [a, b] {
         let arrow = Path::new(|path| {
             path.move_to(end + along * 7.0);
@@ -2102,7 +2204,7 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
             LineKind::Separator => Category::RoomSeparation,
             LineKind::Section => Category::Sections,
         };
-        draw_line(frame, category, "", line, view, ACCENT);
+        draw_line(frame, category, "", line, view, ACCENT.into());
         let (a, b) = (
             view.to_screen(line.start, size),
             view.to_screen(line.end, size),
@@ -2194,7 +2296,7 @@ fn solid_fill(category: Category) -> Option<Color> {
     }
 }
 
-fn draw_slab(frame: &mut Frame, slab: &PlanSlab, view: Transform, ink: Color, fill: Option<Color>) {
+fn draw_slab(frame: &mut Frame, slab: &PlanSlab, view: Transform, ink: Ink, fill: Option<Color>) {
     let size = frame.size();
     let is_slab = slab.category.is_slab();
     if is_slab && let Some(color) = fill {
@@ -2216,10 +2318,10 @@ fn draw_slab(frame: &mut Frame, slab: &PlanSlab, view: Transform, ink: Color, fi
         if let Some(fill) = fill.filter(|_| !is_slab) {
             frame.fill(&path, fill);
         }
-        frame.stroke(&path, stroke(ink, 1.0));
+        frame.stroke(&path, ink.stroke(1.0));
     }
     for ridge in &slab.ridges {
-        frame.stroke(&path_of(*ridge, view, size), stroke(ink, 1.0));
+        frame.stroke(&path_of(*ridge, view, size), ink.stroke(1.0));
     }
 }
 
@@ -2326,8 +2428,9 @@ fn draw_cloud(frame: &mut Frame, points: &[Point2], view: Transform, color: Colo
     }
 }
 
-fn draw_imported(frame: &mut Frame, placed: &PlacedDrawing, view: Transform, own: Option<Color>) {
+fn draw_imported(frame: &mut Frame, placed: &PlacedDrawing, view: Transform, own: Option<Ink>) {
     let size = frame.size();
+    let own = own.unwrap_or_default();
     let mut batches: Vec<(Color, Vec<Vec<Point>>)> = vec![];
     for path in placed.paths() {
         let mut reaches = [false; 4];
@@ -2347,7 +2450,7 @@ fn draw_imported(frame: &mut Frame, placed: &PlacedDrawing, view: Transform, own
         if reaches.contains(&false) {
             continue;
         }
-        let color = own.unwrap_or(rgb(path.color));
+        let color = own.color.unwrap_or(rgb(path.color));
         match batches.iter_mut().find(|(c, _)| *c == color) {
             Some((_, paths)) => paths.push(points),
             None => batches.push((color, vec![points])),
@@ -2360,7 +2463,11 @@ fn draw_imported(frame: &mut Frame, placed: &PlacedDrawing, view: Transform, own
                 points[1..].iter().for_each(|q| path.line_to(*q));
             }
         });
-        frame.stroke(&path, stroke(color, 1.0));
+        let ink = Ink {
+            color: Some(color),
+            ..own
+        };
+        frame.stroke(&path, ink.stroke(1.0));
     }
     for text in placed.texts() {
         let (at, angle) = written(placed, text);
@@ -2368,7 +2475,7 @@ fn draw_imported(frame: &mut Frame, placed: &PlacedDrawing, view: Transform, own
         let at = view.to_screen(at, size);
         let wide = height * text.text.chars().count() as f32;
         if at.x > -wide && at.x < size.width + wide && at.y > -wide && at.y < size.height + wide {
-            let color = own.unwrap_or(rgb(text.color));
+            let color = own.color.unwrap_or(rgb(text.color));
             write(frame, &text.text, at, -angle as f32, height, color, false);
         }
     }
@@ -2406,7 +2513,7 @@ pub fn draw_hatches(
 fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
     let size = frame.size();
     // Walls drawn alike merge where they meet, so each colour goes separately.
-    let mut inks: Vec<Option<Color>> = vec![None];
+    let mut inks: Vec<Option<Ink>> = vec![None];
     for ink in plan.walls.iter().filter_map(|w| plan.looks.get(&w.id)) {
         if !inks.contains(&Some(*ink)) {
             inks.push(Some(*ink));
@@ -2428,7 +2535,11 @@ fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
         .iter()
         .flat_map(|style| inks.iter().map(move |own| (*style, *own)));
     for ((cut, fill, usual, width), own) in each {
-        let ink = own.unwrap_or(usual);
+        let ink = own.unwrap_or_default();
+        let ink = Ink {
+            color: ink.color.or(Some(usual)),
+            ..if cut { ink.cutting() } else { ink }
+        };
         let alike = |w: &&PlanWall| {
             !w.is_curtain && w.is_cut == cut && plan.looks.get(&w.id).copied() == own
         };
@@ -2444,8 +2555,11 @@ fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
         });
         let fill = plan.wall_fill(cut, fill);
         // With no fill, the whole width of the line is seen.
-        let width = if fill.is_some() { width } else { width / 2.0 };
-        frame.stroke(&path, stroke(ink, width));
+        let mut line = ink.stroke(width / 2.0);
+        if fill.is_some() {
+            line.width *= 2.0;
+        }
+        frame.stroke(&path, line);
         if let Some(fill) = fill {
             frame.fill(&path, plan.shade(fill));
         }
@@ -2478,7 +2592,7 @@ fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
     for (id, line) in &plan.layers {
         let points = [line.start, line.end].map(|p| view.to_screen(p, size));
         if visible(&points) {
-            let ink = stroke(plan.ink(*id, INK), 0.7);
+            let ink = plan.ink(*id, INK).stroke(0.7);
             frame.stroke(&Path::line(points[0], points[1]), ink);
         }
     }
@@ -2491,15 +2605,15 @@ fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
 }
 
 /// A door as its open leaf and swing, or a window as its sill lines and glass.
-fn draw_opening(frame: &mut Frame, opening: &PlanOpening, view: Transform, ink: Color) {
+fn draw_opening(frame: &mut Frame, opening: &PlanOpening, view: Transform, ink: Ink) {
     let size = frame.size();
     let screen = |p| view.to_screen(p, size);
     let line = |a, b| Path::line(a, b);
     let [near, far] = opening.ends.map(|end| end.map(screen));
-    let thin = stroke(ink, 1.0);
+    let thin = ink.stroke(1.0);
     for [hinge, tip, shut] in opening.swings() {
         let [hinge, tip, shut] = [hinge, tip, shut].map(screen);
-        frame.stroke(&line(hinge, tip), stroke(ink, 2.5));
+        frame.stroke(&line(hinge, tip), ink.stroke(2.5));
         let swing = Path::new(|path| {
             path.move_to(tip);
             // A quarter circle, as a curve close enough that the eye cannot tell.
@@ -2509,7 +2623,7 @@ fn draw_opening(frame: &mut Frame, opening: &PlanOpening, view: Transform, ink: 
             };
             path.bezier_curve_to(pull(tip, shut), pull(shut, tip), shut);
         });
-        frame.stroke(&swing, stroke(ink, 0.8));
+        frame.stroke(&swing, ink.stroke(0.8));
     }
     // The edges, so that a door reads as one even when shut off from the room.
     let edge = match opening.category {
@@ -2581,7 +2695,7 @@ fn draw_new_opening(frame: &mut Frame, shape: &WallShape, view: Transform) {
     let body = outline(&shown.outline(), view, size);
     frame.fill(&body, tone(SHEET));
     frame.fill(&body, tone(ACCENT.scale_alpha(0.2)));
-    draw_opening(frame, &shown, view, ACCENT);
+    draw_opening(frame, &shown, view, ACCENT.into());
 }
 
 fn draw_wall_tool(frame: &mut Frame, tool: &WallTool, view: Transform) {

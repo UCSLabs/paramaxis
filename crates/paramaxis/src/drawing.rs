@@ -6,8 +6,8 @@ use std::sync::Arc;
 use glam::Vec3;
 use iced::Color;
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, Facing, Hatch, Line2, Patterns, Placed, Point2,
-    ScheduleRow, Sheet, Side, Sight, Sizes, Upright, Viewport, VisualStyle,
+    BuildingModel, Category, Document, ElementId, Facing, Hatch, Line2, LinePattern, Patterns,
+    Placed, Point2, ScheduleRow, Sheet, Side, Sight, Sizes, Upright, Viewport, VisualStyle,
 };
 use paramaxis_tools::{Plane, cut_faces, cut_layers, depths, extent};
 use paramaxis_view::{Camera, FlatView, Projection, Scene, Shot, Viewpoint};
@@ -75,7 +75,7 @@ pub enum Item {
         closed: bool,
         width: f64,
         color: Color,
-        dashed: bool,
+        pattern: LinePattern,
     },
     /// Lines all alike, which fill something in.
     Hatch {
@@ -108,6 +108,32 @@ pub struct Drawing {
     layers: Vec<&'static str>,
     /// What is added from now on is part of.
     pub layer: &'static str,
+    /// What draws the lines added from now on, whatever is usual for them.
+    pub pen: Pen,
+}
+
+/// How a view says that something is drawn, as far as it does.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Pen {
+    pub width: Option<f64>,
+    pub pattern: Option<LinePattern>,
+}
+
+impl Pen {
+    pub fn of(graphics: &paramaxis_core::Graphics, is_cut: bool) -> Self {
+        Self {
+            width: graphics.width(is_cut),
+            pattern: graphics.pattern,
+        }
+    }
+
+    /// For an outline with half its width under what it goes round.
+    pub fn covered(self) -> Self {
+        Self {
+            width: self.width.map(|w| w * 2.0),
+            ..self
+        }
+    }
 }
 
 /// Whether something is wide enough for lines in it to be told apart. `paper` is
@@ -154,32 +180,31 @@ impl Drawing {
     }
 
     pub fn line(&mut self, points: Vec<Point2>, width: f64, color: Color) {
-        self.push(Item::Line {
-            points,
-            closed: false,
-            width,
-            color,
-            dashed: false,
-        });
+        self.stroke(points, false, width, color, LinePattern::Solid);
     }
 
     pub fn dashed(&mut self, points: Vec<Point2>, width: f64, color: Color) {
-        self.push(Item::Line {
-            points,
-            closed: false,
-            width,
-            color,
-            dashed: true,
-        });
+        self.stroke(points, false, width, color, LinePattern::Dashed);
     }
 
     pub fn outline(&mut self, points: Vec<Point2>, width: f64, color: Color) {
+        self.stroke(points, true, width, color, LinePattern::Solid);
+    }
+
+    fn stroke(
+        &mut self,
+        points: Vec<Point2>,
+        closed: bool,
+        width: f64,
+        color: Color,
+        pattern: LinePattern,
+    ) {
         self.push(Item::Line {
             points,
-            closed: true,
-            width,
+            closed,
+            width: self.pen.width.unwrap_or(width),
             color,
-            dashed: false,
+            pattern: self.pen.pattern.unwrap_or(pattern),
         });
     }
 
@@ -282,7 +307,7 @@ impl Drawing {
                     closed,
                     width,
                     color,
-                    dashed,
+                    pattern,
                 } => {
                     if points.iter().all(within) {
                         kept.push(Item::Line {
@@ -290,7 +315,7 @@ impl Drawing {
                             closed,
                             width,
                             color,
-                            dashed,
+                            pattern,
                         });
                         continue;
                     }
@@ -303,7 +328,7 @@ impl Drawing {
                             closed: false,
                             width,
                             color,
-                            dashed,
+                            pattern,
                         });
                     }
                 }
@@ -591,7 +616,9 @@ fn elevation(
     drawing.layer = "Outlines";
     for ([a, b], paint) in lines {
         let ends = [a, b].map(|q| paper(f64::from(q.x) * 1000.0, f64::from(q.y) * 1000.0));
+        drawing.pen = Pen::of(&paint, false);
         drawing.line(ends.to_vec(), THIN, edge_ink(paint, style));
+        drawing.pen = Pen::default();
     }
     if crop.is_some() {
         let faces = cut_faces(model, &plane, sight);
@@ -600,15 +627,18 @@ fn elevation(
             let clip = |(x, z): &(f64, f64)| paper(x.clamp(left, right), *z);
             let outline: Vec<_> = f.outline.iter().map(clip).collect();
             let wide = outline.iter().any(|q| (q.x - outline[0].x).abs() > 1e-6);
-            let ink = paints.get(&f.id).and_then(|g| crate::plan::ink_of(*g));
-            wide.then_some((outline, ink.unwrap_or(INK)))
+            let paint = paints.get(&f.id).copied().unwrap_or_default();
+            wide.then_some((outline, paint))
         });
         let shown: Vec<_> = shown.collect();
         drawing.layer = "Cut";
         // Outlines go under the fills, so what is joined reads as one.
-        for (outline, ink) in &shown {
-            drawing.outline(outline.clone(), THICK, *ink);
+        for (outline, paint) in &shown {
+            drawing.pen = Pen::of(paint, true).covered();
+            let ink = crate::plan::ink_of(*paint).unwrap_or(INK);
+            drawing.outline(outline.clone(), THICK, ink);
         }
+        drawing.pen = Pen::default();
         for (outline, _) in shown {
             drawing.fill(vec![outline], CUT_FILL);
         }
@@ -829,7 +859,9 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
     }
     for (line, paint) in lines {
         let ends = line.map(|q| paper(q.x, q.y));
+        drawing.pen = Pen::of(&paint, false);
         drawing.line(ends.to_vec(), THIN, edge_ink(paint, style));
+        drawing.pen = Pen::default();
     }
     drawing
 }

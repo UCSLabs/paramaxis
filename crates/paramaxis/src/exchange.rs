@@ -65,7 +65,7 @@ pub fn cad_items(drawing: &Drawing) -> Vec<CadItem> {
                         points: ends.to_vec(),
                         closed: false,
                         width: crate::drawing::HAIR,
-                        dashed: false,
+                        pattern: paramaxis_core::LinePattern::Solid,
                     },
                 };
                 return lines.iter().map(line).collect();
@@ -75,13 +75,13 @@ pub fn cad_items(drawing: &Drawing) -> Vec<CadItem> {
                 closed,
                 width,
                 color,
-                dashed,
+                pattern,
             } => {
                 let shape = CadShape::Line {
                     points: points.clone(),
                     closed: *closed,
                     width: *width,
-                    dashed: *dashed,
+                    pattern: *pattern,
                 };
                 (color, shape)
             }

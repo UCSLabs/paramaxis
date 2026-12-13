@@ -22,9 +22,79 @@ pub struct Graphics {
     /// Faded into the background.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub halftone: bool,
+    /// Which of the [pens](PENS) draws it, from 1, where it is not cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u8>,
+    /// The same for the outline of what is cut through.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut_weight: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<LinePattern>,
+}
+
+/// How wide each pen draws on paper, in millimetres.
+pub const PENS: [f64; 16] = [
+    0.09, 0.13, 0.18, 0.25, 0.35, 0.5, 0.7, 1.0, 1.4, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0,
+];
+
+/// Which parts of a line are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum LinePattern {
+    #[default]
+    Solid,
+    Dashed,
+    LongDashed,
+    Dotted,
+    /// Long dashes with a dot between them.
+    Centre,
+}
+
+impl LinePattern {
+    pub const ALL: [Self; 5] = [
+        Self::Solid,
+        Self::Dashed,
+        Self::LongDashed,
+        Self::Dotted,
+        Self::Centre,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Solid => "Solid",
+            Self::Dashed => "Dashed",
+            Self::LongDashed => "Long dashes",
+            Self::Dotted => "Dotted",
+            Self::Centre => "Dash and dot",
+        }
+    }
+
+    /// Dashes and the gaps after them, in millimetres on paper.
+    pub fn dashes(self) -> &'static [f32] {
+        match self {
+            Self::Solid => &[],
+            Self::Dashed => &[2.1, 1.05],
+            Self::LongDashed => &[6.0, 1.5],
+            Self::Dotted => &[0.3, 0.9],
+            Self::Centre => &[6.0, 1.2, 0.3, 1.2],
+        }
+    }
 }
 
 impl Graphics {
+    /// How wide it is drawn on paper, if that is not as usual.
+    pub fn width(&self, is_cut: bool) -> Option<f64> {
+        let pen = if is_cut { self.cut_weight } else { self.weight };
+        PENS.get(usize::from(pen?).checked_sub(1)?).copied()
+    }
+
+    pub(crate) fn check(&self) -> Result<()> {
+        let mut pens = [self.weight, self.cut_weight].into_iter().flatten();
+        match pens.all(|p| (1..=PENS.len()).contains(&p.into())) {
+            true => Ok(()),
+            false => Err(Error::InvalidValue("there are 16 pens, from 1".into())),
+        }
+    }
+
     fn is_usual(&self) -> bool {
         *self == Self::default()
     }
@@ -38,6 +108,9 @@ impl Graphics {
         Self {
             color: over.color.or(self.color),
             halftone: over.halftone,
+            weight: over.weight.or(self.weight),
+            cut_weight: over.cut_weight.or(self.cut_weight),
+            pattern: over.pattern.or(self.pattern),
         }
     }
 }
@@ -400,6 +473,9 @@ impl ViewSettings {
                 "a plan is cut somewhere above its level".into(),
             ));
         }
+        let used = self.filters.iter().map(|f| &f.graphics);
+        used.chain(self.graphics.values())
+            .try_for_each(Graphics::check)?;
         self.filters
             .iter()
             .try_for_each(|f| doc.filter(f.filter).map(|_| ()))

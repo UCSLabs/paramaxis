@@ -76,7 +76,7 @@ fn sections_leave_out_what_is_nearer_or_too_far() {
 
 #[test]
 fn lines_keep_the_colours_a_view_gives_them() {
-    use paramaxis_core::{Color, Graphics, SectionBox};
+    use paramaxis_core::{Color, Graphics, LinePattern, SectionBox};
     let mut doc = Document::new();
     let kind = doc.default_wall_type();
     let mut walls = vec![];
@@ -93,6 +93,9 @@ fn lines_keep_the_colours_a_view_gives_them() {
     let paint = Graphics {
         color: Some(Color { r: 1, g: 2, b: 3 }),
         halftone: true,
+        weight: Some(7),
+        pattern: Some(LinePattern::Centre),
+        ..Graphics::default()
     };
     let scene = Scene::new(&BuildingModel::new(&doc)).painted(&[(walls[1], paint)].into());
     let within = SectionBox {

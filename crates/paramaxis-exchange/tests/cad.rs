@@ -1,4 +1,4 @@
-use paramaxis_core::{Color, Document, Point2};
+use paramaxis_core::{Color, Document, LinePattern, Point2};
 use paramaxis_exchange::{CadFormat, CadItem, CadShape, read_cad, read_links, write_cad};
 
 const RED: Color = Color {
@@ -27,7 +27,7 @@ fn drawing() -> Vec<CadItem> {
                 points: square.clone(),
                 closed: true,
                 width: 0.5,
-                dashed: false,
+                pattern: LinePattern::Solid,
             },
         ),
         item(
@@ -44,7 +44,7 @@ fn drawing() -> Vec<CadItem> {
                 points: vec![p(-5.0, 2.0), p(20.0, 2.0)],
                 closed: false,
                 width: 0.13,
-                dashed: true,
+                pattern: LinePattern::Dashed,
             },
         ),
         item(
@@ -306,7 +306,7 @@ fn linked_drawings_follow_their_files() {
             points: vec![p(FAR + x, FAR), p(FAR + x, FAR + 4000.0)],
             closed: false,
             width: 0.1,
-            dashed: false,
+            pattern: LinePattern::Solid,
         },
     };
     let folder = std::env::temp_dir().join(format!("paramaxis-links-{}", std::process::id()));

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use glam::{Vec2, Vec3};
 use iced::widget::canvas::{self, Frame, Path};
 use iced::widget::{shader, stack};
-use iced::{Color, Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
+use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 use paramaxis_core::{
     BuildingModel, Category, DetailLevel, Document, Drawn, ElementId, Line2, Point2, Side, Sight,
     Surface, VisualStyle,
@@ -93,7 +93,7 @@ pub struct Elevation {
     extent: Option<[(f64, f64); 2]>,
     faces: Vec<CutFace>,
     /// What some of those are outlined in, if not in black.
-    inks: BTreeMap<ElementId, Color>,
+    inks: BTreeMap<ElementId, plan::Ink>,
     /// What those are made of, if it is detailed enough to show that.
     layers: CutLayers,
     patterns: paramaxis_core::Patterns,
@@ -207,7 +207,7 @@ impl Elevation {
             && let Ok(look) = doc.upright_look(&upright, model)
         {
             let ids = self.faces.iter().map(|f| f.id);
-            let ink = |id| Some((id, plan::ink_of(look.of(id)?)?));
+            let ink = |id| Some((id, plan::Ink::new(look.of(id)?).cutting()));
             self.inks = ids.filter_map(ink).collect();
         }
         self.patterns = doc.patterns();
@@ -590,7 +590,10 @@ impl canvas::Program<Message> for Overlay<'_> {
                 faces.into_iter().partition(|f| inks.contains_key(&f.id));
             frame.stroke(&outlines(&usual), stroke(INK, 3.0));
             for face in own {
-                frame.stroke(&outlines(&[face]), stroke(inks[&face.id], 3.0));
+                let mut line = inks[&face.id].stroke(1.5);
+                // Half of it is under the fill.
+                line.width *= 2.0;
+                frame.stroke(&outlines(&[face]), line);
             }
             frame.fill(&path, tone(fill));
         }

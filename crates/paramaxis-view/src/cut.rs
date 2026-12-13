@@ -10,7 +10,7 @@ use paramaxis_core::{
 };
 
 use crate::Scene;
-use crate::scene::{Chunk, Element, MM_PER_M, Material, Vertex, painted_face, painted_line};
+use crate::scene::{Chunk, Element, MM_PER_M, Material, Vertex, painted_end, painted_face};
 
 /// What is this close to the side of the box is not in it, in metres. So a
 /// face that lies on the side is made again from what is cut there, or else
@@ -103,8 +103,8 @@ struct Triangle {
 struct Line {
     ends: [Vec3; 2],
     skip: u32,
-    /// How it is drawn, as [`painted_line`] has it.
-    paint: u32,
+    /// How it is drawn, if not as usual.
+    paint: Option<Graphics>,
 }
 
 /// Part of the outline of what is cut, with which way is out of it.
@@ -326,7 +326,7 @@ fn trim(side: &Side, triangles: Vec<Triangle>, lines: &mut Vec<Line>) -> Vec<Tri
             kept.extend([triangle([a, b, c]), triangle([a, c, d])]);
         }
         lines.extend(filled.edges.into_iter().map(|ends| Line {
-            paint: 0,
+            paint: None,
             ends: ends.map(|p| side.place(p)),
             skip,
         }));
@@ -490,6 +490,7 @@ impl Chunk {
                 let faded = Graphics {
                     color: None,
                     halftone: true,
+                    ..Graphics::default()
                 };
                 let filled = triangles.iter_mut();
                 filled.for_each(|t| t.material = painted_face(t.material, faded));
@@ -507,7 +508,7 @@ impl Chunk {
                     });
                 }
             }
-            let paint = painted_line(element.paint, false);
+            let paint = element.paint;
             fresh.extend(lines.into_iter().map(|l| Line { paint, ..l }));
             if triangles.is_empty() {
                 // A scan, or only lines. Those are measured again below.
@@ -526,27 +527,30 @@ impl Chunk {
         // Where each line of the whole went, for those that belong to something.
         let (pairs, _) = self.lines.as_chunks::<2>();
         let mut places = Vec::with_capacity(pairs.len() + 1);
-        let line = |cut: &mut Self, ends: [Vec3; 2], skip, material| {
+        let line = |cut: &mut Self, ends: [Vec3; 2], like: Vertex| {
             for p in ends {
                 cut.lines.push(cut.vertices.len() as u32);
                 cut.vertices.push(Vertex {
                     position: p.to_array(),
-                    normal: Vec3::Z.to_array(),
-                    material,
-                    skip,
+                    ..like
                 });
             }
         };
         for pair in pairs {
             places.push(cut.lines.len());
             if let Some(ends) = shorten(sides, pair.map(at)) {
-                let Vertex { skip, material, .. } = self.vertices[pair[0] as usize];
-                line(&mut cut, ends, skip, material);
+                line(&mut cut, ends, self.vertices[pair[0] as usize]);
             }
         }
         places.push(cut.lines.len());
         for Line { ends, skip, paint } in fresh {
-            line(&mut cut, ends, skip, paint);
+            let usual = Vertex {
+                position: [0.0; 3],
+                normal: Vec3::Z.to_array(),
+                material: Material::Wall.code(),
+                skip,
+            };
+            line(&mut cut, ends, painted_end(usual, paint, false));
         }
         let mut elements = std::mem::take(&mut cut.elements);
         elements.retain_mut(|e| {

@@ -392,15 +392,15 @@ fn draw(frame: &mut Frame, drawing: &Drawing, view: Transform, (dx, dy): (f64, f
                 closed,
                 width,
                 color,
-                dashed,
+                pattern,
             } => {
                 let mut line = pen(tone(*color), ((width * zoom) as f32).max(0.5));
-                if *dashed {
-                    line.line_dash = canvas::LineDash {
-                        segments: &[5.0, 3.0],
-                        offset: 0,
-                    };
-                }
+                let dashes = pattern.dashes().iter();
+                let dashes: Vec<_> = dashes.map(|d| (d * zoom as f32).max(0.5)).collect();
+                line.line_dash = canvas::LineDash {
+                    segments: &dashes,
+                    offset: 0,
+                };
                 frame.stroke(&follow(points, *closed), line);
             }
             // Closer than this they would only be grey.

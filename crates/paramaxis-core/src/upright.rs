@@ -368,9 +368,7 @@ impl Document {
         if let Some(template) = upright.template {
             self.check_template(template, true)?;
         }
-        for used in &upright.filters {
-            self.filter(used.filter)?;
-        }
+        upright.settings().check(self)?;
         for id in &upright.elements {
             self.instance(*id)?;
         }

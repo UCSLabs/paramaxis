@@ -38,14 +38,17 @@ impl PhaseStatus {
             Self::Existing => Graphics {
                 color: None,
                 halftone: true,
+                ..Graphics::default()
             },
             Self::Demolished => Graphics {
                 color: color(200, 45, 35),
                 halftone: false,
+                ..Graphics::default()
             },
             Self::Temporary => Graphics {
                 color: color(25, 90, 210),
                 halftone: false,
+                ..Graphics::default()
             },
         }
     }

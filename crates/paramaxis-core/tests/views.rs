@@ -32,6 +32,7 @@ fn colored(color: Color) -> Graphics {
     Graphics {
         color: Some(color),
         halftone: false,
+        ..Graphics::default()
     }
 }
 
@@ -111,6 +112,7 @@ fn filters_go_over_categories_and_each_other() {
     let faded = Graphics {
         color: Some(RED),
         halftone: true,
+        ..Graphics::default()
     };
     h.set(|s| s.filters.push(used(all, true, faded)));
     assert_eq!(h.looks(), [Some(faded), Some(colored(BLUE))]);
@@ -266,6 +268,74 @@ fn templates_leave_some_settings_to_each_view() {
 }
 
 #[test]
+fn views_say_which_pens_draw_things() {
+    let mut h = plan();
+    let view = h.view;
+    let filter = h.edit(|t| {
+        t.create_filter(ViewFilter {
+            name: "All".into(),
+            category: Category::Walls,
+            rules: vec![],
+        })
+    });
+    let heavy = Graphics {
+        weight: Some(2),
+        cut_weight: Some(7),
+        ..Graphics::default()
+    };
+    assert_eq!(
+        (heavy.width(false), heavy.width(true)),
+        (Some(0.13), Some(0.7))
+    );
+    let dotted = Graphics {
+        weight: Some(16),
+        pattern: Some(LinePattern::Dotted),
+        ..Graphics::default()
+    };
+    // A filter changes only what it says.
+    h.set(|s| {
+        s.set_graphics(Category::Walls, heavy);
+        s.filters.push(FilterUse {
+            filter,
+            visible: true,
+            graphics: dotted,
+        });
+    });
+    let model = BuildingModel::new(&h.p.doc);
+    let upright = Upright {
+        graphics: [(Category::Walls, heavy)].into(),
+        filters: h.p.doc.view_settings(view).unwrap().filters.clone(),
+        ..Upright::default()
+    };
+    let both = Graphics {
+        weight: Some(16),
+        cut_weight: Some(7),
+        pattern: Some(LinePattern::Dotted),
+        ..Graphics::default()
+    };
+    assert_eq!(h.p.doc.painted(&upright, &model).paints[&h.walls[0]], both);
+    // There are 16 pens.
+    for pen in [0, 17] {
+        let wrong = Graphics {
+            cut_weight: Some(pen),
+            ..Graphics::default()
+        };
+        let mut settings = h.p.doc.view_settings(view).unwrap().into_owned();
+        settings.set_graphics(Category::Doors, wrong);
+        assert!(
+            h.p.doc
+                .transact("T", |t| t.set_view_settings(view, settings))
+                .is_err()
+        );
+        let upright = Upright {
+            graphics: [(Category::Doors, wrong)].into(),
+            ..Upright::default()
+        };
+        assert!(h.p.doc.transact("T", |t| t.set_upright(upright)).is_err());
+    }
+}
+
+#[test]
 fn other_views_have_colours_and_filters_too() {
     let mut h = plan();
     let [plain, marked] = h.walls;
@@ -279,10 +349,12 @@ fn other_views_have_colours_and_filters_too() {
     let green = Graphics {
         color: Some(Color { r: 0, g: 200, b: 0 }),
         halftone: false,
+        ..Graphics::default()
     };
     let faded = Graphics {
         color: None,
         halftone: true,
+        ..Graphics::default()
     };
     let south = Some(Side::Facing(Facing::South));
     let painted = |h: &Plan| {

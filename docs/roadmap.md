@@ -105,6 +105,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 94. View templates for elevations, sections and 3D views, and a place to look after them all (2.5, 15.12)
 95. Settings that a view template leaves to each view (15.12)
 96. Colours, fading and filters in elevations, sections and 3D views (2.5, 15.3)
+97. Thickness and pattern of lines, for categories and filters in every view (15.3)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -198,8 +199,12 @@ Cloud features are excluded, as in the spec (21).
   matchlines. Print opens a PDF to print from rather than a print dialog. Text in
   PDFs is Helvetica, with no letters beyond western European ones.
 - Elevations, sections and 3D views can hide whole categories, on sheets too, but
-  phase filters are for plans only. Colours and fading can be changed but not line weights, patterns or detail
-  level, and there are no underlays.
+  phase filters are for plans only. Detail level cannot be changed for one category,
+  nor the patterns and transparency of faces, and there are no underlays.
+- Lines have sixteen fixed thicknesses, the same at every scale, and five fixed patterns. They are
+  chosen in each view or template, not once for the whole project. On screen, elevations, sections
+  and 3D views show them only round what is cut through, though sheets and PDFs show them all.
+  Plans on screen draw a line as thick however far in or out they are zoomed.
 - Only plans can be cropped or enlarged in callouts, and only to upright rectangles. Sections
   are as wide as their line. A crop is changed by drawing it again, and a callout's outline
   cannot be picked in its plan: open it from the Project Browser. Writing that starts inside a

@@ -11,10 +11,12 @@ use acadrust::entities::hatch::{BoundaryPathFlags, PolylineEdge};
 use acadrust::entities::{
     BoundaryEdge, BoundaryPath, EntityCommon, EntityType, Hatch, LwPolyline, LwVertex, Spline, Text,
 };
-use acadrust::tables::{Layer, LineType};
+use acadrust::tables::{Layer, LineType, LineTypeElement};
 use acadrust::types::{Color as CadColor, LineWeight, Vector2, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfVersion, DxfWriter};
-use paramaxis_core::{Color, ImportedDrawing, ImportedPath, ImportedText, Line2, Point2};
+use paramaxis_core::{
+    Color, ImportedDrawing, ImportedPath, ImportedText, Line2, LinePattern, Point2,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CadFormat {
@@ -46,7 +48,7 @@ pub enum CadShape {
         closed: bool,
         /// Of the pen.
         width: f64,
-        dashed: bool,
+        pattern: LinePattern,
     },
     /// Loops inside others are holes.
     Fill { loops: Vec<Vec<Point2>> },
@@ -61,7 +63,16 @@ pub enum CadShape {
     },
 }
 
-const DASHED: &str = "DASHED";
+/// What a pattern goes by in CAD files.
+fn line_type(pattern: LinePattern) -> &'static str {
+    match pattern {
+        LinePattern::Solid => "Continuous",
+        LinePattern::Dashed => "DASHED",
+        LinePattern::LongDashed => "LONGDASHED",
+        LinePattern::Dotted => "DOTTED",
+        LinePattern::Centre => "CENTRE",
+    }
+}
 
 /// Writes a drawing at `scale` times its size on paper, so that a plan can be
 /// its real size. Pens keep their widths.
@@ -70,10 +81,21 @@ pub fn write_cad(items: &[CadItem], scale: f64, format: CadFormat) -> Result<Vec
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
     // Millimetres.
     doc.header.insertion_units = 4;
-    let mut dashed = LineType::dashed();
-    dashed.name = DASHED.into();
-    if doc.line_types.get(DASHED).is_none() {
-        doc.line_types.add(dashed).map_err(failed)?;
+    for pattern in LinePattern::ALL {
+        let name = line_type(pattern);
+        if pattern != LinePattern::Solid && doc.line_types.get(name).is_none() {
+            let mut kind = LineType::new(name);
+            kind.description = pattern.name().into();
+            for (i, length) in pattern.dashes().iter().enumerate() {
+                let length = f64::from(*length);
+                kind.pattern_length += length;
+                kind.add_element(match i % 2 {
+                    0 => LineTypeElement::dash(length),
+                    _ => LineTypeElement::space(length),
+                });
+            }
+            doc.line_types.add(kind).map_err(failed)?;
+        }
     }
     let names: std::collections::BTreeSet<&str> = items.iter().map(|i| i.layer.as_str()).collect();
     for name in names.into_iter().filter(|n| *n != "0") {
@@ -93,13 +115,12 @@ pub fn write_cad(items: &[CadItem], scale: f64, format: CadFormat) -> Result<Vec
                 points,
                 closed,
                 width,
-                dashed,
+                pattern,
             } => {
                 common.line_weight = LineWeight::from_value(pen(*width));
-                if *dashed {
-                    common.linetype = DASHED.into();
-                    // Three quarters of a unit long, where 3 mm on paper is wanted.
-                    common.linetype_scale = 4.0 * scale;
+                if *pattern != LinePattern::Solid {
+                    common.linetype = line_type(*pattern).into();
+                    common.linetype_scale = scale;
                 }
                 let vertices = points
                     .iter()

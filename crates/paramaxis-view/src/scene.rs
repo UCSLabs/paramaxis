@@ -5,8 +5,8 @@ use std::sync::Arc;
 use glam::{DVec3, Vec3};
 use paramaxis_core::{
     BuildingModel, Category, Coat, Color, ComponentShape, Design, DetailLevel, ElementId, Graphics,
-    Hatch, Layers, Line2, PartShape, PlacedCloud, Point2, Prism, SectionBox, Sight, SlabShape,
-    Texture, WallOpening, WallShape,
+    Hatch, Layers, Line2, LinePattern, PartShape, PlacedCloud, Point2, Prism, SectionBox, Sight,
+    SlabShape, Texture, WallOpening, WallShape,
 };
 
 use crate::Ray;
@@ -102,25 +102,40 @@ pub(crate) fn painted_face(material: u32, paint: Graphics) -> u32 {
     in_color(color) | texture << 24 | faded
 }
 
-/// The same for the ends of a line, which are made of nothing.
-pub(crate) fn painted_line(paint: Option<Graphics>, is_loose: bool) -> u32 {
-    let paint = paint.unwrap_or_default();
+/// The same for an end of a line. That has no normal, so the pen and pattern
+/// are kept there.
+pub(crate) fn painted_end(vertex: Vertex, paint: Option<Graphics>, is_loose: bool) -> Vertex {
+    let Some(paint) = paint else {
+        return vertex;
+    };
     let color = paint.color.map_or(0, in_color);
     let faded = if paint.halftone { FADED } else { 0 };
     let loose = if is_loose { LOOSE } else { 0 };
-    color | faded | loose
+    let pattern = |p| LinePattern::ALL.iter().position(|q| *q == p);
+    let pattern = paint.pattern.and_then(pattern).map_or(0, |i| i + 1);
+    Vertex {
+        material: color | faded | loose,
+        normal: [f32::from(paint.weight.unwrap_or(0)), pattern as f32, 1.0],
+        ..vertex
+    }
 }
 
-/// What [`painted_line`] was given.
-pub(crate) fn paint_of(line: u32) -> Graphics {
+/// What [`painted_end`] was given.
+pub(crate) fn paint_of(end: &Vertex) -> Graphics {
+    let line = end.material;
     let color = Color {
         r: (line >> 16) as u8,
         g: (line >> 8) as u8,
         b: line as u8,
     };
+    let [weight, pattern, _] = end.normal.map(|v| v as usize);
+    let pattern = pattern.checked_sub(1);
     Graphics {
         color: (line & COLORED != 0).then_some(color),
         halftone: line & FADED != 0,
+        weight: Some(weight as u8).filter(|w| *w > 0),
+        cut_weight: None,
+        pattern: pattern.and_then(|i| LinePattern::ALL.get(i).copied()),
     }
 }
 
@@ -450,11 +465,12 @@ impl Chunk {
             };
             element.paint = Some(*paint);
             for i in element.vertices.clone() {
-                let material = &mut chunk.vertices[i].material;
-                *material = match on_line[i] {
-                    true => painted_line(Some(*paint), !element.lines.is_empty()),
-                    false => painted_face(*material, *paint),
-                };
+                let is_loose = !element.lines.is_empty();
+                let vertex = &mut chunk.vertices[i];
+                match on_line[i] {
+                    true => *vertex = painted_end(*vertex, Some(*paint), is_loose),
+                    false => vertex.material = painted_face(vertex.material, *paint),
+                }
             }
         }
         chunk

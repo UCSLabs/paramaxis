@@ -2949,6 +2949,7 @@ impl App {
         };
         match message {
             M::EditFilter(id) => dialog.filter = Some(id),
+            M::EditLines(of) => dialog.lines = Some(of),
             M::Rules(schedule_options::Message::Typed(slot, typed)) => {
                 dialog.texts.insert(slot, typed);
             }
@@ -2962,7 +2963,7 @@ impl App {
             M::Back => {
                 self.apply_rules(None);
                 if let Some(dialog) = &mut self.visibility {
-                    dialog.filter = None;
+                    (dialog.filter, dialog.lines) = (None, None);
                 }
             }
             M::Close => {
@@ -7491,7 +7492,7 @@ mod tests {
                     .to_vec(),
                 closed: false,
                 width: 0.1,
-                dashed: false,
+                pattern: paramaxis_core::LinePattern::Solid,
             },
         };
         let bytes = write_cad(&[line("A", 0.0), line("B", 900.0)], 1.0, CadFormat::Dwg);
@@ -7587,7 +7588,7 @@ mod tests {
                 points: frame.to_vec(),
                 closed: true,
                 width: 0.5,
-                dashed: false,
+                pattern: paramaxis_core::LinePattern::Solid,
             }),
             item(CadShape::Text {
                 at: at(300.0, 10.0),
@@ -10400,7 +10401,7 @@ mod tests {
                 points: corner,
                 closed: false,
                 width: 0.25,
-                dashed: false,
+                pattern: paramaxis_core::LinePattern::Solid,
             }),
             item(CadShape::Text {
                 at: p(extent / 2.0, extent / 2.0),
@@ -10731,6 +10732,7 @@ mod tests {
         let red = Graphics {
             color: Some(paramaxis_core::Color { r: 200, g: 0, b: 0 }),
             halftone: false,
+            ..Graphics::default()
         };
         ui.0.last_view = Some(Panel::View);
         ui.type_keys("vg");
@@ -10792,6 +10794,75 @@ mod tests {
         let ink = iced::Color::from_rgb8(200, 0, 0);
         let drawing = crate::drawing::of(&ui.0.doc, &ui.0.model, &ui.0.scene, &sheet, &viewport);
         assert!(format!("{drawing:?}").contains(&format!("{ink:?}")));
+    }
+
+    #[test]
+    fn pens_and_patterns_are_chosen_for_lines() {
+        use crate::drawing::Item;
+        use paramaxis_core::LinePattern;
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let plan = ui.0.active_plan().unwrap();
+        let lines = |ui: &Ui, width: f64, pattern: LinePattern| {
+            let plan = crate::plan::Plan::new(&ui.0.doc, &ui.0.model, plan).unwrap();
+            let items = plan.drawing().items;
+            let like = |i: &&Item| matches!(i, Item::Line { width: w, pattern: p, .. } if (*w, *p) == (width, pattern));
+            items.iter().filter(like).count()
+        };
+        assert_eq!(lines(&ui, 4.0, LinePattern::Centre), 0);
+        ui.0.last_view = Some(Panel::Plan(plan));
+        ui.type_keys("vg");
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Visibility(m)));
+        let walls = visibility::Lines::Of(Category::Walls);
+        send(&mut ui, visibility::Message::EditLines(walls));
+        ui.centre_of("Lines of Walls");
+        let heavy = Graphics {
+            weight: Some(8),
+            cut_weight: Some(10),
+            pattern: Some(LinePattern::Centre),
+            ..Graphics::default()
+        };
+        send(&mut ui, visibility::Message::Draw(Category::Walls, heavy));
+        ui.centre_of("Lines of Walls");
+        assert!(
+            lines(&ui, 4.0, LinePattern::Centre) >= 2,
+            "{}",
+            ui.0.status()
+        );
+        ui.choose("Back");
+        ui.centre_of("Lines… •");
+        send(&mut ui, visibility::Message::EditLines(walls));
+        ui.choose("As usual");
+        assert_eq!(lines(&ui, 4.0, LinePattern::Centre), 0);
+        ui.choose("Back");
+        send(&mut ui, visibility::Message::Close);
+
+        // Elevations have the other pen on paper.
+        let south = paramaxis_core::Facing::South;
+        let upright = paramaxis_core::Upright {
+            graphics: [(Category::Walls, heavy)].into(),
+            ..ui.0.doc.upright(Some(paramaxis_core::Side::Facing(south)))
+        };
+        ui.0.change("Pens", |t| t.set_upright(upright));
+        let viewport = paramaxis_core::Viewport {
+            view: paramaxis_core::Placed::Elevation(south),
+            at: paramaxis_core::Point2::new(0.0, 0.0),
+            scale: 100,
+        };
+        let sheet = paramaxis_core::Sheet::default();
+        let drawing = crate::drawing::of(&ui.0.doc, &ui.0.model, &ui.0.scene, &sheet, &viewport);
+        let like = |i: &&Item| {
+            matches!(
+                i,
+                Item::Line {
+                    width: 1.0,
+                    pattern: LinePattern::Centre,
+                    ..
+                }
+            )
+        };
+        assert!(drawing.items.iter().filter(like).count() >= 4);
     }
 
     #[test]

@@ -226,7 +226,7 @@ impl Scene {
             let (ends, _) = chunk.lines.as_chunks::<2>();
             let ends = ends.iter().filter(|e| shown(e[0]));
             lines.extend(ends.filter_map(|e| {
-                let paint = paint_of(chunk.vertices[e[0] as usize].material);
+                let paint = paint_of(&chunk.vertices[e[0] as usize]);
                 let line = e.map(|i| points[i as usize]);
                 let line = clip(line, |p| p.z, 0.0, from.depth)?;
                 let line = match from.crop {
