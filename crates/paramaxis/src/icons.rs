@@ -138,6 +138,10 @@ icons! {
     GROUP = "h M2 2h20v20H2z|f M5 5h8v7H5zM11 13h8v6h-8z";
     UNGROUP = "f M3 3h8v8H3zM13 13h8v8h-8z|a M14 10l4-4M18 10V6h-4";
     EDIT = "f M4 20l1-5L16 4l4 4L9 19z|a M13 7l4 4";
+    PARTS = "f M3 4h4v16H3z|s M10 4h4v16h-4z|f M17 4h4v16h-4z";
+    DIVIDE = "h M3 5h18v14H3z|i M12 2v20";
+    MERGE = "f M3 5h18v14H3z|i M8 12h8M12 8v8";
+    EXCLUDE = "h M3 5h18v14H3z|i M6 8l12 8M18 8l-12 8";
     ASSEMBLY = "f M12 2l9 5v10l-9 5-9-5V7z|i M3 7l9 5 9-5M12 12v10";
     DISASSEMBLE = "f M8 2l6 3.500v6L8 15l-6-3.500v-6z|a M15 15l6 6M21 16v5h-5";
     ASSISTANT = "s M10 4l2 6 6 2-6 2-2 6-2-6-6-2 6-2z|a M19 2v5M16.500 4.500h5";
@@ -203,6 +207,7 @@ pub fn of(category: Category) -> &'static str {
         C::Rooms | C::Areas => ROOM,
         C::Topography => GROUND,
         C::Mass => MASS,
+        C::Parts => PARTS,
         C::PropertyLines => PROPERTY,
         C::PathsOfTravel => TRAVEL,
         C::Site | C::Planting | C::Parking => TREE,

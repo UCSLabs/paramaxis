@@ -133,7 +133,9 @@ pub fn walls_on(
         PlanWall {
             id: *id,
             // A wall below the cut is seen from above, so as a whole.
-            outlines: if is_cut {
+            outlines: if s.is_divided() {
+                vec![]
+            } else if is_cut {
                 s.outlines_at(cut.max(s.geometry.base_elevation))
             } else {
                 vec![s.outline()]
@@ -141,12 +143,14 @@ pub fn walls_on(
             openings: s
                 .openings()
                 .iter()
+                // They are shown once, with the whole wall.
+                .filter(|_| !s.is_part())
                 .map(|o| PlanOpening::new(s, o, cut))
                 .collect(),
             faces: [s.exterior_face(), s.interior_face()],
             location_line: s.geometry.location_line,
             is_cut,
-            is_curtain: s.curtain.is_some(),
+            is_curtain: s.curtain.is_some() || s.is_divided(),
         }
     });
     Ok(walls.collect())

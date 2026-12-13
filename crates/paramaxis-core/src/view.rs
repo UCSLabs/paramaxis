@@ -157,14 +157,16 @@ impl Look<'_> {
             return None;
         }
         let collected = |only: &BTreeSet<ElementId>| {
-            only.contains(&id) || self.doc.host_of(id).is_ok_and(|h| only.contains(&h))
+            let host = self.doc.host_of(id).or_else(|_| self.doc.host_of_part(id));
+            only.contains(&id) || host.is_ok_and(|h| only.contains(&h))
         };
         if category.kind() == CategoryKind::Model && !self.only.is_none_or(collected) {
             return None;
         }
         let mut graphics = self.settings.graphics.get(&category).copied();
         if let Some(era) = &self.era
-            && let Some(status) = era.status(self.doc, id)
+            // Parts are as old as what they are part of.
+            && let Some(status) = era.status(self.doc, self.doc.host_of_part(id).unwrap_or(id))
         {
             let phased = self.settings.phase_filter.graphics(status)?;
             graphics = Some(graphics.unwrap_or_default().under(phased));

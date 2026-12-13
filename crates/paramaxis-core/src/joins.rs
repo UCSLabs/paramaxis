@@ -94,6 +94,16 @@ fn outline(near: &[Point2], far: &[Point2]) -> Vec<Point2> {
     first.iter().chain(round).chain(back).copied().collect()
 }
 
+/// How a wall is shown while some are taken apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Role {
+    #[default]
+    Whole,
+    /// Its parts are shown in its place.
+    Divided,
+    Part,
+}
+
 /// A wall's body after joining its neighbours.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WallShape {
@@ -112,6 +122,9 @@ pub struct WallShape {
     pub slant: f64,
     /// The same for the corners at each end, which follow what they meet.
     pub(crate) leans: [(f64, f64); 2],
+    /// Where it starts and ends along its location line, if it is only a part.
+    limits: Option<[f64; 2]>,
+    pub(crate) role: Role,
 }
 
 impl WallShape {
@@ -128,6 +141,8 @@ impl WallShape {
             curtain: None,
             slant: 0.0,
             leans: [(0.0, 0.0); 2],
+            limits: None,
+            role: Role::Whole,
             geometry,
         }
     }
@@ -216,15 +231,16 @@ impl WallShape {
         let base = self.geometry.base_elevation;
         let openings = self.openings.iter().flat_map(|o| [o.from, o.to]);
         let slopes = self.tops.iter().flat_map(|t| t.along);
+        let [first, last] = self.limits.unwrap_or([0.0, self.geometry.length()]);
         let mut cuts: Vec<f64> = openings.chain(slopes).chain(self.facets()).collect();
-        cuts.retain(|c| *c > TOLERANCE && *c < self.geometry.length() - TOLERANCE);
+        cuts.retain(|c| *c > first + TOLERANCE && *c < last - TOLERANCE);
         cuts.sort_by(f64::total_cmp);
         cuts.dedup_by(|a, b| *a - *b < 1e-6);
 
         let mut pieces = vec![];
         for i in 0..=cuts.len() {
-            let start = if i == 0 { 0.0 } else { cuts[i - 1] };
-            let end = cuts.get(i).copied().unwrap_or(self.geometry.length());
+            let start = if i == 0 { first } else { cuts[i - 1] };
+            let end = cuts.get(i).copied().unwrap_or(last);
             let middle = (start + end) / 2.0;
             let tops = self.top_between(start, end);
             let top = tops[0].max(tops[1]);
@@ -416,13 +432,7 @@ impl WallShape {
     /// Where a line so far across the wall meets one of its ends, which may
     /// have a corner in it.
     fn share_across(&self, end: &[Point2], share: f64) -> Point2 {
-        let g = &self.geometry;
-        let (first, last) = (end[0], end[end.len() - 1]);
-        let across = match g.location_line.is_arc() {
-            true => sub(last, first),
-            false => sub(g.interior_face.start, g.exterior_face.start),
-        };
-        let depth = |p: Point2| dot(sub(p, first), across) / dot(across, across).max(1e-9);
+        let depth = |p: Point2| self.depth_across(end, p);
         for pair in end.windows(2) {
             let [a, b] = [depth(pair[0]), depth(pair[1])];
             if a <= share && share <= b && b > a {
@@ -431,7 +441,64 @@ impl WallShape {
                 return Point2::new(pair[0].x + by.0 * t, pair[0].y + by.1 * t);
             }
         }
-        last
+        end[end.len() - 1]
+    }
+
+    /// How far across the wall a point on one of its ends is.
+    fn depth_across(&self, end: &[Point2], p: Point2) -> f64 {
+        let g = &self.geometry;
+        let (first, last) = (end[0], end[end.len() - 1]);
+        let across = match g.location_line.is_arc() {
+            true => sub(last, first),
+            false => sub(g.interior_face.start, g.exterior_face.start),
+        };
+        dot(sub(p, first), across) / dot(across, across).max(1e-9)
+    }
+
+    /// Only what is between two shares of the way across it, and two distances
+    /// along its location line. Openings are only holes in it.
+    pub(crate) fn sliced(&self, [from, to]: [f64; 2], span: [f64; 2]) -> Self {
+        let mut part = self.clone();
+        for (i, at) in span.into_iter().enumerate() {
+            let whole = [0.0, self.geometry.length()][i];
+            if (at - whole).abs() > TOLERANCE {
+                part.ends[i] = self.across(at).to_vec();
+                part.joined[i] = false;
+                part.limits = Some(span);
+            }
+        }
+        for i in 0..2 {
+            let end = &part.ends[i];
+            let mut cut = vec![part.share_across(end, from)];
+            let corners = end[1..end.len() - 1].iter().copied();
+            cut.extend(corners.filter(|p| {
+                let depth = part.depth_across(end, *p);
+                depth > from + 1e-6 && depth < to - 1e-6
+            }));
+            cut.push(part.share_across(end, to));
+            part.ends[i] = cut;
+        }
+        let g = self.geometry;
+        let face = |share: f64| {
+            let between = |a: Point2, b: Point2| {
+                Point2::new(a.x + (b.x - a.x) * share, a.y + (b.y - a.y) * share)
+            };
+            Line2 {
+                start: between(g.exterior_face.start, g.interior_face.start),
+                end: between(g.exterior_face.end, g.interior_face.end),
+                ..g.exterior_face
+            }
+        };
+        part.geometry.exterior_face = face(from);
+        part.geometry.interior_face = face(to);
+        part.geometry.centerline = face((from + to) / 2.0);
+        part.geometry.width = g.width * (to - from);
+        for opening in &mut part.openings {
+            opening.design = None;
+            opening.has_parts = false;
+        }
+        part.role = Role::Part;
+        part
     }
 
     /// The same for a wall that leans, a piece at a time.
@@ -1492,6 +1559,21 @@ impl BuildingModel {
                 }
             }
         }
+    }
+
+    pub(crate) fn set_divided(&mut self, host: ElementId) {
+        self.slabs.remove(&host);
+        if let Some(wall) = self.shapes.get_mut(&host) {
+            wall.role = Role::Divided;
+        }
+    }
+
+    pub(crate) fn add_wall_part(&mut self, id: ElementId, wall: WallShape) {
+        self.shapes.insert(id, wall);
+    }
+
+    pub(crate) fn add_slab_part(&mut self, id: ElementId, slab: SlabShape) {
+        self.slabs.insert(id, slab);
     }
 
     /// How much of some ground was dug out, in cubic millimetres.

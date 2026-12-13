@@ -103,6 +103,7 @@ categories! {
     AreaBoundaries, "Area Boundaries", Model, true, false, [];
     Topography, "Topography", Model, true, true, [];
     Mass, "Mass", Model, true, true, [];
+    Parts, "Parts", Model, true, true, [];
     PropertyLines, "Property Lines", Model, true, false, [];
     PathsOfTravel, "Paths of Travel", Annotation, true, false, [];
     Site, "Site", Model, false, false, [];

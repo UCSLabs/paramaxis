@@ -182,7 +182,7 @@ const LAYERS_FROM: u32 = 50;
 pub struct Plan {
     pub walls: Vec<PlanWall>,
     /// Where the layers of walls meet, at scales large enough to show it.
-    layers: Vec<(ElementId, Line2)>,
+    pub layers: Vec<(ElementId, Line2)>,
     pub slabs: Vec<PlanSlab>,
     pub lines: Vec<PlanLine>,
     drawings: Vec<PlacedDrawing>,
@@ -306,6 +306,11 @@ impl Plan {
     }
 
     fn gather(&mut self, doc: &Document, model: &BuildingModel) {
+        let settings = doc.view_settings(self.id);
+        let parts = settings.is_ok_and(|s| !s.hidden.contains(&Category::Parts));
+        // Shown in place of what they are part of.
+        let divided = (parts && doc.has_parts()).then(|| model.hiding(doc, &BTreeSet::new()).0);
+        let model = divided.as_ref().unwrap_or(model);
         let level = self.level();
         let cut = doc.view_settings(self.id).ok().and_then(|s| s.cut_height);
         self.scale = doc.view_scale(self.id).unwrap_or(100);
@@ -371,6 +376,18 @@ impl Plan {
             let cut = cut.unwrap_or(CUT_HEIGHT);
             self.layers = layers_on(doc, model.walls(), &self.walls, level, cut);
         }
+        // Parts that touch would otherwise look like one.
+        let parts = self.walls.iter().filter(|w| w.is_cut);
+        let parts = parts.filter(|w| model.walls().get(&w.id).is_some_and(|s| s.is_part()));
+        let edges = parts.flat_map(|w| {
+            let outlines = w.outlines.iter();
+            outlines.flat_map(|o| {
+                let next = o.iter().cycle().skip(1);
+                let edges = o.iter().zip(next).map(|(a, b)| Line2::new(*a, *b));
+                edges.map(|e| (w.id, e))
+            })
+        });
+        self.layers.extend(edges);
         self.slabs = slabs_on(doc, model, level, cut.unwrap_or(CUT_HEIGHT)).unwrap_or_default();
         let placed = components_on(doc, model, level, cut.unwrap_or(CUT_HEIGHT));
         self.slabs.extend(placed.unwrap_or_default());
@@ -1748,7 +1765,7 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
     if let Some(line) = tool.preview() {
         let category = match tool.kind {
             LineKind::Grid => Category::Grids,
-            LineKind::Plane => Category::ReferencePlanes,
+            LineKind::Plane | LineKind::Divider => Category::ReferencePlanes,
             LineKind::Separator => Category::RoomSeparation,
             LineKind::Section => Category::Sections,
         };

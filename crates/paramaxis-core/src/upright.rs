@@ -61,8 +61,9 @@ impl Transaction<'_> {
 }
 
 impl BuildingModel {
-    /// A copy without some categories, and what was left out of it. Doors and
-    /// windows leave their holes behind.
+    /// A copy to show without some categories, and what differs in it. Doors and
+    /// windows leave their holes behind. Parts are shown in place of what they
+    /// are part of, unless they are hidden.
     pub fn hiding(
         &self,
         doc: &Document,
@@ -70,6 +71,9 @@ impl BuildingModel {
     ) -> (Self, BTreeSet<ElementId>) {
         let mut model = self.clone();
         let mut gone = BTreeSet::new();
+        if !hidden.contains(&Category::Parts) {
+            model.divide(doc, &mut gone);
+        }
         let hides = |id: &ElementId| doc.category(*id).is_ok_and(|c| hidden.contains(&c));
         model.leave_out(&hides, &mut gone);
         (model, gone)

@@ -231,6 +231,9 @@ built_ins! {
     StructuralMaterial, "Structural Material", Choice, Construction, Type;
     PhaseCreated, "Phase Created", Element, Phasing, Instance;
     PhaseDemolished, "Phase Demolished", Element, Phasing, Instance;
+    PartMaterial, "Material", Text, Construction, Instance;
+    PartThickness, "Part Thickness", Length, Dimensions, Instance;
+    PartOf, "Part Of", Text, IdentityData, Instance;
     Thickness, "Thickness", Length, Construction, Type;
     Width, "Width", Length, Construction, Type;
     Height, "Height", Length, Construction, Type;

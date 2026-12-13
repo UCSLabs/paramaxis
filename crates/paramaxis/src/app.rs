@@ -282,6 +282,12 @@ pub enum Command {
     /// Makes the selection an assembly, with views of its own.
     Assemble,
     Disassemble,
+    CreateParts,
+    MergeParts,
+    /// Leaves the selected parts out.
+    ExcludeParts,
+    /// Puts back all that were left out of what the selected ones are part of.
+    RestoreParts,
 }
 
 /// Structure made from what is selected.
@@ -320,6 +326,7 @@ impl Command {
             Self::Line(LineKind::Grid) => "Grid".into(),
             Self::Line(LineKind::Section) => "Section".into(),
             Self::Line(LineKind::Plane) => "Reference plane".into(),
+            Self::Line(LineKind::Divider) => "Divide parts".into(),
             Self::Line(LineKind::Separator) => "Room line".into(),
             Self::Level => "Level".into(),
             Self::Dimension => "Dimension".into(),
@@ -1959,8 +1966,12 @@ impl App {
             }
             Command::Line(kind) => {
                 self.run(Command::Select);
+                let mut tool = LineTool::new(kind);
+                if kind == LineKind::Divider {
+                    tool.parts = self.view.selected.as_ref().clone();
+                }
                 self.select(None);
-                self.tool = Some(Tool::Line(LineTool::new(kind)));
+                self.tool = Some(Tool::Line(tool));
                 self.expect_plan();
             }
             Command::Level => {
@@ -2332,6 +2343,10 @@ impl App {
             | Command::EditGroup
             | Command::Ungroup
             | Command::Assemble
+            | Command::CreateParts
+            | Command::MergeParts
+            | Command::ExcludeParts
+            | Command::RestoreParts
             | Command::Disassemble => self.organise(command),
             Command::Reveal => {
                 if let Some(view) = self.active_plan()
@@ -3966,6 +3981,38 @@ impl App {
                     self.sync_views();
                 }
             }
+            Command::CreateParts => {
+                let mut made = vec![];
+                self.change("Create Parts", |t| {
+                    made = t.create_parts(&alone)?;
+                    Ok(())
+                });
+                if !made.is_empty() {
+                    self.set_selection(made.into_iter().collect());
+                }
+            }
+            Command::MergeParts => {
+                let mut left = None;
+                self.change("Merge Parts", |t| {
+                    left = Some(t.merge_parts(&alone)?);
+                    Ok(())
+                });
+                if left.is_some() {
+                    self.select(left);
+                }
+            }
+            Command::ExcludeParts => {
+                self.change("Exclude Parts", |t| t.exclude_parts(&alone, true));
+            }
+            Command::RestoreParts => {
+                let hosts = alone
+                    .iter()
+                    .map(|id| self.doc.host_of_part(*id).unwrap_or(*id));
+                let hosts: BTreeSet<_> = hosts.collect();
+                let parts = hosts.iter().flat_map(|h| self.doc.parts_of(*h));
+                let parts = parts.filter(|id| self.doc.is_excluded(*id)).collect();
+                self.change("Restore Parts", |t| t.exclude_parts(&parts, false));
+            }
             Command::Disassemble => {
                 let found = selected.iter().filter_map(|id| self.doc.assembly_of(*id));
                 let found: BTreeSet<_> = found.collect();
@@ -4000,7 +4047,7 @@ impl App {
     /// Works out again what every view that leaves something out shows.
     fn refresh_partial(&mut self) {
         let hidden = self.doc.hidden_on(None);
-        self.view.scene = match hidden.is_empty() {
+        self.view.scene = match hidden.is_empty() && !self.doc.has_parts() {
             true => self.scene.clone(),
             false => {
                 let (model, gone) = self.model.hiding(&self.doc, &hidden);
@@ -4015,7 +4062,7 @@ impl App {
 
     fn hide_on(&mut self, source: Source) {
         let hidden = self.doc.hidden_on(Some(source.side()));
-        if !hidden.is_empty() {
+        if !hidden.is_empty() || self.doc.has_parts() {
             let (model, gone) = self.model.hiding(&self.doc, &hidden);
             let scene = Arc::new(self.scene.updated(&model, &gone));
             self.partial.insert(source, (model, scene));
@@ -4640,6 +4687,17 @@ impl App {
             any && kinds.all(|c| c.is_ok_and(test))
         };
         let about = |message| Some(Message::Properties(message));
+        let press = |art, label, command| B::new(art, label, Some(Message::Run(command)));
+        if all(&|c| c == Category::Walls || c.is_slab()) {
+            own.push(press(i::PARTS, "Create parts", Command::CreateParts));
+        }
+        if all(&|c| c == Category::Parts) {
+            let divide = Command::Line(LineKind::Divider);
+            own.push(press(i::DIVIDE, "Divide parts", divide));
+            own.push(press(i::MERGE, "Merge parts", Command::MergeParts));
+            own.push(press(i::EXCLUDE, "Exclude parts", Command::ExcludeParts));
+            own.push(press(i::PARTS, "Restore parts", Command::RestoreParts));
+        }
         if all(&|c| c == Category::Walls) {
             let attach = |on| about(properties::Message::AttachTop(on));
             own.push(B::new(i::ATTACH, "Attach top", attach(true)));
@@ -4698,6 +4756,7 @@ impl App {
                 LineKind::Grid => "Place Grid".into(),
                 LineKind::Section => "Place Section".into(),
                 LineKind::Plane => "Place Reference Plane".into(),
+                LineKind::Divider => "Divide Parts".into(),
                 LineKind::Separator => "Place Boundary".into(),
             },
             Tool::Level(_) => "Place Level".into(),
@@ -7938,6 +7997,72 @@ mod tests {
         assert!(ui.0.plans[&view].shows(id));
         let printed = format!("{:?}", ui.0.plans[&view].drawing());
         assert!(!printed.contains("Plane 1"), "{line:?}");
+    }
+
+    /// Gives the usual wall three layers.
+    fn layer_walls(ui: &mut Ui) {
+        use paramaxis_core::{Layer, LayerFunction as F, WallStructure};
+        let kind = ui.0.doc.default_wall_type();
+        ui.0.change("Layers", |t| {
+            let [a, b, c] = [
+                (F::Finish, 100.0),
+                (F::ThermalAir, 60.0),
+                (F::Structure, 140.0),
+            ]
+            .map(|(function, thickness)| Layer::new(function, thickness));
+            t.set_structure(kind, WallStructure::new(vec![a, b], vec![c], vec![])?)
+        });
+    }
+
+    #[test]
+    fn walls_are_taken_apart_and_divided() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        layer_walls(&mut ui);
+        let view = ui.0.doc.views()[0].0;
+        let wall = Point::new((a.x + b.x) / 2.0, a.y);
+        ui.click(wall);
+        let host = *ui.0.view.selected.first().expect("a wall is there");
+        let whole = ui.0.view.scene.len();
+        ui.choose("Create parts");
+        let parts = ui.0.doc.parts_of(host);
+        assert_eq!((parts.len(), ui.selected()), (3, 3), "{}", ui.0.status());
+        assert!(ui.0.plans[&view].shows(parts[0]));
+        let edges = ui.0.plans[&view].layers.iter();
+        assert!(edges.filter(|(id, _)| *id == parts[1]).count() >= 4);
+        // The host is only there for its openings.
+        assert_eq!(ui.0.view.scene.len(), whole + 2);
+
+        // Divided by a line drawn across it.
+        ui.choose("Divide parts");
+        ui.click(Point::new(wall.x, wall.y - 60.0));
+        ui.click(Point::new(wall.x, wall.y + 60.0));
+        assert_eq!(ui.0.doc.parts_of(host).len(), 6, "{}", ui.0.status());
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+
+        // Clicking picks a part, and one can be left out and put back.
+        ui.click(Point::new(wall.x - 20.0, wall.y));
+        let picked = *ui.0.view.selected.first().expect("a part is there");
+        assert_eq!(ui.0.doc.category(picked), Ok(Category::Parts));
+        ui.choose("Exclude parts");
+        assert!(ui.0.doc.is_excluded(picked));
+        assert!(!ui.0.plans[&view].shows(picked));
+        ui.0.run(Command::RestoreParts);
+        assert!(!ui.0.doc.is_excluded(picked) && ui.0.plans[&view].shows(picked));
+
+        // Hiding parts shows the whole again.
+        let hidden = BTreeSet::from([Category::Parts]);
+        ui.0.change("Hide", |t| t.set_hidden_on(None, hidden));
+        assert_eq!(ui.0.view.scene.len(), whole);
+        ui.0.change("Show", |t| t.set_hidden_on(None, BTreeSet::new()));
+        // So does deleting any of them.
+        ui.0.select(Some(picked));
+        ui.0.run(Command::Delete);
+        assert!(!ui.0.doc.has_parts());
+        assert_eq!(ui.0.view.scene.len(), whole);
+        assert!(ui.0.plans[&view].shows(host));
     }
 
     #[test]

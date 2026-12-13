@@ -260,6 +260,7 @@ impl Transaction<'_> {
                 *line = transform.apply_line(*line);
                 check_points(&ends(*line))?;
             }
+            Shape::Part(_) => return Err(wrong_kind(id, "element that can move by itself")),
             Shape::Dimension(Dimension { at, .. })
             | Shape::Tag(Tag { at, .. })
             | Shape::Note(Note { at, .. }) => {
@@ -309,6 +310,7 @@ impl Transaction<'_> {
         for (id, record) in records {
             self.write(id, Some(record));
         }
+        self.carry_parts(ids, transform)?;
         self.carry_groups(ids, transform);
         Ok(())
     }

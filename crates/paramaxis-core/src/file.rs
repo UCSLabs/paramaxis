@@ -34,9 +34,9 @@ use crate::{
 /// upright views hide, 33 slanted walls and tapering masses, 34 winders on stairs, 35 extruded roofs, 36 linked
 /// drawings and hidden layers of them, 37 cropped views and callouts,
 /// 38 title blocks of one's own, 39 blends, turned parts, strips and voids, 40
-/// detail items and insulation, 41 the settings of an energy model, 42 point clouds, and
-/// 43 reference planes. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 43;
+/// detail items and insulation, 41 the settings of an energy model, 42 point clouds, 43
+/// reference planes, and 44 parts. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 44;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -207,6 +207,7 @@ impl Document {
             Category::Topography,
             Category::PropertyLines,
             Category::PathsOfTravel,
+            Category::Parts,
             Category::Mass,
             Category::Links,
             Category::PointClouds,
@@ -339,6 +340,13 @@ impl Document {
                             unique("grid".into(), name)?;
                             check_straight(*line)?;
                             self.category(i.type_id)? == Category::Grids
+                        }
+                        Shape::Part(part) => {
+                            part.check()?;
+                            if self.wall(part.host).is_err() {
+                                self.slab(part.host)?;
+                            }
+                            self.category(i.type_id)? == Category::Parts
                         }
                         Shape::Plane(RefPlane { name, line }) => {
                             unique("reference plane".into(), name)?;

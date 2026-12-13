@@ -709,6 +709,16 @@ impl Document {
         let types: HashSet<_> = self.types_in(schedule.category).into_iter().collect();
         let instances = self.instances().filter(|(_, i)| types.contains(&i.type_id));
         let instances = instances.filter(|(id, i)| model.includes_instance(self, *id, i));
+        // Only the parts that are there, of what is there.
+        let parts = (schedule.category == Category::Parts).then(|| model.parts(self));
+        let parts = parts.map(|all| -> HashSet<ElementId> {
+            let shown = all
+                .into_values()
+                .flatten()
+                .filter(|(_, shape)| shape.is_some());
+            shown.map(|(id, _)| id).collect()
+        });
+        let instances = instances.filter(|(id, _)| parts.as_ref().is_none_or(|p| p.contains(id)));
         let calculations = self.calculations(schedule);
         let passes = |id: &ElementId| {
             schedule.filters.iter().all(|f| {

@@ -82,6 +82,19 @@ impl Document {
         let line = match &self.instance(element).ok()?.shape {
             Shape::Grid(grid) => grid.line,
             Shape::Plane(plane) => plane.line,
+            Shape::Part(of) => {
+                let host = self.wall_shape(of.host).ok();
+                let crate::PartShape::Wall(shape) =
+                    self.part_shape(element, of, host.as_ref(), None)?
+                else {
+                    return None;
+                };
+                match part {
+                    Part::Exterior => shape.exterior_face(),
+                    Part::Interior => shape.interior_face(),
+                    _ => shape.geometry.centerline,
+                }
+            }
             Shape::Wall(_) => {
                 let g = self.wall_geometry(element).ok()?;
                 match part {

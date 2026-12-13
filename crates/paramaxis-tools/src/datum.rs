@@ -1,5 +1,7 @@
 //! Tools for the things buildings are set out from: grids, sections and levels.
 
+use std::collections::BTreeSet;
+
 use paramaxis_core::{Document, ElementId, Error, Line2, Point2, Result};
 
 use crate::geometry::{point, vec};
@@ -13,6 +15,8 @@ pub enum LineKind {
     Section,
     /// An upright plane to draw and measure from.
     Plane,
+    /// Where to divide parts.
+    Divider,
     /// Bounds rooms where there is no wall.
     Separator,
 }
@@ -32,6 +36,8 @@ pub struct LineTool {
     level: Option<ElementId>,
     /// Of the plan, if it is an area plan. Separators then bound its areas.
     pub scheme: Option<ElementId>,
+    /// What a dividing line divides.
+    pub parts: BTreeSet<ElementId>,
 }
 
 impl LineTool {
@@ -44,6 +50,7 @@ impl LineTool {
             typed: String::new(),
             level: None,
             scheme: None,
+            parts: BTreeSet::new(),
         }
     }
 
@@ -54,6 +61,10 @@ impl LineTool {
             (LineKind::Plane, None) => "Click where the reference plane starts.",
             (LineKind::Plane, Some(_)) => {
                 "Click another point on it, or type a length. It carries on past both."
+            }
+            (LineKind::Divider, None) => "Click where the dividing line starts.",
+            (LineKind::Divider, Some(_)) => {
+                "Click another point on it. It carries on past both, through the selected parts."
             }
             (LineKind::Separator, None) => "Click the start of the line between rooms.",
             (LineKind::Separator, Some(_)) => "Click the end of the line, or type a length.",
@@ -139,6 +150,16 @@ impl LineTool {
             LineKind::Plane => {
                 doc.transact("Reference Plane", |t| t.create_reference_plane(None, line))
             }
+            LineKind::Divider => {
+                // Some may have gone since, by undoing.
+                self.parts.retain(|id| doc.category(*id).is_ok());
+                let made = doc.transact("Divide Parts", |t| t.divide_parts(&self.parts, line));
+                // Another line divides all of them again.
+                made.map(|made| {
+                    self.parts.extend(&made);
+                    made[0]
+                })
+            }
             LineKind::Section => doc.transact("Section", |t| t.create_section(line, SECTION_DEPTH)),
         }?;
         self.escape();
@@ -176,7 +197,10 @@ impl LineTool {
     /// Forgets the first point. Returns false if there was none.
     pub fn escape(&mut self) -> bool {
         let was_drawing = self.from.is_some();
-        *self = Self::new(self.kind);
+        *self = Self {
+            parts: std::mem::take(&mut self.parts),
+            ..Self::new(self.kind)
+        };
         was_drawing
     }
 }

@@ -32,6 +32,7 @@ mod loads;
 mod model;
 mod option;
 mod parameter;
+mod part;
 mod phase;
 mod regions;
 mod roof;
@@ -90,6 +91,7 @@ pub use parameter::{
     BuiltIn, DataType, NewParameter, Parameter, ParameterGroup, ParameterId, ParameterScope,
     ParameterSource, SharedGuid, Value,
 };
+pub use part::PartShape;
 pub use phase::{Moment, Phase, PhaseFilter, PhaseStatus};
 pub use regions::Enclosure;
 pub use roof::RoofFace;

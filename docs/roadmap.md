@@ -73,6 +73,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 62. An energy model, what it needs in a year, and gbXML (9.8)
 63. Scans linked from E57, LAS, LAZ, PLY and text files (2.9, 4.5)
 64. Reference planes to draw, snap, measure and start roofs from (9.1)
+65. Parts: layered elements taken apart, divided, merged and left out (9.14)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -206,7 +207,14 @@ Cloud features are excluded, as in the spec (21).
   so tags and dimensions on those are lost. A group exists only while it has a copy, and
   cannot be saved to a file. Arrays do not make groups, as there are no arrays.
 - Assemblies get one plan and one sheet, with no 3D, section or parts-list views, and
-  alike ones are not recognised as the same type. Parts are not built.
+  alike ones are not recognised as the same type.
+- Parts are the layers of walls, floors, ceilings and roofs, divided by straight lines drawn in
+  plan. There is no dividing by height, by levels or grids, with gaps, or into a pattern of
+  panels, and no shape handles. Curtain walls, walls that lean, beams and columns cannot be
+  made into parts. Views show either parts or the whole, not both, by whether the Parts
+  category is hidden. Changing the number of layers in a type puts its elements back to whole
+  until parts are created again. Doors cannot be placed in a wall shown as parts. IFC and
+  other exports have the whole elements. In 3D all layers of a wall are one colour.
 - Strength checks are to the Eurocodes with UK factors, for early sizing. They have been
   worked separately for a few cases, but not held against published tables or other software.
   Every member is taken to buckle over its whole length and to be bent as if evenly. That is

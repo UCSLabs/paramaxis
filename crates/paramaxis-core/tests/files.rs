@@ -439,6 +439,12 @@ fn everything() -> (Project, ElementId) {
             })?;
             t.create_separator(l1, line(0.0, 0.0, 500.0, 0.0))?;
             t.create_grid(Some("A"), line(0.0, 0.0, 0.0, 9000.0))?;
+            let parted = line(40_000.0, 0.0, 44_000.0, 0.0);
+            let kind = t.default_wall_type();
+            let parted = WallPlacement::new(kind, l1, parted, WallExtent::Up(3000.0));
+            let parted = t.create_wall(&parted)?;
+            let parts = std::collections::BTreeSet::from_iter(t.create_parts(&[parted].into())?);
+            t.divide_parts(&parts, line(42_000.0, -900.0, 42_000.0, 900.0))?;
             t.create_section(line(0.0, 500.0, 9000.0, 500.0), 5000.0)?;
             t.create_reference_plane(None, line(0.0, 700.0, 900.0, 700.0))?;
 
@@ -864,12 +870,19 @@ fn files_saved_by_format_42_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_43_still_open() {
+    let doc = Document::from_file(include_str!("data/format-43.paramaxis")).unwrap();
+    assert!(!doc.has_parts());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_43_still_open() {
-    assert_eq!(FORMAT_VERSION, 43);
-    let text = include_str!("data/format-43.paramaxis");
+fn files_saved_by_format_44_still_open() {
+    assert_eq!(FORMAT_VERSION, 44);
+    let text = include_str!("data/format-44.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

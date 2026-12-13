@@ -208,6 +208,7 @@ impl Document {
             (Category::PointClouds, "Point Cloud"),
             (Category::PropertyLines, "Property Line"),
             (Category::PathsOfTravel, "Path of Travel"),
+            (Category::Parts, "Part"),
         ] {
             if self.system_family(category).is_none() {
                 let family = self.seed(Record::Family(Family {
@@ -1204,6 +1205,7 @@ impl Document {
             | Shape::Tag(_)
             | Shape::Drafting(_)
             | Shape::Plane(_)
+            | Shape::Part(_)
             | Shape::Note(_) => Err(wrong_kind(instance, "element with a height")),
         }
     }
@@ -1497,6 +1499,15 @@ impl Document {
             Category::Grids | Category::ReferencePlanes => &[Name],
             Category::Sections => &[Name, FarClip],
             Category::RoomSeparation | Category::AreaBoundaries => &[],
+            Category::Parts => &[
+                PartMaterial,
+                PartThickness,
+                Area,
+                Volume,
+                PartOf,
+                Mark,
+                Comments,
+            ],
             Category::Dimensions
             | Category::SpotElevations
             | Category::DetailLines
@@ -1757,6 +1768,7 @@ impl Document {
                 Shape::Level(_) => Self::instance_built_ins(Category::Levels),
                 Shape::Grid(_) | Shape::Plane(_) => Self::instance_built_ins(Category::Grids),
                 Shape::Section(_) => Self::instance_built_ins(Category::Sections),
+                Shape::Part(_) => Self::instance_built_ins(Category::Parts),
                 Shape::Separator(_) => Self::instance_built_ins(Category::RoomSeparation),
                 Shape::Room(Room {
                     scheme: Some(_), ..
@@ -1800,6 +1812,7 @@ impl Document {
             Quantity | TotalLength | Weight | Slope | Velocity | WalkingTime => true,
             Excavation | GrossFloorArea => true,
             Length | Area | Volume | Perimeter | RiserCount | RiserHeight => true,
+            PartMaterial | PartThickness | PartOf => true,
             Level if self.import(target).is_ok() => true,
             // A wall type's width can be set only if it is clear which layer should change.
             Width | Thickness => {
@@ -1896,6 +1909,19 @@ impl Document {
                 },
             })),
             B::HeightOffset => Value::Length(self.slab(target)?.offset),
+            B::PartMaterial => Value::Text(self.part_material(target)?),
+            B::PartOf => {
+                let host = self.host_of_part(target)?;
+                Value::Text(self.name(self.type_of(host)?)?.into())
+            }
+            // One that has nothing left, or is excluded, has no size.
+            B::PartThickness => Value::Length(derived.part(target)?.map_or(0.0, |p| p.thickness())),
+            B::Area if self.part(target).is_ok() => {
+                Value::Area(derived.part(target)?.map_or(0.0, |p| p.area()))
+            }
+            B::Volume if self.part(target).is_ok() => {
+                Value::Volume(derived.part(target)?.map_or(0.0, |p| p.volume()))
+            }
             B::Area if self.room(target).is_ok() => Value::Area(derived.room(target)?.area()),
             B::Perimeter if self.room(target).is_ok() => {
                 Value::Length(derived.room(target)?.perimeter())
@@ -2066,6 +2092,10 @@ impl Document {
         }
 
         let mut deleted = BTreeSet::from([id]);
+        if let Ok(host) = self.host_of_part(id) {
+            // Without some of its parts, there would be a hole in the building.
+            deleted.extend(self.parts_of(host));
+        }
         loop {
             let more: Vec<_> = self
                 .iter()
@@ -2312,6 +2342,7 @@ impl Document {
                 | Shape::Note(_)
                 | Shape::Drafting(_)
                 | Shape::Import(_) => true,
+                Shape::Part(part) => part.check().is_ok(),
                 Shape::Separator(separator) => separator.line.length() >= MIN_SIZE,
                 Shape::Grid(Grid { line, .. })
                 | Shape::Section(Section { line, .. })
@@ -2430,6 +2461,15 @@ impl<'a> Derived<'a> {
         }
     }
 
+    fn part(&self, id: ElementId) -> Result<Option<crate::PartShape>> {
+        let part = self.doc.part(id)?;
+        if part.excluded {
+            return Ok(None);
+        }
+        let (wall, slab) = (self.wall(part.host).ok(), self.slab(part.host).ok());
+        Ok(self.doc.part_shape(id, part, wall.as_ref(), slab.as_ref()))
+    }
+
     fn room(&self, id: ElementId) -> Result<&crate::RoomShape> {
         self.model().rooms().get(&id).ok_or(Error::NotFound(id))
     }
@@ -2447,6 +2487,7 @@ impl Record {
                         Shape::Level(_) | Shape::Grid(_) | Shape::Section(_) | Shape::Plane(_) => {
                             false
                         }
+                        Shape::Part(part) => ids.contains(&part.host),
                         Shape::Room(room) => ids.contains(&room.level),
                         Shape::Separator(separator) => ids.contains(&separator.level),
                         Shape::Wall(w) => ids.contains(&w.base_level),

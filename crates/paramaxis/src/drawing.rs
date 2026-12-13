@@ -343,7 +343,7 @@ pub fn of(
         _ => None,
     };
     let hidden = side.map(|s| doc.hidden_on(s)).unwrap_or_default();
-    let without = (!hidden.is_empty()).then(|| {
+    let without = (!hidden.is_empty() || doc.has_parts()).then(|| {
         let (model, gone) = model.hiding(doc, &hidden);
         let scene = scene.updated(&model, &gone);
         (model, scene)

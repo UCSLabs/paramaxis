@@ -55,7 +55,7 @@ fn leaning(outline: &[Point2], leans: &[Vector], from: f64, to: f64, color: Colo
 impl WallShape {
     /// Whether it is drawn from parts of its own, rather than as an upright body.
     pub fn is_in_parts(&self) -> bool {
-        self.curtain.is_some() || self.is_leaning()
+        self.curtain.is_some() || self.is_leaning() || self.is_divided()
     }
 
     /// Whether it leans, or is upright but has to follow a wall that does.

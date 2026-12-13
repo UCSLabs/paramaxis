@@ -36,6 +36,7 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Colour fills | With nothing selected, choose what to colour rooms by in Properties. |
 | Schedules | Choose a category under New schedule in the Project Browser, or Edit schedule on an open one. Select a row, then type in its cells. |
 | Grids, sections | `GR`, or Section under View, then click two points in a plan. A section looks to the left of the way it is drawn; Space turns it round. |
+| Parts | Select walls, floors, ceilings or roofs and choose Create parts on the Modify tab: each layer becomes a part, with its own material, area and volume to schedule. Select parts to divide them along a line, merge, exclude or restore them. They follow what they are part of. Hide Parts under Visibility to see it whole, or delete a part to undo them all. |
 | Reference planes | `RP`, then click two points in a plan. Everything snaps and dimensions to it however far past its ends, and it can be renamed in Properties. It shows in elevations and sections seen end on, and is never printed. |
 | Levels | `LL`, then click in an elevation or type a height. Drag a level to move it. |
 | Dimensions | `DI`, then click parallel walls, openings or grids, and an empty place to put the string. It updates as they move. |
