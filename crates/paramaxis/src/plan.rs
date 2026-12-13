@@ -325,6 +325,8 @@ pub struct Plan {
     /// What clicks do not pick.
     pub skip: Arc<BTreeSet<ElementId>>,
     pub selecting: Selecting,
+    /// What distances beside what is selected go to.
+    pub measures: paramaxis_tools::Measures,
     /// What lines are drawn on, if that is to be seen.
     pub work: Option<crate::work_plane::Shown>,
     /// How many times smaller than life it is when printed.
@@ -384,6 +386,7 @@ impl Plan {
             seen: Cell::new(Size::new(800.0, 600.0)),
             skip: Arc::default(),
             selecting: Selecting::default(),
+            measures: paramaxis_tools::Measures::default(),
             work: None,
             scale: 100,
             view: None,
@@ -793,7 +796,7 @@ impl Plan {
     /// Distances from something to what is either side of it, and those in
     /// dimensions that measure to it. `clear` is how far to keep from a wall.
     pub fn gauges(&self, doc: &Document, id: ElementId, clear: f64) -> Vec<Gauge> {
-        let mut found = paramaxis_tools::gauges(doc, &self.walls, id, clear);
+        let mut found = paramaxis_tools::gauges(doc, &self.walls, id, clear, self.measures);
         for (mark, shape) in &self.marks {
             if let Mark::Dimension(shape) = shape {
                 found.extend(paramaxis_tools::gauges_in(doc, *mark, shape, id));
@@ -1384,7 +1387,7 @@ impl Mark {
                         at: middle,
                         angle: y.atan2(x),
                         height: TEXT,
-                        text: format!("{length:.0}"),
+                        text: shape.text(*length),
                         color,
                         align: Align::Centre,
                     });
@@ -1769,7 +1772,7 @@ fn draw_dimensions(
         let above = iced::Vector::new(along.y, -along.x) * (height * 1.1);
         write(
             frame,
-            &format!("{length:.0}"),
+            &d.text(*length),
             middle + above,
             angle,
             height,
@@ -1802,7 +1805,7 @@ fn gauge_place(gauge: &Gauge, view: Transform, size: Size, scale: u32) -> Point 
 fn draw_gauge(frame: &mut Frame, gauge: &Gauge, view: Transform, scale: u32) {
     let size = frame.size();
     let place = gauge_place(gauge, view, size, scale);
-    let shown = format!("{:.0}", gauge.length());
+    let shown = gauge.shape.text(gauge.length());
     let ends = [0, 1].map(|i| view.to_screen(gauge.shape.points[i], size));
     if gauge.dimension.is_some() {
         // Over the number that is there, and just like it but for its colour.

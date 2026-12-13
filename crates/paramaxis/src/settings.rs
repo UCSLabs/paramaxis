@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use paramaxis_tools::Measures;
 use serde_json::{Value, json};
 
 /// What can be selected by clicking.
@@ -92,6 +93,8 @@ pub struct Settings {
     /// Buttons added to the bar along the top: the tab each is on, and its name.
     pub quick: Vec<(String, String)>,
     pub selecting: Selecting,
+    /// What distances beside what is selected go to.
+    pub measures: Measures,
 }
 
 impl Settings {
@@ -107,8 +110,13 @@ impl Settings {
                 *selecting.of(switch) = on;
             }
         }
+        let measures = Measures {
+            wall_centres: said["wall centres"].as_bool().unwrap_or_default(),
+            opening_centres: said["opening centres"].as_bool().unwrap_or_default(),
+        };
         Self {
             selecting,
+            measures,
             dark: said["dark"].as_bool().unwrap_or_default(),
             folded: said["folded ribbon"].as_bool().unwrap_or_default(),
             hidden: hidden.filter_map(|v| Some(v.as_str()?.into())).collect(),
@@ -123,6 +131,8 @@ impl Settings {
         let selecting = Selecting::ALL.map(|s| (s.key().to_string(), json!(*selecting.of(s))));
         json!({
             "selecting": Value::Object(selecting.into_iter().collect()),
+            "wall centres": self.measures.wall_centres,
+            "opening centres": self.measures.opening_centres,
             "dark": self.dark,
             "folded ribbon": self.folded,
             "hidden tabs": self.hidden,
@@ -170,6 +180,10 @@ mod tests {
                 pinned: false,
                 drags: true,
                 ..Selecting::default()
+            },
+            measures: Measures {
+                wall_centres: true,
+                opening_centres: false,
             },
         };
         assert_eq!(Settings::read(&all.write()), all);

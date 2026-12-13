@@ -7,6 +7,15 @@ use paramaxis_core::{
 
 use crate::plan::PlanWall;
 
+/// What distances are measured to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Measures {
+    /// The middles of walls, and not their faces.
+    pub wall_centres: bool,
+    /// The middles of doors and windows, and not their edges.
+    pub opening_centres: bool,
+}
+
 /// One distance that moves an element when it is changed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Gauge {
@@ -53,6 +62,7 @@ impl Gauge {
                 references: references.map_or(vec![], |r| r.to_vec()),
                 locked: vec![],
                 is_equal: false,
+                says_equal: false,
             },
             away: (x / length, y / length),
             references,
@@ -84,38 +94,63 @@ fn range(line: Line2, from: Point2, way: (f64, f64)) -> [f64; 2] {
     [a.min(b), a.max(b)]
 }
 
-fn straight_faces(walls: &[PlanWall]) -> impl Iterator<Item = (Reference, Line2)> {
+fn middle_of(wall: &PlanWall) -> Line2 {
+    let [a, b] = wall.faces;
+    let middle = |p: Point2, q: Point2| Point2::new((p.x + q.x) / 2.0, (p.y + q.y) / 2.0);
+    match dot(a.direction_at(0.0), b.direction_at(0.0)) < 0.0 {
+        true => Line2::new(middle(a.start, b.end), middle(a.end, b.start)),
+        false => Line2::new(middle(a.start, b.start), middle(a.end, b.end)),
+    }
+}
+
+/// The lines of a straight wall that are measured to.
+fn sides(wall: &PlanWall, to: Measures) -> Vec<(Reference, Line2)> {
+    let element = wall.id;
+    let lines = match to.wall_centres {
+        true => vec![(Part::Centre, middle_of(wall))],
+        false => vec![
+            (Part::Exterior, wall.faces[0]),
+            (Part::Interior, wall.faces[1]),
+        ],
+    };
+    let lines = lines.into_iter();
+    lines
+        .map(|(part, line)| (Reference { element, part }, line))
+        .collect()
+}
+
+fn straight_sides(walls: &[PlanWall], to: Measures) -> impl Iterator<Item = (Reference, Line2)> {
     let straight = walls.iter().filter(|w| !w.location_line.is_arc());
-    straight.flat_map(|w| {
-        let parts = [Part::Exterior, Part::Interior];
-        parts.into_iter().zip(w.faces).map(|(part, line)| {
-            let element = w.id;
-            (Reference { element, part }, line)
-        })
-    })
+    straight.flat_map(move |w| sides(w, to))
 }
 
 /// Distances from one element to what is next to it on each side. `clear` is
 /// how far from a wall to write those along it.
-pub fn gauges(doc: &Document, walls: &[PlanWall], id: ElementId, clear: f64) -> Vec<Gauge> {
+pub fn gauges(
+    doc: &Document,
+    walls: &[PlanWall],
+    id: ElementId,
+    clear: f64,
+    to: Measures,
+) -> Vec<Gauge> {
     if let Some(wall) = walls.iter().find(|w| w.id == id) {
         return match wall.location_line.is_arc() {
             true => vec![],
-            false => beside_wall(doc, walls, wall),
+            false => beside_wall(doc, walls, wall, to),
         };
     }
     let host = walls.iter().find(|w| w.openings.iter().any(|o| o.id == id));
     if let Some(host) = host {
         return match host.location_line.is_arc() {
             true => vec![],
-            false => along_wall(walls, host, id, clear),
+            false => along_wall(walls, host, id, clear, to),
         };
     }
     let guides = doc.grids().into_iter().chain(doc.reference_planes());
     if let Some((_, line)) = guides.into_iter().find(|(other, _)| *other == id) {
-        return beside_guide(doc, walls, id, line);
+        return beside_guide(doc, walls, (id, line), to);
     }
-    beside_component(doc, walls, id)
+    beside_component(doc, walls, id, to)
 }
 
 /// What is nearest to a line on one side of it, among those level with part of
@@ -153,37 +188,39 @@ fn guide_lines(doc: &Document, but: ElementId) -> impl Iterator<Item = (Referenc
         })
 }
 
-fn beside_wall(doc: &Document, walls: &[PlanWall], wall: &PlanWall) -> Vec<Gauge> {
-    let faces = [Part::Exterior, Part::Interior].into_iter().zip(wall.faces);
-    let sides = faces.filter_map(|(part, face)| {
-        let other = wall.faces[usize::from(part == Part::Exterior)];
+fn beside_wall(doc: &Document, walls: &[PlanWall], wall: &PlanWall, to: Measures) -> Vec<Gauge> {
+    let own = sides(wall, to);
+    let (_, face) = own[0];
+    let way = face.direction_at(0.0);
+    let mut out = (-way.1, way.0);
+    if dot(sub(face.start, wall.faces[1].start), out) < 0.0 {
+        out = (-out.0, -out.1);
+    }
+    // Outwards from the first face, and the other way from the last.
+    let ways = [(own[0], out), (own[own.len() - 1], (-out.0, -out.1))];
+    let sides = ways.into_iter().filter_map(|((from, face), out)| {
         let way = face.direction_at(0.0);
-        let mut out = (-way.1, way.0);
-        if dot(sub(face.start, other.start), out) < 0.0 {
-            out = (-out.0, -out.1);
-        }
-        let others = straight_faces(walls).filter(|(r, _)| r.element != wall.id);
+        let others = straight_sides(walls, to).filter(|(r, _)| r.element != wall.id);
         let found = nearest(face, out, others, false)
             .or_else(|| nearest(face, out, guide_lines(doc, wall.id), true));
         let (reference, gap, at) = found?;
         let own = along(face.start, way, at);
-        let element = wall.id;
         let ends = [own, along(own, out, gap)];
-        Gauge::between(
-            element,
-            ends,
-            ends,
-            Some([Reference { element, part }, reference]),
-        )
+        Gauge::between(wall.id, ends, ends, Some([from, reference]))
     });
     sides.collect()
 }
 
-fn beside_guide(doc: &Document, walls: &[PlanWall], id: ElementId, line: Line2) -> Vec<Gauge> {
+fn beside_guide(
+    doc: &Document,
+    walls: &[PlanWall],
+    (id, line): (ElementId, Line2),
+    to: Measures,
+) -> Vec<Gauge> {
     let (x, y) = line.direction_at(0.0);
     let sides = [(-y, x), (y, -x)].into_iter().filter_map(|out| {
         let found = nearest(line, out, guide_lines(doc, id), true)
-            .or_else(|| nearest(line, out, straight_faces(walls), false));
+            .or_else(|| nearest(line, out, straight_sides(walls, to), false));
         let (reference, gap, _) = found?;
         // Clear of the building, near the end with the name.
         let own = along(line.start, (x, y), line.length() * 0.1);
@@ -201,11 +238,23 @@ fn beside_guide(doc: &Document, walls: &[PlanWall], id: ElementId, line: Line2) 
 
 /// A door or window, measured to the next one, the next wall or the end of its
 /// own wall.
-fn along_wall(walls: &[PlanWall], host: &PlanWall, id: ElementId, clear: f64) -> Vec<Gauge> {
+fn along_wall(
+    walls: &[PlanWall],
+    host: &PlanWall,
+    id: ElementId,
+    clear: f64,
+    to: Measures,
+) -> Vec<Gauge> {
     let line = host.location_line;
     let way = line.direction_at(0.0);
     let place = |p: Point2| dot(sub(p, line.start), way);
-    let edges = |o: &crate::PlanOpening| o.ends.map(|[a, _]| place(a));
+    let edges = |o: &crate::PlanOpening| {
+        let [near, far] = o.ends.map(|[a, _]| place(a));
+        match to.opening_centres {
+            true => vec![(Part::Centre, (near + far) / 2.0)],
+            false => vec![(Part::Near, near), (Part::Far, far)],
+        }
+    };
     let Some(opening) = host.openings.iter().find(|o| o.id == id) else {
         return vec![];
     };
@@ -220,12 +269,12 @@ fn along_wall(walls: &[PlanWall], host: &PlanWall, id: ElementId, clear: f64) ->
     // Everything there is along the wall, as places along it.
     let mut marks: Vec<(f64, Option<Reference>)> = vec![(0.0, None), (line.length(), None)];
     for other in host.openings.iter().filter(|o| o.id != id) {
-        for (part, at) in [Part::Near, Part::Far].into_iter().zip(edges(other)) {
+        for (part, at) in edges(other) {
             let element = other.id;
             marks.push((at, Some(Reference { element, part })));
         }
     }
-    for (reference, other) in straight_faces(walls).filter(|(r, _)| r.element != host.id) {
+    for (reference, other) in straight_sides(walls, to).filter(|(r, _)| r.element != host.id) {
         let reaches = || {
             let [a, b] = range(other, line.start, out);
             a <= off + 10.0 && b >= off - width - 10.0
@@ -234,11 +283,18 @@ fn along_wall(walls: &[PlanWall], host: &PlanWall, id: ElementId, clear: f64) ->
             marks.push((place(other.start), Some(reference)));
         }
     }
-    let before = marks.iter().filter(|(at, _)| *at < own[0] - 1.0);
-    let before = before.max_by(|a, b| a.0.total_cmp(&b.0));
-    let after = marks.iter().filter(|(at, _)| *at > own[1] + 1.0);
-    let after = after.min_by(|a, b| a.0.total_cmp(&b.0));
-    let sides = [(Part::Near, own[0], before), (Part::Far, own[1], after)];
+    let (first, last) = (own[0], own[own.len() - 1]);
+    // Where the wall ends at another, it is the other that is measured to.
+    marks.sort_by_key(|(_, reference)| reference.is_none());
+    let nearest = |from: f64, way: f64| {
+        let gap = |at: f64| (at - from) * way;
+        let there = marks.iter().filter(|(at, _)| gap(*at) > 1.0);
+        there.min_by(|a, b| gap(a.0).total_cmp(&gap(b.0)))
+    };
+    let sides = [
+        (first.0, first.1, nearest(first.1, -1.0)),
+        (last.0, last.1, nearest(last.1, 1.0)),
+    ];
     let gauges = sides.into_iter().filter_map(|(part, from, to)| {
         let (to, reference) = to?;
         let on = |at: f64, up: f64| along(along(line.start, way, at), out, off + up);
@@ -255,7 +311,7 @@ fn along_wall(walls: &[PlanWall], host: &PlanWall, id: ElementId, clear: f64) ->
 
 /// Furniture, columns and the like, from their middles to the nearest wall and
 /// the nearest square to that.
-fn beside_component(doc: &Document, walls: &[PlanWall], id: ElementId) -> Vec<Gauge> {
+fn beside_component(doc: &Document, walls: &[PlanWall], id: ElementId, to: Measures) -> Vec<Gauge> {
     use Category as C;
     let stands = doc.category(id).is_ok_and(|c| {
         !c.is_slab()
@@ -268,7 +324,7 @@ fn beside_component(doc: &Document, walls: &[PlanWall], id: ElementId) -> Vec<Ga
         return vec![];
     };
     // Only faces that it is in front of.
-    let facing = straight_faces(walls).filter_map(|(_, face)| {
+    let facing = straight_sides(walls, to).filter_map(|(_, face)| {
         let way = face.direction_at(0.0);
         let at = dot(sub(middle, face.start), way);
         let foot = along(face.start, way, at);
@@ -322,6 +378,10 @@ pub fn gauges_in(
             dimension: Some(dimension),
             locked: shape.locked.get(i) == Some(&true),
             away: (gauge.away.0 * times, gauge.away.1 * times),
+            shape: DimensionShape {
+                says_equal: shape.says_equal,
+                ..gauge.shape
+            },
             ..gauge
         })
     });
@@ -376,7 +436,7 @@ mod tests {
     fn found(doc: &Document, id: ElementId) -> Vec<Gauge> {
         let model = BuildingModel::new(doc);
         let walls = walls_on(doc, model.walls(), doc.levels()[0], 1200.0).unwrap();
-        gauges(doc, &walls, id, CLEAR)
+        gauges(doc, &walls, id, CLEAR, Measures::default())
     }
 
     fn width(doc: &Document, id: ElementId) -> f64 {
@@ -516,5 +576,33 @@ mod tests {
         assert!(of(door).is_empty());
         let [end] = &of(walls[1])[..] else { panic!() };
         assert!((end.shift(end.length() + 10.0).0 - 40.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn middles_are_measured_to_if_wanted() {
+        let (doc, walls, [door, window]) = building();
+        let model = BuildingModel::new(&doc);
+        let plan = walls_on(&doc, model.walls(), doc.levels()[0], 1200.0).unwrap();
+        let to = Measures {
+            wall_centres: true,
+            opening_centres: true,
+        };
+        let lengths = |id| {
+            let all = gauges(&doc, &plan, id, CLEAR, to);
+            assert!(all.iter().all(|g| g.references.is_some()));
+            let lengths = all.iter().map(|g| g.length().round());
+            lengths.collect::<Vec<_>>()
+        };
+        assert_eq!(lengths(walls[1]), [6000.0]);
+        assert_eq!(lengths(door), [1500.0, 2500.0]);
+        assert_eq!(lengths(window), [2500.0, 2000.0]);
+        // Only one of the two.
+        let to = Measures {
+            opening_centres: false,
+            ..to
+        };
+        let half = width(&doc, door) / 2.0;
+        let first = gauges(&doc, &plan, door, CLEAR, to).remove(0);
+        assert!((first.length() - 1500.0 + half).abs() < 1e-6);
     }
 }

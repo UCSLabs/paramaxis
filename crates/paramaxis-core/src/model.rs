@@ -193,6 +193,9 @@ pub(crate) struct Dimension {
     /// Whether what it measures is kept equally spaced.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub equal: bool,
+    /// Whether it then says so, and not how long each is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub says_equal: bool,
 }
 
 /// Says something about an element, beside it.

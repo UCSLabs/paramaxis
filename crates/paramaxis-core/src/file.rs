@@ -67,8 +67,9 @@ use crate::{
 /// 90 locked and equal dimensions,
 /// 91 names at either end of grids,
 /// 92 sections that jog,
-/// and 93 dimensions and tags that follow the model in elevations. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 93;
+/// 93 dimensions and tags that follow the model in elevations,
+/// and 94 equal dimensions that say EQ. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 94;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

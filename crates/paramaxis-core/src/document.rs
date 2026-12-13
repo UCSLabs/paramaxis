@@ -2044,7 +2044,7 @@ impl Document {
                 Shape::Shaft(_) => Self::instance_built_ins(Category::Shafts),
                 Shape::Railing(_) => Self::instance_built_ins(Category::Railings),
                 Shape::Stair(_) => Self::instance_built_ins(self.category(target)?),
-                Shape::Dimension(_) => Self::instance_built_ins(Category::Dimensions),
+                Shape::Dimension(_) => &[BuiltIn::EqualityDisplay, BuiltIn::Comments],
                 Shape::Tag(_) => Self::instance_built_ins(Category::Tags),
                 Shape::Note(_) => Self::instance_built_ins(Category::TextNotes),
                 Shape::Drafting(_) if i.shape.tagged().is_some() => {
@@ -2230,6 +2230,7 @@ impl Document {
                 Value::Length(derived.room(target)?.perimeter())
             }
             B::Volume if self.room(target).is_ok() => Value::Volume(derived.room(target)?.volume()),
+            B::EqualityDisplay => Value::YesNo(self.dimension(target)?.says_equal),
             B::Leader => Value::YesNo(self.tag_has_leader(target)?),
             B::Rotation => Value::Angle(self.component(target)?.rotation),
             B::LimitOffset => Value::Length(self.room(target)?.limit_offset),

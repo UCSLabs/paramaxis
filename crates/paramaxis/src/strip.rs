@@ -42,6 +42,7 @@ pub enum Preference {
     AddQuick(String),
     RemoveQuick(usize),
     Switch(Switch),
+    Measures(paramaxis_tools::Measures),
 }
 
 impl Settings {
@@ -152,6 +153,10 @@ impl App {
                     preferences.quick.remove(i);
                 }
             }
+            Preference::Measures(measures) => {
+                preferences.measures = measures;
+                self.hold_back();
+            }
             Preference::Switch(switch) => {
                 let on = preferences.selecting.of(switch);
                 *on = !*on;
@@ -172,6 +177,7 @@ impl App {
         let skip = Arc::new(skip);
         for plan in self.plans.values_mut() {
             plan.selecting = now;
+            plan.measures = self.preferences.measures;
             plan.skip = skip.clone();
         }
         for elevation in self.elevations.values_mut() {

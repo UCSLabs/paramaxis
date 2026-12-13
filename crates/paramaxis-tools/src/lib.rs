@@ -37,7 +37,7 @@ pub use elevation::{
     CutFace, CutLayers, Plane, cut_faces, cut_layers, depths, extent, stepped_faces, stepped_layers,
 };
 pub use eye_tool::{EyeKind, EyeTool};
-pub use gauge::{Gauge, gauges, gauges_in};
+pub use gauge::{Gauge, Measures, gauges, gauges_in};
 pub use join_tool::{Corner, JoinTool};
 pub use modify::{ModifySettings, ModifyTool, Op, Outcome};
 pub use opening_tool::{HoleSettings, HoleTool, OpeningSettings, OpeningTool};

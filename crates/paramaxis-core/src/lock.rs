@@ -54,6 +54,7 @@ impl Document {
         DimensionShape {
             locked: shape.references.windows(2).map(is_locked).collect(),
             is_equal: d.equal,
+            says_equal: d.equal && d.says_equal,
             ..shape
         }
     }

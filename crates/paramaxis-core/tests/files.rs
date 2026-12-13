@@ -224,6 +224,7 @@ fn everything() -> (Project, ElementId) {
             t.lock_dimension(locked, [planes[0], planes[2]], true)?;
             let equal = t.create_dimension(plan, planes.to_vec(), corner(9e5, 9.1e5))?;
             t.space_equally(equal, true)?;
+            t.set_parameter(equal, BuiltIn::EqualityDisplay, Value::YesNo(true))?;
             t.create_tag(plan, wall, corner(0.0, 200.0), true)?;
             let note = Draft::Text(paramaxis_core::Note::new(corner(0.1 + 0.2, 0.0), "Upright"));
             t.create_draft_on(Side::Facing(Facing::West), note)?;
@@ -1582,12 +1583,19 @@ fn files_saved_by_format_92_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_93_still_open() {
+    let doc = Document::from_file(include_str!("data/format-93.paramaxis")).unwrap();
+    assert!(!doc.to_file().contains("\"says_equal\""));
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_93_still_open() {
-    assert_eq!(FORMAT_VERSION, 93);
-    let text = include_str!("data/format-93.paramaxis");
+fn files_saved_by_format_94_still_open() {
+    assert_eq!(FORMAT_VERSION, 94);
+    let text = include_str!("data/format-94.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

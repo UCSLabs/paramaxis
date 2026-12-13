@@ -44,6 +44,18 @@ pub struct DimensionShape {
     pub locked: Vec<bool>,
     /// Whether they are all kept the same.
     pub is_equal: bool,
+    /// Whether it says that, and not how long each is.
+    pub says_equal: bool,
+}
+
+impl DimensionShape {
+    /// What is written over one of its lengths.
+    pub fn text(&self, length: f64) -> String {
+        match self.says_equal {
+            true => "EQ".into(),
+            false => format!("{length:.0}"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +110,7 @@ pub(crate) fn string_of<R: Copy>(
         references: vec![],
         locked: vec![],
         is_equal: false,
+        says_equal: false,
     };
     Some((shape, references))
 }

@@ -201,6 +201,7 @@ built_ins! {
     MullionWidth, "Mullion Width", Length, Construction, Type;
     Rotation, "Rotation", Angle, Constraints, Instance;
     Contents, "Text", Text, IdentityData, Instance;
+    EqualityDisplay, "Show EQ When Equally Spaced", YesNo, Graphics, Instance;
     Leader, "Leader Line", YesNo, Graphics, Instance;
     LimitOffset, "Limit Offset", Length, Constraints, Instance;
     Number, "Number", Text, IdentityData, Instance;

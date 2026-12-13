@@ -6269,6 +6269,48 @@ impl App {
         .into()
     }
 
+    /// What the distances beside what is selected go to, if there are any.
+    fn measures_bar(&self) -> Option<Element<'_, Message>> {
+        use paramaxis_tools::Measures;
+        let mut selected = self.view.selected.iter();
+        let (Some(id), None) = (selected.next(), selected.next()) else {
+            return None;
+        };
+        let plan = self.plans.get(&self.active_plan()?)?;
+        if plan.gauges(&self.doc, *id, 1.0).is_empty() {
+            return None;
+        }
+        let now = self.preferences.measures;
+        let choice = |label, to: Measures| {
+            button(text(label).size(12))
+                .padding([4, 10])
+                .style(ribbon::flat(now == to))
+                .on_press(Message::Preference(Preference::Measures(to)))
+        };
+        let walls = |wall_centres| Measures {
+            wall_centres,
+            ..now
+        };
+        let openings = |opening_centres| Measures {
+            opening_centres,
+            ..now
+        };
+        let both = row![
+            text("Distances to").size(12),
+            row![
+                choice("Wall faces", walls(false)),
+                choice("Wall centrelines", walls(true)),
+            ]
+            .spacing(4),
+            row![
+                choice("Opening edges", openings(false)),
+                choice("Opening middles", openings(true)),
+            ]
+            .spacing(4),
+        ];
+        Some(both.spacing(12).align_y(Center).into())
+    }
+
     /// What the tool in use can be set to do. As tall when there is none, so
     /// that plans stay put.
     fn options_bar(&self) -> Element<'_, Message> {
@@ -6427,6 +6469,7 @@ impl App {
                 .into()
             }),
             Some(Tool::Tag(tag)) => Some(check("Leader", tag.leader, Message::TagLeader).into()),
+            None => self.measures_bar(),
             _ => None,
         };
         let name = self.tool_name().map(|name| {
@@ -8327,6 +8370,12 @@ mod tests {
         let found = gauges(&ui, wall);
         assert_eq!(found.len(), 1);
         let (gauge, was) = (found[0].clone(), found[0].length());
+        // To its middle and theirs, if that is wanted.
+        ui.choose("Wall centrelines");
+        let thick = ui.0.doc.wall_geometry(wall).unwrap().width;
+        assert!((gauges(&ui, wall)[0].length() - was - thick).abs() < 0.1);
+        ui.choose("Wall faces");
+        assert!((gauges(&ui, wall)[0].length() - was).abs() < 0.1);
         let line = |ui: &Ui| ui.0.doc.wall_geometry(wall).unwrap().location_line;
         let before = line(&ui);
 

@@ -776,6 +776,7 @@ impl<'a> Transaction<'a> {
             at,
             locks: vec![],
             equal: false,
+            says_equal: false,
         });
         self.add_to(Category::Dimensions, shape)
     }
@@ -1588,6 +1589,11 @@ impl<'a> Transaction<'a> {
                 self.set_curtain_grid(target, Some(grid))
             }
             (B::Rotation, Value::Angle(v)) => self.set_rotation(target, v),
+            (B::EqualityDisplay, Value::YesNo(on)) => self.update_instance(target, |i| {
+                if let Shape::Dimension(d) = &mut i.shape {
+                    d.says_equal = on;
+                }
+            }),
             (B::Leader, Value::YesNo(on)) => self.update_instance(target, |i| match &mut i.shape {
                 Shape::Tag(tag) => tag.leader = on,
                 Shape::Drafting(d) => {

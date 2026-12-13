@@ -151,6 +151,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 140. Sections that jog, cutting each part of their line in a different place (15.3)
 141. Dimensions and tags on elevations and sections that follow the model (9.1, 9.7)
 142. Ends of sections, and how far they see, dragged in plan (15.3)
+143. Distances to wall centrelines and the middles of openings, and equal dimensions that say EQ (2.3, 15.42)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -291,8 +292,8 @@ Cloud features are excluded, as in the spec (21).
   across when a section is moved or turned round. Rooms are not tagged there. Text, lines, regions and
   measurements between two points stay where they are when the model moves.
   Typing a new value moves one thing that is selected, in plans only. Distances beside it are measured to the nearest faces of
-  walls and edges of openings, with no choice of their middles instead, not for curved walls or sloping neighbours,
-  and not while something is being drawn or dragged. Locks and equal spacing show only while their dimension is selected, keep the numbers as they are with no “EQ” instead, go when it is deleted, cannot both be on one dimension, and are not shown ahead while something is dragged. Angles are between
+  walls and edges of openings, or their middles, but not to the core of a wall, not for curved walls or sloping neighbours,
+  and not while something is being drawn or dragged. Locks and equal spacing show only while their dimension is selected, go when it is deleted, cannot both be on one dimension, and are not shown ahead while something is dragged. Angles are between
   straight walls and grids. Spot heights read floors, then ground, and are measured from
   zero. Tags say
   the mark, or the type of a wall or floor. A text note is in one style throughout: no bold, italic or underline, lists, curved leaders or second leaders. Its leader always meets the first line. Nothing checks spelling, and Find/Replace looks only in text notes, not in keynotes, solid text, schedules or names. Keynotes
