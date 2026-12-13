@@ -143,7 +143,11 @@ impl<'a> Transaction<'a> {
         Ok(())
     }
 
-    fn update_wall(&mut self, id: ElementId, edit: impl FnOnce(&mut Wall)) -> Result<()> {
+    pub(crate) fn update_wall(
+        &mut self,
+        id: ElementId,
+        edit: impl FnOnce(&mut Wall),
+    ) -> Result<()> {
         let mut wall = self.wall(id)?.clone();
         edit(&mut wall);
         self.update_instance(id, |i| i.shape = Shape::Wall(wall))
@@ -1046,6 +1050,16 @@ impl<'a> Transaction<'a> {
         self.update_wall(wall, |w| w.attached = to)
     }
 
+    /// Makes a wall's foot follow the top of a roof, floor or ceiling wherever
+    /// that is in line with it, or go back to its own base. What is below such a
+    /// roof is left out, and the wall goes down to one that is lower.
+    pub fn attach_base(&mut self, wall: ElementId, to: Option<ElementId>) -> Result<()> {
+        if let Some(to) = to {
+            self.slab(to)?;
+        }
+        self.update_wall(wall, |w| w.standing = to)
+    }
+
     /// Moves a floor, ceiling or flat roof up or down.
     pub fn set_slab_offset(&mut self, slab: ElementId, offset: f64) -> Result<()> {
         check_finite(offset, "offset")?;
@@ -1134,6 +1148,7 @@ impl<'a> Transaction<'a> {
             room_bounding: p.room_bounding,
             structural: p.structural,
             attached: None,
+            standing: None,
             joins: match p.joins {
                 true => [WallJoin::Miter; 2],
                 false => [WallJoin::Free; 2],

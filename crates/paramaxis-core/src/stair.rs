@@ -592,12 +592,13 @@ pub(crate) fn curtain(id: ElementId, wall: &WallShape, grid: &CurtainGrid) -> Co
     for i in 0..=columns as u32 {
         let i = f64::from(i);
         let (from, to) = ((x(i) - half).max(0.0), (x(i) + half).min(length));
-        add(from, to, base, wall.top_at(x(i)), false);
+        add(from, to, wall.foot_at(x(i)), wall.top_at(x(i)), false);
     }
     for i in 0..columns as u32 {
         let (from, to) = (x(f64::from(i)) + half, x(f64::from(i) + 1.0) - half);
         // Under a sloping roof, each panel stops at its lower corner.
         let top = wall.top_at(from).min(wall.top_at(to));
+        let base = wall.foot_at(from).max(wall.foot_at(to));
         let rise = (top - base) / rows;
         for j in 0..rows as u32 {
             let (low, high) = (

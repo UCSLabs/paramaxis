@@ -43,6 +43,9 @@ pub enum Message {
     EditFamily(ElementId),
     /// Makes walls rise to the roof above them, or stops them.
     AttachTop(bool),
+    /// What the tops of the walls selected follow, and then their feet.
+    FollowTop(Option<ElementId>),
+    FollowBase(Option<ElementId>),
     TypeNamed(String),
     /// Colours the rooms or areas of a view by a parameter.
     ViewColor(ElementId, Option<ParameterId>),
@@ -188,6 +191,7 @@ pub fn view<'a>(
             }),
         )
         .push((selected.len() == 1).then(|| circuits(doc, *first)))
+        .push(followed(doc, selected))
         .spacing(3)
         .padding(8);
     let rows = parameter_rows(rows, doc, common, drafts, folded);
@@ -226,6 +230,68 @@ fn picture<'a>(art: &'static str) -> Element<'a, Message> {
     let ink = iced::Color::from_rgb8(118, 126, 138);
     let accent = iced::Color::from_rgb8(58, 134, 218);
     crate::icons::show(art, 34.0, ink, accent)
+}
+
+/// What the tops and the feet of walls follow, to choose from all that is in
+/// line with the first of them.
+fn followed<'a>(doc: &Document, selected: &BTreeSet<ElementId>) -> Option<Element<'a, Message>> {
+    if !selected.iter().all(|id| doc.attached_to(*id).is_ok()) {
+        return None;
+    }
+    let name = |id: ElementId| {
+        let kind = doc.type_of(id).and_then(|t| doc.name(t)).unwrap_or("");
+        let what = doc.category(id).map_or("", |c| c.name());
+        let height = doc.elevation(id).unwrap_or_default();
+        format!("{} at {height:.0}, {kind}", what.trim_end_matches('s'))
+    };
+    let choice = |id| Choice {
+        id: Some(id),
+        name: name(id),
+    };
+    let field = |label,
+                 own: &str,
+                 of: &dyn Fn(ElementId) -> Option<ElementId>,
+                 choose: fn(Choice) -> Message| {
+        let own = Choice {
+            id: None,
+            name: own.into(),
+        };
+        let now = shared(selected.iter().map(|id| Some(of(*id))));
+        let mut all: Vec<_> = doc.slabs_in_line(*selected.first()?);
+        if let Some(id) = now.flatten().filter(|id| !all.contains(id)) {
+            all.push(id);
+        }
+        let shown = now.map(|id| id.map_or(own.clone(), choice));
+        let choices: Vec<_> = std::iter::once(own)
+            .chain(all.into_iter().map(choice))
+            .collect();
+        // Nothing to say if there is nothing that they could follow.
+        (choices.len() > 1).then(|| {
+            row![
+                text(label).size(TEXT_SIZE).width(FillPortion(5)),
+                pick_list(choices, shown, choose)
+                    .placeholder("(several)")
+                    .text_size(TEXT_SIZE)
+                    .padding([2, 6])
+                    .width(FillPortion(6)),
+            ]
+            .spacing(6)
+            .align_y(iced::Center)
+        })
+    };
+    let top = field(
+        "Top follows",
+        "(its own height)",
+        &|id| doc.attached_to(id).ok().flatten(),
+        |c: Choice| Message::FollowTop(c.id),
+    );
+    let base = field(
+        "Base follows",
+        "(its own base)",
+        &|id| doc.stands_on(id).ok().flatten(),
+        |c: Choice| Message::FollowBase(c.id),
+    );
+    (top.is_some() || base.is_some()).then(|| column![].push(top).push(base).spacing(3).into())
 }
 
 /// The circuits that a panel feeds, or the one that feeds a device.
@@ -660,7 +726,7 @@ fn heading(group: ParameterGroup) -> &'static str {
 }
 
 /// The one answer that all the elements give, if they agree.
-fn shared(mut ids: impl Iterator<Item = Option<ElementId>>) -> Option<ElementId> {
+fn shared<T: PartialEq + Copy>(mut ids: impl Iterator<Item = Option<T>>) -> Option<T> {
     let first = ids.next()??;
     ids.all(|id| id == Some(first)).then_some(first)
 }

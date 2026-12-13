@@ -348,3 +348,107 @@ fn layers_of_a_roof_follow_an_opening_that_leans() {
     assert!((first(&layers[1].0) - 1000.0 - lean).abs() < 0.1);
     assert!((first(&layers[0].0) - 1000.0 - lean / 2.0).abs() < 0.1);
 }
+
+/// A wall across the roof that comes out through it, 7 m high.
+fn dormer_wall(p: &mut Project) -> ElementId {
+    let mut placement = p.placement(WallExtent::UpToLevel(p.l2));
+    placement.line = line(5000.0, 0.0, 5000.0, 6000.0);
+    let wall = p.wall(&placement);
+    p.doc
+        .transact("Height", |t| {
+            t.set_wall_top(wall, TopConstraint::Unconnected { height: 7000.0 })
+        })
+        .unwrap();
+    wall
+}
+
+#[test]
+fn a_wall_stands_on_a_roof() {
+    let mut p = project();
+    let roof = gabled(&mut p);
+    let wall = dormer_wall(&mut p);
+    let mut model = BuildingModel::new(&p.doc);
+    p.doc.take_changes();
+    let stand = |p: &mut Project, to| {
+        p.doc
+            .transact("Stand", |t| t.attach_base(wall, to))
+            .unwrap();
+    };
+    stand(&mut p, Some(roof));
+    let upright = 250.0 * 2f64.sqrt();
+    // All but what is under the top of the roof.
+    let left = 42e6 - (3000.0 + upright) * 6000.0 - 9e6;
+    let shape = p.doc.wall_shape(wall).unwrap();
+    assert!((shape.area() - left).abs() < 1.0, "{}", shape.area());
+    assert!((shape.foot_at(1000.0) - 4000.0 - upright).abs() < 1e-6);
+    assert_eq!(p.doc.slabs_in_line(wall), [roof]);
+
+    // Below the roof there is none of it, and part way up only its two ends.
+    assert!(shape.outlines_at(1000.0).is_empty());
+    let cut = shape.outlines_at(5000.0);
+    let length = |o: &Vec<Point2>| {
+        let ys = || o.iter().map(|p| p.y);
+        ys().fold(f64::MIN, f64::max) - ys().fold(f64::MAX, f64::min)
+    };
+    let lengths: Vec<_> = cut.iter().map(length).collect();
+    assert_eq!(cut.len(), 2);
+    let expected = 2000.0 - upright;
+    assert!(
+        lengths.iter().all(|l| (l - expected).abs() < 1e-6),
+        "{lengths:?}"
+    );
+
+    // Moving the roof moves it, also when only what changed is looked at.
+    let update = |p: &mut Project, model: &mut BuildingModel| {
+        let changed = p.doc.take_changes();
+        model.update(&p.doc, Some(&changed));
+        assert_eq!(model.walls()[&wall], p.doc.wall_shape(wall).unwrap());
+        model.walls()[&wall].area()
+    };
+    assert!((update(&mut p, &mut model) - left).abs() < 1.0);
+    p.doc
+        .transact("Up", |t| t.set_slab_offset(roof, 100.0))
+        .unwrap();
+    assert!((update(&mut p, &mut model) - left + 0.6e6).abs() < 1.0);
+    p.doc.transact("Delete", |t| t.delete(roof)).unwrap();
+    assert_eq!(p.doc.stands_on(wall).unwrap(), None);
+    assert_eq!(update(&mut p, &mut model), 42e6);
+}
+
+#[test]
+fn a_wall_that_the_roof_passes_stops_where_they_meet() {
+    let mut p = project();
+    let roof = gabled(&mut p);
+    let wall = dormer_wall(&mut p);
+    let height = 5000.0 + 250.0 * 2f64.sqrt();
+    p.doc
+        .transact("Lower", |t| {
+            t.set_wall_top(wall, TopConstraint::Unconnected { height })?;
+            t.attach_base(wall, Some(roof))
+        })
+        .unwrap();
+    // A triangle 2 m each way at either end, and nothing under the ridge.
+    let area = p.doc.wall_shape(wall).unwrap().area();
+    assert!((area - 4e6).abs() < 1.0, "{area}");
+}
+
+#[test]
+fn a_wall_goes_down_to_what_it_stands_on() {
+    let mut p = project();
+    let wall = gable_wall(&mut p, 5000.0);
+    let (floors, level) = (p.doc.types_in(Category::Floors)[0], p.l1);
+    let corners = [(0.0, 0.0), (10e3, 0.0), (10e3, 6e3), (0.0, 6e3)];
+    let outline = corners.map(|(x, y)| Point2::new(x, y)).to_vec();
+    let floor = p
+        .doc
+        .transact("Floor", |t| {
+            let floor = t.create_slab(floors, level, -500.0, vec![outline])?;
+            t.attach_base(wall, Some(floor))?;
+            Ok(floor)
+        })
+        .unwrap();
+    let top = p.doc.slab_shape(floor).unwrap().top;
+    let shape = p.doc.wall_shape(wall).unwrap();
+    assert_eq!(shape.geometry.base_elevation, top);
+    assert!((shape.area() - (3000.0 - top) * 6000.0).abs() < 1.0);
+}

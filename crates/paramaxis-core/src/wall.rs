@@ -328,6 +328,9 @@ pub(crate) struct Wall {
     /// A roof that the top follows the underside of, where it passes beneath.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attached: Option<ElementId>,
+    /// What its foot stands on, whatever its base offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing: Option<ElementId>,
     /// How far it leans from upright, in radians, towards its exterior.
     #[serde(default, skip_serializing_if = "is_upright")]
     pub slant: f64,

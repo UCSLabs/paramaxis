@@ -1232,6 +1232,34 @@ impl Document {
         Ok(self.wall(wall)?.attached)
     }
 
+    /// Floors, ceilings and roofs that a wall is over, under or through, the
+    /// lowest first.
+    pub fn slabs_in_line(&self, wall: ElementId) -> Vec<ElementId> {
+        let Ok(line) = self.wall_geometry(wall).map(|g| g.centerline) else {
+            return vec![];
+        };
+        let points = [0.02, 0.25, 0.5, 0.75, 0.98].map(|part| line.at(line.length() * part));
+        let all = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Slab(slab) => {
+                let loops = crate::slab::flatten(&slab.loops, &slab.bulges);
+                let meets = points.iter().any(|p| {
+                    let around = loops.iter().filter(|l| crate::slab::contains(l, *p));
+                    around.count() % 2 == 1
+                });
+                meets.then(|| Some((id, self.elevation(id).ok()?)))?
+            }
+            _ => None,
+        });
+        let mut all: Vec<_> = all.collect();
+        all.sort_by(|a, b| a.1.total_cmp(&b.1));
+        all.into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// The roof or floor that a wall's foot follows.
+    pub fn stands_on(&self, wall: ElementId) -> Result<Option<ElementId>> {
+        Ok(self.wall(wall)?.standing)
+    }
+
     /// Default graphics of a category, or of one of its subcategories.
     pub fn object_style(
         &self,
@@ -2471,10 +2499,13 @@ impl Document {
                 {
                     shape.forget(|id| deleted.contains(id));
                 }
-                if let Shape::Wall(wall) = &mut i.shape
-                    && gone(&wall.attached)
-                {
-                    wall.attached = None;
+                if let Shape::Wall(wall) = &mut i.shape {
+                    if gone(&wall.attached) {
+                        wall.attached = None;
+                    }
+                    if gone(&wall.standing) {
+                        wall.standing = None;
+                    }
                 }
                 if let Shape::Dimension(dimension) = &mut i.shape {
                     let references = &mut dimension.references;
@@ -2636,6 +2667,7 @@ impl Document {
                     if wall.slant != 0.0
                         && (wall.line.is_arc()
                             || wall.attached.is_some()
+                            || wall.standing.is_some()
                             || self.curtain_grid(self.type_of(id)?).is_some())
                     {
                         return Err(Error::InvalidValue(

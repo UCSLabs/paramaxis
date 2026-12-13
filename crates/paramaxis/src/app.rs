@@ -4262,6 +4262,20 @@ impl App {
                     self.start_sketch(sketch);
                 }
             }
+            M::FollowTop(to) => {
+                self.apply_drafts();
+                let walls = self.view.selected.clone();
+                self.change("Attach Top", |t| {
+                    walls.iter().try_for_each(|w| t.attach_top(*w, to))
+                });
+            }
+            M::FollowBase(to) => {
+                self.apply_drafts();
+                let walls = self.view.selected.clone();
+                self.change("Attach Base", |t| {
+                    walls.iter().try_for_each(|w| t.attach_base(*w, to))
+                });
+            }
             M::AttachTop(on) => {
                 self.apply_drafts();
                 self.attach_tops(on);
@@ -7842,6 +7856,18 @@ mod tests {
         );
         ui.act(|s| drop(s.click("Detach top").unwrap()));
         assert!(ui.0.model.walls().values().all(|w| w.highest() == 3000.0));
+
+        // Chosen by name, a wall's foot stands on the roof instead.
+        let wall = *walls.first().unwrap();
+        ui.0.select(Some(wall));
+        ui.centre_of("Top follows");
+        ui.centre_of("Base follows");
+        let follow = |to| Message::Properties(properties::Message::FollowBase(to));
+        let _ = ui.0.update(follow(Some(roof)));
+        assert_eq!(ui.0.doc.stands_on(wall), Ok(Some(roof)));
+        assert!(ui.0.model.walls()[&wall].has_sloping_foot());
+        let _ = ui.0.update(follow(None));
+        assert!(!ui.0.model.walls()[&wall].has_sloping_foot());
 
         ui.0.select(Some(roof));
         ui.named(key::Named::Delete);

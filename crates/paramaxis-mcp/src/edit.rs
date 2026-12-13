@@ -184,9 +184,10 @@ const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "attach_walls",
-        about: "Makes the tops of walls follow the underside of a roof.",
+        about: "Makes the tops of walls follow the underside of a roof, or their feet its top, as \
+                for the sides of a dormer.",
         required: &[("walls", Ids, ""), ("to", Id, "A roof, floor or ceiling.")],
-        optional: &[],
+        optional: &[("base", Flag, "Their feet, and not their tops.")],
     },
     Operation {
         name: "create_room",
@@ -1089,7 +1090,10 @@ fn run(
         "attach_walls" => {
             let to = a.id(t, names, "to")?;
             for wall in a.ids(t, names, "walls")? {
-                t.attach_top(wall, Some(to))?;
+                match a.flag("base")? {
+                    true => t.attach_base(wall, Some(to))?,
+                    false => t.attach_top(wall, Some(to))?,
+                }
             }
             Ok(vec![])
         }

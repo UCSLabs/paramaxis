@@ -639,7 +639,6 @@ impl Chunk {
         let [outside, inside] = shape
             .coats
             .map(|c| c.map_or(Material::Wall, Material::Coat));
-        let base = shape.geometry.base_elevation;
         let joined = shape.joined();
         for (i, piece) in pieces.iter().enumerate() {
             let outline = piece.outline();
@@ -655,12 +654,14 @@ impl Chunk {
                 // The first point and those after the far end are at the near end.
                 let upper = piece.upper(high);
                 let is_far = |i: usize| (1..=piece.far.len()).contains(&i);
+                let lower = piece.lower(low);
                 let height = |i: usize| upper[usize::from(is_far(i))];
+                let depth = |i: usize| lower[usize::from(is_far(i))];
                 let ring = |z: &dyn Fn(usize) -> f64| -> Vec<Vec3> {
                     let points = outline.iter().enumerate();
                     points.map(|(i, p)| self.point(*p, z(i))).collect()
                 };
-                let (under, over) = (ring(&|_| low), ring(&height));
+                let (under, over) = (ring(&depth), ring(&height));
                 let centre = self.point(middle, low);
                 self.face(&under, -Vec3::Z, outside);
                 self.face(&over, Vec3::Z, outside);
@@ -675,7 +676,8 @@ impl Chunk {
                     } else {
                         Some((i.checked_sub(1).map(|i| &pieces[i]), joined[0]))
                     };
-                    let normal = (under[next] - under[e]).cross(Vec3::Z).normalize_or_zero();
+                    let along = (under[next] - under[e]).with_z(0.0);
+                    let normal = along.cross(Vec3::Z).normalize_or_zero();
                     let outward = if normal.dot(under[e] - centre) < 0.0 {
                         -normal
                     } else {
@@ -698,13 +700,15 @@ impl Chunk {
                     };
                     // Across the wall: shown where there is nothing beyond it.
                     let end = usize::from(is_far(e));
-                    let top = piece.top[end];
+                    let (top, base) = (piece.top[end], piece.foot[end]);
                     // As high as the neighbour is where the two meet.
                     let beyond: Vec<_> = neighbour.map_or(vec![], |n| {
                         let solid = n.solid.iter();
-                        solid.map(|(a, b)| (*a, n.upper(*b)[1 - end])).collect()
+                        solid
+                            .map(|(a, b)| (n.lower(*a)[1 - end], n.upper(*b)[1 - end]))
+                            .collect()
                     });
-                    for (from, to) in without(low, upper[end], &beyond) {
+                    for (from, to) in without(lower[end], upper[end], &beyond) {
                         let [a, b] = [e, next].map(|i| self.point(outline[i], from));
                         let [c, d] = [next, e].map(|i| self.point(outline[i], to));
                         self.face(&[a, b, c, d], outward, outside);

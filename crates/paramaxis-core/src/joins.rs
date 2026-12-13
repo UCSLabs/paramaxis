@@ -55,15 +55,17 @@ pub struct WallPiece {
     /// Elevation of the wall's top at each end. Any solid part that reaches
     /// the higher of these follows the slope between them.
     pub top: [f64; 2],
+    /// The same for its foot, and the lower of these.
+    pub foot: [f64; 2],
 }
 
-/// Part of a wall's top where it follows a roof.
+/// Part of a wall's top or foot where it follows a roof.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TopSlope {
     /// Distances along the location line.
     pub along: [f64; 2],
     /// Elevation at each.
-    pub top: [f64; 2],
+    pub height: [f64; 2],
 }
 
 impl WallPiece {
@@ -75,6 +77,25 @@ impl WallPiece {
         } else {
             [high; 2]
         }
+    }
+
+    /// The same for the lower edge.
+    pub fn lower(&self, low: f64) -> [f64; 2] {
+        let lowest = self.foot[0].min(self.foot[1]);
+        if low <= lowest + 1e-6 {
+            self.foot
+        } else {
+            [low; 2]
+        }
+    }
+
+    /// Whether it is solid at an elevation, half way along.
+    fn is_solid(&self, elevation: f64) -> bool {
+        let mut solid = self.solid.iter();
+        solid.any(|(low, high)| {
+            let [[a, b], [c, d]] = [self.lower(*low), self.upper(*high)];
+            (a + b) / 2.0 <= elevation && elevation < (c + d) / 2.0
+        })
     }
 
     /// Outline in plan: along the exterior, round the far end, and back.
@@ -145,6 +166,8 @@ pub struct WallShape {
     openings: Vec<WallOpening>,
     /// The whole top in order, if it follows a roof. Otherwise empty.
     tops: Vec<TopSlope>,
+    /// The same for its foot, if that stands on a roof or a floor.
+    feet: Vec<TopSlope>,
     /// How it is divided up, if it is a curtain wall.
     pub curtain: Option<CurtainGrid>,
     /// How far it leans towards its exterior for each millimetre of height.
@@ -174,6 +197,7 @@ impl WallShape {
             joined: [false; 2],
             openings: vec![],
             tops: vec![],
+            feet: vec![],
             curtain: None,
             slant: 0.0,
             leans: [(0.0, 0.0); 2],
@@ -299,9 +323,45 @@ impl WallShape {
     /// The wall divided at the edges of its openings and where other walls run
     /// through it, from start to end.
     pub fn pieces(&self) -> Vec<WallPiece> {
-        let base = self.geometry.base_elevation;
+        self.pieces_cut(None)
+    }
+
+    /// Where its top or its foot passes an elevation, and where they meet.
+    fn slope_cuts(&self, elevation: Option<f64>) -> Vec<f64> {
+        if self.tops.is_empty() && self.feet.is_empty() {
+            return vec![];
+        }
+        let slopes = self.tops.iter().chain(&self.feet);
+        let mut cuts: Vec<f64> = slopes.flat_map(|t| t.along).collect();
+        cuts.sort_by(f64::total_cmp);
+        let mut more = vec![];
+        for pair in cuts.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if b - a < 1e-6 {
+                continue;
+            }
+            let (top, foot) = (self.top_between(a, b), self.foot_between(a, b));
+            let level = elevation.map(|z| [z; 2]);
+            let pairs = [
+                (!self.feet.is_empty()).then_some((top, foot)),
+                level.map(|z| (top, z)),
+                level.map(|z| (foot, z)),
+            ];
+            for (p, q) in pairs.into_iter().flatten() {
+                let gaps = [p[0] - q[0], p[1] - q[1]];
+                if gaps[0] * gaps[1] < 0.0 {
+                    more.push(a + (b - a) * gaps[0] / (gaps[0] - gaps[1]));
+                }
+            }
+        }
+        cuts.extend(more);
+        cuts
+    }
+
+    /// The same, divided as well where a slope passes an elevation.
+    fn pieces_cut(&self, elevation: Option<f64>) -> Vec<WallPiece> {
         let openings = self.openings.iter().flat_map(|o| [o.from, o.to]);
-        let slopes = self.tops.iter().flat_map(|t| t.along);
+        let slopes = self.slope_cuts(elevation).into_iter();
         let [first, last] = self.limits.unwrap_or([0.0, self.geometry.length()]);
         let mut cuts: Vec<f64> = openings.chain(slopes).chain(self.facets()).collect();
         // Where each side of a crossing is along the middle, and across the wall.
@@ -330,6 +390,9 @@ impl WallShape {
             let middle = (start + end) / 2.0;
             let tops = self.top_between(start, end);
             let top = tops[0].max(tops[1]);
+            let foot = self.foot_between(start, end);
+            let is_there = foot[0] + foot[1] < tops[0] + tops[1];
+            let base = foot[0].min(foot[1]);
             let mut holes: Vec<_> = self
                 .openings
                 .iter()
@@ -353,6 +416,9 @@ impl WallShape {
             if from < top {
                 solid.push((from, top));
             }
+            if !is_there {
+                solid.clear();
+            }
             if let Some(course) = self.course {
                 for (low, high) in &mut solid {
                     (*low, *high) = (low.max(course.low), high.min(course.high));
@@ -370,6 +436,7 @@ impl WallShape {
                 },
                 solid,
                 top: tops,
+                foot,
             });
         }
         pieces
@@ -377,35 +444,32 @@ impl WallShape {
 
     /// Elevation of the top at two places with no change of slope between them.
     fn top_between(&self, start: f64, end: f64) -> [f64; 2] {
-        let middle = (start + end) / 2.0;
-        let part = self
-            .tops
-            .iter()
-            .find(|t| t.along[0] <= middle && middle <= t.along[1]);
-        let Some(part) = part else {
-            return [self.geometry.top_elevation; 2];
-        };
-        let [a, b] = part.along;
-        [start, end].map(|x| {
-            let share = ((x - a) / (b - a)).clamp(0.0, 1.0);
-            part.top[0] + (part.top[1] - part.top[0]) * share
-        })
+        between(&self.tops, start, end).unwrap_or([self.geometry.top_elevation; 2])
+    }
+
+    /// The same for its foot.
+    fn foot_between(&self, start: f64, end: f64) -> [f64; 2] {
+        between(&self.feet, start, end).unwrap_or([self.geometry.base_elevation; 2])
     }
 
     /// Elevation of the top at a distance along the wall.
     pub fn top_at(&self, along: f64) -> f64 {
-        let part = self.tops.iter().find(|t| along <= t.along[1]);
-        let Some(part) = part.or(self.tops.last()) else {
-            return self.geometry.top_elevation;
-        };
-        let [a, b] = part.along;
-        let share = ((along - a) / (b - a)).clamp(0.0, 1.0);
-        part.top[0] + (part.top[1] - part.top[0]) * share
+        height_along(&self.tops, along).unwrap_or(self.geometry.top_elevation)
+    }
+
+    /// Elevation of its foot at a distance along the wall.
+    pub fn foot_at(&self, along: f64) -> f64 {
+        height_along(&self.feet, along).unwrap_or(self.geometry.base_elevation)
+    }
+
+    /// Whether its foot follows something that it stands on.
+    pub fn has_sloping_foot(&self) -> bool {
+        !self.feet.is_empty()
     }
 
     /// Elevation of the highest point.
     pub fn highest(&self) -> f64 {
-        let tops = self.tops.iter().flat_map(|t| t.top);
+        let tops = self.tops.iter().flat_map(|t| t.height);
         tops.reduce(f64::max).unwrap_or(self.geometry.top_elevation)
     }
 
@@ -505,8 +569,11 @@ impl WallShape {
 
     /// Elevation of the lowest point, for one of [`Self::courses`].
     pub fn lowest(&self) -> f64 {
+        let feet = self.feet.iter().flat_map(|t| t.height);
+        let base = feet.reduce(f64::min);
+        let base = base.unwrap_or(self.geometry.base_elevation);
         let course = self.course.map_or(f64::NEG_INFINITY, |c| c.low);
-        course.max(self.geometry.base_elevation)
+        course.max(base)
     }
 
     /// Corners of each end, on its exterior and interior faces.
@@ -517,6 +584,27 @@ impl WallShape {
     /// Makes the top follow the underside of a slab, judged along the middle
     /// of the wall.
     fn follow(&mut self, slab: &SlabShape) {
+        let (top, base) = (self.geometry.top_elevation, self.geometry.base_elevation);
+        self.tops = self.slopes_along(slab, 0.0, top);
+        // Never below its own foot.
+        for height in self.tops.iter_mut().flat_map(|t| &mut t.height) {
+            *height = height.max(base);
+        }
+    }
+
+    /// Makes the foot follow the top of a slab, up or down, wherever that is
+    /// under it or through it.
+    fn stand_on(&mut self, slab: &SlabShape) {
+        let base = self.geometry.base_elevation;
+        self.feet = self.slopes_along(slab, slab.thickness, base);
+        let feet = self.feet.iter().flat_map(|t| t.height);
+        self.geometry.base_elevation = feet.fold(base, f64::min);
+    }
+
+    /// The underside of a slab along the middle of the wall, or so far above
+    /// that, and a height for where there is none.
+    fn slopes_along(&self, slab: &SlabShape, up: f64, otherwise: f64) -> Vec<TopSlope> {
+        let mut found = vec![];
         let g = &self.geometry;
         let length = g.centerline.length();
         // Everywhere the line passes from one part of the slab to another.
@@ -563,13 +651,13 @@ impl WallShape {
                 let face = slab.faces.iter().find(|f| f.covers(middle));
                 face.map(|f| [a, b].map(|x| slab.bottom + f.height_at(g.centerline.at(x))))
             };
-            let top = top.unwrap_or([g.top_elevation; 2]);
-            self.tops.push(TopSlope {
+            let height = top.map_or([otherwise; 2], |t| t.map(|z| z + up));
+            found.push(TopSlope {
                 along: [a * scale, b * scale],
-                // Never below its own foot.
-                top: top.map(|z| z.max(g.base_elevation)),
+                height,
             });
         }
+        found
     }
 
     /// Outlines of the wall where it is cut at an elevation: one, or several
@@ -582,11 +670,8 @@ impl WallShape {
             let outlines = courses.iter().map(|c| c.outlines_at(elevation));
             return outlines.flatten().collect();
         }
-        let pieces = self.pieces();
-        let is_solid = |p: &WallPiece| {
-            let mut ranges = p.solid.iter();
-            ranges.any(|(a, b)| *a <= elevation && elevation < *b)
-        };
+        let pieces = self.pieces_cut(Some(elevation));
+        let is_solid = |p: &WallPiece| p.is_solid(elevation);
         let mut outlines = vec![];
         for run in pieces.chunk_by(|a, b| is_solid(a) == is_solid(b)) {
             if let ([first, ..], [.., last]) = (run, run)
@@ -614,13 +699,12 @@ impl WallShape {
             return lines.collect();
         }
         let up = elevation - self.geometry.base_elevation;
-        let pieces = self.pieces();
+        let pieces = self.pieces_cut(Some(elevation));
         let mut lines: Vec<Line2> = vec![];
         for share in shares {
             let first = lines.len();
             for (i, piece) in pieces.iter().enumerate() {
-                let mut ranges = piece.solid.iter();
-                if !ranges.any(|(a, b)| *a <= elevation && elevation < *b) {
+                if !piece.is_solid(elevation) {
                     continue;
                 }
                 let leans = self.leans(i, pieces.len(), [1, 1]);
@@ -774,6 +858,7 @@ impl WallShape {
         if self.course.is_none()
             && self.openings.is_empty()
             && self.tops.is_empty()
+            && self.feet.is_empty()
             && !self.is_crossed()
         {
             return plan_area(&self.outline()) * self.geometry.height();
@@ -781,8 +866,8 @@ impl WallShape {
         let pieces = self.pieces();
         let volume = |p: &WallPiece| {
             let height = p.solid.iter().map(|(low, high)| {
-                let [a, b] = p.upper(*high);
-                (a + b) / 2.0 - low
+                let [[a, b], [c, d]] = [p.upper(*high), p.lower(*low)];
+                (a + b - c - d) / 2.0
             });
             let height: f64 = height.sum();
             plan_area(&p.outline()) * height
@@ -802,6 +887,27 @@ impl WallShape {
         }
         // A face that leans is longer than it is high.
         self.volume() / self.geometry.width * self.slant.hypot(1.0)
+    }
+}
+
+/// Heights at two places along some slopes, with no change between them.
+fn between(slopes: &[TopSlope], start: f64, end: f64) -> Option<[f64; 2]> {
+    let middle = (start + end) / 2.0;
+    let mut slopes = slopes.iter();
+    let part = slopes.find(|t| t.along[0] <= middle && middle <= t.along[1])?;
+    Some([start, end].map(|x| part.height_at(x)))
+}
+
+fn height_along(slopes: &[TopSlope], along: f64) -> Option<f64> {
+    let part = slopes.iter().find(|t| along <= t.along[1]);
+    Some(part.or(slopes.last())?.height_at(along))
+}
+
+impl TopSlope {
+    fn height_at(&self, along: f64) -> f64 {
+        let [a, b] = self.along;
+        let share = ((along - a) / (b - a)).clamp(0.0, 1.0);
+        self.height[0] + (self.height[1] - self.height[0]) * share
     }
 }
 
@@ -875,6 +981,8 @@ struct Candidate {
     g: WallGeometry,
     /// What its top follows.
     attached: Option<ElementId>,
+    /// What its foot stands on, without any openings.
+    standing: Option<Box<SlabShape>>,
     /// Whether rooms stop at it.
     bounding: bool,
     curtain: Option<CurtainGrid>,
@@ -951,7 +1059,13 @@ impl Candidate {
     /// of panels are left to overlap.
     fn crossed_by(&self, other: &Self) -> Option<Crossing> {
         let plain = |w: &Self| !w.g.location_line.is_arc() && w.slant == 0.0 && w.curtain.is_none();
-        if other.id == self.id || !plain(self) || !plain(other) || !self.heeds(other) {
+        // Where the foot of one is depends on what it stands on.
+        if other.standing.is_some()
+            || other.id == self.id
+            || !plain(self)
+            || !plain(other)
+            || !self.heeds(other)
+        {
             return None;
         }
         // The one that stays is not divided by one that is taken down.
@@ -1496,7 +1610,7 @@ impl BuildingModel {
         let walls = self
             .shapes
             .values()
-            .filter(|s| s.geometry.base_elevation <= height && height < s.geometry.top_elevation);
+            .filter(|s| s.lowest() <= height && height < s.geometry.top_elevation);
         crate::cut::outsides(walls.map(WallShape::outline))
     }
 
@@ -1519,7 +1633,7 @@ impl BuildingModel {
         };
         let height = elevation + ROOM_HEIGHT;
         let walls = self.shapes.iter().filter(|(id, s)| {
-            s.geometry.base_elevation <= height
+            s.lowest() <= height
                 && height < s.geometry.top_elevation
                 && self.walls.get(id).is_some_and(|w| w.bounding)
         });
@@ -1706,7 +1820,16 @@ impl BuildingModel {
         let opening = |id: ElementId| doc.wall_opening(id).filter(|_| era.includes(doc, id));
         let (walls, openings): (Vec<_>, Vec<_>) = match contained {
             Some(ids) => (
-                ids.iter().map(|id| (*id, candidate(*id))).collect(),
+                {
+                    // What stands on something goes up and down with it.
+                    let on = |w: &&std::sync::Arc<Candidate>| {
+                        let slab = w.standing.as_ref();
+                        slab.is_some_and(|s| ids.contains(&s.id))
+                    };
+                    let standing = self.walls.values().filter(on).map(|w| w.id);
+                    let all: BTreeSet<_> = ids.iter().copied().chain(standing).collect();
+                    all.into_iter().map(|id| (id, candidate(id))).collect()
+                },
                 ids.iter().map(|id| (*id, opening(*id))).collect(),
             ),
             None => {
@@ -1727,7 +1850,7 @@ impl BuildingModel {
             let state = |w: &Candidate| {
                 (
                     (w.g, w.slant, w.joins),
-                    w.attached,
+                    (w.attached, w.standing.clone()),
                     w.bounding,
                     (w.curtain, w.coats, w.layers.clone()),
                     w.leaving,
@@ -2114,6 +2237,9 @@ impl BuildingModel {
             if let Some(slab) = roof.and_then(|r| self.slabs.get(&r)) {
                 shape.follow(slab);
             }
+            if let Some(slab) = &self.walls[id].standing {
+                shape.stand_on(slab);
+            }
         }
         for (host, opening) in self.openings.values() {
             if let Some(shape) = made.get_mut(host) {
@@ -2165,9 +2291,12 @@ impl Document {
 
     fn wall_candidate(&self, id: ElementId) -> Option<Candidate> {
         let layers = self.made_of(self.type_of(id).ok()?);
+        let standing = self.wall(id).ok()?.standing;
+        let standing = standing.and_then(|s| self.uncut_slab(s).ok());
         Some(Candidate {
             coats: crate::material::coats(&layers),
             layers,
+            standing: standing.map(Box::new),
             ..self.plain_candidate(id)?
         })
     }
@@ -2183,6 +2312,7 @@ impl Document {
             id,
             g,
             attached,
+            standing: None,
             bounding,
             joins: wall.joins,
             curtain: self.curtain_grid(type_id),
@@ -2207,6 +2337,9 @@ impl Document {
             id: wall,
             g: self.wall_geometry(wall)?,
             attached: self.attached_to(wall)?,
+            standing: self
+                .stands_on(wall)?
+                .and_then(|s| Some(Box::new(self.uncut_slab(s).ok()?))),
             bounding: self.wall(wall)?.room_bounding,
             coats: crate::material::coats(&layers),
             layers,
@@ -2225,6 +2358,9 @@ impl Document {
         shape.crossings = crossings(&wall, &shape, near.iter());
         if let Some(slab) = wall.attached.and_then(|r| self.slab_shape(r).ok()) {
             shape.follow(&slab);
+        }
+        if let Some(slab) = &wall.standing {
+            shape.stand_on(slab);
         }
         let own = self.openings().filter(|(_, o)| o.host == wall.id);
         let own = own.filter_map(|(id, _)| self.wall_opening(id));

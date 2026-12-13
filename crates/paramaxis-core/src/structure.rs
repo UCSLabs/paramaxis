@@ -1418,7 +1418,7 @@ impl Document {
                         let holes = near.map(|o| [o.bottom, o.top]).collect();
                         let at = g.centerline.offset_left(face);
                         let at = at.at(x * share * at.length() / g.centerline.length());
-                        let span = [g.base_elevation + inset, wall.top_at(x) - inset];
+                        let span = [wall.foot_at(x) + inset, wall.top_at(x) - inset];
                         for [low, high] in without(span, holes) {
                             bars.push([(at, low), (at, high)]);
                         }
@@ -1426,7 +1426,8 @@ impl Document {
                     let lowest = wall.top_at(0.0).min(wall.top_at(length));
                     let line = g.centerline.offset_left(inner);
                     let scale = line.length() / length;
-                    for z in spread(g.base_elevation + inset, lowest - inset, spacing) {
+                    let highest = wall.foot_at(0.0).max(wall.foot_at(length));
+                    for z in spread(highest + inset, lowest - inset, spacing) {
                         let near = wall.openings().iter();
                         let near = near.filter(|o| z > o.bottom - inset && z < o.top + inset);
                         let holes = near.map(|o| [o.from, o.to]).collect();

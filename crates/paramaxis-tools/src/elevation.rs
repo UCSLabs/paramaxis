@@ -197,13 +197,19 @@ fn body_faces(id: ElementId, wall: &WallShape, plane: &Plane, faces: &mut Vec<Cu
                     .geometry
                     .location_line
                     .distance_along(plane.point(x, 0.0));
-                wall.top_at(along)
+                (wall.top_at(along), wall.foot_at(along))
             });
+            let (tops, feet) = (tops.map(|t| t.0), tops.map(|t| t.1));
+            let lowest = piece.foot[0].min(piece.foot[1]);
             let highest = piece.top[0].max(piece.top[1]);
             faces.extend(piece.solid.iter().map(|(low, high)| {
                 let reaches = *high >= highest - 1e-6;
                 let high = if reaches { tops } else { [*high; 2] };
-                CutFace::new(id, across, [*low; 2], high)
+                let low = match *low <= lowest + 1e-6 {
+                    true => feet,
+                    false => [*low; 2],
+                };
+                CutFace::new(id, across, low, high)
             }));
         }
     }

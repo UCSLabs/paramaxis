@@ -99,6 +99,7 @@ fn a_small_house_can_be_built() {
              "outline": [[-500, -500], [8500, -500], [8500, 6500], [-500, 6500]],
              "slopes": [30, null, 30, null]},
             {"op": "attach_walls", "walls": "$walls", "to": "$roof"},
+            {"op": "attach_walls", "walls": "$walls", "to": "$roof", "base": false},
             {"op": "create_all_rooms", "level": "L1", "as": "rooms"},
             {"op": "set_parameter", "ids": "$rooms", "parameter": "department", "value": "Home"},
             {"op": "load_family", "name": "Desk", "as": "desk"},
@@ -108,7 +109,7 @@ fn a_small_house_can_be_built() {
     )
     .unwrap();
     assert_eq!(result["results"][1]["ids"].as_array().unwrap().len(), 4);
-    assert_eq!(result["results"][7]["ids"].as_array().unwrap().len(), 2);
+    assert_eq!(result["results"][8]["ids"].as_array().unwrap().len(), 2);
 
     let south = result["results"][1]["ids"][3].clone();
     edit(

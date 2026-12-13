@@ -61,8 +61,9 @@ use crate::{
 /// 84 how rooms are measured,
 /// 85 edges of floors that follow walls,
 /// 86 patterns on the faces of things,
-/// and 87 openings through one floor, ceiling or roof. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 87;
+/// 87 openings through one floor, ceiling or roof,
+/// and 88 walls that stand on a roof. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 88;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -380,8 +381,8 @@ impl Document {
                             if let TopConstraint::Level { level, .. } = wall.top {
                                 self.level(level)?;
                             }
-                            if let Some(roof) = wall.attached {
-                                self.slab(roof)?;
+                            for roof in wall.attached.iter().chain(&wall.standing) {
+                                self.slab(*roof)?;
                             }
                             kind.family == self.wall_family
                         }

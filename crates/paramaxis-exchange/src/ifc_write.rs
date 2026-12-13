@@ -662,6 +662,7 @@ impl Export<'_> {
         }
         let flat =
             wall.highest() == g.top_elevation && wall.top_at(g.length() / 2.0) == g.top_elevation;
+        let flat = flat && !wall.has_sloping_foot();
         let courses = wall.courses();
         let parts = if flat && !wall.is_crossed() && courses.is_none() {
             vec![(
@@ -682,11 +683,14 @@ impl Export<'_> {
             };
             let pieces = pieces.iter().flat_map(|piece| {
                 piece.solid.iter().map(|(low, high)| {
-                    let upper = piece.upper(*high);
+                    let (lower, upper) = (piece.lower(*low), piece.upper(*high));
                     let outline = piece.outline();
                     let far = 1..=piece.far.len();
-                    let heights = (0..outline.len()).map(|i| upper[usize::from(far.contains(&i))]);
-                    (between(&outline, *low, &heights.collect::<Vec<_>>()), None)
+                    let heights = (0..outline.len()).map(|i| {
+                        let end = usize::from(far.contains(&i));
+                        [lower[end], upper[end]]
+                    });
+                    (between(&outline, &heights.collect::<Vec<_>>()), None)
                 })
             });
             pieces.collect()
@@ -1090,7 +1094,7 @@ fn upright(outline: &Loop, [low, high]: [f64; 2], rise: impl Fn(Point2) -> f64) 
 }
 
 /// A solid from a level bottom up to a height at each corner.
-fn between(outline: &Loop, low: f64, heights: &[f64]) -> Body {
+fn between(outline: &Loop, heights: &[[f64; 2]]) -> Body {
     let mut corners: Vec<_> = outline
         .iter()
         .copied()
@@ -1099,8 +1103,8 @@ fn between(outline: &Loop, low: f64, heights: &[f64]) -> Body {
     if anticlockwise(outline.clone()) != *outline {
         corners.reverse();
     }
-    let under = corners.iter().map(|(p, _)| [p.x, p.y, low]);
-    let over = corners.iter().map(|(p, z)| [p.x, p.y, *z]);
+    let under = corners.iter().map(|(p, [z, _])| [p.x, p.y, *z]);
+    let over = corners.iter().map(|(p, [_, z])| [p.x, p.y, *z]);
     sides(outline.len(), under.chain(over).collect())
 }
 
@@ -1232,6 +1236,27 @@ mod tests {
         assert!((whole - shape.volume() - gone).abs() < 1e4);
         assert!((volume(&points, &faces) / (whole - gone) - 1.0).abs() < 1e-4);
         assert!(is_closed(&faces));
+    }
+
+    #[test]
+    fn walls_that_stand_on_a_roof_are_closed_solids() {
+        let outline = vec![
+            Point2::new(0.0, 0.0),
+            Point2::new(1000.0, 0.0),
+            Point2::new(1000.0, 200.0),
+            Point2::new(0.0, 200.0),
+        ];
+        // Down to nothing at its far end.
+        let far = [2000.0, 2500.0];
+        for (near, height) in [(1000.0, 1000.0), (2000.0, 500.0)] {
+            let near = [near, 2500.0];
+            let Body::Mesh { points, faces } = between(&outline, &[near, far, far, near]) else {
+                panic!("not a mesh");
+            };
+            assert!(is_closed(&faces));
+            let expected = 1000.0 * 200.0 * height;
+            assert!((volume(&points, &faces) - expected).abs() < 1.0);
+        }
     }
 
     #[test]

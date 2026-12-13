@@ -457,6 +457,14 @@ impl Transaction<'_> {
             copies.insert(id, self.add(record));
         }
         for copy in copies.values() {
+            // Walls copied with the roof over or under them follow the new one.
+            if let Ok(wall) = self.wall(*copy) {
+                let new = |old: Option<ElementId>| old.map(|id| *copies.get(&id).unwrap_or(&id));
+                let (top, foot) = (new(wall.attached), new(wall.standing));
+                if (top, foot) != (wall.attached, wall.standing) {
+                    self.update_wall(*copy, |w| (w.attached, w.standing) = (top, foot))?;
+                }
+            }
             if let Ok(through) = self.shaft(*copy).map(|s| s.through)
                 && let Some(host) = through.and_then(|t| copies.get(&t.host))
             {
