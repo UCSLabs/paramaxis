@@ -114,3 +114,33 @@ fn a_camera_stands_where_it_is_put() {
     let eye = Stop::of(&saved).eye;
     assert!(eye[0].abs() < 1e-6 && eye[1].abs() < 1e-6 && eye[2] == 1700.0);
 }
+
+#[test]
+fn stops_are_moved_turned_and_added_on_plan() {
+    let mut doc = Document::new();
+    let id = doc.transact("Walk", |t| {
+        let level = t.create_level(None, 0.0)?;
+        t.create_walk(level, &[p(0.0, 0.0), p(5000.0, 0.0), p(10_000.0, 0.0)])
+    });
+    let walk = of(&doc, id.unwrap());
+
+    // Those that look where they go still do, and others stay as they are.
+    let aside = walk.moved_stop(1, p(5000.0, 5000.0));
+    assert_eq!(aside.stops[1].eye, [5000.0, 5000.0, 1700.0]);
+    let (x, y) = aside.stops[0].ahead();
+    assert!((x - y).abs() < 1e-9 && x > 0.7);
+    assert!(aside.stops[2].ahead().1 < -0.7);
+    let turned = walk.turned_stop(0, p(0.0, 900.0));
+    assert!((turned.stops[0].ahead().1 - 1.0).abs() < 1e-9);
+    let after = turned.moved_stop(1, p(5000.0, 5000.0));
+    assert_eq!(after.stops[0], turned.stops[0]);
+
+    // One more on the way changes nothing until it is moved.
+    let (more, i) = walk.split(walk.last() / 4.0);
+    assert_eq!((more.stops.len(), i), (4, 1));
+    assert!(more.stops[1].eye[0] > 1000.0 && more.stops[1].eye[0] < 4000.0);
+    assert!(more.path().iter().all(|p| p.y.abs() < 1e-6));
+    assert_eq!(walk.split(0.0), (walk.clone(), 0));
+    // Turning to look at where it stands does nothing.
+    assert_eq!(walk.turned_stop(0, p(0.0, 0.0)), walk);
+}

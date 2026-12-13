@@ -10,7 +10,7 @@ use std::time::Instant;
 use iced::futures::channel::mpsc;
 use iced::widget::{column, container, row, scrollable, slider, text, text_input};
 use iced::{Center, Element, Task, Theme};
-use paramaxis_core::{ElementId, Orientation, Point2, Side, Stop, Walk};
+use paramaxis_core::{ElementId, Line2, Orientation, Point2, Side, Stop, Walk};
 use paramaxis_view::{Camera, Lines, Projection, Scene, Shot};
 
 use crate::app::{App, Message as AppMessage};
@@ -81,11 +81,62 @@ impl Walking {
 /// The way of the walkthrough that is open, for plans to show.
 #[derive(Debug, Clone)]
 pub struct Trail {
+    pub id: ElementId,
+    walk: Walk,
     pub path: Vec<Point2>,
     pub stops: Vec<Point2>,
     pub eye: Point2,
     /// Which way it looks, one unit long.
     pub ahead: (f64, f64),
+    /// The stop that the camera is at.
+    pub at: Option<usize>,
+}
+
+/// What can be taken hold of in a plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    Stop(usize),
+    /// Which way the camera looks at a stop.
+    Sight(usize),
+}
+
+impl Trail {
+    fn of(id: ElementId, walk: Walk, now: Stop, at: Option<usize>) -> Self {
+        let on_plan = |eye: [f64; 3]| Point2::new(eye[0], eye[1]);
+        Self {
+            id,
+            path: walk.path(),
+            stops: walk.stops.iter().map(|s| on_plan(s.eye)).collect(),
+            eye: on_plan(now.eye),
+            ahead: now.ahead(),
+            at,
+            walk,
+        }
+    }
+
+    /// As it would be with something dragged to a place.
+    pub fn dragged(&self, hold: Hold, to: Point2) -> Self {
+        let (walk, i) = match hold {
+            Hold::Stop(i) => (self.walk.moved_stop(i, to), i),
+            Hold::Sight(i) => (self.walk.turned_stop(i, to), i),
+        };
+        let now = walk.stops[i];
+        Self::of(self.id, walk, now, Some(i))
+    }
+
+    /// How far from the way a place is, and the picture taken nearest to it.
+    pub fn nearest(&self, to: Point2) -> (f64, f64) {
+        let parts = (self.path.len() - 1) as f64;
+        let sides = self.path.windows(2).enumerate().map(|(i, w)| {
+            let line = Line2::new(w[0], w[1]);
+            let at = line.nearest(to);
+            let along = Line2::new(w[0], at).length() / line.length().max(1e-6);
+            let frame = (i as f64 + along.min(1.0)) / parts * self.walk.last();
+            (Line2::new(at, to).length(), frame)
+        });
+        let nearest = sides.min_by(|a, b| a.0.total_cmp(&b.0));
+        nearest.unwrap_or((f64::INFINITY, 0.0))
+    }
 }
 
 pub fn camera_at(scene: &Scene, from: &Orientation) -> Camera {
@@ -176,15 +227,61 @@ impl App {
             let is_seen = self.dock.is_visible(Panel::Saved(id));
             Some((id, self.walk_of(id).filter(|_| is_seen)?))
         })?;
-        let (view, _) = self.open_3d(Some(id))?;
+        let (view, walking) = self.open_3d(Some(id))?;
         let now = Stop::of(&self.orientation_of(Some(id), view));
-        let on_plan = |eye: [f64; 3]| Point2::new(eye[0], eye[1]);
-        Some(Trail {
-            path: walk.path(),
-            stops: walk.stops.iter().map(|s| on_plan(s.eye)).collect(),
-            eye: on_plan(now.eye),
-            ahead: now.ahead(),
-        })
+        // It may have been walked away from there.
+        let at = walk.stop_near(walking.frame).filter(|i| {
+            let off = [0, 1, 2].map(|n| walk.stops[*i].eye[n] - now.eye[n]);
+            off.iter().all(|v| v.abs() < 50.0)
+        });
+        Some(Trail::of(id, walk, now, at))
+    }
+
+    /// Goes to a stop that was clicked in a plan, and first puts it where it
+    /// was dragged.
+    pub fn drag_walk(&mut self, id: ElementId, hold: Hold, to: Option<Point2>) {
+        let Some(walk) = self.walk_of(id) else {
+            return;
+        };
+        let (what, changed, i) = match (hold, to) {
+            (Hold::Stop(i), Some(to)) if i < walk.stops.len() => {
+                ("Move Key Frame", walk.moved_stop(i, to), i)
+            }
+            (Hold::Sight(i), Some(to)) if i < walk.stops.len() => {
+                ("Turn Key Frame", walk.turned_stop(i, to), i)
+            }
+            (Hold::Stop(i) | Hold::Sight(i), _) => ("", walk.clone(), i),
+        };
+        if changed == walk || self.set_walk(what, id, changed) {
+            self.go_to_stop(id, i);
+        }
+    }
+
+    /// Puts one more stop on the way, at a picture.
+    pub fn split_walk(&mut self, id: ElementId, frame: f64) {
+        let Some(walk) = self.walk_of(id) else {
+            return;
+        };
+        let (to, i) = walk.split(frame);
+        if to == walk || self.set_walk("Key Frame", id, to) {
+            self.go_to_stop(id, i);
+        }
+    }
+
+    fn go_to_stop(&mut self, id: ElementId, i: usize) {
+        self.turn_to(Some(id));
+        self.walking.pause();
+        let Some((_, walk)) = self.open_walk() else {
+            return;
+        };
+        if let Some(at) = walk.stops_at().get(i) {
+            self.go_along(*at);
+            self.notice = Some(format!(
+                "Key frame {} of {}: drag its dot to move it, or the one ahead of it to turn it.",
+                i + 1,
+                walk.stops.len()
+            ));
+        }
     }
 
     /// Stands where the open walkthrough has got to.

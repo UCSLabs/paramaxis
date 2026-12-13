@@ -130,6 +130,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 119. Crops of plans that are dragged, switched off and have their edges hidden (9.7)
 120. Crops of elevations and sections (4, 9.7)
 121. Callouts dragged, opened and deleted from their parent plan, and sections opened by a double click (9.11)
+122. Walkthroughs changed by dragging in plans (9.11)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -169,8 +170,8 @@ Cloud features are excluded, as in the spec (21).
   a degree, with no refraction, and summer time has to be typed as part of the hours from UTC.
   The crop of a 3D view goes by how wide it looks from the eye, while sheets show 3D views without
   perspective, so things much nearer or further off than the middle can fall on the other side of its
-  edge there. Walkthroughs cannot be cropped. The way a walkthrough goes cannot be dragged about in a plan, only changed from where the camera
-  is. It is saved as pictures and not as a video, all of one size. Doors stay shut
+  edge there. Walkthroughs cannot be cropped. The way a walkthrough goes is dragged only in plans, and its heights are changed only from where the
+  camera is. It is saved as pictures and not as a video, all of one size. Doors stay shut
   as it goes through them, and how wide a camera sees cannot be set.
 - Which of two crossing walls runs through cannot be chosen. They still overlap if either curves,
   leans or is a curtain wall, if a door or window of the one that stops is there, if a third wall

@@ -35,13 +35,13 @@ use crate::notes;
 use crate::plan_shadows::{Cast, Over};
 use crate::settings::Selecting;
 use crate::tool::Tool;
-use crate::walk::Trail;
+use crate::walk::{Hold, Trail};
 
 /// How near the pointer must be to pick or snap, in pixels.
 pub const REACH: f32 = 10.0;
-/// How far the pointer must be dragged to make a box, in pixels.
 /// Clicks closer together than this are one double click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// How far the pointer must be dragged to make a box, in pixels.
 const BOX_THRESHOLD: f32 = 5.0;
 pub const SHEET: Color = Color::WHITE;
 /// Lines that fill something in. They are thin, so they are dark enough to be
@@ -89,6 +89,10 @@ pub enum Message {
     CalloutTo(ElementId, [Point2; 2], Transform),
     /// It was let go.
     CalloutMoved,
+    /// Something of a walkthrough was clicked, or dragged to a place.
+    Walk(ElementId, Hold, Option<Point2>),
+    /// A double click on the way one goes, at a picture.
+    WalkSplit(ElementId, f64),
     /// A double click on what stands for another view.
     Opened(ElementId),
     /// Something was taken hold of, in a view, and is being dragged.
@@ -1637,6 +1641,9 @@ struct State {
     /// The edge of a callout that is held, or all of it, and where it was
     /// taken to last.
     callout: Option<(usize, Point2)>,
+    /// What is held of a walkthrough, where that was pressed, and where it has
+    /// been taken to.
+    walk: Option<(Hold, Point, Option<Point2>)>,
     /// The last click, as the next may make a double one.
     last: Option<(Instant, Point)>,
     modifiers: keyboard::Modifiers,
@@ -1659,6 +1666,23 @@ impl Canvas<'_> {
     fn edge_at(&self, at: Point, size: Size) -> Option<usize> {
         let crop = self.crop_on_screen(size).filter(|_| self.tool.is_none())?;
         cropping::nearest(crop, at, size)
+    }
+
+    /// What of the walkthrough beside it can be dragged from a place.
+    fn walk_at(&self, at: Point, size: Size) -> Option<Hold> {
+        let trail = self.trail.as_ref().filter(|_| self.tool.is_none())?;
+        let view = self.transform(size);
+        let near = |p: Point| p.distance(at) <= REACH;
+        if let Some(i) = trail.at
+            && near(sight_end(trail, view, size))
+        {
+            return Some(Hold::Sight(i));
+        }
+        let is_near = |i: &usize| near(view.to_screen(trail.stops[*i], size));
+        // Of two in one place, the one that the camera is at.
+        let here = trail.at.filter(is_near);
+        let i = here.or_else(|| (0..trail.stops.len()).find(is_near))?;
+        Some(Hold::Stop(i))
     }
 
     /// The callout that was chosen, and where it is on the screen.
@@ -1748,6 +1772,17 @@ impl canvas::Program<Message> for Canvas<'_> {
                     });
                     state.last = (!is_double).then_some((now, at));
                     let pointer = self.pointer(state, at, size);
+                    if let Some(hold) = self.walk_at(at, size) {
+                        state.walk = Some((hold, at, None));
+                        return Some(canvas::Action::capture());
+                    }
+                    if is_double && let Some(trail) = &self.trail {
+                        let (off, frame) = trail.nearest(pointer.at);
+                        if off <= pointer.reach / 2.0 {
+                            return publish(Message::WalkSplit(trail.id, frame))
+                                .map(canvas::Action::and_capture);
+                        }
+                    }
                     if is_double && let Some(id) = self.opens(pointer) {
                         return publish(Message::Opened(id)).map(canvas::Action::and_capture);
                     }
@@ -1773,6 +1808,13 @@ impl canvas::Program<Message> for Canvas<'_> {
             {
                 state.edge = None;
                 publish(Message::Cropped).map(canvas::Action::and_capture)
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if state.walk.is_some() =>
+            {
+                let (hold, _, to) = state.walk.take()?;
+                let id = self.trail.as_ref()?.id;
+                publish(Message::Walk(id, hold, to)).map(canvas::Action::and_capture)
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
                 if state.callout.is_some() =>
@@ -1831,6 +1873,13 @@ impl canvas::Program<Message> for Canvas<'_> {
                     let to = view.to_model(at, size);
                     let crop = cropping::moved(self.plan.crop?, edge, to);
                     return publish(Message::CropTo(crop, view));
+                }
+                if let Some((_, from, to)) = &mut state.walk {
+                    let at = position - (bounds.position() - Point::ORIGIN);
+                    if to.is_some() || from.distance(at) >= BOX_THRESHOLD {
+                        *to = Some(self.transform(size).to_model(at, size));
+                    }
+                    return Some(canvas::Action::request_redraw().and_capture());
                 }
                 if let Some((edge, from)) = state.callout {
                     let (callout, _) = self.callout_on_screen(size)?;
@@ -2095,7 +2144,14 @@ impl canvas::Program<Message> for Canvas<'_> {
             work.draw_in_plan(&mut overlay, self.plan.built(), view);
         }
         if let Some(trail) = &self.trail {
-            draw_trail(&mut overlay, trail, view);
+            let dragged = match state.walk {
+                Some((hold, _, Some(to))) => Some(trail.dragged(hold, to)),
+                _ => None,
+            };
+            let near = cursor.position_in(bounds);
+            let near = near.and_then(|at| self.walk_at(at, size));
+            let near = state.walk.map(|w| w.0).or(near);
+            draw_trail(&mut overlay, dragged.as_ref().unwrap_or(trail), view, near);
         }
         match self.tool {
             Some(Tool::Wall(tool)) => draw_wall_tool(&mut overlay, tool, view),
@@ -2318,10 +2374,13 @@ impl canvas::Program<Message> for Canvas<'_> {
         let over = over.and_then(|at| {
             let size = bounds.size();
             let callout = || self.callout_edge_at(at, size, self.pointer(state, at, size));
-            self.edge_at(at, size).or_else(callout)
+            let walk = || self.walk_at(at, size).map(|_| 0);
+            self.edge_at(at, size).or_else(walk).or_else(callout)
         });
         match (&state.pan, self.tool) {
-            _ if state.edge.is_some() || state.callout.is_some() => mouse::Interaction::Grabbing,
+            _ if state.edge.is_some() || state.callout.is_some() || state.walk.is_some() => {
+                mouse::Interaction::Grabbing
+            }
             _ if over.is_some() => mouse::Interaction::Grab,
             (Some(_), _) => mouse::Interaction::Grabbing,
             (None, Some(_)) if cursor.is_over(bounds) => mouse::Interaction::Crosshair,
@@ -2670,8 +2729,17 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
     }
 }
 
+/// How far ahead of the camera what it sees is drawn, in pixels.
+const SIGHT: f32 = 34.0;
+
+/// Where what the camera sees ends on the screen, to turn it by.
+fn sight_end(trail: &Trail, view: Transform, size: Size) -> Point {
+    let (eye, (dx, dy)) = (view.to_screen(trail.eye, size), trail.ahead);
+    Point::new(eye.x + dx as f32 * SIGHT, eye.y - dy as f32 * SIGHT)
+}
+
 /// The way that a walkthrough goes, and where on it the camera is.
-fn draw_trail(frame: &mut Frame, trail: &Trail, view: Transform) {
+fn draw_trail(frame: &mut Frame, trail: &Trail, view: Transform, near: Option<Hold>) {
     let size = frame.size();
     let screen = |at: Point2| view.to_screen(at, size);
     let path = Path::new(|path| {
@@ -2681,8 +2749,9 @@ fn draw_trail(frame: &mut Frame, trail: &Trail, view: Transform) {
             .for_each(|p| path.line_to(screen(*p)));
     });
     frame.stroke(&path, dashed(ACCENT));
-    for stop in &trail.stops {
-        let dot = Path::circle(screen(*stop), 3.5);
+    for (i, stop) in trail.stops.iter().enumerate() {
+        let is_near = near == Some(Hold::Stop(i));
+        let dot = Path::circle(screen(*stop), if is_near { 5.5 } else { 3.5 });
         frame.fill(&dot, tone(Color::WHITE));
         frame.stroke(&dot, stroke(ACCENT, 1.5));
     }
@@ -2691,8 +2760,8 @@ fn draw_trail(frame: &mut Frame, trail: &Trail, view: Transform) {
     let (ahead, half) = ((dx as f32, -dy as f32), 0.55);
     let corner = |side: f32| {
         Point::new(
-            eye.x + (ahead.0 - ahead.1 * side * half) * 34.0,
-            eye.y + (ahead.1 + ahead.0 * side * half) * 34.0,
+            eye.x + (ahead.0 - ahead.1 * side * half) * SIGHT,
+            eye.y + (ahead.1 + ahead.0 * side * half) * SIGHT,
         )
     };
     let sight = Path::new(|path| {
@@ -2704,6 +2773,13 @@ fn draw_trail(frame: &mut Frame, trail: &Trail, view: Transform) {
     frame.fill(&sight, tone(ACCENT.scale_alpha(0.25)));
     frame.stroke(&sight, stroke(ACCENT, 1.2));
     frame.fill(&Path::circle(eye, 4.0), tone(ACCENT));
+    if let Some(i) = trail.at {
+        let is_near = near == Some(Hold::Sight(i));
+        let end = sight_end(trail, view, size);
+        let dot = Path::circle(end, if is_near { 5.5 } else { 4.0 });
+        frame.fill(&dot, tone(ACCENT));
+        frame.stroke(&dot, stroke(Color::WHITE, 1.0));
+    }
 }
 
 /// Floors show only their edges, so that what stands on them stays clear.

@@ -2208,6 +2208,8 @@ impl App {
                 }
             }
             plan::Message::CalloutMoved => self.keep_callout(id),
+            plan::Message::Walk(walk, hold, to) => self.drag_walk(walk, hold, to),
+            plan::Message::WalkSplit(walk, frame) => self.split_walk(walk, frame),
             plan::Message::Opened(mark) => {
                 if let Some(panel) = self.view_of_mark(mark) {
                     self.open_view(panel);
@@ -9412,6 +9414,50 @@ mod tests {
         let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 2.0);
         assert!(near(eye(&ui), first.stops[0].eye));
         assert!(ui.0.trail().is_some());
+
+        // Its key frames are dragged in the plan beside it.
+        let stops = |ui: &Ui| ui.0.open_walk().unwrap().1.stops;
+        let none = keyboard::Modifiers::empty();
+        ui.drag(place(0.8, 0.2), place(0.6, 0.4), none);
+        let moved = stops(&ui);
+        assert_eq!(moved.len(), 3, "{}", ui.0.status());
+        assert!((moved[1].eye[0] - first.stops[1].eye[0]).abs() > 100.0);
+        assert!((moved[1].eye[1] - first.stops[1].eye[1]).abs() > 100.0);
+        assert_ne!(moved[0].yaw, first.stops[0].yaw, "it looks where it goes");
+        assert!(near(eye(&ui), moved[1].eye));
+        // The dot ahead of the camera turns it, here to the top of the screen.
+        let (from, (dx, dy)) = (place(0.6, 0.4), moved[1].ahead());
+        let ahead = Point::new(from.x + dx as f32 * 34.0, from.y - dy as f32 * 34.0);
+        ui.drag(ahead, Point::new(from.x, from.y - 60.0), none);
+        let turned = stops(&ui);
+        assert!(turned[1].ahead().1 > 0.98, "{:?}", turned[1].ahead());
+        assert_eq!(turned[1].eye, moved[1].eye);
+        // A click only goes there.
+        ui.click(place(0.2, 0.2));
+        assert!(near(eye(&ui), moved[0].eye));
+        assert_eq!(stops(&ui), turned);
+        ui.0.travel(history::Message::Undo(1));
+        ui.0.travel(history::Message::Undo(1));
+        assert_eq!(ui.0.open_walk().unwrap().1, first);
+        // A double click on the way puts another there.
+        let middle = first.at(first.stops_at()[1] / 2.0).eye;
+        let on = {
+            let plan = &ui.0.plans[&ui.0.front_plan().unwrap()];
+            let size = plan.seen.get();
+            let to = |at: [f64; 3]| {
+                let at = paramaxis_core::Point2::new(at[0], at[1]);
+                plan.transform(size).to_screen(at, size)
+            };
+            place(0.2, 0.2) + (to(middle) - to(first.stops[0].eye))
+        };
+        ui.act(|s| {
+            s.point_at(on);
+            s.simulate(simulator::click());
+            s.simulate(simulator::click());
+        });
+        assert_eq!(stops(&ui).len(), 4, "{}", ui.0.status());
+        ui.0.travel(history::Message::Undo(1));
+        ui.0.start_walk();
 
         // It plays by the clock, whatever the screen can keep up with.
         let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Walk(m)));

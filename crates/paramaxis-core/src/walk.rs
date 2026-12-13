@@ -44,6 +44,22 @@ pub struct Walk {
     pub per_second: u32,
 }
 
+/// Which way one of some places is gone through.
+fn way_at(points: &[Point2], i: usize) -> (f64, f64) {
+    let last = points.len().saturating_sub(1);
+    let (a, p, b) = (
+        points[i.saturating_sub(1)],
+        points[i],
+        points[(i + 1).min(last)],
+    );
+    let way = (b.x - a.x, b.y - a.y);
+    // Straight back the way it came says nothing of which way to look.
+    match way.0.hypot(way.1) > 1.0 {
+        true => way,
+        false => (b.x - p.x, b.y - p.y),
+    }
+}
+
 impl Stop {
     /// Level, and looking some way on plan.
     fn looking(at: Point2, z: f64, (dx, dy): (f64, f64)) -> Self {
@@ -102,17 +118,8 @@ impl Walk {
     /// Through some places at one height, looking where it goes, at the pace
     /// of someone walking.
     fn through(points: &[Point2], z: f64) -> Self {
-        let last = points.len().saturating_sub(1);
-        let stops = points.iter().enumerate().map(|(i, p)| {
-            let (a, b) = (points[i.saturating_sub(1)], points[(i + 1).min(last)]);
-            let way = (b.x - a.x, b.y - a.y);
-            // Straight back the way it came says nothing of which way to look.
-            let way = match way.0.hypot(way.1) > 1.0 {
-                true => way,
-                false => (b.x - p.x, b.y - p.y),
-            };
-            Stop::looking(*p, z, way)
-        });
+        let stops = points.iter().enumerate();
+        let stops = stops.map(|(i, p)| Stop::looking(*p, z, way_at(points, i)));
         let mut walk = Self {
             stops: stops.collect(),
             frames: 2,
@@ -222,6 +229,69 @@ impl Walk {
         }
         let i = self.stops_at().partition_point(|at| *at < frame);
         walk.stops.insert(i, stop);
+        (walk, i)
+    }
+
+    fn on_plan(&self) -> Vec<Point2> {
+        let eyes = self.stops.iter().map(|s| s.eye);
+        eyes.map(|[x, y, _]| Point2::new(x, y)).collect()
+    }
+
+    /// Whether each stop looks level and the way it goes, not being turned.
+    fn follows(&self) -> Vec<bool> {
+        let points = self.on_plan();
+        let stops = self.stops.iter().enumerate();
+        let follows = stops.map(|(i, stop)| {
+            let (dx, dy) = way_at(&points, i);
+            let off = (-dy).atan2(-dx) - stop.yaw;
+            let off = (off + PI).rem_euclid(TAU) - PI;
+            off.abs() < 1e-3 && stop.pitch.abs() < 1e-3
+        });
+        follows.collect()
+    }
+
+    /// Turns some stops the way that they now go.
+    fn aim(&mut self, which: &[bool]) {
+        let points = self.on_plan();
+        for (i, stop) in self.stops.iter_mut().enumerate() {
+            let way = way_at(&points, i);
+            if which[i] && way.0.hypot(way.1) > 1.0 {
+                *stop = Stop::looking(points[i], stop.eye[2], way);
+            }
+        }
+    }
+
+    /// The same with a stop somewhere else on plan, at the height it was.
+    /// Stops that look the way they go still do, and others look as before.
+    pub fn moved_stop(&self, i: usize, to: Point2) -> Self {
+        let (mut walk, follows) = (self.clone(), self.follows());
+        (walk.stops[i].eye[0], walk.stops[i].eye[1]) = (to.x, to.y);
+        walk.aim(&follows);
+        walk
+    }
+
+    /// The same with a stop turned to look at a place on plan.
+    pub fn turned_stop(&self, i: usize, to: Point2) -> Self {
+        let mut walk = self.clone();
+        let stop = &mut walk.stops[i];
+        let way = (to.x - stop.eye[0], to.y - stop.eye[1]);
+        if way.0.hypot(way.1) > 1.0 {
+            stop.yaw = (-way.1).atan2(-way.0);
+        }
+        walk
+    }
+
+    /// The same with one more stop on the way, at a picture. Says which it is,
+    /// or which was there already.
+    pub fn split(&self, frame: f64) -> (Self, usize) {
+        if let Some(i) = self.stop_near(frame) {
+            return (self.clone(), i);
+        }
+        let mut follows = self.follows();
+        let (mut walk, i) = self.with_stop(frame, self.at(frame));
+        let before = i.saturating_sub(1);
+        follows.insert(i, follows[before] && follows[i.min(follows.len() - 1)]);
+        walk.aim(&follows);
         (walk, i)
     }
 
