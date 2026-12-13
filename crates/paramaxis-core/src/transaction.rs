@@ -75,6 +75,7 @@ impl<'a> Transaction<'a> {
     /// Checks the result and adds it to the undo history, or rolls back.
     /// A transaction that changed nothing leaves no history.
     pub fn commit(mut self) -> Result<()> {
+        self.settle_dimensions()?;
         self.settle_slabs()?;
         let mut changes = vec![];
         for (id, before) in &self.before {
@@ -771,6 +772,8 @@ impl<'a> Transaction<'a> {
             view,
             references,
             at,
+            locks: vec![],
+            equal: false,
         });
         self.add_to(Category::Dimensions, shape)
     }
@@ -809,7 +812,12 @@ impl<'a> Transaction<'a> {
                     return Some(copy);
                 }
                 let view = match &mut copy.shape {
-                    Shape::Dimension(d) => &mut d.view,
+                    Shape::Dimension(d) => {
+                        // The one it is copied from holds them already.
+                        d.locks.clear();
+                        d.equal = false;
+                        &mut d.view
+                    }
                     Shape::Tag(t) => &mut t.view,
                     Shape::Note(n) => &mut n.view,
                     _ => return None,

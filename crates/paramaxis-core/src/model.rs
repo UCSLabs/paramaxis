@@ -187,6 +187,12 @@ pub(crate) struct Dimension {
     pub references: Vec<crate::Reference>,
     /// A point that the line passes through.
     pub at: Point2,
+    /// Lengths that stay as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locks: Vec<crate::lock::Lock>,
+    /// Whether what it measures is kept equally spaced.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub equal: bool,
 }
 
 /// Says something about an element, beside it.

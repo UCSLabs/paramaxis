@@ -19,6 +19,8 @@ pub struct Gauge {
     pub references: Option<[Reference; 2]>,
     /// The dimension that it is part of, if it was there already.
     pub dimension: Option<ElementId>,
+    /// Whether that holds it as it is.
+    pub locked: bool,
 }
 
 impl Gauge {
@@ -49,10 +51,13 @@ impl Gauge {
                 witnesses: vec![Line2::new(feet[0], own), Line2::new(feet[1], other)],
                 lengths: vec![length],
                 references: references.map_or(vec![], |r| r.to_vec()),
+                locked: vec![],
+                is_equal: false,
             },
             away: (x / length, y / length),
             references,
             dimension: None,
+            locked: false,
         })
     }
 }
@@ -301,14 +306,22 @@ pub fn gauges_in(
             [false, true] => (i + 1, i),
             _ => return None,
         };
+        // What is between the ends is put back, and an end stretches them all.
+        let count = shape.lengths.len();
+        if shape.is_equal && own != 0 && own != count {
+            return None;
+        }
         let gauge = Gauge::between(
             id,
             [shape.points[own], shape.points[other]],
             [shape.witnesses[own].start, shape.witnesses[other].start],
             Some([shape.references[own], shape.references[other]]),
         )?;
+        let times = if shape.is_equal { count as f64 } else { 1.0 };
         Some(Gauge {
             dimension: Some(dimension),
+            locked: shape.locked.get(i) == Some(&true),
+            away: (gauge.away.0 * times, gauge.away.1 * times),
             ..gauge
         })
     });
@@ -494,5 +507,14 @@ mod tests {
         assert_eq!([walls[3], door, walls[1]].map(count), [1, 2, 1]);
         // The door goes with its wall, and so do both of its distances.
         assert_eq!(count(walls[0]), 2);
+        // Equally spaced, only the ends can be moved, and take the rest along.
+        let equal = DimensionShape {
+            is_equal: true,
+            ..shape
+        };
+        let of = |id| gauges_in(&doc, walls[0], &equal, id);
+        assert!(of(door).is_empty());
+        let [end] = &of(walls[1])[..] else { panic!() };
+        assert!((end.shift(end.length() + 10.0).0 - 40.0).abs() < 1e-6);
     }
 }

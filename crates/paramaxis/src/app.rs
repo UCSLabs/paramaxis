@@ -2284,6 +2284,23 @@ impl App {
                 plan.set_view(Some(view));
             }
             plan::Message::Cropped => self.keep_crop_plan(id),
+            plan::Message::Lock(dimension, between, on) => {
+                self.notice = None;
+                let name = if on {
+                    "Lock Dimension"
+                } else {
+                    "Unlock Dimension"
+                };
+                self.change(name, |t| t.lock_dimension(dimension, between, on));
+            }
+            plan::Message::Equal(dimension, on) => {
+                self.notice = None;
+                self.change("Equal Spacing", |t| t.space_equally(dimension, on));
+            }
+            plan::Message::Gauge(gauge, _) if gauge.locked => {
+                let how = "This distance is locked. Select its dimension and click the padlock to unlock it.";
+                self.notice = Some(how.into());
+            }
             plan::Message::Gauge(gauge, at) => {
                 self.notice = None;
                 self.retype = Some(plan::Retype::new(id, *gauge, at));
@@ -2342,8 +2359,7 @@ impl App {
                     let picked = plan.pick(pointer);
                     let task = self.pick(picked, choice);
                     if picked.is_some_and(|id| self.doc.category(id) == Ok(Category::Dimensions)) {
-                        let how =
-                            "To change a distance, select what should move and click the number.";
+                        let how = "To change a distance, select what should move and click the number. The padlock holds it.";
                         self.notice = Some(how.into());
                     }
                     return task;
@@ -8203,6 +8219,51 @@ mod tests {
         if ui.0.view.selected.contains(&dimension) {
             assert!(ui.0.status().contains("select what should move"));
         }
+    }
+
+    #[test]
+    fn a_padlock_holds_a_distance() {
+        use plan::Message as P;
+        let (mut ui, [a, b]) = room();
+        let plan = *ui.0.plans.keys().next().unwrap();
+        ui.named(key::Named::Escape);
+        ui.click(Point::new(a.x, (a.y + b.y) / 2.0 + 30.0));
+        let wall = *ui.0.view.selected.first().unwrap();
+        let gauges = |ui: &Ui| ui.0.plans[&plan].gauges(&ui.0.doc, wall, 100.0);
+        let gauge = gauges(&ui).remove(0);
+        let _ =
+            ui.0.update(Message::Plan(plan, P::KeepGauge(Box::new(gauge))));
+        let kept = gauges(&ui).remove(0);
+        let (dimension, was) = (kept.dimension.unwrap(), kept.length());
+        let middle = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+
+        // With the dimension selected, the padlock is under its line.
+        ui.0.select(Some(dimension));
+        let spot = Point::new(middle.x, middle.y + 14.0);
+        ui.click(spot);
+        assert_eq!(ui.0.doc.undo_names().next(), Some("Lock Dimension"));
+        assert!(ui.0.view.selected.contains(&dimension));
+        ui.0.select(Some(wall));
+        assert!(gauges(&ui)[0].locked);
+        let _ = ui.0.update(Message::Plan(
+            plan,
+            P::Gauge(Box::new(gauges(&ui).remove(0)), middle),
+        ));
+        assert!(ui.0.retype.is_none() && ui.0.status().contains("locked"));
+        // The wall opposite comes along.
+        ui.0.change("Move", |t| t.move_joined(&[wall].into(), -400.0, 0.0));
+        assert!((gauges(&ui)[0].length() - was).abs() < 0.1);
+
+        ui.0.doc.undo(1);
+        ui.0.model_changed();
+        ui.0.select(Some(dimension));
+        ui.click(spot);
+        assert_eq!(ui.0.doc.undo_names().next(), Some("Unlock Dimension"));
+        ui.0.change("Move", |t| t.move_joined(&[wall].into(), -400.0, 0.0));
+        assert!((gauges(&ui)[0].length() - was - 400.0).abs() < 0.1);
+        // There is nothing to space equally in one length.
+        let _ = ui.0.update(Message::Plan(plan, P::Equal(dimension, true)));
+        assert!(ui.0.status().contains("two lengths"));
     }
 
     #[test]

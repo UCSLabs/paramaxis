@@ -2532,6 +2532,8 @@ impl Document {
                 if let Shape::Dimension(dimension) = &mut i.shape {
                     let references = &mut dimension.references;
                     references.retain(|r| !deleted.contains(&r.element));
+                    let is_left = |r: &crate::Reference| !deleted.contains(&r.element);
+                    dimension.locks.retain(|l| l.between.iter().all(is_left));
                 }
                 if let Shape::Stair(stair) = &mut i.shape
                     && let TopConstraint::Level { level, .. } = stair.top

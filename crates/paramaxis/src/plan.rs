@@ -15,7 +15,7 @@ use paramaxis_core::{
     Annotation, BuildingModel, CLOUD_SLICE, Category, CategoryKind, ComponentShape, Dashes, Design,
     DetailLevel, DimensionShape, Document, Drawn, EdgeLine, EdgeView, ElementId, Enclosure, Hatch,
     ImportedPath, ImportedText, Laid, Line2, NoteShape, Patterns, Pens, Place, PlacedDrawing,
-    Point2, RoomShape, RoomSpace, Sizes, ViewKind, VisualStyle, WallShape,
+    Point2, Reference, RoomShape, RoomSpace, Sizes, ViewKind, VisualStyle, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, Gauge, HoleTool, LayerShape, LineKind, LineTool, ModifyTool,
@@ -105,6 +105,10 @@ pub enum Message {
     Cropped,
     /// The number of a distance was clicked, and where on the plan it is.
     Gauge(Box<Gauge>, Point),
+    /// The padlock of a length in a dimension was clicked, or its mark for
+    /// equal spacing.
+    Lock(ElementId, [Reference; 2], bool),
+    Equal(ElementId, bool),
     /// A distance is to be kept as a dimension.
     KeepGauge(Box<Gauge>),
     /// What is being typed for a distance, and that it is finished.
@@ -1820,6 +1824,39 @@ fn draw_gauge(frame: &mut Frame, gauge: &Gauge, view: Transform, scale: u32) {
     }
 }
 
+/// A padlock, or the mark for equal spacing, as it is now.
+fn draw_hold(frame: &mut Frame, hold: &Message, place: Point) {
+    let at = |x: f32, y: f32| Point::new(place.x + x, place.y + y);
+    let back = Path::circle(place, 10.0);
+    frame.fill(&back, tone(SHEET.scale_alpha(0.85)));
+    match hold {
+        Message::Lock(_, _, on) => {
+            let body = Path::rectangle(at(-5.0, -1.0), Size::new(10.0, 7.0));
+            // Open, it has come out on one side.
+            let foot = if *on { -1.0 } else { -4.0 };
+            let bow = Path::new(|path| {
+                path.move_to(at(-3.0, -1.0));
+                path.line_to(at(-3.0, -4.0));
+                path.bezier_curve_to(at(-3.0, -8.0), at(3.0, -8.0), at(3.0, -4.0));
+                path.line_to(at(3.0, foot));
+            });
+            frame.stroke(&bow, stroke(ACCENT, 1.4));
+            if *on {
+                frame.fill(&body, tone(ACCENT));
+            }
+            frame.stroke(&body, stroke(ACCENT, 1.4));
+        }
+        Message::Equal(_, on) => {
+            bare_label(frame, "EQ".into(), place, ACCENT);
+            if !on {
+                let line = Path::line(at(-9.0, 6.0), at(9.0, -6.0));
+                frame.stroke(&line, stroke(ACCENT, 1.2));
+            }
+        }
+        _ => {}
+    }
+}
+
 struct Canvas<'a> {
     plan: &'a Plan,
     doc: &'a Document,
@@ -1864,6 +1901,49 @@ impl Canvas<'_> {
             }
             _ => vec![],
         }
+    }
+
+    /// What changes whether the dimension that is selected holds its lengths,
+    /// with where each is on the screen.
+    fn holds(&self, size: Size) -> Vec<(Message, Point)> {
+        let id = match self.selected.first() {
+            Some(id) if self.selected.len() == 1 && self.tool.is_none() => *id,
+            _ => return vec![],
+        };
+        let mark = self.plan.marks.iter().find(|(mark, _)| *mark == id);
+        let Some((_, Mark::Dimension(d))) = mark else {
+            return vec![];
+        };
+        let view = self.transform(size);
+        let points: Vec<_> = d.points.iter().map(|p| view.to_screen(*p, size)).collect();
+        let (first, last) = (points[0], points[points.len() - 1]);
+        let along = (last - first) * (1.0 / first.distance(last).max(1e-3));
+        let below = iced::Vector::new(-along.y, along.x) * 14.0;
+        let mut holds = vec![];
+        for (i, pair) in d.references.windows(2).enumerate() {
+            // The two sides of one thing are as far apart as they are.
+            if !d.is_equal && pair[0].element != pair[1].element {
+                let on = d.locked.get(i) == Some(&true);
+                let place = mid(points[i], points[i + 1]) + below;
+                holds.push((Message::Lock(id, [pair[0], pair[1]], on), place));
+            }
+        }
+        if d.lengths.len() > 1 {
+            holds.push((Message::Equal(id, d.is_equal), last + along * 26.0));
+        }
+        holds
+    }
+
+    /// The one at a place, as a message that turns it the other way.
+    fn hold_at(&self, at: Point, size: Size) -> Option<(Message, Point)> {
+        let mut holds = self.holds(size).into_iter();
+        let (message, place) = holds.find(|(_, p)| p.distance(at) <= 10.0)?;
+        let turned = match message {
+            Message::Lock(id, between, on) => Message::Lock(id, between, !on),
+            Message::Equal(id, on) => Message::Equal(id, !on),
+            other => other,
+        };
+        Some((turned, place))
     }
 
     /// The distance whose number is at a place, and whether it is the mark for
@@ -1994,6 +2074,11 @@ impl canvas::Program<Message> for Canvas<'_> {
                 {
                     state.edge = Some(edge);
                     return Some(canvas::Action::capture());
+                }
+                if button == mouse::Button::Left
+                    && let Some((message, _)) = self.hold_at(at, size)
+                {
+                    return publish(message).map(canvas::Action::and_capture);
                 }
                 if button == mouse::Button::Left
                     && let Some((gauge, place, keeps)) = self.gauge_at(at, size)
@@ -2638,6 +2723,9 @@ impl canvas::Program<Message> for Canvas<'_> {
         for gauge in self.gauges(size) {
             draw_gauge(&mut overlay, &gauge, view, self.plan.scale);
         }
+        for (message, place) in self.holds(size) {
+            draw_hold(&mut overlay, &message, place);
+        }
         if let (Some(start), Some(end)) = (state.press, cursor.position_from(bounds.position()))
             && start.distance(end) >= BOX_THRESHOLD
         {
@@ -2661,7 +2749,10 @@ impl canvas::Program<Message> for Canvas<'_> {
         });
         let number = cursor.position_in(bounds);
         let number = number.filter(|_| state.press.is_none() && !state.dragging);
-        if number.is_some_and(|at| self.gauge_at(at, bounds.size()).is_some()) {
+        if number.is_some_and(|at| {
+            let size = bounds.size();
+            self.gauge_at(at, size).is_some() || self.hold_at(at, size).is_some()
+        }) {
             return mouse::Interaction::Pointer;
         }
         match (&state.pan, self.tool) {

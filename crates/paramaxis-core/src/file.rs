@@ -63,8 +63,9 @@ use crate::{
 /// 86 patterns on the faces of things,
 /// 87 openings through one floor, ceiling or roof,
 /// 88 walls that stand on a roof,
-/// and 89 roofs that stop at another. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 89;
+/// 89 roofs that stop at another,
+/// and 90 locked and equal dimensions. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 90;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -459,6 +460,14 @@ impl Document {
                             check_points(&[d.at])?;
                             for reference in &d.references {
                                 self.instance(reference.element)?;
+                            }
+                            let is_sound = |l: &crate::lock::Lock| {
+                                l.length.is_finite()
+                                    && l.length >= 0.0
+                                    && l.between.iter().all(|r| d.references.contains(r))
+                            };
+                            if !d.locks.iter().all(is_sound) {
+                                return bad("a locked dimension is damaged");
                             }
                             self.category(i.type_id)? == Category::Dimensions
                         }

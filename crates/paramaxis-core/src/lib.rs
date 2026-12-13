@@ -37,6 +37,7 @@ mod line_style;
 mod linework;
 mod link;
 mod loads;
+mod lock;
 mod material;
 mod measure;
 mod model;

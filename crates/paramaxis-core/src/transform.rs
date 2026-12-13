@@ -437,6 +437,11 @@ impl Transaction<'_> {
             }
             if let Record::Instance(i) = record {
                 i.pinned = false;
+                // It still measures what the other does, which holds that.
+                if let Shape::Dimension(d) = &mut i.shape {
+                    d.locks.clear();
+                    d.equal = false;
+                }
             }
         };
         for (id, mut record) in records {

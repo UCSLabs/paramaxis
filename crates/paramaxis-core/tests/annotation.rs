@@ -233,3 +233,136 @@ fn notes_have_lines_leaders_and_a_size() {
         assert!(h.p.doc.transact("Bad", |t| t.set_note(id, bad)).is_err());
     }
 }
+
+/// Where a wall running north is.
+fn x(h: &Plan, wall: ElementId) -> f64 {
+    let line = h.p.doc.wall_geometry(wall).unwrap().location_line;
+    (line.start.x * 10.0).round() / 10.0
+}
+
+fn shift(h: &mut Plan, id: ElementId, dx: f64) -> Result<()> {
+    let ids = BTreeSet::from([id]);
+    h.p.doc.transact("Move", |t| t.move_joined(&ids, dx, 0.0))
+}
+
+#[test]
+fn a_locked_length_takes_the_other_end_along() {
+    let mut h = plan();
+    let ([a, b, _], view) = (h.walls, h.view);
+    let ends = [to(a, Part::Centre), to(b, Part::Centre)];
+    let id = h.edit(|t| t.create_dimension(view, ends.to_vec(), AT));
+    h.edit(|t| t.lock_dimension(id, ends, true));
+    shift(&mut h, a, 300.0).unwrap();
+    assert_eq!([x(&h, a), x(&h, b)], [300.0, 5300.0]);
+    // Even when it goes past where the other was.
+    shift(&mut h, b, -7000.0).unwrap();
+    assert_eq!([x(&h, a), x(&h, b)], [-6700.0, -1700.0]);
+    // It is all one step.
+    h.p.doc.undo(1);
+    assert_eq!([x(&h, a), x(&h, b)], [300.0, 5300.0]);
+    // Both at once is no trouble, unless only one can turn.
+    h.edit(|t| t.move_joined(&BTreeSet::from([a, b]), 100.0, 50.0));
+    assert_eq!([x(&h, a), x(&h, b)], [400.0, 5400.0]);
+    let about = Transform::rotation(Point2::new(0.0, 0.0), 0.3);
+    let turned =
+        h.p.doc
+            .transact("Turn", |t| t.transform(&[a].into(), &about));
+    assert!(turned.unwrap_err().to_string().contains("parallel"));
+    h.edit(|t| {
+        t.transform(
+            &[a, b].into(),
+            &Transform::rotation(Point2::new(0.0, 0.0), 3.0),
+        )
+    });
+    h.p.doc.undo(1);
+
+    // Something pinned holds the other, and nothing has changed.
+    h.edit(|t| t.set_pinned(&[b].into(), true));
+    let refused = shift(&mut h, a, 10.0).unwrap_err().to_string();
+    assert!(refused.contains("Unlock"), "{refused}");
+    assert_eq!([x(&h, a), x(&h, b)], [400.0, 5400.0]);
+    h.edit(|t| t.set_pinned(&[b].into(), false));
+
+    let Some(Annotation::Dimension(shape)) = h.annotation(id) else {
+        panic!("no dimension");
+    };
+    assert_eq!(shape.locked, [true]);
+    h.edit(|t| t.lock_dimension(id, [ends[1], ends[0]], false));
+    shift(&mut h, a, -400.0).unwrap();
+    assert_eq!([x(&h, a), x(&h, b)], [0.0, 5400.0]);
+}
+
+#[test]
+fn locks_pass_movement_on_and_hold_doors() {
+    let mut h = plan();
+    let ([a, b, host], view, l1) = (h.walls, h.view, h.p.l1);
+    let hole = h.edit(|t| t.create_wall_opening(host, l1, 2000.0, 0.0, [1000.0, 2000.0]));
+    let all = [
+        to(a, Part::Centre),
+        to(hole, Part::Near),
+        to(b, Part::Centre),
+    ];
+    let id = h.edit(|t| {
+        let id = t.create_dimension(view, all.to_vec(), AT)?;
+        t.lock_dimension(id, [all[0], all[1]], true)?;
+        t.lock_dimension(id, [all[1], all[2]], true)?;
+        Ok(id)
+    });
+    assert_eq!(h.lengths(id), [1500.0, 3500.0]);
+    shift(&mut h, a, 200.0).unwrap();
+    assert_eq!([x(&h, a), x(&h, b)], [200.0, 5200.0]);
+    assert_eq!(h.lengths(id), [1500.0, 3500.0]);
+    shift(&mut h, hole, -100.0).unwrap();
+    assert_eq!([x(&h, a), x(&h, b)], [100.0, 5100.0]);
+    // The door goes if its wall does, and the lock with it.
+    h.edit(|t| t.delete(hole));
+    shift(&mut h, a, 400.0).unwrap();
+    assert_eq!([x(&h, a), x(&h, b)], [500.0, 5100.0]);
+    let file = h.p.doc.to_file();
+    assert!(!file.contains("\"locks\""));
+    // The two sides of one thing cannot be locked.
+    let sides = [Part::Exterior, Part::Interior].map(|part| to(a, part));
+    let id = h.edit(|t| t.create_dimension(view, sides.to_vec(), AT));
+    let locked =
+        h.p.doc
+            .transact("Lock", |t| t.lock_dimension(id, sides, true));
+    assert!(locked.is_err());
+}
+
+#[test]
+fn equal_spacing_is_kept_between_the_ends() {
+    let mut h = plan();
+    let ([a, b, _], view) = (h.walls, h.view);
+    let grids = h.edit(|t| {
+        Ok([
+            t.create_grid(None, line(1000.0, 0.0, 1000.0, 100.0))?,
+            t.create_grid(None, line(1500.0, 0.0, 1500.0, 100.0))?,
+        ])
+    });
+    let references = [b, grids[1], a, grids[0]].map(|id| to(id, Part::Centre));
+    let id = h.edit(|t| t.create_dimension(view, references.to_vec(), AT));
+    assert_eq!(h.lengths(id), [1000.0, 500.0, 3500.0]);
+    h.edit(|t| t.space_equally(id, true));
+    assert_eq!(h.lengths(id), [1667.0; 3]);
+    shift(&mut h, b, 1000.0).unwrap();
+    assert_eq!(h.lengths(id), [2000.0; 3]);
+    let refused = shift(&mut h, grids[0], 10.0).unwrap_err().to_string();
+    assert!(refused.contains("equally spaced"), "{refused}");
+    // The end can go past those between, and they turn about.
+    shift(&mut h, b, -9000.0).unwrap();
+    assert_eq!(h.lengths(id), [1000.0; 3]);
+    assert_eq!(x(&h, b), -3000.0);
+    h.edit(|t| t.delete(grids[0]));
+    assert_eq!(h.lengths(id), [1500.0; 2]);
+    let between = [to(a, Part::Centre), to(grids[1], Part::Centre)];
+    let locked =
+        h.p.doc
+            .transact("Lock", |t| t.lock_dimension(id, between, true));
+    assert!(locked.is_err());
+    h.edit(|t| t.space_equally(id, false));
+    shift(&mut h, b, -100.0).unwrap();
+    assert_eq!(h.lengths(id), [1600.0, 1500.0]);
+    h.edit(|t| t.delete(grids[1]));
+    let equal = h.p.doc.transact("Equal", |t| t.space_equally(id, true));
+    assert!(equal.is_err(), "one length is equal to itself");
+}

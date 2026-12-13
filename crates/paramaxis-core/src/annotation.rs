@@ -40,6 +40,10 @@ pub struct DimensionShape {
     pub lengths: Vec<f64>,
     /// What each point is measured to.
     pub references: Vec<Reference>,
+    /// Which lengths are locked, if it is known.
+    pub locked: Vec<bool>,
+    /// Whether they are all kept the same.
+    pub is_equal: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -163,6 +167,8 @@ impl Document {
                 .collect(),
             lengths: marks.windows(2).map(|w| w[1].0 - w[0].0).collect(),
             references: marks.iter().map(|(_, _, r)| *r).collect(),
+            locked: vec![],
+            is_equal: false,
         })
     }
 
@@ -196,7 +202,8 @@ impl Document {
                     if d.view == view
                         && d.references.iter().all(|r| model.includes(self, r.element)) =>
                 {
-                    Annotation::Dimension(self.measure(&d.references, d.at, Some(model))?)
+                    let shape = self.measure(&d.references, d.at, Some(model))?;
+                    Annotation::Dimension(self.held(d, shape))
                 }
                 Shape::Tag(tag) if tag.view == view && model.includes(self, tag.target) => {
                     let category = self.category(tag.target).ok()?;
