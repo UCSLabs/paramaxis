@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use glam::DVec2;
 use paramaxis_core::{
-    BuildingModel, CLOUD_SLICE, Category, Design, Document, ElementId, Line2, Point2, Result,
-    ShaftShape, SlabShape, WallOpening, WallShape,
+    BuildingModel, CLOUD_SLICE, Category, Design, DetailLevel, Document, ElementId, Line2, Point2,
+    Result, ShaftShape, SlabShape, WallOpening, WallShape,
 };
 
 use crate::geometry::{nearest_on, point, vec};
@@ -199,6 +199,7 @@ pub fn components_on(
     model: &BuildingModel,
     level: ElementId,
     cut_height: f64,
+    detail: DetailLevel,
 ) -> Result<Vec<PlanSlab>> {
     let bottom = doc.elevation(level)?;
     // Services are mostly overhead, but shown in the plan of their level.
@@ -210,7 +211,7 @@ pub fn components_on(
         overhead(c) || low <= bottom + cut_height && high >= bottom - DEPTH
     });
     let shown = shown.map(|c| {
-        let mut parts: Vec<_> = c.prisms.iter().filter(|p| p.in_plan).collect();
+        let mut parts: Vec<_> = c.parts_at(detail).filter(|p| p.in_plan).collect();
         // Only as much of a stair as is below the cut, and not far down.
         parts.retain(|p| {
             let (low, high) = p.extent();

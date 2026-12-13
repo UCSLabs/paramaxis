@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use glam::{DVec3, Mat4, Vec2, Vec3};
-use paramaxis_core::{ElementId, PlacedCloud, VisualStyle};
+use paramaxis_core::{DetailLevel, ElementId, PlacedCloud, VisualStyle};
 use wgpu::util::DeviceExt;
 
 use crate::scene::{Chunk, Vertex};
@@ -77,7 +77,7 @@ struct SunMap {
     group: wgpu::BindGroup,
     size: u32,
     /// What it was last drawn from, with the scene of then.
-    drawn: Option<[[f32; 4]; 4]>,
+    drawn: Option<([[f32; 4]; 4], DetailLevel)>,
 }
 
 /// Everything one image depends on.
@@ -89,6 +89,8 @@ pub struct Frame {
     pub projection: Projection,
     pub selected: Arc<BTreeSet<ElementId>>,
     pub style: VisualStyle,
+    /// How much of everything it shows.
+    pub detail: DetailLevel,
     /// On a dark background.
     pub dark: bool,
     /// What casts shadows, if anything does.
@@ -191,7 +193,7 @@ impl Renderer {
         let mesh_layout = [wgpu::VertexBufferLayout {
             array_stride: size_of::<Vertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32],
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32, 3 => Uint32],
         }];
         // Shared by both scene pipelines, so one bind group serves them.
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -486,7 +488,8 @@ impl Renderer {
                 + 4 * u32::from(frame.style == VisualStyle::Consistent)
                 + 8 * u32::from(frame.style == VisualStyle::Wireframe)
                 + 16 * u32::from(sun.is_some())
-                + 32 * u32::from(is_real),
+                + 32 * u32::from(is_real)
+                + 64 * frame.detail.bit(),
             size: view.to_array(),
             unused: [0.0; 2],
             inverse: matrix.inverse().to_cols_array_2d(),
@@ -508,6 +511,7 @@ impl Renderer {
                 position: *p,
                 normal: [0.0; 3],
                 material: 0,
+                skip: 0,
             };
             let corners: Vec<_> = frame.sky.iter().map(corner).collect();
             let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -528,9 +532,9 @@ impl Renderer {
                 (_, true) => DARK_BACKGROUND,
             };
             let see_through = frame.style == VisualStyle::Wireframe;
-            if sun.is_some() && self.sun_map.drawn != Some(globals.light) {
+            if sun.is_some() && self.sun_map.drawn != Some((globals.light, frame.detail)) {
                 self.draw_sun_map(device, queue, view);
-                self.sun_map.drawn = Some(globals.light);
+                self.sun_map.drawn = Some((globals.light, frame.detail));
             }
             let view = &self.views[&frame.key];
             let shades = Shades {

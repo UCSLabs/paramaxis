@@ -1,6 +1,6 @@
 {
  "format": "paramaxis-family",
- "version": 1,
+ "version": 4,
  "name": "Boiler",
  "category": "MechanicalEquipment",
  "parameters": [
@@ -79,7 +79,11 @@
     "g": 95,
     "b": 102
    },
-   "in_plan": false
+   "in_plan": false,
+   "levels": [
+    "Medium",
+    "Fine"
+   ]
   },
   {
    "name": "Flue",

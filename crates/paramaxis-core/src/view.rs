@@ -72,6 +72,11 @@ impl DetailLevel {
         }
     }
 
+    /// A number with one bit, different for each.
+    pub fn bit(self) -> u32 {
+        1 << self as u32
+    }
+
     /// What suits a scale.
     pub fn at_scale(scale: u32) -> Self {
         match scale {
@@ -79,6 +84,71 @@ impl DetailLevel {
             21..=50 => Self::Medium,
             _ => Self::Coarse,
         }
+    }
+}
+
+/// The levels of detail at which part of a family is seen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "BTreeSet<DetailLevel>", into = "BTreeSet<DetailLevel>")]
+pub struct Levels(u8);
+
+impl Default for Levels {
+    fn default() -> Self {
+        Self::ALL
+    }
+}
+
+impl Levels {
+    pub const ALL: Self = Self(0b111);
+
+    pub fn new(levels: impl IntoIterator<Item = DetailLevel>) -> Self {
+        let bits = levels.into_iter().map(|l| l.bit() as u8);
+        Self(bits.fold(0, |all, bit| all | bit))
+    }
+
+    pub fn has(self, level: DetailLevel) -> bool {
+        self.0 & level.bit() as u8 != 0
+    }
+
+    pub fn with(self, level: DetailLevel, on: bool) -> Self {
+        let bit = level.bit() as u8;
+        Self(if on { self.0 | bit } else { self.0 & !bit })
+    }
+
+    pub fn is_all(&self) -> bool {
+        *self == Self::ALL
+    }
+
+    pub fn is_none(&self) -> bool {
+        self.0 == 0
+    }
+
+    /// Those that both have.
+    pub(crate) fn both(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    /// Those that another lacks.
+    pub(crate) fn but(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    /// The bits of those that it lacks, as [`DetailLevel::bit`] gives them.
+    pub fn missing(self) -> u32 {
+        u32::from(Self::ALL.0 & !self.0)
+    }
+}
+
+impl From<BTreeSet<DetailLevel>> for Levels {
+    fn from(levels: BTreeSet<DetailLevel>) -> Self {
+        Self::new(levels)
+    }
+}
+
+impl From<Levels> for BTreeSet<DetailLevel> {
+    fn from(levels: Levels) -> Self {
+        let all = DetailLevel::ALL.into_iter();
+        all.filter(|l| levels.has(*l)).collect()
     }
 }
 

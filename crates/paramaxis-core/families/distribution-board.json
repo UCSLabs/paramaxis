@@ -1,6 +1,6 @@
 {
  "format": "paramaxis-family",
- "version": 1,
+ "version": 4,
  "name": "Distribution Board",
  "category": "ElectricalEquipment",
  "parameters": [
@@ -71,7 +71,11 @@
     "g": 240,
     "b": 238
    },
-   "in_plan": false
+   "in_plan": false,
+   "levels": [
+    "Medium",
+    "Fine"
+   ]
   }
  ],
  "types": [

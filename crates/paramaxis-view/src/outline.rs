@@ -2,6 +2,8 @@
 
 use glam::{Vec2, Vec3};
 
+use paramaxis_core::DetailLevel;
+
 use crate::Scene;
 
 /// A level or tilted view without perspective, from which lines are drawn.
@@ -13,6 +15,7 @@ pub struct Viewpoint {
     pub up: Vec3,
     /// How far it sees.
     pub depth: f32,
+    pub detail: DetailLevel,
     /// Left and right limits, measured from the origin.
     pub crop: Option<(f32, f32)>,
 }
@@ -206,11 +209,14 @@ impl Scene {
         for chunk in self.chunks.values() {
             let points: Vec<_> = chunk.vertices.iter().map(|v| seen(v.position)).collect();
             let (corners, _) = chunk.triangles.as_chunks::<3>();
-            let triangles = corners.iter().map(|t| t.map(|i| points[i as usize]));
+            let shown = |i: u32| chunk.vertices[i as usize].skip & from.detail.bit() == 0;
+            let corners = corners.iter().filter(|t| shown(t[0]));
+            let triangles = corners.map(|t| t.map(|i| points[i as usize]));
             let ahead = triangles.filter(|t| t.iter().any(|p| p.z > 0.0));
             faces.extend(ahead.filter_map(Face::new));
             let (ends, _) = chunk.lines.as_chunks::<2>();
-            lines.extend(ends.iter().filter_map(|e| {
+            let ends = ends.iter().filter(|e| shown(e[0]));
+            lines.extend(ends.filter_map(|e| {
                 let line = e.map(|i| points[i as usize]);
                 let line = clip(line, |p| p.z, 0.0, from.depth)?;
                 match from.crop {

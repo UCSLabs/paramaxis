@@ -6,7 +6,7 @@ use std::sync::Arc;
 use glam::Vec2;
 use iced::widget::shader::{self, Viewport};
 use iced::{Element, Event, Fill, Point, Rectangle, keyboard, mouse, wgpu};
-use paramaxis_core::{ElementId, VisualStyle};
+use paramaxis_core::{DetailLevel, ElementId, VisualStyle};
 use paramaxis_view::{Camera, Frame, Projection, Renderer, Scene, Sunlight};
 
 use crate::menu::Drag;
@@ -42,6 +42,7 @@ pub struct View {
     pub camera: Camera,
     pub selected: Arc<BTreeSet<ElementId>>,
     pub style: VisualStyle,
+    pub detail: DetailLevel,
     /// What casts shadows, if anything does.
     pub sun: Option<Sunlight>,
     /// The sun's path, as pairs of points.
@@ -68,7 +69,8 @@ impl View {
     }
 
     pub fn under(&self, at: Vec2, aspect: f32) -> Option<ElementId> {
-        self.scene.pick(self.camera.ray(at, aspect))
+        let ray = self.camera.ray(at, aspect);
+        self.scene.pick_at(ray, self.detail)
     }
 
     pub fn view(&self) -> Element<'_, Message> {
@@ -162,6 +164,7 @@ impl shader::Program<Message> for &View {
             projection: Projection::Perspective(self.camera),
             selected: self.selected.clone(),
             style: self.style,
+            detail: self.detail,
             sun: self.sun,
             sky: self.sky.clone(),
             dark: crate::plan::is_dark(),
@@ -189,6 +192,7 @@ pub struct Primitive {
     pub projection: Projection,
     pub selected: Arc<BTreeSet<ElementId>>,
     pub style: VisualStyle,
+    pub detail: DetailLevel,
     pub sun: Option<Sunlight>,
     pub sky: Arc<Vec<[f32; 3]>>,
     pub dark: bool,
@@ -224,6 +228,7 @@ impl shader::Primitive for Primitive {
             projection: self.projection,
             selected: self.selected.clone(),
             style: self.style,
+            detail: self.detail,
             sun: self.sun,
             sky: self.sky.clone(),
             dark: self.dark,

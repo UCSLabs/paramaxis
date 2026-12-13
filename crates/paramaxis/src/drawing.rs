@@ -4,8 +4,8 @@
 use glam::Vec3;
 use iced::Color;
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, Facing, Line2, Placed, Point2, ScheduleRow,
-    Sheet, Side, Viewport,
+    BuildingModel, Category, DetailLevel, Document, ElementId, Facing, Line2, Placed, Point2,
+    ScheduleRow, Sheet, Side, Viewport,
 };
 use paramaxis_tools::{Plane, cut_faces, depths, extent};
 use paramaxis_view::{Scene, Viewpoint};
@@ -360,7 +360,7 @@ pub fn of(
         Placed::Elevation(facing) => elevation(doc, model, scene, scale, Source::Facing(facing)),
         Placed::Section(id) => elevation(doc, model, scene, scale, Source::Section(id)),
         Placed::Schedule(id) => table(doc, model, id),
-        Placed::Model => isometric(scene, scale),
+        Placed::Model => isometric(scene, scale, doc.upright(None).detail_level()),
         Placed::Keynotes => keynotes(doc, sheet),
     }
 }
@@ -394,6 +394,11 @@ fn elevation(
     scale: f64,
     source: Source,
 ) -> Drawing {
+    let side = match source {
+        Source::Facing(facing) => Side::Facing(facing),
+        Source::Section(id) => Side::Section(id),
+    };
+    let detail = doc.upright(Some(side)).detail_level();
     let mut drawing = Drawing::default();
     let (plane, range, crop) = match source {
         Source::Facing(facing) => {
@@ -423,6 +428,7 @@ fn elevation(
         forward: Vec3::new(fx as f32, fy as f32, 0.0),
         up: Vec3::Z,
         depth: (range.1 / 1000.0) as f32,
+        detail,
         crop: crop.map(|length| (0.0, (length / 1000.0) as f32)),
     });
     drawing.layer = "Outlines";
@@ -431,7 +437,7 @@ fn elevation(
         drawing.line(ends.to_vec(), THIN, INK);
     }
     if crop.is_some() {
-        let faces = cut_faces(model, &plane);
+        let faces = cut_faces(model, &plane, detail);
         let shown = faces.iter().filter_map(|f| {
             let clip = |(x, z): &(f64, f64)| paper(x.clamp(left, right), *z);
             let outline: Vec<_> = f.outline.iter().map(clip).collect();
@@ -505,7 +511,7 @@ fn keynotes(doc: &Document, sheet: &Sheet) -> Drawing {
 }
 
 /// The whole model from the south east and above.
-fn isometric(scene: &Scene, scale: f64) -> Drawing {
+fn isometric(scene: &Scene, scale: f64, detail: DetailLevel) -> Drawing {
     let mut drawing = Drawing::on("Outlines");
     let forward = Vec3::new(-1.0, 1.0, -1.0).normalize();
     let reach = scene.radius() * 2.0 + 1.0;
@@ -514,6 +520,7 @@ fn isometric(scene: &Scene, scale: f64) -> Drawing {
         forward,
         up: forward.cross(Vec3::Z).cross(forward).normalize(),
         depth: reach * 3.0,
+        detail,
         crop: None,
     });
     for line in lines {

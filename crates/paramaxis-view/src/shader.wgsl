@@ -2,7 +2,8 @@ struct Globals {
     view_projection: mat4x4<f32>,
     eye: vec3<f32>,
     // 1 for white with black edges, 2 more if that is dark, 4 more for
-    // colours without light, and 32 more for what things really look like.
+    // colours without light, 32 more for what things really look like,
+    // and the bit of the level of detail from 64 on.
     style: u32,
     // Of the image, in pixels.
     size: vec2<f32>,
@@ -27,6 +28,8 @@ struct Vertex {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) material: u32,
+    // Levels of detail that leave it out.
+    @location(3) skip: u32,
 }
 
 struct Fragment {
@@ -87,6 +90,9 @@ fn sunlight(world: vec3<f32>, normal: vec3<f32>) -> f32 {
 fn sun_vertex(in: Vertex) -> Fragment {
     var out = project(in);
     out.clip = globals.light * vec4(in.position, 1.0);
+    if is_left_out(in) {
+        out.clip = NOWHERE;
+    }
     return out;
 }
 
@@ -103,7 +109,7 @@ fn sun_face(in: Fragment) {
 fn ground_vertex(@builtin(vertex_index) i: u32) -> Fragment {
     let corner = vec2(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0;
     let at = vec3(globals.ground.xy + corner * globals.ground.w, globals.ground.z);
-    return project(Vertex(at, vec3(0.0, 0.0, 1.0), 0u));
+    return project(Vertex(at, vec3(0.0, 0.0, 1.0), 0u, 0u));
 }
 
 @fragment
@@ -115,9 +121,20 @@ fn ground(in: Fragment) -> @location(0) vec4<f32> {
     return vec4(0.0, 0.0, 0.0, shade * select(0.24, 0.45, is_dark()));
 }
 
+// Outside every view, so that what has all its corners here is not drawn.
+const NOWHERE: vec4<f32> = vec4(2.0, 2.0, 2.0, 1.0);
+
+// Whether a view with this much detail does not show it.
+fn is_left_out(in: Vertex) -> bool {
+    return (in.skip & (globals.style >> 6u)) != 0u;
+}
+
 fn project(in: Vertex) -> Fragment {
     var out: Fragment;
     out.clip = globals.view_projection * vec4(in.position, 1.0);
+    if is_left_out(in) {
+        out.clip = NOWHERE;
+    }
     out.normal = in.normal;
     out.world = in.position;
     out.material = in.material;

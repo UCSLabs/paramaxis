@@ -256,6 +256,16 @@ impl App {
         self.change_settings(view, |s| s.detail = detail);
     }
 
+    pub fn set_upright_detail(&mut self, panel: Panel, detail: DetailLevel) {
+        if let Some(side) = side_of(panel) {
+            let upright = Upright {
+                detail: Some(detail).filter(|d| *d != DetailLevel::Fine),
+                ..self.doc.upright(side)
+            };
+            self.change("Detail Level", |t| t.set_upright(upright));
+        }
+    }
+
     fn change_settings(&mut self, view: ElementId, edit: impl FnOnce(&mut ViewSettings)) {
         if let Ok(mut settings) = self.doc.view_settings(view).cloned() {
             edit(&mut settings);
@@ -284,6 +294,18 @@ pub fn details<'a>(view: ElementId, settings: &ViewSettings) -> Element<'a, Mess
         .text_size(11)
         .padding([1, 6])
         .into()
+}
+
+/// The same for elevations, sections and the 3D view, which have no scale.
+pub fn upright_details<'a>(panel: Panel, current: DetailLevel) -> Element<'a, Message> {
+    let choices = DetailLevel::ALL.map(|d| Named(d, d.name().into()));
+    let current = Named(current, current.name().into());
+    pick_list(choices, Some(current), move |c| {
+        Message::UprightDetail(panel, c.0)
+    })
+    .text_size(11)
+    .padding([1, 6])
+    .into()
 }
 
 /// A list of the ways to fill a view in, unless its template says which.

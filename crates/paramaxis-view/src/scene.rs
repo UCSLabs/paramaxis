@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use glam::{DVec3, Vec3};
 use paramaxis_core::{
-    BuildingModel, Category, Coat, Color, ComponentShape, Design, ElementId, Line2, PlacedCloud,
-    Point2, Prism, SlabShape, Texture, WallOpening, WallShape,
+    BuildingModel, Category, Coat, Color, ComponentShape, Design, DetailLevel, ElementId, Line2,
+    PlacedCloud, Point2, Prism, SlabShape, Texture, WallOpening, WallShape,
 };
 
 use crate::Ray;
@@ -18,6 +18,8 @@ pub(crate) struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub material: u32,
+    /// Levels of detail that leave it out, as [`DetailLevel::bit`] has them.
+    pub skip: u32,
 }
 
 /// What a face is made of. The numbers are known to the shader.
@@ -102,6 +104,8 @@ pub(crate) struct Chunk {
     /// What scanners measured, which is drawn as it is.
     clouds: Vec<PlacedCloud>,
     origin: DVec3,
+    /// What is added now is left out at these levels of detail.
+    skip: u32,
 }
 
 #[derive(Debug)]
@@ -323,15 +327,24 @@ impl Scene {
         self.radius
     }
 
-    /// The nearest element the ray hits.
-    // ponytail: linear scan; add a BVH if picking or hover gets slow on large models.
+    /// The nearest element the ray hits, with everything shown.
     pub fn pick(&self, ray: Ray) -> Option<ElementId> {
+        self.pick_at(ray, DetailLevel::Fine)
+    }
+
+    /// The same among what a view with some detail shows.
+    // ponytail: linear scan; add a BVH if picking or hover gets slow on large models.
+    pub fn pick_at(&self, ray: Ray, detail: DetailLevel) -> Option<ElementId> {
         self.elements()
             .filter(|(_, e)| !e.lines.is_empty() || enters_box(ray, e.low, e.high))
             .filter_map(|(chunk, e)| {
                 let (corners, _) = chunk.triangles[e.triangles.clone()].as_chunks::<3>();
                 let point = |i: u32| Vec3::from_array(chunk.vertices[i as usize].position);
-                let hits = corners.iter().filter_map(|t| hit(ray, t.map(point)));
+                let shown = |t: &&[u32; 3]| chunk.vertices[t[0] as usize].skip & detail.bit() == 0;
+                let hits = corners
+                    .iter()
+                    .filter(shown)
+                    .filter_map(|t| hit(ray, t.map(point)));
                 let hits = hits.chain(chunk.near(ray, e));
                 let nearest = hits.min_by(f32::total_cmp)?;
                 (nearest <= ray.reach).then_some((nearest, e.id))
@@ -383,6 +396,7 @@ impl Chunk {
             position: position.to_array(),
             normal: normal.to_array(),
             material: material.code(),
+            skip: self.skip,
         });
         self.vertices.len() as u32 - 1
     }
@@ -640,6 +654,7 @@ impl Chunk {
             }
         }
         for prism in &shape.prisms {
+            self.skip = prism.levels.missing();
             let material = match (shape.category, prism.texture) {
                 (Category::Topography, Texture::Grass) => Material::Ground(prism.color),
                 (_, texture) => Material::Coat(Coat {
@@ -686,6 +701,7 @@ impl Chunk {
                 }
             }
         }
+        self.skip = 0;
         let line = self.lines.len();
         for stroke in &shape.strokes {
             let [a, b] = stroke.map(|(p, z)| self.point(p, z));

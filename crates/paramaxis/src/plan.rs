@@ -375,7 +375,7 @@ impl Plan {
         if self.style.is_colored() {
             let built = model.components().values();
             let built = built.filter_map(|c| {
-                let seen = c.prisms.iter().filter(|p| p.in_plan);
+                let seen = c.parts_at(detail).filter(|p| p.in_plan);
                 let top = seen.max_by(|a, b| a.high.total_cmp(&b.high))?;
                 Some((c.id, rgb(top.color)))
             });
@@ -460,7 +460,7 @@ impl Plan {
         });
         self.layers.extend(edges);
         self.slabs = slabs_on(doc, model, level, cut.unwrap_or(CUT_HEIGHT)).unwrap_or_default();
-        let placed = components_on(doc, model, level, cut.unwrap_or(CUT_HEIGHT));
+        let placed = components_on(doc, model, level, cut.unwrap_or(CUT_HEIGHT), detail);
         self.slabs.extend(placed.unwrap_or_default());
         let scheme = self.kind.scheme();
         self.lines = lines_on(doc, level, scheme);

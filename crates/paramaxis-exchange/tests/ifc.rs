@@ -154,6 +154,7 @@ fn build(t: &mut Transaction<'_>) -> Result<()> {
         },
         visible: String::new(),
         in_plan: true,
+        levels: Default::default(),
         void: false,
     };
     t.set_solids(chair, vec![seat])?;

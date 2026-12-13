@@ -21,6 +21,7 @@ fn block(name: &str, from: [&str; 3], to: [&str; 3]) -> Solid {
         color: WOOD,
         visible: String::new(),
         in_plan: true,
+        levels: Default::default(),
         void: false,
     }
 }
@@ -569,4 +570,42 @@ fn doors_have_planes_that_follow_the_opening_and_the_wall() {
         .doc
         .transact("Move", |t| t.move_family_plane(family, kind, 1, 150.0));
     assert!(wall.unwrap_err().to_string().contains("wall"));
+}
+
+#[test]
+fn parts_can_be_for_some_levels_of_detail() {
+    use DetailLevel::{Coarse, Fine, Medium};
+    let mut d = desk();
+    let mut whole = block("Whole", ["0", "0", "0"], ["1000", "600", "100"]);
+    whole.levels = Levels::new([Coarse]);
+    let slab = block("Slab", ["0", "0", "0"], ["1000", "600", "100"]);
+    let mut sink = block("Sink", ["200", "100", "40"], ["800", "500", "200"]);
+    sink.void = true;
+    sink.levels = Levels::new([Fine]);
+    d.build(vec![slab.clone(), sink.clone()]).unwrap();
+    let model = BuildingModel::new(&d.p.doc);
+    let size = |detail| -> f64 {
+        let parts = model.components()[&d.desk].parts_at(detail);
+        parts.map(volume).sum()
+    };
+    let hole = 600.0 * 400.0 * 60.0;
+    near(size(Coarse), 6e7);
+    near(size(Medium), 6e7);
+    near(size(Fine), 6e7 - hole);
+
+    // One for each end of the range, of which only one is ever there.
+    let mut close = slab.clone();
+    close.levels = Levels::new([Medium, Fine]);
+    d.build(vec![whole, close, sink.clone()]).unwrap();
+    let file = d.p.doc.family_to_file(d.family).unwrap();
+    let mut other = Document::new();
+    let loaded = other
+        .transact("Load", |t| t.load_family_file(&file))
+        .unwrap();
+    assert_eq!(other.solids(loaded), d.p.doc.solids(d.family));
+
+    let mut never = slab;
+    never.levels = Levels::new([]);
+    let refused = d.build(vec![never]).unwrap_err().to_string();
+    assert!(refused.contains("one level of detail"), "{refused}");
 }

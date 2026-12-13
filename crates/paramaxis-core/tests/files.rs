@@ -114,6 +114,7 @@ fn everything() -> (Project, ElementId) {
                 color: Color { r: 9, g: 9, b: 9 },
                 visible: "1 < 2".into(),
                 in_plan: true,
+                levels: Levels::new([DetailLevel::Medium, DetailLevel::Fine]),
                 void: false,
             };
             let place = |x: &str, y: &str| [x.to_string(), y.to_string()];
@@ -196,6 +197,7 @@ fn everything() -> (Project, ElementId) {
             t.set_upright(Upright {
                 elements: [wall].into(),
                 style: Some(VisualStyle::Wireframe),
+                detail: Some(DetailLevel::Medium),
                 shadows: true,
                 sun_path: true,
                 saved: Some(Orientation {
@@ -1009,12 +1011,23 @@ fn files_saved_by_format_51_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_52_still_open() {
+    let doc = Document::from_file(include_str!("data/format-52.paramaxis")).unwrap();
+    let levels = |s: &Solid| s.levels.is_all();
+    for (id, _) in doc.loaded_families() {
+        assert!(doc.solids(id).unwrap().iter().all(levels));
+    }
+    assert_eq!(doc.upright(None).detail_level(), DetailLevel::Fine);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_52_still_open() {
-    assert_eq!(FORMAT_VERSION, 52);
-    let text = include_str!("data/format-52.paramaxis");
+fn files_saved_by_format_53_still_open() {
+    assert_eq!(FORMAT_VERSION, 53);
+    let text = include_str!("data/format-53.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

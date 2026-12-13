@@ -12,8 +12,8 @@ use crate::geometry::MIN_SIZE;
 use crate::model::{Record, Shape};
 use crate::transaction::{check_points, check_size, check_straight};
 use crate::{
-    BuiltIn, Category, Color, ComponentShape, Document, ElementId, Error, Line2, Loop, ParameterId,
-    Point2, Prism, Result, Surface, Texture, Transaction, Transform, Value, WorkPlane,
+    BuiltIn, Category, Color, ComponentShape, Document, ElementId, Error, Levels, Line2, Loop,
+    ParameterId, Point2, Prism, Result, Surface, Texture, Transaction, Transform, Value, WorkPlane,
 };
 
 /// Which part of each line of text is where it was placed.
@@ -451,6 +451,7 @@ impl Lie {
             is_round: false,
             is_bare: true,
             texture: Texture::Plain,
+            levels: Levels::ALL,
         }
     }
 

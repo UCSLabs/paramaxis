@@ -86,6 +86,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 75. Families tied to reference planes, which resize them when dragged (16.2, 16.8)
 76. Solid text on levels, walls and work planes (9.1)
 77. A realistic style, and how materials look (13.1, 15.8)
+78. Parts of families for some detail levels, and detail levels in 3D, elevations and sections (13.1, 16.5)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -99,9 +100,10 @@ Cloud features are excluded, as in the spec (21).
 - Whole tabs of the ribbon can be put away, but not single panels, and buttons added to the top
   bar go in the order they were added. Only the large buttons that place things have a
   list of types under them. Tabs of palettes and views are cut off when there are too many for
-  their pane. Detail level is for plans
-  only: it sets the layers of walls and how pipes and conduits are drawn, not which parts of
-  a family show. On sheets, elevations and 3D are always drawn with hidden lines. A template
+  their pane. The level that each scale
+  starts with cannot be changed. Layers of walls, and pipes as single lines, follow it in plans only.
+  Parts of families can be kept out of plans, but not out of front or side views, or shown only when
+  cut. Clashes, linked projects and IFC files go by the fine level. On sheets, elevations and 3D are always drawn with hidden lines. A template
   cannot set the style of an elevation, section or 3D view. The browser cannot be sorted by
   parameters of the user's own, as views and sheets have none. Most dialogs
   make their changes at once, without Cancel. Help is a paragraph on each subject, with no pictures,

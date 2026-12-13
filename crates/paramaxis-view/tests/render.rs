@@ -113,6 +113,7 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
             dark: false,
             sun: None,
             sky: Arc::default(),
+            detail: DetailLevel::Fine,
             size: SIZE,
         };
         renderer.prepare(&device, &queue, &frame);
@@ -213,6 +214,7 @@ fn the_sun_casts_shadows_on_walls_and_the_ground() {
             dark: false,
             sun,
             sky: Arc::new(vec![[0.0; 3]; 2]),
+            detail: DetailLevel::Fine,
             size: SIZE,
         };
         renderer.prepare(&device, &queue, &frame);
@@ -404,4 +406,104 @@ fn lines_by_themselves_are_drawn_and_picked() {
     assert_eq!(pick(-1000.0, there), Some(walls[0]));
     assert_eq!(pick(1000.0, there), Some(line));
     assert_eq!(pick(1000.0, there + 0.1), Some(walls[1]));
+}
+
+#[test]
+fn parts_are_seen_only_at_their_levels_of_detail() {
+    use paramaxis_core::{Color, DetailLevel::*, Levels, Solid, SolidShape};
+    let mut doc = Document::new();
+    let part = |from: [&str; 3], to: [&str; 3], levels| Solid {
+        name: "Part".into(),
+        shape: SolidShape::Box {
+            from: from.map(String::from),
+            to: to.map(String::from),
+        },
+        color: Color::GLASS,
+        visible: String::new(),
+        in_plan: true,
+        levels: Levels::new(levels),
+        void: false,
+    };
+    // A plain block from afar, and a low box with a post on it from close to.
+    let whole = part(["-500", "-500", "0"], ["500", "500", "1000"], vec![Coarse]);
+    let low = part(
+        ["-500", "-500", "0"],
+        ["500", "500", "200"],
+        vec![Medium, Fine],
+    );
+    let post = part(["-50", "-50", "200"], ["50", "50", "1000"], vec![Fine]);
+    doc.transact("Thing", |t| {
+        let level = t.create_level(None, 0.0)?;
+        let family = t.load_family("Thing", paramaxis_core::Category::Furniture)?;
+        t.set_solids(family, vec![whole, low, post])?;
+        let kind = t.create_type(family, "Usual")?;
+        t.place_component(kind, level, 0.0, Point2::new(0.0, 0.0))
+    })
+    .unwrap();
+    let scene = Scene::new(&BuildingModel::new(&doc));
+    let front = FlatView {
+        centre: scene.locate(Point2::new(0.0, -2000.0), 500.0),
+        forward: glam::Vec3::Y,
+        half_height: 1.0,
+        depth: 10.0,
+    };
+    let seen = |x: f32, up: f32, detail| {
+        let ray = front.ray(Vec2::new(x, up), 1.0);
+        scene.pick_at(ray, detail).is_some()
+    };
+    // Beside the post, on it, and low down.
+    for (x, up, shown) in [
+        (0.3, 0.2, [true, false, false]),
+        (0.0, 0.2, [true, false, true]),
+        (0.3, -0.4, [true, true, true]),
+    ] {
+        assert_eq!([Coarse, Medium, Fine].map(|d| seen(x, up, d)), shown);
+    }
+    let edges = [Coarse, Medium, Fine].map(|detail| {
+        let lines = scene.outline(&paramaxis_view::Viewpoint {
+            origin: front.centre,
+            forward: front.forward,
+            up: glam::Vec3::Z,
+            depth: 10.0,
+            detail,
+            crop: None,
+        });
+        let heights = lines.iter().flatten().map(|p| p.y);
+        (lines.len(), heights.fold(f32::MIN, f32::max))
+    });
+    assert!((edges[0].1 - 0.5).abs() < 0.01 && (edges[1].1 + 0.3).abs() < 0.01);
+    assert!((edges[2].1 - 0.5).abs() < 0.01 && edges[2].0 > edges[1].0);
+
+    // Drawn the same way.
+    let instance = wgpu::Instance::default();
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        eprintln!("skipped: no GPU available");
+        return;
+    };
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&Default::default())).expect("a device");
+    let mut renderer = Renderer::new(&device, FORMAT);
+    let scene = Arc::new(scene);
+    let drawn = [Coarse, Medium, Fine].map(|detail| {
+        let frame = Frame {
+            key: 7,
+            scene: scene.clone(),
+            projection: Projection::Flat(front),
+            selected: Arc::default(),
+            style: VisualStyle::Shaded,
+            detail,
+            dark: false,
+            sun: None,
+            sky: Arc::default(),
+            size: SIZE,
+        };
+        renderer.prepare(&device, &queue, &frame);
+        let image = read(&device, &queue, &renderer);
+        let (pixels, _) = image.as_chunks::<4>();
+        pixels.iter().filter(|p| p[..3] != [255; 3]).count()
+    });
+    assert!(
+        drawn[0] > drawn[2] && drawn[2] > drawn[1] && drawn[1] > 100,
+        "{drawn:?}"
+    );
 }

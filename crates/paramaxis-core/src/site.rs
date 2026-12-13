@@ -732,7 +732,7 @@ impl Document {
                     component.category,
                     Category::Topography | Category::Stairs | Category::Mass
                 );
-            let parts = component.prisms.iter().filter(|p| {
+            let parts = component.real_parts().filter(|p| {
                 let (low, high) = p.extent();
                 low < floor + 1900.0 && high > floor + 150.0
             });

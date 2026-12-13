@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use crate::model::Record;
 use crate::model::Shape;
 use crate::transaction::Transaction;
-use crate::{BuildingModel, Category, Document, ElementId, Error, Result, Side, VisualStyle};
+use crate::{
+    BuildingModel, Category, DetailLevel, Document, ElementId, Error, Result, Side, VisualStyle,
+};
 
 /// What one view leaves out, and how it shows the rest.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -21,6 +23,9 @@ pub struct Upright {
     /// `None` for what is usual: shaded in 3D, and hidden lines elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<VisualStyle>,
+    /// `None` for everything there is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<DetailLevel>,
     #[serde(default, skip_serializing_if = "is_off")]
     pub shadows: bool,
     /// Whether the sun's way across the sky is drawn, in 3D.
@@ -56,6 +61,10 @@ impl Upright {
             None => VisualStyle::Shaded,
             Some(_) => VisualStyle::HiddenLine,
         })
+    }
+
+    pub fn detail_level(&self) -> DetailLevel {
+        self.detail.unwrap_or(DetailLevel::Fine)
     }
 
     /// Whether it leaves anything out.

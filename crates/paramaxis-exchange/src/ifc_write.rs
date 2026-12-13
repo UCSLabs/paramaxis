@@ -586,7 +586,7 @@ impl Export<'_> {
         let axis = self.wall_axis(g.centerline);
         if wall.is_in_parts() {
             let model = self.model;
-            let parts = model.components().get(&id).map(|c| bodies(&c.prisms));
+            let parts = model.components().get(&id).map(bodies);
             let parts = parts.unwrap_or_default();
             if !parts.is_empty() {
                 let element = self.element(
@@ -726,7 +726,7 @@ impl Export<'_> {
         let frame = Self::jamb(wall, o);
         let left = o.opens_out != o.hinge_far;
         let model = self.model;
-        let own = model.components().get(&o.id).map(|c| bodies(&c.prisms));
+        let own = model.components().get(&o.id).map(bodies);
         let parts = own.unwrap_or_else(|| panel(wall, o, design));
         let size = format!("{},{}", real(o.top - o.bottom), real(o.to - o.from));
         let (kind, rest) = if o.category == Category::Doors {
@@ -816,7 +816,8 @@ impl Export<'_> {
     }
 
     fn component(&mut self, id: ElementId, component: &ComponentShape) {
-        let (category, prisms) = (component.category, &component.prisms);
+        let category = component.category;
+        let prisms: Vec<_> = component.real_parts().collect();
         // Other projects are for their own files.
         if prisms.is_empty() || category == Category::Links {
             return;
@@ -863,7 +864,14 @@ impl Export<'_> {
                 _ => 0.0,
             },
         };
-        let element = self.element([kind, rest], id, level, &bodies(prisms), None, Some(place));
+        let element = self.element(
+            [kind, rest],
+            id,
+            level,
+            &bodies(component),
+            None,
+            Some(place),
+        );
         if let Some(system) = self.doc.system_of(id) {
             self.systems.entry(system).or_default().push(element);
         }
@@ -1010,7 +1018,7 @@ fn sides(count: usize, points: Vec<[f64; 3]>) -> Body {
     Body::Mesh { points, faces }
 }
 
-fn bodies(prisms: &[Prism]) -> Vec<(Body, Option<Color>)> {
+fn bodies(component: &ComponentShape) -> Vec<(Body, Option<Color>)> {
     let body = |p: &Prism| {
         if let Some(top) = &p.top {
             let at = |l: &[Point2], z: f64| l.iter().map(|q| [q.x, q.y, z]).collect::<Vec<_>>();
@@ -1027,7 +1035,8 @@ fn bodies(prisms: &[Prism]) -> Vec<(Body, Option<Color>)> {
             upright(&p.outline, [p.low, p.high], |q| p.rise_at(q))
         }
     };
-    prisms.iter().map(|p| (body(p), Some(p.color))).collect()
+    let parts = component.real_parts();
+    parts.map(|p| (body(p), Some(p.color))).collect()
 }
 
 /// The leaf or the glass of a door or window with no parts of its own.

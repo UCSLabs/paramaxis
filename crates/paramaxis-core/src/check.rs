@@ -92,7 +92,7 @@ impl BuildingModel {
             (0..count as u32).filter_map(slice).collect()
         };
         let (leaning, plain): (Vec<_>, Vec<_>) =
-            component.prisms.iter().partition(|p| p.top.is_some());
+            component.real_parts().partition(|p| p.top.is_some());
         let leaning: Vec<_> = leaning.into_iter().flat_map(slices).collect();
         let blocks = plain.into_iter().flat_map(|prism| {
             let (low, high) = prism.extent();

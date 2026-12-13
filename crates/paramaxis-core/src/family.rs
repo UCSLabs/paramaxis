@@ -15,8 +15,8 @@ use crate::parameter::Binding;
 use crate::slab::signed_area;
 use crate::transaction::Transaction;
 use crate::{
-    BuiltIn, Category, Color, DataType, Design, Document, ElementId, Error, FamilyKind, Line2,
-    Loop, NewParameter, ParameterScope, Point2, Result, Texture, Value,
+    BuiltIn, Category, Color, DataType, Design, DetailLevel, Document, ElementId, Error,
+    FamilyKind, Levels, Line2, Loop, NewParameter, ParameterScope, Point2, Result, Texture, Value,
 };
 
 /// One part of a family. Its sizes are formulas, in which a number without a
@@ -31,6 +31,9 @@ pub struct Solid {
     pub visible: String,
     /// Whether plans show it.
     pub in_plan: bool,
+    /// How detailed a view has to be, or not be, to show it.
+    #[serde(default, skip_serializing_if = "Levels::is_all")]
+    pub levels: Levels,
     /// Whether it is taken out of the parts before it, rather than added.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub void: bool,
@@ -102,6 +105,8 @@ pub struct Prism {
     pub is_bare: bool,
     /// What it looks like close to.
     pub texture: Texture,
+    /// The levels of detail that show it.
+    pub levels: Levels,
 }
 
 impl Prism {
@@ -153,6 +158,16 @@ pub struct ComponentShape {
 }
 
 impl ComponentShape {
+    /// Its parts that a view with some detail shows.
+    pub fn parts_at(&self, detail: DetailLevel) -> impl Iterator<Item = &Prism> + Clone {
+        self.prisms.iter().filter(move |p| p.levels.has(detail))
+    }
+
+    /// What it really is, rather than something simpler that stands for it.
+    pub fn real_parts(&self) -> impl Iterator<Item = &Prism> + Clone {
+        self.parts_at(DetailLevel::Fine)
+    }
+
     /// Elevations of its lowest and highest points.
     pub fn extent(&self) -> (f64, f64) {
         if let Some(cloud) = &self.cloud {
@@ -617,6 +632,12 @@ impl Document {
         };
         let mut prisms: Vec<Prism> = vec![];
         for solid in &family.solids {
+            if solid.levels.is_none() {
+                return Err(Error::InvalidValue(format!(
+                    "{:?} has to show at one level of detail at least",
+                    solid.name
+                )));
+            }
             let named = |e: Error| Error::Formula(format!("{}: {e}", solid.name));
             if !solid.visible.trim().is_empty() {
                 let shown = Formula::parse_in_family(&solid.visible, &symbols, DataType::YesNo)
@@ -661,6 +682,7 @@ impl Document {
                 in_plan: solid.in_plan,
                 is_round: round,
                 is_bare: false,
+                levels: solid.levels,
                 // Glass is all that is told from its colour.
                 texture: match solid.color == Color::GLASS {
                     true => Texture::Glass,
@@ -679,7 +701,18 @@ impl Document {
                     )));
                 }
                 let cut = std::mem::take(&mut prisms).into_iter();
-                prisms = cut.flat_map(|p| hollowed(p, &void)).collect();
+                prisms = cut
+                    .flat_map(|p| {
+                        // Where the void is not seen, neither is its hole.
+                        let (cut, whole) = (p.levels.both(void.levels), p.levels.but(void.levels));
+                        let at = |levels: Levels| {
+                            let part = p.clone();
+                            (!levels.is_none()).then_some(Prism { levels, ..part })
+                        };
+                        let cut = at(cut).into_iter().flat_map(|p| hollowed(p, &void));
+                        at(whole).into_iter().chain(cut).collect::<Vec<_>>()
+                    })
+                    .collect();
             }
         }
         if prisms.is_empty() && family.solids.iter().any(|s| s.void) {
@@ -884,8 +917,9 @@ impl Transaction<'_> {
 // ---- Files ----
 
 const FORMAT: &str = "paramaxis-family";
-/// 2 has blends, turned parts, strips and voids, and 3 reference planes.
-const VERSION: u32 = 3;
+/// 2 has blends, turned parts, strips and voids, 3 reference
+/// planes, and 4 parts that only show at some levels of detail.
+const VERSION: u32 = 4;
 
 #[derive(Serialize, Deserialize)]
 struct FamilyFile {

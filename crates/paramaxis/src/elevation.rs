@@ -9,7 +9,8 @@ use iced::widget::canvas::{self, Frame, Path};
 use iced::widget::{shader, stack};
 use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 use paramaxis_core::{
-    BuildingModel, Category, Document, Drawn, ElementId, Line2, Point2, Side, Surface, VisualStyle,
+    BuildingModel, Category, DetailLevel, Document, Drawn, ElementId, Line2, Point2, Side, Surface,
+    VisualStyle,
 };
 use paramaxis_tools::{
     CutFace, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, TextTool, cut_faces,
@@ -81,6 +82,7 @@ struct Datum {
 
 pub struct Elevation {
     style: VisualStyle,
+    detail: DetailLevel,
     sun: Option<paramaxis_view::Sunlight>,
     source: Source,
     plane: Plane,
@@ -122,6 +124,7 @@ impl Elevation {
     ) -> Option<Self> {
         let mut elevation = Self {
             style: VisualStyle::default(),
+            detail: DetailLevel::Fine,
             sun: None,
             source,
             plane: Plane::facing(Facing::South),
@@ -145,6 +148,7 @@ impl Elevation {
     pub fn refresh(&mut self, doc: &Document, model: &BuildingModel) -> bool {
         let upright = doc.upright(self.side());
         self.style = upright.visual_style();
+        self.detail = upright.detail_level();
         // Its ground is seen edge on.
         self.sun = crate::sun::light_of(doc, &upright, None);
         match self.source {
@@ -165,7 +169,7 @@ impl Elevation {
                     // What lies outside the line is not shown.
                     [(0.0, line.length()), heights]
                 });
-                self.faces = cut_faces(model, &self.plane);
+                self.faces = cut_faces(model, &self.plane, self.detail);
             }
             Source::WorkPlane => {
                 let Some(Surface::Upright(line)) = self.surface else {
@@ -182,7 +186,7 @@ impl Elevation {
                 let far = range.map_or(1000.0, |(near, far)| if back { -near } else { far });
                 self.range = (0.0, far.max(0.0) + 1000.0);
                 self.extent = extent(model, &self.plane);
-                self.faces = cut_faces(model, &self.plane);
+                self.faces = cut_faces(model, &self.plane, self.detail);
             }
         }
         let levels = doc.levels().into_iter().map(|id| Datum {
@@ -358,6 +362,7 @@ impl shader::Program<Message> for Model<'_> {
             projection: Projection::Flat(view),
             selected: self.selected.clone(),
             style: self.elevation.style,
+            detail: self.elevation.detail,
             sun: self.elevation.sun,
             sky: Arc::default(),
             dark: crate::plan::is_dark(),
@@ -423,7 +428,8 @@ impl Overlay<'_> {
                 1.0 - at.y / size.height * 2.0,
             );
             let flat = self.elevation.flat_view(self.scene, size);
-            self.scene.pick(flat.ray(ndc, size.width / size.height))
+            let ray = flat.ray(ndc, size.width / size.height);
+            self.scene.pick_at(ray, self.elevation.detail)
         })
     }
 

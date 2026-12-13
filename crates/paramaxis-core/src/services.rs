@@ -677,7 +677,7 @@ impl Document {
     /// Whether a component reaches a place, as far as joining to it goes.
     pub(crate) fn touches(shape: &ComponentShape, [x, y, z]: Spot) -> bool {
         const REACH: f64 = 100.0;
-        shape.prisms.iter().any(|p| {
+        shape.real_parts().any(|p| {
             let (low, high) = p.extent();
             let range = |f: fn(&Point2) -> f64| {
                 let values = || p.outline.iter().map(f);

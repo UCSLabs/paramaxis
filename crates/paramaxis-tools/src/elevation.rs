@@ -1,7 +1,7 @@
 //! Elevations and sections: what lies on their planes, and levels in them.
 
 use glam::DVec2;
-use paramaxis_core::{BuildingModel, ElementId, Facing, Line2, Point2, Prism};
+use paramaxis_core::{BuildingModel, DetailLevel, ElementId, Facing, Line2, Point2, Prism};
 
 use crate::geometry::{direction, point, vec};
 
@@ -116,7 +116,7 @@ impl CutFace {
 }
 
 /// Everything solid that a section passes through.
-pub fn cut_faces(model: &BuildingModel, plane: &Plane) -> Vec<CutFace> {
+pub fn cut_faces(model: &BuildingModel, plane: &Plane, detail: DetailLevel) -> Vec<CutFace> {
     let mut faces = vec![];
     let solid = model.walls().iter().filter(|(_, w)| !w.is_in_parts());
     for (id, wall) in solid {
@@ -157,7 +157,7 @@ pub fn cut_faces(model: &BuildingModel, plane: &Plane) -> Vec<CutFace> {
         }
     }
     for (id, component) in model.components() {
-        for prism in &component.prisms {
+        for prism in component.parts_at(detail) {
             if prism.top.is_some() {
                 faces.extend(leaning_faces(*id, prism, plane));
                 continue;
@@ -284,7 +284,7 @@ mod tests {
         let model = BuildingModel::new(&building());
         let at = |x, y| Point2::new(x, y);
         let spans = |line| {
-            let faces = cut_faces(&model, &Plane::section(line));
+            let faces = cut_faces(&model, &Plane::section(line), DetailLevel::Fine);
             let span = |f: &CutFace| {
                 let [a, _, c, _] = f.outline[..] else {
                     panic!("four corners")
@@ -364,7 +364,7 @@ mod tests {
         .unwrap();
         let model = BuildingModel::new(&doc);
         let line = Line2::new(Point2::new(-1000.0, 2000.0), Point2::new(6000.0, 2000.0));
-        let faces = cut_faces(&model, &Plane::section(line));
+        let faces = cut_faces(&model, &Plane::section(line), DetailLevel::Fine);
         let roof = faces.iter().find(|f| f.contains(3500.0, 6200.0)).unwrap();
         assert_eq!(doc.category(roof.id), Ok(Category::Roofs));
         // The eastern wall, 6 m across, rises to the roof 5.5 m in from the eaves.

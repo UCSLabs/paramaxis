@@ -10,9 +10,9 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill, FillPortion};
 use paramaxis_core::{
-    BuiltIn, Category, Color, ComponentShape, DataType, Document, ElementId, Error, FamilyAxis,
-    FamilyPlane, NewParameter, ParameterId, ParameterScope, Point2, Result, Solid, SolidShape,
-    Transaction, Value,
+    BuiltIn, Category, Color, ComponentShape, DataType, DetailLevel, Document, ElementId, Error,
+    FamilyAxis, FamilyPlane, NewParameter, ParameterId, ParameterScope, Point2, Result, Solid,
+    SolidShape, Transaction, Value,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -72,6 +72,9 @@ pub enum Message {
     RemovePart(usize),
     Paint(usize, Paint),
     InPlan(usize, bool),
+    Level(usize, DetailLevel, bool),
+    /// Looks at it as a view with this much detail would.
+    Show(DetailLevel),
     Void(usize, bool),
     /// Starts drawing a part, or stops.
     Draw(Option<Draws>),
@@ -143,6 +146,15 @@ pub struct FamilyEditor {
     plan: Plan,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Shown(DetailLevel);
+
+impl fmt::Display for Shown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.name())
+    }
+}
+
 impl FamilyEditor {
     pub fn new(doc: &Document, id: ElementId) -> Self {
         let mut editor = Self {
@@ -150,6 +162,7 @@ impl FamilyEditor {
             type_id: None,
             view: View {
                 style: paramaxis_core::VisualStyle::Shaded,
+                detail: DetailLevel::Fine,
                 sun: None,
                 sky: Arc::default(),
                 locked: false,
@@ -264,6 +277,9 @@ impl FamilyEditor {
             Message::RemovePart(i) => drop(solids.remove(*i)),
             Message::Paint(i, paint) => solids[*i].color = paint.1,
             Message::InPlan(i, on) => solids[*i].in_plan = *on,
+            Message::Level(i, level, on) => {
+                solids[*i].levels = solids[*i].levels.with(*level, *on);
+            }
             Message::Void(i, on) => solids[*i].void = *on,
             Message::Finish | Message::Plan(family_plan::Message::Clicked(_)) => {
                 let has_height = t.category(family).is_ok_and(Category::is_hosted)
@@ -332,6 +348,7 @@ impl FamilyEditor {
             Message::NewKind(kind) => self.kind = *kind,
             Message::PerInstance(on) => self.per_instance = *on,
             Message::Draw(draws) => self.plan.start(*draws),
+            Message::Show(detail) => self.view.detail = *detail,
             Message::Plan(family_plan::Message::ViewChanged(view)) => {
                 self.plan.view = Some(*view);
             }
@@ -387,6 +404,13 @@ impl FamilyEditor {
             draw("Strip", Draws::Strip),
             draw("Plane", Draws::Plane),
         ];
+        let levels = DetailLevel::ALL.map(Shown);
+        let shown = pick_list(levels, Some(Shown(self.view.detail)), |s| {
+            Message::Show(s.0)
+        });
+        let shown = shown.text_size(TEXT_SIZE).padding([2, 6]);
+        let shown = row![text("Detail").size(TEXT_SIZE), shown];
+        tools.push(shown.spacing(4).align_y(Center).into());
         if self.plan.can_finish() {
             tools.push(small_button("Finish", Message::Finish));
         }
@@ -650,6 +674,14 @@ impl FamilyEditor {
                 ]
             }
         };
+        let levels = DetailLevel::ALL.map(|level| {
+            checkbox(solid.levels.has(level))
+                .label(level.name())
+                .size(14)
+                .text_size(TEXT_SIZE)
+                .on_toggle(move |on| Message::Level(i, level, on))
+                .into()
+        });
         let contents = column![
             row![
                 self.input(
@@ -688,6 +720,9 @@ impl FamilyEditor {
             ]
             .spacing(4)
             .align_y(Center),
+            row![text("Shows at").size(TEXT_SIZE), row(levels).spacing(12)]
+                .spacing(12)
+                .align_y(Center),
         ]
         .spacing(4);
         container(contents)
@@ -823,6 +858,7 @@ fn new_part(kind: PartKind, n: usize) -> Solid {
         color: PAINTS[0].1,
         visible: String::new(),
         in_plan: true,
+        levels: Default::default(),
         void: false,
     }
 }

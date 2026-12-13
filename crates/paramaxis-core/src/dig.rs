@@ -44,7 +44,7 @@ impl BuildingModel {
         let floors = floors.map(|s| Digger::new(s.loops.clone(), s.bottom));
         let footings = self.components().values();
         let footings = footings.filter(|c| c.category == Category::Foundations);
-        let footings = footings.flat_map(|c| &c.prisms);
+        let footings = footings.flat_map(|c| c.real_parts());
         let footings = footings.map(|p| Digger::new(vec![p.outline.clone()], p.extent().0));
         let mut all: Vec<_> = floors.chain(footings).collect();
         all.sort_by(|a, b| a.bottom.total_cmp(&b.bottom));

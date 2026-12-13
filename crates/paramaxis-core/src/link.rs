@@ -104,7 +104,7 @@ impl Linked {
         }
         let mine = |c: &&ComponentShape| !matches!(c.category, Category::Links | Category::Mass);
         let parts = model.components().values().filter(mine);
-        prisms.extend(parts.flat_map(|c| c.prisms.clone()));
+        prisms.extend(parts.flat_map(|c| c.real_parts().cloned()));
         for prism in &mut prisms {
             prism.color = faded(prism.color);
             prism.texture = Texture::Plain;

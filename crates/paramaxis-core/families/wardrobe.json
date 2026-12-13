@@ -1,6 +1,6 @@
 {
  "format": "paramaxis-family",
- "version": 1,
+ "version": 4,
  "name": "Wardrobe",
  "category": "Casework",
  "parameters": [
@@ -71,7 +71,11 @@
     "g": 137,
     "b": 92
    },
-   "in_plan": true
+   "in_plan": true,
+   "levels": [
+    "Medium",
+    "Fine"
+   ]
   },
   {
    "name": "Right door",
@@ -94,7 +98,11 @@
     "g": 137,
     "b": 92
    },
-   "in_plan": true
+   "in_plan": true,
+   "levels": [
+    "Medium",
+    "Fine"
+   ]
   }
  ],
  "types": [

@@ -45,6 +45,7 @@ pub fn create(t: &mut Transaction<'_>, name: &str, category: Category) -> Result
         },
         visible: String::new(),
         in_plan: true,
+        levels: Default::default(),
         void: false,
     };
     let planes = |t: &mut Transaction<'_>, others: [(&str, FamilyAxis, &str); 2]| {

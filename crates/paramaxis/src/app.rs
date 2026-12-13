@@ -114,6 +114,7 @@ pub enum Message {
     InView(Panel, Command),
     /// How much a plan shows. `None` is what suits its scale.
     Detail(ElementId, Option<paramaxis_core::DetailLevel>),
+    UprightDetail(Panel, paramaxis_core::DetailLevel),
     /// Starts drawing the only part of a plan to show.
     CropView(ElementId),
     /// Brings the whole model into the 3D view.
@@ -615,6 +616,7 @@ impl App {
             last_view: None,
             view: View {
                 style: paramaxis_core::VisualStyle::Shaded,
+                detail: paramaxis_core::DetailLevel::Fine,
                 sun: None,
                 sky: Arc::default(),
                 locked: false,
@@ -941,6 +943,7 @@ impl App {
                 self.run(command);
             }
             Message::Detail(view, detail) => self.set_detail(view, detail),
+            Message::UprightDetail(panel, detail) => self.set_upright_detail(panel, detail),
             Message::CropView(view) => {
                 self.active = Some(view);
                 self.run(Command::Draft(DraftKind::Crop));
@@ -4297,7 +4300,9 @@ impl App {
 
     /// Works out again what every view that leaves something out shows.
     pub fn refresh_partial(&mut self) {
-        self.view.style = self.doc.upright(None).visual_style();
+        let upright = self.doc.upright(None);
+        self.view.style = upright.visual_style();
+        self.view.detail = upright.detail_level();
         self.view.scene = match self.without(Panel::View) {
             Some((_, scene)) => scene,
             None => self.scene.clone(),
@@ -5601,6 +5606,7 @@ impl App {
                 let shown = Message::Run(Command::Review(review::Page::Shown));
                 let upright = self.doc.upright(viewing::side_of(panel)?);
                 bar = bar
+                    .push(viewing::upright_details(panel, upright.detail_level()))
                     .push(viewing::styles(panel, upright.visual_style(), false))
                     .push(press(i::EYE, "What views show", shown, false));
                 let run = |command| Message::InView(panel, command);
@@ -7574,6 +7580,76 @@ mod tests {
         assert_eq!(text.text, "Unit 4\nDeliveries");
         assert_eq!(text.finish, paramaxis_core::TextFinish::Blue);
         assert_eq!(text.at.y, 1800.0);
+    }
+
+    #[test]
+    fn families_show_less_from_afar() {
+        use crate::family::Message as M;
+        use paramaxis_core::{DetailLevel, Placed, Sheet, Viewport};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let wardrobe = library::LIBRARY.iter().find(|e| e.name == "Wardrobe");
+        let mut made = None;
+        ui.0.change("Wardrobe", |t| {
+            let family = t.load_family_file(wardrobe.unwrap().file)?;
+            let (kind, level) = (t.types_of(family)[0], t.levels()[0]);
+            let at = paramaxis_core::Point2::new(20_000.0, 0.0);
+            t.place_component(kind, level, 0.0, at)?;
+            let mut sheet = Sheet {
+                number: "A1".into(),
+                name: "South".into(),
+                ..Default::default()
+            };
+            sheet.viewports.push(Viewport {
+                view: Placed::Elevation(Facing::South),
+                at: paramaxis_core::Point2::new(200.0, 150.0),
+                scale: 100,
+            });
+            made = Some((family, t.create_sheet(sheet)?));
+            Ok(())
+        });
+        let (family, sheet) = made.unwrap();
+        let view = ui.0.front_plan().unwrap();
+        let loops = |ui: &Ui| {
+            let slabs = ui.0.plans[&view].slabs.iter();
+            let found = slabs.filter(|s| s.category == Category::Casework);
+            found.map(|s| s.loops.len()).sum::<usize>()
+        };
+        let _ =
+            ui.0.update(Message::Detail(view, Some(DetailLevel::Coarse)));
+        assert_eq!(loops(&ui), 1);
+        let _ = ui.0.update(Message::Detail(view, Some(DetailLevel::Fine)));
+        assert_eq!(loops(&ui), 3);
+
+        // Elevations and the model have their own, and sheets follow.
+        let lines = |ui: &Ui| {
+            let drawing = sheet::drawing(&ui.0.doc, &ui.0.model, &ui.0.scene, sheet);
+            drawing.items.len()
+        };
+        let before = lines(&ui);
+        let south = Panel::Elevation(Source::Facing(Facing::South));
+        let _ =
+            ui.0.update(Message::UprightDetail(south, DetailLevel::Coarse));
+        assert!(lines(&ui) < before);
+        let _ =
+            ui.0.update(Message::UprightDetail(Panel::View, DetailLevel::Medium));
+        assert_eq!(ui.0.view.detail, DetailLevel::Medium);
+
+        // A part always has to show somewhere.
+        ui.0.open_family(family);
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Family(family, m));
+        };
+        let levels = |ui: &Ui| ui.0.doc.solids(family).unwrap()[0].levels;
+        send(&mut ui, M::Level(0, DetailLevel::Coarse, false));
+        send(&mut ui, M::Level(0, DetailLevel::Medium, false));
+        assert_eq!(
+            levels(&ui),
+            paramaxis_core::Levels::new([DetailLevel::Fine])
+        );
+        send(&mut ui, M::Level(0, DetailLevel::Fine, false));
+        assert!(!levels(&ui).is_none());
+        ui.centre_of("Shows at");
     }
 
     #[test]

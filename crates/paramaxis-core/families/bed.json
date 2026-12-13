@@ -1,6 +1,6 @@
 {
  "format": "paramaxis-family",
- "version": 1,
+ "version": 4,
  "name": "Bed",
  "category": "Furniture",
  "parameters": [
@@ -110,7 +110,11 @@
     "g": 244,
     "b": 242
    },
-   "in_plan": true
+   "in_plan": true,
+   "levels": [
+    "Medium",
+    "Fine"
+   ]
   }
  ],
  "types": [
