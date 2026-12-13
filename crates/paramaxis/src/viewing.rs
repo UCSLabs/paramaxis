@@ -8,8 +8,8 @@ use std::sync::Arc;
 use iced::widget::{column, container, pick_list, space, stack, text};
 use iced::{Element, Fill, Theme};
 use paramaxis_core::{
-    BuildingModel, Category, CategoryKind, DetailLevel, ElementId, Side, Upright, ViewSettings,
-    VisualStyle,
+    BuildingModel, Category, CategoryKind, DetailLevel, Document, ElementId, Side, Upright,
+    ViewSettings, VisualStyle,
 };
 use paramaxis_view::Scene;
 
@@ -285,8 +285,12 @@ impl<T> fmt::Display for Named<T> {
 }
 
 /// A list of how much a plan can show.
-pub fn details<'a>(view: ElementId, settings: &ViewSettings) -> Element<'a, Message> {
-    let suits = DetailLevel::at_scale(settings.scale).name().to_lowercase();
+pub fn details<'a>(
+    doc: &Document,
+    view: ElementId,
+    settings: &ViewSettings,
+) -> Element<'a, Message> {
+    let suits = doc.detail_scales().at(settings.scale).name().to_lowercase();
     let mut choices = vec![Named(None, format!("By scale: {suits}"))];
     choices.extend(DetailLevel::ALL.map(|d| Named(Some(d), d.name().into())));
     let current = choices.iter().find(|c| c.0 == settings.detail).cloned();

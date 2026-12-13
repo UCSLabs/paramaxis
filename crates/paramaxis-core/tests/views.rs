@@ -252,8 +252,21 @@ fn detail_suits_the_scale_unless_it_is_chosen() {
         detail,
         ..Default::default()
     };
-    let levels = [100, 50, 20].map(|s| at(s, None).detail_level());
-    assert_eq!(levels, DetailLevel::ALL);
+    let mut doc = project().doc;
+    let levels = |doc: &Document| [100, 50, 20].map(|s| doc.detail_level(&at(s, None)));
+    assert_eq!(levels(&doc), DetailLevel::ALL);
     let chosen = at(100, Some(DetailLevel::Fine));
-    assert_eq!(chosen.detail_level(), DetailLevel::Fine);
+    assert_eq!(doc.detail_level(&chosen), DetailLevel::Fine);
+
+    let mut set = |fine, medium| {
+        let scales = DetailScales { fine, medium };
+        doc.transact("Scales", |t| t.set_detail_scales(scales))
+    };
+    assert!(set(100, 50).is_err());
+    set(50, 100).unwrap();
+    use DetailLevel::{Fine, Medium};
+    assert_eq!(levels(&doc), [Medium, Fine, Fine]);
+    doc.transact("Back", |t| t.set_detail_scales(Default::default()))
+        .unwrap();
+    assert_eq!(doc.project().detail, None);
 }

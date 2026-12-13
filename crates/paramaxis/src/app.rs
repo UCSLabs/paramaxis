@@ -793,6 +793,7 @@ impl App {
                         | review::Message::WorkPlane(crate::work_plane::Message::Help)
                         | review::Message::Sun(crate::sun::Message::Help)
                         | review::Message::Materials(crate::materials::Message::Help)
+                        | review::Message::Detail(crate::detail_levels::Message::Help)
                         | review::Message::ModelText(crate::model_text::Message::Help)
                 )
         );
@@ -4866,7 +4867,7 @@ impl App {
                     P::new(
                         "Settings",
                         vec![open(i::MATERIALS, "Materials…", review::Page::Materials)],
-                        vec![],
+                        vec![open(i::LAYERS, "Detail levels…", review::Page::Detail)],
                     ),
                     P::new(
                         "Phasing",
@@ -5577,10 +5578,10 @@ impl App {
                 bar = bar.push(press(i::CROP, what, crop, cropped));
                 let settings = self.doc.view_settings(view).ok()?;
                 if locked {
-                    let shown = settings.detail_level().name();
+                    let shown = self.doc.detail_level(settings).name();
                     bar = bar.push(text(shown).size(11).style(text::secondary));
                 } else {
-                    bar = bar.push(viewing::details(view, settings));
+                    bar = bar.push(viewing::details(&self.doc, view, settings));
                 }
                 bar = bar.push(viewing::styles(panel, settings.style, locked));
                 bar = bar
@@ -7583,6 +7584,59 @@ mod tests {
     }
 
     #[test]
+    fn scales_are_given_levels_of_detail() {
+        use crate::detail_levels::Message as M;
+        use paramaxis_core::{DetailLevel, DetailScales, Layer, LayerFunction, WallStructure};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let view = ui.0.front_plan().unwrap();
+        ui.0.change("Layers", |t| {
+            let kind = t.default_wall_type();
+            let half = Layer::new(LayerFunction::Structure, 50.0);
+            t.set_structure(
+                kind,
+                WallStructure::new(vec![], vec![half.clone(), half], vec![])?,
+            )
+        });
+        assert_eq!(ui.0.status(), "Ready");
+        let layers = |ui: &Ui| ui.0.plans[&view].layers.len();
+        assert_eq!(layers(&ui), 0, "coarse at 1 : 100");
+        ui.0.run(Command::Review(review::Page::Detail));
+        ui.choose(">>");
+        ui.choose("OK");
+        let scales = |fine, medium| DetailScales { fine, medium };
+        assert_eq!(ui.0.doc.detail_scales(), scales(20, 100));
+        assert!(layers(&ui) > 0, "medium at once");
+
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Detail(m)));
+        };
+        ui.0.run(Command::Review(review::Page::Detail));
+        // Empties one list after another, and goes no further.
+        for _ in 0..20 {
+            send(&mut ui, M::Coarser(DetailLevel::Fine));
+        }
+        for _ in 0..20 {
+            send(&mut ui, M::Coarser(DetailLevel::Medium));
+        }
+        send(&mut ui, M::Finer(DetailLevel::Medium));
+        send(&mut ui, M::Cancel);
+        assert_eq!(ui.0.doc.detail_scales(), scales(20, 100), "not kept");
+        ui.0.run(Command::Review(review::Page::Detail));
+        for _ in 0..20 {
+            send(&mut ui, M::Coarser(DetailLevel::Fine));
+        }
+        send(&mut ui, M::Finer(DetailLevel::Coarse));
+        send(&mut ui, M::Apply);
+        assert_eq!(ui.0.doc.detail_scales(), scales(0, 200));
+        ui.0.run(Command::Review(review::Page::Detail));
+        send(&mut ui, M::Default);
+        send(&mut ui, M::Apply);
+        assert_eq!(ui.0.doc.project().detail, None);
+        assert_eq!(layers(&ui), 0);
+    }
+
+    #[test]
     fn families_show_less_from_afar() {
         use crate::family::Message as M;
         use paramaxis_core::{DetailLevel, Placed, Sheet, Viewport};
@@ -8153,14 +8207,19 @@ mod tests {
             P::Sun,
             P::ModelText,
             P::Materials,
+            P::Detail,
         ];
         for page in pages {
             app.run(Command::Review(page));
             let mut s = Simulator::with_size(Settings::default(), size, app.view());
             let closes = match page {
-                P::Bearings | P::Worksets | P::Browsing | P::WorkPlane | P::Sun | P::ModelText => {
-                    "Cancel"
-                }
+                P::Bearings
+                | P::Worksets
+                | P::Browsing
+                | P::WorkPlane
+                | P::Sun
+                | P::ModelText
+                | P::Detail => "Cancel",
                 _ => "Done",
             };
             let found = s.find(closes).unwrap();

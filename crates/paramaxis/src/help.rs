@@ -55,7 +55,8 @@ impl Help {
         }
     }
 
-    /// Those that mention every word looked for, the ones named after it first.
+    /// Those that mention every word looked for, the ones named after it first,
+    /// and before those the ones whose names begin with it.
     fn found(&self) -> Vec<(&'static str, &'static str)> {
         let words: Vec<_> = self
             .search
@@ -71,9 +72,13 @@ impl Help {
             words.iter().all(|w| all.contains(w))
         };
         let mut found: Vec<_> = TOPICS.iter().filter(mentions).copied().collect();
+        let begins = |name: &str| {
+            let first = words.first();
+            first.is_some_and(|w| name.to_lowercase().starts_with(w))
+        };
         found.sort_by_key(|(name, _)| match words.is_empty() {
-            true => *name != self.about,
-            false => !named(name),
+            true => (*name != self.about, false),
+            false => (!named(name), !begins(name)),
         });
         found
     }
@@ -187,6 +192,7 @@ impl App {
                 Page::WorkPlane => "Work planes",
                 Page::Sun => "Sun and shadows",
                 Page::Materials => "Materials",
+                Page::Detail => "Detail levels",
                 Page::ModelText => "Model text",
             };
         }

@@ -312,6 +312,10 @@ fn everything() -> (Project, ElementId) {
                     ..SunSettings::default()
                 }),
                 title_block: Some(std::sync::Arc::new(block)),
+                detail: Some(DetailScales {
+                    fine: 5,
+                    medium: 100,
+                }),
                 browsing: vec![browse::Arrangement {
                     active: true,
                     descending: true,
@@ -1022,12 +1026,19 @@ fn files_saved_by_format_52_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_53_still_open() {
+    let doc = Document::from_file(include_str!("data/format-53.paramaxis")).unwrap();
+    assert_eq!(doc.detail_scales(), DetailScales::default());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_53_still_open() {
-    assert_eq!(FORMAT_VERSION, 53);
-    let text = include_str!("data/format-53.paramaxis");
+fn files_saved_by_format_54_still_open() {
+    assert_eq!(FORMAT_VERSION, 54);
+    let text = include_str!("data/format-54.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

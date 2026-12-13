@@ -5,6 +5,7 @@ mod assistant;
 mod bench;
 mod browser;
 mod browsing;
+mod detail_levels;
 mod dialog;
 mod dock;
 mod drawing;

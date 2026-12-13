@@ -146,6 +146,19 @@ pub struct ProjectInfo {
     /// Ways to sort what the browser lists.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub browsing: Vec<crate::browse::Arrangement>,
+    /// How detailed views are at each scale, once that is changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<crate::DetailScales>,
+}
+
+impl ProjectInfo {
+    /// What is wrong with the settings in it, if anything.
+    pub(crate) fn problem(&self) -> Option<&'static str> {
+        let energy = self.energy.and_then(|e| e.problem());
+        let sun = || self.sun.and_then(|s| s.problem());
+        let detail = || self.detail.and_then(|d| d.problem());
+        energy.or_else(sun).or_else(detail)
+    }
 }
 
 /// The pairs in a list such as `P1 = First issue; P2 = Doors moved`.
@@ -262,8 +275,7 @@ impl Transaction<'_> {
         if let Some(block) = &project.title_block {
             block.check()?;
         }
-        let energy = project.energy.and_then(|e| e.problem());
-        if let Some(problem) = energy.or(project.sun.and_then(|s| s.problem())) {
+        if let Some(problem) = project.problem() {
             return Err(Error::InvalidValue(problem.into()));
         }
         crate::browse::check_arrangements(&project.browsing)?;

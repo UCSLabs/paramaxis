@@ -76,14 +76,41 @@ impl DetailLevel {
     pub fn bit(self) -> u32 {
         1 << self as u32
     }
+}
 
-    /// What suits a scale.
-    pub fn at_scale(scale: u32) -> Self {
-        match scale {
-            0..=20 => Self::Fine,
-            21..=50 => Self::Medium,
-            _ => Self::Coarse,
+/// Which level of detail suits each scale. Scales are how many times smaller
+/// than life things are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetailScales {
+    /// The last that is fine.
+    pub fine: u32,
+    /// The last that is medium. Any beyond it are coarse.
+    pub medium: u32,
+}
+
+impl Default for DetailScales {
+    fn default() -> Self {
+        Self {
+            fine: 20,
+            medium: 50,
         }
+    }
+}
+
+impl DetailScales {
+    pub fn at(self, scale: u32) -> DetailLevel {
+        if scale <= self.fine {
+            DetailLevel::Fine
+        } else if scale <= self.medium {
+            DetailLevel::Medium
+        } else {
+            DetailLevel::Coarse
+        }
+    }
+
+    /// What is wrong with it, if anything.
+    pub(crate) fn problem(self) -> Option<&'static str> {
+        (self.fine > self.medium).then_some("fine scales cannot go on past the medium ones")
     }
 }
 
@@ -246,11 +273,6 @@ impl Default for ViewSettings {
 }
 
 impl ViewSettings {
-    pub fn detail_level(&self) -> DetailLevel {
-        let suits = || DetailLevel::at_scale(self.scale);
-        self.detail.unwrap_or_else(suits)
-    }
-
     /// Sets how a category is drawn, forgetting it if that is the usual way.
     pub fn set_graphics(&mut self, category: Category, graphics: Graphics) {
         if graphics.is_usual() {
@@ -401,6 +423,16 @@ impl Document {
         }
     }
 
+    pub fn detail_scales(&self) -> DetailScales {
+        self.project().detail.unwrap_or_default()
+    }
+
+    /// The one chosen for a view, or else what suits its scale.
+    pub fn detail_level(&self, settings: &ViewSettings) -> DetailLevel {
+        let suits = || self.detail_scales().at(settings.scale);
+        settings.detail.unwrap_or_else(suits)
+    }
+
     /// How many times smaller than life a view is when printed.
     pub fn view_scale(&self, view: ElementId) -> Result<u32> {
         Ok(self.view_settings(view)?.scale)
@@ -493,6 +525,12 @@ impl Transaction<'_> {
 
     /// Changes a view's settings, or those of a template. A view with a
     /// template has none of its own to change.
+    pub fn set_detail_scales(&mut self, scales: DetailScales) -> Result<()> {
+        let mut project = self.project();
+        project.detail = Some(scales).filter(|s| *s != DetailScales::default());
+        self.set_project(project)
+    }
+
     pub fn set_view_settings(&mut self, id: ElementId, settings: ViewSettings) -> Result<()> {
         settings.check(self)?;
         if let Ok(template) = self.template(id) {
