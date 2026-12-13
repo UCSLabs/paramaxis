@@ -81,6 +81,7 @@ struct Datum {
 
 pub struct Elevation {
     style: VisualStyle,
+    sun: Option<paramaxis_view::Sunlight>,
     source: Source,
     plane: Plane,
     /// How far beyond the plane the view starts, and how far it then sees.
@@ -120,6 +121,7 @@ impl Elevation {
     ) -> Option<Self> {
         let mut elevation = Self {
             style: VisualStyle::default(),
+            sun: None,
             source,
             plane: Plane::facing(Facing::South),
             range: (0.0, 1.0),
@@ -140,7 +142,10 @@ impl Elevation {
 
     /// Follows the document. Returns false if there is nothing left to show.
     pub fn refresh(&mut self, doc: &Document, model: &BuildingModel) -> bool {
-        self.style = doc.upright(self.side()).visual_style();
+        let upright = doc.upright(self.side());
+        self.style = upright.visual_style();
+        // Its ground is seen edge on.
+        self.sun = crate::sun::light_of(doc, &upright, None);
         match self.source {
             Source::Facing(facing) => {
                 self.plane = Plane::facing(facing);
@@ -352,6 +357,8 @@ impl shader::Program<Message> for Model<'_> {
             projection: Projection::Flat(view),
             selected: self.selected.clone(),
             style: self.elevation.style,
+            sun: self.elevation.sun,
+            sky: Arc::default(),
             dark: crate::plan::is_dark(),
         }
     }

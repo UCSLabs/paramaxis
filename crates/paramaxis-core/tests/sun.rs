@@ -1,0 +1,118 @@
+//! Where the sun is, against figures that are widely known.
+
+use paramaxis_core::*;
+
+fn at(place: [f64; 3], month: u32, day: u32, minutes: u32, zone: f64) -> Document {
+    let mut doc = Document::new();
+    doc.transact("Sun", |t| {
+        let [latitude, longitude, north] = place;
+        t.set_energy(EnergySettings {
+            latitude,
+            longitude,
+            north,
+            ..t.energy()
+        })?;
+        t.set_sun(SunSettings {
+            month,
+            day,
+            minutes,
+            zone,
+            ..SunSettings::default()
+        })
+    })
+    .unwrap();
+    doc
+}
+
+fn near(a: f64, b: f64, by: f64) {
+    assert!((a - b).abs() <= by, "{a} is not {b}");
+}
+
+const LONDON: [f64; 3] = [51.5, 0.0, 0.0];
+
+#[test]
+fn the_sun_is_where_it_should_be() {
+    // Noon by the sun at midsummer: 90 - 51.5 + 23.44.
+    let noon = at(LONDON, 6, 21, 12 * 60 + 2, 0.0).sun_position();
+    near(noon.altitude, 61.9, 0.3);
+    near(noon.azimuth, 180.0, 1.0);
+    let winter = at(LONDON, 12, 21, 12 * 60, 0.0).sun_position();
+    near(winter.altitude, 15.1, 0.3);
+    // It is due east and level at six, by the sun, on an equinox.
+    let dawn = at(LONDON, 3, 20, 6 * 60 + 7, 0.0).sun_position();
+    near(dawn.altitude, 0.0, 0.8);
+    near(dawn.azimuth, 90.0, 1.0);
+    // South of the equator it is in the north at noon.
+    let sydney = at([-33.87, 151.2, 0.0], 12, 21, 11 * 60 + 53, 10.0).sun_position();
+    near(sydney.altitude, 79.6, 0.4);
+    assert!(sydney.azimuth < 5.0 || sydney.azimuth > 355.0);
+}
+
+#[test]
+fn days_begin_and_end() {
+    // Published as 04:43 and 21:21 in summer time, which allow for refraction
+    // and the size of the sun.
+    let [rise, set] = at(LONDON, 6, 21, 0, 1.0).daylight().unwrap();
+    near(f64::from(rise), 4.0 * 60.0 + 50.0, 5.0);
+    near(f64::from(set), 21.0 * 60.0 + 15.0, 5.0);
+    assert_eq!(at([80.0, 0.0, 0.0], 6, 21, 0, 0.0).daylight(), None);
+    assert_eq!(at([80.0, 0.0, 0.0], 6, 21, 0, 0.0).sun_path().len(), 145);
+    assert!(at([80.0, 0.0, 0.0], 12, 21, 0, 0.0).sun_path().is_empty());
+}
+
+#[test]
+fn true_north_turns_it_and_a_fixed_sun_stays() {
+    let mut doc = at([51.5, 0.0, 30.0], 6, 21, 12 * 60 + 2, 0.0);
+    near(doc.sun_position().azimuth, 210.0, 1.0);
+    let fixed = SunSettings {
+        fixed: Some([90.0, 45.0]),
+        ..doc.sun()
+    };
+    doc.transact("Sun", |t| t.set_sun(fixed)).unwrap();
+    let [x, y, z] = doc.sun_position().direction();
+    let half = 0.5f64.sqrt();
+    near(x, half, 1e-9);
+    near(y, 0.0, 1e-9);
+    near(z, half, 1e-9);
+    for wrong in [
+        SunSettings { day: 31, ..fixed },
+        SunSettings { month: 0, ..fixed },
+        SunSettings {
+            minutes: 1440,
+            ..fixed
+        },
+        SunSettings {
+            zone: f64::NAN,
+            ..fixed
+        },
+        SunSettings {
+            fixed: Some([0.0, -1.0]),
+            ..fixed
+        },
+    ] {
+        assert!(doc.transact("Sun", |t| t.set_sun(wrong)).is_err());
+    }
+}
+
+#[test]
+fn ground_is_at_a_level_that_is_there() {
+    let mut doc = Document::new();
+    let [low, high] = doc
+        .transact("Levels", |t| {
+            Ok([t.create_level(None, -500.0)?, t.create_level(None, 3000.0)?])
+        })
+        .unwrap();
+    assert_eq!(doc.shadow_ground(), Some(-500.0));
+    let mut ground = |ground| {
+        let sun = SunSettings {
+            ground,
+            ..doc.sun()
+        };
+        doc.transact("Sun", |t| t.set_sun(sun)).unwrap();
+        doc.shadow_ground()
+    };
+    assert_eq!(ground(GroundPlane::Off), None);
+    assert_eq!(ground(GroundPlane::Level(high)), Some(3000.0));
+    doc.transact("Delete", |t| t.delete(high)).unwrap();
+    assert_eq!(doc.shadow_ground(), doc.elevation(low).ok());
+}

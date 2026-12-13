@@ -140,6 +140,9 @@ pub struct ProjectInfo {
     /// What the energy model and heat loads go by, once they are changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub energy: Option<crate::EnergySettings>,
+    /// The sun that casts shadows, once it is changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sun: Option<crate::SunSettings>,
     /// Ways to sort what the browser lists.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub browsing: Vec<crate::browse::Arrangement>,
@@ -259,7 +262,8 @@ impl Transaction<'_> {
         if let Some(block) = &project.title_block {
             block.check()?;
         }
-        if let Some(problem) = project.energy.and_then(|e| e.problem()) {
+        let energy = project.energy.and_then(|e| e.problem());
+        if let Some(problem) = energy.or(project.sun.and_then(|s| s.problem())) {
             return Err(Error::InvalidValue(problem.into()));
         }
         crate::browse::check_arrangements(&project.browsing)?;

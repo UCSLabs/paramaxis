@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use glam::{DVec3, Vec2};
+use glam::{DVec3, Mat4, Vec2, Vec3};
 use paramaxis_core::{ElementId, PlacedCloud, VisualStyle};
 use wgpu::util::DeviceExt;
 
@@ -36,6 +36,31 @@ struct Globals {
     /// Of the image, in pixels.
     size: [f32; 2],
     unused: [f32; 2],
+    light: [[f32; 4]; 4],
+    sun: [f32; 3],
+    texel: f32,
+    ground: [f32; 4],
+}
+
+/// A sun that casts shadows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sunlight {
+    /// Towards it, of unit length.
+    pub direction: Vec3,
+    /// How high ground that takes shadows is in the scene, if there is any.
+    pub ground: Option<f32>,
+}
+
+/// How many texels the map of what the sun sees has each way.
+const MAP: u32 = 4096;
+
+/// The depth of everything as the sun sees it.
+struct SunMap {
+    view: wgpu::TextureView,
+    group: wgpu::BindGroup,
+    size: u32,
+    /// What it was last drawn from, with the scene of then.
+    drawn: Option<[[f32; 4]; 4]>,
 }
 
 /// Everything one image depends on.
@@ -49,6 +74,10 @@ pub struct Frame {
     pub style: VisualStyle,
     /// On a dark background.
     pub dark: bool,
+    /// What casts shadows, if anything does.
+    pub sun: Option<Sunlight>,
+    /// Lines in the sky, as pairs of points.
+    pub sky: Arc<Vec<[f32; 3]>>,
     /// Size in physical pixels.
     pub size: (u32, u32),
 }
@@ -61,6 +90,11 @@ pub struct Renderer {
     selected_faces: wgpu::RenderPipeline,
     edges: wgpu::RenderPipeline,
     selected_edges: wgpu::RenderPipeline,
+    sky: wgpu::RenderPipeline,
+    ground: wgpu::RenderPipeline,
+    sunlit: wgpu::RenderPipeline,
+    sun_layout: wgpu::BindGroupLayout,
+    sun_map: SunMap,
     dots: wgpu::RenderPipeline,
     copy: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
@@ -80,6 +114,8 @@ struct View {
     globals_group: wgpu::BindGroup,
     target: Target,
     drawn: Option<Globals>,
+    /// Lines in the sky, on the GPU.
+    sky: Option<(Arc<Vec<[f32; 3]>>, wgpu::Buffer)>,
     used: bool,
 }
 
@@ -155,6 +191,32 @@ impl Renderer {
             bind_group_layouts: &[&globals_layout],
             push_constant_ranges: &[],
         });
+        let sun_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("sun"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
+        });
+        let lit_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("lit scene"),
+            bind_group_layouts: &[&globals_layout, &sun_layout],
+            push_constant_ranges: &[],
+        });
         // One for each point, drawn as two triangles.
         let dot_layout = [wgpu::VertexBufferLayout {
             array_stride: size_of::<Dot>() as u64,
@@ -165,7 +227,10 @@ impl Renderer {
             let scene_pass = !buffers.is_empty();
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fragment),
-                layout: scene_pass.then_some(&scene_layout),
+                layout: match fragment {
+                    "face" | "selected_face" => Some(&lit_layout),
+                    _ => scene_pass.then_some(&scene_layout),
+                },
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some(vertex),
@@ -219,6 +284,75 @@ impl Renderer {
             Topology::TriangleStrip,
             &dot_layout,
         );
+        let sky = pipeline("edge_vertex", "sky", Topology::LineList, &mesh_layout);
+        let ground = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ground"),
+            layout: Some(&lit_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("ground_vertex"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: Topology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Greater,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLES,
+                ..Default::default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("ground"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview: None,
+            cache: None,
+        });
+        let sunlit = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sun map"),
+            layout: Some(&scene_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("sun_vertex"),
+                compilation_options: Default::default(),
+                buffers: &mesh_layout,
+            },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: Default::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: 2,
+                    slope_scale: 1.5,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("sun_face"),
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
+            multiview: None,
+            cache: None,
+        });
         let copy = pipeline("copy_vertex", "copy", Topology::TriangleStrip, &[]);
 
         Self {
@@ -227,6 +361,12 @@ impl Renderer {
             selected_faces,
             edges,
             selected_edges,
+            sky,
+            ground,
+            sunlit,
+            // As small as can be until there is a sun.
+            sun_map: SunMap::new(device, &sun_layout, 1),
+            sun_layout,
             dots,
             copy,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
@@ -258,6 +398,9 @@ impl Renderer {
             self.selected = frame.selected.clone();
             self.highlight(device);
             self.views.values_mut().for_each(|v| v.drawn = None);
+            if is_new {
+                self.sun_map.drawn = None;
+            }
         }
         let current = self.views.get(&frame.key);
         if current.is_none_or(|v| v.target.size != size) {
@@ -265,6 +408,25 @@ impl Renderer {
             self.views.insert(frame.key, view);
         }
 
+        // Nothing seen through keeps off the sun.
+        let sun = frame.sun.filter(|_| frame.style != VisualStyle::Wireframe);
+        let (centre, radius) = (frame.scene.centre(), frame.scene.radius().max(1.0));
+        let light = sun.map_or(Mat4::IDENTITY, |sun| {
+            let up = match sun.direction.z.abs() > 0.99 {
+                true => Vec3::Y,
+                false => Vec3::Z,
+            };
+            let eye = centre + sun.direction * radius;
+            Mat4::orthographic_rh(-radius, radius, -radius, radius, 0.0, 2.0 * radius)
+                * Mat4::look_to_rh(eye, -sun.direction, up)
+        });
+        if sun.is_some() && self.sun_map.size == 1 {
+            self.sun_map = SunMap::new(device, &self.sun_layout, MAP.min(limit));
+        }
+        let ground = sun.and_then(|s| s.ground);
+        let ground = ground.filter(|z| frame.projection.eye().z > *z);
+        // Just under what stands on it. A low sun casts shadows a long way.
+        let ground = ground.map(|z| [centre.x, centre.y, z - 0.01, radius * 12.0]);
         let view = Vec2::new(size.0 as f32, size.1 as f32);
         let globals = Globals {
             view_projection: frame.projection.matrix(view.x / view.y).to_cols_array_2d(),
@@ -272,10 +434,32 @@ impl Renderer {
             style: u32::from(!frame.style.is_colored())
                 + 2 * u32::from(frame.dark)
                 + 4 * u32::from(frame.style == VisualStyle::Consistent)
-                + 8 * u32::from(frame.style == VisualStyle::Wireframe),
+                + 8 * u32::from(frame.style == VisualStyle::Wireframe)
+                + 16 * u32::from(sun.is_some()),
             size: view.to_array(),
             unused: [0.0; 2],
+            light: light.to_cols_array_2d(),
+            sun: sun.map_or(Vec3::Z, |s| s.direction).to_array(),
+            texel: 2.0 * radius / self.sun_map.size as f32,
+            ground: ground.unwrap_or_default(),
         };
+        if let Some(view) = self.views.get_mut(&frame.key)
+            && view.sky.as_ref().map(|(lines, _)| lines) != Some(&frame.sky)
+        {
+            view.drawn = None;
+            let corner = |p: &[f32; 3]| Vertex {
+                position: *p,
+                normal: [0.0; 3],
+                material: 0,
+            };
+            let corners: Vec<_> = frame.sky.iter().map(corner).collect();
+            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("sky"),
+                contents: bytemuck::cast_slice(&corners),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            view.sky = Some((frame.sky.clone(), buffer));
+        }
         let view = &self.views[&frame.key];
         if view.drawn != Some(globals) {
             queue.write_buffer(&view.globals, 0, bytemuck::bytes_of(&globals));
@@ -287,7 +471,13 @@ impl Renderer {
                 (_, true) => DARK_BACKGROUND,
             };
             let see_through = frame.style == VisualStyle::Wireframe;
-            self.draw_scene(device, queue, view, background, see_through);
+            if sun.is_some() && self.sun_map.drawn != Some(globals.light) {
+                self.draw_sun_map(device, queue, view);
+                self.sun_map.drawn = Some(globals.light);
+            }
+            let view = &self.views[&frame.key];
+            let shades = (see_through, ground.is_some());
+            self.draw_scene(device, queue, view, background, shades);
         }
         if let Some(view) = self.views.get_mut(&frame.key) {
             view.drawn = Some(globals);
@@ -321,6 +511,7 @@ impl Renderer {
             globals_group,
             target: self.create_target(device, size),
             drawn: None,
+            sky: None,
             used: true,
         }
     }
@@ -391,13 +582,38 @@ impl Renderer {
         }
     }
 
+    /// Draws how far from the sun everything is.
+    fn draw_sun_map(&self, device: &wgpu::Device, queue: &wgpu::Queue, view: &View) {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("sun map"),
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.sun_map.view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, &view.globals_group, &[]);
+            pass.set_pipeline(&self.sunlit);
+            for mesh in self.meshes.values() {
+                mesh.draw(&mut pass, &mesh.triangles, mesh.chunk.triangles.len());
+            }
+        }
+        queue.submit([encoder.finish()]);
+    }
+
     fn draw_scene(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         view: &View,
         background: wgpu::Color,
-        see_through: bool,
+        (see_through, on_ground): (bool, bool),
     ) {
         let target = &view.target;
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -424,6 +640,7 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_bind_group(0, &view.globals_group, &[]);
+            pass.set_bind_group(1, &self.sun_map.group, &[]);
             if !see_through {
                 pass.set_pipeline(&self.faces);
                 for mesh in self.meshes.values() {
@@ -436,6 +653,10 @@ impl Renderer {
                 let (indices, count) = &highlight.triangles;
                 mesh.draw(&mut pass, indices, *count);
             }
+            if on_ground {
+                pass.set_pipeline(&self.ground);
+                pass.draw(0..4, 0..1);
+            }
             pass.set_pipeline(&self.edges);
             for mesh in self.meshes.values() {
                 mesh.draw(&mut pass, &mesh.lines, mesh.chunk.lines.len());
@@ -445,6 +666,11 @@ impl Renderer {
                 let mesh = &self.meshes[&highlight.chunk];
                 let (indices, count) = &highlight.lines;
                 mesh.draw(&mut pass, indices, *count);
+            }
+            if let Some((lines, buffer)) = view.sky.as_ref().filter(|(l, _)| !l.is_empty()) {
+                pass.set_pipeline(&self.sky);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..lines.len() as u32, 0..1);
             }
             pass.set_pipeline(&self.dots);
             for cloud in self.clouds.iter().filter(|c| c.idle == 0) {
@@ -509,6 +735,53 @@ impl Renderer {
                 ],
             }),
             image,
+        }
+    }
+}
+
+impl SunMap {
+    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, size: u32) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sun map"),
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("sun map"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sun map"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        Self {
+            view,
+            group,
+            size,
+            drawn: None,
         }
     }
 }

@@ -293,6 +293,12 @@ pub enum Command {
     /// Hides things in the view last worked in, for a while.
     Temporary(Temporary),
     Style(paramaxis_core::VisualStyle),
+    /// Casts shadows in the view last worked in, or stops.
+    Shadows,
+    /// Draws where the sun goes in the 3D view, or stops.
+    SunPath,
+    /// Keeps the 3D view looking the way it does, or lets it turn.
+    Lock(crate::sun::Lock),
     /// Shows what the active plan hides, or stops.
     Reveal,
     /// Opens the dialogs for phases or design options.
@@ -607,6 +613,9 @@ impl App {
             last_view: None,
             view: View {
                 style: paramaxis_core::VisualStyle::Shaded,
+                sun: None,
+                sky: Arc::default(),
+                locked: false,
                 key: 0,
                 camera: Camera::fit(scene.centre(), scene.radius()),
                 scene,
@@ -681,6 +690,9 @@ impl App {
         };
         app.sync_views();
         app.refresh_partial();
+        if app.view.locked {
+            app.restore_view();
+        }
         app
     }
 
@@ -774,6 +786,7 @@ impl App {
                     review::Message::Help
                         | review::Message::Browsing(crate::browsing::Message::Help)
                         | review::Message::WorkPlane(crate::work_plane::Message::Help)
+                        | review::Message::Sun(crate::sun::Message::Help)
                 )
         );
         if wanted {
@@ -929,8 +942,7 @@ impl App {
             }
             Message::FitModel => {
                 self.auto_fit = true;
-                let scene = &self.view.scene;
-                self.view.camera = Camera::fit(scene.centre(), scene.radius());
+                self.fit_view();
             }
             Message::Prefer(prefer) => {
                 self.prefer = prefer;
@@ -1041,6 +1053,11 @@ impl App {
             }
             Message::View(message) => {
                 self.last_view = Some(Panel::View);
+                if self.view.locked && matches!(message, viewport::Message::Orbit(_)) {
+                    self.notice = Some(
+                        "The 3D view is locked. Unlock it, under the view, to turn it.".into(),
+                    );
+                }
                 self.auto_fit &= matches!(message, viewport::Message::Pick { .. });
                 if let Some((picked, choice)) = self.view.update(message) {
                     return self.pick(picked, choice);
@@ -2508,6 +2525,9 @@ impl App {
                     self.set_style(view, style);
                 }
             }
+            Command::Shadows => self.toggle_shadows(),
+            Command::SunPath => self.toggle_sun_path(),
+            Command::Lock(lock) => self.lock_view(lock),
             Command::Manage(page) => {
                 if !self.blocked_by_sketch() {
                     self.manage = Some(Manage::new(page));
@@ -4260,6 +4280,7 @@ impl App {
             Some((_, scene)) => scene,
             None => self.scene.clone(),
         };
+        self.sync_sun();
         self.partial.clear();
         for source in self.dock.open_elevations() {
             self.hide_on(source);
@@ -4278,8 +4299,7 @@ impl App {
             self.scene = Arc::new(Scene::new(&self.model));
             self.refresh_partial();
         }
-        let scene = &self.view.scene;
-        self.view.camera = Camera::fit(scene.centre(), scene.radius());
+        self.fit_view();
     }
 
     fn status(&self) -> String {
@@ -4755,6 +4775,7 @@ impl App {
                         vec![
                             open(i::LAYERS, "What views show…", review::Page::Shown),
                             press(i::THEME, "Dark theme", Some(Message::Theme)).active(self.dark),
+                            open(i::SUNSHINE, "Sun settings…", review::Page::Sun),
                         ],
                     ),
                     P::new(
@@ -5534,12 +5555,26 @@ impl App {
                 bar = bar
                     .push(viewing::styles(panel, upright.visual_style(), false))
                     .push(press(i::EYE, "What views show", shown, false));
+                let run = |command| Message::InView(panel, command);
+                bar = bar.push(press(
+                    i::SHADOWS,
+                    "Shadows",
+                    run(Command::Shadows),
+                    upright.shadows,
+                ));
+                if panel == Panel::View {
+                    let path = run(Command::SunPath);
+                    bar = bar.push(press(i::SUN_PATH, "Sun path", path, upright.sun_path));
+                }
+                let sun = run(Command::Review(review::Page::Sun));
+                bar = bar.push(press(i::SUNSHINE, "Sun settings…", sun, false));
                 if !upright.elements.is_empty() {
                     let again = Message::InView(panel, Command::Reveal);
                     bar = bar.push(press(i::REVEAL, "Show hidden elements again", again, true));
                 }
                 bar = bar.push(viewing::temporary(panel, self.is_temporary(panel)));
                 if panel == Panel::View {
+                    bar = bar.push(crate::sun::locks(&upright));
                     let fit = Message::FitModel;
                     bar = bar.push(press(i::FIT, "Zoom to fit", fit, false));
                 }
@@ -7660,6 +7695,83 @@ mod tests {
     }
 
     #[test]
+    fn the_sun_is_set_and_casts_shadows_in_the_views_that_want_them() {
+        let (mut ui, _) = room();
+        assert!(ui.0.view.sun.is_none());
+        let view = |command| Message::InView(Panel::View, command);
+        let _ = ui.0.update(view(Command::Shadows));
+        let light = ui.0.view.sun.unwrap();
+        assert!(light.direction.z > 0.0 && light.ground.is_some());
+        let south = Source::Facing(paramaxis_core::Facing::South);
+        assert!(!ui.0.doc.upright(south.side()).shadows);
+        let _ = ui.0.update(view(Command::SunPath));
+        let drawn = ui.0.view.sky.len();
+        assert!(drawn > 100);
+
+        ui.0.run(Command::Review(review::Page::Sun));
+        ui.enter("Sun Day", "32");
+        assert!(ui.0.review.sun.is_wrong());
+        ui.enter("Sun Day", "20");
+        ui.enter("Sun Time", "23:30");
+        ui.enter("Sun Latitude", "-30");
+        ui.act(|s| drop(s.click("OK").unwrap()));
+        assert_eq!(ui.0.review.page, None);
+        assert_eq!((ui.0.doc.sun().day, ui.0.doc.sun().minutes), (20, 1410));
+        assert_eq!(ui.0.doc.energy().latitude, -30.0);
+        assert!(!ui.0.doc.energy().created);
+        assert!(ui.0.view.sun.unwrap().direction.z < 0.0);
+        assert!(ui.0.view.sky.len() < drawn, "the sun is down");
+        let _ = ui.0.update(view(Command::Shadows));
+        assert!(ui.0.view.sun.is_none());
+        let _ = ui.0.update(view(Command::Shadows));
+        assert!(ui.0.status().contains("down"), "{}", ui.0.status());
+
+        // Plans have none.
+        ui.0.last_view = ui.0.active_plan().map(Panel::Plan);
+        ui.0.run(Command::Shadows);
+        assert!(ui.0.status().contains("not plans"), "{}", ui.0.status());
+    }
+
+    #[test]
+    fn a_locked_view_moves_but_does_not_turn() {
+        use crate::sun::Lock;
+        use glam::Vec2;
+        let (mut ui, _) = room();
+        let turned = |ui: &Ui| ui.0.view.camera.parts().2;
+        let orbit = |by: f32| Message::View(viewport::Message::Orbit(Vec2::new(by, 10.0)));
+        let _ = ui.0.update(orbit(90.0));
+        let kept = turned(&ui);
+        let lock = |lock| Message::InView(Panel::View, Command::Lock(lock));
+        let _ = ui.0.update(lock(Lock::Save));
+        let saved = ui.0.view.camera;
+        let _ = ui.0.update(orbit(50.0));
+        assert_eq!(turned(&ui), kept);
+        assert!(ui.0.status().contains("locked"), "{}", ui.0.status());
+        let pan = viewport::Message::Pan(Vec2::new(40.0, 0.0), Vec2::new(400.0, 300.0));
+        let _ = ui.0.update(Message::View(pan));
+        assert_ne!(ui.0.view.camera, saved);
+        let _ = ui.0.update(Message::FitModel);
+        assert_eq!(turned(&ui), kept);
+
+        // It opens as it was locked.
+        let doc = Document::from_file(&ui.0.doc.to_file()).unwrap();
+        let opened = App::with_document(doc, false);
+        assert!(opened.view.locked);
+        let (there, back) = (saved.parts(), opened.view.camera.parts());
+        assert!((there.1 - back.1).abs() < 1e-3, "{there:?} {back:?}");
+        let place = |app: &App, at| app.view.scene.place(at);
+        let (a, b) = (place(&ui.0, there.0), place(&opened, back.0));
+        assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1.0));
+
+        let _ = ui.0.update(lock(Lock::Off));
+        let _ = ui.0.update(orbit(50.0));
+        assert_ne!(turned(&ui), kept);
+        let _ = ui.0.update(lock(Lock::Restore));
+        assert_eq!(turned(&ui), kept);
+        assert!(ui.0.view.locked);
+    }
+
+    #[test]
     fn dialogs_fit_a_small_window_and_close_by_their_cross() {
         use review::Page as P;
         let (ui, _) = room();
@@ -7679,12 +7791,13 @@ mod tests {
             P::Worksets,
             P::Browsing,
             P::WorkPlane,
+            P::Sun,
         ];
         for page in pages {
             app.run(Command::Review(page));
             let mut s = Simulator::with_size(Settings::default(), size, app.view());
             let closes = match page {
-                P::Bearings | P::Worksets | P::Browsing | P::WorkPlane => "Cancel",
+                P::Bearings | P::Worksets | P::Browsing | P::WorkPlane | P::Sun => "Cancel",
                 _ => "Done",
             };
             let found = s.find(closes).unwrap();

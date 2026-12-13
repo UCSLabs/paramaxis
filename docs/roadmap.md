@@ -82,6 +82,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 71. Work planes to set, show and look straight at, and model lines drawn on them (9.1)
 72. Help about what is being done, by F1 or from any dialog, and sheets in the dark theme (3, 8)
 73. Walls that cross: one runs through and the other stops on either side of it (9.14)
+74. Shadows by date, time and place, the sun's path, and locking the 3D view (13.1, 15.44)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -94,14 +95,19 @@ Cloud features are excluded, as in the spec (21).
 - Whole tabs of the ribbon can be put away, but not single panels, and buttons added to the top
   bar go in the order they were added. Only the large buttons that place things have a
   list of types under them. Tabs of palettes and views are cut off when there are too many for
-  their pane. View bars have no
-  sun, shadows, realistic style, or locking of the 3D view, and detail level is for plans
+  their pane. There is no realistic
+  style, and detail level is for plans
   only: it sets the layers of walls and how pipes and conduits are drawn, not which parts of
   a family show. On sheets, elevations and 3D are always drawn with hidden lines. A template
   cannot set the style of an elevation, section or 3D view. The browser cannot be sorted by
   parameters of the user's own, as views and sheets have none. Most dialogs
   make their changes at once, without Cancel. Help is a paragraph on each subject, with no pictures,
   and has none for single buttons. Our names for commands are mostly the spec's own.
+- One sun lights every view, at one moment: there are no studies over a day or year, and no saved
+  sets of settings. Plans, sheets and PDFs have no shadows. Glass lets all light through. Shadows are drawn from one
+  map of the whole model, so they are coarser on large sites. Sun positions are good to about
+  a degree, with no refraction, and summer time has to be typed as part of the hours from UTC.
+  There is one 3D view, with one saved place to look from.
 - Which of two crossing walls runs through cannot be chosen. They still overlap if either curves,
   leans or is a curtain wall, if a door or window of the one that stops is there, if a third wall
   passes through the same place, or if they are under different roofs. Where walls of different heights

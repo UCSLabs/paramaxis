@@ -176,6 +176,15 @@ fn everything() -> (Project, ElementId) {
             t.set_upright(Upright {
                 elements: [wall].into(),
                 style: Some(VisualStyle::Wireframe),
+                shadows: true,
+                sun_path: true,
+                saved: Some(Orientation {
+                    target: [0.1 + 0.2, -5.0, 1500.0],
+                    distance: 20_000.0,
+                    yaw: -2.2,
+                    pitch: 1.0 / 3.0,
+                }),
+                locked: true,
                 ..t.upright(None)
             })?;
             let key = Draft::Keynote {
@@ -272,6 +281,13 @@ fn everything() -> (Project, ElementId) {
                     created: true,
                     north: 0.1 + 0.2,
                     ..Default::default()
+                }),
+                sun: Some(SunSettings {
+                    minutes: 601,
+                    zone: 5.5,
+                    fixed: Some([0.1 + 0.2, 45.0]),
+                    ground: GroundPlane::Off,
+                    ..SunSettings::default()
                 }),
                 title_block: Some(std::sync::Arc::new(block)),
                 browsing: vec![browse::Arrangement {
@@ -937,12 +953,20 @@ fn files_saved_by_format_47_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_48_still_open() {
+    let doc = Document::from_file(include_str!("data/format-48.paramaxis")).unwrap();
+    assert_eq!(doc.sun(), SunSettings::default());
+    assert!(!doc.upright(None).shadows && !doc.upright(None).locked);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_48_still_open() {
-    assert_eq!(FORMAT_VERSION, 48);
-    let text = include_str!("data/format-48.paramaxis");
+fn files_saved_by_format_49_still_open() {
+    assert_eq!(FORMAT_VERSION, 49);
+    let text = include_str!("data/format-49.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

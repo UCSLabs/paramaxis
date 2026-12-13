@@ -185,6 +185,7 @@ impl App {
                 Page::Bearings => "Site",
                 Page::Browsing => "Sorting the browser",
                 Page::WorkPlane => "Work planes",
+                Page::Sun => "Sun and shadows",
             };
         }
         if let Some(tool) = &self.tool {

@@ -10,5 +10,5 @@ mod scene;
 
 pub use camera::{Camera, FlatView, Projection, Ray};
 pub use outline::Viewpoint;
-pub use renderer::{Frame, Renderer};
+pub use renderer::{Frame, Renderer, Sunlight};
 pub use scene::Scene;

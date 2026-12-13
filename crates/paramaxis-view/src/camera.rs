@@ -106,6 +106,22 @@ impl Camera {
         }
     }
 
+    /// Where it looks, how far from there it is, and which way round and up it
+    /// is from there, in radians.
+    pub fn parts(&self) -> (Vec3, f32, [f32; 2]) {
+        (self.target, self.distance, [self.yaw, self.pitch])
+    }
+
+    pub fn from_parts(target: Vec3, distance: f32, [yaw, pitch]: [f32; 2]) -> Self {
+        let limit = FRAC_PI_2 - 0.01;
+        Self {
+            target,
+            distance: distance.clamp(0.5, 100_000.0),
+            yaw,
+            pitch: pitch.clamp(-limit, limit),
+        }
+    }
+
     /// Unit vector from the target to the eye.
     fn back(&self) -> Vec3 {
         let (sin_yaw, cos_yaw) = self.yaw.sin_cos();

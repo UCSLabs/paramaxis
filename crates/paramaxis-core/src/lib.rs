@@ -51,6 +51,7 @@ pub mod starter;
 mod steel;
 mod strength;
 mod structure;
+mod sun;
 mod timber;
 mod transaction;
 mod transform;
@@ -111,10 +112,11 @@ pub use stair::{CurtainGrid, StairRules, risers_in};
 pub use steel::{Grade, SteelRules, SteelUse};
 pub use strength::{MemberCheck, MemberRules};
 pub use structure::{ConnectionKind, Justification, Profile, StructuralType, Stuff};
+pub use sun::{GroundPlane, SunPosition, SunSettings};
 pub use timber::{TimberGrade, TimberUse};
 pub use transaction::{OpeningPlacement, Transaction};
 pub use transform::Transform;
-pub use upright::Upright;
+pub use upright::{Orientation, Upright};
 pub use view::{
     DetailLevel, FilterUse, Graphics, Look, ViewFilter, ViewSettings, ViewTemplate, VisualStyle,
 };

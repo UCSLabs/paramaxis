@@ -36,8 +36,9 @@ use crate::{
 /// 38 title blocks of one's own, 39 blends, turned parts, strips and voids, 40
 /// detail items and insulation, 41 the settings of an energy model, 42 point clouds, 43
 /// reference planes, 44 parts, 45 detail levels, visual styles and elements hidden on upright
-/// views, 46 ways to sort the browser, 47 how walls join, and 48 lines on work planes. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 48;
+/// views, 46 ways to sort the browser, 47 how walls join, 48 lines on work planes, and 49 the sun, shadows
+/// and a locked 3D view. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 49;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -551,7 +552,8 @@ impl Document {
                     if let Some(block) = &project.title_block {
                         block.check()?;
                     }
-                    if let Some(problem) = project.energy.and_then(|e| e.problem()) {
+                    let energy = project.energy.and_then(|e| e.problem());
+                    if let Some(problem) = energy.or(project.sun.and_then(|s| s.problem())) {
                         return bad(problem);
                     }
                     crate::browse::check_arrangements(&project.browsing)?;

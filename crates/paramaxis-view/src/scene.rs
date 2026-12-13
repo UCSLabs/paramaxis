@@ -283,6 +283,11 @@ impl Scene {
         (DVec3::new(p.x, p.y, elevation) / MM_PER_M - self.origin).as_vec3()
     }
 
+    /// Where a place in the scene is in the model, in millimetres.
+    pub fn place(&self, p: Vec3) -> [f64; 3] {
+        ((p.as_dvec3() + self.origin) * MM_PER_M).to_array()
+    }
+
     /// Centre of a sphere that holds everything.
     pub fn centre(&self) -> Vec3 {
         self.centre

@@ -7,7 +7,7 @@ use glam::Vec2;
 use iced::widget::shader::{self, Viewport};
 use iced::{Element, Event, Fill, Point, Rectangle, keyboard, mouse, wgpu};
 use paramaxis_core::{ElementId, VisualStyle};
-use paramaxis_view::{Camera, Frame, Projection, Renderer, Scene};
+use paramaxis_view::{Camera, Frame, Projection, Renderer, Scene, Sunlight};
 
 use crate::menu::Drag;
 use crate::plan::Choice;
@@ -42,12 +42,19 @@ pub struct View {
     pub camera: Camera,
     pub selected: Arc<BTreeSet<ElementId>>,
     pub style: VisualStyle,
+    /// What casts shadows, if anything does.
+    pub sun: Option<Sunlight>,
+    /// The sun's path, as pairs of points.
+    pub sky: Arc<Vec<[f32; 3]>>,
+    /// It can be moved and zoomed, but not turned.
+    pub locked: bool,
 }
 
 impl View {
     /// Applies a camera move, or returns what a pick found.
     pub fn update(&mut self, message: Message) -> Option<(Option<ElementId>, Choice)> {
         match message {
+            Message::Orbit(_) if self.locked => {}
             Message::Orbit(delta) => self.camera.orbit(delta),
             Message::Pan(delta, view) => self.camera.pan(delta, view),
             Message::Zoom { factor, at, aspect } => self.camera.zoom(factor, at, aspect),
@@ -155,6 +162,8 @@ impl shader::Program<Message> for &View {
             projection: Projection::Perspective(self.camera),
             selected: self.selected.clone(),
             style: self.style,
+            sun: self.sun,
+            sky: self.sky.clone(),
             dark: crate::plan::is_dark(),
         }
     }
@@ -180,6 +189,8 @@ pub struct Primitive {
     pub projection: Projection,
     pub selected: Arc<BTreeSet<ElementId>>,
     pub style: VisualStyle,
+    pub sun: Option<Sunlight>,
+    pub sky: Arc<Vec<[f32; 3]>>,
     pub dark: bool,
 }
 
@@ -213,6 +224,8 @@ impl shader::Primitive for Primitive {
             projection: self.projection,
             selected: self.selected.clone(),
             style: self.style,
+            sun: self.sun,
+            sky: self.sky.clone(),
             dark: self.dark,
             size: (
                 (bounds.width * scale).round() as u32,

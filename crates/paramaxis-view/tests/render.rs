@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use glam::Vec2;
 use paramaxis_core::*;
-use paramaxis_view::{Camera, FlatView, Frame, Projection, Renderer, Scene};
+use paramaxis_view::{Camera, FlatView, Frame, Projection, Renderer, Scene, Sunlight};
 
 const SIZE: (u32, u32) = (256, 256);
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -111,6 +111,8 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
             selected: Arc::new(selected.iter().copied().collect()),
             style,
             dark: false,
+            sun: None,
+            sky: Arc::default(),
             size: SIZE,
         };
         renderer.prepare(&device, &queue, &frame);
@@ -177,6 +179,81 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
     assert_eq!((shaded.0, even.0), (0, 0));
     // Without light, sides that face different ways are alike.
     assert!(even.1 < shaded.1, "{even:?} {shaded:?}");
+}
+
+#[test]
+fn the_sun_casts_shadows_on_walls_and_the_ground() {
+    let instance = wgpu::Instance::default();
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        eprintln!("skipped: no GPU available");
+        return;
+    };
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&Default::default())).expect("a device");
+    // Two walls 3 m high and running east, the second 4 m north of the first.
+    let (doc, _) = model();
+    let scene = Arc::new(Scene::new(&BuildingModel::new(&doc)));
+    let place =
+        |x: f64, y: f64, z: f64| scene.locate(Point2::new(500_000_000.0 + x, 180_000_000.0 + y), z);
+    let mut renderer = Renderer::new(&device, FORMAT);
+    // From the south, 30° up, so that shadows reach 0.75 m up the second.
+    let sun = Sunlight {
+        direction: glam::Vec3::new(0.0, -(30f32.to_radians().cos()), 0.5),
+        ground: Some(place(0.0, 0.0, 0.0).z),
+    };
+    let mut bright = |projection: Projection, sun, style, places: &[glam::Vec3]| -> Vec<i32> {
+        let frame = Frame {
+            key: 7,
+            scene: scene.clone(),
+            projection,
+            selected: Arc::default(),
+            style,
+            dark: false,
+            sun,
+            sky: Arc::new(vec![[0.0; 3]; 2]),
+            size: SIZE,
+        };
+        renderer.prepare(&device, &queue, &frame);
+        let image = read(&device, &queue, &renderer);
+        let places = places.iter().map(|place| {
+            let at = projection.matrix(1.0).project_point3(*place);
+            let x = ((at.x + 1.0) / 2.0 * SIZE.0 as f32) as u32;
+            let y = ((1.0 - at.y) / 2.0 * SIZE.1 as f32) as u32;
+            image[((y * SIZE.0 + x) * 4) as usize].into()
+        });
+        places.collect()
+    };
+    let between = Projection::Flat(FlatView {
+        centre: place(3000.0, 2000.0, 1500.0),
+        forward: glam::Vec3::Y,
+        half_height: 3.0,
+        depth: 20.0,
+    });
+    let face = [place(2000.0, 3900.0, 350.0), place(2000.0, 3900.0, 1500.0)];
+    for style in [
+        VisualStyle::Shaded,
+        VisualStyle::HiddenLine,
+        VisualStyle::Consistent,
+    ] {
+        let with = bright(between, Some(sun), style, &face);
+        assert!(with[0] + 30 < with[1], "{style:?}: {with:?}");
+        let without = bright(between, None, style, &face);
+        assert_eq!(without[0], without[1], "{style:?}");
+    }
+
+    // From high in the north-east, the ground behind the second wall is in its
+    // shadow for about 5 m, and that beyond is not.
+    let camera = Camera::from_parts(scene.centre(), 25.0, [1.0, 1.0]);
+    let ground = [place(3000.0, 6000.0, 0.0), place(3000.0, 11_000.0, 0.0)];
+    let camera = Projection::Perspective(camera);
+    let with = bright(camera, Some(sun), VisualStyle::Shaded, &ground);
+    assert!(with[0] + 30 < with[1], "{with:?}");
+    let bare = Sunlight {
+        ground: None,
+        ..sun
+    };
+    let without = bright(camera, Some(bare), VisualStyle::Shaded, &ground);
+    assert_eq!(without, [with[1], with[1]]);
 }
 
 /// Copies the renderer's image through a host pass, as a UI would, and reads it.

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::Record;
 use crate::model::Shape;
 use crate::transaction::Transaction;
-use crate::{BuildingModel, Category, Document, ElementId, Result, Side, VisualStyle};
+use crate::{BuildingModel, Category, Document, ElementId, Error, Result, Side, VisualStyle};
 
 /// What one view leaves out, and how it shows the rest.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -21,6 +21,33 @@ pub struct Upright {
     /// `None` for what is usual: shaded in 3D, and hidden lines elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<VisualStyle>,
+    #[serde(default, skip_serializing_if = "is_off")]
+    pub shadows: bool,
+    /// Whether the sun's way across the sky is drawn, in 3D.
+    #[serde(default, skip_serializing_if = "is_off")]
+    pub sun_path: bool,
+    /// Where the 3D view was last locked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved: Option<Orientation>,
+    /// Whether it can only be moved and zoomed, not turned.
+    #[serde(default, skip_serializing_if = "is_off")]
+    pub locked: bool,
+}
+
+fn is_off(on: &bool) -> bool {
+    !on
+}
+
+/// What the 3D view looks at, and from where.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Orientation {
+    /// In the middle of it, in millimetres.
+    pub target: [f64; 3],
+    /// From there to the eye.
+    pub distance: f64,
+    /// Radians round from along the plan, and up.
+    pub yaw: f64,
+    pub pitch: f64,
 }
 
 impl Upright {
@@ -105,6 +132,13 @@ impl Document {
     }
 
     pub(crate) fn check_upright(&self, upright: &Upright) -> Result<()> {
+        if let Some(saved) = &upright.saved {
+            let [x, y, z] = saved.target;
+            let all = [x, y, z, saved.distance, saved.yaw, saved.pitch];
+            if !all.iter().all(|v| v.is_finite()) || saved.distance <= 0.0 {
+                return Err(Error::InvalidValue("a view must be from somewhere".into()));
+            }
+        }
         for id in &upright.elements {
             self.instance(*id)?;
         }
