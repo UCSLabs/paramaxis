@@ -14,7 +14,7 @@ mod renderer;
 mod scene;
 mod strokes;
 
-pub use camera::{Camera, FlatView, Projection, Ray};
+pub use camera::{Camera, FlatView, NO_STEPS, Projection, Ray};
 pub use fade::{fade, set_fade};
 pub use outline::Viewpoint;
 pub use picture::Shot;

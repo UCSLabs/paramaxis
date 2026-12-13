@@ -66,6 +66,7 @@ fn flat_views_cut_away_what_is_nearer_and_stop_at_their_depth() {
     let scene = Scene::new(&BuildingModel::new(&doc));
     // Looking north from between the two walls, which run east to west at y = 0 and 4 m.
     let view = |y: f64, depth: f32| FlatView {
+        steps: paramaxis_view::NO_STEPS,
         centre: scene.locate(Point2::new(500_003_000.0, 180_000_000.0 + y), 1500.0),
         forward: glam::Vec3::Y,
         half_height: 3.0,
@@ -234,6 +235,7 @@ fn the_sun_casts_shadows_on_walls_and_the_ground() {
         places.collect()
     };
     let between = Projection::Flat(FlatView {
+        steps: paramaxis_view::NO_STEPS,
         centre: place(3000.0, 2000.0, 1500.0),
         forward: glam::Vec3::Y,
         half_height: 3.0,
@@ -402,6 +404,7 @@ fn lines_by_themselves_are_drawn_and_picked() {
     assert_eq!(scene.len(), 3);
     // North from in front of everything: the first wall hides the line.
     let view = |y: f64| FlatView {
+        steps: paramaxis_view::NO_STEPS,
         centre: scene.locate(at(3000.0, y), 1500.0),
         forward: glam::Vec3::Y,
         half_height: 3.0,
@@ -452,6 +455,7 @@ fn parts_are_seen_only_at_their_levels_of_detail() {
     .unwrap();
     let scene = Scene::new(&BuildingModel::new(&doc));
     let front = FlatView {
+        steps: paramaxis_view::NO_STEPS,
         centre: scene.locate(Point2::new(0.0, -2000.0), 500.0),
         forward: glam::Vec3::Y,
         half_height: 1.0,
@@ -535,6 +539,7 @@ fn pictures_for_paper_have_no_background() {
     let shot = |style, sun, size| paramaxis_view::Shot {
         scene: scene.clone(),
         view: Projection::Flat(FlatView {
+            steps: paramaxis_view::NO_STEPS,
             // Twice as high as the wall, whose foot is in the middle.
             centre: scene.locate(Point2::new(500_003_000.0, 179_999_000.0), 0.0),
             forward: glam::Vec3::Y,
@@ -596,6 +601,7 @@ fn shadows_can_be_drawn_by_themselves_from_above() {
         paramaxis_view::Shot {
             scene: scene.clone(),
             view: Projection::Flat(FlatView {
+                steps: paramaxis_view::NO_STEPS,
                 centre: scene.locate(at(3000.0, 2000.0), 4000.0),
                 forward: -glam::Vec3::Z,
                 half_height: 5.0,
@@ -676,6 +682,7 @@ fn one_line(
 #[test]
 fn edges_are_as_wide_and_as_dashed_as_their_pens() {
     let from_above = Projection::Flat(FlatView {
+        steps: paramaxis_view::NO_STEPS,
         centre: glam::Vec3::Z,
         forward: -glam::Vec3::Z,
         half_height: 2.5,

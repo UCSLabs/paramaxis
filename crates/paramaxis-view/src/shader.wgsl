@@ -24,11 +24,33 @@ struct Globals {
     ground: vec4<f32>,
     // Opposite corners of the only part to draw those in.
     within: vec4<f32>,
+    // For a section that jogs: from which pixel to which each part goes, and
+    // the greatest depth to show there, with 1 last if there is one.
+    steps: array<vec4<f32>, 8>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var sun_map: texture_depth_2d;
 @group(1) @binding(1) var sun_sampler: sampler_comparison;
+
+// Whether a place is in front of where its part of a section cuts.
+fn is_cut_away(at: vec4<f32>) -> bool {
+    for (var i = 0u; i < 8u; i++) {
+        let step = globals.steps[i];
+        if step.w == 0.0 {
+            return false;
+        }
+        if at.x >= step.x && at.x < step.y {
+            return at.z > step.z;
+        }
+    }
+    return false;
+}
+
+// The same for edges, which are pulled in front of their faces.
+fn is_edge_cut_away(at: vec4<f32>) -> bool {
+    return is_cut_away(vec4(at.xy, at.z / 1.0005, at.w));
+}
 
 struct Vertex {
     @location(0) position: vec3<f32>,
@@ -221,6 +243,9 @@ fn colour_of(material: u32) -> vec3<f32> {
 
 @fragment
 fn face(in: Fragment) -> @location(0) vec4<f32> {
+    if is_cut_away(in.clip) {
+        discard;
+    }
     let colour = plain_face(in);
     if globals.only_shadows > 0.0 {
         return colour;
@@ -448,6 +473,9 @@ fn real(in: Fragment, at: vec2<f32>, blur: vec2<f32>) -> vec3<f32> {
 // Glass, over all that is behind it.
 @fragment
 fn glass(in: Fragment) -> @location(0) vec4<f32> {
+    if is_cut_away(in.clip) {
+        discard;
+    }
     if !is_glass(in.material) {
         discard;
     }
@@ -480,6 +508,9 @@ fn backdrop(in: Fragment) -> @location(0) vec4<f32> {
 
 @fragment
 fn selected_face(in: Fragment) -> @location(0) vec4<f32> {
+    if is_cut_away(in.clip) {
+        discard;
+    }
     if is_flat() {
         if is_dark() {
             return shaded(vec3(0.16, 0.32, 0.56), in);
@@ -500,6 +531,9 @@ fn edge_vertex(in: Vertex) -> Fragment {
 // An edge of something selected that has no faces to show it by.
 @fragment
 fn selected_edge(in: Fragment) -> @location(0) vec4<f32> {
+    if is_edge_cut_away(in.clip) {
+        discard;
+    }
     return vec4(0.16, 0.48, 0.98, 1.0);
 }
 
@@ -511,6 +545,9 @@ fn sky(in: Fragment) -> @location(0) vec4<f32> {
 
 @fragment
 fn edge(in: Fragment) -> @location(0) vec4<f32> {
+    if is_edge_cut_away(in.clip) {
+        discard;
+    }
     return edge_colour(in);
 }
 
@@ -609,6 +646,9 @@ fn stroke_vertex(@builtin(vertex_index) i: u32, in: Stroke) -> StrokeFragment {
 
 @fragment
 fn stroke(in: StrokeFragment) -> @location(0) vec4<f32> {
+    if is_edge_cut_away(in.clip) {
+        discard;
+    }
     if in.pattern > 0u {
         let marks = &patterns[in.pattern - 1u];
         let total = (*marks).all.x;
@@ -650,6 +690,9 @@ fn dot_vertex(
 
 @fragment
 fn dot_face(in: Dot) -> @location(0) vec4<f32> {
+    if is_cut_away(in.clip) {
+        discard;
+    }
     return vec4(in.color, 1.0);
 }
 

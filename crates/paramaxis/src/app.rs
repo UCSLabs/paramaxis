@@ -2306,6 +2306,16 @@ impl App {
                 }
                 self.change("Stretch", |t| t.stretch(line, end, to));
             }
+            plan::Message::Jogged(section, grip, to, step) => {
+                self.notice = None;
+                if let Some(plan) = self.plans.get_mut(&id) {
+                    let view = plan.transform(plan.seen.get());
+                    plan.set_view(Some(view));
+                }
+                self.change("Move Section Part", |t| {
+                    t.drag_section(section, grip, to, step)
+                });
+            }
             plan::Message::Bubble(grid, end, on) => {
                 self.notice = None;
                 self.change("Grid Bubble", |t| t.set_grid_bubble(grid, end, on));
@@ -8303,6 +8313,56 @@ mod tests {
         if ui.0.view.selected.contains(&dimension) {
             assert!(ui.0.status().contains("select what should move"));
         }
+    }
+
+    #[test]
+    fn sections_are_split_and_dragged() {
+        let (mut ui, [a, b]) = room();
+        let plan = *ui.0.plans.keys().next().unwrap();
+        ui.named(key::Named::Escape);
+        let size = ui.0.plans[&plan].seen.get();
+        let view = ui.0.plans[&plan].transform(size);
+        ui.0.plans.get_mut(&plan).unwrap().set_view(Some(view));
+        let model =
+            |p: Point| view.to_model(Point::new(p.x - 1075.0 + size.width, p.y - 208.0), size);
+        let y = (a.y + b.y) / 2.0;
+        let ends = [a.x - 40.0, b.x + 40.0].map(|x| model(Point::new(x, y)));
+        let mut id = None;
+        ui.0.change("Section", |t| {
+            id = Some(t.create_section(paramaxis_core::Line2::new(ends[0], ends[1]), 9000.0)?);
+            Ok(())
+        });
+        let id = id.unwrap();
+        ui.type_keys("sl");
+        let middle = Point::new((a.x + b.x) / 2.0, y);
+        ui.click(middle);
+        assert_eq!(
+            ui.0.doc.section_steps(id).unwrap().len(),
+            2,
+            "{}",
+            ui.0.status()
+        );
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        ui.0.select(Some(id));
+        let grip = ui.0.doc.section_grips(id).unwrap()[1];
+        let from = in_pane(view.to_screen(grip, size), size);
+        ui.drag(
+            from,
+            Point::new(from.x, from.y - 40.0),
+            keyboard::Modifiers::empty(),
+        );
+        let steps = ui.0.doc.section_steps(id).unwrap();
+        assert!(steps[1].beyond > 100.0, "{steps:?} {}", ui.0.status());
+        // It is picked where it goes, and opens as a view with both parts.
+        ui.0.select(None);
+        ui.click(Point::new(from.x, from.y - 40.0));
+        assert!(ui.0.view.selected.contains(&id));
+        let source = Source::Section(id);
+        ui.0.dock.open(Panel::Elevation(source));
+        ui.0.sync_views();
+        ui.move_to(PLAN);
+        assert!(ui.0.elevations.contains_key(&source));
     }
 
     #[test]

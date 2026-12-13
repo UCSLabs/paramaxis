@@ -390,6 +390,10 @@ pub(crate) struct Section {
     pub line: crate::Line2,
     /// How far beyond the line it shows.
     pub depth: f64,
+    /// Where each part of it starts along the line, and how far beyond that it
+    /// cuts, if it is not all on the line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jogs: Vec<[f64; 2]>,
 }
 
 impl Shape {

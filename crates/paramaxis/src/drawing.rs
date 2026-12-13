@@ -10,7 +10,7 @@ use paramaxis_core::{
     Facing, Graphics, Hatch, Line2, Patterns, Pens, Placed, Point2, ScheduleRow, Sheet, Side,
     Sight, Sizes, Upright, Viewport, VisualStyle,
 };
-use paramaxis_tools::{Plane, cut_faces, cut_layers, depths, extent};
+use paramaxis_tools::{Plane, depths, extent, stepped_faces, stepped_layers};
 use paramaxis_view::{Camera, FlatView, Lines, Projection, Scene, Shot, Viewpoint};
 
 use crate::linework::Linework;
@@ -556,6 +556,7 @@ fn elevation(
     let upright = doc.upright(Some(side));
     let mut drawing = Drawing::default();
     let pens = doc.pens(scale as u32);
+    let mut steps = vec![];
     let (plane, range, crop) = match source {
         Source::Facing(facing) => {
             let plane = Plane::facing(facing);
@@ -566,7 +567,10 @@ fn elevation(
             let Ok((line, depth)) = doc.section_cut(id) else {
                 return drawing;
             };
-            (Plane::section(line), (0.0, depth), Some(line.length()))
+            steps = doc.section_steps(id).unwrap_or_default();
+            let nearest = steps.iter().map(|s| s.beyond).fold(f64::MAX, f64::min);
+            let range = (nearest, depth - nearest);
+            (Plane::section(line), range, Some(line.length()))
         }
     };
     let Some([(left, right), (bottom, top)]) = extent(model, &plane) else {
@@ -595,6 +599,14 @@ fn elevation(
     let forward = Vec3::new(fx as f32, fy as f32, 0.0);
     let depth = (range.1 / 1000.0) as f32;
     let middle = plane.point((left + right) / 2.0, range.0);
+    let mut parts = paramaxis_view::NO_STEPS;
+    if steps.len() > 1 {
+        let centre = (left + right) / 2.0;
+        for (to, step) in parts.iter_mut().zip(&steps) {
+            let measures = [step.from - centre, step.to - centre, step.beyond - range.0];
+            *to = measures.map(|v| (v / 1000.0) as f32);
+        }
+    }
     let size = (right - left, top - bottom);
     let picture = picture(
         &Shot {
@@ -603,6 +615,7 @@ fn elevation(
                 forward,
                 half_height: (size.1 / 2000.0) as f32,
                 depth,
+                steps: parts,
             }),
             scene: scene.clone(),
             style,
@@ -639,6 +652,19 @@ fn elevation(
     // Realistic pictures go without.
     let lines = match style == VisualStyle::Realistic && has_picture {
         true => vec![],
+        false if steps.len() > 1 => {
+            let parts = steps.iter().filter_map(|step| {
+                let (from, to) = (step.from.max(left), step.to.min(right));
+                let view = Viewpoint {
+                    origin: scene.locate(plane.point(0.0, step.beyond), 0.0),
+                    depth: ((range.0 + range.1 - step.beyond) / 1000.0) as f32,
+                    crop: Some(((from / 1000.0) as f32, (to / 1000.0) as f32)),
+                    ..viewpoint
+                };
+                (to > from).then(|| scene.painted_outline(&view))
+            });
+            parts.flatten().collect()
+        }
         false => scene.painted_outline(&viewpoint),
     };
     drawing.layer = "Outlines";
@@ -649,7 +675,7 @@ fn elevation(
         drawing.pen = Pen::default();
     }
     if crop.is_some() {
-        let faces = cut_faces(model, &plane, sight);
+        let faces = stepped_faces(model, &plane, &steps, sight);
         let view = EdgeView::Upright(Some(side));
         let linework = Linework::new(doc, model, view, scale as u32);
         let paints = doc.painted(&upright, model).paints;
@@ -659,7 +685,7 @@ fn elevation(
             let wide = outline.iter().any(|q| (q.x - outline[0].x).abs() > 1e-6);
             let paint = paints.get(&f.id).copied().unwrap_or_default();
             let corners = f.outline.iter().chain(f.outline.first()).map(|(x, z)| {
-                let at = plane.point(*x, 0.0);
+                let at = plane.point(*x, f.beyond);
                 [at.x, at.y, *z]
             });
             // Only where some of it is drawn in a way of its own.
@@ -702,7 +728,7 @@ fn elevation(
         drawing.pen = Pen::default();
         if upright.detail_level() >= paramaxis_core::DetailLevel::Medium {
             let patterns = doc.patterns();
-            let layers = cut_layers(model, &plane);
+            let layers = stepped_layers(model, &plane, &steps);
             let within = |(x, z): (f64, f64)| paper(x.clamp(left, right), z);
             for (face, coat) in &layers.faces {
                 if let Some(coat) = coat.filter(|_| style.is_colored()) {
@@ -900,6 +926,7 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
         &Shot {
             scene: scene.clone(),
             view: Projection::Flat(FlatView {
+                steps: paramaxis_view::NO_STEPS,
                 centre: viewpoint.origin,
                 forward,
                 half_height: around,

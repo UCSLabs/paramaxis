@@ -160,6 +160,7 @@ enum Action {
     },
     Trim(Vec<(ElementId, Line2)>),
     Split(ElementId, Point2),
+    SplitSection(ElementId, Point2),
     /// Replaces a wall's line, or makes another like it along a line.
     Relay {
         wall: ElementId,
@@ -265,7 +266,7 @@ impl ModifyTool {
                 "Click the wall to trim or extend to."
             }
             Op::TrimSingle | Op::TrimMultiple => "Click the part of a wall to keep.",
-            Op::Split => "Click where to split a wall.",
+            Op::Split => "Click where to split a wall or a section.",
             Op::Array if self.settings.radial && self.centre.is_none() => {
                 "Click the centre of the ring."
             }
@@ -372,7 +373,11 @@ impl ModifyTool {
         self.slabs = slabs.collect();
         let grids = t.grids().into_iter().chain(t.reference_planes());
         let sections = t.sections().into_iter();
-        let cuts = sections.filter_map(|id| Some((id, t.section_cut(id).ok()?.0)));
+        let cuts = sections.flat_map(|id| {
+            let path = t.section_path(id).unwrap_or_default();
+            let sides = path.windows(2).map(|w| Line2::new(w[0], w[1]));
+            sides.map(move |l| (id, l)).collect::<Vec<_>>()
+        });
         let lines = grids.chain(cuts).filter(|(id, _)| changed.contains(id));
         self.lines = lines.map(|(_, line)| line).collect();
         let components = changed.iter().filter_map(|id| t.component_as_built(*id));
@@ -710,7 +715,17 @@ impl ModifyTool {
                 Some(Action::Trim(lines))
             }
             Op::Split => {
-                let wall = under(walls, pointer)?;
+                let Some(wall) = under(walls, pointer) else {
+                    let mut sections = doc.sections().into_iter();
+                    let id = sections.find(|id| {
+                        let path = doc.section_path(*id).unwrap_or_default();
+                        let mut sides = path.windows(2).map(|w| Line2::new(w[0], w[1]));
+                        sides.any(|l| {
+                            Line2::new(l.nearest(target), target).length() <= pointer.reach
+                        })
+                    })?;
+                    return Some(Action::SplitSection(id, target));
+                };
                 let at = nearest_on(wall.location_line, vec(target));
                 let line = wall.location_line;
                 let (x, y) = line.direction_at(line.distance_along(point(at)));
@@ -846,6 +861,10 @@ impl ModifyTool {
                 }
                 let corner = t.create_wall_like(lines[0].0, *arc)?;
                 Ok(vec![lines[0].0, lines[1].0, corner])
+            }
+            Action::SplitSection(id, at) => {
+                t.split_section(*id, *at)?;
+                Ok(vec![*id])
             }
             Action::Split(wall, at) => {
                 let rest = match self.settings.gap > 0.0 {

@@ -667,6 +667,7 @@ impl<'a> Transaction<'a> {
             name: String::new(),
             line,
             depth,
+            jogs: vec![],
         });
         let name = self.next_name(&shape);
         shape.set_name(&name);
@@ -891,12 +892,10 @@ impl<'a> Transaction<'a> {
 
     /// Turns a section to look the other way.
     pub fn flip_section(&mut self, id: ElementId) -> Result<()> {
-        self.section(id)?;
-        self.update_instance(id, |i| {
-            if let Shape::Section(section) = &mut i.shape {
-                section.line = Line2::new(section.line.end, section.line.start);
-            }
-        })
+        let mut section = self.section(id)?.clone();
+        section.turn(true);
+        section.line = Line2::new(section.line.end, section.line.start);
+        self.put_section(id, section)
     }
 
     /// Moves a level, and with it everything constrained to it.
@@ -1606,11 +1605,14 @@ impl<'a> Transaction<'a> {
             (B::Elevation, Value::Length(v)) => self.move_level(target, v),
             (B::FarClip, Value::Length(v)) => {
                 check_depth(v)?;
-                self.update_instance(target, |i| {
-                    if let Shape::Section(section) = &mut i.shape {
-                        section.depth = v;
-                    }
-                })
+                let section = self.section(target)?.clone();
+                self.put_section(
+                    target,
+                    Section {
+                        depth: v,
+                        ..section
+                    },
+                )
             }
             (B::BaseConstraint, Value::Element(Some(level))) => {
                 self.level(level)?;

@@ -148,6 +148,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 137. Dimensions that are locked or equally spaced, and move what they measure to stay so (10.1, 16.8)
 138. Box selection, typed distances and picking grids in elevations and sections (4.2)
 139. Ends of grids dragged together, with their names at either end (2.3)
+140. Sections that jog, cutting each part of their line in a different place (15.3)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -232,7 +233,8 @@ Cloud features are excluded, as in the spec (21).
   way. They have built-in shapes, are placed in elevations and sections only, and belong to one wall
   rather than its type. Sweeps go on through a wall that ends on the same face. Curtain walls and
   walls that lean have neither. IFC files have reveals as part of the shape of their wall.
-- Elevations always look at the building from one of four sides. Sections cannot jog.
+- Elevations always look at the building from one of four sides. Sections jog in up to eight
+  parts, all looking the same way, with nothing in the view to show where one part meets the next. Their parts are dragged and not typed.
 - What is dragged in an elevation or a section is shown on the way as a box, not as itself.
   A distance is typed there only while dragging, and not for levels, whose heights are typed in
   Properties. A box there can miss things of which hardly anything shows. Pipes, ducts and

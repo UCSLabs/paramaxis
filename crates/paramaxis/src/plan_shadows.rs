@@ -106,6 +106,7 @@ impl Cast {
         let top = middle + radius + 1.0;
         let lowest = self.sun.ground.unwrap_or(top).min(middle - radius);
         FlatView {
+            steps: paramaxis_view::NO_STEPS,
             centre: Vec3 {
                 z: top,
                 ..self.scene.locate(centre, 0.0)

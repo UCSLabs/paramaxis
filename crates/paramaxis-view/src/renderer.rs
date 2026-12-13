@@ -51,6 +51,8 @@ struct Globals {
     ground: [f32; 4],
     /// Opposite corners of the only part to draw shadows in.
     within: [f32; 4],
+    /// Where a section cuts further on.
+    steps: [[f32; 4]; paramaxis_core::MOST_STEPS],
 }
 
 /// What a pass draws besides faces and edges, and how.
@@ -562,6 +564,7 @@ impl Renderer {
             within: frame
                 .only_shadows
                 .map_or([0.0; 4], |[low, high]| [low.x, low.y, high.x, high.y]),
+            steps: frame.projection.steps(view),
         };
         if let Some(view) = self.views.get_mut(&frame.key)
             && view.sky.as_ref().map(|(lines, _)| lines) != Some(&frame.sky)

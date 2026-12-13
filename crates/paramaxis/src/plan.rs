@@ -109,6 +109,9 @@ pub enum Message {
     /// equal spacing.
     Lock(ElementId, [Reference; 2], bool),
     Equal(ElementId, bool),
+    /// Part of a section, or a jog in it, was dragged to a place, with what to
+    /// round distances to.
+    Jogged(ElementId, usize, Point2, f64),
     /// The end of a grid or reference plane was dragged to a place.
     Stretched(ElementId, usize, Point2),
     /// The name at an end of a grid is to show, or not.
@@ -1147,7 +1150,12 @@ impl Plan {
                     }
                 }
                 Category::Sections => {
-                    d.dashed(points, MEDIUM, ink);
+                    let path: Vec<_> = mark.path.iter().map(|q| paper(*q)).collect();
+                    let (start, end) = match path[..] {
+                        [first, .., last] => (first, last),
+                        _ => (start, end),
+                    };
+                    d.dashed(if path.is_empty() { points } else { path }, MEDIUM, ink);
                     for at in [start, end] {
                         let arrow = [
                             p(at.x + x * 2.5, at.y + y * 2.5),
@@ -1932,8 +1940,33 @@ impl Canvas<'_> {
         Some((on, [a, b], along))
     }
 
+    /// The section that is selected, if nothing else is.
+    fn section(&self) -> Option<ElementId> {
+        let id = *self.selected.first()?;
+        let is_alone = self.selected.len() == 1 && self.tool.is_none();
+        let is_one = || self.doc.category(id) == Ok(Category::Sections);
+        (is_alone && is_one()).then_some(id)
+    }
+
+    /// What distances are rounded to at this scale.
+    fn step(&self, size: Size) -> f64 {
+        paramaxis_tools::length_increment(f64::from(REACH) * self.transform(size).scale)
+    }
+
+    /// Where the parts and jogs of that can be taken hold of.
+    fn section_grips(&self, size: Size) -> Vec<Point> {
+        let view = self.transform(size);
+        let grips = self.section().map(|id| self.doc.section_grips(id));
+        let grips = grips.and_then(Result::ok).unwrap_or_default();
+        grips.into_iter().map(|p| view.to_screen(p, size)).collect()
+    }
+
     /// The end of it that is at a place.
     fn grip_at(&self, at: Point, size: Size) -> Option<(ElementId, usize)> {
+        if let Some(id) = self.section() {
+            let grips = self.section_grips(size);
+            return Some((id, grips.iter().position(|p| p.distance(at) <= 7.0)?));
+        }
         let (on, ends, _) = self.upright_ends(size)?;
         let end = ends.iter().position(|p| p.distance(at) <= 7.0)?;
         Some((on.id, end))
@@ -1975,6 +2008,24 @@ impl Canvas<'_> {
     fn draw_grips(&self, frame: &mut Frame, state: &State, cursor: Option<Point>) {
         let size = frame.size();
         let view = self.transform(size);
+        if let Some(id) = self.section() {
+            if let Some((_, grip, from)) = state.grip
+                && let Some(at) = cursor.filter(|at| from.distance(*at) >= BOX_THRESHOLD)
+            {
+                let to = view.to_model(at, size);
+                let path = self.doc.section_dragged(id, grip, to, self.step(size));
+                for side in path.unwrap_or_default().windows(2) {
+                    let [a, b] = [side[0], side[1]].map(|p| view.to_screen(p, size));
+                    frame.stroke(&Path::line(a, b), stroke(ACCENT, 1.5));
+                }
+            }
+            for at in self.section_grips(size) {
+                let grip = Path::circle(at, 4.5);
+                frame.fill(&grip, tone(SHEET));
+                frame.stroke(&grip, stroke(ACCENT, 1.5));
+            }
+            return;
+        }
         if let Some((id, end, from)) = state.grip
             && let Some(at) = cursor.filter(|at| from.distance(*at) >= BOX_THRESHOLD)
             && let Some(to) = self.gripped(id, end, at, size)
@@ -2274,6 +2325,12 @@ impl canvas::Program<Message> for Canvas<'_> {
                 if from.distance(at) < BOX_THRESHOLD {
                     return Some(canvas::Action::request_redraw());
                 }
+                if self.section().is_some() {
+                    let view = self.transform(size);
+                    let step = self.step(size);
+                    let message = Message::Jogged(id, end, view.to_model(at, size), step);
+                    return publish(message).map(canvas::Action::and_capture);
+                }
                 let to = self.gripped(id, end, at, size)?;
                 publish(Message::Stretched(id, end, to)).map(canvas::Action::and_capture)
             }
@@ -2496,7 +2553,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                         frame,
                         line.category,
                         (&line.name, line.bubbles),
-                        line.line,
+                        (line.line, &line.path),
                         view,
                         color,
                     );
@@ -2634,7 +2691,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                 &mut overlay,
                 line.category,
                 (&line.name, line.bubbles),
-                line.line,
+                (line.line, &line.path),
                 view,
                 ACCENT.into(),
             );
@@ -3164,7 +3221,7 @@ fn draw_line(
     frame: &mut Frame,
     category: Category,
     (name, bubbles): (&str, [bool; 2]),
-    line: Line2,
+    (line, path): (Line2, &[Point2]),
     view: Transform,
     ink: Ink,
 ) {
@@ -3215,7 +3272,23 @@ fn draw_line(
     }
     // On screen y runs down, so the left of the line is this way.
     let left = iced::Vector::new(along.y, -along.x);
-    frame.stroke(&Path::line(a, b), ink.dashed());
+    let corners: Vec<_> = path.iter().map(|p| view.to_screen(*p, size)).collect();
+    let (a, b) = match corners[..] {
+        [first, .., last] => (first, last),
+        _ => (a, b),
+    };
+    if corners.is_empty() {
+        frame.stroke(&Path::line(a, b), ink.dashed());
+    } else {
+        // Thicker where it turns, as a break in a long line is easily missed.
+        for (i, side) in corners.windows(2).enumerate() {
+            let mut pen = ink.dashed();
+            if i % 2 == 1 {
+                pen = ink.stroke(2.0);
+            }
+            frame.stroke(&Path::line(side[0], side[1]), pen);
+        }
+    }
     for end in [a, b] {
         let arrow = Path::new(|path| {
             path.move_to(end + along * 7.0);
@@ -3241,7 +3314,7 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
             frame,
             category,
             ("", [false, true]),
-            line,
+            (line, &[]),
             view,
             ACCENT.into(),
         );

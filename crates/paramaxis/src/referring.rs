@@ -159,13 +159,15 @@ impl App {
         let Ok((line, depth)) = self.doc.section_cut(section) else {
             return false;
         };
+        let steps = self.doc.section_steps(section).unwrap_or_default();
+        let nearest = steps.iter().map(|s| s.beyond).fold(0.0, f64::min);
         let (x, y) = line.direction_at(0.0);
         let from = line.start;
         scene.extent(Some(&one), y.atan2(x)).is_some_and(|b| {
             let along = x * from.x + y * from.y;
             let beyond = x * from.y - y * from.x;
             meet((b.low[0], b.high[0]), (along, along + line.length()))
-                && meet((b.low[1], b.high[1]), (beyond, beyond + depth))
+                && meet((b.low[1], b.high[1]), (beyond + nearest, beyond + depth))
         })
     }
 

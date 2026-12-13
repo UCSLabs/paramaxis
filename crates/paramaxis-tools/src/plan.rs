@@ -302,6 +302,23 @@ pub struct PlanLine {
     pub dashed: bool,
     /// Whether its name is at its start, and at its end.
     pub bubbles: [bool; 2],
+    /// Its corners, if it is a section that jogs.
+    pub path: Vec<Point2>,
+}
+
+impl PlanLine {
+    /// The straight or curved lines that it is made of.
+    pub fn sides(&self) -> Vec<Line2> {
+        match self.path.len() {
+            0 => vec![self.line],
+            _ => self
+                .path
+                .windows(2)
+                .map(|w| Line2::new(w[0], w[1]))
+                .filter(|l| l.length() > 0.1)
+                .collect(),
+        }
+    }
 }
 
 /// Every grid, reference plane and section, which show in all plans, and the lines on this level
@@ -314,6 +331,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         line,
         dashed: true,
         bubbles: doc.grid_bubbles(id).unwrap_or([false, true]),
+        path: vec![],
     };
     let grids = doc.grids().into_iter();
     let grids = grids.map(|(id, line)| plan_line(id, Category::Grids, line));
@@ -321,7 +339,11 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
     let planes = planes.map(|(id, line)| plan_line(id, Category::ReferencePlanes, line));
     let sections = doc.sections().into_iter().filter_map(|id| {
         let (line, _) = doc.section_cut(id).ok()?;
-        Some(plan_line(id, Category::Sections, line))
+        let path = doc.section_path(id).ok().filter(|p| p.len() > 2);
+        Some(PlanLine {
+            path: path.unwrap_or_default(),
+            ..plan_line(id, Category::Sections, line)
+        })
     });
     let separators = doc.separators(level, scheme).into_iter();
     let separators = separators.map(|(id, line)| PlanLine {
@@ -334,6 +356,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         line,
         dashed: scheme.is_none(),
         bubbles: [false; 2],
+        path: vec![],
     });
     // Those on the land mean nothing among the areas of a scheme.
     let site = doc.site_lines(level).into_iter();
@@ -345,6 +368,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         line,
         dashed: true,
         bubbles: [false; 2],
+        path: vec![],
     });
     grids
         .chain(planes)
@@ -390,6 +414,7 @@ pub fn model_lines_on(
                 line,
                 dashed: false,
                 bubbles: [false; 2],
+                path: vec![],
             })
         })
     });
@@ -409,6 +434,7 @@ pub fn model_lines_on(
                 line,
                 dashed,
                 bubbles: [false; 2],
+                path: vec![],
             })
         })
     });
@@ -590,7 +616,10 @@ pub fn pick_all(
     let mut found: Vec<_> = under.map(|o| o.id).collect();
     found.reverse();
     found.extend(walls_near(walls, at, tolerance));
-    let near = |l: &&PlanLine| nearest_on(l.line, vec(at)).distance(vec(at)) <= tolerance;
+    let near = |l: &&PlanLine| {
+        let mut sides = l.sides().into_iter();
+        sides.any(|l| nearest_on(l, vec(at)).distance(vec(at)) <= tolerance)
+    };
     found.extend(lines.iter().filter(near).map(|l| l.id));
     let on = |s: &&PlanSlab| is_solid(s) && s.loops.iter().any(|l| contains(l, vec(at)));
     found.extend(slabs.iter().rev().filter(on).map(|s| s.id));
@@ -691,9 +720,11 @@ pub fn elements_in(
     });
     let lines = lines.iter().filter(|l| {
         if crossing {
-            meets_box(vec(l.line.start), vec(l.line.end), low, high)
+            let mut sides = l.sides().into_iter();
+            sides.any(|l| meets_box(vec(l.start), vec(l.end), low, high))
         } else {
-            inside(&l.line.start) && inside(&l.line.end)
+            let mut sides = l.sides().into_iter();
+            sides.all(|l| inside(&l.start) && inside(&l.end))
         }
     });
     let walls = whole.map(|w| w.id).chain(openings.map(|o| o.id));

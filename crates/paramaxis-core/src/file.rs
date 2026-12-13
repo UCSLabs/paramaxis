@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Grid, OpeningSize, Record, RefPlane, Section, Shape};
+use crate::model::{Grid, OpeningSize, Record, RefPlane, Shape};
 use crate::parameter::Binding;
 use crate::transaction::{
     check_line, check_name, check_points, check_size, check_straight, is_stored,
@@ -65,8 +65,9 @@ use crate::{
 /// 88 walls that stand on a roof,
 /// 89 roofs that stop at another,
 /// 90 locked and equal dimensions,
-/// and 91 names at either end of grids. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 91;
+/// 91 names at either end of grids,
+/// and 92 sections that jog. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 92;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -449,11 +450,12 @@ impl Document {
                             };
                             self.category(i.type_id)? == category
                         }
-                        Shape::Section(Section { name, line, depth }) => {
-                            unique("section".into(), name)?;
-                            check_straight(*line)?;
-                            depth.is_finite()
-                                && *depth > 0.0
+                        Shape::Section(section) => {
+                            unique("section".into(), &section.name)?;
+                            check_straight(section.line)?;
+                            section.depth.is_finite()
+                                && section.depth > 0.0
+                                && (section.jogs.is_empty() || section.check().is_ok())
                                 && self.category(i.type_id)? == Category::Sections
                         }
                         Shape::Dimension(d) => {

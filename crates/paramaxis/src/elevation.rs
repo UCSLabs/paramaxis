@@ -11,12 +11,12 @@ use iced::widget::{shader, stack};
 use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 use paramaxis_core::{
     BuildingModel, Category, CategoryKind, CropFrame, DetailLevel, Document, EdgeLine, EdgeView,
-    ElementId, Line2, Pens, Place, Point2, Side, Sight, Surface, VisualStyle,
+    ElementId, Line2, Pens, Place, Point2, SectionStep, Side, Sight, Surface, VisualStyle,
 };
 use paramaxis_tools::{
     CutFace, CutLayers, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, Pointer,
-    SideBox, SideDrag, SideMove, Sketch, StructureTool, TextTool, cut_faces, cut_layers, depths,
-    extent, round_elevation, side_boxes,
+    SideBox, SideDrag, SideMove, Sketch, StructureTool, TextTool, cut_faces, depths, extent,
+    round_elevation, side_boxes, stepped_faces, stepped_layers,
 };
 use paramaxis_view::{FlatView, Projection, Ray, Scene};
 
@@ -122,6 +122,8 @@ pub struct Elevation {
     plane: Plane,
     /// How far beyond the plane the view starts, and how far it then sees.
     range: (f64, f64),
+    /// The parts of a section.
+    steps: Vec<SectionStep>,
     /// Left and right limits of a section.
     crop: Option<(f64, f64)>,
     /// Opposite corners of the only part to show, if it is cut off.
@@ -185,6 +187,7 @@ impl Elevation {
             source,
             plane: Plane::facing(Facing::South),
             range: (0.0, 1.0),
+            steps: vec![],
             crop: None,
             frame: None,
             hides_frame: false,
@@ -296,13 +299,15 @@ impl Elevation {
                     return false;
                 };
                 self.plane = Plane::section(line);
-                self.range = (0.0, depth);
+                self.steps = doc.section_steps(id).unwrap_or_default();
+                let nearest = self.steps.iter().map(|s| s.beyond).fold(f64::MAX, f64::min);
+                self.range = (nearest, depth - nearest);
                 self.crop = Some((0.0, line.length()));
                 self.extent = extent(model, &self.plane).map(|[_, heights]| {
                     // What lies outside the line is not shown.
                     [(0.0, line.length()), heights]
                 });
-                self.faces = cut_faces(model, &self.plane, self.sight());
+                self.faces = stepped_faces(model, &self.plane, &self.steps, self.sight());
             }
             Source::WorkPlane => {
                 let Some(Surface::Upright(line)) = self.surface else {
@@ -343,7 +348,7 @@ impl Elevation {
         }
         self.patterns = doc.patterns();
         self.layers = match self.detail >= DetailLevel::Medium && !self.faces.is_empty() {
-            true => cut_layers(model, &self.plane),
+            true => stepped_layers(model, &self.plane, &self.steps),
             false => CutLayers::default(),
         };
         let levels = doc.levels().into_iter().map(|id| Datum {
@@ -472,7 +477,7 @@ impl Elevation {
     fn cut_outline(&self, face: &CutFace) -> Vec<Place> {
         let corners = face.outline.iter().chain(face.outline.first());
         let place = |(x, z): &(f64, f64)| {
-            let at = self.plane.point(*x, 0.0);
+            let at = self.plane.point(*x, face.beyond);
             [at.x, at.y, *z]
         };
         corners.map(place).collect()
@@ -495,29 +500,33 @@ impl Elevation {
         };
         let faces = self.faces.iter().flat_map(|f| {
             let lines = sides(&outline(f)).into_iter().filter(seen);
-            lines.map(move |l| (f.id, l))
+            lines.map(move |l| (f, l))
         });
-        let place = |p: Point2| {
-            let on = self.plane.point(p.x, 0.0);
+        let place = |f: &CutFace, p: Point2| {
+            let on = self.plane.point(p.x, f.beyond);
             [on.x, on.y, p.y]
         };
-        let near = faces.filter_map(|(id, l)| {
+        let near = faces.filter_map(|(f, l)| {
+            let id = f.id;
             let gap = Line2::new(l.nearest(at), at).length();
-            let ends = [place(l.start), place(l.end)];
+            let ends = [place(f, l.start), place(f, l.end)];
             (gap <= reach && !self.linework.is_drawn(id, &ends, line)).then_some((gap, id, ends))
         });
         if let Some((_, id, ends)) = near.min_by(|a, b| a.0.total_cmp(&b.0)) {
             let own = self.faces.iter().filter(|f| f.id == id);
-            let own = own.flat_map(|f| sides(&outline(f)));
-            let all: Vec<_> = own.map(|l| [place(l.start), place(l.end)]).collect();
+            let own = own.flat_map(|f| {
+                let sides = sides(&outline(f)).into_iter();
+                sides.map(move |l| [place(f, l.start), place(f, l.end)])
+            });
+            let all: Vec<_> = own.collect();
             let from = all.iter().position(|e| *e == ends)?;
             return Some((id, paramaxis_core::whole_edge(&all, from)));
         }
         let (fx, fy) = self.plane.forward();
         let ray = Ray {
-            origin: scene.locate(self.plane.point(at.x, self.range.0), at.y),
+            origin: scene.locate(self.plane.point(at.x, self.starts_at(at.x)), at.y),
             direction: Vec3::new(fx as f32, fy as f32, 0.0),
-            reach: (self.range.1 / 1000.0) as f32,
+            reach: ((self.range.0 + self.range.1 - self.starts_at(at.x)) / 1000.0) as f32,
             slack: ((reach / 1000.0) as f32, 0.0),
         };
         let shown = (scene, self.style == VisualStyle::Wireframe);
@@ -536,9 +545,9 @@ impl Elevation {
         }
         let (fx, fy) = self.plane.forward();
         let ray = Ray {
-            origin: scene.locate(self.plane.point(at.x, self.range.0), at.y),
+            origin: scene.locate(self.plane.point(at.x, self.starts_at(at.x)), at.y),
             direction: Vec3::new(fx as f32, fy as f32, 0.0),
-            reach: (self.range.1 / 1000.0) as f32,
+            reach: ((self.range.0 + self.range.1 - self.starts_at(at.x)) / 1000.0) as f32,
             slack: (0.0, 0.0),
         };
         let id = scene.pick_but(ray, self.sight(), &self.skip)?;
@@ -590,7 +599,31 @@ impl Elevation {
             forward: Vec3::new(fx as f32, fy as f32, 0.0),
             half_height: (transform.scale() / 2000.0) as f32 * size.height,
             depth: (self.range.1 / 1000.0) as f32,
+            steps: self.steps_round(centre.x),
         }
+    }
+
+    /// How far beyond the plane it cuts, at a place across.
+    fn starts_at(&self, across: f64) -> f64 {
+        let mut steps = self.steps.iter();
+        let step = steps.find(|s| across >= s.from && across < s.to);
+        step.map_or(self.range.0, |s| s.beyond)
+    }
+
+    /// Its parts as the renderer has them, about a place across.
+    fn steps_round(&self, centre: f64) -> [[f32; 3]; paramaxis_core::MOST_STEPS] {
+        let mut steps = paramaxis_view::NO_STEPS;
+        if self.steps.len() > 1 {
+            for (to, step) in steps.iter_mut().zip(&self.steps) {
+                let measures = [
+                    step.from - centre,
+                    step.to - centre,
+                    step.beyond - self.range.0,
+                ];
+                *to = measures.map(|v| (v / 1000.0) as f32);
+            }
+        }
+        steps
     }
 
     pub fn view<'a>(

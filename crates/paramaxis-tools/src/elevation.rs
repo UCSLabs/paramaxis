@@ -2,8 +2,8 @@
 
 use glam::DVec2;
 use paramaxis_core::{
-    BuildingModel, Category, Coat, Color, ElementId, Facing, Hatch, Line2, Point2, Prism, Sight,
-    SlabShape, Texture, WallShape,
+    BuildingModel, Category, Coat, Color, ElementId, Facing, Hatch, Line2, Point2, Prism,
+    SectionStep, Sight, SlabShape, Texture, WallShape,
 };
 
 use crate::geometry::{direction, point, vec};
@@ -37,6 +37,14 @@ impl Plane {
         Self {
             origin: vec(line.start),
             forward: direction(line).perp(),
+        }
+    }
+
+    /// The same view, starting further on.
+    pub fn moved(&self, beyond: f64) -> Self {
+        Self {
+            origin: self.origin + self.forward * beyond,
+            ..*self
         }
     }
 
@@ -101,14 +109,28 @@ pub struct CutFace {
     pub id: ElementId,
     /// Corners, each as a distance across the view and an elevation.
     pub outline: Vec<(f64, f64)>,
+    /// How far beyond the plane it is cut.
+    pub beyond: f64,
 }
 
 impl CutFace {
+    fn within(self, step: &SectionStep) -> Option<Self> {
+        let outline = clipped(&self.outline, step);
+        let first = outline.first()?.0;
+        let is_wide = outline.iter().any(|p| (p.0 - first).abs() > 1e-6);
+        is_wide.then_some(Self {
+            outline,
+            beyond: step.beyond,
+            ..self
+        })
+    }
+
     /// A shape with upright sides. Heights are given at the left and the right.
     fn new(id: ElementId, (a, b): (f64, f64), low: [f64; 2], high: [f64; 2]) -> Self {
         Self {
             id,
             outline: vec![(a, low[0]), (b, low[1]), (b, high[1]), (a, high[0])],
+            beyond: 0.0,
         }
     }
 
@@ -121,6 +143,73 @@ impl CutFace {
         });
         crossed.count() % 2 == 1
     }
+}
+
+/// Everything solid that a section with several parts passes through.
+pub fn stepped_faces(
+    model: &BuildingModel,
+    plane: &Plane,
+    steps: &[SectionStep],
+    sight: Sight,
+) -> Vec<CutFace> {
+    if is_straight(steps) {
+        return cut_faces(model, plane, sight);
+    }
+    let parts = steps.iter().flat_map(|step| {
+        let faces = cut_faces(model, &plane.moved(step.beyond), sight);
+        faces.into_iter().filter_map(|f| f.within(step))
+    });
+    parts.collect()
+}
+
+/// What all that is made of.
+pub fn stepped_layers(model: &BuildingModel, plane: &Plane, steps: &[SectionStep]) -> CutLayers {
+    if is_straight(steps) {
+        return cut_layers(model, plane);
+    }
+    let mut all = CutLayers::default();
+    for step in steps {
+        let found = cut_layers(model, &plane.moved(step.beyond));
+        let faces = found.faces.into_iter();
+        all.faces
+            .extend(faces.filter_map(|(f, coat)| Some((f.within(step)?, coat))));
+        let joints = found.joints.into_iter().filter_map(|(id, [a, b])| {
+            let [a, b] = clipped(&[a, b], step)[..] else {
+                return None;
+            };
+            Some((id, [a, b]))
+        });
+        all.joints.extend(joints);
+    }
+    all
+}
+
+fn is_straight(steps: &[SectionStep]) -> bool {
+    steps.iter().all(|s| s.beyond == 0.0)
+}
+
+/// What is left of a shape, or of a line with two ends, between the ends of
+/// part of a section.
+fn clipped(outline: &[(f64, f64)], step: &SectionStep) -> Vec<(f64, f64)> {
+    let mut left = outline.to_vec();
+    for (edge, side) in [(step.from, 1.0), (step.to, -1.0)] {
+        let depth = |p: &(f64, f64)| (p.0 - edge) * side;
+        let is_line = left.len() == 2;
+        let mut kept = vec![];
+        for (i, a) in left.iter().enumerate() {
+            let b = &left[(i + 1) % left.len()];
+            let (from, to) = (depth(a), depth(b));
+            if from >= 0.0 {
+                kept.push(*a);
+            }
+            if (from > 0.0 && to < 0.0 || from < 0.0 && to > 0.0) && !(is_line && i == 1) {
+                let part = from / (from - to);
+                kept.push((edge, a.1 + (b.1 - a.1) * part));
+            }
+        }
+        left = kept;
+    }
+    left
 }
 
 /// Everything solid that a section passes through.
@@ -190,7 +279,11 @@ fn wall_faces(id: ElementId, wall: &WallShape, plane: &Plane, faces: &mut Vec<Cu
     }
     faces.extend(stacks.into_iter().map(|[left, mut outline]| {
         outline.extend(left.into_iter().rev());
-        CutFace { id, outline }
+        CutFace {
+            id,
+            outline,
+            beyond: 0.0,
+        }
     }));
 }
 
@@ -240,7 +333,11 @@ fn slab_faces(id: ElementId, slab: &SlabShape, plane: &Plane, faces: &mut Vec<Cu
                 (d, height(d) + slab.thickness),
                 (c, height(c) + slab.thickness),
             ];
-            faces.push(CutFace { id, outline });
+            faces.push(CutFace {
+                id,
+                outline,
+                beyond: 0.0,
+            });
         }
     }
     if slab.faces.is_empty() {
@@ -360,7 +457,11 @@ fn side_by_side(mut faces: Vec<CutFace>) -> Vec<CutFace> {
     let joined = runs.into_iter().zip(id.into_iter().cycle());
     let joined = joined.map(|([mut outline, high], id)| {
         outline.extend(high.into_iter().rev());
-        CutFace { id, outline }
+        CutFace {
+            id,
+            outline,
+            beyond: 0.0,
+        }
     });
     joined.collect()
 }
@@ -410,6 +511,7 @@ fn leaning_faces(id: ElementId, prism: &Prism, plane: &Plane) -> Vec<CutFace> {
         let face = |((a, b), (c, d)): (&(f64, f64), &(f64, f64))| CutFace {
             id,
             outline: vec![(*a, *low), (*b, *low), (*d, *high), (*c, *high)],
+            beyond: 0.0,
         };
         pairs.into_iter().map(face).collect::<Vec<_>>()
     });
@@ -767,5 +869,35 @@ mod tests {
         let most = spans.iter().map(|s| s.1).fold(f64::MIN, f64::max);
         assert!((least - low).abs() < 1e-6 && (most - high).abs() < 1e-6);
         assert!((low + 100.0).abs() > 400.0, "well away from its foot");
+    }
+
+    #[test]
+    fn parts_of_a_section_cut_in_different_places() {
+        let doc = building();
+        let model = BuildingModel::new(&doc);
+        let at = Point2::new;
+        let plane = Plane::section(Line2::new(at(-1000.0, 1000.0), at(6000.0, 1000.0)));
+        let part = |from, to, beyond| SectionStep { from, to, beyond };
+        let sight = Sight::along(paramaxis_core::DetailLevel::Coarse, plane.forward());
+        let whole = cut_faces(&model, &plane, sight);
+        let count = |steps: &[SectionStep]| stepped_faces(&model, &plane, steps, sight);
+        assert_eq!(count(&[part(0.0, 7000.0, 0.0)]), whole);
+        // The second part is clear of the building, so only the first cuts.
+        let cut = count(&[part(0.0, 3000.0, 0.0), part(3000.0, 7000.0, 90_000.0)]);
+        assert!(!cut.is_empty() && cut.len() < whole.len() + 1);
+        let right = cut.iter().flat_map(|f| &f.outline).map(|p| p.0);
+        assert!(right.fold(f64::MIN, f64::max) <= 3000.0);
+        // Both parts in it, what they cut is next to each other.
+        let cut = count(&[part(0.0, 3000.0, 0.0), part(3000.0, 7000.0, 50.0)]);
+        let area = |faces: &[CutFace]| -> f64 {
+            let wide = |f: &CutFace| {
+                let next = f.outline.iter().cycle().skip(1);
+                let pairs = f.outline.iter().zip(next);
+                pairs.map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum::<f64>().abs() / 2.0
+            };
+            faces.iter().map(wide).sum()
+        };
+        assert!((area(&cut) - area(&whole)).abs() < 1.0);
+        assert!(cut.iter().any(|f| f.beyond == 50.0));
     }
 }

@@ -54,6 +54,7 @@ mod region_type;
 mod regions;
 mod roof;
 mod schedule;
+mod section;
 mod services;
 mod sharing;
 mod sheet;
@@ -132,6 +133,7 @@ pub use schedule::{
     Calculation, Column, Highlight, Schedule, ScheduleField, ScheduleFilter, ScheduleRow,
     ScheduleSort, Test,
 };
+pub use section::{MOST_STEPS, SectionStep};
 pub use services::{Circuit, Fitting, FittingKind, RunKind, ServiceSystem, SystemClass};
 pub use sharing::{Local, Merge, Sharing, Synced, Workset};
 pub use sheet::{Facing, PaperSize, Placed, ProjectInfo, Sheet, Viewport, read_pairs};

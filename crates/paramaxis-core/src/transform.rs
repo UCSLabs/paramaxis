@@ -321,12 +321,17 @@ impl Transaction<'_> {
             }
             Shape::Section(section) => {
                 let line = transform.apply_line(section.line);
+                let by = line.length() / section.line.length();
+                for value in section.jogs.iter_mut().flatten() {
+                    *value *= by;
+                }
+                section.line = line;
                 // Turned round if mirrored, as it looks to the left.
-                section.line = if transform.is_mirrored() {
-                    Line2::new(line.end, line.start)
-                } else {
-                    line
-                };
+                if transform.is_mirrored() {
+                    section.turn(false);
+                    section.line = Line2::new(line.end, line.start);
+                }
+                section.check()?;
                 check_points(&ends(line))?;
             }
             Shape::Level(_) => return Err(wrong_kind(id, "element that can move in plan")),

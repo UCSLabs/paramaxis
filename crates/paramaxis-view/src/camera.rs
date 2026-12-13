@@ -1,6 +1,7 @@
 use std::f32::consts::FRAC_PI_2;
 
 use glam::{Mat4, Vec2, Vec3};
+use paramaxis_core::MOST_STEPS;
 
 /// The usual field of view across the shorter side, so that a fitted model fits any shape of view.
 const FOV: f32 = 45.0 * std::f32::consts::PI / 180.0;
@@ -38,6 +39,25 @@ pub enum Projection {
 }
 
 impl Projection {
+    /// For each part of the view that starts further on, from which pixel to
+    /// which across it goes, and the greatest depth to show there.
+    pub(crate) fn steps(&self, size: Vec2) -> [[f32; 4]; MOST_STEPS] {
+        let Self::Flat(view) = self else {
+            return [[0.0; 4]; MOST_STEPS];
+        };
+        let half = view.half_height * size.x / size.y;
+        let pixel = |across: f32| (across / half * 0.5 + 0.5) * size.x;
+        view.steps.map(|[from, to, start]| match to > from {
+            true => [
+                pixel(from),
+                pixel(to),
+                1.0 - start / (view.depth * 1.001),
+                1.0,
+            ],
+            false => [0.0; 4],
+        })
+    }
+
     pub fn matrix(&self, aspect: f32) -> Mat4 {
         match self {
             Self::Perspective(camera) => camera.view_projection(aspect),
@@ -66,7 +86,14 @@ pub struct FlatView {
     pub half_height: f32,
     /// How far it sees.
     pub depth: f32,
+    /// Parts that start further on than the rest, for sections that jog: from
+    /// where to where across, measured from the middle, and how much further.
+    /// Those of no width are not there.
+    pub steps: [[f32; 3]; MOST_STEPS],
 }
+
+/// For a view that starts at the same place all the way across.
+pub const NO_STEPS: [[f32; 3]; MOST_STEPS] = [[0.0; 3]; MOST_STEPS];
 
 impl FlatView {
     fn up(&self) -> Vec3 {
@@ -90,11 +117,15 @@ impl FlatView {
 
     /// The ray into the view at a point given in normalised device coordinates.
     pub fn ray(&self, at: Vec2, aspect: f32) -> Ray {
-        let across = self.right() * (at.x * self.half_height * aspect);
+        let off = at.x * self.half_height * aspect;
+        let mut steps = self.steps.iter();
+        let step = steps.find(|[from, to, _]| off >= *from && off < *to);
+        let start = step.map_or(0.0, |s| s[2]);
+        let across = self.right() * off + self.forward * start;
         Ray {
             origin: self.centre + across + Vec3::Z * (at.y * self.half_height),
             direction: self.forward,
-            reach: self.depth,
+            reach: self.depth - start,
             slack: (self.half_height * CLOSE, 0.0),
         }
     }

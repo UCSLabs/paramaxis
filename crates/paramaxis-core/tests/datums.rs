@@ -120,3 +120,75 @@ fn reference_planes_are_numbered_moved_and_measured() {
     assert!(measured(&p).is_none());
     assert_eq!(p.doc.reference_planes().len(), 1);
 }
+
+#[test]
+fn sections_jog() {
+    let mut p = project();
+    let cut = line(0.0, 0.0, 9000.0, 0.0);
+    let at = Point2::new;
+    let mut edit = |f: &dyn Fn(&mut Transaction<'_>) -> Result<()>| p.doc.transact("Edit", f);
+    let mut id = None;
+    let made = std::cell::Cell::new(None);
+    edit(&|t| {
+        made.set(Some(t.create_section(cut, 5000.0)?));
+        Ok(())
+    })
+    .unwrap();
+    id = id.or(made.get());
+    let id = id.unwrap();
+    // Split, it stays where it was until a part is dragged.
+    edit(&|t| t.split_section(id, at(4000.0, 70.0))).unwrap();
+    edit(&|t| t.drag_section(id, 1, at(100.0, 1520.0), 100.0)).unwrap();
+    assert!(edit(&|t| t.split_section(id, at(9500.0, 0.0))).is_err());
+    // Not further than it sees.
+    assert!(edit(&|t| t.drag_section(id, 1, at(0.0, 5000.0), 100.0)).is_err());
+    let steps = |doc: &Document| -> Vec<_> {
+        let steps = doc.section_steps(id).unwrap().into_iter();
+        steps
+            .map(|s| [s.from, s.to, s.beyond].map(f64::round))
+            .collect()
+    };
+    assert_eq!(
+        steps(&p.doc),
+        [[0.0, 4000.0, 0.0], [4000.0, 9000.0, 1500.0]]
+    );
+    let path = p.doc.section_path(id).unwrap();
+    assert_eq!(path[1..3], [at(4000.0, 0.0), at(4000.0, 1500.0)]);
+    assert_eq!(p.doc.section_grips(id).unwrap().len(), 3);
+    // The jog goes along, but never to the end.
+    let mut edit = |f: &dyn Fn(&mut Transaction<'_>) -> Result<()>| p.doc.transact("Edit", f);
+    edit(&|t| t.drag_section(id, 2, at(20_000.0, 0.0), 100.0)).unwrap();
+    edit(&|t| t.drag_section(id, 2, at(3040.0, 0.0), 100.0)).unwrap();
+    assert_eq!(
+        steps(&p.doc),
+        [[0.0, 3000.0, 0.0], [3000.0, 9000.0, 1500.0]]
+    );
+    let again = Document::from_file(&p.doc.to_file()).unwrap();
+    assert_eq!(steps(&again), steps(&p.doc));
+
+    // Looking the other way, it cuts in the same places.
+    let was = p.doc.section_path(id).unwrap();
+    let same = |doc: &Document, was: &[Point2]| {
+        let mut now = doc.section_path(id).unwrap();
+        now.reverse();
+        let near = |(a, b): (&Point2, &Point2)| (a.x - b.x).hypot(a.y - b.y) < 0.01;
+        assert!(now.iter().zip(was).all(near), "{now:?} {was:?}");
+    };
+    p.doc.transact("Flip", |t| t.flip_section(id)).unwrap();
+    same(&p.doc, &was);
+    p.doc.undo(1);
+    let axis = Transform::mirror(line(0.0, 500.0, 100.0, 500.0)).unwrap();
+    let mirrored: Vec<_> = was.iter().map(|q| axis.apply(*q)).collect();
+    p.doc
+        .transact("Mirror", |t| t.transform(&[id].into(), &axis))
+        .unwrap();
+    same(&p.doc, &mirrored);
+    p.doc.undo(1);
+
+    // Level with its neighbour, a part is one with it again.
+    p.doc
+        .transact("Drag", |t| t.drag_section(id, 1, at(0.0, 30.0), 100.0))
+        .unwrap();
+    assert_eq!(steps(&p.doc), [[0.0, 9000.0, 0.0]]);
+    assert_eq!(p.doc.section_path(id).unwrap().len(), 2);
+}
