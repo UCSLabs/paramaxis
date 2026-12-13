@@ -364,7 +364,7 @@ Cloud features are excluded, as in the spec (21).
   hooks, bends, bending schedules or bar marks. It cannot go in sloping slabs or curved
   beams. Being inside concrete, it shows in sections but not in 3D.
 - Beam systems fill a picked bay and stay as they were if its beams move. They and trusses
-  are each a single element, and slab edges and foundation slabs have no types of their own.
+  are each a single element, and foundation slabs have no types of their own.
 - Structural members imported from IFC become blocks, not editable members.
 - Flow and pressure are worked out for branching systems with one thing driving them, not
   for rings, and nothing is sized automatically. Friction is by Haaland's formula, taking
