@@ -188,3 +188,79 @@ fn slabs_follow_levels_types_and_edits() {
     model.update(&p.doc, Some(&changes));
     assert!(model.slabs().is_empty());
 }
+
+#[test]
+fn faces_have_patterns_that_start_from_their_middle() {
+    let mut p = project();
+    let id = slab(
+        &mut p,
+        Category::Ceilings,
+        vec![rectangle(0.0, 0.0, 5000.0, 4000.0)],
+    )
+    .unwrap();
+    assert_eq!(p.doc.face_of(id, true), None, "nothing it is made of");
+    let kind = kind(&p.doc, Category::Ceilings);
+    let layer = |material, thickness| Layer {
+        material: Some(material),
+        ..Layer::new(LayerFunction::Finish, thickness)
+    };
+    let (tile, board) = p
+        .doc
+        .transact("Tiles", |t| {
+            let tile = t.add_material("Ceiling Tile")?;
+            let board = t.add_material("Plasterboard")?;
+            let core = vec![layer(board, 12.0), layer(tile, 20.0)];
+            t.set_structure(kind, WallStructure::new(vec![], core, vec![])?)?;
+            Ok((tile, board))
+        })
+        .unwrap();
+    assert_eq!(p.doc.material(board).unwrap().face, Hatch::None);
+    assert_eq!(p.doc.face_of(id, false), None, "boards are on top");
+    let laid = p.doc.face_of(id, true).unwrap();
+    assert_eq!((laid.hatch, laid.turn), (Hatch::Grid600, 0.0));
+    assert!((laid.at.x - 2500.0).hypot(laid.at.y - 2000.0) < 1e-6);
+
+    // Eight lines up the 5 m, with the same cut tile at both ends, and seven
+    // across the 4 m.
+    let shape = p.doc.slab_shape(id).unwrap();
+    let loops: Vec<_> = shape.loops.iter().map(|l| &l[..]).collect();
+    let lines = p.doc.patterns().laid(&laid, &loops, Sizes::model(100.0));
+    let upright = lines.iter().filter(|[a, b]| (a.x - b.x).abs() < 1e-3);
+    let mut across: Vec<_> = upright.map(|[a, _]| a.x.round()).collect();
+    across.sort_by(f64::total_cmp);
+    across.dedup();
+    assert_eq!(across.len(), 9, "{across:?}");
+    assert_eq!((across[0], across[8]), (100.0, 4900.0));
+
+    // Moved and turned with what it is on.
+    p.doc
+        .transact("Lay", |t| {
+            t.set_parameter(id, BuiltIn::PatternAcross, Value::Length(300.0))?;
+            let ids = BTreeSet::from([id]);
+            t.transform(&ids, &Transform::translation(1000.0, 0.0))?;
+            let turn = std::f64::consts::FRAC_PI_2;
+            t.transform(&ids, &Transform::rotation(Point2::new(0.0, 0.0), turn))
+        })
+        .unwrap();
+    let laid = p.doc.face_of(id, true).unwrap();
+    assert!((laid.turn - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+    assert!(
+        (laid.at.x + 2000.0).hypot(laid.at.y - 3800.0) < 1e-6,
+        "{laid:?}"
+    );
+
+    // One of the project's own goes with it when it is deleted.
+    let own = p
+        .doc
+        .transact("Own", |t| {
+            let own = t.add_pattern(Pattern::plain("Planks", 0.0, 150.0, None))?;
+            let face = Hatch::Own(own);
+            let like = t.material(tile)?.clone();
+            t.set_material(tile, Material { face, ..like })?;
+            Ok(own)
+        })
+        .unwrap();
+    assert_eq!(p.doc.face_of(id, true).unwrap().hatch, Hatch::Own(own));
+    p.doc.transact("Delete", |t| t.delete(own)).unwrap();
+    assert_eq!(p.doc.face_of(id, true), None);
+}

@@ -2,7 +2,10 @@
 
 use std::fmt;
 
-use crate::{BuiltIn, Category, Design, Document, Result, Schedule, Transaction, Value};
+use crate::{
+    BuiltIn, Category, Design, Document, Layer, LayerFunction, Result, Schedule, Transaction,
+    Value, WallStructure,
+};
 
 /// What a new project starts with: two levels with nothing on them, and the
 /// usual schedules.
@@ -22,6 +25,7 @@ pub fn furnish(t: &mut Transaction<'_>) -> Result<()> {
     load_families(t, Category::Doors)?;
     load_families(t, Category::Windows)?;
     t.add_curtain_type()?;
+    add_tiled_ceiling(t)?;
     for category in [
         Category::Walls,
         Category::Doors,
@@ -31,6 +35,32 @@ pub fn furnish(t: &mut Transaction<'_>) -> Result<()> {
         t.create_schedule(Schedule::standard(category))?;
     }
     Ok(())
+}
+
+/// A type of ceiling made of tiles in a grid.
+fn add_tiled_ceiling(t: &mut Transaction<'_>) -> Result<()> {
+    const NAME: &str = "Tiles 600 × 600 mm";
+    let types = t.types_in(Category::Ceilings);
+    let Some(plain) = types.first().copied() else {
+        return Ok(());
+    };
+    if types.iter().any(|k| t.name(*k) == Ok(NAME)) {
+        return Ok(());
+    }
+    let tile = match t
+        .materials()
+        .into_iter()
+        .find(|m| t.name(*m) == Ok("Ceiling Tile"))
+    {
+        Some(tile) => tile,
+        None => t.add_material("Ceiling Tile")?,
+    };
+    let layer = Layer {
+        material: Some(tile),
+        ..Layer::new(LayerFunction::Finish, 20.0)
+    };
+    let tiled = t.duplicate_type(plain, NAME)?;
+    t.set_structure(tiled, WallStructure::new(vec![], vec![layer], vec![])?)
 }
 
 /// Loads every standard door or window family that is missing, in common sizes.

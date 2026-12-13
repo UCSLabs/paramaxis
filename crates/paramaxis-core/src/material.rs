@@ -125,10 +125,17 @@ pub struct Material {
     pub name: String,
     #[serde(flatten)]
     pub coat: Coat,
+    /// What drawings fill it with where they look at it, and do not cut it.
+    #[serde(default, skip_serializing_if = "is_plain")]
+    pub face: Hatch,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub manufacturer: String,
+}
+
+fn is_plain(hatch: &Hatch) -> bool {
+    *hatch == Hatch::None
 }
 
 /// Materials were once only names.
@@ -142,6 +149,8 @@ enum Stored {
         texture: Texture,
         /// Older files do not say.
         hatch: Option<Hatch>,
+        #[serde(default)]
+        face: Hatch,
         #[serde(default)]
         description: String,
         #[serde(default)]
@@ -158,9 +167,11 @@ impl From<Stored> for Material {
                 color,
                 texture,
                 hatch,
+                face,
                 description,
                 manufacturer,
             } => Self {
+                face,
                 coat: Coat {
                     color,
                     texture,
@@ -276,6 +287,11 @@ impl Material {
                 texture,
                 hatch,
             },
+            face: match words.contains(&"ceiling") && texture == Texture::Tiles {
+                true if words.contains(&"1200") => Hatch::Grid1200,
+                true => Hatch::Grid600,
+                false => Hatch::None,
+            },
             name,
             description: String::new(),
             manufacturer: String::new(),
@@ -284,7 +300,7 @@ impl Material {
 }
 
 /// Materials that most buildings need.
-pub const USUAL: [&str; 15] = [
+pub const USUAL: [&str; 16] = [
     "Facing Brick",
     "Concrete Block",
     "Concrete",
@@ -300,6 +316,7 @@ pub const USUAL: [&str; 15] = [
     "Steel",
     "Insulation",
     "Carpet",
+    "Ceiling Tile",
 ];
 
 impl Document {
@@ -349,6 +366,7 @@ impl Transaction<'_> {
             self.rename(id, &material.name)?;
         }
         self.check_hatch(material.coat.hatch)?;
+        self.check_hatch(material.face)?;
         let name = self.material(id)?.name.clone();
         self.write(id, Some(Record::Material(Material { name, ..material })));
         Ok(())

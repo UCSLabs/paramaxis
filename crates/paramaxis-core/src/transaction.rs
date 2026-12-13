@@ -969,6 +969,7 @@ impl<'a> Transaction<'a> {
                 bulges: boundary.bulges,
                 profile: boundary.profile,
                 walls: vec![],
+                pattern: Default::default(),
             }),
             Values::new(),
         ))
@@ -1590,6 +1591,13 @@ impl<'a> Transaction<'a> {
                 Some(line) => self.set_location_line(target, line),
                 None => Err(Error::InvalidValue(format!("no location line {name:?}"))),
             },
+            (B::PatternAcross, Value::Length(v)) => {
+                self.update_slab(target, |s| s.pattern.start[0] = v)
+            }
+            (B::PatternUp, Value::Length(v)) => {
+                self.update_slab(target, |s| s.pattern.start[1] = v)
+            }
+            (B::PatternTurn, Value::Angle(v)) => self.update_slab(target, |s| s.pattern.turn = v),
             (B::HeightOffset, Value::Length(v)) => self.update_slab(target, |s| s.offset = v),
             (B::Level, Value::Element(Some(level))) => {
                 self.level(level)?;

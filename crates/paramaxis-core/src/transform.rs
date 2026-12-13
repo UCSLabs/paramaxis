@@ -262,6 +262,16 @@ impl Transaction<'_> {
                         *bulge = -*bulge;
                     }
                 }
+                let place = &mut slab.pattern;
+                let mut is_mirrored = false;
+                transform.carry(
+                    &mut Point2::new(0.0, 0.0),
+                    &mut place.turn,
+                    &mut is_mirrored,
+                );
+                if is_mirrored {
+                    place.start[0] = -place.start[0];
+                }
                 slab.refollow(|w| {
                     let swaps = transform.is_mirrored();
                     Some(crate::follow::EdgeWall {

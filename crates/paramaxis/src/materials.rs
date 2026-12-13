@@ -61,6 +61,8 @@ pub enum Message {
     Tint(Tint),
     Texture(Texture),
     Hatch(Hatch),
+    /// What it is filled with where it is not cut.
+    Face(Hatch),
     /// Opens the project's own patterns.
     Patterns,
     Enter,
@@ -224,6 +226,15 @@ impl App {
             }
             Message::Texture(texture) => self.change_coat(|coat| coat.set_texture(texture)),
             Message::Hatch(hatch) => self.change_coat(|coat| coat.hatch = hatch),
+            Message::Face(face) => {
+                if self.keep_material()
+                    && let Some(id) = self.review.materials.chosen
+                    && let Ok(material) = self.doc.material(id).cloned()
+                {
+                    let material = Material { face, ..material };
+                    self.change("Change Material", |t| t.set_material(id, material));
+                }
+            }
             Message::Patterns => {
                 if self.keep_material() {
                     let id = self.review.materials.chosen;
@@ -376,6 +387,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
             let hatch = material.coat.hatch;
             let all = doc.hatches().into_iter();
             let fillings: Vec<_> = all.map(|(h, name)| Filling(h, name)).collect();
+            let faces = fillings.clone();
             let sample = Sample {
                 patterns: doc.patterns(),
                 hatch,
@@ -425,6 +437,18 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
                     container(canvas(sample).width(80).height(26))
                         .padding(iced::Padding::ZERO.left(10).right(10)),
                     action("Patterns…", Some(Message::Patterns)),
+                ]
+                .align_y(Center),
+                row![
+                    faint("On its face"),
+                    pick_list(
+                        faces,
+                        Some(Filling(material.face, doc.hatch_name(material.face).into())),
+                        |h| Message::Face(h.0)
+                    )
+                    .text_size(TEXT_SIZE)
+                    .padding([4, 8])
+                    .width(170),
                 ]
                 .align_y(Center),
                 row![

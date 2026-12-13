@@ -304,7 +304,7 @@ fn materials_are_given_a_look() {
     let grid = |name: &str, spacing: f64| {
         json!([
             {"op": "set_pattern", "name": name, "angle": 0, "spacing": spacing, "across": 300, "real": true},
-            {"op": "set_material", "name": "Cedar", "hatch": "tiles 300"},
+            {"op": "set_material", "name": "Cedar", "hatch": "tiles 300", "face": "Tiles 600 × 600"},
         ])
     };
     assert!(edit(&mut server, grid("Tiles 300", 0.0)).is_err());
@@ -315,7 +315,8 @@ fn materials_are_given_a_look() {
     let overview = call(&mut server, "overview", json!({})).unwrap();
     assert_eq!(overview["patterns"].as_array().unwrap().len(), 1);
     let all = overview["materials"].as_array().unwrap().iter();
-    let hatched = all.filter(|m| m["hatch"] == "Tiles 300").count();
+    let hatched = all.filter(|m| m["hatch"] == "Tiles 300" && m["face"] == "Tiles 600 × 600");
+    let hatched = hatched.count();
     assert_eq!(hatched, 1);
 }
 

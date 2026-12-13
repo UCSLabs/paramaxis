@@ -673,6 +673,13 @@ const OPERATIONS: &[Operation] = &[
                  or one of the project's own patterns. What is usual for the surface if not given.",
             ),
             (
+                "face",
+                Text,
+                "What plans fill it with where it is seen and not cut, as the top of a floor or \
+                 the underside of a ceiling: None, Tiles 600 × 600, Tiles 1200 × 600, or any of \
+                 those for \"hatch\".",
+            ),
+            (
                 "colour",
                 Numbers,
                 "Red, green and blue, each from 0 to 255.",
@@ -1541,6 +1548,10 @@ fn run(
                 let found = t.hatch_named(name);
                 new.coat.hatch =
                     found.ok_or_else(|| format!("there is no hatch called {name:?}"))?;
+            }
+            if let Some(name) = a.optional("face")? {
+                let found = t.hatch_named(name);
+                new.face = found.ok_or_else(|| format!("there is no hatch called {name:?}"))?;
             }
             if let Some(parts) = a.numbers("colour")? {
                 let fits = |v: &f64| v.fract() == 0.0 && (0.0..=255.0).contains(v);

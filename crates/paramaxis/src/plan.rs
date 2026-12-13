@@ -14,8 +14,8 @@ use iced::{
 use paramaxis_core::{
     Annotation, BuildingModel, CLOUD_SLICE, Category, CategoryKind, ComponentShape, Dashes, Design,
     DetailLevel, DimensionShape, Document, Drawn, EdgeLine, EdgeView, ElementId, Enclosure, Hatch,
-    ImportedPath, ImportedText, Line2, NoteShape, Patterns, Pens, Place, PlacedDrawing, Point2,
-    RoomShape, RoomSpace, Sizes, ViewKind, VisualStyle, WallShape,
+    ImportedPath, ImportedText, Laid, Line2, NoteShape, Patterns, Pens, Place, PlacedDrawing,
+    Point2, RoomShape, RoomSpace, Sizes, ViewKind, VisualStyle, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, HoleTool, LayerShape, LineKind, LineTool, ModifyTool, OpeningTool,
@@ -232,6 +232,8 @@ pub struct Plan {
     /// The same layers as shapes, where a material says how they look.
     pub layer_shapes: Vec<LayerShape>,
     patterns: Patterns,
+    /// What the faces of floors and ceilings are patterned with.
+    faces: BTreeMap<ElementId, Laid>,
     pub slabs: Vec<PlanSlab>,
     pub lines: Vec<PlanLine>,
     drawings: Vec<PlacedDrawing>,
@@ -308,6 +310,7 @@ impl Plan {
             layers: vec![],
             layer_shapes: vec![],
             patterns: Patterns::default(),
+            faces: BTreeMap::new(),
             slabs: vec![],
             lines: vec![],
             drawings: vec![],
@@ -650,6 +653,7 @@ impl Plan {
         self.layers.clear();
         self.layer_shapes.clear();
         self.patterns = doc.patterns();
+        self.faces.clear();
         if self.kind.is_ceiling() {
             let mut walls =
                 walls_on(doc, model.walls(), level, cut.unwrap_or(CEILING_CUT)).unwrap_or_default();
@@ -658,6 +662,9 @@ impl Plan {
             self.walls = walls;
             self.slabs =
                 ceilings_on(doc, model, level, cut.unwrap_or(CEILING_CUT)).unwrap_or_default();
+            let faces = self.slabs.iter();
+            let faces = faces.filter_map(|s| Some((s.id, doc.face_of(s.id, true)?)));
+            self.faces = faces.collect();
             self.lines = lines_on(doc, level, None);
             let kept = [Category::Grids, Category::ReferencePlanes];
             self.lines.retain(|l| kept.contains(&l.category));
@@ -683,6 +690,9 @@ impl Plan {
         });
         self.layers.extend(edges);
         self.slabs = slabs_on(doc, model, level, cut.unwrap_or(CUT_HEIGHT)).unwrap_or_default();
+        let faces = self.slabs.iter().filter(|s| s.category == Category::Floors);
+        let faces = faces.filter_map(|s| Some((s.id, doc.face_of(s.id, false)?)));
+        self.faces = faces.collect();
         let placed = components_on(doc, model, level, cut.unwrap_or(CUT_HEIGHT), detail);
         self.slabs.extend(placed.unwrap_or_default());
         let scheme = self.kind.scheme();
@@ -973,6 +983,16 @@ impl Plan {
             }
             for ridge in &slab.ridges {
                 self.relined(&mut d, slab.id, &ridge.points(), THIN);
+            }
+            if let Some(laid) = self.faces.get(&slab.id) {
+                let loops: Vec<_> = slab.loops.iter().map(|l| &l[..]).collect();
+                let spacing = self.patterns.closest(laid.hatch, Sizes::paper(scale));
+                let lines = self.patterns.laid(laid, &loops, Sizes::model(scale));
+                let lines = lines.into_iter().map(|[a, b]| {
+                    let on_paper = path(&[a, b]);
+                    [on_paper[0], on_paper[1]]
+                });
+                d.hatched(lines.collect(), spacing);
             }
         }
         d.layer = Category::Walls.name();
@@ -2023,6 +2043,9 @@ impl canvas::Program<Message> for Canvas<'_> {
                                 .filter(|_| !is_filled)
                                 .map(|f| plan.shade(f)),
                         ),
+                    }
+                    if let Some(laid) = plan.faces.get(&slab.id) {
+                        draw_face(frame, slab, laid, plan, view);
                     }
                 }
                 for room in &plan.rooms {
@@ -3151,6 +3174,23 @@ pub fn draw_hatches(
                 path.move_to(view.to_screen(a, size));
                 path.line_to(view.to_screen(b, size));
             }
+        }
+    });
+    frame.stroke(&path, stroke(HATCH, 0.5));
+}
+
+/// Draws the pattern on the face of a floor or a ceiling, unless it is too fine
+/// to be made out.
+fn draw_face(frame: &mut Frame, slab: &PlanSlab, laid: &Laid, plan: &Plan, view: Transform) {
+    let (size, sizes) = (frame.size(), Sizes::model(f64::from(plan.scale)));
+    if plan.patterns.closest(laid.hatch, sizes) / view.scale < 4.0 {
+        return;
+    }
+    let loops: Vec<_> = slab.loops.iter().map(|l| &l[..]).collect();
+    let path = Path::new(|path| {
+        for [a, b] in plan.patterns.laid(laid, &loops, sizes) {
+            path.move_to(view.to_screen(a, size));
+            path.line_to(view.to_screen(b, size));
         }
     });
     frame.stroke(&path, stroke(HATCH, 0.5));

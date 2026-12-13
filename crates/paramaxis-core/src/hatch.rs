@@ -31,8 +31,21 @@ pub enum Hatch {
     Specks,
     /// Turned soil, in patches of three lines.
     Earth,
+    /// Real tiles, 600 mm each way.
+    Grid600,
+    /// Real tiles, 1200 mm by 600.
+    Grid1200,
     /// One of the project's own.
     Own(ElementId),
+}
+
+/// A pattern on a face: where it starts, and how far it is turned.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Laid {
+    pub hatch: Hatch,
+    pub at: Point2,
+    /// Anticlockwise, in radians.
+    pub turn: f64,
 }
 
 /// Lines side by side.
@@ -261,8 +274,26 @@ impl Patterns {
                 Some(own) => (&own.families, own.is_real),
                 None => (&[], false),
             },
+            Hatch::Grid600 | Hatch::Grid1200 => (hatch.built_in(), true),
             _ => (hatch.built_in(), false),
         }
+    }
+
+    /// The same for a pattern that starts somewhere and is turned.
+    pub fn laid(&self, laid: &Laid, loops: &[&[Point2]], sizes: Sizes) -> Vec<[Point2; 2]> {
+        let (sin, cos) = laid.turn.sin_cos();
+        let to = |p: &Point2| {
+            let (x, y) = (p.x - laid.at.x, p.y - laid.at.y);
+            Point2::new(x * cos + y * sin, y * cos - x * sin)
+        };
+        let back = |p: Point2| {
+            let (x, y) = (p.x * cos - p.y * sin, p.x * sin + p.y * cos);
+            Point2::new(x + laid.at.x, y + laid.at.y)
+        };
+        let loops: Vec<Vec<_>> = loops.iter().map(|l| l.iter().map(to).collect()).collect();
+        let loops: Vec<_> = loops.iter().map(|l| &l[..]).collect();
+        let lines = self.lines(laid.hatch, &loops, sizes).into_iter();
+        lines.map(|line| line.map(back)).collect()
     }
 
     /// The least distance between lines.
@@ -288,7 +319,7 @@ impl Patterns {
 
 impl Hatch {
     /// Those that every project has.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::None,
         Self::Diagonal,
         Self::Double,
@@ -300,6 +331,8 @@ impl Hatch {
         Self::Dots,
         Self::Specks,
         Self::Earth,
+        Self::Grid600,
+        Self::Grid1200,
     ];
 
     /// `None` for one of a project's own, which says itself.
@@ -316,6 +349,8 @@ impl Hatch {
             Self::Dots => "Dots",
             Self::Specks => "Specks",
             Self::Earth => "Earth",
+            Self::Grid600 => "Tiles 600 × 600",
+            Self::Grid1200 => "Tiles 1200 × 600",
             Self::Own(_) => return None,
         })
     }
@@ -337,6 +372,8 @@ impl Hatch {
     fn built_in(self) -> &'static [Family] {
         match self {
             Self::None | Self::Own(_) => &[],
+            Self::Grid600 => const { &[whole(0.0, 600.0, 0.0), whole(90.0, 600.0, 0.0)] },
+            Self::Grid1200 => const { &[whole(0.0, 600.0, 0.0), whole(90.0, 1200.0, 0.0)] },
             Self::Diagonal => const { &[whole(45.0, 2.0, 0.0)] },
             Self::Double => const { &[whole(45.0, 3.0, 0.0), whole(45.0, 3.0, 0.7)] },
             Self::Crossed => const { &[whole(45.0, 2.5, 0.0), whole(135.0, 2.5, 0.0)] },
@@ -405,6 +442,36 @@ impl Document {
         Patterns(Arc::new(own.into_iter().collect()))
     }
 
+    /// What the face of a floor, ceiling or roof is patterned with: its top, or
+    /// what is seen of it from below. `None` if it is plain, or slopes.
+    pub fn face_of(&self, slab: ElementId, from_below: bool) -> Option<Laid> {
+        let shape = self.slab(slab).ok()?;
+        if shape.profile.is_some() || shape.slopes.iter().flatten().any(Option::is_some) {
+            return None;
+        }
+        let structure = self.structure(self.type_of(slab).ok()?).ok()?;
+        let all = [structure.exterior(), structure.core(), structure.interior()];
+        let mut layers = all.into_iter().flatten().filter(|l| l.thickness > 0.0);
+        let layer = match from_below {
+            true => layers.next_back(),
+            false => layers.next(),
+        };
+        let hatch = self.material(layer?.material?).ok()?.face;
+        if hatch == Hatch::None {
+            return None;
+        }
+        // From the middle, so that what is cut at opposite edges is alike.
+        let outline = shape.loops.first()?;
+        let middle = crate::dig::middle(outline);
+        let [x, y] = shape.pattern.start;
+        let (sin, cos) = shape.pattern.turn.sin_cos();
+        Some(Laid {
+            hatch,
+            at: Point2::new(middle.x + x * cos - y * sin, middle.y + x * sin + y * cos),
+            turn: shape.pattern.turn,
+        })
+    }
+
     /// Every pattern there is to choose from, with its name: those that are
     /// always there, then the project's own in order.
     pub fn hatches(&self) -> Vec<(Hatch, String)> {
@@ -437,7 +504,7 @@ impl Document {
         let all = self.materials().into_iter();
         let uses = |m: &ElementId| {
             let material = self.material(*m);
-            material.is_ok_and(|m| m.coat.hatch == Hatch::Own(id))
+            material.is_ok_and(|m| [m.coat.hatch, m.face].contains(&Hatch::Own(id)))
         };
         let types = self.types_in(Category::FilledRegions).into_iter();
         let types = types.filter(|t| {
@@ -598,6 +665,10 @@ mod tests {
             }
             // Twice as far apart, so half as much.
             let ratio = length(&near) / length(&far);
+            if [Hatch::Grid600, Hatch::Grid1200].contains(&hatch) {
+                assert!((ratio - 1.0).abs() < 1e-9 && !near.is_empty(), "real sizes");
+                continue;
+            }
             assert!((ratio - 2.0).abs() < 0.15, "{hatch:?} {ratio}");
             for p in near.iter().flatten() {
                 assert!([p.x, p.y].iter().all(|v| (-0.01..2000.01).contains(v)));

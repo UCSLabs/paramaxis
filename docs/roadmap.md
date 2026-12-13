@@ -140,6 +140,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 129. Room areas and volumes, and area schemes (15.41)
 130. Things dragged across and up in elevations and sections (4.2)
 131. Floors, ceilings and roofs that follow picked walls, and walls that slide along themselves (9.1, 10)
+132. Patterns on the faces of floors and ceilings, and ceilings of tiles in a grid (9.1, 15.8, 15.39)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -170,8 +171,10 @@ Cloud features are excluded, as in the spec (21).
   with no pictures of one's own, relief or lamps. Its sky does not change with the sun, and things
   are not reflected in each other. Both ends and the top of a wall look like its outside. Doors, windows, families, structure and stairs have fixed looks
   rather than materials, though glass is seen through. Patterns do not turn with what they
-  fill, surfaces that are not cut have none, and neither do section boxes. They cannot be saved to a file. Patterns of real things start from the
-  origin of the project, and cannot be lined up with a wall. Materials have no physical or thermal properties. IFC files take their names and not how they look.
+  fill where it is cut, and section boxes have none. Of surfaces that are not cut, only level floors in floor plans and level ceilings
+  and soffits in ceiling plans have them: not walls, roofs, anything sloping, or any elevation, section or 3D view. They have no background or colour of their own,
+  are moved by typing rather than dragging, and their lines cannot be snapped to or measured, so lights do not line up with tiles by themselves.
+  Patterns cannot be saved to a file, and real ones start from the origin of the project where things are cut. Materials have no physical or thermal properties. IFC files take their names and not how they look.
 - One sun lights every view, and a study plays in all of them at once. Its pictures are of 3D views only, ten to
   the second, with no video. Leap days are left out. Shadows on a plan come only
   from what it shows and only as far up as it is cut, so roofs cast none, and ceiling plans have none. Glass lets all light through. Shadows are drawn from one
@@ -195,8 +198,7 @@ Cloud features are excluded, as in the spec (21).
   nothing says so. Splitting a wall leaves its edge following the first part. Shafts and extruded roofs
   follow nothing, and an assistant cannot ask for it. A shaft
   that stops part way through a floor still cuts all of it, and shafts are not
-  shown in 3D or elevations. There are no openings by face or dormers, and
-  ceilings have no grid pattern.
+  shown in 3D or elevations. There are no openings by face or dormers.
 - Extruded roofs are drawn by their underside, and cover the walls behind what is drawn. The
   footprint can be changed afterwards, but not the shape, which has to be drawn again. Curved
   ones are flat strips, as thick measured straight up at the eaves as at the crown, so thinner

@@ -411,6 +411,22 @@ pub(crate) struct Slab {
     /// The wall that each edge of each loop follows. Empty if none do.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub walls: Vec<Vec<Option<crate::follow::EdgeWall>>>,
+    #[serde(default, skip_serializing_if = "PatternPlace::is_usual")]
+    pub pattern: PatternPlace,
+}
+
+/// Where the pattern of a face starts from its middle, and how far that is
+/// turned, in radians.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub(crate) struct PatternPlace {
+    pub start: [f64; 2],
+    pub turn: f64,
+}
+
+impl PatternPlace {
+    fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Size of a door or window, and of the hole it makes.

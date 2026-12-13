@@ -8550,7 +8550,7 @@ mod tests {
         let (mut ui, _) = room();
         ui.named(key::Named::Escape);
         ui.0.run(Command::Review(review::Page::Materials));
-        ui.centre_of("There are no materials yet.");
+        assert_eq!(ui.0.doc.materials().len(), 1, "what tiled ceilings are of");
         ui.choose("Add the usual ones");
         let count = |ui: &Ui| ui.0.doc.materials().len();
         assert_eq!(count(&ui), paramaxis_core::USUAL.len());
@@ -10394,7 +10394,7 @@ mod tests {
 
         ui.choose("Layers…");
         ui.enter("new material", "Facing brick");
-        assert!(ui.0.layers.is_some() && ui.0.doc.materials().len() == 1);
+        assert!(ui.0.layers.is_some() && ui.0.doc.materials().len() == 2);
         // A wall needs a core, so this cannot be accepted.
         ui.0.update_layers(layers::Message::Swap(2));
         ui.0.update_layers(layers::Message::Ok);
@@ -10519,6 +10519,23 @@ mod tests {
         };
         assert!(shows(&ui, true, ceiling) && !shows(&ui, false, ceiling));
         let before = ui.0.model.slabs()[&ceiling].area();
+
+        // Of tiles, it has a grid, on screen and on paper.
+        let hatched = |ui: &Ui| {
+            let plan = ui.0.plans.values().find(|p| p.shows(ceiling)).unwrap();
+            let items = plan.drawing().items;
+            let mut grids = items.iter().filter_map(|i| match i {
+                crate::drawing::Item::Hatch { lines, .. } => Some(lines.len()),
+                _ => None,
+            });
+            grids.next().unwrap_or(0)
+        };
+        assert_eq!(hatched(&ui), 0);
+        let types = ui.0.doc.types_in(Category::Ceilings).into_iter();
+        let mut tiled = types.filter(|k| ui.0.doc.name(*k).unwrap().starts_with("Tiles"));
+        let tiled = tiled.next().expect("new projects have one");
+        ui.0.change("Tiles", |t| t.change_type(ceiling, tiled));
+        assert_eq!(hatched(&ui), 2, "900 by 750, so one line each way");
 
         ui.0.tab = Tab::Architecture;
         ui.act(|s| drop(s.click("Shaft").unwrap()));
@@ -11920,10 +11937,11 @@ mod tests {
         let send = |ui: &mut Ui, m| {
             let _ = ui.0.update(Message::Review(review::Message::Materials(m)));
         };
-        let hatch = |ui: &Ui| {
-            let brick = ui.0.doc.materials()[0];
-            ui.0.doc.material(brick).unwrap().coat.hatch
-        };
+        let mut all = ui.0.doc.materials().into_iter();
+        let brick = all.find(|m| ui.0.doc.name(*m) == Ok("Facing Brick"));
+        let brick = brick.unwrap();
+        send(&mut ui, M::Choose(brick));
+        let hatch = |ui: &Ui| ui.0.doc.material(brick).unwrap().coat.hatch;
         send(&mut ui, M::Texture(Texture::Block));
         assert_eq!(hatch(&ui), Hatch::Crossed);
         assert!(lines(&ui) > diagonal);

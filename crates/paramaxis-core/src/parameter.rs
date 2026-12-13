@@ -178,6 +178,9 @@ built_ins! {
     OpeningWidth, "Width", Length, Dimensions, Instance;
     OpeningHeight, "Height", Length, Dimensions, Instance;
     HeightOffset, "Height Offset From Level", Length, Constraints, Instance;
+    PatternAcross, "Pattern Start Across", Length, Graphics, Instance;
+    PatternUp, "Pattern Start Up", Length, Graphics, Instance;
+    PatternTurn, "Pattern Angle", Angle, Graphics, Instance;
     EdgeOffset, "Offset From Edge", Length, Constraints, Instance;
     WallOffset, "Offset From Wall", Length, Constraints, Instance;
     OnInterior, "On Interior Face", YesNo, Constraints, Instance;

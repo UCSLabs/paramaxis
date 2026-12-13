@@ -59,8 +59,9 @@ use crate::{
 /// 82 sweeps and reveals on walls,
 /// 83 soffits, and slope arrows of floors and ceilings,
 /// 84 how rooms are measured,
-/// and 85 edges of floors that follow walls. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 85;
+/// 85 edges of floors that follow walls,
+/// and 86 patterns on the faces of things. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 86;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -682,6 +683,7 @@ impl Document {
                 Record::AreaScheme(name) => unique("area scheme".into(), name)?,
                 Record::Material(m) => {
                     self.check_hatch(m.coat.hatch)?;
+                    self.check_hatch(m.face)?;
                     unique("material".into(), &m.name)?;
                 }
                 Record::Pattern(pattern) => {

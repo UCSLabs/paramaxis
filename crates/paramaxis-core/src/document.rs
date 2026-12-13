@@ -1706,6 +1706,9 @@ impl Document {
             Category::Floors | Category::Roofs | Category::Ceilings | Category::Soffits => &[
                 Level,
                 HeightOffset,
+                PatternAcross,
+                PatternUp,
+                PatternTurn,
                 Perimeter,
                 Area,
                 Volume,
@@ -2089,6 +2092,9 @@ impl Document {
                 },
             })),
             B::HeightOffset => Value::Length(self.slab(target)?.offset),
+            B::PatternAcross => Value::Length(self.slab(target)?.pattern.start[0]),
+            B::PatternUp => Value::Length(self.slab(target)?.pattern.start[1]),
+            B::PatternTurn => Value::Angle(self.slab(target)?.pattern.turn),
             B::PartMaterial => Value::Text(self.part_material(target)?),
             B::WorkPlane => {
                 let plane = self.plane_under(target);
@@ -2483,6 +2489,9 @@ impl Document {
             Record::Material(m) => {
                 if matches!(m.coat.hatch, crate::Hatch::Own(id) if deleted.contains(&id)) {
                     m.coat.hatch = crate::Hatch::None;
+                }
+                if matches!(m.face, crate::Hatch::Own(id) if deleted.contains(&id)) {
+                    m.face = crate::Hatch::None;
                 }
             }
             Record::Upright(u) => {
