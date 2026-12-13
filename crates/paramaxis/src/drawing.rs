@@ -128,6 +128,14 @@ impl Pen {
         }
     }
 
+    /// The same for an edge of a region, where that says otherwise.
+    pub fn with(self, edge: &paramaxis_core::DrawnEdge) -> Self {
+        Self {
+            width: edge.width.or(self.width),
+            pattern: edge.pattern.or(self.pattern),
+        }
+    }
+
     /// For an outline with half its width under what it goes round.
     pub fn covered(self) -> Self {
         Self {

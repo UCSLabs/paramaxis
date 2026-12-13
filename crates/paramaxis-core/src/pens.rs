@@ -30,6 +30,13 @@ pub struct LineWeights {
     pub model: BTreeMap<u32, [f64; 16]>,
     /// For what is written on drawings, at every scale.
     pub annotation: [f64; 16],
+    /// For 3D views, which have no scale.
+    #[serde(default = "usual")]
+    pub perspective: [f64; 16],
+}
+
+fn usual() -> [f64; 16] {
+    PENS
 }
 
 impl Default for LineWeights {
@@ -37,6 +44,7 @@ impl Default for LineWeights {
         Self {
             model: [(100, PENS)].into(),
             annotation: PENS,
+            perspective: PENS,
         }
     }
 }
@@ -63,7 +71,8 @@ impl LineWeights {
     }
 
     pub(crate) fn problem(&self) -> Option<&'static str> {
-        let mut widths = self.model.values().chain([&self.annotation]).flatten();
+        let others = [&self.annotation, &self.perspective];
+        let mut widths = self.model.values().chain(others).flatten();
         if !widths.all(|w| (0.01..=50.0).contains(w)) {
             return Some("a line is between 0.01 and 50 mm thick");
         }
@@ -313,6 +322,14 @@ impl Document {
                 .own_line_patterns()
                 .map(|(id, p)| (id, p.dashes()))
                 .collect(),
+        }
+    }
+
+    /// The same for a 3D view on the screen, which shows no scale.
+    pub fn perspective_pens(&self) -> Pens {
+        Pens {
+            model: self.line_weights().perspective,
+            ..self.pens(100)
         }
     }
 

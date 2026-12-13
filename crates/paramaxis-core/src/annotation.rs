@@ -207,10 +207,10 @@ impl Document {
                         && d.kind.needs().iter().all(|n| model.includes(self, *n)) =>
                 {
                     let drawn = match &d.kind {
-                        crate::Draft::Region { outline } => {
+                        crate::Draft::Region(shape) => {
                             let paper = f64::from(self.view_scale(view).unwrap_or(100));
                             let style = self.region_style(i.type_id).ok()?;
-                            self.region_drawn(outline, style, paper)
+                            self.region_drawn(shape, style, i.line_style, paper)
                         }
                         kind => self.drawn(view, kind, Some(model))?,
                     };

@@ -45,9 +45,9 @@ use crate::{
 /// elevations, sections and 3D views, 64 what templates leave to each view, 65
 /// colours and filters in elevations, sections and 3D views, 66 pens and patterns of lines,
 /// 67 how the whole project draws each
-/// category, 68 styles of lines, and 69 widths
-/// of pens and line patterns of a project's own. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 69;
+/// category, 68 styles of lines, 69 widths of pens and line
+/// patterns of a project's own, and 70 pens for 3D views, holes in regions and lines for each edge. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 70;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

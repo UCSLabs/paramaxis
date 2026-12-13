@@ -2197,6 +2197,7 @@ impl App {
             M::Mode(mode) => sketch.set_mode(mode),
             M::Sides(sides) => sketch.settings.sides = sides,
             M::Type(id) => sketch.settings.type_id = id,
+            M::Look(look) => sketch.set_look(look),
             M::Submitted => self.texts.clear(),
             M::Offset(typed) => {
                 let offset = tool_options::length_of(&typed);
@@ -3245,6 +3246,7 @@ impl App {
                 self.run(Command::Draft(DraftKind::Region));
                 if let Some(Tool::Draft(tool, _)) = &mut self.tool {
                     tool.region = kind;
+                    tool.style = self.doc.style_of_line(id);
                 }
             }
             Category::DetailItems => {
@@ -3718,7 +3720,10 @@ impl App {
             M::EditFamily(id) => self.open_family(id),
             M::EditBoundary(id) => {
                 if let Ok(sketch) = Sketch::edit(&self.doc, id) {
-                    if let Some(level) = sketch.level() {
+                    if let Some(view) = self.doc.region_plan(id) {
+                        self.dock.open(Panel::Plan(view));
+                        self.sync_views();
+                    } else if let Some(level) = sketch.level() {
                         self.open_plan_for(sketch.category, level);
                     }
                     self.start_sketch(sketch);
@@ -5183,7 +5188,7 @@ impl App {
             own.push(B::new(i::DETACH, "Detach top", attach(false)));
         }
         if let (1, Some(first)) = (selected.len(), selected.first()) {
-            if self.doc.slab_level(*first).is_ok() {
+            if self.doc.slab_level(*first).is_ok() || self.doc.region_plan(*first).is_some() {
                 let edit = about(properties::Message::EditBoundary(*first));
                 own.push(B::new(i::EDIT, "Edit boundary", edit));
             }
@@ -5449,7 +5454,8 @@ impl App {
                     let both = row![curved, start.text_size(12).padding([3, 8])];
                     Some(both.spacing(14).align_y(Center).into())
                 }
-                DraftKind::Line => Some(self.line_options(draft.style, draft.dashed)),
+                DraftKind::Line => Some(self.line_options(draft.style, Some(draft.dashed))),
+                DraftKind::Region => Some(self.line_options(draft.style, None)),
                 _ => None,
             },
             Some(Tool::Text(tool)) => {
@@ -5482,7 +5488,7 @@ impl App {
                 let set = Message::Run(Command::Review(review::Page::WorkPlane));
                 let all = row![
                     row(LineShape::ALL.map(shape)).spacing(2),
-                    self.line_options(lines.style, lines.dashed),
+                    self.line_options(lines.style, Some(lines.dashed)),
                     text("Drawing on").size(12).style(text::secondary),
                     text(plane).size(12).wrapping(text::Wrapping::None),
                     crate::dialog::action("Change…", Some(set)),
@@ -6183,8 +6189,9 @@ fn global_input(event: Event, status: event::Status, _: window::Id) -> Option<Me
 }
 
 impl App {
-    /// Which style lines are drawn in, or whether they are dashed without one.
-    fn line_options(&self, style: Option<ElementId>, dashed: bool) -> Element<'_, Message> {
+    /// Which style lines are drawn in, or whether they are dashed without one if
+    /// they can be.
+    fn line_options(&self, style: Option<ElementId>, dashed: Option<bool>) -> Element<'_, Message> {
         let all = properties::line_styles(&self.doc);
         // One that has gone is no longer used.
         let style = style.filter(|s| self.doc.line_style(*s).is_ok());
@@ -6192,7 +6199,7 @@ impl App {
         let styles = pick_list(all, shown, |c| Message::LineStyle(c.id))
             .text_size(12)
             .padding([3, 8]);
-        let dashed = style.is_none().then(|| {
+        let dashed = dashed.filter(|_| style.is_none()).map(|dashed| {
             checkbox(dashed)
                 .label("Dashed")
                 .size(14)
@@ -10975,6 +10982,54 @@ mod tests {
     }
 
     #[test]
+    fn regions_are_sketched_again_with_lines_of_their_own() {
+        use paramaxis_core::RegionLine;
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Draft(DraftKind::Region));
+        ui.centre_of("Line style");
+        let wide = ui.0.doc.line_styles()[2];
+        let _ = ui.0.update(Message::LineStyle(Some(wide)));
+        let (left, right) = (a.x + 30.0, b.x - 30.0);
+        let (top, bottom) = (a.y + 30.0, b.y - 30.0);
+        for (x, y) in [(left, top), (right, top), (right, bottom), (left, bottom)] {
+            ui.click(Point::new(x, y));
+        }
+        ui.named(key::Named::Enter);
+        ui.named(key::Named::Escape);
+        let plan = ui.0.active_plan().unwrap();
+        let made = ui.0.doc.annotations(plan, &ui.0.model);
+        let [(id, _)] = made[..] else {
+            panic!("{made:?} {}", ui.0.status());
+        };
+        assert_eq!(ui.0.doc.style_of_line(id), Some(wide));
+        ui.0.run(Command::Select);
+        ui.click(Point::new((left + right) / 2.0, top));
+        assert!(ui.0.view.selected.contains(&id));
+        ui.choose("Edit boundary");
+        ui.centre_of("Select a line to choose its line style.");
+        // One edge is not drawn, and there is a hole.
+        ui.click(Point::new((left + right) / 2.0, top));
+        ui.centre_of("Selected line");
+        let look = sketch_options::Message::Look(RegionLine::Invisible);
+        let _ = ui.0.update(Message::Sketch(look));
+        ui.choose("Rectangle");
+        ui.click(Point::new(left + 20.0, top + 18.0));
+        ui.click(Point::new(right - 20.0, bottom - 18.0));
+        ui.choose("✓ Finish");
+        assert!(ui.0.tool.is_none(), "{}", ui.0.status());
+        let shape = ui.0.doc.region_shape(id).unwrap();
+        assert_eq!((shape.others.len(), shape.lines.len()), (1, 2));
+        let unseen = shape.lines.iter().flatten();
+        assert_eq!(unseen.filter(|l| **l == RegionLine::Invisible).count(), 1);
+        // Its outline but for that edge, and the hole.
+        let plan = crate::plan::Plan::new(&ui.0.doc, &ui.0.model, plan).unwrap();
+        let heavy =
+            |i: &&crate::drawing::Item| matches!(i, crate::drawing::Item::Line { width: 0.5, .. });
+        assert_eq!(plan.drawing().items.iter().filter(heavy).count(), 2);
+    }
+
+    #[test]
     fn line_patterns_and_weights_are_edited() {
         use crate::drawing::Item;
         use crate::{line_patterns::Message as P, line_weights::Message as W};
@@ -11016,6 +11071,12 @@ mod tests {
         ui.enter("New Scale", "1:50");
         ui.choose("Add a scale");
         ui.enter("Pen 4 at 50", "0.61");
+        ui.choose("Perspective");
+        ui.enter("Pen 2", "0.77");
+        // The ribbon behind has a panel of that name.
+        let back = W::Show(crate::line_weights::Tab::Model);
+        let _ =
+            ui.0.update(Message::Review(review::Message::LineWeights(back)));
         ui.enter("Pen 5 at 100", "thick");
         ui.choose("OK");
         assert!(ui.0.review.line_weights.problem().contains("no thickness"));
@@ -11024,6 +11085,8 @@ mod tests {
         assert_eq!(ui.0.review.page, None, "{}", ui.0.status());
         let weights = ui.0.doc.line_weights();
         assert_eq!((weights.at(50)[3], weights.at(100)[3]), (0.61, 0.25));
+        assert_eq!(weights.perspective[1], 0.77);
+        assert_eq!(*ui.0.view.pens, ui.0.doc.perspective_pens());
 
         // A plan draws with both, as its scale has it.
         let plan = ui.0.active_plan().unwrap();

@@ -11,8 +11,8 @@ use iced::{
 use paramaxis_core::{
     Annotation, BuildingModel, CLOUD_SLICE, Category, CategoryKind, ComponentShape, Dashes, Design,
     DetailLevel, DimensionShape, Document, Drawn, ElementId, Enclosure, Hatch, ImportedPath,
-    ImportedText, Line2, Patterns, Pens, PlacedDrawing, Point2, RoomShape, RoomSpace, Sizes,
-    ViewKind, VisualStyle, WallShape,
+    ImportedText, Line2, Patterns, Pens, PlacedDrawing, Point2, RegionLine, RoomShape, RoomSpace,
+    Sizes, ViewKind, VisualStyle, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, HoleTool, LayerShape, LineKind, LineTool, ModifyTool, OpeningTool,
@@ -703,7 +703,7 @@ impl Plan {
             Mark::Tag { at, .. } | Mark::Note { at, .. } => vec![*at],
             Mark::Drawn(_, d) => {
                 let fills = d.fills.iter().flat_map(|(points, _)| points.clone());
-                let region = d.region.iter().flat_map(|r| r.outline.clone());
+                let region = d.region.iter().flat_map(|r| r.loops.concat());
                 let lines = d.lines.iter().flat_map(|(points, _)| points.clone());
                 let lines = lines.chain(fills).chain(region);
                 lines.chain(d.label.iter().map(|(at, _)| *at)).collect()
@@ -1077,7 +1077,9 @@ impl Mark {
             Self::Drawn(_, drawn) => {
                 if let Some(region) = &drawn.region {
                     if let Some(fill) = region.color {
-                        d.fill(vec![region.outline.iter().map(paper).collect()], rgb(fill));
+                        let loops = region.loops.iter();
+                        let loops = loops.map(|l| l.iter().map(paper).collect()).collect();
+                        d.fill(loops, rgb(fill));
                     }
                     let lines = region.lines.iter();
                     let lines = lines.map(|l| [paper(&l[0]), paper(&l[1])]).collect();
@@ -1097,6 +1099,13 @@ impl Mark {
                         false => d.line(points, THIN, color),
                     }
                 }
+                let usual = d.pen;
+                for edge in &drawn.edges {
+                    d.pen = usual.with(edge);
+                    let points = edge.points.iter().map(paper).collect();
+                    d.line(points, THIN, ink_of(edge.graphics).unwrap_or(color));
+                }
+                d.pen = usual;
                 if let Some((at, text)) = &drawn.label {
                     d.text(paper(at), TEXT, text, color, Align::Centre);
                 }
@@ -1145,12 +1154,13 @@ impl Mark {
             }
             Self::Note { at, text } => within(*at, 0.0, width(text)),
             Self::Drawn(_, d) => {
+                let edges = d.edges.iter().flat_map(|e| e.points.windows(2));
                 let lines = d.lines.iter().flat_map(|(points, _)| points.windows(2));
-                let mut lines = lines.map(|w| Line2::new(w[0], w[1]));
+                let mut lines = lines.chain(edges).map(|w| Line2::new(w[0], w[1]));
                 let mut fills = d.fills.iter();
                 let on_region = d.region.as_ref().is_some_and(|r| {
                     let mut lines = r.lines.iter().map(|[a, b]| Line2::new(*a, *b));
-                    (r.color.is_some() && paramaxis_core::is_inside(&r.outline, p))
+                    (r.color.is_some() && r.contains(p))
                         || lines.any(|l| Line2::new(l.nearest(p), p).length() <= reach)
                 });
                 on_region
@@ -1200,13 +1210,18 @@ impl Mark {
             Self::Drawn(_, d) => {
                 if let Some(region) = &d.region {
                     let edge = Path::new(|path| {
-                        path.move_to(screen(region.outline[0]));
-                        let rest = region.outline[1..].iter();
-                        rest.for_each(|p| path.line_to(screen(*p)));
-                        path.close();
+                        for points in &region.loops {
+                            path.move_to(screen(points[0]));
+                            points[1..].iter().for_each(|p| path.line_to(screen(*p)));
+                            path.close();
+                        }
                     });
                     if let Some(fill) = region.color {
-                        frame.fill(&edge, tone(rgb(fill)));
+                        let fill = canvas::Fill {
+                            style: tone(rgb(fill)).into(),
+                            rule: canvas::fill::Rule::EvenOdd,
+                        };
+                        frame.fill(&edge, fill);
                     }
                     if region.spacing * f64::from(scale) / view.scale >= 2.5 {
                         let lines = Path::new(|path| {
@@ -1224,7 +1239,7 @@ impl Mark {
                         }
                         frame.stroke(&lines, stroke(ink, 0.5));
                     }
-                    if d.lines.is_empty() && color != INK {
+                    if region.is_open && color != INK {
                         frame.stroke(&edge, own.stroke(0.8));
                     }
                 }
@@ -1250,6 +1265,24 @@ impl Mark {
                         false => own.stroke(0.8),
                     };
                     frame.stroke(&path, style);
+                }
+                for edge in &d.edges {
+                    let path = Path::new(|path| {
+                        path.move_to(screen(edge.points[0]));
+                        edge.points[1..]
+                            .iter()
+                            .for_each(|p| path.line_to(screen(*p)));
+                    });
+                    let ink = Ink {
+                        // What is picked shows that first.
+                        color: match color == ACCENT {
+                            true => own.color,
+                            false => ink_of(edge.graphics).or(own.color),
+                        },
+                        pen: own.pen.with(edge),
+                        ..own
+                    };
+                    frame.stroke(&path, ink.stroke(0.8));
                 }
                 if let Some((at, text)) = &d.label {
                     write(frame, text, screen(*at), 0.0, height, color, true);
@@ -2349,7 +2382,18 @@ fn draw_sketch(frame: &mut Frame, sketch: &Sketch, view: Transform) {
         } else {
             (SNAP, 2.0)
         };
-        frame.stroke(&path_of(*line, view, size), stroke(color, width));
+        let line_dash = match sketch.look(i) {
+            RegionLine::Invisible => dashed(color).line_dash,
+            _ => LineDash::default(),
+        };
+        let line = path_of(*line, view, size);
+        frame.stroke(
+            &line,
+            Stroke {
+                line_dash,
+                ..stroke(color, width)
+            },
+        );
         if let Some(slope) = sketch.slope(i) {
             let shown = format!("◺ {:.0}°", slope.to_degrees());
             label(frame, shown, mid(a, b), color);

@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 use crate::document::wrong_kind;
 use crate::model::{Record, Shape, Style};
 use crate::{
-    Category, Document, ElementId, Error, Graphics, LinePattern, ObjectStyle, Result, Transaction,
+    Category, Document, Draft, ElementId, Error, Graphics, LinePattern, ObjectStyle, RegionLine,
+    Result, Transaction,
 };
 
 impl ObjectStyle {
@@ -69,10 +70,12 @@ impl Document {
         self.instance(id).ok()?.line_style
     }
 
-    /// How many lines have a style.
+    /// How many lines have a style, with regions that have one for their edges.
     pub fn lines_with(&self, style: ElementId) -> usize {
         let lines = self.instances();
-        lines.filter(|(_, i)| i.line_style == Some(style)).count()
+        lines
+            .filter(|(_, i)| i.line_style == Some(style) || i.shape.has_edge_in(style))
+            .count()
     }
 
     pub(crate) fn has_styled_lines(&self) -> bool {
@@ -87,7 +90,7 @@ impl Document {
         match shape.is_drawn_line() {
             true => Ok(()),
             false => Err(Error::InvalidValue(
-                "only model lines and detail lines have a line style".into(),
+                "only model lines, detail lines and regions have a line style".into(),
             )),
         }
     }
@@ -103,7 +106,20 @@ impl Shape {
     pub(crate) fn is_drawn_line(&self) -> bool {
         match self {
             Self::Line(_) => true,
-            Self::Drafting(d) => matches!(d.kind, crate::Draft::Line { .. }),
+            Self::Drafting(d) => matches!(d.kind, Draft::Line { .. } | Draft::Region(_)),
+            _ => false,
+        }
+    }
+
+    fn has_edge_in(&self, style: ElementId) -> bool {
+        match self {
+            Self::Drafting(d) => match &d.kind {
+                Draft::Region(shape) => {
+                    let mut lines = shape.lines.iter().flatten();
+                    lines.any(|l| *l == RegionLine::Style(style))
+                }
+                _ => false,
+            },
             _ => false,
         }
     }

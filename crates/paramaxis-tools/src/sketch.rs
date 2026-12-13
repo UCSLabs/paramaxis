@@ -1,10 +1,11 @@
-//! Sketch mode: drawing the boundary of a floor, ceiling, roof or shaft.
+//! Sketch mode: drawing the boundary of a floor, ceiling, roof or shaft, or
+//! changing that of a region.
 
 use std::collections::BTreeSet;
 
 use paramaxis_core::{
-    Boundary, BuiltIn, Category, Document, ElementId, Error, Line2, Point2, Result, RoofProfile,
-    TopConstraint, Value,
+    Boundary, BuiltIn, Category, Document, ElementId, Error, Line2, Point2, RegionLine,
+    RegionShape, Result, RoofProfile, TopConstraint, Value,
 };
 
 use crate::geometry::{keep, nearest_on, point, vec};
@@ -75,6 +76,8 @@ impl SketchSettings {
 struct SketchLine {
     line: Line2,
     slope: Option<f64>,
+    /// What an edge of a region is drawn in.
+    look: RegionLine,
 }
 
 #[derive(Debug)]
@@ -130,6 +133,9 @@ impl Sketch {
     /// Reopens the boundary of something already built.
     pub fn edit(doc: &Document, id: ElementId) -> Result<Self> {
         let category = doc.category(id)?;
+        if let Ok(shape) = doc.region_shape(id) {
+            return Self::edit_region(doc, id, shape);
+        }
         let Boundary {
             loops,
             slopes,
@@ -159,6 +165,7 @@ impl Sketch {
                 .map(|(((a, b), slope), bulge)| SketchLine {
                     line: Line2::arc(*a, *b, bulge),
                     slope,
+                    look: RegionLine::Usual,
                 })
                 .collect::<Vec<_>>()
         });
@@ -169,6 +176,26 @@ impl Sketch {
             profile,
             lines: lines.collect(),
             ..Self::new(category, settings)
+        })
+    }
+
+    fn edit_region(doc: &Document, id: ElementId, shape: &RegionShape) -> Result<Self> {
+        let Some(view) = doc.region_plan(id) else {
+            return invalid("only a region on a plan can be sketched");
+        };
+        let settings = SketchSettings::new(Category::FilledRegions, doc.type_of(id)?);
+        let lines = shape.edges().into_iter().flatten();
+        let lines = lines.map(|(line, look)| SketchLine {
+            line,
+            slope: None,
+            look,
+        });
+        Ok(Self {
+            mode: SketchMode::Select,
+            level: Some(doc.view_kind(view)?.level()),
+            editing: Some(id),
+            lines: lines.collect(),
+            ..Self::new(Category::FilledRegions, settings)
         })
     }
 
@@ -202,6 +229,26 @@ impl Sketch {
         self.lines[line].slope
     }
 
+    /// What an edge of a region is drawn in.
+    pub fn look(&self, line: usize) -> RegionLine {
+        self.lines[line].look
+    }
+
+    /// That of the selected line, if there is one.
+    pub fn current_look(&self) -> Option<RegionLine> {
+        self.selected.first().map(|i| self.lines[*i].look)
+    }
+
+    pub fn set_look(&mut self, look: RegionLine) {
+        if self.selected.is_empty() {
+            return;
+        }
+        self.record();
+        for i in &self.selected {
+            self.lines[*i].look = look;
+        }
+    }
+
     /// The slope that [`Self::set_slope`] would change: that of the selected
     /// line, or of new ones.
     pub fn current_slope(&self) -> Option<f64> {
@@ -226,6 +273,7 @@ impl Sketch {
         SketchLine {
             line,
             slope: slope.filter(|_| self.category == Category::Roofs),
+            look: RegionLine::Usual,
         }
     }
 
@@ -605,6 +653,31 @@ impl Sketch {
             }
         };
         let bulges = loops.iter().map(|l| l.iter().map(bend).collect());
+        if let Some(id) = self.editing
+            && self.category == Category::FilledRegions
+        {
+            let looks = loops
+                .iter()
+                .map(|l| l.iter().map(|(_, i)| self.lines[*i].look).collect());
+            let mut points = points;
+            let shape = RegionShape {
+                lines: match self.lines.iter().any(|l| l.look != RegionLine::Usual) {
+                    true => looks.collect(),
+                    false => vec![],
+                },
+                bulges: match self.lines.iter().any(|l| l.line.is_arc()) {
+                    true => bulges.collect(),
+                    false => vec![],
+                },
+                outline: points.next().unwrap_or_default(),
+                others: points.collect(),
+            };
+            doc.transact("Edit Boundary", |t| {
+                t.set_region_shape(id, shape)?;
+                t.change_type(id, type_id)
+            })?;
+            return Ok(id);
+        }
         let boundary = Boundary {
             profile: self.profile.clone(),
             bulges: match self.lines.iter().any(|l| l.line.is_arc()) {

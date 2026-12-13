@@ -110,6 +110,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 99. Line styles for model and detail lines (15.35)
 100. Thicknesses of pens by scale, and line patterns of a project's own (15.36, 15.37)
 101. Thickness and pattern of every line in elevations, sections and 3D views on screen (15.3)
+102. Regions with holes, curves and a line style for each edge, and pens for 3D views (9.7, 15.36)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -205,11 +206,10 @@ Cloud features are excluded, as in the spec (21).
 - Elevations, sections and 3D views can hide whole categories, on sheets too, but
   phase filters are for plans only. Detail level cannot be changed for one category,
   nor the patterns and transparency of faces, and there are no underlays.
-- Pens have no thicknesses of their own for perspective views, and the five usual line
-  patterns cannot be changed. A dot is a very short dash. Object
+- The five usual line patterns cannot be changed. A dot is a very short dash. Object
   styles are for whole categories, not the parts of them such as frames and glass, and have no
   materials. On screen a line is as thick however far in or out a view is zoomed, and those of
-  elevations, sections and 3D views are as at 1:100. Half of a thick one can be hidden where a
+  elevations and sections are as at 1:100. Half of a thick one can be hidden where a
   face in front of it meets it.
 - Only plans can be cropped or enlarged in callouts, and only to upright rectangles. Sections
   are as wide as their line. A crop is changed by drawing it again, and a callout's outline
@@ -220,7 +220,7 @@ Cloud features are excluded, as in the spec (21).
   which stay where they are when the model moves, and cannot be moved but only redrawn.
   Typing a new value does not move anything. Angles are between
   straight walls and grids. Spot heights read floors, then ground, and are measured from
-  zero. Regions have one loop, and their edges cannot have line styles, and there are no arcs in detail lines. Tags say
+  zero. Regions on elevations and sections cannot be sketched again, so they have one loop and one line style. There are no arcs in detail lines. Tags say
   the mark, or the type of a wall or floor. Text is a single line in one size. Keynotes
   are typed in by key, with one short list for the project rather than a file or a tree, and
   the list on a sheet has the keys used on that sheet. The north arrow is the only symbol, and turns nothing else. Detail items are parts of a family seen from above, so they have no

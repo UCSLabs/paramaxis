@@ -40,6 +40,11 @@ pub enum DraftKind {
 }
 
 impl DraftKind {
+    /// Whether it can be drawn in a line style.
+    pub fn has_style(self) -> bool {
+        matches!(self, Self::Line | Self::Region)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Angle => "Angle",
@@ -376,9 +381,7 @@ impl DraftTool {
                 }
             }
             DraftKind::Cloud if points.len() > 2 => Draft::Cloud { outline: points },
-            DraftKind::Region | DraftKind::Mask if points.len() > 2 => {
-                Draft::Region { outline: points }
-            }
+            DraftKind::Region | DraftKind::Mask if points.len() > 2 => Draft::Region(points.into()),
             DraftKind::Line | DraftKind::Region | DraftKind::Mask | DraftKind::Cloud
                 if points.len() > 1 =>
             {
@@ -646,7 +649,7 @@ impl DraftTool {
             return Ok(None);
         };
         let (name, kind, region) = (self.kind.name(), self.kind, self.region);
-        let style = self.style.filter(|_| kind == DraftKind::Line);
+        let style = self.style.filter(|_| kind.has_style());
         let style = style.filter(|s| doc.line_style(*s).is_ok());
         if let Some(side) = self.side {
             self.escape();

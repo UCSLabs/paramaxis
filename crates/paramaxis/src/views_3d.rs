@@ -89,7 +89,7 @@ impl App {
         let upright = self.doc.upright(id.map(Side::Model));
         view.style = upright.visual_style();
         view.detail = upright.detail_level();
-        let pens = self.doc.pens(100);
+        let pens = self.doc.perspective_pens();
         if *view.pens != pens {
             view.pens = pens.into();
         }

@@ -2324,6 +2324,11 @@ impl Document {
                 if gone(&i.line_style) {
                     i.line_style = None;
                 }
+                if let Shape::Drafting(d) = &mut i.shape
+                    && let crate::Draft::Region(shape) = &mut d.kind
+                {
+                    shape.forget(|id| deleted.contains(id));
+                }
                 if let Shape::Wall(wall) = &mut i.shape
                     && gone(&wall.attached)
                 {

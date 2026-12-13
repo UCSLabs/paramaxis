@@ -136,7 +136,7 @@ fn spot_heights_say_how_high_the_floor_is() {
 fn regions_are_hatched_inside_only() {
     let mut p = project();
     let outline = vec![at(0.0, 0.0), at(4000.0, 0.0), at(4000.0, 4000.0)];
-    let id = draw(&mut p, Draft::Region { outline }).unwrap();
+    let id = draw(&mut p, Draft::Region(outline.into())).unwrap();
     let drawn = shown(&p, id).unwrap();
     assert_eq!(drawn.lines.len(), 1, "its edge");
     let region = drawn.region.unwrap();
@@ -395,7 +395,7 @@ fn insulation_fills_its_width() {
 fn regions_look_as_their_type_says() {
     let mut p = project();
     let outline = vec![at(0.0, 0.0), at(4000.0, 0.0), at(4000.0, 4000.0)];
-    let id = draw(&mut p, Draft::Region { outline }).unwrap();
+    let id = draw(&mut p, Draft::Region(outline.into())).unwrap();
     let kind = p.doc.type_of(id).unwrap();
     let choice = |name: &str| Value::Choice(name.into());
     let set = |p: &mut Project, target, b: BuiltIn, value| {
@@ -453,4 +453,128 @@ fn regions_look_as_their_type_says() {
         .unwrap();
     let style = p.doc.region_style(kind).unwrap();
     assert_eq!((style.hatch, style.background), (Hatch::None, None));
+}
+
+#[test]
+fn regions_have_holes_curves_and_a_line_for_each_edge() {
+    let mut p = project();
+    let square = |a: f64, b: f64| vec![at(a, a), at(b, a), at(b, b), at(a, b)];
+    let id = draw(&mut p, Draft::Region(square(0.0, 4000.0).into())).unwrap();
+    let styles = p.doc.line_styles();
+    let find = |name: &str| *styles.iter().find(|s| p.doc.name(**s) == Ok(name)).unwrap();
+    let (wide, hidden) = (find("Wide Lines"), find("Hidden"));
+    use RegionLine::{Invisible, Style, Usual};
+    let shape = RegionShape {
+        others: vec![square(1000.0, 3000.0)],
+        bulges: vec![vec![0.5, 0.0, 0.0, 0.0], vec![0.0; 4]],
+        lines: vec![
+            vec![Usual, Style(wide), Style(wide), Usual],
+            vec![Invisible; 4],
+        ],
+        ..square(0.0, 4000.0).into()
+    };
+    let set = |p: &mut Project, shape: &RegionShape| {
+        p.doc
+            .transact("Shape", |t| t.set_region_shape(id, shape.clone()))
+    };
+    set(&mut p, &shape).unwrap();
+    let drawn = shown(&p, id).unwrap();
+    // Those next to each other are one, even round where the outline starts.
+    assert_eq!((drawn.lines.len(), drawn.edges.len()), (1, 1));
+    let (usual, _) = &drawn.lines[0];
+    assert!(usual.len() > 5, "a curve");
+    assert_eq!(
+        (usual[0], *usual.last().unwrap()),
+        (at(0.0, 4000.0), at(4000.0, 0.0))
+    );
+    let edge = &drawn.edges[0];
+    assert_eq!(
+        edge.points,
+        [at(4000.0, 0.0), at(4000.0, 4000.0), at(0.0, 4000.0)]
+    );
+    assert_eq!((edge.width, edge.pattern), (Some(0.5), Some(Dashes::SOLID)));
+    let region = drawn.region.unwrap();
+    assert!(region.is_open);
+    for (x, y, inside) in [
+        (500.0, 500.0, true),
+        (2000.0, 2000.0, false),
+        (5000.0, 500.0, false),
+    ] {
+        assert_eq!(region.contains(at(x, y)), inside, "{x} {y}");
+    }
+    let middles = region
+        .lines
+        .iter()
+        .map(|[a, b]| at((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
+    for q in middles {
+        assert!(region.contains(q), "{q:?}");
+    }
+
+    // The rest go by the region's own line style, which its hatching does not.
+    let set_style = |p: &mut Project, style| {
+        let to = Value::Element(style);
+        p.doc
+            .transact("Style", |t| t.set_parameter(id, BuiltIn::LineStyle, to))
+    };
+    set_style(&mut p, Some(hidden)).unwrap();
+    let drawn = shown(&p, id).unwrap();
+    assert_eq!((drawn.lines.len(), drawn.edges.len()), (0, 2));
+    assert_eq!((p.doc.lines_with(wide), p.doc.lines_with(hidden)), (1, 1));
+    let model = BuildingModel::new(&p.doc);
+    let look = p.doc.look(view(&p), &model).unwrap();
+    assert!(look.of(id).is_none_or(|g| g.pattern.is_none()));
+
+    // Turned over, the curve is still outside.
+    let before = p.doc.clone();
+    let axis = line(0.0, 0.0, 0.0, 1000.0);
+    let flip = Transform::mirror(axis).unwrap();
+    p.doc
+        .transact("Mirror", |t| t.transform(&[id].into(), &flip))
+        .unwrap();
+    let region = shown(&p, id).unwrap().region.unwrap();
+    let out = at(2000.0, -500.0);
+    let was = shape.edges()[0][0].0.points().iter().any(|q| q.y < -500.0);
+    assert_eq!(region.contains(at(-out.x, out.y)), was);
+    assert!(region.contains(at(-500.0, 500.0)));
+    p.doc = before;
+
+    assert_eq!(
+        Document::from_file(&p.doc.to_file())
+            .unwrap()
+            .region_shape(id),
+        Ok(&shape)
+    );
+    // A style that goes takes its edges back to the region's.
+    let mine = p
+        .doc
+        .transact("Mine", |t| t.create_line_style("Mine", None))
+        .unwrap();
+    let mut other = shape.clone();
+    other.lines[1] = vec![Style(mine); 4];
+    set(&mut p, &other).unwrap();
+    p.doc.transact("Delete", |t| t.delete(mine)).unwrap();
+    assert_eq!(p.doc.region_shape(id).unwrap().lines[1], [Usual; 4]);
+
+    let wrong = [
+        RegionShape {
+            lines: vec![vec![Usual; 3]],
+            ..shape.clone()
+        },
+        RegionShape {
+            lines: vec![vec![Style(id); 4]; 2],
+            ..shape.clone()
+        },
+        RegionShape {
+            others: vec![square(3000.0, 5000.0)],
+            bulges: vec![],
+            ..shape.clone()
+        },
+        RegionShape {
+            bulges: vec![vec![f64::NAN; 4]; 2],
+            ..shape
+        },
+    ];
+    for shape in wrong {
+        assert!(set(&mut p, &shape).is_err(), "{shape:?}");
+    }
 }

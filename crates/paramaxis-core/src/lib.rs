@@ -80,7 +80,7 @@ pub use cloud::{
 pub use concrete::{ConcreteGrade, ConcreteUse};
 pub use cut::ShaftShape;
 pub use document::{DeletionImpact, Document};
-pub use drafting::{Draft, Drawn, RegionFill, Side};
+pub use drafting::{Draft, Drawn, DrawnEdge, RegionFill, Side};
 pub use energy::{
     Beyond, EnergyModel, EnergyMonth, EnergyOpening, EnergySettings, EnergySpace, EnergySurface,
     EnergyYear, SurfaceKind, upright_sun,
@@ -109,7 +109,7 @@ pub use part::PartShape;
 pub use pens::{Dashes, LineMark, LinePattern, LineWeights, OwnLinePattern, PENS, Pens};
 pub use phase::{Moment, Phase, PhaseFilter, PhaseStatus};
 pub use plane::{ModelLine, Surface, WorkPlane};
-pub use region_type::RegionStyle;
+pub use region_type::{RegionLine, RegionShape, RegionStyle};
 pub use regions::Enclosure;
 pub use roof::RoofFace;
 pub use schedule::{

@@ -12,8 +12,8 @@ use crate::model::{Shape, Values};
 use crate::slab::check_loops;
 use crate::transaction::{Transaction, check_points};
 use crate::{
-    BuildingModel, Category, Color, Document, ElementId, Error, Facing, Line2, Loop, Point2,
-    RegionStyle, Result, Transform,
+    BuildingModel, Category, Color, Dashes, Document, ElementId, Error, Facing, Graphics, Line2,
+    Loop, Point2, RegionShape, RegionStyle, Result, Transform,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -57,9 +57,7 @@ pub enum Draft {
         dashed: bool,
     },
     /// An area filled as its type says.
-    Region {
-        outline: Loop,
-    },
+    Region(RegionShape),
     Text {
         at: Point2,
         text: String,
@@ -113,12 +111,32 @@ pub enum Draft {
 /// A region filled in, as it looks at one scale.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RegionFill {
-    pub outline: Loop,
+    /// With curves divided up. One inside another is a hole.
+    pub loops: Vec<Loop>,
     /// What is under the pattern, if it is not seen through.
     pub color: Option<Color>,
     pub lines: Vec<[Point2; 2]>,
     /// How close the lines are, in millimetres on paper.
     pub spacing: f64,
+    /// Whether some of its edges are not drawn.
+    pub is_open: bool,
+}
+
+impl RegionFill {
+    pub fn contains(&self, p: Point2) -> bool {
+        let around = self.loops.iter().filter(|l| crate::is_inside(l, p));
+        around.count() % 2 == 1
+    }
+}
+
+/// Edges of a region that have a line style.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawnEdge {
+    pub points: Vec<Point2>,
+    pub graphics: Graphics,
+    /// In millimetres on paper, if that is not as usual.
+    pub width: Option<f64>,
+    pub pattern: Option<Dashes>,
 }
 
 /// Lines and writing to show on a plan.
@@ -130,6 +148,8 @@ pub struct Drawn {
     pub region: Option<RegionFill>,
     /// Each with whether it is dashed.
     pub lines: Vec<(Vec<Point2>, bool)>,
+    /// Those that have a style of their own.
+    pub edges: Vec<DrawnEdge>,
     /// Written with its middle at a point.
     pub label: Option<(Point2, String)>,
 }
@@ -156,7 +176,7 @@ impl Draft {
             Self::Spot { .. } => Category::SpotElevations,
             Self::Keynote { .. } => Category::Tags,
             Self::Line { .. } | Self::Cloud { .. } | Self::North { .. } => Category::DetailLines,
-            Self::Region { .. } => Category::FilledRegions,
+            Self::Region(_) => Category::FilledRegions,
             Self::Item { .. } | Self::Row { .. } => Category::DetailItems,
             Self::Insulation { .. } => Category::DetailLines,
         }
@@ -173,9 +193,8 @@ impl Draft {
             Self::Row { from, to, .. } | Self::Insulation { from, to, .. } => vec![*from, *to],
             Self::Keynote { at, to, .. } => vec![*at, *to],
             Self::Length { from, to, at } => vec![*from, *to, *at],
-            Self::Line { points, .. }
-            | Self::Region { outline: points }
-            | Self::Cloud { outline: points } => points.clone(),
+            Self::Line { points, .. } | Self::Cloud { outline: points } => points.clone(),
+            Self::Region(shape) => shape.flat().concat(),
         }
     }
 
@@ -198,15 +217,14 @@ impl Draft {
                     *width = -*width;
                 }
             }
+            Self::Region(shape) => shape.transform(by),
             Self::Keynote { at, to, .. } => {
                 [at, to].into_iter().for_each(|p| *p = by.apply(*p));
             }
             Self::Length { from, to, at } => {
                 [from, to, at].into_iter().for_each(|p| *p = by.apply(*p));
             }
-            Self::Line { points, .. }
-            | Self::Region { outline: points }
-            | Self::Cloud { outline: points } => {
+            Self::Line { points, .. } | Self::Cloud { outline: points } => {
                 points.iter_mut().for_each(|p| *p = by.apply(*p));
             }
         }
@@ -242,17 +260,10 @@ impl Draft {
             Self::Line { points, dashed } => Drawn {
                 fills: vec![],
                 region: None,
+                edges: vec![],
                 lines: vec![(points.clone(), *dashed)],
                 label: None,
             },
-            Self::Region { outline } => {
-                let mut edge = outline.clone();
-                edge.push(outline[0]);
-                Drawn {
-                    lines: vec![(edge, false)],
-                    ..Drawn::default()
-                }
-            }
             Self::Insulation { from, to, width } => {
                 let line = Line2::new(*from, *to);
                 let (dx, dy) = line.direction_at(0.0);
@@ -278,6 +289,7 @@ impl Draft {
             Self::Text { at, text } => Drawn {
                 fills: vec![],
                 region: None,
+                edges: vec![],
                 lines: vec![],
                 label: Some((*at, text.clone())),
             },
@@ -298,6 +310,7 @@ impl Draft {
                 Drawn {
                     fills: vec![],
                     region: None,
+                    edges: vec![],
                     lines: vec![(frame, false), (vec![corner(side, 0.0), *to], false)],
                     label: Some((*at, key.clone())),
                 }
@@ -322,6 +335,7 @@ impl Draft {
                 Drawn {
                     fills: vec![],
                     region: None,
+                    edges: vec![],
                     lines: vec![(points, false)],
                     label: None,
                 }
@@ -343,6 +357,7 @@ impl Draft {
                 Drawn {
                     fills: vec![],
                     region: None,
+                    edges: vec![],
                     lines: vec![
                         (arrow, false),
                         (vec![place(0.0, 9.0), place(0.0, -3.0)], false),
@@ -368,6 +383,7 @@ impl Draft {
                 Drawn {
                     fills: vec![],
                     region: None,
+                    edges: vec![],
                     lines: vec![
                         (vec![*from, shift(from, beyond)], false),
                         (vec![*to, shift(to, beyond)], false),
@@ -396,9 +412,8 @@ impl Draft {
                     false => Err(Error::InvalidValue("that line has no length".into())),
                 }
             }
-            Self::Region { outline } | Self::Cloud { outline } => {
-                check_loops(std::slice::from_ref(outline))
-            }
+            Self::Region(shape) => shape.check(),
+            Self::Cloud { outline } => check_loops(std::slice::from_ref(outline)),
             Self::Keynote { key, .. } => crate::transaction::check_name(key),
             Self::North { turn, .. } if !turn.is_finite() => {
                 Err(Error::InvalidValue("that is no direction".into()))
@@ -444,7 +459,7 @@ impl Document {
         let flat = matches!(
             drafting.kind,
             Draft::Line { .. }
-                | Draft::Region { .. }
+                | Draft::Region(_)
                 | Draft::Text { .. }
                 | Draft::Length { .. }
                 | Draft::Keynote { .. }
@@ -464,6 +479,9 @@ impl Document {
         {
             return Err(wrong_kind(kind, "type of detail item"));
         }
+        if let Draft::Region(shape) = &drafting.kind {
+            self.check_region_lines(shape)?;
+        }
         drafting.kind.check()
     }
 
@@ -471,8 +489,8 @@ impl Document {
     /// `paper` is how many millimetres each one on paper stands for.
     pub fn drawn_plainly(&self, draft: &Draft, paper: f64) -> Option<Drawn> {
         match *draft {
-            Draft::Region { ref outline } => {
-                Some(self.region_drawn(outline, RegionStyle::default(), paper))
+            Draft::Region(ref shape) => {
+                Some(self.region_drawn(shape, RegionStyle::default(), None, paper))
             }
             Draft::Item {
                 kind,
@@ -603,6 +621,7 @@ impl Document {
                 Drawn {
                     fills: vec![],
                     region: None,
+                    edges: vec![],
                     lines,
                     label: Some((label, text.replace(".0°", "°"))),
                 }
@@ -621,6 +640,7 @@ impl Document {
                 Drawn {
                     fills: vec![],
                     region: None,
+                    edges: vec![],
                     lines,
                     label: Some((*at, format!("R {radius:.0}"))),
                 }
@@ -637,6 +657,7 @@ impl Document {
                 Drawn {
                     fills: vec![],
                     region: None,
+                    edges: vec![],
                     lines: vec![line(1.0, 0.0), line(0.0, 1.0)],
                     label: Some((Point2::new(at.x, at.y + paper * 4.0), text)),
                 }
@@ -698,9 +719,9 @@ impl Document {
                 id,
                 d.kind.category(),
                 match &d.kind {
-                    Draft::Region { outline } => {
+                    Draft::Region(shape) => {
                         let style = self.region_style(i.type_id).ok()?;
-                        self.region_drawn(outline, style, paper)
+                        self.region_drawn(shape, style, i.line_style, paper)
                     }
                     kind => self.drawn_plainly(kind, paper)?,
                 },

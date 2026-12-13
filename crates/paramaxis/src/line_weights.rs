@@ -12,15 +12,31 @@ use crate::properties;
 
 const TEXT_SIZE: f32 = 12.0;
 
-/// Where a thickness is: the scale it is for, or none for writing, and the pen.
-type Place = (Option<u32>, usize);
+/// What some thicknesses are for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Column {
+    Scale(u32),
+    Perspective,
+    Annotation,
+}
+
+/// Which thicknesses the dialog shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    #[default]
+    Model,
+    Perspective,
+    Annotation,
+}
+
+/// Where a thickness is: what it is for, and the pen.
+type Place = (Column, usize);
 
 /// What has been changed, but not yet kept.
 #[derive(Debug, Clone, Default)]
 pub struct Draft {
     weights: LineWeights,
-    /// Whether the widths are of writing, rather than of the model.
-    annotation: bool,
+    tab: Tab,
     typed: BTreeMap<Place, String>,
     scale: String,
     problem: Option<String>,
@@ -29,7 +45,7 @@ pub struct Draft {
 #[derive(Debug, Clone)]
 pub enum Message {
     Help,
-    Annotation(bool),
+    Show(Tab),
     Typed(Place, String),
     Scale(String),
     AddScale,
@@ -49,15 +65,16 @@ impl Draft {
 
     /// Takes in what has been typed. False if some of it is no thickness.
     fn read(&mut self) -> bool {
-        for (&(scale, pen), typed) in &self.typed {
+        for (&(column, pen), typed) in &self.typed {
             let Some(Value::Length(width)) = properties::parse(DataType::Length, typed.trim())
             else {
                 self.problem = Some(format!("{typed:?} is no thickness. Type one such as 0.35."));
                 return false;
             };
-            let pens = match scale {
-                None => Some(&mut self.weights.annotation),
-                Some(scale) => self.weights.model.get_mut(&scale),
+            let pens = match column {
+                Column::Annotation => Some(&mut self.weights.annotation),
+                Column::Perspective => Some(&mut self.weights.perspective),
+                Column::Scale(scale) => self.weights.model.get_mut(&scale),
             };
             if let Some(width_of) = pens.and_then(|p| p.get_mut(pen)) {
                 *width_of = width;
@@ -108,7 +125,7 @@ impl App {
             Message::Cancel => self.review.page = None,
             // Everything else needs what was typed to make sense.
             _ if !draft.read() => {}
-            Message::Annotation(on) => draft.annotation = on,
+            Message::Show(tab) => draft.tab = tab,
             Message::AddScale => draft.add_scale(),
             Message::RemoveScale(scale) => {
                 if draft.weights.model.len() > 1 {
@@ -132,30 +149,37 @@ impl App {
 }
 
 pub fn view<'a>(draft: &'a Draft) -> Element<'a, Message> {
-    let tab = |label, on: bool, annotation| {
+    let tab = |label, tab| {
         button(text(label).size(13))
             .padding([4, 12])
-            .style(if on { button::primary } else { button::text })
-            .on_press(Message::Annotation(annotation))
+            .style(if draft.tab == tab {
+                button::primary
+            } else {
+                button::text
+            })
+            .on_press(Message::Show(tab))
     };
-    let columns: Vec<_> = match draft.annotation {
-        true => vec![(None, &draft.weights.annotation)],
-        false => {
+    let columns: Vec<_> = match draft.tab {
+        Tab::Annotation => vec![(Column::Annotation, &draft.weights.annotation)],
+        Tab::Perspective => vec![(Column::Perspective, &draft.weights.perspective)],
+        Tab::Model => {
             let all = draft.weights.model.iter();
-            all.map(|(s, pens)| (Some(*s), pens)).collect()
+            all.map(|(s, pens)| (Column::Scale(*s), pens)).collect()
         }
     };
     let many = draft.weights.model.len() > 1;
     let mut heading = row![text("Pen").size(TEXT_SIZE).width(40)]
         .spacing(8)
         .align_y(Center);
-    for (scale, _) in &columns {
-        let label = match scale {
-            Some(scale) => format!("1 : {scale}"),
-            None => "Every scale".into(),
+    for (column, _) in &columns {
+        let (label, remove) = match column {
+            Column::Scale(scale) => (
+                format!("1 : {scale}"),
+                many.then(|| action("×", Some(Message::RemoveScale(*scale)))),
+            ),
+            Column::Annotation => ("Every scale".into(), None),
+            Column::Perspective => ("3D views".into(), None),
         };
-        let remove = scale.filter(|_| many);
-        let remove = remove.map(|s| action("×", Some(Message::RemoveScale(s))));
         let name = text(label).size(TEXT_SIZE).style(text::primary);
         let name = row![name, space().width(Fill), remove].align_y(Center);
         heading = heading.push(name.width(90));
@@ -165,15 +189,15 @@ pub fn view<'a>(draft: &'a Draft) -> Element<'a, Message> {
         let mut line = row![text(pen + 1).size(TEXT_SIZE).width(40)]
             .spacing(8)
             .align_y(Center);
-        for (scale, pens) in &columns {
-            let place = (*scale, pen);
+        for (column, pens) in &columns {
+            let place = (*column, pen);
             let shown = match draft.typed.get(&place) {
                 Some(typed) => typed.clone(),
                 None => format!("{} mm", pens[pen]),
             };
-            let id = match scale {
-                Some(scale) => format!("Pen {} at {scale}", pen + 1),
-                None => format!("Pen {}", pen + 1),
+            let id = match column {
+                Column::Scale(scale) => format!("Pen {} at {scale}", pen + 1),
+                _ => format!("Pen {}", pen + 1),
             };
             let input = text_input("", &shown)
                 .id(id)
@@ -181,7 +205,7 @@ pub fn view<'a>(draft: &'a Draft) -> Element<'a, Message> {
                 .padding([2, 6])
                 .width(90)
                 .on_input(move |typed| Message::Typed(place, typed))
-                .on_submit(Message::Annotation(draft.annotation));
+                .on_submit(Message::Show(draft.tab));
             line = line.push(input);
         }
         rows = rows.push(line);
@@ -192,7 +216,10 @@ pub fn view<'a>(draft: &'a Draft) -> Element<'a, Message> {
     };
     let says = match &draft.problem {
         Some(problem) => text(problem).style(text::danger),
-        None if draft.annotation => {
+        None if draft.tab == Tab::Perspective => {
+            text("For 3D views on the screen, which have no scale.").style(text::secondary)
+        }
+        None if draft.tab == Tab::Annotation => {
             text("For dimensions, tags, notes, grids and other marks, at every scale.")
                 .style(text::secondary)
         }
@@ -202,7 +229,7 @@ pub fn view<'a>(draft: &'a Draft) -> Element<'a, Message> {
         )
         .style(text::secondary),
     };
-    let scales = (!draft.annotation).then(|| {
+    let scales = (draft.tab == Tab::Model).then(|| {
         row![
             text_input("Scale, such as 50", &draft.scale)
                 .id("New Scale")
@@ -219,8 +246,9 @@ pub fn view<'a>(draft: &'a Draft) -> Element<'a, Message> {
     column![
         dialog::title("Line Weights", Some(Message::Cancel), Some(Message::Help)),
         row![
-            tab("Model", !draft.annotation, false),
-            tab("Annotation", draft.annotation, true),
+            tab("Model", Tab::Model),
+            tab("Perspective", Tab::Perspective),
+            tab("Annotation", Tab::Annotation),
         ]
         .spacing(4),
         says.size(TEXT_SIZE),

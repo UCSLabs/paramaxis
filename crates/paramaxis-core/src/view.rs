@@ -514,7 +514,9 @@ impl Look<'_> {
             return None;
         }
         let mut style = self.styles.get(&category).copied();
+        // That of a region is for its edges alone.
         if self.styled_lines
+            && category != Category::FilledRegions
             && let Some(own) = self.doc.style_of_line(id)
         {
             let own = self.doc.line_style(own).unwrap_or_default();

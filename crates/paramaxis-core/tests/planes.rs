@@ -418,6 +418,12 @@ fn projects_have_line_patterns_and_weights_of_their_own() {
         (Some(0.4), Some(0.4))
     );
     assert_eq!(weights.range(4, model), Some((0.25, 0.5)));
+    weights.perspective[3] = 0.9;
+    doc.transact("Weights", |t| t.set_line_weights(weights.clone()))
+        .unwrap();
+    let by_eye = doc.perspective_pens();
+    assert_eq!(by_eye.width(&left, model, false), Some(0.9));
+    assert_eq!(by_eye.width(&left, writing, false), Some(0.4));
     weights.model.insert(20, [0.0; 16]);
     assert!(
         doc.transact("T", |t| t.set_line_weights(weights.clone()))

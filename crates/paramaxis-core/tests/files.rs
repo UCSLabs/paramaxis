@@ -280,6 +280,7 @@ fn everything() -> (Project, ElementId) {
                     t.set_line_style(style, graphics)?;
                     let mut weights = t.line_weights();
                     weights.model.insert(50, [1.0 / 3.0; 16]);
+                    weights.perspective = [0.1 + 0.2; 16];
                     t.set_line_weights(weights)?;
                     t.style_lines(&[made].into(), Some(style))?;
                 }
@@ -287,6 +288,26 @@ fn everything() -> (Project, ElementId) {
             t.create_note(plan, corner(0.0, 300.0), "A note")?;
             let family = t.load_family_file(starter::DETAILS[0].file)?;
             let kind = t.types_of(family)[0];
+            let around = |a: f64, b: f64| {
+                let corners = [(a, a), (b, a), (b, b), (a, b)];
+                corners.map(|(x, y)| Point2::new(x, y)).to_vec()
+            };
+            let style = t.line_styles()[0];
+            let region = RegionShape {
+                others: vec![around(500.0, 1000.0 / 3.0 + 600.0)],
+                bulges: vec![vec![1.0 / 3.0, 0.0, 0.0, 0.0], vec![0.0; 4]],
+                lines: vec![
+                    vec![
+                        RegionLine::Invisible,
+                        RegionLine::Style(style),
+                        RegionLine::Usual,
+                        RegionLine::Usual,
+                    ],
+                    vec![RegionLine::Usual; 4],
+                ],
+                ..around(0.0, 2000.0).into()
+            };
+            t.create_draft(plan, Draft::Region(region))?;
             let item = Draft::Item {
                 kind,
                 at: corner(0.1 + 0.2, 0.0),
@@ -1230,12 +1251,19 @@ fn files_saved_by_format_68_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_69_still_open() {
+    let doc = Document::from_file(include_str!("data/format-69.paramaxis")).unwrap();
+    assert_eq!(doc.line_weights().perspective, PENS);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_69_still_open() {
-    assert_eq!(FORMAT_VERSION, 69);
-    let text = include_str!("data/format-69.paramaxis");
+fn files_saved_by_format_70_still_open() {
+    assert_eq!(FORMAT_VERSION, 70);
+    let text = include_str!("data/format-70.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -2,7 +2,7 @@
 
 use iced::widget::{button, checkbox, column, container, pick_list, row, text};
 use iced::{Center, Element, Fill, FillPortion};
-use paramaxis_core::{BuiltIn, Category, Document, ElementId};
+use paramaxis_core::{BuiltIn, Category, Document, ElementId, RegionLine};
 use paramaxis_tools::{Sketch, SketchMode};
 
 use crate::properties::{self, Choice};
@@ -25,6 +25,8 @@ pub enum Message {
     /// How far up a shaft goes.
     ToLevel(Option<ElementId>),
     Height(String),
+    /// What the selected edges of a region are drawn in.
+    Look(RegionLine),
     Submitted,
 }
 
@@ -103,6 +105,44 @@ fn slope_options<'a>(sketch: &Sketch, texts: &Texts) -> Element<'a, Message> {
     .into()
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct LookChoice(RegionLine, String);
+
+impl std::fmt::Display for LookChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+fn look_options<'a>(doc: &Document, sketch: &Sketch) -> Element<'a, Message> {
+    let Some(look) = sketch.current_look() else {
+        return text("Select a line to choose its line style.")
+            .size(TEXT_SIZE)
+            .style(text::secondary)
+            .into();
+    };
+    let styles = doc.line_styles().into_iter();
+    let styles = styles.map(|id| {
+        let name = doc.name(id).unwrap_or_default();
+        LookChoice(RegionLine::Style(id), name.into())
+    });
+    let first = [
+        LookChoice(RegionLine::Usual, "As the region".into()),
+        LookChoice(RegionLine::Invisible, "Invisible lines".into()),
+    ];
+    let all: Vec<_> = first.into_iter().chain(styles).collect();
+    let shown = all.iter().find(|c| c.0 == look).cloned();
+    column![
+        text("Selected line").size(13).style(text::primary),
+        pick_list(all, shown, |c| Message::Look(c.0))
+            .text_size(TEXT_SIZE)
+            .padding([2, 6])
+            .width(Fill),
+    ]
+    .spacing(4)
+    .into()
+}
+
 pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element<'a, Message> {
     let choice = |id| Choice {
         id: Some(id),
@@ -142,6 +182,23 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
             .spacing(4)
     });
     let name = |b: BuiltIn| text(b.name()).size(TEXT_SIZE).width(FillPortion(5));
+    let is_region = sketch.category == Category::FilledRegions;
+    let place = (!is_region).then(|| {
+        column![
+            row![
+                name(BuiltIn::Level),
+                text(level).size(TEXT_SIZE).width(FillPortion(6))
+            ]
+            .spacing(6),
+            row![
+                name(BuiltIn::HeightOffset),
+                container(offset).width(FillPortion(6))
+            ]
+            .spacing(6)
+            .align_y(Center),
+        ]
+        .spacing(4)
+    });
     let title = if sketch.editing().is_some() {
         format!("{}: editing boundary", sketch.category.name())
     } else {
@@ -154,18 +211,9 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
         })
         .text_size(13)
         .width(Fill),
-        row![
-            name(BuiltIn::Level),
-            text(level).size(TEXT_SIZE).width(FillPortion(6))
-        ]
-        .spacing(6),
-        row![
-            name(BuiltIn::HeightOffset),
-            container(offset).width(FillPortion(6))
-        ]
-        .spacing(6)
-        .align_y(Center),
     ]
+    .push(place)
+    .push(is_region.then(|| look_options(doc, sketch)))
     .push(shaft)
     .push(roof.then(|| slope_options(sketch, texts)))
     .spacing(4)
