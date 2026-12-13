@@ -139,6 +139,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 128. Soffits and slope arrows (9.1)
 129. Room areas and volumes, and area schemes (15.41)
 130. Things dragged across and up in elevations and sections (4.2)
+131. Floors, ceilings and roofs that follow picked walls, and walls that slide along themselves (9.1, 10)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -189,7 +190,10 @@ Cloud features are excluded, as in the spec (21).
 - Doors and windows come in seven built-in designs, with a fixed frame. Plain
   openings are drawn in plans only, and do not highlight in 3D. Their sizes are
   editable, and parts made in the family editor replace the built-in look.
-- Floors picked from walls do not follow them when they move. A shaft
+- Edges of floors, ceilings, roofs and soffits follow walls that they were picked from, but not other
+  things they were picked along. If a wall leaves an edge no room, the boundary stays as it was and
+  nothing says so. Splitting a wall leaves its edge following the first part. Shafts and extruded roofs
+  follow nothing, and an assistant cannot ask for it. A shaft
   that stops part way through a floor still cuts all of it, and shafts are not
   shown in 3D or elevations. There are no openings by face or dormers, and
   ceilings have no grid pattern.
@@ -297,7 +301,8 @@ Cloud features are excluded, as in the spec (21).
 - Arrays are separate copies, not a group with a count that can be changed later. Scale
   goes by a typed number, not two clicks. Pinned things have no marker in views, and can
   still be changed in Properties. Offset has no graphical mode.
-- Moving a wall along its own length leaves its joined neighbours behind.
+- Moving a wall along its own length takes the walls at its corners with it and stretches any in line,
+  but curved neighbours, and the side of a wall that its end runs into, are left behind.
 - Walls cannot be hosted on other walls.
 - Curved walls, curtain walls and walls attached to a roof cannot slant, and no wall tapers.
   A slanted wall's thickness is measured level. Where it meets walls, only corners of two and

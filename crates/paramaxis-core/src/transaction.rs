@@ -75,6 +75,7 @@ impl<'a> Transaction<'a> {
     /// Checks the result and adds it to the undo history, or rolls back.
     /// A transaction that changed nothing leaves no history.
     pub fn commit(mut self) -> Result<()> {
+        self.settle_slabs()?;
         let mut changes = vec![];
         for (id, before) in &self.before {
             let after = self.doc.records.get(id).cloned();
@@ -103,6 +104,11 @@ impl<'a> Transaction<'a> {
             self.doc.undo.push(Step { id, name, changes });
         }
         Ok(())
+    }
+
+    /// What has been written to, with how it was before.
+    pub(crate) fn touched(&self) -> impl Iterator<Item = (ElementId, Option<&Record>)> {
+        self.before.iter().map(|(id, r)| (*id, r.as_deref()))
     }
 
     // ---- Recording ----
@@ -962,6 +968,7 @@ impl<'a> Transaction<'a> {
                 slopes: boundary.slopes,
                 bulges: boundary.bulges,
                 profile: boundary.profile,
+                walls: vec![],
             }),
             Values::new(),
         ))
@@ -981,6 +988,7 @@ impl<'a> Transaction<'a> {
             s.slopes = boundary.slopes;
             s.bulges = boundary.bulges;
             s.profile = boundary.profile;
+            s.walls.clear();
         })
     }
 
@@ -1005,7 +1013,11 @@ impl<'a> Transaction<'a> {
         self.update_instance(id, |i| i.shape = Shape::Room(room))
     }
 
-    fn update_slab(&mut self, id: ElementId, edit: impl FnOnce(&mut Slab)) -> Result<()> {
+    pub(crate) fn update_slab(
+        &mut self,
+        id: ElementId,
+        edit: impl FnOnce(&mut Slab),
+    ) -> Result<()> {
         let mut slab = self.slab(id)?.clone();
         edit(&mut slab);
         self.update_instance(id, |i| i.shape = Shape::Slab(slab))

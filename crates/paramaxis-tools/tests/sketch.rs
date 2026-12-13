@@ -113,6 +113,39 @@ fn picked_walls_meet_at_their_corners() {
 }
 
 #[test]
+fn what_is_picked_from_walls_follows_them() {
+    let mut p = plan();
+    p.sketch.set_mode(SketchMode::PickWalls);
+    p.draw(&[
+        (2000.0, -80.0),
+        (5080.0, 2000.0),
+        (2000.0, 4080.0),
+        (-80.0, 2000.0),
+    ]);
+    let id = p.sketch.finish(&mut p.doc).unwrap();
+    let follows = p.doc.slab_walls(id).unwrap();
+    let walls: std::collections::BTreeSet<_> = follows[0].iter().map(|w| w.unwrap()).collect();
+    assert_eq!(walls.len(), 4);
+    let line = |doc: &Document, w| doc.wall_geometry(w).unwrap().location_line;
+    let top = |w: &&ElementId| line(&p.doc, **w).start.y + line(&p.doc, **w).end.y > 7000.0;
+    let back = *walls.iter().find(top).unwrap();
+    let up = |p: &mut Plan, by| {
+        p.doc
+            .transact("Move", |t| t.move_joined(&[back].into(), 0.0, by))
+            .unwrap();
+        p.doc.slab_shape(id).unwrap().area()
+    };
+    let grown = 5200.0 * 5200.0;
+    assert!((up(&mut p, 1000.0) - grown).abs() < 1.0);
+
+    // It still does after being sketched again.
+    p.sketch = Sketch::edit(&p.doc, id).unwrap();
+    p.sketch.finish(&mut p.doc).unwrap();
+    assert_eq!(p.doc.slab_walls(id).unwrap(), follows);
+    assert!((up(&mut p, -1000.0) - 5200.0 * 4200.0).abs() < 1.0);
+}
+
+#[test]
 fn an_open_boundary_is_explained_and_can_be_trimmed_shut() {
     let mut p = plan();
     // Two long lines crossing two others, like a hash.

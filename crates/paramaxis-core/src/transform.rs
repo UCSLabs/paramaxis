@@ -262,6 +262,14 @@ impl Transaction<'_> {
                         *bulge = -*bulge;
                     }
                 }
+                slab.refollow(|w| {
+                    let swaps = transform.is_mirrored();
+                    Some(crate::follow::EdgeWall {
+                        left: w.left ^ swaps,
+                        out: if swaps { -w.out } else { w.out },
+                        ..w
+                    })
+                });
                 if let Some(profile) = &mut slab.profile {
                     profile.across = transform.apply_line(profile.across);
                 }
@@ -332,6 +340,7 @@ impl Transaction<'_> {
             self.write(id, Some(record));
         }
         self.carry_parts(ids, transform)?;
+        self.leave_walls(ids)?;
         self.carry_groups(ids, transform);
         Ok(())
     }
@@ -435,6 +444,7 @@ impl Transaction<'_> {
             copies.insert(id, self.add(record));
         }
         self.follow_planes(&copies)?;
+        self.follow_copies(&copies)?;
         for (id, host, mut record) in hosted {
             fresh(&mut record);
             if let Record::Instance(i) = &mut record
@@ -460,7 +470,9 @@ impl Transaction<'_> {
     /// Moves elements, with the walls joined to them following.
     ///
     /// Neighbours stay on their own lines and grow or shrink to the new
-    /// corner. Where that is impossible the join is simply left behind.
+    /// corner. Those at the ends of a wall that moves along itself go with it,
+    /// or stretch if they are in line with it. Where that is impossible the
+    /// join is simply left behind.
     pub fn move_joined(&mut self, ids: &BTreeSet<ElementId>, dx: f64, dy: f64) -> Result<()> {
         let walls: Vec<(ElementId, Line2)> = self
             .instances()
@@ -470,26 +482,56 @@ impl Transaction<'_> {
             })
             .collect();
         let transform = Transform::translation(dx, dy);
+        let is_along = |line: Line2| {
+            let (x, y) = (line.end.x - line.start.x, line.end.y - line.start.y);
+            // An arc always moves across itself somewhere.
+            !line.is_arc() && (x * dy - y * dx).abs() / line.length() < 1e-6
+        };
+        let mut ids = ids.clone();
+        let sliding: Vec<_> = walls
+            .iter()
+            .filter(|(id, l)| ids.contains(id) && is_along(*l))
+            .flat_map(|(_, l)| ends(*l).map(|at| (*l, at)))
+            .collect();
+        for (mate, l) in &walls {
+            let turns = |(line, at): &(Line2, Point2)| {
+                let meets = !l.is_arc() && ends(*l).iter().any(|e| near(*e, *at));
+                meets && l.crossing(*line, *at).is_some()
+            };
+            if !self.is_pinned(*mate) && sliding.iter().any(turns) {
+                ids.insert(*mate);
+            }
+        }
+        let ids = &ids;
         self.transform(ids, &transform)?;
 
         let still: Vec<_> = walls.iter().filter(|(id, _)| !ids.contains(id)).collect();
         for (id, old) in walls.iter().filter(|(id, _)| ids.contains(id)) {
             let moved = transform.apply_line(*old);
-            let across = |line: Line2| {
-                let (x, y) = (line.end.x - line.start.x, line.end.y - line.start.y);
-                // An arc always moves across itself somewhere.
-                match line.is_arc() {
-                    true => f64::INFINITY,
-                    false => (x * dy - y * dx).abs() / line.length(),
-                }
-            };
             let mut line = moved;
             for (end, at) in ends(*old).into_iter().enumerate() {
+                if is_along(*old) {
+                    for (mate, l) in &still {
+                        let met = ends(*l).into_iter().position(|e| near(e, at));
+                        let met = met.filter(|_| !l.is_arc() && l.crossing(*old, at).is_none());
+                        if let Some(mate_end) = met {
+                            let to = transform.apply(at);
+                            let turned = l.with_end(mate_end, to);
+                            let (a, b) = (l.direction_at(0.0), turned.direction_at(0.0));
+                            if a.0 * b.0 + a.1 * b.1 <= 0.0 {
+                                let why = "there is no room for the wall in line with it";
+                                return Err(Error::InvalidValue(why.into()));
+                            }
+                            self.move_wall_end(*mate, mate_end, to)?;
+                        }
+                    }
+                    continue;
+                }
                 // Another moving wall at this corner carries it along unchanged.
                 let shared = walls.iter().any(|(other, l)| {
                     other != id && ids.contains(other) && ends(*l).iter().any(|e| near(*e, at))
                 });
-                if shared || across(*old) < 1e-6 {
+                if shared {
                     continue;
                 }
                 let mates: Vec<_> = still

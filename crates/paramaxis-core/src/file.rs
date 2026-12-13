@@ -58,8 +58,9 @@ use crate::{
 /// 81 things along the edges of roofs and floors,
 /// 82 sweeps and reveals on walls,
 /// 83 soffits, and slope arrows of floors and ceilings,
-/// and 84 how rooms are measured. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 84;
+/// 84 how rooms are measured,
+/// and 85 edges of floors that follow walls. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 85;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

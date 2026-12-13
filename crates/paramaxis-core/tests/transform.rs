@@ -279,3 +279,35 @@ fn drawings_on_elevations_move_on_them() {
     assert!(shift(&mut p, Side::Facing(Facing::North), id).is_err());
     assert!(shift(&mut p, south, wall).is_err());
 }
+
+#[test]
+fn corners_go_with_a_wall_that_slides_along_itself() {
+    let mut p = project();
+    let w = room(&mut p);
+    slide(&mut p, &[w[2]], 300.0, 0.0);
+    assert_eq!(ends(&p, w[2]), [5300.0, 4000.0, 300.0, 4000.0]);
+    assert_eq!(ends(&p, w[1]), [5300.0, 0.0, 5300.0, 4000.0]);
+    assert_eq!(ends(&p, w[0]), [300.0, 0.0, 5300.0, 0.0]);
+}
+
+#[test]
+fn walls_in_line_stretch_to_one_that_slides() {
+    let mut p = project();
+    let w = draw(
+        &mut p,
+        &[(0.0, 0.0, 2000.0, 0.0), (2000.0, 0.0, 5000.0, 0.0)],
+    );
+    slide(&mut p, &[w[1]], 400.0, 0.0);
+    assert_eq!(ends(&p, w[0]), [0.0, 0.0, 2400.0, 0.0]);
+    assert_eq!(ends(&p, w[1]), [2400.0, 0.0, 5400.0, 0.0]);
+    let over = p
+        .doc
+        .transact("Move", |t| t.move_joined(&set(&[w[1]]), -3000.0, 0.0));
+    assert!(over.is_err());
+    // One that is held stays, and is left behind.
+    p.doc
+        .transact("Pin", |t| t.set_pinned(&set(&[w[0]]), true))
+        .unwrap();
+    slide(&mut p, &[w[1]], 100.0, 0.0);
+    assert_eq!(ends(&p, w[0]), [0.0, 0.0, 2400.0, 0.0]);
+}

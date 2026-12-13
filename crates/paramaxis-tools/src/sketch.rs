@@ -96,6 +96,8 @@ struct SketchLine {
     slope: Option<f64>,
     /// What an edge of a region is drawn in.
     look: EdgeLine,
+    /// The wall it was picked from, which it is to follow.
+    wall: Option<ElementId>,
 }
 
 #[derive(Debug)]
@@ -196,16 +198,21 @@ impl Sketch {
         } else {
             settings.offset = doc.slab_offset(id)?;
         }
+        // Shafts follow nothing.
+        let follows = doc.slab_walls(id).unwrap_or_default();
         let lines = loops.iter().enumerate().flat_map(|(i, l)| {
             let next = l.iter().cycle().skip(1);
             let slopes = slopes.get(i).cloned().unwrap_or(vec![None; l.len()]);
             let bulges = bulges.get(i).cloned().unwrap_or(vec![0.0; l.len()]);
+            let walls = follows.get(i).cloned().unwrap_or(vec![None; l.len()]);
             let lines = l.iter().zip(next).zip(slopes).zip(bulges);
             lines
-                .map(|(((a, b), slope), bulge)| SketchLine {
+                .zip(walls)
+                .map(|((((a, b), slope), bulge), wall)| SketchLine {
                     line: Line2::arc(*a, *b, bulge),
                     slope,
                     look: EdgeLine::Usual,
+                    wall,
                 })
                 .collect::<Vec<_>>()
         });
@@ -228,6 +235,7 @@ impl Sketch {
             line,
             slope: None,
             look,
+            wall: None,
         });
         Ok(Self {
             mode: SketchMode::Select,
@@ -433,6 +441,7 @@ impl Sketch {
             line,
             slope: slope.filter(|_| self.category == Category::Roofs && self.arrow.is_none()),
             look: EdgeLine::Usual,
+            wall: None,
         }
     }
 
@@ -648,7 +657,7 @@ impl Sketch {
             }
             SketchMode::PickWalls => {
                 self.preview
-                    .extend(face_under(walls, pointer, self.settings.overhang));
+                    .extend(face_under(walls, pointer, self.settings.overhang).map(|(l, _)| l));
             }
             SketchMode::Trim => {
                 if let Some(lines) = self.trimmed(pointer) {
@@ -727,9 +736,9 @@ impl Sketch {
             }
             SketchMode::Draw(_) | SketchMode::Arrow => self.place(),
             SketchMode::PickWalls => {
-                if let Some(line) = face_under(walls, pointer, self.settings.overhang) {
+                if let Some((line, wall)) = face_under(walls, pointer, self.settings.overhang) {
                     self.record();
-                    self.add_picked(line);
+                    self.add_picked(line, Some(wall));
                 }
             }
             SketchMode::PickLines => {
@@ -739,7 +748,7 @@ impl Sketch {
                     self.record();
                 }
                 match found[..] {
-                    [line] if !self.is_of_lines() => self.add_picked(line),
+                    [line] if !self.is_of_lines() => self.add_picked(line, None),
                     // Those of a run meet each other already.
                     _ => {
                         let found = found.into_iter().map(|l| self.sloped(l));
@@ -978,7 +987,7 @@ impl Sketch {
     // ---- Picking and trimming ----
 
     /// Adds a wall's face, running it and its neighbours together at corners.
-    fn add_picked(&mut self, mut new: Line2) {
+    fn add_picked(&mut self, mut new: Line2, wall: Option<ElementId>) {
         for SketchLine { line, .. } in &mut self.lines {
             let ends = [(line.start, true), (line.end, false)];
             let pairs = ends
@@ -1002,7 +1011,10 @@ impl Sketch {
             *line = line.with_end(usize::from(!p_start), corner);
             new = new.with_end(usize::from(!q_start), corner);
         }
-        self.lines.push(self.sloped(new));
+        self.lines.push(SketchLine {
+            wall,
+            ..self.sloped(new)
+        });
     }
 
     fn line_under(&self, pointer: Pointer) -> Option<usize> {
@@ -1062,6 +1074,7 @@ impl Sketch {
             self.lines.push(SketchLine {
                 line,
                 slope: None,
+                wall: None,
                 ..like
             });
         }
@@ -1168,9 +1181,12 @@ impl Sketch {
             })?;
             return Ok(id);
         }
+        let picked = self.lines.iter().filter_map(|l| Some((l.line, l.wall?)));
+        let picked: Vec<_> = picked.collect();
         if let Some(id) = self.editing {
             doc.transact("Edit Boundary", |t| {
                 t.set_slab_boundary(id, boundary)?;
+                t.follow_walls(id, &picked)?;
                 t.change_type(id, type_id)?;
                 t.set_slab_offset(id, offset)
             })?;
@@ -1182,7 +1198,11 @@ impl Sketch {
             Category::Soffits => "Soffit",
             _ => "Floor",
         };
-        doc.transact(name, |t| t.create_slab(type_id, level, offset, boundary))
+        doc.transact(name, |t| {
+            let id = t.create_slab(type_id, level, offset, boundary)?;
+            t.follow_walls(id, &picked)?;
+            Ok(id)
+        })
     }
 }
 
@@ -1319,7 +1339,7 @@ fn assemble(lines: &[Line2]) -> (Vec<Vec<(Point2, usize)>>, BTreeSet<usize>) {
 
 /// The face of the wall under the pointer, on the side it points to, moved
 /// `out` from the wall.
-fn face_under(walls: &[PlanWall], pointer: Pointer, out: f64) -> Option<Line2> {
+fn face_under(walls: &[PlanWall], pointer: Pointer, out: f64) -> Option<(Line2, ElementId)> {
     let id = pick_wall(walls, pointer.at, pointer.reach)?;
     let wall = walls.iter().find(|w| w.id == id)?;
     let gap = |l: &Line2| nearest_on(*l, vec(pointer.at)).distance(vec(pointer.at));
@@ -1328,7 +1348,7 @@ fn face_under(walls: &[PlanWall], pointer: Pointer, out: f64) -> Option<Line2> {
     let [near, far] = faces;
     // On the side away from its other face.
     let side = -near.left_of(far.start).signum();
-    Some(near.offset_left(side * out))
+    Some((near.offset_left(side * out), id))
 }
 
 fn invalid<T>(why: impl Into<String>) -> Result<T> {

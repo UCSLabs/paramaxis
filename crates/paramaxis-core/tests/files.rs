@@ -527,6 +527,13 @@ fn everything() -> (Project, ElementId) {
                 boundary.profile = Some(arrow.into());
                 t.create_slab(of(t, category, 0), l1, 2000.0, boundary)?;
             }
+            let beside = t.wall_geometry(wall)?.location_line;
+            let near = beside.offset_left(1000.0 / 3.0);
+            let far = beside.offset_left(3000.0);
+            let strip = vec![near.start, near.end, far.end, far.start];
+            let strip = t.create_slab(of(t, Category::Floors, 0), l1, 5000.0, vec![strip])?;
+            t.follow_walls(strip, &[(near, wall)])?;
+            assert_eq!(t.slab_walls(strip)?[0][0], Some(wall));
             let framing = of(t, Category::StructuralFraming, 0);
             let bay = [(0.0, 0.0), (4000.0, 0.0), (4000.0, 3000.0), (0.0, 3000.0)];
             for i in 0..4 {
@@ -1458,12 +1465,19 @@ fn files_saved_by_format_83_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_84_still_open() {
+    let doc = Document::from_file(include_str!("data/format-84.paramaxis")).unwrap();
+    assert!(doc.room_sums().areas_only);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_84_still_open() {
-    assert_eq!(FORMAT_VERSION, 84);
-    let text = include_str!("data/format-84.paramaxis");
+fn files_saved_by_format_85_still_open() {
+    assert_eq!(FORMAT_VERSION, 85);
+    let text = include_str!("data/format-85.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

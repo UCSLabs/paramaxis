@@ -1,0 +1,323 @@
+//! Edges of floors, ceilings and roofs that follow the walls they were picked
+//! from.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{Record, Shape, Slab};
+use crate::transaction::Transaction;
+use crate::{Boundary, Document, ElementId, Line2, Point2, Result, WallGeometry};
+
+/// Closer than this is in the same place.
+const SAME: f64 = 0.01;
+/// How far apart the ends of a picked line and of an edge may be.
+const JOINED: f64 = 1.0;
+
+/// Where an edge is beside a wall.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) struct EdgeWall {
+    pub wall: ElementId,
+    /// Whether it goes by the face to the left of the wall's line.
+    pub left: bool,
+    /// How far it is to the left of that face.
+    pub out: f64,
+}
+
+/// Both faces of a wall, the one to the left of its line first, each running
+/// the way that the line does.
+fn faces(wall: &WallGeometry) -> [Line2; 2] {
+    let line = wall.location_line;
+    let along = |face: Line2| {
+        let (dx, dy) = (line.end.x - line.start.x, line.end.y - line.start.y);
+        let (x, y) = (face.end.x - face.start.x, face.end.y - face.start.y);
+        match dx * x + dy * y < 0.0 {
+            true => face.reversed(),
+            false => face,
+        }
+    };
+    let [a, b] = [wall.exterior_face, wall.interior_face].map(along);
+    let how_left = |face: Line2| line.left_of(face.at(face.length() / 2.0));
+    match how_left(a) > how_left(b) {
+        true => [a, b],
+        false => [b, a],
+    }
+}
+
+fn gap(a: Point2, b: Point2) -> f64 {
+    (a.x - b.x).hypot(a.y - b.y)
+}
+
+/// Whether one goes the same way as another between its ends.
+fn same_way(a: Line2, b: Line2) -> bool {
+    let chord = |l: Line2| (l.end.x - l.start.x, l.end.y - l.start.y);
+    let ((ax, ay), (bx, by)) = (chord(a), chord(b));
+    ax * bx + ay * by > 0.0
+}
+
+/// Whether all of a line is on another, continued past its ends.
+fn lies_on(line: Line2, on: Line2) -> bool {
+    let places = [line.start, line.at(line.length() / 2.0), line.end];
+    places.iter().all(|p| on.left_of(*p).abs() <= SAME)
+}
+
+impl EdgeWall {
+    /// For a line that runs beside a wall, if it does.
+    fn beside(id: ElementId, wall: &WallGeometry, line: Line2) -> Option<Self> {
+        let all = faces(wall).into_iter().zip([true, false]);
+        let all = all.map(|(face, left)| Self {
+            wall: id,
+            left,
+            out: face.left_of(line.start),
+        });
+        let nearest = all.min_by(|a, b| a.out.abs().total_cmp(&b.out.abs()))?;
+        lies_on(line, nearest.line(wall)).then_some(nearest)
+    }
+
+    /// The line that it keeps to, though not where that ends.
+    fn line(self, wall: &WallGeometry) -> Line2 {
+        faces(wall)[usize::from(!self.left)].offset_left(self.out)
+    }
+}
+
+/// One loop of a boundary, with all that is known of each of its edges.
+#[derive(Default)]
+struct Refit {
+    points: Vec<Point2>,
+    slopes: Vec<Option<f64>>,
+    bulges: Vec<f64>,
+    walls: Vec<Option<EdgeWall>>,
+}
+
+impl Refit {
+    fn edges(&self) -> Vec<Line2> {
+        let next = self.points.iter().cycle().skip(1);
+        let edges = self.points.iter().zip(next).zip(&self.bulges);
+        edges
+            .map(|((a, b), bulge)| Line2::arc(*a, *b, *bulge))
+            .collect()
+    }
+
+    /// Puts edges on other lines, with the rest growing or shrinking to meet
+    /// them. `None` if that leaves nothing sensible.
+    fn onto(self, lines: &[Option<Line2>]) -> Option<Self> {
+        let old = self.edges();
+        let count = old.len();
+        let new = old.iter().zip(lines).map(|(old, new)| match new {
+            Some(new) if !same_way(*old, *new) => new.reversed(),
+            Some(new) => *new,
+            None => *old,
+        });
+        let new: Vec<_> = new.collect();
+        let corner = |i: usize| {
+            let (at, before) = (self.points[i], (i + count - 1) % count);
+            if lines[i].is_none() && lines[before].is_none() {
+                return Some([at, at]);
+            }
+            let (a, b) = (new[before], new[i]);
+            if let Some(meet) = a.crossing(b, at) {
+                return Some([meet, meet]);
+            }
+            if a.is_arc() || b.is_arc() {
+                return None;
+            }
+            // In line with each other before, and now perhaps side by side.
+            Some([a, b].map(|l| l.at(l.distance_along(at))))
+        };
+        let corners = (0..count).map(corner).collect::<Option<Vec<_>>>()?;
+        let mut refit = Self::default();
+        let mut add = |at, slope, bulge, wall| {
+            refit.points.push(at);
+            refit.slopes.push(slope);
+            refit.bulges.push(bulge);
+            refit.walls.push(wall);
+        };
+        for i in 0..count {
+            let [from, start] = corners[i];
+            let end = corners[(i + 1) % count][0];
+            let line = new[i].with_end(0, start).with_end(1, end);
+            if gap(start, end) < JOINED || !same_way(old[i], line) {
+                return None;
+            }
+            if gap(from, start) > SAME {
+                add(from, None, 0.0, None);
+            }
+            add(start, self.slopes[i], line.bulge, self.walls[i]);
+        }
+        Some(refit)
+    }
+}
+
+impl Slab {
+    fn refits(&self) -> Vec<Refit> {
+        let loops = self.loops.iter().enumerate().map(|(i, points)| Refit {
+            slopes: (self.slopes.get(i).cloned()).unwrap_or(vec![None; points.len()]),
+            bulges: (self.bulges.get(i).cloned()).unwrap_or(vec![0.0; points.len()]),
+            walls: (self.walls.get(i).cloned()).unwrap_or(vec![None; points.len()]),
+            points: points.clone(),
+        });
+        loops.collect()
+    }
+
+    /// Changes or forgets which walls its edges follow.
+    pub fn refollow(&mut self, to: impl Fn(EdgeWall) -> Option<EdgeWall>) {
+        for wall in self.walls.iter_mut().flatten() {
+            *wall = wall.and_then(&to);
+        }
+        if self.walls.iter().flatten().all(Option::is_none) {
+            self.walls.clear();
+        }
+    }
+}
+
+impl Document {
+    /// The wall that each edge of each loop of a floor, ceiling or roof
+    /// follows. Empty if none do.
+    pub fn slab_walls(&self, slab: ElementId) -> Result<Vec<Vec<Option<ElementId>>>> {
+        let walls = self.slab(slab)?.walls.iter();
+        Ok(walls
+            .map(|l| l.iter().map(|w| w.map(|w| w.wall)).collect())
+            .collect())
+    }
+}
+
+impl Transaction<'_> {
+    /// Has edges follow the walls that they run beside, at the distance that
+    /// they are now: each is given as it was picked, with its wall. Those that
+    /// are not beside their wall, or are no longer edges, are left as they are.
+    pub fn follow_walls(&mut self, slab: ElementId, picked: &[(Line2, ElementId)]) -> Result<()> {
+        let mut follows = vec![];
+        for refit in self.slab(slab)?.refits() {
+            let follow = |edge: Line2| {
+                let is_it = |line: Line2| {
+                    gap(line.start, edge.start) <= JOINED && gap(line.end, edge.end) <= JOINED
+                };
+                let mut picked = picked.iter();
+                let found = picked.find(|(l, _)| is_it(*l) || is_it(l.reversed()));
+                let wall = found?.1;
+                EdgeWall::beside(wall, &self.wall_geometry(wall).ok()?, edge)
+            };
+            follows.push(refit.edges().into_iter().map(follow).collect());
+        }
+        self.update_slab(slab, |s| {
+            s.walls = follows;
+            s.refollow(Some);
+        })
+    }
+
+    /// Takes floors and the like along with the walls that their edges follow,
+    /// if any of those have changed.
+    pub(crate) fn settle_slabs(&mut self) -> Result<()> {
+        let has_moved = self.touched().any(|(id, before)| {
+            let is_one = |record: &Record| match record {
+                Record::Instance(i) => matches!(i.shape, Shape::Wall(_)),
+                Record::Type(_) => true,
+                _ => false,
+            };
+            before.is_some_and(is_one) || self.record(id).is_ok_and(is_one)
+        });
+        if !has_moved {
+            return Ok(());
+        }
+        let slabs = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Slab(slab) if !slab.walls.is_empty() && !i.pinned => Some((id, slab.clone())),
+            _ => None,
+        });
+        for (id, slab) in slabs.collect::<Vec<_>>() {
+            self.settle(id, slab)?;
+        }
+        Ok(())
+    }
+
+    fn settle(&mut self, id: ElementId, slab: Slab) -> Result<()> {
+        let mut slab = slab;
+        let gone = |w: &EdgeWall| self.wall(w.wall).is_err();
+        if slab.walls.iter().flatten().flatten().any(gone) {
+            slab.refollow(|w| Some(w).filter(|w| !gone(w)));
+            let walls = slab.walls.clone();
+            self.update_slab(id, |s| s.walls = walls)?;
+        }
+        let mut refits = vec![];
+        let mut has_changed = false;
+        for refit in slab.refits() {
+            let moved = |(edge, wall): (Line2, &Option<EdgeWall>)| {
+                let wall = (*wall)?;
+                let line = wall.line(&self.wall_geometry(wall.wall).ok()?);
+                (!lies_on(edge, line)).then_some(line)
+            };
+            let lines: Vec<_> = refit
+                .edges()
+                .into_iter()
+                .zip(&refit.walls)
+                .map(moved)
+                .collect();
+            if lines.iter().all(Option::is_none) {
+                refits.push(refit);
+                continue;
+            }
+            has_changed = true;
+            // It stays as it was if the walls have left it no room.
+            let Some(refit) = refit.onto(&lines) else {
+                return Ok(());
+            };
+            refits.push(refit);
+        }
+        if !has_changed {
+            return Ok(());
+        }
+        let boundary = Boundary {
+            loops: refits.iter().map(|r| r.points.clone()).collect(),
+            slopes: match slab.slopes.is_empty() {
+                true => vec![],
+                false => refits.iter().map(|r| r.slopes.clone()).collect(),
+            },
+            bulges: match slab.bulges.is_empty() {
+                true => vec![],
+                false => refits.iter().map(|r| r.bulges.clone()).collect(),
+            },
+            profile: slab.profile,
+        };
+        if boundary.check(self.category(id)?).is_err() {
+            return Ok(());
+        }
+        let count = |loops: &[crate::Loop]| loops.iter().map(Vec::len).sum::<usize>();
+        if count(&boundary.loops) != count(&slab.loops) {
+            // What runs along its edges knows them by number.
+            self.set_slab_boundary(id, boundary.clone())?;
+        }
+        self.update_slab(id, |s| {
+            s.loops = boundary.loops;
+            s.slopes = boundary.slopes;
+            s.bulges = boundary.bulges;
+            s.walls = refits.into_iter().map(|r| r.walls).collect();
+        })
+    }
+
+    /// Has slabs that moved without a wall no longer follow it.
+    pub(crate) fn leave_walls(&mut self, moved: &BTreeSet<ElementId>) -> Result<()> {
+        for id in moved {
+            let is_left = |w: &EdgeWall| !moved.contains(&w.wall);
+            let slab = self.slab(*id).ok();
+            if slab.is_some_and(|s| s.walls.iter().flatten().flatten().any(is_left)) {
+                self.update_slab(*id, |s| s.refollow(|w| Some(w).filter(|w| !is_left(w))))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Has copies of slabs follow copies of the walls, or else nothing.
+    pub(crate) fn follow_copies(&mut self, copies: &BTreeMap<ElementId, ElementId>) -> Result<()> {
+        for copy in copies.values() {
+            if self.slab(*copy).is_ok_and(|s| !s.walls.is_empty()) {
+                self.update_slab(*copy, |s| {
+                    s.refollow(|w| {
+                        copies
+                            .get(&w.wall)
+                            .map(|wall| EdgeWall { wall: *wall, ..w })
+                    });
+                })?;
+            }
+        }
+        Ok(())
+    }
+}

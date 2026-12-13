@@ -408,6 +408,9 @@ pub(crate) struct Slab {
     /// For a roof shaped from the side.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<crate::RoofProfile>,
+    /// The wall that each edge of each loop follows. Empty if none do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub walls: Vec<Vec<Option<crate::follow::EdgeWall>>>,
 }
 
 /// Size of a door or window, and of the hole it makes.
