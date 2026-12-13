@@ -155,6 +155,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 144. Choosing which of two crossing walls runs through (9.14)
 145. Patterns saved to PAT files, one or all of them (15.39)
 146. Names of grids dragged to the side, with an elbow (2.3)
+147. No faint lines in PDFs where the fills of walls meet
 
 Cloud features are excluded, as in the spec (21).
 

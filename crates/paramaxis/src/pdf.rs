@@ -125,6 +125,10 @@ pub fn write(title: &str, pages: &[((f64, f64), Drawing)]) -> Vec<u8> {
     pdf.finish()
 }
 
+/// How wide the edge of what is filled is, in its own colour. Without one, the
+/// paper shows as a faint line between two that only touch.
+const SEAM: f64 = 0.13;
+
 fn follow(content: &mut Content, path: &[Point2]) {
     for (i, at) in path.iter().enumerate() {
         let (x, y) = (points(at.x), points(at.y));
@@ -190,11 +194,14 @@ fn draw(drawing: &Drawing) -> Vec<u8> {
                 color: Color { r, g, b, .. },
             } => {
                 content.set_fill_rgb(*r, *g, *b);
+                content.set_stroke_rgb(*r, *g, *b);
+                content.set_line_width(points(SEAM));
+                content.set_dash_pattern([], 0.0);
                 for path in loops {
                     follow(&mut content, path);
                     content.close_path();
                 }
-                content.fill_even_odd();
+                content.fill_even_odd_and_stroke();
             }
             Item::Text {
                 at,
@@ -248,6 +255,21 @@ mod tests {
         assert!(text.contains("72 0 l"), "an inch is 72 points");
         // Written as numbers, because of the superscript: "m²".
         assert!(text.contains("6DB2"), "{text}");
+    }
+
+    #[test]
+    fn fills_that_touch_leave_no_seam() {
+        let mut drawing = Drawing::default();
+        let square = |x: f64| {
+            let corners = [(x, 0.0), (x + 9.0, 0.0), (x + 9.0, 9.0), (x, 9.0)];
+            vec![corners.map(|(x, y)| p(x, y)).to_vec()]
+        };
+        drawing.fill(square(0.0), Color::BLACK);
+        drawing.fill(square(9.0), Color::BLACK);
+        let page = String::from_utf8(draw(&drawing)).unwrap();
+        // Filled and edged, both by the same rule for holes.
+        assert_eq!(page.lines().filter(|l| *l == "B*").count(), 2, "{page}");
+        assert!(!page.lines().any(|l| l == "f*"), "{page}");
     }
 
     #[test]
