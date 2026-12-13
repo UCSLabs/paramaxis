@@ -35,9 +35,9 @@ use crate::{
 /// drawings and hidden layers of them, 37 cropped views and callouts,
 /// 38 title blocks of one's own, 39 blends, turned parts, strips and voids, 40
 /// detail items and insulation, 41 the settings of an energy model, 42 point clouds, 43
-/// reference planes, 44 parts, and 45 detail levels, visual styles and elements hidden on upright
-/// views. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 45;
+/// reference planes, 44 parts, 45 detail levels, visual styles and elements hidden on upright
+/// views, and 46 ways to sort the browser. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 46;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -548,6 +548,7 @@ impl Document {
                     if let Some(problem) = project.energy.and_then(|e| e.problem()) {
                         return bad(problem);
                     }
+                    crate::browse::check_arrangements(&project.browsing)?;
                 }
                 Record::Phase(phase) => {
                     phase.check()?;

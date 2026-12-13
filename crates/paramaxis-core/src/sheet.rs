@@ -140,6 +140,9 @@ pub struct ProjectInfo {
     /// What the energy model and heat loads go by, once they are changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub energy: Option<crate::EnergySettings>,
+    /// Ways to sort what the browser lists.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub browsing: Vec<crate::browse::Arrangement>,
 }
 
 /// The pairs in a list such as `P1 = First issue; P2 = Doors moved`.
@@ -210,7 +213,7 @@ impl Document {
     pub fn project(&self) -> ProjectInfo {
         let mut records = self.others();
         let found = records.find_map(|(_, r)| match r {
-            Record::Project(project) => Some(project.clone()),
+            Record::Project(project) => Some((**project).clone()),
             _ => None,
         });
         found.unwrap_or_default()
@@ -259,13 +262,14 @@ impl Transaction<'_> {
         if let Some(problem) = project.energy.and_then(|e| e.problem()) {
             return Err(Error::InvalidValue(problem.into()));
         }
+        crate::browse::check_arrangements(&project.browsing)?;
         let id = {
             let mut records = self.others();
             records.find_map(|(id, r)| matches!(r, Record::Project(_)).then_some(id))
         };
         match id {
-            Some(id) => self.write(id, Some(Record::Project(project))),
-            None => drop(self.add(Record::Project(project))),
+            Some(id) => self.write(id, Some(Record::Project(Box::new(project)))),
+            None => drop(self.add(Record::Project(Box::new(project)))),
         }
         Ok(())
     }

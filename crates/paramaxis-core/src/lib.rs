@@ -7,6 +7,7 @@
 
 mod analysis;
 mod annotation;
+pub mod browse;
 mod category;
 mod check;
 mod cloud;

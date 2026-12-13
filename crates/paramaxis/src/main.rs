@@ -4,6 +4,7 @@ mod app;
 mod assistant;
 mod bench;
 mod browser;
+mod browsing;
 mod dock;
 mod drawing;
 mod elevation;

@@ -39,6 +39,8 @@ pub enum Page {
     Backups,
     /// A property line from its sides.
     Bearings,
+    /// How the browser is sorted.
+    Browsing,
 }
 
 /// What the dialogs remember, whether or not one is open.
@@ -70,10 +72,12 @@ pub struct Review {
     pub bearings: String,
     /// The imported drawing whose layers are being chosen.
     pub drawing: Option<ElementId>,
+    pub browsing: crate::browsing::Draft,
 }
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Browsing(crate::browsing::Message),
     Compare(usize, Category, bool),
     Look,
     Show(Vec<ElementId>),
@@ -1009,6 +1013,7 @@ impl Review {
             backups: vec![],
             bearings: String::new(),
             drawing: None,
+            browsing: Default::default(),
         }
     }
 
@@ -1030,6 +1035,7 @@ impl Review {
             Page::Worksets => self.worksets(doc, selected),
             Page::Bearings => self.bearings(),
             Page::Backups => self.backups(),
+            Page::Browsing => crate::browsing::view(doc, &self.browsing).map(Message::Browsing),
         };
         let card = container(contents)
             .width(820)

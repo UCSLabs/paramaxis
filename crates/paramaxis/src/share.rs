@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use iced::Task;
+use paramaxis_core::browse::Shelf;
 use paramaxis_core::{
     BuiltIn, Document, ElementId, Load, Merge, Point2, Value, boundary_from_bearings,
     outline_round, read_bearings, read_survey,
@@ -220,6 +221,7 @@ impl App {
                 let drifts = t.drifts();
                 drifts.iter().try_for_each(|d| t.accept_drift(d.monitor))
             }),
+            Message::Browsing(message) => self.update_browsing(message),
             Message::Choose(view) => self.review.shown = view,
             Message::ShowCategory(category, on) => {
                 let view = self.review.shown;
@@ -446,6 +448,9 @@ impl App {
             }
             Page::Frame => self.review.frame.analysis = None,
             Page::Links | Page::Shown | Page::DrawingLayers => {}
+            Page::Browsing => {
+                self.review.browsing = crate::browsing::Draft::new(&self.doc, Shelf::Views);
+            }
             // What was found may not be there any more.
             Page::Clashes => self.review.clashes = None,
             Page::Panels | Page::Worksets | Page::Bearings | Page::Backups => {}

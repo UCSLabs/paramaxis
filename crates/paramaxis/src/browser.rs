@@ -7,9 +7,11 @@ use iced::widget::{
     button, column, container, mouse_area, pick_list, row, scrollable, space, text, text_input,
 };
 use iced::{Center, Element, Fill, Theme, padding};
+use paramaxis_core::browse::{Branch, Shelf};
 use paramaxis_core::{Category, CategoryKind, Document, ElementId, Placed, ViewKind};
 use paramaxis_tools::Facing;
 
+use crate::browsing::{folder, opens};
 use crate::dock::{Dock, Panel};
 use crate::elevation::Source;
 use crate::icons;
@@ -45,6 +47,8 @@ pub enum Message {
     NewSheet,
     /// Folds or unfolds the group under a heading.
     Fold(&'static str),
+    /// The same for a folder, by all the names down to it.
+    FoldFolder(String),
     FoldCategory(Category),
     FoldFamily(ElementId),
     /// Folds everything away, or the other way.
@@ -69,12 +73,15 @@ pub struct State {
     /// Unlike groups, these start folded away.
     categories: BTreeSet<Category>,
     families: BTreeSet<ElementId>,
+    /// Folders that are folded away.
+    folders: BTreeSet<String>,
     pub search: String,
     /// What is getting another name, as far as it is typed.
     pub renaming: Option<(ElementId, String)>,
 }
 
-const GROUPS: [&str; 9] = [
+const GROUPS: [&str; 10] = [
+    "Views",
     "Floor Plans",
     "Ceiling Plans",
     "Area Plans",
@@ -92,6 +99,7 @@ impl Default for State {
             folded: BTreeSet::from(["Ceiling Plans", "Area Plans", "Families"]),
             categories: BTreeSet::new(),
             families: BTreeSet::new(),
+            folders: BTreeSet::new(),
             search: String::new(),
             renaming: None,
         }
@@ -109,6 +117,7 @@ impl State {
     pub fn look(&mut self, message: &Message) -> bool {
         match message {
             Message::Fold(group) => toggle(&mut self.folded, *group),
+            Message::FoldFolder(path) => toggle(&mut self.folders, path.clone()),
             Message::FoldCategory(category) => toggle(&mut self.categories, *category),
             Message::FoldFamily(family) => toggle(&mut self.families, *family),
             Message::FoldAll(true) => {
@@ -116,7 +125,10 @@ impl State {
                 self.categories.clear();
                 self.families.clear();
             }
-            Message::FoldAll(false) => self.folded.clear(),
+            Message::FoldAll(false) => {
+                self.folded.clear();
+                self.folders.clear();
+            }
             Message::Search(typed) => self.search.clone_from(typed),
             Message::Renaming(typed) => {
                 if let Some((_, name)) = &mut self.renaming {
@@ -318,6 +330,16 @@ impl<'a> Tree<'a> {
         label: &'static str,
         contents: impl FnOnce() -> Vec<Element<'a, Message>>,
     ) -> Option<Element<'a, Message>> {
+        self.group_called(label, label.into(), contents)
+    }
+
+    /// The same with more in its heading than what it is known by.
+    fn group_called(
+        &self,
+        label: &'static str,
+        heading: String,
+        contents: impl FnOnce() -> Vec<Element<'a, Message>>,
+    ) -> Option<Element<'a, Message>> {
         let searching = !self.search.is_empty();
         let open = searching || !self.state.folded.contains(label);
         // Looking through the project takes time, so not for what is not seen.
@@ -325,9 +347,66 @@ impl<'a> Tree<'a> {
         if searching && contents.is_empty() {
             return None;
         }
-        let heading = self.heading(label.into(), open, Message::Fold(label));
+        let heading = self.heading(heading, open, Message::Fold(label));
         let contents = column(contents).padding(padding::left(12));
         Some(column![heading].push(open.then_some(contents)).into())
+    }
+
+    /// The contents of a shelf that is sorted in a way of its own.
+    fn branches(&self, branches: &[Branch], path: &str) -> Vec<Element<'a, Message>> {
+        let mut out = vec![];
+        for branch in branches {
+            match branch {
+                Branch::Item(listed) => {
+                    let (panel, name) = opens(self.doc, *listed);
+                    let art = match panel {
+                        Panel::Plan(id) => match self.doc.view_kind(id) {
+                            Ok(ViewKind::CeilingPlan { .. }) => icons::CEILING,
+                            Ok(ViewKind::AreaPlan { .. }) => icons::ROOM,
+                            _ => icons::PLAN,
+                        },
+                        Panel::Elevation(Source::Facing(_)) => icons::DOOR_FRONT,
+                        Panel::Elevation(_) => icons::SECTION,
+                        Panel::Sheet(_) => icons::SHEET,
+                        Panel::Schedule(_) => icons::SCHEDULE,
+                        _ => icons::MODEL,
+                    };
+                    out.extend(self.view(art, &name, panel));
+                }
+                Branch::Folder(name, inside) => {
+                    // Two folders of one name are told apart by where they are.
+                    let path = format!("{path}\n{name}");
+                    let searching = !self.search.is_empty();
+                    let open = searching || !self.state.folders.contains(&path);
+                    let rows = match open {
+                        true => self.branches(inside, &path),
+                        false => vec![],
+                    };
+                    if searching && rows.is_empty() {
+                        continue;
+                    }
+                    let heading = folder(name).to_string();
+                    out.push(self.heading(heading, open, Message::FoldFolder(path)));
+                    out.push(column(rows).padding(padding::left(12)).into());
+                }
+            }
+        }
+        out
+    }
+
+    /// A whole shelf, if it is sorted in a way of its own.
+    fn shelf(
+        &self,
+        shelf: Shelf,
+        more: impl FnOnce() -> Option<Element<'a, Message>>,
+    ) -> Option<Option<Element<'a, Message>>> {
+        let by = self.doc.arrangement(shelf)?;
+        let heading = format!("{} ({})", shelf.name(), by.name);
+        Some(self.group_called(shelf.name(), heading, || {
+            let mut rows = self.branches(&self.doc.arranged(&by), shelf.name());
+            rows.extend(more());
+            rows
+        }))
     }
 
     /// Families by category, and the types of each.
@@ -418,74 +497,98 @@ pub fn view<'a>(
     };
     // Adding things is out of place among what a search has found.
     let adding = |e: Element<'a, Message>| (!searching).then_some(e);
-    let groups = [
-        tree.group("Floor Plans", || {
-            plans(icons::PLAN, |k| matches!(k, ViewKind::FloorPlan { .. }))
-        }),
-        tree.group("Ceiling Plans", || {
-            plans(icons::CEILING, ViewKind::is_ceiling)
-        }),
-        tree.group("Area Plans", || {
-            let new = area_plans(doc, &all_views);
-            let new = pick_list(new, None::<AreaPlan>, Message::NewAreaPlan)
-                .placeholder("New area plan…")
-                .text_size(TEXT_SIZE)
-                .padding([2, 8])
-                .width(Fill);
-            let mut area = plans(icons::ROOM, |k| k.scheme().is_some());
-            area.extend(adding(container(new).into()));
-            area
-        }),
-        tree.group("Elevations", || {
-            let elevations = Facing::ALL.into_iter().filter_map(|facing| {
-                let panel = Panel::Elevation(Source::Facing(facing));
-                tree.view(icons::DOOR_FRONT, facing.name(), panel)
-            });
-            elevations.collect()
-        }),
-        tree.group("Sections", || {
-            let sections = doc.sections().into_iter().filter_map(|id| {
-                let panel = Panel::Elevation(Source::Section(id));
-                tree.view(icons::SECTION, name(id), panel)
-            });
-            sections.collect()
-        }),
-        tree.group("3D Views", || {
-            let title = Panel::View.title(doc);
-            let model = tree.view(icons::MODEL, &title, Panel::View);
-            model.into_iter().collect()
-        }),
+    let new_area = || {
+        let new = area_plans(doc, &all_views);
+        let new = pick_list(new, None::<AreaPlan>, Message::NewAreaPlan)
+            .placeholder("New area plan…")
+            .text_size(TEXT_SIZE)
+            .padding([2, 8])
+            .width(Fill);
+        adding(container(new).into())
+    };
+    let new_schedule = || {
+        let new = pick_list(scheduled(), None::<Scheduled>, |c| {
+            Message::NewSchedule(c.0)
+        });
+        let new = new
+            .placeholder("New schedule…")
+            .text_size(TEXT_SIZE)
+            .padding([2, 8])
+            .width(Fill);
+        adding(container(new).into())
+    };
+    let new_sheet = || {
+        let new = button(text("New sheet").size(TEXT_SIZE))
+            .padding([2, 8])
+            .style(button::subtle)
+            .on_press(Message::NewSheet);
+        adding(new.into())
+    };
+    let views = || {
+        vec![
+            tree.group("Floor Plans", || {
+                plans(icons::PLAN, |k| matches!(k, ViewKind::FloorPlan { .. }))
+            }),
+            tree.group("Ceiling Plans", || {
+                plans(icons::CEILING, ViewKind::is_ceiling)
+            }),
+            tree.group("Area Plans", || {
+                let mut area = plans(icons::ROOM, |k| k.scheme().is_some());
+                area.extend(new_area());
+                area
+            }),
+            tree.group("Elevations", || {
+                let elevations = Facing::ALL.into_iter().filter_map(|facing| {
+                    let panel = Panel::Elevation(Source::Facing(facing));
+                    tree.view(icons::DOOR_FRONT, facing.name(), panel)
+                });
+                elevations.collect()
+            }),
+            tree.group("Sections", || {
+                let sections = doc.sections().into_iter().filter_map(|id| {
+                    let panel = Panel::Elevation(Source::Section(id));
+                    tree.view(icons::SECTION, name(id), panel)
+                });
+                sections.collect()
+            }),
+            tree.group("3D Views", || {
+                let title = Panel::View.title(doc);
+                let model = tree.view(icons::MODEL, &title, Panel::View);
+                model.into_iter().collect()
+            }),
+        ]
+    };
+    let schedules = || {
         tree.group("Schedules", || {
             let tables = doc.schedules().into_iter();
             let tables =
                 tables.filter_map(|id| tree.view(icons::SCHEDULE, name(id), Panel::Schedule(id)));
             let mut tables: Vec<_> = tables.collect();
-            let new = pick_list(scheduled(), None::<Scheduled>, |c| {
-                Message::NewSchedule(c.0)
-            });
-            let new = new
-                .placeholder("New schedule…")
-                .text_size(TEXT_SIZE)
-                .padding([2, 8])
-                .width(Fill);
-            tables.extend(adding(container(new).into()));
+            tables.extend(new_schedule());
             tables
-        }),
+        })
+    };
+    let sheets = || {
         tree.group("Sheets", || {
             let sheets = doc.sheets().into_iter().filter_map(|id| {
                 let panel = Panel::Sheet(id);
                 tree.view(icons::SHEET, &panel.title(doc), panel)
             });
             let mut sheets: Vec<_> = sheets.collect();
-            let new = button(text("New sheet").size(TEXT_SIZE))
-                .padding([2, 8])
-                .style(button::subtle)
-                .on_press(Message::NewSheet);
-            sheets.extend(adding(new.into()));
+            sheets.extend(new_sheet());
             sheets
-        }),
-        tree.group("Families", || tree.families()),
-    ];
+        })
+    };
+    let mut groups = match tree.shelf(Shelf::Views, new_area) {
+        Some(sorted) => vec![sorted],
+        None => views(),
+    };
+    groups.push(
+        tree.shelf(Shelf::Schedules, new_schedule)
+            .unwrap_or_else(schedules),
+    );
+    groups.push(tree.shelf(Shelf::Sheets, new_sheet).unwrap_or_else(sheets));
+    groups.push(tree.group("Families", || tree.families()));
     let mut shown = column![].spacing(1).padding(6);
     let mut any = false;
     for group in groups.into_iter().flatten() {

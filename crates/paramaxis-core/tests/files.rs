@@ -272,6 +272,16 @@ fn everything() -> (Project, ElementId) {
                     ..Default::default()
                 }),
                 title_block: Some(std::sync::Arc::new(block)),
+                browsing: vec![browse::Arrangement {
+                    active: true,
+                    descending: true,
+                    rules: vec![browse::BrowseRule {
+                        fact: browse::Fact::Number,
+                        test: browse::Test::Begins,
+                        text: "A".into(),
+                    }],
+                    ..browse::Arrangement::new(browse::Shelf::Sheets, "By letter")
+                }],
                 ..Default::default()
             })?;
             let of = |t: &Transaction<'_>, category, i: usize| t.types_in(category)[i];
@@ -893,12 +903,19 @@ fn files_saved_by_format_44_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_45_still_open() {
+    let doc = Document::from_file(include_str!("data/format-45.paramaxis")).unwrap();
+    assert!(doc.project().browsing.is_empty());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_45_still_open() {
-    assert_eq!(FORMAT_VERSION, 45);
-    let text = include_str!("data/format-45.paramaxis");
+fn files_saved_by_format_46_still_open() {
+    assert_eq!(FORMAT_VERSION, 46);
+    let text = include_str!("data/format-46.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

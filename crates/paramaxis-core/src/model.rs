@@ -466,7 +466,7 @@ pub(crate) enum Record {
     Template(crate::ViewTemplate),
     Filter(crate::ViewFilter),
     Sheet(crate::Sheet),
-    Project(crate::ProjectInfo),
+    Project(Box<crate::ProjectInfo>),
     Phase(crate::Phase),
     OptionSet(crate::OptionSet),
     DesignOption(crate::DesignOption),

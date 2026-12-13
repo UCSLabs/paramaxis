@@ -76,6 +76,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 65. Parts: layered elements taken apart, divided, merged and left out (9.14)
 66. View bars: detail level, visual styles, and hiding or isolating for a while in any view (13.1)
 67. A ribbon that folds away, fits narrow windows and can be customised (5, 8)
+68. The Project Browser filtered, grouped and sorted in named ways (12, 15.17)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -89,8 +90,8 @@ Cloud features are excluded, as in the spec (21).
   sun, shadows, realistic style, or locking of the 3D view, and detail level is for plans
   only: it sets the layers of walls and how pipes and conduits are drawn, not which parts of
   a family show. On sheets, elevations and 3D are always drawn with hidden lines. A template
-  cannot set the style of an elevation, section or 3D view. Views cannot be
-  grouped another way in the Project Browser, and dialogs have not been redrawn beyond their
+  cannot set the style of an elevation, section or 3D view. The browser cannot be sorted by
+  parameters of the user's own, as views and sheets have none. Dialogs have not been redrawn beyond their
   colours. Our names
   for commands are mostly the spec's own.
 - Wall joins are automatic. There is no way yet to choose butt or square ends,

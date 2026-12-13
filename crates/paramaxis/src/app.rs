@@ -4614,6 +4614,7 @@ impl App {
                             palette(i::PALETTE, "Properties", Panel::Properties),
                             palette(i::SCHEDULE, "Project Browser", Panel::Browser),
                             palette(i::HISTORY, "History", Panel::History),
+                            open(i::FILTER, "Sort browser…", review::Page::Browsing),
                         ],
                     ),
                 ]
@@ -7379,6 +7380,42 @@ mod tests {
         ui.centre_of("Modify");
         let _ = ui.0.update(Message::Preference(Preference::RemoveQuick(0)));
         assert!(ui.0.preferences.quick.is_empty());
+    }
+
+    #[test]
+    fn the_browser_is_sorted_from_its_dialog() {
+        use crate::browsing::Message as M;
+        use paramaxis_core::browse::{Fact, Shelf};
+        let mut ui = Ui::with(sample::empty().unwrap());
+        ui.0.run(Command::Review(review::Page::Browsing));
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Browsing(m)));
+        };
+        ui.choose("New");
+        ui.enter("arrangement", "By storey");
+        send(&mut ui, M::GroupBy(0, Some(Fact::Level)));
+        send(&mut ui, M::GroupBy(1, Some(Fact::Kind)));
+        assert!(ui.0.doc.arrangement(Shelf::Views).is_none(), "not yet");
+        ui.choose("OK");
+        assert!(ui.0.review.page.is_none());
+        ui.centre_of("▾ Views (By storey)");
+        ui.choose("▾ Ceiling Plans");
+        ui.centre_of("▸ Ceiling Plans");
+        // The same name in another folder is left as it was.
+        ui.centre_of("▾ Ceiling Plans");
+        ui.centre_of("▾ Floor Plans");
+        // What cannot be kept leaves the dialog open.
+        ui.0.run(Command::Review(review::Page::Browsing));
+        send(&mut ui, M::Name(String::new()));
+        ui.choose("OK");
+        assert!(ui.0.review.page.is_some());
+        let told = ui.0.notice.clone().unwrap();
+        ui.0.notice = None;
+        ui.centre_of(&told);
+        send(&mut ui, M::Use(None));
+        send(&mut ui, M::Delete);
+        ui.choose("Cancel");
+        assert!(ui.0.doc.arrangement(Shelf::Views).is_some());
     }
 
     #[test]
