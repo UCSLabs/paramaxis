@@ -610,7 +610,7 @@ impl Export<'_> {
         }
         let flat =
             wall.highest() == g.top_elevation && wall.top_at(g.length() / 2.0) == g.top_elevation;
-        let parts = if flat {
+        let parts = if flat && !wall.is_crossed() {
             vec![(
                 Body::Extrusion {
                     outline: anticlockwise(wall.outline()),
@@ -621,7 +621,8 @@ impl Export<'_> {
                 None,
             )]
         } else {
-            // Under a roof, as the pieces between openings and changes of slope.
+            // Under a roof or crossed by another wall, as the pieces between
+            // openings, changes of slope and the other wall.
             let pieces = wall.pieces();
             let pieces = pieces.iter().flat_map(|piece| {
                 piece.solid.iter().map(|(low, high)| {

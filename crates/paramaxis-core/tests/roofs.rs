@@ -205,3 +205,30 @@ fn slopes_must_make_sense() {
         .unwrap();
     assert!(p.doc.slab_shape(roof).unwrap().faces.is_empty());
 }
+
+#[test]
+fn walls_that_cross_under_a_roof_both_reach_it() {
+    let mut p = project();
+    let roof = gabled(&mut p);
+    let across = gable_wall(&mut p, 5000.0);
+    let mut placement = p.placement(WallExtent::UpToLevel(p.l2));
+    placement.line = line(1000.0, 3000.0, 9000.0, 3000.0);
+    let along = p.wall(&placement);
+    for wall in [across, along] {
+        attach(&mut p, wall, Some(roof));
+    }
+    let volume = |id| p.doc.wall_shape(id).unwrap().volume();
+    let whole = volume(across);
+    assert!((whole - 27e6 * 200.0).abs() < 1.0);
+    // Under the ridge, less the thickness of the other.
+    assert!((volume(along) - 7800.0 * 6000.0 * 200.0).abs() < 1.0);
+    // The other way about, the ridge is inside the one that runs through.
+    p.doc.transact("Thin", |t| t.delete(across)).unwrap();
+    let across = gable_wall(&mut p, 5000.0);
+    attach(&mut p, across, Some(roof));
+    let volume = |id| p.doc.wall_shape(id).unwrap().volume();
+    assert!((volume(along) - 8000.0 * 6000.0 * 200.0).abs() < 1.0);
+    let left = 2900.0 * (3000.0 + 5900.0) / 2.0 * 2.0 * 200.0;
+    let found = volume(across);
+    assert!((found - left).abs() < 1.0, "{found} is not {left}");
+}

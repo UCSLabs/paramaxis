@@ -343,3 +343,16 @@ fn parts_stay_where_they_are_and_belong_to_walls() {
     let measured = p.doc.measure(&references, Point2::new(100.0, 0.0), None);
     assert!((measured.unwrap().lengths[0] - 60.0).abs() < 1e-9);
 }
+
+#[test]
+fn layers_stop_where_another_wall_runs_through() {
+    let mut p = layered_project();
+    let through = wall(&mut p, line(0.0, 0.0, 6000.0, 0.0));
+    let stops = wall(&mut p, line(2000.0, -3000.0, 3000.0, 3000.0));
+    for w in [through, stops] {
+        assert_eq!(create(&mut p, w).len(), 3);
+        check_whole(&p, w, 3);
+    }
+    let shape = p.doc.wall_shape(stops).unwrap();
+    assert!(shape.is_crossed());
+}

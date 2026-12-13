@@ -4,6 +4,8 @@
 //! - An end that stops inside another wall is cut back to that wall's near face.
 //! - Where a low wall meets the end of a taller one, the low wall stops at its
 //!   face and the tall one runs past to make the corner.
+//! - Where two walls cross, one runs through and the other stops on either side
+//!   of it: the taller one, or else the thicker, or else the older.
 //! - A wall may also be told to make a corner by itself, or not to join.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -96,6 +98,18 @@ fn outline(near: &[Point2], far: &[Point2]) -> Vec<Point2> {
     first.iter().chain(round).chain(back).copied().collect()
 }
 
+/// Where another wall runs through this one.
+#[derive(Debug, Clone, PartialEq)]
+struct Crossing {
+    by: ElementId,
+    /// Points on the exterior and interior faces at each side of the other,
+    /// in order along this one.
+    sides: [[Point2; 2]; 2],
+    /// Elevations between which the other fills the space.
+    low: f64,
+    high: f64,
+}
+
 /// How a wall is shown while some are taken apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Role {
@@ -126,6 +140,8 @@ pub struct WallShape {
     pub(crate) leans: [(f64, f64); 2],
     /// Where it starts and ends along its location line, if it is only a part.
     limits: Option<[f64; 2]>,
+    /// Clear of each other, though not always of openings.
+    crossings: Vec<Crossing>,
     pub(crate) role: Role,
 }
 
@@ -144,6 +160,7 @@ impl WallShape {
             slant: 0.0,
             leans: [(0.0, 0.0); 2],
             limits: None,
+            crossings: vec![],
             role: Role::Whole,
             geometry,
         }
@@ -228,13 +245,58 @@ impl WallShape {
         })
     }
 
-    /// The wall divided at the edges of its openings, from start to end.
+    /// How far along the location line two points across the wall are.
+    fn reach(&self, across: &[Point2]) -> [f64; 2] {
+        let line = Ray::of(self.geometry.location_line);
+        let along = across.iter().map(|p| dot(sub(*p, line.0), line.1));
+        along.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)])
+    }
+
+    /// Whether one is between the wall's ends, with some wall on either side.
+    fn is_within(&self, crossing: &Crossing) -> bool {
+        let [from, to] = self.reach(crossing.sides.as_flattened());
+        from > self.reach(&self.ends[0])[1] + TOLERANCE
+            && to < self.reach(&self.ends[1])[0] - TOLERANCE
+    }
+
+    /// Those that divide it. An opening keeps the wall around it whole.
+    fn divisions(&self) -> Vec<&Crossing> {
+        let divides = |c: &&Crossing| {
+            let [from, to] = self.reach(c.sides.as_flattened());
+            let mut openings = self.openings.iter();
+            self.is_within(c) && openings.all(|o| o.to <= from || o.from >= to)
+        };
+        self.crossings.iter().filter(divides).collect()
+    }
+
+    /// Whether another wall runs through it, so that it is in several lengths.
+    pub fn is_crossed(&self) -> bool {
+        !self.divisions().is_empty()
+    }
+
+    /// The wall divided at the edges of its openings and where other walls run
+    /// through it, from start to end.
     pub fn pieces(&self) -> Vec<WallPiece> {
         let base = self.geometry.base_elevation;
         let openings = self.openings.iter().flat_map(|o| [o.from, o.to]);
         let slopes = self.tops.iter().flat_map(|t| t.along);
         let [first, last] = self.limits.unwrap_or([0.0, self.geometry.length()]);
         let mut cuts: Vec<f64> = openings.chain(slopes).chain(self.facets()).collect();
+        // Where each side of a crossing is along the middle, and across the wall.
+        let crossings = self.divisions();
+        let middle = |side: &[Point2; 2]| self.reach(side).iter().sum::<f64>() / 2.0;
+        let sides = crossings.iter().flat_map(|c| &c.sides);
+        let sides: Vec<_> = sides.map(|side| (middle(side), side)).collect();
+        // A cut square across would meet one that is not.
+        cuts.retain(|c| {
+            let mut met = sides.iter().map(|(_, side)| self.reach(*side));
+            !met.any(|[a, b]| *c > a - TOLERANCE && *c < b + TOLERANCE)
+        });
+        cuts.extend(sides.iter().map(|(at, _)| *at));
+        let across = |at: f64| {
+            let side = sides.iter().find(|(along, _)| *along == at);
+            side.map_or_else(|| self.across(at).to_vec(), |(_, side)| side.to_vec())
+        };
         cuts.retain(|c| *c > first + TOLERANCE && *c < last - TOLERANCE);
         cuts.sort_by(f64::total_cmp);
         cuts.dedup_by(|a, b| *a - *b < 1e-6);
@@ -252,6 +314,11 @@ impl WallShape {
                 .filter(|o| o.from < middle && middle < o.to)
                 .map(|o| (o.bottom, o.top))
                 .collect();
+            let filled = crossings.iter().filter(|c| {
+                let [from, to] = [0, 1].map(|i| self.reach(&c.sides[i]));
+                from[0] < middle && middle < to[1]
+            });
+            holes.extend(filled.map(|c| (c.low, c.high)));
             holes.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut solid = vec![];
             let mut from = base;
@@ -267,10 +334,10 @@ impl WallShape {
             pieces.push(WallPiece {
                 near: match i {
                     0 => self.ends[0].clone(),
-                    _ => self.across(start).to_vec(),
+                    _ => across(start),
                 },
                 far: match cuts.get(i) {
-                    Some(cut) => self.across(*cut).to_vec(),
+                    Some(cut) => across(*cut),
                     None => self.ends[1].clone(),
                 },
                 solid,
@@ -480,6 +547,11 @@ impl WallShape {
             cut.push(part.share_across(end, to));
             part.ends[i] = cut;
         }
+        for crossing in &mut part.crossings {
+            crossing.sides = crossing
+                .sides
+                .map(|side| [from, to].map(|share| self.share_across(&side, share)));
+        }
         let g = self.geometry;
         let face = |share: f64| {
             let between = |a: Point2, b: Point2| {
@@ -533,7 +605,7 @@ impl WallShape {
     }
 
     pub fn volume(&self) -> f64 {
-        if self.openings.is_empty() && self.tops.is_empty() {
+        if self.openings.is_empty() && self.tops.is_empty() && !self.is_crossed() {
             return plan_area(&self.outline()) * self.geometry.height();
         }
         let pieces = self.pieces();
@@ -678,6 +750,63 @@ impl Candidate {
             }
             _ => self.leaning(),
         }
+    }
+
+    /// Whether it runs through another that it crosses.
+    fn outranks(&self, other: &Self) -> bool {
+        match (
+            self.contains_height_of(other),
+            other.contains_height_of(self),
+        ) {
+            (true, false) => true,
+            (false, true) => false,
+            _ => {
+                let wider = self.g.width.total_cmp(&other.g.width);
+                wider.then(other.id.cmp(&self.id)).is_gt()
+            }
+        }
+    }
+
+    /// Where another runs through this one. Walls that curve, lean or are made
+    /// of panels are left to overlap.
+    fn crossed_by(&self, other: &Self) -> Option<Crossing> {
+        let plain = |w: &Self| !w.g.location_line.is_arc() && w.slant == 0.0 && w.curtain.is_none();
+        if other.id == self.id || !plain(self) || !plain(other) || !self.heeds(other) {
+            return None;
+        }
+        // The one that stays is not divided by one that is taken down.
+        if other.heeds(self) && !other.outranks(self) {
+            return None;
+        }
+        let high = match (self.attached, other.attached) {
+            (_, None) => other.g.top_elevation,
+            (Some(a), Some(b)) if a == b => f64::INFINITY,
+            // How high a roof leaves it is not known here.
+            _ => return None,
+        };
+        let faces = |w: &Self| [w.g.exterior_face, w.g.interior_face].map(Ray::of);
+        let (own, theirs) = (faces(self), faces(other));
+        if !is_steep(own[0].1, theirs[0].1) {
+            return None;
+        }
+        let side = |face: Ray| Some([own[0].crossing(face)?, own[1].crossing(face)?]);
+        let mut sides = [side(theirs[0])?, side(theirs[1])?];
+        let along = |p: Point2, line: Ray| dot(sub(p, line.0), line.1);
+        if along(sides[0][0], own[0]) > along(sides[1][0], own[0]) {
+            sides.reverse();
+        }
+        // The other has to come out on both sides.
+        let line = other.g.location_line;
+        let passes = sides.as_flattened().iter().all(|p| {
+            let along = along(*p, Ray::of(line));
+            along > TOLERANCE && along < line.length() - TOLERANCE
+        });
+        passes.then_some(Crossing {
+            by: other.id,
+            sides,
+            low: other.g.base_elevation,
+            high,
+        })
     }
 
     /// Whether another wall shapes the ends of this one. What stays is shaped
@@ -863,6 +992,31 @@ fn join(wall: &Candidate, i: usize, near: &[&Candidate]) -> Option<Vec<Point2>> 
     })
 }
 
+/// Where others run through a wall. Of those that meet each other there, only
+/// the first counts.
+fn crossings<'a>(
+    wall: &Candidate,
+    shape: &WallShape,
+    beside: impl Iterator<Item = &'a Candidate>,
+) -> Vec<Crossing> {
+    let found = beside.filter_map(|o| wall.crossed_by(o));
+    let mut found: Vec<_> = found.filter(|c| shape.is_within(c)).collect();
+    found.sort_by_key(|c| c.by);
+    found.dedup_by_key(|c| c.by);
+    let mut kept: Vec<Crossing> = vec![];
+    for crossing in found {
+        let [from, to] = shape.reach(crossing.sides.as_flattened());
+        let is_clear = |k: &Crossing| {
+            let [a, b] = shape.reach(k.sides.as_flattened());
+            to + TOLERANCE < a || from - TOLERANCE > b
+        };
+        if kept.iter().all(is_clear) {
+            kept.push(crossing);
+        }
+    }
+    kept
+}
+
 fn shape<'a>(wall: &Candidate, near: impl Fn(Point2) -> Vec<&'a Candidate>) -> WallShape {
     let mut shape = WallShape::unjoined(wall.g);
     shape.curtain = wall.curtain;
@@ -979,6 +1133,17 @@ impl Index {
         let level = found.filter(|e| e.base < top && base < e.top);
         let there = level.map(|e| &*e.wall);
         there.filter(|other| wall.heeds(other)).collect()
+    }
+
+    /// Walls that may cross `wall`, some of them more than once.
+    fn beside(&self, wall: &Candidate) -> impl Iterator<Item = &Candidate> {
+        let cells = Self::cells_of(wall).into_iter();
+        let (base, top) = (wall.g.base_elevation, wall.g.top_elevation);
+        cells
+            .filter_map(|cell| self.cells.get(&cell))
+            .flatten()
+            .filter(move |e| e.base < top && base < e.top)
+            .map(|e| &*e.wall)
     }
 
     /// Walls that could be joined to `wall`.
@@ -1638,7 +1803,11 @@ impl BuildingModel {
     fn reshape(&mut self, touched: &BTreeSet<ElementId>) {
         let walls: Vec<_> = touched.iter().filter_map(|id| self.walls.get(id)).collect();
         let join = |walls: &[&Arc<Candidate>]| -> Vec<_> {
-            let shape = |wall: &Candidate| shape(wall, |p| self.index.near(p, wall));
+            let shape = |wall: &Candidate| {
+                let mut shape = shape(wall, |p| self.index.near(p, wall));
+                shape.crossings = crossings(wall, &shape, self.index.beside(wall));
+                shape
+            };
             walls.iter().map(|wall| (wall.id, shape(wall))).collect()
         };
         // Each wall is worked out by itself, so large models are shared between cores.
@@ -1747,6 +1916,7 @@ impl Document {
             .collect();
         near.retain(|o| overlaps(o, &wall));
         let mut shape = shape(&wall, |_| near.iter().collect());
+        shape.crossings = crossings(&wall, &shape, near.iter());
         if let Some(slab) = wall.attached.and_then(|r| self.slab_shape(r).ok()) {
             shape.follow(&slab);
         }

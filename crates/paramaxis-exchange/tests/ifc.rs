@@ -615,3 +615,34 @@ fn slanted_walls_go_out_as_they_lean() {
     let top = heights.chain(parts).fold(f64::MIN, f64::max);
     assert!((top - 3000.0).abs() < 1.0, "{top}");
 }
+
+#[test]
+fn crossing_walls_come_back_whole() {
+    let mut doc = Document::new();
+    doc.transact("Walls", |t| {
+        let level = t.create_level(None, 0.0)?;
+        let kind = t.default_wall_type();
+        for line in [
+            line(0.0, 0.0, 6000.0, 0.0),
+            line(2000.0, -3000.0, 2500.0, 2000.0),
+        ] {
+            let wall = WallPlacement::new(kind, level, line, WallExtent::Up(3000.0));
+            t.create_wall(&wall)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let volumes = |doc: &Document| -> Vec<f64> {
+        let model = BuildingModel::new(doc);
+        assert_eq!(model.walls().values().filter(|w| w.is_crossed()).count(), 1);
+        let mut volumes: Vec<_> = model.walls().values().map(|w| w.volume()).collect();
+        volumes.sort_by(f64::total_cmp);
+        volumes
+    };
+    let (_, back) = there_and_back(&doc);
+    let (before, after) = (volumes(&doc), volumes(&back.doc));
+    assert_eq!(after.len(), 2);
+    for (a, b) in before.iter().zip(after) {
+        assert!((a / b - 1.0).abs() < 1e-3, "{a} came back as {b}");
+    }
+}

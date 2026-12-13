@@ -448,3 +448,118 @@ fn an_end_can_be_kept_from_joining() {
     assert_eq!(p.doc.wall_joins(alone).unwrap(), [Free, Free]);
     assert_eq!(outline(&p, w[0])[0].0, 0.0);
 }
+
+fn assert_close(a: f64, b: f64) {
+    assert!((a - b).abs() <= 1e-6 * b.abs().max(1.0), "{a} is not {b}");
+}
+
+/// Lengths that a wall is solid in, a metre up.
+fn lengths(p: &Project, id: ElementId) -> Vec<f64> {
+    let shape = p.doc.wall_shape(id).unwrap();
+    let outlines = shape.outlines_at(1000.0);
+    let length = |outline: &Vec<Point2>| {
+        let xs = || outline.iter().map(|q| q.x + q.y);
+        let (low, high) = (xs().fold(f64::MAX, f64::min), xs().fold(f64::MIN, f64::max));
+        (high - low - 200.0).round()
+    };
+    outlines.iter().map(length).collect()
+}
+
+#[test]
+fn crossing_walls_fill_the_middle_once() {
+    let mut p = project();
+    let w = walls(
+        &mut p,
+        &[(0.0, 0.0, 6000.0, 0.0), (2000.0, -3000.0, 2000.0, 2000.0)],
+    );
+    // The older runs through, and the other is in two lengths.
+    assert_close(total_area(&p), 200.0 * (6000.0 + 5000.0 - 200.0));
+    assert_eq!(lengths(&p, w[0]).len(), 1);
+    assert_eq!(lengths(&p, w[1]), [2900.0, 1900.0]);
+    // Seen whole, it is still one wall.
+    assert_eq!(outline(&p, w[1]).len(), 4);
+
+    // Aslant, the cuts follow the faces of the other.
+    let mut p = project();
+    walls(
+        &mut p,
+        &[(0.0, 0.0, 6000.0, 0.0), (1000.0, -1000.0, 3000.0, 1000.0)],
+    );
+    let shared = 200.0 * 200.0 * 2f64.sqrt();
+    let expected = 200.0 * (6000.0 + 2000.0 * 2f64.sqrt()) - shared;
+    assert_close(total_area(&p), expected);
+}
+
+#[test]
+fn a_taller_wall_runs_through_and_a_low_one_is_passed_over() {
+    let mut p = project();
+    let w = walls_with_heights(
+        &mut p,
+        &[
+            (0.0, 0.0, 6000.0, 0.0, 2000.0),
+            (2000.0, -3000.0, 2000.0, 2000.0, 3000.0),
+        ],
+    );
+    let volume = |id| p.doc.wall_shape(id).unwrap().volume();
+    assert_close(volume(w[0]), 200.0 * 5800.0 * 2000.0);
+    assert_close(volume(w[1]), 200.0 * 5000.0 * 3000.0);
+}
+
+#[test]
+fn walls_that_only_reach_into_each_other_are_not_divided() {
+    let mut p = project();
+    // One stops inside the other, and one just past its far face.
+    let w = walls(
+        &mut p,
+        &[
+            (0.0, 0.0, 6000.0, 0.0),
+            (2000.0, -3000.0, 2000.0, 0.0),
+            (4000.0, -3000.0, 4000.0, 100.5),
+        ],
+    );
+    for id in w {
+        assert!(!p.doc.wall_shape(id).unwrap().is_crossed());
+    }
+}
+
+#[test]
+fn crossings_come_and_go_as_walls_move() {
+    let mut p = project();
+    let w = walls(
+        &mut p,
+        &[
+            (0.0, 0.0, 30000.0, 0.0),
+            (20000.0, 9000.0, 20000.0, 12000.0),
+        ],
+    );
+    let mut model = BuildingModel::new(&p.doc);
+    p.doc.take_changes();
+    for (by, crossed) in [(-10500.0, true), (1000.0, true), (9000.0, false)] {
+        let ids = [w[1]].into();
+        p.doc
+            .transact("Move", |t| t.move_joined(&ids, 0.0, by))
+            .unwrap();
+        let changes = p.doc.take_changes();
+        model.update(&p.doc, Some(&changes));
+        assert_eq!(model.walls(), &p.doc.wall_shapes());
+        assert_eq!(model.walls()[&w[1]].is_crossed(), crossed, "{by}");
+        assert_eq!(model.walls()[&w[1]], p.doc.wall_shape(w[1]).unwrap());
+    }
+}
+
+#[test]
+fn three_walls_through_one_point_leave_no_wall_out() {
+    let mut p = project();
+    let w = walls(
+        &mut p,
+        &[
+            (-3000.0, 0.0, 3000.0, 0.0),
+            (0.0, -3000.0, 0.0, 3000.0),
+            (-2000.0, -2000.0, 2000.0, 2000.0),
+        ],
+    );
+    assert_eq!(lengths(&p, w[0]).len(), 1);
+    assert_eq!(lengths(&p, w[1]).len(), 2);
+    let shape = p.doc.wall_shape(w[2]).unwrap();
+    assert_eq!(shape.outlines_at(1000.0).len(), 2);
+}

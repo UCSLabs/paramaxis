@@ -81,6 +81,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 70. Wall corners mitred, butted, squared off or left unjoined (9.14)
 71. Work planes to set, show and look straight at, and model lines drawn on them (9.1)
 72. Help about what is being done, by F1 or from any dialog, and sheets in the dark theme (3, 8)
+73. Walls that cross: one runs through and the other stops on either side of it (9.14)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -101,7 +102,9 @@ Cloud features are excluded, as in the spec (21).
   parameters of the user's own, as views and sheets have none. Most dialogs
   make their changes at once, without Cancel. Help is a paragraph on each subject, with no pictures,
   and has none for single buttons. Our names for commands are mostly the spec's own.
-- Walls that cross mid-length simply overlap. Where walls of different heights
+- Which of two crossing walls runs through cannot be chosen. They still overlap if either curves,
+  leans or is a curtain wall, if a door or window of the one that stops is there, if a third wall
+  passes through the same place, or if they are under different roofs. Where walls of different heights
   meet, the taller always makes the corner. Plans always draw joined walls
   clean, and cannot be told not to.
 - Doors and windows come in seven built-in designs, with a fixed frame. Plain

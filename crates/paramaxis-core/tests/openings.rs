@@ -391,3 +391,28 @@ fn families_say_what_they_look_like() {
     assert_eq!(p.doc.design_of(plain), Some(Design::FixedWindow));
     assert_eq!(p.doc.design_of(p.doc.wall_family()), None);
 }
+
+#[test]
+fn a_door_where_walls_cross_keeps_its_wall_whole() {
+    let mut h = house();
+    let length = h.shape(h.wall).geometry.length();
+    let g = h.shape(h.wall).geometry.location_line;
+    let middle = g.at(length / 2.0);
+    let (dx, dy) = (
+        (g.end.x - g.start.x) / length,
+        (g.end.y - g.start.y) / length,
+    );
+    let mut placement = h.p.placement(WallExtent::Up(9000.0));
+    placement.line = line(
+        middle.x - dy * 2000.0,
+        middle.y + dx * 2000.0,
+        middle.x + dy * 2000.0,
+        middle.y - dx * 2000.0,
+    );
+    h.p.wall(&placement);
+    assert!(h.shape(h.wall).is_crossed());
+    let door = h.place(h.door, length / 2.0, 0.0);
+    assert!(!h.shape(h.wall).is_crossed());
+    h.p.doc.transact("Delete", |t| t.delete(door)).unwrap();
+    assert!(h.shape(h.wall).is_crossed());
+}
