@@ -263,7 +263,7 @@ impl App {
                         self.notice = match notes {
                             Some(n) => Some(exchange::summary("Opened as a new project", &n)),
                             None => central.then(|| {
-                                "This is a central file. Start a copy of it, under Share, to \
+                                "This is a central file. Start a copy of it, under Collaborate, to \
                                  work in."
                                     .into()
                             }),

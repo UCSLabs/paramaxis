@@ -9,7 +9,10 @@ use iced::widget::{
     button, checkbox, column, container, mouse_area, pane_grid, pick_list, pin, row, rule, sensor,
     space, stack, text,
 };
-use iced::{Center, Element, Event, Fill, Point, Subscription, Task, Theme, event, mouse, window};
+use iced::{
+    Center, Element, Event, Fill, FillPortion, Point, Subscription, Task, Theme, event, mouse,
+    window,
+};
 use paramaxis_core::{
     BuildingModel, BuiltIn, Category, ConnectionKind, Document, ElementId, Enclosure, FilterUse,
     Graphics, LocationLine, Moment, Parameter, ParameterId, Result, RunKind, StructuralType,
@@ -23,6 +26,8 @@ use paramaxis_tools::{
     StructureKind, StructureSettings, StructureTool, WallSettings, WallTool, elements_in,
 };
 use paramaxis_view::{Camera, Scene};
+
+use paramaxis_exchange::CadFormat;
 
 use crate::assistant::{self, Assistant};
 use crate::bench::Bench;
@@ -44,7 +49,7 @@ use crate::tool::{self, Done, RoomTool, TagTool, Tool};
 use crate::tool_options::{self, Texts};
 use crate::viewport::{self, View};
 use crate::visibility::{self, Visibility};
-use crate::{browser, exchange, history, library, sample};
+use crate::{browser, exchange, history, icons, library, ribbon, sample};
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -78,6 +83,16 @@ pub enum Message {
     Run(Command),
     /// Shows another set of tools.
     Tab(Tab),
+    /// Opens the menu under File, or closes it.
+    FileMenu(bool),
+    /// Goes from light to dark, or back.
+    Theme,
+    /// Does something in one plan, whichever was used last.
+    InView(ElementId, Command),
+    /// Starts drawing the only part of a plan to show.
+    CropView(ElementId),
+    /// Brings the whole model into the 3D view.
+    FitModel,
     CloseMenu,
     Filter(menu::FilterMessage),
     /// Whether dimensions measure to the faces or the middles of walls.
@@ -106,44 +121,47 @@ pub enum Message {
 /// A set of tools on the toolbar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
-    Build,
+    Architecture,
     Structure,
-    Services,
-    Rooms,
-    Datum,
+    Systems,
+    Insert,
     Annotate,
+    Analyse,
     Site,
-    Check,
+    Collaborate,
+    View,
     Manage,
-    Share,
+    Modify,
 }
 
 impl Tab {
-    const ALL: [Self; 10] = [
-        Self::Build,
+    const ALL: [Self; 11] = [
+        Self::Architecture,
         Self::Structure,
-        Self::Services,
-        Self::Rooms,
-        Self::Datum,
+        Self::Systems,
+        Self::Insert,
         Self::Annotate,
+        Self::Analyse,
         Self::Site,
-        Self::Check,
+        Self::Collaborate,
+        Self::View,
         Self::Manage,
-        Self::Share,
+        Self::Modify,
     ];
 
     fn name(self) -> &'static str {
         match self {
-            Self::Build => "BUILD",
-            Self::Structure => "STRUCTURE",
-            Self::Services => "SERVICES",
-            Self::Rooms => "ROOMS",
-            Self::Datum => "DATUM",
-            Self::Annotate => "ANNOTATE",
-            Self::Site => "SITE",
-            Self::Check => "CHECK",
-            Self::Manage => "MANAGE",
-            Self::Share => "SHARE",
+            Self::Architecture => "Architecture",
+            Self::Structure => "Structure",
+            Self::Systems => "Systems",
+            Self::Insert => "Insert",
+            Self::Annotate => "Annotate",
+            Self::Analyse => "Analyse",
+            Self::Site => "Massing & Site",
+            Self::Collaborate => "Collaborate",
+            Self::View => "View",
+            Self::Manage => "Manage",
+            Self::Modify => "Modify",
         }
     }
 }
@@ -424,6 +442,11 @@ pub struct App {
     /// Groups folded away in the browser.
     folded: browser::Folded,
     tab: Tab,
+    /// The one to go back to once nothing is selected.
+    tab_before: Option<Tab>,
+    /// Whether the menu under File is open.
+    file_open: bool,
+    pub dark: bool,
     menu: Option<Menu>,
     filter: Option<Filter>,
     visibility: Option<Visibility>,
@@ -524,7 +547,10 @@ impl App {
             previous: BTreeSet::new(),
             active: None,
             folded: BTreeSet::from(["Ceiling Plans"]),
-            tab: Tab::Build,
+            tab: Tab::Architecture,
+            tab_before: None,
+            file_open: false,
+            dark: false,
             menu: None,
             filter: None,
             visibility: None,
@@ -557,10 +583,45 @@ impl App {
     }
 
     pub fn theme(&self) -> Theme {
-        Theme::Light
+        crate::theme::of(self.dark)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // Done with once something is chosen. Others come of only moving about.
+        let chosen = matches!(
+            message,
+            Message::File(_)
+                | Message::Exchange(_)
+                | Message::Run(_)
+                | Message::Key(..)
+                | Message::Tab(_)
+                | Message::Theme
+        );
+        if chosen {
+            self.file_open = false;
+        }
+        let before = self.view.selected.is_empty();
+        let task = self.handle(message);
+        self.follow_selection(before);
+        task
+    }
+
+    /// Brings what can be done with a selection to hand as soon as there is
+    /// one, and goes back when it has gone.
+    fn follow_selection(&mut self, was_empty: bool) {
+        let is_empty = self.view.selected.is_empty();
+        if was_empty && !is_empty && self.tool.is_none() && self.tab != Tab::Modify {
+            self.tab_before = Some(self.tab);
+            self.tab = Tab::Modify;
+        } else if !was_empty
+            && is_empty
+            && let Some(tab) = self.tab_before.take()
+        {
+            self.tab = tab;
+        }
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::File(message) => return self.update_file(message).map(Message::File),
             Message::Dock(message) => {
@@ -580,7 +641,25 @@ impl App {
                     self.folded.insert(group);
                 }
             }
-            Message::Tab(tab) => self.tab = tab,
+            Message::Tab(tab) => {
+                self.tab = tab;
+                self.tab_before = None;
+            }
+            Message::FileMenu(open) => self.file_open = open,
+            Message::Theme => self.dark = !self.dark,
+            Message::InView(view, command) => {
+                self.active = Some(view);
+                self.run(command);
+            }
+            Message::CropView(view) => {
+                self.active = Some(view);
+                self.run(Command::Draft(DraftKind::Crop));
+            }
+            Message::FitModel => {
+                self.auto_fit = true;
+                let scene = &self.view.scene;
+                self.view.camera = Camera::fit(scene.centre(), scene.radius());
+            }
             Message::Prefer(prefer) => {
                 self.prefer = prefer;
                 if let Some(Tool::Dimension(tool)) = &mut self.tool {
@@ -1177,7 +1256,7 @@ impl App {
         if let Some(view) = made {
             self.dock.open(Panel::Plan(view));
             self.active = Some(view);
-            self.tab = Tab::Rooms;
+            self.tab = Tab::Architecture;
             self.select(None);
             self.sync_views();
         }
@@ -3642,426 +3721,807 @@ impl App {
         }
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
-        let tool = |label, active, message: Option<Message>| {
-            button(text(label).size(12))
-                .padding([4, 10])
-                .style(if active {
-                    button::primary
-                } else {
-                    button::subtle
+    /// What each tab of the ribbon holds.
+    fn panels(&self) -> Vec<ribbon::Panel<'_, Message>> {
+        use icons as i;
+        use ribbon::{Button as B, Panel as P};
+        let any = !self.view.selected.is_empty();
+        let press = |art, label: &str, message: Option<Message>| B::new(art, label, message);
+        let run = |art, label: &str, command: Command| {
+            B::new(art, label, Some(Message::Run(command))).keys(command.shortcut())
+        };
+        // Those that need something to be selected first.
+        let on_selection = |art, label: &str, command: Command| {
+            B::new(art, label, any.then_some(Message::Run(command))).keys(command.shortcut())
+        };
+        let open = |art, label: &str, page| run(art, label, Command::Review(page));
+        let slab = |art, label: &str, category| run(art, label, Command::Slab(category));
+        let placing = |c| matches!(&self.tool, Some(Tool::Opening(tool)) if tool.category == c);
+        let climb = |art, label: &str, category| {
+            let active = matches!(&self.tool, Some(Tool::Stair(t))
+                if self.doc.category(t.settings.type_id) == Ok(category));
+            run(art, label, Command::Stair(category)).active(active)
+        };
+        let line = |art, label: &str, kind| {
+            let active = matches!(&self.tool, Some(Tool::Line(tool)) if tool.kind == kind);
+            run(art, label, Command::Line(kind)).active(active)
+        };
+        let draft = |art, label: &str, kind| {
+            let active = matches!(&self.tool, Some(Tool::Draft(t, _)) if t.kind == kind);
+            run(art, label, Command::Draft(kind)).active(active)
+        };
+        let structure = |art, label: &str, kind| {
+            let active = matches!(&self.tool, Some(Tool::Structure(t)) if t.kind == kind);
+            run(art, label, Command::Structure(kind)).active(active)
+        };
+        let service = |art, label: &str, kind| {
+            let active = matches!(&self.tool, Some(Tool::Run(t)) if t.kind == kind);
+            run(art, label, Command::Services(kind)).active(active)
+        };
+        let site = |art, label: &str, kind| {
+            let active = matches!(&self.tool, Some(Tool::Site(t)) if t.kind == kind);
+            run(art, label, Command::Site(kind)).active(active)
+        };
+        let component = |art, label: &str| {
+            let active = matches!(self.tool, Some(Tool::Component(_)));
+            run(art, label, Command::Component).active(active)
+        };
+        let datum = || {
+            P::new(
+                "Datum",
+                vec![],
+                vec![
+                    run(i::LEVEL, "Level", Command::Level)
+                        .active(matches!(self.tool, Some(Tool::Level(_)))),
+                    line(i::GRID, "Grid", LineKind::Grid),
+                ],
+            )
+        };
+        let exchange =
+            |art, label: &str, message| B::new(art, label, Some(Message::Exchange(message)));
+        match self.tab {
+            Tab::Architecture => vec![
+                P::new(
+                    "Build",
+                    vec![
+                        run(i::WALL, "Wall", Command::Wall)
+                            .active(matches!(self.tool, Some(Tool::Wall(_)))),
+                        run(i::DOOR, "Door", Command::Opening(Category::Doors))
+                            .active(placing(Category::Doors)),
+                        run(i::WINDOW, "Window", Command::Opening(Category::Windows))
+                            .active(placing(Category::Windows)),
+                        component(i::COMPONENT, "Component"),
+                        slab(i::FLOOR, "Floor", Category::Floors),
+                    ],
+                    vec![
+                        slab(i::ROOF, "Roof", Category::Roofs),
+                        draft(i::VAULT, "Extruded roof", DraftKind::Roof),
+                        slab(i::CEILING, "Ceiling", Category::Ceilings),
+                    ],
+                ),
+                P::new(
+                    "Circulation",
+                    vec![climb(i::STAIR, "Stair", Category::Stairs)],
+                    vec![
+                        climb(i::RAMP, "Ramp", Category::Ramps),
+                        run(i::RAILING, "Railing", Command::Railing)
+                            .active(matches!(self.tool, Some(Tool::Railing(_)))),
+                    ],
+                ),
+                P::new(
+                    "Opening",
+                    vec![],
+                    vec![
+                        run(i::OPENING, "Opening", Command::Hole)
+                            .active(matches!(self.tool, Some(Tool::Hole(..)))),
+                        slab(i::SHAFT, "Shaft", Category::Shafts),
+                    ],
+                ),
+                P::new(
+                    "Room & Area",
+                    vec![
+                        run(i::ROOM, "Room or area", Command::Room)
+                            .active(matches!(self.tool, Some(Tool::Room(_)))),
+                    ],
+                    vec![
+                        line(i::BOUNDARY, "Boundary line", LineKind::Separator),
+                        run(i::FILL_ROOMS, "Fill every space", Command::AllRooms),
+                    ],
+                ),
+                datum(),
+            ],
+            Tab::Structure => vec![
+                P::new(
+                    "Structure",
+                    vec![
+                        structure(i::BEAM, "Beam", StructureKind::Beam),
+                        structure(i::COLUMN, "Column", StructureKind::Column),
+                        structure(i::TRUSS, "Truss", StructureKind::Truss),
+                    ],
+                    vec![
+                        structure(i::BRACE, "Brace", StructureKind::Brace),
+                        structure(i::BEAM_SYSTEM, "Beam system", StructureKind::System),
+                    ],
+                ),
+                P::new(
+                    "Foundation",
+                    vec![structure(i::FOOTING, "Footing", StructureKind::Footing)],
+                    vec![on_selection(
+                        i::WALL_FOOTING,
+                        "Wall footings",
+                        Command::Support(Support::WallFootings),
+                    )],
+                ),
+                P::new(
+                    "On Grids",
+                    vec![],
+                    vec![
+                        on_selection(
+                            i::COLUMNS_AT_GRIDS,
+                            "Columns at grids",
+                            Command::Support(Support::ColumnsAtGrids),
+                        ),
+                        on_selection(
+                            i::BEAMS_ON_GRIDS,
+                            "Beams on grids",
+                            Command::Support(Support::BeamsOnGrids),
+                        ),
+                    ],
+                ),
+                P::new(
+                    "Reinforcement & Steel",
+                    vec![
+                        on_selection(i::REBAR, "Rebar", Command::Support(Support::Rebar)),
+                        on_selection(
+                            i::CONNECTION,
+                            "Connections",
+                            Command::Support(Support::Connections),
+                        ),
+                    ],
+                    vec![],
+                ),
+                datum(),
+            ],
+            Tab::Systems => vec![
+                P::new(
+                    "Ducts",
+                    vec![
+                        service(i::DUCT, "Duct", RunKind::Duct),
+                        service(i::ROUND_DUCT, "Round duct", RunKind::RoundDuct),
+                    ],
+                    vec![],
+                ),
+                P::new(
+                    "Plumbing",
+                    vec![service(i::PIPE, "Pipe", RunKind::Pipe)],
+                    vec![],
+                ),
+                P::new(
+                    "Electrical",
+                    vec![
+                        service(i::TRAY, "Cable tray", RunKind::CableTray),
+                        service(i::CONDUIT, "Conduit", RunKind::Conduit),
+                        on_selection(i::CIRCUIT, "Circuit", Command::Circuit),
+                    ],
+                    vec![],
+                ),
+                P::new(
+                    "Equipment",
+                    vec![component(i::EQUIPMENT, "Equipment")],
+                    vec![on_selection(
+                        i::CONNECTED,
+                        "Select connected",
+                        Command::Connected,
+                    )],
+                ),
+            ],
+            Tab::Insert => vec![
+                P::new(
+                    "Link",
+                    vec![open(i::LINK, "Links…", review::Page::Links)],
+                    vec![],
+                ),
+                P::new(
+                    "Import",
+                    vec![exchange(
+                        i::IMPORT,
+                        "Import CAD…",
+                        exchange::Message::ImportCad,
+                    )],
+                    vec![exchange(
+                        i::SURVEY,
+                        "Ground from survey…",
+                        exchange::Message::ImportSurvey,
+                    )],
+                ),
+                P::new(
+                    "Export",
+                    vec![exchange(
+                        i::EXPORT,
+                        "Export IFC…",
+                        exchange::Message::ExportIfc,
+                    )],
+                    vec![
+                        exchange(
+                            i::PLAN,
+                            "Plan to DWG…",
+                            exchange::Message::ExportPlan(CadFormat::Dwg),
+                        ),
+                        exchange(
+                            i::PLAN,
+                            "Plan to DXF…",
+                            exchange::Message::ExportPlan(CadFormat::Dxf),
+                        ),
+                    ],
+                ),
+            ],
+            Tab::Annotate => vec![
+                P::new(
+                    "Dimension",
+                    vec![
+                        run(i::DIMENSION, "Dimension", Command::Dimension)
+                            .active(matches!(self.tool, Some(Tool::Dimension(_)))),
+                    ],
+                    vec![
+                        draft(i::ANGLE, "Angle", DraftKind::Angle),
+                        draft(i::RADIUS, "Radius", DraftKind::Radius),
+                        draft(i::SPOT, "Spot height", DraftKind::Spot),
+                        draft(i::MEASURE, "Measure", DraftKind::Measure),
+                    ],
+                ),
+                P::new(
+                    "Detail",
+                    vec![
+                        draft(i::DETAIL_LINE, "Detail line", DraftKind::Line),
+                        draft(i::DETAIL_ITEM, "Detail item", DraftKind::Item),
+                    ],
+                    vec![
+                        draft(i::DETAIL_ROW, "Row of items", DraftKind::Row),
+                        draft(i::INSULATION, "Insulation", DraftKind::Insulation),
+                        draft(i::REGION, "Hatched region", DraftKind::Region),
+                        draft(i::CLOUD, "Revision cloud", DraftKind::Cloud),
+                        draft(i::NORTH, "North arrow", DraftKind::North),
+                    ],
+                ),
+                P::new(
+                    "Text",
+                    vec![
+                        run(i::TEXT, "Text", Command::Note)
+                            .active(matches!(self.tool, Some(Tool::Note(_)))),
+                    ],
+                    vec![draft(i::KEYNOTE, "Keynote", DraftKind::Keynote)],
+                ),
+                P::new(
+                    "Tag",
+                    vec![
+                        run(i::TAG, "Tag", Command::Tag)
+                            .active(matches!(self.tool, Some(Tool::Tag(_)))),
+                        run(i::TAG_ALL, "Tag all", Command::TagAll),
+                    ],
+                    vec![],
+                ),
+            ],
+            Tab::Analyse => vec![
+                P::new(
+                    "Checks",
+                    vec![
+                        open(i::CLASH, "Clashes…", review::Page::Clashes),
+                        open(i::CHECKS, "Services…", review::Page::Faults),
+                        site(i::TRAVEL, "Path of travel", SiteKind::Travel),
+                    ],
+                    vec![],
+                ),
+                P::new(
+                    "Systems",
+                    vec![
+                        open(i::FLOW, "Flow and pressure…", review::Page::Flows),
+                        open(i::PANEL, "Panels…", review::Page::Panels),
+                        open(i::HEAT, "Heating and cooling…", review::Page::Loads),
+                    ],
+                    vec![],
+                ),
+                P::new(
+                    "Structure",
+                    vec![open(i::FRAME, "Structure…", review::Page::Frame)],
+                    vec![],
+                ),
+            ],
+            Tab::Site => {
+                let hidden = self.doc.masses_hidden();
+                let show = if hidden { "Show masses" } else { "Hide masses" };
+                let two = self.view.selected.len() == 2;
+                let compare = two.then_some(Message::Run(Command::CutAndFill));
+                vec![
+                    P::new(
+                        "Mass",
+                        vec![site(i::MASS, "Mass", SiteKind::Mass)],
+                        vec![run(i::EYE, show, Command::ShowMasses)],
+                    ),
+                    P::new(
+                        "Model by Mass",
+                        vec![],
+                        vec![
+                            on_selection(
+                                i::FLOOR,
+                                "Floors from mass",
+                                Command::FromMass(Category::Floors),
+                            ),
+                            on_selection(i::ROOF, "Roof", Command::FromMass(Category::Roofs)),
+                            on_selection(i::WALL, "Walls", Command::FromMass(Category::Walls)),
+                        ],
+                    ),
+                    P::new(
+                        "Ground",
+                        vec![
+                            site(i::GROUND, "Ground", SiteKind::Ground),
+                            component(i::TREE, "Site component"),
+                        ],
+                        vec![
+                            site(i::SPOT, "Spot height", SiteKind::Spot),
+                            exchange(
+                                i::SURVEY,
+                                "Ground from survey…",
+                                exchange::Message::ImportSurvey,
+                            ),
+                            press(i::CUT_FILL, "Cut and fill", compare),
+                        ],
+                    ),
+                    P::new(
+                        "Property",
+                        vec![site(i::PROPERTY, "Property line", SiteKind::Property)],
+                        vec![open(i::BEARINGS, "From bearings…", review::Page::Bearings)],
+                    ),
+                ]
+            }
+            Tab::Collaborate => vec![
+                P::new(
+                    "Worksharing",
+                    vec![open(i::SHARE, "Worksharing…", review::Page::Worksets)],
+                    vec![],
+                ),
+                P::new(
+                    "Coordinate",
+                    vec![
+                        open(i::LINK, "Links…", review::Page::Links),
+                        open(i::CLASH, "Clashes…", review::Page::Clashes),
+                    ],
+                    vec![],
+                ),
+                P::new(
+                    "Assistant",
+                    vec![
+                        press(
+                            i::ASSISTANT,
+                            "Assistant",
+                            Some(Message::Assistant(assistant::Message::Toggle)),
+                        )
+                        .active(self.assistant.on),
+                    ],
+                    vec![],
+                ),
+            ],
+            Tab::View => {
+                let palette = |art, label: &str, panel| {
+                    run(art, label, Command::Toggle(panel)).active(self.dock.is_open(panel))
+                };
+                let sheet = Message::Browser(browser::Message::NewSheet);
+                vec![
+                    P::new(
+                        "Graphics",
+                        vec![run(i::EYE, "Visibility…", Command::Visibility)],
+                        vec![
+                            open(i::LAYERS, "What views show…", review::Page::Shown),
+                            press(i::THEME, "Dark theme", Some(Message::Theme)).active(self.dark),
+                        ],
+                    ),
+                    P::new(
+                        "Create",
+                        vec![
+                            line(i::SECTION, "Section", LineKind::Section),
+                            draft(i::CALLOUT, "Callout", DraftKind::Callout),
+                        ],
+                        vec![draft(i::CROP, "Crop view", DraftKind::Crop)],
+                    ),
+                    P::new(
+                        "Sheets",
+                        vec![press(i::SHEET, "New sheet", Some(sheet))],
+                        vec![],
+                    ),
+                    P::new(
+                        "Windows",
+                        vec![palette(i::MODEL, "3D", Panel::View)],
+                        vec![
+                            palette(i::PALETTE, "Properties", Panel::Properties),
+                            palette(i::SCHEDULE, "Project Browser", Panel::Browser),
+                            palette(i::HISTORY, "History", Panel::History),
+                        ],
+                    ),
+                ]
+            }
+            Tab::Manage => {
+                let editing = self.editing_group.is_some();
+                let kinds = self.doc.group_kinds().into_iter();
+                let kinds: Vec<_> = kinds
+                    .map(|id| properties::Choice {
+                        id: Some(id),
+                        name: self.doc.name(id).unwrap_or_default().into(),
+                    })
+                    .collect();
+                let place = pick_list(kinds, None::<properties::Choice>, |c| {
+                    Message::PlaceGroup(c.id.expect("a group always has an id"))
                 })
-                .on_press_maybe(message)
-        };
-        let wall = match &self.tool {
-            Some(Tool::Wall(tool)) => Some(tool),
+                .placeholder("Place group…")
+                .text_size(11)
+                .padding([3, 7]);
+                let finish = if editing {
+                    "Finish group"
+                } else {
+                    "Edit group"
+                };
+                let edit = (editing || any).then_some(Message::Run(Command::EditGroup));
+                let mut groups = P::new(
+                    "Groups",
+                    vec![on_selection(i::GROUP, "Group", Command::Group)],
+                    vec![
+                        press(i::EDIT, finish, edit).active(editing),
+                        on_selection(i::UNGROUP, "Ungroup", Command::Ungroup),
+                    ],
+                );
+                groups.more = Some(place.into());
+                vec![
+                    P::new(
+                        "Phasing",
+                        vec![run(
+                            i::PHASES,
+                            "Phases…",
+                            Command::Manage(manage::Page::Phases),
+                        )],
+                        vec![on_selection(i::DEMOLISH, "Demolish", Command::Demolish)],
+                    ),
+                    P::new(
+                        "Design Options",
+                        vec![run(
+                            i::OPTIONS,
+                            "Design options…",
+                            Command::Manage(manage::Page::Options),
+                        )],
+                        vec![],
+                    ),
+                    groups,
+                    P::new(
+                        "Assemblies",
+                        vec![],
+                        vec![
+                            on_selection(i::ASSEMBLY, "Assembly", Command::Assemble),
+                            on_selection(i::DISASSEMBLE, "Disassemble", Command::Disassemble),
+                        ],
+                    ),
+                ]
+            }
+            Tab::Modify => self.modify_panels(),
+        }
+    }
+
+    /// The tools that change things, and those for what is selected.
+    fn modify_panels(&self) -> Vec<ribbon::Panel<'_, Message>> {
+        use icons as i;
+        use ribbon::{Button as B, Panel as P};
+        let doing = match &self.tool {
+            Some(Tool::Modify(tool)) => Some(tool.op),
             _ => None,
         };
-        let lining = |kind| matches!(&self.tool, Some(Tool::Line(tool)) if tool.kind == kind);
-        let placing =
-            |category| matches!(&self.tool, Some(Tool::Opening(tool)) if tool.category == category);
-        let modify = match &self.tool {
-            Some(Tool::Modify(tool)) => Some(tool),
-            _ => None,
+        let op = |op: Op| {
+            let (art, label) = match op {
+                Op::Move => (i::MOVE, "Move"),
+                Op::Copy => (i::COPY, "Copy"),
+                Op::Rotate => (i::ROTATE, "Rotate"),
+                Op::MirrorPick => (i::MIRROR, "Mirror"),
+                Op::MirrorDraw => (i::MIRROR_LINE, "Mirror line"),
+                Op::Offset => (i::OFFSET, "Offset"),
+                Op::Align => (i::ALIGN, "Align"),
+                Op::TrimCorner => (i::CORNER, "Corner"),
+                Op::TrimSingle => (i::TRIM, "Trim"),
+                Op::TrimMultiple => (i::TRIM_MANY, "Trim many"),
+                Op::Split => (i::SPLIT, "Split"),
+                Op::Fillet => (i::FILLET, "Fillet"),
+                Op::Array => (i::ARRAY, "Array"),
+                Op::Scale => (i::SCALE, "Scale"),
+            };
+            let command = Command::Modify(op);
+            B::new(art, label, Some(Message::Run(command)))
+                .keys(command.shortcut())
+                .active(doing == Some(op))
         };
-        let sketch = match &self.tool {
-            Some(Tool::Sketch(sketch)) => Some(sketch),
-            _ => None,
+        let selected = &self.view.selected;
+        let any = !selected.is_empty();
+        let on_selection = |art, label: &str, command: Command| {
+            B::new(art, label, any.then_some(Message::Run(command))).keys(command.shortcut())
         };
-        let (can_undo, can_redo) = match sketch {
-            Some(sketch) => (sketch.can_undo(), sketch.can_redo()),
-            None => (
+        let mut panels = vec![
+            P::new(
+                "Modify",
+                vec![op(Op::Move), op(Op::Copy), op(Op::Rotate), op(Op::Align)],
+                vec![
+                    op(Op::MirrorPick),
+                    op(Op::MirrorDraw),
+                    op(Op::Offset),
+                    op(Op::TrimCorner),
+                    op(Op::TrimSingle),
+                    op(Op::TrimMultiple),
+                    op(Op::Split),
+                    op(Op::Fillet),
+                    op(Op::Array),
+                    op(Op::Scale),
+                ],
+            ),
+            P::new(
+                "Selection",
+                vec![on_selection(i::DELETE, "Delete", Command::Delete)],
+                vec![
+                    on_selection(i::SIMILAR, "Create similar", Command::CreateSimilar),
+                    on_selection(i::FLIP, "Flip", Command::Flip),
+                    on_selection(i::PIN, "Pin", Command::Pin(true)),
+                    on_selection(i::FILTER, "Filter…", Command::Filter),
+                    on_selection(i::EYE, "Hide in view", Command::HideSelection(true)),
+                ],
+            ),
+        ];
+        let mut own = vec![];
+        let all = |test: &dyn Fn(Category) -> bool| {
+            let mut kinds = selected.iter().map(|id| self.doc.category(*id));
+            any && kinds.all(|c| c.is_ok_and(test))
+        };
+        let about = |message| Some(Message::Properties(message));
+        if all(&|c| c == Category::Walls) {
+            let attach = |on| about(properties::Message::AttachTop(on));
+            own.push(B::new(i::ATTACH, "Attach top", attach(true)));
+            own.push(B::new(i::DETACH, "Detach top", attach(false)));
+        }
+        if let (1, Some(first)) = (selected.len(), selected.first()) {
+            if self.doc.slab_level(*first).is_ok() {
+                let edit = about(properties::Message::EditBoundary(*first));
+                own.push(B::new(i::EDIT, "Edit boundary", edit));
+            }
+            let family = self.doc.family_of(*first).ok();
+            let loaded = self.doc.loaded_families();
+            if let Some(family) = family.filter(|f| loaded.iter().any(|(id, _)| id == f)) {
+                let edit = about(properties::Message::EditFamily(family));
+                own.push(B::new(i::EDIT, "Edit family", edit));
+            }
+            if let Ok(kind) = self.doc.type_of(*first)
+                && layers::has_layers(&self.doc, kind)
+            {
+                let edit = about(properties::Message::Layers(kind));
+                own.push(B::new(i::LAYERS, "Layers…", edit));
+            }
+        }
+        if !own.is_empty() {
+            let name = selected.first().map(|id| self.doc.category(*id));
+            let name = name.and_then(std::result::Result::ok);
+            panels.push(P::new(name.map_or("", |c| c.name()), own, vec![]));
+        }
+        panels
+    }
+
+    /// What the tab for changing things is called, and whether it is about
+    /// something in particular.
+    fn modify_name(&self) -> (String, bool) {
+        let categories = self.view.selected.iter().map(|id| self.doc.category(*id));
+        let mut categories: Vec<_> = categories.filter_map(std::result::Result::ok).collect();
+        categories.dedup();
+        match categories[..] {
+            [] => ("Modify".into(), false),
+            [one] => (format!("Modify | {}", one.name()), true),
+            _ => ("Modify | Several".into(), true),
+        }
+    }
+
+    /// The name of the tool in use, for the bar that has its options.
+    fn tool_name(&self) -> Option<String> {
+        Some(match self.tool.as_ref()? {
+            Tool::Wall(_) => "Place Wall".into(),
+            Tool::Modify(t) => t.op.name().into(),
+            Tool::Opening(t) => format!("Place {}", t.category.name().trim_end_matches('s')),
+            Tool::Sketch(t) => match t.category {
+                Category::Shafts => "Sketch Shaft".into(),
+                c => format!("Sketch {}", c.name().trim_end_matches('s')),
+            },
+            Tool::Line(t) => match t.kind {
+                LineKind::Grid => "Place Grid".into(),
+                LineKind::Section => "Place Section".into(),
+                LineKind::Separator => "Place Boundary".into(),
+            },
+            Tool::Level(_) => "Place Level".into(),
+            Tool::Room(_) => "Place Room".into(),
+            Tool::Hole(..) => "Place Opening".into(),
+            Tool::Dimension(_) => "Place Dimension".into(),
+            Tool::Tag(_) => "Place Tag".into(),
+            Tool::Note(_) => "Place Text".into(),
+            Tool::Draft(t, _) => t.kind.name().into(),
+            Tool::Component(_) => "Place Component".into(),
+            Tool::Stair(_) => "Place Stair or Ramp".into(),
+            Tool::Railing(_) => "Place Railing".into(),
+            Tool::Structure(t) => format!("Place {}", t.kind.name()),
+            Tool::Run(t) => format!("Place {}", t.kind.category().name().trim_end_matches('s')),
+            Tool::Site(t) => t.kind.name().into(),
+            Tool::Group(_) => "Place Group".into(),
+        })
+    }
+
+    /// Pictures along the top for what is wanted at any time.
+    fn quick_bar(&self, theme: &Theme) -> Element<'_, Message> {
+        use icons as i;
+        use ribbon::Button as B;
+        let (can_undo, can_redo) = match &self.tool {
+            Some(Tool::Sketch(sketch)) => (sketch.can_undo(), sketch.can_redo()),
+            _ => (
                 self.doc.undo_names().next().is_some(),
                 self.doc.redo_names().next().is_some(),
             ),
         };
-        let file = |message| Some(Message::File(message));
-        let toolbar = row![
-            tool("New", false, file(files::Message::New)),
-            tool("Open", false, file(files::Message::Open)),
-            tool("Save", false, file(files::Message::Save)),
-            rule::vertical(1),
-            tool(
-                "Undo",
-                false,
-                can_undo.then_some(Message::History(history::Message::Undo(1)))
+        let command = if cfg!(target_os = "macos") {
+            "⌘"
+        } else {
+            "Ctrl+"
+        };
+        let file = |art, label: &str, message, key: &str| {
+            let keys = format!("{command}{key}");
+            let b = B::new(art, label, Some(Message::File(message))).keys(keys);
+            ribbon::icon(theme, b, true)
+        };
+        let back = |art, label: &str, can: bool, message, key: &str| {
+            let message = can.then_some(Message::History(message));
+            let b = B::new(art, label, message).keys(format!("{command}{key}"));
+            ribbon::icon(theme, b, true)
+        };
+        let run = |art, label: &str, command: Command, active| {
+            let b = B::new(art, label, Some(Message::Run(command)));
+            ribbon::icon(theme, b.keys(command.shortcut()).active(active), true)
+        };
+        let bar = row![
+            file(i::NEW, "New", files::Message::New, "N"),
+            file(i::OPEN, "Open", files::Message::Open, "O"),
+            file(i::SAVE, "Save", files::Message::Save, "S"),
+            container(rule::vertical(1)).padding([5, 3]),
+            back(i::UNDO, "Undo", can_undo, history::Message::Undo(1), "Z"),
+            back(i::REDO, "Redo", can_redo, history::Message::Redo(1), "⇧Z"),
+            container(rule::vertical(1)).padding([5, 3]),
+            run(i::SELECT, "Select", Command::Select, self.tool.is_none()),
+            run(i::FIT, "Zoom to fit", Command::Fit, false),
+            run(i::DIMENSION, "Aligned dimension", Command::Dimension, false),
+            run(i::TAG, "Tag by category", Command::Tag, false),
+            run(i::TEXT, "Write text", Command::Note, false),
+            run(
+                i::SECTION,
+                "Cut a section",
+                Command::Line(LineKind::Section),
+                false
             ),
-            tool(
-                "Redo",
-                false,
-                can_redo.then_some(Message::History(history::Message::Redo(1)))
-            ),
-            tool("Zoom to fit", false, Some(Message::Run(Command::Fit))),
-            rule::vertical(1),
-            tool(
-                "Select",
-                self.tool.is_none(),
-                Some(Message::Run(Command::Select))
-            ),
-            rule::vertical(1),
         ]
-        .push(sketch.is_none().then(|| {
-            row(Tab::ALL.map(|tab| {
-                button(text(tab.name()).size(11))
-                    .padding([5, 6])
-                    .style(move |theme: &Theme, status| {
-                        let mut style = button::text(theme, status);
-                        if tab == self.tab {
-                            style.text_color = theme.palette().primary;
-                        }
-                        style
-                    })
-                    .on_press(Message::Tab(tab))
-                    .into()
-            }))
-        }))
-        .height(34)
-        .align_y(Center)
-        .padding(4)
-        .spacing(4);
-        // The tools of the tab that is open, in a row of their own.
-        let tab_bar = sketch.is_none().then(|| {
-            let slab = |label, category| {
-                tool(label, false, Some(Message::Run(Command::Slab(category)))).into()
+        .spacing(1)
+        .align_y(Center);
+        let view = self
+            .active_plan()
+            .map(|id| Panel::Plan(id).title(&self.doc));
+        let changed = if self.files.is_modified(&self.doc) {
+            " •"
+        } else {
+            ""
+        };
+        let title = format!("{}{changed}", self.files.name());
+        let title = match view {
+            Some(view) => format!("{title} — {view}"),
+            None => title,
+        };
+        let theme = B::new(i::THEME, "Light or dark", Some(Message::Theme)).active(self.dark);
+        let shade =
+            |theme: &Theme| container::background(theme.extended_palette().background.weak.color);
+        container(
+            row![
+                container(bar).width(FillPortion(1)),
+                text(title).size(12).style(text::secondary),
+                container(ribbon::icon(&self.theme(), theme, true))
+                    .width(FillPortion(1))
+                    .align_right(Fill),
+            ]
+            .align_y(Center)
+            .padding([0, 6]),
+        )
+        .height(30)
+        .center_y(30)
+        .style(shade)
+        .into()
+    }
+
+    /// File, and then a tab for each kind of work.
+    fn tabs(&self) -> Element<'_, Message> {
+        let sketching = matches!(self.tool, Some(Tool::Sketch(_)));
+        let file = button(text("File").size(12))
+            .padding([5, 14])
+            .style(|theme: &Theme, status| button::Style {
+                border: iced::border::rounded(3),
+                ..button::primary(theme, status)
+            })
+            .on_press(Message::FileMenu(true));
+        let tabs = Tab::ALL.into_iter().map(|tab| {
+            let (name, special) = match tab {
+                Tab::Modify => self.modify_name(),
+                tab => (tab.name().into(), false),
             };
-            let climb = |label, category| {
-                let active = matches!(&self.tool, Some(Tool::Stair(t))
-                    if self.doc.category(t.settings.type_id) == Ok(category));
-                tool(label, active, Some(Message::Run(Command::Stair(category)))).into()
-            };
-            let line = |label, kind| {
-                let command = Command::Line(kind);
-                tool(label, lining(kind), Some(Message::Run(command))).into()
-            };
-            let tools: Vec<Element<'_, Message>> = match self.tab {
-                Tab::Build => vec![
-                    tool("Wall", wall.is_some(), Some(Message::Run(Command::Wall))).into(),
-                    tool(
-                        "Door",
-                        placing(Category::Doors),
-                        Some(Message::Run(Command::Opening(Category::Doors))),
-                    )
-                    .into(),
-                    tool(
-                        "Window",
-                        placing(Category::Windows),
-                        Some(Message::Run(Command::Opening(Category::Windows))),
-                    )
-                    .into(),
-                    tool(
-                        "Opening",
-                        matches!(self.tool, Some(Tool::Hole(..))),
-                        Some(Message::Run(Command::Hole)),
-                    )
-                    .into(),
-                    slab("Floor", Category::Floors),
-                    slab("Roof", Category::Roofs),
-                    tool(
-                        "Extruded roof",
-                        matches!(&self.tool, Some(Tool::Draft(t, _)) if t.kind == DraftKind::Roof),
-                        Some(Message::Run(Command::Draft(DraftKind::Roof))),
-                    )
-                    .into(),
-                    slab("Ceiling", Category::Ceilings),
-                    slab("Shaft", Category::Shafts),
-                    climb("Stair", Category::Stairs),
-                    climb("Ramp", Category::Ramps),
-                    tool(
-                        "Railing",
-                        matches!(self.tool, Some(Tool::Railing(_))),
-                        Some(Message::Run(Command::Railing)),
-                    )
-                    .into(),
-                    tool(
-                        "Component",
-                        matches!(self.tool, Some(Tool::Component(_))),
-                        Some(Message::Run(Command::Component)),
-                    )
-                    .into(),
-                ],
-                Tab::Structure => {
-                    let place = |label, kind| {
-                        let active =
-                            matches!(&self.tool, Some(Tool::Structure(t)) if t.kind == kind);
-                        let command = Command::Structure(kind);
-                        tool(label, active, Some(Message::Run(command))).into()
+            let active = tab == self.tab;
+            button(text(name).size(12).wrapping(text::Wrapping::None))
+                .padding([5, 9])
+                .style(move |theme: &Theme, status| {
+                    let palette = theme.extended_palette();
+                    let mut style = button::text(theme, status);
+                    let plain = theme.palette().text;
+                    style.text_color = match (special, active) {
+                        (true, _) => theme.palette().success,
+                        (false, true) => theme.palette().primary,
+                        (false, false) => plain.scale_alpha(0.8),
                     };
-                    let any = !self.view.selected.is_empty();
-                    let follow = |label, support| {
-                        let command = Command::Support(support);
-                        tool(label, false, any.then_some(Message::Run(command))).into()
-                    };
-                    vec![
-                        place("Beam", StructureKind::Beam),
-                        place("Column", StructureKind::Column),
-                        place("Brace", StructureKind::Brace),
-                        place("Truss", StructureKind::Truss),
-                        place("Beam system", StructureKind::System),
-                        place("Footing", StructureKind::Footing),
-                        follow("Columns at grids", Support::ColumnsAtGrids),
-                        follow("Beams on grids", Support::BeamsOnGrids),
-                        follow("Wall footings", Support::WallFootings),
-                        follow("Rebar", Support::Rebar),
-                        follow("Connections", Support::Connections),
-                    ]
-                }
-                Tab::Services => {
-                    let draw = |label, kind| {
-                        let active = matches!(&self.tool, Some(Tool::Run(t)) if t.kind == kind);
-                        let command = Command::Services(kind);
-                        tool(label, active, Some(Message::Run(command))).into()
-                    };
-                    let any = !self.view.selected.is_empty();
-                    let follow = |label, command| {
-                        tool(label, false, any.then_some(Message::Run(command))).into()
-                    };
-                    vec![
-                        draw("Duct", RunKind::Duct),
-                        draw("Round duct", RunKind::RoundDuct),
-                        draw("Pipe", RunKind::Pipe),
-                        draw("Cable tray", RunKind::CableTray),
-                        draw("Conduit", RunKind::Conduit),
-                        tool(
-                            "Equipment",
-                            matches!(self.tool, Some(Tool::Component(_))),
-                            Some(Message::Run(Command::Component)),
-                        )
-                        .into(),
-                        follow("Circuit", Command::Circuit),
-                        follow("Select connected", Command::Connected),
-                    ]
-                }
-                Tab::Site => {
-                    let draw = |label, kind| {
-                        let active = matches!(&self.tool, Some(Tool::Site(t)) if t.kind == kind);
-                        let command = Command::Site(kind);
-                        tool(label, active, Some(Message::Run(command))).into()
-                    };
-                    let any = !self.view.selected.is_empty();
-                    let from_mass = |label, category| {
-                        let command = Command::FromMass(category);
-                        tool(label, false, any.then_some(Message::Run(command))).into()
-                    };
-                    let survey = Message::Exchange(exchange::Message::ImportSurvey);
-                    let bearings = Command::Review(review::Page::Bearings);
-                    let two = self.view.selected.len() == 2;
-                    let compare = two.then_some(Message::Run(Command::CutAndFill));
-                    vec![
-                        draw("Ground", SiteKind::Ground),
-                        draw("Spot height", SiteKind::Spot),
-                        tool("Ground from survey…", false, Some(survey)).into(),
-                        tool("Cut and fill", false, compare).into(),
-                        draw("Mass", SiteKind::Mass),
-                        from_mass("Floors from mass", Category::Floors),
-                        from_mass("Roof", Category::Roofs),
-                        from_mass("Walls", Category::Walls),
-                        tool(
-                            if self.doc.masses_hidden() {
-                                "Show masses"
-                            } else {
-                                "Hide masses"
-                            },
-                            false,
-                            Some(Message::Run(Command::ShowMasses)),
-                        )
-                        .into(),
-                        draw("Property line", SiteKind::Property),
-                        tool("From bearings…", false, Some(Message::Run(bearings))).into(),
-                        tool(
-                            "Site component",
-                            matches!(self.tool, Some(Tool::Component(_))),
-                            Some(Message::Run(Command::Component)),
-                        )
-                        .into(),
-                    ]
-                }
-                Tab::Check => {
-                    let open = |label, page| {
-                        tool(label, false, Some(Message::Run(Command::Review(page)))).into()
-                    };
-                    let walking =
-                        matches!(&self.tool, Some(Tool::Site(t)) if t.kind == SiteKind::Travel);
-                    let walk = Command::Site(SiteKind::Travel);
-                    vec![
-                        open("Clashes…", review::Page::Clashes),
-                        open("Services…", review::Page::Faults),
-                        open("Flow and pressure…", review::Page::Flows),
-                        open("Panels…", review::Page::Panels),
-                        open("Heating and cooling…", review::Page::Loads),
-                        open("Structure…", review::Page::Frame),
-                        tool("Path of travel", walking, Some(Message::Run(walk))).into(),
-                    ]
-                }
-                Tab::Rooms => vec![
-                    tool(
-                        "Room or area",
-                        matches!(self.tool, Some(Tool::Room(_))),
-                        Some(Message::Run(Command::Room)),
-                    )
-                    .into(),
-                    line("Boundary line", LineKind::Separator),
-                    tool(
-                        "Fill every space",
-                        false,
-                        Some(Message::Run(Command::AllRooms)),
-                    )
-                    .into(),
-                ],
-                Tab::Datum => vec![
-                    line("Grid", LineKind::Grid),
-                    tool(
-                        "Level",
-                        matches!(self.tool, Some(Tool::Level(_))),
-                        Some(Message::Run(Command::Level)),
-                    )
-                    .into(),
-                    line("Section", LineKind::Section),
-                ],
-                Tab::Manage => {
-                    let any = !self.view.selected.is_empty();
-                    let run =
-                        |label, command| tool(label, false, Some(Message::Run(command))).into();
-                    let on_selection = |label, command| {
-                        tool(label, false, any.then_some(Message::Run(command))).into()
-                    };
-                    let editing = self.editing_group.is_some();
-                    let kinds = self.doc.group_kinds().into_iter();
-                    let kinds: Vec<_> = kinds
-                        .map(|id| properties::Choice {
-                            id: Some(id),
-                            name: self.doc.name(id).unwrap_or_default().into(),
-                        })
-                        .collect();
-                    let place = pick_list(kinds, None::<properties::Choice>, |c| {
-                        Message::PlaceGroup(c.id.expect("a group always has an id"))
-                    })
-                    .placeholder("Place group…")
-                    .text_size(12)
-                    .padding([4, 8]);
-                    vec![
-                        tool(
-                            "Assistant",
-                            self.assistant.on,
-                            Some(Message::Assistant(assistant::Message::Toggle)),
-                        )
-                        .into(),
-                        run("What views show…", Command::Review(review::Page::Shown)),
-                        run("Phases…", Command::Manage(manage::Page::Phases)),
-                        on_selection("Demolish", Command::Demolish),
-                        run("Design options…", Command::Manage(manage::Page::Options)),
-                        on_selection("Group", Command::Group),
-                        place.into(),
-                        tool(
-                            if editing {
-                                "Finish group"
-                            } else {
-                                "Edit group"
-                            },
-                            editing,
-                            (editing || any).then_some(Message::Run(Command::EditGroup)),
-                        )
-                        .into(),
-                        on_selection("Ungroup", Command::Ungroup),
-                        on_selection("Assembly", Command::Assemble),
-                        on_selection("Disassemble", Command::Disassemble),
-                    ]
-                }
-                Tab::Share => {
-                    let share = Command::Review(review::Page::Worksets);
-                    vec![
-                        exchange::tools(|label, message| {
-                            tool(label, false, Some(Message::Exchange(message))).into()
-                        }),
-                        rule::vertical(1).into(),
-                        tool("Worksharing…", false, Some(Message::Run(share))).into(),
-                        tool(
-                            "Links…",
-                            false,
-                            Some(Message::Run(Command::Review(review::Page::Links))),
-                        )
-                        .into(),
-                    ]
-                }
-                Tab::Annotate => {
-                    let draft = |label, kind| {
-                        let active =
-                            matches!(&self.tool, Some(Tool::Draft(t, _)) if t.kind == kind);
-                        let command = Command::Draft(kind);
-                        tool(label, active, Some(Message::Run(command))).into()
-                    };
-                    vec![
-                        tool(
-                            "Dimension",
-                            matches!(self.tool, Some(Tool::Dimension(_))),
-                            Some(Message::Run(Command::Dimension)),
-                        )
-                        .into(),
-                        tool(
-                            "Tag",
-                            matches!(self.tool, Some(Tool::Tag(_))),
-                            Some(Message::Run(Command::Tag)),
-                        )
-                        .into(),
-                        tool("Tag all", false, Some(Message::Run(Command::TagAll))).into(),
-                        tool(
-                            "Text",
-                            matches!(self.tool, Some(Tool::Note(_))),
-                            Some(Message::Run(Command::Note)),
-                        )
-                        .into(),
-                        draft("Angle", DraftKind::Angle),
-                        draft("Radius", DraftKind::Radius),
-                        draft("Spot height", DraftKind::Spot),
-                        draft("Measure", DraftKind::Measure),
-                        draft("Detail line", DraftKind::Line),
-                        draft("Hatched region", DraftKind::Region),
-                        draft("Keynote", DraftKind::Keynote),
-                        draft("Revision cloud", DraftKind::Cloud),
-                        draft("North arrow", DraftKind::North),
-                        draft("Callout", DraftKind::Callout),
-                        draft("Detail item", DraftKind::Item),
-                        draft("Row of items", DraftKind::Row),
-                        draft("Insulation", DraftKind::Insulation),
-                    ]
-                }
-            };
-            row(tools).height(34).align_y(Center).padding(4).spacing(4)
+                    if active {
+                        style.background = Some(palette.background.weakest.color.into());
+                        let radius = iced::border::top(4);
+                        style.border = iced::Border::default().rounded(radius);
+                    }
+                    style
+                })
+                // Nothing else can be started in the middle of a sketch.
+                .on_press_maybe((!sketching).then_some(Message::Tab(tab)))
+                .into()
         });
-        let ops = Op::ALL.map(|op| {
-            let label = match op {
-                Op::MirrorPick => "Mirror",
-                Op::MirrorDraw => "Mirror line",
-                Op::TrimCorner => "Corner",
-                Op::TrimSingle => "Trim",
-                Op::TrimMultiple => "Trim many",
-                Op::Split => "Split",
-                _ => op.name(),
-            };
-            let active = modify.is_some_and(|tool| tool.op == op);
-            tool(label, active, Some(Message::Run(Command::Modify(op)))).into()
-        });
-        let modify_bar = row(ops)
-            .push(modify.map(|_| rule::vertical(1)))
-            .push(modify.map(|tool| {
-                tool::strip(tool.op, &tool.settings, &self.texts).map(Message::ModifyOptions)
-            }))
-            .push(match &self.tool {
-                Some(Tool::Dimension(_)) => Some(row![
-                    rule::vertical(1),
-                    tool(
-                        "Wall faces",
-                        self.prefer == Prefer::Faces,
-                        Some(Message::Prefer(Prefer::Faces))
-                    ),
-                    tool(
-                        "Wall centrelines",
-                        self.prefer == Prefer::Centrelines,
-                        Some(Message::Prefer(Prefer::Centrelines))
-                    ),
-                ]),
-                Some(Tool::Draft(draft, _))
-                    if matches!(draft.kind, DraftKind::Item | DraftKind::Row) =>
-                {
+        let shade =
+            |theme: &Theme| container::background(theme.extended_palette().background.weak.color);
+        container(
+            row![file]
+                .push(space().width(6))
+                .push(row(tabs))
+                .align_y(iced::alignment::Vertical::Bottom),
+        )
+        .padding(iced::Padding::new(0.0).left(6.0).top(2.0))
+        .width(Fill)
+        .height(28)
+        .style(shade)
+        .into()
+    }
+
+    /// What the tool in use can be set to do. As tall when there is none, so
+    /// that plans stay put.
+    fn options_bar(&self) -> Element<'_, Message> {
+        let tool = |label, active, message: Option<Message>| {
+            button(text(label).size(12))
+                .padding([4, 10])
+                .style(ribbon::flat(active))
+                .on_press_maybe(message)
+        };
+        let check = |label: &'static str, on, message: fn(bool) -> Message| {
+            checkbox(on)
+                .label(label)
+                .size(14)
+                .text_size(12)
+                .on_toggle(message)
+        };
+        let options: Option<Element<'_, Message>> = match &self.tool {
+            Some(Tool::Modify(tool)) => {
+                let strip = tool::strip(tool.op, &tool.settings, &self.texts);
+                Some(strip.map(Message::ModifyOptions))
+            }
+            Some(Tool::Sketch(sketch)) => Some(sketch_options::strip(sketch).map(Message::Sketch)),
+            Some(Tool::Wall(tool)) => {
+                let strip = tool_options::strip(&self.doc, &tool.settings, &self.texts);
+                Some(strip.map(Message::ToolOptions))
+            }
+            Some(Tool::Dimension(_)) => {
+                let prefer = |label, to| tool(label, self.prefer == to, Some(Message::Prefer(to)));
+                let both = row![
+                    prefer("Wall faces", Prefer::Faces),
+                    prefer("Wall centrelines", Prefer::Centrelines),
+                ];
+                Some(both.spacing(4).into())
+            }
+            Some(Tool::Draft(draft, _)) => match draft.kind {
+                DraftKind::Item | DraftKind::Row => {
                     let name = |id| self.doc.name(id).unwrap_or_default();
                     let types = self.doc.types_in(Category::DetailItems).into_iter();
                     let types = types.map(|id| properties::Choice {
@@ -4073,64 +4533,78 @@ impl App {
                     });
                     let types: Vec<_> = types.collect();
                     let current = types.iter().find(|c| c.id == draft.item).cloned();
-                    let types = iced::widget::pick_list(types, current, |c| {
+                    let types = pick_list(types, current, |c| {
                         Message::DetailItem(c.id.expect("types always have an id"))
                     });
-                    Some(
-                        row![rule::vertical(1), types.text_size(12).padding([3, 8])]
-                            .spacing(8)
-                            .align_y(Center),
-                    )
+                    Some(types.text_size(12).padding([3, 8]).into())
                 }
-                Some(Tool::Draft(draft, _)) if draft.kind == DraftKind::Roof => Some(
-                    row![
-                        rule::vertical(1),
-                        checkbox(draft.curved)
-                            .label("Curved")
-                            .size(14)
-                            .text_size(12)
-                            .on_toggle(Message::Curved)
-                    ]
-                    .spacing(8)
-                    .align_y(Center),
-                ),
-                Some(Tool::Draft(draft, _)) if draft.kind == DraftKind::Line => Some(
-                    row![
-                        rule::vertical(1),
-                        checkbox(draft.dashed)
-                            .label("Dashed")
-                            .size(14)
-                            .text_size(12)
-                            .on_toggle(Message::Dashed)
-                    ]
-                    .spacing(8)
-                    .align_y(Center),
-                ),
-                Some(Tool::Tag(tag)) => Some(
-                    row![
-                        rule::vertical(1),
-                        checkbox(tag.leader)
-                            .label("Leader")
-                            .size(14)
-                            .text_size(12)
-                            .on_toggle(Message::TagLeader)
-                    ]
-                    .spacing(8)
-                    .align_y(Center),
-                ),
+                DraftKind::Roof => Some(check("Curved", draft.curved, Message::Curved).into()),
+                DraftKind::Line => Some(check("Dashed", draft.dashed, Message::Dashed).into()),
                 _ => None,
-            })
-            .push(sketch.map(|_| rule::vertical(1)))
-            .push(sketch.map(|sketch| sketch_options::strip(sketch).map(Message::Sketch)))
-            .push(wall.map(|_| rule::vertical(1)))
-            .push(wall.map(|tool| {
-                tool_options::strip(&self.doc, &tool.settings, &self.texts)
-                    .map(Message::ToolOptions)
-            }))
-            .height(34)
+            },
+            Some(Tool::Tag(tag)) => Some(check("Leader", tag.leader, Message::TagLeader).into()),
+            _ => None,
+        };
+        let name = self.tool_name().map(|name| {
+            text(name)
+                .size(12)
+                .style(|theme: &Theme| text::Style {
+                    color: Some(theme.palette().success),
+                })
+                .wrapping(text::Wrapping::None)
+        });
+        let bar = row![]
+            .push(name)
+            .push(options)
             .align_y(Center)
-            .padding(4)
-            .spacing(4);
+            .spacing(14)
+            .padding([0, 10])
+            .height(32);
+        container(bar).width(Fill).height(32).into()
+    }
+
+    /// The menu under File.
+    fn file_menu(&self) -> Vec<Item<Message>> {
+        let command = if cfg!(target_os = "macos") {
+            "⌘"
+        } else {
+            "Ctrl+"
+        };
+        let item = |label: &str, key: &str, message| Item::Action {
+            label: label.into(),
+            shortcut: match key {
+                "" => String::new(),
+                key => format!("{command}{key}"),
+            },
+            message: Some(message),
+        };
+        use exchange::Message as X;
+        use files::Message as F;
+        vec![
+            item("New project", "N", Message::File(F::New)),
+            item("Open…", "O", Message::File(F::Open)),
+            item("Save project", "S", Message::File(F::Save)),
+            item("Save as…", "⇧S", Message::File(F::SaveAs)),
+            Item::Rule,
+            item("Import CAD…", "", Message::Exchange(X::ImportCad)),
+            item("Export IFC…", "", Message::Exchange(X::ExportIfc)),
+            item(
+                "Export plan to DWG…",
+                "",
+                Message::Exchange(X::ExportPlan(CadFormat::Dwg)),
+            ),
+            item(
+                "Export plan to DXF…",
+                "",
+                Message::Exchange(X::ExportPlan(CadFormat::Dxf)),
+            ),
+            Item::Rule,
+            item("Close", "W", Message::File(F::Close)),
+        ]
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        let theme = self.theme();
         let chosen = self.view.selected.len();
         let chosen = (chosen > 0).then(|| {
             button(text(format!("{chosen} selected")).size(12))
@@ -4138,35 +4612,59 @@ impl App {
                 .style(button::subtle)
                 .on_press(Message::Run(Command::Filter))
         });
+        let divide = || container(rule::vertical(1)).height(14);
         let status = row![text(self.status()).size(12), space().width(Fill)]
-            .push(chosen)
             .push(
                 self.assistant
                     .on
-                    .then(|| text("Open to assistants").size(12)),
+                    .then(|| text("Open to assistants").size(11)),
             )
-            .push(text(format!("{} walls", self.model.walls().len())).size(12))
+            .push(divide())
             .push(
-                button(text(self.place()).size(12))
+                button(text(self.place()).size(11))
                     .padding([0, 6])
                     .style(button::subtle)
                     .on_press(Message::Run(Command::Manage(manage::Page::Options))),
             )
-            .spacing(16)
-            .padding([4, 10]);
-        let page = column![toolbar]
-            // As tall while a sketch hides them, so that plans stay put.
-            .push(container(tab_bar).height(34))
-            .push(modify_bar)
-            .push(rule::horizontal(1))
-            .push(self.dock_area())
-            .push(status);
+            .push(divide())
+            .push(text(format!("{} walls", self.model.walls().len())).size(11))
+            .push(divide())
+            .push(chosen)
+            .push(ribbon::icon(
+                &theme,
+                ribbon::Button::new(
+                    icons::FILTER,
+                    "Filter what is selected",
+                    (!self.view.selected.is_empty()).then_some(Message::Run(Command::Filter)),
+                ),
+                false,
+            ))
+            .align_y(Center)
+            .spacing(8)
+            .height(26)
+            .padding([0, 8]);
+        let page = column![
+            self.quick_bar(&theme),
+            self.tabs(),
+            ribbon::view(&theme, self.panels()),
+            rule::horizontal(1),
+            self.options_bar(),
+            rule::horizontal(1),
+        ]
+        .push(self.dock_area())
+        .push(status);
         let menu = self.menu.as_ref();
         let menu = menu.map(|m| menu::overlay(m.at, || self.menu_items(m), Message::CloseMenu));
         let filter = self.filter.as_ref();
         let filter = filter.map(|f| f.view(&self.doc, &self.view.selected).map(Message::Filter));
+        let file_menu = self.file_open.then(|| {
+            // Under the button that opens it.
+            let at = Point::new(6.0, 59.0);
+            menu::overlay(at, || self.file_menu(), Message::FileMenu(false))
+        });
         stack![page]
             .push(menu)
+            .push(file_menu)
             .push(filter)
             .push(
                 self.visibility
@@ -4244,7 +4742,89 @@ impl App {
             .into()
     }
 
+    /// What is under each view, to set how it shows.
+    fn view_bar(&self, panel: Panel) -> Option<Element<'_, Message>> {
+        use icons as i;
+        use ribbon::Button as B;
+        let theme = self.theme();
+        let mut bar = row![].spacing(2).padding([0, 6]).align_y(Center);
+        let press = |art, label: &str, message: Message, active: bool| {
+            let b = B::new(art, label, Some(message)).active(active);
+            ribbon::icon(&theme, b, false)
+        };
+        match panel {
+            Panel::Plan(view) => {
+                let plan = self.plans.get(&view)?;
+                let properties = Message::Properties;
+                // One that follows a template is set there.
+                let locked = self.doc.template_of(view).is_some();
+                let scale = properties::Scale(plan.scale);
+                if locked {
+                    bar = bar.push(text(scale.to_string()).size(11).style(text::secondary));
+                } else {
+                    let scales = properties::SCALES.map(properties::Scale);
+                    let scales = pick_list(scales, Some(scale), move |s| {
+                        Message::Properties(properties::Message::ViewScale(view, s.0))
+                    });
+                    bar = bar.push(scales.text_size(11).padding([1, 6]));
+                }
+                let cropped = plan.crop.is_some();
+                let crop = match cropped {
+                    true => properties(properties::Message::Uncrop(view)),
+                    false => Message::CropView(view),
+                };
+                let what = if cropped {
+                    "Show all of it"
+                } else {
+                    "Crop view"
+                };
+                let named = |message| Message::InView(view, message);
+                bar = bar
+                    .push(press(i::CROP, what, crop, cropped))
+                    .push(press(
+                        i::EYE,
+                        "Visibility",
+                        named(Command::Visibility),
+                        false,
+                    ))
+                    .push(press(
+                        i::REVEAL,
+                        "Reveal what is hidden",
+                        named(Command::Reveal),
+                        plan.reveal,
+                    ))
+                    .push(press(i::FIT, "Zoom to fit", named(Command::Fit), false));
+                let color = self.doc.view_color(view).is_some();
+                bar =
+                    bar.push(color.then(|| text("Rooms coloured").size(11).style(text::secondary)));
+            }
+            Panel::Elevation(_) | Panel::View => {
+                let shown = Message::Run(Command::Review(review::Page::Shown));
+                bar = bar.push(press(i::EYE, "What views show", shown, false));
+                if panel == Panel::View {
+                    let fit = Message::FitModel;
+                    bar = bar.push(press(i::FIT, "Zoom to fit", fit, false));
+                }
+            }
+            _ => return None,
+        }
+        let shade = |theme: &Theme| {
+            container::background(theme.extended_palette().background.weakest.color)
+        };
+        let bar = container(bar).width(Fill).height(26).center_y(26);
+        Some(column![rule::horizontal(1), bar.style(shade)].into())
+    }
+
+    /// What is in a tab, and the bar under it if it is a view.
     fn panel(&self, panel: Panel) -> Element<'_, Message> {
+        let inside = self.contents(panel);
+        match self.view_bar(panel) {
+            Some(bar) => column![container(inside).height(Fill), bar].into(),
+            None => inside,
+        }
+    }
+
+    fn contents(&self, panel: Panel) -> Element<'_, Message> {
         let selected = &*self.view.selected;
         match panel {
             Panel::View => self.view.view().map(Message::View),
@@ -4458,7 +5038,7 @@ mod tests {
     use iced::{Rectangle, Settings, Size};
     use iced_test::simulator::{self, Simulator};
 
-    const SIZE: Size = Size::new(1600.0, 1000.0);
+    const SIZE: Size = Size::new(1600.0, 1110.0);
 
     /// Drives the app as the iced runtime does: events go through the real
     /// widgets, and the messages they produce go to `update`.
@@ -4662,8 +5242,8 @@ mod tests {
             let moved = |position| Event::Mouse(mouse::Event::CursorMoved { position });
             s.point_at(inside);
             s.simulate([moved(inside)]);
-            s.point_at(Point::new(1200.0, 300.0));
-            s.simulate([moved(Point::new(1200.0, 300.0))]);
+            s.point_at(Point::new(1200.0, 381.0));
+            s.simulate([moved(Point::new(1200.0, 381.0))]);
         });
         let mark = ui.0.doc.parameter(wall, BuiltIn::Mark).unwrap().value;
         assert_eq!(mark, Some(Value::Text("W1".into())));
@@ -4671,15 +5251,15 @@ mod tests {
     }
 
     /// Points in the empty part of the default layout's plan and 3D panes.
-    const PLAN: Point = Point::new(700.0, 400.0);
-    const VIEW_3D: Point = Point::new(1330.0, 400.0);
+    const PLAN: Point = Point::new(700.0, 481.0);
+    const VIEW_3D: Point = Point::new(1330.0, 481.0);
 
     #[test]
     fn clicking_a_wall_in_the_3d_view_selects_it() {
         let mut ui = Ui::new();
         ui.press(VIEW_3D, mouse::Button::Left);
         assert_eq!(ui.selected(), 1);
-        ui.press(Point::new(1100.0, 145.0), mouse::Button::Left);
+        ui.press(Point::new(1100.0, 226.0), mouse::Button::Left);
         assert_eq!(ui.selected(), 0);
     }
 
@@ -4827,7 +5407,7 @@ mod tests {
         let panes = ui.0.dock.panes.len();
         let history = ui.centre_of("History");
         // The middle of the Properties palette.
-        let target = Point::new(175.0, 330.0);
+        let target = Point::new(175.0, 411.0);
         ui.press(history, mouse::Button::Left);
         ui.move_to(history);
         ui.move_to(target);
@@ -4966,6 +5546,7 @@ mod tests {
     #[test]
     fn splitting_then_trimming_from_the_toolbar() {
         let (mut ui, [a, b]) = room();
+        ui.0.tab = Tab::Modify;
         ui.act(|s| drop(s.click("Split").unwrap()));
         ui.click(Point::new(a.x + 60.0, a.y));
         assert_eq!(ui.walls().len(), 5);
@@ -5158,7 +5739,7 @@ mod tests {
     /// Finds the height on screen where clicking picks an element, in the pane
     /// that plans and elevations share.
     fn height_of(ui: &mut Ui, id: ElementId) -> f32 {
-        (135..730)
+        (216..800)
             .step_by(3)
             .map(|y| y as f32)
             .find(|y| {
@@ -5217,7 +5798,7 @@ mod tests {
     #[test]
     fn a_section_cuts_the_building_and_picks_what_it_cuts() {
         let (mut ui, [a, b]) = room();
-        ui.act(|s| drop(s.click("DATUM").unwrap()));
+        ui.act(|s| drop(s.click("View").unwrap()));
         ui.act(|s| drop(s.click("Section").unwrap()));
         let y = (a.y + b.y) / 2.0;
         ui.click(Point::new(a.x - 60.0, y));
@@ -5232,8 +5813,8 @@ mod tests {
         // Across the view it meets a cut wall, the wall behind, and a cut wall.
         let mut met = vec![];
         for x in (360..1060).step_by(4) {
-            ui.press(Point::new(x as f32, 400.0), mouse::Button::Left);
-            ui.release(Point::new(x as f32, 400.0), mouse::Button::Left);
+            ui.press(Point::new(x as f32, 481.0), mouse::Button::Left);
+            ui.release(Point::new(x as f32, 481.0), mouse::Button::Left);
             let picked = ui.0.view.selected.first().copied();
             if picked.is_some() && met.last() != Some(&picked) {
                 met.push(picked);
@@ -5316,7 +5897,7 @@ mod tests {
     fn rooms_are_placed_named_and_kept_up_to_date() {
         let (mut ui, [a, b]) = room();
         // Divide it in two with a room line.
-        ui.act(|s| drop(s.click("ROOMS").unwrap()));
+        ui.act(|s| drop(s.click("Architecture").unwrap()));
         ui.act(|s| drop(s.click("Boundary line").unwrap()));
         let x = (a.x + b.x) / 2.0;
         ui.click(Point::new(x, a.y));
@@ -5444,7 +6025,7 @@ mod tests {
         assert_eq!(ui.selected(), 4);
         // Clicking elsewhere only closes it, and the selection stays.
         ui.right_click(Point::new((a.x + b.x) / 2.0, a.y));
-        ui.click(Point::new(500.0, 800.0));
+        ui.click(Point::new(500.0, 881.0));
         assert!(ui.0.menu.is_none() && ui.selected() == 4);
         ui.named(key::Named::Escape);
         assert_eq!(ui.selected(), 0);
@@ -5452,6 +6033,8 @@ mod tests {
         ui.choose("Select previous");
         assert_eq!(ui.selected(), 4);
         ui.right_click(VIEW_3D);
+        // So that there is only one on the screen.
+        ui.0.tab = Tab::Architecture;
         ui.choose("Delete");
         assert!(ui.walls().is_empty());
         // The last tool used was for walls.
@@ -5574,7 +6157,7 @@ mod tests {
             let types = ui.0.doc.types_in(category).into_iter();
             types.flat_map(|t| ui.0.doc.instances_of(t)).collect()
         };
-        ui.choose("ANNOTATE");
+        ui.choose("Annotate");
         ui.choose("Angle");
         ui.click(Point::new((a.x + b.x) / 2.0, a.y));
         ui.click(Point::new(a.x, (a.y + b.y) / 2.0));
@@ -5624,7 +6207,7 @@ mod tests {
             ui.0.update(Message::Browser(browser::Message::Open(Panel::Elevation(
                 source,
             ))));
-        ui.choose("ANNOTATE");
+        ui.choose("Annotate");
         ui.choose("Measure");
         // Where a height in the elevation is on screen depends on the layout, so
         // these go in as the view would send them.
@@ -5648,7 +6231,7 @@ mod tests {
         assert!(matches!(ui.0.tool, Some(Tool::Draft(..))));
         ui.named(key::Named::Escape);
         // A click in the middle of the view picks something without trouble.
-        let here = ui.centre_of("ANNOTATE");
+        let here = ui.centre_of("Annotate");
         ui.click(Point::new(here.x, 500.0));
     }
 
@@ -5657,7 +6240,7 @@ mod tests {
         let (mut ui, [a, b]) = room();
         ui.named(key::Named::Escape);
         ui.0.run(Command::Select);
-        ui.choose("ANNOTATE");
+        ui.choose("Annotate");
         ui.choose("Keynote");
         ui.click(Point::new((a.x + b.x) / 2.0, a.y));
         ui.click(Point::new(b.x + 60.0, a.y - 40.0));
@@ -5704,7 +6287,7 @@ mod tests {
             ))));
         let all = ui.0.view.scene.len();
         let camera = ui.0.view.camera;
-        ui.choose("MANAGE");
+        ui.choose("View");
         ui.choose("What views show…");
         ui.choose("Walls");
         assert!(ui.0.view.scene.is_empty(), "{}", ui.0.status());
@@ -5987,7 +6570,7 @@ mod tests {
         let (mut ui, [a, b]) = room();
         ui.named(key::Named::Escape);
         ui.0.run(Command::Select);
-        ui.choose("ANNOTATE");
+        ui.choose("Annotate");
         ui.choose("Detail item");
         let drawn = |ui: &Ui| -> Vec<ElementId> {
             let types = ui.0.doc.types_in(Category::DetailItems).into_iter();
@@ -6112,6 +6695,69 @@ mod tests {
     }
 
     #[test]
+    fn the_ribbon_follows_what_is_selected() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.choose("Annotate");
+        let wall = Point::new((a.x + b.x) / 2.0, a.y);
+        ui.click(wall);
+        assert_eq!((ui.selected(), ui.0.tab), (1, Tab::Modify));
+        ui.centre_of("Modify | Walls");
+        // What walls have of their own is there.
+        ui.choose("Layers…");
+        assert!(ui.0.layers.is_some(), "{}", ui.0.status());
+        ui.named(key::Named::Escape);
+        // And with nothing selected it goes back to where it was.
+        ui.named(key::Named::Escape);
+        assert_eq!((ui.selected(), ui.0.tab), (0, Tab::Annotate));
+        // A tab chosen in between is stayed on.
+        ui.click(wall);
+        ui.choose("Manage");
+        ui.named(key::Named::Escape);
+        assert_eq!((ui.selected(), ui.0.tab), (0, Tab::Manage));
+    }
+
+    #[test]
+    fn every_tab_fits_in_the_window() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let last = |tab| match tab {
+            Tab::Architecture | Tab::Structure => "Grid",
+            Tab::Systems => "Select connected",
+            Tab::Insert => "Plan to DXF…",
+            Tab::Annotate => "Tag all",
+            Tab::Analyse => "Structure…",
+            Tab::Site => "From bearings…",
+            Tab::Collaborate => "Assistant",
+            Tab::View => "History",
+            Tab::Manage => "Disassemble",
+            Tab::Modify => "Hide in view",
+        };
+        for tab in Tab::ALL {
+            ui.0.tab = tab;
+            // Even in a window that is not very wide.
+            let size = Size::new(1280.0, 800.0);
+            let mut s = Simulator::with_size(Settings::default(), size, ui.0.view());
+            let found = s.find(last(tab)).unwrap_or_else(|e| panic!("{tab:?}: {e}"));
+            let right = found.bounds().x + found.bounds().width;
+            assert!(right < size.width, "{tab:?} ends at {right}");
+        }
+    }
+
+    #[test]
+    fn the_file_menu_opens_and_closes() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        ui.choose("File");
+        ui.centre_of("Save as…");
+        ui.click(Point::new(900.0, 700.0));
+        assert!(!ui.0.file_open);
+        ui.choose("File");
+        // Anything that is chosen closes it too.
+        ui.0.dark = false;
+        let _ = ui.0.update(Message::Theme);
+        assert!(ui.0.dark && !ui.0.file_open);
+    }
+
+    #[test]
     fn a_wall_type_is_built_from_layers() {
         let (mut ui, _) = room();
         ui.named(key::Named::Escape);
@@ -6210,7 +6856,7 @@ mod tests {
     #[test]
     fn the_menu_stays_on_screen_and_toggles_palettes() {
         let mut ui = Ui::new();
-        ui.right_click(Point::new(1590.0, 735.0));
+        ui.right_click(Point::new(1590.0, 816.0));
         let item = ui.centre_of("Filter selection…");
         assert!(item.x < SIZE.width && item.y > 500.0);
         let toggle = Point::new(item.x, item.y + 110.0);
@@ -6269,6 +6915,7 @@ mod tests {
         assert!(shows(&ui, true, ceiling) && !shows(&ui, false, ceiling));
         let before = ui.0.model.slabs()[&ceiling].area();
 
+        ui.0.tab = Tab::Architecture;
         ui.act(|s| drop(s.click("Shaft").unwrap()));
         draw(
             &mut ui,
@@ -6349,7 +6996,7 @@ mod tests {
             ui.0.update(Message::Browser(browser::Message::Open(Panel::Plan(view))));
         assert_eq!(ui.0.active_plan(), Some(view));
         let gross = |ui: &Ui| ui.0.model.rooms().values().map(|r| r.area()).sum::<f64>();
-        ui.act(|s| drop(s.click("ROOMS").unwrap()));
+        ui.act(|s| drop(s.click("Architecture").unwrap()));
         ui.act(|s| drop(s.click("Fill every space").unwrap()));
         let walls = ui.walls();
         let (w, h) = (walls[1].length() + 200.0, walls[0].length() + 200.0);
@@ -6378,24 +7025,24 @@ mod tests {
     #[test]
     fn ducts_are_drawn_joined_and_traced() {
         let mut ui = Ui::with(sample::empty().unwrap());
-        ui.act(|s| drop(s.click("SERVICES").unwrap()));
+        ui.act(|s| drop(s.click("Systems").unwrap()));
         ui.act(|s| drop(s.click("Duct").unwrap()));
         let of = |ui: &Ui, category| -> Vec<ElementId> {
             let types = ui.0.doc.types_in(category).into_iter();
             types.flat_map(|t| ui.0.doc.instances_of(t)).collect()
         };
-        ui.click(Point::new(500.0, 300.0));
-        ui.click(Point::new(800.0, 300.0));
-        ui.click(Point::new(800.0, 500.0));
+        ui.click(Point::new(500.0, 381.0));
+        ui.click(Point::new(800.0, 381.0));
+        ui.click(Point::new(800.0, 581.0));
         assert_eq!(of(&ui, Category::Ducts).len(), 2, "{}", ui.0.status());
         // A change of height on the way makes a riser.
         ui.enter("BaseOffset", "3200");
-        ui.click(Point::new(600.0, 500.0));
+        ui.click(Point::new(600.0, 581.0));
         assert_eq!(of(&ui, Category::Ducts).len(), 4);
         ui.named(key::Named::Escape);
         // A branch off the first one comes down to its height by itself.
-        ui.click(Point::new(650.0, 300.0));
-        ui.click(Point::new(650.0, 200.0));
+        ui.click(Point::new(650.0, 381.0));
+        ui.click(Point::new(650.0, 281.0));
         ui.named(key::Named::Escape);
         ui.named(key::Named::Escape);
         let ducts = of(&ui, Category::Ducts);
@@ -6405,8 +7052,9 @@ mod tests {
         let fittings = ui.0.doc.fittings(&ui.0.model);
         assert_eq!(fittings.len(), 4, "{fittings:?}");
 
-        ui.click(Point::new(800.0, 400.0));
+        ui.click(Point::new(800.0, 481.0));
         assert_eq!(ui.selected(), 1);
+        ui.0.tab = Tab::Systems;
         ui.act(|s| drop(s.click("Select connected").unwrap()));
         assert_eq!(ui.selected(), 5, "{}", ui.0.status());
         let ret = ui.0.doc.systems()[1];
@@ -6422,13 +7070,13 @@ mod tests {
             let types = ui.0.doc.types_in(category).into_iter();
             types.flat_map(|t| ui.0.doc.instances_of(t)).collect()
         };
-        ui.act(|s| drop(s.click("SITE").unwrap()));
+        ui.act(|s| drop(s.click("Massing & Site").unwrap()));
         ui.act(|s| drop(s.click("Ground").unwrap()));
         for (x, y) in [
-            (400.0, 250.0),
-            (900.0, 250.0),
-            (900.0, 700.0),
-            (400.0, 700.0),
+            (400.0, 331.0),
+            (900.0, 331.0),
+            (900.0, 781.0),
+            (400.0, 781.0),
         ] {
             ui.click(Point::new(x, y));
         }
@@ -6440,7 +7088,7 @@ mod tests {
 
         ui.act(|s| drop(s.click("Spot height").unwrap()));
         ui.enter("site height", "1200");
-        ui.click(Point::new(650.0, 450.0));
+        ui.click(Point::new(650.0, 531.0));
         let model = &ui.0.model.components()[&ground[0]];
         assert!(
             (model.extent().1 - 1200.0).abs() < 1.0,
@@ -6448,21 +7096,21 @@ mod tests {
             model.extent()
         );
         assert!(!model.symbol.is_empty(), "it has contours");
-        ui.click(Point::new(380.0, 450.0));
+        ui.click(Point::new(380.0, 531.0));
         assert!(ui.0.status().contains("no ground"), "{}", ui.0.status());
 
         ui.act(|s| drop(s.click("Property line").unwrap()));
-        for (x, y) in [(380.0, 230.0), (920.0, 230.0), (920.0, 720.0)] {
+        for (x, y) in [(380.0, 311.0), (920.0, 311.0), (920.0, 801.0)] {
             ui.click(Point::new(x, y));
         }
         // Back to the start closes it as well.
-        ui.click(Point::new(380.0, 230.0));
+        ui.click(Point::new(380.0, 311.0));
         assert_eq!(of(&ui, Category::PropertyLines).len(), 1);
 
-        ui.act(|s| drop(s.click("CHECK").unwrap()));
+        ui.act(|s| drop(s.click("Analyse").unwrap()));
         ui.act(|s| drop(s.click("Path of travel").unwrap()));
-        ui.click(Point::new(500.0, 400.0));
-        ui.click(Point::new(800.0, 600.0));
+        ui.click(Point::new(500.0, 481.0));
+        ui.click(Point::new(800.0, 681.0));
         assert_eq!(
             of(&ui, Category::PathsOfTravel).len(),
             1,
@@ -6476,7 +7124,7 @@ mod tests {
         ui.0.place_survey(survey);
         assert!(ui.0.status().contains("5 places"), "{}", ui.0.status());
         ui.0.set_selection(of(&ui, Category::Topography).into_iter().collect());
-        ui.act(|s| drop(s.click("SITE").unwrap()));
+        ui.act(|s| drop(s.click("Massing & Site").unwrap()));
         ui.act(|s| drop(s.click("Cut and fill").unwrap()));
         assert!(ui.0.status().contains("fill"), "{}", ui.0.status());
         // One from the national grid is brought near.
@@ -6494,22 +7142,23 @@ mod tests {
     #[test]
     fn a_mass_becomes_a_building() {
         let mut ui = Ui::with(sample::empty().unwrap());
-        ui.act(|s| drop(s.click("SITE").unwrap()));
+        ui.act(|s| drop(s.click("Massing & Site").unwrap()));
         ui.act(|s| drop(s.click("Mass").unwrap()));
         ui.enter("site height", "6000");
         for (x, y) in [
-            (450.0, 250.0),
-            (800.0, 250.0),
-            (800.0, 600.0),
-            (450.0, 600.0),
+            (450.0, 331.0),
+            (800.0, 331.0),
+            (800.0, 681.0),
+            (450.0, 681.0),
         ] {
             ui.click(Point::new(x, y));
         }
         ui.named(key::Named::Enter);
         ui.named(key::Named::Escape);
         // Picked by its edge, as what is under it has to be in reach.
-        ui.click(Point::new(800.0, 400.0));
+        ui.click(Point::new(800.0, 481.0));
         assert_eq!(ui.selected(), 1, "{}", ui.0.status());
+        ui.0.tab = Tab::Site;
         ui.act(|s| drop(s.click("Floors from mass").unwrap()));
         assert!(ui.0.status().contains("Made 2 floors"), "{}", ui.0.status());
         ui.act(|s| drop(s.click("Roof").unwrap()));
@@ -6526,7 +7175,7 @@ mod tests {
     #[test]
     fn property_lines_come_from_bearings() {
         let mut ui = Ui::with(sample::empty().unwrap());
-        ui.act(|s| drop(s.click("SITE").unwrap()));
+        ui.act(|s| drop(s.click("Massing & Site").unwrap()));
         ui.act(|s| drop(s.click("From bearings…").unwrap()));
         ui.enter("bearings", "30 @ 90; nonsense");
         assert!(ui.0.status().contains("nonsense"), "{}", ui.0.status());
@@ -6557,7 +7206,7 @@ mod tests {
                 [200.0, 200.0],
             )
         });
-        ui.act(|s| drop(s.click("CHECK").unwrap()));
+        ui.act(|s| drop(s.click("Analyse").unwrap()));
         ui.act(|s| drop(s.click("Clashes…").unwrap()));
         ui.act(|s| drop(s.click("Look for clashes").unwrap()));
         let found = ui.0.review.clashes.clone().unwrap();
@@ -6567,6 +7216,7 @@ mod tests {
         ui.act(|s| drop(s.click("Show").unwrap()));
         assert!(ui.0.review.page.is_none());
         assert_eq!(*ui.0.view.selected, BTreeSet::from(found[0].pair));
+        ui.0.tab = Tab::Analyse;
         ui.act(|s| drop(s.click("Services…").unwrap()));
         assert_eq!(ui.0.review.faults.len(), 1);
         ui.named(key::Named::Escape);
@@ -6593,7 +7243,7 @@ mod tests {
             let ends = [(at(1200.0, 0.0), 800.0), (at(6000.0, 0.0), 800.0)];
             t.create_run(kind, level, system, ends, [200.0, 200.0])
         });
-        ui.act(|s| drop(s.click("CHECK").unwrap()));
+        ui.act(|s| drop(s.click("Analyse").unwrap()));
         ui.act(|s| drop(s.click("Flow and pressure…").unwrap()));
         let flows = ui.0.review.flows.clone();
         assert_eq!((flows.len(), flows[0].problem), (1, None));
@@ -6610,6 +7260,7 @@ mod tests {
         ui.act(|s| drop(s.click("Flow and pressure…").unwrap()));
         ui.act(|s| drop(s.click("Show the way").unwrap()));
         assert_eq!(ui.selected(), 2);
+        ui.0.tab = Tab::Analyse;
         ui.act(|s| drop(s.click("Panels…").unwrap()));
         ui.act(|s| drop(s.click("Done").unwrap()));
         assert!(ui.0.review.page.is_none());
@@ -6636,7 +7287,7 @@ mod tests {
             Ok(())
         });
         ui.0.set_selection(beam.into_iter().collect());
-        ui.act(|s| drop(s.click("CHECK").unwrap()));
+        ui.act(|s| drop(s.click("Analyse").unwrap()));
         ui.act(|s| drop(s.click("Structure…").unwrap()));
         ui.enter("force", "10");
         ui.act(|s| drop(s.click("Load selection").unwrap()));
@@ -6675,9 +7326,9 @@ mod tests {
         let (mut ui, _) = room();
         ui.named(key::Named::Escape);
         ui.0.run(Command::Select);
-        ui.act(|s| drop(s.click("ROOMS").unwrap()));
+        ui.act(|s| drop(s.click("Architecture").unwrap()));
         ui.act(|s| drop(s.click("Fill every space").unwrap()));
-        ui.act(|s| drop(s.click("CHECK").unwrap()));
+        ui.act(|s| drop(s.click("Analyse").unwrap()));
         ui.act(|s| drop(s.click("Heating and cooling…").unwrap()));
         let loads = ui.0.review.loads.clone();
         assert_eq!(loads.len(), 1, "{}", ui.0.status());
@@ -6714,7 +7365,7 @@ mod tests {
             }
             Ok(())
         });
-        ui.act(|s| drop(s.click("SERVICES").unwrap()));
+        ui.act(|s| drop(s.click("Systems").unwrap()));
         ui.0.set_selection(made[1..].iter().copied().collect());
         ui.act(|s| drop(s.click("Circuit").unwrap()));
         assert!(
@@ -6748,7 +7399,7 @@ mod tests {
             }
             Ok(())
         });
-        ui.act(|s| drop(s.click("STRUCTURE").unwrap()));
+        ui.act(|s| drop(s.click("Structure").unwrap()));
         let grids: BTreeSet<_> = ui.0.doc.grids().into_iter().map(|(id, _)| id).collect();
         ui.0.set_selection(grids);
         ui.act(|s| drop(s.click("Columns at grids").unwrap()));
@@ -6763,7 +7414,7 @@ mod tests {
         // A bay is filled with one click, its beams turned by Space.
         let view = *ui.0.plans.keys().next().unwrap();
         ui.named(key::Named::Escape);
-        let middle = Point::new(700.0, 420.0);
+        let middle = Point::new(700.0, 501.0);
         ui.act(|s| drop(s.click("Beam system").unwrap()));
         ui.enter("Distance", "600");
         ui.click(middle);
@@ -6773,8 +7424,8 @@ mod tests {
 
         // Beams are drawn between two clicks.
         ui.type_keys("bm");
-        ui.click(Point::new(600.0, 200.0));
-        ui.click(Point::new(800.0, 200.0));
+        ui.click(Point::new(600.0, 281.0));
+        ui.click(Point::new(800.0, 281.0));
         assert_eq!(
             of(&ui, Category::StructuralFraming).len(),
             5,
@@ -6800,7 +7451,7 @@ mod tests {
     #[test]
     fn walls_are_given_footings_and_bars() {
         let (mut ui, _) = room();
-        ui.act(|s| drop(s.click("STRUCTURE").unwrap()));
+        ui.act(|s| drop(s.click("Structure").unwrap()));
         let walls: BTreeSet<_> = ui.0.model.walls().keys().copied().collect();
         ui.0.set_selection(walls.clone());
         ui.act(|s| drop(s.click("Wall footings").unwrap()));
@@ -6825,7 +7476,7 @@ mod tests {
         let [existing, new] = ui.0.doc.phases()[..] else {
             panic!()
         };
-        ui.act(|s| drop(s.click("MANAGE").unwrap()));
+        ui.act(|s| drop(s.click("Manage").unwrap()));
         let middle = (a.y + b.y) / 2.0;
         // A wall that was there before, taken down now.
         ui.click(Point::new(b.x, middle));
@@ -6836,6 +7487,7 @@ mod tests {
             let _ = ui.0.update(Message::Properties(message));
         };
         set(BuiltIn::PhaseCreated, existing);
+        ui.0.tab = Tab::Manage;
         ui.act(|s| drop(s.click("Demolish").unwrap()));
         let value = |ui: &Ui, p| ui.0.doc.parameter(wall, p).unwrap().value.unwrap();
         assert_eq!(
@@ -6861,8 +7513,8 @@ mod tests {
         assert_eq!(ui.0.plans[&view].walls.len(), 1);
         ui.type_keys("wa");
         ui.act(|s| drop(s.click("Line").unwrap()));
-        ui.click(Point::new(700.0, 300.0));
-        ui.click(Point::new(800.0, 300.0));
+        ui.click(Point::new(700.0, 381.0));
+        ui.click(Point::new(800.0, 381.0));
         ui.named(key::Named::Escape);
         ui.named(key::Named::Escape);
         assert_eq!(ui.0.plans[&view].walls.len(), 2);
@@ -6874,7 +7526,7 @@ mod tests {
     #[test]
     fn phases_and_options_have_dialogs() {
         let (mut ui, [a, b]) = room();
-        ui.act(|s| drop(s.click("MANAGE").unwrap()));
+        ui.act(|s| drop(s.click("Manage").unwrap()));
         ui.act(|s| drop(s.click("Phases…").unwrap()));
         ui.act(|s| drop(s.click("Add before all").unwrap()));
         assert_eq!(ui.0.doc.phases().len(), 3);
@@ -6949,7 +7601,7 @@ mod tests {
         assert_eq!(ui.selected(), 4, "one part picks the whole group");
         ui.centre_of("Walls (4), in group Group");
 
-        ui.act(|s| drop(s.click("MANAGE").unwrap()));
+        ui.act(|s| drop(s.click("Manage").unwrap()));
         let _ = ui.0.update(Message::PlaceGroup(kind));
         ui.click(Point::new(middle.x, b.y + 150.0));
         ui.named(key::Named::Escape);
@@ -6958,6 +7610,7 @@ mod tests {
         // Split one in two, and the other is as well.
         ui.named(key::Named::Escape);
         ui.click(Point::new(middle.x, a.y));
+        ui.0.tab = Tab::Manage;
         ui.act(|s| drop(s.click("Edit group").unwrap()));
         ui.click(Point::new(middle.x, a.y));
         assert_eq!(ui.selected(), 1, "its parts can be picked now");
@@ -6976,6 +7629,7 @@ mod tests {
         assert_eq!(ui.walls().len(), 9);
 
         ui.click(Point::new(a.x, middle.y));
+        ui.0.tab = Tab::Manage;
         ui.act(|s| drop(s.click("Assembly").unwrap()));
         let assembly = ui.0.doc.assemblies()[0];
         assert!(ui.0.doc.assembly(assembly).unwrap().members().len() >= 4);
@@ -7014,7 +7668,7 @@ mod tests {
     #[test]
     fn cad_drawings_are_imported_and_drawn_over() {
         let mut ui = Ui::with(sample::empty().unwrap());
-        ui.act(|s| drop(s.click("SHARE").unwrap()));
+        ui.act(|s| drop(s.click("Insert").unwrap()));
         ui.centre_of("Import CAD…");
         let read = exchange::Message::Read(Ok(Some(survey(8000.0))));
         let _ = ui.0.update(Message::Exchange(read));
@@ -7103,7 +7757,7 @@ mod tests {
             ui.0.status()
         );
 
-        ui.act(|s| drop(s.click("ANNOTATE").unwrap()));
+        ui.act(|s| drop(s.click("Annotate").unwrap()));
         ui.act(|s| drop(s.click("Tag all").unwrap()));
         assert_eq!(of(&ui, Category::Tags).len(), 1);
         ui.0.run(Command::TagAll);
@@ -7220,11 +7874,11 @@ mod tests {
         assert_eq!(ui.0.doc.sheet(id).unwrap().viewports[2].scale, 50);
 
         // All three are in the middle. Dragging takes the one on top.
-        let middle = Point::new(700.0, 400.0);
+        let middle = Point::new(700.0, 481.0);
         let before = ui.0.doc.sheet(id).unwrap().viewports[2].at;
         ui.drag(
             middle,
-            Point::new(800.0, 350.0),
+            Point::new(800.0, 431.0),
             keyboard::Modifiers::empty(),
         );
         let after = ui.0.doc.sheet(id).unwrap().viewports[2].at;

@@ -267,7 +267,7 @@ impl Bridge {
         found
             .find_map(|(_, port, key)| Self::reach(port, &key).ok())
             .ok_or_else(|| {
-                "Paramaxis is not open to assistants: choose Assistant, under MANAGE, in the app"
+                "Paramaxis is not open to assistants: choose Assistant, under Collaborate, in the app"
                     .into()
             })
     }

@@ -176,9 +176,12 @@ pub struct ViewDraft {
     pub cut: Option<String>,
 }
 
+/// What plans are usually drawn at.
+pub const SCALES: [u32; 8] = [5, 10, 20, 50, 100, 200, 500, 1000];
+
 /// How many times smaller than life something is.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Scale(u32);
+pub struct Scale(pub u32);
 
 impl fmt::Display for Scale {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -240,7 +243,7 @@ fn view_palette<'a>(
             plain(cut).into(),
         )
     } else {
-        let scales = [5, 10, 20, 50, 100, 200, 500, 1000].map(Scale);
+        let scales = SCALES.map(Scale);
         let scales = pick_list(scales, Some(Scale(settings.scale)), move |s| {
             Message::ViewScale(view, s.0)
         })

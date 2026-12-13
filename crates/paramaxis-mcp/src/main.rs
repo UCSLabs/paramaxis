@@ -25,7 +25,7 @@ Paramaxis on the command line
 
 FILE is a .paramaxis project or an .ifc model. Without one, call works on the
 project that is open in the app, as mcp does if the app is open to assistants:
-choose Assistant, under MANAGE. With --alone, or a FILE, mcp needs no app.
+choose Assistant, under Collaborate. With --alone, or a FILE, mcp needs no app.
 
 Answers are JSON. Nothing is replaced unless you say --overwrite.
 ";

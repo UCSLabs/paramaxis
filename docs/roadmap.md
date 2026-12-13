@@ -67,18 +67,18 @@ tested and committed before the next begins. Section numbers refer to the spec.
 56. Lines to what a wall is in line with while drawing (10.3)
 57. Assistants working on the open project, over MCP
 58. A command line
-
-## Next
-
-59. A pass over the whole interface, laid out as the spec describes: ribbon with panels and
-    icons, quick access bar, view control bar, status bar, light and dark themes (3, 7, 8, 13,
-    14). Icons and colours are our own (agreed 13 December 2026). The spec keeps the screenshots from whoever writes the
-    code, so it is done from the written description
+59. The window laid out as the spec describes, with our own icons, and a dark theme (3, 7, 8, 13, 14)
 
 Cloud features are excluded, as in the spec (21).
 
 ## Known gaps in finished slices
 
+- The ribbon cannot be customised or folded away, and buttons have no drop-down choices. Tabs in
+  a narrow window are cut off rather than folded up. Plans, sheets and the 3D background stay
+  white in the dark theme, and which theme was chosen is forgotten on closing. View bars have no
+  detail level, visual style, sun, shadows or temporary hiding. The Project Browser has no search,
+  icons or right-click menu, and palettes have not been redrawn beyond their colours. Our names
+  for commands are mostly the spec's own.
 - Wall joins are automatic. There is no way yet to choose butt or square ends,
   or to stop two walls joining, and walls that cross mid-length simply overlap.
 - Doors and windows come in seven built-in designs, with a fixed frame. Plain

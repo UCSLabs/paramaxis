@@ -3,7 +3,6 @@
 use std::time::SystemTime;
 
 use iced::Task;
-use iced::widget::row;
 use paramaxis_core::{ElementId, Point2};
 use paramaxis_exchange::{
     CadDrawing, CadFormat, CadItem, CadShape, Imported, read_cad, timestamp, write_cad, write_ifc,
@@ -216,18 +215,4 @@ impl App {
             self.notice = Some(summary(&what, &notes));
         }
     }
-}
-
-/// The buttons for all of it.
-pub fn tools<'a>(
-    tool: impl Fn(&'static str, Message) -> iced::Element<'a, AppMessage>,
-) -> iced::Element<'a, AppMessage> {
-    row![
-        tool("Import CAD…", Message::ImportCad),
-        tool("Export IFC…", Message::ExportIfc),
-        tool("Plan to DWG…", Message::ExportPlan(CadFormat::Dwg)),
-        tool("Plan to DXF…", Message::ExportPlan(CadFormat::Dxf)),
-    ]
-    .spacing(4)
-    .into()
 }
