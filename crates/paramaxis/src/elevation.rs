@@ -863,6 +863,10 @@ impl canvas::Program<Message> for Overlay<'_> {
                         [side[0], side[1]].map(|(p, z)| screen(self.elevation.plane.across(p), z));
                     frame.stroke(&Path::line(a, b), stroke(ACCENT, 2.0));
                 }
+                if let Some(((at, z), shown)) = tool.readout(doc) {
+                    let at = screen(self.elevation.plane.across(at), z);
+                    plan::label(&mut frame, shown, Point::new(at.x, at.y - 22.0), ACCENT);
+                }
             }
             Some(Draws::Sketch(sketch)) => plan::draw_sketch(&mut frame, sketch, view),
             Some(Draws::Edges(tool)) => {
@@ -880,12 +884,14 @@ impl canvas::Program<Message> for Overlay<'_> {
                     frame.stroke(&Path::line(a, b), stroke(ACCENT, 1.2));
                 }
             }
-            Some(Draws::Draft(tool))
-                if side.is_some() && (tool.side().is_none() || tool.side() == side) =>
-            {
+            Some(Draws::Draft(tool)) if side.is_some() && tool.shows_on(side) => {
                 if let Some(drawn) = tool.preview() {
                     let mark = Mark::Drawn(Category::DetailLines, drawn.clone());
                     mark.draw(&mut frame, view, 100, ACCENT);
+                }
+                if let Some((at, shown)) = tool.readout() {
+                    let at = screen(at.x, at.y);
+                    plan::label(&mut frame, shown, Point::new(at.x, at.y - 22.0), ACCENT);
                 }
             }
             Some(Draws::Note(tool)) if side.is_some() && tool.side() == side => {

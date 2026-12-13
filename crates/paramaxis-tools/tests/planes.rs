@@ -3,7 +3,7 @@
 use paramaxis_core::{
     BuildingModel, Category, Document, ElementId, Line2, Point2, ViewKind, WorkPlane,
 };
-use paramaxis_tools::{Facing, LineShape, ModelLineTool, Plane, Pointer, model_lines_on};
+use paramaxis_tools::{Facing, ModelLineTool, Plane, Pointer, Shape, model_lines_on};
 
 fn p(x: f64, y: f64) -> Point2 {
     Point2::new(x, y)
@@ -52,7 +52,7 @@ fn plans_draw_on_their_level_or_another_that_is_flat() {
     assert_eq!(plan(&doc, level).len(), 3);
     // Too high up for this plan, though drawn in it.
     tool.plane = Some(WorkPlane::Flat(2500.0));
-    tool.shape = LineShape::Rectangle;
+    tool.pen.set_shape(Shape::Rectangle);
     tool.click(&mut doc, level, &[], at(0.0, 7000.0)).unwrap();
     let made = tool.click(&mut doc, level, &[], at(500.0, 6000.0)).unwrap();
     assert_eq!(doc.elevation(made.unwrap()), Ok(2500.0));
@@ -97,7 +97,7 @@ fn upright_views_draw_where_they_see_the_plane() {
 fn circles_are_closed() {
     let (mut doc, level, _) = setting();
     let mut tool = ModelLineTool::new(Some(WorkPlane::Level(level)));
-    tool.shape = LineShape::Circle;
+    tool.pen.set_shape(Shape::Circle);
     tool.click(&mut doc, level, &[], at(0.0, 9000.0)).unwrap();
     assert_eq!(tool.click(&mut doc, level, &[], at(0.0, 9000.0)), Ok(None));
     let made = tool
@@ -105,5 +105,5 @@ fn circles_are_closed() {
         .unwrap();
     let line = doc.model_line(made.unwrap()).unwrap();
     assert_eq!(line.points.first(), line.points.last());
-    assert!((line.length() - 6283.0).abs() < 5.0);
+    assert!((line.length() - 6283.185).abs() < 0.01);
 }

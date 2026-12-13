@@ -21,7 +21,7 @@ use paramaxis_core::{
 };
 use paramaxis_tools::{
     Clicked, ComponentSettings, ComponentTool, DimensionTool, DraftKind, DraftTool, EyeKind,
-    EyeTool, Facing, HoleSettings, HoleTool, JoinTool, LevelTool, LineKind, LineShape, LineTool,
+    EyeTool, Facing, HoleSettings, HoleTool, JoinTool, LevelTool, LineKind, LineTool,
     ModelLineTool, ModifySettings, ModifyTool, NoteTool, Op, OpeningSettings, OpeningTool, Outcome,
     Pointer, Prefer, RailingTool, RunSettings, RunTool, SiteKind, SiteTool, Sketch, SketchSettings,
     SnapKind, SnapOverride, StairSettings, StairTool, StructureKind, StructureSettings,
@@ -133,7 +133,7 @@ pub enum Message {
     Filter(menu::FilterMessage),
     /// Whether dimensions measure to the faces or the middles of walls.
     Prefer(Prefer),
-    LineShape(LineShape),
+    Pen(tool_options::PenEdit),
     TagLeader(bool),
     /// Joins the picked corner in another way.
     Join(WallJoin),
@@ -1091,11 +1091,13 @@ impl App {
                     tool.curved = on;
                 }
             }
-            Message::LineShape(shape) => {
-                if let Some(Tool::ModelLine(tool)) = &mut self.tool {
-                    tool.escape();
-                    tool.shape = shape;
-                }
+            Message::Pen(edit) => {
+                let pen = match &mut self.tool {
+                    Some(Tool::ModelLine(tool)) => &mut tool.pen,
+                    Some(Tool::Draft(tool, _)) => &mut tool.pen,
+                    _ => return Task::none(),
+                };
+                tool_options::edit_pen(pen, &mut self.texts, edit);
             }
             Message::Linework(line) => self.set_linework(line),
             Message::LineStyle(style) => {
@@ -3687,6 +3689,7 @@ impl App {
             Some(Tool::Sketch(sketch)) => !sketch.typed().is_empty(),
             Some(Tool::Note(tool)) => tool.writing().is_some(),
             Some(Tool::Draft(tool, _)) => tool.is_typing(),
+            Some(Tool::ModelLine(tool)) => !tool.pen.typed().is_empty(),
             Some(_) => !self.choosing,
             None => false,
         }
@@ -5714,7 +5717,13 @@ impl App {
                     let both = row![curved, start.text_size(12).padding([3, 8])];
                     Some(both.spacing(14).align_y(Center).into())
                 }
-                DraftKind::Line => Some(self.line_options(draft.style, Some(draft.dashed))),
+                DraftKind::Line => {
+                    let both = row![
+                        tool_options::pen(&draft.pen, &self.texts).map(Message::Pen),
+                        self.line_options(draft.style, Some(draft.dashed)),
+                    ];
+                    Some(both.spacing(14).align_y(Center).into())
+                }
                 DraftKind::Region => Some(self.line_options(draft.style, None)),
                 _ => None,
             },
@@ -5733,21 +5742,13 @@ impl App {
                 Some(all.spacing(14).align_y(Center).into())
             }
             Some(Tool::ModelLine(lines)) => {
-                let shape = |one: LineShape| {
-                    tool(
-                        one.name(),
-                        lines.shape == one,
-                        Some(Message::LineShape(one)),
-                    )
-                    .into()
-                };
                 let plane = match lines.plane {
                     Some(plane) => self.doc.plane_name(&plane),
                     None => "The level of each plan".into(),
                 };
                 let set = Message::Run(Command::Review(review::Page::WorkPlane));
                 let all = row![
-                    row(LineShape::ALL.map(shape)).spacing(2),
+                    tool_options::pen(&lines.pen, &self.texts).map(Message::Pen),
                     self.line_options(lines.style, Some(lines.dashed)),
                     text("Drawing on").size(12).style(text::secondary),
                     text(plane).size(12).wrapping(text::Wrapping::None),
@@ -11262,6 +11263,71 @@ mod tests {
         send(&mut ui, M::DeleteStyle(style));
         assert_eq!(ui.0.doc.line_styles().len(), 8);
         assert_eq!(ui.0.doc.lines_with(style), 0);
+    }
+
+    #[test]
+    fn detail_lines_can_curve() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Draft(DraftKind::Line));
+        let details = |ui: &Ui| -> Vec<_> {
+            let types = ui.0.doc.types_in(Category::DetailLines).into_iter();
+            types.flat_map(|t| ui.0.doc.instances_of(t)).collect()
+        };
+        ui.choose("Circle");
+        let middle = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        ui.click(middle);
+        ui.move_to(Point::new(middle.x + 40.0, middle.y));
+        ui.type_keys("450");
+        ui.named(key::Named::Backspace);
+        ui.type_keys("0");
+        ui.named(key::Named::Enter);
+        assert_eq!(details(&ui).len(), 1, "{}", ui.0.status());
+        let plan = ui.0.active_plan().unwrap();
+        let plan = crate::plan::Plan::new(&ui.0.doc, &ui.0.model, plan).unwrap();
+        let round = |i: &&crate::drawing::Item| matches!(i, crate::drawing::Item::Line { points, .. } if points.len() > 20);
+        assert!(plan.drawing().items.iter().any(|i| round(&i)));
+
+        // A straight part and an arc are one thing, whichever came first.
+        ui.choose("Line");
+        ui.click(middle);
+        ui.click(Point::new(middle.x + 40.0, middle.y));
+        let edit = tool_options::PenEdit::Shape(paramaxis_tools::Shape::TangentArc);
+        let _ = ui.0.update(Message::Pen(edit));
+        ui.click(Point::new(middle.x + 40.0, middle.y + 30.0));
+        ui.named(key::Named::Enter);
+        assert_eq!(details(&ui).len(), 2, "{}", ui.0.status());
+
+        // Elevations take them too.
+        let source = Source::Facing(Facing::South);
+        let open = browser::Message::Open(Panel::Elevation(source));
+        let _ = ui.0.update(Message::Browser(open));
+        ui.choose("Circle");
+        for x in [0.0, 800.0] {
+            let at = paramaxis_core::Point2::new(x, 1500.0);
+            let drew = elevation::Message::Drew(at, 20.0);
+            let _ = ui.0.update(Message::Elevation(source, drew));
+        }
+        assert_eq!(details(&ui).len(), 3, "{}", ui.0.status());
+        let Some(Tool::Draft(tool, _)) = &mut ui.0.tool else {
+            panic!("{}", ui.0.status())
+        };
+        assert!(!tool.escape());
+        // Only the view that the pointer is over shows what is being drawn.
+        let side = source.side();
+        let view = ui.0.doc.views()[0].0;
+        let level = ui.0.doc.levels()[0];
+        let at = paramaxis_core::Point2::new(0.0, 0.0);
+        tool.side_pointer(&ui.0.doc, side.unwrap(), at);
+        assert!(tool.shows_on(side) && !tool.shows_on(None));
+        let (reach, orthogonal) = (10.0, false);
+        let pointer = paramaxis_tools::Pointer {
+            at,
+            reach,
+            orthogonal,
+        };
+        tool.pointer(&ui.0.doc, (view, level), &[], pointer);
+        assert!(tool.shows_on(None) && !tool.shows_on(side));
     }
 
     #[test]

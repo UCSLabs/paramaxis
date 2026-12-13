@@ -259,8 +259,13 @@ fn everything() -> (Project, ElementId) {
                     at: corner(0.1 + 0.2, 0.0),
                 },
                 Draft::Line {
-                    points: vec![corner(0.0, 0.0), corner(1.0 / 3.0, 900.0)],
+                    points: vec![
+                        corner(0.0, 0.0),
+                        corner(1.0 / 3.0, 900.0),
+                        corner(800.0, 0.0),
+                    ],
                     dashed: true,
+                    bulges: vec![0.0, -1.0 / 3.0],
                 },
             ] {
                 let made = t.create_draft(plan, draft)?;
@@ -615,6 +620,7 @@ fn everything() -> (Project, ElementId) {
                 WorkPlane::Upright(line(0.0, 0.0, 800.0, 600.0)),
             ] {
                 t.create_model_line(plane, corners(), plane == WorkPlane::Level(l1))?;
+                t.create_model_curve(plane, corners(), vec![0.1 + 0.2], false)?;
             }
 
             let bay = t.add_global_parameter("Bay", Value::Length(6000.0))?;
@@ -1285,12 +1291,19 @@ fn files_saved_by_format_71_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_72_still_open() {
+    let doc = Document::from_file(include_str!("data/format-72.paramaxis")).unwrap();
+    assert!(doc.model_lines().all(|(_, l)| l.bulges.is_empty()));
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_72_still_open() {
-    assert_eq!(FORMAT_VERSION, 72);
-    let text = include_str!("data/format-72.paramaxis");
+fn files_saved_by_format_73_still_open() {
+    assert_eq!(FORMAT_VERSION, 73);
+    let text = include_str!("data/format-73.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

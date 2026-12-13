@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::document::{Document, wrong_kind};
-use crate::geometry::MIN_SIZE;
+use crate::geometry::{carry_run, check_run, run, run_points};
 use crate::model::{Record, Shape};
-use crate::transaction::{check_points, check_straight};
+use crate::transaction::check_straight;
 use crate::{Category, ElementId, Error, Line2, Point2, Result, Transaction, Transform};
 
 /// A surface to draw on. One that belongs to something goes where that goes.
@@ -69,6 +69,9 @@ pub struct ModelLine {
     pub plane: WorkPlane,
     pub points: Vec<Point2>,
     pub dashed: bool,
+    /// How each part curves, as [`Line2::bulge`]. Empty if all are straight.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bulges: Vec<f64>,
 }
 
 /// Lengths of the dashes, and of the gaps between them.
@@ -79,7 +82,6 @@ const MOST_DASHES: f64 = 2000.0;
 
 impl ModelLine {
     pub(crate) fn check(&self) -> Result<()> {
-        check_points(&self.points)?;
         if let WorkPlane::Flat(z) = self.plane
             && !z.is_finite()
         {
@@ -88,21 +90,18 @@ impl ModelLine {
         if let WorkPlane::Upright(line) = self.plane {
             check_straight(line)?;
         }
-        let short = |w: &[Point2]| Line2::new(w[0], w[1]).length() < MIN_SIZE;
-        if self.points.len() < 2 || self.points.windows(2).any(short) {
-            return Err(Error::InvalidValue("a line needs some length".into()));
-        }
-        Ok(())
+        check_run(&self.points, &self.bulges)
     }
 
     pub fn length(&self) -> f64 {
-        let sides = self.points.windows(2);
-        sides.map(|w| Line2::new(w[0], w[1]).length()).sum()
+        let lines = run(&self.points, &self.bulges);
+        lines.into_iter().map(Line2::length).sum()
     }
 
     /// What there is to see of it, on the plane.
     fn strokes(&self) -> Vec<[Point2; 2]> {
-        let whole = self.points.windows(2).map(|w| [w[0], w[1]]);
+        let points = run_points(&self.points, &self.bulges);
+        let whole = points.windows(2).map(|w| [w[0], w[1]]);
         let (dash, gap) = DASH;
         if !self.dashed || self.length() > MOST_DASHES * (dash + gap) {
             return whole.collect();
@@ -210,11 +209,13 @@ impl Document {
         })
     }
 
-    /// The corners of a model line, in plan and by elevation.
+    /// The points along a model line, in plan and by elevation, with its curves
+    /// divided up.
     pub fn model_line_points(&self, id: ElementId) -> Result<Vec<(Point2, f64)>> {
         let line = self.model_line(id)?;
         let surface = self.surface(&line.plane)?;
-        Ok(line.points.iter().map(|p| surface.locate(*p)).collect())
+        let points = run_points(&line.points, &line.bulges).into_iter();
+        Ok(points.map(|p| surface.locate(p)).collect())
     }
 
     /// The grid or reference plane that a model line or text is on.
@@ -248,10 +249,10 @@ impl Document {
             return Ok(line);
         }
         let surface = self.surface(&line.plane)?;
-        for p in &mut line.points {
-            let (at, z) = surface.locate(*p);
-            *p = surface.nearest(by.apply(at), z);
-        }
+        carry_run(&mut line.points, &mut line.bulges, |p| {
+            let (at, z) = surface.locate(p);
+            surface.nearest(by.apply(at), z)
+        });
         line.check()?;
         Ok(line)
     }
@@ -265,11 +266,23 @@ impl Transaction<'_> {
         points: Vec<Point2>,
         dashed: bool,
     ) -> Result<ElementId> {
+        self.create_model_curve(plane, points, vec![], dashed)
+    }
+
+    /// The same where some of them curve, as [`Line2::bulge`] says.
+    pub fn create_model_curve(
+        &mut self,
+        plane: WorkPlane,
+        points: Vec<Point2>,
+        bulges: Vec<f64>,
+        dashed: bool,
+    ) -> Result<ElementId> {
         self.surface(&plane)?;
         let line = ModelLine {
             plane,
             points,
             dashed,
+            bulges,
         };
         line.check()?;
         self.add_to(Category::Lines, Shape::Line(line))
@@ -289,16 +302,12 @@ impl Transaction<'_> {
         if self.model_text(id).is_ok() {
             return self.move_text_to(id, plane);
         }
-        let from = self.model_line(id)?.clone();
-        let points = from.points.iter().map(|p| {
-            let (at, z) = was.locate(*p);
+        let mut line = self.model_line(id)?.clone();
+        line.plane = plane;
+        carry_run(&mut line.points, &mut line.bulges, |p| {
+            let (at, z) = was.locate(p);
             to.nearest(at, z)
         });
-        let line = ModelLine {
-            plane,
-            points: points.collect(),
-            ..from
-        };
         line.check()?;
         self.edit_line(id, line)
     }

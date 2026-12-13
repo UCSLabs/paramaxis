@@ -11,7 +11,7 @@ use paramaxis_core::{
     BuiltIn, Category, DataType, Document, ElementId, LocationLine, RunKind, Value,
 };
 use paramaxis_tools::{
-    ComponentSettings, Direction, HoleSettings, OpeningSettings, RunSettings, Shape, SiteKind,
+    ComponentSettings, Direction, HoleSettings, OpeningSettings, Pen, RunSettings, Shape, SiteKind,
     SiteTool, StairSettings, StructureKind, StructureSettings, WallSettings,
 };
 
@@ -206,6 +206,44 @@ pub fn shapes<'a, M: Clone + 'a>(
         .spacing(8)
         .align_y(Center)
         .into()
+}
+
+/// Changes to how detail and model lines are drawn.
+#[derive(Debug, Clone)]
+pub enum PenEdit {
+    Shape(Shape),
+    Sides(u32),
+    Chain(bool),
+    Offset(String),
+}
+
+pub fn edit_pen(pen: &mut Pen, texts: &mut Texts, edit: PenEdit) {
+    match edit {
+        PenEdit::Shape(shape) => pen.set_shape(shape),
+        PenEdit::Sides(sides) => pen.sides = sides,
+        PenEdit::Chain(chain) => pen.chain = chain,
+        PenEdit::Offset(typed) => {
+            pen.offset = length_of(&typed).unwrap_or(pen.offset);
+            texts.insert(Field::Offset, typed);
+        }
+    }
+}
+
+pub fn pen<'a>(pen: &Pen, texts: &Texts) -> Element<'a, PenEdit> {
+    let offset = length(Field::Offset, pen.offset, texts).on_input(PenEdit::Offset);
+    row![
+        shapes(Some(pen.shape()), pen.sides, PenEdit::Shape, PenEdit::Sides),
+        checkbox(pen.chain)
+            .label("Chain")
+            .size(14)
+            .text_size(TEXT_SIZE)
+            .on_toggle(PenEdit::Chain),
+        text("Offset").size(TEXT_SIZE),
+        container(offset).width(80),
+    ]
+    .spacing(8)
+    .align_y(Center)
+    .into()
 }
 
 pub fn strip<'a>(

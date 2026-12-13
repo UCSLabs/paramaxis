@@ -287,11 +287,11 @@ impl Tool {
             | Self::Stair(_)
             | Self::Site(_)
             | Self::Join(_)
-            | Self::ModelLine(_)
             | Self::Eye(_)
             | Self::Text(_)
             | Self::Linework(_)
             | Self::Railing(_) => false,
+            Self::ModelLine(t) => t.pen.type_char(c),
             Self::Hole(t, level) => {
                 let used = t.type_char(c);
                 t.refresh(doc, *level);
@@ -311,6 +311,7 @@ impl Tool {
             Self::Level(t) => t.backspace(),
             Self::Note(t) => t.backspace(),
             Self::Draft(t, _) => t.backspace(),
+            Self::ModelLine(t) => t.pen.backspace(),
             Self::Dimension(_)
             | Self::Tag(_)
             | Self::Component(_)
@@ -320,7 +321,6 @@ impl Tool {
             | Self::Stair(_)
             | Self::Site(_)
             | Self::Join(_)
-            | Self::ModelLine(_)
             | Self::Eye(_)
             | Self::Text(_)
             | Self::Linework(_)

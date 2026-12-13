@@ -1902,9 +1902,13 @@ impl canvas::Program<Message> for Canvas<'_> {
                 for line in tool.picked() {
                     overlay.stroke(&path_of(line, view, size), stroke(ACCENT, 3.0));
                 }
-                if let Some(drawn) = tool.preview().filter(|_| tool.side().is_none()) {
+                if let Some(drawn) = tool.preview().filter(|_| tool.shows_on(None)) {
                     let mark = Mark::Drawn(Category::DetailLines, drawn.clone());
                     mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
+                }
+                if let Some((at, shown)) = tool.readout().filter(|_| tool.shows_on(None)) {
+                    let at = view.to_screen(at, size);
+                    label(&mut overlay, shown, Point::new(at.x, at.y - 22.0), ACCENT);
                 }
                 if let Some(snap) = tool.snap() {
                     draw_snap(&mut overlay, snap, view);
@@ -1928,6 +1932,10 @@ impl canvas::Program<Message> for Canvas<'_> {
                 for side in tool.preview(self.doc).windows(2) {
                     let line = Line2::new(side[0].0, side[1].0);
                     overlay.stroke(&path_of(line, view, size), stroke(ACCENT, 2.0));
+                }
+                if let Some((at, shown)) = tool.readout(self.doc).map(|((at, _), s)| (at, s)) {
+                    let at = view.to_screen(at, size);
+                    label(&mut overlay, shown, Point::new(at.x, at.y - 22.0), ACCENT);
                 }
                 if let Some(snap) = tool.snap() {
                     draw_snap(&mut overlay, snap, view);

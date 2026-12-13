@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::annotation::Reference;
 use crate::document::wrong_kind;
-use crate::geometry::MIN_SIZE;
+use crate::geometry::{MIN_SIZE, carry_run, check_run, run_points};
 use crate::model::{Shape, Values};
 use crate::slab::check_loops;
 use crate::transaction::{Transaction, check_points};
@@ -55,6 +55,9 @@ pub enum Draft {
     Line {
         points: Vec<Point2>,
         dashed: bool,
+        /// How each part curves, as [`Line2::bulge`]. Empty if all are straight.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bulges: Vec<f64>,
     },
     /// An area filled as its type says.
     Region(RegionShape),
@@ -193,7 +196,8 @@ impl Draft {
             Self::Row { from, to, .. } | Self::Insulation { from, to, .. } => vec![*from, *to],
             Self::Keynote { at, to, .. } => vec![*at, *to],
             Self::Length { from, to, at } => vec![*from, *to, *at],
-            Self::Line { points, .. } | Self::Cloud { outline: points } => points.clone(),
+            Self::Line { points, bulges, .. } => run_points(points, bulges),
+            Self::Cloud { outline } => outline.clone(),
             Self::Region(shape) => shape.flat().concat(),
         }
     }
@@ -224,8 +228,11 @@ impl Draft {
             Self::Length { from, to, at } => {
                 [from, to, at].into_iter().for_each(|p| *p = by.apply(*p));
             }
-            Self::Line { points, .. } | Self::Cloud { outline: points } => {
-                points.iter_mut().for_each(|p| *p = by.apply(*p));
+            Self::Line { points, bulges, .. } => {
+                carry_run(points, bulges, |p| by.apply(p));
+            }
+            Self::Cloud { outline } => {
+                outline.iter_mut().for_each(|p| *p = by.apply(*p));
             }
         }
     }
@@ -257,11 +264,15 @@ impl Draft {
     /// millimetres each one on paper stands for.
     pub fn plainly(&self, paper: f64) -> Option<Drawn> {
         Some(match self {
-            Self::Line { points, dashed } => Drawn {
+            Self::Line {
+                points,
+                dashed,
+                bulges,
+            } => Drawn {
                 fills: vec![],
                 region: None,
                 edges: vec![],
-                lines: vec![(points.clone(), *dashed)],
+                lines: vec![(run_points(points, bulges), *dashed)],
                 label: None,
             },
             Self::Insulation { from, to, width } => {
@@ -405,13 +416,7 @@ impl Draft {
     pub(crate) fn check(&self) -> Result<()> {
         check_points(&self.points())?;
         match self {
-            Self::Line { points, .. } => {
-                let long = points.windows(2).all(|w| away(w[0], w[1]) >= MIN_SIZE);
-                match points.len() >= 2 && long {
-                    true => Ok(()),
-                    false => Err(Error::InvalidValue("that line has no length".into())),
-                }
-            }
+            Self::Line { points, bulges, .. } => check_run(points, bulges),
             Self::Region(shape) => shape.check(),
             Self::Cloud { outline } => check_loops(std::slice::from_ref(outline)),
             Self::Keynote { key, .. } => crate::transaction::check_name(key),

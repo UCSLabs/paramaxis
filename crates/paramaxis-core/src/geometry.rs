@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::{Error, Result};
+
 /// Shortest wall, in plan or in height, that the model accepts.
 pub(crate) const MIN_SIZE: f64 = 1.0;
 /// The most an arc can curve, which is nearly a full circle.
@@ -309,6 +311,55 @@ impl Line2 {
         let ends = (std::iter::once(self.start), std::iter::once(self.end));
         ends.0.chain(middle).chain(ends.1).collect()
     }
+}
+
+/// Lines through some points, one after the other. `bulges` says how each
+/// curves, and is empty if all are straight.
+pub(crate) fn run(points: &[Point2], bulges: &[f64]) -> Vec<Line2> {
+    let bulges = bulges.iter().copied().chain(std::iter::repeat(0.0));
+    let sides = points.windows(2).zip(bulges);
+    sides.map(|(w, b)| Line2::arc(w[0], w[1], b)).collect()
+}
+
+/// The same with its curves divided up.
+pub(crate) fn run_points(points: &[Point2], bulges: &[f64]) -> Vec<Point2> {
+    if bulges.is_empty() {
+        return points.to_vec();
+    }
+    let lines = run(points, bulges).into_iter();
+    let rest = lines.flat_map(|l| l.points().into_iter().skip(1));
+    points.iter().take(1).copied().chain(rest).collect()
+}
+
+/// Takes every point somewhere else, and has curves go through where their
+/// middles went.
+pub(crate) fn carry_run(points: &mut [Point2], bulges: &mut [f64], to: impl Fn(Point2) -> Point2) {
+    let was = run(points, bulges);
+    points.iter_mut().for_each(|p| *p = to(*p));
+    for ((line, ends), bulge) in was.into_iter().zip(points.windows(2)).zip(bulges) {
+        if *bulge != 0.0 {
+            let middle = to(line.at(line.length() / 2.0));
+            *bulge = Line2::through(ends[0], middle, ends[1]).bulge;
+        }
+    }
+}
+
+pub(crate) fn check_run(points: &[Point2], bulges: &[f64]) -> Result<()> {
+    let invalid = |why: &str| Err(Error::InvalidValue(why.into()));
+    if !points.iter().all(|p| p.is_finite()) {
+        return invalid("coordinates must be finite");
+    }
+    if !bulges.is_empty() && bulges.len() + 1 != points.len() {
+        return invalid("every part of a line needs a curve, or none");
+    }
+    if !bulges.iter().all(|b| b.is_finite() && b.abs() <= MAX_BULGE) {
+        return invalid("an arc turns too far");
+    }
+    let short = |w: &[Point2]| between(w[0], w[1]) < MIN_SIZE;
+    if points.len() < 2 || points.windows(2).any(short) {
+        return invalid("a line needs some length");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

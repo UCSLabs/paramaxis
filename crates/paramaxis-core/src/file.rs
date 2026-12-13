@@ -48,8 +48,9 @@ use crate::{
 /// category, 68 styles of lines, 69 widths of pens and line
 /// patterns of a project's own, 70 pens for 3D views, holes in
 /// regions and lines for each edge, 71 edges that one view draws in its own way,
-/// and 72 phases of elevations, sections and 3D views. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 72;
+/// 72 phases of elevations, sections and 3D views, and 73 curves in detail
+/// and model lines. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 73;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

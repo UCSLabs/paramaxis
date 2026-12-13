@@ -150,6 +150,7 @@ fn regions_are_hatched_inside_only() {
     let bad = Draft::Line {
         points: vec![at(0.0, 0.0)],
         dashed: true,
+        bulges: vec![],
     };
     assert!(draw(&mut p, bad).is_err());
     // It belongs to one view, and goes along with a copy of that.

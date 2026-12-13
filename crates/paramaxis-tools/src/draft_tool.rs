@@ -7,7 +7,9 @@ use paramaxis_core::{
 
 use crate::annotate::straight_under;
 use crate::elevation::Plane;
+use crate::pen::{Pen, run_of};
 use crate::plan::{PlanWall, pick_wall};
+use crate::shapes::{Shape, tangent_at};
 use crate::snap::{Snap, SnapOverride};
 use crate::stair_tool::find_snap;
 use crate::wall_tool::Pointer;
@@ -202,6 +204,7 @@ pub struct DraftTool {
     pub kind: DraftKind,
     /// Of detail lines.
     pub dashed: bool,
+    pub pen: Pen,
     /// The line style of those, which has its own say on dashes.
     pub style: Option<ElementId>,
     /// Whether roofs curve through every second point.
@@ -222,6 +225,8 @@ pub struct DraftTool {
     under: Option<Line2>,
     /// The upright view it was started on, if not a plan.
     side: Option<Side>,
+    /// The upright view that the pointer is over, if not a plan.
+    over: Option<Side>,
     /// The key being typed for a keynote.
     typed: String,
 }
@@ -231,6 +236,7 @@ impl DraftTool {
         Self {
             kind,
             dashed: false,
+            pen: Pen::default(),
             style: None,
             curved: false,
             start: None,
@@ -245,11 +251,15 @@ impl DraftTool {
             preview: None,
             under: None,
             side: None,
+            over: None,
             typed: String::new(),
         }
     }
 
     pub fn prompt(&self) -> &'static str {
+        if self.kind == DraftKind::Line {
+            return self.pen.prompt();
+        }
         match (self.kind, self.references.len(), self.points.len()) {
             (DraftKind::Angle, 0, _) => "Click the first wall or grid.",
             (DraftKind::Angle, 1, _) => "Click another at an angle to it.",
@@ -281,8 +291,7 @@ impl DraftTool {
             }
             (DraftKind::Roof, ..) => "Click the next point, or press Enter to finish.",
             (_, _, 0) => "Click the first point.",
-            (DraftKind::Line, ..) => "Click the next point, or press Enter to finish.",
-            (DraftKind::Region | DraftKind::Mask | DraftKind::Cloud, ..) => {
+            (DraftKind::Region | DraftKind::Mask | DraftKind::Cloud | DraftKind::Line, ..) => {
                 "Click the next corner, or press Enter to close it."
             }
         }
@@ -320,6 +329,23 @@ impl DraftTool {
         self.override_next = Some(mode);
     }
 
+    fn line(&self, lines: &[Line2]) -> Option<Draft> {
+        let (points, bulges) = run_of(lines);
+        (!lines.is_empty()).then(|| Draft::Line {
+            points,
+            dashed: self.dashed && self.style.is_none(),
+            bulges,
+        })
+    }
+
+    /// The size of the line being drawn or what has been typed for it, and where.
+    pub fn readout(&self) -> Option<(Point2, String)> {
+        match self.kind {
+            DraftKind::Line => self.pen.readout(),
+            _ => None,
+        }
+    }
+
     /// What there would be with a click at a point.
     fn draft(&self, at: Point2) -> Option<Draft> {
         let mut points = self.points.clone();
@@ -349,6 +375,7 @@ impl DraftTool {
                 [from] if Line2::new(from, at).length() >= 1.0 => Draft::Line {
                     points: vec![from, at],
                     dashed: false,
+                    bulges: vec![],
                 },
                 _ => return None,
             },
@@ -382,12 +409,12 @@ impl DraftTool {
             }
             DraftKind::Cloud if points.len() > 2 => Draft::Cloud { outline: points },
             DraftKind::Region | DraftKind::Mask if points.len() > 2 => Draft::Region(points.into()),
-            DraftKind::Line | DraftKind::Region | DraftKind::Mask | DraftKind::Cloud
-                if points.len() > 1 =>
-            {
+            DraftKind::Line => return self.line(&self.pen.lines()),
+            DraftKind::Region | DraftKind::Mask | DraftKind::Cloud if points.len() > 1 => {
                 Draft::Line {
                     points,
-                    dashed: self.dashed && self.style.is_none() && self.kind == DraftKind::Line,
+                    dashed: false,
+                    bulges: vec![],
                 }
             }
             DraftKind::Roof if points.len() > 1 => {
@@ -396,6 +423,7 @@ impl DraftTool {
                 Draft::Line {
                     points: std::iter::once(points[0]).chain(rest).collect(),
                     dashed: false,
+                    bulges: vec![],
                 }
             }
             DraftKind::Item => Draft::Item {
@@ -424,6 +452,7 @@ impl DraftTool {
                 [from] if Line2::new(from, at).length() >= 1.0 => Draft::Line {
                     points: vec![from, at],
                     dashed: false,
+                    bulges: vec![],
                 },
                 _ => return None,
             },
@@ -438,13 +467,10 @@ impl DraftTool {
                         from,
                     ],
                     dashed: true,
+                    bulges: vec![],
                 }
             }
-            DraftKind::Line
-            | DraftKind::Region
-            | DraftKind::Mask
-            | DraftKind::Cloud
-            | DraftKind::Roof => {
+            DraftKind::Region | DraftKind::Mask | DraftKind::Cloud | DraftKind::Roof => {
                 return None;
             }
         })
@@ -457,8 +483,7 @@ impl DraftTool {
         walls: &[PlanWall],
         pointer: Pointer,
     ) {
-        self.under = None;
-        self.snap = None;
+        (self.under, self.snap, self.over) = (None, None, None);
         let mut at = pointer.at;
         match self.kind {
             DraftKind::Angle if self.references.len() < 2 => {
@@ -472,11 +497,19 @@ impl DraftTool {
             }
             DraftKind::Angle | DraftKind::Radius => {}
             _ => {
-                let from = self.points.last().copied();
+                let is_line = self.kind == DraftKind::Line;
                 // Held level or upright with it, a box would have no area.
-                let from = from.filter(|_| !self.kind.is_box());
+                let is_box = match is_line {
+                    true => self.pen.shape() == Shape::Rectangle,
+                    false => self.kind.is_box(),
+                };
+                let from = match is_line {
+                    true => self.pen.from(),
+                    false => self.points.last().copied(),
+                };
+                let from = from.filter(|_| !is_box);
                 let pointer = Pointer {
-                    orthogonal: pointer.orthogonal && !self.kind.is_box(),
+                    orthogonal: pointer.orthogonal && !is_box,
                     ..pointer
                 };
                 let snap = find_snap(doc, level, walls, pointer, from, self.override_next);
@@ -484,6 +517,7 @@ impl DraftTool {
                 self.snap = Some(snap);
             }
         }
+        self.pen.hover(self.side.is_none().then_some(at));
         let draft = self.draft(at);
         // Heights need the whole model, so they are left until the click.
         self.preview = draft.and_then(|d| self.seen(&d).or_else(|| doc.drawn(view, &d, None)));
@@ -528,11 +562,16 @@ impl DraftTool {
             | DraftKind::Row
             | DraftKind::Insulation
             | DraftKind::North => {
-                if self.side.is_some() && !self.points.is_empty() {
+                if self.side.is_some() && self.is_begun() {
                     return Err(started_elsewhere());
                 }
                 self.side = None;
                 let at = self.snap.map_or(pointer.at, |s| s.point);
+                if self.kind == DraftKind::Line {
+                    let tangent = walls.iter().find_map(|w| tangent_at(w.location_line, at));
+                    let done = self.pen.click(at, pointer.reach, tangent);
+                    return done.map_or(Ok(None), |lines| self.draw(doc, view, &lines));
+                }
                 self.add(doc, view, at, pointer.reach)
             }
             _ => {
@@ -542,7 +581,25 @@ impl DraftTool {
         }
     }
 
-    /// Takes another point of a line, a region or a measurement.
+    /// Whether anything has been clicked that the rest must be on the same view as.
+    fn is_begun(&self) -> bool {
+        !self.points.is_empty() || self.pen.is_busy()
+    }
+
+    /// Leaves a line that has been finished.
+    fn draw(
+        &mut self,
+        doc: &mut Document,
+        view: ElementId,
+        lines: &[Line2],
+    ) -> Result<Option<ElementId>> {
+        match self.line(lines) {
+            Some(draft) => self.leave(doc, view, draft),
+            None => Ok(None),
+        }
+    }
+
+    /// Takes another point of a region or a measurement.
     fn add(
         &mut self,
         doc: &mut Document,
@@ -581,13 +638,21 @@ impl DraftTool {
 
     /// The pointer has moved over an upright view, to a place across and up.
     pub fn side_pointer(&mut self, doc: &Document, side: Side, at: Point2) {
-        let here = self.points.is_empty() || self.side == Some(side);
+        let here = !self.is_begun() || self.side == Some(side);
+        (self.over, self.snap) = (Some(side), None);
+        self.pen.hover(here.then_some(at));
         self.preview = match here && self.kind.is_flat() {
             true => self
                 .draft(at)
                 .and_then(|d| self.seen(&d).or_else(|| doc.drawn_plainly(&d, 100.0))),
             false => None,
         };
+    }
+
+    /// Whether what is being drawn is to be seen on an upright view, or on
+    /// plans if that is `None`.
+    pub fn shows_on(&self, side: Option<Side>) -> bool {
+        self.over == side && (self.side == side || !self.is_begun())
     }
 
     /// Where it is being drawn, if that is an upright view.
@@ -605,13 +670,19 @@ impl DraftTool {
         if !self.kind.is_flat() {
             return Err(Error::InvalidValue("that can only go on a plan".into()));
         }
-        if !self.points.is_empty() && self.side != Some(side) {
+        if self.is_begun() && self.side != Some(side) {
             return Err(started_elsewhere());
         }
         self.side = Some(side);
         // No plan has to do with it.
         let none = doc.views()[0].0;
-        let made = self.add(doc, none, at, reach);
+        let made = match self.kind {
+            DraftKind::Line => match self.pen.click(at, reach, None) {
+                Some(lines) => self.draw(doc, none, &lines),
+                None => Ok(None),
+            },
+            _ => self.add(doc, none, at, reach),
+        };
         self.side_pointer(doc, side, at);
         made
     }
@@ -645,9 +716,19 @@ impl DraftTool {
             let start = self.start;
             return extruded_roof(doc, side, &points, curved, start).map(Some);
         }
-        let Some(draft) = self.draft(at) else {
-            return Ok(None);
-        };
+        match self.draft(at) {
+            Some(draft) => self.leave(doc, view, draft),
+            None => Ok(None),
+        }
+    }
+
+    /// Puts what was drawn on the view that it was drawn on.
+    fn leave(
+        &mut self,
+        doc: &mut Document,
+        view: ElementId,
+        draft: Draft,
+    ) -> Result<Option<ElementId>> {
         let (name, kind, region) = (self.kind.name(), self.kind, self.region);
         let style = self.style.filter(|_| kind.has_style());
         let style = style.filter(|s| doc.line_style(*s).is_ok());
@@ -675,10 +756,13 @@ impl DraftTool {
         .map(Some)
     }
 
-    /// Ends a line, or closes a region.
+    /// Ends a line or places a typed length of one, or closes a region.
     pub fn finish(&mut self, doc: &mut Document, view: ElementId) -> Result<Option<ElementId>> {
+        if self.kind == DraftKind::Line {
+            let done = self.pen.enter()?;
+            return done.map_or(Ok(None), |lines| self.draw(doc, view, &lines));
+        }
         let least = match self.kind {
-            DraftKind::Line => 2,
             DraftKind::Roof if self.side.is_some() => 2,
             DraftKind::Region | DraftKind::Mask | DraftKind::Cloud => 3,
             DraftKind::Keynote if !self.typed.trim().is_empty() => 2,
@@ -690,8 +774,14 @@ impl DraftTool {
         }
     }
 
-    /// Adds to the key of a keynote. Returns whether it was wanted.
+    /// Adds to the key of a keynote or the length of a line. Returns whether it
+    /// was wanted.
     pub fn type_char(&mut self, c: char) -> bool {
+        if self.kind == DraftKind::Line {
+            let used = self.pen.type_char(c);
+            self.show_line();
+            return used;
+        }
         let typing = self.is_typing();
         if typing {
             self.typed.push(c);
@@ -701,11 +791,25 @@ impl DraftTool {
     }
 
     pub fn backspace(&mut self) {
+        if self.kind == DraftKind::Line {
+            self.pen.backspace();
+            self.show_line();
+            return;
+        }
         self.typed.pop();
         self.retype();
     }
 
+    /// Draws the line again after a change to the pen.
+    fn show_line(&mut self) {
+        let line = self.line(&self.pen.lines());
+        self.preview = line.and_then(|d| d.plainly(100.0));
+    }
+
     pub fn is_typing(&self) -> bool {
+        if self.kind == DraftKind::Line {
+            return !self.pen.typed().is_empty();
+        }
         self.kind == DraftKind::Keynote && self.points.len() == 2
     }
 
@@ -721,9 +825,11 @@ impl DraftTool {
 
     /// Forgets what has been started. Returns false if nothing was.
     pub fn escape(&mut self) -> bool {
-        let busy = !self.references.is_empty() || self.wall.is_some() || !self.points.is_empty();
+        let busy = !self.references.is_empty() || self.wall.is_some() || self.is_begun();
+        self.pen.escape();
         *self = Self {
             dashed: self.dashed,
+            pen: self.pen.clone(),
             style: self.style,
             curved: self.curved,
             start: self.start,

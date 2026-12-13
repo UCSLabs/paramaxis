@@ -117,13 +117,14 @@ tested and committed before the next begins. Section numbers refer to the spec.
 106. Phases and phase filters of elevations, sections and 3D views (2.6, 15.48)
 107. Switches for what clicks select, and things dragged on plans (4.2, 8)
 108. Zooming to a box, going back to earlier zooms, and finding views and types in the browser (4, 13.2)
+109. Arcs, circles, polygons, offsets and typed lengths in detail and model lines (9.1, 9.7, 10.5)
 
 Cloud features are excluded, as in the spec (21).
 
 ## Known gaps in finished slices
 
-- Model lines are drawn as straight lines, rectangles or circles made of short lines, with no arcs,
-  offset or typed lengths. They have no phase and
+- Model and detail lines are drawn again to change their shape: there is no Edit for them, and they
+  do not snap to each other. Model lines have no phase and
   cannot be drawn in the 3D view, which does not show the grid of the work plane either. Model text is in Fira Sans
   only, without kerning or letters that join, and reads from left to right. Its material is a colour
   from a short list, not one of the project's materials.
@@ -225,7 +226,7 @@ Cloud features are excluded, as in the spec (21).
   which stay where they are when the model moves, and cannot be moved but only redrawn.
   Typing a new value does not move anything. Angles are between
   straight walls and grids. Spot heights read floors, then ground, and are measured from
-  zero. There are no arcs in detail lines. Tags say
+  zero. Tags say
   the mark, or the type of a wall or floor. Text is a single line in one size. Keynotes
   are typed in by key, with one short list for the project rather than a file or a tree, and
   the list on a sheet has the keys used on that sheet. The north arrow is the only symbol, and turns nothing else. Detail items are parts of a family seen from above, so they have no

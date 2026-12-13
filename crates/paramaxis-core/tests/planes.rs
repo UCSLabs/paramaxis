@@ -206,7 +206,14 @@ fn lines_are_drawn_in_styles() {
         .transact("Lines", |t| {
             let line = t.create_model_line(WorkPlane::Level(level), points.clone(), true)?;
             let dashed = false;
-            let detail = t.create_draft(view, Draft::Line { points, dashed })?;
+            let detail = t.create_draft(
+                view,
+                Draft::Line {
+                    points,
+                    dashed,
+                    bulges: vec![],
+                },
+            )?;
             let spot = t.create_draft(view, Draft::Spot { at: p(0.0, 0.0) })?;
             let style = t.create_line_style("Fence", None)?;
             t.set_line_style(style, wavy)?;
@@ -431,4 +438,44 @@ fn projects_have_line_patterns_and_weights_of_their_own() {
     );
     weights.model.clear();
     assert!(doc.transact("T", |t| t.set_line_weights(weights)).is_err());
+}
+
+#[test]
+fn curves_turn_the_right_way_wherever_they_go() {
+    let (mut doc, level, plane) = setting();
+    let curve = |doc: &mut Document, plane| {
+        let points = vec![p(0.0, 0.0), p(1000.0, 0.0), p(2000.0, 0.0)];
+        doc.transact("Curve", |t| {
+            t.create_model_curve(plane, points, vec![0.0, 0.5], false)
+        })
+        .unwrap()
+    };
+    let flat = curve(&mut doc, WorkPlane::Level(level));
+    let upright = curve(&mut doc, WorkPlane::Datum(plane));
+    let lowest = |doc: &Document, id| {
+        let points = doc.model_line_points(id).unwrap().into_iter();
+        points.map(|(q, _)| q.y).fold(f64::MAX, f64::min)
+    };
+    let length = |doc: &Document, id| doc.model_line(id).unwrap().length();
+    let long = length(&doc, flat);
+    assert!((lowest(&doc, flat) + 250.0).abs() < 1.0 && long > 2100.0);
+    let axis = Line2::new(p(0.0, 0.0), p(1.0, 0.0));
+    let mirror = Transform::mirror(axis).unwrap();
+    doc.transact("Mirror", |t| {
+        t.transform(&[flat, upright, plane].into(), &mirror)
+    })
+    .unwrap();
+    assert!((doc.model_line(flat).unwrap().bulges[1] + 0.5).abs() < 1e-9);
+    assert!(lowest(&doc, flat) > -1e-6);
+    for id in [flat, upright] {
+        assert!((length(&doc, id) - long).abs() < 1e-6);
+    }
+    // One curve for each part, and none that makes a whole circle.
+    for bad in [vec![0.5], vec![0.0, f64::NAN], vec![0.0, 1e9]] {
+        let points = vec![p(0.0, 0.0), p(1000.0, 0.0), p(2000.0, 0.0)];
+        let made = doc.transact("Bad", |t| {
+            t.create_model_curve(WorkPlane::Level(level), points, bad, false)
+        });
+        assert!(made.is_err());
+    }
 }

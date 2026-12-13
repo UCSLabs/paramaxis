@@ -26,7 +26,7 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 |---|---|
 | New, open, save | Cmd+N, Cmd+O, Cmd+S, and Cmd+Shift+S to save as |
 | Draw walls | `WA`, then click points in a plan. Type a length and press Enter for an exact one. |
-| Other shapes | Walls and boundaries can also be circles, arcs and polygons, from the second toolbar row. Fillet rounds the corner between two straight walls. |
+| Other shapes | Walls, boundaries, detail lines and model lines can also be circles, arcs and polygons, from the second toolbar row. While drawing a line, change to an arc and back to have them follow each other as one. Type a length or a radius and press Enter; press Enter again to finish. Chain, when off, makes each line separate, and Offset draws to the left of where you click. Fillet rounds the corner between two straight walls. |
 | Doors, windows | `DR` or `WN`, then click a wall. Doors open towards the pointer; Space moves the hinge. |
 | Plain wall openings | The Opening button, then click each side, or type a width. Height and sill are in Properties. |
 | Floors, roofs, ceilings | `FL`, `RF` or `CE`, draw or pick a closed boundary, then Finish. Loops inside it are holes. Roof lines slope unless you select them and untick it, which makes a gable. Select walls and use Attach top to take them up to the roof. |
