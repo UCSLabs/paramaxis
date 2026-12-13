@@ -309,7 +309,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         .collect()
 }
 
-/// The model lines that a plan cut at a height shows, side by side. Those
+/// The model lines and the edges of solid text that a plan cut at a height shows, side by side. Those
 /// that are upright in space can be no more than a point.
 pub fn model_lines_on(
     doc: &Document,
@@ -322,8 +322,32 @@ pub fn model_lines_on(
     };
     let (low, high) = (bottom - DEPTH, bottom + cut_height);
     let shown = model.components().values();
-    let shown = shown.filter(|c| c.category == Category::Lines);
-    let lines = shown.flat_map(|c| {
+    let (text, lines): (Vec<_>, Vec<_>) = shown
+        .filter(|c| matches!(c.category, Category::Lines | Category::ModelText))
+        .partition(|c| c.category == Category::ModelText);
+    let text = text.into_iter().flat_map(|c| {
+        // Of letters lying flat, only their tops, as the rest is under them.
+        let flat = doc
+            .plane_under(c.id)
+            .and_then(|p| doc.surface(p).ok())
+            .is_some_and(|s| s.is_flat());
+        let least = if flat { c.extent().1 - 0.01 } else { f64::MIN };
+        let sides = c.strokes.iter().filter(move |[(_, a), (_, b)]| {
+            let (from, to) = (a.min(*b), a.max(*b));
+            from >= least && from <= high && to >= low
+        });
+        sides.filter_map(move |[(a, _), (b, _)]| {
+            let line = Line2::new(*a, *b);
+            (line.length() >= 0.1).then(|| PlanLine {
+                id: c.id,
+                category: Category::ModelText,
+                name: String::new(),
+                line,
+                dashed: false,
+            })
+        })
+    });
+    let lines = lines.into_iter().flat_map(|c| {
         let dashed = doc.model_line(c.id).is_ok_and(|l| l.dashed);
         let points = doc.model_line_points(c.id).unwrap_or_default();
         let sides: Vec<_> = points.windows(2).map(|w| [w[0], w[1]]).collect();
@@ -341,7 +365,7 @@ pub fn model_lines_on(
             })
         })
     });
-    lines.collect()
+    lines.chain(text).collect()
 }
 
 /// How far past its ends a reference plane can be snapped to.

@@ -175,6 +175,7 @@ impl Document {
             Shape::Level(_) => WorkPlane::Level(id),
             Shape::Grid(_) | Shape::Plane(_) => WorkPlane::Datum(id),
             Shape::Line(line) => line.plane,
+            Shape::Text(text) => text.plane,
             Shape::Section(section) => WorkPlane::Upright(section.line),
             Shape::Wall(wall) if wall.slant == 0.0 => {
                 let face = self.wall_geometry(id)?.exterior_face;
@@ -216,10 +217,10 @@ impl Document {
         Ok(line.points.iter().map(|p| surface.locate(*p)).collect())
     }
 
-    /// The grid or reference plane that a model line is on.
+    /// The grid or reference plane that a model line or text is on.
     pub(crate) fn datum_under(&self, id: ElementId) -> Option<ElementId> {
-        match self.model_line(id).ok()?.plane {
-            WorkPlane::Datum(datum) => Some(datum),
+        match self.plane_under(id)? {
+            WorkPlane::Datum(datum) => Some(*datum),
             _ => None,
         }
     }
@@ -274,15 +275,21 @@ impl Transaction<'_> {
         self.add_to(Category::Lines, Shape::Line(line))
     }
 
-    /// Puts a model line on another plane, as near as it can be to where it was.
+    /// Puts a model line or text on another plane, as near as it can be to
+    /// where it was.
     pub fn set_work_plane(&mut self, id: ElementId, plane: WorkPlane) -> Result<()> {
-        let (from, to) = (self.model_line(id)?.clone(), self.surface(&plane)?);
-        let was = self.surface(&from.plane)?;
+        let to = self.surface(&plane)?;
+        let from = self.plane_under(id).copied();
+        let was = self.surface(&from.ok_or_else(|| wrong_kind(id, "model line or text"))?)?;
         if was.is_flat() != to.is_flat() {
             return Err(Error::InvalidValue(
-                "a line can only go on a plane that faces the same way".into(),
+                "it can only go on a plane that faces the same way".into(),
             ));
         }
+        if self.model_text(id).is_ok() {
+            return self.move_text_to(id, plane);
+        }
+        let from = self.model_line(id)?.clone();
         let points = from.points.iter().map(|p| {
             let (at, z) = was.locate(*p);
             to.nearest(at, z)
@@ -307,6 +314,14 @@ impl Transaction<'_> {
             let datum = self.datum_under(*id).and_then(|d| copies.get(&d));
             if let Some(datum) = datum {
                 let plane = WorkPlane::Datum(*datum);
+                if let Ok(text) = self.model_text(*id) {
+                    let text = crate::ModelText {
+                        plane,
+                        ..text.clone()
+                    };
+                    self.set_model_text(*copy, text)?;
+                    continue;
+                }
                 let line = self.model_line(*id)?.clone();
                 self.edit_line(*copy, ModelLine { plane, ..line })?;
             }

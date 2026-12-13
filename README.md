@@ -83,6 +83,7 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Railings | Click each corner, then press Enter. |
 | Curtain walls | Draw a wall of the type Curtain Wall. Edit type has the panel and mullion sizes. |
 | Furniture, columns, fittings | `CM`, then click to place; Space turns it. Properties loads more from the library or a file. |
+| Model text | Solid lettering. Model text, on the Architecture tab, asks what it says, how deep it is and what it is made of, and then where it goes. In a plan it lies on the level; Space turns it. For a sign on a wall, set the wall as the work plane and click in an elevation or the viewer. Edit text… changes it later. Height, Bold and Italic belong to its type, so duplicate the type in Properties for another size. |
 | Reference planes in a family | Plane, in the family editor, draws one with two clicks; level ones are added from the list beside it. Use a plane's name in a part's sizes, such as `Left` or `Top - 30`, or drop a corner on it, and the part follows. Drag a plane to move it: one at `Width/2` changes the width of that type. `(Left + Right)/2` keeps one midway between two others. |
 | Families | Edit family in Properties, or click one in the Project Browser. Parts are boxes, cylinders and extrusions, sized by numbers or formulas such as `Width/2 - 50`. Changes reach everything placed from it. |
 | While drawing | A dashed line shows when the pointer is in line with the end or face of another wall, and the point moves on to it. Space flips the wall, Shift keeps it straight, Esc ends the chain, Esc again exits. |
@@ -130,3 +131,6 @@ The choice of UI toolkit is explained in `docs/iced-trial.md`.
 ## Licence
 
 Not yet decided.
+
+Solid text uses Fira Sans, which is under the SIL Open Font License. Its terms are in
+`crates/paramaxis-core/fonts/OFL.txt`, and go with any copy of the program.

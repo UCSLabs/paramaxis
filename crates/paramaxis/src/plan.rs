@@ -745,7 +745,7 @@ impl Plan {
                 Category::PropertyLines => d.dashed(points, THICK, ink),
                 Category::PathsOfTravel => d.dashed(points, MEDIUM, ink),
                 Category::Lines if mark.dashed => d.dashed(points, THIN, ink),
-                Category::Lines => d.line(points, THIN, ink),
+                Category::Lines | Category::ModelText => d.line(points, THIN, ink),
                 Category::Grids => {
                     let bubble = p(end.x + x * 4.0, end.y + y * 4.0);
                     d.dashed(points, THIN, ink);
@@ -1409,7 +1409,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                         Category::PathsOfTravel => TRAVEL,
                         _ => FAINT,
                     };
-                    if line.category == Category::Lines {
+                    if matches!(line.category, Category::Lines | Category::ModelText) {
                         draw_model_line(frame, line, view, plan.ink(line.id, INK));
                         continue;
                     }
@@ -1514,7 +1514,7 @@ impl canvas::Program<Message> for Canvas<'_> {
             draw_room(&mut overlay, room, view, ACCENT, false);
         }
         for line in lines {
-            if line.category == Category::Lines {
+            if matches!(line.category, Category::Lines | Category::ModelText) {
                 draw_model_line(&mut overlay, line, view, ACCENT);
                 continue;
             }
@@ -1577,6 +1577,15 @@ impl canvas::Program<Message> for Canvas<'_> {
                 for side in tool.preview(self.doc).windows(2) {
                     let line = Line2::new(side[0].0, side[1].0);
                     overlay.stroke(&path_of(line, view, size), stroke(ACCENT, 2.0));
+                }
+                if let Some(snap) = tool.snap() {
+                    draw_snap(&mut overlay, snap, view);
+                }
+            }
+            Some(Tool::Text(tool)) => {
+                for [(a, _), (b, _)] in tool.preview().iter().flat_map(|s| &s.strokes) {
+                    let line = Line2::new(*a, *b);
+                    overlay.stroke(&path_of(line, view, size), stroke(ACCENT, 1.2));
                 }
                 if let Some(snap) = tool.snap() {
                     draw_snap(&mut overlay, snap, view);

@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{Grid, OpeningSize, Record, RefPlane, Section, Shape};
 use crate::parameter::Binding;
-use crate::transaction::{check_line, check_name, check_points, check_straight, is_stored};
+use crate::transaction::{
+    check_line, check_name, check_points, check_size, check_straight, is_stored,
+};
 use crate::{
     Boundary, Category, DataType, Document, ElementId, Error, FamilyKind, ParameterId, Result,
     Schedule, TopConstraint,
@@ -37,8 +39,9 @@ use crate::{
 /// detail items and insulation, 41 the settings of an energy model, 42 point clouds, 43
 /// reference planes, 44 parts, 45 detail levels, visual styles and elements hidden on upright
 /// views, 46 ways to sort the browser, 47 how walls join, 48 lines on work planes, 49 the sun, shadows
-/// and a locked 3D view, and 50 reference planes in families. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 50;
+/// and a locked 3D view, 50 reference planes in families, and 51
+/// solid text. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 51;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -211,6 +214,7 @@ impl Document {
             Category::PathsOfTravel,
             Category::Parts,
             Category::Lines,
+            Category::ModelText,
             Category::Mass,
             Category::Links,
             Category::PointClouds,
@@ -348,6 +352,11 @@ impl Document {
                             line.check()?;
                             self.surface(&line.plane)?;
                             self.category(i.type_id)? == Category::Lines
+                        }
+                        Shape::Text(text) => {
+                            text.check()?;
+                            self.surface(&text.plane)?;
+                            self.category(i.type_id)? == Category::ModelText
                         }
                         Shape::Part(part) => {
                             part.check()?;
@@ -637,7 +646,12 @@ impl Document {
         for (id, value) in values {
             let (applies, data_type, name) = match *id {
                 ParameterId::BuiltIn(b) => {
-                    let applies = is_stored(b) && self.built_ins_on(target)?.contains(&b);
+                    use crate::BuiltIn::{TextBold, TextHeight, TextItalic};
+                    let kept = is_stored(b) || matches!(b, TextHeight | TextBold | TextItalic);
+                    let applies = kept && self.built_ins_on(target)?.contains(&b);
+                    if let (TextHeight, crate::Value::Length(height)) = (b, value) {
+                        check_size(*height, "the height of the text")?;
+                    }
                     (applies, b.data_type(), b.name())
                 }
                 ParameterId::User(id) => {

@@ -12,8 +12,8 @@ use paramaxis_core::{
     BuildingModel, Category, Document, Drawn, ElementId, Line2, Point2, Side, Surface, VisualStyle,
 };
 use paramaxis_tools::{
-    CutFace, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, cut_faces, depths,
-    extent, round_elevation,
+    CutFace, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, TextTool, cut_faces,
+    depths, extent, round_elevation,
 };
 use paramaxis_view::{FlatView, Projection, Scene};
 
@@ -109,6 +109,7 @@ pub enum Draws<'a> {
     Draft(&'a DraftTool),
     Note(&'a NoteTool),
     Line(&'a Document, &'a ModelLineTool),
+    Text(&'a TextTool),
 }
 
 impl Elevation {
@@ -614,6 +615,12 @@ impl canvas::Program<Message> for Overlay<'_> {
                     let [a, b] =
                         [side[0], side[1]].map(|(p, z)| screen(self.elevation.plane.across(p), z));
                     frame.stroke(&Path::line(a, b), stroke(ACCENT, 2.0));
+                }
+            }
+            Some(Draws::Text(tool)) => {
+                for [a, b] in tool.preview().iter().flat_map(|s| &s.strokes) {
+                    let [a, b] = [a, b].map(|(p, z)| screen(self.elevation.plane.across(*p), *z));
+                    frame.stroke(&Path::line(a, b), stroke(ACCENT, 1.2));
                 }
             }
             Some(Draws::Draft(tool))

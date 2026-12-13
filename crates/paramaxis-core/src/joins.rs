@@ -1633,6 +1633,7 @@ impl BuildingModel {
                 };
                 if ids.iter().any(datum) {
                     let lines = doc.model_lines().map(|(id, _)| id);
+                    let lines = lines.chain(doc.model_texts().map(|(id, _)| id));
                     let on =
                         |id: &ElementId| doc.datum_under(*id).is_some_and(|d| ids.contains(&d));
                     all.extend(lines.filter(on));
@@ -1664,7 +1665,7 @@ impl BuildingModel {
                 self.supports = doc.supported().collect();
                 let placed = doc.instances().filter(|(_, i)| {
                     use crate::model::Shape::{
-                        Component, Line, Opening, Railing, Run, Site, Stair, Structural, Wall,
+                        Component, Line, Opening, Railing, Run, Site, Stair, Structural, Text, Wall,
                     };
                     matches!(
                         i.shape,
@@ -1676,6 +1677,7 @@ impl BuildingModel {
                             | Structural(_)
                             | Run(_)
                             | Site(_)
+                            | Text(_)
                             | Wall(_)
                     )
                 });

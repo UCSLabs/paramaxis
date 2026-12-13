@@ -20,6 +20,7 @@ mod layers;
 mod library;
 mod manage;
 mod menu;
+mod model_text;
 mod pdf;
 mod plan;
 mod properties;

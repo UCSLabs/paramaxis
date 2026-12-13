@@ -626,10 +626,14 @@ impl Chunk {
                 let [c, d] = top.map(|p| self.point(p, prism.high + prism.rise_at(p)));
                 // Outlines run anticlockwise, so outwards is to the right.
                 let normal = match prism.top.is_some() {
-                    true => (b - a).cross(d - a).normalize_or_zero(),
+                    // By its diagonals, as two of its corners can be in one place.
+                    true => (c - a).cross(d - b).normalize_or_zero(),
                     false => (b - a).with_z(0.0).cross(Vec3::Z).normalize_or_zero(),
                 };
                 self.face(&[a, b, c, d], normal, material);
+                if prism.is_bare {
+                    continue;
+                }
                 self.line(a, b);
                 self.line(c, d);
                 if !prism.is_round {

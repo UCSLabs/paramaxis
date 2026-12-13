@@ -155,6 +155,16 @@ fn everything() -> (Project, ElementId) {
                 at: "0.1 + 0.2".into(),
             };
             t.add_family_plane(stool, edge)?;
+            let lettering = t.types_in(Category::ModelText)[0];
+            t.set_parameter(lettering, BuiltIn::TextBold, Value::YesNo(true))?;
+            let sign = ModelText {
+                rotation: 0.1 + 0.2,
+                backwards: true,
+                align: TextAlign::Right,
+                finish: TextFinish::Oak,
+                ..ModelText::new(WorkPlane::Level(l1), corner(0.1, 0.2), "One\nTwo")
+            };
+            t.create_model_text(lettering, sign)?;
             let stool = t.create_type(stool, "Stool")?;
             let stool = t.place_component(stool, l1, 0.0, corner(9.0, 9.0))?;
             t.set_rotation(stool, 0.5)?;
@@ -978,12 +988,20 @@ fn files_saved_by_format_49_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_50_still_open() {
+    let doc = Document::from_file(include_str!("data/format-50.paramaxis")).unwrap();
+    assert_eq!(doc.model_texts().count(), 0);
+    assert_eq!(doc.types_in(Category::ModelText).len(), 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_50_still_open() {
-    assert_eq!(FORMAT_VERSION, 50);
-    let text = include_str!("data/format-50.paramaxis");
+fn files_saved_by_format_51_still_open() {
+    assert_eq!(FORMAT_VERSION, 51);
+    let text = include_str!("data/format-51.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

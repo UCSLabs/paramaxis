@@ -281,7 +281,8 @@ impl Transaction<'_> {
             Shape::Room(r) => (&mut r.level, None),
             Shape::Run(r) => (&mut r.level, None),
             Shape::Site(s) => (s.level_mut(), None),
-            Shape::Line(line) => match &mut line.plane {
+            Shape::Line(crate::ModelLine { plane, .. })
+            | Shape::Text(crate::ModelText { plane, .. }) => match plane {
                 crate::WorkPlane::Level(level) => (level, None),
                 _ => return Ok(()),
             },

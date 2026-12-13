@@ -84,6 +84,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 73. Walls that cross: one runs through and the other stops on either side of it (9.14)
 74. Shadows by date, time and place, the sun's path, and locking the 3D view (13.1, 15.44)
 75. Families tied to reference planes, which resize them when dragged (16.2, 16.8)
+76. Solid text on levels, walls and work planes (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -91,8 +92,9 @@ Cloud features are excluded, as in the spec (21).
 
 - Model lines are drawn as straight lines, rectangles or circles made of short lines, with no arcs,
   offset or typed lengths, and are solid or dashed with no other styles. They have no phase and
-  cannot be drawn in the 3D view, which does not show the grid of the work plane either. There is
-  no model text.
+  cannot be drawn in the 3D view, which does not show the grid of the work plane either. Model text is in Fira Sans
+  only, without kerning or letters that join, and reads from left to right. Its material is a colour
+  from a short list, not one of the project's materials.
 - Whole tabs of the ribbon can be put away, but not single panels, and buttons added to the top
   bar go in the order they were added. Only the large buttons that place things have a
   list of types under them. Tabs of palettes and views are cut off when there are too many for

@@ -98,6 +98,8 @@ pub struct Prism {
     pub in_plan: bool,
     /// Its sides stand for a curve, so the edges between them are not shown.
     pub is_round: bool,
+    /// None of its edges are shown, as lines that go with it are there instead.
+    pub is_bare: bool,
 }
 
 impl Prism {
@@ -656,6 +658,7 @@ impl Document {
                 color: solid.color,
                 in_plan: solid.in_plan,
                 is_round: round,
+                is_bare: false,
             });
             if !solid.void {
                 prisms.extend(built);
@@ -728,6 +731,9 @@ impl Document {
         }
         if matches!(instance.shape, Shape::Line(_)) {
             return self.model_line_shape(id);
+        }
+        if matches!(instance.shape, Shape::Text(_)) {
+            return self.model_text_shape(id);
         }
         if matches!(instance.shape, Shape::Structural(_)) {
             return self.structural_shape(id);

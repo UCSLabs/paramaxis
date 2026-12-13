@@ -211,6 +211,7 @@ impl Document {
             (Category::PathsOfTravel, "Path of Travel"),
             (Category::Parts, "Part"),
             (Category::Lines, "Model Line"),
+            (Category::ModelText, "Model Text"),
         ] {
             if self.system_family(category).is_none() {
                 let family = self.seed(Record::Family(Family {
@@ -637,6 +638,9 @@ impl Document {
         }
         if let Ok(points) = self.model_line_points(id) {
             return points.into_iter().map(|(p, _)| p).collect();
+        }
+        if let Some(shape) = self.model_text_shape(id) {
+            return shape.strokes.iter().flatten().map(|(p, _)| *p).collect();
         }
         if let Ok(import) = self.placed_drawing(id) {
             return import.extent();
@@ -1213,6 +1217,7 @@ impl Document {
             Shape::Railing(s) => Ok(self.level(s.level)?.elevation + s.offset),
             Shape::Room(room) => Ok(self.level(room.level)?.elevation + room.base_offset),
             Shape::Line(line) if let crate::Surface::Flat(z) = self.surface(&line.plane)? => Ok(z),
+            Shape::Text(text) => Ok(self.surface(&text.plane)?.locate(text.at).1),
             Shape::Grid(_)
             | Shape::Line(_)
             | Shape::Section(_)
@@ -1239,8 +1244,8 @@ impl Document {
             Shape::Room(r) => Some(r.level),
             Shape::Run(r) => Some(r.level),
             Shape::Site(s) => Some(s.level()),
-            Shape::Line(line) => match line.plane {
-                crate::WorkPlane::Level(level) => Some(level),
+            Shape::Line(_) | Shape::Text(_) => match self.plane_under(id) {
+                Some(crate::WorkPlane::Level(level)) => Some(*level),
                 _ => None,
             },
             Shape::Structural(s) => match s.host() {
@@ -1529,6 +1534,17 @@ impl Document {
                 Comments,
             ],
             Category::Lines => &[WorkPlane, IsDashed, Length, Comments],
+            Category::ModelText => &[
+                WorkPlane,
+                Rotation,
+                Contents,
+                TextAlign,
+                TextDepth,
+                TextFinish,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
             Category::Dimensions
             | Category::SpotElevations
             | Category::DetailLines
@@ -1744,6 +1760,7 @@ impl Document {
             Category::Trusses => &[Height, Panels, TypeMark, TypeComments],
             Category::Foundations => &[Width, PlanLength, Thickness, TypeMark, TypeComments],
             Category::Rebar => &[Diameter, TypeMark, TypeComments],
+            Category::ModelText => &[TextHeight, TextBold, TextItalic, TypeMark, TypeComments],
             Category::Connections => &[Thickness, Diameter, TypeMark, TypeComments],
             _ => &[TypeMark, TypeComments],
         };
@@ -1784,6 +1801,9 @@ impl Document {
             Record::Type(t) if t.structure.is_some() => &[Thickness, TypeMark, TypeComments],
             Record::Type(t) if t.size.is_some() => &[Width, Height, TypeMark, TypeComments],
             Record::Type(t) if let Some(structural) = &t.structural => structural.built_ins(),
+            Record::Type(t) if self.category(t.family) == Ok(Category::ModelText) => {
+                &[TextHeight, TextBold, TextItalic, TypeMark, TypeComments]
+            }
             Record::Type(_) => &[TypeMark, TypeComments],
             Record::Instance(i) => match i.shape {
                 Shape::Level(_) => Self::instance_built_ins(Category::Levels),
@@ -1791,6 +1811,7 @@ impl Document {
                 Shape::Section(_) => Self::instance_built_ins(Category::Sections),
                 Shape::Part(_) => Self::instance_built_ins(Category::Parts),
                 Shape::Line(_) => Self::instance_built_ins(Category::Lines),
+                Shape::Text(_) => Self::instance_built_ins(Category::ModelText),
                 Shape::Separator(_) => Self::instance_built_ins(Category::RoomSeparation),
                 Shape::Room(Room {
                     scheme: Some(_), ..
@@ -1835,6 +1856,10 @@ impl Document {
             Excavation | GrossFloorArea => true,
             Length | Area | Volume | Perimeter | RiserCount | RiserHeight => true,
             PartMaterial | PartThickness | PartOf | WorkPlane => true,
+            // On an upright plane it is always level.
+            Rotation if let Ok(text) = self.model_text(target) => {
+                !self.surface(&text.plane)?.is_flat()
+            }
             Level if self.import(target).is_ok() => true,
             // A wall type's width can be set only if it is clear which layer should change.
             Width | Thickness => {
@@ -1875,6 +1900,11 @@ impl Document {
         }
         if self.site(target).is_ok()
             && let Some(value) = self.site_value(target, parameter)?
+        {
+            return Ok(value);
+        }
+        if self.category(target) == Ok(Category::ModelText)
+            && let Some(value) = self.text_value(target, parameter)
         {
             return Ok(value);
         }
@@ -1932,7 +1962,11 @@ impl Document {
             })),
             B::HeightOffset => Value::Length(self.slab(target)?.offset),
             B::PartMaterial => Value::Text(self.part_material(target)?),
-            B::WorkPlane => Value::Text(self.plane_name(&self.model_line(target)?.plane)),
+            B::WorkPlane => {
+                let plane = self.plane_under(target);
+                let plane = plane.ok_or_else(|| not_applicable(parameter.name()))?;
+                Value::Text(self.plane_name(plane))
+            }
             B::IsDashed => Value::YesNo(self.model_line(target)?.dashed),
             B::Length if let Ok(line) = self.model_line(target) => Value::Length(line.length()),
             B::PartOf => {
@@ -2004,6 +2038,12 @@ impl Document {
             | B::Slope
             | B::Flow
             | B::Velocity
+            | B::TextDepth
+            | B::TextAlign
+            | B::TextFinish
+            | B::TextHeight
+            | B::TextBold
+            | B::TextItalic
             | B::StructuralMaterial => return Err(not_applicable(parameter.name())),
             B::FarClip => Value::Length(self.section(target)?.depth),
             B::BaseOffset if self.room(target).is_ok() => {
@@ -2369,6 +2409,7 @@ impl Document {
                 | Shape::Import(_) => true,
                 Shape::Part(part) => part.check().is_ok(),
                 Shape::Line(line) => line.check().is_ok() && self.surface(&line.plane).is_ok(),
+                Shape::Text(_) => self.check_text(id)?,
                 Shape::Separator(separator) => separator.line.length() >= MIN_SIZE,
                 Shape::Grid(Grid { line, .. })
                 | Shape::Section(Section { line, .. })
@@ -2514,7 +2555,8 @@ impl Record {
                             false
                         }
                         Shape::Part(part) => ids.contains(&part.host),
-                        Shape::Line(line) => match &line.plane {
+                        Shape::Line(crate::ModelLine { plane, .. })
+                        | Shape::Text(crate::ModelText { plane, .. }) => match plane {
                             crate::WorkPlane::Level(id) | crate::WorkPlane::Datum(id) => {
                                 ids.contains(id)
                             }

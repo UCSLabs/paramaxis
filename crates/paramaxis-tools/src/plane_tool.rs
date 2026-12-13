@@ -36,6 +36,26 @@ const SIDES: u32 = 72;
 /// Shorter than this is not worth drawing.
 const LEAST: f64 = 1.0;
 
+/// The place on a work plane that an upright view shows at `at`.
+pub(crate) fn place_in(
+    doc: &Document,
+    plane: Option<WorkPlane>,
+    view: &Plane,
+    at: Point2,
+) -> Result<(WorkPlane, Point2)> {
+    let no = |why: &str| Err(Error::InvalidValue(why.into()));
+    let Some(plane) = plane else {
+        return no("set a work plane first, for this view to draw on");
+    };
+    match doc.surface(&plane)? {
+        Surface::Flat(_) => no("the work plane is level, so draw on it in a plan"),
+        Surface::Upright(line) => match view.meets(line, at.x) {
+            Some(along) => Ok((plane, Point2::new(along, at.y))),
+            None => no("this view sees the work plane edge on, so use another or the viewer"),
+        },
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ModelLineTool {
     /// What to draw on. Without one, plans draw on their own level.
@@ -122,25 +142,10 @@ impl ModelLineTool {
         }
     }
 
-    /// The place on the work plane that an upright view shows at `at`.
-    fn place_in(&self, doc: &Document, view: &Plane, at: Point2) -> Result<(WorkPlane, Point2)> {
-        let no = |why: &str| Err(Error::InvalidValue(why.into()));
-        let Some(plane) = self.begun.or(self.plane) else {
-            return no("set a work plane first, for this view to draw on");
-        };
-        match doc.surface(&plane)? {
-            Surface::Flat(_) => no("the work plane is level, so draw on it in a plan"),
-            Surface::Upright(line) => match view.meets(line, at.x) {
-                Some(along) => Ok((plane, Point2::new(along, at.y))),
-                None => no("this view sees the work plane edge on, so use another or the viewer"),
-            },
-        }
-    }
-
     /// The pointer has moved over an upright view, to a place across and up.
     pub fn side_pointer(&mut self, doc: &Document, view: &Plane, at: Point2) {
         self.snap = None;
-        self.at = self.place_in(doc, view, at).ok();
+        self.at = place_in(doc, self.begun.or(self.plane), view, at).ok();
     }
 
     pub fn side_click(
@@ -150,7 +155,7 @@ impl ModelLineTool {
         at: Point2,
         reach: f64,
     ) -> Result<Option<ElementId>> {
-        let (plane, at) = self.place_in(doc, view, at)?;
+        let (plane, at) = place_in(doc, self.begun.or(self.plane), view, at)?;
         self.at = Some((plane, at));
         self.snap = None;
         self.add(doc, plane, at, reach)

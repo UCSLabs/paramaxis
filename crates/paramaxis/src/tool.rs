@@ -9,7 +9,7 @@ use paramaxis_tools::{
     Clicked, ComponentTool, DimensionTool, DraftTool, HoleTool, JoinTool, LevelTool, LineTool,
     ModelLineTool, ModifySettings, ModifyTool, NoteTool, Op, OpeningTool, Outcome, PlanWall,
     Pointer, RailingTool, RunTool, SiteTool, Sketch, SnapOverride, StairTool, StructureTool,
-    WallTool,
+    TextTool, WallTool,
 };
 
 use crate::tool_options::{self, Field, Texts};
@@ -45,6 +45,7 @@ pub enum Tool {
     Site(SiteTool),
     /// Lines on the work plane.
     ModelLine(ModelLineTool),
+    Text(TextTool),
     /// How walls meet at a corner.
     Join(JoinTool),
     /// Places copies of a group, each with one click.
@@ -117,6 +118,7 @@ impl Tool {
             Self::Site(t) => t.prompt(),
             Self::Join(t) => t.prompt(),
             Self::ModelLine(t) => t.prompt(),
+            Self::Text(t) => t.prompt(),
         }
     }
 
@@ -155,6 +157,7 @@ impl Tool {
             Self::Site(t) => t.pointer(doc, level, walls, pointer),
             Self::Join(t) => t.pointer(doc, walls, pointer),
             Self::ModelLine(t) => t.pointer(doc, level, walls, pointer),
+            Self::Text(t) => t.pointer(doc, level, walls, pointer),
             // Handled by the app, which has the regions and what can be tagged.
             Self::Level(_) | Self::Room(_) | Self::Tag(_) | Self::Note(_) | Self::Group(_) => {}
         }
@@ -188,6 +191,7 @@ impl Tool {
             Self::Run(t) => Done::Marked(t.click(doc, level, walls, pointer)),
             Self::Site(t) => Done::Marked(t.click(doc, level, walls, pointer)),
             Self::ModelLine(t) => Done::Marked(t.click(doc, level, walls, pointer)),
+            Self::Text(t) => Done::Marked(t.click(doc, level, walls, pointer)),
             Self::Join(t) => {
                 t.click(doc, walls, pointer);
                 Done::Marked(Ok(None))
@@ -235,6 +239,7 @@ impl Tool {
             | Self::Group(_)
             | Self::Join(_)
             | Self::Structure(_)
+            | Self::Text(_)
             | Self::Run(_) => Done::Marked(Ok(None)),
             Self::Dimension(t) => Done::Marked(t.place(doc, view)),
             Self::Stair(t) => Done::Marked(t.finish(doc)),
@@ -266,6 +271,7 @@ impl Tool {
             | Self::Site(_)
             | Self::Join(_)
             | Self::ModelLine(_)
+            | Self::Text(_)
             | Self::Railing(_) => false,
             Self::Hole(t, level) => {
                 let used = t.type_char(c);
@@ -296,6 +302,7 @@ impl Tool {
             | Self::Site(_)
             | Self::Join(_)
             | Self::ModelLine(_)
+            | Self::Text(_)
             | Self::Railing(_) => {}
             Self::Hole(t, level) => {
                 t.backspace();
@@ -328,7 +335,7 @@ impl Tool {
             Self::Site(t) => t.escape(),
             Self::Join(t) => t.escape(),
             Self::ModelLine(t) => t.escape(),
-            Self::Tag(_) | Self::Component(_) | Self::Group(_) => false,
+            Self::Tag(_) | Self::Component(_) | Self::Group(_) | Self::Text(_) => false,
             Self::Hole(t, _) => t.escape(),
             Self::Room(_) => false,
         }
@@ -352,7 +359,7 @@ impl Tool {
             Self::ModelLine(t) => drop(t.escape()),
             // It looks again whether the walls still meet there.
             Self::Join(_) => {}
-            Self::Tag(_) | Self::Component(_) | Self::Group(_) => {}
+            Self::Tag(_) | Self::Component(_) | Self::Group(_) | Self::Text(_) => {}
             Self::Hole(t, _) => drop(t.escape()),
             Self::Room(_) => {}
         }
@@ -373,6 +380,7 @@ impl Tool {
             Self::Run(t) => t.override_snap(mode),
             Self::Site(t) => t.override_snap(mode),
             Self::ModelLine(t) => t.override_snap(mode),
+            Self::Text(t) => t.override_snap(mode),
             Self::Level(_)
             | Self::Room(_)
             | Self::Hole(..)

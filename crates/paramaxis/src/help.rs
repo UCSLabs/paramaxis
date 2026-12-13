@@ -186,6 +186,7 @@ impl App {
                 Page::Browsing => "Sorting the browser",
                 Page::WorkPlane => "Work planes",
                 Page::Sun => "Sun and shadows",
+                Page::ModelText => "Model text",
             };
         }
         if let Some(tool) = &self.tool {
@@ -232,6 +233,7 @@ fn about_tool(doc: &paramaxis_core::Document, tool: &Tool) -> &'static str {
         Tool::Run(_) => "Services",
         Tool::Site(_) => "Site",
         Tool::ModelLine(_) => "Work planes",
+        Tool::Text(_) => "Model text",
         Tool::Join(_) => "Wall corners",
         Tool::Group(_) => "Groups, assemblies",
     }
@@ -260,6 +262,7 @@ fn about_category(category: Category) -> &'static str {
         C::Topography | C::Mass | C::PropertyLines | C::PathsOfTravel => "Site",
         C::Parts => "Parts",
         C::Lines => "Work planes",
+        C::ModelText => "Model text",
         C::ReferencePlanes => "Reference planes",
         C::Grids | C::Sections => "Grids, sections",
         C::Levels => "Levels",

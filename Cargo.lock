@@ -2628,6 +2628,7 @@ dependencies = [
  "i_overlay",
  "serde",
  "serde_json",
+ "ttf-parser",
 ]
 
 [[package]]

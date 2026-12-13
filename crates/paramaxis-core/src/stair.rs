@@ -177,6 +177,7 @@ pub(crate) fn prism(outline: Loop, low: f64, high: f64, color: Color) -> Prism {
         color,
         in_plan: true,
         is_round: false,
+        is_bare: false,
     }
 }
 

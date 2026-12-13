@@ -646,3 +646,26 @@ fn crossing_walls_come_back_whole() {
         assert!((a / b - 1.0).abs() < 1e-3, "{a} came back as {b}");
     }
 }
+
+#[test]
+fn solid_text_goes_out_as_it_is_built() {
+    let mut doc = Document::new();
+    let kind = doc.types_in(Category::ModelText)[0];
+    doc.transact("Sign", |t| {
+        t.create_level(None, 0.0)?;
+        let wall = WorkPlane::Upright(line(0.0, 0.0, 5000.0, 0.0));
+        let sign = ModelText::new(wall, at(2500.0, 2000.0), "EXIT");
+        t.create_model_text(kind, sign)
+    })
+    .unwrap();
+    let (text, back) = there_and_back(&doc);
+    assert!(text.contains("IFCBUILDINGELEMENTPROXY"));
+    let model = BuildingModel::new(&back.doc);
+    let extents = model.components().values().map(ComponentShape::extent);
+    let (low, high) = extents.fold((f64::MAX, f64::MIN), |(a, b), (c, d)| (a.min(c), b.max(d)));
+    assert!(
+        near(low, 2000.0) && near(high, 2150.0),
+        "{low} {high} {:?}",
+        back.notes
+    );
+}

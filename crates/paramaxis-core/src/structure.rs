@@ -1484,6 +1484,8 @@ impl Document {
         match parameter {
             BuiltIn::LocationLine => crate::LocationLine::ALL.map(|l| l.name()).to_vec(),
             BuiltIn::ZJustification => Justification::ALL.map(|j| j.name()).to_vec(),
+            BuiltIn::TextAlign => crate::TextAlign::ALL.map(|a| a.name()).to_vec(),
+            BuiltIn::TextFinish => crate::TextFinish::ALL.map(|f| f.name()).to_vec(),
             BuiltIn::StructuralMaterial => Stuff::ALL.map(|s| s.name()).to_vec(),
             _ => vec![],
         }

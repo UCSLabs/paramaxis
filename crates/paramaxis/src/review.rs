@@ -46,6 +46,7 @@ pub enum Page {
     WorkPlane,
     /// Where the sun is.
     Sun,
+    ModelText,
 }
 
 /// What the dialogs remember, whether or not one is open.
@@ -80,6 +81,7 @@ pub struct Review {
     pub browsing: crate::browsing::Draft,
     pub plane: crate::work_plane::Draft,
     pub sun: crate::sun::Draft,
+    pub text: crate::model_text::Draft,
 }
 
 #[derive(Debug, Clone)]
@@ -88,6 +90,7 @@ pub enum Message {
     Browsing(crate::browsing::Message),
     WorkPlane(crate::work_plane::Message),
     Sun(crate::sun::Message),
+    ModelText(crate::model_text::Message),
     Compare(usize, Category, bool),
     Look,
     Show(Vec<ElementId>),
@@ -1021,6 +1024,7 @@ impl Review {
             drawing: None,
             browsing: Default::default(),
             sun: crate::sun::Draft::default(),
+            text: Default::default(),
             plane: Default::default(),
         }
     }
@@ -1046,12 +1050,14 @@ impl Review {
             Page::Browsing => crate::browsing::view(doc, &self.browsing).map(Message::Browsing),
             Page::WorkPlane => crate::work_plane::view(doc, &self.plane).map(Message::WorkPlane),
             Page::Sun => crate::sun::view(doc, &self.sun).map(Message::Sun),
+            Page::ModelText => crate::model_text::view(doc, &self.text).map(Message::ModelText),
         };
         // As large as what is in it needs.
         let (width, height) = match self.page? {
             Page::Bearings => (560.0, 230.0),
             Page::WorkPlane => (560.0, 290.0),
             Page::Sun => (600.0, 410.0),
+            Page::ModelText => (600.0, 400.0),
             Page::Worksets if doc.sharing().is_none() => (560.0, 270.0),
             Page::Shown | Page::Backups => (560.0, 560.0),
             _ => (820.0, 620.0),

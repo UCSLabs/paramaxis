@@ -262,6 +262,7 @@ impl Transaction<'_> {
                 check_points(&ends(*line))?;
             }
             Shape::Line(line) => *line = self.transformed_line(line, transform)?,
+            Shape::Text(text) => *text = self.transformed_text(text, transform)?,
             Shape::Part(_) => return Err(wrong_kind(id, "element that can move by itself")),
             Shape::Dimension(Dimension { at, .. })
             | Shape::Tag(Tag { at, .. })

@@ -106,6 +106,7 @@ icons! {
     RADIUS = "i M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z|a M12 12l6.400-6.400|d M12 12h.01";
     SPOT = "i M12 3v18M3 12h18|f M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10z|d M12 12h.01";
     MEASURE = "f M2 15L15 2l7 7L9 22z|i M6 11l2.500 2.500M9 8l3 3M12 5l2.500 2.500";
+    MODEL_TEXT = "i M4 19L10 6l6 13M6 15h8|a M10 6l4-2 6 13-4 2";
     MODEL_LINE = "i M3 8l9-4 9 4-9 4z|a M4 19l7-5 9 4|d M4 19h.01M20 18h.01";
     WORK_PLANE = "f M3 14l8-5 10 4-8 6z|a M12 13V3M9 6l3-3 3 3";
     PLANE_GRID = "f M3 5h18v14H3z|a M9 5v14M15 5v14M3 12h18";
@@ -229,6 +230,7 @@ pub fn of(category: Category) -> &'static str {
         C::Dimensions => DIMENSION,
         C::SpotElevations => SPOT,
         C::Lines => MODEL_LINE,
+        C::ModelText => MODEL_TEXT,
         C::DetailLines => DETAIL_LINE,
         C::DetailItems => DETAIL_ITEM,
         C::FilledRegions => REGION,

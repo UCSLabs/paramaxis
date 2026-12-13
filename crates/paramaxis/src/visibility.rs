@@ -16,7 +16,7 @@ use crate::schedule_options;
 const TEXT_SIZE: f32 = 12.0;
 
 /// What plans can show, in the order listed.
-const CATEGORIES: [Category; 62] = [
+const CATEGORIES: [Category; 63] = [
     Category::Walls,
     Category::Doors,
     Category::Windows,
@@ -73,6 +73,7 @@ const CATEGORIES: [Category; 62] = [
     Category::TextNotes,
     Category::SpotElevations,
     Category::Lines,
+    Category::ModelText,
     Category::DetailLines,
     Category::FilledRegions,
     Category::DetailItems,

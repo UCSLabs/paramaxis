@@ -235,6 +235,12 @@ built_ins! {
     PartThickness, "Part Thickness", Length, Dimensions, Instance;
     PartOf, "Part Of", Text, IdentityData, Instance;
     WorkPlane, "Work Plane", Text, Constraints, Instance;
+    TextDepth, "Depth", Length, Dimensions, Instance;
+    TextAlign, "Horizontal Align", Choice, Graphics, Instance;
+    TextFinish, "Material", Choice, Graphics, Instance;
+    TextHeight, "Height", Length, Dimensions, Type;
+    TextBold, "Bold", YesNo, Graphics, Type;
+    TextItalic, "Italic", YesNo, Graphics, Type;
     IsDashed, "Dashed", YesNo, Graphics, Instance;
     Thickness, "Thickness", Length, Construction, Type;
     Width, "Width", Length, Construction, Type;

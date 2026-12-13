@@ -1401,6 +1401,11 @@ impl<'a> Transaction<'a> {
         if self.site(target).is_ok() && self.set_site_value(target, b, &value)? {
             return Ok(());
         }
+        if self.category(target) == Ok(Category::ModelText)
+            && self.set_text_value(target, b, &value)?
+        {
+            return Ok(());
+        }
         if let Some(kind) = self.structural_type(target) {
             let kind = kind.with(b, &value);
             let kind = kind
@@ -1684,7 +1689,7 @@ fn new_type(family: ElementId, name: &str, structure: Option<WallStructure>) -> 
     })
 }
 
-fn check_size(v: f64, what: &str) -> Result<()> {
+pub(crate) fn check_size(v: f64, what: &str) -> Result<()> {
     if v.is_finite() && v >= crate::geometry::MIN_SIZE {
         return Ok(());
     }

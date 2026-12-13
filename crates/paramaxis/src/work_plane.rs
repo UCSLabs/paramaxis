@@ -25,7 +25,7 @@ pub struct Draft {
     /// What is drawn on now, and what it would be.
     current: Option<WorkPlane>,
     chosen: Option<WorkPlane>,
-    /// How many of the things selected are model lines.
+    /// How many of the things selected are model lines or text.
     lines: usize,
     problem: Option<String>,
 }
@@ -57,7 +57,7 @@ impl Draft {
             current: app.work_plane,
             chosen: app.work_plane,
             lines: selected
-                .filter(|id| app.doc.model_line(**id).is_ok())
+                .filter(|id| app.doc.plane_under(**id).is_some())
                 .count(),
             problem: None,
         }
@@ -91,9 +91,9 @@ impl App {
                 self.change("Move to Work Plane", |t| {
                     let lines: Vec<_> = selected.iter().copied().collect();
                     let mut lines = lines.into_iter();
-                    lines.try_for_each(|id| match t.model_line(id) {
-                        Ok(_) => t.set_work_plane(id, plane),
-                        Err(_) => Ok(()),
+                    lines.try_for_each(|id| match t.plane_under(id) {
+                        Some(_) => t.set_work_plane(id, plane),
+                        None => Ok(()),
                     })
                 });
                 match &self.notice {
@@ -113,6 +113,9 @@ impl App {
         self.work_plane = plane;
         self.picking_plane = false;
         if let Some(crate::tool::Tool::ModelLine(tool)) = &mut self.tool {
+            tool.plane = plane;
+        }
+        if let Some(crate::tool::Tool::Text(tool)) = &mut self.tool {
             tool.plane = plane;
         }
         self.sync_views();
@@ -143,6 +146,9 @@ impl App {
             self.work_plane = None;
             if let Some(crate::tool::Tool::ModelLine(tool)) = &mut self.tool {
                 tool.escape();
+                tool.plane = None;
+            }
+            if let Some(crate::tool::Tool::Text(tool)) = &mut self.tool {
                 tool.plane = None;
             }
         }
@@ -260,7 +266,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
             action("Pick in a view…", Some(Message::Pick)),
             action("Stop following it", follows.then_some(Message::Detach)),
             action(
-                "Move selected lines onto it",
+                "Move selection onto it",
                 moves.then_some(Message::MoveLines)
             ),
         ]

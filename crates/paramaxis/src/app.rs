@@ -25,7 +25,7 @@ use paramaxis_tools::{
     ModifySettings, ModifyTool, NoteTool, Op, OpeningSettings, OpeningTool, Outcome, Pointer,
     Prefer, RailingTool, RunSettings, RunTool, SiteKind, SiteTool, Sketch, SketchSettings,
     SnapKind, SnapOverride, StairSettings, StairTool, StructureKind, StructureSettings,
-    StructureTool, WallSettings, WallTool, elements_in, planes_facing,
+    StructureTool, TextTool, WallSettings, WallTool, elements_in, planes_facing,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -491,6 +491,8 @@ pub struct App {
     choosing: bool,
     /// What lines are drawn on. Without one, plans draw on their own level.
     pub work_plane: Option<WorkPlane>,
+    /// The last solid text placed, for the next to be like.
+    pub last_text: Option<TextTool>,
     pub show_plane: bool,
     /// Whether the next thing clicked gives the work plane.
     pub picking_plane: bool,
@@ -640,6 +642,7 @@ impl App {
             tool: None,
             choosing: false,
             work_plane: None,
+            last_text: None,
             show_plane: false,
             picking_plane: false,
             pointer: None,
@@ -787,6 +790,7 @@ impl App {
                         | review::Message::Browsing(crate::browsing::Message::Help)
                         | review::Message::WorkPlane(crate::work_plane::Message::Help)
                         | review::Message::Sun(crate::sun::Message::Help)
+                        | review::Message::ModelText(crate::model_text::Message::Help)
                 )
         );
         if wanted {
@@ -1799,6 +1803,9 @@ impl App {
                     (Some(Tool::ModelLine(tool)), _) => {
                         tool.side_pointer(&self.doc, elevation.plane(), at);
                     }
+                    (Some(Tool::Text(tool)), _) => {
+                        tool.side_pointer(&self.doc, elevation.plane(), at);
+                    }
                     _ => {}
                 }
             }
@@ -1811,8 +1818,12 @@ impl App {
                     (Some(Tool::ModelLine(tool)), _) => {
                         tool.side_click(&mut self.doc, elevation.plane(), at, reach)
                     }
+                    (Some(Tool::Text(tool)), _) => {
+                        tool.side_click(&mut self.doc, elevation.plane(), at)
+                    }
                     (_, None) => {
-                        let why = "Only model lines can be drawn here, as this view is not kept.";
+                        let why =
+                            "Only model lines and text can go here, as this view is not kept.";
                         self.notice = Some(why.into());
                         Ok(None)
                     }
@@ -2439,6 +2450,7 @@ impl App {
                         | Tool::Site(_)
                         | Tool::Railing(_),
                     ) => {}
+                    Some(Tool::Text(tool)) => self.last_text = Some(tool),
                     Some(Tool::Hole(tool, _)) => self.hole_settings = tool.settings,
                     Some(Tool::Component(tool)) => self.component_settings = Some(tool.settings),
                     Some(Tool::Run(tool)) => {
@@ -3050,6 +3062,14 @@ impl App {
                     (tool.plane, tool.dashed) = (Some(like.plane), like.dashed);
                 }
             }
+            Category::ModelText => {
+                let like = self.doc.model_text(id).cloned();
+                if let (Ok(like), Ok(kind)) = (like, self.doc.type_of(id)) {
+                    self.run(Command::Select);
+                    self.select(None);
+                    self.tool = Some(Tool::Text(TextTool::new(Some(like.plane), kind, like)));
+                }
+            }
             Category::DetailLines => self.run(Command::Draft(DraftKind::Line)),
             Category::FilledRegions => self.run(Command::Draft(DraftKind::Region)),
             Category::DetailItems => {
@@ -3183,7 +3203,7 @@ impl App {
     }
 
     /// Says so if nothing is open to draw on.
-    fn expect_view(&mut self, upright_will_do: bool) {
+    pub fn expect_view(&mut self, upright_will_do: bool) {
         let open = self.dock.open_elevations();
         let mut open = open.into_iter();
         if !upright_will_do || !open.any(|s| self.dock.is_visible(Panel::Elevation(s))) {
@@ -3260,6 +3280,7 @@ impl App {
                     Some(Tool::Wall(tool)) => tool.flip(&mut self.doc),
                     Some(Tool::Opening(tool)) => tool.flip(),
                     Some(Tool::Component(tool)) => tool.turn(),
+                    Some(Tool::Text(tool)) => tool.turn(),
                     Some(Tool::Structure(tool)) => tool.turn(),
                     Some(Tool::Note(tool)) => drop(tool.type_char(' ')),
                     Some(Tool::Draft(tool, _)) => {
@@ -4465,6 +4486,8 @@ impl App {
                     vec![
                         run(i::MODEL_LINE, "Model line", Command::ModelLine)
                             .active(matches!(self.tool, Some(Tool::ModelLine(_)))),
+                        open(i::MODEL_TEXT, "Model text", review::Page::ModelText)
+                            .active(matches!(self.tool, Some(Tool::Text(_)))),
                     ],
                     vec![],
                 ),
@@ -4964,6 +4987,10 @@ impl App {
                 let edit = about(properties::Message::EditBoundary(*first));
                 own.push(B::new(i::EDIT, "Edit boundary", edit));
             }
+            if self.doc.model_text(*first).is_ok() {
+                let edit = Command::Review(review::Page::ModelText);
+                own.push(press(i::EDIT, "Edit text…", edit));
+            }
             let family = self.doc.family_of(*first).ok();
             let loaded = self.doc.loaded_families();
             if let Some(family) = family.filter(|f| loaded.iter().any(|(id, _)| id == f)) {
@@ -5022,6 +5049,7 @@ impl App {
             Tool::Tag(_) => "Place Tag".into(),
             Tool::Join(_) => "Wall Joins".into(),
             Tool::ModelLine(_) => "Place Model Lines".into(),
+            Tool::Text(_) => "Place Model Text".into(),
             Tool::Note(_) => "Place Text".into(),
             Tool::Draft(t, _) => t.kind.name().into(),
             Tool::Component(_) => "Place Component".into(),
@@ -5220,6 +5248,20 @@ impl App {
                 DraftKind::Line => Some(check("Dashed", draft.dashed, Message::Dashed).into()),
                 _ => None,
             },
+            Some(Tool::Text(tool)) => {
+                let plane = match tool.plane {
+                    Some(plane) => self.doc.plane_name(&plane),
+                    None => "The level of each plan".into(),
+                };
+                let open = |page| Some(Message::Run(Command::Review(page)));
+                let all = row![
+                    crate::dialog::action("Edit text…", open(review::Page::ModelText)),
+                    text("Placing on").size(12).style(text::secondary),
+                    text(plane).size(12).wrapping(text::Wrapping::None),
+                    crate::dialog::action("Change…", open(review::Page::WorkPlane)),
+                ];
+                Some(all.spacing(14).align_y(Center).into())
+            }
             Some(Tool::ModelLine(lines)) => {
                 let shape = |one: LineShape| {
                     tool(
@@ -5631,6 +5673,7 @@ impl App {
                         Some(Tool::ModelLine(tool)) => {
                             Some(elevation::Draws::Line(&self.doc, tool))
                         }
+                        Some(Tool::Text(tool)) => Some(elevation::Draws::Text(tool)),
                         _ => None,
                     };
                     let picking = self.tool.is_none() || self.choosing;
@@ -7402,6 +7445,86 @@ mod tests {
     }
 
     #[test]
+    fn solid_text_is_written_placed_and_edited() {
+        use crate::model_text::Message as M;
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.choose("Model text");
+        ui.centre_of("These three change every text of the type.");
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::ModelText(m)));
+        };
+        ui.enter("Model Text Depth", "0");
+        assert!(ui.0.review.page.is_some(), "no depth");
+        ui.enter("Model Text Height", "200");
+        ui.enter("Model Text Depth", "30");
+        assert!(ui.0.review.page.is_none(), "{}", ui.0.status());
+        let texts =
+            |ui: &Ui| -> Vec<ElementId> { ui.0.doc.model_texts().map(|(id, _)| id).collect() };
+        ui.click(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
+        let placed = texts(&ui);
+        assert_eq!(placed.len(), 1, "{}", ui.0.status());
+        let text = ui.0.doc.model_text(placed[0]).unwrap().clone();
+        assert_eq!((text.text.as_str(), text.depth), ("Model Text", 30.0));
+        assert_eq!(
+            ui.0.model.components()[&placed[0]].category,
+            Category::ModelText
+        );
+
+        // On the outside of a wall, from an elevation.
+        let walls = ui.0.model.walls().iter();
+        let south = walls.min_by(|(_, a), (_, b)| {
+            let y = |w: &paramaxis_core::WallShape| w.geometry.centerline.at(1000.0).y;
+            y(a).total_cmp(&y(b))
+        });
+        let south = *south.unwrap().0;
+        ui.0.take_plane_of(south);
+        ui.named(key::Named::Space);
+        let source = Source::Facing(Facing::South);
+        ui.0.dock.open(Panel::Elevation(source));
+        ui.0.sync_views();
+        let at = paramaxis_core::Point2::new(1500.0, 1800.0);
+        let _ =
+            ui.0.update(Message::Elevation(source, elevation::Message::Drawing(at)));
+        let preview = match &ui.0.tool {
+            Some(Tool::Text(tool)) => tool.preview().cloned(),
+            _ => None,
+        };
+        assert!(preview.is_some_and(|p| p.extent().0 > 1700.0));
+        let _ = ui.0.update(Message::Elevation(
+            source,
+            elevation::Message::Drew(at, 1.0),
+        ));
+        let placed = texts(&ui);
+        assert_eq!(placed.len(), 2, "{}", ui.0.status());
+        // It stands out towards the south, whichever way the wall was drawn.
+        let face = ui.0.model.walls()[&south].geometry.exterior_face.start.y;
+        let letters = &ui.0.model.components()[&placed[1]].strokes;
+        assert!(
+            letters
+                .iter()
+                .flatten()
+                .all(|(p, _)| p.y <= face + 0.01 && p.y >= face - 30.01)
+        );
+        assert_eq!(ui.0.doc.model_text(placed[1]).unwrap().rotation, 0.0);
+
+        // Then change what it says.
+        ui.named(key::Named::Escape);
+        ui.0.select(Some(placed[1]));
+        ui.0.run(Command::Review(review::Page::ModelText));
+        use iced::widget::text_editor::{Action, Edit};
+        send(&mut ui, M::Words(Action::SelectAll));
+        let paste = Edit::Paste(Arc::new("Unit 4\nDeliveries".into()));
+        send(&mut ui, M::Words(Action::Edit(paste)));
+        send(&mut ui, M::Finish(paramaxis_core::TextFinish::Blue));
+        send(&mut ui, M::Apply);
+        let text = ui.0.doc.model_text(placed[1]).unwrap();
+        assert_eq!(text.text, "Unit 4\nDeliveries");
+        assert_eq!(text.finish, paramaxis_core::TextFinish::Blue);
+        assert_eq!(text.at.y, 1800.0);
+    }
+
+    #[test]
     fn families_are_resized_by_their_planes() {
         use crate::family::Message as M;
         use crate::family_plan::{self, Draws, Mark, Spot};
@@ -7900,12 +8023,15 @@ mod tests {
             P::Browsing,
             P::WorkPlane,
             P::Sun,
+            P::ModelText,
         ];
         for page in pages {
             app.run(Command::Review(page));
             let mut s = Simulator::with_size(Settings::default(), size, app.view());
             let closes = match page {
-                P::Bearings | P::Worksets | P::Browsing | P::WorkPlane | P::Sun => "Cancel",
+                P::Bearings | P::Worksets | P::Browsing | P::WorkPlane | P::Sun | P::ModelText => {
+                    "Cancel"
+                }
                 _ => "Done",
             };
             let found = s.find(closes).unwrap();
@@ -9731,7 +9857,7 @@ mod tests {
         send(&mut ui, M::Choose(Some(wanted)));
         ui.choose("Stop following it");
         let height = ui.0.doc.elevation(levels[1]).unwrap();
-        ui.choose("Move selected lines onto it");
+        ui.choose("Move selection onto it");
         let flat = WorkPlane::Flat(height);
         assert_eq!(ui.0.doc.model_line(line).unwrap().plane, flat);
         assert_eq!(ui.0.work_plane, Some(flat));
