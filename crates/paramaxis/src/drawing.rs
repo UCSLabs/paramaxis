@@ -178,6 +178,62 @@ impl Drawing {
         bounds
     }
 
+    /// Only what is between two corners, the lowest first. Writing is kept whole
+    /// if it starts inside.
+    pub fn cropped(self, [low, high]: [Point2; 2]) -> Self {
+        let mut kept = Self::default();
+        let within = |q: &Point2| q.x >= low.x && q.x <= high.x && q.y >= low.y && q.y <= high.y;
+        for (item, layer) in self.items.into_iter().zip(self.layers) {
+            kept.layer = layer;
+            match item {
+                Item::Line {
+                    mut points,
+                    closed,
+                    width,
+                    color,
+                    dashed,
+                } => {
+                    if points.iter().all(within) {
+                        kept.push(Item::Line {
+                            points,
+                            closed,
+                            width,
+                            color,
+                            dashed,
+                        });
+                        continue;
+                    }
+                    if closed && let Some(first) = points.first().copied() {
+                        points.push(first);
+                    }
+                    for points in clip_path(&points, [low, high]) {
+                        kept.push(Item::Line {
+                            points,
+                            closed: false,
+                            width,
+                            color,
+                            dashed,
+                        });
+                    }
+                }
+                Item::Fill { loops, color } => {
+                    let loops = loops.into_iter().map(|l| clip_loop(l, [low, high]));
+                    let loops: Vec<_> = loops.filter(|l| l.len() > 2).collect();
+                    if !loops.is_empty() {
+                        kept.push(Item::Fill { loops, color });
+                    }
+                }
+                Item::Text { at, .. } => {
+                    if within(&at) {
+                        kept.push(item);
+                    }
+                }
+            }
+        }
+        kept.layer = self.layer;
+        kept
+    }
+
     pub fn shift(&mut self, x: f64, y: f64) {
         let shifted = |q: &mut Point2| *q = p(q.x + x, q.y + y);
         for item in &mut self.items {
@@ -188,6 +244,73 @@ impl Drawing {
             }
         }
     }
+}
+
+/// The parts of a line through some points that are inside a box.
+fn clip_path(points: &[Point2], [low, high]: [Point2; 2]) -> Vec<Vec<Point2>> {
+    let mut parts: Vec<Vec<Point2>> = vec![];
+    for w in points.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let (mut from, mut to) = (0.0_f64, 1.0_f64);
+        // How far it is inside each side at its start, and how fast that falls.
+        let sides = [
+            (a.x - low.x, -dx),
+            (high.x - a.x, dx),
+            (a.y - low.y, -dy),
+            (high.y - a.y, dy),
+        ];
+        for (inside, falls) in sides {
+            if falls == 0.0 {
+                if inside < 0.0 {
+                    to = -1.0;
+                }
+            } else if falls > 0.0 {
+                to = to.min(inside / falls);
+            } else {
+                from = from.max(inside / falls);
+            }
+        }
+        if from >= to {
+            continue;
+        }
+        let at = |t: f64| p(a.x + dx * t, a.y + dy * t);
+        match parts.last_mut() {
+            Some(part) if from == 0.0 && part.last() == Some(&a) => part.push(at(to)),
+            _ => parts.push(vec![at(from), at(to)]),
+        }
+        // Exactly where the next begins, so that they join up.
+        if to == 1.0
+            && let Some(end) = parts.last_mut().and_then(|part| part.last_mut())
+        {
+            *end = b;
+        }
+    }
+    parts
+}
+
+/// A shape with everything outside a box taken off.
+fn clip_loop(mut points: Vec<Point2>, [low, high]: [Point2; 2]) -> Vec<Point2> {
+    let sides: [&dyn Fn(&Point2) -> f64; 4] = [
+        &|q| q.x - low.x,
+        &|q| high.x - q.x,
+        &|q| q.y - low.y,
+        &|q| high.y - q.y,
+    ];
+    for inside in sides {
+        let next = points.iter().cycle().skip(1);
+        let edges: Vec<_> = points.iter().copied().zip(next.copied()).collect();
+        let cut = edges.into_iter().take(points.len()).flat_map(|(a, b)| {
+            let (from, to) = (inside(&a), inside(&b));
+            let crossing = (from * to < 0.0).then(|| {
+                let t = from / (from - to);
+                p(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+            });
+            (from >= 0.0).then_some(a).into_iter().chain(crossing)
+        });
+        points = cut.collect();
+    }
+    points
 }
 
 pub fn circle(at: Point2, radius: f64) -> Vec<Point2> {
@@ -487,4 +610,46 @@ pub fn on_paper(line: Line2, scale: f64) -> Vec<Point2> {
 /// Whether a category is drawn as a round tag.
 pub fn is_round(category: Category) -> bool {
     category == Category::Doors
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BOX: [Point2; 2] = [p0(0.0, 0.0), p0(10.0, 10.0)];
+
+    const fn p0(x: f64, y: f64) -> Point2 {
+        Point2 { x, y }
+    }
+
+    #[test]
+    fn lines_are_cut_at_the_edge() {
+        // In, out, and back in.
+        let path = [p(5.0, 5.0), p(15.0, 5.0), p(15.0, 8.0), p(5.0, 8.0)];
+        let parts = clip_path(&path, BOX);
+        assert_eq!(
+            parts,
+            [
+                vec![p(5.0, 5.0), p(10.0, 5.0)],
+                vec![p(10.0, 8.0), p(5.0, 8.0)]
+            ]
+        );
+        let inside = [p(1.0, 1.0), p(2.0, 3.0), p(4.0, 4.0)];
+        assert_eq!(clip_path(&inside, BOX), [inside.to_vec()]);
+        assert!(clip_path(&[p(-5.0, 2.0), p(2.0, -6.0)], BOX).is_empty());
+        assert!(clip_path(&[p(-5.0, -2.0), p(20.0, -2.0)], BOX).is_empty());
+    }
+
+    #[test]
+    fn fills_are_cut_to_the_box() {
+        let big = vec![p(-5.0, -5.0), p(20.0, -5.0), p(20.0, 20.0), p(-5.0, 20.0)];
+        let (low, high) = {
+            let mut d = Drawing::default();
+            d.fill(vec![clip_loop(big, BOX)], Color::BLACK);
+            d.bounds().unwrap()
+        };
+        assert_eq!((low, high), (BOX[0], BOX[1]));
+        let away = vec![p(20.0, 0.0), p(30.0, 0.0), p(30.0, 9.0)];
+        assert!(clip_loop(away, BOX).is_empty());
+    }
 }

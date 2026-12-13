@@ -26,6 +26,10 @@ pub enum DraftKind {
     North,
     /// A roof shaped from the side.
     Roof,
+    /// The only part of a plan to show.
+    Crop,
+    /// A part of a plan to show larger, in a view of its own.
+    Callout,
 }
 
 impl DraftKind {
@@ -41,7 +45,14 @@ impl DraftKind {
             Self::Cloud => "Revision cloud",
             Self::North => "North arrow",
             Self::Roof => "Extruded roof",
+            Self::Crop => "Crop view",
+            Self::Callout => "Callout",
         }
+    }
+
+    /// Whether it picks out part of a view with two corners.
+    pub fn is_box(self) -> bool {
+        matches!(self, Self::Crop | Self::Callout)
     }
 
     /// Whether it can go on elevations and sections too.
@@ -161,6 +172,9 @@ impl DraftTool {
             (DraftKind::Keynote, ..) => "Type its key, then press Enter.",
             (DraftKind::North, _, 0) => "Click where the arrow goes.",
             (DraftKind::North, ..) => "Click towards the north.",
+            (DraftKind::Crop, _, 0) => "Click one corner of what the plan should show.",
+            (DraftKind::Callout, _, 0) => "Click one corner of what to enlarge.",
+            (DraftKind::Crop | DraftKind::Callout, ..) => "Click the opposite corner.",
             (DraftKind::Roof, _, 0) => {
                 "On an elevation or section, click where the underside of the roof starts."
             }
@@ -270,6 +284,19 @@ impl DraftTool {
                     dashed: false,
                 }
             }
+            DraftKind::Crop | DraftKind::Callout => {
+                let from = *self.points.first()?;
+                Draft::Line {
+                    points: vec![
+                        from,
+                        Point2::new(at.x, from.y),
+                        at,
+                        Point2::new(from.x, at.y),
+                        from,
+                    ],
+                    dashed: true,
+                }
+            }
             DraftKind::Line | DraftKind::Region | DraftKind::Cloud | DraftKind::Roof => {
                 return None;
             }
@@ -299,6 +326,12 @@ impl DraftTool {
             DraftKind::Angle | DraftKind::Radius => {}
             _ => {
                 let from = self.points.last().copied();
+                // Held level or upright with it, a box would have no area.
+                let from = from.filter(|_| !self.kind.is_box());
+                let pointer = Pointer {
+                    orthogonal: pointer.orthogonal && !self.kind.is_box(),
+                    ..pointer
+                };
                 let snap = find_snap(doc, level, walls, pointer, from, self.override_next);
                 at = snap.point;
                 self.snap = Some(snap);
@@ -342,6 +375,8 @@ impl DraftTool {
             | DraftKind::Measure
             | DraftKind::Keynote
             | DraftKind::Cloud
+            | DraftKind::Crop
+            | DraftKind::Callout
             | DraftKind::North => {
                 if self.side.is_some() && !self.points.is_empty() {
                     return Err(started_elsewhere());
@@ -367,7 +402,7 @@ impl DraftTool {
     ) -> Result<Option<ElementId>> {
         let full = match self.kind {
             DraftKind::Measure => self.points.len() == 2,
-            DraftKind::North => self.points.len() == 1,
+            DraftKind::North | DraftKind::Crop | DraftKind::Callout => self.points.len() == 1,
             // Now it needs typing.
             DraftKind::Keynote if self.points.len() == 2 => return Ok(None),
             _ => false,
@@ -428,6 +463,23 @@ impl DraftTool {
         view: ElementId,
         at: Point2,
     ) -> Result<Option<ElementId>> {
+        if let (true, [from]) = (self.kind.is_box(), &self.points[..]) {
+            let corners = [*from, at];
+            self.escape();
+            if self.kind == DraftKind::Crop {
+                doc.transact("Crop View", |t| t.set_crop(view, Some(corners)))?;
+                return Ok(Some(view));
+            }
+            let name = doc.name(view)?.to_string();
+            let names = (1..).map(|n| format!("{name} - Callout {n}"));
+            let views = doc.views();
+            let taken = |n: &String| views.iter().any(|(id, _)| doc.name(*id) == Ok(n));
+            let mut names = names.filter(|n| !taken(n));
+            let name = names.next().expect("there is always another number");
+            return doc
+                .transact("Callout", |t| t.create_callout(view, &name, corners))
+                .map(Some);
+        }
         if let (DraftKind::Roof, Some(side)) = (self.kind, self.side) {
             let (points, curved) = (std::mem::take(&mut self.points), self.curved);
             self.escape();

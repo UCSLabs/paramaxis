@@ -1244,6 +1244,17 @@ impl App {
     fn marked(&mut self, made: Result<Option<ElementId>>) {
         match made {
             Ok(None) => {}
+            Ok(Some(view)) if self.doc.view_kind(view).is_ok() => {
+                // A plan was cropped, or a callout made of part of it.
+                self.model_changed();
+                self.run(Command::Select);
+                self.active = Some(view);
+                self.dock.open(Panel::Plan(view));
+                self.sync_views();
+                if let Some(plan) = self.plans.get_mut(&view) {
+                    plan.set_view(None);
+                }
+            }
             Ok(Some(id)) => {
                 self.model_changed();
                 let name = self.doc.name(id).unwrap_or_default().to_string();
@@ -2788,6 +2799,13 @@ impl App {
                 self.change("View Template", |t| t.set_view_template(view, template));
             }
             M::Visibility => self.run(Command::Visibility),
+            M::Crop => self.run(Command::Draft(DraftKind::Crop)),
+            M::Uncrop(view) => {
+                self.change("Crop View", |t| t.set_crop(view, None));
+                if let Some(plan) = self.plans.get_mut(&view) {
+                    plan.set_view(None);
+                }
+            }
             M::ViewPhase(view, phase) => {
                 // The last phase stays the last when more are added after it.
                 let phase = Some(phase).filter(|p| self.doc.phases().last() != Some(p));
@@ -3903,6 +3921,7 @@ impl App {
                         draft("Keynote", DraftKind::Keynote),
                         draft("Revision cloud", DraftKind::Cloud),
                         draft("North arrow", DraftKind::North),
+                        draft("Callout", DraftKind::Callout),
                     ]
                 }
             };
@@ -5651,6 +5670,45 @@ mod tests {
         ui.choose("Reload");
         assert!(ui.0.status().contains("not there"), "{}", ui.0.status());
         assert_eq!(shown(&ui), 1);
+    }
+
+    #[test]
+    fn plans_are_cropped_and_enlarged() {
+        use crate::drawing::Item;
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let plan = ui.0.front_plan().unwrap();
+        let middle = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        ui.0.run(Command::Draft(DraftKind::Callout));
+        // Round one corner of the room.
+        ui.click(Point::new(a.x - 20.0, a.y - 20.0));
+        ui.click(middle);
+        let callout = ui.0.front_plan().unwrap();
+        assert!(callout != plan && ui.0.tool.is_none(), "{}", ui.0.status());
+        let name = ui.0.doc.name(callout).unwrap().to_string();
+        assert!(name.ends_with("- Callout 1"), "{name}");
+        assert_eq!(ui.0.doc.view_scale(callout), Ok(50));
+        // It prints nothing outside its crop, and the plan says where it is.
+        let drawn = |ui: &Ui, view| ui.0.plans[&view].drawing();
+        let [low, high] = ui.0.doc.crop(callout).unwrap();
+        let (p, q) = drawn(&ui, callout).bounds().unwrap();
+        assert!(p.x * 50.0 >= low.x - 1.0 && p.y * 50.0 >= low.y - 1.0);
+        assert!(q.x * 50.0 <= high.x + 1.0 && q.y * 50.0 <= high.y + 1.0);
+        let says = |d: &crate::drawing::Drawing| {
+            let mut items = d.items.iter();
+            items.any(|i| matches!(i, Item::Text { text, .. } if *text == name))
+        };
+        assert!(says(&drawn(&ui, plan)) && !says(&drawn(&ui, callout)));
+
+        // Cropping the callout further, and then showing all of it.
+        ui.choose("Crop…");
+        assert!(matches!(&ui.0.tool, Some(Tool::Draft(t, _)) if t.kind == DraftKind::Crop));
+        ui.0.run(Command::Select);
+        ui.choose("Show all of it");
+        assert_eq!(ui.0.doc.crop(callout), None);
+        ui.0.change("Delete", |t| t.delete(plan));
+        assert!(ui.0.doc.view_kind(callout).is_ok());
     }
 
     #[test]

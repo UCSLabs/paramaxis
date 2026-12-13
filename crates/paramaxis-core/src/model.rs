@@ -225,6 +225,12 @@ pub(crate) struct View {
     /// An assembly that it shows by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only: Option<ElementId>,
+    /// Opposite corners of the only part that it shows, lowest first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop: Option<[Point2; 2]>,
+    /// The view that it enlarges part of, which shows where.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callout_of: Option<ElementId>,
     #[serde(flatten)]
     pub settings: crate::ViewSettings,
 }
@@ -239,6 +245,8 @@ impl View {
             hidden_elements: BTreeSet::new(),
             phase: None,
             only: None,
+            crop: None,
+            callout_of: None,
             settings: Default::default(),
         }
     }

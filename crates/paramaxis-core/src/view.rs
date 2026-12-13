@@ -9,8 +9,8 @@ use crate::model::{Record, View, ViewKind};
 use crate::phase::Era;
 use crate::transaction::{Transaction, check_name};
 use crate::{
-    BuildingModel, Category, CategoryKind, Color, Document, ElementId, Error, PhaseFilter, Result,
-    ScheduleFilter,
+    BuildingModel, Category, CategoryKind, Color, Document, ElementId, Error, PhaseFilter, Point2,
+    Result, ScheduleFilter,
 };
 
 /// How something is drawn, where that differs from usual.
@@ -246,6 +246,20 @@ impl Document {
         Ok(self.view_settings(view)?.scale)
     }
 
+    /// Opposite corners of the only part that a view shows, lowest first.
+    pub fn crop(&self, view: ElementId) -> Option<[Point2; 2]> {
+        self.view(view).ok()?.crop
+    }
+
+    /// The views that enlarge parts of another, and which parts.
+    pub fn callouts_in(&self, view: ElementId) -> Vec<(ElementId, [Point2; 2])> {
+        let views = self.others().filter_map(|(id, r)| match r {
+            Record::View(v) if v.callout_of == Some(view) => Some((id, v.crop?)),
+            _ => None,
+        });
+        views.collect()
+    }
+
     /// Elements hidden one by one in a view.
     pub fn hidden_in(&self, view: ElementId) -> Result<&BTreeSet<ElementId>> {
         Ok(&self.view(view)?.hidden_elements)
@@ -285,6 +299,23 @@ impl Document {
                 .collect::<Result<_>>()?,
             derived: Derived::new(self, Some(model), false),
         })
+    }
+}
+
+fn ordered([a, b]: [Point2; 2]) -> [Point2; 2] {
+    [
+        Point2::new(a.x.min(b.x), a.y.min(b.y)),
+        Point2::new(a.x.max(b.x), a.y.max(b.y)),
+    ]
+}
+
+pub(crate) fn check_crop([a, b]: [Point2; 2]) -> Result<()> {
+    crate::transaction::check_points(&[a, b])?;
+    match b.x - a.x >= 100.0 && b.y - a.y >= 100.0 {
+        true => Ok(()),
+        false => Err(Error::InvalidValue(
+            "what a view shows must be 100 mm across or more".into(),
+        )),
     }
 }
 
@@ -362,6 +393,39 @@ impl Transaction<'_> {
                 v.hidden_elements.retain(|id| !ids.contains(id));
             }
         })
+    }
+
+    /// Makes a view show only what is between two corners, or everything again.
+    pub fn set_crop(&mut self, view: ElementId, corners: Option<[Point2; 2]>) -> Result<()> {
+        let crop = corners.map(ordered);
+        crop.map_or(Ok(()), check_crop)?;
+        self.update_view(view, |v| v.crop = crop)
+    }
+
+    /// Adds a view of part of another, at the next larger scale.
+    pub fn create_callout(
+        &mut self,
+        of: ElementId,
+        name: &str,
+        corners: [Point2; 2],
+    ) -> Result<ElementId> {
+        let crop = ordered(corners);
+        check_crop(crop)?;
+        self.check_view_name(self.view(of)?.kind, name, None)?;
+        let mut settings = self.view_settings(of)?.clone();
+        let larger = [100, 50, 20, 10, 5, 2, 1].into_iter();
+        let larger = larger.filter(|s| *s < settings.scale).max();
+        settings.scale = larger.unwrap_or(1);
+        let view = View {
+            name: Some(name.into()),
+            crop: Some(crop),
+            callout_of: Some(of),
+            color_by: None,
+            template: None,
+            settings,
+            ..self.view(of)?.clone()
+        };
+        Ok(self.add(Record::View(view)))
     }
 
     /// Copies a view under another name, with what is written in it if `detailing`.

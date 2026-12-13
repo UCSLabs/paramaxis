@@ -152,6 +152,11 @@ fn everything() -> (Project, ElementId) {
                 t.create_draft(plan, draft)?;
             }
             t.create_note(plan, corner(0.0, 300.0), "A note")?;
+            t.create_callout(
+                plan,
+                "Enlarged",
+                [corner(900.0, 0.1 + 0.2), corner(0.0, 700.0)],
+            )?;
             let black = Color { r: 0, g: 0, b: 0 };
             let drawing = ImportedDrawing {
                 origin: corner(0.1 + 0.2, 5e6),
@@ -743,12 +748,19 @@ fn files_saved_by_format_35_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_36_still_open() {
+    let doc = Document::from_file(include_str!("data/format-36.paramaxis")).unwrap();
+    assert_eq!(doc.hidden_on(None).len(), 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_36_still_open() {
-    assert_eq!(FORMAT_VERSION, 36);
-    let text = include_str!("data/format-36.paramaxis");
+fn files_saved_by_format_37_still_open() {
+    assert_eq!(FORMAT_VERSION, 37);
+    let text = include_str!("data/format-37.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

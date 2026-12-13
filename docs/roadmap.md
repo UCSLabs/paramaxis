@@ -60,6 +60,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 49. Extruded roofs, straight and curved (9.1)
 50. Links to DWG and DXF drawings, and their layers (9.10)
 51. Simple steel connection checks to EN 1993-1-8 (9.8)
+52. Cropped plans, and callouts (9.7, 9.11)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -85,7 +86,7 @@ Cloud features are excluded, as in the spec (21).
   than joining its layers, and layers do not wrap at openings. There are no sweeps, reveals or
   layers of varying thickness.
 - Elevations always show the whole building from one of four sides, and only
-  levels can be edited in them. There are no callouts, and sections cannot jog.
+  levels can be edited in them. Sections cannot jog.
 - Grids are straight, and their bubbles cannot be moved or hidden.
 - Stairs have straight runs or a single spiral, and ramps straight runs only, with no sketched
   runs. Winders are always three steps, at turns of about a right angle, and narrow to a point at
@@ -100,12 +101,16 @@ Cloud features are excluded, as in the spec (21).
   revolves or voids, and no families inside families or lookup tables. A door or
   window with parts of its own still shows its usual symbol in plans.
 - Sheets have one built-in title block. Revisions are typed on each sheet, and clouds are
-  not tied to them. There are no guide grids, cropping or
+  not tied to them. There are no guide grids or
   matchlines. Print opens a PDF to print from rather than a print dialog. Text in
   PDFs is Helvetica, with no letters beyond western European ones.
 - Elevations, sections and the one 3D view can hide whole categories, on sheets too, but
   single elements, colours, filters and templates are for plans only. They change colours and fading but not line weights, patterns or detail
-  level, and there are no crop regions or underlays.
+  level, and there are no underlays.
+- Only plans can be cropped or enlarged in callouts, and only to upright rectangles. Sections
+  are as wide as their line. A crop is changed by drawing it again, and a callout's outline
+  cannot be picked in its plan: open it from the Project Browser. Writing that starts inside a
+  crop is printed whole, but cut off at the edge on screen.
 - Dimensions that follow walls, angles, radii, spot heights and tags are for plans only.
   Elevations and sections take measurements between two points, text, lines and regions,
   which stay where they are when the model moves, and cannot be moved but only redrawn.

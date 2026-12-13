@@ -51,6 +51,10 @@ pub enum Message {
     /// Copies a view, with or without what is written in it.
     DuplicateView(ElementId, bool),
     DeleteView(ElementId),
+    /// Starts drawing the only part of the plan to show.
+    Crop,
+    /// Shows all of a view again.
+    Uncrop(ElementId),
     /// Goes back to the elements.
     Done,
 }
@@ -292,6 +296,10 @@ fn view_palette<'a>(
             small_button("Visibility…", Message::Visibility),
             small_button("Save as template", Message::SaveTemplate(view)),
         ],
+        row![small_button("Crop…", Message::Crop)].push(
+            doc.crop(view)
+                .map(|_| small_button("Show all of it", Message::Uncrop(view)))
+        ),
     ]
     .spacing(4)
     .padding(8);

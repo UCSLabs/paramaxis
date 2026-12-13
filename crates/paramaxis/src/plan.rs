@@ -187,6 +187,10 @@ pub struct Plan {
     wires: Vec<Vec<Point2>>,
     /// How things are drawn, where that is not the usual way.
     looks: HashMap<ElementId, Color>,
+    /// Opposite corners of the only part to show.
+    pub crop: Option<[Point2; 2]>,
+    /// Parts that other views show larger, and the names of those.
+    callouts: Vec<(String, [Point2; 2])>,
     /// Show what is hidden too, so that it can be shown again.
     pub reveal: bool,
     /// How many times smaller than life it is when printed.
@@ -217,6 +221,8 @@ impl Plan {
             tints: HashMap::new(),
             wires: vec![],
             looks: HashMap::new(),
+            crop: None,
+            callouts: vec![],
             reveal: false,
             scale: 100,
             view: None,
@@ -287,6 +293,10 @@ impl Plan {
         let level = self.level();
         let cut = doc.view_settings(self.id).ok().and_then(|s| s.cut_height);
         self.scale = doc.view_scale(self.id).unwrap_or(100);
+        self.crop = doc.crop(self.id);
+        let callouts = doc.callouts_in(self.id).into_iter();
+        let callouts = callouts.map(|(id, part)| (doc.name(id).unwrap_or_default().into(), part));
+        self.callouts = callouts.collect();
         let marks = doc.annotations(self.id, model).into_iter();
         self.marks = marks.map(|(id, a)| (id, Mark::new(doc, a))).collect();
         self.drawings = doc.drawings_on(level);
@@ -417,6 +427,9 @@ impl Plan {
     }
 
     fn under(&self, pointer: Pointer) -> Vec<ElementId> {
+        if !self.crop.is_none_or(|c| is_in(pointer.at, c)) {
+            return vec![];
+        }
         let reach = pointer.reach / 2.0;
         let height = PAPER_TEXT * f64::from(self.scale);
         let marks = self.marks.iter().rev();
@@ -438,6 +451,9 @@ impl Plan {
     }
 
     fn fitted(&self, size: Size) -> Transform {
+        if let Some(crop) = self.crop {
+            return Transform::fit(&crop, size);
+        }
         let walls = self.walls.iter().flat_map(|w| w.faces);
         let walls = walls.flat_map(|f| f.points());
         let slabs = self.slabs.iter().flat_map(|s| &s.loops).flatten().copied();
@@ -586,6 +602,16 @@ impl Plan {
             d.layer = mark.layer();
             mark.add_to(&mut d, scale, self.ink(*id, INK));
         }
+        d.layer = "Callouts";
+        for (name, part) in &self.callouts {
+            let corners = corners(*part).map(paper);
+            d.dashed([&corners[..], &corners[..1]].concat(), MEDIUM, INK);
+            let at = p(corners[3].x, corners[3].y + TEXT);
+            d.text(at, TEXT, name, INK, Align::Left);
+        }
+        if let Some(crop) = self.crop {
+            d = d.cropped(crop.map(paper));
+        }
         d.layer = "Legend";
         if let Some((low, _)) = d.bounds().filter(|_| !self.legend.is_empty()) {
             for (i, shown) in self.legend.iter().enumerate() {
@@ -629,6 +655,15 @@ impl Plan {
         .height(Fill)
         .into()
     }
+}
+
+fn is_in(at: Point2, [low, high]: [Point2; 2]) -> bool {
+    at.x >= low.x && at.x <= high.x && at.y >= low.y && at.y <= high.y
+}
+
+/// All four corners of a box, anticlockwise from the lowest on the left.
+fn corners([a, b]: [Point2; 2]) -> [Point2; 4] {
+    [a, p(b.x, a.y), b, p(a.x, b.y)]
 }
 
 /// Height of writing on paper.
@@ -1086,53 +1121,96 @@ impl canvas::Program<Message> for Canvas<'_> {
     ) -> Vec<canvas::Geometry> {
         let size = bounds.size();
         let view = self.transform(size);
+        // By itself, as a frame puts what is clipped under all else in it.
+        let mut sheet = Frame::new(renderer, size);
+        sheet.fill_rectangle(Point::ORIGIN, size, SHEET);
         let walls = self.plan.drawing.draw(renderer, size, |frame| {
-            frame.fill_rectangle(Point::ORIGIN, size, SHEET);
-            for room in &self.plan.rooms {
-                if let (Some(space), Some(i)) = (room.enclosure(), self.plan.colors.get(&room.id)) {
-                    fill_region(frame, space, view, fill_color(*i));
+            let whole = Rectangle::with_size(size);
+            let region = self.plan.crop.map_or(Some(whole), |crop| {
+                let [a, _, b, _] = corners(crop).map(|q| view.to_screen(q, size));
+                let shown = Rectangle::new(Point::new(a.x, b.y), Size::new(b.x - a.x, a.y - b.y));
+                whole.intersection(&shown)
+            });
+            // Drawn as if there were no crop, and then only some of it kept.
+            let draw = |frame: &mut Frame, view: Transform| {
+                let size = frame.size();
+                for room in &self.plan.rooms {
+                    if let (Some(space), Some(i)) =
+                        (room.enclosure(), self.plan.colors.get(&room.id))
+                    {
+                        fill_region(frame, space, view, fill_color(*i));
+                    }
                 }
-            }
-            let plan = self.plan;
-            for placed in &plan.drawings {
-                draw_imported(frame, placed, view, plan.looks.get(&placed.id).copied());
-            }
-            for slab in &plan.slabs {
-                draw_slab(frame, slab, view, plan.ink(slab.id, INK));
-            }
-            for room in &plan.rooms {
-                draw_room(frame, room, view, plan.ink(room.id, INK));
-            }
-            draw_walls(frame, plan, view);
-            for wire in &plan.wires {
-                let points = wire.iter().map(|q| view.to_screen(*q, size));
-                let points: Vec<_> = points.collect();
-                let path = Path::new(|path| {
-                    path.move_to(points[0]);
-                    points[1..].iter().for_each(|q| path.line_to(*q));
-                });
-                let dashed = Stroke {
-                    line_dash: LineDash {
-                        segments: &[8.0, 4.0],
-                        offset: 0,
-                    },
-                    ..stroke(FAINT, 1.0)
-                };
-                frame.stroke(&path, dashed);
-            }
-            for line in &plan.lines {
-                let color = match line.category {
-                    Category::RoomSeparation => SEPARATOR,
-                    Category::AreaBoundaries => BOUNDARY,
-                    Category::PropertyLines => PROPERTY,
-                    Category::PathsOfTravel => TRAVEL,
-                    _ => FAINT,
-                };
-                let color = plan.ink(line.id, color);
-                draw_line(frame, line.category, &line.name, line.line, view, color);
-            }
-            for (id, mark) in &plan.marks {
-                mark.draw(frame, view, plan.scale, plan.ink(*id, INK));
+                let plan = self.plan;
+                for placed in &plan.drawings {
+                    draw_imported(frame, placed, view, plan.looks.get(&placed.id).copied());
+                }
+                for slab in &plan.slabs {
+                    draw_slab(frame, slab, view, plan.ink(slab.id, INK));
+                }
+                for room in &plan.rooms {
+                    draw_room(frame, room, view, plan.ink(room.id, INK));
+                }
+                draw_walls(frame, plan, view);
+                for wire in &plan.wires {
+                    let points = wire.iter().map(|q| view.to_screen(*q, size));
+                    let points: Vec<_> = points.collect();
+                    let path = Path::new(|path| {
+                        path.move_to(points[0]);
+                        points[1..].iter().for_each(|q| path.line_to(*q));
+                    });
+                    let dashed = Stroke {
+                        line_dash: LineDash {
+                            segments: &[8.0, 4.0],
+                            offset: 0,
+                        },
+                        ..stroke(FAINT, 1.0)
+                    };
+                    frame.stroke(&path, dashed);
+                }
+                for line in &plan.lines {
+                    let color = match line.category {
+                        Category::RoomSeparation => SEPARATOR,
+                        Category::AreaBoundaries => BOUNDARY,
+                        Category::PropertyLines => PROPERTY,
+                        Category::PathsOfTravel => TRAVEL,
+                        _ => FAINT,
+                    };
+                    let color = plan.ink(line.id, color);
+                    draw_line(frame, line.category, &line.name, line.line, view, color);
+                }
+                for (id, mark) in &plan.marks {
+                    mark.draw(frame, view, plan.scale, plan.ink(*id, INK));
+                }
+                for (name, part) in &plan.callouts {
+                    let [a, b, c, d] = corners(*part).map(|q| view.to_screen(q, size));
+                    let path = Path::new(|path| {
+                        path.move_to(a);
+                        [b, c, d].into_iter().for_each(|q| path.line_to(q));
+                        path.close();
+                    });
+                    frame.stroke(&path, dashed(INK));
+                    let height = (PAPER_TEXT * f64::from(plan.scale) / view.scale) as f32;
+                    let at = Point::new(d.x, d.y - height);
+                    write(frame, name, at, 0.0, height, INK, false);
+                }
+            };
+            match (self.plan.crop, region) {
+                (None, _) => draw(frame, view),
+                (Some(_), None) => {}
+                (Some(_), Some(region)) => {
+                    frame.with_clip(region, |frame| {
+                        // What is drawn takes the frame for the whole view, so it
+                        // gets one that is centred on what is kept.
+                        frame.translate(region.position() - Point::ORIGIN);
+                        let centre = view.to_model(region.center(), size);
+                        draw(frame, Transform { centre, ..view });
+                    });
+                    frame.stroke(
+                        &Path::rectangle(region.position(), region.size()),
+                        dashed(FAINT),
+                    );
+                }
             }
             draw_legend(frame, &self.plan.legend);
         });
@@ -1345,7 +1423,7 @@ impl canvas::Program<Message> for Canvas<'_> {
         {
             draw_box(&mut overlay, start, end);
         }
-        vec![walls, overlay.into_geometry()]
+        vec![sheet.into_geometry(), walls, overlay.into_geometry()]
     }
 
     fn mouse_interaction(
