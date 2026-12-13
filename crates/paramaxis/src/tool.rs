@@ -100,6 +100,18 @@ impl Tool {
         }
     }
 
+    /// Picks a whole run of lines rather than one, or goes back to one. Returns
+    /// false if no lines are being picked.
+    pub fn switch_run(&mut self) -> bool {
+        match self {
+            Self::Wall(tool) => tool.switch_run(),
+            Self::Sketch(tool) => tool.switch_run(),
+            Self::ModelLine(tool) => tool.pen.switch_run(),
+            Self::Draft(tool, _) => tool.pen.switch_run(),
+            _ => false,
+        }
+    }
+
     pub fn prompt(&self) -> &'static str {
         match self {
             Self::Wall(t) => t.prompt(),

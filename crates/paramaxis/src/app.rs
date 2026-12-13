@@ -3683,6 +3683,12 @@ impl App {
             Key::Named(Named::Escape) => {
                 self.run(Command::Cancel);
             }
+            Key::Named(Named::Tab)
+                if self.pointer.is_some()
+                    && self.tool.as_mut().is_some_and(|tool| tool.switch_run()) =>
+            {
+                self.refresh_tool();
+            }
             Key::Named(Named::Tab) => {
                 let mut plans = self.plans.values_mut();
                 if let Some(plan) = plans.find(|p| p.hovered().is_some())
@@ -11695,6 +11701,12 @@ mod tests {
         ui.choose("Pick lines");
         ui.click(Point::new((a.x + b.x) / 2.0, a.y));
         assert_eq!(ui.0.model.walls().len(), before + 1, "{}", ui.0.status());
+        // Tab takes every wall of the room.
+        ui.move_to(Point::new((a.x + b.x) / 2.0, b.y));
+        ui.named(key::Named::Tab);
+        assert_eq!(ui.wall_tool().preview().len(), 4);
+        ui.named(key::Named::Tab);
+        assert_eq!(ui.wall_tool().preview().len(), 1);
         ui.choose("Line");
         assert!(!ui.wall_tool().settings.picking);
         ui.named(key::Named::Escape);

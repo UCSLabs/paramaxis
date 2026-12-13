@@ -4,7 +4,7 @@ use paramaxis_core::{Document, ElementId, Error, Line2, Point2, Result, Surface,
 
 use crate::elevation::Plane;
 use crate::pen::{Pen, run_of};
-use crate::pick::line_under;
+use crate::pick::lines_on;
 use crate::plan::PlanWall;
 use crate::shapes::{Shape, tangent_at};
 use crate::snap::{Snap, SnapOverride};
@@ -94,8 +94,8 @@ impl ModelLineTool {
         }
         if self.pen.picking {
             self.place(Some((plane, pointer.at)));
-            let found = line_under(doc, (None, level), walls, pointer, None);
-            self.pen.offer(found, pointer.at);
+            let found = lines_on(doc, (None, level), walls, pointer, None);
+            self.pen.offer(&found, pointer);
             return;
         }
         let pointer = Pointer {

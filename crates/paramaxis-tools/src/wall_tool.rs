@@ -6,7 +6,7 @@ use paramaxis_core::{
 };
 
 use crate::geometry::{rounded, rounded_run, vec};
-use crate::pick::{beside, line_under};
+use crate::pick::{lines_on, picked_at};
 use crate::plan::{PlanWall, guides};
 use crate::shapes::{Drawn, Shape, offset_loop, tangent_at};
 use crate::snap::{Request, Snap, SnapOverride, snap};
@@ -144,8 +144,10 @@ pub struct WallTool {
     override_next: Option<SnapOverride>,
     typed: String,
     preview: Vec<WallShape>,
-    /// The line under the pointer when picking, with the level it is on.
-    picked: Option<(ElementId, Line2)>,
+    /// Whether lines are picked with all that follow on from them.
+    run: bool,
+    /// What is under the pointer when picking, with the level it is on.
+    picked: Option<(ElementId, Vec<Line2>)>,
 }
 
 impl WallTool {
@@ -161,6 +163,7 @@ impl WallTool {
             override_next: None,
             typed: String::new(),
             preview: vec![],
+            run: false,
             picked: None,
         }
     }
@@ -170,7 +173,7 @@ impl WallTool {
     pub fn prompt(&self) -> &'static str {
         match (&self.chain, self.settings.shape) {
             _ if self.settings.picking => {
-                "Click a line or an edge to build along it. Space flips the wall."
+                "Click a line or an edge to build along it. Tab takes all that follow on from it, and Space flips the wall."
             }
             (None, Shape::Line) => "Click the start of the wall. Esc exits the tool.",
             (Some(_), Shape::Line) => {
@@ -248,9 +251,9 @@ impl WallTool {
         self.picked = None;
         if self.settings.picking {
             (self.snap, self.chain) = (None, None);
-            let found = line_under(doc, (None, level), walls, pointer, None);
-            let along = |line| (level, beside(line, pointer.at, self.settings.offset));
-            self.picked = found.map(along);
+            let found = lines_on(doc, (None, level), walls, pointer, None);
+            let found = picked_at(&found, pointer, self.settings.offset, &mut self.run);
+            self.picked = (!found.is_empty()).then_some((level, found));
             self.refresh_preview(doc);
             return;
         }
@@ -285,11 +288,11 @@ impl WallTool {
     /// Recomputes the preview, as after a setting changes.
     pub fn refresh_preview(&mut self, doc: &mut Document) {
         self.preview.clear();
-        if let Some((level, line)) = self.picked {
-            let placement = self.settings.placement(level, line, self.flipped);
+        if let Some((level, lines)) = &self.picked {
             let mut t = doc.begin("Preview");
-            if let Ok(id) = t.create_wall(&placement) {
-                self.preview.extend(t.wall_shape(id).ok());
+            if let Ok(ids) = self.build_along(&mut t, *level, lines) {
+                let walls = ids.iter().map(|id| t.wall_shape(*id));
+                self.preview = walls.filter_map(Result::ok).collect();
             }
             return;
         }
@@ -318,11 +321,11 @@ impl WallTool {
     ) -> Result<Clicked> {
         // A click can arrive without a move to its position first.
         self.pointer(doc, level, walls, pointer);
-        if let Some((level, line)) = self.picked.take() {
-            let placement = self.settings.placement(level, line, self.flipped);
-            let id = doc.transact("Wall - Pick Lines", |t| t.create_wall(&placement))?;
+        if let Some((level, lines)) = self.picked.take() {
+            let ids = doc.transact("Wall - Pick Lines", |t| self.build_along(t, level, &lines))?;
+            self.run = false;
             self.preview.clear();
-            return Ok(Clicked::Placed(vec![id]));
+            return Ok(Clicked::Placed(ids));
         }
         let Some(snap) = self.snap else {
             return Ok(Clicked::Ignored);
@@ -376,6 +379,14 @@ impl WallTool {
     pub fn flip(&mut self, doc: &mut Document) {
         self.flipped = !self.flipped;
         self.refresh_preview(doc);
+    }
+
+    /// Picks a whole run of lines rather than one, or goes back to one. Returns
+    /// false if there is nothing to pick.
+    pub fn switch_run(&mut self) -> bool {
+        let picks = self.settings.picking && self.picked.is_some();
+        self.run ^= picks;
+        picks
     }
 
     /// Applies to the next click only.
@@ -471,6 +482,19 @@ impl WallTool {
                 t.create_wall(&placement)
             })
             .collect()
+    }
+
+    /// Builds a wall on each of the lines that were picked.
+    fn build_along(
+        &self,
+        t: &mut Transaction<'_>,
+        level: ElementId,
+        lines: &[Line2],
+    ) -> Result<Vec<ElementId>> {
+        let placed = lines
+            .iter()
+            .map(|line| self.settings.placement(level, *line, self.flipped));
+        placed.map(|p| t.create_wall(&p)).collect()
     }
 
     /// Rounds the corner where one wall ends and another starts, if there is

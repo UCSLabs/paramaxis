@@ -3,9 +3,9 @@
 use paramaxis_core::{Error, Line2, Point2, Result};
 
 use crate::geometry::{rounded_run, vec};
-use crate::pick::beside;
+use crate::pick::{Lines, picked_at};
 use crate::shapes::{Drawn, Shape, spline, tangent_at};
-use crate::wall_tool::parse_length;
+use crate::wall_tool::{Pointer, parse_length};
 
 /// Ends nearer than this are not worth drawing between.
 const LEAST: f64 = 1.0;
@@ -24,7 +24,9 @@ pub struct Pen {
     pub chain: bool,
     /// Whether clicks pick lines that are there already, to draw along.
     pub picking: bool,
-    picked: Option<Line2>,
+    /// Whether they are picked with all that follow on from them.
+    run: bool,
+    picked: Vec<Line2>,
     /// How far to the left of the clicks it goes.
     pub offset: f64,
     /// Whether corners are rounded, and how much.
@@ -50,7 +52,8 @@ impl Default for Pen {
             sides: 6,
             chain: true,
             picking: false,
-            picked: None,
+            run: false,
+            picked: vec![],
             offset: 0.0,
             rounds: false,
             radius: 500.0,
@@ -103,7 +106,7 @@ impl Pen {
 
     pub fn prompt(&self) -> &'static str {
         if self.picking {
-            return "Click a line or an edge on a plan to draw along it.";
+            return "Click a line or an edge on a plan to draw along it. Tab takes all that follow on from it.";
         }
         match (self.from, self.second) {
             (Some(_), None) if self.shape == Shape::Line && !self.lines.is_empty() => {
@@ -116,9 +119,17 @@ impl Pen {
         }
     }
 
-    /// Notes the line under the pointer, when picking them.
-    pub(crate) fn offer(&mut self, line: Option<Line2>, at: Point2) {
-        self.picked = line.map(|l| beside(l, at, self.offset));
+    /// Notes what is under the pointer, when picking lines.
+    pub(crate) fn offer(&mut self, lines: &Lines, pointer: Pointer) {
+        self.picked = picked_at(lines, pointer, self.offset, &mut self.run);
+    }
+
+    /// Picks a whole run of lines rather than one, or goes back to one. Returns
+    /// false if there is nothing to pick.
+    pub fn switch_run(&mut self) -> bool {
+        let picks = self.picking && !self.picked.is_empty();
+        self.run ^= picks;
+        picks
     }
 
     pub fn start_picking(&mut self) {
@@ -129,7 +140,7 @@ impl Pen {
     /// The pointer has moved, or left.
     pub fn hover(&mut self, at: Option<Point2>) {
         self.at = at;
-        self.picked = None;
+        self.picked.clear();
     }
 
     fn drawn(&self) -> Option<Drawn> {
@@ -150,7 +161,7 @@ impl Pen {
     /// All there would be with a click where the pointer is.
     pub fn lines(&self) -> Vec<Line2> {
         if self.picking {
-            return self.picked.into_iter().collect();
+            return self.picked.clone();
         }
         let next = self.drawn().map_or(vec![], |d| d.lines());
         let next = next.into_iter().filter(is_worth_drawing);
@@ -178,7 +189,9 @@ impl Pen {
     ) -> Option<Vec<Line2>> {
         self.at = Some(at);
         if self.picking {
-            return self.picked.take().map(|line| vec![line]);
+            let picked = std::mem::take(&mut self.picked);
+            self.run = false;
+            return (!picked.is_empty()).then_some(picked);
         }
         if self.from.is_none() {
             (self.from, self.tangent) = (Some(at), tangent);
@@ -307,7 +320,7 @@ fn is_worth_drawing(line: &Line2) -> bool {
 }
 
 /// Moves lines that follow each other to their left, still meeting.
-fn offset_run(lines: Vec<Line2>, distance: f64) -> Vec<Line2> {
+pub(crate) fn offset_run(lines: Vec<Line2>, distance: f64) -> Vec<Line2> {
     if distance == 0.0 || lines.is_empty() {
         return lines;
     }

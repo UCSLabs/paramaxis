@@ -11,7 +11,7 @@ use paramaxis_core::{
 use crate::elevation::Plane;
 use crate::geometry::{fillet, keep, nearest_on, point, rounded, vec};
 use crate::pen::run_of;
-use crate::pick::{line_under, nearest_line};
+use crate::pick::{lines_on, picked_at};
 use crate::plan::{PlanWall, guides, pick_wall};
 use crate::shapes::{Drawn, Shape, spline, tangent_at};
 use crate::snap::{Request, Snap, SnapOverride, snap};
@@ -112,6 +112,8 @@ pub struct Sketch {
     /// Those a spline has been given since the first.
     through: Vec<Point2>,
     picked: Option<(usize, Point2)>,
+    /// Whether lines are picked with all that follow on from them.
+    run: bool,
     selected: BTreeSet<usize>,
     /// Whether clicks add to what is selected, or take from it.
     pub adding: bool,
@@ -143,6 +145,7 @@ impl Sketch {
             second: None,
             through: vec![],
             picked: None,
+            run: false,
             selected: BTreeSet::new(),
             adding: false,
             faults: BTreeSet::new(),
@@ -348,7 +351,9 @@ impl Sketch {
                 shape.prompt(clicks + self.through.len())
             }
             (SketchMode::PickWalls, _) => "Point to one side of a wall and click.",
-            (SketchMode::PickLines, _) => "Click a line or an edge to draw along it.",
+            (SketchMode::PickLines, _) => {
+                "Click a line or an edge to draw along it. Tab takes all that follow on from it."
+            }
             (SketchMode::Trim | SketchMode::Fillet, false) => {
                 "Click the part of the first line to keep."
             }
@@ -498,6 +503,14 @@ impl Sketch {
         }
     }
 
+    /// Picks a whole run of lines rather than one, or goes back to one. Returns
+    /// false if there is nothing to pick.
+    pub fn switch_run(&mut self) -> bool {
+        let picks = self.mode == SketchMode::PickLines && !self.preview.is_empty();
+        self.run ^= picks;
+        picks
+    }
+
     pub fn pointer(
         &mut self,
         doc: &Document,
@@ -521,8 +534,8 @@ impl Sketch {
         lines.extend(drawn.filter(|d| Some(d.0) != self.editing).map(|d| d.1));
         if self.mode == SketchMode::PickLines {
             self.snap = None;
-            let found = line_under(doc, (plan, level), walls, pointer, self.editing);
-            self.preview = found.into_iter().collect();
+            let found = lines_on(doc, (plan, level), walls, pointer, self.editing);
+            self.preview = picked_at(&found, pointer, 0.0, &mut self.run);
             return;
         }
         self.follow(walls, (&[], &lines), pointer);
@@ -597,7 +610,8 @@ impl Sketch {
             }
             // From a plan, they have been found already.
             SketchMode::PickLines => {
-                self.preview.extend(nearest_line(guides, pointer));
+                let found = guides.iter().map(|l| (0, *l)).collect();
+                self.preview = picked_at(&found, pointer, 0.0, &mut self.run);
             }
             SketchMode::Select => {}
         }
@@ -666,11 +680,18 @@ impl Sketch {
                 }
             }
             SketchMode::PickLines => {
-                if let Some(line) = self.preview.first().copied() {
+                let found = std::mem::take(&mut self.preview);
+                self.run = false;
+                if !found.is_empty() {
                     self.record();
-                    match self.is_of_lines() {
-                        true => self.lines.push(self.sloped(line)),
-                        false => self.add_picked(line),
+                }
+                match found[..] {
+                    [line] if !self.is_of_lines() => self.add_picked(line),
+                    // Those of a run meet each other already.
+                    _ => {
+                        let found = found.into_iter().map(|l| self.sloped(l));
+                        let found: Vec<_> = found.collect();
+                        self.lines.extend(found);
                     }
                 }
             }

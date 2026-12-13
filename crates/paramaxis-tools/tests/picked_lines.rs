@@ -150,3 +150,130 @@ fn corners_of_a_sketch_are_rounded() {
     assert!((arc.circle().unwrap().1 - 500.0).abs() < 1e-6);
     assert!((arc.length() - 250.0 * std::f64::consts::PI).abs() < 1e-6);
 }
+
+/// Whether each line starts where the one before it ends.
+fn follow(lines: &[Line2]) -> bool {
+    let gap = |a: Point2, b: Point2| (a.x - b.x).hypot(a.y - b.y);
+    lines.windows(2).all(|w| gap(w[0].end, w[1].start) < 1e-6)
+}
+
+/// Three walls more, round a room 5 by 4 metres, and a wall inside it that
+/// meets the first.
+fn add_room(plan: &mut Plan) {
+    let (kind, level) = (plan.doc.type_of(plan.wall).unwrap(), plan.level);
+    let walls = [
+        (p(5000.0, 0.0), p(5000.0, -4000.0)),
+        (p(5000.0, -4000.0), p(0.0, -4000.0)),
+        (p(0.0, -4000.0), p(0.0, 0.0)),
+    ];
+    let made = plan.doc.transact("Room", |t| {
+        for (from, to) in walls {
+            let up = WallExtent::Up(3000.0);
+            t.create_wall(&WallPlacement::new(kind, level, Line2::new(from, to), up))?;
+        }
+        Ok(())
+    });
+    made.unwrap();
+}
+
+#[test]
+fn all_that_follow_on_are_picked_together() {
+    let mut plan = plan();
+    add_room(&mut plan);
+    let walls = plan.walls();
+    let on = (plan.view, plan.level);
+    let mut tool = DraftTool::new(DraftKind::Line);
+    tool.pen.start_picking();
+    assert!(!tool.pen.switch_run(), "nothing is there to pick");
+    let inside = at(2500.0, -105.0);
+    tool.pointer(&plan.doc, on, &walls, inside);
+    assert_eq!(tool.pen.lines().len(), 1);
+    assert!(tool.pen.switch_run());
+    tool.pointer(&plan.doc, on, &walls, inside);
+    let lines = tool.pen.lines();
+    let length: f64 = lines.iter().map(|l| l.length()).sum();
+    assert!(lines.len() == 4 && follow(&lines), "{lines:?}");
+    assert!((length - 2.0 * (4800.0 + 3800.0)).abs() < 1e-6, "{length}");
+
+    // All are to the side of the pointer, still meeting, and are one line.
+    tool.pen.offset = 50.0;
+    let made = tool.click(&mut plan.doc, on, &walls, inside).unwrap();
+    let lines = plan.doc.detail_line(made.unwrap()).unwrap().to_vec();
+    let length: f64 = lines.iter().map(|l| l.length()).sum();
+    assert!(lines.len() == 4 && follow(&lines));
+    assert!((length - 2.0 * (4700.0 + 3700.0)).abs() < 1e-6, "{length}");
+
+    // The next is one line again, and so is it after leaving them all.
+    tool.pointer(&plan.doc, on, &walls, at(2500.0, 100.0));
+    assert_eq!(tool.pen.lines().len(), 1);
+    assert!(tool.pen.switch_run());
+    tool.pointer(&plan.doc, on, &walls, at(2500.0, 1500.0));
+    tool.pointer(&plan.doc, on, &walls, at(2500.0, 100.0));
+    assert_eq!(tool.pen.lines().len(), 1);
+}
+
+#[test]
+fn a_run_stops_where_it_could_go_two_ways() {
+    let mut plan = plan();
+    let lines = [
+        [p(0.0, 8000.0), p(1000.0, 8000.0)],
+        // Drawn the other way round.
+        [p(2000.0, 9000.0), p(1000.0, 8000.0)],
+        [p(2000.0, 9000.0), p(3000.0, 9000.0)],
+        [p(3000.0, 9000.0), p(4000.0, 9000.0)],
+        [p(3000.0, 9000.0), p(3000.0, 8000.0)],
+    ];
+    let mut tool = DraftTool::new(DraftKind::Line);
+    let on = (plan.view, plan.level);
+    tool.pen.chain = false;
+    for [a, b] in lines {
+        for end in [a, b] {
+            let there = Pointer {
+                reach: 1.0,
+                ..at(end.x, end.y)
+            };
+            tool.click(&mut plan.doc, on, &[], there).unwrap();
+        }
+    }
+    tool.pen.start_picking();
+    tool.pointer(&plan.doc, on, &[], at(1500.0, 8500.0));
+    tool.pen.switch_run();
+    tool.pointer(&plan.doc, on, &[], at(1500.0, 8500.0));
+    let run = tool.pen.lines();
+    assert!(run.len() == 3 && follow(&run), "{run:?}");
+}
+
+#[test]
+fn walls_and_boundaries_take_a_whole_run() {
+    let mut plan = plan();
+    add_room(&mut plan);
+    let walls = plan.walls();
+    let kind = plan.doc.type_of(plan.wall).unwrap();
+    // Both halves of the round floor.
+    let edge = at(1000.0, 4005.0);
+    let mut tool = WallTool::new(WallSettings::new(kind));
+    tool.settings.picking = true;
+    tool.pointer(&mut plan.doc, plan.level, &walls, edge);
+    assert!(tool.switch_run());
+    tool.pointer(&mut plan.doc, plan.level, &walls, edge);
+    assert_eq!(tool.preview().len(), 2);
+    let made = tool.click(&mut plan.doc, plan.level, &walls, edge);
+    assert!(
+        matches!(&made, Ok(Clicked::Placed(ids)) if ids.len() == 2),
+        "{made:?}"
+    );
+    assert_eq!(plan.doc.undo_names().next(), Some("Wall - Pick Lines"));
+
+    let floor = plan.doc.types_in(Category::Floors)[0];
+    let settings = SketchSettings::new(Category::Floors, floor);
+    let mut sketch = Sketch::new(Category::Floors, settings);
+    sketch.set_mode(SketchMode::PickLines);
+    let face = at(2500.0, -105.0);
+    sketch.pointer(&plan.doc, plan.level, &walls, face);
+    assert!(sketch.switch_run());
+    sketch.click(&plan.doc, plan.level, &walls, face).unwrap();
+    assert_eq!(sketch.lines().len(), 4);
+    let made = sketch.finish(&mut plan.doc).unwrap();
+    let area = plan.doc.slab_shape(made).unwrap().area();
+    assert!((area - 4800.0 * 3800.0).abs() < 1e-3, "{area}");
+}
