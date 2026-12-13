@@ -48,9 +48,9 @@ use crate::{
 /// category, 68 styles of lines, 69 widths of pens and line
 /// patterns of a project's own, 70 pens for 3D views, holes in
 /// regions and lines for each edge, 71 edges that one view draws in its own way,
-/// 72 phases of elevations, sections and 3D views, and 73 curves in detail
-/// and model lines. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 73;
+/// 72 phases of elevations, sections and 3D views, 73 curves in detail
+/// and model lines, and 74 notes of several lines that can point to things. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 74;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -151,6 +151,9 @@ impl Document {
         doc.transact("Open", |t| {
             for (id, text) in &formulas {
                 t.set_formula(*id, Some(text))?;
+            }
+            if header.version < 74 {
+                t.centre_old_notes();
             }
             // Every level had a plan, though it was not written down.
             if header.version < 9 {
@@ -447,8 +450,7 @@ impl Document {
                         }
                         Shape::Note(note) => {
                             self.view_kind(note.view)?;
-                            check_name(&note.text)?;
-                            check_points(&[note.at])?;
+                            note.note.check()?;
                             self.category(i.type_id)? == Category::TextNotes
                         }
                         Shape::Drafting(drafting) => {

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::formula::Formula;
 use crate::geometry::MIN_SIZE;
 use crate::model::{
-    Design, Dimension, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Note, Opening,
+    Design, Dimension, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Opening,
     OpeningSize, Record, RefPlane, Room, Section, Separator, Shaft, Shape, Slab, Style, Tag,
     Values, ViewKind,
 };
@@ -617,13 +617,13 @@ impl Document {
     /// Points that mark where an element is in plan: the ends of a wall, or
     /// the middle of a door or window.
     pub fn plan_extent(&self, id: ElementId) -> Vec<crate::Point2> {
-        if let Ok(
-            Shape::Dimension(Dimension { at, .. })
-            | Shape::Tag(Tag { at, .. })
-            | Shape::Note(Note { at, .. }),
-        ) = self.instance(id).map(|i| &i.shape)
+        if let Ok(Shape::Dimension(Dimension { at, .. }) | Shape::Tag(Tag { at, .. })) =
+            self.instance(id).map(|i| &i.shape)
         {
             return vec![*at];
+        }
+        if let Ok(Shape::Note(n)) = self.instance(id).map(|i| &i.shape) {
+            return vec![n.note.at];
         }
         if let Ok(Shape::Drafting(d)) = self.instance(id).map(|i| &i.shape) {
             // Those on upright views are nowhere in plan.
@@ -1584,7 +1584,7 @@ impl Document {
             | Category::DetailItems
             | Category::FilledRegions => &[Comments],
             Category::Tags => &[Leader],
-            Category::TextNotes => &[Contents],
+            Category::TextNotes => &[Contents, TextAlign, TextWidth],
             Category::ImportedDrawings => &[Level, Comments],
             Category::Areas => &[Level, Area, Perimeter, Number, Name, Comments],
             Category::Rooms => &[
@@ -1794,6 +1794,7 @@ impl Document {
             Category::Foundations => &[Width, PlanLength, Thickness, TypeMark, TypeComments],
             Category::Rebar => &[Diameter, TypeMark, TypeComments],
             Category::ModelText => &[TextHeight, TextBold, TextItalic, TypeMark, TypeComments],
+            Category::TextNotes => &[TextHeight, TypeMark, TypeComments],
             Category::Connections => &[Thickness, Diameter, TypeMark, TypeComments],
             Category::FilledRegions => &[
                 FillPattern,
@@ -1844,6 +1845,9 @@ impl Document {
             Record::Type(t) if let Some(structural) = &t.structural => structural.built_ins(),
             Record::Type(t) if self.category(t.family) == Ok(Category::ModelText) => {
                 &[TextHeight, TextBold, TextItalic, TypeMark, TypeComments]
+            }
+            Record::Type(t) if self.category(t.family) == Ok(Category::TextNotes) => {
+                &[TextHeight, TypeMark, TypeComments]
             }
             Record::Type(t) if self.category(t.family) == Ok(Category::FilledRegions) => &[
                 FillPattern,
@@ -1962,6 +1966,11 @@ impl Document {
         {
             return Ok(value);
         }
+        if self.category(target) == Ok(Category::TextNotes)
+            && let Some(value) = self.note_value(target, parameter)
+        {
+            return Ok(value);
+        }
         if self.category(target) == Ok(Category::ModelText)
             && let Some(value) = self.text_value(target, parameter)
         {
@@ -2046,7 +2055,6 @@ impl Document {
                 Value::Length(derived.room(target)?.perimeter())
             }
             B::Volume if self.room(target).is_ok() => Value::Volume(derived.room(target)?.volume()),
-            B::Contents => Value::Text(self.note(target)?.text.clone()),
             B::Leader => Value::YesNo(self.tag(target)?.leader),
             B::Rotation => Value::Angle(self.component(target)?.rotation),
             B::LimitOffset => Value::Length(self.room(target)?.limit_offset),
@@ -2100,6 +2108,8 @@ impl Document {
             | B::Velocity
             | B::TextDepth
             | B::TextAlign
+            | B::TextWidth
+            | B::Contents
             | B::TextFinish
             | B::TextHeight
             | B::TextBold

@@ -212,10 +212,7 @@ fn named_3d_views_keep_their_own_look_and_go_on_one_sheet() {
     p.doc.transact("Delete", |t| t.delete(garden)).unwrap();
     assert_eq!(p.doc.named_views(), [attic]);
     assert!(p.doc.sheet(first).unwrap().viewports.is_empty());
-    let note = Draft::Text {
-        at: Point2::new(0.0, 0.0),
-        text: "No".into(),
-    };
+    let note = Draft::Text(paramaxis_core::Note::new(Point2::new(0.0, 0.0), "No"));
     let on_it = |t: &mut Transaction| t.create_draft_on(Side::Model(attic), note).map(drop);
     assert!(p.doc.transact("Note", on_it).is_err());
 }

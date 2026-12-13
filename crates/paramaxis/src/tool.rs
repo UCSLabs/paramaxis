@@ -166,14 +166,10 @@ impl Tool {
             Self::ModelLine(t) => t.pointer(doc, level, walls, pointer),
             Self::Eye(t) => t.pointer(doc, level, walls, pointer),
             Self::Text(t) => t.pointer(doc, level, walls, pointer),
+            Self::Note(t) => t.pointer(None, pointer.at),
             // Handled by the app, which has the regions, the edges and what can
             // be tagged.
-            Self::Level(_)
-            | Self::Room(_)
-            | Self::Tag(_)
-            | Self::Note(_)
-            | Self::Linework(_)
-            | Self::Group(_) => {}
+            Self::Level(_) | Self::Room(_) | Self::Tag(_) | Self::Linework(_) | Self::Group(_) => {}
         }
     }
 

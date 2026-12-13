@@ -24,6 +24,8 @@ const TEXT_SIZE: f32 = 12.0;
 pub enum Field {
     /// How far the Offset tool moves a wall.
     Distance,
+    /// How wide a note can be.
+    Wrap,
     /// Of the corners that Fillet makes.
     Radius,
     Offset,
@@ -78,6 +80,7 @@ pub fn update(settings: &mut WallSettings, texts: &mut Texts, message: Message) 
             if let Some(v) = length_of(&typed) {
                 match field {
                     Field::Distance
+                    | Field::Wrap
                     | Field::Radius
                     | Field::Sill
                     | Field::SlabOffset

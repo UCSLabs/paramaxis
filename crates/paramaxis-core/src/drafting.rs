@@ -61,10 +61,7 @@ pub enum Draft {
     },
     /// An area filled as its type says.
     Region(RegionShape),
-    Text {
-        at: Point2,
-        text: String,
-    },
+    Text(crate::Note),
     /// A key beside what it points to, explained in a list of them.
     Keynote {
         at: Point2,
@@ -155,6 +152,7 @@ pub struct Drawn {
     pub edges: Vec<DrawnEdge>,
     /// Written with its middle at a point.
     pub label: Option<(Point2, String)>,
+    pub note: Option<Box<crate::NoteShape>>,
 }
 
 fn away(a: Point2, b: Point2) -> f64 {
@@ -175,7 +173,7 @@ impl Draft {
     pub fn category(&self) -> Category {
         match self {
             Self::Angle { .. } | Self::Radius { .. } | Self::Length { .. } => Category::Dimensions,
-            Self::Text { .. } => Category::TextNotes,
+            Self::Text(_) => Category::TextNotes,
             Self::Spot { .. } => Category::SpotElevations,
             Self::Keynote { .. } => Category::Tags,
             Self::Line { .. } | Self::Cloud { .. } | Self::North { .. } => Category::DetailLines,
@@ -191,8 +189,8 @@ impl Draft {
             | Self::Radius { at, .. }
             | Self::Spot { at }
             | Self::North { at, .. }
-            | Self::Item { at, .. }
-            | Self::Text { at, .. } => vec![*at],
+            | Self::Item { at, .. } => vec![*at],
+            Self::Text(note) => note.points(),
             Self::Row { from, to, .. } | Self::Insulation { from, to, .. } => vec![*from, *to],
             Self::Keynote { at, to, .. } => vec![*at, *to],
             Self::Length { from, to, at } => vec![*from, *to, *at],
@@ -207,8 +205,8 @@ impl Draft {
             Self::Angle { at, .. }
             | Self::Radius { at, .. }
             | Self::Spot { at }
-            | Self::North { at, .. }
-            | Self::Text { at, .. } => *at = by.apply(*at),
+            | Self::North { at, .. } => *at = by.apply(*at),
+            Self::Text(note) => note.transform(by),
             Self::Item {
                 at, turn, mirrored, ..
             } => by.carry(at, turn, mirrored),
@@ -274,6 +272,7 @@ impl Draft {
                 edges: vec![],
                 lines: vec![(run_points(points, bulges), *dashed)],
                 label: None,
+                note: None,
             },
             Self::Insulation { from, to, width } => {
                 let line = Line2::new(*from, *to);
@@ -297,12 +296,12 @@ impl Draft {
                     ..Drawn::default()
                 }
             }
-            Self::Text { at, text } => Drawn {
-                fills: vec![],
-                region: None,
-                edges: vec![],
-                lines: vec![],
-                label: Some((*at, text.clone())),
+            Self::Text(note) => Drawn {
+                note: Some(Box::new(crate::NoteShape {
+                    note: note.clone(),
+                    height: crate::NOTE_HEIGHT,
+                })),
+                ..Drawn::default()
             },
             Self::Keynote { at, to, key } => {
                 let half = (key.chars().count() as f64 * paper * 1.0).max(paper * 2.5);
@@ -319,6 +318,7 @@ impl Draft {
                 // From whichever side is nearer.
                 let side = if to.x < at.x { -1.0 } else { 1.0 };
                 Drawn {
+                    note: None,
                     fills: vec![],
                     region: None,
                     edges: vec![],
@@ -349,6 +349,7 @@ impl Draft {
                     edges: vec![],
                     lines: vec![(points, false)],
                     label: None,
+                    note: None,
                 }
             }
             Self::North { at, turn } => {
@@ -374,6 +375,7 @@ impl Draft {
                         (vec![place(0.0, 9.0), place(0.0, -3.0)], false),
                     ],
                     label: Some((place(0.0, 13.0), "N".into())),
+                    note: None,
                 }
             }
             Self::Length { from, to, at } => {
@@ -392,6 +394,7 @@ impl Draft {
                 let middle =
                     Point2::new((ends[0].x + ends[1].x) / 2.0, (ends[0].y + ends[1].y) / 2.0);
                 Drawn {
+                    note: None,
                     fills: vec![],
                     region: None,
                     edges: vec![],
@@ -423,7 +426,7 @@ impl Draft {
             Self::North { turn, .. } if !turn.is_finite() => {
                 Err(Error::InvalidValue("that is no direction".into()))
             }
-            Self::Text { text, .. } => crate::transaction::check_name(text),
+            Self::Text(note) => note.check(),
             Self::Item { turn, .. } if !turn.is_finite() => {
                 Err(Error::InvalidValue("that is no direction".into()))
             }
@@ -465,7 +468,7 @@ impl Document {
             drafting.kind,
             Draft::Line { .. }
                 | Draft::Region(_)
-                | Draft::Text { .. }
+                | Draft::Text(_)
                 | Draft::Length { .. }
                 | Draft::Keynote { .. }
                 | Draft::Cloud { .. }
@@ -624,6 +627,7 @@ impl Document {
                 let label = arc(corner, radius + paper * 7.0, (from + to) / 2.0, to)[0];
                 let text = format!("{:.1}°", (to - from).to_degrees());
                 Drawn {
+                    note: None,
                     fills: vec![],
                     region: None,
                     edges: vec![],
@@ -643,6 +647,7 @@ impl Document {
                     lines.push((vec![on, out.at(short)], false));
                 }
                 Drawn {
+                    note: None,
                     fills: vec![],
                     region: None,
                     edges: vec![],
@@ -660,6 +665,7 @@ impl Document {
                 };
                 let text = height.map_or("?".into(), |z| format!("{:+.3}", z / 1000.0));
                 Drawn {
+                    note: None,
                     fills: vec![],
                     region: None,
                     edges: vec![],
@@ -728,6 +734,10 @@ impl Document {
                         let style = self.region_style(i.type_id).ok()?;
                         self.region_drawn(shape, style, i.line_style, paper)
                     }
+                    Draft::Text(note) => Drawn {
+                        note: Some(Box::new(self.note_shape(note, i.type_id))),
+                        ..Drawn::default()
+                    },
                     kind => self.drawn_plainly(kind, paper)?,
                 },
             )),

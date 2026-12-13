@@ -166,7 +166,7 @@ pub(crate) enum Shape {
     Shaft(Shaft),
     Dimension(Dimension),
     Tag(Tag),
-    Note(Note),
+    Note(ViewNote),
     Stair(crate::stair::Stair),
     Railing(crate::stair::Railing),
     Import(crate::import::Import),
@@ -199,10 +199,10 @@ pub(crate) struct Tag {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Note {
+pub(crate) struct ViewNote {
     pub view: ElementId,
-    pub at: Point2,
-    pub text: String,
+    #[serde(flatten)]
+    pub note: crate::Note,
 }
 
 /// A hole through every floor, ceiling and roof between two heights.

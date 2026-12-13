@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::document::wrong_kind;
-use crate::model::{Note, Shape, Tag};
+use crate::model::{Shape, Tag};
 use crate::{
     BuildingModel, BuiltIn, Category, Column, Document, ElementId, Line2, Point2, Result, Value,
 };
@@ -52,10 +52,7 @@ pub enum Annotation {
         target: Point2,
         leader: bool,
     },
-    Note {
-        at: Point2,
-        text: String,
-    },
+    Note(crate::NoteShape),
     /// Lines and writing, with the category they belong to.
     Drawn(Category, crate::Drawn),
 }
@@ -216,10 +213,9 @@ impl Document {
                     };
                     Annotation::Drawn(d.kind.category(), drawn)
                 }
-                Shape::Note(note) if note.view == view => Annotation::Note {
-                    at: note.at,
-                    text: note.text.clone(),
-                },
+                Shape::Note(n) if n.view == view => {
+                    Annotation::Note(self.note_shape(&n.note, i.type_id))
+                }
                 _ => return None,
             };
             Some((id, annotation))
@@ -234,13 +230,6 @@ impl Document {
             _ => None,
         });
         tags.collect()
-    }
-
-    pub(crate) fn note(&self, id: ElementId) -> Result<&Note> {
-        match &self.instance(id)?.shape {
-            Shape::Note(note) => Ok(note),
-            _ => Err(wrong_kind(id, "text note")),
-        }
     }
 
     pub(crate) fn tag(&self, id: ElementId) -> Result<&Tag> {

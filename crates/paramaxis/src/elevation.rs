@@ -10,8 +10,8 @@ use iced::widget::canvas::{self, Frame, Path};
 use iced::widget::{shader, stack};
 use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 use paramaxis_core::{
-    BuildingModel, Category, CategoryKind, DetailLevel, Document, Drawn, EdgeLine, EdgeView,
-    ElementId, Line2, Pens, Place, Point2, Side, Sight, Surface, VisualStyle,
+    BuildingModel, Category, CategoryKind, DetailLevel, Document, EdgeLine, EdgeView, ElementId,
+    Line2, Pens, Place, Point2, Side, Sight, Surface, VisualStyle,
 };
 use paramaxis_tools::{
     CutFace, CutLayers, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, Pointer,
@@ -138,7 +138,7 @@ pub struct Elevation {
 /// What drawing on it would do.
 pub enum Draws<'a> {
     Draft(&'a DraftTool),
-    Note(&'a NoteTool),
+    Note(&'a Document, &'a NoteTool),
     Line(&'a Document, &'a ModelLineTool),
     Text(&'a TextTool),
     Sketch(&'a Sketch),
@@ -903,16 +903,9 @@ impl canvas::Program<Message> for Overlay<'_> {
                     plan::label(&mut frame, shown, Point::new(at.x, at.y - 22.0), ACCENT);
                 }
             }
-            Some(Draws::Note(tool)) if side.is_some() && tool.side() == side => {
-                if let Some((at, text)) = tool.writing() {
-                    let label = Some((at, format!("{text}|")));
-                    let mark = Mark::Drawn(
-                        Category::TextNotes,
-                        Drawn {
-                            label,
-                            ..Drawn::default()
-                        },
-                    );
+            Some(Draws::Note(doc, tool)) if side.is_some() && tool.side() == side => {
+                if let Some(note) = crate::notes::preview(doc, tool) {
+                    let mark = Mark::Note(note);
                     mark.draw(&mut frame, view, 100, ACCENT);
                 }
             }

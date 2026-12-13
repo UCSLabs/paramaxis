@@ -121,6 +121,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 110. Detail and model lines sketched again, and snapped to (9.1, 9.7, 10)
 111. Ellipses, half ellipses and splines (10.5)
 112. Pick Lines, and rounded corners in sketches (10.5)
+113. Text notes of several lines, with leaders, sizes and wrapping (9.7)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -231,7 +232,7 @@ Cloud features are excluded, as in the spec (21).
   Typing a new value does not move anything. Angles are between
   straight walls and grids. Spot heights read floors, then ground, and are measured from
   zero. Tags say
-  the mark, or the type of a wall or floor. Text is a single line in one size. Keynotes
+  the mark, or the type of a wall or floor. A text note is in one style throughout: no bold, italic or underline, lists, curved leaders or second leaders. Its leader always meets the first line. Nothing checks spelling or finds and replaces. Keynotes
   are typed in by key, with one short list for the project rather than a file or a tree, and
   the list on a sheet has the keys used on that sheet. The north arrow is the only symbol, and turns nothing else. Detail items are parts of a family seen from above, so they have no
   patterns, and white parts cover what is under them. Insulation and rows are redrawn rather

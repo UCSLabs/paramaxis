@@ -164,7 +164,7 @@ fn doors_are_marked_in_turn_and_tags_say_so() {
 fn notes_belong_to_one_view() {
     let mut h = plan();
     let view = h.view;
-    let note = h.edit(|t| t.create_note(view, AT, "Check on site"));
+    let note = h.edit(|t| t.create_note(view, Note::new(AT, "Check on site")));
     h.p.set(note, BuiltIn::Contents, Value::Text("Agreed".into()))
         .unwrap();
     assert!(
@@ -174,10 +174,10 @@ fn notes_belong_to_one_view() {
     let up = Transform::translation(0.0, 100.0);
     h.edit(|t| t.transform(&BTreeSet::from([note]), &up));
     let moved = Point2::new(AT.x, AT.y + 100.0);
-    let expected = Annotation::Note {
-        at: moved,
-        text: "Agreed".into(),
-    };
+    let expected = Annotation::Note(NoteShape {
+        note: Note::new(moved, "Agreed"),
+        height: 2.5,
+    });
     assert_eq!(h.annotation(note), Some(expected));
     let other = h.p.doc.views()[1].0;
     let model = BuildingModel::new(&h.p.doc);
@@ -189,4 +189,47 @@ fn notes_belong_to_one_view() {
             .transact("Zero", |t| t.set_view_scale(view, 0))
             .is_err()
     );
+}
+
+#[test]
+fn notes_have_lines_leaders_and_a_size() {
+    let mut h = plan();
+    let view = h.view;
+    let mut note = Note::new(AT, "Cavity wall\nseal all round");
+    note.leader = vec![Point2::new(0.0, 0.0), Point2::new(500.0, 500.0)];
+    let id = h.edit(|t| t.create_note(view, note.clone()));
+    for (parameter, value) in [
+        (BuiltIn::TextAlign, Value::Choice("Right".into())),
+        (BuiltIn::TextWidth, Value::Length(30.0)),
+    ] {
+        h.p.set(id, parameter, value.clone()).unwrap();
+        assert_eq!(h.p.doc.parameter(id, parameter).unwrap().value, Some(value));
+    }
+    // What it points to goes with it.
+    let up = Transform::translation(0.0, 100.0);
+    h.edit(|t| t.transform(&BTreeSet::from([id]), &up));
+    assert_eq!(h.p.doc.note(id).unwrap().leader[0].y, 100.0);
+    h.p.set(id, BuiltIn::TextWidth, Value::Length(0.0)).unwrap();
+    assert_eq!(h.p.doc.note(id).unwrap().width, None);
+
+    // How big it is belongs to its type.
+    let kind = h.p.doc.type_of(id).unwrap();
+    h.p.set(kind, BuiltIn::TextHeight, Value::Length(5.0))
+        .unwrap();
+    let Some(Annotation::Note(shown)) = h.annotation(id) else {
+        panic!()
+    };
+    assert_eq!((shown.height, shown.note.align), (5.0, TextAlign::Right));
+
+    for spoil in [
+        |n: &mut Note| n.text = "Tab\there".into(),
+        |n: &mut Note| n.text = "Blank end\n".into(),
+        |n: &mut Note| n.width = Some(-1.0),
+        |n: &mut Note| n.leader = vec![AT; 3],
+        |n: &mut Note| n.leader = vec![Point2::new(f64::NAN, 0.0)],
+    ] {
+        let mut bad = note.clone();
+        spoil(&mut bad);
+        assert!(h.p.doc.transact("Bad", |t| t.set_note(id, bad)).is_err());
+    }
 }

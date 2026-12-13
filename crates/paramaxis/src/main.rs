@@ -27,6 +27,7 @@ mod manage;
 mod materials;
 mod menu;
 mod model_text;
+mod notes;
 mod object_styles;
 mod patterns;
 mod pdf;

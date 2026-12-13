@@ -237,6 +237,7 @@ built_ins! {
     WorkPlane, "Work Plane", Text, Constraints, Instance;
     TextDepth, "Depth", Length, Dimensions, Instance;
     TextAlign, "Horizontal Align", Choice, Graphics, Instance;
+    TextWidth, "Wrap Width", Length, Dimensions, Instance;
     TextFinish, "Material", Choice, Graphics, Instance;
     TextHeight, "Height", Length, Dimensions, Type;
     TextBold, "Bold", YesNo, Graphics, Type;

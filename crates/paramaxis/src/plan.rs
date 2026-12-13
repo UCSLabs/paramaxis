@@ -13,8 +13,8 @@ use iced::{
 use paramaxis_core::{
     Annotation, BuildingModel, CLOUD_SLICE, Category, CategoryKind, ComponentShape, Dashes, Design,
     DetailLevel, DimensionShape, Document, Drawn, EdgeLine, EdgeView, ElementId, Enclosure, Hatch,
-    ImportedPath, ImportedText, Line2, Patterns, Pens, Place, PlacedDrawing, Point2, RoomShape,
-    RoomSpace, Sizes, ViewKind, VisualStyle, WallShape,
+    ImportedPath, ImportedText, Line2, NoteShape, Patterns, Pens, Place, PlacedDrawing, Point2,
+    RoomShape, RoomSpace, Sizes, ViewKind, VisualStyle, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, HoleTool, LayerShape, LineKind, LineTool, ModifyTool, OpeningTool,
@@ -28,6 +28,7 @@ use crate::drawing::{
 };
 use crate::linework::{Linework, beside, closed, sides};
 use crate::menu::Drag;
+use crate::notes;
 use crate::plan_shadows::{Cast, Over};
 use crate::settings::Selecting;
 use crate::tool::Tool;
@@ -811,7 +812,14 @@ impl Plan {
         let margin = PAPER_TEXT * 2.0 * f64::from(self.scale);
         let marks = self.marks.iter().flat_map(|(_, mark)| match mark {
             Mark::Dimension(d) => d.points.clone(),
-            Mark::Tag { at, .. } | Mark::Note { at, .. } => vec![*at],
+            Mark::Tag { at, .. } => vec![*at],
+            Mark::Note(note) => {
+                let written = notes::extent(note, f64::from(self.scale));
+                written
+                    .into_iter()
+                    .chain(note.note.leader.clone())
+                    .collect()
+            }
             Mark::Drawn(_, d) => {
                 let fills = d.fills.iter().flat_map(|(points, _)| points.clone());
                 let region = d.region.iter().flat_map(|r| r.loops.concat());
@@ -1093,10 +1101,7 @@ pub enum Mark {
         /// What it points at, if it has a leader.
         leader: Option<Point2>,
     },
-    Note {
-        at: Point2,
-        text: String,
-    },
+    Note(NoteShape),
     Drawn(Category, Drawn),
 }
 
@@ -1139,7 +1144,7 @@ impl Mark {
         match self {
             Self::Dimension(_) => Category::Dimensions,
             Self::Tag { .. } => Category::Tags,
-            Self::Note { .. } => Category::TextNotes,
+            Self::Note(_) => Category::TextNotes,
             Self::Drawn(category, _) => *category,
         }
         .name()
@@ -1205,7 +1210,7 @@ impl Mark {
                 d.outline(shape, THIN, color);
                 d.text(at, TEXT, text, color, Align::Centre);
             }
-            Self::Note { at, text } => d.text(paper(at), TEXT, text, color, Align::Left),
+            Self::Note(note) => write_note(d, note, scale, color),
             Self::Drawn(_, drawn) => {
                 if let Some(region) = &drawn.region {
                     if let Some(fill) = region.color {
@@ -1241,6 +1246,9 @@ impl Mark {
                 if let Some((at, text)) = &drawn.label {
                     d.text(paper(at), TEXT, text, color, Align::Centre);
                 }
+                if let Some(note) = &drawn.note {
+                    write_note(d, note, scale, color);
+                }
             }
         }
     }
@@ -1263,7 +1271,7 @@ impl Mark {
                     leader: leader.then_some(target),
                 }
             }
-            Annotation::Note { at, text } => Self::Note { at, text },
+            Annotation::Note(note) => Self::Note(note),
             Annotation::Drawn(category, drawn) => Self::Drawn(category, drawn),
         }
     }
@@ -1284,7 +1292,7 @@ impl Mark {
                 let half = (width(text) / 2.0).max(text_height);
                 within(*at, -half, half)
             }
-            Self::Note { at, text } => within(*at, 0.0, width(text)),
+            Self::Note(note) => notes::is_at(note, text_height / PAPER_TEXT, p, reach),
             Self::Drawn(_, d) => {
                 let edges = d.edges.iter().flat_map(|e| e.points.windows(2));
                 let lines = d.lines.iter().flat_map(|(points, _)| points.windows(2));
@@ -1295,7 +1303,9 @@ impl Mark {
                     (r.color.is_some() && r.contains(p))
                         || lines.any(|l| Line2::new(l.nearest(p), p).length() <= reach)
                 });
+                let note = d.note.as_ref();
                 on_region
+                    || note.is_some_and(|n| notes::is_at(n, text_height / PAPER_TEXT, p, reach))
                     || fills.any(|(outline, _)| paramaxis_core::is_inside(outline, p))
                     || lines.any(|l| Line2::new(l.nearest(p), p).length() <= reach)
                     || d.label.as_ref().is_some_and(|(at, text)| {
@@ -1336,9 +1346,7 @@ impl Mark {
                 frame.stroke(&shape, own.stroke(1.0));
                 write(frame, text, at, 0.0, height, color, true);
             }
-            Self::Note { at, text } => {
-                write(frame, text, screen(*at), 0.0, height, color, false);
-            }
+            Self::Note(note) => draw_note(frame, note, view, scale, own),
             Self::Drawn(_, d) => {
                 if let Some(region) = &d.region {
                     let edge = Path::new(|path| {
@@ -1419,8 +1427,52 @@ impl Mark {
                 if let Some((at, text)) = &d.label {
                     write(frame, text, screen(*at), 0.0, height, color, true);
                 }
+                if let Some(note) = &d.note {
+                    draw_note(frame, note, view, scale, own);
+                }
             }
         }
+    }
+}
+
+/// Puts a note on paper, at a scale.
+fn write_note(d: &mut Drawing, note: &NoteShape, scale: f64, color: Color) {
+    let paper = |q: &Point2| p(q.x / scale, q.y / scale);
+    let align = notes::align(note.note.align);
+    for (at, line) in notes::placed(note, scale) {
+        d.text(paper(&at), note.height, &line, color, align);
+    }
+    if let Some(leader) = notes::leader(note, scale) {
+        d.line(leader.points.iter().map(paper).collect(), THIN, color);
+        d.fill(vec![leader.head.iter().map(paper).collect()], color);
+    }
+}
+
+fn draw_note(frame: &mut Frame, note: &NoteShape, view: Transform, scale: u32, own: Ink) {
+    let (size, color) = (frame.size(), own.color());
+    let screen = |p| view.to_screen(p, size);
+    let paper = f64::from(scale);
+    let height = (note.height * paper / view.scale) as f32;
+    let align = notes::align(note.note.align);
+    for (at, line) in notes::placed(note, paper) {
+        write_aligned(frame, &line, screen(at), 0.0, height, color, align);
+    }
+    if let Some(leader) = notes::leader(note, paper) {
+        let line = Path::new(|path| {
+            path.move_to(screen(leader.points[0]));
+            leader.points[1..]
+                .iter()
+                .for_each(|p| path.line_to(screen(*p)));
+        });
+        frame.stroke(&line, own.stroke(0.8));
+        let head = Path::new(|path| {
+            path.move_to(screen(leader.head[0]));
+            leader.head[1..]
+                .iter()
+                .for_each(|p| path.line_to(screen(*p)));
+            path.close();
+        });
+        frame.fill(&head, tone(color));
     }
 }
 
@@ -1433,6 +1485,19 @@ fn write(
     height: f32,
     color: Color,
     centred: bool,
+) {
+    let align = if centred { Align::Centre } else { Align::Left };
+    write_aligned(frame, text, at, angle, height, color, align);
+}
+
+fn write_aligned(
+    frame: &mut Frame,
+    text: &str,
+    at: Point,
+    angle: f32,
+    height: f32,
+    color: Color,
+    align: Align,
 ) {
     if height < 2.0 {
         return;
@@ -1448,10 +1513,10 @@ fn write(
             color: tone(color),
             // Capitals are about seven tenths as tall as the font's size.
             size: (height / 0.7).into(),
-            align_x: if centred {
-                iced::widget::text::Alignment::Center
-            } else {
-                iced::widget::text::Alignment::Left
+            align_x: match align {
+                Align::Left => iced::widget::text::Alignment::Left,
+                Align::Centre => iced::widget::text::Alignment::Center,
+                Align::Right => iced::widget::text::Alignment::Right,
             },
             align_y: alignment::Vertical::Center,
             ..Text::default()
@@ -1892,9 +1957,9 @@ impl canvas::Program<Message> for Canvas<'_> {
                 }
             }
             Some(Tool::Note(tool)) => {
-                if let Some((at, text)) = tool.writing().filter(|_| tool.side().is_none()) {
-                    let text = format!("{text}|");
-                    let mark = Mark::Note { at, text };
+                let writing = notes::preview(self.doc, tool);
+                if let Some(note) = writing.filter(|_| tool.side().is_none()) {
+                    let mark = Mark::Note(note);
                     mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
                 }
             }

@@ -398,7 +398,12 @@ fn other_views_have_colours_and_filters_too() {
 fn views_are_copied_and_named() {
     let mut h = plan();
     let view = h.view;
-    h.edit(|t| t.create_note(view, Point2::new(0.0, 0.0), "Hello"));
+    h.edit(|t| {
+        t.create_note(
+            view,
+            paramaxis_core::Note::new(Point2::new(0.0, 0.0), "Hello"),
+        )
+    });
     let copy = h.edit(|t| t.duplicate_view(view, "L1 Fire", true));
     let model = BuildingModel::new(&h.p.doc);
     assert_eq!(h.p.doc.annotations(copy, &model).len(), 1);

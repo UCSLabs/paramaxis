@@ -12,7 +12,7 @@ use crate::WallJoin;
 use crate::document::{Change, Step, not_applicable, wrong_kind};
 use crate::formula::{Formula, Symbol, is_referable};
 use crate::model::{
-    Component, Design, Dimension, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Note,
+    Component, Design, Dimension, Family, FamilyType, GlobalParameter, Grid, Instance, Level,
     Opening, OpeningSize, Record, RefPlane, Room, Section, Separator, Shaft, Shape, Slab, Style,
     Tag, Values, View, ViewKind,
 };
@@ -736,18 +736,6 @@ impl<'a> Transaction<'a> {
         self.add_to(Category::Tags, shape)
     }
 
-    pub fn create_note(&mut self, view: ElementId, at: Point2, text: &str) -> Result<ElementId> {
-        self.view_kind(view)?;
-        check_points(&[at])?;
-        check_name(text)?;
-        let shape = Shape::Note(Note {
-            view,
-            at,
-            text: text.into(),
-        });
-        self.add_to(Category::TextNotes, shape)
-    }
-
     /// Gives one view everything that is written in another.
     pub(crate) fn copy_annotations(&mut self, from: ElementId, to: ElementId) {
         let copies: Vec<_> = self
@@ -1430,6 +1418,11 @@ impl<'a> Transaction<'a> {
         {
             return Ok(());
         }
+        if self.category(target) == Ok(Category::TextNotes)
+            && self.set_note_value(target, b, &value)?
+        {
+            return Ok(());
+        }
         if self.category(target) == Ok(Category::ModelText)
             && self.set_text_value(target, b, &value)?
         {
@@ -1508,15 +1501,6 @@ impl<'a> Transaction<'a> {
                 self.set_curtain_grid(target, Some(grid))
             }
             (B::Rotation, Value::Angle(v)) => self.set_rotation(target, v),
-            (B::Contents, Value::Text(text)) => {
-                check_name(&text)?;
-                self.note(target)?;
-                self.update_instance(target, |i| {
-                    if let Shape::Note(note) = &mut i.shape {
-                        note.text = text;
-                    }
-                })
-            }
             (B::Leader, Value::YesNo(on)) => self.update_instance(target, |i| {
                 if let Shape::Tag(tag) = &mut i.shape {
                     tag.leader = on;

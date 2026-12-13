@@ -134,6 +134,7 @@ pub enum Message {
     /// Whether dimensions measure to the faces or the middles of walls.
     Prefer(Prefer),
     Pen(tool_options::PenEdit),
+    NoteOptions(crate::notes::Edit),
     TagLeader(bool),
     /// Joins the picked corner in another way.
     Join(WallJoin),
@@ -543,6 +544,7 @@ pub struct App {
     pub work_plane: Option<WorkPlane>,
     /// The last solid text placed, for the next to be like.
     pub last_text: Option<TextTool>,
+    last_note: NoteTool,
     /// What the linework tool last drew edges as.
     pub linework: EdgeLine,
     pub show_plane: bool,
@@ -566,7 +568,7 @@ pub struct App {
     schedule_texts: schedule_options::Texts,
     /// The wall tool's options while it is not active.
     settings: WallSettings,
-    texts: Texts,
+    pub texts: Texts,
     drafts: Drafts,
     /// The start of a typed shortcut.
     keys: String,
@@ -716,6 +718,7 @@ impl App {
             choosing: false,
             work_plane: None,
             last_text: None,
+            last_note: NoteTool::default(),
             linework: EdgeLine::Invisible,
             show_plane: false,
             picking_plane: false,
@@ -883,6 +886,7 @@ impl App {
                         | review::Message::LinePatterns(crate::line_patterns::Message::Help)
                         | review::Message::LineWeights(crate::line_weights::Message::Help)
                         | review::Message::ModelText(crate::model_text::Message::Help)
+                        | review::Message::Note(crate::notes::Message::Help)
                         | review::Message::BoxSize(crate::box_size::Message::Help)
                         | review::Message::Templates(crate::templates::Message::Help)
                 )
@@ -1099,6 +1103,7 @@ impl App {
                 };
                 tool_options::edit_pen(pen, &mut self.texts, edit);
             }
+            Message::NoteOptions(edit) => self.update_note_options(edit),
             Message::Linework(line) => self.set_linework(line),
             Message::LineStyle(style) => {
                 if let Some(Tool::ModelLine(tool)) = &mut self.tool {
@@ -1971,6 +1976,7 @@ impl App {
                     (Some(Tool::Draft(tool, _)), Some(side)) => {
                         tool.side_pointer(&self.doc, side, at);
                     }
+                    (Some(Tool::Note(tool)), side) => tool.pointer(side, at),
                     (Some(Tool::ModelLine(tool)), _) => {
                         tool.side_pointer(&self.doc, elevation.plane(), at);
                     }
@@ -2635,7 +2641,7 @@ impl App {
             Command::Note => {
                 self.run(Command::Select);
                 self.select(None);
-                self.tool = Some(Tool::Note(NoteTool::default()));
+                self.tool = Some(Tool::Note(self.note_settings(None)));
                 self.expect_view(true);
             }
             Command::Draft(kind) => {
@@ -2732,12 +2738,12 @@ impl App {
                         | Tool::Join(_)
                         | Tool::ModelLine(_)
                         | Tool::Eye(_)
-                        | Tool::Note(_)
                         | Tool::Draft(..)
                         | Tool::Site(_)
                         | Tool::Railing(_),
                     ) => {}
                     Some(Tool::Text(tool)) => self.last_text = Some(tool),
+                    Some(Tool::Note(tool)) => self.last_note = tool,
                     Some(Tool::Linework(tool)) => self.linework = tool.line,
                     Some(Tool::Hole(tool, _)) => self.hole_settings = tool.settings,
                     Some(Tool::Component(tool)) => self.component_settings = Some(tool.settings),
@@ -3420,7 +3426,10 @@ impl App {
             }
             Category::Dimensions => self.run(Command::Dimension),
             Category::Tags => self.run(Command::Tag),
-            Category::TextNotes => self.run(Command::Note),
+            Category::TextNotes => {
+                self.run(Command::Note);
+                self.tool = Some(Tool::Note(self.note_settings(Some(id))));
+            }
             Category::SpotElevations => self.run(Command::Draft(DraftKind::Spot)),
             Category::Lines => {
                 let like = self.doc.model_line(id).cloned();
@@ -3570,6 +3579,20 @@ impl App {
         }
     }
 
+    /// The tool for writing, as it was last set or to make more like one there is.
+    fn note_settings(&self, like: Option<ElementId>) -> NoteTool {
+        let mut tool = self.last_note.clone();
+        tool.escape();
+        if let Some((id, note)) = like.and_then(|id| Some((id, self.doc.note(id).ok()?))) {
+            tool.kind = self.doc.type_of(id).ok();
+            (tool.align, tool.width) = (note.align, note.width);
+            tool.set_corners(note.leader.len());
+        }
+        let types = self.doc.types_in(Category::TextNotes);
+        tool.kind = tool.kind.filter(|k| types.contains(k));
+        tool
+    }
+
     /// Opens the plan of a level that shows a kind of element, unless one is open.
     pub fn open_plan_for(&mut self, category: Category, level: ElementId) {
         let kind = match category {
@@ -3644,6 +3667,12 @@ impl App {
             Key::Named(Named::Enter) if self.choosing => {
                 self.choosing = self.view.selected.is_empty();
             }
+            Key::Named(Named::Enter)
+                if modifiers.shift()
+                    && matches!(&self.tool, Some(Tool::Note(t)) if t.is_writing()) =>
+            {
+                self.character('\n');
+            }
             Key::Named(Named::Enter) if self.tool.is_none() => self.run(Command::Repeat),
             Key::Named(Named::Enter) => {
                 if let Some(tool) = &mut self.tool {
@@ -3693,7 +3722,7 @@ impl App {
     fn uses_backspace(&self) -> bool {
         match &self.tool {
             Some(Tool::Sketch(sketch)) => !sketch.typed().is_empty(),
-            Some(Tool::Note(tool)) => tool.writing().is_some(),
+            Some(Tool::Note(tool)) => tool.is_writing(),
             Some(Tool::Draft(tool, _)) => tool.is_typing(),
             Some(Tool::ModelLine(tool)) => !tool.pen.typed().is_empty(),
             Some(_) => !self.choosing,
@@ -3922,6 +3951,7 @@ impl App {
                 self.refresh_common();
             }
             M::EditFamily(id) => self.open_family(id),
+            M::EditText(page) => self.run(Command::Review(page)),
             M::EditBoundary(id) => {
                 let sketch = match Sketch::edit(&self.doc, id) {
                     Ok(sketch) => Some(sketch),
@@ -5475,6 +5505,10 @@ impl App {
                 let edit = Command::Review(review::Page::ModelText);
                 own.push(press(i::EDIT, "Edit text…", edit));
             }
+            if self.doc.note(*first).is_ok() {
+                let edit = Command::Review(review::Page::Note);
+                own.push(press(i::EDIT, "Edit text…", edit));
+            }
             let family = self.doc.family_of(*first).ok();
             let loaded = self.doc.loaded_families();
             if let Some(family) = family.filter(|f| loaded.iter().any(|(id, _)| id == f)) {
@@ -5774,6 +5808,10 @@ impl App {
                     crate::dialog::action("Change…", Some(set)),
                 ];
                 Some(all.spacing(14).align_y(Center).into())
+            }
+            Some(Tool::Note(tool)) => {
+                let typed = self.texts.get(&tool_options::Field::Wrap);
+                Some(crate::notes::strip(&self.doc, tool, typed).map(Message::NoteOptions))
             }
             Some(Tool::Linework(tool)) => {
                 let all = sketch_options::looks(&self.doc, "As usual");
@@ -6234,7 +6272,7 @@ impl App {
                         Some(Tool::Draft(tool, _)) if tool.kind.is_flat() => {
                             Some(elevation::Draws::Draft(tool))
                         }
-                        Some(Tool::Note(tool)) => Some(elevation::Draws::Note(tool)),
+                        Some(Tool::Note(tool)) => Some(elevation::Draws::Note(&self.doc, tool)),
                         Some(Tool::Sketch(sketch))
                             if sketch.side().is_some() && sketch.side() == elevation.side() =>
                         {
@@ -9418,6 +9456,7 @@ mod tests {
             P::WorkPlane,
             P::Sun,
             P::ModelText,
+            P::Note,
             P::BoxSize,
             P::Templates,
             P::Materials,
@@ -9437,6 +9476,7 @@ mod tests {
                 | P::WorkPlane
                 | P::Sun
                 | P::ModelText
+                | P::Note
                 | P::BoxSize
                 | P::LineWeights
                 | P::Detail => "Cancel",
@@ -11391,6 +11431,52 @@ mod tests {
         let walls = ui.0.model.walls();
         assert_eq!(walls.len(), 32, "{}", ui.0.status());
         assert!(walls.values().all(|w| w.geometry.location_line.is_arc()));
+    }
+
+    #[test]
+    fn notes_have_lines_and_leaders_and_are_edited() {
+        use crate::notes::{Edit, Message as M};
+        use paramaxis_core::TextAlign;
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.type_keys("tx");
+        let _ = ui.0.update(Message::NoteOptions(Edit::Corners(1)));
+        let _ =
+            ui.0.update(Message::NoteOptions(Edit::Align(TextAlign::Center)));
+        ui.enter("Note Wrap", "30");
+        ui.click(Point::new(a.x + 40.0, b.y + 80.0));
+        ui.click(Point::new(a.x + 120.0, b.y + 120.0));
+        ui.type_keys("one");
+        ui.press_key(
+            key::Key::Named(key::Named::Enter),
+            keyboard::Modifiers::SHIFT,
+        );
+        ui.type_keys("two");
+        ui.named(key::Named::Enter);
+        let notes = |ui: &Ui| {
+            let kinds = ui.0.doc.types_in(Category::TextNotes);
+            ui.0.doc.instances_of(kinds[0])
+        };
+        let id = notes(&ui)[0];
+        let note = ui.0.doc.note(id).unwrap().clone();
+        assert_eq!((note.text.as_str(), note.leader.len()), ("one\ntwo", 1));
+        assert_eq!((note.align, note.width), (TextAlign::Center, Some(30.0)));
+
+        ui.0.run(Command::Select);
+        ui.0.select(Some(id));
+        ui.choose("Edit text…");
+        assert_eq!(ui.0.review.page, Some(review::Page::Note));
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Review(review::Message::Note(m))));
+        send(&mut ui, M::Width("wide".into()));
+        send(&mut ui, M::Apply);
+        assert!(ui.0.review.page.is_some());
+        send(&mut ui, M::Width(String::new()));
+        send(&mut ui, M::Align(TextAlign::Left));
+        send(&mut ui, M::Apply);
+        assert!(ui.0.review.page.is_none());
+        let edited = ui.0.doc.note(id).unwrap();
+        assert_eq!((edited.width, edited.align), (None, TextAlign::Left));
+        assert_eq!((&edited.text, &edited.leader), (&note.text, &note.leader));
     }
 
     #[test]

@@ -15,6 +15,7 @@ use paramaxis_core::{
 use paramaxis_tools::Sketch;
 
 use crate::dock::Panel;
+use crate::review::Page;
 
 const TEXT_SIZE: f32 = 12.0;
 
@@ -32,6 +33,8 @@ pub enum Message {
     /// Opens the dialog for what a type is made of.
     Layers(ElementId),
     EditBoundary(ElementId),
+    /// Opens the dialog for what some text says.
+    EditText(Page),
     UprightTemplate(Option<Side>, Option<ElementId>),
     UprightPhase(Option<Side>, ElementId),
     UprightPhaseFilter(Option<Side>, PhaseFilter),
@@ -154,11 +157,18 @@ pub fn view<'a>(
                 let editable = family.filter(|f| loaded.iter().any(|(id, _)| id == f));
                 let attached = selected.iter().map(|id| doc.attached_to(*id));
                 let walls = attached.clone().all(|a| a.is_ok());
+                let one = selected.len() == 1;
+                let words = match doc.category(*first) {
+                    Ok(Category::TextNotes) if one => Some(Page::Note),
+                    Ok(Category::ModelText) if one => Some(Page::ModelText),
+                    _ => None,
+                };
                 let any = attached.flatten().any(|a| a.is_some());
                 row![small_button("Edit type", Message::EditType(id))]
                     .push(boundary.then(|| {
                         small_button(edit_label(doc, *first), Message::EditBoundary(*first))
                     }))
+                    .push(words.map(|page| small_button("Edit text…", Message::EditText(page))))
                     .push(editable.map(|f| small_button("Edit family", Message::EditFamily(f))))
                     .push(walls.then(|| small_button("Attach top", Message::AttachTop(true))))
                     .push(any.then(|| small_button("Detach top", Message::AttachTop(false))))
@@ -629,6 +639,15 @@ fn editor<'a>(doc: &Document, p: &Parameter, drafts: &Drafts) -> Element<'a, Mes
     let id = p.id;
     if p.read_only {
         return text(display(doc, p))
+            .size(TEXT_SIZE)
+            .style(text::secondary)
+            .into();
+    }
+    // There is only room to change one line here.
+    if let Some(Value::Text(words)) = &p.value
+        && let Some((first, _)) = words.split_once('\n')
+    {
+        return text(format!("{first} …"))
             .size(TEXT_SIZE)
             .style(text::secondary)
             .into();

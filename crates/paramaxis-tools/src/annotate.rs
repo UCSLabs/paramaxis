@@ -1,8 +1,8 @@
 //! Tools for writing on plans: dimensions, tags and text.
 
 use paramaxis_core::{
-    Category, DimensionShape, Document, Draft, ElementId, Line2, Part, Point2, Reference, Result,
-    Side,
+    Category, DimensionShape, Document, Draft, ElementId, Line2, Note, Part, Point2, Reference,
+    Result, Side, TextAlign,
 };
 
 use crate::geometry::{nearest_on, vec};
@@ -224,26 +224,90 @@ pub fn tag_place(
     beside().unwrap_or(towards)
 }
 
-/// Writes text where it is clicked.
-#[derive(Debug, Default)]
+/// Writes on a view. What the writing points to is clicked first, if anything.
+#[derive(Debug, Clone)]
 pub struct NoteTool {
+    /// The type of note to make, or the first there is.
+    pub kind: Option<ElementId>,
+    pub align: TextAlign,
+    /// How wide it can be, in millimetres on paper.
+    pub width: Option<f64>,
+    /// How many clicks come before the one for the writing: one for what it
+    /// points to, and another for a corner on the way.
+    corners: usize,
+    leader: Vec<Point2>,
     at: Option<Point2>,
+    hover: Option<Point2>,
     typed: String,
     /// The upright view it is on, if not a plan.
     side: Option<Side>,
 }
 
+impl Default for NoteTool {
+    fn default() -> Self {
+        Self {
+            kind: None,
+            align: TextAlign::Left,
+            width: None,
+            corners: 0,
+            leader: vec![],
+            at: None,
+            hover: None,
+            typed: String::new(),
+            side: None,
+        }
+    }
+}
+
 impl NoteTool {
     pub fn prompt(&self) -> &'static str {
-        match self.at {
-            None => "Click where the text should start.",
-            Some(_) => "Type the text, then press Enter.",
+        match (self.at, self.corners - self.leader.len()) {
+            (Some(_), _) => {
+                "Type the text, then press Enter. Shift and Enter together start a new line."
+            }
+            (None, 0) => "Click where the text should go.",
+            (None, _) if self.leader.is_empty() => "Click what the text is about.",
+            (None, _) => "Click where its leader should turn.",
         }
     }
 
-    /// Where the text will be, and as much as there is of it.
-    pub fn writing(&self) -> Option<(Point2, &str)> {
-        self.at.map(|at| (at, &self.typed[..]))
+    pub fn corners(&self) -> usize {
+        self.corners
+    }
+
+    /// Whether there is a leader, and whether it has a corner.
+    pub fn set_corners(&mut self, corners: usize) {
+        self.escape();
+        self.corners = corners.min(2);
+    }
+
+    /// The note as it would be, with a bar where the next letter goes.
+    pub fn writing(&self) -> Option<Note> {
+        let at = match self.at {
+            Some(at) => at,
+            None => self.hover.filter(|_| !self.leader.is_empty())?,
+        };
+        Some(self.note(at, format!("{}|", self.typed)))
+    }
+
+    /// Whether what is typed goes into a note.
+    pub fn is_writing(&self) -> bool {
+        self.at.is_some()
+    }
+
+    fn note(&self, at: Point2, text: String) -> Note {
+        Note {
+            at,
+            text,
+            align: self.align,
+            width: self.width,
+            leader: self.leader.clone(),
+        }
+    }
+
+    /// The pointer has moved over a plan, or over an upright view.
+    pub fn pointer(&mut self, side: Option<Side>, at: Point2) {
+        self.hover = (self.side == side).then_some(at);
     }
 
     /// A click elsewhere finishes what is being written first.
@@ -255,7 +319,7 @@ impl NoteTool {
     ) -> Result<Option<ElementId>> {
         let made = self.enter(doc, view)?;
         if made.is_none() {
-            (self.at, self.side) = (Some(at), None);
+            self.put(None, at);
         }
         Ok(made)
     }
@@ -270,9 +334,21 @@ impl NoteTool {
         let none = doc.views()[0].0;
         let made = self.enter(doc, none)?;
         if made.is_none() {
-            (self.at, self.side) = (Some(at), Some(side));
+            self.put(Some(side), at);
         }
         Ok(made)
+    }
+
+    fn put(&mut self, side: Option<Side>, at: Point2) {
+        // Nothing has been typed if it already has a place.
+        if self.side != side || (self.at.is_some() && self.corners > 0) {
+            self.escape();
+        }
+        (self.side, self.hover) = (side, Some(at));
+        match self.leader.len() < self.corners {
+            true => self.leader.push(at),
+            false => self.at = Some(at),
+        }
     }
 
     pub fn side(&self) -> Option<Side> {
@@ -284,17 +360,20 @@ impl NoteTool {
         let Some(at) = self.at.filter(|_| !text.is_empty()) else {
             return Ok(None);
         };
-        let side = self.side;
+        let note = self.note(at, text);
+        let (side, kind) = (self.side, self.kind);
         self.escape();
-        if let Some(side) = side {
-            return doc
-                .transact("Text", |t| {
-                    t.create_draft_on(side, Draft::Text { at, text })
-                })
-                .map(Some);
-        }
-        doc.transact("Text", |t| t.create_note(view, at, &text))
-            .map(Some)
+        let made = doc.transact("Text", |t| {
+            let id = match side {
+                Some(side) => t.create_draft_on(side, Draft::Text(note))?,
+                None => t.create_note(view, note)?,
+            };
+            if let Some(kind) = kind {
+                t.change_type(id, kind)?;
+            }
+            Ok(id)
+        });
+        made.map(Some)
     }
 
     pub fn type_char(&mut self, c: char) -> bool {
@@ -308,9 +387,12 @@ impl NoteTool {
         self.typed.pop();
     }
 
-    /// Returns false if nothing was being written.
+    /// Returns false if nothing was begun.
     pub fn escape(&mut self) -> bool {
+        let begun = self.at.is_some() || !self.leader.is_empty();
         self.typed.clear();
-        self.at.take().is_some()
+        self.leader.clear();
+        (self.at, self.hover) = (None, None);
+        begun
     }
 }

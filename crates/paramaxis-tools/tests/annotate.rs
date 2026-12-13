@@ -80,3 +80,39 @@ fn text_is_typed_in_place() {
     assert_eq!(text, Some(Value::Text("Fire doo".into())));
     assert!(!tool.escape());
 }
+
+#[test]
+fn text_can_point_to_things_and_have_several_lines() {
+    let mut doc = Document::new();
+    let level = doc
+        .transact("Level", |t| t.create_level(None, 0.0))
+        .unwrap();
+    let view = doc.view_of(ViewKind::FloorPlan { level }).unwrap();
+    let p = Point2::new;
+    let mut tool = NoteTool::default();
+    tool.set_corners(2);
+    assert_eq!(tool.writing(), None);
+    tool.click(&mut doc, view, p(0.0, 0.0)).unwrap();
+    assert!(!tool.type_char('a'));
+    tool.pointer(None, p(400.0, 400.0));
+    assert_eq!(tool.writing().unwrap().at, p(400.0, 400.0));
+    tool.click(&mut doc, view, p(500.0, 500.0)).unwrap();
+    tool.click(&mut doc, view, p(900.0, 500.0)).unwrap();
+    assert!("One\ntwo\n".chars().all(|c| tool.type_char(c)));
+    let id = tool.enter(&mut doc, view).unwrap().unwrap();
+    let note = doc.note(id).unwrap();
+    assert_eq!(note.text, "One\ntwo");
+    assert_eq!(note.leader, [p(0.0, 0.0), p(500.0, 500.0)]);
+    assert_eq!(note.at, p(900.0, 500.0));
+
+    // One begun on a plan does not carry on in an elevation.
+    tool.click(&mut doc, view, p(0.0, 0.0)).unwrap();
+    let side = paramaxis_core::Side::Facing(paramaxis_core::Facing::South);
+    for (x, y) in [(10.0, 10.0), (20.0, 20.0), (90.0, 20.0)] {
+        tool.side_click(&mut doc, side, p(x, y)).unwrap();
+    }
+    tool.type_char('x');
+    let id = tool.enter(&mut doc, view).unwrap().unwrap();
+    let note = doc.note(id).unwrap();
+    assert_eq!(note.leader, [p(10.0, 10.0), p(20.0, 20.0)]);
+}

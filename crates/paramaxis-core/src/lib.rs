@@ -36,6 +36,7 @@ mod link;
 mod loads;
 mod material;
 mod model;
+mod notes;
 mod option;
 mod parameter;
 mod part;
@@ -102,6 +103,7 @@ pub use link::{Drift, Linked, Monitor};
 pub use loads::{Climate, RoomLoad};
 pub use material::{Coat, Layers, Material, Texture, USUAL};
 pub use model::{Design, ElementId, FamilyKind, ViewKind};
+pub use notes::{NOTE_HEIGHT, Note, NoteShape};
 pub use option::{DesignOption, OptionSet};
 pub use parameter::{
     BuiltIn, DataType, NewParameter, Parameter, ParameterGroup, ParameterId, ParameterScope,

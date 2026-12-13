@@ -181,10 +181,7 @@ fn elevations_and_sections_can_be_written_on() {
         to: at(1000.0, 2700.0),
         at: at(400.0, 1000.0),
     };
-    let text = Draft::Text {
-        at: at(0.0, 500.0),
-        text: "Brick".into(),
-    };
+    let text = Draft::Text(paramaxis_core::Note::new(at(0.0, 500.0), "Brick"));
     p.doc
         .transact("Write", |t| {
             t.create_draft_on(south, length)?;

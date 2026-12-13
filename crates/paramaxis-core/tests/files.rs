@@ -201,10 +201,7 @@ fn everything() -> (Project, ElementId) {
             });
             t.create_dimension(plan, ends.to_vec(), corner(0.0, 100.0))?;
             t.create_tag(plan, wall, corner(0.0, 200.0), true)?;
-            let note = Draft::Text {
-                at: corner(0.1 + 0.2, 0.0),
-                text: "Upright".into(),
-            };
+            let note = Draft::Text(paramaxis_core::Note::new(corner(0.1 + 0.2, 0.0), "Upright"));
             t.create_draft_on(Side::Facing(Facing::West), note)?;
             t.set_hidden_on(None, [Category::Roofs, Category::Ceilings].into())?;
             t.set_upright(Upright {
@@ -292,7 +289,11 @@ fn everything() -> (Project, ElementId) {
                     t.style_lines(&[made].into(), Some(style))?;
                 }
             }
-            t.create_note(plan, corner(0.0, 300.0), "A note")?;
+            let mut note = paramaxis_core::Note::new(corner(0.0, 300.0), "A note\nin two lines");
+            note.width = Some(40.0);
+            note.align = paramaxis_core::TextAlign::Right;
+            note.leader = vec![corner(900.0, 0.0), corner(500.0, 300.0)];
+            t.create_note(plan, note)?;
             let family = t.load_family_file(starter::DETAILS[0].file)?;
             let kind = t.types_of(family)[0];
             let around = |a: f64, b: f64| {
@@ -1298,12 +1299,21 @@ fn files_saved_by_format_72_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_73_still_open() {
+    let doc = Document::from_file(include_str!("data/format-73.paramaxis")).unwrap();
+    let west = doc.drawn_on(Side::Facing(Facing::West), 100.0);
+    let note = west.iter().find_map(|(_, _, d)| d.note.as_ref());
+    assert_eq!(note.unwrap().note.align, paramaxis_core::TextAlign::Center);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_73_still_open() {
-    assert_eq!(FORMAT_VERSION, 73);
-    let text = include_str!("data/format-73.paramaxis");
+fn files_saved_by_format_74_still_open() {
+    assert_eq!(FORMAT_VERSION, 74);
+    let text = include_str!("data/format-74.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

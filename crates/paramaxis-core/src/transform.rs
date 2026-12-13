@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use crate::WallJoin;
 use crate::document::wrong_kind;
-use crate::model::{Dimension, Instance, Note, Record, Shape, Tag};
+use crate::model::{Dimension, Instance, Record, Shape, Tag};
 use crate::transaction::{Transaction, check_points};
 use crate::{BuiltIn, ElementId, Error, FamilyKind, Line2, Point2, Result};
 
@@ -278,11 +278,13 @@ impl Transaction<'_> {
             Shape::Line(line) => *line = self.transformed_line(line, transform)?,
             Shape::Text(text) => *text = self.transformed_text(text, transform)?,
             Shape::Part(_) => return Err(wrong_kind(id, "element that can move by itself")),
-            Shape::Dimension(Dimension { at, .. })
-            | Shape::Tag(Tag { at, .. })
-            | Shape::Note(Note { at, .. }) => {
+            Shape::Dimension(Dimension { at, .. }) | Shape::Tag(Tag { at, .. }) => {
                 *at = transform.apply(*at);
                 check_points(&[*at])?;
+            }
+            Shape::Note(n) => {
+                n.note.transform(transform);
+                check_points(&n.note.points())?;
             }
             Shape::Drafting(drafting) => {
                 if drafting.side.is_some() {
