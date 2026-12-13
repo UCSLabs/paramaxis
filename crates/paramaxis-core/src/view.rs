@@ -697,7 +697,7 @@ impl Document {
         let filters = upright.filters.iter();
         let filters = filters.map(|used| Ok((used.clone(), self.filter(used.filter)?)));
         Ok(Look {
-            era: None,
+            era: self.upright_era(upright),
             only: None,
             doc: self,
             hidden: &upright.elements,
@@ -712,22 +712,7 @@ impl Document {
     pub fn look<'a>(&'a self, view: ElementId, model: &'a BuildingModel) -> Result<Look<'a>> {
         let settings = self.view_settings(view)?;
         let filters = settings.filters.clone().into_iter();
-        let phase = self.phase_of(view);
-        let mut phased = self.instances().filter(|(_, i)| i.created.is_some());
-        let usual = |i: &crate::model::Instance| i.created == phase && i.demolished.is_none();
-        // Nothing to say when all there is is being built now.
-        let plain = settings
-            .phase_filter
-            .graphics(crate::PhaseStatus::New)
-            .is_some()
-            && phased.all(|(_, i)| usual(i));
-        let era = phase.filter(|_| !plain).map(|phase| {
-            let moment = crate::Moment {
-                phase,
-                demolition: true,
-            };
-            Era::new(self, Some(moment))
-        });
+        let era = self.era_in(self.phase_of(view), settings.phase_filter);
         let only = match self.view(view)?.only {
             Some(assembly) => Some(self.assembly(assembly)?.members()),
             None => None,

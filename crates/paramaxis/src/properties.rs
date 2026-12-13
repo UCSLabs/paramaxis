@@ -10,8 +10,10 @@ use iced::widget::{
 use iced::{Element, Fill, FillPortion};
 use paramaxis_core::{
     BuiltIn, Category, Column, DataType, Document, ElementId, Parameter, ParameterGroup,
-    ParameterId, ParameterScope, PhaseFilter, Setting, Value, ViewKind,
+    ParameterId, ParameterScope, PhaseFilter, Setting, Side, Value, ViewKind,
 };
+
+use crate::dock::Panel;
 
 const TEXT_SIZE: f32 = 12.0;
 
@@ -29,6 +31,10 @@ pub enum Message {
     /// Opens the dialog for what a type is made of.
     Layers(ElementId),
     EditBoundary(ElementId),
+    UprightTemplate(Option<Side>, Option<ElementId>),
+    UprightPhase(Option<Side>, ElementId),
+    UprightPhaseFilter(Option<Side>, PhaseFilter),
+    SaveUprightTemplate(Panel),
     /// Opens the editor of a family.
     EditFamily(ElementId),
     /// Makes walls rise to the roof above them, or stops them.
@@ -84,14 +90,20 @@ pub fn view<'a>(
     selected: &BTreeSet<ElementId>,
     common: &[Parameter],
     drafts: &'a Drafts,
-    plan: Option<ElementId>,
+    here: Option<Panel>,
     typed: &ViewDraft,
     folded: &BTreeSet<ParameterGroup>,
 ) -> Element<'a, Message> {
     let Some(first) = selected.first() else {
-        return match plan.and_then(|p| Some((p, doc.view_kind(p).ok()?))) {
-            Some((view, kind)) => view_palette(doc, view, kind, typed),
-            None => container(text("Select something to see its properties.").size(TEXT_SIZE))
+        let plan = |p| Some((p, doc.view_kind(p).ok()?));
+        return match here {
+            Some(Panel::Plan(p)) if let Some((view, kind)) = plan(p) => {
+                view_palette(doc, view, kind, typed)
+            }
+            Some(panel) if let Some(side) = crate::viewing::side_of(panel) => {
+                upright_palette(doc, panel, side)
+            }
+            _ => container(text("Select something to see its properties.").size(TEXT_SIZE))
                 .padding(8)
                 .into(),
         };
@@ -248,6 +260,69 @@ impl fmt::Display for Scale {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "1 : {}", self.0)
     }
+}
+
+/// The same for an elevation, section or 3D view.
+fn upright_palette<'a>(
+    doc: &'a Document,
+    panel: Panel,
+    side: Option<Side>,
+) -> Element<'a, Message> {
+    let field = |label: &'a str, input: Element<'a, Message>| {
+        row![
+            text(label).size(TEXT_SIZE).width(FillPortion(5)),
+            container(input).width(FillPortion(6)),
+        ]
+        .spacing(6)
+        .align_y(iced::Center)
+    };
+    let upright = doc.upright(side);
+    let templates = crate::templates::choices(doc, true);
+    let current = templates.iter().find(|c| c.0 == upright.template).cloned();
+    let templates = pick_list(templates, current, move |c| {
+        Message::UprightTemplate(side, c.0)
+    })
+    .text_size(TEXT_SIZE)
+    .padding([2, 6])
+    .width(Fill);
+    let shown = doc.phase_on(&upright);
+    let choices = phases(doc, false);
+    let current = choices.iter().find(|c| c.id == shown).cloned();
+    let phase = pick_list(choices, current, move |c| {
+        Message::UprightPhase(side, c.id.expect("a phase always has an id"))
+    })
+    .text_size(TEXT_SIZE)
+    .padding([2, 6])
+    .width(Fill);
+    let filter = upright.filter_of_phases();
+    let filter: Element<'a, Message> = if doc.governs(upright.template, Setting::PhaseFilter) {
+        let name = text(filter.name()).size(TEXT_SIZE);
+        name.style(text::secondary).into()
+    } else {
+        let filters = PhaseFilter::ALL.map(FilterChoice);
+        pick_list(filters, Some(FilterChoice(filter)), move |f| {
+            Message::UprightPhaseFilter(side, f.0)
+        })
+        .text_size(TEXT_SIZE)
+        .padding([2, 6])
+        .width(Fill)
+        .into()
+    };
+    column![
+        text(panel.title(doc))
+            .size(TEXT_SIZE)
+            .style(text::secondary),
+        field("Template", templates.into()),
+        field("Phase", phase.into()),
+        field("Phase filter", filter),
+        row![
+            small_button("Visibility…", Message::Visibility),
+            small_button("Save as template", Message::SaveUprightTemplate(panel)),
+        ],
+    ]
+    .spacing(4)
+    .padding(8)
+    .into()
 }
 
 /// The palette for a plan, while nothing is selected.

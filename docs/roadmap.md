@@ -114,6 +114,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 103. Linework: edges of the building drawn in a line style, or left out, in one view (9.14)
 104. Regions on elevations and sections sketched again, and several lines of a sketch selected at once (9.7, 10)
 105. Modify button at the left end of every ribbon tab (8)
+106. Phases and phase filters of elevations, sections and 3D views (2.6, 15.48)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -206,8 +207,7 @@ Cloud features are excluded, as in the spec (21).
   not tied to them. There are no guide grids or
   matchlines. Print opens a PDF to print from rather than a print dialog. Text in
   PDFs is Helvetica, with no letters beyond western European ones.
-- Elevations, sections and 3D views can hide whole categories, on sheets too, but
-  phase filters are for plans only. Detail level cannot be changed for one category,
+- Detail level cannot be changed for one category,
   nor the patterns and transparency of faces, and there are no underlays.
 - The five usual line patterns cannot be changed. A dot is a very short dash. Object
   styles are for whole categories, not the parts of them such as frames and glass, and have no
@@ -284,7 +284,7 @@ Cloud features are excluded, as in the spec (21).
   the one opened last. Undo does not tell an assistant's changes from the person's. It has been
   driven by tests and by hand with the real app on macOS, not yet by an assistant.
 - Phases have the usual seven filters and fixed colours for what they single out,
-  with no way to make others. 3D views, elevations, sections, schedules and IFC show
+  with no way to make others. Schedules and IFC have
   the finished building only, and separation lines, grids and annotation have no phase.
 - Every view shows the same design option: the one being edited, or the primary. A view
   cannot be set to show another, and an element can be in only one option.

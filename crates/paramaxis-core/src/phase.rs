@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::document::wrong_kind;
 use crate::model::{Instance, Record, Shape};
 use crate::transaction::{Transaction, check_name};
-use crate::{BuildingModel, Color, Document, ElementId, Error, Graphics, Result};
+use crate::{BuildingModel, Color, Document, ElementId, Error, Graphics, Result, Upright};
 
 /// A stage of the work. Everything belongs to the one it is built in.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -326,8 +326,45 @@ impl Document {
     /// The moment that a view shows, or `None` if it shows the building as it
     /// is when everything is done.
     pub fn moment_of(&self, view: ElementId) -> Option<Moment> {
-        let phase = self.phase_of(view)?;
         let filter = self.view_settings(view).ok()?.phase_filter;
+        self.moment_in(self.phase_of(view)?, filter)
+    }
+
+    /// The phase that an elevation, section or 3D view shows.
+    pub fn phase_on(&self, upright: &Upright) -> Option<ElementId> {
+        upright.phase.or_else(|| self.phases().last().copied())
+    }
+
+    /// The same as [`Self::moment_of`], for an elevation, section or 3D view.
+    pub fn moment_on(&self, upright: &Upright) -> Option<Moment> {
+        self.moment_in(self.phase_on(upright)?, upright.filter_of_phases())
+    }
+
+    /// When things stand as they do in such a view, if it draws any of them
+    /// other than as usual for that.
+    pub(crate) fn upright_era(&self, upright: &Upright) -> Option<Era> {
+        // All that is there by then looks the same.
+        if upright.filter_of_phases() == PhaseFilter::ShowComplete {
+            return None;
+        }
+        self.era_in(self.phase_on(upright), upright.filter_of_phases())
+    }
+
+    /// When things stand as they do in a phase, or `None` if all there is is
+    /// being built then, and so is drawn as usual.
+    pub(crate) fn era_in(&self, phase: Option<ElementId>, filter: PhaseFilter) -> Option<Era> {
+        let mut phased = self.instances().filter(|(_, i)| i.created.is_some());
+        let usual = |i: &Instance| i.created == phase && i.demolished.is_none();
+        let plain = filter.graphics(PhaseStatus::New).is_some() && phased.all(|(_, i)| usual(i));
+        let phase = phase.filter(|_| !plain)?;
+        let moment = Moment {
+            phase,
+            demolition: true,
+        };
+        Some(Era::new(self, Some(moment)))
+    }
+
+    fn moment_in(&self, phase: ElementId, filter: PhaseFilter) -> Option<Moment> {
         let mut taken = self.instances();
         let demolition =
             filter.shows_demolition() && taken.any(|(_, i)| i.demolished == Some(phase));
@@ -410,6 +447,13 @@ impl Transaction<'_> {
             if self.view(view)?.phase == Some(phase) {
                 self.set_view_phase(view, Some(into))?;
             }
+        }
+        let uprights = self.others().filter_map(|(_, r)| match r {
+            Record::Upright(u) if u.phase == Some(phase) => Some(u.on),
+            _ => None,
+        });
+        for on in uprights.collect::<Vec<_>>() {
+            self.update_upright(on, |u| u.phase = Some(into))?;
         }
         phases.retain(|p| *p != phase);
         self.write(phase, None);

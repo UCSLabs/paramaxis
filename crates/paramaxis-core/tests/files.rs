@@ -236,6 +236,8 @@ fn everything() -> (Project, ElementId) {
                     off: true,
                 }),
                 locked: true,
+                phase: t.phases().first().copied(),
+                phase_filter: Some(PhaseFilter::ShowPrevious),
                 ..t.upright(None)
             })?;
             let like = t.upright(None);
@@ -1271,12 +1273,24 @@ fn files_saved_by_format_70_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_71_still_open() {
+    let doc = Document::from_file(include_str!("data/format-71.paramaxis")).unwrap();
+    assert_eq!(
+        doc.upright(None).filter_of_phases(),
+        PhaseFilter::ShowComplete
+    );
+    let north = doc.upright(Some(Side::Facing(Facing::North)));
+    assert_eq!(north.filter_of_phases(), PhaseFilter::ShowComplete);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_71_still_open() {
-    assert_eq!(FORMAT_VERSION, 71);
-    let text = include_str!("data/format-71.paramaxis");
+fn files_saved_by_format_72_still_open() {
+    assert_eq!(FORMAT_VERSION, 72);
+    let text = include_str!("data/format-72.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

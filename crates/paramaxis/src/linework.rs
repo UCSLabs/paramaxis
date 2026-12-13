@@ -208,7 +208,11 @@ impl App {
         };
         let model = match view {
             EdgeView::Plan(id) => model_in(&self.doc, &self.model, &self.moments, id),
-            EdgeView::Upright(_) => &self.model,
+            EdgeView::Upright(side) => {
+                let moment = self.doc.moment_on(&self.doc.upright(side));
+                let model = moment.and_then(|m| self.moments.get(&m));
+                model.unwrap_or(&self.model)
+            }
         };
         let done = self.doc.transact("Linework", |t| {
             t.set_view_edges(view, model, id, &edges, line)
@@ -228,7 +232,9 @@ impl App {
         let Some(Tool::Linework(tool)) = &self.tool else {
             return None;
         };
-        let edges = self.doc.view_edges(EdgeView::Upright(side), &self.model);
+        let edges = self
+            .doc
+            .view_edges(EdgeView::Upright(side), self.model_on(side));
         let view = &self.view;
         let see_through = view.style == paramaxis_core::VisualStyle::Wireframe;
         let ray = view.camera.ray(at, aspect);

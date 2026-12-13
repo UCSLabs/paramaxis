@@ -380,12 +380,12 @@ fn said<'a>(
     let styles = VisualStyle::ALL.map(|s| Named(s, s.name().into()));
     let current = Named(settings.style, settings.style.name().into());
     let styles = pick_list(styles, Some(current), |s| Message::Style(s.0));
-    let phases = (!template.upright).then(|| {
+    let phases = {
         let all = PhaseFilter::ALL.map(|f| Named(f, f.name().to_string()));
         let current = Named(settings.phase_filter, settings.phase_filter.name().into());
         let phases = pick_list(all, Some(current), |f| Message::Phases(f.0));
         field("Phase filter", Setting::PhaseFilter, picker(phases))
-    });
+    };
     let cut = (!template.upright).then(|| {
         let height = settings.cut_height;
         let height = height.map(|h| crate::properties::number(h, " mm"));

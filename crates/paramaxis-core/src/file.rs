@@ -14,8 +14,8 @@ use crate::transaction::{
     check_line, check_name, check_points, check_size, check_straight, is_stored,
 };
 use crate::{
-    Boundary, Category, DataType, Document, ElementId, Error, FamilyKind, ParameterId, Result,
-    Schedule, TopConstraint,
+    Boundary, Category, DataType, Document, ElementId, Error, FamilyKind, ParameterId, PhaseFilter,
+    Result, Schedule, TopConstraint, ViewSettings,
 };
 
 /// Raised whenever the layout of the file changes.
@@ -47,8 +47,9 @@ use crate::{
 /// 67 how the whole project draws each
 /// category, 68 styles of lines, 69 widths of pens and line
 /// patterns of a project's own, 70 pens for 3D views, holes in
-/// regions and lines for each edge, and 71 edges that one view draws in its own way. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 71;
+/// regions and lines for each edge, 71 edges that one view draws in its own way,
+/// and 72 phases of elevations, sections and 3D views. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 72;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -154,6 +155,16 @@ impl Document {
             if header.version < 9 {
                 for level in t.levels() {
                     t.add_plans(level);
+                }
+            }
+            // It meant nothing in these before, and they showed what was complete.
+            if header.version < 72 {
+                for id in t.templates_for(true) {
+                    let settings = ViewSettings {
+                        phase_filter: PhaseFilter::ShowComplete,
+                        ..t.template(id)?.settings.clone()
+                    };
+                    t.set_view_settings(id, settings)?;
                 }
             }
             if header.version < 16 {

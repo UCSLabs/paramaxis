@@ -452,3 +452,65 @@ fn assemblies_have_views_of_their_own() {
     assert!(p.doc.sheet(sheet).unwrap().viewports.is_empty());
     assert_eq!(BuildingModel::new(&p.doc).walls().len(), 4);
 }
+
+#[test]
+fn elevations_and_3d_views_have_phases_too() {
+    let mut p = project();
+    let [existing, new] = p.doc.phases()[..] else {
+        panic!()
+    };
+    let (gone, built) = (p.wall_to_l2(), p.wall_to_l2());
+    p.doc
+        .transact("Demolish", |t| t.set_phases(gone, existing, Some(new)))
+        .unwrap();
+    // Usually it is the finished building.
+    let upright = p.doc.upright(None);
+    assert_eq!(p.doc.moment_on(&upright), None);
+    assert!(!p.doc.paints(&upright));
+
+    let set = |p: &mut Project, phase, filter| {
+        p.doc
+            .transact("View", |t| {
+                t.set_upright(Upright {
+                    phase,
+                    phase_filter: Some(filter),
+                    ..t.upright(None)
+                })
+            })
+            .unwrap();
+        let upright = p.doc.upright(None);
+        let model = BuildingModel::at(&p.doc, p.doc.moment_on(&upright));
+        let painted = p.doc.painted(&upright, &model);
+        (model, painted)
+    };
+    let (model, painted) = set(&mut p, None, PhaseFilter::ShowAll);
+    assert_eq!(model.walls().len(), 2);
+    assert!(painted.gone.is_empty());
+    assert!(painted.paints.contains_key(&gone) && !painted.paints.contains_key(&built));
+    let (_, painted) = set(&mut p, None, PhaseFilter::ShowPreviousAndDemolition);
+    assert_eq!(painted.gone, [built].into());
+    let (model, painted) = set(&mut p, Some(existing), PhaseFilter::ShowComplete);
+    assert!(model.walls().keys().eq([&gone]) && painted.paints.is_empty());
+
+    // A template says which stages to show, but not of which phase.
+    p.doc
+        .transact("Template", |t| {
+            let template =
+                t.create_upright_template("Finished", Some(Side::Facing(Facing::South)))?;
+            t.set_upright(Upright {
+                phase_filter: Some(PhaseFilter::ShowNew),
+                ..t.upright(None)
+            })?;
+            t.set_upright_template(None, Some(template))
+        })
+        .unwrap();
+    let upright = p.doc.upright(None);
+    assert_eq!(upright.filter_of_phases(), PhaseFilter::ShowComplete);
+    assert_eq!(upright.phase, Some(existing));
+
+    // It goes with the phase when that is merged into another.
+    p.doc
+        .transact("Merge", |t| t.combine_phases(existing, new))
+        .unwrap();
+    assert_eq!(p.doc.upright(None).phase, Some(new));
+}

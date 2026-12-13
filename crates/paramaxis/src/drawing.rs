@@ -481,6 +481,10 @@ pub fn of(
         _ => None,
     };
     let upright = side.map(|s| doc.upright(s)).unwrap_or_default();
+    let own = doc
+        .moment_on(&upright)
+        .map(|m| crate::viewing::at_moment(doc, m, model, scene));
+    let (model, scene) = own.as_ref().map_or((model, scene), |(m, s)| (m, s));
     let without = crate::viewing::as_shown(doc, model, scene, &upright, Default::default());
     let (model, scene) = without.as_ref().map_or((model, scene), |(m, s)| (m, s));
     let cut = upright.cut_to().map(|within| Arc::new(scene.cut(&within)));

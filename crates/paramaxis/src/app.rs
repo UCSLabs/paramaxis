@@ -601,6 +601,8 @@ pub struct App {
     /// The building at other moments than when it is finished, for the open
     /// plans that show one.
     pub moments: BTreeMap<Moment, BuildingModel>,
+    /// Those of the moments that elevations, sections and 3D views show.
+    pub moment_scenes: BTreeMap<Moment, Arc<Scene>>,
     view_draft: ViewDraft,
     bench: Option<Bench>,
 }
@@ -737,6 +739,7 @@ impl App {
             review: Review::new(),
             editing_group: None,
             moments: BTreeMap::new(),
+            moment_scenes: BTreeMap::new(),
             view_draft: ViewDraft::default(),
             bench: bench.then(Bench::new),
             files: Files::new(&doc),
@@ -1352,6 +1355,7 @@ impl App {
     /// Keeps a drawing for each plan and elevation that has a tab, and no others.
     /// Schedules are only worked out while they can be seen.
     pub fn sync_views(&mut self) {
+        self.keep_moments();
         let dock = &self.dock;
         self.temporary.retain(|(panel, _)| match panel {
             Panel::Saved(id) => self.doc.is_named_view(*id),
@@ -3834,6 +3838,29 @@ impl App {
             M::ViewTemplate(view, template) => {
                 self.change("View Template", |t| t.set_view_template(view, template));
             }
+            M::UprightTemplate(side, template) => {
+                self.change("View Template", |t| t.set_upright_template(side, template));
+            }
+            M::UprightPhase(side, phase) => {
+                // As for plans.
+                let phase = Some(phase).filter(|p| self.doc.phases().last() != Some(p));
+                self.change("View Phase", |t| {
+                    t.set_upright(paramaxis_core::Upright {
+                        phase,
+                        ..t.upright(side)
+                    })
+                });
+            }
+            M::UprightPhaseFilter(side, filter) => {
+                let usual = paramaxis_core::PhaseFilter::ShowComplete;
+                self.change("Phase Filter", |t| {
+                    t.set_upright(paramaxis_core::Upright {
+                        phase_filter: Some(filter).filter(|f| *f != usual),
+                        ..t.upright(side)
+                    })
+                });
+            }
+            M::SaveUprightTemplate(panel) => self.save_template(panel),
             M::Visibility => self.run(Command::Visibility),
             M::Fold(group) => {
                 if !self.folded.remove(&group) {
@@ -4054,11 +4081,21 @@ impl App {
         let only_sheets = changes.iter().all(|id| self.doc.sheet(*id).is_ok());
         let touched = self.model.update(&self.doc, Some(&changes));
         let plans = self.plans.keys();
-        let wanted: BTreeSet<_> = plans.filter_map(|v| self.doc.moment_of(*v)).collect();
+        let mut wanted: BTreeSet<_> = plans.filter_map(|v| self.doc.moment_of(*v)).collect();
+        let upright = self.upright_moments();
+        self.moment_scenes.retain(|m, _| upright.contains(m));
+        wanted.extend(upright);
         self.moments.retain(|moment, _| wanted.contains(moment));
         for moment in wanted {
             match self.moments.get_mut(&moment) {
-                Some(model) => drop(model.update(&self.doc, Some(&changes))),
+                Some(model) => {
+                    let touched = model.update(&self.doc, Some(&changes));
+                    if let Some(scene) = self.moment_scenes.get_mut(&moment)
+                        && !touched.is_empty()
+                    {
+                        *scene = Arc::new(scene.updated(model, &touched));
+                    }
+                }
                 None => {
                     let model = BuildingModel::at(&self.doc, Some(moment));
                     self.moments.insert(moment, model);
@@ -4554,6 +4591,7 @@ impl App {
 
     /// Works out again what every view that leaves something out shows.
     pub fn refresh_partial(&mut self) {
+        self.keep_moments();
         self.refresh_3d();
         self.partial.clear();
         for source in self.dock.open_elevations() {
@@ -4571,6 +4609,7 @@ impl App {
         // Far from the origin, positions lose precision, so start from a nearer one.
         if self.view.scene.centre().length() > 1000.0 {
             self.scene = Arc::new(Scene::new(&self.model));
+            self.moment_scenes.clear();
             self.refresh_partial();
         }
         self.fit_again();
@@ -6163,7 +6202,7 @@ impl App {
                         selected,
                         &self.common,
                         &self.drafts,
-                        self.active_plan(),
+                        self.active_view(),
                         &self.view_draft,
                         &self.folded,
                     ),
@@ -11108,6 +11147,61 @@ mod tests {
         send(&mut ui, M::DeleteStyle(style));
         assert_eq!(ui.0.doc.line_styles().len(), 8);
         assert_eq!(ui.0.doc.lines_with(style), 0);
+    }
+
+    #[test]
+    fn elevations_and_3d_views_show_phases() {
+        use paramaxis_core::PhaseFilter;
+        let mut ui = Ui::with(sample::floors(1).unwrap());
+        let [existing, new] = ui.0.doc.phases()[..] else {
+            panic!("two phases")
+        };
+        let source = Source::Facing(Facing::South);
+        let _ =
+            ui.0.update(Message::Browser(browser::Message::Open(Panel::Elevation(
+                source,
+            ))));
+        let all = ui.0.model.walls().len();
+        let wall = *ui.0.model.walls().keys().next().unwrap();
+        ui.0.change("Demolish", |t| t.set_phases(wall, existing, Some(new)));
+        let finished = ui.0.view.scene.len();
+        let chunks = |ui: &Ui| ui.0.view.scene.len();
+        assert_eq!(ui.0.model.walls().len(), all - 1);
+        assert!(ui.0.moment_scenes.is_empty());
+
+        // The 3D view alone shows what is taken down.
+        let set = |ui: &mut Ui, m| drop(ui.0.update(Message::Properties(m)));
+        use properties::Message as P;
+        set(&mut ui, P::UprightPhaseFilter(None, PhaseFilter::ShowAll));
+        assert!(chunks(&ui) > finished, "{}", ui.0.status());
+        assert_eq!(ui.0.model_on(None).walls().len(), all);
+        assert!(!ui.0.partial.contains_key(&source));
+        let upright = ui.0.doc.upright(None);
+        let painted = ui.0.doc.painted(&upright, ui.0.model_on(None)).paints;
+        assert!(painted[&wall].color.is_some());
+
+        // An elevation of before the work has that wall and nothing else.
+        let side = source.side();
+        set(&mut ui, P::UprightPhase(side, existing));
+        assert_eq!(ui.0.partial[&source].0.walls().len(), 1);
+        assert_eq!(ui.0.moments.len(), 2);
+        // Changes reach every moment that is shown.
+        ui.0.change("Delete", |t| t.delete(wall));
+        assert!(ui.0.partial[&source].0.walls().is_empty());
+        assert_eq!(ui.0.model_on(None).walls().len(), all - 1);
+        let _ = ui.0.update(Message::History(history::Message::Undo(1)));
+        assert_eq!(ui.0.partial[&source].0.walls().len(), 1);
+
+        // Properties offers both for the view last worked in.
+        ui.0.last_view = Some(Panel::Elevation(source));
+        ui.act(|s| drop(s.find("Phase filter").unwrap()));
+        set(&mut ui, P::UprightPhase(side, new));
+        set(
+            &mut ui,
+            P::UprightPhaseFilter(None, PhaseFilter::ShowComplete),
+        );
+        assert!(ui.0.moment_scenes.is_empty());
+        assert_eq!(chunks(&ui), finished);
     }
 
     #[test]

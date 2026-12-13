@@ -8,8 +8,8 @@ use std::sync::Arc;
 use iced::widget::{column, container, pick_list, space, stack, text};
 use iced::{Element, Fill, Theme};
 use paramaxis_core::{
-    BuildingModel, Category, CategoryKind, DetailLevel, Document, EdgeView, ElementId, Side,
-    Upright, ViewSettings, VisualStyle,
+    BuildingModel, Category, CategoryKind, DetailLevel, Document, EdgeView, ElementId, Moment,
+    Side, Upright, ViewSettings, VisualStyle,
 };
 use paramaxis_view::Scene;
 
@@ -89,6 +89,27 @@ pub fn as_shown(
     Some((model, Arc::new(scene)))
 }
 
+/// The building at another moment than when it is finished, and its scene.
+pub fn at_moment(
+    doc: &Document,
+    moment: Moment,
+    finished: &BuildingModel,
+    scene: &Scene,
+) -> (BuildingModel, Arc<Scene>) {
+    let model = BuildingModel::at(doc, Some(moment));
+    let scene = scene_of(&model, finished, scene);
+    (model, scene)
+}
+
+/// With the same origin, so that cameras look at the same things in either.
+fn scene_of(model: &BuildingModel, finished: &BuildingModel, scene: &Scene) -> Arc<Scene> {
+    let ids = [model, finished].into_iter().flat_map(|m| {
+        let ids = m.walls().keys().chain(m.slabs().keys());
+        ids.chain(m.components().keys()).copied()
+    });
+    Arc::new(scene.updated(model, &ids.collect()))
+}
+
 impl App {
     /// `None` for a plan, or anything else that is not an upright view.
     pub fn side_of(&self, panel: Panel) -> Option<Option<Side>> {
@@ -114,13 +135,58 @@ impl App {
     /// The model as an upright view shows it, unless it shows all of it.
     pub fn without(&self, panel: Panel) -> Option<(BuildingModel, Arc<Scene>)> {
         let upright = self.doc.upright(self.side_of(panel)?);
-        as_shown(
-            &self.doc,
-            &self.model,
-            &self.scene,
-            &upright,
-            self.away(panel),
-        )
+        let Some(moment) = self.doc.moment_on(&upright) else {
+            let (model, scene) = (&self.model, &self.scene);
+            return as_shown(&self.doc, model, scene, &upright, self.away(panel));
+        };
+        let (model, scene) = match (self.moments.get(&moment), self.moment_scenes.get(&moment)) {
+            (Some(model), Some(scene)) => (model.clone(), scene.clone()),
+            _ => at_moment(&self.doc, moment, &self.model, &self.scene),
+        };
+        let shown = as_shown(&self.doc, &model, &scene, &upright, self.away(panel));
+        Some(shown.unwrap_or((model, scene)))
+    }
+
+    /// The model that an upright view shows, before it leaves anything out.
+    pub fn model_on(&self, side: Option<Side>) -> &BuildingModel {
+        let moment = self.doc.moment_on(&self.doc.upright(side));
+        let model = moment.and_then(|m| self.moments.get(&m));
+        model.unwrap_or(&self.model)
+    }
+
+    /// The moments that the open elevations, sections and 3D views show.
+    pub fn upright_moments(&self) -> BTreeSet<Moment> {
+        let elevations = self
+            .dock
+            .open_elevations()
+            .into_iter()
+            .map(Panel::Elevation);
+        let waiting = self.waiting.keys().copied();
+        let views = waiting
+            .chain([self.saved_view])
+            .map(crate::views_3d::panel_of);
+        let seen = self.dock.visible().into_iter();
+        let sides = elevations.chain(views).chain(seen).filter_map(side_of);
+        let uprights = sides.map(|side| self.doc.upright(side));
+        uprights.filter_map(|u| self.doc.moment_on(&u)).collect()
+    }
+
+    /// Works out the building at those moments, where that is not known yet.
+    pub fn keep_moments(&mut self) {
+        for moment in self.upright_moments() {
+            if self.moment_scenes.contains_key(&moment) {
+                continue;
+            }
+            let scene = match self.moments.get(&moment) {
+                Some(model) => scene_of(model, &self.model, &self.scene),
+                None => {
+                    let (model, scene) = at_moment(&self.doc, moment, &self.model, &self.scene);
+                    self.moments.insert(moment, model);
+                    scene
+                }
+            };
+            self.moment_scenes.insert(moment, scene);
+        }
     }
 
     fn selected_categories(&self) -> BTreeSet<Category> {

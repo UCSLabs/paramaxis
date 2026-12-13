@@ -9,8 +9,8 @@ use crate::geometry::MIN_SIZE;
 use crate::model::{Record, Shape};
 use crate::transaction::{Transaction, check_name};
 use crate::{
-    BuildingModel, Category, DetailLevel, Document, ElementId, Error, FilterUse, Graphics, Result,
-    Side, ViewSettings, ViewTemplate, VisualStyle, Walk,
+    BuildingModel, Category, DetailLevel, Document, ElementId, Error, FilterUse, Graphics,
+    PhaseFilter, Result, Side, ViewSettings, ViewTemplate, VisualStyle, Walk,
 };
 
 /// What one view leaves out, and how it shows the rest.
@@ -58,6 +58,12 @@ pub struct Upright {
     /// The way that it goes through the building, if it is a walkthrough.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub walk: Option<Walk>,
+    /// The stage of the work that it shows, if not the last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<ElementId>,
+    /// `None` for what is usual: the building as it is at the end of the phase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase_filter: Option<PhaseFilter>,
     /// Edges that it draws in its own way. No template says anything of those.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linework: Vec<crate::ViewEdge>,
@@ -188,6 +194,7 @@ impl Upright {
             style: Some(like.style),
             detail: like.detail,
             shadows: like.shadows,
+            phase_filter: Some(like.phase_filter).filter(|f| *f != PhaseFilter::ShowComplete),
             ..self
         }
     }
@@ -207,6 +214,7 @@ impl Upright {
             style: self.visual_style(),
             detail: self.detail.filter(|d| *d != DetailLevel::Fine),
             shadows: self.shadows,
+            phase_filter: self.filter_of_phases(),
             ..Default::default()
         }
     }
@@ -216,6 +224,11 @@ impl Upright {
             None | Some(Side::Model(_)) => VisualStyle::Shaded,
             Some(_) => VisualStyle::HiddenLine,
         })
+    }
+
+    /// What it shows of each stage of the work.
+    pub fn filter_of_phases(&self) -> PhaseFilter {
+        self.phase_filter.unwrap_or(PhaseFilter::ShowComplete)
     }
 
     pub fn detail_level(&self) -> DetailLevel {
@@ -355,6 +368,9 @@ impl Document {
     }
 
     pub(crate) fn check_upright(&self, upright: &Upright) -> Result<()> {
+        upright
+            .phase
+            .map_or(Ok(()), |p| self.phase(p).map(|_| ()))?;
         self.check_view_edges(&upright.linework)?;
         if let Some(saved) = &upright.saved {
             let [x, y, z] = saved.target;
@@ -417,7 +433,10 @@ impl Document {
     /// Whether an elevation, section or 3D view may draw anything other than as
     /// usual, or leave it out by a filter.
     pub fn paints(&self, upright: &Upright) -> bool {
-        upright.paints() || !self.restyled().is_empty() || self.has_styled_lines()
+        upright.paints()
+            || self.upright_era(upright).is_some()
+            || !self.restyled().is_empty()
+            || self.has_styled_lines()
     }
 
     /// What an elevation, section or 3D view draws other than as usual.
