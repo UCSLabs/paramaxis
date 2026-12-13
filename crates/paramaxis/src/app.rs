@@ -660,6 +660,7 @@ impl App {
                 camera: Camera::fit(scene.centre(), scene.radius()),
                 whole: scene.clone(),
                 section_box: None,
+                square: 0.0,
                 scene,
                 selected: Arc::default(),
             },
@@ -5664,11 +5665,23 @@ impl App {
     }
 
     fn dock_area(&self) -> Element<'_, Message> {
+        // Marked only where there is more than one to mix it up with.
+        let views = self.dock.visible().into_iter();
+        let several = views.filter(|p| viewing::is_view(*p)).count() > 1;
+        let working = self.active_view().filter(|_| several);
         let grid = pane_grid(&self.dock.panes, |pane, tabs, _| {
             let labels = tabs.panels.iter().map(|&panel| {
                 let active = panel == tabs.active();
                 let title = panel.title(&self.doc);
-                let label = container(text(title).size(12)).padding([4, 8]);
+                let is_working = working == Some(panel);
+                let title = text(title).size(12);
+                let title = match is_working {
+                    true => title.style(text::primary),
+                    false => title,
+                };
+                let dot = is_working.then(|| text("●").size(8).style(text::primary));
+                let label = row![].push(dot).push(title).spacing(5).align_y(Center);
+                let label = container(label).padding([4, 8]);
                 let close = button(text("×").size(13))
                     .padding([2, 6])
                     .style(button::text)
@@ -8881,6 +8894,43 @@ mod tests {
         assert!((of.high[2] - of.low[2] - 100.0).abs() < 1e-6);
         ui.0.travel(history::Message::Undo(1));
         assert_eq!(kept(&ui), around);
+
+        // Its corner is taken round, with the middle staying where it is.
+        let corner = |ui: &Ui, turn: f64| {
+            let of = around.resized(around.size(), around.low[2], turn);
+            let [x, y, z] = of.place(of.high);
+            let p = ui.0.view.scene.locate(paramaxis_core::Point2::new(x, y), z);
+            ui.0.view.camera.see(p, aspect).unwrap()
+        };
+        let middle = |b: &paramaxis_core::SectionBox| {
+            b.place(std::array::from_fn(|i| (b.low[i] + b.high[i]) / 2.0))
+        };
+        for (to, snapped) in [(20.3_f64, 20.0_f64), (46.0, 45.0), (89.0, 90.0)] {
+            let turn = |at| viewport::Message::Stretch {
+                side: 6,
+                at,
+                aspect,
+            };
+            let at = corner(&ui, around.turn + to.to_radians());
+            let _ = ui.0.update(Message::View(turn(at)));
+            let _ = ui.0.update(Message::View(viewport::Message::Stretched));
+            let now = kept(&ui);
+            let by = (now.turn - around.turn).to_degrees();
+            assert!((by - snapped).abs() < 1e-6, "{by} for {to}");
+            assert!(
+                middle(&now)
+                    .iter()
+                    .zip(middle(&around))
+                    .all(|(a, b)| (a - b).abs() < 1e-3)
+            );
+            assert!(
+                now.size()
+                    .iter()
+                    .zip(around.size())
+                    .all(|(a, b)| (a - b).abs() < 1e-3)
+            );
+            ui.0.travel(history::Message::Undo(1));
+        }
 
         // The pointer takes hold of a handle, and of nothing beside it.
         {

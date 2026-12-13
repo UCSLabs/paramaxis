@@ -96,6 +96,9 @@ impl App {
             None => self.scene.clone(),
         };
         view.show(scene, upright.cut_to());
+        if view.section_box.is_some() {
+            view.square = self.squarely();
+        }
         if view.scene.place(Vec3::ZERO) != origin {
             // Places are measured from somewhere else now.
             let [x, y, z] = target;

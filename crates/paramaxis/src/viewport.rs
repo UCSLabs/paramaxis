@@ -33,7 +33,8 @@ pub enum Message {
         aspect: f32,
         window: Point,
     },
-    /// Drags a side of the section box to where the pointer is.
+    /// Drags a handle of the section box to where the pointer is: that of a
+    /// side, or the one that turns it.
     Stretch {
         side: usize,
         at: Vec2,
@@ -51,6 +52,8 @@ pub struct View {
     /// The same before it was cut down to the section box.
     pub whole: Arc<Scene>,
     pub section_box: Option<SectionBox>,
+    /// How far round the walls lie, for the box to be turned to.
+    pub square: f64,
     pub camera: Camera,
     pub selected: Arc<BTreeSet<ElementId>>,
     pub style: VisualStyle,
@@ -97,15 +100,10 @@ impl View {
             }
             Message::Stretch { side, at, aspect } => {
                 let ray = self.camera.ray(at, aspect);
-                if let Some(mut within) = self.section_box
-                    && let Some(to) = section_box::dragged(&self.scene, &within, side, ray)
-                {
-                    let end = match side % 2 {
-                        0 => &mut within.low,
-                        _ => &mut within.high,
-                    };
-                    end[side / 2] = to;
-                    self.show(self.whole.clone(), Some(within));
+                let changed = self.section_box.as_ref();
+                let changed = changed.and_then(|of| section_box::changed(self, of, side, ray));
+                if changed.is_some() {
+                    self.show(self.whole.clone(), changed);
                 }
             }
             // Those are for the app.
@@ -132,7 +130,7 @@ impl View {
 #[derive(Debug, Default)]
 pub struct State {
     drag: Option<Drag>,
-    /// The side of the section box that is held.
+    /// The handle of the section box that is held.
     side: Option<usize>,
     modifiers: keyboard::Modifiers,
 }

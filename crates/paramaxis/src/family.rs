@@ -175,6 +175,7 @@ impl FamilyEditor {
                 scene: Arc::default(),
                 whole: Arc::default(),
                 section_box: None,
+                square: 0.0,
                 camera: Camera::fit(Default::default(), 1.0),
                 selected: Arc::default(),
             },

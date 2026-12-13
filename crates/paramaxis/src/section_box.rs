@@ -1,11 +1,11 @@
 //! The box that a 3D view can be cut down to: putting it there, and the
-//! handles on its sides.
+//! handles on its sides, and the one that turns it.
 
 use std::f64::consts::FRAC_PI_2;
 
 use glam::{DVec3, Vec2, Vec3};
 use iced::widget::canvas::{self, Path, Stroke};
-use iced::{Point, Rectangle, Renderer, Theme, Vector, mouse};
+use iced::{Point, Radians, Rectangle, Renderer, Theme, Vector, mouse};
 use paramaxis_core::{Category, Point2, SectionBox};
 use paramaxis_view::{Camera, Ray, Scene};
 
@@ -28,6 +28,11 @@ const ROOM: f64 = 300.0;
 /// How close the pointer has to be to a handle, and how large that is.
 const REACH: f32 = 11.0;
 const HANDLE: f32 = 5.0;
+
+/// The handle that turns it, after one for each of its sides.
+const TURN: usize = 6;
+/// Closer than this to straight, it is taken to be meant.
+const NEARLY: f64 = 0.04;
 
 impl App {
     pub fn set_section_box(&mut self, what: Boxed) {
@@ -85,7 +90,7 @@ impl App {
 
     /// How far round a box is that lies along the walls: those selected, or
     /// else the longest there is.
-    fn squarely(&self) -> f64 {
+    pub fn squarely(&self) -> f64 {
         let walls = || self.model.walls().iter();
         let line = |shape: &paramaxis_core::WallShape| shape.geometry.location_line;
         let chosen = walls().filter(|(id, _)| self.view.selected.contains(*id));
@@ -125,9 +130,61 @@ fn middle(of: &SectionBox, side: usize) -> [f64; 3] {
     at
 }
 
+/// Where a handle is: in the middle of its side, or for turning at a corner
+/// of the top.
+fn handle(of: &SectionBox, which: usize) -> [f64; 3] {
+    match which {
+        TURN => of.high,
+        side => middle(of, side),
+    }
+}
+
+/// The box after one of its handles has been dragged to where a ray goes, if
+/// that can be told. Turned nearly along the walls or the plan, it is exactly
+/// so, and otherwise by whole degrees.
+pub fn changed(view: &View, of: &SectionBox, which: usize, ray: Ray) -> Option<SectionBox> {
+    if which == TURN {
+        let turn = turned(&view.scene, of, ray)?;
+        let eighth = FRAC_PI_2 / 2.0;
+        let straight = [0.0, view.square].map(|from| {
+            let steps = ((turn - from) / eighth).round();
+            from + steps * eighth
+        });
+        let near = straight.into_iter().find(|s| (s - turn).abs() < NEARLY);
+        let turn = near.unwrap_or_else(|| turn.to_degrees().round().to_radians());
+        return Some(of.resized(of.size(), of.low[2], turn));
+    }
+    let to = dragged(&view.scene, of, which, ray)?;
+    let mut made = *of;
+    let end = match which % 2 {
+        0 => &mut made.low,
+        _ => &mut made.high,
+    };
+    end[which / 2] = to;
+    Some(made)
+}
+
+/// How far round it is with its corner towards where a ray meets its top.
+fn turned(scene: &Scene, of: &SectionBox, ray: Ray) -> Option<f64> {
+    let middle = std::array::from_fn(|i| (of.low[i] + of.high[i]) / 2.0);
+    let [x, y, _] = of.place(middle);
+    let middle = scene.locate(Point2::new(x, y), of.high[2]);
+    // Seen edge on, it would spin.
+    if ray.direction.z.abs() < 0.02 {
+        return None;
+    }
+    let along = (middle.z - ray.origin.z) / ray.direction.z;
+    let way = ray.origin + ray.direction * along - middle;
+    if along <= 0.0 || way.truncate().length() < 0.05 {
+        return None;
+    }
+    let [width, depth, _] = of.size();
+    Some(f64::from(way.y).atan2(f64::from(way.x)) - depth.atan2(width))
+}
+
 /// How far along its axis a side has been dragged to, if that can be told
 /// from where the pointer is.
-pub fn dragged(scene: &Scene, of: &SectionBox, side: usize, ray: Ray) -> Option<f64> {
+fn dragged(scene: &Scene, of: &SectionBox, side: usize, ray: Ray) -> Option<f64> {
     let axis = DVec3::from_array(of.axes()[side / 2]).as_vec3();
     let start = middle(of, side);
     let from = locate(scene, of, start) - ray.origin;
@@ -153,15 +210,15 @@ fn seen(camera: &Camera, p: Vec3, size: iced::Size) -> Option<Point> {
     Some(Point::new(at.x * size.width, (1.0 - at.y) * size.height))
 }
 
-/// The side whose handle is at a place in a view.
+/// Which handle is at a place in a view: that of a side, or for turning.
 pub fn handle_at(view: &View, at: Point, size: iced::Size) -> Option<usize> {
     let of = view.section_box.as_ref()?;
     let away = |side: usize| {
-        let p = locate(&view.scene, of, middle(of, side));
+        let p = locate(&view.scene, of, handle(of, side));
         let away = seen(&view.camera, p, size)?.distance(at);
         (away <= REACH).then_some((away, side))
     };
-    let found = (0..6).filter_map(away);
+    let found = (0..=TURN).filter_map(away);
     let nearest = found.min_by(|a, b| a.0.total_cmp(&b.0));
     nearest.map(|(_, side)| side)
 }
@@ -233,6 +290,33 @@ impl<Message> canvas::Program<Message> for Overlay<'_> {
                 let rim = theme.palette().background;
                 frame.stroke(&arrow, Stroke::default().with_color(rim).with_width(1.0));
             }
+        }
+        if let Some(p) = at(handle(of, TURN)) {
+            let size = if near == Some(TURN) { 1.35 } else { 1.0 } * HANDLE;
+            let rim = theme.palette().background;
+            frame.fill(&Path::circle(p, size * 1.9), rim);
+            // Most of the way round, with an arrow at the end.
+            let radius = size * 1.3;
+            let round = Path::new(|b| {
+                b.arc(canvas::path::Arc {
+                    center: p,
+                    radius,
+                    start_angle: Radians(0.6),
+                    end_angle: Radians(5.4),
+                });
+            });
+            let line = Stroke::default().with_color(color).with_width(2.0);
+            frame.stroke(&round, line);
+            let (sin, cos) = 5.4_f32.sin_cos();
+            let end = p + Vector::new(cos, sin) * radius;
+            let (out, on) = (Vector::new(cos, sin), Vector::new(-sin, cos));
+            let arrow = Path::new(|b| {
+                b.move_to(end + on * (size * 0.9));
+                b.line_to(end + out * (size * 0.8) - on * (size * 0.2));
+                b.line_to(end - out * (size * 0.8) - on * (size * 0.2));
+                b.close();
+            });
+            frame.fill(&arrow, color);
         }
         vec![frame.into_geometry()]
     }
