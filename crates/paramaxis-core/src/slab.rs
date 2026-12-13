@@ -2,7 +2,7 @@
 
 use crate::geometry::{MAX_BULGE, MIN_SIZE};
 use crate::roof::{RoofFace, SLOPES, roof_faces};
-use crate::{Category, Coat, ElementId, Error, Line2, Point2, Result, RoofProfile};
+use crate::{Category, Coat, ElementId, Error, Layers, Line2, Point2, Result, RoofProfile};
 
 /// A closed outline. The last point joins back to the first.
 pub type Loop = Vec<Point2>;
@@ -117,6 +117,7 @@ pub struct SlabShape {
     pub thickness: f64,
     /// How its top and its bottom look, where a material says.
     pub coats: [Option<Coat>; 2],
+    pub layers: Layers,
 }
 
 /// One connected part of a slab.
@@ -127,6 +128,22 @@ pub struct Region<'a> {
 }
 
 impl SlabShape {
+    /// Only what is between two shares of the way down through it.
+    pub(crate) fn sliced(&self, [from, to]: [f64; 2]) -> Self {
+        let mut part = self.clone();
+        part.bottom += self.thickness * (1.0 - to);
+        part.top -= self.thickness * from;
+        part.thickness *= to - from;
+        part.layers = Layers::default();
+        part
+    }
+
+    /// Its layers by themselves, from the top, with how each looks. None if
+    /// there is only one and no material for it.
+    pub fn each_layer(&self) -> Vec<(Self, Option<Coat>)> {
+        crate::material::each_layer(&self.layers, |part| self.sliced(part))
+    }
+
     /// The separate parts of the slab. A loop inside another is a hole, and
     /// one inside a hole is solid again.
     pub fn regions(&self) -> Vec<Region<'_>> {

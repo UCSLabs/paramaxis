@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use glam::{DVec3, Vec3};
 use paramaxis_core::{
-    BuildingModel, Category, Coat, Color, ComponentShape, Design, DetailLevel, ElementId, Line2,
-    PlacedCloud, Point2, Prism, SectionBox, Sight, SlabShape, Texture, WallOpening, WallShape,
+    BuildingModel, Category, Coat, Color, ComponentShape, Design, DetailLevel, ElementId, Layers,
+    Line2, PartShape, PlacedCloud, Point2, Prism, SectionBox, Sight, SlabShape, Texture,
+    WallOpening, WallShape,
 };
 
 use crate::Ray;
@@ -115,6 +116,8 @@ pub(crate) struct Element {
     pub id: ElementId,
     /// The element's share of `triangles`.
     pub triangles: Range<usize>,
+    /// What it is as built, if it has layers to show where it is cut.
+    pub layered: Option<Arc<PartShape>>,
     /// Its share of `lines`, if it is nothing else.
     pub lines: Range<usize>,
     pub low: Vec3,
@@ -447,6 +450,7 @@ impl Chunk {
         self.elements.push(Element {
             id,
             triangles: first..self.triangles.len(),
+            layered: None,
             lines: 0..0,
             low: points().fold(Vec3::INFINITY, Vec3::min),
             high: points().fold(Vec3::NEG_INFINITY, Vec3::max),
@@ -459,6 +463,7 @@ impl Chunk {
         if !shape.is_in_parts() {
             self.add_wall(shape);
             self.finish(id, first, vertex);
+            self.keep_layers(&shape.layers, || PartShape::Wall(Box::new(shape.clone())));
         }
         // A plain opening is only the hole in the wall.
         for opening in shape
@@ -472,7 +477,16 @@ impl Chunk {
         }
     }
 
-    fn add_wall(&mut self, shape: &WallShape) {
+    /// Has the last element keep its shape, if it has layers to speak of.
+    fn keep_layers(&mut self, layers: &Layers, shape: impl Fn() -> PartShape) {
+        if let Some(element) = self.elements.last_mut()
+            && !matches!(layers[..], [] | [(_, None)])
+        {
+            element.layered = Some(Arc::new(shape()));
+        }
+    }
+
+    pub(crate) fn add_wall(&mut self, shape: &WallShape) {
         let pieces = shape.pieces();
         let [outside, inside] = shape
             .coats
@@ -566,7 +580,7 @@ impl Chunk {
         }
     }
 
-    fn add_slab(&mut self, shape: &SlabShape) {
+    pub(crate) fn add_slab(&mut self, shape: &SlabShape) {
         let (first, vertex) = (self.triangles.len(), self.vertices.len());
         let material = match shape.category {
             Category::Floors => Material::Floor,
@@ -577,6 +591,7 @@ impl Chunk {
         if !shape.faces.is_empty() {
             self.add_roof(shape, [top, bottom]);
             self.finish(shape.id, first, vertex);
+            self.keep_layers(&shape.layers, || PartShape::Slab(shape.clone()));
             return;
         }
         for region in shape.regions() {
@@ -627,6 +642,7 @@ impl Chunk {
             }
         }
         self.finish(shape.id, first, vertex);
+        self.keep_layers(&shape.layers, || PartShape::Slab(shape.clone()));
     }
 
     fn add_component(&mut self, shape: &ComponentShape) {
@@ -639,6 +655,7 @@ impl Chunk {
             self.elements.push(Element {
                 id: shape.id,
                 triangles: here..here,
+                layered: None,
                 lines: 0..0,
                 low: corners().fold(Vec3::INFINITY, Vec3::min),
                 high: corners().fold(Vec3::NEG_INFINITY, Vec3::max),

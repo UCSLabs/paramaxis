@@ -1071,7 +1071,7 @@ impl Document {
         let category = self.category(id)?;
         let type_id = self.type_of(id)?;
         let thickness = self.structure(type_id)?.width();
-        let coats = self.coats(type_id);
+        let (coats, layers) = (self.coats(type_id), self.made_of(type_id));
         let at = self.elevation(id)?;
         if let Some(profile) = &slab.profile {
             let loops = crate::slab::flatten(&slab.loops, &slab.bulges);
@@ -1091,6 +1091,7 @@ impl Document {
                 faces,
                 thickness,
                 coats,
+                layers,
             });
         }
         if !slab.slopes.is_empty() {
@@ -1109,6 +1110,7 @@ impl Document {
                 faces,
                 thickness,
                 coats,
+                layers,
             });
         }
         let (bottom, top) = if category == Category::Floors {
@@ -1125,6 +1127,7 @@ impl Document {
             faces: vec![],
             thickness,
             coats,
+            layers,
         })
     }
 

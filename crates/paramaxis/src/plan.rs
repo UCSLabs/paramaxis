@@ -234,6 +234,15 @@ pub struct Plan {
     drawing: canvas::Cache,
 }
 
+/// How something looks that is cut through, dimmed for a dark canvas, as pale
+/// lines go over it.
+pub fn cut_color(coat: paramaxis_core::Coat, dark: bool) -> Color {
+    let dim = if dark { 0.55 } else { 1.0 };
+    let c = coat.color;
+    let [r, g, b] = [c.r, c.g, c.b].map(|v| f32::from(v) / 255.0 * dim);
+    Color::from_rgb(r, g, b)
+}
+
 impl Plan {
     /// `None` if the view has gone.
     pub fn new(doc: &Document, model: &BuildingModel, view: ElementId) -> Option<Self> {

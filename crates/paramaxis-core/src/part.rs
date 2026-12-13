@@ -244,6 +244,12 @@ impl Document {
             let material = self.material(layers[i].material?).ok()?;
             Some(material.coat)
         });
+        let within = (part.first..=part.last).map(|i| {
+            let material = layers[i].material.and_then(|m| self.material(m).ok());
+            let share = (upto(i + 1) - from) / (to - from);
+            (share, material.map(|m| m.coat))
+        });
+        let within: crate::Layers = within.collect();
         if let Some(wall) = wall {
             if wall.is_in_parts() {
                 return None;
@@ -254,6 +260,7 @@ impl Document {
             }
             let mut piece = wall.sliced([from, to], span);
             piece.coats = coats;
+            piece.layers = within;
             return Some(PartShape::Wall(Box::new(piece)));
         }
         let mut slab = slab?.clone();
@@ -271,9 +278,8 @@ impl Document {
         }
         slab.id = id;
         slab.coats = coats;
-        slab.bottom += slab.thickness * (1.0 - to);
-        slab.top -= slab.thickness * from;
-        slab.thickness *= to - from;
+        slab = slab.sliced([from, to]);
+        slab.layers = within;
         Some(PartShape::Slab(slab))
     }
 

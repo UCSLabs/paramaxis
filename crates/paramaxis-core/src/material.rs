@@ -74,6 +74,24 @@ impl Texture {
     }
 }
 
+/// What something is made of, from the exterior or the top: how far through
+/// it each layer ends, as a share, and how that looks if a material says.
+pub type Layers = std::sync::Arc<[(f64, Option<Coat>)]>;
+
+/// Each layer by itself as built, if that says more than the whole does.
+pub(crate) fn each_layer<T>(
+    layers: &Layers,
+    slice: impl Fn([f64; 2]) -> T,
+) -> Vec<(T, Option<Coat>)> {
+    if let [] | [(_, None)] = layers[..] {
+        return vec![];
+    }
+    let from = std::iter::once(0.0).chain(layers.iter().map(|(to, _)| *to));
+    let each = from.zip(layers.iter());
+    each.map(|(from, (to, coat))| (slice([from, *to]), *coat))
+        .collect()
+}
+
 /// How one face of something looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Coat {
@@ -274,15 +292,26 @@ impl Document {
     /// How the two sides of a type with layers look: the exterior or top, and
     /// the interior or bottom. `None` where nothing says.
     pub(crate) fn coats(&self, type_id: ElementId) -> [Option<Coat>; 2] {
+        let layers = self.made_of(type_id);
+        let coat = |layer: Option<&(f64, Option<Coat>)>| layer.and_then(|(_, coat)| *coat);
+        [coat(layers.first()), coat(layers.last())]
+    }
+
+    /// The layers of a type that have a thickness.
+    pub(crate) fn made_of(&self, type_id: ElementId) -> Layers {
         let Ok(structure) = self.structure(type_id) else {
-            return [None; 2];
+            return Layers::default();
         };
+        let width = structure.width();
         let all = [structure.exterior(), structure.core(), structure.interior()];
         let layers = all.into_iter().flatten().filter(|l| l.thickness > 0.0);
-        let mut layers = layers.map(|l| Some(self.material(l.material?).ok()?.coat));
-        let first = layers.next().flatten();
-        // Where there is only one layer, it is seen from both sides.
-        [first, layers.next_back().unwrap_or(first)]
+        let mut depth = 0.0;
+        let layers = layers.map(|l| {
+            depth += l.thickness;
+            let coat = l.material.and_then(|m| Some(self.material(m).ok()?.coat));
+            (depth / width, coat)
+        });
+        layers.collect()
     }
 }
 

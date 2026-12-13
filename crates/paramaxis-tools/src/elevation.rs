@@ -1,7 +1,9 @@
 //! Elevations and sections: what lies on their planes, and levels in them.
 
 use glam::DVec2;
-use paramaxis_core::{BuildingModel, ElementId, Facing, Line2, Point2, Prism, Sight};
+use paramaxis_core::{
+    BuildingModel, Coat, ElementId, Facing, Line2, Point2, Prism, Sight, SlabShape, WallShape,
+};
 
 use crate::geometry::{direction, point, vec};
 
@@ -120,41 +122,10 @@ pub fn cut_faces(model: &BuildingModel, plane: &Plane, sight: Sight) -> Vec<CutF
     let mut faces = vec![];
     let solid = model.walls().iter().filter(|(_, w)| !w.is_in_parts());
     for (id, wall) in solid {
-        for piece in wall.pieces() {
-            for across in plane.crossings(&[&piece.outline()]) {
-                let tops = [across.0, across.1].map(|x| {
-                    let along = wall
-                        .geometry
-                        .location_line
-                        .distance_along(plane.point(x, 0.0));
-                    wall.top_at(along)
-                });
-                let highest = piece.top[0].max(piece.top[1]);
-                faces.extend(piece.solid.iter().map(|(low, high)| {
-                    let reaches = *high >= highest - 1e-6;
-                    let high = if reaches { tops } else { [*high; 2] };
-                    CutFace::new(*id, across, [*low; 2], high)
-                }));
-            }
-        }
+        wall_faces(*id, wall, plane, &mut faces);
     }
     for (id, slab) in model.slabs() {
-        if !slab.faces.is_empty() {
-            for face in &slab.faces {
-                let outline: Vec<_> = face.corners.iter().map(|(p, _)| *p).collect();
-                for across in plane.crossings(&[&outline]) {
-                    let low = [across.0, across.1]
-                        .map(|x| slab.bottom + face.height_at(plane.point(x, 0.0)));
-                    let high = low.map(|z| z + slab.thickness);
-                    faces.push(CutFace::new(*id, across, low, high));
-                }
-            }
-            continue;
-        }
-        let loops: Vec<_> = slab.loops.iter().map(|l| &l[..]).collect();
-        for across in plane.crossings(&loops) {
-            faces.push(CutFace::new(*id, across, [slab.bottom; 2], [slab.top; 2]));
-        }
+        slab_faces(*id, slab, plane, &mut faces);
     }
     for (id, component) in model.components() {
         for prism in component.parts_at(sight) {
@@ -171,6 +142,123 @@ pub fn cut_faces(model: &BuildingModel, plane: &Plane, sight: Sight) -> Vec<CutF
         }
     }
     faces
+}
+
+fn wall_faces(id: ElementId, wall: &WallShape, plane: &Plane, faces: &mut Vec<CutFace>) {
+    for piece in wall.pieces() {
+        for across in plane.crossings(&[&piece.outline()]) {
+            let tops = [across.0, across.1].map(|x| {
+                let along = wall
+                    .geometry
+                    .location_line
+                    .distance_along(plane.point(x, 0.0));
+                wall.top_at(along)
+            });
+            let highest = piece.top[0].max(piece.top[1]);
+            faces.extend(piece.solid.iter().map(|(low, high)| {
+                let reaches = *high >= highest - 1e-6;
+                let high = if reaches { tops } else { [*high; 2] };
+                CutFace::new(id, across, [*low; 2], high)
+            }));
+        }
+    }
+}
+
+fn slab_faces(id: ElementId, slab: &SlabShape, plane: &Plane, faces: &mut Vec<CutFace>) {
+    for face in &slab.faces {
+        let outline: Vec<_> = face.corners.iter().map(|(p, _)| *p).collect();
+        for across in plane.crossings(&[&outline]) {
+            let low =
+                [across.0, across.1].map(|x| slab.bottom + face.height_at(plane.point(x, 0.0)));
+            let high = low.map(|z| z + slab.thickness);
+            faces.push(CutFace::new(id, across, low, high));
+        }
+    }
+    if slab.faces.is_empty() {
+        let loops: Vec<_> = slab.loops.iter().map(|l| &l[..]).collect();
+        for across in plane.crossings(&loops) {
+            faces.push(CutFace::new(id, across, [slab.bottom; 2], [slab.top; 2]));
+        }
+    }
+}
+
+/// The layers of the walls, floors, ceilings and roofs that a section cuts.
+#[derive(Debug, Clone, Default)]
+pub struct CutLayers {
+    /// Each with how it looks, if a material says.
+    pub faces: Vec<(CutFace, Option<Coat>)>,
+    /// Where one meets the next, as distances across the view and elevations.
+    pub joints: Vec<(ElementId, [(f64, f64); 2])>,
+}
+
+/// What the things that a section passes through are made of.
+pub fn cut_layers(model: &BuildingModel, plane: &Plane) -> CutLayers {
+    let mut found = CutLayers::default();
+    let mut add = |layers: Vec<(Vec<CutFace>, Option<Coat>)>| {
+        for pair in layers.windows(2) {
+            for (a, b) in pair[0]
+                .0
+                .iter()
+                .flat_map(|a| pair[1].0.iter().map(move |b| (a, b)))
+            {
+                found.joints.extend(joint(a, b).map(|line| (a.id, line)));
+            }
+        }
+        for (faces, coat) in layers {
+            found.faces.extend(faces.into_iter().map(|f| (f, coat)));
+        }
+    };
+    let solid = model.walls().iter().filter(|(_, w)| !w.is_in_parts());
+    for (id, wall) in solid {
+        if plane.crossings(&[&wall.outline()]).is_empty() {
+            continue;
+        }
+        let layers = wall.each_layer().into_iter().map(|(layer, coat)| {
+            let mut faces = vec![];
+            wall_faces(*id, &layer, plane, &mut faces);
+            (faces, coat)
+        });
+        add(layers.collect());
+    }
+    for (id, slab) in model.slabs() {
+        let loops: Vec<_> = slab.loops.iter().map(|l| &l[..]).collect();
+        if plane.crossings(&loops).is_empty() {
+            continue;
+        }
+        let layers = slab.each_layer().into_iter().map(|(layer, coat)| {
+            let mut faces = vec![];
+            slab_faces(*id, &layer, plane, &mut faces);
+            (faces, coat)
+        });
+        add(layers.collect());
+    }
+    found
+}
+
+/// The side that two faces share, if they do.
+fn joint(a: &CutFace, b: &CutFace) -> Option<[(f64, f64); 2]> {
+    const SAME: f64 = 0.01;
+    let sides = |f: &CutFace| {
+        let next = f.outline.iter().cycle().skip(1);
+        let sides = f.outline.iter().copied().zip(next.copied());
+        sides.collect::<Vec<_>>()
+    };
+    let near = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).abs() < SAME && (p.1 - q.1).abs() < SAME;
+    let theirs = sides(b);
+    sides(a).into_iter().find_map(|(p, q)| {
+        theirs.iter().find_map(|(r, s)| {
+            if near(p, *s) && near(q, *r) && !near(p, q) {
+                return Some([p, q]);
+            }
+            let is_upright = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).abs() < SAME;
+            if !is_upright(p, q) || !is_upright(*r, *s) || !is_upright(p, *r) {
+                return None;
+            }
+            let low = p.1.min(q.1).max(r.1.min(s.1));
+            let high = p.1.max(q.1).min(r.1.max(s.1));
+            (high - low > SAME).then_some([(p.0, low), (p.0, high)])
+        })
+    })
 }
 
 /// Where a section cuts something that leans or tapers, a slice at a time.
@@ -379,5 +467,68 @@ mod tests {
         let wall = faces.iter().find(|f| f.id == walls[1]).unwrap();
         assert!((wall.outline[2].1 - 8500.0).abs() < 1.0, "{wall:?}");
         assert!(wall.contains(6000.0, 8000.0) && !wall.contains(6000.0, 8600.0));
+    }
+
+    #[test]
+    fn layers_meet_at_lines_inside_what_is_cut() {
+        use paramaxis_core::{Layer, LayerFunction::*, WallStructure};
+        let mut doc = building();
+        let plane = Plane::section(Line2::new(
+            Point2::new(-1000.0, 2000.0),
+            Point2::new(7000.0, 2000.0),
+        ));
+        let none = cut_layers(&BuildingModel::new(&doc), &plane);
+        assert!(none.faces.is_empty() && none.joints.is_empty());
+        doc.transact("Layers", |t| {
+            let brick = t.add_usual_materials()?[0];
+            let (wall, floor) = (t.default_wall_type(), t.types_in(Category::Floors)[0]);
+            let outer = Layer {
+                material: Some(brick),
+                ..Layer::new(Finish, 50.0)
+            };
+            let core = |width| vec![Layer::new(Structure, width)];
+            t.set_structure(
+                wall,
+                WallStructure::new(vec![outer.clone()], core(150.0), vec![])?,
+            )?;
+            t.set_structure(floor, WallStructure::new(vec![outer], core(150.0), vec![])?)
+        })
+        .unwrap();
+        let model = BuildingModel::new(&doc);
+        let found = cut_layers(&model, &plane);
+        // Two walls, and a floor on both sides of its hole.
+        assert_eq!((found.faces.len(), found.joints.len()), (8, 4));
+        assert_eq!(found.faces.iter().filter(|(_, c)| c.is_some()).count(), 4);
+        let upright = |l: &[(f64, f64); 2]| (l[0].0 - l[1].0).abs() < 1e-6;
+        let (walls, floors): (Vec<_>, Vec<_>) =
+            found.joints.iter().map(|(_, l)| *l).partition(upright);
+        // Both walls run north, so their exterior is to the west.
+        let at: Vec<_> = walls.iter().map(|l| l[0].0.round()).collect();
+        assert_eq!(at, [950.0, 5950.0]);
+        assert!(
+            walls
+                .iter()
+                .all(|[a, b]| ((a.1 - b.1).abs() - 3000.0).abs() < 1e-6)
+        );
+        assert!(
+            floors
+                .iter()
+                .flatten()
+                .all(|(_, z)| (z + 50.0).abs() < 1e-6)
+        );
+        // Together they are as large as the whole.
+        let area = |f: &CutFace| {
+            let next = f.outline.iter().cycle().skip(1);
+            let twice = f
+                .outline
+                .iter()
+                .zip(next)
+                .map(|(a, b)| a.0 * b.1 - b.0 * a.1);
+            twice.sum::<f64>().abs() / 2.0
+        };
+        let whole = cut_faces(&model, &plane, paramaxis_core::DetailLevel::Fine.into());
+        let whole: f64 = whole.iter().map(area).sum();
+        let layers: f64 = found.faces.iter().map(|(f, _)| area(f)).sum();
+        assert!((whole - layers).abs() < 1.0, "{whole} {layers}");
     }
 }

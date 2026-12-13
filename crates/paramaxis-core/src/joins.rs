@@ -14,8 +14,8 @@ use std::sync::Arc;
 use crate::WallJoin;
 use crate::wall::WallGeometry;
 use crate::{
-    Category, Coat, ComponentShape, CurtainGrid, Design, Document, ElementId, Enclosure, Line2,
-    Loop, Point2, Result, ShaftShape, SlabShape,
+    Category, Coat, ComponentShape, CurtainGrid, Design, Document, ElementId, Enclosure, Layers,
+    Line2, Loop, Point2, Result, ShaftShape, SlabShape,
 };
 
 /// How close two points must be to count as the same.
@@ -145,6 +145,7 @@ pub struct WallShape {
     pub(crate) role: Role,
     /// How its exterior and its interior look, where a material says.
     pub coats: [Option<Coat>; 2],
+    pub layers: Layers,
 }
 
 impl WallShape {
@@ -165,6 +166,7 @@ impl WallShape {
             crossings: vec![],
             role: Role::Whole,
             coats: [None; 2],
+            layers: Layers::default(),
             geometry,
         }
     }
@@ -575,7 +577,19 @@ impl WallShape {
             opening.has_parts = false;
         }
         part.role = Role::Part;
+        part.layers = Layers::default();
         part
+    }
+
+    /// Its layers by themselves, from the exterior, with how each looks. None
+    /// if there is only one and no material for it, or if it leans.
+    pub fn each_layer(&self) -> Vec<(Self, Option<Coat>)> {
+        if self.is_in_parts() {
+            return vec![];
+        }
+        // Parts of a wall may be only some of its length already.
+        let span = self.limits.unwrap_or([0.0, self.geometry.length()]);
+        crate::material::each_layer(&self.layers, |part| self.sliced(part, span))
     }
 
     /// The same for a wall that leans, a piece at a time.
@@ -694,7 +708,7 @@ impl Ray {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Candidate {
     id: ElementId,
     g: WallGeometry,
@@ -705,6 +719,7 @@ struct Candidate {
     curtain: Option<CurtainGrid>,
     joins: [WallJoin; 2],
     coats: [Option<Coat>; 2],
+    layers: Layers,
     /// The tangent of its slant.
     slant: f64,
     /// Whether it is taken down, or only put up, in the phase being shown.
@@ -1026,6 +1041,7 @@ fn shape<'a>(wall: &Candidate, near: impl Fn(Point2) -> Vec<&'a Candidate>) -> W
     shape.curtain = wall.curtain;
     shape.slant = wall.slant;
     shape.coats = wall.coats;
+    shape.layers = wall.layers.clone();
     shape.leans = [0, 1].map(|i| wall.lean(i, &near));
     let line = wall.g.location_line;
     for (i, at) in [line.start, line.end].into_iter().enumerate() {
@@ -1059,6 +1075,7 @@ fn shape<'a>(wall: &Candidate, near: impl Fn(Point2) -> Vec<&'a Candidate>) -> W
             curtain: wall.curtain,
             slant: wall.slant,
             coats: wall.coats,
+            layers: wall.layers.clone(),
             leans: [wall.leaning(); 2],
             ..WallShape::unjoined(wall.g)
         };
@@ -1501,7 +1518,7 @@ impl BuildingModel {
                     (w.g, w.slant, w.joins),
                     w.attached,
                     w.bounding,
-                    (w.curtain, w.coats),
+                    (w.curtain, w.coats, w.layers.clone()),
                     w.leaving,
                     w.arriving,
                 )
@@ -1895,6 +1912,7 @@ impl Document {
             joins: wall.joins,
             curtain: self.curtain_grid(type_id),
             coats: self.coats(type_id),
+            layers: self.made_of(type_id),
             slant: wall.slant.tan(),
             leaving: false,
             arriving: false,
@@ -1915,6 +1933,7 @@ impl Document {
             attached: self.attached_to(wall)?,
             bounding: self.wall(wall)?.room_bounding,
             coats: self.coats(self.type_of(wall)?),
+            layers: self.made_of(self.type_of(wall)?),
             joins: self.wall(wall)?.joins,
             curtain: self.curtain_grid(self.type_of(wall)?),
             slant: self.wall(wall)?.slant.tan(),

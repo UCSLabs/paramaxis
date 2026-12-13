@@ -9,7 +9,7 @@ use paramaxis_core::{
     BuildingModel, Category, Document, ElementId, Facing, Line2, Placed, Point2, ScheduleRow,
     Sheet, Side, Sight, Upright, Viewport, VisualStyle,
 };
-use paramaxis_tools::{Plane, cut_faces, depths, extent};
+use paramaxis_tools::{Plane, cut_faces, cut_layers, depths, extent};
 use paramaxis_view::{Camera, FlatView, Scene, Shot, Viewpoint};
 
 use crate::plan::{CUT_FILL, FAINT, INK, Plan};
@@ -555,6 +555,22 @@ fn elevation(
         }
         for outline in shown {
             drawing.fill(vec![outline], CUT_FILL);
+        }
+        if upright.detail_level() >= paramaxis_core::DetailLevel::Medium {
+            let layers = cut_layers(model, &plane);
+            let within = |(x, z): (f64, f64)| paper(x.clamp(left, right), z);
+            for (face, coat) in &layers.faces {
+                if let Some(coat) = coat.filter(|_| style.is_colored()) {
+                    let outline = face.outline.iter().map(|q| within(*q)).collect();
+                    drawing.fill(vec![outline], crate::plan::cut_color(coat, false));
+                }
+            }
+            for (_, [a, b]) in layers.joints {
+                let is_out = |x: f64| x < left || x > right;
+                if !(is_out(a.0) && is_out(b.0)) {
+                    drawing.line(vec![within(a), within(b)], THIN, INK);
+                }
+            }
         }
     }
 

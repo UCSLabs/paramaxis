@@ -94,6 +94,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 83. Section boxes (9.14, 13.1)
 84. Shadows on floor plans, in the window, on sheets and in PDFs (9.11, 13.1)
 85. Typed sizes and turning for section boxes (9.14)
+86. Layers of walls, floors, ceilings and roofs where sections and section boxes cut them (9.14, 13.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -108,7 +109,7 @@ Cloud features are excluded, as in the spec (21).
   bar go in the order they were added. Only the large buttons that place things have a
   list of types under them. Tabs of palettes and views are cut off when there are too many for
   their pane. Changing which
-  scales a detail level is for changes every plan that follows its scale, not only new ones. Layers of walls, and pipes as single lines, follow it in plans only.
+  scales a detail level is for changes every plan that follows its scale, not only new ones. Pipes as single lines follow it in plans only.
   In elevations at an angle to a family, its parts
   go by the nearer side. Clashes, linked projects and IFC files go by the fine level. Styles and shadows of
   elevations, sections and 3D go on sheets and into PDFs as pictures of up to 200 dots to the inch, with
@@ -131,7 +132,7 @@ Cloud features are excluded, as in the spec (21).
   map of the whole model, so they are coarser on large sites. Sun positions are good to about
   a degree, with no refraction, and summer time has to be typed as part of the hours from UTC.
   3D views take turns in one tab, so two cannot be seen side by side, and they have no edges to crop
-  them to and no walkthrough. What a section box cuts is one grey, with no layers.
+  them to and no walkthrough.
 - Which of two crossing walls runs through cannot be chosen. They still overlap if either curves,
   leans or is a curtain wall, if a door or window of the one that stops is there, if a third wall
   passes through the same place, or if they are under different roofs. Where walls of different heights
@@ -150,8 +151,8 @@ Cloud features are excluded, as in the spec (21).
   than their type where they are steep.
 - Roofs have no slope arrows, soffits, fascias or gutters. Their eaves are cut upright, and an attached wall meets the roof at
   the height of the wall's middle rather than following it across its thickness.
-- Layers show in plans at 1:50 and larger, but not in sections, 3D or sheets at smaller scales,
-  and without hatching. Those of a wall that ends on the side of another stop at its face rather
+- Layers show in plans at 1:50 and larger, and where sections and section boxes cut, unless the view is
+  coarse. They have no hatching, and walls that lean do not show theirs. Those of a wall that ends on the side of another stop at its face rather
   than joining its layers, and layers do not wrap at openings. There are no sweeps, reveals or
   layers of varying thickness.
 - Elevations always show the whole building from one of four sides, and only

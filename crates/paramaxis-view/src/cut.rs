@@ -2,9 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use glam::{DVec2, DVec3, Vec3};
-use paramaxis_core::{Coat, Color, ElementId, SectionBox, Texture};
+use paramaxis_core::{Coat, Color, DetailLevel, ElementId, PartShape, SectionBox, Texture};
 
 use crate::Scene;
 use crate::scene::{Chunk, Element, MM_PER_M, Material, Vertex};
@@ -91,6 +92,8 @@ struct Triangle {
     normal: Vec3,
     material: u32,
     skip: u32,
+    /// Whether it fills in what was cut through.
+    is_cut: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -313,6 +316,7 @@ fn trim(side: &Side, triangles: Vec<Triangle>, lines: &mut Vec<Line>) -> Vec<Tri
                 normal: -side.normal,
                 material: Material::Coat(CUT).code(),
                 skip,
+                is_cut: true,
             };
             kept.extend([triangle([a, b, c]), triangle([a, c, d])]);
         }
@@ -337,8 +341,79 @@ fn shorten(sides: &[Side], [mut a, mut b]: [Vec3; 2]) -> Option<[Vec3; 2]> {
     Some([a, b])
 }
 
+fn shorten_all(side: &Side, lines: &mut Vec<Line>) {
+    lines.retain_mut(|line| {
+        let part = shorten(std::slice::from_ref(side), line.ends);
+        line.ends = part.unwrap_or(line.ends);
+        part.is_some()
+    });
+}
+
 impl Chunk {
-    fn cut(&self, sides: &[Side; 6]) -> Self {
+    /// What the cut faces of an element are made of, with the lines between.
+    fn cut_layers(&self, of: &PartShape, sides: &[&Side]) -> (Vec<Triangle>, Vec<Line>) {
+        let mut faces = vec![];
+        let mut lines: Vec<Line> = vec![];
+        let mut add = |fill: &dyn Fn(&mut Self), coat: Option<Coat>| {
+            let mut layer = Self {
+                origin: self.origin,
+                ..Self::default()
+            };
+            fill(&mut layer);
+            let mut triangles = layer.loose(0..layer.triangles.len());
+            let mut edges: Vec<Line> = vec![];
+            for side in sides {
+                let mut fresh = vec![];
+                triangles = trim(side, triangles, &mut fresh);
+                shorten_all(side, &mut edges);
+                edges.extend(fresh);
+            }
+            let coat = coat.map_or(CUT, |c| Coat {
+                texture: Texture::Plain,
+                ..c
+            });
+            let cut = triangles.into_iter().filter(|t| t.is_cut);
+            faces.extend(cut.map(|t| Triangle {
+                material: Material::Coat(coat).code(),
+                skip: t.skip | DetailLevel::Coarse.bit(),
+                ..t
+            }));
+            lines.extend(edges.into_iter().map(|l| Line {
+                skip: l.skip | DetailLevel::Coarse.bit(),
+                ..l
+            }));
+        };
+        match of {
+            PartShape::Wall(wall) => {
+                for (layer, coat) in wall.each_layer() {
+                    add(&|chunk| chunk.add_wall(&layer), coat);
+                }
+            }
+            PartShape::Slab(slab) => {
+                for (layer, coat) in slab.each_layer() {
+                    add(&|chunk| chunk.add_slab(&layer), coat);
+                }
+            }
+        }
+        (faces, lines)
+    }
+
+    fn loose(&self, range: std::ops::Range<usize>) -> Vec<Triangle> {
+        let (corners, _) = self.triangles[range].as_chunks::<3>();
+        let loose = corners.iter().map(|t| {
+            let vertex = &self.vertices[t[0] as usize];
+            Triangle {
+                corners: t.map(|i| Vec3::from_array(self.vertices[i as usize].position)),
+                normal: Vec3::from_array(vertex.normal),
+                material: vertex.material,
+                skip: vertex.skip,
+                is_cut: false,
+            }
+        });
+        loose.collect()
+    }
+
+    fn cut(&self, sides: &[Side; 6], layers: bool) -> Self {
         let mut cut = Self {
             clouds: self.clouds.clone(),
             origin: self.origin,
@@ -369,19 +444,7 @@ impl Chunk {
                 });
                 continue;
             }
-            let (corners, _) = self.triangles[element.triangles.clone()].as_chunks::<3>();
-            let mut triangles: Vec<_> = corners
-                .iter()
-                .map(|t| {
-                    let vertex = &self.vertices[t[0] as usize];
-                    Triangle {
-                        corners: t.map(at),
-                        normal: Vec3::from_array(vertex.normal),
-                        material: vertex.material,
-                        skip: vertex.skip,
-                    }
-                })
-                .collect();
+            let mut triangles = self.loose(element.triangles.clone());
             let mut lines: Vec<Line> = vec![];
             for (i, side) in sides.iter().enumerate() {
                 if reach[i].0 > EDGE {
@@ -389,12 +452,22 @@ impl Chunk {
                 }
                 let mut edges = vec![];
                 triangles = trim(side, triangles, &mut edges);
-                lines.retain_mut(|line| {
-                    let part = shorten(std::slice::from_ref(side), line.ends);
-                    line.ends = part.unwrap_or(line.ends);
-                    part.is_some()
-                });
+                shorten_all(side, &mut lines);
                 lines.extend(edges);
+            }
+            if layers && let Some(of) = &element.layered {
+                let crossed = sides.iter().zip(&reach);
+                let crossed = crossed.filter(|(_, (least, _))| *least <= EDGE);
+                let crossed: Vec<_> = crossed.map(|(side, _)| side).collect();
+                let (faces, between) = self.cut_layers(of, &crossed);
+                if !faces.is_empty() {
+                    // Seen instead of the plain ones, except from afar.
+                    let detailed = DetailLevel::Medium.bit() | DetailLevel::Fine.bit();
+                    let plain = triangles.iter_mut().filter(|t| t.is_cut);
+                    plain.for_each(|t| t.skip |= detailed);
+                    triangles.extend(faces);
+                    lines.extend(between);
+                }
             }
             let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
             for t in &triangles {
@@ -467,27 +540,59 @@ impl Chunk {
 }
 
 impl Scene {
-    /// What is left of it in a box. What is cut through is filled in.
+    /// What is left of it in a box. What is cut through is filled in, with the
+    /// layers of walls, floors, ceilings and roofs at all but the coarse level.
     pub fn cut(&self, within: &SectionBox) -> Self {
+        self.cut_to(within, true)
+    }
+
+    /// The same without layers, where how it looks is of no matter.
+    pub fn cut_plainly(&self, within: &SectionBox) -> Self {
+        self.cut_to(within, false)
+    }
+
+    fn cut_to(&self, within: &SectionBox, layers: bool) -> Self {
         let sides = Side::all(within, self.origin);
         let mut scene = Self {
             origin: self.origin,
             within: Some(*within),
             ..Self::default()
         };
-        for (key, chunk) in &self.chunks {
+        let trimmed = |(key, chunk): &(&u64, &Arc<Chunk>)| {
             let reach = |e: &Element| sides.each_ref().map(|s| s.reach(e.low, e.high));
             let is_whole = chunk
                 .elements
                 .iter()
                 .all(|e| reach(e).iter().all(|(least, _)| *least > EDGE));
             let chunk = match is_whole {
-                true => chunk.clone(),
-                false => Arc::new(chunk.cut(&sides)),
+                true => Arc::clone(chunk),
+                false => Arc::new(chunk.cut(&sides, layers)),
             };
-            if !chunk.elements.is_empty() {
-                scene.chunks.insert(*key, chunk);
-            }
+            (!chunk.elements.is_empty()).then_some((**key, chunk))
+        };
+        let chunks: Vec<_> = self.chunks.iter().collect();
+        // A side can be dragged, so this has to keep up with the pointer. What
+        // is cut is mostly together, so it is dealt out a little at a time.
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let cores = cores.min(chunks.len().div_ceil(4));
+        if cores < 2 {
+            scene.chunks.extend(chunks.iter().filter_map(trimmed));
+        } else {
+            let next = AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                let work = || {
+                    let turns = std::iter::from_fn(|| {
+                        let turn = next.fetch_add(1, Ordering::Relaxed);
+                        chunks.get(turn)
+                    });
+                    turns.filter_map(trimmed).collect::<Vec<_>>()
+                };
+                let parts: Vec<_> = (0..cores).map(|_| scope.spawn(work)).collect();
+                for part in parts {
+                    let part = part.join().expect("cutting does not panic");
+                    scene.chunks.extend(part);
+                }
+            });
         }
         scene.measure();
         scene
@@ -727,5 +832,79 @@ mod tests {
         };
         let nothing = whole.cut(&nowhere);
         assert!(nothing.is_empty() && nothing.extent(None, 0.0).is_none());
+    }
+
+    #[test]
+    fn layers_fill_what_is_cut_at_all_but_the_coarse_level() {
+        for (turn, away) in [(0.0, 0.0), (0.4, 2.0e7)] {
+            let (mut doc, made) = room(turn, away);
+            let brick = doc
+                .transact("Layers", |t| {
+                    let brick = t.add_usual_materials()?[0];
+                    let wall = t.default_wall_type();
+                    let outer = Layer {
+                        material: Some(brick),
+                        ..Layer::new(LayerFunction::Finish, 50.0)
+                    };
+                    let core = Layer::new(LayerFunction::Structure, 140.0);
+                    let inner = Layer::new(LayerFunction::Finish, 10.0);
+                    let made = WallStructure::new(vec![outer], vec![core], vec![inner])?;
+                    t.set_structure(wall, made)?;
+                    Ok(brick)
+                })
+                .unwrap();
+            let whole = Scene::new(&BuildingModel::new(&doc));
+            let around = whole.extent(None, turn).unwrap();
+            // Across two walls and their corner, halfway up, and through both.
+            let [x, y, _] = around.low;
+            let half = SectionBox {
+                low: [x + 3100.0, y - 500.0, -100.0],
+                high: [x + 9000.0, y + 2100.0, 1500.0],
+                ..around
+            };
+            let cut = whole.cut(&half);
+            let color = doc.material(brick).unwrap().coat.color;
+            let coat = Coat {
+                color,
+                texture: Texture::Plain,
+            };
+            // Areas of what faces up at the top of the box.
+            let area = |scene: &Scene, level: DetailLevel, material: Option<u32>| -> f64 {
+                let mut all = 0.0;
+                for chunk in scene.chunks.values() {
+                    let (corners, _) = chunk.triangles.as_chunks::<3>();
+                    for t in corners {
+                        let v = t.map(|i| chunk.vertices[i as usize]);
+                        let is_top = v[0].normal[2] > 0.9
+                            && (scene.place(Vec3::from_array(v[0].position))[2] - 1500.0).abs()
+                                < 1.0;
+                        let is_of = material.is_none_or(|m| v[0].material == m);
+                        if is_top && is_of && v[0].skip & level.bit() == 0 {
+                            let [a, b, c] = v.map(|v| Vec3::from_array(v.position));
+                            all += f64::from((b - a).cross(c - a).length()) / 2.0;
+                        }
+                    }
+                }
+                all
+            };
+            let all = (3.1 + 1.9) * 0.2;
+            for level in DetailLevel::ALL {
+                near(area(&cut, level, None), all, 0.002);
+            }
+            let brick = Some(crate::scene::Material::Coat(coat).code());
+            near(area(&cut, DetailLevel::Coarse, brick), 0.0, 1e-9);
+            // The walls run anticlockwise, with what is inside on their left.
+            let outside = (3.1 + 2.1) * 0.05 - 0.0025;
+            let inside = (2.9 + 1.9) * 0.05 + 0.0025;
+            let found = area(&cut, DetailLevel::Fine, brick);
+            let is_either = [outside, inside].iter().any(|v| (found - v).abs() < 0.002);
+            assert!(is_either, "{found} is not {outside} or {inside}");
+            near(
+                area(&whole.cut_plainly(&half), DetailLevel::Fine, None),
+                all,
+                0.002,
+            );
+            assert_eq!(made.len(), 5);
+        }
     }
 }

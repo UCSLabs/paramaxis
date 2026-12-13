@@ -13,8 +13,8 @@ use paramaxis_core::{
     Surface, VisualStyle,
 };
 use paramaxis_tools::{
-    CutFace, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, TextTool, cut_faces,
-    depths, extent, round_elevation,
+    CutFace, CutLayers, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, TextTool,
+    cut_faces, cut_layers, depths, extent, round_elevation,
 };
 use paramaxis_view::{FlatView, Projection, Scene};
 
@@ -92,6 +92,8 @@ pub struct Elevation {
     crop: Option<(f64, f64)>,
     extent: Option<[(f64, f64); 2]>,
     faces: Vec<CutFace>,
+    /// What those are made of, if it is detailed enough to show that.
+    layers: CutLayers,
     levels: Vec<Datum>,
     grids: Vec<Datum>,
     planes: Vec<Datum>,
@@ -132,6 +134,7 @@ impl Elevation {
             crop: None,
             extent: None,
             faces: vec![],
+            layers: CutLayers::default(),
             levels: vec![],
             grids: vec![],
             planes: vec![],
@@ -193,6 +196,10 @@ impl Elevation {
                 self.faces = cut_faces(model, &self.plane, self.sight());
             }
         }
+        self.layers = match self.detail >= DetailLevel::Medium && !self.faces.is_empty() {
+            true => cut_layers(model, &self.plane),
+            false => CutLayers::default(),
+        };
         let levels = doc.levels().into_iter().map(|id| Datum {
             id,
             name: doc.name(id).unwrap_or_default().into(),
@@ -565,6 +572,18 @@ impl canvas::Program<Message> for Overlay<'_> {
             let path = outlines(&faces);
             frame.stroke(&path, stroke(INK, 3.0));
             frame.fill(&path, tone(fill));
+        }
+        let layers = &self.elevation.layers;
+        if self.elevation.style.is_colored() {
+            for (face, coat) in &layers.faces {
+                if let Some(coat) = coat.filter(|_| !self.selected.contains(&face.id)) {
+                    frame.fill(&outlines(&[face]), plan::cut_color(coat, plan::is_dark()));
+                }
+            }
+        }
+        for (_, [a, b]) in &layers.joints {
+            let line = Path::line(screen(a.0, a.1), screen(b.0, b.1));
+            frame.stroke(&line, stroke(INK, 1.0));
         }
         if let Some((left, right)) = self.elevation.crop {
             let (a, b) = (screen(left, 0.0).x, screen(right, 0.0).x);

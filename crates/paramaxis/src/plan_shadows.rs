@@ -55,7 +55,7 @@ impl Cast {
             Some(whole) => whole.updated(&model, &gone),
             None => Scene::new(&model),
         };
-        let scene = scene.cut(&SectionBox {
+        let scene = scene.cut_plainly(&SectionBox {
             low: [-FAR; 3],
             high: [FAR, FAR, plan.cut_at(doc)],
             turn: 0.0,
