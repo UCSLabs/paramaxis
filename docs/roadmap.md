@@ -102,6 +102,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 91. Cameras, and walkthroughs that play, take key frames and are saved as pictures (9.11, 10.4)
 92. Several 3D views open at once, and tiling, tabbing and closing views (9.11)
 93. Section boxes turned by dragging, and a mark on the view being worked in (4.5, 9.14)
+94. View templates for elevations, sections and 3D views, and a place to look after them all (2.5, 15.12)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -123,7 +124,7 @@ Cloud features are excluded, as in the spec (21).
   fewer for very large views, and edges as lines over them. CAD files get only the lines, as does a computer
   with no graphics processor. On sheets a 3D view shows the whole model without
   perspective, whatever part of it was in sight when it was saved. A template
-  cannot set the style of an elevation, section or 3D view. The browser cannot be sorted by
+  sets everything that it can, as single settings cannot be left to each view. The browser cannot be sorted by
   parameters of the user's own, as views and sheets have none. Most dialogs
   make their changes at once, without Cancel. Help is a paragraph on each subject, with no pictures,
   and has none for single buttons. Our names for commands are mostly the spec's own.
@@ -195,7 +196,7 @@ Cloud features are excluded, as in the spec (21).
   matchlines. Print opens a PDF to print from rather than a print dialog. Text in
   PDFs is Helvetica, with no letters beyond western European ones.
 - Elevations, sections and 3D views can hide whole categories, on sheets too, but
-  single elements, colours, filters and templates are for plans only. They change colours and fading but not line weights, patterns or detail
+  colours and filters are for plans only. They change colours and fading but not line weights, patterns or detail
   level, and there are no underlays.
 - Only plans can be cropped or enlarged in callouts, and only to upright rectangles. Sections
   are as wide as their line. A crop is changed by drawing it again, and a callout's outline

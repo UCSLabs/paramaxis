@@ -50,15 +50,20 @@ pub fn is_view(panel: Panel) -> bool {
     )
 }
 
+/// `None` for a plan, or anything else that is not an upright view.
+pub fn side_of(panel: Panel) -> Option<Option<Side>> {
+    match panel {
+        Panel::View => Some(None),
+        Panel::Saved(id) => Some(Some(Side::Model(id))),
+        Panel::Elevation(source) => Some(source.side()),
+        _ => None,
+    }
+}
+
 impl App {
     /// `None` for a plan, or anything else that is not an upright view.
     pub fn side_of(&self, panel: Panel) -> Option<Option<Side>> {
-        match panel {
-            Panel::View => Some(None),
-            Panel::Saved(id) => Some(Some(Side::Model(id))),
-            Panel::Elevation(source) => Some(source.side()),
-            _ => None,
-        }
+        side_of(panel)
     }
 
     /// The view last worked in, or else a plan that is in sight.
@@ -281,7 +286,7 @@ impl App {
 
 /// Something to pick from a list, by the name it has there.
 #[derive(Debug, Clone, PartialEq)]
-struct Named<T>(T, String);
+pub struct Named<T>(pub T, pub String);
 
 impl<T> fmt::Display for Named<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -306,7 +311,14 @@ pub fn details<'a>(
 }
 
 /// The same for elevations, sections and the 3D view, which have no scale.
-pub fn upright_details<'a>(panel: Panel, current: DetailLevel) -> Element<'a, Message> {
+pub fn upright_details<'a>(
+    panel: Panel,
+    current: DetailLevel,
+    locked: bool,
+) -> Element<'a, Message> {
+    if locked {
+        return text(current.name()).size(11).style(text::secondary).into();
+    }
     let choices = DetailLevel::ALL.map(|d| Named(d, d.name().into()));
     let current = Named(current, current.name().into());
     pick_list(choices, Some(current), move |c| {

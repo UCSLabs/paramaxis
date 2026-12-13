@@ -196,6 +196,7 @@ impl App {
                 Page::Detail => "Detail levels",
                 Page::ModelText => "Model text",
                 Page::BoxSize => "Section box",
+                Page::Templates => "View templates",
             };
         }
         if let Some(tool) = &self.tool {

@@ -49,6 +49,7 @@ pub enum Page {
     ModelText,
     /// How large the section box is.
     BoxSize,
+    Templates,
     Materials,
     /// The project's own patterns.
     Patterns,
@@ -90,6 +91,7 @@ pub struct Review {
     pub sun: crate::sun::Draft,
     pub text: crate::model_text::Draft,
     pub box_size: crate::box_size::Draft,
+    pub templates: crate::templates::Draft,
     pub materials: crate::materials::Draft,
     pub patterns: crate::patterns::Draft,
     pub detail: crate::detail_levels::Draft,
@@ -106,6 +108,7 @@ pub enum Message {
     Detail(crate::detail_levels::Message),
     ModelText(crate::model_text::Message),
     BoxSize(crate::box_size::Message),
+    Templates(crate::templates::Message),
     Compare(usize, Category, bool),
     Look,
     Show(Vec<ElementId>),
@@ -956,6 +959,29 @@ fn drawing_layers<'a>(doc: &Document, id: ElementId) -> Element<'a, Message> {
     .into()
 }
 
+/// What elevations, sections and 3D views can leave out, as far as there is any.
+pub fn upright_categories(doc: &Document, hidden: &BTreeSet<Category>) -> Vec<Category> {
+    let solid = |c: &Category| {
+        let usual = c.kind() == paramaxis_core::CategoryKind::Model || *c == Category::Links;
+        let flat = matches!(
+            c,
+            Category::Rooms
+                | Category::Areas
+                | Category::RoomSeparation
+                | Category::AreaBoundaries
+                | Category::PropertyLines
+                | Category::Lines
+                | Category::Shafts
+                | Category::WallOpenings
+        );
+        usual && !flat
+    };
+    let mut used = doc.categories_used();
+    // Even if nothing is left of them, so that they can be shown again.
+    used.extend(hidden);
+    used.into_iter().filter(solid).collect()
+}
+
 /// Text in a column of a given share of the width.
 fn cell<'a>(shown: String, share: u16) -> Element<'a, Message> {
     text(shown)
@@ -1046,6 +1072,7 @@ impl Review {
             sun: crate::sun::Draft::default(),
             text: Default::default(),
             box_size: Default::default(),
+            templates: Default::default(),
             materials: Default::default(),
             patterns: Default::default(),
             detail: Default::default(),
@@ -1079,6 +1106,7 @@ impl Review {
             Page::Detail => crate::detail_levels::view(&self.detail).map(Message::Detail),
             Page::ModelText => crate::model_text::view(doc, &self.text).map(Message::ModelText),
             Page::BoxSize => crate::box_size::view(&self.box_size).map(Message::BoxSize),
+            Page::Templates => crate::templates::view(doc, &self.templates).map(Message::Templates),
         };
         // As large as what is in it needs.
         let (width, height) = match self.page? {
@@ -1090,6 +1118,7 @@ impl Review {
             Page::Detail => (560.0, 380.0),
             Page::ModelText => (600.0, 400.0),
             Page::BoxSize => (460.0, 300.0),
+            Page::Templates => (700.0, 520.0),
             Page::Worksets if doc.sharing().is_none() => (560.0, 270.0),
             Page::Shown | Page::Backups => (560.0, 560.0),
             _ => (820.0, 620.0),
@@ -1774,25 +1803,18 @@ impl Review {
             .padding([4, 8])
             .width(260);
         let hidden = doc.hidden_on(self.shown);
-        let solid = |c: &Category| {
-            let usual = c.kind() == paramaxis_core::CategoryKind::Model || *c == Category::Links;
-            let flat = matches!(
-                c,
-                Category::Rooms
-                    | Category::Areas
-                    | Category::RoomSeparation
-                    | Category::AreaBoundaries
-                    | Category::PropertyLines
-                    | Category::Lines
-                    | Category::Shafts
-                    | Category::WallOpenings
-            );
-            usual && !flat
+        let template = doc.upright(self.shown).template;
+        let follows = template.and_then(|id| doc.name(id).ok());
+        let note = match follows {
+            Some(name) => format!(
+                "It follows {name:?}, so what is changed here changes in every view that does."
+            ),
+            None => {
+                "For elevations, sections and 3D. Plans have their own, under Visibility.".into()
+            }
         };
-        let mut used = doc.categories_used();
-        // Even if nothing is left of them, so that they can be shown again.
-        used.extend(&hidden);
-        let rows = used.into_iter().filter(solid).map(move |c| {
+        let used = upright_categories(doc, &hidden);
+        let rows = used.into_iter().map(move |c| {
             checkbox(!hidden.contains(&c))
                 .label(c.name())
                 .size(14)
@@ -1808,7 +1830,7 @@ impl Review {
                 action("Same in every view here", Some(Message::SameEverywhere)),
             ]
             .align_y(Center),
-            faint("For elevations, sections and 3D. Plans have their own, under Visibility."),
+            text(note).size(TEXT_SIZE).style(text::secondary),
             rule::horizontal(1),
             scrollable(column(rows).spacing(6).width(Fill)).height(Fill),
             row![

@@ -372,6 +372,8 @@ impl Document {
                 (Fact::Name, Some(Side::Facing(facing))) => Some(facing.name().into()),
                 (Fact::Name, Some(Side::Section(id) | Side::Model(id))) => name(id),
                 (Fact::Name, None) => Some("3D View".into()),
+                (Fact::Template, side) => name(self.upright(side).template?),
+                (Fact::Detail, side) => Some(self.upright(side).detail_level().name().into()),
                 (Fact::Kind, Some(Side::Facing(_))) => Some("Elevations".into()),
                 (Fact::Kind, Some(Side::Section(_))) => Some("Sections".into()),
                 (Fact::Kind, None | Some(Side::Model(_))) => Some("3D Views".into()),

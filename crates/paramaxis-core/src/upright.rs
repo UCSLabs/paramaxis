@@ -9,8 +9,8 @@ use crate::geometry::MIN_SIZE;
 use crate::model::{Record, Shape};
 use crate::transaction::{Transaction, check_name};
 use crate::{
-    BuildingModel, Category, DetailLevel, Document, ElementId, Error, Result, Side, VisualStyle,
-    Walk,
+    BuildingModel, Category, DetailLevel, Document, ElementId, Error, Result, Side, ViewSettings,
+    ViewTemplate, VisualStyle, Walk,
 };
 
 /// What one view leaves out, and how it shows the rest.
@@ -22,6 +22,10 @@ pub struct Upright {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub hidden: BTreeSet<Category>,
+    /// What it takes what is hidden, the detail, the style and shadows from,
+    /// if not its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<ElementId>,
     /// Hidden one by one.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub elements: BTreeSet<ElementId>,
@@ -166,6 +170,28 @@ impl Orientation {
 }
 
 impl Upright {
+    /// The same view shown the way that a template says.
+    pub fn styled(self, like: &ViewSettings) -> Self {
+        Self {
+            hidden: like.hidden.clone(),
+            style: Some(like.style),
+            detail: like.detail,
+            shadows: like.shadows,
+            ..self
+        }
+    }
+
+    /// What a template can say, as this view has it.
+    fn settings(&self) -> ViewSettings {
+        ViewSettings {
+            hidden: self.hidden.clone(),
+            style: self.visual_style(),
+            detail: self.detail.filter(|d| *d != DetailLevel::Fine),
+            shadows: self.shadows,
+            ..Default::default()
+        }
+    }
+
     pub fn visual_style(&self) -> VisualStyle {
         self.style.unwrap_or(match self.on {
             None | Some(Side::Model(_)) => VisualStyle::Shaded,
@@ -225,8 +251,18 @@ impl Document {
         }
     }
 
-    /// How an elevation or section is shown, or the 3D view if `None`.
+    /// How an elevation or section is shown, or the 3D view if `None`, with
+    /// the template that it follows taken into account.
     pub fn upright(&self, view: Option<Side>) -> Upright {
+        let own = self.own_upright(view);
+        match own.template.and_then(|t| self.template(t).ok()) {
+            Some(template) => own.styled(&template.settings),
+            None => own,
+        }
+    }
+
+    /// The same as it would be without its template.
+    fn own_upright(&self, view: Option<Side>) -> Upright {
         let found = self.uprights().find(|(_, u)| u.on == view);
         found.map(|(_, u)| u.clone()).unwrap_or(Upright {
             on: view,
@@ -307,6 +343,9 @@ impl Document {
                 ));
             }
         }
+        if let Some(template) = upright.template {
+            self.check_template(template, true)?;
+        }
         for id in &upright.elements {
             self.instance(*id)?;
         }
@@ -345,14 +384,59 @@ impl Transaction<'_> {
         Ok(id)
     }
 
-    pub fn set_upright(&mut self, upright: Upright) -> Result<()> {
+    /// Changes how a view is shown. What its template says cannot be changed
+    /// this way, and what it had of its own is kept for when it has none.
+    pub fn set_upright(&mut self, mut upright: Upright) -> Result<()> {
         self.check_upright(&upright)?;
+        if let Some(id) = upright.template {
+            let template = self.template(id)?;
+            if upright.settings() != upright.clone().styled(&template.settings).settings() {
+                return Err(Error::Locked(format!(
+                    "this view, which follows the template {:?},",
+                    template.name
+                )));
+            }
+            let own = self.own_upright(upright.on);
+            upright.hidden = own.hidden;
+            (upright.style, upright.detail, upright.shadows) = (own.style, own.detail, own.shadows);
+        }
+        self.write_upright(upright);
+        Ok(())
+    }
+
+    /// Makes an elevation, section or 3D view follow a template, or go back
+    /// to how it was without one.
+    pub fn set_upright_template(
+        &mut self,
+        view: Option<Side>,
+        to: Option<ElementId>,
+    ) -> Result<()> {
+        let upright = Upright {
+            template: to,
+            ..self.own_upright(view)
+        };
+        self.check_upright(&upright)?;
+        self.write_upright(upright);
+        Ok(())
+    }
+
+    /// Makes a template from how an elevation, section or 3D view is shown.
+    pub fn create_upright_template(&mut self, name: &str, like: Option<Side>) -> Result<ElementId> {
+        self.check_unique(name, None, |r| matches!(r, Record::Template(_)))?;
+        let settings = self.upright(like).settings();
+        Ok(self.add(Record::Template(ViewTemplate {
+            name: name.into(),
+            settings,
+            upright: true,
+        })))
+    }
+
+    fn write_upright(&mut self, upright: Upright) {
         let found = self.uprights().find(|(_, u)| u.on == upright.on);
         match found.map(|(id, _)| id) {
             Some(id) => self.write(id, Some(Record::Upright(upright))),
             None => drop(self.add(Record::Upright(upright))),
         }
-        Ok(())
     }
 }
 

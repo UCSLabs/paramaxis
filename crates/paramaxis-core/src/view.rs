@@ -383,6 +383,10 @@ impl ViewSettings {
 pub struct ViewTemplate {
     pub name: String,
     pub settings: ViewSettings,
+    /// Whether it is for elevations, sections and 3D views, rather than plans.
+    /// Those take from it what is hidden, the detail, the style and shadows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub upright: bool,
 }
 
 /// Finds elements by category and by what their parameters hold.
@@ -484,6 +488,32 @@ impl Document {
             .others()
             .filter(|(_, r)| matches!(r, Record::Template(_)));
         templates.map(|(id, _)| id).collect()
+    }
+
+    /// The templates for plans, or those for all other views.
+    pub fn templates_for(&self, upright: bool) -> Vec<ElementId> {
+        let mut all = self.templates();
+        all.retain(|id| self.template(*id).is_ok_and(|t| t.upright == upright));
+        all
+    }
+
+    pub(crate) fn check_template(&self, id: ElementId, upright: bool) -> Result<()> {
+        match self.template(id)?.upright == upright {
+            true => Ok(()),
+            false => Err(Error::InvalidValue(
+                "that template is for another kind of view".into(),
+            )),
+        }
+    }
+
+    /// How many views follow a template.
+    pub fn followers(&self, template: ElementId) -> usize {
+        let follows = |(_, r): &(ElementId, &Record)| match r {
+            Record::View(v) => v.template == Some(template),
+            Record::Upright(u) => u.template == Some(template),
+            _ => false,
+        };
+        self.others().filter(follows).count()
     }
 
     /// The template that a view takes its settings from.
@@ -637,7 +667,7 @@ impl Transaction<'_> {
 
     /// Makes a view follow a template, or go back to settings of its own.
     pub fn set_view_template(&mut self, view: ElementId, to: Option<ElementId>) -> Result<()> {
-        to.map_or(Ok(()), |t| self.template(t).map(|_| ()))?;
+        to.map_or(Ok(()), |t| self.check_template(t, false))?;
         self.update_view(view, |v| v.template = to)
     }
 
@@ -648,6 +678,17 @@ impl Transaction<'_> {
         Ok(self.add(Record::Template(ViewTemplate {
             name: name.into(),
             settings,
+            upright: false,
+        })))
+    }
+
+    /// Copies a template under another name.
+    pub fn duplicate_template(&mut self, id: ElementId, name: &str) -> Result<ElementId> {
+        let like = self.template(id)?.clone();
+        self.check_unique(name, None, |r| matches!(r, Record::Template(_)))?;
+        Ok(self.add(Record::Template(ViewTemplate {
+            name: name.into(),
+            ..like
         })))
     }
 

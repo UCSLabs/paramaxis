@@ -150,6 +150,70 @@ fn templates_are_shared_until_they_go() {
 }
 
 #[test]
+fn other_views_follow_templates_of_their_own() {
+    let mut h = plan();
+    let view = h.view;
+    let [north, south] = [Facing::North, Facing::South].map(|f| Some(Side::Facing(f)));
+    let wire = Upright {
+        style: Some(VisualStyle::Wireframe),
+        shadows: true,
+        hidden: [Category::Roofs].into(),
+        ..h.p.doc.upright(north)
+    };
+    h.edit(|t| t.set_upright(wire.clone()));
+    let template = h.edit(|t| t.create_upright_template("Wires", north));
+    assert_eq!(h.p.doc.templates_for(true), [template]);
+    assert!(h.p.doc.templates_for(false).is_empty());
+    h.edit(|t| {
+        t.set_hidden_on(south, [Category::Doors].into())?;
+        t.set_upright_template(south, Some(template))?;
+        t.set_upright_template(None, Some(template))
+    });
+    assert_eq!(h.p.doc.followers(template), 2);
+    let shown = h.p.doc.upright(south);
+    assert_eq!(shown.hidden, wire.hidden);
+    assert_eq!(shown.visual_style(), VisualStyle::Wireframe);
+    assert!(shown.shadows);
+
+    // What it says is changed there and nowhere else.
+    let locked =
+        h.p.doc
+            .transact("Hide", |t| t.set_hidden_on(south, BTreeSet::new()));
+    assert!(matches!(locked, Err(Error::Locked(_))));
+    let path = Upright {
+        sun_path: true,
+        ..h.p.doc.upright(None)
+    };
+    h.edit(|t| t.set_upright(path));
+    assert!(h.p.doc.upright(None).sun_path);
+    let mut settings = h.p.doc.template(template).unwrap().settings.clone();
+    settings.detail = Some(DetailLevel::Coarse);
+    h.edit(|t| t.set_view_settings(template, settings));
+    assert_eq!(h.p.doc.upright(None).detail_level(), DetailLevel::Coarse);
+    assert_eq!(h.p.doc.upright(north).detail_level(), DetailLevel::Fine);
+    // Plans have others.
+    let plans =
+        h.p.doc
+            .transact("T", |t| t.set_view_template(view, Some(template)));
+    assert!(plans.is_err());
+
+    // Without it, one goes back to how it was, or stays as it is if the
+    // template itself is gone.
+    h.edit(|t| t.set_upright_template(south, None));
+    assert_eq!(h.p.doc.hidden_on(south), [Category::Doors].into());
+    let copy = h.edit(|t| t.duplicate_template(template, "More wires"));
+    assert!(h.p.doc.template(copy).unwrap().upright);
+    h.edit(|t| t.delete(template));
+    let left = h.p.doc.upright(None);
+    assert_eq!(
+        (left.template, left.visual_style()),
+        (None, VisualStyle::Wireframe)
+    );
+    assert_eq!(left.detail_level(), DetailLevel::Coarse);
+    assert!(left.sun_path);
+}
+
+#[test]
 fn views_are_copied_and_named() {
     let mut h = plan();
     let view = h.view;

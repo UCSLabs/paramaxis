@@ -2370,7 +2370,14 @@ impl Document {
                     m.coat.hatch = crate::Hatch::None;
                 }
             }
-            Record::Upright(u) => u.elements.retain(|id| !deleted.contains(id)),
+            Record::Upright(u) => {
+                u.elements.retain(|id| !deleted.contains(id));
+                if let Some(template) = u.template.filter(|t| deleted.contains(t)) {
+                    // Looks the same without it.
+                    *u = u.clone().styled(&self.template(template)?.settings);
+                    u.template = None;
+                }
+            }
             Record::Group(g) => g.members.retain(|id| !deleted.contains(id)),
             Record::Assembly(a) => a.members.retain(|id| !deleted.contains(id)),
             Record::Circuit(c) => c.members.retain(|id| !deleted.contains(id)),

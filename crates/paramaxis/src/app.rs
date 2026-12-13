@@ -843,6 +843,7 @@ impl App {
                         | review::Message::Detail(crate::detail_levels::Message::Help)
                         | review::Message::ModelText(crate::model_text::Message::Help)
                         | review::Message::BoxSize(crate::box_size::Message::Help)
+                        | review::Message::Templates(crate::templates::Message::Help)
                 )
         );
         if wanted {
@@ -3761,15 +3762,7 @@ impl App {
                     self.change("Phase Filter", |t| t.set_view_settings(view, settings));
                 }
             }
-            M::SaveTemplate(view) => {
-                let taken = self.doc.templates();
-                let name = format!("{} template", self.doc.name(view).unwrap_or_default());
-                let name = self.free_name(&name, &taken);
-                self.change("View Template", |t| {
-                    let template = t.create_template(&name, view)?;
-                    t.set_view_template(view, Some(template))
-                });
-            }
+            M::SaveTemplate(view) => self.save_template(Panel::Plan(view)),
             M::DuplicateView(view, detailing) => {
                 self.apply_drafts();
                 let views: Vec<_> = self.doc.views().into_iter().map(|(id, _)| id).collect();
@@ -3825,7 +3818,7 @@ impl App {
 
     /// Applies each edited field as its own undo step.
     /// A name that none of some elements has: the one given, or that with a number.
-    fn free_name(&self, name: &str, among: &[ElementId]) -> String {
+    pub fn free_name(&self, name: &str, among: &[ElementId]) -> String {
         let taken: Vec<_> = among
             .iter()
             .filter_map(|id| self.doc.name(*id).ok())
@@ -4960,6 +4953,7 @@ impl App {
                         vec![run(i::EYE, "Visibility…", Command::Visibility)],
                         vec![
                             open(i::LAYERS, "What views show…", review::Page::Shown),
+                            open(i::TEMPLATE, "View templates…", review::Page::Templates),
                             press(i::THEME, "Dark theme", Some(Message::Theme)).active(self.dark),
                             open(i::SUNSHINE, "Sun settings…", review::Page::Sun),
                             open(i::SECTION_BOX, "Section box size…", review::Page::BoxSize),
@@ -5804,9 +5798,14 @@ impl App {
                 let solid = view_of(panel);
                 let shown = Message::Run(Command::Review(review::Page::Shown));
                 let upright = self.doc.upright(self.side_of(panel)?);
+                let locked = upright.template.is_some();
                 bar = bar
-                    .push(viewing::upright_details(panel, upright.detail_level()))
-                    .push(viewing::styles(panel, upright.visual_style(), false))
+                    .push(viewing::upright_details(
+                        panel,
+                        upright.detail_level(),
+                        locked,
+                    ))
+                    .push(viewing::styles(panel, upright.visual_style(), locked))
                     .push(press(i::EYE, "What views show", shown, false));
                 let run = |command| Message::InView(panel, command);
                 bar = bar.push(press(
@@ -9054,6 +9053,7 @@ mod tests {
             P::Sun,
             P::ModelText,
             P::BoxSize,
+            P::Templates,
             P::Materials,
             P::Patterns,
             P::Detail,
@@ -10718,6 +10718,73 @@ mod tests {
         assert!((loaded.spacing - 50.8).abs() < 1e-9);
         ui.0.change("Delete", |t| t.delete(id));
         assert_eq!((hatch(&ui), lines(&ui)), (Hatch::None, 0));
+    }
+
+    #[test]
+    fn templates_are_kept_in_order_and_followed_by_any_view() {
+        use crate::templates::Message as M;
+        let (mut ui, _) = room();
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Templates(m)));
+        };
+        let north = Panel::Elevation(Source::Facing(paramaxis_core::Facing::North));
+        ui.0.set_style(Panel::View, VisualStyle::Wireframe);
+        ui.0.last_view = Some(Panel::View);
+        ui.0.run(Command::Review(review::Page::Templates));
+        ui.centre_of("There are none yet. One says how views are shown, so that several look alike and are changed together.");
+        ui.choose("New from this view");
+        let template = ui.0.template_on(Panel::View).unwrap();
+        ui.centre_of("1 view follows it.");
+        ui.enter("Template Name", "Wires");
+        assert_eq!(ui.0.doc.name(template), Ok("Wires"));
+
+        // Another view follows it, and both change with it.
+        ui.0.review.page = None;
+        ui.0.dock.open(north);
+        ui.0.sync_views();
+        ui.0.last_view = Some(north);
+        ui.0.run(Command::Review(review::Page::Templates));
+        send(&mut ui, M::Follow(Some(template)));
+        ui.centre_of("2 views follow it.");
+        let scene = ui.0.view.scene.len();
+        ui.choose("Walls");
+        assert!(ui.0.view.scene.len() < scene, "{}", ui.0.status());
+        send(&mut ui, M::Style(VisualStyle::Realistic));
+        assert_eq!(ui.0.view.style, VisualStyle::Realistic);
+        // From the other dialog too.
+        ui.0.review.shown = None;
+        let walls = review::Message::ShowCategory(Category::Walls, true);
+        let _ = ui.0.update(Message::Review(walls));
+        assert_eq!(ui.0.view.scene.len(), scene);
+        ui.0.set_style(north, VisualStyle::Shaded);
+        assert!(
+            ui.0.status().contains("follows the template"),
+            "{}",
+            ui.0.status()
+        );
+
+        // Copied once, the view goes its own way.
+        send(&mut ui, M::Copy);
+        assert_eq!(ui.0.template_on(north), None);
+        ui.0.set_style(north, VisualStyle::Shaded);
+        assert_eq!(ui.0.view.style, VisualStyle::Realistic);
+        ui.choose("Duplicate");
+        assert_eq!(ui.0.doc.templates_for(true).len(), 2);
+        ui.choose("Delete");
+        assert_eq!(ui.0.doc.templates(), [template]);
+        ui.choose("Delete");
+        assert!(ui.0.doc.templates().is_empty());
+        assert_eq!(ui.0.view.style, VisualStyle::Realistic, "as it was");
+
+        // Plans have theirs, with a scale.
+        let plan = ui.0.doc.views()[0].0;
+        ui.0.dock.open(Panel::Plan(plan));
+        ui.0.sync_views();
+        ui.0.save_template(Panel::Plan(plan));
+        send(&mut ui, M::Scale(20));
+        assert_eq!(ui.0.doc.view_scale(plan), Ok(20));
+        ui.choose("Categories and filters…");
+        assert!(ui.0.review.page.is_none() && ui.0.visibility.is_some());
     }
 
     #[test]

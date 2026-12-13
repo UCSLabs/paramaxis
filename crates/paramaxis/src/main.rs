@@ -41,6 +41,7 @@ mod sheet;
 mod sketch_options;
 mod strip;
 mod sun;
+mod templates;
 mod theme;
 mod tool;
 mod tool_options;

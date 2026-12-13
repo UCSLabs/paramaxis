@@ -277,7 +277,7 @@ fn view_palette<'a>(
         id: None,
         name: "(its own settings)".into(),
     }];
-    templates.extend(doc.templates().into_iter().map(|id| Choice {
+    templates.extend(doc.templates_for(false).into_iter().map(|id| Choice {
         id: Some(id),
         name: doc.name(id).unwrap_or_default().into(),
     }));

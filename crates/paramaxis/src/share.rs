@@ -230,6 +230,7 @@ impl App {
             Message::Detail(message) => self.update_detail_levels(message),
             Message::ModelText(message) => self.update_model_text(message),
             Message::BoxSize(message) => self.update_box_size(message),
+            Message::Templates(message) => self.update_templates(message),
             Message::Choose(view) => self.review.shown = view,
             Message::ShowCategory(category, on) => {
                 let view = self.review.shown;
@@ -238,11 +239,16 @@ impl App {
                     true => hidden.remove(&category),
                     false => hidden.insert(category),
                 };
-                self.change("Visibility", |t| t.set_hidden_on(view, hidden));
+                match self.doc.upright(view).template {
+                    Some(template) => self.edit_template(template, |s| s.hidden = hidden),
+                    None => self.change("Visibility", |t| t.set_hidden_on(view, hidden)),
+                }
             }
             Message::SameEverywhere => {
                 let hidden = self.doc.hidden_on(self.review.shown);
-                let views = review::uprights(&self.doc);
+                // Those that follow a template go on doing so.
+                let mut views = review::uprights(&self.doc);
+                views.retain(|v| self.doc.upright(v.0).template.is_none());
                 self.change("Visibility", |t| {
                     let mut views = views.iter();
                     views.try_for_each(|v| t.set_hidden_on(v.0, hidden.clone()))
@@ -463,6 +469,7 @@ impl App {
                 let around = self.usual_section_box();
                 self.review.box_size = crate::box_size::Draft::new(around);
             }
+            Page::Templates => self.open_templates(),
             Page::Materials => self.open_materials(),
             Page::Patterns => self.open_patterns(None, None),
             Page::WorkPlane => self.review.plane = crate::work_plane::Draft::new(self),
