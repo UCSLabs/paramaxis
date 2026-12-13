@@ -29,6 +29,7 @@ icons! {
     REDO = "a M19 9H9a5 5 0 0 0 0 10h4M15 5l4 4-4 4";
     FIT = "i M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5|f M8 8h8v8H8z";
     SELECT = "f M5 3l13 8-6 1.5 3.5 6.5-2.5 1.3-3.5-6.5L5 18z";
+    HELP = "i M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z|a M9 9.500a3 3 0 1 1 4 2.800c-.7.3-1 .8-1 1.700|d M12 17h.01";
     THEME = "i M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z|s M12 3a9 9 0 0 1 0 18z";
     SHEET = "f M3 4h18v16H3z|i M13 15h8M13 15v5|a M6 8h8M6 11h5";
     SCHEDULE = "f M4 4h16v16H4z|i M4 9h16|a M4 14h16M10 9v11";

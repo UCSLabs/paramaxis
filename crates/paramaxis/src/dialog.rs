@@ -1,6 +1,6 @@
 //! What every dialog has in common: its frame, its title and its buttons.
 
-use iced::widget::{button, center, column, container, opaque, row, rule, space, text};
+use iced::widget::{button, center, column, container, opaque, row, rule, space, text, tooltip};
 use iced::{Center, Color, Element, Fill, Shadow, Theme, Vector};
 
 const TEXT_SIZE: f32 = 12.0;
@@ -54,19 +54,32 @@ pub fn main<'a, M: Clone + 'a>(label: &'a str, message: Option<M>) -> Element<'a
         .into()
 }
 
-/// What it is called, with a cross to close it.
+/// What it is called, with a cross to close it, and a way to help about it.
 pub fn title<'a, M: Clone + 'a>(
     name: impl text::IntoFragment<'a>,
     close: Option<M>,
+    help: Option<M>,
 ) -> Element<'a, M> {
-    let cross = close.map(|message| {
-        button(text("×").size(18).line_height(1.0))
+    let corner = |sign: &'static str, message: M| {
+        button(text(sign).size(18).line_height(1.0))
             .padding([2, 8])
             .style(crate::ribbon::flat(false))
             .on_press(message)
-    });
+    };
+    let tip = |of: Element<'a, M>| {
+        tooltip(
+            of,
+            container(text("Help (F1)").size(11))
+                .padding([4, 8])
+                .style(container::rounded_box),
+            tooltip::Position::Bottom,
+        )
+    };
+    let help = help.map(|message| tip(corner("?", message).into()));
+    let cross = close.map(|message| corner("×", message));
     column![
         row![text(name).size(15), space().width(Fill)]
+            .push(help)
             .push(cross)
             .height(24)
             .align_y(Center),

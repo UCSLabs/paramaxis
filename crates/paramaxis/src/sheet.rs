@@ -21,7 +21,7 @@ use paramaxis_view::Scene;
 
 use crate::drawing::{self, Align, Drawing, Item, MEDIUM, TEXT, THICK, THIN, p};
 // Sheets are paper, and white whatever the window is.
-use crate::plan::{ACCENT, INK, SHEET, Transform, pen};
+use crate::plan::{ACCENT, INK, SHEET, Transform, pen, tone};
 
 const TEXT_SIZE: f32 = 12.0;
 /// From the edge of the paper to the border.
@@ -97,6 +97,11 @@ impl SheetView {
         self.selected = self.selected.filter(|i| *i < self.parts.len());
         self.stale = false;
         self.outdated = false;
+        self.cache.clear();
+    }
+
+    /// Draws it again in whatever colours are now in use.
+    pub fn redraw(&self) {
         self.cache.clear();
     }
 
@@ -362,7 +367,7 @@ fn draw(frame: &mut Frame, drawing: &Drawing, view: Transform, (dx, dy): (f64, f
                 color,
                 dashed,
             } => {
-                let mut line = pen(*color, ((width * zoom) as f32).max(0.5));
+                let mut line = pen(tone(*color), ((width * zoom) as f32).max(0.5));
                 if *dashed {
                     line.line_dash = canvas::LineDash {
                         segments: &[5.0, 3.0],
@@ -384,7 +389,7 @@ fn draw(frame: &mut Frame, drawing: &Drawing, view: Transform, (dx, dy): (f64, f
                 });
                 let fill = canvas::Fill {
                     rule: canvas::fill::Rule::EvenOdd,
-                    ..(*color).into()
+                    ..tone(*color).into()
                 };
                 frame.fill(&path, fill);
             }
@@ -409,7 +414,7 @@ fn draw(frame: &mut Frame, drawing: &Drawing, view: Transform, (dx, dy): (f64, f
                     frame.fill_text(Text {
                         content: text.clone(),
                         position: Point::ORIGIN,
-                        color: *color,
+                        color: tone(*color),
                         size: (height / 0.7).into(),
                         align_x: match align {
                             Align::Left => iced::widget::text::Alignment::Left,
@@ -534,7 +539,7 @@ impl canvas::Program<Message> for Paper<'_> {
             let (w, h) = sheet.size;
             let corner = view.to_screen(p(0.0, h), size);
             let paper = Size::new((w / view.scale()) as f32, (h / view.scale()) as f32);
-            frame.fill_rectangle(corner, paper, SHEET);
+            frame.fill_rectangle(corner, paper, tone(SHEET));
             draw(frame, &sheet.frame, view, (0.0, 0.0));
             for (i, (viewport, part)) in sheet.parts.iter().enumerate() {
                 if dragging != Some(i) {

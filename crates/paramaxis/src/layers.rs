@@ -36,6 +36,7 @@ pub struct Layers {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Help,
     Function(usize, LayerFunction),
     Material(usize, Option<ElementId>),
     Thickness(usize, String),
@@ -90,6 +91,7 @@ impl Layers {
     pub fn update(&mut self, message: Message) {
         self.problem = None;
         match message {
+            Message::Help => {}
             Message::Function(i, to) => {
                 if let Some(Item::Layer {
                     function,
@@ -243,7 +245,11 @@ impl Layers {
         let used = doc.instances_of(self.type_id).len();
         let name = doc.name(self.type_id).unwrap_or_default();
         let contents = column![
-            dialog::title(format!("Layers of {name}"), Some(Message::Close)),
+            dialog::title(
+                format!("Layers of {name}"),
+                Some(Message::Close),
+                Some(Message::Help)
+            ),
             text(format!("Everything of this type changes: {used} so far.")).size(TEXT_SIZE),
             self.preview(),
             row![

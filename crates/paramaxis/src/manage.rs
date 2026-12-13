@@ -26,6 +26,7 @@ pub struct Manage {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Help,
     Typed(ElementId, String),
     Submitted,
     /// Adds a phase after another, or before them all.
@@ -92,7 +93,7 @@ impl Manage {
         });
         let faint = |label| text(label).size(11).style(text::secondary);
         column![
-            dialog::title("Phases", Some(Message::Close)),
+            dialog::title("Phases", Some(Message::Close), Some(Message::Help)),
             text("The stages of the work, from the earliest to the latest.").size(TEXT_SIZE),
             row![
                 faint("PAST"),
@@ -163,7 +164,7 @@ impl Manage {
             None => "Main Model",
         };
         column![
-            dialog::title("Design Options", Some(Message::Close)),
+            dialog::title("Design Options", Some(Message::Close), Some(Message::Help)),
             row![
                 text(format!("Now editing: {editing}"))
                     .size(TEXT_SIZE)

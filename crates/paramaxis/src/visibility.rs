@@ -108,6 +108,7 @@ pub struct Visibility {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Help,
     Show(Category, bool),
     Draw(Category, Graphics),
     /// Uses a filter that exists, or a new one for a category.
@@ -300,7 +301,7 @@ impl Visibility {
         .width(Fill);
         let heading = |label| text(label).size(13).style(text::primary);
         column![
-            dialog::title(title, Some(Message::Close)),
+            dialog::title(title, Some(Message::Close), Some(Message::Help)),
             row![
                 column![
                     heading("Categories"),
@@ -345,7 +346,8 @@ impl Visibility {
         column![
             dialog::title(
                 format!("A filter of {}", filter.category.name().to_lowercase()),
-                Some(Message::Close)
+                Some(Message::Close),
+                Some(Message::Help)
             ),
             text_input("Name", name)
                 .id("Filter Name")

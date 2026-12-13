@@ -134,7 +134,8 @@ impl Files {
             let question = column![
                 dialog::title(
                     format!("Save changes to {}?", self.name()),
-                    Some(Message::Answered(Answer::Cancel))
+                    Some(Message::Answered(Answer::Cancel)),
+                    None
                 ),
                 text("Anything since the last save will be lost if you don't.").size(13),
                 row![

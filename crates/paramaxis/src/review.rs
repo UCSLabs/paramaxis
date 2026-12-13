@@ -81,6 +81,7 @@ pub struct Review {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Help,
     Browsing(crate::browsing::Message),
     WorkPlane(crate::work_plane::Message),
     Compare(usize, Category, bool),
@@ -864,7 +865,7 @@ fn links<'a>(doc: &Document) -> Element<'a, Message> {
         .into()
     });
     column![
-        dialog::title("Links", Some(Message::Close)),
+        dialog::title("Links", Some(Message::Close), Some(Message::Help)),
         text(match none {
             true =>
                 "Projects, IFC models and DWG or DXF drawings can be shown in this one, each at its \
@@ -913,7 +914,8 @@ fn drawing_layers<'a>(doc: &Document, id: ElementId) -> Element<'a, Message> {
     column![
         dialog::title(
             format!("Layers of {}", placed.drawing.name),
-            Some(Message::Close)
+            Some(Message::Close),
+            Some(Message::Help)
         ),
         text("Those ticked show in plans.").size(TEXT_SIZE),
         scrollable(column(rows).spacing(6).padding([0, 14])).height(Fill),
@@ -963,7 +965,7 @@ fn panels<'a>(doc: &Document) -> Element<'a, Message> {
         false => "Currents are at 230 V, single phase.",
     };
     column![
-        dialog::title("Panel Schedules", Some(Message::Close)),
+        dialog::title("Panel Schedules", Some(Message::Close), Some(Message::Help)),
         text(summary).size(TEXT_SIZE),
         rule::horizontal(1),
         scrollable(rows.width(Fill).padding([0, 14])).height(Fill),
@@ -1119,7 +1121,7 @@ impl Review {
             Some(found) => format!("{} clashes.", found.len()),
         };
         column![
-            dialog::title("Clashes", Some(Message::Close)),
+            dialog::title("Clashes", Some(Message::Close), Some(Message::Help)),
             row![side(0, "Any of these"), side(1, "with any of these")].spacing(16),
             row![
                 action("Look for clashes", Some(Message::Look)),
@@ -1159,7 +1161,7 @@ impl Review {
             n => format!("{n} things to look at."),
         };
         column![
-            dialog::title("Check Services", Some(Message::Close)),
+            dialog::title("Check Services", Some(Message::Close), Some(Message::Help)),
             text(summary).size(TEXT_SIZE),
             rule::horizontal(1),
             scrollable(column(rows).spacing(4).padding([0, 14])).height(Fill),
@@ -1224,7 +1226,11 @@ impl Review {
         };
         let any = self.flows.iter().any(|b| !b.sections.is_empty());
         column![
-            dialog::title("Flow and Pressure", Some(Message::Close)),
+            dialog::title(
+                "Flow and Pressure",
+                Some(Message::Close),
+                Some(Message::Help)
+            ),
             text(summary).size(TEXT_SIZE),
             rule::horizontal(1),
             scrollable(rows.width(Fill).padding([0, 14])).height(Fill),
@@ -1331,7 +1337,7 @@ impl Review {
         let create = if made { "Update" } else { "Create" };
         let when = |message: Message| made.then_some(message);
         column![
-            dialog::title("Energy Model", Some(Message::Close)),
+            dialog::title("Energy Model", Some(Message::Close), Some(Message::Help)),
             row(columns).spacing(24),
             months(ENERGY.len(), "Outside each month, °C"),
             months(ENERGY.len() + 1, "Sun on level ground, kWh/m² a day"),
@@ -1416,7 +1422,11 @@ impl Review {
             ),
         };
         column![
-            dialog::title("Heating and Cooling", Some(Message::Close)),
+            dialog::title(
+                "Heating and Cooling",
+                Some(Message::Close),
+                Some(Message::Help)
+            ),
             row(columns).spacing(24),
             faint("A type with a number parameter called U-Value uses its own."),
             row![
@@ -1587,7 +1597,11 @@ impl Review {
             }
         }
         column![
-            dialog::title("Structural Analysis", Some(Message::Close)),
+            dialog::title(
+                "Structural Analysis",
+                Some(Message::Close),
+                Some(Message::Help)
+            ),
             add,
             scrollable(column(loads).spacing(3).padding([0, 14])).height(FillPortion(1)),
             rule::horizontal(1),
@@ -1694,7 +1708,7 @@ impl Review {
             false => "The central file as it was before each synchronising, in universal time.",
         };
         column![
-            dialog::title("Backups", Some(Message::Close)),
+            dialog::title("Backups", Some(Message::Close), Some(Message::Help)),
             text(summary).size(TEXT_SIZE),
             scrollable(column(rows).spacing(4).padding([0, 14])).height(Fill),
             faint("One opens on its own, apart from the shared project, which is left as it is."),
@@ -1742,7 +1756,7 @@ impl Review {
                 .into()
         });
         column![
-            dialog::title("What Views Show", Some(Message::Close)),
+            dialog::title("What Views Show", Some(Message::Close), Some(Message::Help)),
             row![
                 picker,
                 space().width(Fill),
@@ -1763,7 +1777,11 @@ impl Review {
 
     fn bearings(&self) -> Element<'_, Message> {
         column![
-            dialog::title("Property Line from Bearings", Some(Message::Close)),
+            dialog::title(
+                "Property Line from Bearings",
+                Some(Message::Close),
+                Some(Message::Help)
+            ),
             text(
                 "Type each side as its length in metres, @ and its bearing in degrees clockwise \
                  from north. Put ; between sides."
@@ -1798,7 +1816,11 @@ impl Review {
             .on_input(Message::User);
         let Some(sharing) = doc.sharing() else {
             return column![
-                dialog::title("Share This Project", Some(Message::Close)),
+                dialog::title(
+                    "Share This Project",
+                    Some(Message::Close),
+                    Some(Message::Help)
+                ),
                 text(
                     "Several people can work on a shared project at once. This file becomes the \
                      central one, which nobody works in directly. Everyone makes a copy of it, and \
@@ -1904,7 +1926,7 @@ impl Review {
             .into(),
         };
         column![
-            dialog::title("Worksharing", Some(Message::Close)),
+            dialog::title("Worksharing", Some(Message::Close), Some(Message::Help)),
             place,
             rule::horizontal(1),
             faint("WORKSETS"),

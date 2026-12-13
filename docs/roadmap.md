@@ -80,6 +80,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 69. One layout for every dialog, sized to fit its contents and the window (15)
 70. Wall corners mitred, butted, squared off or left unjoined (9.14)
 71. Work planes to set, show and look straight at, and model lines drawn on them (9.1)
+72. Help about what is being done, by F1 or from any dialog, and sheets in the dark theme (3, 8)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -92,14 +93,14 @@ Cloud features are excluded, as in the spec (21).
 - Whole tabs of the ribbon can be put away, but not single panels, and buttons added to the top
   bar go in the order they were added. Only the large buttons that place things have a
   list of types under them. Tabs of palettes and views are cut off when there are too many for
-  their pane. Sheets stay white in the
-  dark theme, as paper is. View bars have no
+  their pane. View bars have no
   sun, shadows, realistic style, or locking of the 3D view, and detail level is for plans
   only: it sets the layers of walls and how pipes and conduits are drawn, not which parts of
   a family show. On sheets, elevations and 3D are always drawn with hidden lines. A template
   cannot set the style of an elevation, section or 3D view. The browser cannot be sorted by
-  parameters of the user's own, as views and sheets have none. Dialogs have no
-  Help button, and most make their changes at once, without Cancel. Our names for commands are mostly the spec's own.
+  parameters of the user's own, as views and sheets have none. Most dialogs
+  make their changes at once, without Cancel. Help is a paragraph on each subject, with no pictures,
+  and has none for single buttons. Our names for commands are mostly the spec's own.
 - Walls that cross mid-length simply overlap. Where walls of different heights
   meet, the taller always makes the corner. Plans always draw joined walls
   clean, and cannot be told not to.

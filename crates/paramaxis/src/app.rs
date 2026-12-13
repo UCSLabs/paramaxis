@@ -55,7 +55,7 @@ use crate::tool_options::{self, Texts};
 use crate::viewing::{self, Temporary};
 use crate::viewport::{self, View};
 use crate::visibility::{self, Visibility};
-use crate::{browser, exchange, history, icons, library, ribbon, sample};
+use crate::{browser, exchange, help, history, icons, library, ribbon, sample};
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -93,6 +93,7 @@ pub enum Message {
     FileMenu(bool),
     /// Goes from light to dark, or back.
     Theme,
+    Help(help::Message),
     /// Opens something that the ribbon has no room for, or a menu about it.
     Strip(Strip),
     Preference(Preference),
@@ -540,10 +541,11 @@ pub struct App {
     pub peek: bool,
     pub preferences: Settings,
     menu: Option<Menu>,
-    filter: Option<Filter>,
-    visibility: Option<Visibility>,
-    manage: Option<Manage>,
-    layers: Option<Layers>,
+    pub filter: Option<Filter>,
+    pub visibility: Option<Visibility>,
+    pub manage: Option<Manage>,
+    pub layers: Option<Layers>,
+    pub help: Option<help::Help>,
     pub review: Review,
     /// The group being changed, and the number of the first element that did
     /// not exist when that began.
@@ -668,6 +670,7 @@ impl App {
             visibility: None,
             manage: None,
             layers: None,
+            help: None,
             review: Review::new(),
             editing_group: None,
             moments: BTreeMap::new(),
@@ -699,6 +702,7 @@ impl App {
         self.dark = dark;
         plan::set_dark(dark);
         self.plans.values().for_each(Plan::redraw);
+        self.sheets.values().for_each(SheetView::redraw);
     }
 
     pub fn theme(&self) -> Theme {
@@ -760,6 +764,22 @@ impl App {
     }
 
     fn respond(&mut self, message: Message) -> Task<Message> {
+        let wanted = matches!(
+            message,
+            Message::Filter(menu::FilterMessage::Help)
+                | Message::Visibility(visibility::Message::Help)
+                | Message::Manage(manage::Message::Help)
+                | Message::Layers(layers::Message::Help)
+                | Message::Review(
+                    review::Message::Help
+                        | review::Message::Browsing(crate::browsing::Message::Help)
+                        | review::Message::WorkPlane(crate::work_plane::Message::Help)
+                )
+        );
+        if wanted {
+            self.update_help(help::Message::Open);
+            return Task::none();
+        }
         // Done with once something is chosen. Others come of only moving about.
         let menu_done = matches!(
             message,
@@ -1108,6 +1128,7 @@ impl App {
             }
             Message::Properties(message) => self.edit_properties(message),
             Message::History(message) => self.travel(message),
+            Message::Help(message) => self.update_help(message),
             Message::Run(command) => self.run(command),
             Message::Key(key, modifiers) => {
                 if let Some(message) = files::shortcut(&key, modifiers, &self.files) {
@@ -1126,6 +1147,17 @@ impl App {
                     if matches!(key, key::Key::Named(key::Named::Escape)) {
                         return self.update_assistant(assistant::Message::Answered(false));
                     }
+                    return Task::none();
+                }
+                let is = |name| key == key::Key::Named(name);
+                if is(key::Named::F1) || self.help.is_some() {
+                    self.update_help(match self.help {
+                        None => help::Message::Open,
+                        Some(_) if is(key::Named::F1) || is(key::Named::Escape) => {
+                            help::Message::Close
+                        }
+                        Some(_) => return Task::none(),
+                    });
                     return Task::none();
                 }
                 if self.review.page.is_some() {
@@ -2823,6 +2855,7 @@ impl App {
             return;
         };
         match message {
+            M::Help => {}
             M::Check(category, on) => filter.check(category, on),
             M::CheckAll(on) => filter.check_all(&self.doc, &self.view.selected, on),
             M::Cancel => self.filter = None,
@@ -3868,7 +3901,7 @@ impl App {
         // What was typed goes first, as a button may depend on it.
         self.apply_names();
         match message {
-            M::Typed(..) | M::Submitted => {}
+            M::Typed(..) | M::Submitted | M::Help => {}
             M::AddPhase(after) => {
                 let name = self.free_name("Phase", &self.doc.phases());
                 self.change("New Phase", |t| t.create_phase(&name, after));
@@ -5055,6 +5088,8 @@ impl App {
             None => title,
         };
         let theme = B::new(i::THEME, "Light or dark", Some(Message::Theme)).active(self.dark);
+        let help =
+            B::new(i::HELP, "Help", Some(Message::Help(help::Message::Open))).keys("F1".into());
         let title = text(title)
             .size(12)
             .wrapping(text::Wrapping::None)
@@ -5070,7 +5105,14 @@ impl App {
             row![
                 container(bar).width(side).clip(true),
                 container(title).width(middle).center_x(middle).clip(true),
-                container(ribbon::icon(&self.theme(), theme, true)).align_right(side),
+                container(
+                    row![
+                        ribbon::icon(&self.theme(), help, true),
+                        ribbon::icon(&self.theme(), theme, true)
+                    ]
+                    .spacing(2)
+                )
+                .align_right(side),
             ]
             .align_y(Center)
             .padding([0, 6]),
@@ -5361,6 +5403,7 @@ impl App {
                     .view(&self.doc, self.view.selected.len())
                     .map(|v| v.map(Message::Review)),
             )
+            .push(self.help.as_ref().map(|h| h.view().map(Message::Help)))
             .push(self.files.overlay().map(|o| o.map(Message::File)))
             .push(self.assistant.view().map(|q| q.map(Message::Assistant)))
             .into()
@@ -5759,6 +5802,12 @@ fn global_input(event: Event, status: event::Status, _: window::Id) -> Option<Me
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
             HELD.store(false, std::sync::atomic::Ordering::Relaxed);
             Some(Message::Dock(dock::Message::Released))
+        }
+        // Help can be wanted in the middle of typing.
+        Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
+            if key == key::Key::Named(key::Named::F1) =>
+        {
+            Some(Message::Key(key, modifiers))
         }
         // A text field being edited keeps its own keys.
         Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
@@ -7575,6 +7624,39 @@ mod tests {
         ui.centre_of("Modify");
         let _ = ui.0.update(Message::Preference(Preference::RemoveQuick(0)));
         assert!(ui.0.preferences.quick.is_empty());
+    }
+
+    #[test]
+    fn help_is_about_what_is_being_done() {
+        let (mut ui, _) = room();
+        ui.named(key::Named::F1);
+        let topic = |ui: &Ui| ui.0.help.as_ref().unwrap().topic;
+        assert_eq!(topic(&ui), "The window");
+        // Keys do nothing behind it.
+        ui.type_keys("wa");
+        assert!(ui.0.tool.is_none());
+        ui.enter("Search help", "bearings");
+        assert!(ui.0.help.is_some());
+        ui.named(key::Named::Escape);
+        assert!(ui.0.help.is_none());
+
+        ui.type_keys("wa");
+        ui.named(key::Named::F1);
+        assert_eq!(topic(&ui), "Draw walls");
+        ui.named(key::Named::F1);
+        assert!(ui.0.help.is_none() && ui.0.tool.is_some());
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+
+        // From a dialog, which is still there afterwards.
+        ui.0.run(Command::Manage(manage::Page::Phases));
+        let ask = ui.centre_of("?");
+        ui.click(ask);
+        assert_eq!(topic(&ui), "Phases");
+        ui.named(key::Named::Escape);
+        assert!(ui.0.help.is_none() && ui.0.manage.is_some());
+        ui.named(key::Named::Escape);
+        assert!(ui.0.manage.is_none());
     }
 
     #[test]

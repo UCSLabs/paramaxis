@@ -49,7 +49,7 @@ impl Assistant {
             ),
         };
         let card = column![
-            dialog::title("An Assistant Asks", None),
+            dialog::title("An Assistant Asks", None, None),
             text(asks).size(13),
             row![
                 space().width(Fill),

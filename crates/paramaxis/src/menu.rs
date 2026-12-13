@@ -145,6 +145,7 @@ pub struct Filter {
 
 #[derive(Debug, Clone)]
 pub enum FilterMessage {
+    Help,
     Check(Category, bool),
     CheckAll(bool),
     Ok,
@@ -205,7 +206,11 @@ impl Filter {
             row![check, space().width(Fill), text(count).size(13)].into()
         });
         let card = column![
-            dialog::title("Filter selection", Some(FilterMessage::Cancel)),
+            dialog::title(
+                "Filter selection",
+                Some(FilterMessage::Cancel),
+                Some(FilterMessage::Help)
+            ),
             column(rows).spacing(6),
             row![
                 action("Check all", Some(FilterMessage::CheckAll(true))),

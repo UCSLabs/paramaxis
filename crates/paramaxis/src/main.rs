@@ -13,6 +13,7 @@ mod exchange;
 mod family;
 mod family_plan;
 mod files;
+mod help;
 mod history;
 mod icons;
 mod layers;

@@ -1,0 +1,322 @@
+//! Help inside the program. What it says is the table in the readme, so that
+//! there is only one description of everything to keep right.
+
+use std::sync::LazyLock;
+
+use iced::widget::{button, column, rich_text, row, scrollable, space, span, text, text_input};
+use iced::{Center, Element, Fill, Font};
+use paramaxis_core::Category;
+use paramaxis_tools::{DraftKind, LineKind, Op};
+
+use crate::app::App;
+use crate::dialog::{self, main, title};
+use crate::manage;
+use crate::review::Page;
+use crate::tool::Tool;
+
+static README: &str = include_str!("../../../README.md");
+
+/// What there is help about, by name, and what it says.
+static TOPICS: LazyLock<Vec<(&str, &str)>> = LazyLock::new(|| {
+    let rows = README.lines().filter_map(|line| {
+        let row = line.strip_prefix("| ")?.strip_suffix(" |")?;
+        row.split_once(" | ")
+    });
+    rows.filter(|(name, _)| !name.is_empty()).collect()
+});
+
+/// The dialog while it is open.
+#[derive(Debug, Clone, Default)]
+pub struct Help {
+    pub topic: &'static str,
+    /// What it was opened about, which heads the list.
+    about: &'static str,
+    search: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// About whatever is being done, or everything.
+    Open,
+    Choose(&'static str),
+    Search(String),
+    Close,
+}
+
+impl Help {
+    fn about(topic: &str) -> Self {
+        let mut names = TOPICS.iter().map(|(name, _)| *name);
+        let topic = names.find(|name| *name == topic);
+        let topic = topic.unwrap_or(TOPICS[0].0);
+        Self {
+            topic,
+            about: topic,
+            search: String::new(),
+        }
+    }
+
+    /// Those that mention every word looked for, the ones named after it first.
+    fn found(&self) -> Vec<(&'static str, &'static str)> {
+        let words: Vec<_> = self
+            .search
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
+        let named = |name: &str| {
+            let name = name.to_lowercase();
+            words.iter().all(|w| name.contains(w))
+        };
+        let mentions = |(name, says): &&(&str, &str)| {
+            let all = format!("{name} {says}").to_lowercase();
+            words.iter().all(|w| all.contains(w))
+        };
+        let mut found: Vec<_> = TOPICS.iter().filter(mentions).copied().collect();
+        found.sort_by_key(|(name, _)| match words.is_empty() {
+            true => *name != self.about,
+            false => !named(name),
+        });
+        found
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        let found = self.found();
+        // What is read stays among what was looked for.
+        let shown = found.iter().find(|(name, _)| *name == self.topic);
+        let shown = shown.or(found.first()).copied();
+        let names = found.iter().map(|(name, _)| {
+            let here = shown.is_some_and(|(topic, _)| topic == *name);
+            button(text(*name).size(12))
+                .width(Fill)
+                .padding([4, 8])
+                .style(crate::ribbon::flat(here))
+                .on_press(Message::Choose(name))
+                .into()
+        });
+        let side = column![
+            text_input("Search help", &self.search)
+                .id("Search help")
+                .size(12)
+                .padding([5, 8])
+                .on_input(Message::Search),
+            scrollable(column(names).padding(iced::Padding::ZERO.right(12))).height(Fill),
+        ]
+        .spacing(8)
+        .width(210);
+        let page: Element<'_, Message> = match shown {
+            None => text("Nothing mentions that.")
+                .size(13)
+                .style(text::secondary)
+                .into(),
+            Some((name, says)) => column![text(name).size(16), written(says)]
+                .spacing(10)
+                .padding(iced::Padding::ZERO.right(14))
+                .into(),
+        };
+        let body = column![
+            title("Help", Some(Message::Close), None),
+            row![side, scrollable(page).width(Fill).height(Fill)]
+                .spacing(18)
+                .height(Fill),
+            row![
+                text("F1 opens this about whatever you are doing.")
+                    .size(12)
+                    .style(text::secondary),
+                space().width(Fill),
+                main("Done", Some(Message::Close)),
+            ]
+            .align_y(Center),
+        ];
+        dialog::show(body.spacing(12), 760.0, 520.0)
+    }
+}
+
+/// Words, with what is to be typed between backticks made to stand out.
+fn written(says: &str) -> Element<'_, Message> {
+    let parts = says.split('`').enumerate().map(|(i, part)| {
+        let words = span(part);
+        match i % 2 {
+            1 => words.font(Font::MONOSPACE),
+            _ => words,
+        }
+    });
+    rich_text::<(), Message, _, _>(parts.collect::<Vec<_>>())
+        .size(13)
+        .line_height(1.5)
+        .width(Fill)
+        .into()
+}
+
+impl App {
+    pub fn update_help(&mut self, message: Message) {
+        match (message, &mut self.help) {
+            (Message::Open, _) => self.help = Some(Help::about(self.topic())),
+            (Message::Close, _) => self.help = None,
+            (Message::Choose(topic), Some(help)) => help.topic = topic,
+            (Message::Search(search), Some(help)) => help.search = search,
+            _ => {}
+        }
+    }
+
+    /// What the dialog in front, the tool or else the selection is about.
+    fn topic(&self) -> &'static str {
+        if self.filter.is_some() {
+            return "Right-click";
+        }
+        if let Some(manage) = &self.manage {
+            return match manage.page {
+                manage::Page::Phases => "Phases",
+                manage::Page::Options => "Design options",
+            };
+        }
+        if self.layers.is_some() {
+            return "Layers";
+        }
+        if self.visibility.is_some() {
+            return "What a plan shows";
+        }
+        if let Some(page) = self.review.page {
+            return match page {
+                Page::Clashes | Page::Faults | Page::Flows | Page::Panels => "Checks",
+                Page::Loads | Page::Energy | Page::Frame => "Checks",
+                Page::Shown => "What views show",
+                Page::Links => "Links",
+                Page::DrawingLayers => "Linked drawings",
+                Page::Worksets | Page::Backups => "Worksharing",
+                Page::Bearings => "Site",
+                Page::Browsing => "Sorting the browser",
+                Page::WorkPlane => "Work planes",
+            };
+        }
+        if let Some(tool) = &self.tool {
+            return about_tool(&self.doc, tool);
+        }
+        let selected = self.view.selected.first();
+        let selected = selected.and_then(|id| self.doc.category(*id).ok());
+        selected.map_or("The window", about_category)
+    }
+}
+
+fn about_tool(doc: &paramaxis_core::Document, tool: &Tool) -> &'static str {
+    let of = |id| doc.category(id).map_or("The window", about_category);
+    match tool {
+        Tool::Wall(_) => "Draw walls",
+        Tool::Modify(tool) => match tool.op {
+            Op::Array | Op::Scale => "Arrays and pins",
+            Op::Fillet => "Other shapes",
+            _ => "Change walls",
+        },
+        Tool::Opening(_) => "Doors, windows",
+        Tool::Sketch(sketch) => about_category(sketch.category),
+        Tool::Line(tool) => match tool.kind {
+            LineKind::Plane => "Reference planes",
+            LineKind::Separator => "Rooms",
+            LineKind::Divider => "Parts",
+            LineKind::Grid | LineKind::Section => "Grids, sections",
+        },
+        Tool::Level(_) => "Levels",
+        Tool::Room(_) => "Rooms",
+        Tool::Hole(..) => "Plain wall openings",
+        Tool::Dimension(_) => "Dimensions",
+        Tool::Tag(_) | Tool::Note(_) => "Tags, text",
+        Tool::Draft(tool, _) => match tool.kind {
+            DraftKind::Roof => "Extruded roof",
+            DraftKind::Crop | DraftKind::Callout => "Crops and callouts",
+            DraftKind::Item | DraftKind::Row | DraftKind::Insulation => "Details",
+            _ => "Detailing",
+        },
+        Tool::Component(_) => "Furniture, columns, fittings",
+        Tool::Stair(_) => "Stairs, ramps",
+        Tool::Railing(_) => "Railings",
+        Tool::Structure(tool) => of(tool.settings.type_id),
+        Tool::Run(_) => "Services",
+        Tool::Site(_) => "Site",
+        Tool::ModelLine(_) => "Work planes",
+        Tool::Join(_) => "Wall corners",
+        Tool::Group(_) => "Groups, assemblies",
+    }
+}
+
+fn about_category(category: Category) -> &'static str {
+    use Category as C;
+    match category {
+        C::Walls => "Change walls",
+        C::Doors | C::Windows => "Doors, windows",
+        C::WallOpenings => "Plain wall openings",
+        C::Floors | C::Roofs | C::Ceilings => "Floors, roofs, ceilings",
+        C::Shafts => "Shafts",
+        C::Rooms | C::RoomSeparation => "Rooms",
+        C::Areas | C::AreaBoundaries => "Area plans",
+        C::Stairs | C::Ramps => "Stairs, ramps",
+        C::Railings => "Railings",
+        C::StructuralFraming
+        | C::StructuralColumns
+        | C::BeamSystems
+        | C::Trusses
+        | C::Foundations
+        | C::Rebar
+        | C::Connections => "Structure",
+        C::Ducts | C::Pipes | C::CableTrays | C::Conduits => "Services",
+        C::Topography | C::Mass | C::PropertyLines | C::PathsOfTravel => "Site",
+        C::Parts => "Parts",
+        C::Lines => "Work planes",
+        C::ReferencePlanes => "Reference planes",
+        C::Grids | C::Sections => "Grids, sections",
+        C::Levels => "Levels",
+        C::Dimensions => "Dimensions",
+        C::Tags | C::TextNotes => "Tags, text",
+        C::DetailLines | C::FilledRegions | C::SpotElevations => "Detailing",
+        C::DetailItems => "Details",
+        C::Links => "Links",
+        C::ImportedDrawings | C::PointClouds => "Linked drawings",
+        _ => "Furniture, columns, fittings",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every topic that something leads to has to be in the readme by that name.
+    #[test]
+    fn everything_leads_to_a_topic_there_is() {
+        let has = |topic: &str| TOPICS.iter().any(|(name, _)| *name == topic);
+        for category in Category::ALL {
+            assert!(has(about_category(*category)), "{category:?}");
+        }
+        // The rest are plain words in this file, between a `=>` or `return` and
+        // the end of a line.
+        let source = include_str!("help.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let named = source.lines().filter_map(|line| {
+            let line = line.trim();
+            let said = line.split_once("=> \"").or(line.split_once("return \""))?;
+            said.1.split_once('"').map(|(topic, _)| topic)
+        });
+        let named: Vec<_> = named.collect();
+        assert!(named.len() > 50);
+        for topic in named {
+            assert!(has(topic), "{topic}");
+        }
+        for (name, says) in TOPICS.iter() {
+            assert_eq!(says.matches('`').count() % 2, 0, "{name}");
+        }
+    }
+
+    #[test]
+    fn searching_finds_names_before_mentions() {
+        let mut help = Help::about("Levels");
+        help.search = "Levels".into();
+        assert_eq!(help.found()[0].0, "Levels");
+        help.search.clear();
+        assert_eq!(help.found()[0].0, "Levels");
+        assert_eq!(help.found().len(), TOPICS.len());
+        help.search = "level".into();
+        assert!(help.found().len() > 1);
+        help.search = "gable FL".into();
+        assert!(help.found().iter().any(|(n, _)| n.starts_with("Floors")));
+        help.search = "zeppelin".into();
+        assert!(help.found().is_empty());
+    }
+}

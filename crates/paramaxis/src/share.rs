@@ -196,6 +196,7 @@ impl App {
                     false => format!("Not loaded: {}", problems.join("; ")),
                 });
             }
+            Message::Help => {}
             Message::OpenLinks => self.open_review(Page::Links),
             Message::DrawingLayers(id) => {
                 self.review.drawing = Some(id);

@@ -32,6 +32,7 @@ pub struct Draft {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Help,
     Choose(Option<WorkPlane>),
     /// Takes the plane of whatever is clicked next.
     Pick,
@@ -66,6 +67,7 @@ impl Draft {
 impl App {
     pub fn update_work_plane(&mut self, message: Message) {
         match message {
+            Message::Help => {}
             Message::Choose(plane) => self.review.plane.chosen = plane,
             Message::Pick => {
                 self.review.page = None;
@@ -248,7 +250,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
     let moves = draft.chosen.is_some() && draft.lines > 0;
     let problem = draft.problem.as_ref();
     let body = column![
-        title("Work Plane", Some(Message::Cancel)),
+        title("Work Plane", Some(Message::Cancel), Some(Message::Help)),
         row![
             faint("Now").width(60),
             text(pick_of(doc, draft.current).1).size(TEXT_SIZE),

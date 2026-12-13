@@ -37,6 +37,7 @@ impl Default for Draft {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Help,
     Shelf(Shelf),
     /// Sorts by one of them, or as usual.
     Use(Option<usize>),
@@ -360,7 +361,11 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
         }
     };
     column![
-        dialog::title("Browser Organisation", Some(Message::Cancel)),
+        dialog::title(
+            "Browser Organisation",
+            Some(Message::Cancel),
+            Some(Message::Help)
+        ),
         row(shelves).spacing(4),
         rule::horizontal(1),
         top,
