@@ -178,24 +178,6 @@ impl Document {
         }
     }
 
-    /// The plan that a region is on, unless it is on an upright view.
-    pub fn region_plan(&self, id: ElementId) -> Option<ElementId> {
-        self.region_shape(id).ok()?;
-        match &self.instance(id).ok()?.shape {
-            Shape::Drafting(d) => d.view,
-            _ => None,
-        }
-    }
-
-    /// The elevation or section that a region is on, if it is not on a plan.
-    pub fn region_side(&self, id: ElementId) -> Option<crate::Side> {
-        self.region_shape(id).ok()?;
-        match &self.instance(id).ok()?.shape {
-            Shape::Drafting(d) => d.side,
-            _ => None,
-        }
-    }
-
     /// A region as it looks on a view where each millimetre on paper is so
     /// many. Edges are in its line style if they have none of their own.
     pub(crate) fn region_drawn(

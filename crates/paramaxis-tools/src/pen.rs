@@ -65,6 +65,11 @@ impl Pen {
         self.typed.clear();
     }
 
+    /// What has been clicked so far, before any offset.
+    pub(crate) fn placed(&self) -> &[Line2] {
+        &self.lines
+    }
+
     /// Where the next point is measured from, if that is of use in placing it.
     pub fn from(&self) -> Option<Point2> {
         let bending = self.shape == Shape::EndsArc && self.second.is_some();

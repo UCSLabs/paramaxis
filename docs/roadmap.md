@@ -118,13 +118,15 @@ tested and committed before the next begins. Section numbers refer to the spec.
 107. Switches for what clicks select, and things dragged on plans (4.2, 8)
 108. Zooming to a box, going back to earlier zooms, and finding views and types in the browser (4, 13.2)
 109. Arcs, circles, polygons, offsets and typed lengths in detail and model lines (9.1, 9.7, 10.5)
+110. Detail and model lines sketched again, and snapped to (9.1, 9.7, 10)
 
 Cloud features are excluded, as in the spec (21).
 
 ## Known gaps in finished slices
 
-- Model and detail lines are drawn again to change their shape: there is no Edit for them, and they
-  do not snap to each other. Model lines have no phase and
+- Model lines on an upright plane are edited in an elevation or a section that looks straight at
+  it, which has to be there already. On elevations and sections, new lines snap to ends and corners only.
+  Model lines have no phase and
   cannot be drawn in the 3D view, which does not show the grid of the work plane either. Model text is in Fira Sans
   only, without kerning or letters that join, and reads from left to right. Its material is a colour
   from a short list, not one of the project's materials.

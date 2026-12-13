@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::annotation::Reference;
 use crate::document::wrong_kind;
-use crate::geometry::{MIN_SIZE, carry_run, check_run, run_points};
+use crate::geometry::{MIN_SIZE, carry_run, check_run, run, run_points};
 use crate::model::{Shape, Values};
 use crate::slab::check_loops;
 use crate::transaction::{Transaction, check_points};
@@ -737,6 +737,63 @@ impl Document {
         // Under whatever else is drawn.
         all.sort_by_key(|(_, category, _)| *category != Category::FilledRegions);
         all
+    }
+}
+
+/// The lines that something drawn on one view is made of, if any.
+fn lines_of(kind: &Draft) -> Vec<Line2> {
+    match kind {
+        Draft::Line { points, bulges, .. } => run(points, bulges),
+        Draft::Region(shape) => shape.edges().into_iter().flatten().map(|e| e.0).collect(),
+        _ => vec![],
+    }
+}
+
+impl Document {
+    fn drafting(&self, id: ElementId) -> Option<&Drafting> {
+        match &self.instance(id).ok()?.shape {
+            Shape::Drafting(drafting) => Some(drafting),
+            _ => None,
+        }
+    }
+
+    /// The parts of a detail line.
+    pub fn detail_line(&self, id: ElementId) -> Result<Vec<Line2>> {
+        match self.drafting(id) {
+            Some(d) if matches!(d.kind, Draft::Line { .. }) => Ok(lines_of(&d.kind)),
+            _ => Err(wrong_kind(id, "detail line")),
+        }
+    }
+
+    /// The plan that a region or a detail line is on, unless it is on an
+    /// upright view.
+    pub fn drafted_plan(&self, id: ElementId) -> Option<ElementId> {
+        self.drafting(id)?.view
+    }
+
+    /// The elevation or section that it is on, if it is not on a plan.
+    pub fn drafted_side(&self, id: ElementId) -> Option<Side> {
+        self.drafting(id)?.side
+    }
+
+    /// The detail lines of a plan and the edges of its regions, with what each
+    /// is part of.
+    pub fn detail_lines_on(&self, view: ElementId) -> Vec<(ElementId, Line2)> {
+        self.drafted_lines(|d| d.view == Some(view))
+    }
+
+    /// The same of an elevation or a section.
+    pub fn detail_lines_at(&self, side: Side) -> Vec<(ElementId, Line2)> {
+        self.drafted_lines(|d| d.side == Some(side))
+    }
+
+    fn drafted_lines(&self, wanted: impl Fn(&Drafting) -> bool) -> Vec<(ElementId, Line2)> {
+        let all = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Drafting(drafting) if wanted(drafting) => Some((id, drafting)),
+            _ => None,
+        });
+        all.flat_map(|(id, d)| lines_of(&d.kind).into_iter().map(move |l| (id, l)))
+            .collect()
     }
 }
 

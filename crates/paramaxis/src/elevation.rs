@@ -97,6 +97,8 @@ struct Datum {
 pub struct Elevation {
     /// How large it was when last drawn.
     pub seen: Cell<Size>,
+    /// Detail lines on it and edges of regions, to snap to.
+    drawn: Vec<Line2>,
     /// What clicks do not pick.
     pub skip: Arc<BTreeSet<ElementId>>,
     style: VisualStyle,
@@ -155,6 +157,7 @@ impl Elevation {
     ) -> Option<Self> {
         let mut elevation = Self {
             seen: Cell::new(Size::new(800.0, 600.0)),
+            drawn: vec![],
             skip: Arc::default(),
             style: VisualStyle::default(),
             pens: Arc::default(),
@@ -297,6 +300,11 @@ impl Elevation {
             .flat_map(|f| &f.outline)
             .map(|(x, z)| Point2::new(*x, *z))
             .collect();
+        let drawn = self.side().map(|side| doc.detail_lines_at(side));
+        let drawn = drawn.into_iter().flatten().map(|(_, line)| line);
+        self.drawn = drawn.collect();
+        let ends = self.drawn.iter().flat_map(|l| [l.start, l.end]);
+        self.corners.extend(ends);
         let edges = model.walls().values().flat_map(|w| {
             let g = &w.geometry;
             let ends = [g.exterior_face, g.interior_face].map(|f| [f.start, f.end]);
@@ -368,7 +376,8 @@ impl Elevation {
             upright.map(|d| Line2::new(Point2::new(d.at, low.y), Point2::new(d.at, high.y)));
         let level = self.levels.iter();
         let level = level.map(|d| Line2::new(Point2::new(low.x, d.at), Point2::new(high.x, d.at)));
-        (&self.corners, upright.chain(level).collect())
+        let drawn = self.drawn.iter().copied();
+        (&self.corners, upright.chain(level).chain(drawn).collect())
     }
 
     /// The outline of where a face is cut, in the model.

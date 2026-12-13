@@ -93,9 +93,13 @@ impl ModelLine {
         check_run(&self.points, &self.bulges)
     }
 
+    /// Its parts, on the plane.
+    pub fn lines(&self) -> Vec<Line2> {
+        run(&self.points, &self.bulges)
+    }
+
     pub fn length(&self) -> f64 {
-        let lines = run(&self.points, &self.bulges);
-        lines.into_iter().map(Line2::length).sum()
+        self.lines().into_iter().map(Line2::length).sum()
     }
 
     /// What there is to see of it, on the plane.
@@ -336,6 +340,46 @@ impl Transaction<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Draws a model or detail line through other points, curving as
+    /// [`Line2::bulge`] says.
+    pub fn set_run(&mut self, id: ElementId, points: Vec<Point2>, bulges: Vec<f64>) -> Result<()> {
+        let instance = self.with_run(id, points, bulges)?;
+        self.write(id, Some(Record::Instance(instance)));
+        Ok(())
+    }
+
+    /// Another line just like a model or detail line, through other points.
+    pub fn add_run(
+        &mut self,
+        like: ElementId,
+        points: Vec<Point2>,
+        bulges: Vec<f64>,
+    ) -> Result<ElementId> {
+        let mut instance = self.with_run(like, points, bulges)?;
+        instance.pinned = false;
+        Ok(self.add(Record::Instance(instance)))
+    }
+
+    fn with_run(
+        &self,
+        id: ElementId,
+        to: Vec<Point2>,
+        curves: Vec<f64>,
+    ) -> Result<crate::model::Instance> {
+        check_run(&to, &curves)?;
+        let mut instance = self.instance(id)?.clone();
+        let (points, bulges) = match &mut instance.shape {
+            Shape::Line(line) => (&mut line.points, &mut line.bulges),
+            Shape::Drafting(crate::drafting::Drafting {
+                kind: crate::Draft::Line { points, bulges, .. },
+                ..
+            }) => (points, bulges),
+            _ => return Err(wrong_kind(id, "model or detail line")),
+        };
+        (*points, *bulges) = (to, curves);
+        Ok(instance)
     }
 
     fn edit_line(&mut self, id: ElementId, line: ModelLine) -> Result<()> {

@@ -72,7 +72,20 @@ pub(crate) fn find_snap(
     from: Option<Point2>,
     mode: Option<SnapOverride>,
 ) -> Snap {
-    let grids = guides(doc, Some(level), pointer);
+    find_snap_with(doc, level, walls, pointer, from, (mode, &[]))
+}
+
+/// The same with more lines to snap to.
+pub(crate) fn find_snap_with(
+    doc: &Document,
+    level: ElementId,
+    walls: &[PlanWall],
+    pointer: Pointer,
+    from: Option<Point2>,
+    (mode, lines): (Option<SnapOverride>, &[Line2]),
+) -> Snap {
+    let mut grids = guides(doc, Some(level), pointer);
+    grids.extend(lines);
     snap(
         walls,
         &Request {

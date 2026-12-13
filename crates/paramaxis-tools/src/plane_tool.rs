@@ -7,7 +7,7 @@ use crate::pen::{Pen, run_of};
 use crate::plan::PlanWall;
 use crate::shapes::{Shape, tangent_at};
 use crate::snap::{Snap, SnapOverride};
-use crate::stair_tool::find_snap;
+use crate::stair_tool::find_snap_with;
 use crate::wall_tool::Pointer;
 
 /// The place on a work plane that an upright view shows at `at`.
@@ -96,7 +96,14 @@ impl ModelLineTool {
             ..pointer
         };
         let from = self.pen.from();
-        let snap = find_snap(doc, level, walls, pointer, from, self.override_next);
+        let snap = find_snap_with(
+            doc,
+            level,
+            walls,
+            pointer,
+            from,
+            (self.override_next, self.pen.placed()),
+        );
         self.snap = Some(snap);
         self.place(Some((plane, snap.point)));
     }

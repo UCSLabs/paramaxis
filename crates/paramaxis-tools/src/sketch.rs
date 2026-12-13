@@ -1,14 +1,16 @@
 //! Sketch mode: drawing the boundary of a floor, ceiling, roof or shaft, or
-//! changing that of a region.
+//! changing that of a region, or a detail or model line.
 
 use std::collections::BTreeSet;
 
 use paramaxis_core::{
-    Boundary, BuiltIn, Category, Document, EdgeLine, ElementId, Error, Line2, Point2, RegionShape,
-    Result, RoofProfile, Side, TopConstraint, Value,
+    Boundary, BuiltIn, Category, Document, EdgeLine, ElementId, Error, Facing, Line2, Point2,
+    RegionShape, Result, RoofProfile, Side, Surface, TopConstraint, Value,
 };
 
+use crate::elevation::Plane;
 use crate::geometry::{keep, nearest_on, point, vec};
+use crate::pen::run_of;
 use crate::plan::{PlanWall, guides, pick_wall};
 use crate::shapes::{Drawn, Shape, tangent_at};
 use crate::snap::{Request, Snap, SnapOverride, snap};
@@ -108,6 +110,8 @@ pub struct Sketch {
     preview: Vec<Line2>,
     /// Of a roof shaped from the side, which is kept as it is.
     profile: Option<RoofProfile>,
+    /// What a model line is seen against, if it is not drawn as in a plan.
+    against: Option<Plane>,
 }
 
 impl Sketch {
@@ -133,6 +137,7 @@ impl Sketch {
             typed: String::new(),
             preview: vec![],
             profile: None,
+            against: None,
         }
     }
 
@@ -141,6 +146,9 @@ impl Sketch {
         let category = doc.category(id)?;
         if let Ok(shape) = doc.region_shape(id) {
             return Self::edit_region(doc, id, shape);
+        }
+        if Self::is_run(category) {
+            return Self::edit_run(doc, id);
         }
         let Boundary {
             loops,
@@ -186,10 +194,7 @@ impl Sketch {
     }
 
     fn edit_region(doc: &Document, id: ElementId, shape: &RegionShape) -> Result<Self> {
-        let level = match doc.region_plan(id) {
-            Some(view) => Some(doc.view_kind(view)?.level()),
-            None => None,
-        };
+        let level = drafted_level(doc, id)?;
         let settings = SketchSettings::new(Category::FilledRegions, doc.type_of(id)?);
         let lines = shape.edges().into_iter().flatten();
         let lines = lines.map(|(line, look)| SketchLine {
@@ -200,17 +205,126 @@ impl Sketch {
         Ok(Self {
             mode: SketchMode::Select,
             level,
-            side: doc.region_side(id),
+            side: doc.drafted_side(id),
             editing: Some(id),
             lines: lines.collect(),
             ..Self::new(Category::FilledRegions, settings)
         })
     }
 
+    /// Whether things of a category are lines that need not close.
+    fn is_run(category: Category) -> bool {
+        matches!(category, Category::DetailLines | Category::Lines)
+    }
+
+    /// Whether this is of a detail or model line, rather than a boundary.
+    pub fn is_of_lines(&self) -> bool {
+        Self::is_run(self.category)
+    }
+
+    /// Whether there are lines of something to sketch again.
+    pub fn can_edit(doc: &Document, id: ElementId) -> bool {
+        doc.slab_level(id).is_ok()
+            || doc.region_shape(id).is_ok()
+            || doc.model_line(id).is_ok()
+            || doc.detail_line(id).is_ok()
+    }
+
+    fn edit_run(doc: &Document, id: ElementId) -> Result<Self> {
+        let category = doc.category(id)?;
+        let settings = SketchSettings::new(category, doc.type_of(id)?);
+        let mut sketch = Self {
+            mode: SketchMode::Select,
+            editing: Some(id),
+            ..Self::new(category, settings)
+        };
+        let lines = match doc.model_line(id) {
+            Ok(line) => {
+                match doc.surface(&line.plane)? {
+                    Surface::Flat(z) => sketch.level = level_under(doc, z),
+                    Surface::Upright(on) => {
+                        let (side, plane) = view_of(doc, on)?;
+                        (sketch.side, sketch.against) = (Some(side), Some(plane));
+                    }
+                }
+                let lines = line.lines().into_iter();
+                let seen = |p| sketch.seen(doc, p);
+                lines.map(|l| carried(l, seen)).collect::<Result<_>>()?
+            }
+            Err(_) => {
+                sketch.level = drafted_level(doc, id)?;
+                sketch.side = doc.drafted_side(id);
+                doc.detail_line(id)?
+            }
+        };
+        sketch.lines = lines.into_iter().map(|l| sketch.sloped(l)).collect();
+        Ok(sketch)
+    }
+
+    /// The plane of the model line being edited, as a line in plan, with the
+    /// view it is seen in. None if it lies flat, or is a detail line.
+    fn upright(&self, doc: &Document) -> Result<Option<(Plane, Line2)>> {
+        let (Some(view), Some(id)) = (self.against, self.editing) else {
+            return Ok(None);
+        };
+        match doc.surface(&doc.model_line(id)?.plane)? {
+            Surface::Upright(on) => Ok(Some((view, on))),
+            Surface::Flat(_) => Ok(None),
+        }
+    }
+
+    /// Where the view shows a place on the plane.
+    fn seen(&self, doc: &Document, p: Point2) -> Result<Point2> {
+        let Some((view, on)) = self.upright(doc)? else {
+            return Ok(p);
+        };
+        let (at, z) = Surface::Upright(on).locate(p);
+        Ok(Point2::new(view.across(at), z))
+    }
+
+    /// The place on the plane that the view shows somewhere.
+    fn placed(&self, doc: &Document, p: Point2) -> Result<Point2> {
+        let Some((view, on)) = self.upright(doc)? else {
+            return Ok(p);
+        };
+        match view.meets(on, p.x) {
+            Some(along) => Ok(Point2::new(along, p.y)),
+            None => invalid("this view no longer sees the work plane"),
+        }
+    }
+
+    /// Leaves a detail or model line as it is now. What has come apart from it
+    /// becomes a line of its own.
+    fn finish_run(&mut self, doc: &mut Document, id: ElementId) -> Result<ElementId> {
+        let runs = follow(&self.lines()).map_err(|faults| {
+            self.faults = faults;
+            let why = "more than two of the marked lines meet, so it is not clear how they go on";
+            Error::InvalidValue(why.into())
+        })?;
+        if runs.is_empty() {
+            return invalid("no lines are left, so cancel and delete it instead");
+        }
+        let runs = runs.into_iter().map(|run| {
+            let run = run.into_iter().map(|l| carried(l, |p| self.placed(doc, p)));
+            Ok(run_of(&run.collect::<Result<Vec<_>>>()?))
+        });
+        let mut runs = runs.collect::<Result<Vec<_>>>()?.into_iter();
+        doc.transact("Edit Line", |t| {
+            if let Some((points, bulges)) = runs.next() {
+                t.set_run(id, points, bulges)?;
+            }
+            runs.try_for_each(|(points, bulges)| t.add_run(id, points, bulges).map(drop))
+        })?;
+        Ok(id)
+    }
+
     // ---- What to show ----
 
     pub fn prompt(&self) -> &'static str {
         match (self.mode, self.from.is_some() || self.picked.is_some()) {
+            (SketchMode::Select, _) if self.is_of_lines() => {
+                "Click a line to select it, with Ctrl or Cmd for more. Draw more, or Finish."
+            }
             (SketchMode::Select, _) => {
                 "Click a line to select it, with Ctrl or Cmd for more. Finish when the boundary is closed."
             }
@@ -378,7 +492,13 @@ impl Sketch {
             self.snap = None;
             return;
         }
-        self.follow(walls, (&[], &guides(doc, Some(level), pointer)), pointer);
+        let mut lines = guides(doc, Some(level), pointer);
+        // Those drawn on the same plan, but not as this was before.
+        let plan = self.editing.and_then(|id| doc.drafted_plan(id));
+        let drawn = plan.map(|view| doc.detail_lines_on(view));
+        let drawn = drawn.into_iter().flatten();
+        lines.extend(drawn.filter(|d| Some(d.0) != self.editing).map(|d| d.1));
+        self.follow(walls, (&[], &lines), pointer);
     }
 
     /// The same on an elevation or a section, with what there is to snap to.
@@ -688,6 +808,9 @@ impl Sketch {
     pub fn finish(&mut self, doc: &mut Document) -> Result<ElementId> {
         self.stop();
         self.faults.clear();
+        if let Some(id) = self.editing.filter(|_| self.is_of_lines()) {
+            return self.finish_run(doc, id);
+        }
         let (loops, loose) = assemble(&self.lines());
         if !loose.is_empty() {
             self.faults = loose;
@@ -793,6 +916,98 @@ impl Sketch {
 
 fn near(a: Point2, b: Point2) -> bool {
     vec(a).distance(vec(b)) <= JOINED
+}
+
+/// The level of the plan that something is drawn on, if it is on one.
+fn drafted_level(doc: &Document, id: ElementId) -> Result<Option<ElementId>> {
+    let view = doc.drafted_plan(id);
+    view.map(|view| Ok(doc.view_kind(view)?.level()))
+        .transpose()
+}
+
+/// The highest level that is no higher than something, or else the lowest.
+fn level_under(doc: &Document, z: f64) -> Option<ElementId> {
+    let levels = doc.levels().into_iter();
+    let levels = levels.filter_map(|id| Some((id, doc.elevation(id).ok()?)));
+    let mut levels: Vec<_> = levels.collect();
+    levels.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let under = levels.iter().rev().find(|(_, at)| *at <= z + 1.0);
+    under.or(levels.first()).map(|(id, _)| *id)
+}
+
+/// An elevation or a section that looks squarely at an upright plane.
+fn view_of(doc: &Document, on: Line2) -> Result<(Side, Plane)> {
+    let facing = [Facing::South, Facing::North, Facing::East, Facing::West];
+    let facing = facing.map(|f| (Side::Facing(f), Plane::facing(f)));
+    let sections = doc.sections().into_iter().filter_map(|id| {
+        let (line, _) = doc.section_cut(id).ok()?;
+        Some((Side::Section(id), Plane::section(line)))
+    });
+    let (x, y) = on.direction_at(0.0);
+    let square = |plane: &Plane| {
+        let (fx, fy) = plane.forward();
+        (fx * x + fy * y).abs() < 1e-6
+    };
+    let mut all = facing.into_iter().chain(sections);
+    all.find(|(_, plane)| square(plane)).ok_or_else(|| {
+        let why = "draw a section that looks straight at its work plane first, to edit it in";
+        Error::InvalidValue(why.into())
+    })
+}
+
+/// A line where its ends and its middle go.
+fn carried(line: Line2, to: impl Fn(Point2) -> Result<Point2>) -> Result<Line2> {
+    let (start, end) = (to(line.start)?, to(line.end)?);
+    Ok(match line.is_arc() {
+        true => Line2::through(start, to(line.at(line.length() / 2.0))?, end),
+        false => Line2::new(start, end),
+    })
+}
+
+/// Lines in the order that they follow each other, as one run for each that
+/// does not meet the rest, or the lines that meet where others do already.
+fn follow(lines: &[Line2]) -> std::result::Result<Vec<Vec<Line2>>, BTreeSet<usize>> {
+    let at = |p: Point2| {
+        let touching = move |(_, l): &(usize, &Line2)| near(l.start, p) || near(l.end, p);
+        lines.iter().enumerate().filter(touching).map(|(i, _)| i)
+    };
+    let crowded = |l: &Line2| [l.start, l.end].iter().any(|p| at(*p).count() > 2);
+    let faults = lines.iter().enumerate().filter(|(_, l)| crowded(l));
+    let faults: BTreeSet<_> = faults.map(|(i, _)| i).collect();
+    if !faults.is_empty() {
+        return Err(faults);
+    }
+    let mut left: BTreeSet<_> = (0..lines.len()).collect();
+    let mut runs = vec![];
+    while let Some(first) = left.pop_first() {
+        let mut run = std::collections::VecDeque::from([lines[first]]);
+        while let Some(next) = at(run[run.len() - 1].end).find(|i| left.contains(i)) {
+            left.remove(&next);
+            let end = run[run.len() - 1].end;
+            let line = match near(lines[next].start, end) {
+                true => lines[next],
+                false => lines[next].reversed(),
+            };
+            run.push_back(match line.start == end {
+                true => line,
+                false => line.with_end(0, end),
+            });
+        }
+        while let Some(next) = at(run[0].start).find(|i| left.contains(i)) {
+            left.remove(&next);
+            let start = run[0].start;
+            let line = match near(lines[next].end, start) {
+                true => lines[next],
+                false => lines[next].reversed(),
+            };
+            run.push_front(match line.end == start {
+                true => line,
+                false => line.with_end(1, start),
+            });
+        }
+        runs.push(run.into());
+    }
+    Ok(runs)
 }
 
 /// Follows lines end to end into closed loops, as the start of each line and

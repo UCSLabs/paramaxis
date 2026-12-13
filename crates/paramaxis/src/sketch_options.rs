@@ -195,8 +195,9 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
             .spacing(4)
     });
     let name = |b: BuiltIn| text(b.name()).size(TEXT_SIZE).width(FillPortion(5));
+    let is_line = sketch.is_of_lines();
     let is_region = sketch.category == Category::FilledRegions;
-    let place = (!is_region).then(|| {
+    let place = (!is_region && !is_line).then(|| {
         column![
             row![
                 name(BuiltIn::Level),
@@ -212,24 +213,26 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
         ]
         .spacing(4)
     });
-    let title = if sketch.editing().is_some() {
+    let title = if is_line {
+        format!("{}: editing", sketch.category.name())
+    } else if sketch.editing().is_some() {
         format!("{}: editing boundary", sketch.category.name())
     } else {
         format!("New {}", sketch.category.name())
     };
-    column![
-        text(title).size(13).style(text::primary),
-        pick_list(types, Some(choice(sketch.settings.type_id)), |c| {
-            Message::Type(c.id.expect("types always have an id"))
-        })
-        .text_size(13)
-        .width(Fill),
-    ]
-    .push(place)
-    .push(is_region.then(|| look_options(doc, sketch)))
-    .push(shaft)
-    .push(roof.then(|| slope_options(sketch, texts)))
-    .spacing(4)
-    .padding(8)
-    .into()
+    column![text(title).size(13).style(text::primary),]
+        .push((!is_line).then(|| {
+            pick_list(types, Some(choice(sketch.settings.type_id)), |c| {
+                Message::Type(c.id.expect("types always have an id"))
+            })
+            .text_size(13)
+            .width(Fill)
+        }))
+        .push(place)
+        .push(is_region.then(|| look_options(doc, sketch)))
+        .push(shaft)
+        .push(roof.then(|| slope_options(sketch, texts)))
+        .spacing(4)
+        .padding(8)
+        .into()
 }

@@ -2373,7 +2373,8 @@ impl App {
                     let seen = |(view, plan): (&ElementId, &Plan)| {
                         self.dock.is_visible(Panel::Plan(*view)) && plan.shows(id)
                     };
-                    let on_side = self.doc.region_side(id).is_some();
+                    let on_side =
+                        self.doc.drafted_side(id).is_some() || self.doc.model_line(id).is_ok();
                     if !on_side && !self.plans.iter().any(seen) {
                         self.notice =
                             Some("It is out of range of the open plans. See the 3D view.".into());
@@ -3917,8 +3918,15 @@ impl App {
             }
             M::EditFamily(id) => self.open_family(id),
             M::EditBoundary(id) => {
-                if let Ok(sketch) = Sketch::edit(&self.doc, id) {
-                    if let Some(view) = self.doc.region_plan(id) {
+                let sketch = match Sketch::edit(&self.doc, id) {
+                    Ok(sketch) => Some(sketch),
+                    Err(error) => {
+                        self.notice = Some(format!("Not opened: {error}"));
+                        None
+                    }
+                };
+                if let Some(sketch) = sketch {
+                    if let Some(view) = self.doc.drafted_plan(id) {
                         self.dock.open(Panel::Plan(view));
                         self.sync_views();
                     } else if let Some(source) = sketch.side().and_then(Source::of) {
@@ -5450,9 +5458,13 @@ impl App {
             own.push(B::new(i::DETACH, "Detach top", attach(false)));
         }
         if let (1, Some(first)) = (selected.len(), selected.first()) {
-            if self.doc.slab_level(*first).is_ok() || self.doc.region_shape(*first).is_ok() {
+            if Sketch::can_edit(&self.doc, *first) {
                 let edit = about(properties::Message::EditBoundary(*first));
-                own.push(B::new(i::EDIT, "Edit boundary", edit));
+                own.push(B::new(
+                    i::EDIT,
+                    properties::edit_label(&self.doc, *first),
+                    edit,
+                ));
             }
             if self.doc.model_text(*first).is_ok() {
                 let edit = Command::Review(review::Page::ModelText);
@@ -11331,6 +11343,44 @@ mod tests {
     }
 
     #[test]
+    fn lines_are_sketched_again() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        let details = |ui: &Ui| -> Vec<_> {
+            let types = ui.0.doc.types_in(Category::DetailLines).into_iter();
+            types.flat_map(|t| ui.0.doc.instances_of(t)).collect()
+        };
+        let middle = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        let along = |x: f32| Point::new(middle.x + x, middle.y);
+        ui.0.run(Command::Draft(DraftKind::Line));
+        for x in [-60.0, -20.0, 20.0, 60.0] {
+            ui.click(along(x));
+        }
+        ui.named(key::Named::Enter);
+        ui.0.run(Command::Select);
+        let line = details(&ui)[0];
+        ui.click(along(0.0));
+        assert_eq!(ui.0.view.selected.first(), Some(&line));
+        // Without its middle it is two lines.
+        ui.choose("Edit line");
+        assert!(ui.0.is_sketching(), "{}", ui.0.status());
+        ui.click(along(0.0));
+        ui.0.run(Command::Delete);
+        ui.choose("✓ Finish");
+        assert_eq!(details(&ui).len(), 2, "{}", ui.0.status());
+        assert_eq!(ui.0.doc.detail_line(line).unwrap().len(), 1);
+        // Nothing left is not a line.
+        let _ =
+            ui.0.update(Message::Properties(properties::Message::EditBoundary(line)));
+        ui.click(along(-40.0));
+        ui.0.run(Command::Delete);
+        ui.choose("✓ Finish");
+        assert!(ui.0.is_sketching() && ui.0.status().contains("delete it"));
+        ui.choose("✗ Cancel");
+        assert_eq!(details(&ui).len(), 2);
+    }
+
+    #[test]
     fn elevations_and_3d_views_show_phases() {
         use paramaxis_core::PhaseFilter;
         let mut ui = Ui::with(sample::floors(1).unwrap());
@@ -11613,7 +11663,7 @@ mod tests {
         assert_eq!(shape.loops().count(), 2);
         let unseen = shape.lines.iter().flatten();
         assert_eq!(unseen.filter(|l| **l == EdgeLine::Invisible).count(), 2);
-        assert_eq!(ui.0.doc.region_side(region), Some(side));
+        assert_eq!(ui.0.doc.drafted_side(region), Some(side));
         assert!(ui.0.view.selected.contains(&region));
 
         // A typed length, seen before it is drawn.

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use glam::DVec2;
 use paramaxis_core::{
     BuildingModel, CLOUD_SLICE, Category, Coat, Design, DetailLevel, Document, ElementId, Line2,
-    Point2, Result, ShaftShape, SlabShape, WallOpening, WallShape,
+    Point2, Result, ShaftShape, SlabShape, Surface, WallOpening, WallShape,
 };
 
 use crate::geometry::{nearest_on, point, vec};
@@ -446,7 +446,18 @@ pub(crate) fn guides(doc: &Document, level: Option<ElementId>, pointer: Pointer)
 fn model_guides(doc: &Document, level: ElementId, pointer: Pointer) -> Vec<Line2> {
     let base = doc.elevation(level).unwrap_or_default();
     let mut found = vec![];
-    for (id, _) in doc.model_lines() {
+    for (id, line) in doc.model_lines() {
+        // Those lying flat curve here as they do in their plane.
+        if let Ok(Surface::Flat(z)) = doc.surface(&line.plane) {
+            let near = |l: &Line2| {
+                let at = vec(pointer.at);
+                nearest_on(*l, at).distance(at) <= pointer.reach
+            };
+            if z >= base - DEPTH && z <= base + CUT_HEIGHT {
+                found.extend(line.lines().into_iter().filter(near));
+            }
+            continue;
+        }
         let points = doc.model_line_points(id).unwrap_or_default();
         let shown = |z: f64| z >= base - DEPTH && z <= base + CUT_HEIGHT;
         let sides = points

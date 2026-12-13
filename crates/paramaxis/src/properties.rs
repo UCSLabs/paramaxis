@@ -12,6 +12,7 @@ use paramaxis_core::{
     BuiltIn, Category, Column, DataType, Document, ElementId, Parameter, ParameterGroup,
     ParameterId, ParameterScope, PhaseFilter, Setting, Side, Value, ViewKind,
 };
+use paramaxis_tools::Sketch;
 
 use crate::dock::Panel;
 
@@ -147,8 +148,7 @@ pub fn view<'a>(
     let rows = column![header]
         .push(
             shared(selected.iter().map(|id| doc.type_of(*id).ok())).map(|id| {
-                let has_one = doc.slab_level(*first).is_ok() || doc.region_shape(*first).is_ok();
-                let boundary = selected.len() == 1 && has_one;
+                let boundary = selected.len() == 1 && Sketch::can_edit(doc, *first);
                 let family = doc.family_of(*first).ok();
                 let loaded = doc.loaded_families();
                 let editable = family.filter(|f| loaded.iter().any(|(id, _)| id == f));
@@ -156,10 +156,9 @@ pub fn view<'a>(
                 let walls = attached.clone().all(|a| a.is_ok());
                 let any = attached.flatten().any(|a| a.is_some());
                 row![small_button("Edit type", Message::EditType(id))]
-                    .push(
-                        boundary
-                            .then(|| small_button("Edit boundary", Message::EditBoundary(*first))),
-                    )
+                    .push(boundary.then(|| {
+                        small_button(edit_label(doc, *first), Message::EditBoundary(*first))
+                    }))
                     .push(editable.map(|f| small_button("Edit family", Message::EditFamily(f))))
                     .push(walls.then(|| small_button("Attach top", Message::AttachTop(true))))
                     .push(any.then(|| small_button("Detach top", Message::AttachTop(false))))
@@ -516,6 +515,14 @@ pub fn type_view<'a>(
     mouse_area(scrollable(rows).width(Fill).height(Fill))
         .on_exit(Message::Left)
         .into()
+}
+
+/// What to call sketching something again.
+pub fn edit_label(doc: &Document, id: ElementId) -> &'static str {
+    match doc.category(id) {
+        Ok(Category::DetailLines | Category::Lines) => "Edit line",
+        _ => "Edit boundary",
+    }
 }
 
 fn small_button<'a>(label: &'a str, message: Message) -> Element<'a, Message> {

@@ -11,7 +11,7 @@ use crate::pen::{Pen, run_of};
 use crate::plan::{PlanWall, pick_wall};
 use crate::shapes::{Shape, tangent_at};
 use crate::snap::{Snap, SnapOverride};
-use crate::stair_tool::find_snap;
+use crate::stair_tool::find_snap_with;
 use crate::wall_tool::Pointer;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -512,7 +512,10 @@ impl DraftTool {
                     orthogonal: pointer.orthogonal && !is_box,
                     ..pointer
                 };
-                let snap = find_snap(doc, level, walls, pointer, from, self.override_next);
+                let drawn = doc.detail_lines_on(view).into_iter().map(|(_, l)| l);
+                let drawn: Vec<_> = drawn.chain(self.pen.placed().iter().copied()).collect();
+                let with = (self.override_next, &drawn[..]);
+                let snap = find_snap_with(doc, level, walls, pointer, from, with);
                 at = snap.point;
                 self.snap = Some(snap);
             }
@@ -568,7 +571,9 @@ impl DraftTool {
                 self.side = None;
                 let at = self.snap.map_or(pointer.at, |s| s.point);
                 if self.kind == DraftKind::Line {
-                    let tangent = walls.iter().find_map(|w| tangent_at(w.location_line, at));
+                    let drawn = doc.detail_lines_on(view).into_iter().map(|(_, l)| l);
+                    let mut lines = walls.iter().map(|w| w.location_line).chain(drawn);
+                    let tangent = lines.find_map(|l| tangent_at(l, at));
                     let done = self.pen.click(at, pointer.reach, tangent);
                     return done.map_or(Ok(None), |lines| self.draw(doc, view, &lines));
                 }
