@@ -477,11 +477,11 @@ impl Plan {
         d.layer = Category::ImportedDrawings.name();
         for placed in &self.drawings {
             let own = self.looks.get(&placed.id).copied();
-            for shape in &placed.drawing.paths {
+            for shape in placed.paths() {
                 let points = placed_points(placed, shape);
                 d.line(path(&points), THIN, own.unwrap_or(rgb(shape.color)));
             }
-            for text in &placed.drawing.texts {
+            for text in placed.texts() {
                 let color = own.unwrap_or(rgb(text.color));
                 let (at, angle) = written(placed, text);
                 d.push(Item::Text {
@@ -1667,7 +1667,7 @@ fn written(placed: &PlacedDrawing, text: &ImportedText) -> (Point2, f64) {
 fn draw_imported(frame: &mut Frame, placed: &PlacedDrawing, view: Transform, own: Option<Color>) {
     let size = frame.size();
     let mut batches: Vec<(Color, Vec<Vec<Point>>)> = vec![];
-    for path in &placed.drawing.paths {
+    for path in placed.paths() {
         let mut reaches = [false; 4];
         let points = placed_points(placed, path).into_iter();
         let points: Vec<_> = points.map(|q| view.to_screen(q, size)).collect();
@@ -1700,7 +1700,7 @@ fn draw_imported(frame: &mut Frame, placed: &PlacedDrawing, view: Transform, own
         });
         frame.stroke(&path, stroke(color, 1.0));
     }
-    for text in &placed.drawing.texts {
+    for text in placed.texts() {
         let (at, angle) = written(placed, text);
         let height = (text.height / view.scale) as f32;
         let at = view.to_screen(at, size);

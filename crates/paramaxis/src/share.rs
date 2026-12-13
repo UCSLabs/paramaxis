@@ -163,7 +163,10 @@ impl App {
             }
             Message::Link => {
                 let dialog = rfd::AsyncFileDialog::new()
-                    .add_filter("Projects and IFC models", &["paramaxis", "ifc"])
+                    .add_filter(
+                        "Projects, models and drawings",
+                        &["paramaxis", "ifc", "dwg", "dxf"],
+                    )
                     .pick_file();
                 return Task::perform(dialog, |file| {
                     let path = file.map(|f| f.path().to_path_buf());
@@ -178,6 +181,14 @@ impl App {
                     true => "Links are up to date.".into(),
                     false => format!("Not loaded: {}", problems.join("; ")),
                 });
+            }
+            Message::OpenLinks => self.open_review(Page::Links),
+            Message::DrawingLayers(id) => {
+                self.review.drawing = Some(id);
+                self.review.page = Some(Page::DrawingLayers);
+            }
+            Message::ShowLayer(id, layer, on) => {
+                self.change("Layers of Drawing", |t| t.set_layer_shown(id, &layer, on));
             }
             Message::CopyDatums(link) => {
                 let mut count = 0;
@@ -362,7 +373,7 @@ impl App {
             Page::Flows => self.review.flows = self.doc.flows(&self.model),
             Page::Loads => self.work_out_loads(),
             Page::Frame => self.review.frame.analysis = None,
-            Page::Links | Page::Shown => {}
+            Page::Links | Page::Shown | Page::DrawingLayers => {}
             // What was found may not be there any more.
             Page::Clashes => self.review.clashes = None,
             Page::Panels | Page::Worksets | Page::Bearings | Page::Backups => {}
@@ -372,7 +383,8 @@ impl App {
 
     /// Reads linked files again. Gives what is wrong with any that cannot be.
     pub fn reload_links(&mut self) -> Vec<String> {
-        if self.doc.links().is_empty() {
+        let mut drawings = self.doc.drawings().into_iter();
+        if self.doc.links().is_empty() && drawings.all(|(_, path)| path.is_none()) {
             return vec![];
         }
         let path = self.files.path().map(Path::to_path_buf);
@@ -381,11 +393,43 @@ impl App {
         problems
     }
 
+    /// Puts a drawing on the level of the plan in front, to follow its file.
+    fn link_drawing(&mut self, path: &Path) {
+        let Some(plan) = self.front_plan() else {
+            self.notice = Some("Open a plan to put the drawing in.".into());
+            return;
+        };
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let read = fs::read(path).map_err(|e| e.to_string());
+        let read = match read.and_then(|bytes| paramaxis_exchange::read_cad(bytes, &name)) {
+            Ok(read) => read,
+            Err(problem) => {
+                self.notice = Some(format!("Not linked: {problem}"));
+                return;
+            }
+        };
+        let (level, shown) = (self.plans[&plan].level(), path.to_string_lossy());
+        self.change("Link Drawing", |t| {
+            t.link_drawing(level, Point2::new(0.0, 0.0), read.drawing, &shown)
+        });
+        if self.notice.is_none() {
+            let what = format!("Linked {name}");
+            self.notice = Some(crate::exchange::summary(&what, &read.notes));
+        }
+    }
+
     fn link(&mut self, path: &Path) {
         let same = |p: &Path| fs::canonicalize(p).ok();
         if self.files.path().is_some_and(|own| same(own) == same(path)) {
             self.notice = Some("A project cannot be linked to itself.".into());
             return;
+        }
+        let extension = path.extension().unwrap_or_default();
+        if ["dwg", "dxf"]
+            .iter()
+            .any(|e| extension.eq_ignore_ascii_case(e))
+        {
+            return self.link_drawing(path);
         }
         if let Err(problem) = files::read_project(path) {
             self.notice = Some(format!("Not linked: {problem}"));

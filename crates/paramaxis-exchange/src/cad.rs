@@ -268,6 +268,7 @@ impl<'a> Reader<'a> {
         for p in paths.chain(self.drawing.texts.iter_mut().map(|t| &mut t.at)) {
             *p = Point2::new(p.x - x, p.y - y);
         }
+        self.drawing.origin = Point2::new(x, y);
         true
     }
 

@@ -154,6 +154,7 @@ fn everything() -> (Project, ElementId) {
             t.create_note(plan, corner(0.0, 300.0), "A note")?;
             let black = Color { r: 0, g: 0, b: 0 };
             let drawing = ImportedDrawing {
+                origin: corner(0.1 + 0.2, 5e6),
                 name: "Survey".into(),
                 layers: vec!["Walls".into()],
                 paths: vec![ImportedPath {
@@ -171,7 +172,9 @@ fn everything() -> (Project, ElementId) {
                     text: "Ø200".into(),
                 }],
             };
-            t.import_drawing(l1, corner(100.0, 0.1 + 0.2), drawing)?;
+            t.import_drawing(l1, corner(100.0, 0.1 + 0.2), drawing.clone())?;
+            let linked = t.link_drawing(l1, corner(0.0, 0.0), drawing, "Survey.dwg")?;
+            t.set_layer_shown(linked, "Walls", false)?;
             let sheet = t.create_sheet(Sheet {
                 number: "A101".into(),
                 name: "Plans".into(),
@@ -733,12 +736,19 @@ fn files_saved_by_format_34_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_35_still_open() {
+    let doc = Document::from_file(include_str!("data/format-35.paramaxis")).unwrap();
+    assert_eq!(doc.hidden_on(None).len(), 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_35_still_open() {
-    assert_eq!(FORMAT_VERSION, 35);
-    let text = include_str!("data/format-35.paramaxis");
+fn files_saved_by_format_36_still_open() {
+    assert_eq!(FORMAT_VERSION, 36);
+    let text = include_str!("data/format-36.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

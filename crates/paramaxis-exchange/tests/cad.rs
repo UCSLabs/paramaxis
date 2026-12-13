@@ -1,5 +1,5 @@
-use paramaxis_core::{Color, Point2};
-use paramaxis_exchange::{CadFormat, CadItem, CadShape, read_cad, write_cad};
+use paramaxis_core::{Color, Document, Point2};
+use paramaxis_exchange::{CadFormat, CadItem, CadShape, read_cad, read_links, write_cad};
 
 const RED: Color = Color {
     r: 200,
@@ -293,4 +293,67 @@ fn damaged_files_are_refused() {
         }
     }
     assert!(write_cad(&[], 1.0, CadFormat::Dwg).is_ok());
+}
+
+#[test]
+fn linked_drawings_follow_their_files() {
+    // As surveys are, a long way from the origin.
+    const FAR: f64 = 5_000_000.0;
+    let line = |layer: &str, x: f64| CadItem {
+        layer: layer.into(),
+        color: BLACK,
+        shape: CadShape::Line {
+            points: vec![p(FAR + x, FAR), p(FAR + x, FAR + 4000.0)],
+            closed: false,
+            width: 0.1,
+            dashed: false,
+        },
+    };
+    let folder = std::env::temp_dir().join(format!("paramaxis-links-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("Survey.dxf");
+    let write = |items: &[CadItem]| {
+        let bytes = write_cad(items, 1.0, CadFormat::Dxf).unwrap();
+        std::fs::write(&file, &bytes).unwrap();
+        bytes
+    };
+    let bytes = write(&[line("Walls", 0.0), line("Trees", 1000.0)]);
+    let read = read_cad(bytes, "Survey").unwrap().drawing;
+    let mut doc = Document::new();
+    let id = doc
+        .transact("Link", |t| {
+            let level = t.create_level(None, 0.0)?;
+            let id = t.link_drawing(level, p(100.0, 0.0), read, &file.to_string_lossy())?;
+            t.set_layer_shown(id, "Trees", false)?;
+            Ok(id)
+        })
+        .unwrap();
+    // Where the walls are in plan, and how many lines show.
+    let seen = |doc: &Document| {
+        let placed = doc.placed_drawing(id).unwrap();
+        let walls = placed.drawing.layers.iter().position(|l| l == "Walls");
+        let mut paths = placed.paths().filter(|q| Some(q.layer) == walls);
+        let at = placed.place(paths.next().unwrap().points[0]);
+        ((at.x.round(), at.y.round()), placed.paths().count())
+    };
+    let first = seen(&doc);
+    assert_eq!(first.1, 1);
+    assert!(read_links(&mut doc, None).is_empty());
+    assert_eq!(doc.undo_names().count(), 1, "nothing has changed yet");
+
+    // Something further west does not push the rest along.
+    write(&[
+        line("Walls", 0.0),
+        line("Trees", 1000.0),
+        line("Roads", -3000.0),
+    ]);
+    assert!(read_links(&mut doc, None).is_empty());
+    assert_eq!(seen(&doc), (first.0, 2));
+
+    // Without its file it stays as it was.
+    std::fs::remove_file(&file).unwrap();
+    let problems = read_links(&mut doc, None);
+    assert!(problems[0].contains("not there"), "{problems:?}");
+    assert_eq!(seen(&doc), (first.0, 2));
+    std::fs::remove_dir(&folder).unwrap();
 }

@@ -1,5 +1,6 @@
 //! Drawings brought in from other programs, to work over in plans.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -11,13 +12,25 @@ use crate::transaction::{check_name, check_points};
 use crate::{Category, Color, Document, ElementId, Error, Line2, Point2, Result, Transaction};
 
 /// Line work and writing, in millimetres from wherever it starts.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImportedDrawing {
     /// Usually that of the file it came from.
     pub name: String,
     pub layers: Vec<String>,
     pub paths: Vec<ImportedPath>,
     pub texts: Vec<ImportedText>,
+    /// What was taken off every place in it, if the file had it far from its
+    /// own origin.
+    #[serde(default = "nowhere", skip_serializing_if = "is_nowhere")]
+    pub origin: Point2,
+}
+
+fn nowhere() -> Point2 {
+    Point2::new(0.0, 0.0)
+}
+
+fn is_nowhere(p: &Point2) -> bool {
+    *p == nowhere()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -62,6 +75,12 @@ pub(crate) struct Import {
     pub mirrored: bool,
     /// Shared, as it never changes and may be large.
     pub drawing: Arc<ImportedDrawing>,
+    /// The file that it is read from again, if it is linked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Names of layers that are not shown.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub hidden: BTreeSet<String>,
 }
 
 /// An imported drawing where it is on a level.
@@ -72,9 +91,22 @@ pub struct PlacedDrawing {
     pub position: Point2,
     pub rotation: f64,
     pub mirrored: bool,
+    /// Whether each of its layers is hidden.
+    pub hidden: Vec<bool>,
 }
 
 impl PlacedDrawing {
+    /// The paths that are on layers that show.
+    pub fn paths(&self) -> impl Iterator<Item = &ImportedPath> {
+        let paths = self.drawing.paths.iter();
+        paths.filter(|p| !self.hidden[p.layer])
+    }
+
+    pub fn texts(&self) -> impl Iterator<Item = &ImportedText> {
+        let texts = self.drawing.texts.iter();
+        texts.filter(|t| !self.hidden[t.layer])
+    }
+
     fn new(id: ElementId, import: &Import) -> Self {
         Self {
             id,
@@ -82,6 +114,10 @@ impl PlacedDrawing {
             position: import.position,
             rotation: import.rotation,
             mirrored: import.mirrored,
+            hidden: {
+                let layers = import.drawing.layers.iter();
+                layers.map(|l| import.hidden.contains(l)).collect()
+            },
         }
     }
 
@@ -116,7 +152,7 @@ impl PlacedDrawing {
     pub fn lines_near(&self, at: Point2, reach: f64) -> Vec<Line2> {
         let at = self.find(at);
         let mut near = vec![];
-        for line in self.drawing.paths.iter().flat_map(ImportedPath::lines) {
+        for line in self.paths().flat_map(ImportedPath::lines) {
             // An arc bulges by no more than its length times this.
             let extra = line.bulge.abs() / 2.0
                 * (line.end.x - line.start.x).hypot(line.end.y - line.start.y)
@@ -143,6 +179,18 @@ impl PlacedDrawing {
             )
         });
         bounds.map_or(vec![], |(a, b)| vec![a, b])
+    }
+}
+
+impl Default for ImportedDrawing {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            layers: vec![],
+            paths: vec![],
+            texts: vec![],
+            origin: nowhere(),
+        }
     }
 }
 
@@ -189,6 +237,15 @@ impl Document {
         self.import(id).map(|i| PlacedDrawing::new(id, i))
     }
 
+    /// Every imported drawing, with the file that it is linked to if it is.
+    pub fn drawings(&self) -> Vec<(ElementId, Option<&str>)> {
+        let imports = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Import(import) => Some((id, import.source.as_deref())),
+            _ => None,
+        });
+        imports.collect()
+    }
+
     /// Drawings to show in the plans of a level.
     pub fn drawings_on(&self, level: ElementId) -> Vec<PlacedDrawing> {
         let imports = self.instances().filter_map(|(id, i)| match &i.shape {
@@ -216,8 +273,60 @@ impl Transaction<'_> {
             rotation: 0.0,
             mirrored: false,
             drawing: Arc::new(drawing),
+            source: None,
+            hidden: BTreeSet::new(),
         });
         self.add_to(Category::ImportedDrawings, shape)
+    }
+
+    /// The same, but to be read again whenever its file changes.
+    pub fn link_drawing(
+        &mut self,
+        level: ElementId,
+        position: Point2,
+        drawing: ImportedDrawing,
+        path: &str,
+    ) -> Result<ElementId> {
+        if path.trim().is_empty() {
+            return Err(Error::InvalidValue("a link needs a file".into()));
+        }
+        let id = self.import_drawing(level, position, drawing)?;
+        self.update_import(id, |i| i.source = Some(path.into()))?;
+        Ok(id)
+    }
+
+    /// Replaces what is in a drawing with what its file has now. Everything in
+    /// it stays in line with what it was drawn over.
+    pub fn refresh_drawing(&mut self, id: ElementId, drawing: ImportedDrawing) -> Result<()> {
+        drawing.check()?;
+        check_points(&[drawing.origin])?;
+        let placed = self.placed_drawing(id)?;
+        let old = placed.drawing.origin;
+        let by = Point2::new(drawing.origin.x - old.x, drawing.origin.y - old.y);
+        let position = placed.place(by);
+        self.update_import(id, |i| {
+            i.position = position;
+            i.drawing = Arc::new(drawing);
+        })
+    }
+
+    /// Shows or hides a layer of a drawing, by name.
+    pub fn set_layer_shown(&mut self, id: ElementId, layer: &str, shown: bool) -> Result<()> {
+        if !self.import(id)?.drawing.layers.iter().any(|l| l == layer) {
+            return Err(Error::InvalidName(layer.into()));
+        }
+        self.update_import(id, |i| {
+            match shown {
+                true => i.hidden.remove(layer),
+                false => i.hidden.insert(layer.into()),
+            };
+        })
+    }
+
+    fn update_import(&mut self, id: ElementId, edit: impl FnOnce(&mut Import)) -> Result<()> {
+        let mut import = self.import(id)?.clone();
+        edit(&mut import);
+        self.update_instance(id, |i| i.shape = Shape::Import(import))
     }
 }
 
@@ -242,6 +351,7 @@ mod tests {
             position: Point2::new(500.0, 200.0),
             rotation: 1.0,
             mirrored: true,
+            hidden: vec![false],
         };
         let p = Point2::new(123.0, 45.0);
         let back = placed.find(placed.place(p));

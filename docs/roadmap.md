@@ -58,6 +58,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 47. Layers of walls, floors, roofs and ceilings, edited and shown in plans (9.1)
 48. Winders on stairs (9.1)
 49. Extruded roofs, straight and curved (9.1)
+50. Links to DWG and DXF drawings, and their layers (9.10)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -147,8 +148,8 @@ Cloud features are excluded, as in the spec (21).
   and a run through an IFC validator.
 - DWG and DXF export has one fixed set of layers, named after categories, and only
   for plans and sheets. Dimensions go out as lines and text. Import leaves out
-  hatches and 3D solids, always goes on one level, and its layers cannot be hidden
-  one by one. Neither has been tried yet with files from, or in, other CAD programs.
+  hatches and 3D solids, and always goes on one level. Linked drawings show as they last were if their file is missing,
+  and one that has changed is updated as an edit that can be undone. Neither has been tried yet with files from, or in, other CAD programs.
 - DWG support is the `acadrust` crate (MPL-2.0). Its notices credit ACadSharp
   (MIT), but comments in its source also cite the format notes of LibreDWG, which
   is GPL. Worth a look by whoever decides on licensing before anything ships. Only
@@ -241,7 +242,7 @@ Cloud features are excluded, as in the spec (21).
   their own, and whole: their contents cannot be picked, hidden, tagged, snapped to or
   scheduled one by one. They follow the finished building, with no choice of phase or
   option, and are left out of IFC. IFC files can be linked, as well as
-  the importer reads them, but not DWG or point cloud files.
+  the importer reads them, and DWG and DXF drawings, but not point cloud files.
 - Only levels and grids can be copied and watched, not walls, columns or floors. A change of
   name there is not reported, and differences can be accepted or no longer watched, but not
   put off or commented on.

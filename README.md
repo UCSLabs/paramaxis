@@ -56,6 +56,7 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Layers | Select a wall, floor, roof or ceiling, then Edit type and Layers. Each layer has a function, a material and a thickness, and the core boundaries move up and down between them. Plans at 1:50 or larger show the layers of walls. |
 | Slanted walls | Select a wall and type its Slant in Properties, in degrees towards its exterior. A mass has a Size at Top, for a building that tapers. |
 | Links | Links, under SHARE, shows other projects, or IFC models, in this one. Copy levels and grids keeps copies of theirs, and Links lists any that have changed there since, to accept or stop watching. Clashes can compare against linked projects. |
+| Linked drawings | Under SHARE, Links…, choose Link a file and pick a DWG or DXF. It goes on the plan in front, and is read again when the project opens or on Reload. Layers… chooses which of its layers show, and works for imported drawings too. |
 | Phases | Phases, under MANAGE, lists the stages of the work. A plan's phase and phase filter are in Properties, and what is drawn in it is built in that phase. Demolish takes down the selection: red in the plan, gone from 3D. |
 | Design options | Click Main Model in the status bar. While an option is being edited, new elements go in it and views show it instead of the primary one. |
 | Groups, assemblies | `GP` groups the selection, and Place group, under MANAGE, puts down more. Edit group, then Finish group, changes every copy. Assembly gives the selection a plan and a sheet of its own. |

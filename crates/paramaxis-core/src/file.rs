@@ -31,9 +31,9 @@ use crate::{
 /// pins, 26 calculated columns and highlights, 27 drafting, 28 borrowed
 /// elements, 29 spiral stairs,
 /// 30 drafting on elevations, 31 keynotes and revisions, 32 what
-/// upright views hide, 33 slanted walls and tapering masses, 34 winders on stairs, and 35 extruded
-/// roofs. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 35;
+/// upright views hide, 33 slanted walls and tapering masses, 34 winders on stairs, 35 extruded roofs, and
+/// 36 linked drawings and hidden layers of them. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 36;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -396,7 +396,7 @@ impl Document {
                         }
                         Shape::Import(import) => {
                             self.level(import.level)?;
-                            check_points(&[import.position])?;
+                            check_points(&[import.position, import.drawing.origin])?;
                             import.drawing.check()?;
                             import.rotation.is_finite()
                                 && self.category(i.type_id)? == Category::ImportedDrawings

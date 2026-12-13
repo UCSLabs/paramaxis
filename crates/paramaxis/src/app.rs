@@ -5615,6 +5615,45 @@ mod tests {
     }
 
     #[test]
+    fn a_drawing_is_linked_and_its_layers_hidden() {
+        use paramaxis_exchange::{CadFormat, CadItem, CadShape, write_cad};
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let line = |layer: &str, y: f64| CadItem {
+            layer: layer.into(),
+            color: paramaxis_core::Color { r: 0, g: 0, b: 0 },
+            shape: CadShape::Line {
+                points: [0.0, 5000.0]
+                    .map(|x| paramaxis_core::Point2::new(x, y))
+                    .to_vec(),
+                closed: false,
+                width: 0.1,
+                dashed: false,
+            },
+        };
+        let bytes = write_cad(&[line("A", 0.0), line("B", 900.0)], 1.0, CadFormat::Dwg);
+        let name = format!("paramaxis-ui-link-{}.dwg", std::process::id());
+        let file = std::env::temp_dir().join(name);
+        std::fs::write(&file, bytes.unwrap()).unwrap();
+        let linked = review::Message::Linked(Some(file.clone()));
+        let _ = ui.0.update(Message::Review(linked));
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(ui.0.doc.drawings().len(), 1, "{}", ui.0.status());
+        let shown = |ui: &Ui| {
+            let id = ui.0.doc.drawings()[0].0;
+            ui.0.doc.placed_drawing(id).unwrap().paths().count()
+        };
+        assert_eq!(shown(&ui), 2);
+        ui.0.run(Command::Review(review::Page::Links));
+        ui.choose("Layers…");
+        ui.choose("B");
+        assert_eq!(shown(&ui), 1);
+        ui.choose("Back");
+        ui.choose("Reload");
+        assert!(ui.0.status().contains("not there"), "{}", ui.0.status());
+        assert_eq!(shown(&ui), 1);
+    }
+
+    #[test]
     fn a_wall_type_is_built_from_layers() {
         let (mut ui, _) = room();
         ui.named(key::Named::Escape);

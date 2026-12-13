@@ -30,6 +30,8 @@ pub enum Page {
     Shown,
     /// Linked projects, and copies that no longer match them.
     Links,
+    /// Which layers of an imported drawing show.
+    DrawingLayers,
     Worksets,
     /// Earlier versions of the central file.
     Backups,
@@ -59,6 +61,8 @@ pub struct Review {
     pub workset: String,
     pub backups: Vec<std::path::PathBuf>,
     pub bearings: String,
+    /// The imported drawing whose layers are being chosen.
+    pub drawing: Option<ElementId>,
 }
 
 #[derive(Debug, Clone)]
@@ -82,6 +86,9 @@ pub enum Message {
     Link,
     Linked(Option<std::path::PathBuf>),
     ReloadLinks,
+    OpenLinks,
+    DrawingLayers(ElementId),
+    ShowLayer(ElementId, String, bool),
     CopyDatums(ElementId),
     Unlink(ElementId),
     Accept(ElementId),
@@ -658,7 +665,8 @@ impl std::fmt::Display for Named {
 
 fn links<'a>(doc: &Document) -> Element<'a, Message> {
     let links = doc.links();
-    let none = links.is_empty();
+    let drawings = doc.drawings();
+    let none = links.is_empty() && drawings.iter().all(|(_, path)| path.is_none());
     let rows = links.into_iter().map(|(id, path)| {
         let loaded = doc.is_linked(id);
         let watched = doc.monitors().iter().filter(|(_, m)| m.link == id).count();
@@ -680,6 +688,24 @@ fn links<'a>(doc: &Document) -> Element<'a, Message> {
         .align_y(Center)
         .into()
     });
+    let drawings = drawings.into_iter().map(|(id, path)| {
+        let name = doc.placed_drawing(id).map(|d| d.drawing.name.clone());
+        let (shown, state) = match path {
+            Some(path) => (path.to_string(), "linked drawing"),
+            None => (name.unwrap_or_default(), "imported, not linked"),
+        };
+        row![
+            cell(shown, 6),
+            cell(state.into(), 3),
+            action("Show", Some(Message::Show(vec![id]))),
+            action("Layers…", Some(Message::DrawingLayers(id))),
+            action("Remove", Some(Message::Unlink(id))),
+        ]
+        .spacing(6)
+        .align_y(Center)
+        .into()
+    });
+    let rows = rows.chain(drawings);
     let drifts = doc.drifts();
     let any = !drifts.is_empty();
     let summary = match any {
@@ -697,17 +723,17 @@ fn links<'a>(doc: &Document) -> Element<'a, Message> {
         .into()
     });
     column![
-        text("Linked Projects").size(16),
+        text("Links").size(16),
         text(match none {
             true =>
-                "Other projects can be shown in this one, each at its own place, and stay in \
-                 their own files.",
+                "Projects, IFC models and DWG or DXF drawings can be shown in this one, each at its \
+                 own place, and stay in their own files.",
             false => "Links are read again when this project is opened, or on Reload.",
         })
         .size(TEXT_SIZE),
         scrollable(column(rows).spacing(4).padding([0, 14])).height(200),
         row![
-            action("Link a project…", Some(Message::Link)),
+            action("Link a file…", Some(Message::Link)),
             action("Reload", (!none).then_some(Message::ReloadLinks)),
         ]
         .spacing(6),
@@ -717,6 +743,38 @@ fn links<'a>(doc: &Document) -> Element<'a, Message> {
         scrollable(column(drifts).spacing(4).padding([0, 14])).height(Fill),
         row![
             action("Accept all", any.then_some(Message::AcceptAll)),
+            space().width(Fill),
+            action("Done", Some(Message::Close)),
+        ],
+    ]
+    .spacing(10)
+    .into()
+}
+
+fn drawing_layers<'a>(doc: &Document, id: ElementId) -> Element<'a, Message> {
+    let Ok(placed) = doc.placed_drawing(id) else {
+        return column![
+            text("The drawing is not there any more.").size(TEXT_SIZE),
+            action("Back", Some(Message::OpenLinks)),
+        ]
+        .into();
+    };
+    let layers = placed.drawing.layers.iter().zip(&placed.hidden);
+    let rows = layers.map(|(name, hidden)| {
+        let layer = name.clone();
+        checkbox(!hidden)
+            .label(name.clone())
+            .size(14)
+            .text_size(TEXT_SIZE)
+            .on_toggle(move |on| Message::ShowLayer(id, layer.clone(), on))
+            .into()
+    });
+    column![
+        text(format!("Layers of {}", placed.drawing.name)).size(16),
+        text("Those ticked show in plans.").size(TEXT_SIZE),
+        scrollable(column(rows).spacing(6).padding([0, 14])).height(Fill),
+        row![
+            action("Back", Some(Message::OpenLinks)),
             space().width(Fill),
             action("Done", Some(Message::Close)),
         ],
@@ -811,6 +869,7 @@ impl Review {
             workset: String::new(),
             backups: vec![],
             bearings: String::new(),
+            drawing: None,
         }
     }
 
@@ -823,6 +882,10 @@ impl Review {
             Page::Loads => self.loads(doc),
             Page::Frame => self.frame(doc, selected),
             Page::Links => links(doc),
+            Page::DrawingLayers => match self.drawing {
+                Some(id) => drawing_layers(doc, id),
+                None => links(doc),
+            },
             Page::Shown => self.shown(doc),
             Page::Worksets => self.worksets(doc, selected),
             Page::Bearings => self.bearings(),
