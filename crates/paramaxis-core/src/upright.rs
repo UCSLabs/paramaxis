@@ -58,6 +58,9 @@ pub struct Upright {
     /// The way that it goes through the building, if it is a walkthrough.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub walk: Option<Walk>,
+    /// Edges that it draws in its own way. No template says anything of those.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linework: Vec<crate::ViewEdge>,
 }
 
 fn is_off(on: &bool) -> bool {
@@ -229,6 +232,11 @@ impl Upright {
         !self.hidden.is_empty() || !self.elements.is_empty()
     }
 
+    /// Whether it draws any edges in a way of their own.
+    pub fn has_linework(&self) -> bool {
+        !self.linework.is_empty()
+    }
+
     /// Whether it draws anything other than as usual, or may leave it out by
     /// a filter.
     fn paints(&self) -> bool {
@@ -347,6 +355,7 @@ impl Document {
     }
 
     pub(crate) fn check_upright(&self, upright: &Upright) -> Result<()> {
+        self.check_view_edges(&upright.linework)?;
         if let Some(saved) = &upright.saved {
             let [x, y, z] = saved.target;
             let all = [x, y, z, saved.distance, saved.yaw, saved.pitch];
@@ -513,6 +522,19 @@ impl Transaction<'_> {
             upright: true,
             free: BTreeSet::new(),
         })))
+    }
+
+    /// Changes what no template has a say in.
+    pub(crate) fn update_upright(
+        &mut self,
+        view: Option<Side>,
+        change: impl FnOnce(&mut Upright),
+    ) -> Result<()> {
+        let mut upright = self.own_upright(view);
+        change(&mut upright);
+        self.check_upright(&upright)?;
+        self.write_upright(upright);
+        Ok(())
     }
 
     fn write_upright(&mut self, upright: Upright) {

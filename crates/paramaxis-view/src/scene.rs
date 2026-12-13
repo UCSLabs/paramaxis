@@ -77,7 +77,8 @@ impl Material {
     }
 }
 
-/// Set on what a view fades, and on lines of things that are nothing else.
+/// Set on what a view fades, and on lines that keep their colour in every
+/// style, such as those of things that are nothing else.
 /// The first bit of all says that there is a colour.
 const FADED: u32 = 1 << 30;
 const LOOSE: u32 = 1 << 29;
@@ -117,6 +118,11 @@ pub(crate) fn painted_end(vertex: Vertex, paint: Option<Graphics>, is_loose: boo
         normal: [f32::from(paint.weight.unwrap_or(0)), low, high],
         ..vertex
     }
+}
+
+/// Whether a line keeps its own colour where faces have the colour.
+pub(crate) fn keeps_color(end: &Vertex) -> bool {
+    end.material & LOOSE != 0
 }
 
 /// What [`painted_end`] was given.
@@ -207,8 +213,9 @@ fn without(low: f64, high: f64, beyond: &[(f64, f64)]) -> Vec<(f64, f64)> {
     gaps
 }
 
-/// How far along a ray it passes a line between two points, if close enough.
-fn passes(ray: Ray, a: Vec3, b: Vec3) -> Option<f32> {
+/// How far along a ray it passes a line between two points, if close enough,
+/// with how close that is and where on the line.
+pub(crate) fn passes(ray: Ray, a: Vec3, b: Vec3) -> Option<(f32, f32, Vec3)> {
     let (line, between) = (b - a, a - ray.origin);
     let slant = line.dot(ray.direction);
     let spread = line.length_squared() - slant * slant;
@@ -220,7 +227,7 @@ fn passes(ray: Ray, a: Vec3, b: Vec3) -> Option<f32> {
     let at = a + line * on.clamp(0.0, 1.0);
     let t = (at - ray.origin).dot(ray.direction);
     let gap = at.distance(ray.origin + ray.direction * t);
-    (t >= 0.0 && gap <= ray.slack.0 + ray.slack.1 * t).then_some(t)
+    (t >= 0.0 && gap <= ray.slack.0 + ray.slack.1 * t).then_some((t, gap, at))
 }
 
 fn chunk_of(wall: ElementId) -> u64 {
@@ -376,9 +383,14 @@ impl Scene {
         }
     }
 
-    fn elements(&self) -> impl Iterator<Item = (&Chunk, &Element)> {
+    pub(crate) fn elements(&self) -> impl Iterator<Item = (&Chunk, &Element)> {
         let chunks = self.chunks.values();
         chunks.flat_map(|c| c.elements.iter().map(move |e| (&**c, e)))
+    }
+
+    /// How many lines there are, straight from one corner to the next.
+    pub fn line_count(&self) -> usize {
+        self.chunks.values().map(|c| c.lines.len() / 2).sum()
     }
 
     pub fn len(&self) -> usize {
@@ -498,7 +510,8 @@ impl Chunk {
         let at = |i: u32| Vec3::from_array(self.vertices[i as usize].position);
         let passes = lines
             .iter()
-            .filter_map(|[a, b]| passes(ray, at(*a), at(*b)));
+            .filter_map(|[a, b]| passes(ray, at(*a), at(*b)))
+            .map(|(t, ..)| t);
         passes.min_by(f32::total_cmp)
     }
 
@@ -1023,7 +1036,7 @@ impl Chunk {
     }
 }
 
-fn enters_box(ray: Ray, low: Vec3, high: Vec3) -> bool {
+pub(crate) fn enters_box(ray: Ray, low: Vec3, high: Vec3) -> bool {
     // Padded, so that rounding cannot lose a grazing hit.
     let (a, b) = (low - 1e-3 - ray.origin, high + 1e-3 - ray.origin);
     let (mut near, mut far) = (0.0f32, f32::INFINITY);
@@ -1043,7 +1056,7 @@ fn enters_box(ray: Ray, low: Vec3, high: Vec3) -> bool {
 }
 
 /// Distance along the ray to a triangle, from either side (Möller–Trumbore).
-fn hit(ray: Ray, [a, b, c]: [Vec3; 3]) -> Option<f32> {
+pub(crate) fn hit(ray: Ray, [a, b, c]: [Vec3; 3]) -> Option<f32> {
     let (ab, ac) = (b - a, c - a);
     let p = ray.direction.cross(ac);
     let det = ab.dot(p);

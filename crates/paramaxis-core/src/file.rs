@@ -46,8 +46,9 @@ use crate::{
 /// colours and filters in elevations, sections and 3D views, 66 pens and patterns of lines,
 /// 67 how the whole project draws each
 /// category, 68 styles of lines, 69 widths of pens and line
-/// patterns of a project's own, and 70 pens for 3D views, holes in regions and lines for each edge. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 70;
+/// patterns of a project's own, 70 pens for 3D views, holes in
+/// regions and lines for each edge, and 71 edges that one view draws in its own way. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 71;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -546,6 +547,7 @@ impl Document {
                 Record::View(view) => {
                     self.level(view.kind.level())?;
                     view.settings.check(self)?;
+                    self.check_view_edges(&view.linework)?;
                     view.phase.map_or(Ok(()), |p| self.phase(p).map(|_| ()))?;
                     view.only.map_or(Ok(()), |a| self.assembly(a).map(|_| ()))?;
                     view.callout_of

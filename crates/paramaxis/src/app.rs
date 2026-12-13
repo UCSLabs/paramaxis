@@ -14,10 +14,10 @@ use iced::{
     window,
 };
 use paramaxis_core::{
-    BuildingModel, BuiltIn, Category, ConnectionKind, Document, ElementId, Enclosure, FilterUse,
-    Graphics, LocationLine, Moment, Parameter, ParameterGroup, ParameterId, Result, RunKind,
-    Setting, StructuralType, TopConstraint, Transaction, Value, ViewFilter, ViewKind, VisualStyle,
-    WallJoin, WorkPlane,
+    BuildingModel, BuiltIn, Category, ConnectionKind, Document, EdgeLine, EdgeView, ElementId,
+    Enclosure, FilterUse, Graphics, LocationLine, Moment, Parameter, ParameterGroup, ParameterId,
+    Result, RunKind, Setting, StructuralType, TopConstraint, Transaction, Value, ViewFilter,
+    ViewKind, VisualStyle, WallJoin, WorkPlane,
 };
 use paramaxis_tools::{
     Clicked, ComponentSettings, ComponentTool, DimensionTool, DraftKind, DraftTool, EyeKind,
@@ -140,6 +140,8 @@ pub enum Message {
     Dashed(bool),
     /// The style of lines to be drawn.
     LineStyle(Option<ElementId>),
+    /// What the linework tool draws edges as.
+    Linework(EdgeLine),
     /// Whether an extruded roof is drawn in curves.
     Curved(bool),
     /// The plane an extruded roof starts at, if not the walls.
@@ -261,6 +263,7 @@ pub enum Command {
     Tag,
     /// Chooses how walls meet.
     WallJoins,
+    Linework,
     /// Draws lines on the work plane.
     ModelLine,
     /// Puts a camera, or draws the way for one to go.
@@ -407,7 +410,8 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 63] = [
+const SHORTCUTS: [(&str, Command); 64] = [
+    ("LW", Command::Linework),
     ("WT", Command::Tile),
     ("BX", Command::SectionBox(Boxed::Selection)),
     ("DT", Command::Services(RunKind::Duct)),
@@ -527,6 +531,8 @@ pub struct App {
     pub work_plane: Option<WorkPlane>,
     /// The last solid text placed, for the next to be like.
     pub last_text: Option<TextTool>,
+    /// What the linework tool last drew edges as.
+    pub linework: EdgeLine,
     pub show_plane: bool,
     /// Whether the next thing clicked gives the work plane.
     pub picking_plane: bool,
@@ -687,6 +693,7 @@ impl App {
             choosing: false,
             work_plane: None,
             last_text: None,
+            linework: EdgeLine::Invisible,
             show_plane: false,
             picking_plane: false,
             pointer: None,
@@ -1058,6 +1065,7 @@ impl App {
                     tool.shape = shape;
                 }
             }
+            Message::Linework(line) => self.set_linework(line),
             Message::LineStyle(style) => {
                 if let Some(Tool::ModelLine(tool)) = &mut self.tool {
                     tool.style = style;
@@ -1163,6 +1171,14 @@ impl App {
                     return Task::none();
                 }
                 self.auto_fit &= matches!(message, V::Pick { .. });
+                if let (Some(Tool::Linework(_)), V::Pick { at, aspect, .. }) =
+                    (&self.tool, &message)
+                    && !self.choosing
+                {
+                    let side = self.side_of(self.panel_3d()).flatten();
+                    let found = self.edge_in_3d(side, *at, *aspect);
+                    return self.restyle_edge(EdgeView::Upright(side), found);
+                }
                 if matches!(message, V::Orbit(_) | V::Pan(..) | V::Zoom { .. }) {
                     self.walking.pause();
                 }
@@ -1887,7 +1903,7 @@ impl App {
 
     fn update_elevation(&mut self, source: Source, message: elevation::Message) -> Task<Message> {
         use elevation::Message as M;
-        if !matches!(message, M::Drawing(_) | M::Pointer(..)) {
+        if !matches!(message, M::Drawing(..) | M::Pointer(..)) {
             self.last_view = Some(Panel::Elevation(source));
         }
         match message {
@@ -1902,10 +1918,17 @@ impl App {
                 self.notice = None;
                 self.change("Move Level", |t| t.move_level(level, to));
             }
-            M::Drawing(at) => {
+            M::Drawing(at, reach) => {
                 let Some(elevation) = self.elevations.get(&source) else {
                     return Task::none();
                 };
+                if let Some(Tool::Linework(tool)) = &mut self.tool {
+                    let scene = self.partial.get(&source).map_or(&self.scene, |(_, s)| s);
+                    let found = elevation.edge_at(scene, at, reach, tool.line);
+                    let view = EdgeView::Upright(elevation.side());
+                    tool.edge = found.map(|found| (view, found));
+                    return Task::none();
+                }
                 match (&mut self.tool, elevation.side()) {
                     (Some(Tool::Draft(tool, _)), Some(side)) => {
                         tool.side_pointer(&self.doc, side, at);
@@ -1924,6 +1947,13 @@ impl App {
                 let Some(elevation) = self.elevations.get(&source) else {
                     return Task::none();
                 };
+                if let Some(Tool::Linework(tool)) = &self.tool
+                    && let Some(side) = elevation.side()
+                {
+                    let scene = self.partial.get(&source).map_or(&self.scene, |(_, s)| s);
+                    let found = elevation.edge_at(scene, at, reach, tool.line);
+                    return self.restyle_edge(EdgeView::Upright(Some(side)), found);
+                }
                 let made = match (&mut self.tool, elevation.side()) {
                     (Some(Tool::ModelLine(tool)), _) => {
                         tool.side_click(&mut self.doc, elevation.plane(), at, reach)
@@ -2052,6 +2082,10 @@ impl App {
                 // Otherwise the plan would refit, and move under the pointer, as walls appear.
                 plan.set_view(Some(view));
                 self.pointer = Some((id, pointer));
+                if let Tool::Linework(tool) = tool {
+                    let found = plan.edge_at(pointer, tool.line);
+                    return self.restyle_edge(EdgeView::Plan(id), found);
+                }
                 if let Tool::Room(tool) = tool {
                     let model = model_in(&self.doc, &self.model, &self.moments, id);
                     let mut regions = free_regions(&self.doc, model, level, scheme).into_iter();
@@ -2091,6 +2125,11 @@ impl App {
             let selected = &self.view.selected;
             if let Tool::Tag(tool) = tool {
                 tool.target = plan.taggable(&self.doc, pointer);
+                return;
+            }
+            if let Tool::Linework(tool) = tool {
+                let found = plan.edge_at(pointer, tool.line);
+                tool.edge = found.map(|found| (EdgeView::Plan(view), found));
                 return;
             }
             if let Tool::Draft(_, on) = tool {
@@ -2463,6 +2502,11 @@ impl App {
                 self.tool = Some(Tool::Join(JoinTool::default()));
                 self.expect_plan();
             }
+            Command::Linework => {
+                self.run(Command::Select);
+                self.select(None);
+                self.start_linework();
+            }
             Command::Tag => {
                 self.run(Command::Select);
                 self.select(None);
@@ -2576,6 +2620,7 @@ impl App {
                         | Tool::Railing(_),
                     ) => {}
                     Some(Tool::Text(tool)) => self.last_text = Some(tool),
+                    Some(Tool::Linework(tool)) => self.linework = tool.line,
                     Some(Tool::Hole(tool, _)) => self.hole_settings = tool.settings,
                     Some(Tool::Component(tool)) => self.component_settings = Some(tool.settings),
                     Some(Tool::Run(tool)) => {
@@ -5151,6 +5196,12 @@ impl App {
                         Some(Message::Run(Command::WallJoins)),
                     )
                     .active(matches!(self.tool, Some(Tool::Join(_)))),
+                    B::new(
+                        i::LINEWORK,
+                        "Linework",
+                        Some(Message::Run(Command::Linework)),
+                    )
+                    .active(matches!(self.tool, Some(Tool::Linework(_)))),
                 ],
             ),
             P::new(
@@ -5253,6 +5304,7 @@ impl App {
             Tool::Dimension(_) => "Place Dimension".into(),
             Tool::Tag(_) => "Place Tag".into(),
             Tool::Join(_) => "Wall Joins".into(),
+            Tool::Linework(_) => "Linework".into(),
             Tool::ModelLine(_) => "Place Model Lines".into(),
             Tool::Eye(t) => match t.kind {
                 EyeKind::Camera => "Place Camera".into(),
@@ -5494,6 +5546,15 @@ impl App {
                     crate::dialog::action("Change…", Some(set)),
                 ];
                 Some(all.spacing(14).align_y(Center).into())
+            }
+            Some(Tool::Linework(tool)) => {
+                let all = sketch_options::looks(&self.doc, "As usual");
+                let shown = all.iter().find(|c| c.0 == tool.line).cloned();
+                let styles = pick_list(all, shown, |c| Message::Linework(c.0))
+                    .text_size(12)
+                    .padding([3, 8]);
+                let both = row![text("Line style").size(12), styles];
+                Some(both.spacing(8).align_y(Center).into())
             }
             Some(Tool::Join(tool)) => tool.picked(&self.doc).map(|corner| {
                 let (join, _) = corner.join(&self.doc);
@@ -5944,6 +6005,7 @@ impl App {
                             Some(elevation::Draws::Line(&self.doc, tool))
                         }
                         Some(Tool::Text(tool)) => Some(elevation::Draws::Text(tool)),
+                        Some(Tool::Linework(tool)) => Some(elevation::Draws::Edges(tool)),
                         _ => None,
                     };
                     let picking = self.tool.is_none() || self.choosing;
@@ -7396,7 +7458,7 @@ mod tests {
         let at = paramaxis_core::Point2::new;
         let send = |ui: &mut Ui, message| drop(ui.0.update(Message::Elevation(source, message)));
         for p in [at(0.0, 0.0), at(0.0, 3200.0), at(-800.0, 1000.0)] {
-            send(&mut ui, elevation::Message::Drawing(p));
+            send(&mut ui, elevation::Message::Drawing(p, 50.0));
             send(&mut ui, elevation::Message::Drew(p, 50.0));
         }
         let side = paramaxis_core::Side::Facing(Facing::South);
@@ -7846,8 +7908,10 @@ mod tests {
         ui.0.dock.open(Panel::Elevation(source));
         ui.0.sync_views();
         let at = paramaxis_core::Point2::new(1500.0, 1800.0);
-        let _ =
-            ui.0.update(Message::Elevation(source, elevation::Message::Drawing(at)));
+        let _ = ui.0.update(Message::Elevation(
+            source,
+            elevation::Message::Drawing(at, 50.0),
+        ));
         let preview = match &ui.0.tool {
             Some(Tool::Text(tool)) => tool.preview().cloned(),
             _ => None,
@@ -10982,8 +11046,130 @@ mod tests {
     }
 
     #[test]
+    fn edges_are_drawn_otherwise_in_one_view() {
+        use crate::drawing;
+        use paramaxis_core::Side;
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.type_keys("lw");
+        assert!(matches!(ui.0.tool, Some(Tool::Linework(_))));
+        ui.centre_of("Line style");
+        let plan = ui.0.active_plan().unwrap();
+        let on = EdgeView::Plan(plan);
+        let edges = |ui: &Ui, on| {
+            let all = ui.0.doc.view_edges(on, &ui.0.model);
+            all.into_values().flatten().collect::<Vec<_>>()
+        };
+        let lines = |ui: &Ui| {
+            let drawn = ui.0.plans[&plan].drawing();
+            let is_line = |i: &&drawing::Item| matches!(i, drawing::Item::Line { .. });
+            drawn.items.iter().filter(is_line).count()
+        };
+        // A wall that is whole is one outline, and one that is not is in parts.
+        let before = lines(&ui);
+        let middle = Point::new((a.x + b.x) / 2.0, a.y);
+        ui.click(middle);
+        assert_eq!(edges(&ui, on).len(), 1, "{}", ui.0.status());
+        assert_eq!(edges(&ui, on)[0].line, EdgeLine::Invisible);
+        // The other face is the only edge left there that can be seen.
+        ui.click(middle);
+        assert_eq!(edges(&ui, on).len(), 2);
+        ui.click(middle);
+        assert_eq!(edges(&ui, on).len(), 2);
+        assert!(ui.0.status().starts_with("There is no edge"));
+        let _ = ui.0.update(Message::Linework(EdgeLine::Usual));
+        ui.click(middle);
+        ui.click(middle);
+        assert!(edges(&ui, on).is_empty());
+        assert_eq!(lines(&ui), before);
+        let wide = EdgeLine::Style(ui.0.doc.line_styles()[2]);
+        let _ = ui.0.update(Message::Linework(wide));
+        ui.click(middle);
+        assert_eq!(edges(&ui, on).len(), 1);
+        ui.named(key::Named::Escape);
+        assert!(ui.0.tool.is_none());
+
+        // From the south, the wall on that side hides the one behind it.
+        let source = Source::Facing(Facing::South);
+        let panel = Panel::Elevation(source);
+        let _ = ui.0.update(Message::Browser(browser::Message::Open(panel)));
+        ui.type_keys("lw");
+        let Some(Tool::Linework(tool)) = &ui.0.tool else {
+            panic!("no tool");
+        };
+        // It draws as it did last.
+        assert_eq!(tool.line, wide);
+        let walls = ui.0.model.walls().iter();
+        let south = walls.min_by(|(_, a), (_, b)| {
+            let y = |w: &paramaxis_core::WallShape| {
+                let g = &w.geometry;
+                g.centerline.start.y + g.centerline.end.y
+            };
+            y(a).total_cmp(&y(b))
+        });
+        let (&wall, shape) = south.unwrap();
+        let g = shape.geometry;
+        let faces = [g.exterior_face, g.interior_face];
+        let face = faces
+            .into_iter()
+            .min_by(|a, b| a.start.y.total_cmp(&b.start.y));
+        let face = face.unwrap();
+        let top = face.at(face.length() / 2.0);
+        let at = paramaxis_core::Point2::new(top.x, g.top_elevation - 20.0);
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Elevation(source, m)));
+        send(&mut ui, elevation::Message::Drawing(at, 50.0));
+        let Some(Tool::Linework(tool)) = &ui.0.tool else {
+            panic!("no tool");
+        };
+        assert_eq!(tool.edge.as_ref().unwrap().1.0, wall);
+        let _ = ui.0.update(Message::Linework(EdgeLine::Invisible));
+        send(&mut ui, elevation::Message::Drew(at, 50.0));
+        let south = EdgeView::Upright(Some(Side::Facing(Facing::South)));
+        assert!(!edges(&ui, south).is_empty(), "{}", ui.0.status());
+        assert!(ui.0.doc.view_edges(south, &ui.0.model).contains_key(&wall));
+        // All along it, at the top of the face that is seen.
+        for edge in edges(&ui, south) {
+            for [x, y, z] in edge.ends {
+                let at = paramaxis_core::Point2::new(x, y);
+                assert!(face.left_of(at).abs() < 1.0, "{edge:?}");
+                assert!((z - g.top_elevation).abs() < 1.0);
+            }
+        }
+        let count = |ui: &Ui| {
+            let (_, scene) = ui.0.without(panel).unwrap();
+            scene.line_count()
+        };
+        let with = ui.0.scene.line_count();
+        assert!(count(&ui) < with);
+        // What is left out can still be found, to be put back.
+        let _ = ui.0.update(Message::Linework(EdgeLine::Usual));
+        send(&mut ui, elevation::Message::Drew(at, 50.0));
+        assert!(edges(&ui, south).is_empty(), "{}", ui.0.status());
+
+        // In 3D, by where it is in the window.
+        let _ =
+            ui.0.update(Message::Browser(browser::Message::Open(Panel::View)));
+        let _ = ui.0.update(Message::Linework(wide));
+        let camera = ui.0.view.camera;
+        let place = ui.0.scene.locate(top, g.top_elevation);
+        let seen = camera.view_projection(1.5).project_point3(place);
+        let pick = viewport::Message::Pick {
+            at: glam::Vec2::new(seen.x, seen.y),
+            aspect: 1.5,
+            choice: Choice::Replace,
+        };
+        let _ = ui.0.update(Message::View(pick));
+        let whole = EdgeView::Upright(None);
+        let found = edges(&ui, whole);
+        assert!(!found.is_empty(), "{}", ui.0.status());
+        assert!(found.iter().all(|e| e.line == wide));
+        assert!(ui.0.without(Panel::View).is_some());
+        assert_eq!(ui.selected(), 0);
+    }
+
+    #[test]
     fn regions_are_sketched_again_with_lines_of_their_own() {
-        use paramaxis_core::RegionLine;
+        use paramaxis_core::EdgeLine;
         let (mut ui, [a, b]) = room();
         ui.named(key::Named::Escape);
         ui.0.run(Command::Draft(DraftKind::Region));
@@ -11011,7 +11197,7 @@ mod tests {
         // One edge is not drawn, and there is a hole.
         ui.click(Point::new((left + right) / 2.0, top));
         ui.centre_of("Selected line");
-        let look = sketch_options::Message::Look(RegionLine::Invisible);
+        let look = sketch_options::Message::Look(EdgeLine::Invisible);
         let _ = ui.0.update(Message::Sketch(look));
         ui.choose("Rectangle");
         ui.click(Point::new(left + 20.0, top + 18.0));
@@ -11021,7 +11207,7 @@ mod tests {
         let shape = ui.0.doc.region_shape(id).unwrap();
         assert_eq!((shape.others.len(), shape.lines.len()), (1, 2));
         let unseen = shape.lines.iter().flatten();
-        assert_eq!(unseen.filter(|l| **l == RegionLine::Invisible).count(), 1);
+        assert_eq!(unseen.filter(|l| **l == EdgeLine::Invisible).count(), 1);
         // Its outline but for that edge, and the hole.
         let plan = crate::plan::Plan::new(&ui.0.doc, &ui.0.model, plan).unwrap();
         let heavy =
@@ -11472,7 +11658,7 @@ mod tests {
         let across = |ui: &Ui, d: f64| ui.0.elevations[&source].plane().across(face.at(d));
         for (along, z) in [(1000.0, 500.0), (2000.0, 1500.0)] {
             let at = paramaxis_core::Point2::new(across(&ui, along), z);
-            send(&mut ui, elevation::Message::Drawing(at));
+            send(&mut ui, elevation::Message::Drawing(at, 50.0));
             send(&mut ui, elevation::Message::Drew(at, 20.0));
         }
         let all = lines(&ui);

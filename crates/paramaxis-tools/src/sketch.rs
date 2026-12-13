@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use paramaxis_core::{
-    Boundary, BuiltIn, Category, Document, ElementId, Error, Line2, Point2, RegionLine,
-    RegionShape, Result, RoofProfile, TopConstraint, Value,
+    Boundary, BuiltIn, Category, Document, EdgeLine, ElementId, Error, Line2, Point2, RegionShape,
+    Result, RoofProfile, TopConstraint, Value,
 };
 
 use crate::geometry::{keep, nearest_on, point, vec};
@@ -77,7 +77,7 @@ struct SketchLine {
     line: Line2,
     slope: Option<f64>,
     /// What an edge of a region is drawn in.
-    look: RegionLine,
+    look: EdgeLine,
 }
 
 #[derive(Debug)]
@@ -165,7 +165,7 @@ impl Sketch {
                 .map(|(((a, b), slope), bulge)| SketchLine {
                     line: Line2::arc(*a, *b, bulge),
                     slope,
-                    look: RegionLine::Usual,
+                    look: EdgeLine::Usual,
                 })
                 .collect::<Vec<_>>()
         });
@@ -230,16 +230,16 @@ impl Sketch {
     }
 
     /// What an edge of a region is drawn in.
-    pub fn look(&self, line: usize) -> RegionLine {
+    pub fn look(&self, line: usize) -> EdgeLine {
         self.lines[line].look
     }
 
     /// That of the selected line, if there is one.
-    pub fn current_look(&self) -> Option<RegionLine> {
+    pub fn current_look(&self) -> Option<EdgeLine> {
         self.selected.first().map(|i| self.lines[*i].look)
     }
 
-    pub fn set_look(&mut self, look: RegionLine) {
+    pub fn set_look(&mut self, look: EdgeLine) {
         if self.selected.is_empty() {
             return;
         }
@@ -273,7 +273,7 @@ impl Sketch {
         SketchLine {
             line,
             slope: slope.filter(|_| self.category == Category::Roofs),
-            look: RegionLine::Usual,
+            look: EdgeLine::Usual,
         }
     }
 
@@ -661,7 +661,7 @@ impl Sketch {
                 .map(|l| l.iter().map(|(_, i)| self.lines[*i].look).collect());
             let mut points = points;
             let shape = RegionShape {
-                lines: match self.lines.iter().any(|l| l.look != RegionLine::Usual) {
+                lines: match self.lines.iter().any(|l| l.look != EdgeLine::Usual) {
                     true => looks.collect(),
                     false => vec![],
                 },

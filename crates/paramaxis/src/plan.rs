@@ -10,9 +10,9 @@ use iced::{
 };
 use paramaxis_core::{
     Annotation, BuildingModel, CLOUD_SLICE, Category, CategoryKind, ComponentShape, Dashes, Design,
-    DetailLevel, DimensionShape, Document, Drawn, ElementId, Enclosure, Hatch, ImportedPath,
-    ImportedText, Line2, Patterns, Pens, PlacedDrawing, Point2, RegionLine, RoomShape, RoomSpace,
-    Sizes, ViewKind, VisualStyle, WallShape,
+    DetailLevel, DimensionShape, Document, Drawn, EdgeLine, EdgeView, ElementId, Enclosure, Hatch,
+    ImportedPath, ImportedText, Line2, Patterns, Pens, Place, PlacedDrawing, Point2, RoomShape,
+    RoomSpace, Sizes, ViewKind, VisualStyle, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, HoleTool, LayerShape, LineKind, LineTool, ModifyTool, OpeningTool,
@@ -24,6 +24,7 @@ use paramaxis_tools::{
 use crate::drawing::{
     Align, Drawing, Item, MEDIUM, Pen, TEXT, THICK, THIN, circle, has_room, is_round, on_paper, p,
 };
+use crate::linework::{Linework, beside, closed, sides};
 use crate::menu::Drag;
 use crate::plan_shadows::{Cast, Over};
 use crate::tool::Tool;
@@ -214,6 +215,8 @@ pub struct Plan {
     wires: Vec<Vec<Point2>>,
     /// How things are drawn, where that is not the usual way.
     looks: HashMap<ElementId, Ink>,
+    /// Edges that are drawn in a way of their own, and what draws them.
+    pub linework: Linework,
     /// Opposite corners of the only part to show.
     pub crop: Option<[Point2; 2]>,
     /// Parts that other views show larger, and the names of those.
@@ -272,6 +275,7 @@ impl Plan {
             tints: HashMap::new(),
             wires: vec![],
             looks: HashMap::new(),
+            linework: Linework::default(),
             crop: None,
             callouts: vec![],
             shades: HashMap::new(),
@@ -417,7 +421,83 @@ impl Plan {
         self.ink(id, INK).color()
     }
 
+    /// Draws a line on paper, with each part of it in its own way.
+    fn relined(&self, d: &mut Drawing, id: ElementId, points: &[Point2], width: f64) {
+        let usual = self.take_pen(d, id, false);
+        let pen = d.pen;
+        let scale = f64::from(self.scale);
+        for (own, run) in self.linework.runs(id, points) {
+            d.pen = own.map_or(pen, |own| own.pen);
+            let ink = own.map_or(usual, |own| own.color());
+            let run = run.iter().map(|q| p(q.x / scale, q.y / scale));
+            d.line(run.collect(), width, ink);
+        }
+        d.pen = pen;
+    }
+
+    /// The parts of a wall's outline that are drawn in a way of their own.
+    fn own_edges(&self, wall: &PlanWall) -> Vec<(Ink, Vec<Point2>)> {
+        if !self.linework.is_on(wall.id) {
+            return vec![];
+        }
+        let runs = wall.outlines.iter();
+        let runs = runs.flat_map(|o| self.linework.runs(wall.id, &closed(o)));
+        runs.filter_map(|(own, run)| Some((own?, run))).collect()
+    }
+
+    /// The edge under the pointer that is not drawn as `line` already, with
+    /// what it is part of. It goes on round curves.
+    pub fn edge_at(
+        &self,
+        pointer: Pointer,
+        line: EdgeLine,
+    ) -> Option<(ElementId, Vec<[Place; 2]>)> {
+        if !self.crop.is_none_or(|c| is_in(pointer.at, c)) {
+            return None;
+        }
+        let walls: Vec<_> = self.walls.iter().filter(|w| !w.is_curtain).collect();
+        // Between walls that meet, where the fill of one is over it.
+        let is_over = |q: Point2, cut: bool| {
+            let mut over = walls.iter().filter(|w| w.is_cut || !cut);
+            over.any(|w| w.outlines.iter().any(|o| paramaxis_core::is_inside(o, q)))
+        };
+        let outlines = walls.iter().map(|w| {
+            let lines = w.outlines.iter().flat_map(|o| sides(&closed(o)));
+            (w.id, lines.collect::<Vec<_>>())
+        });
+        let mut all: Vec<_> = outlines.collect();
+        let openings = self.walls.iter().flat_map(|w| &w.openings);
+        all.extend(openings.filter(|o| o.is_cut).map(|o| {
+            let lines = opening_lines(o);
+            (o.id, lines.iter().flat_map(|l| sides(l)).collect())
+        }));
+        let layers = self.layers.iter();
+        all.extend(layers.map(|(id, l)| (*id, sides(&l.points()))));
+        let first_slab = all.len();
+        let slabs = self.slabs.iter().rev();
+        let slabs = slabs.filter(|s| !self.thin.contains_key(&s.id));
+        all.extend(slabs.map(|s| {
+            let loops = s.loops.iter().flat_map(|o| sides(&closed(o)));
+            let ridges = s.ridges.iter().flat_map(|r| sides(&r.points()));
+            (s.id, loops.chain(ridges).collect())
+        }));
+        self.linework.nearest(&all, pointer, line, |i, l| {
+            // Doors, windows and layers are drawn over walls.
+            let cut = match walls.get(i) {
+                Some(wall) => wall.is_cut,
+                None if i < first_slab => return false,
+                None => true,
+            };
+            beside(l, pointer.at).iter().all(|q| is_over(*q, cut))
+        })
+    }
+
+    fn scale_of(&self, doc: &Document) -> u32 {
+        doc.view_scale(self.id).unwrap_or(100)
+    }
+
     fn gather(&mut self, doc: &Document, model: &BuildingModel) {
+        self.linework = Linework::new(doc, model, EdgeView::Plan(self.id), self.scale_of(doc));
         let settings = doc.view_settings(self.id);
         let parts = settings.is_ok_and(|s| !s.hidden.contains(&Category::Parts));
         // Shown in place of what they are part of.
@@ -426,7 +506,7 @@ impl Plan {
         let model = divided.as_ref().unwrap_or(model);
         let level = self.level();
         let cut = doc.view_settings(self.id).ok().and_then(|s| s.cut_height);
-        self.scale = doc.view_scale(self.id).unwrap_or(100);
+        self.scale = self.scale_of(doc);
         self.crop = doc.crop(self.id);
         let settings = doc.view_settings(self.id).ok();
         let detail = settings
@@ -767,10 +847,14 @@ impl Plan {
                 if let Some(fill) = fill.filter(|_| !slab.category.is_slab()) {
                     d.fill(vec![path(outline)], fill);
                 }
-                d.outline(path(outline), THIN, ink);
+                if self.linework.is_on(slab.id) {
+                    self.relined(&mut d, slab.id, &closed(outline), THIN);
+                } else {
+                    d.outline(path(outline), THIN, ink);
+                }
             }
             for ridge in &slab.ridges {
-                d.line(line(*ridge), THIN, ink);
+                self.relined(&mut d, slab.id, &ridge.points(), THIN);
             }
         }
         d.layer = Category::Walls.name();
@@ -784,12 +868,26 @@ impl Plan {
                     if self.wall_fill(cut, fill).is_some() {
                         d.pen = d.pen.covered();
                     }
-                    d.outline(path(outline), width, ink);
+                    if !self.linework.is_on(wall.id) {
+                        d.outline(path(outline), width, ink);
+                        continue;
+                    }
+                    for (own, run) in self.linework.runs(wall.id, &closed(outline)) {
+                        if own.is_none() {
+                            d.line(path(&run), width, ink);
+                        }
+                    }
                 }
             }
             for wall in walls() {
                 if let Some(fill) = self.wall_fill(cut, fill) {
                     d.fill(wall.outlines.iter().map(|o| path(o)).collect(), fill);
+                }
+            }
+            for wall in walls() {
+                for (own, run) in self.own_edges(wall) {
+                    d.pen = own.pen;
+                    d.line(path(&run), THIN, own.color());
                 }
             }
         }
@@ -801,15 +899,13 @@ impl Plan {
             d.hatch(&outlines, layer.coat.hatch, &self.patterns, scale);
         }
         for (id, layer) in &self.layers {
-            let ink = self.take_pen(&mut d, *id, false);
-            d.line(line(*layer), THIN, ink);
+            self.relined(&mut d, *id, &layer.points(), THIN);
         }
         for opening in self.walls.iter().flat_map(|w| &w.openings) {
             if opening.is_cut {
                 d.layer = opening.category.name();
-                let ink = self.take_pen(&mut d, opening.id, false);
                 for points in opening_lines(opening) {
-                    d.line(path(&points), THIN, ink);
+                    self.relined(&mut d, opening.id, &points, THIN);
                 }
             }
         }
@@ -1548,7 +1644,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                             frame,
                             slab,
                             view,
-                            ink,
+                            (ink, &plan.linework),
                             plan.fill_of(slab).map(|f| plan.shade(f)),
                         ),
                     }
@@ -1853,6 +1949,14 @@ impl canvas::Program<Message> for Canvas<'_> {
             Some(Tool::Sketch(sketch)) => draw_sketch(&mut overlay, sketch, view),
             Some(Tool::Line(tool)) => draw_line_tool(&mut overlay, tool, view),
             Some(Tool::Level(_)) => {}
+            Some(Tool::Linework(tool)) => {
+                tool.draw(
+                    &mut overlay,
+                    EdgeView::Plan(self.plan.id),
+                    &self.plan.linework,
+                    |q| view.to_screen(p(q[0], q[1]), size),
+                );
+            }
             Some(Tool::Join(tool)) => {
                 let picked = tool.picked(self.doc).map(|c| (c, 2.5));
                 let under = tool.under().map(|c| (c.clone(), 1.5));
@@ -1930,7 +2034,7 @@ pub fn is_dark() -> bool {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Ink {
     color: Option<Color>,
-    pen: Pen,
+    pub pen: Pen,
     /// For the outline of what is cut.
     cut: Pen,
 }
@@ -2328,7 +2432,13 @@ fn solid_fill(category: Category) -> Option<Color> {
     }
 }
 
-fn draw_slab(frame: &mut Frame, slab: &PlanSlab, view: Transform, ink: Ink, fill: Option<Color>) {
+fn draw_slab(
+    frame: &mut Frame,
+    slab: &PlanSlab,
+    view: Transform,
+    (ink, linework): (Ink, &Linework),
+    fill: Option<Color>,
+) {
     let size = frame.size();
     let is_slab = slab.category.is_slab();
     if is_slab && let Some(color) = fill {
@@ -2350,10 +2460,21 @@ fn draw_slab(frame: &mut Frame, slab: &PlanSlab, view: Transform, ink: Ink, fill
         if let Some(fill) = fill.filter(|_| !is_slab) {
             frame.fill(&path, fill);
         }
-        frame.stroke(&path, ink.stroke(1.0));
+        match linework.is_on(slab.id) {
+            true => linework.draw(frame, slab.id, &closed(points), view, ink.stroke(1.0)),
+            false => frame.stroke(&path, ink.stroke(1.0)),
+        }
     }
     for ridge in &slab.ridges {
-        frame.stroke(&path_of(*ridge, view, size), ink.stroke(1.0));
+        linework.draw(frame, slab.id, &ridge.points(), view, ink.stroke(1.0));
+    }
+}
+
+pub fn add_line(path: &mut canvas::path::Builder, points: &[Point2], view: Transform, size: Size) {
+    let mut points = points.iter().map(|q| view.to_screen(*q, size));
+    if let Some(first) = points.next() {
+        path.move_to(first);
+        points.for_each(|q| path.line_to(q));
     }
 }
 
@@ -2383,7 +2504,7 @@ fn draw_sketch(frame: &mut Frame, sketch: &Sketch, view: Transform) {
             (SNAP, 2.0)
         };
         let line_dash = match sketch.look(i) {
-            RegionLine::Invisible => dashed(color).line_dash,
+            EdgeLine::Invisible => dashed(color).line_dash,
             _ => LineDash::default(),
         };
         let line = path_of(*line, view, size);
@@ -2602,9 +2723,32 @@ fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
         if fill.is_some() {
             line.width *= 2.0;
         }
-        frame.stroke(&path, line);
+        let restyled = |w: &&PlanWall| plan.linework.is_on(w.id);
+        match walls.iter().filter(alike).any(|w| restyled(&w)) {
+            false => frame.stroke(&path, line),
+            true => {
+                let usual = Path::new(|path| {
+                    for wall in walls.iter().filter(alike) {
+                        for outline in &wall.outlines {
+                            for (own, run) in plan.linework.runs(wall.id, &closed(outline)) {
+                                if own.is_none() {
+                                    add_line(path, &run, view, size);
+                                }
+                            }
+                        }
+                    }
+                });
+                frame.stroke(&usual, line);
+            }
+        }
         if let Some(fill) = fill {
             frame.fill(&path, plan.shade(fill));
+        }
+        for wall in walls.iter().filter(alike).filter(restyled) {
+            for (own, run) in plan.own_edges(wall) {
+                let path = Path::new(|path| add_line(path, &run, view, size));
+                frame.stroke(&path, own.stroke(1.0));
+            }
         }
     }
     let shown = |outlines: &[Vec<Point2>]| {
@@ -2636,13 +2780,20 @@ fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
         let points = [line.start, line.end].map(|p| view.to_screen(p, size));
         if visible(&points) {
             let ink = plan.ink(*id, INK).stroke(0.7);
-            frame.stroke(&Path::line(points[0], points[1]), ink);
+            plan.linework.draw(frame, *id, &line.points(), view, ink);
         }
     }
     for opening in walls.iter().flat_map(|w| &w.openings) {
         let points = opening.outline().map(|p| view.to_screen(p, size));
         if opening.is_cut && visible(&points) {
-            draw_opening(frame, opening, view, plan.ink(opening.id, INK));
+            let ink = plan.ink(opening.id, INK);
+            if !plan.linework.is_on(opening.id) {
+                draw_opening(frame, opening, view, ink);
+                continue;
+            }
+            for points in opening_lines(opening) {
+                (plan.linework).draw(frame, opening.id, &points, view, ink.stroke(1.0));
+            }
         }
     }
 }

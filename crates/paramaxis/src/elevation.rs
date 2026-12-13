@@ -9,15 +9,16 @@ use iced::widget::canvas::{self, Frame, Path};
 use iced::widget::{shader, stack};
 use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 use paramaxis_core::{
-    BuildingModel, Category, CategoryKind, DetailLevel, Document, Drawn, ElementId, Line2, Pens,
-    Point2, Side, Sight, Surface, VisualStyle,
+    BuildingModel, Category, CategoryKind, DetailLevel, Document, Drawn, EdgeLine, EdgeView,
+    ElementId, Line2, Pens, Place, Point2, Side, Sight, Surface, VisualStyle,
 };
 use paramaxis_tools::{
     CutFace, CutLayers, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, TextTool,
     cut_faces, cut_layers, depths, extent, round_elevation,
 };
-use paramaxis_view::{FlatView, Projection, Scene};
+use paramaxis_view::{FlatView, Projection, Ray, Scene};
 
+use crate::linework::{Found, Linework, LineworkTool, beside, closed, sides};
 use crate::menu::Drag;
 use crate::plan::{
     self, ACCENT, CUT_FILL, Choice, FAINT, INK, Mark, REACH, SHEET, Transform, dashed, label,
@@ -66,7 +67,7 @@ pub enum Message {
     Pointer(f64, f64),
     Clicked(f64, f64),
     /// The same while drawing, with a place across and up.
-    Drawing(Point2),
+    Drawing(Point2, f64),
     Drew(Point2, f64),
     /// A right click on something, and where in the window.
     Menu(Option<ElementId>, Point),
@@ -96,6 +97,8 @@ pub struct Elevation {
     faces: Vec<CutFace>,
     /// What some of those are outlined in, if not in black.
     inks: BTreeMap<ElementId, plan::Ink>,
+    /// Edges that are drawn in a way of their own.
+    linework: Linework,
     /// What those are made of, if it is detailed enough to show that.
     layers: CutLayers,
     patterns: paramaxis_core::Patterns,
@@ -119,6 +122,9 @@ pub enum Draws<'a> {
     Note(&'a NoteTool),
     Line(&'a Document, &'a ModelLineTool),
     Text(&'a TextTool),
+    /// Changes what is there, so it goes by the place itself and not by what
+    /// is near it.
+    Edges(&'a LineworkTool),
 }
 
 impl Elevation {
@@ -141,6 +147,7 @@ impl Elevation {
             extent: None,
             faces: vec![],
             inks: BTreeMap::new(),
+            linework: Linework::default(),
             layers: CutLayers::default(),
             patterns: Default::default(),
             levels: vec![],
@@ -204,6 +211,10 @@ impl Elevation {
                 self.faces = cut_faces(model, &self.plane, self.sight());
             }
         }
+        self.linework = match self.side() {
+            Some(side) => Linework::new(doc, model, EdgeView::Upright(Some(side)), 100),
+            None => Linework::default(),
+        };
         self.inks.clear();
         // Those that suit the size that writing is shown at.
         let pens = Arc::new(doc.pens(100));
@@ -329,6 +340,62 @@ impl Elevation {
         Point2::new(x, onto(&self.levels, at.y))
     }
 
+    /// The outline of where a face is cut, in the model.
+    fn cut_outline(&self, face: &CutFace) -> Vec<Place> {
+        let corners = face.outline.iter().chain(face.outline.first());
+        let place = |(x, z): &(f64, f64)| {
+            let at = self.plane.point(*x, 0.0);
+            [at.x, at.y, *z]
+        };
+        corners.map(place).collect()
+    }
+
+    /// The edge under the pointer that is not drawn as `line` already, with
+    /// what it is part of.
+    pub fn edge_at(&self, scene: &Scene, at: Point2, reach: f64, line: EdgeLine) -> Option<Found> {
+        if self.crop.is_some_and(|(a, b)| at.x < a || at.x > b) {
+            return None;
+        }
+        // What is cut is in front of everything else.
+        let outline = |f: &CutFace| -> Vec<_> {
+            let corners = f.outline.iter().map(|(x, z)| Point2::new(*x, *z));
+            closed(&corners.collect::<Vec<_>>())
+        };
+        let seen = |l: &Line2| {
+            let is_cut = |q: &Point2| self.faces.iter().any(|f| f.contains(q.x, q.y));
+            !beside(*l, at).iter().all(is_cut)
+        };
+        let faces = self.faces.iter().flat_map(|f| {
+            let lines = sides(&outline(f)).into_iter().filter(seen);
+            lines.map(move |l| (f.id, l))
+        });
+        let place = |p: Point2| {
+            let on = self.plane.point(p.x, 0.0);
+            [on.x, on.y, p.y]
+        };
+        let near = faces.filter_map(|(id, l)| {
+            let gap = Line2::new(l.nearest(at), at).length();
+            let ends = [place(l.start), place(l.end)];
+            (gap <= reach && !self.linework.is_drawn(id, &ends, line)).then_some((gap, id, ends))
+        });
+        if let Some((_, id, ends)) = near.min_by(|a, b| a.0.total_cmp(&b.0)) {
+            let own = self.faces.iter().filter(|f| f.id == id);
+            let own = own.flat_map(|f| sides(&outline(f)));
+            let all: Vec<_> = own.map(|l| [place(l.start), place(l.end)]).collect();
+            let from = all.iter().position(|e| *e == ends)?;
+            return Some((id, paramaxis_core::whole_edge(&all, from)));
+        }
+        let (fx, fy) = self.plane.forward();
+        let ray = Ray {
+            origin: scene.locate(self.plane.point(at.x, self.range.0), at.y),
+            direction: Vec3::new(fx as f32, fy as f32, 0.0),
+            reach: (self.range.1 / 1000.0) as f32,
+            slack: ((reach / 1000.0) as f32, 0.0),
+        };
+        let shown = (scene, self.style == VisualStyle::Wireframe);
+        scene.edge_at(ray, self.sight(), shown, &self.linework.edges, line)
+    }
+
     pub fn set_view(&mut self, view: Option<Transform>) {
         self.view = view;
     }
@@ -439,6 +506,13 @@ struct State {
 }
 
 impl Overlay<'_> {
+    fn drawn_at(&self, at: Point2, reach: f64) -> Point2 {
+        match self.draws {
+            Some(Draws::Edges(_)) => at,
+            _ => self.elevation.snapped(at, reach),
+        }
+    }
+
     fn level_under(&self, at: Point, size: Size) -> Option<ElementId> {
         let view = self.elevation.transform(size);
         let gap = |l: &Datum| (view.to_screen(Point2::new(0.0, l.at), size).y - at.y).abs();
@@ -516,7 +590,7 @@ impl canvas::Program<Message> for Overlay<'_> {
                     return publish(Message::Clicked(z, reach)).map(canvas::Action::and_capture);
                 }
                 if self.draws.is_some() {
-                    let at = self.elevation.snapped(view.to_model(at, size), reach);
+                    let at = self.drawn_at(view.to_model(at, size), reach);
                     return publish(Message::Drew(at, reach)).map(canvas::Action::and_capture);
                 }
                 if !self.picking {
@@ -564,8 +638,8 @@ impl canvas::Program<Message> for Overlay<'_> {
                     return Some(canvas::Action::request_redraw());
                 }
                 if self.draws.is_some() {
-                    let at = self.elevation.snapped(view.to_model(inside?, size), reach);
-                    return publish(Message::Drawing(at));
+                    let at = self.drawn_at(view.to_model(inside?, size), reach);
+                    return publish(Message::Drawing(at, reach));
                 }
                 self.tool?;
                 publish(Message::Pointer(view.to_model(inside?, size).y, reach))
@@ -610,7 +684,35 @@ impl canvas::Program<Message> for Overlay<'_> {
             let inks = &self.elevation.inks;
             let (own, usual): (Vec<_>, Vec<_>) =
                 faces.into_iter().partition(|f| inks.contains_key(&f.id));
+            let linework = &self.elevation.linework;
+            let (relined, usual): (Vec<_>, Vec<_>) =
+                usual.into_iter().partition(|f| linework.is_on(f.id));
             frame.stroke(&outlines(&usual), stroke(INK, 3.0));
+            let (own, also): (Vec<_>, Vec<_>) =
+                own.into_iter().partition(|f| !linework.is_on(f.id));
+            let mut over = vec![];
+            for face in relined.into_iter().chain(also) {
+                let mut line = inks
+                    .get(&face.id)
+                    .map_or(stroke(INK, 1.5), |i| i.stroke(1.5));
+                line.width *= 2.0;
+                for (own, run) in linework.runs_of(face.id, &self.elevation.cut_outline(face)) {
+                    let path = Path::new(|path| {
+                        for (i, q) in run.iter().enumerate() {
+                            let at = Point2::new(q[0], q[1]);
+                            let at = screen(self.elevation.plane.across(at), q[2]);
+                            match i {
+                                0 => path.move_to(at),
+                                _ => path.line_to(at),
+                            }
+                        }
+                    });
+                    match own {
+                        None => frame.stroke(&path, line),
+                        Some(own) => over.push((path, own.stroke(1.0))),
+                    }
+                }
+            }
             for face in own {
                 let mut line = inks[&face.id].stroke(1.5);
                 // Half of it is under the fill.
@@ -618,6 +720,9 @@ impl canvas::Program<Message> for Overlay<'_> {
                 frame.stroke(&outlines(&[face]), line);
             }
             frame.fill(&path, tone(fill));
+            for (path, line) in over {
+                frame.stroke(&path, line);
+            }
         }
         let layers = &self.elevation.layers;
         if self.elevation.style.is_colored() {
@@ -699,6 +804,15 @@ impl canvas::Program<Message> for Overlay<'_> {
                     let [a, b] =
                         [side[0], side[1]].map(|(p, z)| screen(self.elevation.plane.across(p), z));
                     frame.stroke(&Path::line(a, b), stroke(ACCENT, 2.0));
+                }
+            }
+            Some(Draws::Edges(tool)) => {
+                if let Some(side) = side {
+                    let view = EdgeView::Upright(Some(side));
+                    tool.draw(&mut frame, view, &self.elevation.linework, |q| {
+                        let at = Point2::new(q[0], q[1]);
+                        screen(self.elevation.plane.across(at), q[2])
+                    });
                 }
             }
             Some(Draws::Text(tool)) => {

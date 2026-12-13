@@ -117,7 +117,8 @@ fn lines_keep_the_colours_a_view_gives_them() {
             crop: None,
         });
         assert!(lines.len() >= 8);
-        for ([a, _], found) in lines {
+        for ([a, _], found, keeps_color) in lines {
+            assert!(!keeps_color);
             if a.x < 6.0 {
                 assert_eq!(found, Graphics::default(), "{a}");
                 continue;
@@ -131,4 +132,64 @@ fn lines_keep_the_colours_a_view_gives_them() {
             assert!(pens.contains(&found.weight.unwrap()), "{a}");
         }
     }
+}
+
+#[test]
+fn edges_of_one_view_have_a_look_of_their_own() {
+    use paramaxis_core::{Color, EdgeLine, EdgeView, Graphics};
+    let mut doc = Document::new();
+    let wall_type = doc.default_wall_type();
+    let made = doc.transact("Wall", |t| {
+        let level = t.create_level(None, 0.0)?;
+        let line = Line2::new(Point2::new(0.0, 0.0), Point2::new(8000.0, 0.0));
+        let up = WallExtent::Up(3000.0);
+        let wall = t.create_wall(&WallPlacement::new(wall_type, level, line, up))?;
+        let style = t.create_line_style("Red", None)?;
+        let red = Graphics {
+            color: Some(Color { r: 200, g: 0, b: 0 }),
+            weight: Some(9),
+            ..Graphics::default()
+        };
+        t.set_line_style(style, red)?;
+        Ok((wall, EdgeLine::Style(style), red))
+    });
+    let (wall, line, red) = made.unwrap();
+    let model = BuildingModel::new(&doc);
+    let scene = Scene::new(&model);
+    let on = EdgeView::Upright(None);
+    let g = &model.walls()[&wall].geometry;
+    let south = [g.exterior_face, g.interior_face];
+    let south = south.into_iter().find(|f| f.start.y < 0.0).unwrap();
+    // A quarter of the bottom edge is left out, and the top is red.
+    let place = |x: f64, z: f64| [x, south.start.y, z];
+    doc.transact("Linework", |t| {
+        let low = [place(2000.0, 0.0), place(4000.0, 0.0)];
+        t.set_view_edges(on, &model, wall, &[low], EdgeLine::Invisible)?;
+        let top = [place(0.0, 3000.0), place(8000.0, 3000.0)];
+        t.set_view_edges(on, &model, wall, &[top], line)
+    })
+    .unwrap();
+    let changed = scene.relined(&doc.view_edges(on, &model));
+    let seen = changed.painted_outline(&Viewpoint {
+        origin: changed.locate(Point2::new(0.0, -2000.0), 0.0),
+        forward: Vec3::Y,
+        up: Vec3::Z,
+        depth: 1.9,
+        sight: paramaxis_core::DetailLevel::Fine.into(),
+        see_through: false,
+        crop: None,
+    });
+    let ends: Vec<_> = seen.iter().map(|(ends, ..)| *ends).collect();
+    assert!((at_height(&ends, 0.0) - 6.0).abs() < 0.02, "{ends:?}");
+    let (own, usual): (Vec<_>, Vec<_>) = seen.into_iter().partition(|(.., keeps)| *keeps);
+    let own_ends: Vec<_> = own.iter().map(|(ends, ..)| *ends).collect();
+    assert!((at_height(&own_ends, 3.0) - 8.0).abs() < 0.02);
+    assert!(own.iter().all(|(_, look, _)| *look == red));
+    assert!(
+        usual
+            .iter()
+            .all(|(_, look, _)| *look == Graphics::default())
+    );
+    // Faces, and what can be picked, are as they were.
+    assert_eq!(changed.len(), scene.len());
 }

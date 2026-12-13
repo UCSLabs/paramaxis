@@ -244,6 +244,9 @@ pub(crate) struct View {
     /// The view that it enlarges part of, which shows where.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callout_of: Option<ElementId>,
+    /// Edges that it draws in its own way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linework: Vec<crate::ViewEdge>,
     #[serde(flatten)]
     pub settings: crate::ViewSettings,
 }
@@ -260,6 +263,7 @@ impl View {
             only: None,
             crop: None,
             callout_of: None,
+            linework: vec![],
             settings: Default::default(),
         }
     }

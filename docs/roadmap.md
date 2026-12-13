@@ -111,6 +111,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 100. Thicknesses of pens by scale, and line patterns of a project's own (15.36, 15.37)
 101. Thickness and pattern of every line in elevations, sections and 3D views on screen (15.3)
 102. Regions with holes, curves and a line style for each edge, and pens for 3D views (9.7, 15.36)
+103. Linework: edges of the building drawn in a line style, or left out, in one view (9.14)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -233,6 +234,12 @@ Cloud features are excluded, as in the spec (21).
   not in sketches. Curves are built from short straight parts, so their areas are
   a fraction of a percent out. Doors and windows in them are straight. Roofs with
   sloping edges, grids, sections and room lines cannot curve.
+- Linework is measured from the start of each element, so it follows one that
+  moves or turns, but a wall made longer is drawn as usual past where its
+  edge ended. Nothing shows which edge is under the pointer in 3D. Realistic
+  views draw no edges at all, so none that were changed. Lines between layers
+  in sections, and edges where a section box cuts, cannot be changed. An edge
+  of a section's cut face goes back to usual if the section moves.
 - The right-click menu has no zoom to a region, previous zoom, or Find in Project Browser.
 - Calculated columns refer to others by name, so renaming a parameter leaves them blank until
   the formula is put right, and they cannot refer to each other or to totals. Schedules have no blank lines or manual column widths, and cells showing type parameters, levels, choices or yes/no values cannot be edited in the table.

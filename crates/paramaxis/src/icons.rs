@@ -184,6 +184,7 @@ icons! {
     TRIM = "i M3 12h10|a M17 3v18|h M17 12h5";
     TRIM_MANY = "i M3 6h10M3 12h10M3 18h10|a M17 2v20";
     SPLIT = "f M2 9h7v6H2zM15 9h7v6h-7z|a M14 4l-4 16";
+    LINEWORK = "i M3 18h18|s M3 12h5M11 12h3M17 12h4|s M3 6h18";
     JOINS = "f M3 4h7v10h11v7H3z|i M10 14l-7 7";
     FILLET = "i M4 3v7M14 20h7|a M4 10a10 10 0 0 0 10 10|h M4 10v10h10";
     ARRAY = "f M2 8h5v8H2z|i M9.500 8h5v8h-5zM17 8h5v8h-5z";

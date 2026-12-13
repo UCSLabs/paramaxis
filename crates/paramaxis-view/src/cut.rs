@@ -30,7 +30,7 @@ const CUT: Coat = Coat {
 };
 
 /// One side of the box. Inwards is where `normal · p` is more than `from`.
-struct Side {
+pub(crate) struct Side {
     normal: Vec3,
     from: f32,
     /// Two directions along it, the first of which is level.
@@ -38,7 +38,7 @@ struct Side {
 }
 
 impl Side {
-    fn all(of: &SectionBox, origin: DVec3) -> [Self; 6] {
+    pub(crate) fn all(of: &SectionBox, origin: DVec3) -> [Self; 6] {
         let axes = of.axes().map(DVec3::from_array);
         std::array::from_fn(|i| {
             let (axis, is_high) = (i / 2, i % 2 == 1);
@@ -335,7 +335,7 @@ fn trim(side: &Side, triangles: Vec<Triangle>, lines: &mut Vec<Line>) -> Vec<Tri
 }
 
 /// The part of a line that is in the box.
-fn shorten(sides: &[Side], [mut a, mut b]: [Vec3; 2]) -> Option<[Vec3; 2]> {
+pub(crate) fn shorten(sides: &[Side], [mut a, mut b]: [Vec3; 2]) -> Option<[Vec3; 2]> {
     for side in sides {
         match [a, b].map(|p| side.inwards(p) > EDGE) {
             [true, true] => {}

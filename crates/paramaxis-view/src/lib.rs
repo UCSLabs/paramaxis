@@ -6,6 +6,7 @@
 
 mod camera;
 mod cut;
+mod linework;
 mod outline;
 mod picture;
 mod renderer;

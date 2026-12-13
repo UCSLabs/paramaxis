@@ -8,8 +8,8 @@ use std::sync::Arc;
 use iced::widget::{column, container, pick_list, space, stack, text};
 use iced::{Element, Fill, Theme};
 use paramaxis_core::{
-    BuildingModel, Category, CategoryKind, DetailLevel, Document, ElementId, Side, Upright,
-    ViewSettings, VisualStyle,
+    BuildingModel, Category, CategoryKind, DetailLevel, Document, EdgeView, ElementId, Side,
+    Upright, ViewSettings, VisualStyle,
 };
 use paramaxis_view::Scene;
 
@@ -69,7 +69,7 @@ pub fn as_shown(
     upright: &Upright,
     away: BTreeSet<ElementId>,
 ) -> Option<(BuildingModel, Arc<Scene>)> {
-    let is_plain = !upright.hides() && !doc.paints(upright);
+    let is_plain = !upright.hides() && !doc.paints(upright) && !upright.has_linework();
     if is_plain && away.is_empty() && !doc.has_parts() {
         return None;
     }
@@ -77,10 +77,14 @@ pub fn as_shown(
     let mut elements = away;
     elements.extend(&upright.elements);
     elements.extend(painted.gone);
+    let edges = doc.view_edges(EdgeView::Upright(upright.on), model);
     let (model, gone) = model.hiding(doc, &upright.hidden, &elements);
     let mut scene = scene.updated(&model, &gone);
     if !painted.paints.is_empty() {
         scene = scene.painted(&painted.paints);
+    }
+    if !edges.is_empty() {
+        scene = scene.relined(&edges);
     }
     Some((model, Arc::new(scene)))
 }

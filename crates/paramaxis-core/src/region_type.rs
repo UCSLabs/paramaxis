@@ -34,10 +34,10 @@ impl Default for RegionStyle {
     }
 }
 
-/// How one edge of a region is drawn.
+/// How one edge is drawn, of a region or of what is built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum RegionLine {
-    /// As the region says.
+pub enum EdgeLine {
+    /// As the region or the view says.
     #[default]
     Usual,
     Invisible,
@@ -58,7 +58,7 @@ pub struct RegionShape {
     pub bulges: Vec<Vec<f64>>,
     /// What each edge is drawn in. Empty if all are as usual.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub lines: Vec<Vec<RegionLine>>,
+    pub lines: Vec<Vec<EdgeLine>>,
 }
 
 impl From<Loop> for RegionShape {
@@ -76,7 +76,7 @@ impl RegionShape {
     }
 
     /// Every edge of every loop, with what it is drawn in.
-    pub fn edges(&self) -> Vec<Vec<(Line2, RegionLine)>> {
+    pub fn edges(&self) -> Vec<Vec<(Line2, EdgeLine)>> {
         let loops = self.loops().enumerate().map(|(l, points)| {
             let edges = points.iter().enumerate().map(|(i, a)| {
                 let b = points[(i + 1) % points.len()];
@@ -97,8 +97,8 @@ impl RegionShape {
     }
 
     /// The edges that are drawn alike, joined where they follow each other.
-    fn runs(&self) -> Vec<(RegionLine, Vec<Point2>)> {
-        let mut runs: Vec<(RegionLine, Vec<Point2>)> = vec![];
+    fn runs(&self) -> Vec<(EdgeLine, Vec<Point2>)> {
+        let mut runs: Vec<(EdgeLine, Vec<Point2>)> = vec![];
         for mut edges in self.edges() {
             let count = edges.len();
             // Not from the middle of a run.
@@ -143,8 +143,8 @@ impl RegionShape {
     /// Stops using line styles that have gone.
     pub(crate) fn forget(&mut self, gone: impl Fn(&ElementId) -> bool) {
         for line in self.lines.iter_mut().flatten() {
-            if matches!(line, RegionLine::Style(id) if gone(id)) {
-                *line = RegionLine::Usual;
+            if matches!(line, EdgeLine::Style(id) if gone(id)) {
+                *line = EdgeLine::Usual;
             }
         }
     }
@@ -208,9 +208,9 @@ impl Document {
         let mut pens = None;
         for (line, points) in shape.runs() {
             let own = match line {
-                RegionLine::Usual => line_style,
-                RegionLine::Style(id) => Some(id),
-                RegionLine::Invisible => {
+                EdgeLine::Usual => line_style,
+                EdgeLine::Style(id) => Some(id),
+                EdgeLine::Invisible => {
                     is_open = true;
                     continue;
                 }
@@ -242,7 +242,7 @@ impl Document {
 
     pub(crate) fn check_region_lines(&self, shape: &RegionShape) -> Result<()> {
         for line in shape.lines.iter().flatten() {
-            if let RegionLine::Style(id) = line {
+            if let EdgeLine::Style(id) = line {
                 self.line_style(*id)?;
             }
         }

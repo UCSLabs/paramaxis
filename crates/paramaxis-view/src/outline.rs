@@ -5,7 +5,7 @@ use glam::{Vec2, Vec3};
 use paramaxis_core::{Graphics, Sight};
 
 use crate::Scene;
-use crate::scene::paint_of;
+use crate::scene::{keeps_color, paint_of};
 
 /// A level or tilted view without perspective, from which lines are drawn.
 #[derive(Debug, Clone, Copy)]
@@ -203,11 +203,12 @@ impl Scene {
     /// its origin and up from it.
     pub fn outline(&self, from: &Viewpoint) -> Vec<[Vec2; 2]> {
         let lines = self.painted_outline(from).into_iter();
-        lines.map(|(ends, _)| ends).collect()
+        lines.map(|(ends, ..)| ends).collect()
     }
 
-    /// The same, with how the view draws each.
-    pub fn painted_outline(&self, from: &Viewpoint) -> Vec<([Vec2; 2], Graphics)> {
+    /// The same, with how the view draws each, and whether it keeps its own
+    /// colour where faces have the colour.
+    pub fn painted_outline(&self, from: &Viewpoint) -> Vec<([Vec2; 2], Graphics, bool)> {
         let right = from.forward.cross(from.up).normalize();
         let up = right.cross(from.forward);
         let seen = |p: [f32; 3]| {
@@ -226,7 +227,8 @@ impl Scene {
             let (ends, _) = chunk.lines.as_chunks::<2>();
             let ends = ends.iter().filter(|e| shown(e[0]));
             lines.extend(ends.filter_map(|e| {
-                let paint = paint_of(&chunk.vertices[e[0] as usize]);
+                let end = &chunk.vertices[e[0] as usize];
+                let paint = (paint_of(end), keeps_color(end));
                 let line = e.map(|i| points[i as usize]);
                 let line = clip(line, |p| p.z, 0.0, from.depth)?;
                 let line = match from.crop {
@@ -247,8 +249,8 @@ impl Scene {
                 let grid = &grid;
                 scope.spawn(move || {
                     let mut found = vec![];
-                    for (line, paint) in part {
-                        grid.visible(*line, |seen| found.push((seen, *paint)));
+                    for (line, (paint, own)) in part {
+                        grid.visible(*line, |seen| found.push((seen, *paint, *own)));
                     }
                     found
                 })

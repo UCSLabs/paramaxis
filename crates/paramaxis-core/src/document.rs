@@ -2382,6 +2382,7 @@ impl Document {
                     |p: &ParameterId| matches!(p, ParameterId::User(id) if deleted.contains(id));
                 view.color_by = view.color_by.filter(|p| !gone(p));
                 view.hidden_elements.retain(|id| !deleted.contains(id));
+                crate::linework::forget(&mut view.linework, |id| deleted.contains(id));
                 // It goes on as a view in its own right.
                 view.callout_of = view.callout_of.filter(|id| !deleted.contains(id));
                 view.settings.forget(|id| deleted.contains(&id));
@@ -2405,6 +2406,7 @@ impl Document {
             }
             Record::Upright(u) => {
                 u.elements.retain(|id| !deleted.contains(id));
+                crate::linework::forget(&mut u.linework, |id| deleted.contains(id));
                 u.forget_graphics(|id| deleted.contains(&id));
                 if let Some(template) = u.template.filter(|t| deleted.contains(t)) {
                     // Looks the same without it.

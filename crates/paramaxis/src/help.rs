@@ -248,6 +248,7 @@ fn about_tool(doc: &paramaxis_core::Document, tool: &Tool) -> &'static str {
         Tool::Eye(_) => "Cameras, walkthroughs",
         Tool::Text(_) => "Model text",
         Tool::Join(_) => "Wall corners",
+        Tool::Linework(_) => "Linework",
         Tool::Group(_) => "Groups, assemblies",
     }
 }

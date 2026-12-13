@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use crate::document::wrong_kind;
 use crate::model::{Record, Shape, Style};
 use crate::{
-    Category, Document, Draft, ElementId, Error, Graphics, LinePattern, ObjectStyle, RegionLine,
+    Category, Document, Draft, EdgeLine, ElementId, Error, Graphics, LinePattern, ObjectStyle,
     Result, Transaction,
 };
 
@@ -70,12 +70,14 @@ impl Document {
         self.instance(id).ok()?.line_style
     }
 
-    /// How many lines have a style, with regions that have one for their edges.
+    /// How many lines have a style, with regions that have one for their
+    /// edges and edges that are in it in some view.
     pub fn lines_with(&self, style: ElementId) -> usize {
         let lines = self.instances();
         lines
             .filter(|(_, i)| i.line_style == Some(style) || i.shape.has_edge_in(style))
             .count()
+            + self.view_edges_in(style)
     }
 
     pub(crate) fn has_styled_lines(&self) -> bool {
@@ -116,7 +118,7 @@ impl Shape {
             Self::Drafting(d) => match &d.kind {
                 Draft::Region(shape) => {
                     let mut lines = shape.lines.iter().flatten();
-                    lines.any(|l| *l == RegionLine::Style(style))
+                    lines.any(|l| *l == EdgeLine::Style(style))
                 }
                 _ => false,
             },

@@ -12,6 +12,7 @@ use paramaxis_tools::{
     StructureTool, TextTool, WallTool,
 };
 
+use crate::linework::LineworkTool;
 use crate::tool_options::{self, Field, Texts};
 
 #[derive(Debug)]
@@ -50,6 +51,8 @@ pub enum Tool {
     Join(JoinTool),
     /// Puts cameras, and the ways they go.
     Eye(EyeTool),
+    /// Draws edges in a line style, in one view only.
+    Linework(LineworkTool),
     /// Places copies of a group, each with one click.
     Group(ElementId),
 }
@@ -122,6 +125,7 @@ impl Tool {
             Self::ModelLine(t) => t.prompt(),
             Self::Eye(t) => t.prompt(),
             Self::Text(t) => t.prompt(),
+            Self::Linework(_) => LineworkTool::PROMPT,
         }
     }
 
@@ -162,8 +166,14 @@ impl Tool {
             Self::ModelLine(t) => t.pointer(doc, level, walls, pointer),
             Self::Eye(t) => t.pointer(doc, level, walls, pointer),
             Self::Text(t) => t.pointer(doc, level, walls, pointer),
-            // Handled by the app, which has the regions and what can be tagged.
-            Self::Level(_) | Self::Room(_) | Self::Tag(_) | Self::Note(_) | Self::Group(_) => {}
+            // Handled by the app, which has the regions, the edges and what can
+            // be tagged.
+            Self::Level(_)
+            | Self::Room(_)
+            | Self::Tag(_)
+            | Self::Note(_)
+            | Self::Linework(_)
+            | Self::Group(_) => {}
         }
     }
 
@@ -214,7 +224,7 @@ impl Tool {
                 let made = doc.transact("Tag", |t| t.create_tag(view, target, at, leader));
                 Done::Marked(made.map(Some))
             }
-            Self::Level(_) => Done::Marked(Ok(None)),
+            Self::Level(_) | Self::Linework(_) => Done::Marked(Ok(None)),
             Self::Room(t) => {
                 let scheme = t.scheme;
                 let name = if scheme.is_some() { "Area" } else { "Room" };
@@ -245,6 +255,7 @@ impl Tool {
             | Self::Join(_)
             | Self::Structure(_)
             | Self::Text(_)
+            | Self::Linework(_)
             | Self::Run(_) => Done::Marked(Ok(None)),
             Self::Dimension(t) => Done::Marked(t.place(doc, view)),
             Self::Stair(t) => Done::Marked(t.finish(doc)),
@@ -279,6 +290,7 @@ impl Tool {
             | Self::ModelLine(_)
             | Self::Eye(_)
             | Self::Text(_)
+            | Self::Linework(_)
             | Self::Railing(_) => false,
             Self::Hole(t, level) => {
                 let used = t.type_char(c);
@@ -311,6 +323,7 @@ impl Tool {
             | Self::ModelLine(_)
             | Self::Eye(_)
             | Self::Text(_)
+            | Self::Linework(_)
             | Self::Railing(_) => {}
             Self::Hole(t, level) => {
                 t.backspace();
@@ -344,7 +357,11 @@ impl Tool {
             Self::Join(t) => t.escape(),
             Self::ModelLine(t) => t.escape(),
             Self::Eye(t) => t.escape(),
-            Self::Tag(_) | Self::Component(_) | Self::Group(_) | Self::Text(_) => false,
+            Self::Tag(_)
+            | Self::Component(_)
+            | Self::Group(_)
+            | Self::Linework(_)
+            | Self::Text(_) => false,
             Self::Hole(t, _) => t.escape(),
             Self::Room(_) => false,
         }
@@ -369,7 +386,11 @@ impl Tool {
             Self::Eye(t) => drop(t.escape()),
             // It looks again whether the walls still meet there.
             Self::Join(_) => {}
-            Self::Tag(_) | Self::Component(_) | Self::Group(_) | Self::Text(_) => {}
+            Self::Tag(_)
+            | Self::Component(_)
+            | Self::Group(_)
+            | Self::Linework(_)
+            | Self::Text(_) => {}
             Self::Hole(t, _) => drop(t.escape()),
             Self::Room(_) => {}
         }
@@ -399,6 +420,7 @@ impl Tool {
             | Self::Tag(_)
             | Self::Group(_)
             | Self::Join(_)
+            | Self::Linework(_)
             | Self::Note(_) => {}
         }
     }

@@ -463,7 +463,7 @@ fn regions_have_holes_curves_and_a_line_for_each_edge() {
     let styles = p.doc.line_styles();
     let find = |name: &str| *styles.iter().find(|s| p.doc.name(**s) == Ok(name)).unwrap();
     let (wide, hidden) = (find("Wide Lines"), find("Hidden"));
-    use RegionLine::{Invisible, Style, Usual};
+    use EdgeLine::{Invisible, Style, Usual};
     let shape = RegionShape {
         others: vec![square(1000.0, 3000.0)],
         bulges: vec![vec![0.5, 0.0, 0.0, 0.0], vec![0.0; 4]],

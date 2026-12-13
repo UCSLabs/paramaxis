@@ -298,12 +298,12 @@ fn everything() -> (Project, ElementId) {
                 bulges: vec![vec![1.0 / 3.0, 0.0, 0.0, 0.0], vec![0.0; 4]],
                 lines: vec![
                     vec![
-                        RegionLine::Invisible,
-                        RegionLine::Style(style),
-                        RegionLine::Usual,
-                        RegionLine::Usual,
+                        EdgeLine::Invisible,
+                        EdgeLine::Style(style),
+                        EdgeLine::Usual,
+                        EdgeLine::Usual,
                     ],
-                    vec![RegionLine::Usual; 4],
+                    vec![EdgeLine::Usual; 4],
                 ],
                 ..around(0.0, 2000.0).into()
             };
@@ -328,6 +328,12 @@ fn everything() -> (Project, ElementId) {
                 width: -100.0,
             };
             t.create_draft(plan, quilt)?;
+            let model = BuildingModel::new(t);
+            let edge = [[0.1 + 0.2, 0.0, 0.0], [1.0e4 / 3.0, 0.0, 0.0]];
+            let own = EdgeLine::Style(style);
+            t.set_view_edges(EdgeView::Plan(plan), &model, wall, &[edge], own)?;
+            let on = EdgeView::Upright(north);
+            t.set_view_edges(on, &model, wall, &[edge], EdgeLine::Invisible)?;
             t.create_callout(
                 plan,
                 "Enlarged",
@@ -1258,12 +1264,19 @@ fn files_saved_by_format_69_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_70_still_open() {
+    let doc = Document::from_file(include_str!("data/format-70.paramaxis")).unwrap();
+    assert_eq!(doc.line_styles().len(), 9);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_70_still_open() {
-    assert_eq!(FORMAT_VERSION, 70);
-    let text = include_str!("data/format-70.paramaxis");
+fn files_saved_by_format_71_still_open() {
+    assert_eq!(FORMAT_VERSION, 71);
+    let text = include_str!("data/format-71.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

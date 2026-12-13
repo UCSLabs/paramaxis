@@ -2,7 +2,7 @@
 
 use iced::widget::{button, checkbox, column, container, pick_list, row, text};
 use iced::{Center, Element, Fill, FillPortion};
-use paramaxis_core::{BuiltIn, Category, Document, ElementId, RegionLine};
+use paramaxis_core::{BuiltIn, Category, Document, EdgeLine, ElementId};
 use paramaxis_tools::{Sketch, SketchMode};
 
 use crate::properties::{self, Choice};
@@ -26,7 +26,7 @@ pub enum Message {
     ToLevel(Option<ElementId>),
     Height(String),
     /// What the selected edges of a region are drawn in.
-    Look(RegionLine),
+    Look(EdgeLine),
     Submitted,
 }
 
@@ -106,12 +106,26 @@ fn slope_options<'a>(sketch: &Sketch, texts: &Texts) -> Element<'a, Message> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct LookChoice(RegionLine, String);
+pub struct LookChoice(pub EdgeLine, String);
 
 impl std::fmt::Display for LookChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.1)
     }
+}
+
+/// Every way to draw an edge, with what the usual way is called.
+pub fn looks(doc: &Document, usual: &str) -> Vec<LookChoice> {
+    let styles = doc.line_styles().into_iter();
+    let styles = styles.map(|id| {
+        let name = doc.name(id).unwrap_or_default();
+        LookChoice(EdgeLine::Style(id), name.into())
+    });
+    let first = [
+        LookChoice(EdgeLine::Usual, usual.into()),
+        LookChoice(EdgeLine::Invisible, "Invisible lines".into()),
+    ];
+    first.into_iter().chain(styles).collect()
 }
 
 fn look_options<'a>(doc: &Document, sketch: &Sketch) -> Element<'a, Message> {
@@ -121,16 +135,7 @@ fn look_options<'a>(doc: &Document, sketch: &Sketch) -> Element<'a, Message> {
             .style(text::secondary)
             .into();
     };
-    let styles = doc.line_styles().into_iter();
-    let styles = styles.map(|id| {
-        let name = doc.name(id).unwrap_or_default();
-        LookChoice(RegionLine::Style(id), name.into())
-    });
-    let first = [
-        LookChoice(RegionLine::Usual, "As the region".into()),
-        LookChoice(RegionLine::Invisible, "Invisible lines".into()),
-    ];
-    let all: Vec<_> = first.into_iter().chain(styles).collect();
+    let all = looks(doc, "As the region");
     let shown = all.iter().find(|c| c.0 == look).cloned();
     column![
         text("Selected line").size(13).style(text::primary),

@@ -22,6 +22,7 @@ mod layers;
 mod library;
 mod line_patterns;
 mod line_weights;
+mod linework;
 mod manage;
 mod materials;
 mod menu;

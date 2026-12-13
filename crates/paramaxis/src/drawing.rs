@@ -6,13 +6,14 @@ use std::sync::Arc;
 use glam::Vec3;
 use iced::Color;
 use paramaxis_core::{
-    BuildingModel, Category, CategoryKind, Dashes, Document, ElementId, Facing, Graphics, Hatch,
-    Line2, Patterns, Pens, Placed, Point2, ScheduleRow, Sheet, Side, Sight, Sizes, Upright,
+    BuildingModel, Category, CategoryKind, Dashes, Document, EdgeView, ElementId, Facing, Graphics,
+    Hatch, Line2, Patterns, Pens, Placed, Point2, ScheduleRow, Sheet, Side, Sight, Sizes, Upright,
     Viewport, VisualStyle,
 };
 use paramaxis_tools::{Plane, cut_faces, cut_layers, depths, extent};
 use paramaxis_view::{Camera, FlatView, Lines, Projection, Scene, Shot, Viewpoint};
 
+use crate::linework::Linework;
 use crate::plan::{CUT_FILL, FAINT, INK, Plan};
 use crate::plan_shadows::Cast;
 use crate::schedule;
@@ -625,34 +626,64 @@ fn elevation(
         false => scene.painted_outline(&viewpoint),
     };
     drawing.layer = "Outlines";
-    for ([a, b], paint) in lines {
+    for ([a, b], paint, keeps) in lines {
         let ends = [a, b].map(|q| paper(f64::from(q.x) * 1000.0, f64::from(q.y) * 1000.0));
         drawing.pen = Pen::of(&paint, &pens, CategoryKind::Model, false);
-        drawing.line(ends.to_vec(), THIN, edge_ink(paint, style));
+        drawing.line(ends.to_vec(), THIN, edge_ink(paint, style, keeps));
         drawing.pen = Pen::default();
     }
     if crop.is_some() {
         let faces = cut_faces(model, &plane, sight);
+        let view = EdgeView::Upright(Some(side));
+        let linework = Linework::new(doc, model, view, scale as u32);
         let paints = doc.painted(&upright, model).paints;
         let shown = faces.iter().filter_map(|f| {
             let clip = |(x, z): &(f64, f64)| paper(x.clamp(left, right), *z);
             let outline: Vec<_> = f.outline.iter().map(clip).collect();
             let wide = outline.iter().any(|q| (q.x - outline[0].x).abs() > 1e-6);
             let paint = paints.get(&f.id).copied().unwrap_or_default();
-            wide.then_some((outline, paint))
+            let corners = f.outline.iter().chain(f.outline.first()).map(|(x, z)| {
+                let at = plane.point(*x, 0.0);
+                [at.x, at.y, *z]
+            });
+            // Only where some of it is drawn in a way of its own.
+            let runs = linework.is_on(f.id).then(|| {
+                let runs = linework.runs_of(f.id, &corners.collect::<Vec<_>>());
+                let runs = runs.into_iter().map(|(own, run)| {
+                    let run = run
+                        .iter()
+                        .map(|[x, y, z]| clip(&(plane.across(p(*x, *y)), *z)));
+                    (own, run.collect::<Vec<_>>())
+                });
+                runs.collect::<Vec<_>>()
+            });
+            wide.then_some((outline, paint, runs))
         });
         let shown: Vec<_> = shown.collect();
         drawing.layer = "Cut";
         // Outlines go under the fills, so what is joined reads as one.
-        for (outline, paint) in &shown {
+        for (outline, paint, runs) in &shown {
             drawing.pen = Pen::of(paint, &pens, CategoryKind::Model, true).covered();
             let ink = crate::plan::ink_of(*paint).unwrap_or(INK);
-            drawing.outline(outline.clone(), THICK, ink);
+            let Some(runs) = runs else {
+                drawing.outline(outline.clone(), THICK, ink);
+                continue;
+            };
+            for (_, run) in runs.iter().filter(|(own, _)| own.is_none()) {
+                drawing.line(run.clone(), THICK, ink);
+            }
         }
         drawing.pen = Pen::default();
-        for (outline, _) in shown {
-            drawing.fill(vec![outline], CUT_FILL);
+        for (outline, ..) in &shown {
+            drawing.fill(vec![outline.clone()], CUT_FILL);
         }
+        for (own, run) in shown.into_iter().filter_map(|(.., runs)| runs).flatten() {
+            if let Some(own) = own {
+                drawing.pen = own.pen;
+                drawing.line(run, THIN, own.color());
+            }
+        }
+        drawing.pen = Pen::default();
         if upright.detail_level() >= paramaxis_core::DetailLevel::Medium {
             let patterns = doc.patterns();
             let layers = cut_layers(model, &plane);
@@ -736,10 +767,11 @@ fn keynotes(doc: &Document, sheet: &Sheet) -> Drawing {
     drawing
 }
 
-/// What an edge is drawn in. Where faces have the colour, edges are as usual.
-fn edge_ink(paint: Graphics, style: VisualStyle) -> Color {
+/// What an edge is drawn in. Where faces have the colour, edges are as usual
+/// unless they keep their own.
+fn edge_ink(paint: Graphics, style: VisualStyle, keeps_color: bool) -> Color {
     let paint = Graphics {
-        color: paint.color.filter(|_| !style.is_colored()),
+        color: paint.color.filter(|_| keeps_color || !style.is_colored()),
         ..paint
     };
     crate::plan::ink_of(paint).unwrap_or(INK)
@@ -858,7 +890,7 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
         (side, side),
     );
     let mut lines = scene.painted_outline(&viewpoint);
-    let ends = || lines.iter().flat_map(|(ends, _)| ends);
+    let ends = || lines.iter().flat_map(|(ends, ..)| ends);
     let mut low = ends().fold(glam::Vec2::INFINITY, |a, q| a.min(*q));
     let mut high = ends().fold(glam::Vec2::NEG_INFINITY, |a, q| a.max(*q));
     if lines.is_empty() {
@@ -879,10 +911,10 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
         });
         drawing.layer = "Outlines";
     }
-    for (line, paint) in lines {
+    for (line, paint, keeps) in lines {
         let ends = line.map(|q| paper(q.x, q.y));
         drawing.pen = Pen::of(&paint, &pens, CategoryKind::Model, false);
-        drawing.line(ends.to_vec(), THIN, edge_ink(paint, style));
+        drawing.line(ends.to_vec(), THIN, edge_ink(paint, style, keeps));
         drawing.pen = Pen::default();
     }
     drawing
