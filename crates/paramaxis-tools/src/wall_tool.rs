@@ -178,6 +178,7 @@ impl WallTool {
             shape: self.settings.shape,
             from: chain.from,
             second: chain.second,
+            through: vec![],
             to: self.snap?.point,
             sides: self.settings.sides,
             typed: parse_length(&self.typed),
@@ -235,7 +236,8 @@ impl WallTool {
         // The last click of an arc between two ends only says how far it bends.
         let shape = self.settings.shape;
         let second = self.chain.as_ref().and_then(|c| c.second);
-        let bending = shape == Shape::EndsArc && second.is_some();
+        let across = matches!(shape, Shape::EndsArc | Shape::Ellipse | Shape::HalfEllipse);
+        let bending = across && second.is_some();
         self.snap = Some(snap(
             walls,
             &Request {

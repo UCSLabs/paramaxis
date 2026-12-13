@@ -11343,6 +11343,50 @@ mod tests {
     }
 
     #[test]
+    fn ellipses_and_splines_bound_floors_and_walls() {
+        use paramaxis_tools::{Shape, SketchMode};
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let at = |x: f32, y: f32| Point::new(PLAN.x + x, PLAN.y + y);
+        ui.0.run(Command::Slab(Category::Floors));
+        let mode = |ui: &mut Ui, shape| {
+            let mode = sketch_options::Message::Mode(SketchMode::Draw(shape));
+            let _ = ui.0.update(Message::Sketch(mode));
+        };
+        mode(&mut ui, Shape::Ellipse);
+        for (x, y) in [(0.0, 0.0), (120.0, 0.0), (0.0, 70.0)] {
+            ui.click(at(x, y));
+        }
+        // With a hole that has no corners.
+        mode(&mut ui, Shape::Spline);
+        for (x, y) in [
+            (-40.0, 0.0),
+            (0.0, 25.0),
+            (40.0, 0.0),
+            (0.0, -20.0),
+            (-40.0, 0.0),
+        ] {
+            ui.click(at(x, y));
+        }
+        ui.choose("✓ Finish");
+        let slabs = ui.0.model.slabs();
+        assert_eq!(slabs.len(), 1, "{}", ui.0.status());
+        assert_eq!(slabs.values().next().unwrap().loops.len(), 2);
+
+        // Walls can go round one, all of them joined.
+        ui.type_keys("wa");
+        let _ =
+            ui.0.update(Message::ToolOptions(tool_options::Message::Shape(
+                Shape::Ellipse,
+            )));
+        for (x, y) in [(0.0, 0.0), (150.0, 0.0), (0.0, 90.0)] {
+            ui.click(at(x, y));
+        }
+        let walls = ui.0.model.walls();
+        assert_eq!(walls.len(), 32, "{}", ui.0.status());
+        assert!(walls.values().all(|w| w.geometry.location_line.is_arc()));
+    }
+
+    #[test]
     fn lines_are_sketched_again() {
         let (mut ui, [a, b]) = room();
         ui.named(key::Named::Escape);

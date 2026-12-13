@@ -119,6 +119,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 108. Zooming to a box, going back to earlier zooms, and finding views and types in the browser (4, 13.2)
 109. Arcs, circles, polygons, offsets and typed lengths in detail and model lines (9.1, 9.7, 10.5)
 110. Detail and model lines sketched again, and snapped to (9.1, 9.7, 10)
+111. Ellipses, half ellipses and splines (10.5)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -237,8 +238,9 @@ Cloud features are excluded, as in the spec (21).
 - There are two area schemes, Gross Building and Rentable, with no way to add
   more, and area boundaries do not follow walls that move. Colour fills use
   colours of their own choosing, one for each value rather than for ranges.
-- Splines, ellipses and Pick Lines cannot be drawn, and Fillet works on walls but
-  not in sketches. Curves are built from short straight parts, so their areas are
+- There is no Pick Lines, and Fillet works on walls but
+  not in sketches. Ellipses and splines are made of arcs that run into each other, which is how
+  they are edited and how many walls go round one. Walls cannot follow a spline. Curves are built from short straight parts, so their areas are
   a fraction of a percent out. Doors and windows in them are straight. Roofs with
   sloping edges, grids, sections and room lines cannot curve.
 - Linework is measured from the start of each element, so it follows one that

@@ -3,7 +3,7 @@
 use paramaxis_core::{Error, Line2, Point2, Result};
 
 use crate::geometry::vec;
-use crate::shapes::{Drawn, Shape, tangent_at};
+use crate::shapes::{Drawn, Shape, spline, tangent_at};
 use crate::wall_tool::parse_length;
 
 /// Ends nearer than this are not worth drawing between.
@@ -28,6 +28,8 @@ pub struct Pen {
     from: Option<Point2>,
     /// The second click of a shape that takes three.
     second: Option<Point2>,
+    /// Those a spline has been given since the first.
+    through: Vec<Point2>,
     /// Which way something else was going where this starts.
     tangent: Option<(f64, f64)>,
     at: Option<Point2>,
@@ -44,6 +46,7 @@ impl Default for Pen {
             lines: vec![],
             from: None,
             second: None,
+            through: vec![],
             tangent: None,
             at: None,
             typed: String::new(),
@@ -62,6 +65,7 @@ impl Pen {
             self.escape();
         }
         (self.shape, self.second) = (shape, None);
+        self.through.clear();
         self.typed.clear();
     }
 
@@ -72,8 +76,13 @@ impl Pen {
 
     /// Where the next point is measured from, if that is of use in placing it.
     pub fn from(&self) -> Option<Point2> {
-        let bending = self.shape == Shape::EndsArc && self.second.is_some();
-        self.from
+        let bending = self.second.is_some()
+            && matches!(
+                self.shape,
+                Shape::EndsArc | Shape::Ellipse | Shape::HalfEllipse
+            );
+        let last = self.through.last().copied();
+        last.or(self.from)
             .filter(|_| !bending && self.shape != Shape::Rectangle)
     }
 
@@ -88,7 +97,7 @@ impl Pen {
             }
             (from, second) => {
                 let clicks = usize::from(from.is_some()) + usize::from(second.is_some());
-                self.shape.prompt(clicks)
+                self.shape.prompt(clicks + self.through.len())
             }
         }
     }
@@ -105,6 +114,7 @@ impl Pen {
             shape: self.shape,
             from,
             second: self.second,
+            through: self.through.clone(),
             to: self.at?,
             sides: self.sides,
             typed: parse_length(&self.typed),
@@ -145,6 +155,16 @@ impl Pen {
         if self.from.is_none() {
             (self.from, self.tangent) = (Some(at), tangent);
             return None;
+        }
+        if self.shape == Shape::Spline {
+            let (from, last) = (self.from?, self.from()?);
+            let gap = |p: Point2| vec(p).distance(vec(at));
+            if gap(last) < LEAST {
+                return None;
+            }
+            let closes = self.through.len() > 1 && gap(from) <= reach;
+            self.through.push(if closes { from } else { at });
+            return closes.then(|| self.end_spline());
         }
         let first = self.lines.first().map(|l| l.start);
         let far = self.drawn()?.target();
@@ -187,7 +207,18 @@ impl Pen {
             };
             return Ok(self.click(at, 0.0, None));
         }
+        if !self.through.is_empty() {
+            return Ok(Some(self.end_spline()));
+        }
         Ok((!self.lines.is_empty()).then(|| self.take()))
+    }
+
+    /// Takes a spline through what has been clicked.
+    fn end_spline(&mut self) -> Vec<Line2> {
+        let from = self.from.into_iter();
+        let points: Vec<_> = from.chain(self.through.drain(..)).collect();
+        self.lines = spline(&points);
+        self.take()
     }
 
     fn take(&mut self) -> Vec<Line2> {
@@ -202,7 +233,7 @@ impl Pen {
 
     /// Adds to the typed length. Returns whether the character was used.
     pub fn type_char(&mut self, c: char) -> bool {
-        let drawing = self.from.is_some() && self.shape != Shape::Rectangle;
+        let drawing = self.from.is_some() && self.shape.is_typed();
         let unit = c == 'm' && !self.typed.is_empty();
         let used = drawing && (c.is_ascii_digit() || c == '.' || unit);
         if used {
@@ -343,6 +374,21 @@ mod tests {
         assert_eq!(click(&mut arc, 1000.0, 1000.0), None);
         let arc = arc.enter().unwrap().unwrap();
         assert!((arc[0].length() - PI * 1000.0).abs() < 1e-6);
+        let mut curve = pen(Shape::Spline);
+        for (x, y) in [(0.0, 0.0), (1000.0, 500.0), (2000.0, 0.0)] {
+            assert_eq!(click(&mut curve, x, y), None);
+        }
+        assert!(!curve.type_char('5') && curve.from() == Some(p(2000.0, 0.0)));
+        let open = curve.enter().unwrap().unwrap();
+        assert_eq!(
+            (open[0].start, open[open.len() - 1].end),
+            (p(0.0, 0.0), p(2000.0, 0.0))
+        );
+        for (x, y) in [(0.0, 0.0), (1000.0, 500.0), (2000.0, 0.0)] {
+            click(&mut curve, x, y);
+        }
+        let closed = click(&mut curve, 4.0, 4.0).unwrap();
+        assert_eq!(closed[closed.len() - 1].end, p(0.0, 0.0));
         // One at a time.
         let mut line = pen(Shape::Line);
         line.chain = false;

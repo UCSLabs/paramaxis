@@ -12,7 +12,7 @@ use crate::elevation::Plane;
 use crate::geometry::{keep, nearest_on, point, vec};
 use crate::pen::run_of;
 use crate::plan::{PlanWall, guides, pick_wall};
-use crate::shapes::{Drawn, Shape, tangent_at};
+use crate::shapes::{Drawn, Shape, spline, tangent_at};
 use crate::snap::{Request, Snap, SnapOverride, snap};
 use crate::wall_tool::{Pointer, parse_length};
 
@@ -98,6 +98,8 @@ pub struct Sketch {
     from: Option<Point2>,
     /// The second click of a shape that takes three.
     second: Option<Point2>,
+    /// Those a spline has been given since the first.
+    through: Vec<Point2>,
     picked: Option<(usize, Point2)>,
     selected: BTreeSet<usize>,
     /// Whether clicks add to what is selected, or take from it.
@@ -128,6 +130,7 @@ impl Sketch {
             redo: vec![],
             from: None,
             second: None,
+            through: vec![],
             picked: None,
             selected: BTreeSet::new(),
             adding: false,
@@ -330,7 +333,8 @@ impl Sketch {
             }
             (SketchMode::Draw(shape), _) => {
                 let clicks = [self.from.is_some(), self.second.is_some()];
-                shape.prompt(clicks.into_iter().filter(|c| *c).count())
+                let clicks = clicks.into_iter().filter(|c| *c).count();
+                shape.prompt(clicks + self.through.len())
             }
             (SketchMode::PickWalls, _) => "Point to one side of a wall and click.",
             (SketchMode::Trim, false) => "Click the part of the first line to keep.",
@@ -459,6 +463,7 @@ impl Sketch {
     fn stop(&mut self) {
         self.from = None;
         self.second = None;
+        self.through.clear();
         self.picked = None;
         self.snap = None;
         self.override_next = None;
@@ -517,19 +522,28 @@ impl Sketch {
         match self.mode {
             SketchMode::Draw(shape) => {
                 let line = shape != Shape::Rectangle;
-                let bending = shape == Shape::EndsArc && self.second.is_some();
+                let across = matches!(shape, Shape::EndsArc | Shape::Ellipse | Shape::HalfEllipse);
+                let bending = across && self.second.is_some();
                 let guides = guides.iter().copied();
+                // Back where a spline started closes it.
+                let start = self.from.filter(|_| self.through.len() > 1);
+                let points: Vec<_> = points.iter().copied().chain(start).collect();
                 let lines: Vec<_> = self.lines().into_iter().chain(guides).collect();
                 let found = snap(
                     walls,
                     &Request {
                         at: pointer.at,
-                        from: self.from.filter(|_| !bending),
+                        from: self
+                            .through
+                            .last()
+                            .copied()
+                            .or(self.from)
+                            .filter(|_| !bending),
                         tolerance: pointer.reach,
                         orthogonal: pointer.orthogonal && line,
                         rectangle: !line,
                         mode: self.override_next,
-                        points,
+                        points: &points,
                         lines: &lines,
                     },
                 );
@@ -559,6 +573,7 @@ impl Sketch {
             shape,
             from,
             second: self.second,
+            through: self.through.clone(),
             to: self.snap?.point,
             sides: self.settings.sides,
             typed: parse_length(&self.typed),
@@ -633,6 +648,17 @@ impl Sketch {
         let Some(drawn) = self.drawn() else {
             return;
         };
+        if drawn.shape == Shape::Spline {
+            let last = self.through.last().copied().unwrap_or(drawn.from);
+            if near(last, drawn.to) {
+                return;
+            }
+            self.through.push(drawn.to);
+            if self.through.len() > 2 && near(drawn.from, drawn.to) {
+                self.end_spline();
+            }
+            return;
+        }
         let lines = drawn.lines();
         if lines.iter().any(|l| l.length() < JOINED) {
             return;
@@ -655,9 +681,22 @@ impl Sketch {
         self.from = (!closes).then_some(end);
     }
 
-    /// Enter: draws a line of the typed length.
+    /// Adds a spline through what has been clicked.
+    fn end_spline(&mut self) {
+        let Some(from) = self.from.filter(|_| !self.through.is_empty()) else {
+            return;
+        };
+        let lines = spline(&[&[from], &self.through[..]].concat());
+        self.record();
+        let drawn: Vec<_> = lines.into_iter().map(|l| self.sloped(l)).collect();
+        self.lines.extend(drawn);
+        self.stop();
+    }
+
+    /// Enter: draws a line of the typed length, or ends a spline.
     pub fn enter(&mut self) -> Result<()> {
         if self.typed.is_empty() {
+            self.end_spline();
             return Ok(());
         }
         if parse_length(&self.typed).is_none() {
@@ -669,7 +708,7 @@ impl Sketch {
     }
 
     pub fn type_char(&mut self, c: char) -> bool {
-        let drawing = self.drawn().is_some_and(|d| d.shape != Shape::Rectangle);
+        let drawing = self.drawn().is_some_and(|d| d.shape.is_typed());
         let unit = c == 'm' && !self.typed.is_empty();
         let used = drawing && (c.is_ascii_digit() || c == '.' || unit);
         if used {
@@ -806,6 +845,7 @@ impl Sketch {
 
     /// Builds the element, or says what is wrong and marks the lines at fault.
     pub fn finish(&mut self, doc: &mut Document) -> Result<ElementId> {
+        self.end_spline();
         self.stop();
         self.faults.clear();
         if let Some(id) = self.editing.filter(|_| self.is_of_lines()) {

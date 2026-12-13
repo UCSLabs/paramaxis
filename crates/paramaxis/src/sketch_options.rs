@@ -51,6 +51,7 @@ pub fn strip(sketch: &Sketch) -> Element<'_, Message> {
                 _ => None,
             },
             sketch.settings.sides,
+            true,
             |shape| Message::Mode(SketchMode::Draw(shape)),
             Message::Sides,
         ),

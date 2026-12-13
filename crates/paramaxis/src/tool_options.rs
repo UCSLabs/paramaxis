@@ -164,6 +164,7 @@ fn setting<'a>(settings: &WallSettings, texts: &Texts, field: Field) -> Element<
 pub fn shapes<'a, M: Clone + 'a>(
     current: Option<Shape>,
     sides: u32,
+    splines: bool,
     shape: fn(Shape) -> M,
     change_sides: fn(u32) -> M,
 ) -> Element<'a, M> {
@@ -181,13 +182,14 @@ pub fn shapes<'a, M: Clone + 'a>(
     });
     let names = |s: Shape| s.name().to_string();
     let others = Shape::ALL.into_iter().filter(|s| !usual.contains(s));
+    let others = others.filter(|s| splines || *s != Shape::Spline);
     let others: Vec<_> = others.map(names).collect();
     let chosen = current.filter(|s| !usual.contains(s)).map(names);
     let others = pick_list(others, chosen, move |name| {
         let found = Shape::ALL.into_iter().find(|s| s.name() == name);
         shape(found.unwrap_or(Shape::Line))
     })
-    .placeholder("Arcs and polygons")
+    .placeholder("More shapes")
     .text_size(TEXT_SIZE)
     .padding([2, 6]);
     let polygon = current.is_some_and(Shape::is_polygon);
@@ -232,7 +234,13 @@ pub fn edit_pen(pen: &mut Pen, texts: &mut Texts, edit: PenEdit) {
 pub fn pen<'a>(pen: &Pen, texts: &Texts) -> Element<'a, PenEdit> {
     let offset = length(Field::Offset, pen.offset, texts).on_input(PenEdit::Offset);
     row![
-        shapes(Some(pen.shape()), pen.sides, PenEdit::Shape, PenEdit::Sides),
+        shapes(
+            Some(pen.shape()),
+            pen.sides,
+            true,
+            PenEdit::Shape,
+            PenEdit::Sides
+        ),
         checkbox(pen.chain)
             .label("Chain")
             .size(14)
@@ -263,6 +271,8 @@ pub fn strip<'a>(
         shapes(
             Some(settings.shape),
             settings.sides,
+            // Walls cannot follow one.
+            false,
             Message::Shape,
             Message::Sides,
         ),
