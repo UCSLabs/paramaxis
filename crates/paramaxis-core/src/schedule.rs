@@ -747,9 +747,11 @@ impl Document {
         let types: HashSet<_> = self.types_in(schedule.category).into_iter().collect();
         let instances = self.instances().filter(|(_, i)| types.contains(&i.type_id));
         let instances = instances.filter(|(id, i)| model.includes_instance(self, *id, i));
+        // The model has just what is complete, so that needs no more looking at.
+        let all = is_complete(&schedule.phase_filter);
         let instances = instances.filter(|(id, _)| {
-            let status = model.status_of(self, *id);
-            status.is_none_or(|s| schedule.phase_filter.graphics(s).is_some())
+            let status = || model.status_of(self, *id);
+            all || status().is_none_or(|s| schedule.phase_filter.graphics(s).is_some())
         });
         // Only the parts that are there, of what is there.
         let parts = (schedule.category == Category::Parts).then(|| model.parts(self));
