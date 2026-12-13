@@ -103,7 +103,7 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Right-click | Opens a menu for what was clicked. `CS` draws more like the selection, `SA` selects everything of its type, and `RC` or Enter repeats the last tool. Click the count in the status bar to narrow a selection by category. |
 | Change walls | `MV` move, `CO` copy, `RO` rotate, `MM` and `DM` mirror, `OF` offset, `AL` align, `TR` trim to corner, `SL` split, Delete or `DE`. Space flips what is selected. |
 | Undo, redo | Cmd+Z, Cmd+Shift+Z (Ctrl on Windows and Linux) |
-| Move around | Scroll to zoom, drag the middle or right button to pan a plan. In 3D, drag the right button to orbit and the middle button to pan. `ZF` fits everything. |
+| Move around | Scroll to zoom, drag the middle or right button to pan a plan. In 3D, drag the right button to orbit and the middle button to pan. `ZF` fits everything, `ZR` zooms to a box that you draw, `ZO` zooms out, and `ZP` goes back to how the view was before. They are in the right-click menu too, with Next zoom to go on again. |
 
 ## AI assistants
 

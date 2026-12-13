@@ -6,7 +6,8 @@ use std::fmt;
 use iced::widget::{
     button, column, container, mouse_area, pick_list, row, scrollable, space, text, text_input,
 };
-use iced::{Center, Element, Fill, Theme, padding};
+use iced::widget::{operation, selector};
+use iced::{Center, Element, Fill, Task, Theme, padding};
 use paramaxis_core::browse::{Branch, Shelf};
 use paramaxis_core::{Category, CategoryKind, Document, ElementId, Placed, ViewKind};
 use paramaxis_tools::Facing;
@@ -17,6 +18,26 @@ use crate::elevation::Source;
 use crate::icons;
 
 const TEXT_SIZE: f32 = 12.0;
+/// What the row of something found is known by, and what holds all the rows.
+pub const FOUND: &str = "found in browser";
+const ROWS: &str = "browser rows";
+
+/// Scrolls to what was found, once it is drawn.
+pub fn reveal<T: Send + 'static>() -> Task<T> {
+    let bounds = |of: &'static str| selector::find(selector::id(of));
+    bounds(ROWS).then(move |rows| {
+        bounds(FOUND).then(move |found| {
+            let top = |t: Option<selector::Target>| t.map(|t| t.bounds());
+            match (top(rows.clone()), top(found)) {
+                (Some(rows), Some(found)) => {
+                    let y = (found.y - rows.y - rows.height / 3.0).max(0.0);
+                    operation::scroll_to(ROWS, operation::AbsoluteOffset { x: 0.0, y })
+                }
+                _ => Task::none(),
+            }
+        })
+    })
+}
 
 /// Something in the tree that a menu can be opened on.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,6 +102,8 @@ pub struct State {
     pub search: String,
     /// What is getting another name, as far as it is typed.
     pub renaming: Option<(ElementId, String)>,
+    /// What was looked for from somewhere else.
+    pub found: Option<Node>,
 }
 
 const GROUPS: [&str; 10] = [
@@ -105,6 +128,7 @@ impl Default for State {
             folders: BTreeSet::new(),
             search: String::new(),
             renaming: None,
+            found: None,
         }
     }
 }
@@ -116,6 +140,40 @@ fn toggle<T: Ord>(set: &mut BTreeSet<T>, item: T) {
 }
 
 impl State {
+    /// Unfolds all that something is in, and marks it.
+    pub fn find(&mut self, doc: &Document, node: Node) {
+        self.found = Some(node);
+        self.search.clear();
+        let group = match node {
+            Node::View(Panel::Plan(id)) => match doc.view_kind(id) {
+                Ok(ViewKind::CeilingPlan { .. }) => "Ceiling Plans",
+                Ok(ViewKind::AreaPlan { .. }) => "Area Plans",
+                _ => "Floor Plans",
+            },
+            Node::View(Panel::Elevation(Source::Section(_))) => "Sections",
+            Node::View(Panel::Elevation(_)) => "Elevations",
+            Node::View(Panel::Schedule(_)) => "Schedules",
+            Node::View(Panel::Sheet(_)) => "Sheets",
+            Node::View(_) => "3D Views",
+            Node::Family(_) | Node::Type(_) => "Families",
+        };
+        self.folded.remove(group);
+        if group != "Families" {
+            // However they are sorted.
+            self.folded.remove("Views");
+            self.folders.clear();
+        }
+        if let Node::Family(id) | Node::Type(id) = node {
+            let family = match node {
+                Node::Type(_) => doc.family_of(id).ok(),
+                _ => None,
+            };
+            self.families.extend(family);
+            let category = doc.category(id);
+            self.categories.extend(category.ok());
+        }
+    }
+
     /// Handles what only changes how the tree looks. Returns whether it did.
     pub fn look(&mut self, message: &Message) -> bool {
         match message {
@@ -286,6 +344,16 @@ impl<'a> Tree<'a> {
                 style
             })
             .on_press(press);
+        let is_found = self.state.found == Some(node);
+        let pressed: Element<'a, Message> = match is_found {
+            true => container(pressed)
+                .id(FOUND)
+                .style(|theme: &Theme| {
+                    container::background(theme.palette().primary.scale_alpha(0.22))
+                })
+                .into(),
+            false => pressed.into(),
+        };
         let mut area = mouse_area(pressed).on_right_press(Message::Menu(node));
         if let Node::View(panel) = node {
             area = area.on_exit(Message::Left(panel));
@@ -641,7 +709,7 @@ pub fn view<'a>(
     .spacing(2)
     .align_y(Center)
     .padding([5, 6]);
-    column![bar, scrollable(shown).width(Fill).height(Fill)].into()
+    column![bar, scrollable(shown).id(ROWS).width(Fill).height(Fill)].into()
 }
 
 #[cfg(test)]

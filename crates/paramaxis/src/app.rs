@@ -57,6 +57,7 @@ use crate::viewing::{self, Temporary};
 use crate::viewport::{self, View};
 use crate::views_3d::{Waiting, view_of};
 use crate::visibility::{self, Visibility};
+use crate::zoom::{self, Zoom};
 use crate::{browser, exchange, help, history, icons, library, ribbon, sample, walk};
 
 #[derive(Debug, Clone)]
@@ -127,6 +128,8 @@ pub enum Message {
     /// Brings the whole model into the 3D view.
     FitModel,
     CloseMenu,
+    /// A box was drawn over a view this large, to zoom to.
+    ZoomTo(Panel, [Point; 2], iced::Size),
     Filter(menu::FilterMessage),
     /// Whether dimensions measure to the faces or the middles of walls.
     Prefer(Prefer),
@@ -279,6 +282,9 @@ pub enum Command {
     Note,
     /// Angles, radii, spot heights, lines and hatching.
     Draft(DraftKind),
+    Zoom(Zoom),
+    /// Shows in the browser where the view is, or the type selected.
+    Find,
     /// Returns to selecting.
     Select,
     /// What Esc does: ends a chain, then the tool, then the selection.
@@ -412,7 +418,7 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 64] = [
+const SHORTCUTS: [(&str, Command); 68] = [
     ("LW", Command::Linework),
     ("WT", Command::Tile),
     ("BX", Command::SectionBox(Boxed::Selection)),
@@ -465,6 +471,10 @@ const SHORTCUTS: [(&str, Command); 64] = [
     ("PN", Command::Pin(true)),
     ("UP", Command::Pin(false)),
     ("ZF", Command::Fit),
+    ("ZR", Command::Zoom(Zoom::Region)),
+    ("ZO", Command::Zoom(Zoom::Out)),
+    ("ZP", Command::Zoom(Zoom::Previous)),
+    ("FF", Command::Find),
     ("DE", Command::Delete),
     ("RC", Command::Repeat),
     ("CS", Command::CreateSimilar),
@@ -512,7 +522,7 @@ pub struct App {
     /// The building as open views that leave something out show it.
     pub partial: BTreeMap<Source, (BuildingModel, Arc<Scene>)>,
     pub schedules: BTreeMap<ElementId, Schedule>,
-    sheets: BTreeMap<ElementId, SheetView>,
+    pub sheets: BTreeMap<ElementId, SheetView>,
     families: BTreeMap<ElementId, FamilyEditor>,
     component_settings: Option<ComponentSettings>,
     pub assistant: Assistant,
@@ -607,6 +617,12 @@ pub struct App {
     pub moment_scenes: BTreeMap<Moment, Arc<Scene>>,
     /// Whether the move that is going on is of something dragged.
     grabbed: bool,
+    /// How views were looked at before.
+    pub looks: BTreeMap<Panel, zoom::Trail>,
+    /// Whether a box is being drawn round what to zoom to.
+    pub zooming: bool,
+    /// Whether the browser is to be scrolled to what was found in it.
+    reveal: bool,
     view_draft: ViewDraft,
     bench: Option<Bench>,
 }
@@ -746,6 +762,9 @@ impl App {
             moments: BTreeMap::new(),
             moment_scenes: BTreeMap::new(),
             grabbed: false,
+            looks: BTreeMap::new(),
+            zooming: false,
+            reveal: false,
             view_draft: ViewDraft::default(),
             bench: bench.then(Bench::new),
             files: Files::new(&doc),
@@ -913,10 +932,14 @@ impl App {
             self.file_open = false;
         }
         let before = self.view.selected.is_empty();
+        self.note_look(&message);
         let task = self.handle(message);
         self.follow_selection(before);
         self.share_selection();
-        task
+        match std::mem::take(&mut self.reveal) {
+            true => Task::batch([task, browser::reveal()]),
+            false => task,
+        }
     }
 
     /// Brings what can be done with a selection to hand as soon as there is
@@ -1133,6 +1156,7 @@ impl App {
                 let under = self.view.under(at, aspect);
                 self.open_menu(self.panel_3d(), under, window);
             }
+            Message::ZoomTo(panel, corners, size) => self.zoom_to(panel, corners, size),
             Message::CloseMenu => self.menu = None,
             Message::Filter(message) => self.update_filter(message),
             Message::Visibility(message) => self.update_visibility(message),
@@ -1722,7 +1746,7 @@ impl App {
     }
 
     /// The sheet that the Properties palette describes, if one is in front.
-    fn sheet_in_hand(&self) -> Option<ElementId> {
+    pub fn sheet_in_hand(&self) -> Option<ElementId> {
         let visible = |id: &ElementId| self.dock.is_visible(Panel::Sheet(*id));
         self.active_sheet.filter(visible)
     }
@@ -2381,6 +2405,8 @@ impl App {
             command,
             Command::Snap(_)
                 | Command::Fit
+                | Command::Zoom(_)
+                | Command::Find
                 | Command::Delete
                 | Command::Cancel
                 | Command::Toggle(_)
@@ -2729,6 +2755,7 @@ impl App {
                 self.picking_plane = false;
                 self.texts.clear();
             }
+            Command::Cancel if std::mem::take(&mut self.zooming) => {}
             Command::Cancel if std::mem::take(&mut self.grabbed) => self.tool = None,
             Command::Cancel if self.picking_plane => self.picking_plane = false,
             Command::Cancel => {
@@ -2740,7 +2767,10 @@ impl App {
                     None => self.select(None),
                 }
             }
+            Command::Zoom(zoom) => self.zoom(zoom),
+            Command::Find => self.find_in_browser(),
             Command::Fit => {
+                self.remember_looks();
                 self.auto_fit = true;
                 self.fit_scene();
                 for plan in self.plans.values_mut() {
@@ -2908,6 +2938,32 @@ impl App {
         self.menu = Some(Menu { at, panel });
     }
 
+    /// What the browser has for the selection, or else for the view in hand.
+    fn node_in_hand(&self, view: Panel) -> Option<Node> {
+        let kind = |id: &ElementId| self.doc.type_of(*id).ok();
+        let mut kinds = self.view.selected.iter().map(kind);
+        let first = kinds.next();
+        match first {
+            None => Some(Node::View(view)),
+            // Only if it is the same for all of them.
+            Some(first) => first.filter(|_| kinds.all(|k| k == first)).map(Node::Type),
+        }
+    }
+
+    fn find_in_browser(&mut self) {
+        let sheet = self.sheet_in_hand().map(Panel::Sheet);
+        let view = sheet.or_else(|| self.active_view());
+        let Some(node) = view.and_then(|view| self.node_in_hand(view)) else {
+            self.notice = Some("Select things of one type to find that.".into());
+            return;
+        };
+        if !self.dock.is_visible(Panel::Browser) {
+            self.dock.open(Panel::Browser);
+        }
+        self.browser.find(&self.doc, node);
+        self.reveal = true;
+    }
+
     /// What can be done with something in the browser.
     fn node_items(&self, node: Node) -> Vec<Item<Message>> {
         use browser::Message as B;
@@ -3070,7 +3126,15 @@ impl App {
             items.push(action("Delete", Command::Delete, any));
             items.push(Item::Rule);
         }
+        let find = self.node_in_hand(menu.panel).is_some();
+        items.push(action("Find in Project Browser", Command::Find, find));
+        items.push(Item::Rule);
+        items.push(action("Zoom to region", Command::Zoom(Zoom::Region), true));
+        items.push(action("Zoom out", Command::Zoom(Zoom::Out), true));
         items.push(action("Zoom to fit", Command::Fit, true));
+        let (back, on) = self.can_travel(menu.panel);
+        items.push(action("Previous zoom", Command::Zoom(Zoom::Previous), back));
+        items.push(action("Next zoom", Command::Zoom(Zoom::Next), on));
         items.push(Item::Rule);
         for panel in [Panel::Properties, Panel::Browser] {
             let toggle = Message::Run(Command::Toggle(panel));
@@ -6098,6 +6162,10 @@ impl App {
     /// What is in a tab, and the bar under it if it is a view.
     fn panel(&self, panel: Panel) -> Element<'_, Message> {
         let mut inside = self.contents(panel);
+        let zooms = viewing::is_view(panel) || matches!(panel, Panel::Sheet(_));
+        if self.zooming && zooms {
+            inside = stack![inside, zoom::over(panel)].into();
+        }
         if self.is_temporary(panel) {
             inside = viewing::marked(inside);
         }
@@ -9689,9 +9757,9 @@ mod tests {
     fn the_menu_stays_on_screen_and_toggles_palettes() {
         let mut ui = Ui::new();
         ui.right_click(Point::new(1590.0, 816.0));
-        let item = ui.centre_of("Reset temporary hiding");
+        let item = ui.centre_of("Next zoom");
         assert!(item.x < SIZE.width && item.y > 500.0);
-        let toggle = Point::new(item.x, item.y + 110.0);
+        let toggle = Point::new(item.x, item.y + 31.0);
         ui.click(toggle);
         assert!(ui.0.menu.is_none());
         assert!(!ui.0.dock.is_open(Panel::Properties));
@@ -11249,6 +11317,79 @@ mod tests {
         );
         assert!(ui.0.moment_scenes.is_empty());
         assert_eq!(chunks(&ui), finished);
+    }
+
+    #[test]
+    fn views_zoom_to_a_box_and_back_again() {
+        let (mut ui, [a, b]) = room();
+        let view = ui.0.active_plan().unwrap();
+        let looked = |ui: &Ui| ui.0.plans[&view].looked_at();
+        let first = looked(&ui);
+        ui.type_keys("zr");
+        assert!(ui.0.zooming, "{}", ui.0.status());
+        let none = keyboard::Modifiers::empty();
+        ui.drag(a, Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0), none);
+        assert!(!ui.0.zooming && ui.selected() == 0);
+        let near = looked(&ui).unwrap();
+        ui.type_keys("zo");
+        let out = looked(&ui).unwrap();
+        assert!((out.scale() - near.scale() * 2.0).abs() < 1e-9);
+        ui.type_keys("zp");
+        assert_eq!(looked(&ui), Some(near));
+        ui.type_keys("zp");
+        assert_eq!(looked(&ui), first);
+        ui.type_keys("zp");
+        ui.0.run(Command::Zoom(Zoom::Next));
+        ui.0.run(Command::Zoom(Zoom::Next));
+        assert_eq!(looked(&ui), Some(out));
+        ui.0.run(Command::Zoom(Zoom::Next));
+        assert!(ui.0.status().contains("nothing"), "{}", ui.0.status());
+        // Many small moves are gone back on in one go.
+        for _ in 0..5 {
+            let moved = plan::Message::ViewChanged(out.widened(1.1));
+            let _ = ui.0.update(Message::Plan(view, moved));
+        }
+        ui.type_keys("zp");
+        assert_eq!(looked(&ui), Some(out));
+
+        // The same in 3D.
+        ui.0.last_view = Some(Panel::View);
+        let camera = |ui: &Ui| ui.0.view.camera.parts();
+        let before = camera(&ui);
+        let size = Size::new(400.0, 300.0);
+        let corners = [Point::new(0.0, 0.0), Point::new(100.0, 75.0)];
+        let _ = ui.0.update(Message::ZoomTo(Panel::View, corners, size));
+        assert!((camera(&ui).1 - before.1 / 4.0).abs() < before.1 * 0.02);
+        ui.type_keys("zp");
+        assert_eq!(camera(&ui), before);
+        // Esc gives up on drawing a box.
+        ui.type_keys("zr");
+        ui.named(key::Named::Escape);
+        assert!(!ui.0.zooming);
+    }
+
+    #[test]
+    fn views_and_types_are_found_in_the_browser() {
+        let (mut ui, [a, b]) = room();
+        let _ =
+            ui.0.update(Message::Browser(browser::Message::FoldAll(true)));
+        assert!(ui.0.browser.folded.contains("Floor Plans"));
+        ui.type_keys("ff");
+        assert!(
+            !ui.0.browser.folded.contains("Floor Plans"),
+            "{}",
+            ui.0.status()
+        );
+        assert!(ui.0.browser.folded.contains("Families"));
+        ui.act(|s| drop(s.find(Id::new(browser::FOUND)).expect("the plan")));
+        ui.click(Point::new((a.x + b.x) / 2.0, a.y));
+        let wall = *ui.0.view.selected.first().unwrap();
+        let kind = ui.0.doc.type_of(wall).unwrap();
+        let name = ui.0.doc.name(kind).unwrap().to_string();
+        ui.right_click(Point::new((a.x + b.x) / 2.0, a.y));
+        ui.choose("Find in Project Browser");
+        ui.act(|s| drop(s.find(Id::new(browser::FOUND)).expect("the type")));
+        ui.act(|s| drop(s.find(name.as_str()).unwrap()));
     }
 
     #[test]

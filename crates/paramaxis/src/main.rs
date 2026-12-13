@@ -55,6 +55,7 @@ mod views_3d;
 mod visibility;
 mod walk;
 mod work_plane;
+mod zoom;
 
 use app::App;
 

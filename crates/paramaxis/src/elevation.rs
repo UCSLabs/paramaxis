@@ -1,6 +1,7 @@
 //! Elevation and section views: the model drawn flat by the GPU, with cut
 //! faces, levels and grids drawn over it.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -94,6 +95,8 @@ struct Datum {
 }
 
 pub struct Elevation {
+    /// How large it was when last drawn.
+    pub seen: Cell<Size>,
     /// What clicks do not pick.
     pub skip: Arc<BTreeSet<ElementId>>,
     style: VisualStyle,
@@ -151,6 +154,7 @@ impl Elevation {
         surface: Option<Surface>,
     ) -> Option<Self> {
         let mut elevation = Self {
+            seen: Cell::new(Size::new(800.0, 600.0)),
             skip: Arc::default(),
             style: VisualStyle::default(),
             pens: Arc::default(),
@@ -423,11 +427,17 @@ impl Elevation {
         scene.edge_at(ray, self.sight(), shown, &self.linework.edges, line)
     }
 
+    /// How it is looked at, unless it shows everything by itself.
+    pub fn looked_at(&self) -> Option<Transform> {
+        self.view
+    }
+
     pub fn set_view(&mut self, view: Option<Transform>) {
         self.view = view;
     }
 
-    fn transform(&self, size: Size) -> Transform {
+    pub fn transform(&self, size: Size) -> Transform {
+        self.seen.set(size);
         self.view.unwrap_or_else(|| {
             let [(left, right), (bottom, top)] =
                 self.extent.unwrap_or([(-7500.0, 7500.0), (0.0, 0.0)]);

@@ -97,8 +97,10 @@ pub fn overlay<'a, M: Clone + 'a>(
         let x = at.x.min(size.width - WIDTH).max(0.0);
         let y = at.y.min(size.height - height).max(0.0);
         let list = Column::with_children(items.into_iter().map(draw));
-        let card = container(list)
+        // A long one scrolls in a low window.
+        let card = container(iced::widget::scrollable(list))
             .width(WIDTH)
+            .max_height(size.height)
             .padding(4)
             .style(container::bordered_box);
         pin(opaque(card)).position(Point::new(x, y)).into()

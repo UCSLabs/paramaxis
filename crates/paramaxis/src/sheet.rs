@@ -53,6 +53,8 @@ pub struct SheetView {
     parts: Vec<(Viewport, Drawing)>,
     pub selected: Option<usize>,
     view: Option<Transform>,
+    /// How large it was when last drawn.
+    pub seen: Cell<Size>,
     cache: canvas::Cache,
     /// A view being dragged, and how far in pixels. The paper is drawn apart
     /// from what takes the input, and shows its picture there meanwhile.
@@ -70,6 +72,7 @@ impl SheetView {
             parts: vec![],
             selected: None,
             view: None,
+            seen: Cell::new(Size::new(800.0, 600.0)),
             cache: canvas::Cache::new(),
             lifted: Cell::new(None),
         }
@@ -111,6 +114,11 @@ impl SheetView {
         self.cache.clear();
     }
 
+    /// How it is looked at, unless it shows everything by itself.
+    pub fn looked_at(&self) -> Option<Transform> {
+        self.view
+    }
+
     pub fn set_view(&mut self, view: Option<Transform>) {
         self.view = view;
         self.cache.clear();
@@ -127,7 +135,8 @@ impl SheetView {
         whole
     }
 
-    fn transform(&self, size: Size) -> Transform {
+    pub fn transform(&self, size: Size) -> Transform {
+        self.seen.set(size);
         self.view.unwrap_or_else(|| {
             let (w, h) = self.size;
             Transform::fit(&[p(-5.0, -5.0), p(w + 5.0, h + 5.0)], size)

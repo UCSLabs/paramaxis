@@ -14,7 +14,7 @@ pub const MIN_PANE: f32 = 120.0;
 /// Pointer travel that turns a click on a tab into a drag.
 const DRAG_THRESHOLD: f32 = 6.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Panel {
     /// Whichever 3D view is open.
     View,

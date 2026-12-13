@@ -1,5 +1,6 @@
 //! Floor plan view: pan, zoom, pick, and draw.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -238,6 +239,8 @@ pub struct Plan {
     pub temporary: BTreeSet<ElementId>,
     /// Show what is hidden too, so that it can be shown again.
     pub reveal: bool,
+    /// How large it was when last drawn.
+    pub seen: Cell<Size>,
     /// What clicks do not pick.
     pub skip: Arc<BTreeSet<ElementId>>,
     pub selecting: Selecting,
@@ -293,6 +296,7 @@ impl Plan {
             cast: None,
             temporary: BTreeSet::new(),
             reveal: false,
+            seen: Cell::new(Size::new(800.0, 600.0)),
             skip: Arc::default(),
             selecting: Selecting::default(),
             work: None,
@@ -327,6 +331,7 @@ impl Plan {
 
     /// Where it is looked at.
     pub fn transform(&self, size: Size) -> Transform {
+        self.seen.set(size);
         self.view.unwrap_or_else(|| self.fitted(size))
     }
 
@@ -1020,6 +1025,11 @@ impl Plan {
     /// Forgets how it was drawn, as when its colours change.
     pub fn redraw(&self) {
         self.drawing.clear();
+    }
+
+    /// How it is looked at, unless it shows everything by itself.
+    pub fn looked_at(&self) -> Option<Transform> {
+        self.view
     }
 
     pub fn set_view(&mut self, view: Option<Transform>) {
