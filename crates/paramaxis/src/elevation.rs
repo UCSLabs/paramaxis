@@ -17,8 +17,8 @@ use paramaxis_view::{FlatView, Projection, Scene};
 
 use crate::menu::Drag;
 use crate::plan::{
-    ACCENT, CUT_FILL, Choice, FAINT, INK, Mark, REACH, SHEET, Transform, dashed, label, stroke,
-    tone,
+    self, ACCENT, CUT_FILL, Choice, FAINT, INK, Mark, REACH, SHEET, Transform, dashed, label,
+    stroke, tone,
 };
 use crate::viewport;
 
@@ -83,6 +83,7 @@ pub struct Elevation {
     faces: Vec<CutFace>,
     levels: Vec<Datum>,
     grids: Vec<Datum>,
+    planes: Vec<Datum>,
     view: Option<Transform>,
     /// What is drawn on it.
     marks: Vec<(ElementId, Mark)>,
@@ -108,6 +109,7 @@ impl Elevation {
             faces: vec![],
             levels: vec![],
             grids: vec![],
+            planes: vec![],
             view: None,
             marks: vec![],
             corners: vec![],
@@ -145,8 +147,8 @@ impl Elevation {
         });
         self.levels = levels.collect();
         let (fx, fy) = self.plane.forward();
-        let grids = doc.grids().into_iter().filter_map(|(id, line)| {
-            // Only grids seen end on are a single line here.
+        let end_on = |(id, line): (ElementId, Line2)| {
+            // Only those seen end on are a single line here.
             let (dx, dy) = (line.end.x - line.start.x, line.end.y - line.start.y);
             let along = (dx * fx + dy * fy).abs() / line.length();
             (along > 0.9999).then(|| Datum {
@@ -154,8 +156,10 @@ impl Elevation {
                 name: doc.name(id).unwrap_or_default().into(),
                 at: self.plane.across(line.start),
             })
-        });
-        self.grids = grids.collect();
+        };
+        self.grids = doc.grids().into_iter().filter_map(end_on).collect();
+        let planes = doc.reference_planes().into_iter();
+        self.planes = planes.filter_map(end_on).collect();
         let marks = doc.drawn_on(self.side()).into_iter();
         let marks = marks.map(|(id, category, drawn)| (id, Mark::Drawn(category, drawn)));
         self.marks = marks.collect();
@@ -201,7 +205,10 @@ impl Elevation {
             near.min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
                 .unwrap_or(v)
         };
-        Point2::new(onto(&self.grids, at.x), onto(&self.levels, at.y))
+        // Where nothing else is in reach, a reference plane.
+        let x = onto(&self.grids, at.x);
+        let x = if x == at.x { onto(&self.planes, x) } else { x };
+        Point2::new(x, onto(&self.levels, at.y))
     }
 
     pub fn set_view(&mut self, view: Option<Transform>) {
@@ -330,6 +337,11 @@ impl Overlay<'_> {
         let crop = self.elevation.crop;
         if crop.is_some_and(|(a, b)| across < a || across > b) {
             return None;
+        }
+        let planes = self.elevation.planes.iter();
+        let mut planes = planes.filter(|p| (p.at - across).abs() <= reach / 2.0);
+        if let Some(plane) = planes.next() {
+            return Some(plane.id);
         }
         // Cut faces are on the plane itself, so nothing is in front of them.
         let height = view.to_model(at, size).y;
@@ -489,6 +501,14 @@ impl canvas::Program<Message> for Overlay<'_> {
             );
             frame.stroke(&Path::circle(Point::new(x, 16.0), 11.0), stroke(color, 1.0));
             label(&mut frame, grid.name.clone(), Point::new(x, 16.0), color);
+        }
+        for plane in &self.elevation.planes {
+            let x = screen(plane.at, 0.0).x;
+            let chosen = self.selected.contains(&plane.id);
+            let color = if chosen { ACCENT } else { plan::REFERENCE };
+            let line = Path::line(Point::new(x, 28.0), Point::new(x, size.height));
+            frame.stroke(&line, dashed(color));
+            label(&mut frame, plane.name.clone(), Point::new(x, 16.0), color);
         }
         for level in &self.elevation.levels {
             let moving = state

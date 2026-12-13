@@ -80,18 +80,36 @@ impl DraftKind {
     }
 }
 
+fn seen_from(doc: &Document, side: Side) -> Result<Plane> {
+    Ok(match side {
+        Side::Facing(facing) => Plane::facing(facing),
+        Side::Section(id) => Plane::section(doc.section_cut(id)?.0),
+    })
+}
+
+/// The reference planes and grids that face an upright view squarely.
+pub fn planes_facing(doc: &Document, side: Side) -> Result<Vec<(ElementId, Line2)>> {
+    let plane = seen_from(doc, side)?;
+    let (x, y) = plane.forward();
+    let mut all = doc.reference_planes();
+    all.extend(doc.grids());
+    all.retain(|(_, line)| {
+        let (dx, dy) = line.direction_at(0.0);
+        (dx * x + dy * y).abs() < 1e-6
+    });
+    Ok(all)
+}
+
 /// Makes a roof from its shape on an upright view. It covers all the walls that
-/// are behind that shape.
+/// are behind that shape, or those beyond a reference plane to `start` at.
 fn extruded_roof(
     doc: &mut Document,
     side: Side,
     points: &[Point2],
     curved: bool,
+    start: Option<ElementId>,
 ) -> Result<ElementId> {
-    let plane = match side {
-        Side::Facing(facing) => Plane::facing(facing),
-        Side::Section(id) => Plane::section(doc.section_cut(id)?.0),
-    };
+    let plane = seen_from(doc, side)?;
     let range = |of: fn(&Point2) -> f64| {
         let all = points.iter().map(of);
         all.fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)))
@@ -111,7 +129,17 @@ fn extruded_roof(
         let (a, b) = range.unwrap_or((d, d));
         Some((a.min(d), b.max(d)))
     });
-    let (near, far) = depths.unwrap_or((0.0, 5000.0));
+    let (mut near, mut far) = depths.unwrap_or((0.0, 5000.0));
+    if let Some(start) = start {
+        let (_, line) = *planes_facing(doc, side)?
+            .iter()
+            .find(|(id, _)| *id == start)
+            .ok_or_else(|| Error::InvalidValue("that plane does not face this view".into()))?;
+        near = plane.beyond(line.start);
+        if far < near + 1.0 {
+            far = near + 5000.0;
+        }
+    }
     let levels = doc.levels().into_iter();
     let levels = levels.filter_map(|id| Some((id, doc.elevation(id).ok()?)));
     let mut levels: Vec<_> = levels.collect();
@@ -142,6 +170,8 @@ pub struct DraftTool {
     pub dashed: bool,
     /// Whether roofs curve through every second point.
     pub curved: bool,
+    /// A plane for roofs to start at, rather than the nearest wall.
+    pub start: Option<ElementId>,
     /// The type of detail item to draw, and which way up.
     pub item: Option<ElementId>,
     turn: f64,
@@ -164,6 +194,7 @@ impl DraftTool {
             kind,
             dashed: false,
             curved: false,
+            start: None,
             item: None,
             turn: 0.0,
             references: vec![],
@@ -552,7 +583,8 @@ impl DraftTool {
         if let (DraftKind::Roof, Some(side)) = (self.kind, self.side) {
             let (points, curved) = (std::mem::take(&mut self.points), self.curved);
             self.escape();
-            return extruded_roof(doc, side, &points, curved).map(Some);
+            let start = self.start;
+            return extruded_roof(doc, side, &points, curved, start).map(Some);
         }
         let Some(draft) = self.draft(at) else {
             return Ok(None);
@@ -624,6 +656,7 @@ impl DraftTool {
         *self = Self {
             dashed: self.dashed,
             curved: self.curved,
+            start: self.start,
             item: self.item,
             turn: self.turn,
             ..Self::new(self.kind)

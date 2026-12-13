@@ -72,6 +72,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 61. A dark canvas, types under buttons, and views dragged on to sheets (3.3, 8, 12)
 62. An energy model, what it needs in a year, and gbXML (9.8)
 63. Scans linked from E57, LAS, LAZ, PLY and text files (2.9, 4.5)
+64. Reference planes to draw, snap, measure and start roofs from (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -115,6 +116,10 @@ Cloud features are excluded, as in the spec (21).
   floor above; use a shaft. Once drawn, runs can be moved but not redrawn.
   Railings on their own are level. Curtain walls have an even grid of glass, with
   no way to move a line or swap a panel, and a door takes out every panel it meets.
+- Reference planes are upright only, and drawn in plans: there are no sloping or level ones,
+  and no picking of lines, offset or subcategory while drawing. They are not printed. There is
+  no work plane to set, show as a grid or look square on to; extruded roofs can start at a
+  plane or grid that faces the view, and everything else goes on a level.
 - Parts of a family are drawn and dragged from above only: heights, blends and turned parts are
   typed. Turned parts have an upright axis, go all the way round and have no hollows. Strips are
   flat, with a rectangular section. Voids take out of the parts before them in the list, have to

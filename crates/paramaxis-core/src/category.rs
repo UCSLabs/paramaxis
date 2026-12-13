@@ -112,6 +112,7 @@ categories! {
     Levels, "Levels", Annotation, true, false, [];
     Grids, "Grids", Annotation, true, false, [];
     Sections, "Sections", Annotation, true, false, [];
+    ReferencePlanes, "Reference Planes", Annotation, true, false, [];
     Dimensions, "Dimensions", Annotation, true, false, [];
     Tags, "Tags", Annotation, true, false, [];
     SpotElevations, "Spot Elevations", Annotation, true, false, [];

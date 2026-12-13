@@ -65,6 +65,12 @@ const OPERATIONS: &[Operation] = &[
         optional: &[("name", Text, "")],
     },
     Operation {
+        name: "create_reference_plane",
+        about: "Adds an upright plane to draw and measure from. It is not part of the building.",
+        required: &[("from", Point, ""), ("to", Point, "")],
+        optional: &[("name", Text, "")],
+    },
+    Operation {
         name: "create_walls",
         about: "Adds walls along a line through some points, one between each and the next. \
                 The points are of the centreline. The exterior is on the left of the way \
@@ -922,6 +928,10 @@ fn run(
         "create_grid" => {
             let line = Line2::new(a.point("from")?, a.point("to")?);
             one(t.create_grid(a.optional("name")?, line)?)
+        }
+        "create_reference_plane" => {
+            let line = Line2::new(a.point("from")?, a.point("to")?);
+            one(t.create_reference_plane(a.optional("name")?, line)?)
         }
         "create_walls" => create_walls(t, names, a),
         "create_openings" => {

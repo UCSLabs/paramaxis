@@ -12,8 +12,8 @@ use crate::document::{Change, Step, not_applicable, wrong_kind};
 use crate::formula::{Formula, Symbol, is_referable};
 use crate::model::{
     Component, Design, Dimension, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Note,
-    Opening, OpeningSize, Record, Room, Section, Separator, Shaft, Shape, Slab, Style, Tag, Values,
-    View, ViewKind,
+    Opening, OpeningSize, Record, RefPlane, Room, Section, Separator, Shaft, Shape, Slab, Style,
+    Tag, Values, View, ViewKind,
 };
 use crate::parameter::{Binding, UserParameter};
 use crate::wall::Wall;
@@ -538,6 +538,7 @@ impl<'a> Transaction<'a> {
         let first = match shape {
             Shape::Level(_) => "L0",
             Shape::Section(_) => "Section 0",
+            Shape::Plane(_) => "Plane 0",
             _ => "0",
         };
         // Only grids run through the alphabet: a level after GF is not GG.
@@ -559,6 +560,18 @@ impl<'a> Transaction<'a> {
         let name = name.map_or_else(|| self.next_name(&shape), String::from);
         shape.set_name(&name);
         self.add_named(Category::Grids, shape)
+    }
+
+    /// Adds an upright plane through `line`. Without a name, it is numbered.
+    pub fn create_reference_plane(&mut self, name: Option<&str>, line: Line2) -> Result<ElementId> {
+        check_straight(line)?;
+        let mut shape = Shape::Plane(RefPlane {
+            name: String::new(),
+            line,
+        });
+        let name = name.map_or_else(|| self.next_name(&shape), String::from);
+        shape.set_name(&name);
+        self.add_named(Category::ReferencePlanes, shape)
     }
 
     /// Adds a section looking to the left of `line`, as far as `depth` beyond it.

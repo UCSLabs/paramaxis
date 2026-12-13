@@ -257,7 +257,7 @@ pub struct PlanLine {
     pub line: Line2,
 }
 
-/// Every grid and section, which show in all plans, and the lines on this level
+/// Every grid, reference plane and section, which show in all plans, and the lines on this level
 /// between its rooms, or between the areas of a scheme.
 pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> Vec<PlanLine> {
     let plan_line = |id, category, line| PlanLine {
@@ -268,6 +268,8 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
     };
     let grids = doc.grids().into_iter();
     let grids = grids.map(|(id, line)| plan_line(id, Category::Grids, line));
+    let planes = doc.reference_planes().into_iter();
+    let planes = planes.map(|(id, line)| plan_line(id, Category::ReferencePlanes, line));
     let sections = doc.sections().into_iter().filter_map(|id| {
         let (line, _) = doc.section_cut(id).ok()?;
         Some(plan_line(id, Category::Sections, line))
@@ -292,16 +294,26 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         line,
     });
     grids
+        .chain(planes)
         .chain(sections)
         .chain(separators)
         .chain(site)
         .collect()
 }
 
-/// Lines to snap to besides walls: grids, and those of imported drawings near
+/// How far past its ends a reference plane can be snapped to.
+const ENDLESS: f64 = 1e6;
+
+/// Lines to snap to besides walls: grids, reference planes, and those of imported drawings near
 /// the pointer. The nearest point of a scan is among them, as a line with no length.
 pub(crate) fn guides(doc: &Document, level: Option<ElementId>, pointer: Pointer) -> Vec<Line2> {
     let mut lines: Vec<_> = doc.grids().into_iter().map(|(_, line)| line).collect();
+    lines.extend(doc.reference_planes().into_iter().map(|(_, line)| {
+        // They have no ends to speak of.
+        let (x, y) = line.direction_at(0.0);
+        let past = |p: Point2, by: f64| Point2::new(p.x + x * by, p.y + y * by);
+        Line2::new(past(line.start, -ENDLESS), past(line.end, ENDLESS))
+    }));
     lines.extend(level.map(|l| doc.beam_lines(l)).unwrap_or_default());
     lines.extend(level.map(|l| doc.run_lines(l)).unwrap_or_default());
     for drawing in level.map(|l| doc.drawings_on(l)).unwrap_or_default() {

@@ -165,6 +165,7 @@ pub(crate) enum Shape {
     Run(crate::services::Run),
     Site(crate::site::Site),
     Drafting(crate::drafting::Drafting),
+    Plane(RefPlane),
 }
 
 /// Distances between parallel things, in a string.
@@ -316,6 +317,14 @@ pub(crate) struct Grid {
     pub line: crate::Line2,
 }
 
+/// An upright plane to draw and measure from. It has no end, but is shown
+/// between two points in plan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RefPlane {
+    pub name: String,
+    pub line: crate::Line2,
+}
+
 /// A view of the building cut along a line, looking to the left of it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Section {
@@ -332,6 +341,7 @@ impl Shape {
             Self::Level(level) => Some(&level.name),
             Self::Grid(grid) => Some(&grid.name),
             Self::Section(section) => Some(&section.name),
+            Self::Plane(plane) => Some(&plane.name),
             _ => None,
         }
     }
@@ -341,6 +351,7 @@ impl Shape {
             Self::Level(level) => Some(&mut level.name),
             Self::Grid(grid) => Some(&mut grid.name),
             Self::Section(section) => Some(&mut section.name),
+            Self::Plane(plane) => Some(&mut plane.name),
             _ => None,
         }
     }

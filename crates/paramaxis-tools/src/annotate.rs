@@ -33,10 +33,15 @@ pub(crate) fn straight_under(
             (Reference { element, part }, line)
         })
     });
-    let grids = doc.grids().into_iter().map(|(element, line)| {
-        let part = Part::Centre;
-        (Reference { element, part }, line)
-    });
+    let planes = doc.reference_planes();
+    let grids = doc
+        .grids()
+        .into_iter()
+        .chain(planes)
+        .map(|(element, line)| {
+            let part = Part::Centre;
+            (Reference { element, part }, line)
+        });
     let gap = |line: &Line2| nearest_on(*line, at).distance(at);
     let all = faces.chain(grids);
     let good = all.filter(|(_, l)| !l.is_arc() && fits(l) && gap(l) <= pointer.reach * 4.0);
@@ -116,7 +121,7 @@ impl DimensionTool {
                 found.push((gap(&line), Reference { element, part }, line));
             }
         };
-        for (id, line) in doc.grids() {
+        for (id, line) in doc.grids().into_iter().chain(doc.reference_planes()) {
             offer(id, Part::Centre, line);
         }
         if let Some(host) = pick_wall(walls, pointer.at, pointer.reach)

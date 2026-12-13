@@ -61,6 +61,7 @@ icons! {
     FILL_ROOMS = "f M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z";
     SUN = "h M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10z|i M12 1v3M12 20v3M1 12h3M20 12h3M4.200 4.200l2.100 2.100M17.700 17.700l2.100 2.100M4.200 19.800l2.100-2.100M17.700 6.300l2.100-2.100";
     LEVEL = "i M2 15h14|f M16 15l6-5v10z|h M2 7h14";
+    REFERENCE_PLANE = "i M3 21L21 3M3 15v6h6|s M14 3h7v7z";
     GRID = "i M8 8v13M17 8v13M3 13h18M3 18h18|f M8 3a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5zM17 3a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z";
     SECTION = "h M3 14h18|s M3 14V7l5 7zM21 14V7l-5 7z";
 
@@ -207,6 +208,7 @@ pub fn of(category: Category) -> &'static str {
         C::Site | C::Planting | C::Parking => TREE,
         C::Levels => LEVEL,
         C::Grids => GRID,
+        C::ReferencePlanes => REFERENCE_PLANE,
         C::Sections => SECTION,
         C::Dimensions => DIMENSION,
         C::SpotElevations => SPOT,

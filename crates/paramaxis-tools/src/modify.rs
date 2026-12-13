@@ -370,7 +370,7 @@ impl ModifyTool {
         };
         let slabs = changed.iter().filter_map(|id| t.slab_shape(*id).ok());
         self.slabs = slabs.collect();
-        let grids = t.grids().into_iter();
+        let grids = t.grids().into_iter().chain(t.reference_planes());
         let sections = t.sections().into_iter();
         let cuts = sections.filter_map(|id| Some((id, t.section_cut(id).ok()?.0)));
         let lines = grids.chain(cuts).filter(|(id, _)| changed.contains(id));

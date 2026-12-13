@@ -92,3 +92,30 @@ fn levels_go_where_clicked_or_typed() {
     assert!(tool.enter(&mut doc).is_err());
     assert_eq!(tool.enter(&mut doc), Ok(None));
 }
+
+#[test]
+fn reference_planes_are_drawn_and_have_no_ends() {
+    let mut doc = Document::new();
+    let level = doc
+        .transact("Level", |t| t.create_level(Some("L1"), 0.0))
+        .unwrap();
+    let at = |x, y| Pointer {
+        at: Point2::new(x, y),
+        reach: 100.0,
+        orthogonal: false,
+    };
+    let mut tool = LineTool::new(LineKind::Plane);
+    tool.click(&mut doc, level, &[], at(0.0, 0.0)).unwrap();
+    let id = tool.click(&mut doc, level, &[], at(1000.0, 0.0)).unwrap();
+    let id = id.unwrap();
+    assert_eq!(doc.name(id), Ok("Plane 1"));
+    // 20 m past the end of what is shown.
+    let mut walls = WallTool::new(WallSettings::new(doc.default_wall_type()));
+    walls.pointer(&mut doc, level, &[], at(21_000.0, 40.0));
+    let snap = walls.snap().unwrap();
+    assert!(snap.kind == SnapKind::Nearest && snap.point == Point2::new(21_000.0, 0.0));
+    // But it is only picked where it is shown.
+    let shown = lines_on(&doc, level, None);
+    let pick = |x| pick_all(&[], &[], &shown, Point2::new(x, 10.0), 50.0);
+    assert_eq!((pick(500.0), pick(21_000.0)), (vec![id], vec![]));
+}

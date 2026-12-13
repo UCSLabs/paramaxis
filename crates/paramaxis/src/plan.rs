@@ -35,6 +35,8 @@ pub const FAINT: Color = Color::from_rgb(0.5, 0.5, 0.55);
 /// Points from a scanner.
 const SCAN: Color = Color::from_rgb(0.45, 0.36, 0.62);
 pub const ACCENT: Color = Color::from_rgb(0.13, 0.42, 0.93);
+/// Reference planes.
+pub const REFERENCE: Color = Color::from_rgb(0.12, 0.55, 0.3);
 const SEPARATOR: Color = Color::from_rgb(0.1, 0.6, 0.35);
 /// What a view hides, while it is being revealed.
 const HIDDEN: Color = Color::from_rgb(0.8, 0.1, 0.55);
@@ -359,7 +361,8 @@ impl Plan {
             self.slabs =
                 ceilings_on(doc, model, level, cut.unwrap_or(CEILING_CUT)).unwrap_or_default();
             self.lines = lines_on(doc, level, None);
-            self.lines.retain(|l| l.category == Category::Grids);
+            let kept = [Category::Grids, Category::ReferencePlanes];
+            self.lines.retain(|l| kept.contains(&l.category));
             return;
         }
         self.walls =
@@ -1245,6 +1248,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                 for line in &plan.lines {
                     let color = match line.category {
                         Category::RoomSeparation => SEPARATOR,
+                        Category::ReferencePlanes => REFERENCE,
                         Category::AreaBoundaries => BOUNDARY,
                         Category::PropertyLines => PROPERTY,
                         Category::PathsOfTravel => TRAVEL,
@@ -1696,6 +1700,13 @@ fn draw_line(
         });
         return;
     }
+    if category == Category::ReferencePlanes {
+        frame.stroke(&Path::line(a, b), dashed(color));
+        if !name.is_empty() {
+            label(frame, name.into(), b + along * 8.0, color);
+        }
+        return;
+    }
     if category == Category::RoomSeparation {
         frame.stroke(&Path::line(a, b), dashed(color));
         return;
@@ -1737,6 +1748,7 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
     if let Some(line) = tool.preview() {
         let category = match tool.kind {
             LineKind::Grid => Category::Grids,
+            LineKind::Plane => Category::ReferencePlanes,
             LineKind::Separator => Category::RoomSeparation,
             LineKind::Section => Category::Sections,
         };
@@ -2300,7 +2312,9 @@ mod tests {
     fn a_dark_canvas_turns_colours_over() {
         let light = |c: Color| 0.3 * c.r + 0.59 * c.g + 0.11 * c.b;
         assert!(light(turned_over(SHEET)) < 0.2 && light(turned_over(INK)) > 0.8);
-        for color in [ACCENT, SNAP, BOUNDARY, PROPERTY, SEPARATOR, TRAVEL, FAULT] {
+        for color in [
+            ACCENT, SNAP, BOUNDARY, PROPERTY, SEPARATOR, REFERENCE, TRAVEL, FAULT,
+        ] {
             let shown = turned_over(color);
             // Still the same colour, and far enough from the background.
             let most = |c: Color| [c.r, c.g, c.b].iter().copied().fold(0.0, f32::max);

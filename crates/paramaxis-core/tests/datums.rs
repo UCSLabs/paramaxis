@@ -83,3 +83,40 @@ fn sections_flip_and_mirror() {
         assert!(p.set(id, BuiltIn::FarClip, Value::Length(bad)).is_err());
     }
 }
+
+#[test]
+fn reference_planes_are_numbered_moved_and_measured() {
+    let mut p = project();
+    let made = p.doc.transact("Planes", |t| {
+        let first = t.create_reference_plane(None, line(0.0, 0.0, 0.0, 5000.0))?;
+        // Copying numbers the copy.
+        let right = Transform::translation(3000.0, 0.0);
+        Ok([first, t.copy(&BTreeSet::from([first]), &right)?[0]])
+    });
+    let [a, b] = made.unwrap();
+    assert_eq!(
+        (p.doc.name(a), p.doc.name(b)),
+        (Ok("Plane 1"), Ok("Plane 2"))
+    );
+    assert_eq!(p.doc.category(a), Ok(Category::ReferencePlanes));
+    p.set(b, BuiltIn::Name, Value::Text("Face".into())).unwrap();
+    assert!(p.set(a, BuiltIn::Name, Value::Text("Face".into())).is_err());
+    // A grid may have the same name.
+    let grid = |t: &mut Transaction<'_>| t.create_grid(Some("Face"), line(9.0, 0.0, 9.0, 99.0));
+    assert!(p.doc.transact("Grid", grid).is_ok());
+
+    let references = [a, b].map(|element| Reference {
+        element,
+        part: Part::Centre,
+    });
+    let measured = |p: &Project| p.doc.measure(&references, Point2::new(0.0, 900.0), None);
+    assert_eq!(measured(&p).unwrap().lengths, [3000.0]);
+    let turn = |t: &mut Transaction<'_>| {
+        t.create_reference_plane(None, line(5.0, 5.0, 5.0, 5.0))
+            .map(|_| ())
+    };
+    assert!(p.doc.transact("No length", turn).is_err());
+    p.doc.transact("Delete", |t| t.delete(b)).unwrap();
+    assert!(measured(&p).is_none());
+    assert_eq!(p.doc.reference_planes().len(), 1);
+}

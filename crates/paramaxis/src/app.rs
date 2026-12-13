@@ -24,6 +24,7 @@ use paramaxis_tools::{
     Op, OpeningSettings, OpeningTool, Outcome, Pointer, Prefer, RailingTool, RunSettings, RunTool,
     SiteKind, SiteTool, Sketch, SketchSettings, SnapKind, SnapOverride, StairSettings, StairTool,
     StructureKind, StructureSettings, StructureTool, WallSettings, WallTool, elements_in,
+    planes_facing,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -117,6 +118,8 @@ pub enum Message {
     Dashed(bool),
     /// Whether an extruded roof is drawn in curves.
     Curved(bool),
+    /// The plane an extruded roof starts at, if not the walls.
+    StartAt(Option<ElementId>),
     /// Which detail item to draw.
     DetailItem(ElementId),
     Visibility(visibility::Message),
@@ -316,6 +319,7 @@ impl Command {
             Self::Slab(c) => c.name().trim_end_matches('s').into(),
             Self::Line(LineKind::Grid) => "Grid".into(),
             Self::Line(LineKind::Section) => "Section".into(),
+            Self::Line(LineKind::Plane) => "Reference plane".into(),
             Self::Line(LineKind::Separator) => "Room line".into(),
             Self::Level => "Level".into(),
             Self::Dimension => "Dimension".into(),
@@ -340,7 +344,7 @@ impl Command {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 51] = [
+const SHORTCUTS: [(&str, Command); 52] = [
     ("DT", Command::Services(RunKind::Duct)),
     ("PI", Command::Services(RunKind::Pipe)),
     ("CT", Command::Services(RunKind::CableTray)),
@@ -355,6 +359,7 @@ const SHORTCUTS: [(&str, Command); 51] = [
     ("RF", Command::Slab(Category::Roofs)),
     ("CE", Command::Slab(Category::Ceilings)),
     ("GR", Command::Line(LineKind::Grid)),
+    ("RP", Command::Line(LineKind::Plane)),
     ("LL", Command::Level),
     ("RM", Command::Room),
     ("CM", Command::Component),
@@ -828,6 +833,11 @@ impl App {
                 self.detail_item = Some(kind);
                 if let Some(Tool::Draft(tool, _)) = &mut self.tool {
                     tool.item = Some(kind);
+                }
+            }
+            Message::StartAt(plane) => {
+                if let Some(Tool::Draft(tool, _)) = &mut self.tool {
+                    tool.start = plane;
                 }
             }
             Message::Curved(on) => {
@@ -2793,6 +2803,7 @@ impl App {
             Category::PathsOfTravel => self.run(Command::Site(SiteKind::Travel)),
             Category::Grids => self.run(Command::Line(LineKind::Grid)),
             Category::Sections => self.run(Command::Line(LineKind::Section)),
+            Category::ReferencePlanes => self.run(Command::Line(LineKind::Plane)),
             Category::Areas => self.run(Command::Room),
             Category::RoomSeparation | Category::AreaBoundaries => {
                 self.run(Command::Line(LineKind::Separator))
@@ -4112,6 +4123,7 @@ impl App {
                     run(i::LEVEL, "Level", Command::Level)
                         .active(matches!(self.tool, Some(Tool::Level(_)))),
                     line(i::GRID, "Grid", LineKind::Grid),
+                    line(i::REFERENCE_PLANE, "Ref plane", LineKind::Plane),
                 ],
             )
         };
@@ -4685,6 +4697,7 @@ impl App {
             Tool::Line(t) => match t.kind {
                 LineKind::Grid => "Place Grid".into(),
                 LineKind::Section => "Place Section".into(),
+                LineKind::Plane => "Place Reference Plane".into(),
                 LineKind::Separator => "Place Boundary".into(),
             },
             Tool::Level(_) => "Place Level".into(),
@@ -4894,7 +4907,26 @@ impl App {
                     });
                     Some(types.text_size(12).padding([3, 8]).into())
                 }
-                DraftKind::Roof => Some(check("Curved", draft.curved, Message::Curved).into()),
+                DraftKind::Roof => {
+                    let choice = |id: Option<ElementId>| properties::Choice {
+                        id,
+                        name: match id {
+                            Some(id) => self.doc.name(id).unwrap_or_default().into(),
+                            None => "Start at the walls".into(),
+                        },
+                    };
+                    let seen = self.dock.open_elevations().into_iter();
+                    let seen = seen.filter(|s| self.dock.is_visible(Panel::Elevation(*s)));
+                    let planes = seen.flat_map(|s| planes_facing(&self.doc, s.side()));
+                    let planes: BTreeSet<_> = planes.flatten().map(|(id, _)| id).collect();
+                    let planes = planes.into_iter().map(|id| choice(Some(id)));
+                    let all: Vec<_> = std::iter::once(choice(None)).chain(planes).collect();
+                    let start =
+                        pick_list(all, Some(choice(draft.start)), |c| Message::StartAt(c.id));
+                    let curved = check("Curved", draft.curved, Message::Curved);
+                    let both = row![curved, start.text_size(12).padding([3, 8])];
+                    Some(both.spacing(14).align_y(Center).into())
+                }
                 DraftKind::Line => Some(check("Dashed", draft.dashed, Message::Dashed).into()),
                 _ => None,
             },
@@ -6735,6 +6767,18 @@ mod tests {
             let _ = ui.0.update(Message::Elevation(source, drew));
         }
         assert!(ui.0.model.slabs().is_empty());
+        // Starting 500 mm in front of the walls, on a plane that faces the view.
+        let (a, b) = ((left, near - 500.0), (right, near - 500.0));
+        let [a, b] = [a, b].map(|(x, y)| paramaxis_core::Point2::new(x, y));
+        ui.0.change("Planes", |t| {
+            t.create_reference_plane(None, paramaxis_core::Line2::new(a, b))?;
+            let square = paramaxis_core::Line2::new(a, paramaxis_core::Point2::new(a.x, b.y + 1e3));
+            t.create_reference_plane(None, square)
+        });
+        let near = near - 500.0;
+        let facing = planes_facing(&ui.0.doc, source.side()).unwrap();
+        assert_eq!(facing.len(), 1, "only the one square to the view");
+        let _ = ui.0.update(Message::StartAt(Some(facing[0].0)));
         ui.named(key::Named::Enter);
         let slabs = ui.0.model.slabs();
         assert_eq!(slabs.len(), 1, "{}", ui.0.status());
@@ -7869,6 +7913,31 @@ mod tests {
         assert!(page.contains("Heating (W)") && page.contains("steady-state"));
         ui.act(|s| drop(s.click("Show").unwrap()));
         assert_eq!(ui.selected(), 1);
+    }
+
+    #[test]
+    fn reference_planes_are_drawn_from_the_ribbon() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.choose("Ref plane");
+        ui.click(Point::new(a.x, a.y + 60.0));
+        ui.click(Point::new(b.x, a.y + 60.0));
+        let planes = ui.0.doc.reference_planes();
+        assert_eq!(planes.len(), 1, "{}", ui.0.status());
+        let (id, line) = planes[0];
+        // It is seen end on from the sides, and not from the front.
+        let source = Source::Facing(Facing::East);
+        let panel = Panel::Elevation(source);
+        let _ = ui.0.update(Message::Browser(browser::Message::Open(panel)));
+        ui.0.run(Command::Select);
+        ui.0.select(Some(id));
+        assert_eq!(ui.selected(), 1);
+        let _ = ui.centre_of("Plane 1");
+        // Ceiling plans and prints: shown in one and left out of the other.
+        let view = ui.0.doc.views()[0].0;
+        assert!(ui.0.plans[&view].shows(id));
+        let printed = format!("{:?}", ui.0.plans[&view].drawing());
+        assert!(!printed.contains("Plane 1"), "{line:?}");
     }
 
     #[test]

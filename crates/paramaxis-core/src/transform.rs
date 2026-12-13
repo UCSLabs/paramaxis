@@ -255,9 +255,10 @@ impl Transaction<'_> {
                     check_points(&[*point])?;
                 }
             }
-            Shape::Grid(grid) => {
-                grid.line = transform.apply_line(grid.line);
-                check_points(&ends(grid.line))?;
+            Shape::Grid(crate::model::Grid { line, .. })
+            | Shape::Plane(crate::model::RefPlane { line, .. }) => {
+                *line = transform.apply_line(*line);
+                check_points(&ends(*line))?;
             }
             Shape::Dimension(Dimension { at, .. })
             | Shape::Tag(Tag { at, .. })

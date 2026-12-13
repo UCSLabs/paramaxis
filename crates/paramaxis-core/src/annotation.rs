@@ -81,6 +81,7 @@ impl Document {
         let Reference { element, part } = reference;
         let line = match &self.instance(element).ok()?.shape {
             Shape::Grid(grid) => grid.line,
+            Shape::Plane(plane) => plane.line,
             Shape::Wall(_) => {
                 let g = self.wall_geometry(element).ok()?;
                 match part {

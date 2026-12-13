@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Grid, OpeningSize, Record, Section, Shape};
+use crate::model::{Grid, OpeningSize, Record, RefPlane, Section, Shape};
 use crate::parameter::Binding;
 use crate::transaction::{check_line, check_name, check_points, check_straight, is_stored};
 use crate::{
@@ -34,8 +34,9 @@ use crate::{
 /// upright views hide, 33 slanted walls and tapering masses, 34 winders on stairs, 35 extruded roofs, 36 linked
 /// drawings and hidden layers of them, 37 cropped views and callouts,
 /// 38 title blocks of one's own, 39 blends, turned parts, strips and voids, 40
-/// detail items and insulation, 41 the settings of an energy model, and 42 point clouds. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 42;
+/// detail items and insulation, 41 the settings of an energy model, 42 point clouds, and
+/// 43 reference planes. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 43;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -175,6 +176,7 @@ impl Document {
             Category::Ceilings,
             Category::Grids,
             Category::Sections,
+            Category::ReferencePlanes,
             Category::Rooms,
             Category::RoomSeparation,
             Category::WallOpenings,
@@ -337,6 +339,11 @@ impl Document {
                             unique("grid".into(), name)?;
                             check_straight(*line)?;
                             self.category(i.type_id)? == Category::Grids
+                        }
+                        Shape::Plane(RefPlane { name, line }) => {
+                            unique("reference plane".into(), name)?;
+                            check_straight(*line)?;
+                            self.category(i.type_id)? == Category::ReferencePlanes
                         }
                         Shape::Room(room) => {
                             check_name(&room.name)?;

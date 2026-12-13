@@ -8,8 +8,8 @@ use crate::formula::Formula;
 use crate::geometry::MIN_SIZE;
 use crate::model::{
     Design, Dimension, Family, FamilyType, GlobalParameter, Grid, Instance, Level, Note, Opening,
-    OpeningSize, Record, Room, Section, Separator, Shaft, Shape, Slab, Style, Tag, Values,
-    ViewKind,
+    OpeningSize, Record, RefPlane, Room, Section, Separator, Shaft, Shape, Slab, Style, Tag,
+    Values, ViewKind,
 };
 use crate::parameter::{Binding, UserParameter};
 use crate::roof::roof_faces;
@@ -188,6 +188,7 @@ impl Document {
         for (category, name) in [
             (Category::Grids, "Grid"),
             (Category::Sections, "Section"),
+            (Category::ReferencePlanes, "Reference Plane"),
             (Category::Rooms, "Room"),
             (Category::RoomSeparation, "Room Separator"),
             (Category::WallOpenings, "Rectangular Opening"),
@@ -637,7 +638,8 @@ impl Document {
         if let Ok(
             Shape::Grid(Grid { line, .. })
             | Shape::Section(Section { line, .. })
-            | Shape::Separator(Separator { line, .. }),
+            | Shape::Separator(Separator { line, .. })
+            | Shape::Plane(RefPlane { line, .. }),
         ) = self.instance(id).map(|i| &i.shape)
         {
             return vec![line.start, line.end];
@@ -875,6 +877,16 @@ impl Document {
         self.instances()
             .filter_map(|(id, i)| match &i.shape {
                 Shape::Grid(grid) => Some((id, grid.line)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Every reference plane, with the part of it that is shown in plan.
+    pub fn reference_planes(&self) -> Vec<(ElementId, Line2)> {
+        self.instances()
+            .filter_map(|(id, i)| match &i.shape {
+                Shape::Plane(plane) => Some((id, plane.line)),
                 _ => None,
             })
             .collect()
@@ -1191,6 +1203,7 @@ impl Document {
             | Shape::Dimension(_)
             | Shape::Tag(_)
             | Shape::Drafting(_)
+            | Shape::Plane(_)
             | Shape::Note(_) => Err(wrong_kind(instance, "element with a height")),
         }
     }
@@ -1481,7 +1494,7 @@ impl Document {
         use BuiltIn::*;
         match category {
             Category::Levels => &[Elevation, Name],
-            Category::Grids => &[Name],
+            Category::Grids | Category::ReferencePlanes => &[Name],
             Category::Sections => &[Name, FarClip],
             Category::RoomSeparation | Category::AreaBoundaries => &[],
             Category::Dimensions
@@ -1742,7 +1755,7 @@ impl Document {
             Record::Type(_) => &[TypeMark, TypeComments],
             Record::Instance(i) => match i.shape {
                 Shape::Level(_) => Self::instance_built_ins(Category::Levels),
-                Shape::Grid(_) => Self::instance_built_ins(Category::Grids),
+                Shape::Grid(_) | Shape::Plane(_) => Self::instance_built_ins(Category::Grids),
                 Shape::Section(_) => Self::instance_built_ins(Category::Sections),
                 Shape::Separator(_) => Self::instance_built_ins(Category::RoomSeparation),
                 Shape::Room(Room {
@@ -2300,9 +2313,9 @@ impl Document {
                 | Shape::Drafting(_)
                 | Shape::Import(_) => true,
                 Shape::Separator(separator) => separator.line.length() >= MIN_SIZE,
-                Shape::Grid(Grid { line, .. }) | Shape::Section(Section { line, .. }) => {
-                    line.length() >= MIN_SIZE
-                }
+                Shape::Grid(Grid { line, .. })
+                | Shape::Section(Section { line, .. })
+                | Shape::Plane(RefPlane { line, .. }) => line.length() >= MIN_SIZE,
             };
             if !ok {
                 bad.push(id);
@@ -2431,7 +2444,9 @@ impl Record {
                 ids.contains(&i.type_id)
                     || i.option.is_some_and(|o| ids.contains(&o))
                     || match &i.shape {
-                        Shape::Level(_) | Shape::Grid(_) | Shape::Section(_) => false,
+                        Shape::Level(_) | Shape::Grid(_) | Shape::Section(_) | Shape::Plane(_) => {
+                            false
+                        }
                         Shape::Room(room) => ids.contains(&room.level),
                         Shape::Separator(separator) => ids.contains(&separator.level),
                         Shape::Wall(w) => ids.contains(&w.base_level),

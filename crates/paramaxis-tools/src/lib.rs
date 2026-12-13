@@ -24,7 +24,7 @@ mod wall_tool;
 pub use annotate::{DimensionTool, NoteTool, Prefer, can_tag, tag_place};
 pub use component_tool::{ComponentSettings, ComponentTool};
 pub use datum::{LevelTool, LineKind, LineTool, round_elevation};
-pub use draft_tool::{DraftKind, DraftTool};
+pub use draft_tool::{DraftKind, DraftTool, planes_facing};
 pub use elevation::{CutFace, Plane, cut_faces, depths, extent};
 pub use modify::{ModifySettings, ModifyTool, Op, Outcome};
 pub use opening_tool::{HoleSettings, HoleTool, OpeningSettings, OpeningTool};

@@ -11,6 +11,8 @@ use crate::wall_tool::{Pointer, parse_length};
 pub enum LineKind {
     Grid,
     Section,
+    /// An upright plane to draw and measure from.
+    Plane,
     /// Bounds rooms where there is no wall.
     Separator,
 }
@@ -49,6 +51,10 @@ impl LineTool {
         match (self.kind, self.from) {
             (LineKind::Grid, None) => "Click the start of the grid line.",
             (LineKind::Grid, Some(_)) => "Click the end of the grid line, or type a length.",
+            (LineKind::Plane, None) => "Click where the reference plane starts.",
+            (LineKind::Plane, Some(_)) => {
+                "Click another point on it, or type a length. It carries on past both."
+            }
             (LineKind::Separator, None) => "Click the start of the line between rooms.",
             (LineKind::Separator, Some(_)) => "Click the end of the line, or type a length.",
             (LineKind::Section, None) => "Click where the section starts.",
@@ -130,6 +136,9 @@ impl LineTool {
                 doc.transact("Boundary Line", |t| t.create_boundary(level, scheme, line))
             }
             LineKind::Grid => doc.transact("Grid", |t| t.create_grid(None, line)),
+            LineKind::Plane => {
+                doc.transact("Reference Plane", |t| t.create_reference_plane(None, line))
+            }
             LineKind::Section => doc.transact("Section", |t| t.create_section(line, SECTION_DEPTH)),
         }?;
         self.escape();
