@@ -44,8 +44,9 @@ use crate::{
 /// 55 which sides of families show their parts, 56 3D views with names, 57 section boxes, 58 shadows on plans, 59 what materials are hatched with, 60 patterns of a project's own, 61 types of hatched region, 62 walkthroughs, 63 templates for
 /// elevations, sections and 3D views, 64 what templates leave to each view, 65
 /// colours and filters in elevations, sections and 3D views, 66 pens and patterns of lines,
-/// and 67 how the whole project draws each category. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 67;
+/// 67 how the whole project draws each
+/// category, and 68 styles of lines. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 68;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -332,6 +333,7 @@ impl Document {
                         ));
                     }
                     i.workset.map_or(Ok(()), |w| self.workset(w).map(|_| ()))?;
+                    self.check_line_style(&i.shape, i.line_style)?;
                     let fits = match &i.shape {
                         Shape::Level(level) => {
                             unique("level".into(), &level.name)?;
@@ -653,6 +655,9 @@ impl Document {
                     s.style.validate(s.category)?;
                     self.check_material(s.style.material)?;
                     if !styles.insert((s.category, s.subcategory.clone())) {
+                        if let Some(name) = &s.subcategory {
+                            return Err(Error::DuplicateName(name.clone()));
+                        }
                         return bad("an object style is repeated");
                     }
                 }

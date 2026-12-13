@@ -353,6 +353,18 @@ impl<'a> Transaction<'a> {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::GroupKind(_)))?;
                 *current = name.into();
             }
+            Record::Style(s) if s.built_in => {
+                return Err(Error::Locked("a built-in object style".into()));
+            }
+            Record::Style(style) if style.subcategory.is_some() => {
+                let category = style.category;
+                self.check_unique(
+                    name,
+                    Some(id),
+                    |r| matches!(r, Record::Style(s) if s.category == category && s.subcategory.is_some()),
+                )?;
+                style.subcategory = Some(name.into());
+            }
             Record::Assembly(assembly) => {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::Assembly(_)))?;
                 assembly.name = name.into();
@@ -513,6 +525,7 @@ impl<'a> Transaction<'a> {
             demolished: None,
             option,
             workset,
+            line_style: None,
             pinned: false,
             values,
         }))
@@ -1445,6 +1458,7 @@ impl<'a> Transaction<'a> {
                 check_size(v, "run width")?;
                 self.update_stair(target, |s| s.width = v)
             }
+            (B::LineStyle, Value::Element(style)) => self.style_lines(&[target].into(), style),
             (B::IsDashed, Value::YesNo(on)) => self.set_line_dashed(target, on),
             (B::HasRailings, Value::YesNo(on)) => self.update_stair(target, |s| s.railings = on),
             (B::HasWinders, Value::YesNo(on)) => self.update_stair(target, |s| s.winders = on),

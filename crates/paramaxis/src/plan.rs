@@ -1922,6 +1922,14 @@ impl Ink {
         self.color.unwrap_or(INK)
     }
 
+    /// The same line in another colour.
+    pub fn colored(self, color: Color) -> Self {
+        Self {
+            color: Some(color),
+            ..self
+        }
+    }
+
     /// For the outline of what is cut, whose own pen that is.
     pub fn cutting(self) -> Self {
         Self {

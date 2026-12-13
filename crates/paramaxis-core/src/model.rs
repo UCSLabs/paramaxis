@@ -142,6 +142,9 @@ pub(crate) struct Instance {
     /// The part of a shared project it is in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workset: Option<ElementId>,
+    /// What draws it, if it is a line and not drawn as usual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_style: Option<ElementId>,
     /// Held where it is, so that it is not moved or deleted by mistake.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,

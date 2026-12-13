@@ -62,6 +62,8 @@ pub struct ModelLineTool {
     pub plane: Option<WorkPlane>,
     pub shape: LineShape,
     pub dashed: bool,
+    /// A line style, which has its own say on dashes.
+    pub style: Option<ElementId>,
     /// What it was begun on.
     begun: Option<WorkPlane>,
     /// Places on that plane.
@@ -196,7 +198,12 @@ impl ModelLineTool {
     ) -> Result<ElementId> {
         self.escape();
         let dashed = self.dashed;
-        doc.transact("Model Line", |t| t.create_model_line(plane, points, dashed))
+        let style = self.style.filter(|s| doc.line_style(*s).is_ok());
+        doc.transact("Model Line", |t| {
+            let id = t.create_model_line(plane, points, dashed && style.is_none())?;
+            t.style_lines(&[id].into(), style)?;
+            Ok(id)
+        })
     }
 
     /// Ends a chain of lines.

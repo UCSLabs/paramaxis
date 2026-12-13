@@ -239,6 +239,15 @@ impl Elevation {
         let marks = marks.into_iter().flatten();
         let marks = marks.map(|(id, category, drawn)| (id, Mark::Drawn(category, drawn)));
         self.marks = marks.collect();
+        if doc.paints(&upright)
+            && let Ok(look) = doc.upright_look(&upright, model)
+        {
+            let inks = self.marks.iter().filter_map(|(id, _)| {
+                let look = look.of(*id)?;
+                Some((*id, plan::Ink::new(look)))
+            });
+            self.inks.extend(inks);
+        }
         self.corners = self
             .faces
             .iter()
@@ -662,8 +671,9 @@ impl canvas::Program<Message> for Overlay<'_> {
         }
         for (id, mark) in &self.elevation.marks {
             let chosen = self.selected.contains(id);
-            let color = if chosen { ACCENT } else { INK };
-            mark.draw(&mut frame, view, 100, color);
+            let own = self.elevation.inks.get(id).copied().unwrap_or(INK.into());
+            let ink = if chosen { own.colored(ACCENT) } else { own };
+            mark.draw(&mut frame, view, 100, ink);
         }
         if let Some(work) = &self.elevation.work {
             let within = self.elevation.built();

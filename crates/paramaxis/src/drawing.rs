@@ -696,10 +696,15 @@ fn elevation(
         Source::Facing(facing) => Side::Facing(facing),
         Source::Section(id) => Side::Section(id),
     };
-    for (_, category, drawn) in doc.drawn_on(side, scale) {
+    let look = doc.upright_look(&upright, model).ok();
+    for (id, category, drawn) in doc.drawn_on(side, scale) {
         drawing.layer = category.name();
-        crate::plan::Mark::Drawn(category, drawn).add_to(&mut drawing, scale, INK);
+        let paint = look.as_ref().and_then(|l| l.of(id)).unwrap_or_default();
+        drawing.pen = Pen::of(&paint, false);
+        let ink = crate::plan::ink_of(paint).unwrap_or(INK);
+        crate::plan::Mark::Drawn(category, drawn).add_to(&mut drawing, scale, ink);
     }
+    drawing.pen = Pen::default();
     drawing
 }
 

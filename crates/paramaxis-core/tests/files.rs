@@ -261,7 +261,11 @@ fn everything() -> (Project, ElementId) {
                     dashed: true,
                 },
             ] {
-                t.create_draft(plan, draft)?;
+                let made = t.create_draft(plan, draft)?;
+                if t.category(made)? == Category::DetailLines {
+                    let style = t.create_line_style("Fence", None)?;
+                    t.style_lines(&[made].into(), Some(style))?;
+                }
             }
             t.create_note(plan, corner(0.0, 300.0), "A note")?;
             let family = t.load_family_file(starter::DETAILS[0].file)?;
@@ -1195,12 +1199,19 @@ fn files_saved_by_format_66_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_67_still_open() {
+    let doc = Document::from_file(include_str!("data/format-67.paramaxis")).unwrap();
+    assert!(doc.line_styles().len() == 8 && !doc.restyled().is_empty());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_67_still_open() {
-    assert_eq!(FORMAT_VERSION, 67);
-    let text = include_str!("data/format-67.paramaxis");
+fn files_saved_by_format_68_still_open() {
+    assert_eq!(FORMAT_VERSION, 68);
+    let text = include_str!("data/format-68.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

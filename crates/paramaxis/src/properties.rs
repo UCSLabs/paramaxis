@@ -588,6 +588,8 @@ fn editor<'a>(doc: &Document, p: &Parameter, drafts: &Drafts) -> Element<'a, Mes
                 systems.collect()
             } else if id == BuiltIn::PhaseDemolished.into() {
                 phases(doc, true)
+            } else if id == BuiltIn::LineStyle.into() {
+                line_styles(doc)
             } else {
                 levels(doc, id == BuiltIn::TopConstraint.into())
             };
@@ -628,6 +630,19 @@ pub fn levels(doc: &Document, or_unconnected: bool) -> Vec<Choice> {
         name: doc.name(id).unwrap_or_default().into(),
     });
     unconnected.into_iter().chain(levels).collect()
+}
+
+/// Every line style as a choice, after the usual one.
+pub fn line_styles(doc: &Document) -> Vec<Choice> {
+    let usual = Choice {
+        id: None,
+        name: "Usual".into(),
+    };
+    let styles = doc.line_styles().into_iter().map(|id| Choice {
+        id: Some(id),
+        name: doc.name(id).unwrap_or_default().into(),
+    });
+    std::iter::once(usual).chain(styles).collect()
 }
 
 /// Every phase as a choice, optionally after "None".

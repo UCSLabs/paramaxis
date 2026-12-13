@@ -246,6 +246,7 @@ built_ins! {
     Masking, "Masking", YesNo, Graphics, Type;
     Outlined, "Outline", YesNo, Graphics, Type;
     IsDashed, "Dashed", YesNo, Graphics, Instance;
+    LineStyle, "Line Style", Element, Graphics, Instance;
     Thickness, "Thickness", Length, Construction, Type;
     Width, "Width", Length, Construction, Type;
     Height, "Height", Length, Construction, Type;

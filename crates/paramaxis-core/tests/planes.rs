@@ -189,3 +189,95 @@ fn lines_are_dashed_and_put_on_other_planes() {
     assert!(short.is_err());
     assert_eq!(doc.category(line), Ok(Category::Lines));
 }
+
+#[test]
+fn lines_are_drawn_in_styles() {
+    use paramaxis_core::{Draft, Graphics, LinePattern, ObjectStyle, Upright};
+    let (mut doc, level, _) = setting();
+    assert_eq!(doc.line_styles().len(), 8);
+    let view = doc.views()[0].0;
+    let points = vec![p(0.0, 0.0), p(900.0, 0.0)];
+    let wavy = Graphics {
+        weight: Some(9),
+        pattern: Some(LinePattern::Dotted),
+        ..Graphics::default()
+    };
+    let (line, detail, spot, style) = doc
+        .transact("Lines", |t| {
+            let line = t.create_model_line(WorkPlane::Level(level), points.clone(), true)?;
+            let dashed = false;
+            let detail = t.create_draft(view, Draft::Line { points, dashed })?;
+            let spot = t.create_draft(view, Draft::Spot { at: p(0.0, 0.0) })?;
+            let style = t.create_line_style("Fence", None)?;
+            t.set_line_style(style, wavy)?;
+            Ok((line, detail, spot, style))
+        })
+        .unwrap();
+    let look = |doc: &Document, id| {
+        let model = BuildingModel::new(doc);
+        let look = doc.look(view, &model).unwrap();
+        look.of(id).unwrap()
+    };
+    assert!(
+        doc.look(view, &BuildingModel::new(&doc))
+            .unwrap()
+            .is_plain()
+    );
+    doc.transact("Style", |t| {
+        t.style_lines(&[line, detail].into(), Some(style))
+    })
+    .unwrap();
+    assert_eq!((look(&doc, line), look(&doc, detail)), (wavy, wavy));
+    assert_eq!(look(&doc, spot), Graphics::default());
+    assert_eq!(doc.lines_with(style), 2);
+    // Elevations and 3D views have it as well.
+    let upright = Upright::default();
+    let painted = doc.painted(&upright, &BuildingModel::new(&doc)).paints;
+    assert_eq!(painted.get(&line), Some(&wavy));
+    // What the style leaves out comes from the category.
+    let red = Some(paramaxis_core::Color { r: 200, g: 0, b: 0 });
+    doc.transact("Category", |t| {
+        let graphics = Graphics {
+            color: red,
+            weight: Some(1),
+            ..Graphics::default()
+        };
+        let style = ObjectStyle {
+            graphics,
+            material: None,
+        };
+        t.set_object_style(Category::Lines, None, style)
+    })
+    .unwrap();
+    assert_eq!(look(&doc, line), Graphics { color: red, ..wavy });
+
+    // Through its parameter, and only for lines.
+    let named = ParameterId::from(BuiltIn::LineStyle);
+    let hidden = doc.line_styles()[3];
+    doc.transact("Set", |t| {
+        t.set_parameter(detail, named, Value::Element(Some(hidden)))
+    })
+    .unwrap();
+    assert_eq!(
+        doc.parameter(detail, named).unwrap().value,
+        Some(Value::Element(Some(hidden)))
+    );
+    let wrong = doc.transact("Spot", |t| t.style_lines(&[spot].into(), Some(style)));
+    assert!(matches!(wrong, Err(Error::InvalidValue(_))));
+    let wrong = doc.transact("Level", |t| t.style_lines(&[line].into(), Some(level)));
+    assert!(wrong.is_err());
+
+    // Built-in ones stay, and others leave lines as usual when they go.
+    let builtin = doc.transact("T", |t| t.rename(hidden, "Unseen"));
+    assert!(matches!(builtin, Err(Error::Locked(_))));
+    assert!(doc.transact("T", |t| t.delete(hidden)).is_err());
+    let taken = doc.transact("T", |t| t.rename(style, "Hidden"));
+    assert_eq!(taken, Err(Error::DuplicateName("Hidden".into())));
+    doc.transact("T", |t| t.rename(style, "Hedge")).unwrap();
+    assert_eq!(doc.name(style), Ok("Hedge"));
+    let again = Document::from_file(&doc.to_file()).unwrap();
+    assert_eq!(again.style_of_line(line), Some(style));
+    doc.transact("T", |t| t.delete(style)).unwrap();
+    assert_eq!(doc.style_of_line(line), None);
+    assert!(doc.model_line(line).unwrap().dashed);
+}

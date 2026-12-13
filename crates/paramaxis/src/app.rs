@@ -138,6 +138,8 @@ pub enum Message {
     JoinTurn(bool),
     /// Whether detail lines are dashed.
     Dashed(bool),
+    /// The style of lines to be drawn.
+    LineStyle(Option<ElementId>),
     /// Whether an extruded roof is drawn in curves.
     Curved(bool),
     /// The plane an extruded roof starts at, if not the walls.
@@ -1051,6 +1053,14 @@ impl App {
                 if let Some(Tool::ModelLine(tool)) = &mut self.tool {
                     tool.escape();
                     tool.shape = shape;
+                }
+            }
+            Message::LineStyle(style) => {
+                if let Some(Tool::ModelLine(tool)) = &mut self.tool {
+                    tool.style = style;
+                }
+                if let Some(Tool::Draft(tool, _)) = &mut self.tool {
+                    tool.style = style;
                 }
             }
             Message::Dashed(on) => {
@@ -3210,6 +3220,7 @@ impl App {
                 self.run(Command::ModelLine);
                 if let (Some(Tool::ModelLine(tool)), Ok(like)) = (&mut self.tool, like) {
                     (tool.plane, tool.dashed) = (Some(like.plane), like.dashed);
+                    tool.style = self.doc.style_of_line(id);
                 }
             }
             Category::ModelText => {
@@ -3220,7 +3231,12 @@ impl App {
                     self.tool = Some(Tool::Text(TextTool::new(Some(like.plane), kind, like)));
                 }
             }
-            Category::DetailLines => self.run(Command::Draft(DraftKind::Line)),
+            Category::DetailLines => {
+                self.run(Command::Draft(DraftKind::Line));
+                if let Some(Tool::Draft(tool, _)) = &mut self.tool {
+                    tool.style = self.doc.style_of_line(id);
+                }
+            }
             Category::FilledRegions => {
                 let kind = self.doc.type_of(id).ok();
                 self.run(Command::Draft(DraftKind::Region));
@@ -5422,7 +5438,7 @@ impl App {
                     let both = row![curved, start.text_size(12).padding([3, 8])];
                     Some(both.spacing(14).align_y(Center).into())
                 }
-                DraftKind::Line => Some(check("Dashed", draft.dashed, Message::Dashed).into()),
+                DraftKind::Line => Some(self.line_options(draft.style, draft.dashed)),
                 _ => None,
             },
             Some(Tool::Text(tool)) => {
@@ -5455,7 +5471,7 @@ impl App {
                 let set = Message::Run(Command::Review(review::Page::WorkPlane));
                 let all = row![
                     row(LineShape::ALL.map(shape)).spacing(2),
-                    check("Dashed", lines.dashed, Message::Dashed),
+                    self.line_options(lines.style, lines.dashed),
                     text("Drawing on").size(12).style(text::secondary),
                     text(plane).size(12).wrapping(text::Wrapping::None),
                     crate::dialog::action("Change…", Some(set)),
@@ -6152,6 +6168,30 @@ fn global_input(event: Event, status: event::Status, _: window::Id) -> Option<Me
             Some(Message::Key(key, modifiers))
         }
         _ => None,
+    }
+}
+
+impl App {
+    /// Which style lines are drawn in, or whether they are dashed without one.
+    fn line_options(&self, style: Option<ElementId>, dashed: bool) -> Element<'_, Message> {
+        let all = properties::line_styles(&self.doc);
+        // One that has gone is no longer used.
+        let style = style.filter(|s| self.doc.line_style(*s).is_ok());
+        let shown = all.iter().find(|c| c.id == style).cloned();
+        let styles = pick_list(all, shown, |c| Message::LineStyle(c.id))
+            .text_size(12)
+            .padding([3, 8]);
+        let dashed = style.is_none().then(|| {
+            checkbox(dashed)
+                .label("Dashed")
+                .size(14)
+                .text_size(12)
+                .on_toggle(Message::Dashed)
+        });
+        row![text("Line style").size(12), styles, dashed]
+            .spacing(8)
+            .align_y(Center)
+            .into()
     }
 }
 
@@ -10869,6 +10909,55 @@ mod tests {
         assert_eq!(lines(&ui), 0);
         ui.choose("Done");
         assert_eq!(ui.0.review.page, None);
+    }
+
+    #[test]
+    fn lines_have_styles_to_choose_from() {
+        use crate::object_styles::Message as M;
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Styles(m)));
+        };
+        ui.0.run(Command::Review(review::Page::Styles));
+        ui.choose("Line styles");
+        ui.centre_of("Centreline");
+        ui.choose("New line style");
+        let style = *ui.0.doc.line_styles().last().unwrap();
+        let id: &'static str = format!("Line Style {}", style.number()).leak();
+        // A name that is taken keeps the dialog where it is.
+        ui.enter(id, "Hidden");
+        ui.choose("Done");
+        assert_eq!(ui.0.review.page, Some(review::Page::Styles));
+        ui.enter(id, "Fence");
+        let heavy = Graphics {
+            weight: Some(10),
+            pattern: Some(paramaxis_core::LinePattern::Dotted),
+            ..Graphics::default()
+        };
+        send(&mut ui, M::DrawLines(style, heavy));
+        ui.choose("Done");
+        assert_eq!(ui.0.doc.name(style), Ok("Fence"));
+
+        // Drawn in it, seen in the plan, and taken up by the next one like it.
+        ui.0.run(Command::Draft(DraftKind::Line));
+        ui.centre_of("Dashed");
+        let _ = ui.0.update(Message::LineStyle(Some(style)));
+        ui.click(Point::new(a.x - 30.0, a.y - 30.0));
+        ui.click(Point::new(b.x + 30.0, a.y - 30.0));
+        ui.named(key::Named::Enter);
+        assert_eq!(ui.0.doc.lines_with(style), 1, "{}", ui.0.status());
+        let plan = ui.0.active_plan().unwrap();
+        let plan = crate::plan::Plan::new(&ui.0.doc, &ui.0.model, plan).unwrap();
+        let like = |i: &&crate::drawing::Item| matches!(i, crate::drawing::Item::Line { width: 2.0, pattern, .. } if Some(*pattern) == heavy.pattern);
+        assert_eq!(plan.drawing().items.iter().filter(like).count(), 1);
+        ui.0.run(Command::Review(review::Page::Styles));
+        ui.choose("Line styles");
+        ui.centre_of("1 line");
+        send(&mut ui, M::DeleteStyle(style));
+        assert_eq!(ui.0.doc.line_styles().len(), 8);
+        assert_eq!(ui.0.doc.lines_with(style), 0);
     }
 
     #[test]

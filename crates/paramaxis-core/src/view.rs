@@ -546,6 +546,8 @@ pub struct Look<'a> {
     settings: Cow<'a, ViewSettings>,
     /// What the whole project says of each category.
     styles: BTreeMap<Category, Graphics>,
+    /// Whether any line has a style of its own.
+    styled_lines: bool,
     hidden: &'a BTreeSet<ElementId>,
     filters: Vec<(FilterUse, &'a ViewFilter)>,
     /// `None` if everything is new, and so drawn as usual.
@@ -568,7 +570,13 @@ impl Look<'_> {
         if category.kind() == CategoryKind::Model && !self.only.is_none_or(collected) {
             return None;
         }
-        let style = self.styles.get(&category).copied();
+        let mut style = self.styles.get(&category).copied();
+        if self.styled_lines
+            && let Some(own) = self.doc.style_of_line(id)
+        {
+            let own = self.doc.line_style(own).unwrap_or_default();
+            style = Some(style.unwrap_or_default().under(own));
+        }
         let own = self.settings.graphics.get(&category).copied();
         let mut graphics = match (style, own) {
             (Some(style), Some(own)) => Some(style.under(own)),
@@ -601,6 +609,7 @@ impl Look<'_> {
             && self.settings.hidden.is_empty()
             && self.settings.graphics.is_empty()
             && self.styles.is_empty()
+            && !self.styled_lines
     }
 
     /// Keeps the colours of lines that the project chose off faces.
@@ -749,6 +758,7 @@ impl Document {
             hidden: &upright.elements,
             filters: filters.collect::<Result<_>>()?,
             settings: Cow::Owned(upright.settings()),
+            styled_lines: self.has_styled_lines(),
             styles: self.restyled(),
             derived: Derived::new(self, Some(model), false),
         })
@@ -782,6 +792,7 @@ impl Document {
             only,
             doc: self,
             settings,
+            styled_lines: self.has_styled_lines(),
             styles: self.restyled(),
             hidden: self.hidden_in(view)?,
             filters: filters

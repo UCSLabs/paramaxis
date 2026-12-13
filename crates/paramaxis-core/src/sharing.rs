@@ -583,6 +583,7 @@ impl Document {
                 std::mem::discriminant(&a.shape) == std::mem::discriminant(&b.shape)
             }
             (Record::Type(a), Record::Type(b)) => a.family == b.family,
+            (Record::Style(a), Record::Style(b)) => a.category == b.category,
             _ => std::mem::discriminant(a) == std::mem::discriminant(b),
         };
         let mut own = self.iter().filter(|(id, r)| ours.contains(id) && named(r));
@@ -625,6 +626,7 @@ fn name_in(record: &Record) -> Option<&str> {
         Record::LoadCase(c) => Some(&c.name),
         Record::Combination(c) => Some(&c.name),
         Record::Workset(w) => Some(&w.name),
+        Record::Style(s) => s.subcategory.as_deref(),
         _ => None,
     }
 }
@@ -658,6 +660,11 @@ fn set_name_in(record: &mut Record, to: &str) -> bool {
         Record::LoadCase(c) => &mut c.name,
         Record::Combination(c) => &mut c.name,
         Record::Workset(w) => &mut w.name,
+        Record::Style(crate::model::Style {
+            subcategory: Some(name),
+            built_in: false,
+            ..
+        }) => name,
         _ => return false,
     };
     *name = to.into();

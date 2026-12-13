@@ -170,11 +170,12 @@ impl Document {
             let names = subcategories.map(|s| Some(s.to_string()));
             for subcategory in std::iter::once(None).chain(names) {
                 if self.style(category, subcategory.as_deref()).is_none() {
+                    let style = ObjectStyle::initial(category, subcategory.as_deref());
                     self.seed(Record::Style(Style {
                         category,
                         subcategory,
                         built_in: true,
-                        style: ObjectStyle::default(),
+                        style,
                     }));
                 }
             }
@@ -1564,7 +1565,7 @@ impl Document {
                 Mark,
                 Comments,
             ],
-            Category::Lines => &[WorkPlane, IsDashed, Length, Comments],
+            Category::Lines => &[WorkPlane, LineStyle, IsDashed, Length, Comments],
             Category::ModelText => &[
                 WorkPlane,
                 Rotation,
@@ -1876,6 +1877,9 @@ impl Document {
                 Shape::Dimension(_) => Self::instance_built_ins(Category::Dimensions),
                 Shape::Tag(_) => Self::instance_built_ins(Category::Tags),
                 Shape::Note(_) => Self::instance_built_ins(Category::TextNotes),
+                Shape::Drafting(_) if i.shape.is_drawn_line() => {
+                    &[BuiltIn::LineStyle, BuiltIn::Comments]
+                }
                 Shape::Drafting(_) => Self::instance_built_ins(Category::DetailLines),
                 Shape::Import(_) => Self::instance_built_ins(Category::ImportedDrawings),
                 Shape::Structural(ref s) => s.built_ins(),
@@ -1903,6 +1907,8 @@ impl Document {
             Excavation | GrossFloorArea => true,
             Length | Area | Volume | Perimeter | RiserCount | RiserHeight => true,
             PartMaterial | PartThickness | PartOf | WorkPlane => true,
+            // Its style says.
+            IsDashed => self.style_of_line(target).is_some(),
             // On an upright plane it is always level.
             Rotation if let Ok(text) = self.model_text(target) => {
                 !self.surface(&text.plane)?.is_flat()
@@ -2019,6 +2025,7 @@ impl Document {
                 let plane = plane.ok_or_else(|| not_applicable(parameter.name()))?;
                 Value::Text(self.plane_name(plane))
             }
+            B::LineStyle => Value::Element(self.instance(target)?.line_style),
             B::IsDashed => Value::YesNo(self.model_line(target)?.dashed),
             B::Length if let Ok(line) = self.model_line(target) => Value::Length(line.length()),
             B::PartOf => {
@@ -2312,6 +2319,9 @@ impl Document {
                 clear_all(&mut i.values);
                 if gone(&i.workset) {
                     i.workset = None;
+                }
+                if gone(&i.line_style) {
+                    i.line_style = None;
                 }
                 if let Shape::Wall(wall) = &mut i.shape
                     && gone(&wall.attached)

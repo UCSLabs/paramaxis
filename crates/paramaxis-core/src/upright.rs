@@ -397,7 +397,7 @@ impl Document {
     /// Whether an elevation, section or 3D view may draw anything other than as
     /// usual, or leave it out by a filter.
     pub fn paints(&self, upright: &Upright) -> bool {
-        upright.paints() || !self.restyled().is_empty()
+        upright.paints() || !self.restyled().is_empty() || self.has_styled_lines()
     }
 
     /// What an elevation, section or 3D view draws other than as usual.

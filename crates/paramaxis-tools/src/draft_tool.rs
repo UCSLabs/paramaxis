@@ -197,6 +197,8 @@ pub struct DraftTool {
     pub kind: DraftKind,
     /// Of detail lines.
     pub dashed: bool,
+    /// The line style of those, which has its own say on dashes.
+    pub style: Option<ElementId>,
     /// Whether roofs curve through every second point.
     pub curved: bool,
     /// A plane for roofs to start at, rather than the nearest wall.
@@ -224,6 +226,7 @@ impl DraftTool {
         Self {
             kind,
             dashed: false,
+            style: None,
             curved: false,
             start: None,
             item: None,
@@ -381,7 +384,7 @@ impl DraftTool {
             {
                 Draft::Line {
                     points,
-                    dashed: self.dashed && self.kind == DraftKind::Line,
+                    dashed: self.dashed && self.style.is_none() && self.kind == DraftKind::Line,
                 }
             }
             DraftKind::Roof if points.len() > 1 => {
@@ -643,11 +646,14 @@ impl DraftTool {
             return Ok(None);
         };
         let (name, kind, region) = (self.kind.name(), self.kind, self.region);
+        let style = self.style.filter(|_| kind == DraftKind::Line);
+        let style = style.filter(|s| doc.line_style(*s).is_ok());
         if let Some(side) = self.side {
             self.escape();
             return doc
                 .transact(name, |t| {
                     let made = t.create_draft_on(side, draft)?;
+                    t.style_lines(&[made].into(), style)?;
                     retype(t, made, kind, region)
                 })
                 .map(Some);
@@ -660,6 +666,7 @@ impl DraftTool {
         self.escape();
         doc.transact(name, |t| {
             let made = t.create_draft(view, draft)?;
+            t.style_lines(&[made].into(), style)?;
             retype(t, made, kind, region)
         })
         .map(Some)
@@ -714,6 +721,7 @@ impl DraftTool {
         let busy = !self.references.is_empty() || self.wall.is_some() || !self.points.is_empty();
         *self = Self {
             dashed: self.dashed,
+            style: self.style,
             curved: self.curved,
             start: self.start,
             item: self.item,

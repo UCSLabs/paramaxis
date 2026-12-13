@@ -107,13 +107,14 @@ tested and committed before the next begins. Section numbers refer to the spec.
 96. Colours, fading and filters in elevations, sections and 3D views (2.5, 15.3)
 97. Thickness and pattern of lines, for categories and filters in every view (15.3)
 98. Object styles: how the whole project draws each category (15.18)
+99. Line styles for model and detail lines (15.35)
 
 Cloud features are excluded, as in the spec (21).
 
 ## Known gaps in finished slices
 
 - Model lines are drawn as straight lines, rectangles or circles made of short lines, with no arcs,
-  offset or typed lengths, and are solid or dashed with no other styles. They have no phase and
+  offset or typed lengths. In 3D views on screen a line style shows only its colour. They have no phase and
   cannot be drawn in the 3D view, which does not show the grid of the work plane either. Model text is in Fira Sans
   only, without kerning or letters that join, and reads from left to right. Its material is a colour
   from a short list, not one of the project's materials.
@@ -216,7 +217,7 @@ Cloud features are excluded, as in the spec (21).
   which stay where they are when the model moves, and cannot be moved but only redrawn.
   Typing a new value does not move anything. Angles are between
   straight walls and grids. Spot heights read floors, then ground, and are measured from
-  zero. Regions have one loop and one weight of line, and there are no arcs in detail lines. Tags say
+  zero. Regions have one loop, and their edges cannot have line styles, and there are no arcs in detail lines. Tags say
   the mark, or the type of a wall or floor. Text is a single line in one size. Keynotes
   are typed in by key, with one short list for the project rather than a file or a tree, and
   the list on a sheet has the keys used on that sheet. The north arrow is the only symbol, and turns nothing else. Detail items are parts of a family seen from above, so they have no
