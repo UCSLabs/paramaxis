@@ -84,6 +84,8 @@ pub enum Message {
     TagLeader(bool),
     /// Whether detail lines are dashed.
     Dashed(bool),
+    /// Whether an extruded roof is drawn in curves.
+    Curved(bool),
     Visibility(visibility::Message),
     Manage(manage::Message),
     Layers(layers::Message),
@@ -568,6 +570,11 @@ impl App {
                 self.prefer = prefer;
                 if let Some(Tool::Dimension(tool)) = &mut self.tool {
                     tool.prefer = prefer;
+                }
+            }
+            Message::Curved(on) => {
+                if let Some(Tool::Draft(tool, _)) = &mut self.tool {
+                    tool.curved = on;
                 }
             }
             Message::Dashed(on) => {
@@ -3640,6 +3647,12 @@ impl App {
                     .into(),
                     slab("Floor", Category::Floors),
                     slab("Roof", Category::Roofs),
+                    tool(
+                        "Extruded roof",
+                        matches!(&self.tool, Some(Tool::Draft(t, _)) if t.kind == DraftKind::Roof),
+                        Some(Message::Run(Command::Draft(DraftKind::Roof))),
+                    )
+                    .into(),
                     slab("Ceiling", Category::Ceilings),
                     slab("Shaft", Category::Shafts),
                     climb("Stair", Category::Stairs),
@@ -3927,6 +3940,18 @@ impl App {
                         Some(Message::Prefer(Prefer::Centrelines))
                     ),
                 ]),
+                Some(Tool::Draft(draft, _)) if draft.kind == DraftKind::Roof => Some(
+                    row![
+                        rule::vertical(1),
+                        checkbox(draft.curved)
+                            .label("Curved")
+                            .size(14)
+                            .text_size(12)
+                            .on_toggle(Message::Curved)
+                    ]
+                    .spacing(8)
+                    .align_y(Center),
+                ),
                 Some(Tool::Draft(draft, _)) if draft.kind == DraftKind::Line => Some(
                     row![
                         rule::vertical(1),
@@ -5551,6 +5576,42 @@ mod tests {
         let again = Document::from_file(&ui.0.doc.to_file()).unwrap();
         let side = Some(source.side());
         assert!(again.hidden_on(side).contains(&Category::Walls));
+    }
+
+    #[test]
+    fn a_roof_is_drawn_on_an_elevation() {
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        ui.choose("Extruded roof");
+        let source = Source::Facing(Facing::South);
+        let panel = Panel::Elevation(source);
+        let _ = ui.0.update(Message::Browser(browser::Message::Open(panel)));
+        ui.choose("Curved");
+        let walls = || ui.0.model.walls().values();
+        let xs = walls().flat_map(|w| w.outline()).map(|p| p.x);
+        let (left, right) = xs.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
+        let depth = walls().flat_map(|w| w.outline()).map(|p| p.y);
+        let (near, far) = depth.fold((f64::MAX, f64::MIN), |(a, b), y| (a.min(y), b.max(y)));
+        let points = [
+            (left, 3000.0),
+            ((left + right) / 2.0, 3800.0),
+            (right, 3000.0),
+        ];
+        for (x, z) in points {
+            let at = paramaxis_core::Point2::new(x, z);
+            let drew = elevation::Message::Drew(at, 10.0);
+            let _ = ui.0.update(Message::Elevation(source, drew));
+        }
+        assert!(ui.0.model.slabs().is_empty());
+        ui.named(key::Named::Enter);
+        let slabs = ui.0.model.slabs();
+        assert_eq!(slabs.len(), 1, "{}", ui.0.status());
+        let roof = slabs.values().next().unwrap();
+        assert!(roof.faces.len() > 4 && (roof.bottom - 3000.0).abs() < 1.0);
+        let ends = roof.loops[0].iter().map(|p| p.y);
+        let (a, b) = ends.fold((f64::MAX, f64::MIN), |(a, b), y| (a.min(y), b.max(y)));
+        assert!((a - near).abs() < 1.0 && (b - far).abs() < 1.0);
     }
 
     #[test]

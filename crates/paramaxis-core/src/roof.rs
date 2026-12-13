@@ -16,6 +16,8 @@ pub struct RoofFace {
     pub pitch: f64,
     /// The edge it rises from, with the face on its left.
     pub edge: Line2,
+    /// Height above the eaves at that edge.
+    pub base: f64,
 }
 
 impl RoofFace {
@@ -34,7 +36,7 @@ impl RoofFace {
             start: a, end: b, ..
         } = self.edge;
         let length = distance(a, b);
-        ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / length * self.pitch
+        ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / length * self.pitch + self.base
     }
 
     /// Area measured along the slope.
@@ -512,6 +514,7 @@ pub(crate) fn roof_faces(loops: &[Loop], slopes: &[Vec<Option<f64>>]) -> Result<
             edge: Line2::new(corners[0].0, corners[1].0),
             corners,
             pitch: 1.0 / edge.speed,
+            base: 0.0,
         });
     }
     // The faces must cover the footprint exactly, or something went wrong.

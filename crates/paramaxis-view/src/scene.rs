@@ -569,8 +569,9 @@ impl Chunk {
             let flat = face.corners.iter().map(|(p, _)| [p.x - o.x, p.y - o.y]);
             let mut triangles: Vec<u32> = vec![];
             earcut::Earcut::new().earcut(flat, &[], &mut triangles);
-            let q = face.corners[1].0;
-            let along = Vec3::new((q.x - o.x) as f32, (q.y - o.y) as f32, 0.0).normalize();
+            // Not a side of the face itself, which a shaft may have cut.
+            let (dx, dy) = face.edge.direction_at(0.0);
+            let along = Vec3::new(dx as f32, dy as f32, 0.0);
             let inwards = Vec3::Z.cross(along);
             let up = (Vec3::Z - inwards * face.pitch as f32).normalize();
             let heights = [shape.bottom, shape.bottom + shape.thickness];

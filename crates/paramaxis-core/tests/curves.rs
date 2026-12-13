@@ -175,6 +175,7 @@ fn floors_can_have_curved_edges() {
     let level = h.p.l1;
     let kind = h.p.doc.types_in(Category::Floors)[0];
     let disc = Boundary {
+        profile: None,
         loops: vec![vec![
             p(0.0, 0.0),
             p(2000.0, 0.0),
@@ -189,6 +190,7 @@ fn floors_can_have_curved_edges() {
     assert_eq!(h.p.doc.slab_boundary(floor), Ok(disc.clone()));
     let roof = h.p.doc.types_in(Category::Roofs)[0];
     let sloping = Boundary {
+        profile: None,
         slopes: vec![vec![Some(0.5); 4]],
         ..disc.clone()
     };
@@ -199,6 +201,7 @@ fn floors_can_have_curved_edges() {
     );
     // A curve that crosses another edge.
     let crossed = Boundary {
+        profile: None,
         bulges: vec![vec![-1.5, 0.0, 0.0, 0.0]],
         ..disc
     };
@@ -218,6 +221,7 @@ fn curved_walls_rise_to_a_roof() {
     let pitch: f64 = 0.4;
     let square = [(-7e3, -7e3), (7e3, -7e3), (7e3, 7e3), (-7e3, 7e3)];
     let gable = Boundary {
+        profile: None,
         loops: vec![square.map(|(x, y)| p(x, y)).to_vec()],
         slopes: vec![vec![Some(pitch), None, Some(pitch), None]],
         bulges: vec![],

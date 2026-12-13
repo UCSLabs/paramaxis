@@ -422,6 +422,30 @@ const OPERATIONS: &[Operation] = &[
         optional: &[],
     },
     Operation {
+        name: "create_extruded_roof",
+        about: "Adds a roof shaped by its underside as seen from the side, the same all the way \
+                along. It starts at a line across the building and goes back to the left of it.",
+        required: &[
+            LEVEL,
+            ("across", Points, "Two points: the line across."),
+            (
+                "shape",
+                Points,
+                "From one side to the other: the distance along that line, then the height above \
+                 the level.",
+            ),
+            ("depth", Number, ""),
+        ],
+        optional: &[
+            (
+                "curved",
+                Flag,
+                "Makes an arc through each three points, starting where the last ended.",
+            ),
+            ("type", Id, "Of the category Roofs. The first if left out."),
+        ],
+    },
+    Operation {
         name: "create_spiral_stair",
         about: "Adds a stair that winds up round a centre to the next level, or by a height.",
         required: &[
@@ -1184,6 +1208,18 @@ fn run(
             let way = t.way_between(&model, level, [a.point("from")?, a.point("to")?]);
             one(t.create_travel(level, way.ok_or("there is no way through")?)?)
         }
+        "create_extruded_roof" => {
+            let level = a.level(t, names, "level")?;
+            let kind = kind_of(t, names, a, |c| c == Category::Roofs)?;
+            let kind = kind.unwrap_or_else(|| t.types_in(Category::Roofs)[0]);
+            let [from, to] = a.points("across")?[..] else {
+                return Err("\"across\" must be two points".into());
+            };
+            let (shape, depth) = (a.points("shape")?, a.number("depth")?);
+            let curved = a.flag("curved")?;
+            let across = Line2::new(from, to);
+            one(t.create_extruded_roof(kind, level, across, &shape, depth, curved)?)
+        }
         "create_spiral_stair" => {
             let level = a.level(t, names, "level")?;
             let given = kind_of(t, names, a, |c| c == Category::Stairs)?;
@@ -1449,6 +1485,7 @@ fn create_slab(
         slopes.extend(loops[1..].iter().map(|l| vec![None; l.len()]));
     }
     let boundary = Boundary {
+        profile: None,
         loops,
         slopes,
         bulges: vec![],

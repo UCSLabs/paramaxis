@@ -57,6 +57,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 46. Concrete and timber member checks to EN 1992-1-1 and EN 1995-1-1 (9.8)
 47. Layers of walls, floors, roofs and ceilings, edited and shown in plans (9.1)
 48. Winders on stairs (9.1)
+49. Extruded roofs, straight and curved (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -71,8 +72,11 @@ Cloud features are excluded, as in the spec (21).
   that stops part way through a floor still cuts all of it, and shafts are not
   shown in 3D or elevations. There are no openings by face or dormers, and
   ceilings have no grid pattern.
-- Roofs are by footprint only: no extruded roofs, slope arrows, soffits, fascias
-  or gutters. Their eaves are cut upright, and an attached wall meets the roof at
+- Extruded roofs are drawn by their underside, and cover the walls behind what is drawn. The
+  footprint can be changed afterwards, but not the shape, which has to be drawn again. Curved
+  ones are flat strips, as thick measured straight up at the eaves as at the crown, so thinner
+  than their type where they are steep.
+- Roofs have no slope arrows, soffits, fascias or gutters. Their eaves are cut upright, and an attached wall meets the roof at
   the height of the wall's middle rather than following it across its thickness.
 - Layers show in plans at 1:50 and larger, but not in sections, 3D or sheets at smaller scales,
   and without hatching. Those of a wall that ends on the side of another stop at its face rather
@@ -114,8 +118,8 @@ Cloud features are excluded, as in the spec (21).
   colours of their own choosing, one for each value rather than for ranges.
 - Splines, ellipses and Pick Lines cannot be drawn, and Fillet works on walls but
   not in sketches. Curves are built from short straight parts, so their areas are
-  a fraction of a percent out. Doors and windows in them are straight. Sloping
-  roofs, grids, sections and room lines cannot curve.
+  a fraction of a percent out. Doors and windows in them are straight. Roofs with
+  sloping edges, grids, sections and room lines cannot curve.
 - The right-click menu has no zoom to a region, previous zoom, or Find in Project Browser.
 - Calculated columns refer to others by name, so renaming a parameter leaves them blank until
   the formula is put right, and they cannot refer to each other or to totals. Schedules have no blank lines or manual column widths, and cells showing type parameters, levels, choices or yes/no values cannot be edited in the table.

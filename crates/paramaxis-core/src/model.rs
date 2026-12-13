@@ -358,6 +358,9 @@ pub(crate) struct Slab {
     /// How each edge curves, as [`crate::Line2::bulge`]. Empty if all are straight.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bulges: Vec<Vec<f64>>,
+    /// For a roof shaped from the side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<crate::RoofProfile>,
 }
 
 /// Size of a door or window, and of the hole it makes.

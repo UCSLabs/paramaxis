@@ -247,6 +247,9 @@ impl Transaction<'_> {
                         *bulge = -*bulge;
                     }
                 }
+                if let Some(profile) = &mut slab.profile {
+                    profile.across = transform.apply_line(profile.across);
+                }
                 for point in slab.loops.iter_mut().flatten() {
                     *point = transform.apply(*point);
                     check_points(&[*point])?;

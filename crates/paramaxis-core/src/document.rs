@@ -1034,6 +1034,25 @@ impl Document {
         let category = self.category(id)?;
         let thickness = self.structure(self.type_of(id)?)?.width();
         let at = self.elevation(id)?;
+        if let Some(profile) = &slab.profile {
+            let loops = crate::slab::flatten(&slab.loops, &slab.bulges);
+            let faces = profile.faces(&loops)?;
+            let flattest = faces.iter().map(|f| f.pitch).fold(f64::MAX, f64::min);
+            let corners = faces.iter().flat_map(|f| &f.corners);
+            let highest = corners.map(|(_, z)| *z).fold(0.0, f64::max);
+            // Measured straight up, as everywhere. Curves would be far too
+            // thick at the crown if it were right for where they are steepest.
+            let thickness = thickness / flattest.atan().cos();
+            return Ok(SlabShape {
+                id,
+                category,
+                loops,
+                bottom: at,
+                top: at + highest + thickness,
+                faces,
+                thickness,
+            });
+        }
         if !slab.slopes.is_empty() {
             let faces = roof_faces(&slab.loops, &slab.slopes)?;
             let steepest = faces.iter().map(|f| f.pitch).fold(0.0, f64::max);
@@ -1074,6 +1093,7 @@ impl Document {
                 loops: shaft.loops.clone(),
                 bulges: shaft.bulges.clone(),
                 slopes: vec![],
+                profile: None,
             });
         }
         let slab = self.slab(id)?;
@@ -1081,6 +1101,7 @@ impl Document {
             loops: slab.loops.clone(),
             slopes: slab.slopes.clone(),
             bulges: slab.bulges.clone(),
+            profile: slab.profile.clone(),
         })
     }
 

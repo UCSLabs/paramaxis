@@ -2,7 +2,7 @@
 
 use crate::geometry::{MAX_BULGE, MIN_SIZE};
 use crate::roof::{RoofFace, SLOPES, roof_faces};
-use crate::{Category, ElementId, Error, Line2, Point2, Result};
+use crate::{Category, ElementId, Error, Line2, Point2, Result, RoofProfile};
 
 /// A closed outline. The last point joins back to the first.
 pub type Loop = Vec<Point2>;
@@ -16,6 +16,8 @@ pub struct Boundary {
     pub slopes: Vec<Vec<Option<f64>>>,
     /// How each edge curves, as [`Line2::bulge`]. Empty if all are straight.
     pub bulges: Vec<Vec<f64>>,
+    /// For a roof shaped from the side instead.
+    pub profile: Option<RoofProfile>,
 }
 
 /// Loops with their curved edges divided into nearly straight ones.
@@ -41,6 +43,7 @@ impl From<Vec<Loop>> for Boundary {
             loops,
             slopes: vec![],
             bulges: vec![],
+            profile: None,
         }
     }
 }
@@ -66,6 +69,16 @@ impl Boundary {
 
     pub(crate) fn check(&self, category: Category) -> Result<()> {
         self.check_edges()?;
+        if let Some(profile) = &self.profile {
+            if category != Category::Roofs || !self.slopes.is_empty() {
+                return Err(Error::InvalidValue(
+                    "only a roof whose edges do not slope can be shaped from the side".into(),
+                ));
+            }
+            return profile
+                .faces(&flatten(&self.loops, &self.bulges))
+                .map(|_| ());
+        }
         if self.slopes.is_empty() {
             return Ok(());
         }
@@ -168,7 +181,7 @@ impl SlabShape {
             self.faces.iter().find(|f| f.covers(p))
         };
         match (beside(1.0), beside(-1.0)) {
-            (Some(a), Some(b)) => a.edge == b.edge && a.pitch == b.pitch,
+            (Some(a), Some(b)) => a.edge == b.edge && a.pitch == b.pitch && a.base == b.base,
             _ => false,
         }
     }

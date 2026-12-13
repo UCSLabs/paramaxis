@@ -1,10 +1,12 @@
 //! Draws angles, radii, spot heights, detail lines and hatched regions.
 
 use paramaxis_core::{
-    BuildingModel, Document, Draft, Drawn, ElementId, Error, Line2, Point2, Reference, Result, Side,
+    BuildingModel, Category, Document, Draft, Drawn, ElementId, Error, Line2, Point2, Reference,
+    Result, Side, profile_lines,
 };
 
 use crate::annotate::straight_under;
+use crate::elevation::Plane;
 use crate::plan::{PlanWall, pick_wall};
 use crate::snap::{Snap, SnapOverride};
 use crate::stair_tool::find_snap;
@@ -22,6 +24,8 @@ pub enum DraftKind {
     Keynote,
     Cloud,
     North,
+    /// A roof shaped from the side.
+    Roof,
 }
 
 impl DraftKind {
@@ -36,6 +40,7 @@ impl DraftKind {
             Self::Keynote => "Keynote",
             Self::Cloud => "Revision cloud",
             Self::North => "North arrow",
+            Self::Roof => "Extruded roof",
         }
     }
 
@@ -43,9 +48,60 @@ impl DraftKind {
     pub fn is_flat(self) -> bool {
         matches!(
             self,
-            Self::Line | Self::Region | Self::Measure | Self::Keynote | Self::Cloud
+            Self::Line | Self::Region | Self::Measure | Self::Keynote | Self::Cloud | Self::Roof
         )
     }
+}
+
+/// Makes a roof from its shape on an upright view. It covers all the walls that
+/// are behind that shape.
+fn extruded_roof(
+    doc: &mut Document,
+    side: Side,
+    points: &[Point2],
+    curved: bool,
+) -> Result<ElementId> {
+    let plane = match side {
+        Side::Facing(facing) => Plane::facing(facing),
+        Side::Section(id) => Plane::section(doc.section_cut(id)?.0),
+    };
+    let range = |of: fn(&Point2) -> f64| {
+        let all = points.iter().map(of);
+        all.fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)))
+    };
+    let ((left, right), (low, _)) = (range(|p| p.x), range(|p| p.y));
+    let model = BuildingModel::new(doc);
+    let under = model.walls().values().filter_map(|w| {
+        let outline = w.outline();
+        let across = || outline.iter().map(|p| plane.across(*p));
+        let seen = across().any(|x| x >= left) && across().any(|x| x <= right);
+        // Not those of a storey further down.
+        let high = w.highest() > low - 1500.0;
+        (seen && high).then_some(outline)
+    });
+    let depths = under.flatten().map(|p| plane.beyond(p));
+    let depths = depths.fold(None, |range: Option<(f64, f64)>, d| {
+        let (a, b) = range.unwrap_or((d, d));
+        Some((a.min(d), b.max(d)))
+    });
+    let (near, far) = depths.unwrap_or((0.0, 5000.0));
+    let levels = doc.levels().into_iter();
+    let levels = levels.filter_map(|id| Some((id, doc.elevation(id).ok()?)));
+    let mut levels: Vec<_> = levels.collect();
+    levels.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let below = levels.iter().rev().find(|(_, z)| *z <= low + 1.0);
+    let &(level, height) = below
+        .or(levels.first())
+        .ok_or_else(|| Error::InvalidValue("a roof needs a level".into()))?;
+    let points: Vec<_> = points
+        .iter()
+        .map(|p| Point2::new(p.x, p.y - height))
+        .collect();
+    let across = Line2::new(plane.point(0.0, near), plane.point(1000.0, near));
+    let kind = doc.types_in(Category::Roofs)[0];
+    doc.transact("Extruded Roof", |t| {
+        t.create_extruded_roof(kind, level, across, &points, far - near, curved)
+    })
 }
 
 fn started_elsewhere() -> Error {
@@ -57,6 +113,8 @@ pub struct DraftTool {
     pub kind: DraftKind,
     /// Of detail lines.
     pub dashed: bool,
+    /// Whether roofs curve through every second point.
+    pub curved: bool,
     references: Vec<(Reference, Line2)>,
     wall: Option<ElementId>,
     points: Vec<Point2>,
@@ -75,6 +133,7 @@ impl DraftTool {
         Self {
             kind,
             dashed: false,
+            curved: false,
             references: vec![],
             wall: None,
             points: vec![],
@@ -102,6 +161,13 @@ impl DraftTool {
             (DraftKind::Keynote, ..) => "Type its key, then press Enter.",
             (DraftKind::North, _, 0) => "Click where the arrow goes.",
             (DraftKind::North, ..) => "Click towards the north.",
+            (DraftKind::Roof, _, 0) => {
+                "On an elevation or section, click where the underside of the roof starts."
+            }
+            (DraftKind::Roof, ..) if self.curved => {
+                "Click on the curve, then at its end. Press Enter to finish."
+            }
+            (DraftKind::Roof, ..) => "Click the next point, or press Enter to finish.",
             (_, _, 0) => "Click the first point.",
             (DraftKind::Line, ..) => "Click the next point, or press Enter to finish.",
             (DraftKind::Region | DraftKind::Cloud, ..) => {
@@ -196,7 +262,17 @@ impl DraftTool {
                     dashed: self.dashed && self.kind == DraftKind::Line,
                 }
             }
-            DraftKind::Line | DraftKind::Region | DraftKind::Cloud => return None,
+            DraftKind::Roof if points.len() > 1 => {
+                let lines = profile_lines(&points, self.curved);
+                let rest = lines.iter().flat_map(|l| l.points().into_iter().skip(1));
+                Draft::Line {
+                    points: std::iter::once(points[0]).chain(rest).collect(),
+                    dashed: false,
+                }
+            }
+            DraftKind::Line | DraftKind::Region | DraftKind::Cloud | DraftKind::Roof => {
+                return None;
+            }
         })
     }
 
@@ -243,6 +319,9 @@ impl DraftTool {
         self.pointer(doc, (view, level), walls, pointer);
         self.override_next = None;
         match self.kind {
+            DraftKind::Roof => Err(Error::InvalidValue(
+                "draw the shape of the roof on an elevation or section".into(),
+            )),
             DraftKind::Angle if self.references.len() < 2 => {
                 let fits = |line: &Line2| Some(*line) == self.under;
                 let found = straight_under(doc, walls, pointer, fits);
@@ -349,6 +428,11 @@ impl DraftTool {
         view: ElementId,
         at: Point2,
     ) -> Result<Option<ElementId>> {
+        if let (DraftKind::Roof, Some(side)) = (self.kind, self.side) {
+            let (points, curved) = (std::mem::take(&mut self.points), self.curved);
+            self.escape();
+            return extruded_roof(doc, side, &points, curved).map(Some);
+        }
         let Some(draft) = self.draft(at) else {
             return Ok(None);
         };
@@ -373,6 +457,7 @@ impl DraftTool {
     pub fn finish(&mut self, doc: &mut Document, view: ElementId) -> Result<Option<ElementId>> {
         let least = match self.kind {
             DraftKind::Line => 2,
+            DraftKind::Roof if self.side.is_some() => 2,
             DraftKind::Region | DraftKind::Cloud => 3,
             DraftKind::Keynote if !self.typed.trim().is_empty() => 2,
             _ => return Ok(None),
@@ -417,6 +502,7 @@ impl DraftTool {
         let busy = !self.references.is_empty() || self.wall.is_some() || !self.points.is_empty();
         *self = Self {
             dashed: self.dashed,
+            curved: self.curved,
             ..Self::new(self.kind)
         };
         busy

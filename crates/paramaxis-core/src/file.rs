@@ -31,8 +31,9 @@ use crate::{
 /// pins, 26 calculated columns and highlights, 27 drafting, 28 borrowed
 /// elements, 29 spiral stairs,
 /// 30 drafting on elevations, 31 keynotes and revisions, 32 what
-/// upright views hide, 33 slanted walls and tapering masses, and 34 winders on stairs. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 34;
+/// upright views hide, 33 slanted walls and tapering masses, 34 winders on stairs, and 35 extruded
+/// roofs. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 35;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -434,6 +435,7 @@ impl Document {
                             let boundary = Boundary {
                                 loops: shaft.loops.clone(),
                                 bulges: shaft.bulges.clone(),
+                                profile: None,
                                 slopes: vec![],
                             };
                             boundary.check_edges()?;
@@ -449,6 +451,7 @@ impl Document {
                                 loops: slab.loops.clone(),
                                 bulges: slab.bulges.clone(),
                                 slopes: slab.slopes.clone(),
+                                profile: slab.profile.clone(),
                             };
                             boundary.check(self.category(i.type_id)?)?;
                             self.level(slab.level)?;

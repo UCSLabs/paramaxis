@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use paramaxis_core::{
-    Boundary, BuiltIn, Category, Document, ElementId, Error, Line2, Point2, Result, TopConstraint,
-    Value,
+    Boundary, BuiltIn, Category, Document, ElementId, Error, Line2, Point2, Result, RoofProfile,
+    TopConstraint, Value,
 };
 
 use crate::geometry::{keep, nearest_on, point, vec};
@@ -99,6 +99,8 @@ pub struct Sketch {
     override_next: Option<SnapOverride>,
     typed: String,
     preview: Vec<Line2>,
+    /// Of a roof shaped from the side, which is kept as it is.
+    profile: Option<RoofProfile>,
 }
 
 impl Sketch {
@@ -121,6 +123,7 @@ impl Sketch {
             override_next: None,
             typed: String::new(),
             preview: vec![],
+            profile: None,
         }
     }
 
@@ -131,6 +134,7 @@ impl Sketch {
             loops,
             slopes,
             bulges,
+            profile,
         } = doc.slab_boundary(id)?;
         let mut settings = SketchSettings::new(category, doc.type_of(id)?);
         if category == Category::Shafts {
@@ -162,6 +166,7 @@ impl Sketch {
             mode: SketchMode::Select,
             level: Some(doc.slab_level(id)?),
             editing: Some(id),
+            profile,
             lines: lines.collect(),
             ..Self::new(category, settings)
         })
@@ -601,6 +606,7 @@ impl Sketch {
         };
         let bulges = loops.iter().map(|l| l.iter().map(bend).collect());
         let boundary = Boundary {
+            profile: self.profile.clone(),
             bulges: match self.lines.iter().any(|l| l.line.is_arc()) {
                 true => bulges.collect(),
                 false => vec![],

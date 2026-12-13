@@ -917,6 +917,7 @@ impl<'a> Transaction<'a> {
                 loops: boundary.loops,
                 slopes: boundary.slopes,
                 bulges: boundary.bulges,
+                profile: boundary.profile,
             }),
             Values::new(),
         ))
@@ -934,6 +935,7 @@ impl<'a> Transaction<'a> {
             s.loops = boundary.loops;
             s.slopes = boundary.slopes;
             s.bulges = boundary.bulges;
+            s.profile = boundary.profile;
         })
     }
 

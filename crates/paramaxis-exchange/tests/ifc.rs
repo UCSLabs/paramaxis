@@ -117,6 +117,7 @@ fn build(t: &mut Transaction<'_>) -> Result<()> {
     let ceiling = vec![rectangle(200.0, 200.0, 7800.0, 5800.0)];
     slab(t, Category::Ceilings, ground, 2500.0, ceiling.into())?;
     let hips = Boundary {
+        profile: None,
         loops: vec![rectangle(-500.0, -500.0, 8500.0, 6500.0)],
         slopes: vec![vec![Some(0.5), None, Some(0.5), Some(0.7)]],
         bulges: vec![],

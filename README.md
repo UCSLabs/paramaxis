@@ -52,6 +52,7 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Spiral stairs | With the Stair tool, tick Spiral in Properties. Click the centre, then the foot on the middle of its width. |
 | What views show | `VG`, or Visibility, sets up a plan. What views show, under MANAGE, hides categories in elevations, sections and 3D. |
 | Winders | Tick Winders at turns while drawing a stair, or in its Properties afterwards. Start the next run just round the corner from the last. |
+| Extruded roof | Open an elevation or section, then click the underside of the roof from one side to the other and press Enter. Tick Curved to draw arcs, clicking on each curve and then at its end. |
 | Layers | Select a wall, floor, roof or ceiling, then Edit type and Layers. Each layer has a function, a material and a thickness, and the core boundaries move up and down between them. Plans at 1:50 or larger show the layers of walls. |
 | Slanted walls | Select a wall and type its Slant in Properties, in degrees towards its exterior. A mass has a Size at Top, for a building that tapers. |
 | Links | Links, under SHARE, shows other projects, or IFC models, in this one. Copy levels and grids keeps copies of theirs, and Links lists any that have changed there since, to accept or stop watching. Clashes can compare against linked projects. |

@@ -97,6 +97,7 @@ fn mirrored_links_keep_their_slopes() {
     let outline = [(0.0, 0.0), (6000.0, 0.0), (6000.0, 4000.0), (0.0, 4000.0)];
     let outline = outline.map(|(x, y)| Point2::new(x, y)).to_vec();
     let boundary = Boundary {
+        profile: None,
         loops: vec![outline],
         // A single slope, up from the west.
         slopes: vec![vec![None, None, None, Some(0.5)]],

@@ -70,12 +70,16 @@ fn everything() -> (Project, ElementId) {
                 l1,
                 2800.0,
                 Boundary {
+                    profile: None,
                     loops,
                     slopes,
                     bulges: vec![],
                 },
             )?;
             t.attach_top(wall, Some(roof))?;
+            let side = line(0.0, -170_000.0, 1000.0, -170_000.0);
+            let vault = [corner(0.0, 0.1), corner(1500.0, 700.0), corner(3000.0, 0.0)];
+            t.create_extruded_roof(roofs, l1, side, &vault, 1000.0 / 3.0, true)?;
             t.create_room(l1, corner(1.0, 2.0))?;
             let stair = t.types_in(Category::Stairs)[0];
             let up = TopConstraint::Unconnected { height: 1000.0 };
@@ -318,6 +322,7 @@ fn everything() -> (Project, ElementId) {
             t.create_wall(&WallPlacement::new(t.default_wall_type(), l1, arc, up))?;
             let floor = t.types_in(Category::Floors)[0];
             let half = Boundary {
+                profile: None,
                 loops: vec![vec![
                     corner(0.0, 0.0),
                     corner(900.0, 0.0),
@@ -721,12 +726,19 @@ fn files_saved_by_format_33_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_34_still_open() {
+    let doc = Document::from_file(include_str!("data/format-34.paramaxis")).unwrap();
+    assert_eq!(doc.hidden_on(None).len(), 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_34_still_open() {
-    assert_eq!(FORMAT_VERSION, 34);
-    let text = include_str!("data/format-34.paramaxis");
+fn files_saved_by_format_35_still_open() {
+    assert_eq!(FORMAT_VERSION, 35);
+    let text = include_str!("data/format-35.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

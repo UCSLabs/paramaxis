@@ -12,6 +12,7 @@ const D45: Option<f64> = Some(std::f64::consts::FRAC_PI_4);
 fn gabled(p: &mut Project) -> ElementId {
     let corners = [(0.0, 0.0), (10e3, 0.0), (10e3, 6e3), (0.0, 6e3)];
     let boundary = Boundary {
+        profile: None,
         bulges: vec![],
         loops: vec![corners.map(|(x, y)| Point2::new(x, y)).to_vec()],
         slopes: vec![vec![D45, None, D45, None]],
@@ -172,6 +173,7 @@ fn slopes_must_make_sense() {
     let roof = gabled(&mut p);
     let good = p.doc.slab_boundary(roof).unwrap();
     let with = |slopes: Vec<Vec<Option<f64>>>| Boundary {
+        profile: None,
         bulges: vec![],
         loops: good.loops.clone(),
         slopes,
