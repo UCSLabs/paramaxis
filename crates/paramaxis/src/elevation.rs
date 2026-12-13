@@ -185,6 +185,14 @@ impl Elevation {
         elevation.refresh(doc, model).then_some(elevation)
     }
 
+    /// Whether it has a thing in it by name, has it drawn on it or cuts it.
+    pub fn names(&self, id: ElementId) -> bool {
+        let mut datums = self.levels.iter().chain(&self.grids).chain(&self.planes);
+        datums.any(|d| d.id == id)
+            || self.marks.iter().any(|(mark, _)| *mark == id)
+            || self.faces.iter().any(|f| f.id == id)
+    }
+
     fn sight(&self) -> Sight {
         Sight::along(self.detail, self.plane.forward())
     }

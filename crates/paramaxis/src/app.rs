@@ -281,6 +281,8 @@ pub enum Command {
     Viewer,
     /// Tags every door and window on the plan in front.
     TagAll,
+    /// Opens the sheet that the view in hand is on.
+    OpenSheet,
     /// Opens the palette that finds words in notes.
     FindText,
     Note,
@@ -403,6 +405,7 @@ impl Command {
             Self::Tag => "Tag".into(),
             Self::TagAll => "Tag all".into(),
             Self::FindText => "Find/Replace".into(),
+            Self::OpenSheet => "Open sheet".into(),
             Self::Note => "Text".into(),
             Self::ModelLine => "Model line".into(),
             Self::Draft(kind) => kind.name().into(),
@@ -538,7 +541,7 @@ pub struct App {
     structure_settings: HashMap<StructureKind, StructureSettings>,
     run_settings: Vec<(RunKind, RunSettings)>,
     /// The sheet last worked on, unless a plan has been since.
-    active_sheet: Option<ElementId>,
+    pub active_sheet: Option<ElementId>,
     sheet_texts: sheet::Texts,
     pub dock: Dock,
     /// The active tool, if not simply selecting.
@@ -894,6 +897,7 @@ impl App {
                         | review::Message::LineWeights(crate::line_weights::Message::Help)
                         | review::Message::ModelText(crate::model_text::Message::Help)
                         | review::Message::Note(crate::notes::Message::Help)
+                        | review::Message::Referring(crate::referring::Message::Help)
                         | review::Message::BoxSize(crate::box_size::Message::Help)
                         | review::Message::Templates(crate::templates::Message::Help)
                 )
@@ -2648,6 +2652,11 @@ impl App {
             }
             Command::TagAll => self.tag_all(),
             Command::FindText => self.open_find(),
+            Command::OpenSheet => {
+                if let Some(view) = self.active_view() {
+                    self.open_sheet_of(view);
+                }
+            }
             Command::Note => {
                 self.run(Command::Select);
                 self.select(None);
@@ -3152,6 +3161,13 @@ impl App {
         }
         let find = self.node_in_hand(menu.panel).is_some();
         items.push(action("Find in Project Browser", Command::Find, find));
+        items.push(action(
+            "Find referring views…",
+            Command::Review(review::Page::Referring),
+            self.view.selected.len() == 1,
+        ));
+        let placed = !crate::referring::sheets_with(&self.doc, menu.panel).is_empty();
+        items.push(action("Open sheet", Command::OpenSheet, placed));
         items.push(Item::Rule);
         items.push(action("Zoom to region", Command::Zoom(Zoom::Region), true));
         items.push(action("Zoom out", Command::Zoom(Zoom::Out), true));
@@ -9474,6 +9490,7 @@ mod tests {
             P::Sun,
             P::ModelText,
             P::Note,
+            P::Referring,
             P::BoxSize,
             P::Templates,
             P::Materials,
@@ -11494,6 +11511,78 @@ mod tests {
         let edited = ui.0.doc.note(id).unwrap();
         assert_eq!((edited.width, edited.align), (None, TextAlign::Left));
         assert_eq!((&edited.text, &edited.leader), (&note.text, &note.leader));
+    }
+
+    #[test]
+    fn views_that_have_something_in_them_are_listed() {
+        use crate::referring::Message as M;
+        use paramaxis_core::{Line2, Placed, Sheet, Viewport};
+        let mut ui = Ui::with(sample::floors(2).unwrap());
+        let walls = |ui: &Ui| ui.0.model.walls().clone();
+        let levels = ui.0.doc.levels();
+        let (id, line) = {
+            let all = walls(&ui);
+            let on = |id: &ElementId| ui.0.doc.level_of(*id) == Some(levels[0]);
+            let (id, wall) = all.iter().find(|(id, _)| on(id)).unwrap();
+            (*id, wall.geometry.location_line)
+        };
+        let (x, y) = line.direction_at(0.0);
+        let mid = line.at(line.length() / 2.0);
+        let at = |along: f64, left: f64| {
+            paramaxis_core::Point2::new(mid.x + x * along - y * left, mid.y + y * along + x * left)
+        };
+        let mut made = vec![];
+        ui.0.change("Sections", |t| {
+            // Through it, turned away from it, and stopping short of it.
+            made.push(t.create_section(Line2::new(at(0.0, -900.0), at(0.0, 900.0)), 3000.0)?);
+            made.push(t.create_section(Line2::new(at(-900.0, 900.0), at(900.0, 900.0)), 3000.0)?);
+            made.push(t.create_section(Line2::new(at(-900.0, -900.0), at(900.0, -900.0)), 500.0)?);
+            made.push(t.create_section(Line2::new(at(-900.0, -900.0), at(900.0, -900.0)), 1500.0)?);
+            Ok(())
+        });
+        let found =
+            |ui: &Ui| -> Vec<Panel> { ui.0.views_with(id).into_iter().map(|p| p.panel).collect() };
+        let all = found(&ui);
+        let cut = |i: usize| Panel::Elevation(Source::Section(made[i]));
+        let has = made.iter().enumerate().map(|(i, _)| all.contains(&cut(i)));
+        assert_eq!(has.collect::<Vec<_>>(), [true, false, false, true]);
+        let plan = |level| ui.0.doc.view_of(ViewKind::FloorPlan { level }).unwrap();
+        let (ground, first) = (plan(levels[0]), plan(levels[1]));
+        assert!(all.contains(&Panel::Plan(ground)) && all.contains(&Panel::View));
+        assert!(!all.contains(&Panel::Plan(first)));
+        assert!(all.iter().any(|p| matches!(p, Panel::Schedule(_))));
+
+        // What is hidden or cropped away in a view is not in it.
+        ui.0.change("Hide", |t| t.set_hidden(ground, &[id].into(), true));
+        assert!(!found(&ui).contains(&Panel::Plan(ground)));
+        ui.0.change("Show", |t| t.set_hidden(ground, &[id].into(), false));
+        assert!(found(&ui).contains(&Panel::Plan(ground)));
+
+        let mut sheet = None;
+        ui.0.change("Sheet", |t| {
+            let section = Viewport {
+                view: Placed::Section(made[0]),
+                at: paramaxis_core::Point2::new(100.0, 100.0),
+                scale: 50,
+            };
+            sheet = Some(t.create_sheet(Sheet {
+                number: "A7".into(),
+                name: "Sections".into(),
+                viewports: vec![section],
+                ..Sheet::default()
+            })?);
+            Ok(())
+        });
+        ui.0.select(Some(id));
+        ui.0.run(Command::Review(review::Page::Referring));
+        ui.centre_of("on A7");
+        ui.act(|s| drop(s.find("Done").unwrap()));
+        let _ =
+            ui.0.update(Message::Review(review::Message::Referring(M::Open(cut(0)))));
+        assert!(ui.0.review.page.is_none() && ui.0.dock.is_visible(cut(0)));
+        assert_eq!(ui.0.view.selected.first(), Some(&id));
+        ui.0.run(Command::OpenSheet);
+        assert!(ui.0.dock.is_visible(Panel::Sheet(sheet.unwrap())));
     }
 
     #[test]

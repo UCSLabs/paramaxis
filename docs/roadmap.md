@@ -123,6 +123,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 112. Pick Lines, and rounded corners in sketches (10.5)
 113. Text notes of several lines, with leaders, sizes and wrapping (9.7)
 114. Find and replace in text notes (9.7, 15.31)
+115. Every view that something is in, and the sheets those are on (4)
 
 Cloud features are excluded, as in the spec (21).
 

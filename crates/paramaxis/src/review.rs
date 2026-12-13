@@ -48,6 +48,8 @@ pub enum Page {
     Sun,
     ModelText,
     Note,
+    /// Which views something is in.
+    Referring,
     /// How large the section box is.
     BoxSize,
     Templates,
@@ -95,6 +97,7 @@ pub struct Review {
     pub sun: crate::sun::Draft,
     pub text: crate::model_text::Draft,
     pub note: crate::notes::Draft,
+    pub referring: crate::referring::Draft,
     pub box_size: crate::box_size::Draft,
     pub templates: crate::templates::Draft,
     pub materials: crate::materials::Draft,
@@ -119,6 +122,7 @@ pub enum Message {
     LineWeights(crate::line_weights::Message),
     ModelText(crate::model_text::Message),
     Note(crate::notes::Message),
+    Referring(crate::referring::Message),
     BoxSize(crate::box_size::Message),
     Templates(crate::templates::Message),
     Compare(usize, Category, bool),
@@ -1093,6 +1097,7 @@ impl Review {
             sun: crate::sun::Draft::default(),
             text: Default::default(),
             note: Default::default(),
+            referring: Default::default(),
             box_size: Default::default(),
             templates: Default::default(),
             materials: Default::default(),
@@ -1135,6 +1140,7 @@ impl Review {
             }
             Page::ModelText => crate::model_text::view(doc, &self.text).map(Message::ModelText),
             Page::Note => crate::notes::view(doc, &self.note).map(Message::Note),
+            Page::Referring => crate::referring::view(doc, &self.referring).map(Message::Referring),
             Page::BoxSize => crate::box_size::view(&self.box_size).map(Message::BoxSize),
             Page::Templates => crate::templates::view(doc, &self.templates).map(Message::Templates),
         };
@@ -1151,6 +1157,7 @@ impl Review {
             Page::LineWeights => (720.0, 640.0),
             Page::ModelText => (600.0, 400.0),
             Page::Note => (600.0, 370.0),
+            Page::Referring => (600.0, 460.0),
             Page::BoxSize => (460.0, 300.0),
             Page::Templates => (700.0, 520.0),
             Page::Worksets if doc.sharing().is_none() => (560.0, 270.0),

@@ -198,6 +198,7 @@ impl App {
                 Page::LinePatterns | Page::LineWeights => "Line weights and patterns",
                 Page::ModelText => "Model text",
                 Page::Note => "Tags, text",
+                Page::Referring => "Find what is where",
                 Page::BoxSize => "Section box",
                 Page::Templates => "View templates",
             };

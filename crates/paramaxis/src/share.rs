@@ -233,6 +233,7 @@ impl App {
             Message::LineWeights(message) => self.update_line_weights(message),
             Message::ModelText(message) => self.update_model_text(message),
             Message::Note(message) => self.update_note(message),
+            Message::Referring(message) => self.update_referring(message),
             Message::BoxSize(message) => self.update_box_size(message),
             Message::Templates(message) => self.update_templates(message),
             Message::Choose(view) => self.review.shown = view,
@@ -483,6 +484,7 @@ impl App {
             Page::Detail => self.review.detail = crate::detail_levels::Draft::new(&self.doc),
             Page::ModelText => self.edit_model_text(),
             Page::Note => self.edit_note(),
+            Page::Referring => self.find_referring(),
             Page::BoxSize => {
                 let around = self.usual_section_box();
                 self.review.box_size = crate::box_size::Draft::new(around);
