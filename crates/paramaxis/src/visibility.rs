@@ -247,7 +247,9 @@ impl Visibility {
                     "Visibility in {}",
                     doc.name(self.target).unwrap_or_default()
                 ),
-                doc.view_settings(self.target).cloned().unwrap_or_default(),
+                doc.view_settings(self.target)
+                    .map(|s| s.into_owned())
+                    .unwrap_or_default(),
             ),
         };
         let categories = CATEGORIES.map(|category| {

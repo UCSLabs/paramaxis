@@ -103,6 +103,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 92. Several 3D views open at once, and tiling, tabbing and closing views (9.11)
 93. Section boxes turned by dragging, and a mark on the view being worked in (4.5, 9.14)
 94. View templates for elevations, sections and 3D views, and a place to look after them all (2.5, 15.12)
+95. Settings that a view template leaves to each view (15.12)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -124,7 +125,7 @@ Cloud features are excluded, as in the spec (21).
   fewer for very large views, and edges as lines over them. CAD files get only the lines, as does a computer
   with no graphics processor. On sheets a 3D view shows the whole model without
   perspective, whatever part of it was in sight when it was saved. A template
-  sets everything that it can, as single settings cannot be left to each view. The browser cannot be sorted by
+  says what categories and filters there are together, not one without the other, and has no cut height of its own to type. The browser cannot be sorted by
   parameters of the user's own, as views and sheets have none. Most dialogs
   make their changes at once, without Cancel. Help is a paragraph on each subject, with no pictures,
   and has none for single buttons. Our names for commands are mostly the spec's own.

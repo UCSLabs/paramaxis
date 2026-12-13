@@ -354,7 +354,7 @@ impl Document {
                     Fact::Name => name(id),
                     Fact::Level => name(kind.level()),
                     Fact::Scale => Some(format!("1 : {}", settings.scale)),
-                    Fact::Detail => Some(self.detail_level(settings).name().into()),
+                    Fact::Detail => Some(self.detail_level(&settings).name().into()),
                     Fact::Phase => name(self.phase_of(id)?),
                     Fact::Template => name(self.template_of(id)?),
                     Fact::Kind => Some(

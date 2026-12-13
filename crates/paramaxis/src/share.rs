@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 use iced::Task;
 use paramaxis_core::browse::Shelf;
 use paramaxis_core::{
-    BuiltIn, Document, ElementId, Load, Merge, Point2, Value, boundary_from_bearings,
+    BuiltIn, Document, ElementId, Load, Merge, Point2, Setting, Value, boundary_from_bearings,
     outline_round, read_bearings, read_survey,
 };
 use paramaxis_exchange::{find_clouds, read_links, timestamp, write_gbxml};
@@ -239,7 +239,9 @@ impl App {
                     true => hidden.remove(&category),
                     false => hidden.insert(category),
                 };
-                match self.doc.upright(view).template {
+                let template = self.doc.upright(view).template;
+                let says = |t: &ElementId| self.doc.governs(Some(*t), Setting::Visibility);
+                match template.filter(says) {
                     Some(template) => self.edit_template(template, |s| s.hidden = hidden),
                     None => self.change("Visibility", |t| t.set_hidden_on(view, hidden)),
                 }
@@ -248,7 +250,10 @@ impl App {
                 let hidden = self.doc.hidden_on(self.review.shown);
                 // Those that follow a template go on doing so.
                 let mut views = review::uprights(&self.doc);
-                views.retain(|v| self.doc.upright(v.0).template.is_none());
+                views.retain(|v| {
+                    let template = self.doc.upright(v.0).template;
+                    !self.doc.governs(template, Setting::Visibility)
+                });
                 self.change("Visibility", |t| {
                     let mut views = views.iter();
                     views.try_for_each(|v| t.set_hidden_on(v.0, hidden.clone()))

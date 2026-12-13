@@ -129,8 +129,8 @@ pub use transaction::{OpeningPlacement, Transaction};
 pub use transform::Transform;
 pub use upright::{Orientation, SectionBox, Upright};
 pub use view::{
-    DetailLevel, DetailScales, FilterUse, Graphics, Levels, Look, Sides, Sight, ViewFilter,
-    ViewSettings, ViewTemplate, VisualStyle,
+    DetailLevel, DetailScales, FilterUse, Graphics, Levels, Look, Setting, Sides, Sight,
+    ViewFilter, ViewSettings, ViewTemplate, VisualStyle,
 };
 pub use walk::{EYE_HEIGHT, Stop, Walk};
 pub use wall::{

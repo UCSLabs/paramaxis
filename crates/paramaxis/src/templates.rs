@@ -6,7 +6,8 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill, FillPortion};
 use paramaxis_core::{
-    Category, DetailLevel, Document, ElementId, PhaseFilter, ViewSettings, VisualStyle,
+    Category, DetailLevel, Document, ElementId, PhaseFilter, Setting, Upright, ViewSettings,
+    VisualStyle,
 };
 
 use crate::app::App;
@@ -46,6 +47,8 @@ pub enum Message {
     Phases(PhaseFilter),
     Shadows(bool),
     Show(Category, bool),
+    /// Whether it says something, or leaves that to each view.
+    Include(Setting, bool),
     /// Opens the categories and filters of one for plans.
     Categories,
     Close,
@@ -162,6 +165,16 @@ impl App {
                     false => s.hidden.insert(category),
                 };
             }),
+            (M::Include(setting, on), _, Some(id)) => {
+                if let Ok(template) = self.doc.template(id) {
+                    let mut free = template.free.clone();
+                    match on {
+                        true => free.remove(&setting),
+                        false => free.insert(setting),
+                    };
+                    self.change("View Template", |t| t.set_template_free(id, free));
+                }
+            }
             (M::Categories, _, Some(id)) => {
                 self.review.page = None;
                 self.visibility = Some(Visibility::new(id));
@@ -172,19 +185,23 @@ impl App {
 
     /// Sets a view up like a template, without it following that.
     fn copy_template(&mut self, view: Panel, id: ElementId) {
-        let Ok(settings) = self.doc.template(id).map(|t| t.settings.clone()) else {
+        let Ok(template) = self.doc.template(id).cloned() else {
             return;
         };
         if let Panel::Plan(plan) = view {
             self.change("Apply Template", |t| {
+                // What either template leaves to it stays as it is.
+                let now = t.view_settings(plan)?.into_owned();
+                let settings = template.over(&now);
                 t.set_view_template(plan, None)?;
                 t.set_view_settings(plan, settings)
             });
         } else if let Some(side) = self.side_of(view) {
             self.change("Apply Template", |t| {
-                t.set_upright_template(side, None)?;
-                let upright = t.upright(side).styled(&settings);
-                t.set_upright(upright)
+                t.set_upright(Upright {
+                    template: None,
+                    ..t.upright(side).following(&template)
+                })
             });
         }
         if self.notice.is_none() {
@@ -305,10 +322,14 @@ fn said<'a>(
     fits: bool,
 ) -> Element<'a, Message> {
     let settings = &template.settings;
-    let field = |label: &'a str, input: Element<'a, Message>| {
-        row![text(label).size(TEXT_SIZE).width(90), input]
-            .spacing(6)
-            .align_y(Center)
+    let field = |label: &'a str, setting, input: Element<'a, Message>| {
+        let include = checkbox(template.governs(setting))
+            .label(label)
+            .size(14)
+            .text_size(TEXT_SIZE)
+            .width(106)
+            .on_toggle(move |on| Message::Include(setting, on));
+        row![include, input].spacing(6).align_y(Center)
     };
     let name = draft.name.as_deref().unwrap_or(&template.name);
     let name = text_input("", name)
@@ -325,7 +346,7 @@ fn said<'a>(
     let scales = (!template.upright).then(|| {
         let current = Scale(settings.scale);
         let scales = pick_list(SCALES.map(Scale), Some(current), |s| Message::Scale(s.0));
-        field("Scale", picker(scales))
+        field("Scale", Setting::Scale, picker(scales))
     });
     // Views with no scale show everything unless told otherwise.
     let mut levels: Vec<_> = DetailLevel::ALL
@@ -347,15 +368,30 @@ fn said<'a>(
         let all = PhaseFilter::ALL.map(|f| Named(f, f.name().to_string()));
         let current = Named(settings.phase_filter, settings.phase_filter.name().into());
         let phases = pick_list(all, Some(current), |f| Message::Phases(f.0));
-        field("Phase filter", picker(phases))
+        field("Phase filter", Setting::PhaseFilter, picker(phases))
+    });
+    let cut = (!template.upright).then(|| {
+        let height = settings.cut_height;
+        let height = height.map(|h| crate::properties::number(h, " mm"));
+        let height = height.unwrap_or("As usual".into());
+        field(
+            "Cut height",
+            Setting::CutHeight,
+            text(height).size(TEXT_SIZE).into(),
+        )
     });
     let shadows = checkbox(settings.shadows)
-        .label("Shadows")
+        .label("On")
         .size(14)
         .text_size(TEXT_SIZE)
         .on_toggle(Message::Shadows);
     let shown: Element<'a, Message> = match template.upright {
-        false => action("Categories and filters…", Some(Message::Categories)),
+        false => field(
+            "Categories",
+            Setting::Visibility,
+            action("Categories and filters…", Some(Message::Categories)),
+        )
+        .into(),
         true => {
             let all = crate::review::upright_categories(doc, &settings.hidden);
             let all = all.into_iter().map(|c| {
@@ -366,7 +402,8 @@ fn said<'a>(
                     .on_toggle(move |on| Message::Show(c, on))
                     .into()
             });
-            let heading = text("Shown").size(TEXT_SIZE).style(text::secondary);
+            let what = text("Those ticked are shown:").size(TEXT_SIZE);
+            let heading = field("Categories", Setting::Visibility, what.into());
             column![heading, column(all).spacing(6)].spacing(6).into()
         }
     };
@@ -379,12 +416,16 @@ fn said<'a>(
             action("Delete", Some(Message::Delete)),
         ]
         .spacing(4),
+        text("Settings not ticked are left to each view.")
+            .size(TEXT_SIZE)
+            .style(text::secondary),
     ]
     .push(scales)
-    .push(field("Detail", picker(levels)))
-    .push(field("Visual style", picker(styles)))
+    .push(field("Detail", Setting::Detail, picker(levels)))
+    .push(field("Visual style", Setting::Style, picker(styles)))
     .push(phases)
-    .push(shadows)
+    .push(cut)
+    .push(field("Shadows", Setting::Shadows, shadows.into()))
     .push(shown)
     .spacing(8)
     .padding([0, 14]);

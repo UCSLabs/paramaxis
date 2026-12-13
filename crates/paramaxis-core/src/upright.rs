@@ -181,6 +181,12 @@ impl Upright {
         }
     }
 
+    /// The same view with what a template says, and the rest as it is.
+    pub fn following(self, template: &ViewTemplate) -> Self {
+        let shown = template.over(&self.settings());
+        self.styled(&shown)
+    }
+
     /// What a template can say, as this view has it.
     fn settings(&self) -> ViewSettings {
         ViewSettings {
@@ -256,7 +262,7 @@ impl Document {
     pub fn upright(&self, view: Option<Side>) -> Upright {
         let own = self.own_upright(view);
         match own.template.and_then(|t| self.template(t).ok()) {
-            Some(template) => own.styled(&template.settings),
+            Some(template) => own.following(template),
             None => own,
         }
     }
@@ -390,15 +396,12 @@ impl Transaction<'_> {
         self.check_upright(&upright)?;
         if let Some(id) = upright.template {
             let template = self.template(id)?;
-            if upright.settings() != upright.clone().styled(&template.settings).settings() {
-                return Err(Error::Locked(format!(
-                    "this view, which follows the template {:?},",
-                    template.name
-                )));
+            let new = upright.settings();
+            if upright.clone().following(template).settings() != new {
+                return Err(crate::view::locked(template));
             }
-            let own = self.own_upright(upright.on);
-            upright.hidden = own.hidden;
-            (upright.style, upright.detail, upright.shadows) = (own.style, own.detail, own.shadows);
+            let own = self.own_upright(upright.on).settings();
+            upright = upright.styled(&template.keep(&own, &new));
         }
         self.write_upright(upright);
         Ok(())
@@ -428,6 +431,7 @@ impl Transaction<'_> {
             name: name.into(),
             settings,
             upright: true,
+            free: BTreeSet::new(),
         })))
     }
 

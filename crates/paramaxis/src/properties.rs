@@ -10,7 +10,7 @@ use iced::widget::{
 use iced::{Element, Fill, FillPortion};
 use paramaxis_core::{
     BuiltIn, Category, Column, DataType, Document, ElementId, Parameter, ParameterGroup,
-    ParameterId, ParameterScope, PhaseFilter, Value, ViewKind,
+    ParameterId, ParameterScope, PhaseFilter, Setting, Value, ViewKind,
 };
 
 const TEXT_SIZE: f32 = 12.0;
@@ -265,7 +265,10 @@ fn view_palette<'a>(
         .align_y(iced::Center)
     };
     let template = doc.template_of(view);
-    let settings = doc.view_settings(view).cloned().unwrap_or_default();
+    let settings = doc
+        .view_settings(view)
+        .map(|s| s.into_owned())
+        .unwrap_or_default();
     let name = doc.name(view).unwrap_or_default();
     let name = text_input("", typed.name.as_deref().unwrap_or(name))
         .id("View Name")
@@ -296,27 +299,30 @@ fn view_palette<'a>(
     };
     let cut = number(settings.cut_height.unwrap_or(usual), " mm");
     // Settings that come from a template are changed there.
-    let (scale, cut): (Element<'a, Message>, Element<'a, Message>) = if template.is_some() {
-        let plain = |shown: String| text(shown).size(TEXT_SIZE).style(text::secondary);
-        (
-            plain(Scale(settings.scale).to_string()).into(),
-            plain(cut).into(),
-        )
+    let locked = |setting| doc.governs(template, setting);
+    let plain = |shown: String| text(shown).size(TEXT_SIZE).style(text::secondary);
+    let scale: Element<'a, Message> = if locked(Setting::Scale) {
+        plain(Scale(settings.scale).to_string()).into()
     } else {
         let scales = SCALES.map(Scale);
-        let scales = pick_list(scales, Some(Scale(settings.scale)), move |s| {
+        pick_list(scales, Some(Scale(settings.scale)), move |s| {
             Message::ViewScale(view, s.0)
         })
         .text_size(TEXT_SIZE)
         .padding([2, 6])
-        .width(Fill);
-        let cut = text_input("", typed.cut.as_deref().unwrap_or(&cut))
+        .width(Fill)
+        .into()
+    };
+    let cut: Element<'a, Message> = if locked(Setting::CutHeight) {
+        plain(cut).into()
+    } else {
+        text_input("", typed.cut.as_deref().unwrap_or(&cut))
             .id("Cut Height")
             .size(TEXT_SIZE)
             .padding([2, 6])
             .on_input(Message::ViewCut)
-            .on_submit(Message::Submitted);
-        (scales.into(), cut.into())
+            .on_submit(Message::Submitted)
+            .into()
     };
     let phase = doc.phase_of(view);
     let choices = phases(doc, false);
@@ -327,7 +333,7 @@ fn view_palette<'a>(
     .text_size(TEXT_SIZE)
     .padding([2, 6])
     .width(Fill);
-    let phase_filter: Element<'a, Message> = if template.is_some() {
+    let phase_filter: Element<'a, Message> = if locked(Setting::PhaseFilter) {
         let name = settings.phase_filter.name();
         text(name).size(TEXT_SIZE).style(text::secondary).into()
     } else {

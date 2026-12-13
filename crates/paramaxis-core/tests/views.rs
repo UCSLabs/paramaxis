@@ -41,7 +41,7 @@ impl Plan {
     }
 
     fn set(&mut self, edit: impl FnOnce(&mut ViewSettings)) {
-        let mut settings = self.p.doc.view_settings(self.view).unwrap().clone();
+        let mut settings = self.p.doc.view_settings(self.view).unwrap().into_owned();
         edit(&mut settings);
         let view = self.view;
         self.edit(|t| t.set_view_settings(view, settings));
@@ -131,7 +131,7 @@ fn templates_are_shared_until_they_go() {
         t.set_view_template(view, Some(template))?;
         t.set_view_template(other, Some(template))
     });
-    let mut settings = h.p.doc.view_settings(other).unwrap().clone();
+    let mut settings = h.p.doc.view_settings(other).unwrap().into_owned();
     settings.scale = 20;
     h.edit(|t| t.set_view_settings(template, settings));
     assert_eq!(
@@ -211,6 +211,58 @@ fn other_views_follow_templates_of_their_own() {
     );
     assert_eq!(left.detail_level(), DetailLevel::Coarse);
     assert!(left.sun_path);
+}
+
+#[test]
+fn templates_leave_some_settings_to_each_view() {
+    let mut h = plan();
+    let view = h.view;
+    h.set(|s| s.scale = 50);
+    let template = h.edit(|t| t.create_template("Plans", view));
+    let free = [Setting::Scale, Setting::Visibility].into();
+    h.edit(|t| {
+        t.set_view_template(view, Some(template))?;
+        t.set_template_free(template, free)
+    });
+    assert!(!h.p.doc.governs(Some(template), Setting::Scale));
+    assert!(h.p.doc.governs(Some(template), Setting::Style));
+    h.edit(|t| t.set_view_scale(view, 10));
+    h.set(|s| s.hidden.extend([Category::Walls]));
+    assert_eq!(h.p.doc.view_scale(view), Ok(10));
+    let mut settings = h.p.doc.view_settings(view).unwrap().into_owned();
+    settings.style = VisualStyle::Wireframe;
+    let locked =
+        h.p.doc
+            .transact("Style", |t| t.set_view_settings(view, settings.clone()));
+    assert!(matches!(locked, Err(Error::Locked(_))));
+    // The template has its say again, and what the view had is kept.
+    h.edit(|t| t.set_template_free(template, BTreeSet::new()));
+    assert_eq!(h.p.doc.view_scale(view), Ok(50));
+    h.edit(|t| t.set_template_free(template, [Setting::Scale].into()));
+    h.edit(|t| t.delete(template));
+    assert_eq!(h.p.doc.view_scale(view), Ok(10));
+    assert!(h.p.doc.view_settings(view).unwrap().hidden.is_empty());
+
+    let side = Some(Side::Facing(Facing::East));
+    let other = h.edit(|t| t.create_upright_template("Sides", side));
+    h.edit(|t| {
+        t.set_upright_template(side, Some(other))?;
+        t.set_template_free(other, [Setting::Style].into())
+    });
+    let with = |p: &Project, style, shadows| Upright {
+        style: Some(style),
+        shadows,
+        ..p.doc.upright(side)
+    };
+    let shaded = with(&h.p, VisualStyle::Shaded, false);
+    h.edit(|t| t.set_upright(shaded));
+    assert_eq!(h.p.doc.upright(side).visual_style(), VisualStyle::Shaded);
+    let dark = with(&h.p, VisualStyle::Shaded, true);
+    assert!(
+        h.p.doc
+            .transact("Shadows", |t| t.set_upright(dark))
+            .is_err()
+    );
 }
 
 #[test]

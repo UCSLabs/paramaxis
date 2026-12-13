@@ -217,7 +217,7 @@ impl App {
             return;
         };
         if let Panel::Plan(view) = panel {
-            if let Ok(mut settings) = self.doc.view_settings(view).cloned() {
+            if let Ok(mut settings) = self.doc.view_settings(view).map(|s| s.into_owned()) {
                 settings.hidden.extend(more);
                 self.change("Hide Category", |t| t.set_view_settings(view, settings));
             }
@@ -277,7 +277,7 @@ impl App {
     }
 
     fn change_settings(&mut self, view: ElementId, edit: impl FnOnce(&mut ViewSettings)) {
-        if let Ok(mut settings) = self.doc.view_settings(view).cloned() {
+        if let Ok(mut settings) = self.doc.view_settings(view).map(|s| s.into_owned()) {
             edit(&mut settings);
             self.change("View Settings", |t| t.set_view_settings(view, settings));
         }

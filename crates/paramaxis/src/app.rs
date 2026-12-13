@@ -16,8 +16,8 @@ use iced::{
 use paramaxis_core::{
     BuildingModel, BuiltIn, Category, ConnectionKind, Document, ElementId, Enclosure, FilterUse,
     Graphics, LocationLine, Moment, Parameter, ParameterGroup, ParameterId, Result, RunKind,
-    StructuralType, TopConstraint, Transaction, Value, ViewFilter, ViewKind, VisualStyle, WallJoin,
-    WorkPlane,
+    Setting, StructuralType, TopConstraint, Transaction, Value, ViewFilter, ViewKind, VisualStyle,
+    WallJoin, WorkPlane,
 };
 use paramaxis_tools::{
     Clicked, ComponentSettings, ComponentTool, DimensionTool, DraftKind, DraftTool, EyeKind,
@@ -2635,7 +2635,11 @@ impl App {
                     self.open_review(review::Page::Shown);
                 }
                 if let Some(view) = plan {
-                    let target = self.doc.template_of(view).unwrap_or(view);
+                    // Where it says what is shown.
+                    let template = self.doc.template_of(view);
+                    let template =
+                        template.filter(|t| self.doc.governs(Some(*t), Setting::Visibility));
+                    let target = template.unwrap_or(view);
                     self.visibility = Some(Visibility::new(target));
                 }
             }
@@ -2948,7 +2952,7 @@ impl App {
         let target = dialog.target;
         let settings = match self.doc.template(target) {
             Ok(template) => Ok(template.settings.clone()),
-            Err(_) => self.doc.view_settings(target).cloned(),
+            Err(_) => self.doc.view_settings(target).map(|s| s.into_owned()),
         };
         let Ok(mut settings) = settings else {
             self.visibility = None;
@@ -3757,7 +3761,7 @@ impl App {
                 if let Ok(settings) = self.doc.view_settings(view) {
                     let settings = paramaxis_core::ViewSettings {
                         phase_filter,
-                        ..settings.clone()
+                        ..settings.into_owned()
                     };
                     self.change("Phase Filter", |t| t.set_view_settings(view, settings));
                 }
@@ -3841,7 +3845,7 @@ impl App {
             self.change("Rename View", |t| t.rename(view, name.trim()));
         }
         if let Some(typed) = draft.cut
-            && let Ok(mut settings) = self.doc.view_settings(view).cloned()
+            && let Ok(mut settings) = self.doc.view_settings(view).map(|s| s.into_owned())
         {
             match tool_options::length_of(&typed) {
                 Some(height) => {
@@ -5740,9 +5744,10 @@ impl App {
                 let plan = self.plans.get(&view)?;
                 let properties = Message::Properties;
                 // One that follows a template is set there.
-                let locked = self.doc.template_of(view).is_some();
+                let template = self.doc.template_of(view);
+                let locked = |setting| self.doc.governs(template, setting);
                 let scale = properties::Scale(plan.scale);
-                if locked {
+                if locked(Setting::Scale) {
                     bar = bar.push(text(scale.to_string()).size(11).style(text::secondary));
                 } else {
                     let scales = properties::SCALES.map(properties::Scale);
@@ -5764,13 +5769,17 @@ impl App {
                 let named = |message| Message::InView(panel, message);
                 bar = bar.push(press(i::CROP, what, crop, cropped));
                 let settings = self.doc.view_settings(view).ok()?;
-                if locked {
-                    let shown = self.doc.detail_level(settings).name();
+                if locked(Setting::Detail) {
+                    let shown = self.doc.detail_level(&settings).name();
                     bar = bar.push(text(shown).size(11).style(text::secondary));
                 } else {
-                    bar = bar.push(viewing::details(&self.doc, view, settings));
+                    bar = bar.push(viewing::details(&self.doc, view, &settings));
                 }
-                bar = bar.push(viewing::styles(panel, settings.style, locked));
+                bar = bar.push(viewing::styles(
+                    panel,
+                    settings.style,
+                    locked(Setting::Style),
+                ));
                 if !plan.kind.is_ceiling() {
                     let shadows = named(Command::Shadows);
                     bar = bar.push(press(i::SHADOWS, "Shadows", shadows, settings.shadows));
@@ -5798,14 +5807,18 @@ impl App {
                 let solid = view_of(panel);
                 let shown = Message::Run(Command::Review(review::Page::Shown));
                 let upright = self.doc.upright(self.side_of(panel)?);
-                let locked = upright.template.is_some();
+                let locked = |setting| self.doc.governs(upright.template, setting);
                 bar = bar
                     .push(viewing::upright_details(
                         panel,
                         upright.detail_level(),
-                        locked,
+                        locked(Setting::Detail),
                     ))
-                    .push(viewing::styles(panel, upright.visual_style(), locked))
+                    .push(viewing::styles(
+                        panel,
+                        upright.visual_style(),
+                        locked(Setting::Style),
+                    ))
                     .push(press(i::EYE, "What views show", shown, false));
                 let run = |command| Message::InView(panel, command);
                 bar = bar.push(press(
@@ -10782,6 +10795,14 @@ mod tests {
         ui.0.sync_views();
         ui.0.save_template(Panel::Plan(plan));
         send(&mut ui, M::Scale(20));
+        assert_eq!(ui.0.doc.view_scale(plan), Ok(20));
+        // What it leaves out is for the plan to say.
+        send(&mut ui, M::Include(Setting::Scale, false));
+        ui.0.change("Scale", |t| t.set_view_scale(plan, 10));
+        assert_eq!(ui.0.doc.view_scale(plan), Ok(10), "{}", ui.0.status());
+        ui.0.set_style(Panel::Plan(plan), VisualStyle::Shaded);
+        assert!(ui.0.status().contains("follows the template"));
+        send(&mut ui, M::Include(Setting::Scale, true));
         assert_eq!(ui.0.doc.view_scale(plan), Ok(20));
         ui.choose("Categories and filters…");
         assert!(ui.0.review.page.is_none() && ui.0.visibility.is_some());

@@ -2354,7 +2354,7 @@ impl Document {
                 view.settings.forget(|id| deleted.contains(&id));
                 if let Some(template) = view.template.filter(|t| deleted.contains(t)) {
                     // Looks the same without it.
-                    view.settings = self.template(template)?.settings.clone();
+                    view.settings = self.template(template)?.over(&view.settings);
                     view.settings.forget(|id| deleted.contains(&id));
                     view.template = None;
                 }
@@ -2374,8 +2374,10 @@ impl Document {
                 u.elements.retain(|id| !deleted.contains(id));
                 if let Some(template) = u.template.filter(|t| deleted.contains(t)) {
                     // Looks the same without it.
-                    *u = u.clone().styled(&self.template(template)?.settings);
-                    u.template = None;
+                    *u = Upright {
+                        template: None,
+                        ..u.clone().following(self.template(template)?)
+                    };
                 }
             }
             Record::Group(g) => g.members.retain(|id| !deleted.contains(id)),

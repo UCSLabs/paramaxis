@@ -9,7 +9,7 @@ use iced::{Center, Element, Fill, FillPortion};
 use paramaxis_core::{
     Analysis, Branches, Category, Clash, Climate, ConcreteGrade, Document, ElementId, EnergyModel,
     EnergySettings, EnergyYear, Fault, Grade, Joints, LoadDirection, LoadKind, MemberCheck,
-    MemberRules, RoomLoad, Side, TimberGrade, Unsound,
+    MemberRules, RoomLoad, Setting, Side, TimberGrade, Unsound,
 };
 
 use crate::dialog::{self, action};
@@ -1804,6 +1804,7 @@ impl Review {
             .width(260);
         let hidden = doc.hidden_on(self.shown);
         let template = doc.upright(self.shown).template;
+        let template = template.filter(|t| doc.governs(Some(*t), Setting::Visibility));
         let follows = template.and_then(|id| doc.name(id).ok());
         let note = match follows {
             Some(name) => format!(

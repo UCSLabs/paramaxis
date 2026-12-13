@@ -294,7 +294,7 @@ impl App {
             self.notice = Some("Ceiling plans look up, where there are no shadows.".into());
             return;
         }
-        let Ok(mut settings) = self.doc.view_settings(view).cloned() else {
+        let Ok(mut settings) = self.doc.view_settings(view).map(|s| s.into_owned()) else {
             return;
         };
         settings.shadows = !settings.shadows;

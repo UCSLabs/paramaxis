@@ -179,7 +179,7 @@ fn views_show_the_building_as_it_is_in_their_phase() {
     assert_eq!(listed, 1);
 
     // A filter that leaves demolition out leaves it out of the model too.
-    let mut settings = p.doc.view_settings(view).unwrap().clone();
+    let mut settings = p.doc.view_settings(view).unwrap().into_owned();
     settings.phase_filter = PhaseFilter::ShowComplete;
     p.doc
         .transact("F", |t| t.set_view_settings(view, settings))

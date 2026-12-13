@@ -1,5 +1,6 @@
 //! What views show, and how: scale, cut height, hidden things and colours.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -333,6 +334,37 @@ fn usual_scale() -> u32 {
     100
 }
 
+impl ViewSettings {
+    /// The same but for some of them, which are as in another.
+    fn with(&self, other: &Self, takes: impl Fn(Setting) -> bool) -> Self {
+        let mut made = self.clone();
+        if takes(Setting::Scale) {
+            made.scale = other.scale;
+        }
+        if takes(Setting::CutHeight) {
+            made.cut_height = other.cut_height;
+        }
+        if takes(Setting::Detail) {
+            made.detail = other.detail;
+        }
+        if takes(Setting::Style) {
+            made.style = other.style;
+        }
+        if takes(Setting::Shadows) {
+            made.shadows = other.shadows;
+        }
+        if takes(Setting::PhaseFilter) {
+            made.phase_filter = other.phase_filter;
+        }
+        if takes(Setting::Visibility) {
+            made.hidden = other.hidden.clone();
+            made.graphics = other.graphics.clone();
+            made.filters = other.filters.clone();
+        }
+        made
+    }
+}
+
 impl Default for ViewSettings {
     fn default() -> Self {
         Self {
@@ -387,6 +419,40 @@ pub struct ViewTemplate {
     /// Those take from it what is hidden, the detail, the style and shadows.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub upright: bool,
+    /// What it leaves to each view that follows it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub free: BTreeSet<Setting>,
+}
+
+/// Something that a template can say, or leave to each view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Setting {
+    Scale,
+    CutHeight,
+    Detail,
+    Style,
+    Shadows,
+    PhaseFilter,
+    /// Categories and filters.
+    Visibility,
+}
+
+impl ViewTemplate {
+    /// Whether views cannot say this for themselves.
+    pub fn governs(&self, setting: Setting) -> bool {
+        !self.free.contains(&setting)
+    }
+
+    /// The settings of a view that follows this and has some of its own.
+    pub fn over(&self, own: &ViewSettings) -> ViewSettings {
+        own.with(&self.settings, |s| self.governs(s))
+    }
+
+    /// What a view keeps as its own when it is to look some way: what it can
+    /// say for itself is new, and the rest as it was.
+    pub(crate) fn keep(&self, own: &ViewSettings, new: &ViewSettings) -> ViewSettings {
+        own.with(new, |s| !self.governs(s))
+    }
 }
 
 /// Finds elements by category and by what their parameters hold.
@@ -401,9 +467,9 @@ pub struct ViewFilter {
 /// How a view shows things, with its template and filters taken into account.
 pub struct Look<'a> {
     doc: &'a Document,
-    settings: &'a ViewSettings,
+    settings: Cow<'a, ViewSettings>,
     hidden: &'a BTreeSet<ElementId>,
-    filters: Vec<(&'a FilterUse, &'a ViewFilter)>,
+    filters: Vec<(FilterUse, &'a ViewFilter)>,
     /// `None` if everything is new, and so drawn as usual.
     era: Option<Era>,
     only: Option<&'a BTreeSet<ElementId>>,
@@ -521,13 +587,24 @@ impl Document {
         self.view(view).ok()?.template
     }
 
-    /// The settings a view uses: its template's if it has one, or else its own.
-    pub fn view_settings(&self, view: ElementId) -> Result<&ViewSettings> {
+    /// The settings a view uses: what its template says if it has one, and
+    /// otherwise its own.
+    pub fn view_settings(&self, view: ElementId) -> Result<Cow<'_, ViewSettings>> {
         let view = self.view(view)?;
-        match view.template {
-            Some(template) => Ok(&self.template(template)?.settings),
-            None => Ok(&view.settings),
-        }
+        let Some(template) = view.template else {
+            return Ok(Cow::Borrowed(&view.settings));
+        };
+        let template = self.template(template)?;
+        Ok(match template.free.is_empty() {
+            true => Cow::Borrowed(&template.settings),
+            false => Cow::Owned(template.over(&view.settings)),
+        })
+    }
+
+    /// Whether a template, if there is one, says this for what follows it.
+    pub fn governs(&self, template: Option<ElementId>, setting: Setting) -> bool {
+        let template = template.and_then(|t| self.template(t).ok());
+        template.is_some_and(|t| t.governs(setting))
     }
 
     pub fn detail_scales(&self) -> DetailScales {
@@ -566,7 +643,7 @@ impl Document {
 
     pub fn look<'a>(&'a self, view: ElementId, model: &'a BuildingModel) -> Result<Look<'a>> {
         let settings = self.view_settings(view)?;
-        let filters = settings.filters.iter();
+        let filters = settings.filters.clone().into_iter();
         let phase = self.phase_of(view);
         let mut phased = self.instances().filter(|(_, i)| i.created.is_some());
         let usual = |i: &crate::model::Instance| i.created == phase && i.demolished.is_none();
@@ -594,7 +671,7 @@ impl Document {
             settings,
             hidden: self.hidden_in(view)?,
             filters: filters
-                .map(|used| Ok((used, self.filter(used.filter)?)))
+                .map(|used| self.filter(used.filter).map(|f| (used, f)))
                 .collect::<Result<_>>()?,
             derived: Derived::new(self, Some(model), false),
         })
@@ -618,6 +695,13 @@ pub(crate) fn check_crop([a, b]: [Point2; 2]) -> Result<()> {
     }
 }
 
+pub(crate) fn locked(by: &ViewTemplate) -> Error {
+    Error::Locked(format!(
+        "this view, which follows the template {:?},",
+        by.name
+    ))
+}
+
 impl Transaction<'_> {
     pub(crate) fn update_view(
         &mut self,
@@ -630,14 +714,14 @@ impl Transaction<'_> {
         Ok(())
     }
 
-    /// Changes a view's settings, or those of a template. A view with a
-    /// template has none of its own to change.
     pub fn set_detail_scales(&mut self, scales: DetailScales) -> Result<()> {
         let mut project = self.project();
         project.detail = Some(scales).filter(|s| *s != DetailScales::default());
         self.set_project(project)
     }
 
+    /// Changes a view's settings, or those of a template. What its template
+    /// says cannot be changed in a view.
     pub fn set_view_settings(&mut self, id: ElementId, settings: ViewSettings) -> Result<()> {
         settings.check(self)?;
         if let Ok(template) = self.template(id) {
@@ -648,19 +732,34 @@ impl Transaction<'_> {
             self.write(id, Some(Record::Template(template)));
             return Ok(());
         }
-        if let Some(template) = self.template_of(id) {
-            return Err(Error::Locked(format!(
-                "this view, which follows the template {:?},",
-                self.name(template)?
-            )));
-        }
+        let view = self.view(id)?;
+        let settings = match view.template {
+            Some(template) => {
+                let template = self.template(template)?;
+                if template.over(&settings) != settings {
+                    return Err(locked(template));
+                }
+                template.keep(&view.settings, &settings)
+            }
+            None => settings,
+        };
         self.update_view(id, |v| v.settings = settings)
+    }
+
+    /// Says what a template leaves to each view that follows it.
+    pub fn set_template_free(&mut self, id: ElementId, free: BTreeSet<Setting>) -> Result<()> {
+        let template = ViewTemplate {
+            free,
+            ..self.template(id)?.clone()
+        };
+        self.write(id, Some(Record::Template(template)));
+        Ok(())
     }
 
     pub fn set_view_scale(&mut self, view: ElementId, scale: u32) -> Result<()> {
         let settings = ViewSettings {
             scale,
-            ..self.view_settings(view)?.clone()
+            ..self.view_settings(view)?.into_owned()
         };
         self.set_view_settings(view, settings)
     }
@@ -673,12 +772,13 @@ impl Transaction<'_> {
 
     /// Makes a template from the settings that a view has now.
     pub fn create_template(&mut self, name: &str, like: ElementId) -> Result<ElementId> {
-        let settings = self.view_settings(like)?.clone();
+        let settings = self.view_settings(like)?.into_owned();
         self.check_unique(name, None, |r| matches!(r, Record::Template(_)))?;
         Ok(self.add(Record::Template(ViewTemplate {
             name: name.into(),
             settings,
             upright: false,
+            free: BTreeSet::new(),
         })))
     }
 
@@ -728,7 +828,7 @@ impl Transaction<'_> {
         let crop = ordered(corners);
         check_crop(crop)?;
         self.check_view_name(self.view(of)?.kind, name, None)?;
-        let mut settings = self.view_settings(of)?.clone();
+        let mut settings = self.view_settings(of)?.into_owned();
         let larger = [100, 50, 20, 10, 5, 2, 1].into_iter();
         let larger = larger.filter(|s| *s < settings.scale).max();
         settings.scale = larger.unwrap_or(1);

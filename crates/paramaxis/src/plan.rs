@@ -418,7 +418,9 @@ impl Plan {
         self.scale = doc.view_scale(self.id).unwrap_or(100);
         self.crop = doc.crop(self.id);
         let settings = doc.view_settings(self.id).ok();
-        let detail = settings.map_or(DetailLevel::Coarse, |s| doc.detail_level(s));
+        let detail = settings
+            .as_ref()
+            .map_or(DetailLevel::Coarse, |s| doc.detail_level(s));
         self.detail = detail;
         self.style = settings.map_or(VisualStyle::default(), |s| s.style);
         self.thin.clear();
