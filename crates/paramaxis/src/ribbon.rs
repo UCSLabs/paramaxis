@@ -20,6 +20,8 @@ pub struct Button<M> {
     message: Option<M>,
     /// The keys that do the same.
     keys: String,
+    /// Opens a list of kinds to choose from.
+    choices: Option<M>,
 }
 
 impl<M> Button<M> {
@@ -30,6 +32,7 @@ impl<M> Button<M> {
             active: false,
             message,
             keys: String::new(),
+            choices: None,
         }
     }
 
@@ -39,6 +42,14 @@ impl<M> Button<M> {
 
     pub fn keys(self, keys: String) -> Self {
         Self { keys, ..self }
+    }
+
+    /// With an arrow under it. Large ones only, as small ones have no room.
+    pub fn choices(self, message: M) -> Self {
+        Self {
+            choices: Some(message),
+            ..self
+        }
     }
 }
 
@@ -148,10 +159,24 @@ fn large<'a, M: Clone + 'a>(theme: &Theme, b: Button<M>) -> Element<'a, M> {
     let pressed = button(content)
         .padding([4, 3])
         .width(width)
-        .height(BODY - 2.0)
+        .height(match b.choices {
+            Some(_) => BODY - 14.0,
+            None => BODY - 2.0,
+        })
         .style(flat(b.active))
         .on_press_maybe(b.message);
-    hint(pressed, b.label, &b.keys, true)
+    let choose = b.choices.map(|message| {
+        let arrow = text("▾").size(10).width(Fill).align_x(Center);
+        button(arrow)
+            .padding(0)
+            .width(width)
+            .height(12)
+            .style(flat(false))
+            .on_press(message)
+    });
+    column![hint(pressed, b.label, &b.keys, true)]
+        .push(choose)
+        .into()
 }
 
 fn small<'a, M: Clone + 'a>(theme: &Theme, b: Button<M>) -> Element<'a, M> {

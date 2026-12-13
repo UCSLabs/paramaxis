@@ -90,6 +90,10 @@ pub enum Message {
     /// Goes from light to dark, or back.
     Theme,
     CloseNodeMenu,
+    /// Opens the list of types under a button, or closes it.
+    Kinds(Option<Kinds>),
+    /// Goes to draw something of a type.
+    Start(ElementId),
     DeleteNode(ElementId),
     /// Selects everything of a type.
     SelectType(ElementId),
@@ -122,6 +126,13 @@ pub enum Message {
     Key(keyboard::Key, keyboard::Modifiers),
     Frame(Instant),
     Captured(window::Screenshot),
+}
+
+/// Which types a button offers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kinds {
+    Of(Category),
+    Components,
 }
 
 /// A set of tools on the toolbar.
@@ -448,6 +459,10 @@ pub struct App {
     browser: browser::State,
     /// The menu opened on something in the browser, and where.
     node_menu: Option<(Node, Point)>,
+    /// The list of types open under a button, and where.
+    type_menu: Option<(Kinds, Point)>,
+    /// A view being dragged from the browser on to a sheet.
+    dragging: Option<Panel>,
     /// Groups folded away in Properties.
     folded: BTreeSet<ParameterGroup>,
     tab: Tab,
@@ -491,7 +506,7 @@ impl App {
     ) -> (Self, Task<Message>) {
         let mut app = Self::new(floors, bench);
         app.assistant.on = assistant;
-        app.dark = Settings::load().dark;
+        app.set_dark(Settings::load().dark);
         let task = file.map_or_else(Task::none, |path| files::read(path).map(Message::File));
         (app, task)
     }
@@ -558,6 +573,8 @@ impl App {
             active: None,
             browser: browser::State::default(),
             node_menu: None,
+            type_menu: None,
+            dragging: None,
             folded: BTreeSet::new(),
             tab: Tab::Architecture,
             tab_before: None,
@@ -594,6 +611,13 @@ impl App {
         )
     }
 
+    /// Goes light or dark, drawings and all.
+    fn set_dark(&mut self, dark: bool) {
+        self.dark = dark;
+        plan::set_dark(dark);
+        self.plans.values().for_each(Plan::redraw);
+    }
+
     pub fn theme(&self) -> Theme {
         crate::theme::of(self.dark).clone()
     }
@@ -611,6 +635,7 @@ impl App {
         );
         if menu_done {
             self.node_menu = None;
+            self.type_menu = None;
         }
         let chosen = matches!(
             message,
@@ -649,6 +674,10 @@ impl App {
         match message {
             Message::File(message) => return self.update_file(message).map(Message::File),
             Message::Dock(message) => {
+                // Let go of, wherever that was.
+                if matches!(message, dock::Message::Released) && self.dragging.take().is_some() {
+                    self.notice = None;
+                }
                 if self.dock.update(message) {
                     self.sync_views();
                     return self.restore_schedules();
@@ -660,6 +689,16 @@ impl App {
             }
             Message::Browser(browser::Message::NewAreaPlan(plan)) => self.add_area_plan(&plan),
             Message::Browser(browser::Message::NewSheet) => self.add_sheet(),
+            Message::Browser(browser::Message::Left(panel)) => {
+                // Only a sheet that can be seen can be dropped on.
+                let sheets = self.sheets.keys().copied();
+                let mut sheets = sheets.filter(|s| self.dock.is_visible(Panel::Sheet(*s)));
+                if is_held() && sheets.next().is_some() {
+                    self.dragging = Some(panel);
+                    let what = panel.title(&self.doc);
+                    self.notice = Some(format!("Let go of {what} where it goes on the sheet."));
+                }
+            }
             Message::Browser(browser::Message::Menu(node)) => {
                 self.node_menu = Some((node, pointer()));
             }
@@ -687,10 +726,15 @@ impl App {
             }
             Message::FileMenu(open) => self.file_open = open,
             Message::Theme => {
-                self.dark = !self.dark;
+                self.set_dark(!self.dark);
                 Settings { dark: self.dark }.save();
             }
             Message::CloseNodeMenu => self.node_menu = None,
+            Message::Kinds(kinds) => self.type_menu = kinds.map(|k| (k, pointer())),
+            Message::Start(kind) => {
+                self.type_menu = None;
+                self.start_type(kind);
+            }
             Message::DeleteNode(id) => self.change("Delete", |t| t.delete(id)),
             Message::SelectType(kind) => {
                 self.set_selection(self.doc.instances_of(kind).into_iter().collect());
@@ -1169,6 +1213,99 @@ impl App {
         }
     }
 
+    /// Puts what is being dragged on a sheet, with its middle where it was let go.
+    fn drop_on_sheet(&mut self, id: ElementId, at: paramaxis_core::Point2) {
+        use paramaxis_core::Placed;
+        let view = match self.dragging.take() {
+            Some(Panel::Plan(view)) => Placed::Plan(view),
+            Some(Panel::Elevation(Source::Facing(facing))) => Placed::Elevation(facing),
+            Some(Panel::Elevation(Source::Section(view))) => Placed::Section(view),
+            Some(Panel::Schedule(table)) => Placed::Schedule(table),
+            Some(Panel::View) => Placed::Model,
+            _ => return,
+        };
+        let Ok(mut sheet) = self.doc.sheet(id).cloned() else {
+            return;
+        };
+        if let Some(other) = self.doc.sheet_of(view) {
+            let name = Panel::Sheet(other).title(&self.doc);
+            self.notice = Some(format!("That is on a sheet already: {name}."));
+            return;
+        }
+        sheet.viewports.push(paramaxis_core::Viewport {
+            view,
+            at,
+            scale: 100,
+        });
+        let last = sheet.viewports.len() - 1;
+        self.notice = None;
+        self.change("Place View", |t| t.set_sheet(id, sheet));
+        if let Some(view) = self.sheets.get_mut(&id) {
+            view.selected = Some(last);
+        }
+    }
+
+    /// Goes to draw something of a type.
+    fn start_type(&mut self, kind: ElementId) {
+        let Ok(category) = self.doc.category(kind) else {
+            return;
+        };
+        match category {
+            Category::Walls => self.run(Command::Wall),
+            c if c.is_hosted() => self.run(Command::Opening(c)),
+            c if c.is_slab() => self.run(Command::Slab(c)),
+            Category::Stairs | Category::Ramps => self.run(Command::Stair(category)),
+            _ => {
+                let mut kinds = StructureKind::ALL.into_iter();
+                match kinds.find(|k| k.types(&self.doc).contains(&kind)) {
+                    Some(structure) => self.run(Command::Structure(structure)),
+                    None => self.run(Command::Component),
+                }
+            }
+        }
+        match &mut self.tool {
+            Some(Tool::Wall(t)) => t.settings.wall_type = kind,
+            Some(Tool::Opening(t)) => t.settings.type_id = kind,
+            Some(Tool::Sketch(t)) => t.settings.type_id = kind,
+            Some(Tool::Stair(t)) => t.settings.type_id = kind,
+            Some(Tool::Structure(t)) => t.settings.type_id = kind,
+            Some(Tool::Component(t)) => t.settings.type_id = kind,
+            _ => {}
+        }
+    }
+
+    /// The types that a button can start with.
+    fn types_for(&self, kinds: Kinds) -> Vec<Item<Message>> {
+        let categories = match kinds {
+            Kinds::Of(category) => vec![category],
+            Kinds::Components => {
+                let all = self.doc.loaded_families().into_iter().map(|(_, c)| c);
+                let all = all.filter(|c| !c.is_hosted() && *c != Category::DetailItems);
+                all.collect::<BTreeSet<_>>().into_iter().collect()
+            }
+        };
+        let name = |id| self.doc.name(id).unwrap_or_default();
+        let types = categories.into_iter().flat_map(|c| self.doc.types_in(c));
+        // No more than there is room for on a small screen.
+        let types = types.take(24).map(|id| {
+            let family = self.doc.family_of(id).map_or("", name);
+            Item::Action {
+                label: format!("{family}: {}", name(id)),
+                shortcut: String::new(),
+                message: Some(Message::Start(id)),
+            }
+        });
+        let types: Vec<_> = types.collect();
+        match types.is_empty() {
+            true => vec![Item::Action {
+                label: "None loaded yet".into(),
+                shortcut: String::new(),
+                message: None,
+            }],
+            false => types,
+        }
+    }
+
     fn update_sheet(&mut self, id: ElementId, message: sheet::Message) {
         self.apply_drafts();
         self.active_sheet = Some(id);
@@ -1177,6 +1314,7 @@ impl App {
         };
         match message {
             sheet::Message::ViewChanged(to) => view.set_view(Some(to)),
+            sheet::Message::Dropped(at) => self.drop_on_sheet(id, at),
             sheet::Message::Picked(i) => {
                 view.selected = i;
                 self.notice = None;
@@ -3913,13 +4051,18 @@ impl App {
                     "Build",
                     vec![
                         run(i::WALL, "Wall", Command::Wall)
-                            .active(matches!(self.tool, Some(Tool::Wall(_)))),
+                            .active(matches!(self.tool, Some(Tool::Wall(_))))
+                            .choices(Message::Kinds(Some(Kinds::Of(Category::Walls)))),
                         run(i::DOOR, "Door", Command::Opening(Category::Doors))
-                            .active(placing(Category::Doors)),
+                            .active(placing(Category::Doors))
+                            .choices(Message::Kinds(Some(Kinds::Of(Category::Doors)))),
                         run(i::WINDOW, "Window", Command::Opening(Category::Windows))
-                            .active(placing(Category::Windows)),
-                        component(i::COMPONENT, "Component"),
-                        slab(i::FLOOR, "Floor", Category::Floors),
+                            .active(placing(Category::Windows))
+                            .choices(Message::Kinds(Some(Kinds::Of(Category::Windows)))),
+                        component(i::COMPONENT, "Component")
+                            .choices(Message::Kinds(Some(Kinds::Components))),
+                        slab(i::FLOOR, "Floor", Category::Floors)
+                            .choices(Message::Kinds(Some(Kinds::Of(Category::Floors)))),
                     ],
                     vec![
                         slab(i::ROOF, "Roof", Category::Roofs),
@@ -3929,7 +4072,10 @@ impl App {
                 ),
                 P::new(
                     "Circulation",
-                    vec![climb(i::STAIR, "Stair", Category::Stairs)],
+                    vec![
+                        climb(i::STAIR, "Stair", Category::Stairs)
+                            .choices(Message::Kinds(Some(Kinds::Of(Category::Stairs)))),
+                    ],
                     vec![
                         climb(i::RAMP, "Ramp", Category::Ramps),
                         run(i::RAILING, "Railing", Command::Railing)
@@ -3962,9 +4108,12 @@ impl App {
                 P::new(
                     "Structure",
                     vec![
-                        structure(i::BEAM, "Beam", StructureKind::Beam),
-                        structure(i::COLUMN, "Column", StructureKind::Column),
-                        structure(i::TRUSS, "Truss", StructureKind::Truss),
+                        structure(i::BEAM, "Beam", StructureKind::Beam)
+                            .choices(Message::Kinds(Some(Kinds::Of(Category::StructuralFraming)))),
+                        structure(i::COLUMN, "Column", StructureKind::Column)
+                            .choices(Message::Kinds(Some(Kinds::Of(Category::StructuralColumns)))),
+                        structure(i::TRUSS, "Truss", StructureKind::Truss)
+                            .choices(Message::Kinds(Some(Kinds::Of(Category::Trusses)))),
                     ],
                     vec![
                         structure(i::BRACE, "Brace", StructureKind::Brace),
@@ -4790,6 +4939,9 @@ impl App {
             let at = Point::new(6.0, 59.0);
             menu::overlay(at, || self.file_menu(), Message::FileMenu(false))
         });
+        let type_menu = self.type_menu.map(|(kinds, at)| {
+            menu::overlay(at, move || self.types_for(kinds), Message::Kinds(None))
+        });
         let node_menu = self.node_menu.map(|(node, at)| {
             menu::overlay(at, move || self.node_items(node), Message::CloseNodeMenu)
         });
@@ -4797,6 +4949,7 @@ impl App {
             .push(menu)
             .push(file_menu)
             .push(node_menu)
+            .push(type_menu)
             .push(filter)
             .push(
                 self.visibility
@@ -5091,7 +5244,9 @@ impl App {
                 None => space().into(),
             },
             Panel::Sheet(id) => match self.sheets.get(&id) {
-                Some(sheet) => sheet.view().map(move |m| Message::Sheet(id, m)),
+                Some(sheet) => sheet
+                    .view(self.dragging.is_some())
+                    .map(move |m| Message::Sheet(id, m)),
                 None => space().into(),
             },
             Panel::History => history::view(&self.doc).map(Message::History),
@@ -5156,6 +5311,13 @@ fn tab_style(theme: &Theme, active: bool) -> container::Style {
     }
 }
 
+/// Whether the left button is down, kept for the same reason as [`POINTER`].
+static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn is_held() -> bool {
+    HELD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Where the pointer is in the window, kept here because widgets that are only
 /// pressed do not say, and a message for every move would redraw everything.
 static POINTER: std::sync::Mutex<Point> = std::sync::Mutex::new(Point::ORIGIN);
@@ -5170,8 +5332,13 @@ fn global_input(event: Event, status: event::Status, _: window::Id) -> Option<Me
             *POINTER.lock().unwrap_or_else(|e| e.into_inner()) = position;
             None
         }
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+            HELD.store(true, std::sync::atomic::Ordering::Relaxed);
+            None
+        }
         // A tab drag ends wherever the button comes up, whoever else handled it.
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+            HELD.store(false, std::sync::atomic::Ordering::Relaxed);
             Some(Message::Dock(dock::Message::Released))
         }
         // A text field being edited keeps its own keys.
@@ -6971,6 +7138,67 @@ mod tests {
         let only = properties::Message::Only(Category::Walls);
         let _ = ui.0.update(Message::Properties(only));
         assert_eq!(ui.selected(), 4);
+    }
+
+    #[test]
+    fn views_are_dragged_on_to_sheets() {
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        ui.choose("–");
+        ui.choose("▸ Sheets");
+        ui.choose("New sheet");
+        let id = ui.0.doc.sheets()[0];
+        ui.choose("▾ Sheets");
+        ui.choose("▸ Floor Plans");
+        let from = ui.centre_of("L1");
+        let placed = |ui: &Ui| ui.0.doc.sheet(id).unwrap().viewports.clone();
+        // All in the one window, as the runtime would have it.
+        let drag = |ui: &mut Ui, to: Point| {
+            ui.press(from, mouse::Button::Left);
+            let plan = ui.0.doc.views()[0].0;
+            let left = browser::Message::Left(Panel::Plan(plan));
+            let _ = ui.0.update(Message::Browser(left));
+            assert!(ui.0.dragging.is_some(), "{}", ui.0.status());
+            ui.release(to, mouse::Button::Left);
+        };
+        drag(&mut ui, Point::new(700.0, 450.0));
+        assert_eq!(placed(&ui).len(), 1, "{}", ui.0.status());
+        assert!(ui.0.dragging.is_none());
+        // Once is enough, and letting go elsewhere does nothing.
+        drag(&mut ui, Point::new(700.0, 450.0));
+        assert!(ui.0.status().contains("already"), "{}", ui.0.status());
+        drag(&mut ui, Point::new(150.0, 500.0));
+        assert!(placed(&ui).len() == 1 && ui.0.dragging.is_none());
+    }
+
+    #[test]
+    fn buttons_start_with_a_type() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let mut walls = ui.0.doc.types_of(ui.0.doc.wall_family()).into_iter();
+        let curtain = walls.find(|t| ui.0.doc.curtain_grid(*t).is_some()).unwrap();
+        let _ =
+            ui.0.update(Message::Kinds(Some(Kinds::Of(Category::Walls))));
+        ui.choose("Basic Wall: Curtain Wall");
+        assert_eq!(ui.wall_tool().settings.wall_type, curtain);
+        assert!(ui.0.type_menu.is_none());
+        let doors = ui.0.doc.types_in(Category::Doors);
+        for (category, kind) in [
+            (Category::Doors, doors[2]),
+            (Category::Floors, { ui.0.doc.types_in(Category::Floors)[0] }),
+        ] {
+            let _ = ui.0.update(Message::Start(kind));
+            let used = match &ui.0.tool {
+                Some(Tool::Opening(t)) => t.settings.type_id,
+                Some(Tool::Sketch(t)) => t.settings.type_id,
+                _ => panic!("{category:?}"),
+            };
+            assert_eq!(used, kind);
+        }
+        ui.0.tool = None;
+        let beams = ui.0.doc.types_in(Category::StructuralFraming);
+        let _ = ui.0.update(Message::Start(beams[3]));
+        assert!(matches!(&ui.0.tool, Some(Tool::Structure(t)) if t.settings.type_id == beams[3]));
     }
 
     #[test]

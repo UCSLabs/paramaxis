@@ -109,6 +109,7 @@ fn the_image_shows_walls_and_highlights_the_one_picked() {
             scene: scene.clone(),
             projection: Projection::Perspective(camera),
             selected: Arc::new(selected.iter().copied().collect()),
+            dark: false,
             size: SIZE,
         };
         renderer.prepare(&device, &queue, &frame);

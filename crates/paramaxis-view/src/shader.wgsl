@@ -1,7 +1,8 @@
 struct Globals {
     view_projection: mat4x4<f32>,
     eye: vec3<f32>,
-    flat_style: u32,
+    // 1 for an elevation, white with black edges, and 2 more if that is dark.
+    style: u32,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -17,6 +18,14 @@ struct Fragment {
     @location(0) normal: vec3<f32>,
     @location(1) world: vec3<f32>,
     @location(2) @interpolate(flat) material: u32,
+}
+
+fn is_flat() -> bool {
+    return (globals.style & 1u) != 0u;
+}
+
+fn is_dark() -> bool {
+    return (globals.style & 2u) != 0u;
 }
 
 fn project(in: Vertex) -> Fragment {
@@ -51,9 +60,13 @@ fn face(in: Fragment) -> @location(0) vec4<f32> {
         vec3(0.66, 0.48, 0.42), // roof
         vec3(0.95, 0.95, 0.93), // ceiling
     );
-    if globals.flat_style == 1u {
+    if is_flat() {
         // Glass keeps a tint, so that windows read at a glance.
-        return vec4(select(vec3(1.0), vec3(0.87, 0.93, 0.97), in.material == 3u), 1.0);
+        let glass = in.material == 3u;
+        if is_dark() {
+            return vec4(select(vec3(0.130, 0.138, 0.155), vec3(0.17, 0.25, 0.33), glass), 1.0);
+        }
+        return vec4(select(vec3(1.0), vec3(0.87, 0.93, 0.97), glass), 1.0);
     }
     if (in.material & 0x80000000u) != 0u {
         let parts = vec3(in.material >> 16u, in.material >> 8u, in.material) & vec3(0xffu);
@@ -64,7 +77,10 @@ fn face(in: Fragment) -> @location(0) vec4<f32> {
 
 @fragment
 fn selected_face(in: Fragment) -> @location(0) vec4<f32> {
-    if globals.flat_style == 1u {
+    if is_flat() {
+        if is_dark() {
+            return vec4(0.16, 0.32, 0.56, 1.0);
+        }
         return vec4(0.66, 0.80, 0.99, 1.0);
     }
     return lit(vec3(0.35, 0.62, 0.98), in);
@@ -80,6 +96,9 @@ fn edge_vertex(in: Vertex) -> Fragment {
 
 @fragment
 fn edge(in: Fragment) -> @location(0) vec4<f32> {
+    if is_flat() && is_dark() {
+        return vec4(0.74, 0.77, 0.82, 1.0);
+    }
     return vec4(0.23, 0.25, 0.28, 1.0);
 }
 

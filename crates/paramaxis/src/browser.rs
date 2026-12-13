@@ -57,6 +57,8 @@ pub enum Message {
     Renamed,
     /// Shows a type in Properties.
     Type(ElementId),
+    /// The pointer left something, which drags it if the button is down.
+    Left(Panel),
 }
 
 /// What the browser remembers.
@@ -266,16 +268,16 @@ impl<'a> Tree<'a> {
                 style
             })
             .on_press(press);
-        Some(
-            mouse_area(pressed)
-                .on_right_press(Message::Menu(node))
-                .into(),
-        )
+        let mut area = mouse_area(pressed).on_right_press(Message::Menu(node));
+        if let Node::View(panel) = node {
+            area = area.on_exit(Message::Left(panel));
+        }
+        Some(area.into())
     }
 
     fn picture(&self, art: &'static str, strong: bool) -> Element<'a, Message> {
         let palette = self.theme.palette();
-        let faint = palette.text.scale_alpha(0.5);
+        let faint = palette.text.scale_alpha(0.65);
         let (ink, accent) = match strong {
             true => (palette.text.scale_alpha(0.85), palette.primary),
             false => (faint, faint),

@@ -17,13 +17,22 @@ const BACKGROUND: wgpu::Color = wgpu::Color {
     a: 1.0,
 };
 
+/// As [`BACKGROUND`], for light on dark.
+const DARK_BACKGROUND: wgpu::Color = wgpu::Color {
+    r: 0.130,
+    g: 0.138,
+    b: 0.155,
+    a: 1.0,
+};
+
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct Globals {
     view_projection: [[f32; 4]; 4],
     eye: [f32; 3],
-    /// 1 to draw white faces with black edges, as in an elevation.
-    flat: u32,
+    /// 1 to draw white faces with black edges, as in an elevation, and 2 more
+    /// for light on dark.
+    style: u32,
 }
 
 /// Everything one image depends on.
@@ -34,6 +43,8 @@ pub struct Frame {
     pub scene: Arc<Scene>,
     pub projection: Projection,
     pub selected: Arc<BTreeSet<ElementId>>,
+    /// On a dark background.
+    pub dark: bool,
     /// Size in physical pixels.
     pub size: (u32, u32),
 }
@@ -202,12 +213,19 @@ impl Renderer {
         let globals = Globals {
             view_projection: frame.projection.matrix(view.x / view.y).to_cols_array_2d(),
             eye: frame.projection.eye().to_array(),
-            flat: u32::from(matches!(frame.projection, Projection::Flat(_))),
+            style: u32::from(matches!(frame.projection, Projection::Flat(_)))
+                + 2 * u32::from(frame.dark),
         };
         let view = &self.views[&frame.key];
         if view.drawn != Some(globals) {
             queue.write_buffer(&view.globals, 0, bytemuck::bytes_of(&globals));
-            self.draw_scene(device, queue, view, globals.flat == 1);
+            let background = match (globals.style & 1 == 1, frame.dark) {
+                (true, false) => wgpu::Color::WHITE,
+                (false, false) => BACKGROUND,
+                // As dark as a dark plan, which is beside it.
+                (_, true) => DARK_BACKGROUND,
+            };
+            self.draw_scene(device, queue, view, background);
         }
         if let Some(view) = self.views.get_mut(&frame.key) {
             view.drawn = Some(globals);
@@ -279,9 +297,14 @@ impl Renderer {
         }
     }
 
-    fn draw_scene(&self, device: &wgpu::Device, queue: &wgpu::Queue, view: &View, flat: bool) {
+    fn draw_scene(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view: &View,
+        background: wgpu::Color,
+    ) {
         let target = &view.target;
-        let background = if flat { wgpu::Color::WHITE } else { BACKGROUND };
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

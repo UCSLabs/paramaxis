@@ -20,7 +20,8 @@ use paramaxis_exchange::CadFormat;
 use paramaxis_view::Scene;
 
 use crate::drawing::{self, Align, Drawing, Item, MEDIUM, TEXT, THICK, THIN, p};
-use crate::plan::{ACCENT, INK, SHEET, Transform, stroke};
+// Sheets are paper, and white whatever the window is.
+use crate::plan::{ACCENT, INK, SHEET, Transform, pen};
 
 const TEXT_SIZE: f32 = 12.0;
 /// From the edge of the paper to the border.
@@ -34,6 +35,8 @@ pub enum Message {
     Picked(Option<usize>),
     /// A viewport was dragged by so many millimetres.
     Moved(usize, f64, f64),
+    /// A view being dragged from the browser was let go at a place on it.
+    Dropped(Point2),
 }
 
 /// A sheet that has a tab.
@@ -128,8 +131,9 @@ impl SheetView {
         Some((p(at.x + a.x, at.y + a.y), p(at.x + b.x, at.y + b.y)))
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
-        canvas::Canvas::new(Paper(self))
+    /// `catching` if something is being dragged that could go on it.
+    pub fn view(&self, catching: bool) -> Element<'_, Message> {
+        canvas::Canvas::new(Paper(self, catching))
             .width(Fill)
             .height(Fill)
             .into()
@@ -358,14 +362,14 @@ fn draw(frame: &mut Frame, drawing: &Drawing, view: Transform, (dx, dy): (f64, f
                 color,
                 dashed,
             } => {
-                let mut pen = stroke(*color, ((width * zoom) as f32).max(0.5));
+                let mut line = pen(*color, ((width * zoom) as f32).max(0.5));
                 if *dashed {
-                    pen.line_dash = canvas::LineDash {
+                    line.line_dash = canvas::LineDash {
                         segments: &[5.0, 3.0],
                         offset: 0,
                     };
                 }
-                frame.stroke(&follow(points, *closed), pen);
+                frame.stroke(&follow(points, *closed), line);
             }
             Item::Fill { loops, color } => {
                 let path = Path::new(|path| {
@@ -421,7 +425,7 @@ fn draw(frame: &mut Frame, drawing: &Drawing, view: Transform, (dx, dy): (f64, f
     }
 }
 
-struct Paper<'a>(&'a SheetView);
+struct Paper<'a>(&'a SheetView, bool);
 
 #[derive(Default)]
 struct State {
@@ -476,6 +480,12 @@ impl canvas::Program<Message> for Paper<'_> {
                 if state.pan.is_some_and(|(held, _)| held == button) {
                     state.pan = None;
                     return Some(canvas::Action::capture());
+                }
+                if self.1
+                    && button == mouse::Button::Left
+                    && let Some(at) = cursor.position_in(bounds)
+                {
+                    return publish(Message::Dropped(view.to_model(at, size)));
                 }
                 let (i, from, to, moved) = state.drag.take()?;
                 let by = to - from;
@@ -560,7 +570,7 @@ impl canvas::Program<Message> for Paper<'_> {
                 corner - iced::Vector::new(4.0, 4.0),
                 Size::new(other.x - corner.x + 8.0, other.y - corner.y + 8.0),
             );
-            overlay.stroke(&frame, stroke(ACCENT, 1.5));
+            overlay.stroke(&frame, pen(ACCENT, 1.5));
         }
         vec![still, overlay.into_geometry()]
     }

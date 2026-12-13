@@ -153,6 +153,7 @@ impl shader::Program<Message> for &View {
             scene: self.scene.clone(),
             projection: Projection::Perspective(self.camera),
             selected: self.selected.clone(),
+            dark: crate::plan::is_dark(),
         }
     }
 
@@ -176,6 +177,7 @@ pub struct Primitive {
     pub scene: Arc<Scene>,
     pub projection: Projection,
     pub selected: Arc<BTreeSet<ElementId>>,
+    pub dark: bool,
 }
 
 pub struct Pipeline(Renderer);
@@ -207,6 +209,7 @@ impl shader::Primitive for Primitive {
             key: self.key,
             projection: self.projection,
             selected: self.selected.clone(),
+            dark: self.dark,
             size: (
                 (bounds.width * scale).round() as u32,
                 (bounds.height * scale).round() as u32,

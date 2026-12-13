@@ -636,6 +636,11 @@ impl Plan {
         d
     }
 
+    /// Forgets how it was drawn, as when its colours change.
+    pub fn redraw(&self) {
+        self.drawing.clear();
+    }
+
     pub fn set_view(&mut self, view: Option<Transform>) {
         self.view = view;
         self.drawing.clear();
@@ -902,7 +907,7 @@ impl Mark {
                         Path::rectangle(corner, Size::new(w * 2.0, h * 2.0))
                     }
                 };
-                frame.fill(&shape, SHEET);
+                frame.fill(&shape, tone(SHEET));
                 frame.stroke(&shape, stroke(color, 1.0));
                 write(frame, text, at, 0.0, height, color, true);
             }
@@ -916,7 +921,7 @@ impl Mark {
                         outline[1..].iter().for_each(|p| path.line_to(screen(*p)));
                         path.close();
                     });
-                    frame.fill(&path, rgb(*fill));
+                    frame.fill(&path, tone(rgb(*fill)));
                     // One that is picked has to show somehow.
                     if !is_cover(*fill) || color != INK {
                         frame.stroke(&path, stroke(color, 0.8));
@@ -962,7 +967,7 @@ fn write(
         frame.fill_text(Text {
             content: text.into(),
             position: Point::ORIGIN,
-            color,
+            color: tone(color),
             // Capitals are about seven tenths as tall as the font's size.
             size: (height / 0.7).into(),
             align_x: if centred {
@@ -1160,7 +1165,7 @@ impl canvas::Program<Message> for Canvas<'_> {
         let view = self.transform(size);
         // By itself, as a frame puts what is clipped under all else in it.
         let mut sheet = Frame::new(renderer, size);
-        sheet.fill_rectangle(Point::ORIGIN, size, SHEET);
+        sheet.fill_rectangle(Point::ORIGIN, size, tone(SHEET));
         let walls = self.plan.drawing.draw(renderer, size, |frame| {
             let whole = Rectangle::with_size(size);
             let region = self.plan.crop.map_or(Some(whole), |crop| {
@@ -1264,7 +1269,7 @@ impl canvas::Program<Message> for Canvas<'_> {
         };
         let mut highlight = |points: &[Point2], strength| {
             let outline = outline(points, view, size);
-            overlay.fill(&outline, ACCENT.scale_alpha(strength));
+            overlay.fill(&outline, tone(ACCENT.scale_alpha(strength)));
             overlay.stroke(&outline, stroke(ACCENT, 1.5));
         };
         for wall in &self.plan.walls {
@@ -1477,7 +1482,57 @@ impl canvas::Program<Message> for Canvas<'_> {
     }
 }
 
+/// Whether what is drawn on the screen is light on dark. Never asked of what
+/// goes on paper.
+static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_dark(dark: bool) {
+    DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn is_dark() -> bool {
+    DARK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A colour as it is on the screen: as given, or turned over for a dark canvas.
+pub fn tone(color: Color) -> Color {
+    match is_dark() {
+        true => turned_over(color),
+        false => color,
+    }
+}
+
+/// White paper becomes dark and black ink light, while colours keep their hue
+/// and are only made light enough to see.
+fn turned_over(color: Color) -> Color {
+    let (low, high) = (
+        color.r.min(color.g).min(color.b),
+        color.r.max(color.g).max(color.b),
+    );
+    if high - low < 0.12 {
+        let light = 1.0 - (low + high) / 2.0;
+        let v = 0.13 + 0.8 * light;
+        return Color::from_rgba(v, v + 0.008, v + 0.025, color.a);
+    }
+    let light = 0.3 * color.r + 0.59 * color.g + 0.11 * color.b;
+    // Pale fills would glare, and deep lines would be lost.
+    let by = match light {
+        l if l > 0.75 => {
+            return Color::from_rgba(color.r * 0.4, color.g * 0.4, color.b * 0.4, color.a);
+        }
+        l => (0.62 - l).max(0.0),
+    };
+    let up = |v: f32| v + (1.0 - v) * by;
+    Color::from_rgba(up(color.r), up(color.g), up(color.b), color.a)
+}
+
+/// A line on the screen.
 pub fn stroke(color: Color, width: f32) -> Stroke<'static> {
+    pen(tone(color), width)
+}
+
+/// A line in just the colour given, as on paper.
+pub fn pen(color: Color, width: f32) -> Stroke<'static> {
     Stroke::default()
         .with_color(color)
         .with_width(width)
@@ -1520,7 +1575,7 @@ fn fill_region(frame: &mut Frame, region: &Enclosure, view: Transform, color: Co
             }
         }
     });
-    frame.fill(&path, color);
+    frame.fill(&path, tone(color));
 }
 
 /// A light colour for the nth of a set, as different as can be from the last.
@@ -1541,12 +1596,12 @@ fn draw_legend(frame: &mut Frame, legend: &[String]) {
     for (i, shown) in legend.iter().enumerate() {
         let y = bottom - (legend.len() - i) as f32 * ROW;
         let swatch = Path::rectangle(Point::new(12.0, y), Size::new(22.0, 13.0));
-        frame.fill(&swatch, fill_color(i));
+        frame.fill(&swatch, tone(fill_color(i)));
         frame.stroke(&swatch, stroke(FAINT, 0.8));
         frame.fill_text(Text {
             content: shown.clone(),
             position: Point::new(42.0, y + 6.5),
-            color: INK,
+            color: tone(INK),
             size: 12.0.into(),
             align_y: alignment::Vertical::Center,
             ..Text::default()
@@ -1596,7 +1651,7 @@ fn draw_line(
         frame.fill_text(Text {
             content: name.into(),
             position: bubble,
-            color,
+            color: tone(color),
             size: 12.0.into(),
             align_x: iced::widget::text::Alignment::Center,
             align_y: alignment::Vertical::Center,
@@ -1635,7 +1690,7 @@ fn draw_line(
             path.line_to(end + left * 12.0);
             path.close();
         });
-        frame.fill(&arrow, color);
+        frame.fill(&arrow, tone(color));
     }
     label(frame, name.into(), a + along * -14.0 + left * -12.0, color);
 }
@@ -1672,7 +1727,7 @@ fn draw_parts(frame: &mut Frame, shape: &ComponentShape, view: Transform) {
     let size = frame.size();
     for prism in &shape.prisms {
         let path = outline(&prism.outline, view, size);
-        frame.fill(&path, ACCENT.scale_alpha(0.12));
+        frame.fill(&path, tone(ACCENT.scale_alpha(0.12)));
         frame.stroke(&path, stroke(ACCENT, 1.2));
     }
     for line in &shape.symbol {
@@ -1696,7 +1751,7 @@ fn draw_slab(frame: &mut Frame, slab: &PlanSlab, view: Transform, ink: Color) {
     for points in &slab.loops {
         let path = outline(points, view, size);
         if let Some(fill) = fill {
-            frame.fill(&path, fill);
+            frame.fill(&path, tone(fill));
         }
         frame.stroke(&path, stroke(ink, 1.0));
     }
@@ -1720,7 +1775,7 @@ fn path_of(line: Line2, view: Transform, size: Size) -> Path {
 fn draw_sketch(frame: &mut Frame, sketch: &Sketch, view: Transform) {
     let size = frame.size();
     let screen = |p| view.to_screen(p, size);
-    frame.fill_rectangle(Point::ORIGIN, size, SHEET.scale_alpha(0.6));
+    frame.fill_rectangle(Point::ORIGIN, size, tone(SHEET.scale_alpha(0.6)));
     for (i, line) in sketch.lines().iter().enumerate() {
         let (a, b) = (screen(line.start), screen(line.end));
         let (color, width) = if sketch.is_fault(i) {
@@ -1869,7 +1924,7 @@ fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
             }
         });
         frame.stroke(&path, stroke(ink, width));
-        frame.fill(&path, fill);
+        frame.fill(&path, tone(fill));
     }
     for (id, line) in &plan.layers {
         let points = [line.start, line.end].map(|p| view.to_screen(p, size));
@@ -1975,8 +2030,8 @@ fn draw_new_opening(frame: &mut Frame, shape: &WallShape, view: Transform) {
         ..PlanOpening::new(shape, opening, opening.bottom)
     };
     let body = outline(&shown.outline(), view, size);
-    frame.fill(&body, SHEET);
-    frame.fill(&body, ACCENT.scale_alpha(0.2));
+    frame.fill(&body, tone(SHEET));
+    frame.fill(&body, tone(ACCENT.scale_alpha(0.2)));
     draw_opening(frame, &shown, view, ACCENT);
 }
 
@@ -1985,7 +2040,7 @@ fn draw_wall_tool(frame: &mut Frame, tool: &WallTool, view: Transform) {
     let screen = |p| view.to_screen(p, size);
     for wall in tool.preview() {
         let body = outline(&wall.outline(), view, size);
-        frame.fill(&body, ACCENT.scale_alpha(0.2));
+        frame.fill(&body, tone(ACCENT.scale_alpha(0.2)));
         frame.stroke(&body, stroke(FAINT, 1.0));
         // The exterior face is the heavier one, so it is clear which way Space turns it.
         let face = path_of(wall.exterior_face(), view, size);
@@ -2020,7 +2075,7 @@ fn draw_box(frame: &mut Frame, start: Point, end: Point) {
     let corner = Point::new(start.x.min(end.x), start.y.min(end.y));
     let size = Size::new((end.x - start.x).abs(), (end.y - start.y).abs());
     let outline = Path::rectangle(corner, size);
-    frame.fill(&outline, ACCENT.scale_alpha(0.08));
+    frame.fill(&outline, tone(ACCENT.scale_alpha(0.08)));
     if end.x < start.x {
         frame.stroke(&outline, dashed(ACCENT));
     } else {
@@ -2041,7 +2096,7 @@ fn draw_modify(frame: &mut Frame, tool: &ModifyTool, view: Transform) {
             add_outline(path, &points);
         }
     });
-    frame.fill(&body, ACCENT.scale_alpha(0.2));
+    frame.fill(&body, tone(ACCENT.scale_alpha(0.2)));
     frame.stroke(&body, stroke(ACCENT, 1.5));
     for line in tool.preview_lines() {
         frame.stroke(&path_of(*line, view, size), stroke(ACCENT, 1.5));
@@ -2091,11 +2146,15 @@ fn draw_dimension(frame: &mut Frame, tool: &WallTool, line: Line2, a: Point, b: 
 pub fn label(frame: &mut Frame, content: String, at: Point, color: Color) {
     let width = content.chars().count() as f32 * 6.6 + 8.0;
     let corner = Point::new(at.x - width / 2.0, at.y - 8.0);
-    frame.fill_rectangle(corner, Size::new(width, 16.0), SHEET.scale_alpha(0.85));
+    frame.fill_rectangle(
+        corner,
+        Size::new(width, 16.0),
+        tone(SHEET.scale_alpha(0.85)),
+    );
     frame.fill_text(Text {
         content,
         position: at,
-        color,
+        color: tone(color),
         size: 12.0.into(),
         align_x: iced::widget::text::Alignment::Center,
         align_y: alignment::Vertical::Center,
@@ -2110,7 +2169,7 @@ fn draw_snap(frame: &mut Frame, snap: Snap, view: Transform) {
         let from = view.to_screen(guide.start, size);
         frame.stroke(&Path::line(from, at), dashed(SNAP));
         // Where it is in line from.
-        frame.fill(&Path::circle(from, 3.0), SNAP);
+        frame.fill(&Path::circle(from, 3.0), tone(SNAP));
     }
     let r = 6.0;
     let offset = |x: f32, y: f32| Point::new(at.x + x * r, at.y + y * r);
@@ -2125,7 +2184,7 @@ fn draw_snap(frame: &mut Frame, snap: Snap, view: Transform) {
     let glyph = match snap.kind {
         // What it is in line with is drawn already, which says enough.
         SnapKind::Free | SnapKind::Angle | SnapKind::Aligned => {
-            frame.fill(&Path::circle(at, 2.5), ACCENT);
+            frame.fill(&Path::circle(at, 2.5), tone(ACCENT));
             return;
         }
         SnapKind::Endpoint => Path::rectangle(offset(-1.0, -1.0), Size::new(2.0 * r, 2.0 * r)),
@@ -2169,6 +2228,21 @@ fn draw_snap(frame: &mut Frame, snap: Snap, view: Transform) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dark_canvas_turns_colours_over() {
+        let light = |c: Color| 0.3 * c.r + 0.59 * c.g + 0.11 * c.b;
+        assert!(light(turned_over(SHEET)) < 0.2 && light(turned_over(INK)) > 0.8);
+        for color in [ACCENT, SNAP, BOUNDARY, PROPERTY, SEPARATOR, TRAVEL, FAULT] {
+            let shown = turned_over(color);
+            // Still the same colour, and far enough from the background.
+            let most = |c: Color| [c.r, c.g, c.b].iter().copied().fold(0.0, f32::max);
+            let same = [(color.r, shown.r), (color.g, shown.g), (color.b, shown.b)];
+            let top = same.iter().find(|(was, _)| *was == most(color)).unwrap();
+            assert_eq!(top.1, most(shown), "{color:?}");
+            assert!(light(shown) > 0.35, "{color:?} {}", light(shown));
+        }
+    }
 
     const SIZE: Size = Size::new(800.0, 600.0);
 

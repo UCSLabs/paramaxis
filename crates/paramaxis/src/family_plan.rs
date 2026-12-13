@@ -6,7 +6,7 @@ use iced::{Color, Element, Fill, Point, Rectangle, Renderer, Theme, mouse};
 use paramaxis_core::{DataType, Document, ElementId, Point2, Prism};
 
 use crate::menu::Drag;
-use crate::plan::{ACCENT, FAINT, INK, REACH, SHEET, Transform, stroke};
+use crate::plan::{ACCENT, FAINT, INK, REACH, SHEET, Transform, stroke, tone};
 
 /// A place across or up, as a formula and what it comes to.
 #[derive(Debug, Clone, PartialEq)]
@@ -330,7 +330,7 @@ impl canvas::Program<Message> for &Plan {
         let view = self.transform(size);
         let screen = |p: Point2| view.to_screen(p, size);
         let mut frame = Frame::new(renderer, size);
-        frame.fill_rectangle(Point::ORIGIN, size, SHEET);
+        frame.fill_rectangle(Point::ORIGIN, size, tone(SHEET));
         let follow = |points: &[Point2], closed: bool| {
             Path::new(|path| {
                 for (i, p) in points.iter().enumerate() {
@@ -375,7 +375,7 @@ impl canvas::Program<Message> for &Plan {
                 let held = state.held.as_ref().is_some_and(|(h, _)| h == handle);
                 let color = if held { ACCENT } else { INK };
                 let dot = Path::circle(screen(handle.at), 3.5);
-                frame.fill(&dot, SHEET);
+                frame.fill(&dot, tone(SHEET));
                 frame.stroke(&dot, stroke(color, 1.2));
             }
         }
@@ -388,12 +388,12 @@ impl canvas::Program<Message> for &Plan {
             let at = screen(spot.point());
             frame.stroke(&across(at.y), guide(ACCENT));
             frame.stroke(&up(at.x), guide(ACCENT));
-            frame.fill(&Path::circle(at, 4.0), ACCENT);
+            frame.fill(&Path::circle(at, 4.0), tone(ACCENT));
             // What it would be tied to.
             frame.fill_text(Text {
                 content: format!("{}, {}", spot.x.formula, spot.y.formula),
                 position: Point::new(at.x + 10.0, at.y - 18.0),
-                color: ACCENT,
+                color: tone(ACCENT),
                 size: 12.0.into(),
                 ..Text::default()
             });

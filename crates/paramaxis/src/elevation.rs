@@ -18,6 +18,7 @@ use paramaxis_view::{FlatView, Projection, Scene};
 use crate::menu::Drag;
 use crate::plan::{
     ACCENT, CUT_FILL, Choice, FAINT, INK, Mark, REACH, SHEET, Transform, dashed, label, stroke,
+    tone,
 };
 use crate::viewport;
 
@@ -282,6 +283,7 @@ impl shader::Program<Message> for Model<'_> {
             scene: self.scene.clone(),
             projection: Projection::Flat(view),
             selected: self.selected.clone(),
+            dark: crate::plan::is_dark(),
         }
     }
 }
@@ -469,13 +471,13 @@ impl canvas::Program<Message> for Overlay<'_> {
         for (faces, fill) in [(rest, CUT_FILL), (chosen, ACCENT.scale_alpha(0.5))] {
             let path = outlines(&faces);
             frame.stroke(&path, stroke(INK, 3.0));
-            frame.fill(&path, fill);
+            frame.fill(&path, tone(fill));
         }
         if let Some((left, right)) = self.elevation.crop {
             let (a, b) = (screen(left, 0.0).x, screen(right, 0.0).x);
             let full = |width: f32| Size::new(width.max(0.0), size.height);
-            frame.fill_rectangle(Point::ORIGIN, full(a), SHEET);
-            frame.fill_rectangle(Point::new(b, 0.0), full(size.width - b), SHEET);
+            frame.fill_rectangle(Point::ORIGIN, full(a), tone(SHEET));
+            frame.fill_rectangle(Point::new(b, 0.0), full(size.width - b), tone(SHEET));
         }
 
         for grid in &self.elevation.grids {
