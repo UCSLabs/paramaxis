@@ -10,8 +10,8 @@ use iced::widget::canvas::{self, Frame, Path};
 use iced::widget::{shader, stack};
 use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 use paramaxis_core::{
-    BuildingModel, Category, CategoryKind, DetailLevel, Document, EdgeLine, EdgeView, ElementId,
-    Line2, Pens, Place, Point2, Side, Sight, Surface, VisualStyle,
+    BuildingModel, Category, CategoryKind, CropFrame, DetailLevel, Document, EdgeLine, EdgeView,
+    ElementId, Line2, Pens, Place, Point2, Side, Sight, Surface, VisualStyle,
 };
 use paramaxis_tools::{
     CutFace, CutLayers, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, Pointer,
@@ -19,6 +19,7 @@ use paramaxis_tools::{
 };
 use paramaxis_view::{FlatView, Projection, Ray, Scene};
 
+use crate::cropping;
 use crate::linework::{Found, Linework, LineworkTool, beside, closed, sides};
 use crate::menu::Drag;
 use crate::plan::{
@@ -84,6 +85,10 @@ pub enum Message {
     Sketched(Pointer, Choice),
     /// A right click on something, and where in the window.
     Menu(Option<ElementId>, Point),
+    /// An edge of the frame is being dragged, in a view.
+    CropTo([Point2; 2], Transform),
+    /// It was let go.
+    Cropped,
 }
 
 /// A level or grid as it appears here.
@@ -112,6 +117,10 @@ pub struct Elevation {
     range: (f64, f64),
     /// Left and right limits of a section.
     crop: Option<(f64, f64)>,
+    /// Opposite corners of the only part to show, if it is cut off.
+    pub frame: Option<[Point2; 2]>,
+    /// Whether the edges of that are left out.
+    pub hides_frame: bool,
     extent: Option<[(f64, f64); 2]>,
     faces: Vec<CutFace>,
     /// What some of those are outlined in, if not in black.
@@ -167,6 +176,8 @@ impl Elevation {
             plane: Plane::facing(Facing::South),
             range: (0.0, 1.0),
             crop: None,
+            frame: None,
+            hides_frame: false,
             extent: None,
             faces: vec![],
             inks: BTreeMap::new(),
@@ -187,10 +198,58 @@ impl Elevation {
 
     /// Whether it has a thing in it by name, has it drawn on it or cuts it.
     pub fn names(&self, id: ElementId) -> bool {
-        let mut datums = self.levels.iter().chain(&self.grids).chain(&self.planes);
-        datums.any(|d| d.id == id)
+        let upright = self.grids.iter().chain(&self.planes);
+        let mut upright = upright.filter(|d| self.reaches(d.at));
+        let mut levels = self.levels.iter().filter(|d| self.rises_to(d.at));
+        levels.any(|d| d.id == id)
+            || upright.any(|d| d.id == id)
             || self.marks.iter().any(|(mark, _)| *mark == id)
-            || self.faces.iter().any(|f| f.id == id)
+            || self.faces.iter().any(|f| f.id == id && self.frames(f))
+    }
+
+    /// Whether any of what is cut is in the frame.
+    fn frames(&self, face: &CutFace) -> bool {
+        self.frame.is_none_or(|[low, high]| {
+            let all = || face.outline.iter();
+            all().any(|(x, _)| *x >= low.x)
+                && all().any(|(x, _)| *x <= high.x)
+                && all().any(|(_, z)| *z >= low.y)
+                && all().any(|(_, z)| *z <= high.y)
+        })
+    }
+
+    /// Whether the frame takes in something that far across.
+    fn reaches(&self, x: f64) -> bool {
+        self.frame.is_none_or(|[a, b]| x >= a.x && x <= b.x)
+    }
+
+    /// Whether it takes in a height.
+    fn rises_to(&self, z: f64) -> bool {
+        self.frame.is_none_or(|[a, b]| z >= a.y && z <= b.y)
+    }
+
+    /// Whether a place is neither beyond the ends of a section nor cut off.
+    pub fn keeps(&self, at: Point2) -> bool {
+        let within = self.crop.is_none_or(|(a, b)| at.x >= a && at.x <= b);
+        within && self.reaches(at.x) && self.rises_to(at.y)
+    }
+
+    /// A frame round all there is, with its levels.
+    pub fn round(&self) -> CropFrame {
+        let [mut low, mut high] = self.built();
+        for level in &self.levels {
+            low.y = low.y.min(level.at - 500.0);
+            high.y = high.y.max(level.at + 500.0);
+        }
+        if let Some((left, right)) = self.crop {
+            (low.x, high.x) = (left, right.max(left + CropFrame::LEAST_FLAT));
+        }
+        CropFrame {
+            low: [low.x, low.y],
+            high: [high.x, high.y],
+            off: false,
+            unseen: false,
+        }
     }
 
     fn sight(&self) -> Sight {
@@ -202,6 +261,10 @@ impl Elevation {
         let upright = doc.upright(self.side());
         self.style = upright.visual_style();
         self.detail = upright.detail_level();
+        let corner = |[x, y]: [f64; 2]| Point2::new(x, y);
+        let crop = upright.cropped_to();
+        self.frame = crop.map(|c| [corner(c.low), corner(c.high)]);
+        self.hides_frame = crop.is_some_and(|c| c.unseen);
         // Its ground is seen edge on.
         self.sun = crate::sun::light_of(doc, &upright, None);
         match self.source {
@@ -401,7 +464,7 @@ impl Elevation {
     /// The edge under the pointer that is not drawn as `line` already, with
     /// what it is part of.
     pub fn edge_at(&self, scene: &Scene, at: Point2, reach: f64, line: EdgeLine) -> Option<Found> {
-        if self.crop.is_some_and(|(a, b)| at.x < a || at.x > b) {
+        if !self.keeps(at) {
             return None;
         }
         // What is cut is in front of everything else.
@@ -456,6 +519,14 @@ impl Elevation {
     pub fn transform(&self, size: Size) -> Transform {
         self.seen.set(size);
         self.view.unwrap_or_else(|| {
+            if let Some([low, high]) = self.frame {
+                let margin = (high.x - low.x) * 0.1;
+                let corners = [
+                    Point2::new(low.x - margin, low.y),
+                    Point2::new(high.x + margin, high.y),
+                ];
+                return Transform::fit(&corners, size);
+            }
             let [(left, right), (bottom, top)] =
                 self.extent.unwrap_or([(-7500.0, 7500.0), (0.0, 0.0)]);
             let heights = self.levels.iter().map(|l| l.at);
@@ -556,6 +627,8 @@ struct State {
     pan: Option<Drag>,
     /// A level being dragged: where the pointer started, and whether it has moved.
     level: Option<(ElementId, Point, bool)>,
+    /// The edge of the frame that is held.
+    edge: Option<usize>,
     modifiers: keyboard::Modifiers,
 }
 
@@ -576,11 +649,27 @@ impl Overlay<'_> {
         }
     }
 
+    /// Where the frame is on the screen: left, top, right and bottom. `None`
+    /// while its edges are not to be dragged.
+    fn frame_on_screen(&self, size: Size) -> Option<[f32; 4]> {
+        let is_free = self.picking && self.tool.is_none() && self.draws.is_none();
+        let frame = self.elevation.frame.filter(|_| is_free);
+        let [low, high] = frame.filter(|_| !self.elevation.hides_frame)?;
+        let view = self.elevation.transform(size);
+        let (a, b) = (view.to_screen(low, size), view.to_screen(high, size));
+        Some([a.x, b.y, b.x, a.y])
+    }
+
+    fn edge_at(&self, at: Point, size: Size) -> Option<usize> {
+        cropping::nearest(self.frame_on_screen(size)?, at, size)
+    }
+
     fn level_under(&self, at: Point, size: Size) -> Option<ElementId> {
         let view = self.elevation.transform(size);
         let gap = |l: &Datum| (view.to_screen(Point2::new(0.0, l.at), size).y - at.y).abs();
         let levels = self.elevation.levels.iter();
-        let levels = levels.filter(|l| !self.elevation.skip.contains(&l.id));
+        let levels = levels
+            .filter(|l| !self.elevation.skip.contains(&l.id) && self.elevation.rises_to(l.at));
         let levels = levels.map(|l| (gap(l), l.id));
         levels
             .filter(|(gap, _)| *gap <= REACH / 2.0)
@@ -594,12 +683,14 @@ impl Overlay<'_> {
         let across = here.x;
         let reach = f64::from(REACH) / 2.0 * view.scale();
         let free = |id: &ElementId| !self.elevation.skip.contains(id);
+        if !self.elevation.reaches(here.x) || !self.elevation.rises_to(here.y) {
+            return None;
+        }
         let mut marks = self.elevation.marks.iter().rev().filter(|(id, _)| free(id));
         if let Some((id, _)) = marks.find(|(_, m)| m.is_at(here, 250.0, reach)) {
             return Some(*id);
         }
-        let crop = self.elevation.crop;
-        if crop.is_some_and(|(a, b)| across < a || across > b) {
+        if !self.elevation.keeps(here) {
             return None;
         }
         let planes = self.elevation.planes.iter();
@@ -652,6 +743,10 @@ impl canvas::Program<Message> for Overlay<'_> {
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let at = inside?;
+                if let Some(edge) = self.edge_at(at, size) {
+                    state.edge = Some(edge);
+                    return Some(canvas::Action::capture());
+                }
                 if self.tool.is_some() {
                     let z = view.to_model(at, size).y;
                     return publish(Message::Clicked(z, reach)).map(canvas::Action::and_capture);
@@ -682,6 +777,12 @@ impl canvas::Program<Message> for Overlay<'_> {
                 state.pan = Some(Drag::new(button, cursor.position()?));
                 Some(canvas::Action::capture())
             }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if state.edge.is_some() =>
+            {
+                state.edge = None;
+                publish(Message::Cropped).map(canvas::Action::and_capture)
+            }
             Event::Mouse(mouse::Event::ButtonReleased(button)) => {
                 if state.pan.as_ref().is_some_and(|d| d.button() == button) {
                     let Some(at) = state.pan.take()?.clicked() else {
@@ -700,6 +801,12 @@ impl canvas::Program<Message> for Overlay<'_> {
                 })
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                if let Some(edge) = state.edge {
+                    let at = position - (bounds.position() - Point::ORIGIN);
+                    let to = view.to_model(at, size);
+                    let frame = cropping::moved(self.elevation.frame?, edge, to);
+                    return publish(Message::CropTo(frame, view));
+                }
                 if let Some(drag) = &mut state.pan {
                     let moved = drag.moved(position)?;
                     return publish(Message::ViewChanged(view.panned(moved)));
@@ -824,8 +931,20 @@ impl canvas::Program<Message> for Overlay<'_> {
             frame.fill_rectangle(Point::ORIGIN, full(a), tone(SHEET));
             frame.fill_rectangle(Point::new(b, 0.0), full(size.width - b), tone(SHEET));
         }
+        let kept = self.elevation.frame.map(|[low, high]| {
+            let (a, b) = (screen(low.x, low.y), screen(high.x, high.y));
+            let edges = [a.x, b.y, b.x, a.y];
+            cropping::cover(&mut frame, edges, tone(SHEET));
+            let shape = Rectangle::new(Point::new(a.x, b.y), Size::new(b.x - a.x, a.y - b.y));
+            if !self.elevation.hides_frame {
+                let path = Path::rectangle(shape.position(), shape.size());
+                frame.stroke(&path, dashed(FAINT));
+            }
+            shape
+        });
 
-        for grid in &self.elevation.grids {
+        let reaches = |d: &&Datum| self.elevation.reaches(d.at);
+        for grid in self.elevation.grids.iter().filter(reaches) {
             let x = screen(grid.at, 0.0).x;
             let color = self.color_of(grid.id);
             frame.stroke(
@@ -835,7 +954,7 @@ impl canvas::Program<Message> for Overlay<'_> {
             frame.stroke(&Path::circle(Point::new(x, 16.0), 11.0), stroke(color, 1.0));
             label(&mut frame, grid.name.clone(), Point::new(x, 16.0), color);
         }
-        for plane in &self.elevation.planes {
+        for plane in self.elevation.planes.iter().filter(reaches) {
             let x = screen(plane.at, 0.0).x;
             let chosen = self.selected.contains(&plane.id);
             let color = if chosen { ACCENT } else { plan::REFERENCE };
@@ -843,7 +962,8 @@ impl canvas::Program<Message> for Overlay<'_> {
             frame.stroke(&line, dashed(color));
             label(&mut frame, plane.name.clone(), Point::new(x, 16.0), color);
         }
-        for level in &self.elevation.levels {
+        let levels = self.elevation.levels.iter();
+        for level in levels.filter(|l| self.elevation.rises_to(l.at)) {
             let moving = state
                 .level
                 .filter(|(id, _, moved)| *id == level.id && *moved);
@@ -862,11 +982,27 @@ impl canvas::Program<Message> for Overlay<'_> {
                 }
             }
         }
-        for (id, mark) in &self.elevation.marks {
-            let chosen = self.selected.contains(id);
-            let own = self.elevation.inks.get(id).copied().unwrap_or(INK.into());
-            let ink = if chosen { own.colored(ACCENT) } else { own };
-            mark.draw(&mut frame, view, 100, ink);
+        let draw_marks = |frame: &mut Frame, view: Transform| {
+            for (id, mark) in &self.elevation.marks {
+                let chosen = self.selected.contains(id);
+                let own = self.elevation.inks.get(id).copied().unwrap_or(INK.into());
+                let ink = if chosen { own.colored(ACCENT) } else { own };
+                mark.draw(frame, view, 100, ink);
+            }
+        };
+        // By itself, as a frame puts what is clipped under all else in it.
+        let mut written = Frame::new(renderer, size);
+        match kept {
+            None => draw_marks(&mut frame, view),
+            Some(kept) => {
+                if let Some(region) = Rectangle::with_size(size).intersection(&kept) {
+                    written.with_clip(region, |frame| {
+                        // It takes the frame for the whole view.
+                        frame.translate(region.position() - Point::ORIGIN);
+                        draw_marks(frame, view.centred_on(view.to_model(region.center(), size)));
+                    });
+                }
+            }
         }
         if let Some(work) = &self.elevation.work {
             let within = self.elevation.built();
@@ -929,7 +1065,17 @@ impl canvas::Program<Message> for Overlay<'_> {
             };
             draw_level(&mut frame, &name, at, screen(0.0, at).y, ACCENT);
         }
-        vec![frame.into_geometry()]
+        let mut over = Frame::new(renderer, size);
+        if let Some(edges) = self.frame_on_screen(size) {
+            let near = cursor.position_in(bounds);
+            let near = state.edge.or(near.and_then(|at| self.edge_at(at, size)));
+            cropping::draw_handles(&mut over, edges, (tone(ACCENT), tone(SHEET)), near);
+        }
+        vec![
+            frame.into_geometry(),
+            written.into_geometry(),
+            over.into_geometry(),
+        ]
     }
 
     fn mouse_interaction(
@@ -941,8 +1087,10 @@ impl canvas::Program<Message> for Overlay<'_> {
         let Some(at) = cursor.position_in(bounds) else {
             return mouse::Interaction::default();
         };
-        if state.pan.is_some() {
+        if state.pan.is_some() || state.edge.is_some() {
             mouse::Interaction::Grabbing
+        } else if self.edge_at(at, bounds.size()).is_some() {
+            mouse::Interaction::Grab
         } else if self.tool.is_some() || self.draws.is_some() {
             mouse::Interaction::Crosshair
         } else if self.picking && self.level_under(at, bounds.size()).is_some() {

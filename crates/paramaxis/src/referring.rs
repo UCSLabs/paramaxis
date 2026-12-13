@@ -6,6 +6,8 @@ use iced::widget::{button, column, row, scrollable, space, text};
 use iced::{Center, Element, Fill, Theme};
 use paramaxis_core::{BuildingModel, Document, ElementId, Facing, Placed, Point2, ScheduleRow};
 
+use paramaxis_view::Scene;
+
 use crate::app::{App, Command, model_in};
 use crate::dialog::{main, title};
 use crate::dock::Panel;
@@ -98,6 +100,20 @@ impl App {
         })
     }
 
+    /// Whether the crop of an elevation or section takes in any of something.
+    fn is_in_frame(&self, on: &Elevation, scene: &Scene, one: &BTreeSet<ElementId>) -> bool {
+        let Some([low, high]) = on.frame else {
+            return true;
+        };
+        let across = |x, y| on.plane().across(Point2::new(x, y));
+        let from = across(0.0, 0.0);
+        let turn = (across(0.0, 1.0) - from).atan2(across(1.0, 0.0) - from);
+        scene.extent(Some(one), turn).is_some_and(|b| {
+            meet((b.low[0] + from, b.high[0] + from), (low.x, high.x))
+                && meet((b.low[2], b.high[2]), (low.y, high.y))
+        })
+    }
+
     fn is_on_upright(&self, id: ElementId, panel: Panel) -> bool {
         let shown = self.without(panel);
         let (model, scene) = match &shown {
@@ -132,9 +148,10 @@ impl App {
             });
         };
         if let Some(elevation) = Elevation::new(&self.doc, model, source, None)
-            && elevation.names(id)
+            && let found = elevation.names(id)
+            && (found || !self.is_in_frame(&elevation, scene, &one))
         {
-            return true;
+            return found;
         }
         let Source::Section(section) = source else {
             return scene.extent(Some(&one), 0.0).is_some();

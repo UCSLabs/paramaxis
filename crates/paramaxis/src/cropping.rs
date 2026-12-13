@@ -3,10 +3,12 @@
 use glam::{Vec2, Vec3};
 use iced::widget::canvas::{Frame, Path, Stroke};
 use iced::{Color, Point, Size, Theme};
-use paramaxis_core::{CropFrame, ElementId, Point2};
+use paramaxis_core::{CropFrame, ElementId, Point2, Upright};
 use paramaxis_view::{Camera, Scene};
 
 use crate::app::App;
+use crate::dock::Panel;
+use crate::elevation::Source;
 use crate::viewport::View;
 
 /// What to do with the crop of a view.
@@ -86,8 +88,29 @@ fn round(view: &View) -> CropFrame {
 
 impl App {
     pub fn set_crop_3d(&mut self, what: Cropping) {
-        self.notice = None;
         let mut upright = self.doc.upright(self.shown_3d());
+        // It is only a part of the view from somewhere.
+        if upright.saved.is_none() {
+            upright.saved = Some(self.orientation());
+        }
+        self.set_crop_upright(upright, what, round(&self.view));
+    }
+
+    /// Of the elevation or section in hand.
+    pub fn set_crop_side(&mut self, what: Cropping) {
+        let Some(Panel::Elevation(source)) = self.active_view() else {
+            return;
+        };
+        if let Some(elevation) = self.elevations.get(&source)
+            && let Some(side) = elevation.side()
+        {
+            let round = elevation.round();
+            self.set_crop_upright(self.doc.upright(Some(side)), what, round);
+        }
+    }
+
+    fn set_crop_upright(&mut self, mut upright: Upright, what: Cropping, round: CropFrame) {
+        self.notice = None;
         let name = match (what, &mut upright.crop) {
             (Cropping::Toggle, Some(crop)) => {
                 crop.off = !crop.off;
@@ -103,17 +126,10 @@ impl App {
             (Cropping::Edges, None) => return,
             (Cropping::Toggle | Cropping::Round, crop) => {
                 let unseen = crop.is_some_and(|c| c.unseen);
-                *crop = Some(CropFrame {
-                    unseen,
-                    ..round(&self.view)
-                });
+                *crop = Some(CropFrame { unseen, ..round });
                 "Crop View"
             }
         };
-        // It is only a part of the view from somewhere.
-        if upright.saved.is_none() {
-            upright.saved = Some(self.orientation());
-        }
         self.change(name, |t| t.set_upright(upright));
     }
 
@@ -138,6 +154,24 @@ impl App {
                 let hidden = !self.doc.hides_crop(view);
                 self.change("Crop Region", |t| t.hide_crop(view, hidden));
             }
+        }
+    }
+
+    /// Keeps the crop of an elevation or section as it was dragged.
+    pub fn keep_crop_side(&mut self, source: Source) {
+        let Some(elevation) = self.elevations.get(&source) else {
+            return;
+        };
+        let (Some([low, high]), Some(side)) = (elevation.frame, elevation.side()) else {
+            return;
+        };
+        let mut upright = self.doc.upright(Some(side));
+        let before = upright.crop;
+        if let Some(crop) = &mut upright.crop {
+            (crop.low, crop.high) = ([low.x, low.y], [high.x, high.y]);
+        }
+        if upright.crop != before {
+            self.change("Crop Region", |t| t.set_upright(upright));
         }
     }
 
@@ -199,9 +233,9 @@ pub fn nearest(crop: [f32; 4], at: Point, size: Size) -> Option<usize> {
     near.min_by(|a, b| away[*a].total_cmp(&away[*b]))
 }
 
-/// The crop of a plan with one of its edges taken to a place.
+/// The crop of a flat view with one of its edges taken to a place.
 pub fn moved([mut low, mut high]: [Point2; 2], edge: usize, to: Point2) -> [Point2; 2] {
-    // The least that a plan can show.
+    // The least that one can show.
     const LEAST: f64 = 100.0;
     match edge {
         0 => low.x = to.x.min(high.x - LEAST),
@@ -247,25 +281,28 @@ pub fn keeps(view: &View, at: Vec2, aspect: f32) -> bool {
     view.crop.is_none_or(|crop| crop.holds(at))
 }
 
-/// Covers what is outside the frame, and draws its edges.
-pub fn draw(view: &View, crop: &CropFrame, frame: &mut Frame, theme: &Theme, near: Option<usize>) {
+/// Covers all of a view but what is between a left, top, right and bottom.
+pub fn cover(frame: &mut Frame, [left, top, right, bottom]: [f32; 4], blank: Color) {
     let size = frame.size();
-    let [left, top, right, bottom] = on_screen(view, crop, size);
     let x = [left, right].map(|v| v.clamp(0.0, size.width));
     let y = [top, bottom].map(|v| v.clamp(0.0, size.height));
-    let blank = theme.extended_palette().background.base.color;
     let tall = y[1] - y[0];
+    let below = Size::new(size.width, size.height - y[1]);
     for (at, size) in [
         (Point::ORIGIN, Size::new(size.width, y[0])),
-        (
-            Point::new(0.0, y[1]),
-            Size::new(size.width, size.height - y[1]),
-        ),
+        (Point::new(0.0, y[1]), below),
         (Point::new(0.0, y[0]), Size::new(x[0], tall)),
         (Point::new(x[1], y[0]), Size::new(size.width - x[1], tall)),
     ] {
         frame.fill_rectangle(at, size, blank);
     }
+}
+
+/// Covers what is outside the frame, and draws its edges.
+pub fn draw(view: &View, crop: &CropFrame, frame: &mut Frame, theme: &Theme, near: Option<usize>) {
+    let [left, top, right, bottom] = on_screen(view, crop, frame.size());
+    let blank = theme.extended_palette().background.base.color;
+    cover(frame, [left, top, right, bottom], blank);
     if crop.unseen {
         return;
     }

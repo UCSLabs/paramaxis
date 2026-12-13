@@ -328,6 +328,8 @@ pub enum Command {
     Crop3d(Cropping),
     /// The crop of the plan in hand.
     CropPlan(Cropping),
+    /// The crop of the elevation or section in hand.
+    CropSide(Cropping),
     /// Casts shadows in the view last worked in, or stops.
     Shadows,
     /// Draws where the sun goes in the 3D view, or stops.
@@ -408,7 +410,7 @@ impl Command {
             Self::Dimension => "Dimension".into(),
             Self::Tag => "Tag".into(),
             Self::TagAll => "Tag all".into(),
-            Self::Crop3d(_) | Self::CropPlan(_) => "Crop view".into(),
+            Self::Crop3d(_) | Self::CropPlan(_) | Self::CropSide(_) => "Crop view".into(),
             Self::FindText => "Find/Replace".into(),
             Self::OpenSheet => "Open sheet".into(),
             Self::Note => "Text".into(),
@@ -1972,6 +1974,13 @@ impl App {
             }
             M::Picked(picked, choice) => return self.pick(picked, choice),
             M::Menu(under, at) => self.open_menu(Panel::Elevation(source), under, at),
+            M::CropTo(frame, view) => {
+                if let Some(elevation) = self.elevations.get_mut(&source) {
+                    elevation.frame = Some(frame);
+                    elevation.set_view(Some(view));
+                }
+            }
+            M::Cropped => self.keep_crop_side(source),
             M::LevelDragged(level, to) => {
                 self.notice = None;
                 self.change("Move Level", |t| t.move_level(level, to));
@@ -2894,6 +2903,7 @@ impl App {
             }
             Command::Lock(lock) => self.lock_view(lock),
             Command::CropPlan(what) => self.set_crop_plan(what),
+            Command::CropSide(what) => self.set_crop_side(what),
             Command::Crop3d(what) => {
                 self.show_3d(self.saved_view);
                 self.set_crop_3d(what);
@@ -3157,8 +3167,14 @@ impl App {
                 let isolate = Command::Temporary(Temporary::Isolate);
                 items.push(action("Isolate for now", isolate, any));
                 let reset = Command::Temporary(Temporary::Reset);
-                if let Panel::Plan(_) = menu.panel {
-                    let round = Command::CropPlan(Cropping::Round);
+                let round = match menu.panel {
+                    Panel::Plan(_) => Some(Command::CropPlan(Cropping::Round)),
+                    Panel::Elevation(source) if source.side().is_some() => {
+                        Some(Command::CropSide(Cropping::Round))
+                    }
+                    _ => None,
+                };
+                if let Some(round) = round {
                     items.push(action("Crop round everything", round, true));
                 }
                 if view_of(menu.panel).is_some() {
@@ -6234,6 +6250,18 @@ impl App {
                     run(Command::Shadows),
                     upright.shadows,
                 ));
+                if let Panel::Elevation(_) = panel
+                    && upright.on.is_some()
+                {
+                    let crop = upright.cropped_to();
+                    let toggle = run(Command::CropSide(Cropping::Toggle));
+                    bar = bar.push(press(i::CROP, "Crop view", toggle, crop.is_some()));
+                    if let Some(crop) = crop {
+                        let edges = run(Command::CropSide(Cropping::Edges));
+                        let label = "Show crop edges";
+                        bar = bar.push(press(i::CROP_EDGES, label, edges, !crop.unseen));
+                    }
+                }
                 if solid.is_some() {
                     let crop = upright.cropped_to();
                     // Each picture of a walkthrough is whole.
@@ -6840,6 +6868,11 @@ mod tests {
 
     /// Points in the empty part of the default layout's plan and 3D panes.
     const PLAN: Point = Point::new(700.0, 481.0);
+    /// Where a place in the plan or an elevation is in the window, within a few
+    /// pixels. It goes by their right edge.
+    fn in_pane(at: Point, size: Size) -> Point {
+        Point::new(1075.0 - size.width + at.x, 208.0 + at.y)
+    }
     const VIEW_3D: Point = Point::new(1330.0, 481.0);
 
     #[test]
@@ -8023,21 +8056,18 @@ mod tests {
         ui.0.run(Command::CropPlan(Cropping::Toggle));
         assert_eq!(ui.0.doc.crop(callout), Some([low, high]));
 
-        // Its right edge is dragged, the dot being in the middle of that. The
-        // plan is as wide as its tab, and the crop fits in it.
+        // Its right edge is dragged, by the dot in the middle of that.
         let plans = |ui: &Ui| ui.0.plans[&callout].crop.unwrap();
-        let rows = (400..560).step_by(16).map(|y| y as f32);
-        let columns = (340..1140).rev().step_by(10);
-        let spots = rows.flat_map(|y| columns.clone().map(move |x| (x as f32, y)));
-        let found = spots.into_iter().find(|(x, y)| {
-            ui.drag(
-                Point::new(*x, *y),
-                Point::new(*x - 40.0, *y),
-                keyboard::Modifiers::empty(),
-            );
-            ui.0.doc.crop(callout) != Some([low, high])
-        });
-        assert!(found.is_some(), "{}", ui.0.status());
+        ui.move_to(PLAN);
+        let dot = {
+            let plan = &ui.0.plans[&callout];
+            let size = plan.seen.get();
+            let side = paramaxis_core::Point2::new(high.x, (low.y + high.y) / 2.0);
+            in_pane(plan.transform(size).to_screen(side, size), size)
+        };
+        let none = keyboard::Modifiers::empty();
+        ui.drag(dot, Point::new(dot.x - 40.0, dot.y), none);
+        assert!(plans(&ui)[1].x < high.x, "{}", ui.0.status());
         let now = ui.0.doc.crop(callout).unwrap();
         assert_eq!(now, plans(&ui));
         ui.0.travel(history::Message::Undo(1));
@@ -11419,6 +11449,107 @@ mod tests {
         send(&mut ui, M::DeleteStyle(style));
         assert_eq!(ui.0.doc.line_styles().len(), 8);
         assert_eq!(ui.0.doc.lines_with(style), 0);
+    }
+
+    #[test]
+    fn elevations_and_sections_are_cropped() {
+        use paramaxis_core::{Line2, Placed, Point2, Sheet, Side, Viewport};
+        let mut ui = Ui::with(sample::floors(2).unwrap());
+        let all = ui.0.scene.extent(None, 0.0).unwrap();
+        let middle = [0, 1].map(|i| (all.low[i] + all.high[i]) / 2.0);
+        // One on each floor that the section goes through.
+        let walls: Vec<_> = {
+            let walls = ui.0.model.walls().iter().filter(|(_, w)| {
+                let line = w.geometry.location_line;
+                (line.start.y < middle[1]) != (line.end.y < middle[1])
+            });
+            let (low, high): (Vec<_>, Vec<_>) =
+                walls.partition(|(_, w)| w.geometry.base_elevation < 1000.0);
+            vec![*low[0].0, *high[0].0]
+        };
+        let mut section = None;
+        ui.0.change("Section", |t| {
+            let end = |x: f64| Point2::new(x, middle[1]);
+            let line = Line2::new(end(all.low[0] - 500.0), end(all.high[0] + 500.0));
+            section = Some(t.create_section(line, 20_000.0)?);
+            Ok(())
+        });
+        let section = section.unwrap();
+        let none = keyboard::Modifiers::empty();
+        for (source, placed, side) in [
+            (
+                Source::Facing(Facing::South),
+                Placed::Elevation(Facing::South),
+                Side::Facing(Facing::South),
+            ),
+            (
+                Source::Section(section),
+                Placed::Section(section),
+                Side::Section(section),
+            ),
+        ] {
+            let panel = Panel::Elevation(source);
+            ui.0.dock.open(panel);
+            ui.0.last_view = Some(panel);
+            ui.0.sync_views();
+            let bounds = |ui: &Ui| {
+                let at = Viewport {
+                    view: placed,
+                    at: Point2::new(0.0, 0.0),
+                    scale: 100,
+                };
+                let app = &ui.0;
+                let sheet = Sheet::default();
+                let drawn = crate::drawing::of(&app.doc, &app.model, &app.scene, &sheet, &at);
+                drawn.bounds().unwrap()
+            };
+            let seen = |ui: &Ui| -> BTreeSet<ElementId> {
+                let is_in = |id: &ElementId| {
+                    let places = ui.0.views_with(*id);
+                    places.iter().any(|p| p.panel == panel)
+                };
+                walls.iter().copied().filter(is_in).collect()
+            };
+            let (whole, before) = (bounds(&ui), seen(&ui));
+            ui.0.run(Command::CropSide(Cropping::Toggle));
+            let kept = |ui: &Ui| ui.0.doc.upright(Some(side)).crop.unwrap();
+            let round = kept(&ui);
+            assert!(round.low[1] < 0.0 && round.high[1] > 3000.0, "{round:?}");
+            assert_eq!(seen(&ui), before);
+
+            // Its top is dragged down below the upper floor, by the dot there.
+            let shown = |ui: &Ui| ui.0.elevations[&source].frame.unwrap();
+            ui.move_to(PLAN);
+            let dot = {
+                let on = &ui.0.elevations[&source];
+                let size = on.seen.get();
+                let across = (round.low[0] + round.high[0]) / 2.0;
+                let top = Point2::new(across, round.high[1]);
+                in_pane(on.transform(size).to_screen(top, size), size)
+            };
+            ui.drag(dot, Point::new(dot.x, dot.y + 30.0), none);
+            let now = kept(&ui);
+            assert!(now.high[1] < round.high[1], "{now:?} {round:?}");
+            assert_eq!((now.low, now.high[0]), (round.low, round.high[0]));
+            assert_eq!(shown(&ui)[1].y, now.high[1]);
+
+            let mut upright = ui.0.doc.upright(Some(side));
+            upright.crop.as_mut().unwrap().high[1] = 2000.0;
+            ui.0.change("Crop", |t| t.set_upright(upright));
+            let cropped = bounds(&ui);
+            let only = seen(&ui);
+            assert!(!only.is_empty() && only.len() < before.len());
+            assert!(cropped.1.y < whole.1.y, "{cropped:?} {whole:?}");
+            let upper = ui.0.doc.levels()[1];
+            let places = ui.0.views_with(upper);
+            assert!(places.iter().all(|p| p.panel != panel));
+
+            ui.0.run(Command::CropSide(Cropping::Edges));
+            assert!(ui.0.elevations[&source].hides_frame);
+            ui.0.run(Command::CropSide(Cropping::Toggle));
+            assert!(ui.0.elevations[&source].frame.is_none() && kept(&ui).off);
+            assert_eq!(bounds(&ui), whole);
+        }
     }
 
     #[test]

@@ -6,9 +6,9 @@ use std::sync::Arc;
 use glam::Vec3;
 use iced::Color;
 use paramaxis_core::{
-    BuildingModel, Category, CategoryKind, Dashes, Document, EdgeView, ElementId, Facing, Graphics,
-    Hatch, Line2, Patterns, Pens, Placed, Point2, ScheduleRow, Sheet, Side, Sight, Sizes, Upright,
-    Viewport, VisualStyle,
+    BuildingModel, Category, CategoryKind, CropFrame, Dashes, Document, EdgeView, ElementId,
+    Facing, Graphics, Hatch, Line2, Patterns, Pens, Placed, Point2, ScheduleRow, Sheet, Side,
+    Sight, Sizes, Upright, Viewport, VisualStyle,
 };
 use paramaxis_tools::{Plane, cut_faces, cut_layers, depths, extent};
 use paramaxis_view::{Camera, FlatView, Lines, Projection, Scene, Shot, Viewpoint};
@@ -576,6 +576,17 @@ fn elevation(
         Some(length) => (0.0, length),
         None => (left, right),
     };
+    let frame = upright.cropped_to();
+    let (left, right, bottom, top) = match frame {
+        Some(CropFrame { low, high, .. }) => {
+            let (from, to) = match crop {
+                Some(_) => (low[0].max(left), high[0].min(right)),
+                None => (low[0], high[0]),
+            };
+            (from, to.max(from), low[1], high[1])
+        }
+        None => (left, right, bottom, top),
+    };
     let paper = |x: f64, z: f64| p(x / scale, z / scale);
 
     let (fx, fy) = plane.forward();
@@ -622,7 +633,8 @@ fn elevation(
         depth,
         sight,
         see_through: style == VisualStyle::Wireframe,
-        crop: crop.map(|length| (0.0, (length / 1000.0) as f32)),
+        crop: (crop.is_some() || frame.is_some())
+            .then_some(((left / 1000.0) as f32, (right / 1000.0) as f32)),
     };
     // Realistic pictures go without.
     let lines = match style == VisualStyle::Realistic && has_picture {
@@ -711,11 +723,31 @@ fn elevation(
         }
     }
 
+    let look = doc.upright_look(&upright, model).ok();
+    let write = |drawing: &mut Drawing| {
+        for (id, category, drawn) in doc.drawn_on(side, scale) {
+            drawing.layer = category.name();
+            let paint = look.as_ref().and_then(|l| l.of(id)).unwrap_or_default();
+            drawing.pen = Pen::of(&paint, &pens, category.kind(), false);
+            let ink = crate::plan::ink_of(paint).unwrap_or(INK);
+            crate::plan::Mark::Drawn(category, drawn).add_to(drawing, scale, ink);
+        }
+        drawing.pen = Pen::default();
+    };
+    // Levels and grids run on past the frame, but nothing else does.
+    if let Some(CropFrame { low, high, .. }) = frame {
+        write(&mut drawing);
+        drawing = drawing.cropped([paper(low[0], low[1]), paper(high[0], high[1])]);
+    }
+
     let margin = 12.0;
     let (from, to) = (left / scale - margin, right / scale + margin);
     drawing.layer = Category::Levels.name();
     for level in doc.levels() {
         let height = doc.elevation(level).unwrap_or_default();
+        if frame.is_some() && !(bottom..=top).contains(&height) {
+            continue;
+        }
         let y = height / scale;
         drawing.dashed(vec![p(from, y), p(to, y)], THIN, FAINT);
         let name = doc.name(level).unwrap_or_default();
@@ -738,19 +770,9 @@ fn elevation(
         let name = doc.name(id).unwrap_or_default();
         drawing.text(bubble, TEXT, name, INK, Align::Centre);
     }
-    let side = match source {
-        Source::Facing(facing) => Side::Facing(facing),
-        Source::Section(id) => Side::Section(id),
-    };
-    let look = doc.upright_look(&upright, model).ok();
-    for (id, category, drawn) in doc.drawn_on(side, scale) {
-        drawing.layer = category.name();
-        let paint = look.as_ref().and_then(|l| l.of(id)).unwrap_or_default();
-        drawing.pen = Pen::of(&paint, &pens, category.kind(), false);
-        let ink = crate::plan::ink_of(paint).unwrap_or(INK);
-        crate::plan::Mark::Drawn(category, drawn).add_to(&mut drawing, scale, ink);
+    if frame.is_none() {
+        write(&mut drawing);
     }
-    drawing.pen = Pen::default();
     drawing
 }
 

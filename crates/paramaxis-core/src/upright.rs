@@ -52,7 +52,7 @@ pub struct Upright {
     /// All that a 3D view shows, if not everything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section_box: Option<SectionBox>,
-    /// The edges that a 3D view is cut off at, if it has had any.
+    /// The edges that it is cut off at, if it has had any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crop: Option<CropFrame>,
     /// Whether it can only be moved and zoomed, not turned.
@@ -99,7 +99,8 @@ fn is_usual(angle: &f64) -> bool {
     *angle == Orientation::USUAL
 }
 
-/// The part of a 3D view that is kept, as a frame in front of the eye. Across
+/// The part of an upright view that is kept. In elevations and sections it is
+/// millimetres across and up. In 3D it is a frame in front of the eye: across
 /// and up from where it looks, for each unit ahead.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CropFrame {
@@ -114,16 +115,17 @@ pub struct CropFrame {
 }
 
 impl CropFrame {
-    /// The least that it can be across.
+    /// The least that it can be across in 3D, and in other views.
     pub const LEAST: f64 = 0.01;
+    pub const LEAST_FLAT: f64 = 100.0;
 
     pub fn holds(&self, at: [f64; 2]) -> bool {
         (0..2).all(|i| (self.low[i]..=self.high[i]).contains(&at[i]))
     }
 
-    fn check(&self) -> Result<()> {
+    fn check(&self, least: f64) -> Result<()> {
         let all = self.low.iter().chain(&self.high);
-        let is_open = (0..2).all(|i| self.high[i] - self.low[i] >= Self::LEAST * 0.99);
+        let is_open = (0..2).all(|i| self.high[i] - self.low[i] >= least * 0.99);
         match all.into_iter().all(|v| v.is_finite()) && is_open {
             true => Ok(()),
             false => Err(Error::InvalidValue("a crop needs a size".into())),
@@ -434,10 +436,11 @@ impl Document {
             }
         }
         if let Some(crop) = &upright.crop {
-            crop.check()?;
-            if matches!(upright.on, Some(Side::Facing(_) | Side::Section(_))) {
-                return Err(Error::InvalidValue("only 3D views have a frame".into()));
-            }
+            let is_flat = matches!(upright.on, Some(Side::Facing(_) | Side::Section(_)));
+            crop.check(match is_flat {
+                true => CropFrame::LEAST_FLAT,
+                false => CropFrame::LEAST,
+            })?;
         }
         if let Some(walk) = &upright.walk {
             walk.check()?;
