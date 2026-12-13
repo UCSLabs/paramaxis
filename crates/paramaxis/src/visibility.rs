@@ -7,8 +7,8 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill};
 use paramaxis_core::{
-    Category, Color, Document, ElementId, FilterUse, Graphics, LinePattern, PENS, Result, Schedule,
-    Side, Transaction, Upright, ViewFilter, ViewSettings,
+    Category, CategoryKind, Color, Document, ElementId, FilterUse, Graphics, LinePattern, PENS,
+    Result, Schedule, Side, Transaction, Upright, ViewFilter, ViewSettings,
 };
 
 use crate::dialog::{self, action};
@@ -223,32 +223,26 @@ impl fmt::Display for ColorChoice {
     }
 }
 
+/// A pen, with how thick it draws at the largest and smallest scales.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct PenChoice(Option<u8>);
-
-impl PenChoice {
-    fn all() -> Vec<Self> {
-        let pens = (1..=PENS.len()).map(|n| Self(Some(n as u8)));
-        std::iter::once(Self(None)).chain(pens).collect()
-    }
-}
+struct PenChoice(Option<u8>, Option<(f64, f64)>);
 
 impl fmt::Display for PenChoice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let width = |n: u8| PENS.get(usize::from(n).checked_sub(1)?);
-        match self.0.and_then(|n| Some((n, width(n)?))) {
-            Some((n, width)) => write!(f, "{n}: {width} mm"),
-            None => f.write_str("Usual"),
+        match (self.0, self.1) {
+            (Some(n), Some((low, high))) if low == high => write!(f, "{n}: {low} mm"),
+            (Some(n), Some((low, high))) => write!(f, "{n}: {low}–{high} mm"),
+            _ => f.write_str("Usual"),
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct PatternChoice(Option<LinePattern>);
+struct PatternChoice(Option<LinePattern>, &'static str);
 
 impl fmt::Display for PatternChoice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0.map_or("Usual", LinePattern::name))
+        f.write_str(self.1)
     }
 }
 
@@ -307,25 +301,34 @@ pub fn colors<'a, M: Clone + 'a>(
 }
 
 pub fn pens<'a, M: Clone + 'a>(
+    doc: &Document,
+    kind: CategoryKind,
     current: Option<u8>,
     change: impl Fn(Option<u8>) -> M + 'a,
 ) -> Element<'a, M> {
-    pick_list(PenChoice::all(), Some(PenChoice(current)), move |c| {
-        change(c.0)
-    })
-    .text_size(TEXT_SIZE)
-    .padding([1, 6])
-    .width(115)
-    .into()
+    let weights = doc.line_weights();
+    let choice = |n: Option<u8>| PenChoice(n, n.and_then(|n| weights.range(n, kind)));
+    let numbers = (1..=PENS.len()).map(|n| Some(n as u8));
+    let all: Vec<_> = std::iter::once(None).chain(numbers).map(choice).collect();
+    pick_list(all, Some(choice(current)), move |c| change(c.0))
+        .text_size(TEXT_SIZE)
+        .padding([1, 6])
+        .width(115)
+        .into()
 }
 
 pub fn line_patterns<'a, M: Clone + 'a>(
+    doc: &Document,
     current: Option<LinePattern>,
     change: impl Fn(Option<LinePattern>) -> M + 'a,
 ) -> Element<'a, M> {
-    let all = LinePattern::ALL.map(|p| PatternChoice(Some(p)));
-    let all: Vec<_> = std::iter::once(PatternChoice(None)).chain(all).collect();
-    pick_list(all, Some(PatternChoice(current)), move |c| change(c.0))
+    let all = doc.line_patterns().into_iter();
+    let all = all.map(|(p, d)| PatternChoice(Some(p), d.name));
+    let all: Vec<_> = std::iter::once(PatternChoice(None, "Usual"))
+        .chain(all)
+        .collect();
+    let shown = all.iter().find(|c| c.0 == current).copied();
+    pick_list(all, shown, move |c| change(c.0))
         .text_size(TEXT_SIZE)
         .padding([1, 6])
         .width(115)
@@ -491,16 +494,23 @@ impl Visibility {
             Lines::Of(category) => category.name(),
             Lines::Found(i) => doc.name(settings.filters[i].filter).unwrap_or_default(),
         };
-        let weight = pens(current.weight, move |weight| {
+        let kind = match of {
+            Lines::Of(category) => category.kind(),
+            Lines::Found(i) => {
+                let filter = doc.filter(settings.filters[i].filter);
+                filter.map_or(CategoryKind::Model, |f| f.category.kind())
+            }
+        };
+        let weight = pens(doc, kind, current.weight, move |weight| {
             of.draw(Graphics { weight, ..current })
         });
-        let cut = pens(current.cut_weight, move |cut_weight| {
+        let cut = pens(doc, kind, current.cut_weight, move |cut_weight| {
             of.draw(Graphics {
                 cut_weight,
                 ..current
             })
         });
-        let pattern = line_patterns(current.pattern, move |pattern| {
+        let pattern = line_patterns(doc, current.pattern, move |pattern| {
             of.draw(Graphics { pattern, ..current })
         });
         let line = |label| text(label).size(TEXT_SIZE).width(220);

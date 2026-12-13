@@ -56,6 +56,8 @@ pub enum Page {
     /// How much plans show at each scale.
     Detail,
     Styles,
+    LinePatterns,
+    LineWeights,
 }
 
 /// What the dialogs remember, whether or not one is open.
@@ -97,6 +99,8 @@ pub struct Review {
     pub patterns: crate::patterns::Draft,
     pub detail: crate::detail_levels::Draft,
     pub styles: crate::object_styles::Draft,
+    pub line_patterns: crate::line_patterns::Draft,
+    pub line_weights: crate::line_weights::Draft,
 }
 
 #[derive(Debug, Clone)]
@@ -109,6 +113,8 @@ pub enum Message {
     Patterns(crate::patterns::Message),
     Detail(crate::detail_levels::Message),
     Styles(crate::object_styles::Message),
+    LinePatterns(crate::line_patterns::Message),
+    LineWeights(crate::line_weights::Message),
     ModelText(crate::model_text::Message),
     BoxSize(crate::box_size::Message),
     Templates(crate::templates::Message),
@@ -1061,6 +1067,8 @@ impl Review {
         let user = ["USER", "USERNAME"].map(std::env::var);
         Self {
             styles: Default::default(),
+            line_patterns: Default::default(),
+            line_weights: Default::default(),
             page: None,
             sides: [structure.into(), services.into()],
             clashes: None,
@@ -1115,6 +1123,12 @@ impl Review {
             Page::Patterns => crate::patterns::view(doc, &self.patterns).map(Message::Patterns),
             Page::Detail => crate::detail_levels::view(&self.detail).map(Message::Detail),
             Page::Styles => crate::object_styles::view(doc, &self.styles).map(Message::Styles),
+            Page::LinePatterns => {
+                crate::line_patterns::view(doc, &self.line_patterns).map(Message::LinePatterns)
+            }
+            Page::LineWeights => {
+                crate::line_weights::view(&self.line_weights).map(Message::LineWeights)
+            }
             Page::ModelText => crate::model_text::view(doc, &self.text).map(Message::ModelText),
             Page::BoxSize => crate::box_size::view(&self.box_size).map(Message::BoxSize),
             Page::Templates => crate::templates::view(doc, &self.templates).map(Message::Templates),
@@ -1128,6 +1142,8 @@ impl Review {
             Page::Patterns => (700.0, 500.0),
             Page::Detail => (560.0, 380.0),
             Page::Styles => (820.0, 620.0),
+            Page::LinePatterns => (720.0, 480.0),
+            Page::LineWeights => (720.0, 640.0),
             Page::ModelText => (600.0, 400.0),
             Page::BoxSize => (460.0, 300.0),
             Page::Templates => (700.0, 520.0),

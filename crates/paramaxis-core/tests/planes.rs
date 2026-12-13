@@ -281,3 +281,148 @@ fn lines_are_drawn_in_styles() {
     assert_eq!(doc.style_of_line(line), None);
     assert!(doc.model_line(line).unwrap().dashed);
 }
+
+#[test]
+fn projects_have_line_patterns_and_weights_of_their_own() {
+    use paramaxis_core::{
+        CategoryKind, FilterUse, Graphics, LineMark, LinePattern, ObjectStyle, OwnLinePattern,
+        PENS, Upright, ViewFilter,
+    };
+    let (mut doc, ..) = setting();
+    let view = doc.views()[0].0;
+    let fence = OwnLinePattern {
+        name: "Fence".into(),
+        marks: vec![
+            LineMark::Dash(5.0),
+            LineMark::Space(1.0),
+            LineMark::Dot,
+            LineMark::Space(1.0),
+        ],
+    };
+    let id = doc
+        .transact("Pattern", |t| t.add_line_pattern(fence.clone()))
+        .unwrap();
+    let own = LinePattern::Own(id);
+    assert_eq!(doc.line_patterns().len(), 6);
+    assert_eq!(doc.pens(100).dashes(own).paper, [5.0, 1.0, 0.3, 1.0]);
+    assert!(doc.pens(100).dashes(LinePattern::Solid).is_solid());
+    // However large its number, it can go by way of the graphics card.
+    for pattern in LinePattern::ALL.into_iter().chain([own]) {
+        assert_eq!(
+            LinePattern::from_code(LinePattern::code(Some(pattern))),
+            Some(pattern)
+        );
+    }
+    assert_eq!(LinePattern::from_code(LinePattern::code(None)), None);
+
+    // What cannot be drawn is refused.
+    use LineMark::{Dash, Dot, Space};
+    let wrong = [
+        vec![],
+        vec![Dash(1.0)],
+        vec![Space(1.0), Dash(1.0)],
+        vec![Dash(1.0), Dot],
+        vec![Dash(0.0), Space(1.0)],
+        vec![Dash(1.0), Space(f64::NAN)],
+    ];
+    for marks in wrong {
+        let name = "Wrong".into();
+        let made = doc.transact("T", |t| t.add_line_pattern(OwnLinePattern { name, marks }));
+        assert!(made.is_err());
+    }
+    for name in ["Fence", "dashed"] {
+        let again = OwnLinePattern {
+            name: name.into(),
+            ..fence.clone()
+        };
+        let made = doc.transact("T", |t| t.add_line_pattern(again));
+        assert!(matches!(made, Err(Error::DuplicateName(_))), "{name}");
+    }
+    doc.transact("T", |t| t.rename(id, "Hedge")).unwrap();
+    assert_eq!(doc.name(id), Ok("Hedge"));
+
+    // Once it goes, nothing is left that uses it.
+    let used = Graphics {
+        weight: Some(4),
+        pattern: Some(own),
+        ..Graphics::default()
+    };
+    let style = doc
+        .transact("Use", |t| {
+            let filter = t.create_filter(ViewFilter {
+                name: "All".into(),
+                category: Category::Walls,
+                rules: vec![],
+            })?;
+            let mut settings = t.view_settings(view)?.into_owned();
+            settings.set_graphics(Category::Walls, used);
+            settings.filters.push(FilterUse {
+                filter,
+                visible: true,
+                graphics: used,
+            });
+            t.set_upright(Upright {
+                graphics: settings.graphics.clone(),
+                filters: settings.filters.clone(),
+                ..t.upright(None)
+            })?;
+            t.set_view_settings(view, settings)?;
+            let object = ObjectStyle {
+                graphics: used,
+                material: None,
+            };
+            t.set_object_style(Category::Floors, None, object)?;
+            let style = t.create_line_style("Fence", None)?;
+            t.set_line_style(style, used)?;
+            Ok(style)
+        })
+        .unwrap();
+    doc.transact("Delete", |t| t.delete(id)).unwrap();
+    let left = Graphics {
+        pattern: None,
+        ..used
+    };
+    let settings = doc.view_settings(view).unwrap().into_owned();
+    let upright = doc.upright(None);
+    for (graphics, filters) in [
+        (&settings.graphics, &settings.filters),
+        (&upright.graphics, &upright.filters),
+    ] {
+        assert_eq!(
+            (graphics[&Category::Walls], filters[0].graphics),
+            (left, left)
+        );
+    }
+    assert_eq!(doc.line_style(style), Ok(left));
+    assert_eq!(doc.restyled()[&Category::Floors], left);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+    let gone = doc.transact("T", |t| t.set_line_style(style, used));
+    assert!(gone.is_err());
+
+    // Widths go by the scale for the model, but not for writing.
+    let mut weights = doc.line_weights();
+    let mut fine = PENS;
+    fine[3] = 0.5;
+    weights.model.insert(50, fine);
+    weights.annotation[3] = 0.4;
+    doc.transact("Weights", |t| t.set_line_weights(weights.clone()))
+        .unwrap();
+    let width = |scale, kind| doc.pens(scale).width(&left, kind, false);
+    let (model, writing) = (CategoryKind::Model, CategoryKind::Annotation);
+    assert_eq!(
+        [20, 50, 75, 100, 500].map(|s| width(s, model).unwrap()),
+        [0.5, 0.5, 0.25, 0.25, 0.25]
+    );
+    assert_eq!(
+        (width(20, writing), width(500, writing)),
+        (Some(0.4), Some(0.4))
+    );
+    assert_eq!(weights.range(4, model), Some((0.25, 0.5)));
+    weights.model.insert(20, [0.0; 16]);
+    assert!(
+        doc.transact("T", |t| t.set_line_weights(weights.clone()))
+            .is_err()
+    );
+    weights.model.clear();
+    assert!(doc.transact("T", |t| t.set_line_weights(weights)).is_err());
+}

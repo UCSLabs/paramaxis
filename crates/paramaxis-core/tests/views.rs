@@ -283,10 +283,9 @@ fn views_say_which_pens_draw_things() {
         cut_weight: Some(7),
         ..Graphics::default()
     };
-    assert_eq!(
-        (heavy.width(false), heavy.width(true)),
-        (Some(0.13), Some(0.7))
-    );
+    let pens = h.p.doc.pens(50);
+    let width = |cut| pens.width(&heavy, CategoryKind::Model, cut);
+    assert_eq!((width(false), width(true)), (Some(0.13), Some(0.7)));
     let dotted = Graphics {
         weight: Some(16),
         pattern: Some(LinePattern::Dotted),

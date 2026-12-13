@@ -10,8 +10,8 @@ use crate::model::{Record, View, ViewKind};
 use crate::phase::Era;
 use crate::transaction::{Transaction, check_name};
 use crate::{
-    BuildingModel, Category, CategoryKind, Color, Document, ElementId, Error, PhaseFilter, Point2,
-    Result, ScheduleFilter,
+    BuildingModel, Category, CategoryKind, Color, Document, ElementId, Error, LinePattern,
+    PhaseFilter, Point2, Result, ScheduleFilter,
 };
 
 /// How something is drawn, where that differs from usual.
@@ -32,69 +32,7 @@ pub struct Graphics {
     pub pattern: Option<LinePattern>,
 }
 
-/// How wide each pen draws on paper, in millimetres.
-pub const PENS: [f64; 16] = [
-    0.09, 0.13, 0.18, 0.25, 0.35, 0.5, 0.7, 1.0, 1.4, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0,
-];
-
-/// Which parts of a line are drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-pub enum LinePattern {
-    #[default]
-    Solid,
-    Dashed,
-    LongDashed,
-    Dotted,
-    /// Long dashes with a dot between them.
-    Centre,
-}
-
-impl LinePattern {
-    pub const ALL: [Self; 5] = [
-        Self::Solid,
-        Self::Dashed,
-        Self::LongDashed,
-        Self::Dotted,
-        Self::Centre,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Solid => "Solid",
-            Self::Dashed => "Dashed",
-            Self::LongDashed => "Long dashes",
-            Self::Dotted => "Dotted",
-            Self::Centre => "Dash and dot",
-        }
-    }
-
-    /// Dashes and the gaps after them, in millimetres on paper.
-    pub fn dashes(self) -> &'static [f32] {
-        match self {
-            Self::Solid => &[],
-            Self::Dashed => &[2.1, 1.05],
-            Self::LongDashed => &[6.0, 1.5],
-            Self::Dotted => &[0.3, 0.9],
-            Self::Centre => &[6.0, 1.2, 0.3, 1.2],
-        }
-    }
-}
-
 impl Graphics {
-    /// How wide it is drawn on paper, if that is not as usual.
-    pub fn width(&self, is_cut: bool) -> Option<f64> {
-        let pen = if is_cut { self.cut_weight } else { self.weight };
-        PENS.get(usize::from(pen?).checked_sub(1)?).copied()
-    }
-
-    pub(crate) fn check(&self) -> Result<()> {
-        let mut pens = [self.weight, self.cut_weight].into_iter().flatten();
-        match pens.all(|p| (1..=PENS.len()).contains(&p.into())) {
-            true => Ok(()),
-            false => Err(Error::InvalidValue("there are 16 pens, from 1".into())),
-        }
-    }
-
     pub fn is_usual(&self) -> bool {
         *self == Self::default()
     }
@@ -475,7 +413,7 @@ impl ViewSettings {
         }
         let used = self.filters.iter().map(|f| &f.graphics);
         used.chain(self.graphics.values())
-            .try_for_each(Graphics::check)?;
+            .try_for_each(|g| doc.check_graphics(g))?;
         self.filters
             .iter()
             .try_for_each(|f| doc.filter(f.filter).map(|_| ()))
@@ -484,6 +422,11 @@ impl ViewSettings {
     /// Stops using filters that have gone.
     pub(crate) fn forget(&mut self, gone: impl Fn(ElementId) -> bool) {
         self.filters.retain(|f| !gone(f.filter));
+        let used = self.filters.iter_mut().map(|f| &mut f.graphics);
+        used.chain(self.graphics.values_mut())
+            .for_each(|g| g.forget(&gone));
+        // One that said no more than that says nothing now.
+        self.graphics.retain(|_, g| !g.is_usual());
     }
 }
 

@@ -229,6 +229,8 @@ impl App {
             Message::Patterns(message) => return self.update_patterns(message),
             Message::Detail(message) => self.update_detail_levels(message),
             Message::Styles(message) => self.update_object_styles(message),
+            Message::LinePatterns(message) => self.update_line_patterns(message),
+            Message::LineWeights(message) => self.update_line_weights(message),
             Message::ModelText(message) => self.update_model_text(message),
             Message::BoxSize(message) => self.update_box_size(message),
             Message::Templates(message) => self.update_templates(message),
@@ -470,6 +472,13 @@ impl App {
             Page::Links | Page::Shown | Page::DrawingLayers => {}
             Page::Sun => self.review.sun = crate::sun::Draft::new(&self.doc),
             Page::Styles => self.review.styles = Default::default(),
+            Page::LinePatterns => {
+                self.review.line_patterns = crate::line_patterns::Draft::new(&self.doc);
+            }
+            Page::LineWeights => {
+                let weights = self.doc.line_weights();
+                self.review.line_weights = crate::line_weights::Draft::new(weights);
+            }
             Page::Detail => self.review.detail = crate::detail_levels::Draft::new(&self.doc),
             Page::ModelText => self.edit_model_text(),
             Page::BoxSize => {

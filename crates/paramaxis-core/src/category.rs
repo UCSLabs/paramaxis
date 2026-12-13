@@ -159,7 +159,6 @@ pub struct ObjectStyle {
 
 impl ObjectStyle {
     pub(crate) fn validate(&self, category: Category) -> Result<()> {
-        self.graphics.check()?;
         if self.graphics.halftone {
             return Err(Error::InvalidValue("only views fade things".into()));
         }

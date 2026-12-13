@@ -45,8 +45,9 @@ use crate::{
 /// elevations, sections and 3D views, 64 what templates leave to each view, 65
 /// colours and filters in elevations, sections and 3D views, 66 pens and patterns of lines,
 /// 67 how the whole project draws each
-/// category, and 68 styles of lines. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 68;
+/// category, 68 styles of lines, and 69 widths
+/// of pens and line patterns of a project's own. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 69;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -651,8 +652,13 @@ impl Document {
                     pattern.check()?;
                     unique("fill pattern".into(), &pattern.name)?;
                 }
+                Record::LinePattern(pattern) => {
+                    pattern.check()?;
+                    unique("line pattern".into(), &pattern.name)?;
+                }
                 Record::Style(s) => {
                     s.style.validate(s.category)?;
+                    self.check_graphics(&s.style.graphics)?;
                     self.check_material(s.style.material)?;
                     if !styles.insert((s.category, s.subcategory.clone())) {
                         if let Some(name) = &s.subcategory {

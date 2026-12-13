@@ -844,6 +844,8 @@ impl App {
                         | review::Message::Patterns(crate::patterns::Message::Help)
                         | review::Message::Detail(crate::detail_levels::Message::Help)
                         | review::Message::Styles(crate::object_styles::Message::Help)
+                        | review::Message::LinePatterns(crate::line_patterns::Message::Help)
+                        | review::Message::LineWeights(crate::line_weights::Message::Help)
                         | review::Message::ModelText(crate::model_text::Message::Help)
                         | review::Message::BoxSize(crate::box_size::Message::Help)
                         | review::Message::Templates(crate::templates::Message::Help)
@@ -5047,6 +5049,14 @@ impl App {
                         ],
                     ),
                     P::new(
+                        "Lines",
+                        vec![],
+                        vec![
+                            open(i::PATTERNS, "Line patterns…", review::Page::LinePatterns),
+                            open(i::LAYERS, "Line weights…", review::Page::LineWeights),
+                        ],
+                    ),
+                    P::new(
                         "Phasing",
                         vec![run(
                             i::PHASES,
@@ -7534,7 +7544,7 @@ mod tests {
                     .to_vec(),
                 closed: false,
                 width: 0.1,
-                pattern: paramaxis_core::LinePattern::Solid,
+                pattern: paramaxis_core::Dashes::SOLID,
             },
         };
         let bytes = write_cad(&[line("A", 0.0), line("B", 900.0)], 1.0, CadFormat::Dwg);
@@ -7630,7 +7640,7 @@ mod tests {
                 points: frame.to_vec(),
                 closed: true,
                 width: 0.5,
-                pattern: paramaxis_core::LinePattern::Solid,
+                pattern: paramaxis_core::Dashes::SOLID,
             }),
             item(CadShape::Text {
                 at: at(300.0, 10.0),
@@ -9103,6 +9113,8 @@ mod tests {
             P::Patterns,
             P::Detail,
             P::Styles,
+            P::LinePatterns,
+            P::LineWeights,
         ];
         for page in pages {
             app.run(Command::Review(page));
@@ -9115,6 +9127,7 @@ mod tests {
                 | P::Sun
                 | P::ModelText
                 | P::BoxSize
+                | P::LineWeights
                 | P::Detail => "Cancel",
                 _ => "Done",
             };
@@ -10444,7 +10457,7 @@ mod tests {
                 points: corner,
                 closed: false,
                 width: 0.25,
-                pattern: paramaxis_core::LinePattern::Solid,
+                pattern: paramaxis_core::Dashes::SOLID,
             }),
             item(CadShape::Text {
                 at: p(extent / 2.0, extent / 2.0),
@@ -10950,7 +10963,7 @@ mod tests {
         assert_eq!(ui.0.doc.lines_with(style), 1, "{}", ui.0.status());
         let plan = ui.0.active_plan().unwrap();
         let plan = crate::plan::Plan::new(&ui.0.doc, &ui.0.model, plan).unwrap();
-        let like = |i: &&crate::drawing::Item| matches!(i, crate::drawing::Item::Line { width: 2.0, pattern, .. } if Some(*pattern) == heavy.pattern);
+        let like = |i: &&crate::drawing::Item| matches!(i, crate::drawing::Item::Line { width: 2.0, pattern, .. } if *pattern == paramaxis_core::Dashes::DOTTED);
         assert_eq!(plan.drawing().items.iter().filter(like).count(), 1);
         ui.0.run(Command::Review(review::Page::Styles));
         ui.choose("Line styles");
@@ -10961,20 +10974,103 @@ mod tests {
     }
 
     #[test]
-    fn pens_and_patterns_are_chosen_for_lines() {
+    fn line_patterns_and_weights_are_edited() {
         use crate::drawing::Item;
+        use crate::{line_patterns::Message as P, line_weights::Message as W};
         use paramaxis_core::LinePattern;
         let (mut ui, _) = room();
         ui.named(key::Named::Escape);
         ui.0.run(Command::Select);
+        ui.0.run(Command::Review(review::Page::LinePatterns));
+        ui.centre_of("Every project has this one, as it is. Duplicate it to make one to change.");
+        ui.choose("New");
+        let send = |ui: &mut Ui, m| {
+            let _ =
+                ui.0.update(Message::Review(review::Message::LinePatterns(m)));
+        };
+        let own = ui.0.doc.line_patterns()[5].0;
+        let dashes = |ui: &Ui| ui.0.doc.pens(100).dashes(own);
+        ui.enter("Line Pattern Name", "Fence");
+        ui.enter("Dash 1", "8 mm");
+        ui.choose("Add a dash");
+        send(&mut ui, P::Part(1, crate::line_patterns::Kind::Dot));
+        assert_eq!(dashes(&ui).paper, [8.0, 1.5, 0.3, 1.5], "{}", ui.0.status());
+        assert_eq!(dashes(&ui).name, "Fence");
+        // What makes no sense keeps the dialog open.
+        ui.enter("Space 2", "wide");
+        ui.choose("Done");
+        assert!(
+            ui.0.review
+                .line_patterns
+                .problem()
+                .contains("needs a length")
+        );
+        ui.enter("Space 2", "2");
+        ui.choose("Done");
+        assert_eq!(ui.0.review.page, None);
+        assert_eq!(dashes(&ui).paper[3], 2.0);
+
+        // A scale of its own for the model, with one pen changed.
+        ui.0.run(Command::Review(review::Page::LineWeights));
+        ui.enter("New Scale", "1:50");
+        ui.choose("Add a scale");
+        ui.enter("Pen 4 at 50", "0.61");
+        ui.enter("Pen 5 at 100", "thick");
+        ui.choose("OK");
+        assert!(ui.0.review.line_weights.problem().contains("no thickness"));
+        ui.enter("Pen 5 at 100", "0.35");
+        ui.choose("OK");
+        assert_eq!(ui.0.review.page, None, "{}", ui.0.status());
+        let weights = ui.0.doc.line_weights();
+        assert_eq!((weights.at(50)[3], weights.at(100)[3]), (0.61, 0.25));
+
+        // A plan draws with both, as its scale has it.
         let plan = ui.0.active_plan().unwrap();
-        let lines = |ui: &Ui, width: f64, pattern: LinePattern| {
+        let mut settings = ui.0.doc.view_settings(plan).unwrap().into_owned();
+        let graphics = Graphics {
+            cut_weight: Some(4),
+            pattern: Some(own),
+            ..Graphics::default()
+        };
+        assert!(matches!(own, LinePattern::Own(_)));
+        settings.set_graphics(Category::Walls, graphics);
+        for (scale, width) in [(50, 1.22), (100, 0.5)] {
+            settings.scale = scale;
+            let settings = settings.clone();
+            ui.0.change("Own", |t| t.set_view_settings(plan, settings));
+            let plan = crate::plan::Plan::new(&ui.0.doc, &ui.0.model, plan).unwrap();
+            let like = |i: &&Item| matches!(i, Item::Line { width: w, pattern, .. } if *w == width && *pattern == dashes(&ui));
+            assert!(plan.drawing().items.iter().filter(like).count() >= 2);
+        }
+        ui.0.run(Command::Review(review::Page::LineWeights));
+        let _ =
+            ui.0.update(Message::Review(review::Message::LineWeights(W::Default)));
+        ui.choose("OK");
+        assert_eq!(ui.0.doc.line_weights(), Default::default());
+        ui.0.run(Command::Review(review::Page::LinePatterns));
+        send(&mut ui, P::Choose(own));
+        // The ribbon behind has a button of the same name.
+        send(&mut ui, P::Delete);
+        assert_eq!(ui.0.doc.line_patterns().len(), 5);
+        let settings = ui.0.doc.view_settings(plan).unwrap();
+        assert_eq!(settings.graphics[&Category::Walls].pattern, None);
+    }
+
+    #[test]
+    fn pens_and_patterns_are_chosen_for_lines() {
+        use crate::drawing::Item;
+        use paramaxis_core::{Dashes, LinePattern};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let plan = ui.0.active_plan().unwrap();
+        let lines = |ui: &Ui, width: f64, pattern: Dashes| {
             let plan = crate::plan::Plan::new(&ui.0.doc, &ui.0.model, plan).unwrap();
             let items = plan.drawing().items;
             let like = |i: &&Item| matches!(i, Item::Line { width: w, pattern: p, .. } if (*w, *p) == (width, pattern));
             items.iter().filter(like).count()
         };
-        assert_eq!(lines(&ui, 4.0, LinePattern::Centre), 0);
+        assert_eq!(lines(&ui, 4.0, Dashes::CENTRE), 0);
         ui.0.last_view = Some(Panel::Plan(plan));
         ui.type_keys("vg");
         let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Visibility(m)));
@@ -10989,16 +11085,12 @@ mod tests {
         };
         send(&mut ui, visibility::Message::Draw(Category::Walls, heavy));
         ui.centre_of("Lines of Walls");
-        assert!(
-            lines(&ui, 4.0, LinePattern::Centre) >= 2,
-            "{}",
-            ui.0.status()
-        );
+        assert!(lines(&ui, 4.0, Dashes::CENTRE) >= 2, "{}", ui.0.status());
         ui.choose("Back");
         ui.centre_of("Lines… •");
         send(&mut ui, visibility::Message::EditLines(walls));
         ui.choose("As usual");
-        assert_eq!(lines(&ui, 4.0, LinePattern::Centre), 0);
+        assert_eq!(lines(&ui, 4.0, Dashes::CENTRE), 0);
         ui.choose("Back");
         send(&mut ui, visibility::Message::Close);
 
@@ -11021,7 +11113,7 @@ mod tests {
                 i,
                 Item::Line {
                     width: 1.0,
-                    pattern: LinePattern::Centre,
+                    pattern: Dashes::CENTRE,
                     ..
                 }
             )

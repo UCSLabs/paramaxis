@@ -111,11 +111,10 @@ pub(crate) fn painted_end(vertex: Vertex, paint: Option<Graphics>, is_loose: boo
     let color = paint.color.map_or(0, in_color);
     let faded = if paint.halftone { FADED } else { 0 };
     let loose = if is_loose { LOOSE } else { 0 };
-    let pattern = |p| LinePattern::ALL.iter().position(|q| *q == p);
-    let pattern = paint.pattern.and_then(pattern).map_or(0, |i| i + 1);
+    let [low, high] = LinePattern::code(paint.pattern);
     Vertex {
         material: color | faded | loose,
-        normal: [f32::from(paint.weight.unwrap_or(0)), pattern as f32, 1.0],
+        normal: [f32::from(paint.weight.unwrap_or(0)), low, high],
         ..vertex
     }
 }
@@ -128,14 +127,13 @@ pub(crate) fn paint_of(end: &Vertex) -> Graphics {
         g: (line >> 8) as u8,
         b: line as u8,
     };
-    let [weight, pattern, _] = end.normal.map(|v| v as usize);
-    let pattern = pattern.checked_sub(1);
+    let [weight, low, high] = end.normal;
     Graphics {
         color: (line & COLORED != 0).then_some(color),
         halftone: line & FADED != 0,
         weight: Some(weight as u8).filter(|w| *w > 0),
         cut_weight: None,
-        pattern: pattern.and_then(|i| LinePattern::ALL.get(i).copied()),
+        pattern: LinePattern::from_code([low, high]),
     }
 }
 

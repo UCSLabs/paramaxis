@@ -65,7 +65,7 @@ pub fn cad_items(drawing: &Drawing) -> Vec<CadItem> {
                         points: ends.to_vec(),
                         closed: false,
                         width: crate::drawing::HAIR,
-                        pattern: paramaxis_core::LinePattern::Solid,
+                        pattern: paramaxis_core::Dashes::SOLID,
                     },
                 };
                 return lines.iter().map(line).collect();

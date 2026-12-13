@@ -152,6 +152,9 @@ pub struct ProjectInfo {
     /// How detailed views are at each scale, once that is changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<crate::DetailScales>,
+    /// How wide pens draw, once that is changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weights: Option<crate::LineWeights>,
 }
 
 impl ProjectInfo {
@@ -160,7 +163,8 @@ impl ProjectInfo {
         let energy = self.energy.and_then(|e| e.problem());
         let sun = || self.sun.and_then(|s| s.problem());
         let detail = || self.detail.and_then(|d| d.problem());
-        energy.or_else(sun).or_else(detail)
+        let weights = || self.weights.as_ref().and_then(|w| w.problem());
+        energy.or_else(sun).or_else(detail).or_else(weights)
     }
 }
 

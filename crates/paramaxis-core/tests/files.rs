@@ -264,6 +264,23 @@ fn everything() -> (Project, ElementId) {
                 let made = t.create_draft(plan, draft)?;
                 if t.category(made)? == Category::DetailLines {
                     let style = t.create_line_style("Fence", None)?;
+                    let pattern = t.add_line_pattern(OwnLinePattern {
+                        name: "Fence".into(),
+                        marks: vec![
+                            LineMark::Dash(1.0 / 3.0),
+                            LineMark::Space(0.1 + 0.2),
+                            LineMark::Dot,
+                            LineMark::Space(1.0),
+                        ],
+                    })?;
+                    let graphics = Graphics {
+                        pattern: Some(LinePattern::Own(pattern)),
+                        ..Graphics::default()
+                    };
+                    t.set_line_style(style, graphics)?;
+                    let mut weights = t.line_weights();
+                    weights.model.insert(50, [1.0 / 3.0; 16]);
+                    t.set_line_weights(weights)?;
                     t.style_lines(&[made].into(), Some(style))?;
                 }
             }
@@ -1206,12 +1223,19 @@ fn files_saved_by_format_67_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_68_still_open() {
+    let doc = Document::from_file(include_str!("data/format-68.paramaxis")).unwrap();
+    assert!(doc.line_patterns().len() == 5 && doc.line_styles().len() == 9);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_68_still_open() {
-    assert_eq!(FORMAT_VERSION, 68);
-    let text = include_str!("data/format-68.paramaxis");
+fn files_saved_by_format_69_still_open() {
+    assert_eq!(FORMAT_VERSION, 69);
+    let text = include_str!("data/format-69.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -108,6 +108,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 97. Thickness and pattern of lines, for categories and filters in every view (15.3)
 98. Object styles: how the whole project draws each category (15.18)
 99. Line styles for model and detail lines (15.35)
+100. Thicknesses of pens by scale, and line patterns of a project's own (15.36, 15.37)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -203,7 +204,8 @@ Cloud features are excluded, as in the spec (21).
 - Elevations, sections and 3D views can hide whole categories, on sheets too, but
   phase filters are for plans only. Detail level cannot be changed for one category,
   nor the patterns and transparency of faces, and there are no underlays.
-- Lines have sixteen fixed thicknesses, the same at every scale, and five fixed patterns. Object
+- Pens have no thicknesses of their own for perspective views, and the five usual line
+  patterns cannot be changed. A dot is a very short dash. Object
   styles are for whole categories, not the parts of them such as frames and glass, and have no
   materials. On screen, elevations, sections
   and 3D views show them only round what is cut through, though sheets and PDFs show them all.

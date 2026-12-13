@@ -3,7 +3,7 @@
 
 use iced::widget::{button, column, container, row, scrollable, space, text, text_input};
 use iced::{Center, Element, Fill};
-use paramaxis_core::{Category, Document, ElementId, Graphics, ObjectStyle};
+use paramaxis_core::{Category, CategoryKind, Document, ElementId, Graphics, ObjectStyle};
 
 use std::collections::BTreeMap;
 
@@ -122,7 +122,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
             let now = styles.get(&category).copied().unwrap_or_default();
             let draw = move |graphics| Message::Draw(category, graphics);
             let cut: Element<'_, _> = match category.is_cuttable() {
-                true => pens(now.cut_weight, move |cut_weight| {
+                true => pens(doc, category.kind(), now.cut_weight, move |cut_weight| {
                     draw(Graphics { cut_weight, ..now })
                 }),
                 false => text("Never cut")
@@ -134,9 +134,11 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
             row![
                 text(category.name()).size(TEXT_SIZE).width(Fill),
                 colors(now.color, move |color| draw(Graphics { color, ..now })),
-                pens(now.weight, move |weight| draw(Graphics { weight, ..now })),
+                pens(doc, category.kind(), now.weight, move |weight| draw(
+                    Graphics { weight, ..now }
+                )),
                 cut,
-                line_patterns(now.pattern, move |pattern| {
+                line_patterns(doc, now.pattern, move |pattern| {
                     draw(Graphics { pattern, ..now })
                 }),
             ]
@@ -231,8 +233,10 @@ fn line_styles<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> 
             container(called).width(Fill),
             text(used).size(TEXT_SIZE).width(70).style(text::secondary),
             colors(now.color, move |color| draw(Graphics { color, ..now })),
-            pens(now.weight, move |weight| draw(Graphics { weight, ..now })),
-            line_patterns(now.pattern, move |pattern| {
+            pens(doc, CategoryKind::Model, now.weight, move |weight| draw(
+                Graphics { weight, ..now }
+            )),
+            line_patterns(doc, now.pattern, move |pattern| {
                 draw(Graphics { pattern, ..now })
             }),
             action("Delete", (!built_in).then_some(Message::DeleteStyle(id))),

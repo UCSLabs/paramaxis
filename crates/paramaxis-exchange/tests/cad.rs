@@ -1,4 +1,4 @@
-use paramaxis_core::{Color, Document, LinePattern, Point2};
+use paramaxis_core::{Color, Dashes, Document, Point2};
 use paramaxis_exchange::{CadFormat, CadItem, CadShape, read_cad, read_links, write_cad};
 
 const RED: Color = Color {
@@ -27,7 +27,7 @@ fn drawing() -> Vec<CadItem> {
                 points: square.clone(),
                 closed: true,
                 width: 0.5,
-                pattern: LinePattern::Solid,
+                pattern: Dashes::SOLID,
             },
         ),
         item(
@@ -44,7 +44,7 @@ fn drawing() -> Vec<CadItem> {
                 points: vec![p(-5.0, 2.0), p(20.0, 2.0)],
                 closed: false,
                 width: 0.13,
-                pattern: LinePattern::Dashed,
+                pattern: Dashes::DASHED,
             },
         ),
         item(
@@ -306,7 +306,7 @@ fn linked_drawings_follow_their_files() {
             points: vec![p(FAR + x, FAR), p(FAR + x, FAR + 4000.0)],
             closed: false,
             width: 0.1,
-            pattern: LinePattern::Solid,
+            pattern: Dashes::SOLID,
         },
     };
     let folder = std::env::temp_dir().join(format!("paramaxis-links-{}", std::process::id()));
@@ -356,4 +356,39 @@ fn linked_drawings_follow_their_files() {
     assert!(problems[0].contains("not there"), "{problems:?}");
     assert_eq!(seen(&doc), (first.0, 2));
     std::fs::remove_dir(&folder).unwrap();
+}
+
+#[test]
+fn line_patterns_of_a_projects_own_reach_cad_files() {
+    let own = |name| Dashes {
+        name,
+        paper: &[5.0, 1.0, 0.3, 1.0],
+        screen: &[],
+    };
+    let line = |y, pattern| CadItem {
+        layer: "Fences".into(),
+        color: BLACK,
+        shape: CadShape::Line {
+            points: vec![p(0.0, y), p(100.0, y)],
+            closed: false,
+            width: 0.25,
+            pattern,
+        },
+    };
+    let items = [
+        line(0.0, own("Fence: old")),
+        line(5.0, own("Fence: old")),
+        // These would be called the same.
+        line(10.0, own("Fence (old")),
+        line(15.0, own("ByLayer")),
+    ];
+    let file = write_cad(&items, 50.0, CadFormat::Dxf).unwrap();
+    let text = String::from_utf8_lossy(&file);
+    for name in ["FENCE__OLD", "FENCE__OLD_2", "BYLAYER_"] {
+        assert!(text.lines().any(|l| l.trim() == name), "{name}");
+    }
+    let dwg = write_cad(&items, 50.0, CadFormat::Dwg).unwrap();
+    for file in [file, dwg] {
+        assert_eq!(read_cad(file, "Fences").unwrap().drawing.paths.len(), 4);
+    }
 }

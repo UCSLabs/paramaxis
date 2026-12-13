@@ -9,8 +9,8 @@ use iced::widget::canvas::{self, Frame, Path};
 use iced::widget::{shader, stack};
 use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 use paramaxis_core::{
-    BuildingModel, Category, DetailLevel, Document, Drawn, ElementId, Line2, Point2, Side, Sight,
-    Surface, VisualStyle,
+    BuildingModel, Category, CategoryKind, DetailLevel, Document, Drawn, ElementId, Line2, Point2,
+    Side, Sight, Surface, VisualStyle,
 };
 use paramaxis_tools::{
     CutFace, CutLayers, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool, Plane, TextTool,
@@ -202,12 +202,17 @@ impl Elevation {
             }
         }
         self.inks.clear();
+        // Those that suit the size that writing is shown at.
+        let pens = doc.pens(100);
         if doc.paints(&upright)
             && !self.faces.is_empty()
             && let Ok(look) = doc.upright_look(&upright, model)
         {
             let ids = self.faces.iter().map(|f| f.id);
-            let ink = |id| Some((id, plan::Ink::new(look.of(id)?).cutting()));
+            let ink = |id| {
+                let ink = plan::Ink::new(look.of(id)?, &pens, CategoryKind::Model);
+                Some((id, ink.cutting()))
+            };
             self.inks = ids.filter_map(ink).collect();
         }
         self.patterns = doc.patterns();
@@ -242,9 +247,12 @@ impl Elevation {
         if doc.paints(&upright)
             && let Ok(look) = doc.upright_look(&upright, model)
         {
-            let inks = self.marks.iter().filter_map(|(id, _)| {
+            let inks = self.marks.iter().filter_map(|(id, mark)| {
+                let Mark::Drawn(category, _) = mark else {
+                    return None;
+                };
                 let look = look.of(*id)?;
-                Some((*id, plan::Ink::new(look)))
+                Some((*id, plan::Ink::new(look, &pens, category.kind())))
             });
             self.inks.extend(inks);
         }

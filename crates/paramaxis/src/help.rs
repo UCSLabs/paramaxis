@@ -195,6 +195,7 @@ impl App {
                 Page::Patterns => "Patterns",
                 Page::Detail => "Detail levels",
                 Page::Styles => "Object styles",
+                Page::LinePatterns | Page::LineWeights => "Line weights and patterns",
                 Page::ModelText => "Model text",
                 Page::BoxSize => "Section box",
                 Page::Templates => "View templates",

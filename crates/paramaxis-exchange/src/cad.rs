@@ -14,9 +14,7 @@ use acadrust::entities::{
 use acadrust::tables::{Layer, LineType, LineTypeElement};
 use acadrust::types::{Color as CadColor, LineWeight, Vector2, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfVersion, DxfWriter};
-use paramaxis_core::{
-    Color, ImportedDrawing, ImportedPath, ImportedText, Line2, LinePattern, Point2,
-};
+use paramaxis_core::{Color, Dashes, ImportedDrawing, ImportedPath, ImportedText, Line2, Point2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CadFormat {
@@ -48,7 +46,7 @@ pub enum CadShape {
         closed: bool,
         /// Of the pen.
         width: f64,
-        pattern: LinePattern,
+        pattern: Dashes,
     },
     /// Loops inside others are holes.
     Fill { loops: Vec<Vec<Point2>> },
@@ -63,15 +61,38 @@ pub enum CadShape {
     },
 }
 
-/// What a pattern goes by in CAD files.
-fn line_type(pattern: LinePattern) -> &'static str {
-    match pattern {
-        LinePattern::Solid => "Continuous",
-        LinePattern::Dashed => "DASHED",
-        LinePattern::LongDashed => "LONGDASHED",
-        LinePattern::Dotted => "DOTTED",
-        LinePattern::Centre => "CENTRE",
+/// What each pattern in a drawing goes by in CAD files, which have names of
+/// their own for the usual ones.
+fn line_types(items: &[CadItem]) -> Vec<(Dashes, String)> {
+    let mut found: Vec<(Dashes, String)> = vec![
+        (Dashes::DASHED, "DASHED".into()),
+        (Dashes::LONG, "LONGDASHED".into()),
+        (Dashes::DOTTED, "DOTTED".into()),
+        (Dashes::CENTRE, "CENTRE".into()),
+    ];
+    for item in items {
+        let CadShape::Line { pattern, .. } = &item.shape else {
+            continue;
+        };
+        if pattern.is_solid() || found.iter().any(|(d, _)| d == pattern) {
+            continue;
+        }
+        let plain = |c: char| if c.is_ascii_alphanumeric() { c } else { '_' };
+        let name: String = pattern.name.to_uppercase().chars().map(plain).collect();
+        // These mean something else to CAD programs.
+        let name = match name.as_str() {
+            "BYLAYER" | "BYBLOCK" | "CONTINUOUS" => format!("{name}_"),
+            _ => name,
+        };
+        let taken = |n: &String| found.iter().any(|(_, other)| other == n);
+        let mut names = (2..).map(|n| format!("{name}_{n}"));
+        let name = match taken(&name) {
+            true => names.find(|n| !taken(n)).unwrap_or_default(),
+            false => name,
+        };
+        found.push((*pattern, name));
     }
+    found
 }
 
 /// Writes a drawing at `scale` times its size on paper, so that a plan can be
@@ -81,12 +102,12 @@ pub fn write_cad(items: &[CadItem], scale: f64, format: CadFormat) -> Result<Vec
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
     // Millimetres.
     doc.header.insertion_units = 4;
-    for pattern in LinePattern::ALL {
-        let name = line_type(pattern);
-        if pattern != LinePattern::Solid && doc.line_types.get(name).is_none() {
+    let line_types = line_types(items);
+    for (dashes, name) in &line_types {
+        if doc.line_types.get(name).is_none() {
             let mut kind = LineType::new(name);
-            kind.description = pattern.name().into();
-            for (i, length) in pattern.dashes().iter().enumerate() {
+            kind.description = dashes.name.into();
+            for (i, length) in dashes.paper.iter().enumerate() {
                 let length = f64::from(*length);
                 kind.pattern_length += length;
                 kind.add_element(match i % 2 {
@@ -118,8 +139,8 @@ pub fn write_cad(items: &[CadItem], scale: f64, format: CadFormat) -> Result<Vec
                 pattern,
             } => {
                 common.line_weight = LineWeight::from_value(pen(*width));
-                if *pattern != LinePattern::Solid {
-                    common.linetype = line_type(*pattern).into();
+                if let Some((_, name)) = line_types.iter().find(|(d, _)| d == pattern) {
+                    common.linetype = name.clone();
                     common.linetype_scale = scale;
                 }
                 let vertices = points

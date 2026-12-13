@@ -758,6 +758,7 @@ impl Document {
             Record::Type(t) => Ok(&t.name),
             Record::Material(material) => Ok(&material.name),
             Record::Pattern(pattern) => Ok(&pattern.name),
+            Record::LinePattern(pattern) => Ok(&pattern.name),
             Record::Parameter(p) => Ok(&p.def.name),
             Record::Global(g) => Ok(&g.name),
             Record::Schedule(s) => Ok(&s.name),
@@ -2364,7 +2365,12 @@ impl Document {
             }
             Record::Parameter(p) => p.default.iter_mut().for_each(clear),
             Record::Global(g) => clear(&mut g.value),
-            Record::Style(s) if gone(&s.style.material) => s.style.material = None,
+            Record::Style(s) => {
+                if gone(&s.style.material) {
+                    s.style.material = None;
+                }
+                s.style.graphics.forget(|id| deleted.contains(&id));
+            }
             Record::Schedule(s) => s.forget(|id| deleted.contains(&id)),
             Record::View(view) => {
                 let gone =
@@ -2394,23 +2400,23 @@ impl Document {
             }
             Record::Upright(u) => {
                 u.elements.retain(|id| !deleted.contains(id));
-                u.filters.retain(|f| !deleted.contains(&f.filter));
+                u.forget_graphics(|id| deleted.contains(&id));
                 if let Some(template) = u.template.filter(|t| deleted.contains(t)) {
                     // Looks the same without it.
                     *u = Upright {
                         template: None,
                         ..u.clone().following(self.template(template)?)
                     };
-                    u.filters.retain(|f| !deleted.contains(&f.filter));
+                    u.forget_graphics(|id| deleted.contains(&id));
                 }
             }
             Record::Group(g) => g.members.retain(|id| !deleted.contains(id)),
             Record::Assembly(a) => a.members.retain(|id| !deleted.contains(id)),
             Record::Circuit(c) => c.members.retain(|id| !deleted.contains(id)),
             Record::Combination(c) => c.factors.retain(|(id, _)| !deleted.contains(id)),
-            Record::Style(_)
-            | Record::Family(_)
+            Record::Family(_)
             | Record::Pattern(_)
+            | Record::LinePattern(_)
             | Record::AreaScheme(_)
             | Record::Phase(_)
             | Record::OptionSet(_)

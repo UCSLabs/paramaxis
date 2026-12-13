@@ -235,6 +235,17 @@ impl Upright {
         !self.graphics.is_empty() || !self.filters.is_empty()
     }
 
+    /// Stops using filters and patterns that have gone.
+    pub(crate) fn forget_graphics(&mut self, gone: impl Fn(ElementId) -> bool) {
+        let mut settings = ViewSettings {
+            graphics: std::mem::take(&mut self.graphics),
+            filters: std::mem::take(&mut self.filters),
+            ..ViewSettings::default()
+        };
+        settings.forget(gone);
+        (self.graphics, self.filters) = (settings.graphics, settings.filters);
+    }
+
     pub(crate) fn section(&self) -> Option<ElementId> {
         match self.on {
             Some(Side::Section(id)) => Some(id),

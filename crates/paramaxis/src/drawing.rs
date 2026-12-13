@@ -6,8 +6,9 @@ use std::sync::Arc;
 use glam::Vec3;
 use iced::Color;
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, Facing, Hatch, Line2, LinePattern, Patterns,
-    Placed, Point2, ScheduleRow, Sheet, Side, Sight, Sizes, Upright, Viewport, VisualStyle,
+    BuildingModel, Category, CategoryKind, Dashes, Document, ElementId, Facing, Graphics, Hatch,
+    Line2, Patterns, Pens, Placed, Point2, ScheduleRow, Sheet, Side, Sight, Sizes, Upright,
+    Viewport, VisualStyle,
 };
 use paramaxis_tools::{Plane, cut_faces, cut_layers, depths, extent};
 use paramaxis_view::{Camera, FlatView, Projection, Scene, Shot, Viewpoint};
@@ -75,7 +76,7 @@ pub enum Item {
         closed: bool,
         width: f64,
         color: Color,
-        pattern: LinePattern,
+        pattern: Dashes,
     },
     /// Lines all alike, which fill something in.
     Hatch {
@@ -116,14 +117,14 @@ pub struct Drawing {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Pen {
     pub width: Option<f64>,
-    pub pattern: Option<LinePattern>,
+    pub pattern: Option<Dashes>,
 }
 
 impl Pen {
-    pub fn of(graphics: &paramaxis_core::Graphics, is_cut: bool) -> Self {
+    pub fn of(graphics: &Graphics, pens: &Pens, kind: CategoryKind, is_cut: bool) -> Self {
         Self {
-            width: graphics.width(is_cut),
-            pattern: graphics.pattern,
+            width: pens.width(graphics, kind, is_cut),
+            pattern: graphics.pattern.map(|p| pens.dashes(p)),
         }
     }
 
@@ -180,15 +181,15 @@ impl Drawing {
     }
 
     pub fn line(&mut self, points: Vec<Point2>, width: f64, color: Color) {
-        self.stroke(points, false, width, color, LinePattern::Solid);
+        self.stroke(points, false, width, color, Dashes::SOLID);
     }
 
     pub fn dashed(&mut self, points: Vec<Point2>, width: f64, color: Color) {
-        self.stroke(points, false, width, color, LinePattern::Dashed);
+        self.stroke(points, false, width, color, Dashes::DASHED);
     }
 
     pub fn outline(&mut self, points: Vec<Point2>, width: f64, color: Color) {
-        self.stroke(points, true, width, color, LinePattern::Solid);
+        self.stroke(points, true, width, color, Dashes::SOLID);
     }
 
     fn stroke(
@@ -197,7 +198,7 @@ impl Drawing {
         closed: bool,
         width: f64,
         color: Color,
-        pattern: LinePattern,
+        pattern: Dashes,
     ) {
         self.push(Item::Line {
             points,
@@ -541,6 +542,7 @@ fn elevation(
     };
     let upright = doc.upright(Some(side));
     let mut drawing = Drawing::default();
+    let pens = doc.pens(scale as u32);
     let (plane, range, crop) = match source {
         Source::Facing(facing) => {
             let plane = Plane::facing(facing);
@@ -616,7 +618,7 @@ fn elevation(
     drawing.layer = "Outlines";
     for ([a, b], paint) in lines {
         let ends = [a, b].map(|q| paper(f64::from(q.x) * 1000.0, f64::from(q.y) * 1000.0));
-        drawing.pen = Pen::of(&paint, false);
+        drawing.pen = Pen::of(&paint, &pens, CategoryKind::Model, false);
         drawing.line(ends.to_vec(), THIN, edge_ink(paint, style));
         drawing.pen = Pen::default();
     }
@@ -634,7 +636,7 @@ fn elevation(
         drawing.layer = "Cut";
         // Outlines go under the fills, so what is joined reads as one.
         for (outline, paint) in &shown {
-            drawing.pen = Pen::of(paint, true).covered();
+            drawing.pen = Pen::of(paint, &pens, CategoryKind::Model, true).covered();
             let ink = crate::plan::ink_of(*paint).unwrap_or(INK);
             drawing.outline(outline.clone(), THICK, ink);
         }
@@ -700,7 +702,7 @@ fn elevation(
     for (id, category, drawn) in doc.drawn_on(side, scale) {
         drawing.layer = category.name();
         let paint = look.as_ref().and_then(|l| l.of(id)).unwrap_or_default();
-        drawing.pen = Pen::of(&paint, false);
+        drawing.pen = Pen::of(&paint, &pens, category.kind(), false);
         let ink = crate::plan::ink_of(paint).unwrap_or(INK);
         crate::plan::Mark::Drawn(category, drawn).add_to(&mut drawing, scale, ink);
     }
@@ -726,8 +728,8 @@ fn keynotes(doc: &Document, sheet: &Sheet) -> Drawing {
 }
 
 /// What an edge is drawn in. Where faces have the colour, edges are as usual.
-fn edge_ink(paint: paramaxis_core::Graphics, style: VisualStyle) -> Color {
-    let paint = paramaxis_core::Graphics {
+fn edge_ink(paint: Graphics, style: VisualStyle) -> Color {
+    let paint = Graphics {
         color: paint.color.filter(|_| !style.is_colored()),
         ..paint
     };
@@ -794,6 +796,7 @@ fn shade(drawing: &mut Drawing, cast: &Cast, plan: &Plan) {
 /// and above. Nothing is smaller for being further off.
 fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright) -> Drawing {
     let mut drawing = Drawing::on("Outlines");
+    let pens = doc.pens(scale as u32);
     let (style, sight) = (upright.visual_style(), Sight::from(upright.detail_level()));
     let sun = crate::sun::light_of(doc, upright, Some(scene));
     let forward = match &upright.saved {
@@ -864,7 +867,7 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
     }
     for (line, paint) in lines {
         let ends = line.map(|q| paper(q.x, q.y));
-        drawing.pen = Pen::of(&paint, false);
+        drawing.pen = Pen::of(&paint, &pens, CategoryKind::Model, false);
         drawing.line(ends.to_vec(), THIN, edge_ink(paint, style));
         drawing.pen = Pen::default();
     }

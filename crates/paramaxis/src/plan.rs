@@ -9,10 +9,10 @@ use iced::{
     mouse,
 };
 use paramaxis_core::{
-    Annotation, BuildingModel, CLOUD_SLICE, Category, ComponentShape, Design, DetailLevel,
-    DimensionShape, Document, Drawn, ElementId, Enclosure, Hatch, ImportedPath, ImportedText,
-    Line2, LinePattern, Patterns, PlacedDrawing, Point2, RoomShape, RoomSpace, Sizes, ViewKind,
-    VisualStyle, WallShape,
+    Annotation, BuildingModel, CLOUD_SLICE, Category, CategoryKind, ComponentShape, Dashes, Design,
+    DetailLevel, DimensionShape, Document, Drawn, ElementId, Enclosure, Hatch, ImportedPath,
+    ImportedText, Line2, Patterns, Pens, PlacedDrawing, Point2, RoomShape, RoomSpace, Sizes,
+    ViewKind, VisualStyle, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, HoleTool, LayerShape, LineKind, LineTool, ModifyTool, OpeningTool,
@@ -331,6 +331,7 @@ impl Plan {
         if look.is_plain() && self.temporary.is_empty() {
             return;
         }
+        let pens = doc.pens(self.scale);
         let (reveal, looks, away) = (self.reveal, &mut self.looks, &self.temporary);
         let part_away = |id| doc.host_of_part(id).is_ok_and(|h| away.contains(&h));
         let mut shown = |id: ElementId| match look.of(id) {
@@ -342,7 +343,8 @@ impl Plan {
             None => false,
             Some(graphics) => {
                 if graphics != paramaxis_core::Graphics::default() {
-                    looks.insert(id, Ink::new(graphics));
+                    let kind = doc.category(id).map_or(CategoryKind::Model, |c| c.kind());
+                    looks.insert(id, Ink::new(graphics, &pens, kind));
                 }
                 true
             }
@@ -1910,11 +1912,11 @@ impl From<Color> for Ink {
 }
 
 impl Ink {
-    pub fn new(graphics: paramaxis_core::Graphics) -> Self {
+    pub fn new(graphics: paramaxis_core::Graphics, pens: &Pens, kind: CategoryKind) -> Self {
         Self {
             color: ink_of(graphics),
-            pen: Pen::of(&graphics, false),
-            cut: Pen::of(&graphics, true),
+            pen: Pen::of(&graphics, pens, kind, false),
+            cut: Pen::of(&graphics, pens, kind, true),
         }
     }
 
@@ -1943,7 +1945,10 @@ impl Ink {
         // As wide beside the usual lines as it is on paper.
         let own = self.pen.width.map(|w| (w as f32 * 4.0).max(0.5));
         Stroke {
-            line_dash: dashes_of(self.pen.pattern.unwrap_or_default()),
+            line_dash: LineDash {
+                segments: self.pen.pattern.unwrap_or(Dashes::SOLID).screen,
+                offset: 0,
+            },
             ..stroke(self.color(), own.unwrap_or(width))
         }
     }
@@ -1958,20 +1963,6 @@ impl Ink {
                 ..line
             },
         }
-    }
-}
-
-/// Dashes on the screen, in pixels.
-fn dashes_of(pattern: LinePattern) -> LineDash<'static> {
-    LineDash {
-        segments: match pattern {
-            LinePattern::Solid => &[],
-            LinePattern::Dashed => &[5.0, 4.0],
-            LinePattern::LongDashed => &[14.0, 5.0],
-            LinePattern::Dotted => &[1.5, 3.5],
-            LinePattern::Centre => &[14.0, 4.0, 2.0, 4.0],
-        },
-        offset: 0,
     }
 }
 

@@ -166,7 +166,7 @@ fn draw(drawing: &Drawing) -> Vec<u8> {
             } => {
                 content.set_stroke_rgb(*r, *g, *b);
                 content.set_line_width(points(*width));
-                let dashes = pattern.dashes().iter();
+                let dashes = pattern.paper.iter();
                 content.set_dash_pattern(dashes.map(|d| points(f64::from(*d))), 0.0);
                 follow(&mut content, path);
                 if *closed {

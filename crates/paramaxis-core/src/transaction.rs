@@ -178,6 +178,7 @@ impl<'a> Transaction<'a> {
         style: ObjectStyle,
     ) -> Result<()> {
         style.validate(category)?;
+        self.check_graphics(&style.graphics)?;
         self.check_material(style.material)?;
         let Some((id, current)) = self.style(category, subcategory) else {
             return Err(Error::InvalidName(subcategory.unwrap_or_default().into()));
@@ -319,6 +320,11 @@ impl<'a> Transaction<'a> {
             Record::System(system) => {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::System(_)))?;
                 system.name = name.into();
+            }
+            Record::LinePattern(pattern) => {
+                let mut pattern = pattern.clone();
+                pattern.name = name.into();
+                return self.set_line_pattern(id, pattern);
             }
             Record::LoadCase(case) => {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::LoadCase(_)))?;

@@ -395,7 +395,7 @@ fn draw(frame: &mut Frame, drawing: &Drawing, view: Transform, (dx, dy): (f64, f
                 pattern,
             } => {
                 let mut line = pen(tone(*color), ((width * zoom) as f32).max(0.5));
-                let dashes = pattern.dashes().iter();
+                let dashes = pattern.paper.iter();
                 let dashes: Vec<_> = dashes.map(|d| (d * zoom as f32).max(0.5)).collect();
                 line.line_dash = canvas::LineDash {
                     segments: &dashes,

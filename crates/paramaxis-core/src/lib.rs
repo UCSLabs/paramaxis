@@ -38,6 +38,7 @@ mod model;
 mod option;
 mod parameter;
 mod part;
+mod pens;
 mod phase;
 mod plane;
 mod region_type;
@@ -105,6 +106,7 @@ pub use parameter::{
     ParameterSource, SharedGuid, Value,
 };
 pub use part::PartShape;
+pub use pens::{Dashes, LineMark, LinePattern, LineWeights, OwnLinePattern, PENS, Pens};
 pub use phase::{Moment, Phase, PhaseFilter, PhaseStatus};
 pub use plane::{ModelLine, Surface, WorkPlane};
 pub use region_type::RegionStyle;
@@ -130,8 +132,8 @@ pub use transaction::{OpeningPlacement, Transaction};
 pub use transform::Transform;
 pub use upright::{Orientation, Painted, SectionBox, Upright};
 pub use view::{
-    DetailLevel, DetailScales, FilterUse, Graphics, Levels, LinePattern, Look, PENS, Setting,
-    Sides, Sight, ViewFilter, ViewSettings, ViewTemplate, VisualStyle,
+    DetailLevel, DetailScales, FilterUse, Graphics, Levels, Look, Setting, Sides, Sight,
+    ViewFilter, ViewSettings, ViewTemplate, VisualStyle,
 };
 pub use walk::{EYE_HEIGHT, Stop, Walk};
 pub use wall::{

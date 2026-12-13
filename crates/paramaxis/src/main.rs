@@ -20,6 +20,8 @@ mod history;
 mod icons;
 mod layers;
 mod library;
+mod line_patterns;
+mod line_weights;
 mod manage;
 mod materials;
 mod menu;
