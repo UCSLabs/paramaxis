@@ -228,3 +228,162 @@ fn views_colour_rooms_by_what_they_have_in_common() {
     let found: Vec<_> = groups(&h).into_iter().map(|(_, ids)| ids).collect();
     assert_eq!(found, [vec![a], vec![b]]);
 }
+
+/// A slab over all of the plan, sloping up along x if it is given a rise.
+fn over(h: &mut Plan, category: Category, at: f64, rise: f64) -> ElementId {
+    let level = h.p.l1;
+    h.edit(|t| {
+        let corners = [
+            (-500.0, -500.0),
+            (8500.0, -500.0),
+            (8500.0, 4500.0),
+            (-500.0, 4500.0),
+        ];
+        let outline = corners.map(|(x, y)| Point2::new(x, y)).to_vec();
+        let arrow = SlopeArrow {
+            line: line(0.0, 0.0, 8000.0, 0.0),
+            tail: 0.0,
+            head: rise,
+        };
+        let boundary = Boundary {
+            profile: (rise != 0.0).then(|| arrow.into()),
+            ..vec![outline].into()
+        };
+        t.create_slab(t.types_in(category)[0], level, at, boundary)
+    })
+}
+
+fn volume(h: &Plan, room: ElementId) -> f64 {
+    let shape = &h.model.rooms()[&room];
+    let found = h.p.value(room, BuiltIn::Volume);
+    assert_eq!(found, Value::Volume(shape.volume()));
+    shape.volume()
+}
+
+#[track_caller]
+fn about(a: f64, b: f64) {
+    assert!((a / b - 1.0).abs() < 1e-6, "{a} is not {b}");
+}
+
+#[test]
+fn volumes_stop_at_what_is_over_a_room() {
+    let mut h = plan();
+    let (left, right) = (h.room(1000.0, 1000.0), h.room(5000.0, 1000.0));
+    about(volume(&h, left), LEFT * 2700.0);
+    // A platform is in the room, and a ceiling higher than its limit is no matter.
+    over(&mut h, Category::Floors, 300.0, 0.0);
+    over(&mut h, Category::Ceilings, 2800.0, 0.0);
+    about(volume(&h, left), LEFT * 2700.0);
+    let ceiling = over(&mut h, Category::Ceilings, 2400.0, 0.0);
+    about(volume(&h, left), LEFT * 2400.0);
+    assert_eq!(h.area(left), LEFT);
+
+    // Only over part of it, and lower there.
+    let half = h.edit(|t| {
+        let corners = [
+            (1000.0, 0.0),
+            (2000.0, 0.0),
+            (2000.0, 4000.0),
+            (1000.0, 4000.0),
+        ];
+        let outline = corners.map(|(x, y)| Point2::new(x, y)).to_vec();
+        let kind = t.types_in(Category::Ceilings)[0];
+        t.create_slab(kind, t.levels()[0], 2000.0, vec![outline])
+    });
+    about(volume(&h, left), LEFT * 2400.0 - 1000.0 * 3800.0 * 400.0);
+    h.edit(|t| t.delete(half));
+    h.edit(|t| t.delete(ceiling));
+    about(volume(&h, left), LEFT * 2700.0);
+
+    // Under a roof that goes from 1000 over x = 0 to 4000 over x = 8000, which
+    // is past the limit of 2700 from x = 4533.
+    over(&mut h, Category::Roofs, 1000.0, 3000.0);
+    let up = |x: f64| 1000.0 + x * 0.375;
+    about(volume(&h, left), LEFT * up(1500.0));
+    let reach: f64 = (2700.0 - 1000.0) / 0.375;
+    let under = 3800.0 * (reach - 3100.0) * up((reach + 3100.0) / 2.0);
+    about(
+        volume(&h, right),
+        under + 3800.0 * (7900.0 - reach) * 2700.0,
+    );
+    // Unless volumes are not wanted.
+    let sums = RoomSums {
+        areas_only: true,
+        ..Default::default()
+    };
+    h.edit(|t| t.set_room_sums(sums));
+    about(volume(&h, left), LEFT * 2700.0);
+}
+
+#[test]
+fn areas_can_go_into_the_walls() {
+    let mut h = plan();
+    let room = h.room(1000.0, 1000.0);
+    // 100 of brick outside, 80 of core and 20 of plaster inside.
+    h.edit(|t| {
+        let layer = |function, thickness| vec![Layer::new(function, thickness)];
+        let structure = WallStructure::new(
+            layer(LayerFunction::Finish, 100.0),
+            layer(LayerFunction::Structure, 80.0),
+            layer(LayerFunction::Finish, 20.0),
+        )?;
+        t.set_structure(t.default_wall_type(), structure)
+    });
+    let measured = |h: &mut Plan, edge| {
+        h.edit(|t| {
+            t.set_room_sums(RoomSums {
+                edge,
+                ..Default::default()
+            })
+        });
+        about(volume(h, room), LEFT * 2700.0);
+        h.area(room)
+    };
+    assert_eq!(measured(&mut h, RoomEdge::Centre), 3000.0 * 4000.0);
+    assert_eq!(measured(&mut h, RoomEdge::Finish), LEFT);
+    // Walls drawn this way round have their insides in the room or out of it.
+    let shapes = h.model.walls();
+    let depth = |wall: ElementId, plaster: f64, brick: f64| {
+        let g = shapes[&wall].geometry;
+        let away = |l: Line2| {
+            let at = Point2::new(1500.0, 2000.0);
+            Line2::new(l.nearest(at), at).length()
+        };
+        match away(g.interior_face) < away(g.exterior_face) {
+            true => plaster,
+            false => brick,
+        }
+    };
+    let sides = |plaster: f64, brick: f64| {
+        let of = |i: usize| depth(h.walls[i], plaster, brick);
+        (2800.0 + of(3) + of(4)) * (3800.0 + of(0) + of(2))
+    };
+    let (core, centre) = (sides(20.0, 100.0), sides(60.0, 140.0));
+    assert_eq!(measured(&mut h, RoomEdge::Core), core);
+    assert_eq!(measured(&mut h, RoomEdge::CoreCentre), centre);
+}
+
+#[test]
+fn area_schemes_come_and_go() {
+    let mut h = plan();
+    let first = h.p.doc.area_schemes()[0];
+    let made = h.edit(|t| t.create_area_scheme("Lettable"));
+    let level = h.p.l1;
+    let area = h.edit(|t| {
+        t.rename(made, "Let")?;
+        let corners = [(0.0, 0.0), (5000.0, 0.0), (5000.0, 5000.0), (0.0, 5000.0)];
+        let outline = corners.map(|(x, y)| Point2::new(x, y)).to_vec();
+        t.create_area_plan(level, made, &[outline])?;
+        t.create_space(level, Some(made), Point2::new(1000.0, 1000.0))
+    });
+    assert_eq!(h.area(area), 25e6);
+    let doc = &mut h.p.doc;
+    let again = doc.transact("Again", |t| t.create_area_scheme("Let"));
+    assert!(again.is_err());
+    assert!(doc.transact("Delete", |t| t.delete(first)).is_err());
+    doc.transact("Delete", |t| t.delete(made)).unwrap();
+    assert!(doc.area_schemes().len() == 2 && doc.category(area).is_err());
+    let plans = doc.views().into_iter().map(|(_, kind)| kind);
+    assert!(plans.filter_map(ViewKind::scheme).all(|s| s != made));
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}

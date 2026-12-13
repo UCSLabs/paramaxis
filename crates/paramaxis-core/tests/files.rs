@@ -418,6 +418,10 @@ fn everything() -> (Project, ElementId) {
             assert!(t.sheet(sheet).is_ok());
             t.set_project(ProjectInfo {
                 name: "A building".into(),
+                measure: Some(RoomSums {
+                    areas_only: true,
+                    edge: RoomEdge::Core,
+                }),
                 energy: Some(EnergySettings {
                     created: true,
                     north: 0.1 + 0.2,
@@ -1443,12 +1447,23 @@ fn files_saved_by_format_82_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_83_still_open() {
+    let doc = Document::from_file(include_str!("data/format-83.paramaxis")).unwrap();
+    assert_eq!(doc.room_sums(), RoomSums::default());
+    assert_eq!(
+        doc.instances_of(doc.types_in(Category::Soffits)[0]).len(),
+        1
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_83_still_open() {
-    assert_eq!(FORMAT_VERSION, 83);
-    let text = include_str!("data/format-83.paramaxis");
+fn files_saved_by_format_84_still_open() {
+    assert_eq!(FORMAT_VERSION, 84);
+    let text = include_str!("data/format-84.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

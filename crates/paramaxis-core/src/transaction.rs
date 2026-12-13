@@ -355,6 +355,10 @@ impl<'a> Transaction<'a> {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::Upright(_)))?;
                 view.name = Some(name.into());
             }
+            Record::AreaScheme(current) => {
+                self.check_unique(name, Some(id), |r| matches!(r, Record::AreaScheme(_)))?;
+                *current = name.into();
+            }
             Record::GroupKind(current) => {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::GroupKind(_)))?;
                 *current = name.into();

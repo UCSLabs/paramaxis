@@ -1379,9 +1379,14 @@ pub struct RoomShape {
     /// The scheme of an area. A room has none.
     pub scheme: Option<ElementId>,
     pub space: RoomSpace,
-    /// Elevations.
+    /// Elevations of its floor, and of the highest that it goes.
     pub bottom: f64,
     pub top: f64,
+    /// Where something over it keeps it lower than that. Empty if nothing does.
+    pub lids: Vec<crate::Lid>,
+    /// The edges that its area is measured to, if not the faces of the walls.
+    pub measured: Option<Enclosure>,
+    volume: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1401,17 +1406,25 @@ impl RoomShape {
         }
     }
 
-    /// Area within the faces of the walls, or nothing if it is not enclosed.
+    /// Area as the project measures it, or nothing if it is not enclosed.
     pub fn area(&self) -> f64 {
+        let space = self.measured.as_ref().or(self.enclosure());
+        space.map_or(0.0, Enclosure::area)
+    }
+
+    /// Area within the faces of the walls, however the project measures it.
+    pub fn floor_area(&self) -> f64 {
         self.enclosure().map_or(0.0, Enclosure::area)
     }
 
     pub fn perimeter(&self) -> f64 {
-        self.enclosure().map_or(0.0, Enclosure::perimeter)
+        let space = self.measured.as_ref().or(self.enclosure());
+        space.map_or(0.0, Enclosure::perimeter)
     }
 
+    /// Within the faces of the walls, and under whatever is over it.
     pub fn volume(&self) -> f64 {
-        self.area() * (self.top - self.bottom)
+        self.volume
     }
 }
 
@@ -1548,10 +1561,22 @@ impl BuildingModel {
         let era = &self.era;
         self.rooms
             .retain(|id, _| doc.room(*id).is_ok() && era.includes(doc, *id));
+        let sums = doc.room_sums();
+        let covers: Vec<_> = match sums.areas_only {
+            true => vec![],
+            false => self
+                .slabs
+                .values()
+                .map(crate::measure::Cover::new)
+                .collect(),
+        };
         for ((level, scheme), rooms) in by_level {
             if levels.is_some_and(|l| !l.contains(&level)) {
                 continue;
             }
+            let inwards = sums.edge != crate::RoomEdge::Finish && scheme.is_none();
+            let walls = inwards
+                .then(|| crate::loads::barriers(self, doc.elevation(level).unwrap_or_default()));
             let mut regions: Vec<_> = self
                 .regions_on(doc, level, scheme)
                 .into_iter()
@@ -1578,7 +1603,25 @@ impl BuildingModel {
                     None if held => RoomSpace::Taken,
                     None => RoomSpace::Open,
                 };
+                let bottom = elevation + room.base_offset;
+                let top = elevation + room.limit_offset;
+                let (lids, volume) = match &space {
+                    RoomSpace::Enclosed(e) if scheme.is_none() => {
+                        crate::measure::lids(e, [bottom, top], &covers)
+                    }
+                    RoomSpace::Enclosed(e) => (vec![], e.area() * (top - bottom)),
+                    _ => (vec![], 0.0),
+                };
+                let measured = match (&space, &walls) {
+                    (RoomSpace::Enclosed(e), Some(walls)) => {
+                        Some(self.measured(doc, walls, e, sums.edge))
+                    }
+                    _ => None,
+                };
                 let shape = RoomShape {
+                    lids,
+                    measured,
+                    volume,
                     id,
                     name: room.name.clone(),
                     number: room.number.clone(),
@@ -1586,8 +1629,8 @@ impl BuildingModel {
                     position: room.position,
                     scheme,
                     space,
-                    bottom: elevation + room.base_offset,
-                    top: elevation + room.limit_offset,
+                    bottom,
+                    top,
                 };
                 self.rooms.insert(id, shape);
             }
@@ -1760,6 +1803,7 @@ impl BuildingModel {
                     .collect()
             }
         };
+        let mut covered = false;
         for id in slabs {
             let mut new = doc.uncut_slab(id).ok().filter(|_| era.includes(doc, id));
             if let Some(slab) = &mut new {
@@ -1768,6 +1812,7 @@ impl BuildingModel {
             if self.slabs.get(&id) == new.as_ref() {
                 continue;
             }
+            covered = true;
             touched.insert(id);
             match new {
                 Some(new) => self.slabs.insert(id, new),
@@ -1797,7 +1842,9 @@ impl BuildingModel {
                             matches!(i.shape, Room(_) | Separator(_))
                         })
                 };
-                let all = ids.iter().any(|id| is_room(&id));
+                // What is over a room can be on any level.
+                let covered = covered && !self.rooms.is_empty() && !doc.room_sums().areas_only;
+                let all = covered || ids.iter().any(|id| is_room(&id));
                 let near = |level: &ElementId| {
                     let height = doc.elevation(*level).unwrap_or(f64::NAN) + ROOM_HEIGHT;
                     ranges.iter().any(|(a, b)| *a <= height && height < *b)

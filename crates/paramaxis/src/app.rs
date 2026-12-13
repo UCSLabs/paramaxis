@@ -909,6 +909,7 @@ impl App {
                         | review::Message::Materials(crate::materials::Message::Help)
                         | review::Message::Patterns(crate::patterns::Message::Help)
                         | review::Message::Detail(crate::detail_levels::Message::Help)
+                        | review::Message::Measuring(crate::measuring::Message::Help)
                         | review::Message::Underlay(crate::underlay::Message::Help)
                         | review::Message::Styles(crate::object_styles::Message::Help)
                         | review::Message::LinePatterns(crate::line_patterns::Message::Help)
@@ -5196,6 +5197,7 @@ impl App {
                     vec![
                         line(i::BOUNDARY, "Boundary line", LineKind::Separator),
                         run(i::FILL_ROOMS, "Fill every space", Command::AllRooms),
+                        open(i::ROOM, "Measuring…", review::Page::Measuring),
                     ],
                 ),
                 datum(),
@@ -11164,6 +11166,44 @@ mod tests {
         assert_eq!(ui.0.model.components().len(), 8);
         ui.0.run(Command::Delete);
         assert!(ui.0.model.components().is_empty());
+    }
+
+    #[test]
+    fn rooms_are_measured_as_the_project_says() {
+        use crate::measuring::Message as M;
+        use paramaxis_core::RoomEdge;
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::AllRooms);
+        let area = |ui: &Ui| ui.0.model.rooms().values().next().unwrap().area();
+        let finish = area(&ui);
+        ui.0.run(Command::Review(review::Page::Measuring));
+        let edge = M::Edge(crate::measuring::Edge(RoomEdge::Centre));
+        let _ =
+            ui.0.update(Message::Review(review::Message::Measuring(edge)));
+        assert_eq!(ui.0.doc.room_sums().edge, RoomEdge::Centre);
+        assert!(area(&ui) > finish, "{}", ui.0.status());
+        ui.act(|s| {
+            drop(
+                s.click("Volumes stop at ceilings, floors and roofs")
+                    .unwrap(),
+            )
+        });
+        assert!(ui.0.doc.room_sums().areas_only);
+
+        ui.choose("New scheme");
+        let made = *ui.0.doc.area_schemes().last().unwrap();
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Measuring(m)));
+        };
+        send(&mut ui, M::Named(made, "Lettable".into()));
+        send(&mut ui, M::Close);
+        assert_eq!(ui.0.doc.name(made), Ok("Lettable"));
+        ui.0.run(Command::Review(review::Page::Measuring));
+        send(&mut ui, M::Delete(made));
+        assert_eq!(ui.0.doc.area_schemes().len(), 2);
+        let _ = ui.0.update(Message::History(history::Message::Undo(1)));
+        assert_eq!(ui.0.doc.area_schemes().len(), 3);
     }
 
     #[test]

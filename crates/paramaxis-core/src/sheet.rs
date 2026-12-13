@@ -161,6 +161,9 @@ pub struct ProjectInfo {
     /// How underlays are drawn, once that is changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub underlay: Option<crate::UnderlayStyle>,
+    /// How rooms are measured, once that is changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measure: Option<crate::RoomSums>,
 }
 
 impl ProjectInfo {

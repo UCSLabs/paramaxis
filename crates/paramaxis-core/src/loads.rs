@@ -195,7 +195,7 @@ impl Document {
                 .or_insert_with(|| barriers(model, base));
             let mut load = RoomLoad {
                 room: Some(room.id),
-                area: room.area() / 1e6,
+                area: room.floor_area() / 1e6,
                 ..RoomLoad::default()
             };
             // Watts for each degree.

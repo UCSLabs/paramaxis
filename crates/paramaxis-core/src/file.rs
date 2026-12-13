@@ -57,8 +57,9 @@ use crate::{
 /// 80 phases of schedules,
 /// 81 things along the edges of roofs and floors,
 /// 82 sweeps and reveals on walls,
-/// and 83 soffits, and slope arrows of floors and ceilings. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 83;
+/// 83 soffits, and slope arrows of floors and ceilings,
+/// and 84 how rooms are measured. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 84;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

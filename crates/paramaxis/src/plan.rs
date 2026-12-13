@@ -2665,7 +2665,7 @@ fn draw_legend(frame: &mut Frame, legend: &[String]) {
 fn draw_room(frame: &mut Frame, room: &RoomShape, view: Transform, color: Color, bare: bool) {
     let at = view.to_screen(room.position, frame.size());
     let (last, color) = match &room.space {
-        RoomSpace::Enclosed(e) => (format!("{:.1} m²", e.area() / 1e6), color),
+        RoomSpace::Enclosed(_) => (format!("{:.1} m²", room.area() / 1e6), color),
         RoomSpace::Open => ("not enclosed".into(), FAULT),
         RoomSpace::Taken => ("space already used".into(), FAULT),
     };

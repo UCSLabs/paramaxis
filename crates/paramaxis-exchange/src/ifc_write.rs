@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use paramaxis_core::{
-    BuildingModel, Category, Color, ComponentShape, Design, Document, ElementId, Line2, Loop,
+    BuildingModel, Category, Color, ComponentShape, Design, Document, ElementId, Lid, Line2, Loop,
     PhaseStatus, Point2, Prism, Region, SlabShape, Value, WallOpening, WallShape,
 };
 
@@ -947,6 +947,9 @@ impl Export<'_> {
             return;
         };
         let (level, elevation, _, storey) = self.storey(room.level);
+        let heights = room.lids.iter().flat_map(|l| &l.heights);
+        let highest = heights.clone().copied().fold(f64::MIN, f64::max);
+        let is_level = heights.copied().all(|z| (z - highest).abs() < 0.1);
         let body = Body::Extrusion {
             outline: space.outline.clone(),
             holes: space
@@ -955,14 +958,25 @@ impl Export<'_> {
                 .map(|i| anticlockwise(i.clone()))
                 .collect(),
             low: room.bottom,
-            high: room.top,
+            high: if room.lids.is_empty() {
+                room.top
+            } else {
+                highest
+            },
+        };
+        let bodies: Vec<_> = match is_level {
+            true => vec![(body, None)],
+            false => {
+                let lids = room.lids.iter();
+                lids.map(|lid| (under(lid, room.bottom), None)).collect()
+            }
         };
         let place = Place {
             at: Point2::new(0.0, 0.0),
             elevation,
             angle: 0.0,
         };
-        let shape = self.shape(&[(body, None)], None, place);
+        let shape = self.shape(&bodies, None, place);
         let place = self.placement(storey, elevation, place);
         let root = self.root("element", id.number(), &room.number);
         let element = self.w.add(format!(
@@ -972,6 +986,36 @@ impl Export<'_> {
         self.properties(id, element);
         self.spaces.entry(level).or_default().push(element);
     }
+}
+
+/// The part of a room that is under one part of its top.
+fn under(lid: &Lid, bottom: f64) -> Body {
+    let count = lid.outline.len();
+    let tops = lid.outline.iter().zip(&lid.heights);
+    let mut points: Vec<[f64; 3]> = tops.map(|(p, z)| [p.x, p.y, *z]).collect();
+    // Corners where the top comes right down to the floor are there once.
+    let mut feet = vec![];
+    for (i, p) in lid.outline.iter().enumerate() {
+        if lid.heights[i] - bottom < 0.1 {
+            feet.push(i);
+            continue;
+        }
+        feet.push(points.len());
+        points.push([p.x, p.y, bottom]);
+    }
+    let mut faces = vec![(0..count).collect(), feet.iter().rev().copied().collect()];
+    for i in 0..count {
+        let j = (i + 1) % count;
+        let mut side = vec![feet[i], feet[j], j, i];
+        side.dedup();
+        if side.first() == side.last() {
+            side.pop();
+        }
+        if side.len() > 2 {
+            faces.push(side);
+        }
+    }
+    Body::Mesh { points, faces }
 }
 
 /// A sloping roof as one closed solid.
@@ -1125,4 +1169,45 @@ fn panel(wall: &WallShape, o: &WallOpening, design: Design) -> Vec<(Body, Option
     };
     let [r, g, b] = color;
     vec![(body, Some(Color { r, g, b }))]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// By adding up what is between each face and a point.
+    fn volume(points: &[[f64; 3]], faces: &[Vec<usize>]) -> f64 {
+        let triangles = faces
+            .iter()
+            .flat_map(|f| (2..f.len()).map(|i| [f[0], f[i - 1], f[i]]));
+        let sixths = triangles.map(|t| {
+            let [a, b, c] = t.map(|i| points[i]);
+            a[0] * (b[1] * c[2] - b[2] * c[1])
+                + a[1] * (b[2] * c[0] - b[0] * c[2])
+                + a[2] * (b[0] * c[1] - b[1] * c[0])
+        });
+        sixths.sum::<f64>() / 6.0
+    }
+
+    #[test]
+    fn parts_of_rooms_are_closed_solids() {
+        let corners = [(0.0, 0.0), (4000.0, 0.0), (4000.0, 3000.0), (0.0, 3000.0)];
+        // Down to the floor along one side, or clear of it all round.
+        for (low, height) in [(100.0, 1000.0), (600.0, 1250.0)] {
+            let lid = Lid {
+                outline: corners.map(|(x, y)| Point2::new(x, y)).to_vec(),
+                heights: vec![low, 2100.0, 2100.0, low],
+            };
+            let Body::Mesh { points, faces } = under(&lid, 100.0) else {
+                panic!()
+            };
+            assert!((volume(&points, &faces) - 4000.0 * 3000.0 * height).abs() < 1.0);
+            let sides = |f: &Vec<usize>| -> Vec<_> {
+                let next = f.iter().copied().cycle().skip(1);
+                f.iter().copied().zip(next).collect()
+            };
+            let all: Vec<_> = faces.iter().flat_map(sides).collect();
+            assert!(all.iter().all(|(a, b)| all.contains(&(*b, *a))));
+        }
+    }
 }

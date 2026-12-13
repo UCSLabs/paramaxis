@@ -384,7 +384,7 @@ impl EnergyModel {
 
 /// A length of a room's edge with one wall behind it and one thing beyond.
 #[derive(Debug, Clone, Copy)]
-struct Run {
+pub(crate) struct Run {
     line: Line2,
     /// From the room's edge to the middle of the wall.
     offset: f64,
@@ -426,10 +426,10 @@ const CLOSE: f64 = 1.0;
 
 /// What is at one place on an edge: the wall, its width and what is beyond, if
 /// that is not the end of another wall.
-type Seen = (Option<ElementId>, f64, Option<Beyond>);
+pub(crate) type Seen = (Option<ElementId>, f64, Option<Beyond>);
 
 /// Splits an edge wherever the wall behind it or what is beyond changes.
-fn split(edge: Line2, look: &dyn Fn(f64) -> Seen) -> Vec<Run> {
+pub(crate) fn split(edge: Line2, look: &dyn Fn(f64) -> Seen) -> Vec<Run> {
     let length = edge.length();
     let count = (length / STEP).ceil().max(2.0) as u32;
     let at = |i: u32| (f64::from(i) + 0.5) * length / f64::from(count);
@@ -494,7 +494,7 @@ fn split(edge: Line2, look: &dyn Fn(f64) -> Seen) -> Vec<Run> {
 }
 
 /// Moves runs out to the middles of their walls, joined at the corners.
-fn spread(runs: Vec<Run>) -> Vec<(Run, Line2)> {
+pub(crate) fn spread(runs: Vec<Run>) -> Vec<(Run, Line2)> {
     let moved = |r: &Run| r.line.offset_left(-r.offset);
     let ends: Vec<(Point2, Point2)> = (0..runs.len())
         .map(|i| {
@@ -520,7 +520,7 @@ fn spread(runs: Vec<Run>) -> Vec<(Run, Line2)> {
 }
 
 /// The corners of runs end to end.
-fn around(runs: &[(Run, Line2)]) -> Loop {
+pub(crate) fn around(runs: &[(Run, Line2)]) -> Loop {
     let mut points: Loop = vec![];
     for p in runs.iter().flat_map(|(_, l)| [l.start, l.end]) {
         let same = |q: &Point2| Line2::new(*q, p).length() < 0.5;
@@ -617,7 +617,7 @@ impl Document {
                 room: room.id,
                 name: format!("{} {}", room.number, room.name).trim().into(),
                 level: room.level,
-                area: room.area() / 1e6,
+                area: room.floor_area() / 1e6,
                 volume: room.volume() / 1e9,
             });
             for (run, line) in &plan.runs {

@@ -555,6 +555,30 @@ fn what_slopes_one_way_comes_back_sloping() {
     }
 }
 
+#[test]
+fn rooms_go_out_as_high_as_they_are() {
+    let mut doc = house();
+    doc.transact("Higher", |t| {
+        let rooms = t.types_in(Category::Rooms).into_iter();
+        let rooms: Vec<_> = rooms.flat_map(|k| t.instances_of(k)).collect();
+        for room in rooms {
+            t.set_parameter(room, BuiltIn::LimitOffset, Value::Length(6000.0))?;
+        }
+        // The roof is all that is left over them.
+        for ceiling in t.instances_of(t.types_in(Category::Ceilings)[0]) {
+            t.delete(ceiling)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let model = BuildingModel::new(&doc);
+    assert!(model.rooms().values().any(|r| r.lids.len() > 1));
+    fits_the_schema(&doc);
+    let (_, imported) = there_and_back(&doc);
+    let back = BuildingModel::new(&imported.doc);
+    assert_eq!(back.rooms().len(), model.rooms().len());
+}
+
 /// What another program might write: metres, the older schema, a wall whose
 /// type is shared, a solid on its side, and openings drawn as faces.
 const FOREIGN: &str = "ISO-10303-21;

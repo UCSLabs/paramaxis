@@ -29,6 +29,7 @@ mod line_weights;
 mod linework;
 mod manage;
 mod materials;
+mod measuring;
 mod menu;
 mod model_text;
 mod notes;

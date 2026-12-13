@@ -58,6 +58,8 @@ pub enum Page {
     Patterns,
     /// How much plans show at each scale.
     Detail,
+    /// How rooms are measured, and the ways of dividing up areas.
+    Measuring,
     Underlay,
     Ifc,
     Styles,
@@ -106,6 +108,7 @@ pub struct Review {
     pub patterns: crate::patterns::Draft,
     pub detail: crate::detail_levels::Draft,
     pub underlay: crate::underlay::Draft,
+    pub measuring: crate::measuring::Draft,
     pub ifc: crate::ifc_export::Draft,
     pub styles: crate::object_styles::Draft,
     pub line_patterns: crate::line_patterns::Draft,
@@ -121,6 +124,7 @@ pub enum Message {
     Materials(crate::materials::Message),
     Patterns(crate::patterns::Message),
     Detail(crate::detail_levels::Message),
+    Measuring(crate::measuring::Message),
     Underlay(crate::underlay::Message),
     Ifc(crate::ifc_export::Message),
     Styles(crate::object_styles::Message),
@@ -1112,6 +1116,7 @@ impl Review {
             materials: Default::default(),
             patterns: Default::default(),
             detail: Default::default(),
+            measuring: Default::default(),
             plane: Default::default(),
         }
     }
@@ -1140,6 +1145,7 @@ impl Review {
             Page::Materials => crate::materials::view(doc, &self.materials).map(Message::Materials),
             Page::Patterns => crate::patterns::view(doc, &self.patterns).map(Message::Patterns),
             Page::Detail => crate::detail_levels::view(&self.detail).map(Message::Detail),
+            Page::Measuring => crate::measuring::view(doc, &self.measuring).map(Message::Measuring),
             Page::Underlay => crate::underlay::view(doc, &self.underlay).map(Message::Underlay),
             Page::Ifc => crate::ifc_export::view(doc, &self.ifc).map(Message::Ifc),
             Page::Styles => crate::object_styles::view(doc, &self.styles).map(Message::Styles),
@@ -1163,6 +1169,7 @@ impl Review {
             Page::Materials => (760.0, 560.0),
             Page::Patterns => (700.0, 500.0),
             Page::Detail => (560.0, 380.0),
+            Page::Measuring => (480.0, 440.0),
             Page::Underlay => (480.0, 330.0),
             Page::Ifc => (500.0, 260.0),
             Page::Styles => (820.0, 620.0),

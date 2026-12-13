@@ -30,6 +30,7 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 | Doors, windows | `DR` or `WN`, then click a wall. Doors open towards the pointer; Space moves the hinge. |
 | Plain wall openings | The Opening button, then click each side, or type a width. Height and sill are in Properties. |
 | Floors, roofs, ceilings | `FL`, `RF` or `CE`, draw or pick a closed boundary, then Finish. Loops inside it are holes. Roof lines slope unless you select them and untick it, which makes a gable. Select walls and use Attach top to take them up to the roof. |
+| Areas and volumes | Measuring… under Room & Area on the Architecture tab says whether room areas go to the wall finish, the wall centre, the core or the centre of the core. Volumes stop at any ceiling, floor or roof over the room, never above its Limit Offset: raise that in Properties for a room that goes up into a roof. It also adds, renames and deletes area schemes. |
 | Shafts | The Shaft button, then draw a boundary and Finish. It cuts every floor, ceiling and roof between its base and top. |
 | Rooms | `RM`, then click in an enclosed space, or Fill every space. Boundary line divides a space without a wall. Pick a room by its label. |
 | Area plans | Choose one under New area plan in the Project Browser. It starts with a boundary round the building; the room tools then make areas. |

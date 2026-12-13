@@ -2275,6 +2275,7 @@ impl Document {
             Record::Workset(_) if self.instances().any(|(_, i)| i.workset == Some(id)) => {
                 return Err(Error::InUse("a workset with elements in it".into()));
             }
+            Record::AreaScheme(_) => crate::measure::check_scheme_can_go(self, id)?,
             Record::LoadCase(_) if self.load_cases().len() == 1 => {
                 return Err(Error::InUse("the last load case".into()));
             }
@@ -2745,8 +2746,14 @@ impl Record {
                             }
                             _ => false,
                         },
-                        Shape::Room(room) => ids.contains(&room.level),
-                        Shape::Separator(separator) => ids.contains(&separator.level),
+                        Shape::Room(room) => {
+                            let scheme = room.scheme.is_some_and(|s| ids.contains(&s));
+                            ids.contains(&room.level) || scheme
+                        }
+                        Shape::Separator(separator) => {
+                            let scheme = separator.scheme.is_some_and(|s| ids.contains(&s));
+                            ids.contains(&separator.level) || scheme
+                        }
                         Shape::Wall(w) => ids.contains(&w.base_level),
                         Shape::Component(c) => ids.contains(&c.level),
                         Shape::Opening(o) => ids.contains(&o.host) || ids.contains(&o.level),

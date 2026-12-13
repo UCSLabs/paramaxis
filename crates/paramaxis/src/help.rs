@@ -194,6 +194,7 @@ impl App {
                 Page::Materials => "Materials",
                 Page::Patterns => "Patterns",
                 Page::Detail => "Detail levels",
+                Page::Measuring => "Areas and volumes",
                 Page::Underlay => "Underlays",
                 Page::Ifc => "IFC",
                 Page::Styles => "Object styles",

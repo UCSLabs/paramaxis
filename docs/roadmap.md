@@ -137,6 +137,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 126. Fascias, gutters and slab edges (9.1)
 127. Wall sweeps and reveals (9.1)
 128. Soffits and slope arrows (9.1)
+129. Room areas and volumes, and area schemes (15.41)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -265,8 +266,7 @@ Cloud features are excluded, as in the spec (21).
   the list on a sheet has the keys used on that sheet. The north arrow is the only symbol, and turns nothing else. Detail items are parts of a family seen from above, so they have no
   patterns, and white parts cover what is under them. Insulation and rows are redrawn rather
   than stretched, and rows have no typed spacing in the app.
-- There are two area schemes, Gross Building and Rentable, with no way to add
-  more, and area boundaries do not follow walls that move. Colour fills use
+- Area boundaries do not follow walls that move. Colour fills use
   colours of their own choosing, one for each value rather than for ranges.
 - What is drawn along a picked line does not follow it when it moves. Tab takes a run of lines only
   on plans. New lines and walls can only pick on plans. Corners rounded as they are drawn
@@ -286,7 +286,11 @@ Cloud features are excluded, as in the spec (21).
   through can only be zoomed by moving along.
 - Calculated columns refer to others by name, so renaming a parameter leaves them blank until
   the formula is put right, and they cannot refer to each other or to totals. Schedules have no blank lines or manual column widths, and cells showing type parameters, levels, choices or yes/no values cannot be edited in the table.
-- Room volumes are the area times the height, whatever the ceiling or roof does.
+- Room volumes stop at ceilings, floors and roofs, but not at beams, stairs or walls that lean or
+  stop short, and are always to the faces of the walls. Rooms have no upper level, only a height.
+  Heat loads and the energy model use the volume, but still take each room's top as flat for its
+  surfaces. Plans outline rooms at the finish however their areas are measured. Area schemes have
+  no descriptions, and an assistant cannot change how rooms are measured.
 - Arrays are separate copies, not a group with a count that can be changed later. Scale
   goes by a typed number, not two clicks. Pinned things have no marker in views, and can
   still be changed in Properties. Offset has no graphical mode.

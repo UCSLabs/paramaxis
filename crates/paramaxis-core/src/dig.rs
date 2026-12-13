@@ -53,7 +53,7 @@ impl BuildingModel {
 }
 
 /// The part of a shape where a sloping surface is above a height, or below it.
-fn part(points: &[Point2], above: &dyn Fn(Point2) -> f64) -> Loop {
+pub(crate) fn part(points: &[Point2], above: &dyn Fn(Point2) -> f64) -> Loop {
     let mut out = vec![];
     for (i, p) in points.iter().enumerate() {
         let q = points[(i + 1) % points.len()];
@@ -93,7 +93,7 @@ pub(crate) fn centre(points: &[Point2]) -> Point2 {
 }
 
 /// The middle of a shape, by its area.
-fn middle(points: &[Point2]) -> Point2 {
+pub(crate) fn middle(points: &[Point2]) -> Point2 {
     let o = points[0];
     let (mut x, mut y, mut twice) = (0.0, 0.0, 0.0);
     for pair in points.windows(2) {
