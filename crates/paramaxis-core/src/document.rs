@@ -466,6 +466,12 @@ impl Document {
         std::mem::take(&mut self.changed)
     }
 
+    /// Puts back what [`take_changes`](Self::take_changes) gave, for something
+    /// else to follow as well.
+    pub fn give_changes(&mut self, changes: BTreeSet<ElementId>) {
+        self.changed.extend(changes);
+    }
+
     pub(crate) fn restore(&mut self, id: ElementId, record: Option<Arc<Record>>) {
         match record {
             Some(record) => self.put(id, record),

@@ -12,7 +12,7 @@ save projects to file. `docs/roadmap.md` lists what is built and what comes next
 - `crates/paramaxis-tools`: floor plans, snapping and the wall tool, independent of the UI
 - `crates/paramaxis-view`: 3D scene, camera and wgpu renderer, independent of the UI
 - `crates/paramaxis-exchange`: IFC, DWG and DXF files
-- `crates/paramaxis-mcp`: MCP server, for AI assistants
+- `crates/paramaxis-mcp`: the command line, `paramaxis-cli`, and the MCP server for AI assistants
 - `crates/paramaxis`: desktop application
 
 ## Run
@@ -81,17 +81,35 @@ building of 10,240 walls, or `-- --bench` to measure frame times with it.
 
 ## AI assistants
 
-`paramaxis-mcp` is an [MCP](https://modelcontextprotocol.io) server that reads and
-edits project files. Build it and tell your assistant where it is. For Claude Code:
+An assistant that speaks [MCP](https://modelcontextprotocol.io) can work on the project that
+is open in the app, while you watch:
 
-    cargo build --release -p paramaxis-mcp
-    claude mcp add paramaxis -- "$PWD/target/release/paramaxis-mcp"
+1. In the app, choose Assistant under MANAGE, or start it with `--assistant`.
+2. Give the assistant the command `paramaxis-cli mcp`. For Claude Code:
 
-Every change is all or nothing, and can be undone until the project is closed. It
-works on files, not on what is open in the app: save there first, and open the
-file again afterwards. Neither will save over changes made by the other.
+       cargo build --release
+       claude mcp add paramaxis -- "$PWD/target/release/paramaxis-cli" mcp
 
-The choice of UI toolkit is explained in `docs/iced-trial.md`.
+What it changes shows at once and can be undone like your own work. It can see and set what is
+selected, but cannot open another project, and has to ask you, in the app, before it saves or
+exports. It cannot change anything while you are in the middle of a sketch. The app listens on
+this computer only, and each side has to prove that it has a key that only you can read.
+
+With no app open to assistants, or with `--alone` or a file name, `paramaxis-cli mcp` works on
+project files by itself. It then saves only when told to, and never over a file that something
+else has changed.
+
+## On the command line
+
+    paramaxis-cli info House.paramaxis
+    paramaxis-cli check House.paramaxis                 # fails if there is anything to look at
+    paramaxis-cli export House.paramaxis House.ifc
+    paramaxis-cli convert House.ifc House.paramaxis
+    paramaxis-cli edit House.paramaxis changes.json     # all of the changes, or none
+    paramaxis-cli call list_elements '{"category": "Walls"}' --file House.paramaxis
+    paramaxis-cli tools edit                            # what there is to do, and how
+
+Answers are JSON. Without `--file`, `call` works on the project that is open in the app.
 
 ## Licence
 

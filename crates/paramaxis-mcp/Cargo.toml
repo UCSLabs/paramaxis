@@ -7,6 +7,13 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+getrandom = "0.4"
+hmac = "0.12"
 paramaxis-core.workspace = true
 paramaxis-exchange.workspace = true
 serde_json = "1"
+sha2 = "0.10"
+
+[[bin]]
+name = "paramaxis-cli"
+path = "src/main.rs"

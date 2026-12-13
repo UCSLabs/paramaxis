@@ -65,16 +65,14 @@ tested and committed before the next begins. Section numbers refer to the spec.
 54. Families drawn with the mouse, with blends, turned parts, strips and voids (16.5)
 55. Detail items, rows of them, and insulation (9.7)
 56. Lines to what a wall is in line with while drawing (10.3)
+57. Assistants working on the open project, over MCP
+58. A command line
 
 ## Next
 
-57. MCP in the app itself: an assistant works on the project that is open, with undo, over a
-    control channel on this computer that needs a key, and asks before anything that cannot
-    be undone
-58. A command line: open, check, export, run edits, list tools, and serve MCP with no window
 59. A pass over the whole interface, laid out as the spec describes: ribbon with panels and
     icons, quick access bar, view control bar, status bar, light and dark themes (3, 7, 8, 13,
-    14). Icons and colours are our own. The spec keeps the screenshots from whoever writes the
+    14). Icons and colours are our own (agreed 13 December 2026). The spec keeps the screenshots from whoever writes the
     code, so it is done from the written description
 
 Cloud features are excluded, as in the spec (21).
@@ -182,10 +180,11 @@ Cloud features are excluded, as in the spec (21).
   (MIT), but comments in its source also cite the format notes of LibreDWG, which
   is GPL. Worth a look by whoever decides on licensing before anything ships. Only
   `cad.rs` in `paramaxis-exchange` uses it.
-- The MCP server works on files rather than on the project open in the app, and
-  cannot show pictures of what it made, sketch families, or edit sheets, views,
-  schedules and annotations. It exports IFC but not drawings. It has been driven
-  by tests and by hand over its pipes, not yet by an assistant.
+- Assistants cannot see pictures of what they made, sketch families, or edit sheets, views,
+  schedules and annotations. They export IFC but not drawings, and neither does the command
+  line, as drawings are made by the app. With several windows open to assistants, they reach
+  the one opened last. Undo does not tell an assistant's changes from the person's. It has been
+  driven by tests and by hand with the real app on macOS, not yet by an assistant.
 - Phases have the usual seven filters and fixed colours for what they single out,
   with no way to make others. 3D views, elevations, sections, schedules and IFC show
   the finished building only, and separation lines, grids and annotation have no phase.

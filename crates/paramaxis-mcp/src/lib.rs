@@ -4,15 +4,16 @@
 
 mod args;
 mod edit;
+pub mod live;
 mod read;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use paramaxis_core::{BuildingModel, Document, starter};
+use paramaxis_core::{BuildingModel, Document, ElementId, starter};
 use paramaxis_exchange::{read_ifc, timestamp, write_ifc};
 use serde_json::{Value as Json, json};
 
@@ -30,6 +31,21 @@ operations and does all of them or none. Nothing is written to disk until \
 save_project or export_ifc. The desktop app does not see changes until the file \
 is saved and opened there again.";
 
+const LIVE: &str = "\
+Reads and edits the building model that is open in Paramaxis, while the person \
+using it watches and works on it too. Start with overview, and get_selection to \
+see what they have picked. Lengths and coordinates are in millimetres, x east, y \
+north and z up; areas are in m², volumes in m³ and angles in degrees, anticlockwise \
+from east. Elements are known by number. All changes go through edit, which takes a \
+list of operations and does all of them or none. They show at once, and the person \
+can undo them. undo also takes back what the person did, so use it only for your own \
+last change. Saving and exporting ask the person first.";
+
+/// Tools that only make sense with nobody at the app.
+const ALONE: [&str; 2] = ["new_project", "open_project"];
+/// And those that need them to be there.
+const TOGETHER: [&str; 2] = ["get_selection", "select_elements"];
+
 type Outcome = Result<Json, String>;
 
 struct Project {
@@ -39,22 +55,31 @@ struct Project {
     /// When the file was last written, as of opening or saving it.
     written: Option<SystemTime>,
     saved: u64,
+    /// Everything changed so far.
+    changed: BTreeSet<ElementId>,
 }
 
 impl Project {
     fn new(doc: Document) -> Self {
+        let model = BuildingModel::new(&doc);
+        Self::new_with(doc, model)
+    }
+
+    fn new_with(doc: Document, model: BuildingModel) -> Self {
         Self {
-            model: BuildingModel::new(&doc),
+            model,
             saved: doc.state(),
             doc,
             path: None,
             written: None,
+            changed: BTreeSet::new(),
         }
     }
 
     fn refresh(&mut self) {
         let changes = self.doc.take_changes();
         self.model.update(&self.doc, Some(&changes));
+        self.changed.extend(changes);
     }
 }
 
@@ -62,6 +87,70 @@ impl Project {
 #[derive(Default)]
 pub struct Server {
     project: Option<Project>,
+    /// What is selected in the app, if this is for the project open there.
+    selected: Option<BTreeSet<ElementId>>,
+}
+
+/// What the app gives a server for one message, and gets back.
+#[derive(Debug)]
+pub struct Open {
+    pub doc: Document,
+    pub model: BuildingModel,
+    pub selected: BTreeSet<ElementId>,
+    /// What the message changed.
+    pub changed: BTreeSet<ElementId>,
+    /// Where it was last saved.
+    pub path: Option<PathBuf>,
+    pub unsaved: bool,
+}
+
+/// Something that only the person at the app can agree to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Question {
+    Save,
+    Export(PathBuf),
+}
+
+/// What a message wants to do, as far as the app has to know beforehand.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Wants {
+    Read,
+    Change,
+    Ask(Question),
+}
+
+pub fn wants(line: &str) -> Wants {
+    let Ok(message) = serde_json::from_str::<Json>(line) else {
+        return Wants::Read;
+    };
+    if message["method"] != "tools/call" {
+        return Wants::Read;
+    }
+    let given = &message["params"]["arguments"];
+    match message["params"]["name"].as_str() {
+        Some("edit" | "undo" | "redo") => Wants::Change,
+        Some("save_project") => Wants::Ask(Question::Save),
+        Some("export_ifc") => {
+            let path = given["path"].as_str().unwrap_or_default();
+            Wants::Ask(Question::Export(path.into()))
+        }
+        _ => Wants::Read,
+    }
+}
+
+/// The answer to a call of a tool that the app has dealt with itself.
+pub fn result_of(line: &str, outcome: Result<Json, String>) -> Option<String> {
+    let message: Json = serde_json::from_str(line).ok()?;
+    Some(told(message.get("id")?, outcome))
+}
+
+fn told(id: &Json, outcome: Outcome) -> String {
+    let (text, wrong) = match outcome {
+        Ok(result) => (result.to_string(), false),
+        Err(problem) => (problem, true),
+    };
+    let result = json!({"content": [{"type": "text", "text": text}], "isError": wrong});
+    json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string()
 }
 
 fn has_extension(path: &Path, extension: &str) -> bool {
@@ -92,6 +181,43 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
 }
 
 impl Server {
+    /// For one message about the project that is open in the app.
+    pub fn for_app(open: Open) -> Self {
+        let mut project = Project::new_with(open.doc, open.model);
+        project.changed = open.changed;
+        project.path = open.path;
+        if open.unsaved {
+            project.saved = u64::MAX;
+        }
+        Self {
+            project: Some(project),
+            selected: Some(open.selected),
+        }
+    }
+
+    /// Gives back what [`for_app`](Self::for_app) took.
+    pub fn into_app(self) -> Option<Open> {
+        let project = self.project?;
+        Some(Open {
+            unsaved: project.saved != project.doc.state(),
+            doc: project.doc,
+            model: project.model,
+            selected: self.selected?,
+            changed: project.changed,
+            path: project.path,
+        })
+    }
+
+    fn tools(&self) -> Vec<Json> {
+        let without: &[&str] = match self.selected {
+            Some(_) => &ALONE,
+            None => &TOGETHER,
+        };
+        let mut tools = tools();
+        tools.retain(|t| !without.iter().any(|name| t["name"] == *name));
+        tools
+    }
+
     /// Answers one message. Notifications get no answer.
     pub fn handle(&mut self, line: &str) -> Option<String> {
         let Ok(message) = serde_json::from_str::<Json>(line) else {
@@ -120,22 +246,21 @@ impl Server {
                         "title": paramaxis_core::APP_NAME,
                         "version": env!("CARGO_PKG_VERSION"),
                     },
-                    "instructions": INSTRUCTIONS,
+                    "instructions": match self.selected {
+                        Some(_) => LIVE,
+                        None => INSTRUCTIONS,
+                    },
                 })
             }
             "ping" => json!({}),
-            "tools/list" => json!({"tools": tools()}),
+            "tools/list" => json!({"tools": self.tools()}),
             "tools/call" => {
                 let name = parameters["name"].as_str().unwrap_or_default();
-                if !tools().iter().any(|t| t["name"] == name) {
+                if !self.tools().iter().any(|t| t["name"] == name) {
                     return Some(failure(id, -32602, &format!("there is no tool {name:?}")));
                 }
                 let given = parameters.get("arguments").unwrap_or(&Json::Null);
-                let (text, wrong) = match self.call(name, given) {
-                    Ok(result) => (result.to_string(), false),
-                    Err(problem) => (problem, true),
-                };
-                json!({"content": [{"type": "text", "text": text}], "isError": wrong})
+                return Some(told(id, self.call(name, given)));
             }
             _ => return Some(failure(id, -32601, "there is no such method")),
         };
@@ -175,6 +300,22 @@ impl Server {
                     result["import_notes"] = json!(notes);
                 }
                 Ok(result)
+            }
+            "get_selection" => {
+                let selected = self.selected.iter().flatten();
+                let ids: Vec<_> = selected.map(|id| id.number()).collect();
+                Ok(json!({"ids": ids}))
+            }
+            "select_elements" => {
+                let doc = &self.project()?.doc;
+                let found: BTreeSet<_> = args
+                    .ids(doc, &Names::new(), "ids")?
+                    .into_iter()
+                    .filter(|id| doc.type_of(*id).is_ok())
+                    .collect();
+                let count = found.len();
+                self.selected = Some(found);
+                Ok(json!({"selected": count}))
             }
             "save_project" => self.save(&args),
             "export_ifc" => self.export(&args),
@@ -496,6 +637,22 @@ fn tools() -> Vec<Json> {
                 "dry_run": flag("Only check that it would work, and change nothing."),
             }),
             &["name", "operations"],
+        ),
+        tool(
+            "get_selection",
+            "The numbers of the elements that the person has selected in the app.",
+            true,
+            json!({}),
+            &[],
+        ),
+        tool(
+            "select_elements",
+            "Selects elements in the app in place of what is selected, to show them to the \
+             person.",
+            true,
+            json!({"ids": {"type": "array", "items": {"type": "integer"},
+                "description": "Their numbers. None to select nothing."}}),
+            &["ids"],
         ),
         tool(
             "undo",

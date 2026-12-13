@@ -1,0 +1,231 @@
+//! Lets AI assistants on this computer work on the project that is open.
+
+use std::collections::BTreeSet;
+
+use iced::futures::channel::mpsc;
+use iced::futures::{SinkExt, Stream, StreamExt};
+use iced::widget::{button, center, column, container, opaque, row, space, text};
+use iced::{Element, Fill, Task, Theme};
+use paramaxis_core::Document;
+use paramaxis_mcp::live::{self, Call};
+use paramaxis_mcp::{Open, Question, Server, Wants, result_of, wants};
+use serde_json::json;
+
+use crate::app::{App, Message as AppMessage};
+use crate::files;
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// Lets assistants in, or stops.
+    Toggle,
+    Ready,
+    Failed(String),
+    Asked(Call),
+    /// What the person said to a question.
+    Answered(bool),
+}
+
+/// Whether assistants are let in, and what one is waiting to hear.
+#[derive(Debug, Default)]
+pub struct Assistant {
+    pub on: bool,
+    question: Option<(Question, Call)>,
+}
+
+impl Assistant {
+    pub fn is_asking(&self) -> bool {
+        self.question.is_some()
+    }
+
+    /// The question, over everything else.
+    pub fn view(&self) -> Option<Element<'_, Message>> {
+        let (question, _) = self.question.as_ref()?;
+        let asks = match question {
+            Question::Save => "An assistant wants to save this project.".into(),
+            Question::Export(path) => format!(
+                "An assistant wants to write the model as an IFC file:\n{}",
+                path.display()
+            ),
+        };
+        let answer = |label, yes, style: fn(&Theme, button::Status) -> button::Style| {
+            button(text(label).size(13))
+                .padding([6, 14])
+                .style(style)
+                .on_press(Message::Answered(yes))
+        };
+        let card = container(
+            column![
+                text(asks).size(14),
+                row![
+                    space().width(Fill),
+                    answer("Don't allow", false, button::secondary),
+                    answer("Allow", true, button::primary),
+                ]
+                .spacing(8),
+            ]
+            .spacing(18),
+        )
+        .width(440)
+        .padding(20)
+        .style(container::bordered_box);
+        let shade = |theme: &Theme| container::background(theme.palette().text.scale_alpha(0.35));
+        Some(opaque(center(card).style(shade)))
+    }
+}
+
+/// Everything that assistants ask, for as long as this is listened to.
+pub fn listening() -> impl Stream<Item = Message> {
+    iced::stream::channel(16, async |mut out: mpsc::Sender<Message>| {
+        let (heard, mut calls) = mpsc::unbounded();
+        let folder = live::folder().ok_or("there is nowhere to keep its key".to_string());
+        let listener = folder.and_then(|folder| {
+            live::listen(&folder, move |call| heard.unbounded_send(call).is_ok())
+                .map_err(|e| e.to_string())
+        });
+        // Kept until nobody listens here any more, and then it closes.
+        let _listener = match listener {
+            Ok(listener) => {
+                let _ = out.send(Message::Ready).await;
+                listener
+            }
+            Err(problem) => {
+                let _ = out.send(Message::Failed(problem)).await;
+                return;
+            }
+        };
+        while let Some(call) = calls.next().await {
+            if out.send(Message::Asked(call)).await.is_err() {
+                return;
+            }
+        }
+    })
+}
+
+impl App {
+    pub fn update_assistant(&mut self, message: Message) -> Task<AppMessage> {
+        match message {
+            Message::Toggle => {
+                self.assistant.on = !self.assistant.on;
+                if !self.assistant.on {
+                    self.notice = Some("Assistants are shut out.".into());
+                    let _ = self.answer(false);
+                }
+            }
+            Message::Ready => {
+                self.notice = Some(
+                    "Assistants on this computer can work on this project. Give yours the \
+                     command: paramaxis-cli mcp"
+                        .into(),
+                );
+            }
+            Message::Failed(problem) => {
+                self.assistant.on = false;
+                self.notice = Some(format!("Assistants cannot be let in: {problem}"));
+            }
+            Message::Asked(call) => self.hear(call),
+            Message::Answered(yes) => return self.answer(yes),
+        }
+        Task::none()
+    }
+
+    fn hear(&mut self, call: Call) {
+        let refuse = |call: &Call, why: &str| call.answer(result_of(&call.line, Err(why.into())));
+        match wants(&call.line) {
+            Wants::Ask(_) if self.assistant.question.is_some() => {
+                refuse(
+                    &call,
+                    "the person is already being asked something: try again later",
+                );
+            }
+            Wants::Ask(Question::Save) if self.files.path().is_none() => {
+                refuse(
+                    &call,
+                    "the project has never been saved, so the person has to choose where: ask \
+                     them to save it",
+                );
+            }
+            Wants::Ask(question) => self.assistant.question = Some((question, call)),
+            Wants::Change if self.is_in_the_middle() => refuse(
+                &call,
+                "the person is in the middle of something that this would spoil: try again \
+                 in a moment",
+            ),
+            _ => {
+                let answer = self.serve(&call.line);
+                call.answer(answer);
+            }
+        }
+    }
+
+    /// Whether a sketch or a question is open, which a change could pull the
+    /// ground from under.
+    fn is_in_the_middle(&mut self) -> bool {
+        self.is_sketching() || self.files.is_blocking()
+    }
+
+    /// Answers one message from the project that is open.
+    fn serve(&mut self, line: &str) -> Option<String> {
+        // What is being typed counts, as it does when saving.
+        self.apply_drafts();
+        let before = self.view.selected.clone();
+        let state = self.doc.state();
+        let path = self.files.path().map(Into::into);
+        let unsaved = self.files.is_modified(&self.doc);
+        let mut server = Server::for_app(Open {
+            doc: std::mem::replace(&mut self.doc, Document::new()),
+            model: std::mem::take(&mut self.model),
+            selected: (*before).clone(),
+            changed: BTreeSet::new(),
+            path,
+            unsaved,
+        });
+        let answer = server.handle(line);
+        let open = server.into_app().expect("it was given a project");
+        (self.doc, self.model) = (open.doc, open.model);
+        if self.doc.state() != state {
+            // Everything else in the window follows the same changes.
+            self.doc.give_changes(open.changed);
+            if let Some(tool) = &mut self.tool {
+                tool.restart();
+            }
+            self.notice = None;
+            self.model_changed();
+            if self.notice.is_none() {
+                let last = self.doc.undo_names().next().unwrap_or("undone");
+                self.notice = Some(format!("Assistant: {last}. Undo takes it back."));
+            }
+        }
+        if open.selected != *before {
+            self.set_selection(open.selected);
+        }
+        answer
+    }
+
+    fn answer(&mut self, yes: bool) -> Task<AppMessage> {
+        let Some((question, call)) = self.assistant.question.take() else {
+            return Task::none();
+        };
+        if !yes {
+            let no = "the person did not allow it".to_string();
+            call.answer(result_of(&call.line, Err(no)));
+            return Task::none();
+        }
+        match question {
+            Question::Save => {
+                let task = self.update_file(files::Message::Save);
+                let said = self.notice.clone().unwrap_or_default();
+                let outcome = match self.files.is_modified(&self.doc) {
+                    true => Err(said),
+                    false => Ok(json!({"saved": true})),
+                };
+                call.answer(result_of(&call.line, outcome));
+                task.map(AppMessage::File)
+            }
+            Question::Export(_) => {
+                let answer = self.serve(&call.line);
+                call.answer(answer);
+                Task::none()
+            }
+        }
+    }
+}

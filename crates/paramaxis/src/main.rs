@@ -1,6 +1,7 @@
 //! Desktop application.
 
 mod app;
+mod assistant;
 mod bench;
 mod browser;
 mod dock;
@@ -35,6 +36,8 @@ use app::App;
 fn main() -> iced::Result {
     let args: Vec<_> = std::env::args().collect();
     let bench = args.iter().any(|a| a == "--bench");
+    // Open to assistants from the start.
+    let assistant = args.iter().any(|a| a == "--assistant");
     let floors = args
         .iter()
         .position(|a| a == "--floors")
@@ -49,7 +52,7 @@ fn main() -> iced::Result {
         .find(|(i, a)| !a.starts_with("--") && args[i - 1] != "--floors")
         .map(|(_, a)| std::path::PathBuf::from(a));
     iced::application(
-        move || App::start(floors, file.clone(), bench),
+        move || App::start(floors, file.clone(), bench, assistant),
         App::update,
         App::view,
     )

@@ -24,6 +24,7 @@ use paramaxis_tools::{
 };
 use paramaxis_view::{Camera, Scene};
 
+use crate::assistant::{self, Assistant};
 use crate::bench::Bench;
 use crate::dock::{self, Dock, Panel};
 use crate::elevation::{self, Elevation, Source};
@@ -91,6 +92,7 @@ pub enum Message {
     Visibility(visibility::Message),
     Manage(manage::Message),
     Layers(layers::Message),
+    Assistant(assistant::Message),
     /// A file was read for a title block. `None` if the user changed their mind.
     TitleBlock(std::result::Result<Option<paramaxis_exchange::CadDrawing>, String>),
     Review(review::Message),
@@ -375,6 +377,7 @@ pub struct App {
     sheets: BTreeMap<ElementId, SheetView>,
     families: BTreeMap<ElementId, FamilyEditor>,
     component_settings: Option<ComponentSettings>,
+    pub assistant: Assistant,
     /// The type of detail item drawn last.
     detail_item: Option<ElementId>,
     stair_settings: HashMap<Category, StairSettings>,
@@ -452,15 +455,19 @@ impl App {
         floors: Option<usize>,
         file: Option<std::path::PathBuf>,
         bench: bool,
+        assistant: bool,
     ) -> (Self, Task<Message>) {
-        let app = Self::new(floors, bench);
+        let mut app = Self::new(floors, bench);
+        app.assistant.on = assistant;
         let task = file.map_or_else(Task::none, |path| files::read(path).map(Message::File));
         (app, task)
     }
 
     /// Replaces the document, keeping only the window itself.
     pub fn replace_document(&mut self, doc: Document, files: Files) {
+        let assistant = std::mem::take(&mut self.assistant);
         *self = Self::with_document(doc, false);
+        self.assistant = assistant;
         self.files = files;
     }
 
@@ -487,6 +494,7 @@ impl App {
             sheets: BTreeMap::new(),
             families: BTreeMap::new(),
             component_settings: None,
+            assistant: Assistant::default(),
             detail_item: None,
             stair_settings: HashMap::new(),
             structure_settings: HashMap::new(),
@@ -623,6 +631,7 @@ impl App {
             Message::Visibility(message) => self.update_visibility(message),
             Message::Manage(message) => self.update_manage(message),
             Message::Layers(message) => self.update_layers(message),
+            Message::Assistant(message) => return self.update_assistant(message),
             Message::TitleBlock(Ok(None)) => {}
             Message::TitleBlock(Err(problem)) => {
                 self.notice = Some(format!("Not used: {problem}"));
@@ -746,6 +755,12 @@ impl App {
                 }
                 // Nothing behind a prompt responds.
                 if self.files.is_blocking() {
+                    return Task::none();
+                }
+                if self.assistant.is_asking() {
+                    if matches!(key, key::Key::Named(key::Named::Escape)) {
+                        return self.update_assistant(assistant::Message::Answered(false));
+                    }
                     return Task::none();
                 }
                 if self.review.page.is_some() {
@@ -1476,6 +1491,10 @@ impl App {
             Some(Tool::Sketch(sketch)) => Some(sketch),
             _ => None,
         }
+    }
+
+    pub fn is_sketching(&self) -> bool {
+        matches!(self.tool, Some(Tool::Sketch(_)))
     }
 
     /// Whether a sketch is open. If so, also says that it must be dealt with first.
@@ -3611,7 +3630,11 @@ impl App {
 
     pub fn subscription(&self) -> Subscription<Message> {
         let close = window::close_requests().map(|_| Message::File(files::Message::Close));
-        let input = Subscription::batch([event::listen_with(global_input), close]);
+        let assistants = match self.assistant.on {
+            true => Subscription::run(assistant::listening).map(Message::Assistant),
+            false => Subscription::none(),
+        };
+        let input = Subscription::batch([event::listen_with(global_input), close, assistants]);
         if self.bench.is_some() {
             Subscription::batch([input, window::frames().map(Message::Frame)])
         } else {
@@ -3916,6 +3939,12 @@ impl App {
                     .text_size(12)
                     .padding([4, 8]);
                     vec![
+                        tool(
+                            "Assistant",
+                            self.assistant.on,
+                            Some(Message::Assistant(assistant::Message::Toggle)),
+                        )
+                        .into(),
                         run("What views show…", Command::Review(review::Page::Shown)),
                         run("Phases…", Command::Manage(manage::Page::Phases)),
                         on_selection("Demolish", Command::Demolish),
@@ -4111,6 +4140,11 @@ impl App {
         });
         let status = row![text(self.status()).size(12), space().width(Fill)]
             .push(chosen)
+            .push(
+                self.assistant
+                    .on
+                    .then(|| text("Open to assistants").size(12)),
+            )
             .push(text(format!("{} walls", self.model.walls().len())).size(12))
             .push(
                 button(text(self.place()).size(12))
@@ -4154,6 +4188,7 @@ impl App {
                     .map(|v| v.map(Message::Review)),
             )
             .push(self.files.overlay().map(|o| o.map(Message::File)))
+            .push(self.assistant.view().map(|q| q.map(Message::Assistant)))
             .into()
     }
 
@@ -5987,6 +6022,93 @@ mod tests {
         ui.0.set_selection([first].into());
         ui.0.run(Command::CreateSimilar);
         assert!(matches!(&ui.0.tool, Some(Tool::Draft(t, _)) if t.item == Some(last)));
+    }
+
+    #[test]
+    fn assistants_work_on_the_open_project() {
+        use paramaxis_mcp::live::Call;
+        use serde_json::{Value as Json, json};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let ask = |ui: &mut Ui, tool: &str, given: Json| {
+            let message = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": tool, "arguments": given}});
+            let (call, answer) = Call::new(message.to_string());
+            let _ =
+                ui.0.update(Message::Assistant(assistant::Message::Asked(call)));
+            answer
+        };
+        let read = |answer: std::sync::mpsc::Receiver<Option<String>>| -> std::result::Result<Json, String> {
+            let answer: Json = serde_json::from_str(&answer.try_recv().unwrap().unwrap()).unwrap();
+            let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+            match answer["result"]["isError"] == true {
+                true => Err(text.into()),
+                false => Ok(serde_json::from_str(text).unwrap()),
+            }
+        };
+        let first = *ui.0.model.walls().keys().next().unwrap();
+        ui.0.set_selection([first].into());
+        let picked = read(ask(&mut ui, "get_selection", json!({}))).unwrap();
+        assert_eq!(picked["ids"], json!([first.number()]));
+
+        // A wall it draws is there at once, in 3D and in plan, and can be undone.
+        let level = ui.0.doc.levels()[0].number();
+        let wall = json!({"name": "Partition", "operations": [{"op": "create_walls",
+            "level": level, "points": [[9000, 0], [12000, 0]], "height": 3000}]});
+        let made = read(ask(&mut ui, "edit", wall.clone())).unwrap();
+        assert_eq!(made["done"], true, "{made}");
+        assert_eq!(ui.0.model.walls().len(), 5);
+        assert!(ui.0.status().contains("Partition"), "{}", ui.0.status());
+        let view = ui.0.front_plan().unwrap();
+        assert_eq!(ui.0.plans[&view].walls.len(), 5);
+        let about = read(ask(&mut ui, "overview", json!({}))).unwrap();
+        assert_eq!(about["unsaved_changes"], true);
+        let id = &made["results"][0]["ids"][0];
+        read(ask(&mut ui, "select_elements", json!({"ids": [id]}))).unwrap();
+        assert_eq!(ui.selected(), 1);
+        ui.0.travel(history::Message::Undo(1));
+        assert_eq!(ui.0.model.walls().len(), 4);
+
+        // Not while a sketch depends on what is there.
+        ui.0.run(Command::Slab(Category::Floors));
+        let refused = read(ask(&mut ui, "edit", wall)).unwrap_err();
+        assert!(refused.contains("in the middle"), "{refused}");
+        assert!(read(ask(&mut ui, "overview", json!({}))).is_ok());
+        ui.0.tool = None;
+
+        // Writing files is for the person to agree to.
+        let refused = read(ask(&mut ui, "save_project", json!({}))).unwrap_err();
+        assert!(refused.contains("never been saved"), "{refused}");
+        let name = format!("paramaxis-assistant-{}.ifc", std::process::id());
+        let file = std::env::temp_dir().join(name);
+        let path = json!({"path": file.to_str().unwrap()});
+        let answer = ask(&mut ui, "export_ifc", path.clone());
+        assert!(answer.try_recv().is_err(), "waiting to be told");
+        ui.choose("Don't allow");
+        assert!(read(answer).unwrap_err().contains("did not allow"));
+        assert!(!file.exists());
+        let answer = ask(&mut ui, "export_ifc", path);
+        ui.choose("Allow");
+        read(answer).unwrap();
+        assert!(file.exists());
+        std::fs::remove_file(&file).unwrap();
+        // It cannot swap the project for another.
+        let (call, answer) = Call::new(
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "new_project", "arguments": {"discard_changes": true}}})
+            .to_string(),
+        );
+        let _ =
+            ui.0.update(Message::Assistant(assistant::Message::Asked(call)));
+        assert!(
+            answer
+                .try_recv()
+                .unwrap()
+                .unwrap()
+                .contains("there is no tool")
+        );
+        assert_eq!(ui.0.model.walls().len(), 4);
     }
 
     #[test]
