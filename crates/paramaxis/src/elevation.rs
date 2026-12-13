@@ -223,7 +223,7 @@ impl Elevation {
         self.grids = doc.grids().into_iter().filter_map(end_on).collect();
         let planes = doc.reference_planes().into_iter();
         self.planes = planes.filter_map(end_on).collect();
-        let marks = self.side().map(|side| doc.drawn_on(side));
+        let marks = self.side().map(|side| doc.drawn_on(side, 100.0));
         let marks = marks.into_iter().flatten();
         let marks = marks.map(|(id, category, drawn)| (id, Mark::Drawn(category, drawn)));
         self.marks = marks.collect();
@@ -677,9 +677,8 @@ impl canvas::Program<Message> for Overlay<'_> {
                     let mark = Mark::Drawn(
                         Category::TextNotes,
                         Drawn {
-                            fills: vec![],
-                            lines: vec![],
                             label,
+                            ..Drawn::default()
                         },
                     );
                     mark.draw(&mut frame, view, 100, ACCENT);

@@ -206,7 +206,14 @@ impl Document {
                     if d.view == Some(view)
                         && d.kind.needs().iter().all(|n| model.includes(self, *n)) =>
                 {
-                    let drawn = self.drawn(view, &d.kind, Some(model))?;
+                    let drawn = match &d.kind {
+                        crate::Draft::Region { outline } => {
+                            let paper = f64::from(self.view_scale(view).unwrap_or(100));
+                            let style = self.region_style(i.type_id).ok()?;
+                            self.region_drawn(outline, style, paper)
+                        }
+                        kind => self.drawn(view, kind, Some(model))?,
+                    };
                     Annotation::Drawn(d.kind.category(), drawn)
                 }
                 Shape::Note(note) if note.view == view => Annotation::Note {

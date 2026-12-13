@@ -1493,15 +1493,19 @@ impl Document {
     }
 
     /// What a choice can be, for a parameter that is one.
-    pub fn choices(&self, parameter: BuiltIn) -> Vec<&'static str> {
-        match parameter {
+    pub fn choices(&self, parameter: BuiltIn) -> Vec<String> {
+        let names = match parameter {
+            BuiltIn::FillPattern => {
+                return self.hatches().into_iter().map(|(_, name)| name).collect();
+            }
             BuiltIn::LocationLine => crate::LocationLine::ALL.map(|l| l.name()).to_vec(),
             BuiltIn::ZJustification => Justification::ALL.map(|j| j.name()).to_vec(),
             BuiltIn::TextAlign => crate::TextAlign::ALL.map(|a| a.name()).to_vec(),
             BuiltIn::TextFinish => crate::TextFinish::ALL.map(|f| f.name()).to_vec(),
             BuiltIn::StructuralMaterial => Stuff::ALL.map(|s| s.name()).to_vec(),
             _ => vec![],
-        }
+        };
+        names.into_iter().map(String::from).collect()
     }
 
     /// Whether a structural element can still be built.

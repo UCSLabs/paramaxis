@@ -2,7 +2,8 @@
 
 use glam::DVec2;
 use paramaxis_core::{
-    BuildingModel, Coat, ElementId, Facing, Line2, Point2, Prism, Sight, SlabShape, WallShape,
+    BuildingModel, Category, Coat, Color, ElementId, Facing, Hatch, Line2, Point2, Prism, Sight,
+    SlabShape, Texture, WallShape,
 };
 
 use crate::geometry::{direction, point, vec};
@@ -129,19 +130,23 @@ pub fn cut_faces(model: &BuildingModel, plane: &Plane, sight: Sight) -> Vec<CutF
     }
     for (id, component) in model.components() {
         for prism in component.parts_at(sight) {
-            if prism.top.is_some() {
-                faces.extend(leaning_faces(*id, prism, plane));
-                continue;
-            }
-            for across in plane.crossings(&[&prism.outline]) {
-                let rises = [across.0, across.1].map(|x| prism.rise_at(plane.point(x, 0.0)));
-                let low = rises.map(|rise| prism.low + rise);
-                let high = rises.map(|rise| prism.high + rise);
-                faces.push(CutFace::new(*id, across, low, high));
-            }
+            prism_faces(*id, prism, plane, &mut faces);
         }
     }
     faces
+}
+
+fn prism_faces(id: ElementId, prism: &Prism, plane: &Plane, faces: &mut Vec<CutFace>) {
+    if prism.top.is_some() {
+        faces.extend(leaning_faces(id, prism, plane));
+        return;
+    }
+    for across in plane.crossings(&[&prism.outline]) {
+        let rises = [across.0, across.1].map(|x| prism.rise_at(plane.point(x, 0.0)));
+        let low = rises.map(|rise| prism.low + rise);
+        let high = rises.map(|rise| prism.high + rise);
+        faces.push(CutFace::new(id, across, low, high));
+    }
 }
 
 fn wall_faces(id: ElementId, wall: &WallShape, plane: &Plane, faces: &mut Vec<CutFace>) {
@@ -232,7 +237,61 @@ pub fn cut_layers(model: &BuildingModel, plane: &Plane) -> CutLayers {
         });
         add(layers.collect());
     }
+    let ground = model.components().iter();
+    let ground = ground.filter(|(_, c)| c.category == Category::Topography);
+    for (id, component) in ground {
+        let mut faces = vec![];
+        for prism in &component.prisms {
+            prism_faces(*id, prism, plane, &mut faces);
+        }
+        let faces = side_by_side(faces).into_iter();
+        found.faces.extend(faces.map(|f| (f, Some(SOIL))));
+    }
     found
+}
+
+/// What is under the ground.
+const SOIL: Coat = Coat {
+    color: Color {
+        r: 176,
+        g: 152,
+        b: 124,
+    },
+    texture: Texture::Plain,
+    hatch: Hatch::Earth,
+};
+
+/// Joins shapes with upright sides that go on where another stops, so that
+/// none is too narrow to show what it is filled with.
+fn side_by_side(mut faces: Vec<CutFace>) -> Vec<CutFace> {
+    const SAME: f64 = 0.01;
+    faces.retain(|f| f.outline.len() == 4 && f.outline[1].0 - f.outline[0].0 > 1e-6);
+    faces.sort_by(|a, b| a.outline[0].0.total_cmp(&b.outline[0].0));
+    let near = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).abs() < SAME && (p.1 - q.1).abs() < SAME;
+    // The undersides, and the tops, from left to right.
+    let mut runs: Vec<[Vec<(f64, f64)>; 2]> = vec![];
+    let id = faces.first().map(|f| f.id);
+    for face in &faces {
+        let [a, b, c, d] = face.outline[..] else {
+            continue;
+        };
+        let ends = |[low, high]: &[Vec<(f64, f64)>; 2]| {
+            low.last().is_some_and(|p| near(*p, a)) && high.last().is_some_and(|p| near(*p, d))
+        };
+        match runs.iter_mut().find(|run| ends(run)) {
+            Some([low, high]) => {
+                low.push(b);
+                high.push(c);
+            }
+            None => runs.push([vec![a, b], vec![d, c]]),
+        }
+    }
+    let joined = runs.into_iter().zip(id.into_iter().cycle());
+    let joined = joined.map(|([mut outline, high], id)| {
+        outline.extend(high.into_iter().rev());
+        CutFace { id, outline }
+    });
+    joined.collect()
 }
 
 /// The side that two faces share, if they do.
@@ -530,5 +589,34 @@ mod tests {
         let whole: f64 = whole.iter().map(area).sum();
         let layers: f64 = found.faces.iter().map(|(f, _)| area(f)).sum();
         assert!((whole - layers).abs() < 1.0, "{whole} {layers}");
+    }
+
+    #[test]
+    fn cut_ground_is_filled_as_one_piece_of_earth() {
+        let mut doc = Document::new();
+        let at = Point2::new;
+        let ground = doc.transact("Ground", |t| {
+            let level = t.create_level(None, 0.0)?;
+            let corners = [(-5e3, -5e3), (5e3, -5e3), (5e3, 5e3), (-5e3, 5e3)];
+            let edge = corners.map(|(x, y)| at(x, y)).to_vec();
+            let heights = vec![
+                (at(-1000.0, 300.0), 400.0),
+                (at(1500.0, -700.0), -200.0),
+                (at(3000.0, 2500.0), 900.0),
+            ];
+            t.create_terrain(level, edge, heights)
+        });
+        let model = BuildingModel::new(&doc);
+        let plane = Plane::section(Line2::new(at(-6000.0, 0.0), at(6000.0, 0.0)));
+        let found = cut_layers(&model, &plane);
+        // However many triangles it is made of.
+        let [(face, Some(coat))] = &found.faces[..] else {
+            panic!("{:?}", found.faces);
+        };
+        assert_eq!((Ok(face.id), coat.hatch), (ground, Hatch::Earth));
+        assert!(face.outline.len() > 6);
+        let across = face.outline.iter().map(|(x, _)| *x);
+        let (low, high) = across.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
+        assert!((low - 1000.0).abs() < 1e-3 && (high - 11000.0).abs() < 1e-3);
     }
 }

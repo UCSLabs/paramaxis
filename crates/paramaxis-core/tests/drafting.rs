@@ -138,14 +138,14 @@ fn regions_are_hatched_inside_only() {
     let outline = vec![at(0.0, 0.0), at(4000.0, 0.0), at(4000.0, 4000.0)];
     let id = draw(&mut p, Draft::Region { outline }).unwrap();
     let drawn = shown(&p, id).unwrap();
-    assert!(drawn.lines.len() > 5);
-    for (points, _) in &drawn.lines {
-        for q in points {
-            assert!(
-                q.x >= -1e-6 && q.x <= 4000.0 + 1e-6 && q.y <= q.x + 1e-3,
-                "{q:?}"
-            );
-        }
+    assert_eq!(drawn.lines.len(), 1, "its edge");
+    let region = drawn.region.unwrap();
+    assert!(region.lines.len() > 5 && region.color.is_none());
+    for q in region.lines.iter().flatten() {
+        assert!(
+            q.x >= -1e-6 && q.x <= 4000.0 + 1e-6 && q.y <= q.x + 1e-3,
+            "{q:?}"
+        );
     }
     let bad = Draft::Line {
         points: vec![at(0.0, 0.0)],
@@ -190,7 +190,7 @@ fn elevations_and_sections_can_be_written_on() {
             t.create_draft_on(cut, text)
         })
         .unwrap();
-    let found = p.doc.drawn_on(south);
+    let found = p.doc.drawn_on(south, 100.0);
     assert_eq!(found.len(), 1);
     let (place, says) = found[0].2.label.clone().unwrap();
     assert_eq!(says, "2700");
@@ -198,18 +198,18 @@ fn elevations_and_sections_can_be_written_on() {
         (place.y - 1350.0).abs() < 1e-6 && place.x < 400.0,
         "{place:?}"
     );
-    assert_eq!(p.doc.drawn_on(Side::Facing(Facing::North)).len(), 0);
+    assert_eq!(p.doc.drawn_on(Side::Facing(Facing::North), 100.0).len(), 0);
     let model = BuildingModel::new(&p.doc);
     assert!(p.doc.annotations(view(&p), &model).is_empty());
     let again = Document::from_file(&p.doc.to_file()).unwrap();
-    assert_eq!(again.drawn_on(cut).len(), 1);
+    assert_eq!(again.drawn_on(cut, 100.0).len(), 1);
     // What needs a plan is refused, and what is on a section goes with it.
     let spot = Draft::Spot { at: at(0.0, 0.0) };
     let refused = p.doc.transact("No", |t| t.create_draft_on(south, spot));
     assert!(refused.is_err());
     p.doc.transact("Delete", |t| t.delete(section)).unwrap();
-    assert_eq!(p.doc.drawn_on(cut).len(), 0);
-    assert_eq!(p.doc.drawn_on(south).len(), 1);
+    assert_eq!(p.doc.drawn_on(cut, 100.0).len(), 0);
+    assert_eq!(p.doc.drawn_on(south, 100.0).len(), 1);
 }
 
 #[test]
@@ -302,7 +302,7 @@ fn detail_items_are_placed_and_repeated() {
         [935.0, 1000.0, 393.0, 608.0]
     );
     // Four whole ones fit in a metre, starting where the row does.
-    let side = p.doc.drawn_on(Side::Facing(Facing::North));
+    let side = p.doc.drawn_on(Side::Facing(Facing::North), 100.0);
     let (id, category, drawn) = &side[0];
     assert_eq!((*id, *category), (row, Category::DetailItems));
     assert_eq!(drawn.fills.len(), 4);
@@ -325,7 +325,7 @@ fn detail_items_are_placed_and_repeated() {
         [945.0, 1010.0, 449.0, 551.0]
     );
     let again = Document::from_file(&p.doc.to_file()).unwrap();
-    assert_eq!(again.drawn_on(Side::Facing(Facing::North)), side);
+    assert_eq!(again.drawn_on(Side::Facing(Facing::North), 100.0), side);
 
     // They are not for the model, and nothing else is for them.
     let (l1, wall) = (p.l1, p.doc.default_wall_type());
@@ -346,7 +346,11 @@ fn detail_items_are_placed_and_repeated() {
     };
     assert!(bad(brick, false) && bad(wall, true));
     p.doc.transact("Delete", |t| t.delete(brick)).unwrap();
-    assert!(p.doc.drawn_on(Side::Facing(Facing::North)).is_empty());
+    assert!(
+        p.doc
+            .drawn_on(Side::Facing(Facing::North), 100.0)
+            .is_empty()
+    );
 }
 
 #[test]
@@ -385,4 +389,68 @@ fn insulation_fills_its_width() {
     assert_eq!(reach(100.0), (-100.0, 0.0));
     let (a, b) = reach(-100.0);
     assert!(a.abs() < 1e-9 && b == 100.0);
+}
+
+#[test]
+fn regions_look_as_their_type_says() {
+    let mut p = project();
+    let outline = vec![at(0.0, 0.0), at(4000.0, 0.0), at(4000.0, 4000.0)];
+    let id = draw(&mut p, Draft::Region { outline }).unwrap();
+    let kind = p.doc.type_of(id).unwrap();
+    let choice = |name: &str| Value::Choice(name.into());
+    let set = |p: &mut Project, target, b: BuiltIn, value| {
+        p.doc.transact("Set", |t| t.set_parameter(target, b, value))
+    };
+    let own = Pattern::plain("Wide", 0.0, 1000.0, None);
+    let (pattern, brick) = p
+        .doc
+        .transact("Make", |t| {
+            let real = Pattern {
+                is_real: true,
+                ..own
+            };
+            Ok((t.add_pattern(real)?, t.add_material("Brick")?))
+        })
+        .unwrap();
+    assert!(set(&mut p, kind, BuiltIn::FillPattern, choice("Fur")).is_err());
+    set(&mut p, kind, BuiltIn::FillPattern, choice("Wide")).unwrap();
+    set(
+        &mut p,
+        kind,
+        BuiltIn::Background,
+        Value::Material(Some(brick)),
+    )
+    .unwrap();
+    set(&mut p, kind, BuiltIn::Outlined, Value::YesNo(false)).unwrap();
+    let drawn = shown(&p, id).unwrap();
+    assert!(drawn.lines.is_empty());
+    let region = drawn.region.unwrap();
+    assert_eq!(region.lines.len(), 4);
+    let red = p.doc.material(brick).unwrap().coat.color;
+    assert_eq!(region.color, Some(red));
+    assert_eq!(p.doc.uses_of_pattern(pattern), [kind]);
+    assert!(p.doc.choices(BuiltIn::FillPattern).contains(&"Wide".into()));
+
+    // One that only hides things is a type of its own, made once.
+    let mask = p.doc.transact("Mask", |t| t.masking_type()).unwrap();
+    assert_eq!(p.doc.transact("Mask", |t| t.masking_type()), Ok(mask));
+    assert_eq!(p.doc.name(mask), Ok("Masking Region"));
+    p.doc
+        .transact("Change", |t| t.change_type(id, mask))
+        .unwrap();
+    let hides = shown(&p, id).unwrap().region.unwrap();
+    let white = hides.color.unwrap();
+    assert_eq!([white.r, white.g, white.b], [255; 3]);
+    assert!(hides.lines.is_empty());
+
+    let again = Document::from_file(&p.doc.to_file()).unwrap();
+    assert!(again.same_contents(&p.doc));
+    p.doc
+        .transact("Delete", |t| {
+            t.delete(pattern)?;
+            t.delete(brick)
+        })
+        .unwrap();
+    let style = p.doc.region_style(kind).unwrap();
+    assert_eq!((style.hatch, style.background), (Hatch::None, None));
 }

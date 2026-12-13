@@ -33,8 +33,9 @@ pub const REACH: f32 = 10.0;
 /// How far the pointer must be dragged to make a box, in pixels.
 const BOX_THRESHOLD: f32 = 5.0;
 pub const SHEET: Color = Color::WHITE;
-/// Lines that fill something in, which are lighter than its edges.
-pub const HATCH: Color = Color::from_rgb(0.42, 0.43, 0.46);
+/// Lines that fill something in. They are thin, so they are dark enough to be
+/// seen on brick.
+pub const HATCH: Color = Color::from_rgb(0.18, 0.18, 0.21);
 pub const CUT_FILL: Color = Color::from_rgb(0.82, 0.83, 0.85);
 pub const INK: Color = Color::from_rgb(0.1, 0.1, 0.12);
 pub const FAINT: Color = Color::from_rgb(0.5, 0.5, 0.55);
@@ -444,6 +445,9 @@ impl Plan {
         self.callouts = callouts.collect();
         let marks = doc.annotations(self.id, model).into_iter();
         self.marks = marks.map(|(id, a)| (id, Mark::new(doc, a))).collect();
+        // Regions go under whatever else is drawn.
+        self.marks
+            .sort_by_key(|(_, mark)| !matches!(mark, Mark::Drawn(Category::FilledRegions, _)));
         self.drawings = doc.drawings_on(level);
         let at = self.cut_at(doc);
         let scans = model.components().values();
@@ -685,8 +689,9 @@ impl Plan {
             Mark::Tag { at, .. } | Mark::Note { at, .. } => vec![*at],
             Mark::Drawn(_, d) => {
                 let fills = d.fills.iter().flat_map(|(points, _)| points.clone());
+                let region = d.region.iter().flat_map(|r| r.outline.clone());
                 let lines = d.lines.iter().flat_map(|(points, _)| points.clone());
-                let lines = lines.chain(fills);
+                let lines = lines.chain(fills).chain(region);
                 lines.chain(d.label.iter().map(|(at, _)| *at)).collect()
             }
         });
@@ -1045,6 +1050,14 @@ impl Mark {
             }
             Self::Note { at, text } => d.text(paper(at), TEXT, text, color, Align::Left),
             Self::Drawn(_, drawn) => {
+                if let Some(region) = &drawn.region {
+                    if let Some(fill) = region.color {
+                        d.fill(vec![region.outline.iter().map(paper).collect()], rgb(fill));
+                    }
+                    let lines = region.lines.iter();
+                    let lines = lines.map(|l| [paper(&l[0]), paper(&l[1])]).collect();
+                    d.hatched(lines, region.spacing);
+                }
                 for (outline, fill) in &drawn.fills {
                     let outline: Vec<_> = outline.iter().map(paper).collect();
                     d.fill(vec![outline.clone()], rgb(*fill));
@@ -1110,7 +1123,13 @@ impl Mark {
                 let lines = d.lines.iter().flat_map(|(points, _)| points.windows(2));
                 let mut lines = lines.map(|w| Line2::new(w[0], w[1]));
                 let mut fills = d.fills.iter();
-                fills.any(|(outline, _)| paramaxis_core::is_inside(outline, p))
+                let on_region = d.region.as_ref().is_some_and(|r| {
+                    let mut lines = r.lines.iter().map(|[a, b]| Line2::new(*a, *b));
+                    (r.color.is_some() && paramaxis_core::is_inside(&r.outline, p))
+                        || lines.any(|l| Line2::new(l.nearest(p), p).length() <= reach)
+                });
+                on_region
+                    || fills.any(|(outline, _)| paramaxis_core::is_inside(outline, p))
                     || lines.any(|l| Line2::new(l.nearest(p), p).length() <= reach)
                     || d.label.as_ref().is_some_and(|(at, text)| {
                         within(*at, -width(text) / 2.0, width(text) / 2.0)
@@ -1152,6 +1171,30 @@ impl Mark {
                 write(frame, text, screen(*at), 0.0, height, color, false);
             }
             Self::Drawn(_, d) => {
+                if let Some(region) = &d.region {
+                    let edge = Path::new(|path| {
+                        path.move_to(screen(region.outline[0]));
+                        let rest = region.outline[1..].iter();
+                        rest.for_each(|p| path.line_to(screen(*p)));
+                        path.close();
+                    });
+                    if let Some(fill) = region.color {
+                        frame.fill(&edge, tone(rgb(fill)));
+                    }
+                    if region.spacing * f64::from(scale) / view.scale >= 2.5 {
+                        let lines = Path::new(|path| {
+                            for [a, b] in &region.lines {
+                                path.move_to(screen(*a));
+                                path.line_to(screen(*b));
+                            }
+                        });
+                        let ink = if color == INK { HATCH } else { color };
+                        frame.stroke(&lines, stroke(ink, 0.5));
+                    }
+                    if d.lines.is_empty() && color != INK {
+                        frame.stroke(&edge, stroke(color, 0.8));
+                    }
+                }
                 for (outline, fill) in &d.fills {
                     let path = Path::new(|path| {
                         path.move_to(screen(outline[0]));

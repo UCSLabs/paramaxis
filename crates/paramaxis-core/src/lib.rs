@@ -39,6 +39,7 @@ mod parameter;
 mod part;
 mod phase;
 mod plane;
+mod region_type;
 mod regions;
 mod roof;
 mod schedule;
@@ -76,7 +77,7 @@ pub use cloud::{
 pub use concrete::{ConcreteGrade, ConcreteUse};
 pub use cut::ShaftShape;
 pub use document::{DeletionImpact, Document};
-pub use drafting::{Draft, Drawn, Side};
+pub use drafting::{Draft, Drawn, RegionFill, Side};
 pub use energy::{
     Beyond, EnergyModel, EnergyMonth, EnergyOpening, EnergySettings, EnergySpace, EnergySurface,
     EnergyYear, SurfaceKind, upright_sun,
@@ -104,6 +105,7 @@ pub use parameter::{
 pub use part::PartShape;
 pub use phase::{Moment, Phase, PhaseFilter, PhaseStatus};
 pub use plane::{ModelLine, Surface, WorkPlane};
+pub use region_type::RegionStyle;
 pub use regions::Enclosure;
 pub use roof::RoofFace;
 pub use schedule::{

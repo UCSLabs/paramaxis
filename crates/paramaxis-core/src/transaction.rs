@@ -1405,6 +1405,12 @@ impl<'a> Transaction<'a> {
         if self.site(target).is_ok() && self.set_site_value(target, b, &value)? {
             return Ok(());
         }
+        if self.category(target) == Ok(Category::FilledRegions)
+            && self.type_record(target).is_ok()
+            && self.set_region_value(target, b, &value)?
+        {
+            return Ok(());
+        }
         if self.category(target) == Ok(Category::ModelText)
             && self.set_text_value(target, b, &value)?
         {
@@ -1689,6 +1695,7 @@ fn new_type(family: ElementId, name: &str, structure: Option<WallStructure>) -> 
         curtain: None,
         structural: None,
         run: None,
+        region: None,
         values: Values::new(),
     })
 }

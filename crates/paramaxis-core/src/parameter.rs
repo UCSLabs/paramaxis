@@ -241,6 +241,10 @@ built_ins! {
     TextHeight, "Height", Length, Dimensions, Type;
     TextBold, "Bold", YesNo, Graphics, Type;
     TextItalic, "Italic", YesNo, Graphics, Type;
+    FillPattern, "Fill Pattern", Choice, Graphics, Type;
+    Background, "Background", Material, Graphics, Type;
+    Masking, "Masking", YesNo, Graphics, Type;
+    Outlined, "Outline", YesNo, Graphics, Type;
     IsDashed, "Dashed", YesNo, Graphics, Instance;
     Thickness, "Thickness", Length, Construction, Type;
     Width, "Width", Length, Construction, Type;

@@ -132,6 +132,7 @@ impl Document {
                 curtain: None,
                 structural: None,
                 run: None,
+                region: None,
                 values: Values::new(),
             })
         };
@@ -231,6 +232,7 @@ impl Document {
                     curtain: None,
                     structural: None,
                     run: None,
+                    region: None,
                     values: Values::new(),
                 }));
             }
@@ -268,6 +270,7 @@ impl Document {
                     curtain: None,
                     structural: None,
                     run: None,
+                    region: None,
                     values: Values::new(),
                 }));
             }
@@ -294,6 +297,7 @@ impl Document {
                     curtain: None,
                     structural: Some(structural),
                     run: None,
+                    region: None,
                     values: Values::new(),
                 }));
             }
@@ -320,6 +324,7 @@ impl Document {
                     curtain: None,
                     structural: None,
                     run: Some(*run),
+                    region: None,
                     values: Values::new(),
                 }));
             }
@@ -367,6 +372,7 @@ impl Document {
                 curtain: None,
                 structural: None,
                 run: None,
+                region: None,
                 values: Values::new(),
             }));
         }
@@ -1775,6 +1781,14 @@ impl Document {
             Category::Rebar => &[Diameter, TypeMark, TypeComments],
             Category::ModelText => &[TextHeight, TextBold, TextItalic, TypeMark, TypeComments],
             Category::Connections => &[Thickness, Diameter, TypeMark, TypeComments],
+            Category::FilledRegions => &[
+                FillPattern,
+                Background,
+                Masking,
+                Outlined,
+                TypeMark,
+                TypeComments,
+            ],
             _ => &[TypeMark, TypeComments],
         };
         let instances = Self::instance_built_ins(category).iter();
@@ -1817,6 +1831,14 @@ impl Document {
             Record::Type(t) if self.category(t.family) == Ok(Category::ModelText) => {
                 &[TextHeight, TextBold, TextItalic, TypeMark, TypeComments]
             }
+            Record::Type(t) if self.category(t.family) == Ok(Category::FilledRegions) => &[
+                FillPattern,
+                Background,
+                Masking,
+                Outlined,
+                TypeMark,
+                TypeComments,
+            ],
             Record::Type(_) => &[TypeMark, TypeComments],
             Record::Instance(i) => match i.shape {
                 Shape::Level(_) => Self::instance_built_ins(Category::Levels),
@@ -1913,6 +1935,11 @@ impl Document {
         }
         if self.site(target).is_ok()
             && let Some(value) = self.site_value(target, parameter)?
+        {
+            return Ok(value);
+        }
+        if self.category(target) == Ok(Category::FilledRegions)
+            && let Some(value) = self.region_value(target, parameter)
         {
             return Ok(value);
         }
@@ -2057,6 +2084,10 @@ impl Document {
             | B::TextHeight
             | B::TextBold
             | B::TextItalic
+            | B::FillPattern
+            | B::Background
+            | B::Masking
+            | B::Outlined
             | B::StructuralMaterial => return Err(not_applicable(parameter.name())),
             B::FarClip => Value::Length(self.section(target)?.depth),
             B::BaseOffset if self.room(target).is_ok() => {
@@ -2251,6 +2282,14 @@ impl Document {
         match &mut record {
             Record::Type(t) => {
                 clear_all(&mut t.values);
+                if let Some(region) = &mut t.region {
+                    if gone(&region.background) {
+                        region.background = None;
+                    }
+                    if matches!(region.hatch, crate::Hatch::Own(id) if deleted.contains(&id)) {
+                        region.hatch = crate::Hatch::None;
+                    }
+                }
                 for layer in t.structure.iter_mut().flat_map(WallStructure::layers_mut) {
                     if gone(&layer.material) {
                         layer.material = None;

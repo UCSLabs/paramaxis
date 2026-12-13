@@ -3144,7 +3144,13 @@ impl App {
                 }
             }
             Category::DetailLines => self.run(Command::Draft(DraftKind::Line)),
-            Category::FilledRegions => self.run(Command::Draft(DraftKind::Region)),
+            Category::FilledRegions => {
+                let kind = self.doc.type_of(id).ok();
+                self.run(Command::Draft(DraftKind::Region));
+                if let Some(Tool::Draft(tool, _)) = &mut self.tool {
+                    tool.region = kind;
+                }
+            }
             Category::DetailItems => {
                 self.detail_item = self.doc.type_of(id).ok();
                 self.run(Command::Draft(DraftKind::Item));
@@ -4735,6 +4741,7 @@ impl App {
                         draft(i::DETAIL_ROW, "Row of items", DraftKind::Row),
                         draft(i::INSULATION, "Insulation", DraftKind::Insulation),
                         draft(i::REGION, "Hatched region", DraftKind::Region),
+                        draft(i::MASK, "Masking region", DraftKind::Mask),
                         draft(i::CLOUD, "Revision cloud", DraftKind::Cloud),
                         draft(i::NORTH, "North arrow", DraftKind::North),
                     ],
@@ -7187,14 +7194,14 @@ mod tests {
             send(&mut ui, elevation::Message::Drew(p, 50.0));
         }
         let side = paramaxis_core::Side::Facing(Facing::South);
-        let found = ui.0.doc.drawn_on(side);
+        let found = ui.0.doc.drawn_on(side, 100.0);
         assert_eq!(found.len(), 1, "{}", ui.0.status());
         assert_eq!(found[0].2.label.as_ref().unwrap().1, "3200");
         ui.choose("Text");
         send(&mut ui, elevation::Message::Drew(at(2000.0, 1500.0), 50.0));
         ui.type_keys("render");
         ui.named(key::Named::Enter);
-        let found = ui.0.doc.drawn_on(side);
+        let found = ui.0.doc.drawn_on(side, 100.0);
         assert_eq!(found.len(), 2, "{}", ui.0.status());
         ui.choose("Angle");
         assert!(matches!(ui.0.tool, Some(Tool::Draft(..))));
@@ -8024,7 +8031,35 @@ mod tests {
             let _ = ui.0.update(Message::Elevation(source, drew));
         }
         let side = paramaxis_core::Side::Facing(Facing::South);
-        assert_eq!(ui.0.doc.drawn_on(side).len(), 1, "{}", ui.0.status());
+        assert_eq!(ui.0.doc.drawn_on(side, 100.0).len(), 1, "{}", ui.0.status());
+        // Regions too, and those that hide what is under them have their own.
+        let regions = |ui: &Ui| {
+            let side = ui.0.doc.drawn_on(side, 100.0).into_iter();
+            let ids = side.filter(|(_, c, _)| *c == Category::FilledRegions);
+            ids.map(|(id, ..)| id).collect::<Vec<_>>()
+        };
+        let square = |ui: &mut Ui, x: f64| {
+            for (x, z) in [(x, 0.0), (x + 900.0, 0.0), (x + 900.0, 900.0)] {
+                let at = paramaxis_core::Point2::new(x, z);
+                let drew = elevation::Message::Drew(at, 10.0);
+                let _ = ui.0.update(Message::Elevation(source, drew));
+            }
+            ui.named(key::Named::Enter);
+        };
+        ui.choose("Masking region");
+        square(&mut ui, 0.0);
+        let mask = regions(&ui)[0];
+        let kind = ui.0.doc.type_of(mask).unwrap();
+        assert!(ui.0.doc.region_style(kind).unwrap().masks);
+        ui.0.set_selection([mask].into());
+        let edit = Message::Properties(properties::Message::EditType(kind));
+        let _ = ui.0.update(edit);
+        ui.centre_of("Masking");
+        ui.centre_of("Fill Pattern");
+        ui.0.run(Command::CreateSimilar);
+        square(&mut ui, 2000.0);
+        let types = regions(&ui).into_iter().map(|r| ui.0.doc.type_of(r));
+        assert_eq!(types.collect::<Vec<_>>(), [Ok(kind), Ok(kind)]);
         // Another like one that is picked is of the same type.
         ui.0.run(Command::Select);
         let last = *ui.0.doc.types_in(Category::DetailItems).last().unwrap();

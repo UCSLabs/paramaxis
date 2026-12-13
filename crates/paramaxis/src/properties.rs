@@ -558,7 +558,6 @@ fn editor<'a>(doc: &Document, p: &Parameter, drafts: &Drafts) -> Element<'a, Mes
                 ParameterId::BuiltIn(b) => doc.choices(b),
                 ParameterId::User(_) => vec![],
             };
-            let options: Vec<_> = options.into_iter().map(String::from).collect();
             let current = match &p.value {
                 Some(Value::Choice(name)) => Some(name.clone()),
                 _ => None,

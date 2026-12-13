@@ -120,6 +120,9 @@ pub(crate) struct FamilyType {
     /// Present exactly on types of duct, pipe, tray and conduit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<crate::RunKind>,
+    /// Only on types of hatched region that have been changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<crate::RegionStyle>,
     #[serde(with = "pairs", default, skip_serializing_if = "Values::is_empty")]
     pub values: Values,
 }

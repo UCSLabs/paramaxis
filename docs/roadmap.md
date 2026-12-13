@@ -97,6 +97,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 86. Layers of walls, floors, ceilings and roofs where sections and section boxes cut them (9.14, 13.1)
 87. Hatching for materials that plans and sections cut (13.1, 15.39)
 88. Patterns of a project's own, made by angle and spacing or loaded from PAT files, on paper or of real things (15.39)
+89. Types of hatched region with a pattern, a background and an outline, masking regions, and cut ground drawn as earth (9.7, 15.39)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -127,8 +128,7 @@ Cloud features are excluded, as in the spec (21).
   are not reflected in each other. Both ends and the top of a wall look like its outside, as does
   the inside of one that leans. Doors, windows, families, structure and stairs have fixed looks
   rather than materials, though glass is seen through. Patterns do not turn with what they
-  fill, surfaces that are not cut have none, and neither do section boxes or land. Filled regions
-  do not use them, and they cannot be saved to a file. Patterns of real things start from the
+  fill, surfaces that are not cut have none, and neither do section boxes. They cannot be saved to a file. Patterns of real things start from the
   origin of the project, and cannot be lined up with a wall. Materials have no physical or thermal properties. IFC files take their names and not how they look.
 - One sun lights every view, at one moment: there are no studies over a day or year, and no saved
   sets of settings. Shadows on a plan come only
@@ -202,7 +202,7 @@ Cloud features are excluded, as in the spec (21).
   which stay where they are when the model moves, and cannot be moved but only redrawn.
   Typing a new value does not move anything. Angles are between
   straight walls and grids. Spot heights read floors, then ground, and are measured from
-  zero. Regions have one kind of hatching, and there are no arcs in detail lines. Tags say
+  zero. Regions have one loop and one weight of line, and there are no arcs in detail lines. Tags say
   the mark, or the type of a wall or floor. Text is a single line in one size. Keynotes
   are typed in by key, with one short list for the project rather than a file or a tree, and
   the list on a sheet has the keys used on that sheet. The north arrow is the only symbol, and turns nothing else. Detail items are parts of a family seen from above, so they have no
@@ -323,7 +323,7 @@ Cloud features are excluded, as in the spec (21).
   lines in plans, from each device to the nearest.
 - The systems are a fixed set in the app, though the core can add more. Systems are not
   zoned, and there are no spaces, loads or system browser.
-- Ground is measured heights joined by triangles, with one colour and no layers, split
+- Ground is measured heights joined by triangles, with one colour and no layers or material, split
   lines, sub-regions or contour labels. It is dug out for every floor and
   foundation below its surface, straight down, with no sloped sides or working space. Cut and
   fill is taken from 22,500 sample points, so it is an estimate, and shows only in the

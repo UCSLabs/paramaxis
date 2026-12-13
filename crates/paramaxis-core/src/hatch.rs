@@ -8,7 +8,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::model::Record;
-use crate::{Document, ElementId, Error, Point2, Result, Texture, Transaction};
+use crate::{Category, Document, ElementId, Error, Point2, Result, Texture, Transaction};
 
 /// What a material is filled with where a drawing cuts it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -29,6 +29,8 @@ pub enum Hatch {
     Dots,
     /// Specks at every angle, as concrete has.
     Specks,
+    /// Turned soil, in patches of three lines.
+    Earth,
     /// One of the project's own.
     Own(ElementId),
 }
@@ -286,7 +288,7 @@ impl Patterns {
 
 impl Hatch {
     /// Those that every project has.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::None,
         Self::Diagonal,
         Self::Double,
@@ -297,6 +299,7 @@ impl Hatch {
         Self::Diamonds,
         Self::Dots,
         Self::Specks,
+        Self::Earth,
     ];
 
     /// `None` for one of a project's own, which says itself.
@@ -312,6 +315,7 @@ impl Hatch {
             Self::Diamonds => "Diamonds",
             Self::Dots => "Dots",
             Self::Specks => "Specks",
+            Self::Earth => "Earth",
             Self::Own(_) => return None,
         })
     }
@@ -348,6 +352,19 @@ impl Hatch {
             Self::Grain => const { &[whole(70.0, 1.2, 0.0)] },
             Self::Diamonds => const { &[whole(60.0, 2.4, 0.0), whole(120.0, 2.4, 0.0)] },
             Self::Dots => const { &[broken(0.0, 0.7, 0.35, 0.57, &[0.15, -1.1])] },
+            // Each way fills the squares that the other leaves.
+            Self::Earth => {
+                const {
+                    &[
+                        broken(45.0, 4.0, 0.7, 4.0, &[4.0, -4.0]),
+                        broken(45.0, 4.0, 2.0, 4.0, &[4.0, -4.0]),
+                        broken(45.0, 4.0, 3.3, 4.0, &[4.0, -4.0]),
+                        broken(135.0, 4.0, 0.7, 4.0, &[4.0, -4.0]),
+                        broken(135.0, 4.0, 2.0, 4.0, &[4.0, -4.0]),
+                        broken(135.0, 4.0, 3.3, 4.0, &[4.0, -4.0]),
+                    ]
+                }
+            }
             Self::Specks => {
                 const {
                     &[
@@ -379,6 +396,15 @@ impl Document {
         Patterns(Arc::new(own.collect()))
     }
 
+    /// Enough of them to draw one.
+    pub(crate) fn patterns_for(&self, hatch: Hatch) -> Patterns {
+        let Hatch::Own(id) = hatch else {
+            return Patterns::default();
+        };
+        let own = self.pattern(id).ok().map(|p| (id, p.clone()));
+        Patterns(Arc::new(own.into_iter().collect()))
+    }
+
     /// Every pattern there is to choose from, with its name: those that are
     /// always there, then the project's own in order.
     pub fn hatches(&self) -> Vec<(Hatch, String)> {
@@ -406,14 +432,19 @@ impl Document {
         found.map(|(hatch, _)| hatch)
     }
 
-    /// The materials that are hatched with a pattern.
+    /// The materials and the types of region that are filled with a pattern.
     pub fn uses_of_pattern(&self, id: ElementId) -> Vec<ElementId> {
         let all = self.materials().into_iter();
         let uses = |m: &ElementId| {
             let material = self.material(*m);
             material.is_ok_and(|m| m.coat.hatch == Hatch::Own(id))
         };
-        all.filter(uses).collect()
+        let types = self.types_in(Category::FilledRegions).into_iter();
+        let types = types.filter(|t| {
+            let style = self.region_style(*t);
+            style.is_ok_and(|s| s.hatch == Hatch::Own(id))
+        });
+        all.filter(uses).chain(types).collect()
     }
 
     pub(crate) fn check_hatch(&self, hatch: Hatch) -> Result<()> {

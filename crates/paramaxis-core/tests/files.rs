@@ -23,6 +23,12 @@ fn everything() -> (Project, ElementId) {
             courses.is_real = true;
             courses.families[0].dashes = vec![1.0 / 3.0, -2.0, 0.0].into();
             look.coat.hatch = Hatch::Own(t.add_pattern(courses)?);
+            let mask = t.masking_type()?;
+            let style = RegionStyle {
+                hatch: look.coat.hatch,
+                ..t.region_style(mask)?
+            };
+            t.set_region_style(mask, style)?;
             look.manufacturer = "Kiln & Co".into();
             t.set_material(brick, look)?;
             let mut layer = Layer::new(LayerFunction::Structure, 215.0);
@@ -1106,12 +1112,19 @@ fn files_saved_by_format_59_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_60_still_open() {
+    let doc = Document::from_file(include_str!("data/format-60.paramaxis")).unwrap();
+    assert_eq!(doc.hatches().len(), 12);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_60_still_open() {
-    assert_eq!(FORMAT_VERSION, 60);
-    let text = include_str!("data/format-60.paramaxis");
+fn files_saved_by_format_61_still_open() {
+    assert_eq!(FORMAT_VERSION, 61);
+    let text = include_str!("data/format-61.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

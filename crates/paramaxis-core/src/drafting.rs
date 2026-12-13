@@ -1,7 +1,7 @@
 //! What is drawn on one view besides the model: angles, radii, spot heights,
 //! lines and hatched regions. What they say is worked out from the model.
 
-use std::f64::consts::{FRAC_PI_4, TAU};
+use std::f64::consts::TAU;
 
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +13,7 @@ use crate::slab::check_loops;
 use crate::transaction::{Transaction, check_points};
 use crate::{
     BuildingModel, Category, Color, Document, ElementId, Error, Facing, Line2, Loop, Point2,
-    Result, Transform,
+    RegionStyle, Result, Transform,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -34,9 +34,6 @@ pub enum Side {
     /// A 3D view with a name of its own. Nothing can be drawn on it.
     Model(ElementId),
 }
-
-/// Upright views are written on as if to be printed at this scale.
-const SIDE_SCALE: f64 = 100.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Draft {
@@ -59,7 +56,7 @@ pub enum Draft {
         points: Vec<Point2>,
         dashed: bool,
     },
-    /// An area hatched at 45 degrees.
+    /// An area filled as its type says.
     Region {
         outline: Loop,
     },
@@ -113,11 +110,24 @@ pub enum Draft {
     },
 }
 
+/// A region filled in, as it looks at one scale.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RegionFill {
+    pub outline: Loop,
+    /// What is under the pattern, if it is not seen through.
+    pub color: Option<Color>,
+    pub lines: Vec<[Point2; 2]>,
+    /// How close the lines are, in millimetres on paper.
+    pub spacing: f64,
+}
+
 /// Lines and writing to show on a plan.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Drawn {
-    /// Filled shapes, under everything else.
+    /// RegionFill shapes, under everything else.
     pub fills: Vec<(Loop, Color)>,
+    /// A region, under those.
+    pub region: Option<RegionFill>,
     /// Each with whether it is dashed.
     pub lines: Vec<(Vec<Point2>, bool)>,
     /// Written with its middle at a point.
@@ -231,23 +241,16 @@ impl Draft {
         Some(match self {
             Self::Line { points, dashed } => Drawn {
                 fills: vec![],
+                region: None,
                 lines: vec![(points.clone(), *dashed)],
                 label: None,
             },
             Self::Region { outline } => {
                 let mut edge = outline.clone();
                 edge.push(outline[0]);
-                let rows = crate::structure::rows(outline, FRAC_PI_4, paper * 3.0, 0.0);
-                let hatch = rows.into_iter().flat_map(|row| {
-                    let spans = crate::structure::inside(row, &[outline]).into_iter();
-                    spans.map(move |[a, b]| (vec![row.at(a), row.at(b)], false))
-                });
-                let mut lines: Vec<_> = hatch.collect();
-                lines.push((edge, false));
                 Drawn {
-                    fills: vec![],
-                    lines,
-                    label: None,
+                    lines: vec![(edge, false)],
+                    ..Drawn::default()
                 }
             }
             Self::Insulation { from, to, width } => {
@@ -274,6 +277,7 @@ impl Draft {
             }
             Self::Text { at, text } => Drawn {
                 fills: vec![],
+                region: None,
                 lines: vec![],
                 label: Some((*at, text.clone())),
             },
@@ -293,6 +297,7 @@ impl Draft {
                 let side = if to.x < at.x { -1.0 } else { 1.0 };
                 Drawn {
                     fills: vec![],
+                    region: None,
                     lines: vec![(frame, false), (vec![corner(side, 0.0), *to], false)],
                     label: Some((*at, key.clone())),
                 }
@@ -316,6 +321,7 @@ impl Draft {
                 points.push(outline[0]);
                 Drawn {
                     fills: vec![],
+                    region: None,
                     lines: vec![(points, false)],
                     label: None,
                 }
@@ -336,6 +342,7 @@ impl Draft {
                 let arrow = arrow.map(|(x, y)| place(x, y)).to_vec();
                 Drawn {
                     fills: vec![],
+                    region: None,
                     lines: vec![
                         (arrow, false),
                         (vec![place(0.0, 9.0), place(0.0, -3.0)], false),
@@ -360,6 +367,7 @@ impl Draft {
                     Point2::new((ends[0].x + ends[1].x) / 2.0, (ends[0].y + ends[1].y) / 2.0);
                 Drawn {
                     fills: vec![],
+                    region: None,
                     lines: vec![
                         (vec![*from, shift(from, beyond)], false),
                         (vec![*to, shift(to, beyond)], false),
@@ -463,6 +471,9 @@ impl Document {
     /// `paper` is how many millimetres each one on paper stands for.
     pub fn drawn_plainly(&self, draft: &Draft, paper: f64) -> Option<Drawn> {
         match *draft {
+            Draft::Region { ref outline } => {
+                Some(self.region_drawn(outline, RegionStyle::default(), paper))
+            }
             Draft::Item {
                 kind,
                 at,
@@ -591,6 +602,7 @@ impl Document {
                 let text = format!("{:.1}°", (to - from).to_degrees());
                 Drawn {
                     fills: vec![],
+                    region: None,
                     lines,
                     label: Some((label, text.replace(".0°", "°"))),
                 }
@@ -608,6 +620,7 @@ impl Document {
                 }
                 Drawn {
                     fills: vec![],
+                    region: None,
                     lines,
                     label: Some((*at, format!("R {radius:.0}"))),
                 }
@@ -623,6 +636,7 @@ impl Document {
                 let text = height.map_or("?".into(), |z| format!("{:+.3}", z / 1000.0));
                 Drawn {
                     fills: vec![],
+                    region: None,
                     lines: vec![line(1.0, 0.0), line(0.0, 1.0)],
                     label: Some((Point2::new(at.x, at.y + paper * 4.0), text)),
                 }
@@ -676,17 +690,27 @@ impl Document {
         used
     }
 
-    /// Everything drawn on an upright view, with points across and up.
-    pub fn drawn_on(&self, side: Side) -> Vec<(ElementId, Category, Drawn)> {
+    /// Everything drawn on an upright view, with points across and up, as
+    /// it looks where each millimetre on paper is so many.
+    pub fn drawn_on(&self, side: Side, paper: f64) -> Vec<(ElementId, Category, Drawn)> {
         let all = self.instances().filter_map(|(id, i)| match &i.shape {
             Shape::Drafting(d) if d.side == Some(side) => Some((
                 id,
                 d.kind.category(),
-                self.drawn_plainly(&d.kind, SIDE_SCALE)?,
+                match &d.kind {
+                    Draft::Region { outline } => {
+                        let style = self.region_style(i.type_id).ok()?;
+                        self.region_drawn(outline, style, paper)
+                    }
+                    kind => self.drawn_plainly(kind, paper)?,
+                },
             )),
             _ => None,
         });
-        all.collect()
+        let mut all: Vec<_> = all.collect();
+        // Under whatever else is drawn.
+        all.sort_by_key(|(_, category, _)| *category != Category::FilledRegions);
+        all
     }
 }
 

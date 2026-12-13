@@ -2,7 +2,7 @@
 
 use paramaxis_core::{
     BuildingModel, Category, Document, Draft, Drawn, ElementId, Error, Line2, Point2, Reference,
-    Result, Side, profile_lines,
+    Result, Side, Transaction, profile_lines,
 };
 
 use crate::annotate::straight_under;
@@ -19,6 +19,8 @@ pub enum DraftKind {
     Spot,
     Line,
     Region,
+    /// A region that hides what is under it.
+    Mask,
     /// Between any two points.
     Measure,
     Keynote,
@@ -45,6 +47,7 @@ impl DraftKind {
             Self::Spot => "Spot height",
             Self::Line => "Detail line",
             Self::Region => "Hatched region",
+            Self::Mask => "Masking region",
             Self::Measure => "Measure",
             Self::Keynote => "Keynote",
             Self::Cloud => "Revision cloud",
@@ -69,6 +72,7 @@ impl DraftKind {
             self,
             Self::Line
                 | Self::Region
+                | Self::Mask
                 | Self::Measure
                 | Self::Keynote
                 | Self::Cloud
@@ -78,6 +82,26 @@ impl DraftKind {
                 | Self::Insulation
         )
     }
+}
+
+/// Gives a region the type it is to have, if it is not the usual one.
+fn retype(
+    t: &mut Transaction<'_>,
+    made: ElementId,
+    kind: DraftKind,
+    region: Option<ElementId>,
+) -> Result<ElementId> {
+    match (kind, region) {
+        (DraftKind::Region | DraftKind::Mask, Some(to)) if t.region_style(to).is_ok() => {
+            t.change_type(made, to)?;
+        }
+        (DraftKind::Mask, _) => {
+            let mask = t.masking_type()?;
+            t.change_type(made, mask)?;
+        }
+        _ => {}
+    }
+    Ok(made)
 }
 
 fn seen_from(doc: &Document, side: Side) -> Result<Plane> {
@@ -179,6 +203,8 @@ pub struct DraftTool {
     pub start: Option<ElementId>,
     /// The type of detail item to draw, and which way up.
     pub item: Option<ElementId>,
+    /// The type of region to draw, if not the usual one.
+    pub region: Option<ElementId>,
     turn: f64,
     references: Vec<(Reference, Line2)>,
     wall: Option<ElementId>,
@@ -201,6 +227,7 @@ impl DraftTool {
             curved: false,
             start: None,
             item: None,
+            region: None,
             turn: 0.0,
             references: vec![],
             wall: None,
@@ -247,7 +274,7 @@ impl DraftTool {
             (DraftKind::Roof, ..) => "Click the next point, or press Enter to finish.",
             (_, _, 0) => "Click the first point.",
             (DraftKind::Line, ..) => "Click the next point, or press Enter to finish.",
-            (DraftKind::Region | DraftKind::Cloud, ..) => {
+            (DraftKind::Region | DraftKind::Mask | DraftKind::Cloud, ..) => {
                 "Click the next corner, or press Enter to close it."
             }
         }
@@ -260,6 +287,11 @@ impl DraftTool {
             self.turn = (self.turn + std::f64::consts::FRAC_PI_2) % std::f64::consts::TAU;
         }
         turns
+    }
+
+    /// One that hides things is only an outline until it is there.
+    fn seen(&self, draft: &Draft) -> Option<Drawn> {
+        (self.kind == DraftKind::Mask).then(|| draft.plainly(100.0))?
     }
 
     pub fn preview(&self) -> Option<&Drawn> {
@@ -341,8 +373,12 @@ impl DraftTool {
                 }
             }
             DraftKind::Cloud if points.len() > 2 => Draft::Cloud { outline: points },
-            DraftKind::Region if points.len() > 2 => Draft::Region { outline: points },
-            DraftKind::Line | DraftKind::Region | DraftKind::Cloud if points.len() > 1 => {
+            DraftKind::Region | DraftKind::Mask if points.len() > 2 => {
+                Draft::Region { outline: points }
+            }
+            DraftKind::Line | DraftKind::Region | DraftKind::Mask | DraftKind::Cloud
+                if points.len() > 1 =>
+            {
                 Draft::Line {
                     points,
                     dashed: self.dashed && self.kind == DraftKind::Line,
@@ -398,7 +434,11 @@ impl DraftTool {
                     dashed: true,
                 }
             }
-            DraftKind::Line | DraftKind::Region | DraftKind::Cloud | DraftKind::Roof => {
+            DraftKind::Line
+            | DraftKind::Region
+            | DraftKind::Mask
+            | DraftKind::Cloud
+            | DraftKind::Roof => {
                 return None;
             }
         })
@@ -440,7 +480,7 @@ impl DraftTool {
         }
         let draft = self.draft(at);
         // Heights need the whole model, so they are left until the click.
-        self.preview = draft.and_then(|d| doc.drawn(view, &d, None));
+        self.preview = draft.and_then(|d| self.seen(&d).or_else(|| doc.drawn(view, &d, None)));
     }
 
     pub fn click(
@@ -473,6 +513,7 @@ impl DraftTool {
             }
             DraftKind::Line
             | DraftKind::Region
+            | DraftKind::Mask
             | DraftKind::Measure
             | DraftKind::Keynote
             | DraftKind::Cloud
@@ -517,7 +558,12 @@ impl DraftTool {
         }
         let near = |p: &Point2| Line2::new(*p, at).length() <= reach;
         let closes = self.points.len() > 2 && near(&self.points[0]);
-        if closes && matches!(self.kind, DraftKind::Region | DraftKind::Cloud) {
+        if closes
+            && matches!(
+                self.kind,
+                DraftKind::Region | DraftKind::Mask | DraftKind::Cloud
+            )
+        {
             return self.finish(doc, view);
         }
         let again = self.points.last();
@@ -531,7 +577,9 @@ impl DraftTool {
     pub fn side_pointer(&mut self, doc: &Document, side: Side, at: Point2) {
         let here = self.points.is_empty() || self.side == Some(side);
         self.preview = match here && self.kind.is_flat() {
-            true => self.draft(at).and_then(|d| doc.drawn_plainly(&d, 100.0)),
+            true => self
+                .draft(at)
+                .and_then(|d| self.seen(&d).or_else(|| doc.drawn_plainly(&d, 100.0))),
             false => None,
         };
     }
@@ -594,11 +642,14 @@ impl DraftTool {
         let Some(draft) = self.draft(at) else {
             return Ok(None);
         };
+        let (name, kind, region) = (self.kind.name(), self.kind, self.region);
         if let Some(side) = self.side {
-            let name = self.kind.name();
             self.escape();
             return doc
-                .transact(name, |t| t.create_draft_on(side, draft))
+                .transact(name, |t| {
+                    let made = t.create_draft_on(side, draft)?;
+                    retype(t, made, kind, region)
+                })
                 .map(Some);
         }
         // Nothing is left behind that could not be shown.
@@ -607,8 +658,11 @@ impl DraftTool {
             return Ok(None);
         }
         self.escape();
-        doc.transact(self.kind.name(), |t| t.create_draft(view, draft))
-            .map(Some)
+        doc.transact(name, |t| {
+            let made = t.create_draft(view, draft)?;
+            retype(t, made, kind, region)
+        })
+        .map(Some)
     }
 
     /// Ends a line, or closes a region.
@@ -616,7 +670,7 @@ impl DraftTool {
         let least = match self.kind {
             DraftKind::Line => 2,
             DraftKind::Roof if self.side.is_some() => 2,
-            DraftKind::Region | DraftKind::Cloud => 3,
+            DraftKind::Region | DraftKind::Mask | DraftKind::Cloud => 3,
             DraftKind::Keynote if !self.typed.trim().is_empty() => 2,
             _ => return Ok(None),
         };

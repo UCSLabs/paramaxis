@@ -187,6 +187,13 @@ impl Drawing {
         self.push(Item::Fill { loops, color });
     }
 
+    /// Adds the lines of a pattern that has been worked out already.
+    pub fn hatched(&mut self, lines: Vec<[Point2; 2]>, spacing: f64) {
+        if !lines.is_empty() && spacing >= CLOSEST {
+            self.push(Item::Hatch { lines, spacing });
+        }
+    }
+
     /// Fills loops with a pattern, unless they are too thin to show one.
     pub fn hatch(&mut self, loops: &[Vec<Point2>], hatch: Hatch, patterns: &Patterns, scale: f64) {
         let sizes = Sizes::paper(scale);
@@ -661,7 +668,7 @@ fn elevation(
         Source::Facing(facing) => Side::Facing(facing),
         Source::Section(id) => Side::Section(id),
     };
-    for (_, category, drawn) in doc.drawn_on(side) {
+    for (_, category, drawn) in doc.drawn_on(side, scale) {
         drawing.layer = category.name();
         crate::plan::Mark::Drawn(category, drawn).add_to(&mut drawing, scale, INK);
     }
