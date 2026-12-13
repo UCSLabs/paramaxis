@@ -66,6 +66,17 @@ tested and committed before the next begins. Section numbers refer to the spec.
 55. Detail items, rows of them, and insulation (9.7)
 56. Lines to what a wall is in line with while drawing (10.3)
 
+## Next
+
+57. MCP in the app itself: an assistant works on the project that is open, with undo, over a
+    control channel on this computer that needs a key, and asks before anything that cannot
+    be undone
+58. A command line: open, check, export, run edits, list tools, and serve MCP with no window
+59. A pass over the whole interface, laid out as the spec describes: ribbon with panels and
+    icons, quick access bar, view control bar, status bar, light and dark themes (3, 7, 8, 13,
+    14). Icons and colours are our own. The spec keeps the screenshots from whoever writes the
+    code, so it is done from the written description
+
 Cloud features are excluded, as in the spec (21).
 
 ## Known gaps in finished slices
