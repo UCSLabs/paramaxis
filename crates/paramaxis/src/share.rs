@@ -233,7 +233,7 @@ impl App {
             Message::Standards(message) => return self.update_standards(message),
             Message::Underlay(message) => self.update_underlay(message),
             Message::Measuring(message) => self.update_measuring(message),
-            Message::Parameters(message) => self.update_project_parameters(message),
+            Message::Parameters(message) => return self.update_project_parameters(message),
             Message::Globals(message) => self.update_global_parameters(message),
             Message::Ifc(message) => return self.update_ifc(message),
             Message::Styles(message) => self.update_object_styles(message),

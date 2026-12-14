@@ -97,6 +97,8 @@ pub struct Settings {
     /// What distances beside what is selected go to.
     pub measures: Measures,
     pub spelling: Rules,
+    /// The file of parameters that many projects use.
+    pub shared: Option<PathBuf>,
 }
 
 impl Settings {
@@ -134,6 +136,7 @@ impl Settings {
             selecting,
             measures,
             spelling,
+            shared: said["shared parameters"].as_str().map(PathBuf::from),
             dark: said["dark"].as_bool().unwrap_or_default(),
             folded: said["folded ribbon"].as_bool().unwrap_or_default(),
             hidden: hidden.filter_map(|v| Some(v.as_str()?.into())).collect(),
@@ -157,6 +160,7 @@ impl Settings {
                 "find repeated": self.spelling.find_repeated,
                 "words": self.spelling.words,
             },
+            "shared parameters": self.shared,
             "dark": self.dark,
             "folded ribbon": self.folded,
             "hidden tabs": self.hidden,
@@ -215,6 +219,7 @@ mod tests {
                 words: ["zedcor".to_string()].into(),
                 ..Rules::default()
             },
+            shared: Some("/Office/Shared.txt".into()),
         };
         assert_eq!(Settings::read(&all.write()), all);
         // As written before there was anything else to remember.

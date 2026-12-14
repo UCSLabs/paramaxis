@@ -278,6 +278,7 @@ impl Transaction<'_> {
         };
         let both = ProjectParameter {
             group: theirs.group,
+            shared: ours.shared.or(theirs.shared),
             categories: &ours.categories | &theirs.categories,
             ..ours.clone()
         };

@@ -8,7 +8,7 @@ use crate::model::Record;
 use crate::parameter::{Binding, UserParameter};
 use crate::{
     BuiltIn, Category, CategoryKind, Column, DataType, Document, ElementId, Error, ParameterGroup,
-    ParameterId, ParameterScope, Result, Schedule, Transaction, Value,
+    ParameterId, ParameterScope, Result, Schedule, SharedGuid, Transaction, Value,
 };
 
 /// One of them, as it is set up.
@@ -21,6 +21,8 @@ pub struct ProjectParameter {
     /// What it is listed under.
     pub group: ParameterGroup,
     pub categories: BTreeSet<Category>,
+    /// What makes it the same one in other projects, if it is shared.
+    pub shared: Option<SharedGuid>,
 }
 
 impl DataType {
@@ -113,6 +115,7 @@ impl Document {
                 scope: p.def.scope,
                 group: p.def.group,
                 categories: categories.clone(),
+                shared: p.def.shared,
             }),
             Binding::Family(_) => Err(Error::InvalidValue(
                 "that parameter belongs to a family".into(),
@@ -132,6 +135,11 @@ impl Transaction<'_> {
                 "what a parameter holds cannot be changed once it is made".into(),
             ));
         }
+        if old.shared.is_some() && (&new.name, new.shared) != (&old.name, old.shared) {
+            return Err(Error::InvalidValue(
+                "other projects know a shared parameter by its name, so that stays".into(),
+            ));
+        }
         if new.categories.is_empty() {
             return Err(Error::InvalidValue(
                 "a project parameter needs at least one category".into(),
@@ -143,6 +151,7 @@ impl Transaction<'_> {
         let mut record = self.user_parameter(id)?.clone();
         record.def.name = new.name.clone();
         record.def.group = new.group;
+        record.def.shared = new.shared;
         record.binding = Binding::Categories(new.categories.clone());
         self.check_parameter(&record.def, &record.binding, Some(id))?;
         if new.name != old.name {

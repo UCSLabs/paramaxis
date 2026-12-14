@@ -1,18 +1,21 @@
 //! The dialog for parameters that the project gives to whole categories.
 
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use iced::widget::{
     button, checkbox, column, container, pick_list, row, rule, scrollable, space, text, text_input,
 };
-use iced::{Center, Element, Fill, FillPortion};
+use iced::{Center, Element, Fill, FillPortion, Task};
 use paramaxis_core::{
     Category, DataType, Document, ElementId, NewParameter, ParameterGroup, ParameterScope,
-    ProjectParameter,
+    ProjectParameter, SharedGuid,
 };
+use paramaxis_exchange::Definition;
 
-use crate::app::App;
+use crate::app::{App, Message as AppMessage};
 use crate::dialog::{action, main, title};
+use crate::review;
 use crate::viewing::Named;
 
 const TEXT_SIZE: f32 = 12.0;
@@ -26,6 +29,9 @@ pub struct Draft {
     search: String,
     /// Narrows the list of categories.
     among: String,
+    /// What is in the shared file, while that is listed instead.
+    file: Option<Vec<Definition>>,
+    path: Option<PathBuf>,
 }
 
 impl Default for Draft {
@@ -38,9 +44,12 @@ impl Default for Draft {
                 scope: ParameterScope::Instance,
                 group: ParameterGroup::IdentityData,
                 categories: BTreeSet::new(),
+                shared: None,
             },
             search: String::new(),
             among: String::new(),
+            file: None,
+            path: None,
         }
     }
 }
@@ -62,11 +71,31 @@ pub enum Message {
     /// Adds it, or keeps the changes to it.
     Keep,
     Delete,
+    /// Lists those of the project, or those in the shared file.
+    FromFile(bool),
+    /// Asks which shared file to use.
+    Find,
+    /// Asks where to make one.
+    Make,
+    Found(Result<Option<PathBuf>, String>),
+    /// Takes one that the file defines.
+    Take(SharedGuid),
+    /// Puts the one that is chosen into the file.
+    Share,
     Close,
 }
 
+fn read(path: &Path) -> Result<Vec<Definition>, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    paramaxis_exchange::read_definitions(&bytes)
+}
+
+fn found(task: Task<Result<Option<PathBuf>, String>>) -> Task<AppMessage> {
+    task.map(|file| AppMessage::Review(review::Message::Parameters(Message::Found(file))))
+}
+
 impl App {
-    pub fn update_project_parameters(&mut self, message: Message) {
+    pub fn update_project_parameters(&mut self, message: Message) -> Task<AppMessage> {
         self.notice = None;
         let draft = &mut self.review.parameters;
         match message {
@@ -81,8 +110,11 @@ impl App {
             }
             Message::New => {
                 let search = std::mem::take(&mut draft.search);
+                let (file, path) = (draft.file.take(), draft.path.take());
                 *draft = Draft {
                     search,
+                    file,
+                    path,
                     ..Draft::default()
                 };
             }
@@ -105,8 +137,155 @@ impl App {
                     }
                 }
             }
+            Message::FromFile(false) => draft.file = None,
+            Message::FromFile(true) => self.list_shared_file(),
+            Message::Find => {
+                let dialog = rfd::AsyncFileDialog::new().add_filter("Shared parameters", &["txt"]);
+                return found(Task::future(async move {
+                    let file = dialog.pick_file().await;
+                    Ok(file.map(|f| f.path().to_path_buf()))
+                }));
+            }
+            Message::Make => {
+                let empty = paramaxis_exchange::no_definitions();
+                let name = "Shared parameters".to_string();
+                return found(crate::sheet::save(name, "Shared parameters", "txt", empty));
+            }
+            Message::Found(Ok(None)) => {}
+            Message::Found(Ok(Some(path))) => {
+                // One that cannot be read does not take the place of one that can.
+                match read(&path) {
+                    Ok(all) => {
+                        draft.file = Some(all);
+                        draft.path = Some(path.clone());
+                        self.preferences.shared = Some(path);
+                        self.preferences.save();
+                    }
+                    Err(problem) => self.notice = Some(format!("Not used: {problem}.")),
+                }
+            }
+            Message::Found(Err(problem)) => self.notice = Some(format!("Not made: {problem}")),
+            Message::Take(guid) => self.take_shared(guid),
+            Message::Share => self.share_parameter(),
             Message::Close => self.review.page = None,
         }
+        Task::none()
+    }
+
+    fn list_shared_file(&mut self) {
+        let Some(path) = &self.preferences.shared else {
+            self.review.parameters.file = Some(vec![]);
+            return;
+        };
+        let all = read(path).unwrap_or_else(|problem| {
+            let path = path.display();
+            self.notice = Some(format!("{path} was not read: {problem}."));
+            vec![]
+        });
+        self.review.parameters.path = self.preferences.shared.clone();
+        self.review.parameters.file = Some(all);
+    }
+
+    /// Gets ready to add one that the file defines, or chooses it if the
+    /// project has it.
+    fn take_shared(&mut self, guid: SharedGuid) {
+        let draft = &mut self.review.parameters;
+        let mut all = draft.file.iter().flatten();
+        let Some(one) = all.find(|d| d.guid == guid) else {
+            return;
+        };
+        let Some(data_type) = one.kind else {
+            return;
+        };
+        let here = self.doc.project_parameters().into_iter();
+        let mut here = here.filter_map(|id| Some((id, self.doc.project_parameter(id).ok()?)));
+        match here.find(|(_, p)| p.shared == Some(guid)) {
+            Some((id, now)) => (draft.chosen, draft.now) = (Some(id), now),
+            None => {
+                draft.chosen = None;
+                draft.now = ProjectParameter {
+                    name: one.name.clone(),
+                    data_type,
+                    shared: Some(guid),
+                    // Often the next one is for the same things.
+                    ..draft.now.clone()
+                };
+            }
+        }
+    }
+
+    /// Puts the one that is chosen into the shared file, and from then on it
+    /// is the same one as there.
+    fn share_parameter(&mut self) {
+        let Some(id) = self.review.parameters.chosen else {
+            return;
+        };
+        let Some(path) = self.preferences.shared.clone() else {
+            self.review.parameters.file = Some(vec![]);
+            self.notice = Some("Choose or make a shared file first.".into());
+            return;
+        };
+        let Ok(now) = self.doc.project_parameter(id) else {
+            return;
+        };
+        let shared = self.put_in_file(&path, &now);
+        match shared {
+            Ok(guid) => {
+                if now.shared != Some(guid) {
+                    self.change("Share Parameter", |t| {
+                        let shared = Some(guid);
+                        t.edit_project_parameter(
+                            id,
+                            ProjectParameter {
+                                shared,
+                                ..now.clone()
+                            },
+                        )
+                    });
+                }
+                if let Ok(now) = self.doc.project_parameter(id) {
+                    self.review.parameters.now = now;
+                }
+                if self.notice.is_none() {
+                    let file = path.file_name().unwrap_or_default().display();
+                    self.notice = Some(format!("{} is in {file}.", now.name));
+                }
+            }
+            Err(problem) => self.notice = Some(format!("Not shared: {problem}.")),
+        }
+    }
+
+    /// Gives what it is known by there.
+    fn put_in_file(&self, path: &Path, now: &ProjectParameter) -> Result<SharedGuid, String> {
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let there = paramaxis_exchange::read_definitions(&bytes)?;
+        let twin = there.iter().find(|d| d.name == now.name);
+        if let (None, Some(twin)) = (now.shared, twin)
+            && twin.kind == Some(now.data_type)
+        {
+            return Ok(twin.guid);
+        }
+        let guid = match now.shared {
+            Some(guid) => guid,
+            None => {
+                let mut bits = [0; 16];
+                getrandom::fill(&mut bits).map_err(|e| e.to_string())?;
+                SharedGuid::random(bits)
+            }
+        };
+        let new = Definition {
+            guid,
+            name: now.name.clone(),
+            kind: Some(now.data_type),
+            holds: String::new(),
+            group: now.group.name().into(),
+            about: String::new(),
+        };
+        let more = paramaxis_exchange::with_definition(&bytes, &new)?;
+        if more != bytes {
+            crate::files::write(path, more).map_err(|e| e.to_string())?;
+        }
+        Ok(guid)
     }
 
     fn keep_project_parameter(&mut self) {
@@ -125,6 +304,7 @@ impl App {
             None => self.change("Add Parameter", |t| {
                 let def = NewParameter {
                     group: now.group,
+                    shared: now.shared,
                     ..NewParameter::new(&now.name, now.data_type, now.scope)
                 };
                 let categories: Vec<_> = now.categories.iter().copied().collect();
@@ -163,6 +343,57 @@ fn listed(among: &str) -> Vec<Category> {
     all
 }
 
+/// Those in the shared file, under their headings there.
+fn from_file<'a>(
+    doc: &'a Document,
+    draft: &'a Draft,
+    defined: &'a [Definition],
+) -> iced::widget::Column<'a, Message> {
+    let here: BTreeSet<_> = doc
+        .project_parameters()
+        .into_iter()
+        .filter_map(|id| doc.project_parameter(id).ok()?.shared)
+        .collect();
+    let mut groups: Vec<&str> = vec![];
+    for one in defined {
+        if !groups.contains(&one.group.as_str()) {
+            groups.push(&one.group);
+        }
+    }
+    let mut list = column![].spacing(2);
+    for group in groups {
+        let under = defined.iter().filter(|d| d.group == group);
+        let mut under = under.filter(|d| matches(&d.name, &draft.search)).peekable();
+        if under.peek().is_none() {
+            continue;
+        }
+        list = list.push(text(group).size(TEXT_SIZE).style(text::secondary));
+        for one in under {
+            let says = match (one.kind, here.contains(&one.guid)) {
+                (None, _) => format!(
+                    "{} ({}, not known here)",
+                    one.name,
+                    one.holds.to_lowercase()
+                ),
+                (_, true) => format!("{} ✓", one.name),
+                _ => one.name.clone(),
+            };
+            let style = match draft.now.shared == Some(one.guid) {
+                true => button::primary,
+                false => button::text,
+            };
+            list = list.push(
+                button(text(says).size(TEXT_SIZE))
+                    .width(Fill)
+                    .padding([3, 8])
+                    .style(style)
+                    .on_press_maybe(one.kind.map(|_| Message::Take(one.guid))),
+            );
+        }
+    }
+    list
+}
+
 fn scope_name(scope: ParameterScope) -> &'static str {
     match scope {
         ParameterScope::Instance => "Each element",
@@ -197,14 +428,42 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
                 .on_press(Message::Choose(id)),
         );
     }
-    let left = column![
-        input("Find a parameter", &draft.search).on_input(Message::Search),
-        scrollable(list).height(Fill),
-        row![
+    let is_file = draft.file.is_some();
+    if let Some(defined) = &draft.file {
+        list = from_file(doc, draft, defined);
+    }
+    let tab = |label, on: bool, file| {
+        button(text(label).size(TEXT_SIZE))
+            .padding([3, 8])
+            .style(if on { button::primary } else { button::text })
+            .on_press(Message::FromFile(file))
+    };
+    let below = match is_file {
+        true => row![
+            action("Choose file…", Some(Message::Find)),
+            action("New file…", Some(Message::Make)),
+        ],
+        false => row![
             action("New", draft.chosen.map(|_| Message::New)),
             action("Delete", draft.chosen.map(|_| Message::Delete)),
+        ],
+    };
+    let which = is_file.then(|| match &draft.path {
+        Some(path) => text(path.display().to_string()),
+        None => {
+            text("A text file of parameters that many projects use. Choose yours, or make one.")
+        }
+    });
+    let left = column![
+        row![
+            tab("This project", !is_file, false),
+            tab("Shared file", is_file, true)
         ]
-        .spacing(6),
+        .spacing(4),
+        which.map(|t| t.size(TEXT_SIZE).style(text::secondary)),
+        input("Find a parameter", &draft.search).on_input(Message::Search),
+        scrollable(list).height(Fill),
+        below.spacing(6),
     ]
     .spacing(8);
 
@@ -214,13 +473,18 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
             .spacing(6)
             .align_y(Center)
     };
-    let name = input("Parameter name", &now.name)
-        .on_input(Message::Name)
-        .on_submit(Message::Keep);
+    // Other projects know a shared one by its name, and by what it holds.
+    let name: Element<'a, Message> = match now.shared {
+        Some(_) => text(&now.name).size(TEXT_SIZE).into(),
+        None => input("Parameter name", &now.name)
+            .on_input(Message::Name)
+            .on_submit(Message::Keep)
+            .into(),
+    };
     // These are settled when it is made.
-    let kind: Element<'a, Message> = match draft.chosen {
-        Some(_) => text(now.data_type.name()).size(TEXT_SIZE).into(),
-        None => {
+    let kind: Element<'a, Message> = match (draft.chosen, now.shared) {
+        (Some(_), _) | (_, Some(_)) => text(now.data_type.name()).size(TEXT_SIZE).into(),
+        (None, None) => {
             let kinds = ProjectParameter::KINDS.map(|k| Named(k, k.name().into()));
             let current = Named(now.data_type, now.data_type.name().into());
             pick_list(kinds, Some(current), |k| Message::Kind(k.0))
@@ -263,7 +527,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
     };
     let ready = changed && !now.name.trim().is_empty() && !now.categories.is_empty();
     let right = column![
-        field("Name", name.into()),
+        field("Name", name),
         field("Holds", kind),
         field("A value for", scope),
         field("Listed under", group.into()),
@@ -277,6 +541,10 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
         scrollable(column(categories).spacing(4).width(Fill)).height(Fill),
         faint("Anything in a category that is cleared loses its value."),
         row![
+            action(
+                "Put in shared file",
+                (draft.chosen.is_some() && !changed).then_some(Message::Share)
+            ),
             space().width(Fill),
             action(keep, ready.then_some(Message::Keep))
         ],
@@ -288,7 +556,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
             Some(Message::Close),
             Some(Message::Help)
         ),
-        faint("Your own, for everything in the categories you choose. They show in Properties and can be put in schedules."),
+        faint("Your own, for everything in the categories you choose. They show in Properties and can be put in schedules and tags."),
         row![
             container(left).width(FillPortion(2)).height(Fill),
             rule::vertical(1),

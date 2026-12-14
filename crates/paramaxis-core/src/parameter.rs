@@ -112,6 +112,35 @@ pub enum ParameterScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct SharedGuid(pub u128);
 
+impl SharedGuid {
+    /// A new one, from random bits.
+    pub fn random(bits: [u8; 16]) -> Self {
+        // Marked as made that way, as others are.
+        let bits = u128::from_be_bytes(bits);
+        let version = bits & !(0xf << 76) | 4 << 76;
+        Self(version & !(0b11 << 62) | 0b10 << 62)
+    }
+
+    /// As it is written, with or without the hyphens and braces.
+    pub fn read(text: &str) -> Option<Self> {
+        let digits: String = text
+            .trim_matches(['{', '}'])
+            .chars()
+            .filter(|c| *c != '-')
+            .collect();
+        let is_one = digits.len() == 32 && digits.chars().all(|c| c.is_ascii_hexdigit());
+        is_one.then(|| u128::from_str_radix(&digits, 16).ok().map(Self))?
+    }
+}
+
+impl std::fmt::Display for SharedGuid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let d = format!("{:032x}", self.0);
+        let parts = [&d[..8], &d[8..12], &d[12..16], &d[16..20], &d[20..]];
+        f.write_str(&parts.join("-"))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParameterSource {
     BuiltIn,

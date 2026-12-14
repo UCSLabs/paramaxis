@@ -15983,6 +15983,68 @@ mod tests {
     }
 
     #[test]
+    fn projects_share_parameters_through_a_file() {
+        use crate::project_parameters::Message as M;
+        let path = std::env::temp_dir().join(format!("paramaxis-{}.txt", std::process::id()));
+        std::fs::write(&path, paramaxis_exchange::no_definitions()).unwrap();
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Parameters(m)));
+        };
+        let shared = |ui: &Ui| {
+            let [id] = ui.0.doc.project_parameters()[..] else {
+                panic!("{}", ui.0.status());
+            };
+            ui.0.doc.project_parameter(id).unwrap()
+        };
+        // One project puts a parameter in the file.
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Review(review::Page::Parameters));
+        send(&mut ui, M::Found(Ok(Some(path.clone()))));
+        ui.choose("This project");
+        ui.enter("Parameter name", "Zone");
+        ui.enter("Find a category", "walls");
+        ui.choose("Walls");
+        ui.choose("Add");
+        ui.choose("Put in shared file");
+        let ours = shared(&ui);
+        assert!(ours.shared.is_some(), "{}", ui.0.status());
+        // Another, where there is none of that name, takes it from there.
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Review(review::Page::Parameters));
+        ui.choose("Shared file");
+        send(&mut ui, M::Found(Ok(Some(path.clone()))));
+        ui.choose("Zone");
+        ui.enter("Find a category", "walls");
+        ui.choose("Walls");
+        ui.choose("Add");
+        assert_eq!(shared(&ui), ours);
+        // A third has its own already, which becomes the same one.
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Review(review::Page::Parameters));
+        send(&mut ui, M::Found(Ok(Some(path.clone()))));
+        ui.choose("This project");
+        ui.enter("Parameter name", "Zone");
+        ui.enter("Find a category", "walls");
+        ui.choose("Walls");
+        ui.choose("Add");
+        ui.choose("Put in shared file");
+        assert_eq!(shared(&ui).shared, ours.shared);
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(
+            paramaxis_exchange::read_definitions(&bytes).unwrap().len(),
+            1
+        );
+        // Another kind of file is left alone, and the last one kept.
+        std::fs::write(&path, "Doors").unwrap();
+        send(&mut ui, M::Found(Ok(Some(path.clone()))));
+        assert!(ui.0.status().starts_with("Not used"), "{}", ui.0.status());
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
     fn global_parameters_drive_what_they_are_given() {
         use crate::global_parameters::Slot;
         use paramaxis_core::{Hold, Part, Point2, Reference};

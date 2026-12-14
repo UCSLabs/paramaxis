@@ -331,7 +331,7 @@ impl App {
     }
 
     fn save_to(&mut self, path: PathBuf) -> Task<Message> {
-        match write(&path, &self.doc.to_file()) {
+        match write(&path, self.doc.to_file()) {
             Ok(()) => {
                 self.notice = Some(format!("Saved {}", path.display()));
                 self.files.saved_as(path, &self.doc);
@@ -449,7 +449,7 @@ pub fn read_project(path: &Path) -> Result<Document, String> {
 }
 
 pub fn write_project(path: &Path, doc: &Document) -> Result<(), String> {
-    write(path, &doc.to_file()).map_err(|e| format!("{}: {e}", path.display()))
+    write(path, doc.to_file()).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn written(path: &Path) -> Option<SystemTime> {
@@ -457,13 +457,13 @@ fn written(path: &Path) -> Option<SystemTime> {
 }
 
 /// Replaces a file in one step, so a crash or a full disk leaves the old one whole.
-fn write(path: &Path, text: &str) -> io::Result<()> {
+pub fn write(path: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
     let mut name = path.file_name().unwrap_or_default().to_owned();
     name.push(format!(".{}.tmp", std::process::id()));
     let temporary = path.with_file_name(name);
     let written = File::create(&temporary)
         .and_then(|mut file| {
-            file.write_all(text.as_bytes())?;
+            file.write_all(text.as_ref())?;
             file.sync_all()
         })
         .and_then(|()| fs::rename(&temporary, path));

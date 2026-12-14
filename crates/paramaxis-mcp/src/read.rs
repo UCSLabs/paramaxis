@@ -105,6 +105,7 @@ pub fn overview(project: &mut Project) -> Outcome {
             let p = doc.project_parameter(id).ok()?;
             Some(json!({"id": id.number(), "name": p.name, "holds": p.data_type.name(),
                         "per_type": p.scope == ParameterScope::Type, "group": p.group.name(),
+                        "shared_guid": p.shared.map(|g| g.to_string()),
                         "categories": p.categories.iter().map(|c| c.name()).collect::<Vec<_>>()}))
         }).collect::<Vec<_>>(),
         "systems": doc.systems().into_iter().filter_map(|s| doc.name(s).ok()).collect::<Vec<_>>(),

@@ -473,3 +473,38 @@ fn several_elements_share_what_they_have_in_common() {
         Ok(vec![])
     );
 }
+
+#[test]
+fn what_a_parameter_is_known_by_is_written_one_way() {
+    let guid = SharedGuid::random([0xff; 16]);
+    let text = "ffffffff-ffff-4fff-bfff-ffffffffffff";
+    assert_eq!(guid.to_string(), text);
+    assert_eq!(SharedGuid::read(text), Some(guid));
+    assert_eq!(
+        SharedGuid::read(&format!("{{{}}}", text.to_uppercase())),
+        Some(guid)
+    );
+    for wrong in ["", "ffff", "+fffffffffffffffffffffffffffffff", "é"] {
+        assert_eq!(SharedGuid::read(wrong), None);
+    }
+    // Other projects know it by its name, so that stays, and so does this.
+    let mut p = project();
+    let def = NewParameter {
+        shared: Some(guid),
+        ..NewParameter::new("Asset", DataType::Text, ParameterScope::Instance)
+    };
+    let mut t = p.doc.begin("Add");
+    let id = t.add_project_parameter(def, &[Category::Walls]).unwrap();
+    assert!(t.rename(id, "Other").is_err());
+    let now = t.project_parameter(id).unwrap();
+    let none = ProjectParameter {
+        shared: None,
+        ..now.clone()
+    };
+    assert!(t.edit_project_parameter(id, none).is_err());
+    let doors = ProjectParameter {
+        categories: [Category::Doors].into(),
+        ..now
+    };
+    assert!(t.edit_project_parameter(id, doors).is_ok());
+}

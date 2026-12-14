@@ -17,7 +17,7 @@ fn find(path: &str, project: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// The words in a file from any of the programs that make plain ones.
-fn words(bytes: &[u8]) -> String {
+pub(crate) fn words(bytes: &[u8]) -> String {
     let wide = |pair: fn([u8; 2]) -> u16| {
         let units = bytes[2..].as_chunks().0.iter().map(|c| pair(*c));
         String::from_utf16_lossy(&units.collect::<Vec<_>>())

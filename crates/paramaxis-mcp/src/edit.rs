@@ -6,9 +6,9 @@ use paramaxis_core::{
     ArrayKeeps, ArrayStep, Boundary, BuildingModel, BuiltIn, Category, Color, ConnectionKind,
     DataType, ElementId, Error, GLOBAL_KINDS, Hatch, Hold, Layer, LayerFunction, Line2, Load,
     LoadDirection, LoadKind, Loop, NewParameter, OpeningPlacement, Panel, ParameterGroup,
-    ParameterScope, Pattern, Point2, ProjectParameter, RoofProfile, RunKind, SlopeArrow,
-    StructuralType, Texture, Through, TopConstraint, Transaction, Transform, Value, WallExtent,
-    WallPlacement, WallStructure, Way, starter,
+    ParameterScope, Pattern, Point2, ProjectParameter, RoofProfile, RunKind, SharedGuid,
+    SlopeArrow, StructuralType, Texture, Through, TopConstraint, Transaction, Transform, Value,
+    WallExtent, WallPlacement, WallStructure, Way, starter,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -697,6 +697,11 @@ const OPERATIONS: &[Operation] = &[
                 "group",
                 Text,
                 "The heading it is listed under, such as Construction. Identity Data if left out.",
+            ),
+            (
+                "shared_guid",
+                Text,
+                "The GUID of a shared parameter, to have the same one as other projects.",
             ),
         ],
     },
@@ -1813,8 +1818,15 @@ fn run(
                 true => ParameterScope::Type,
                 false => ParameterScope::Instance,
             };
+            let shared = match a.optional("shared_guid")? {
+                Some(text) => {
+                    Some(SharedGuid::read(text).ok_or_else(|| format!("{text:?} is not a GUID"))?)
+                }
+                None => None,
+            };
             let def = NewParameter {
                 group: group(a)?.unwrap_or(ParameterGroup::IdentityData),
+                shared,
                 ..NewParameter::new(a.text("name")?.trim(), kind, scope)
             };
             let categories: Vec<_> = a.categories("categories")?.into_iter().collect();
