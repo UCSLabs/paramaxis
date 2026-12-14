@@ -132,6 +132,7 @@ impl Transaction<'_> {
     ) -> Result<()> {
         self.check_unpinned(ids)?;
         let by = Transform::translation(across, up);
+        let points = self.are_only_pointers(ids);
         for id in ids {
             let mut instance = self.instance(*id)?.clone();
             let Shape::Drafting(drafting) = &mut instance.shape else {
@@ -140,7 +141,11 @@ impl Transaction<'_> {
             if drafting.side != Some(side) {
                 return Err(Error::InvalidValue("that is drawn on another view".into()));
             }
+            let was = points.then(|| drafting.kind.clone());
             drafting.kind.transform(&by);
+            if let Some(was) = was {
+                drafting.kind.point_as(&was);
+            }
             check_points(&drafting.kind.points())?;
             self.write(*id, Some(Record::Instance(instance)));
         }

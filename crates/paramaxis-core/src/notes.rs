@@ -114,6 +114,16 @@ impl Note {
         leaders.flatten().for_each(|p| *p = by.apply(*p));
     }
 
+    /// Points at what it did before it was moved.
+    pub(crate) fn point_as(&mut self, was: &Self) {
+        let leaders = [&mut self.leader].into_iter().chain(&mut self.more);
+        for (to, from) in leaders.zip([&was.leader].into_iter().chain(&was.more)) {
+            if let (Some(to), Some(from)) = (to.first_mut(), from.first()) {
+                *to = *from;
+            }
+        }
+    }
+
     pub(crate) fn check(&self) -> Result<()> {
         let text = &self.text;
         let odd = |c: char| c.is_control() && c != '\n';

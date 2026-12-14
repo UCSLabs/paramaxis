@@ -18,6 +18,11 @@ pub struct Transform {
 }
 
 impl Transform {
+    /// Whether it neither turns nor mirrors anything.
+    fn is_shift(&self) -> bool {
+        self.x == (1.0, 0.0) && self.y == (0.0, 1.0)
+    }
+
     /// From one place something can be to another, each a position, an angle
     /// and whether it is mirrored.
     pub(crate) fn between(from: (Point2, f64, bool), to: (Point2, f64, bool)) -> Self {
@@ -356,18 +361,45 @@ impl Transaction<'_> {
         Ok(Record::Instance(instance))
     }
 
-    /// Moves elements, without regard to what they were joined to.
+    /// Whether these are all notes, which then move without what they point to.
+    pub(crate) fn are_only_pointers(&self, ids: &BTreeSet<ElementId>) -> bool {
+        ids.iter().all(|id| {
+            let is_one = match self.instance(*id).map(|i| &i.shape) {
+                Ok(Shape::Note(_)) => true,
+                Ok(Shape::Drafting(d)) => {
+                    matches!(d.kind, crate::Draft::Text(_) | crate::Draft::Keynote { .. })
+                }
+                _ => false,
+            };
+            // Copies of a group have to stay the same as each other.
+            is_one && self.group_of(*id).is_none()
+        })
+    }
+
+    /// Moves elements, without regard to what they were joined to. Notes that
+    /// are moved by themselves still point to what they did.
     pub fn transform(&mut self, ids: &BTreeSet<ElementId>, transform: &Transform) -> Result<()> {
         self.check_unpinned(ids)?;
         // Openings in roofs and the like go with them.
         let inside = self.openings_in(ids);
+        let points = transform.is_shift() && self.are_only_pointers(ids);
         let mut records = vec![];
         for id in ids.union(&inside) {
             // What is set into a moving wall goes with it, and lines with their plane.
             let datum = self.datum_under(*id);
             let carried = self.host_of(*id).ok().or(datum);
             if !carried.is_some_and(|host| ids.contains(&host)) {
-                records.push((*id, self.transformed(*id, transform)?));
+                let mut record = self.transformed(*id, transform)?;
+                if points && let Record::Instance(new) = &mut record {
+                    match (&mut new.shape, &self.instance(*id)?.shape) {
+                        (Shape::Note(new), Shape::Note(was)) => new.note.point_as(&was.note),
+                        (Shape::Drafting(new), Shape::Drafting(was)) => {
+                            new.kind.point_as(&was.kind);
+                        }
+                        _ => {}
+                    }
+                }
+                records.push((*id, record));
             }
         }
         for (id, record) in records {

@@ -174,6 +174,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 163. Pictures in title blocks from CAD files, and long names in them made to fit
 164. Checking the spelling of notes, in British or American English
 165. Several leaders on a note, curved ones, and dragging them
+166. Notes moved without what they point to, and corners of grids dragged
 
 Cloud features are excluded, as in the spec (21).
 
@@ -265,8 +266,8 @@ Cloud features are excluded, as in the spec (21).
   Properties. A box there can miss things of which hardly anything shows. Pipes, ducts and
   railings do not stretch to stay joined to what is moved, and raising one copy of a group leaves the
   others as they are until the group is next edited. Nothing is dragged in 3D but the section box.
-- Grids that curve or turn show in plans only, and are neither dimensioned nor drawn on. The corners of one that
-  turns cannot be moved, and none of its parts is drawn to the side of where it is clicked.
+- Grids that curve or turn show in plans only, and are neither dimensioned nor drawn on. None of the parts of one that
+  turns is drawn to the side of where it is clicked.
   How long grids are, which ends have names and how far aside those are is the same in every plan,
   and elevations and sections always have them at the top, straight above. Names of levels
   are at the same sides and as far up or down in every elevation and section.
@@ -324,7 +325,7 @@ Cloud features are excluded, as in the spec (21).
   and not while something is being drawn or dragged. Locks and equal spacing show only while their dimension is selected, go when it is deleted, cannot both be on one dimension, and are not shown ahead while something is dragged. Angles are between
   straight walls and grids. Spot heights read floors, then ground, and are measured from
   zero. Tags say
-  the mark, or the type of a wall or floor. Text notes have no small raised or lowered letters, or lists that start from another number. Their lines are in lists only once edited, not as they are first typed, and in CAD files their words are plain. Moving a note takes what it points to along, which is then dragged back. Spelling is not checked while typing. Check Spelling and Find/Replace look only in text notes, not in keynotes, solid text, schedules or names. Keynotes
+  the mark, or the type of a wall or floor. Text notes have no small raised or lowered letters, or lists that start from another number. Their lines are in lists only once edited, not as they are first typed, and in CAD files their words are plain. A note moved along with other things takes its arrow tips with it, and they do not follow a thing that is moved without it. Spelling is not checked while typing. Check Spelling and Find/Replace look only in text notes, not in keynotes, solid text, schedules or names. Keynotes
   are typed in by key, with one short list for the project rather than a file or a tree, and
   the list on a sheet has the keys used on that sheet. The north arrow is the only symbol, and turns nothing else. Detail items are parts of a family seen from above, so they have no
   patterns, and white parts cover what is under them. Insulation and rows are redrawn rather

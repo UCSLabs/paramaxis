@@ -246,6 +246,15 @@ impl Draft {
         }
     }
 
+    /// Points at what it did before it was moved, if it points at anything.
+    pub(crate) fn point_as(&mut self, was: &Self) {
+        match (self, was) {
+            (Self::Text(note), Self::Text(was)) => note.point_as(was),
+            (Self::Keynote { to, .. }, Self::Keynote { to: was, .. }) => *to = *was,
+            _ => {}
+        }
+    }
+
     pub(crate) fn transform(&mut self, by: &Transform) {
         match self {
             Self::Angle { at, .. }

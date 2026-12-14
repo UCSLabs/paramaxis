@@ -2524,6 +2524,15 @@ impl App {
                 }
                 self.change("Stretch", |t| t.stretch(line, end, to));
             }
+            plan::Message::Cornered(grid, corner, to) => {
+                self.notice = None;
+                // As above, it would move under the pointer.
+                if let Some(plan) = self.plans.get_mut(&id) {
+                    let view = plan.transform(plan.seen.get());
+                    plan.set_view(Some(view));
+                }
+                self.change("Move Corner", |t| t.move_corner(grid, corner, to));
+            }
             plan::Message::Jogged(section, grip, to, step) => {
                 self.notice = None;
                 if let Some(plan) = self.plans.get_mut(&id) {
@@ -8628,6 +8637,24 @@ mod tests {
         let now = ui.0.doc.grids();
         assert_eq!(now[0], grids[0]);
         assert!(now[1].1.length() > grids[1].1.length() + 100.0);
+        // So is its corner, and both parts still meet there.
+        let plan = ui.0.front_plan().unwrap();
+        let size = ui.0.plans[&plan].seen.get();
+        let view = ui.0.plans[&plan].transform(size);
+        let on = |p| in_pane(view.to_screen(p, size), size);
+        let corner = on(now[0].1.end);
+        ui.drag(corner, Point::new(corner.x - 60.0, corner.y + 20.0), none);
+        let then = ui.0.doc.grids();
+        assert!(
+            then[0].1.end.x < now[0].1.end.x - 100.0,
+            "{}",
+            ui.0.status()
+        );
+        assert_eq!(then[0].1.end, then[1].1.start);
+        assert_eq!(
+            (then[0].1.start, then[1].1.end),
+            (now[0].1.start, now[1].1.end)
+        );
     }
 
     #[test]

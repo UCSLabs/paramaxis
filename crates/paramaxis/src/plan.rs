@@ -117,6 +117,8 @@ pub enum Message {
     NoteTo(ElementId, Box<paramaxis_core::Note>),
     /// The end of a grid or reference plane was dragged to a place.
     Stretched(ElementId, usize, Point2),
+    /// A corner of a grid was dragged to a place.
+    Cornered(ElementId, usize, Point2),
     /// The name at an end of a grid is to show, or not.
     Bubble(ElementId, usize, bool),
     /// The name at an end of a grid was dragged so far to its left on paper.
@@ -2081,10 +2083,43 @@ impl Canvas<'_> {
         if let Some(end) = ends.at.iter().position(|p| p.distance(at) <= 7.0) {
             return Some((on.id, end));
         }
+        let corners = self.corners(size);
+        if let Some(corner) = corners.iter().position(|p| p.distance(at) <= 7.0) {
+            return Some((on.id, CORNERS + corner));
+        }
         // Its names come after its ends.
         let names = (on.category == Category::Grids).then(|| Names::of(on).centres(ends))?;
         let near = |end: &usize| on.bubbles[*end] && names[*end].distance(at) <= 12.0;
         Some((on.id, NAMES + (0..2).find(near)?))
+    }
+
+    /// Where the grid that is selected turns, on the screen.
+    fn corners(&self, size: Size) -> Vec<Point> {
+        let view = self.transform(size);
+        let parts = self.upright().map(|on| on.more.iter());
+        let parts = parts.into_iter().flatten();
+        parts.map(|p| view.to_screen(p.start, size)).collect()
+    }
+
+    /// Where a corner that is held goes: level with or above those either side
+    /// of it if it nearly is, or else to a round distance from the one before.
+    fn cornered(&self, id: ElementId, corner: usize, at: Point, size: Size) -> Option<Point2> {
+        let on = self.plan.lines.iter().find(|l| l.id == id)?;
+        let before = match corner {
+            0 => on.line,
+            _ => *on.more.get(corner - 1)?,
+        };
+        let sides = [before.start, on.more.get(corner)?.end];
+        let view = self.transform(size);
+        let (at, step) = (view.to_model(at, size), self.step(size));
+        let reach = f64::from(REACH) * view.scale;
+        let settle = |want: f64, sides: [f64; 2]| {
+            let near = sides.into_iter().filter(|s| (s - want).abs() <= reach);
+            near.min_by(|a, b| (a - want).abs().total_cmp(&(b - want).abs()))
+                .unwrap_or_else(|| sides[0] + ((want - sides[0]) / step).round() * step)
+        };
+        let x = settle(at.x, sides.map(|p| p.x));
+        Some(Point2::new(x, settle(at.y, sides.map(|p| p.y))))
     }
 
     /// Where the tick for the name at each end of a grid is.
@@ -2172,6 +2207,15 @@ impl Canvas<'_> {
             return;
         }
         if let Some((id, end, from)) = state.grip
+            && end >= CORNERS
+            && let Some(at) = cursor.filter(|at| from.distance(*at) >= BOX_THRESHOLD)
+        {
+            let to = self.cornered(id, end - CORNERS, at, size);
+            let parts = to.and_then(|to| self.doc.cornered(id, end - CORNERS, to).ok());
+            for part in parts.unwrap_or_default() {
+                frame.stroke(&path_of(part, view, size), stroke(ACCENT, 1.2));
+            }
+        } else if let Some((id, end, from)) = state.grip
             && end >= NAMES
             && let Some(at) = cursor.filter(|at| from.distance(*at) >= BOX_THRESHOLD)
             && let Some(aside) = self.bent(id, end - NAMES, at, size)
@@ -2196,7 +2240,7 @@ impl Canvas<'_> {
         let Some((_, ends)) = self.upright_ends(size) else {
             return;
         };
-        for at in ends.at {
+        for at in ends.at.into_iter().chain(self.corners(size)) {
             let grip = Path::circle(at, 4.5);
             frame.fill(&grip, tone(SHEET));
             frame.stroke(&grip, stroke(ACCENT, 1.5));
@@ -2506,6 +2550,12 @@ impl canvas::Program<Message> for Canvas<'_> {
                     let view = self.transform(size);
                     let step = self.step(size);
                     let message = Message::Jogged(id, end, view.to_model(at, size), step);
+                    return publish(message).map(canvas::Action::and_capture);
+                }
+                if end >= CORNERS {
+                    let corner = end - CORNERS;
+                    let message =
+                        Message::Cornered(id, corner, self.cornered(id, corner, at, size)?);
                     return publish(message).map(canvas::Action::and_capture);
                 }
                 if end >= NAMES {
@@ -3419,6 +3469,8 @@ pub fn draw_tick(frame: &mut Frame, at: Point, is_on: bool) {
 pub const PER_PAPER: f32 = 3.0;
 /// What is added to which end of a grid it is when its name is held.
 const NAMES: usize = 2;
+/// What holding its first corner counts as, after its names.
+const CORNERS: usize = 4;
 
 /// The ends of a line on the screen, and which way it goes at each.
 #[derive(Debug, Clone, Copy)]

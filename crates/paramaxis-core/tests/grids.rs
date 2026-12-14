@@ -209,6 +209,28 @@ fn grids_can_turn() {
     assert!((now[0].start.x + 7000.0).abs() < 1e-6 && (now[0].start.y + 2000.0).abs() < 1e-6);
     assert_eq!((now[0].end, now[1].start), (parts[0].end, parts[1].start));
     assert!(now[1].length() > parts[1].length() + 100.0);
+    // Their corner moves, and the arc turns as far as it did.
+    p.doc
+        .transact("Corner", |t| t.move_corner(grid, 0, at(-1000.0, 5000.0)))
+        .unwrap();
+    let bent = p.doc.grid_parts(grid).unwrap();
+    assert_eq!(
+        (bent[0].end, bent[1].start),
+        (at(-1000.0, 5000.0), at(-1000.0, 5000.0))
+    );
+    assert_eq!((bent[0].start, bent[1].end), (now[0].start, now[1].end));
+    assert_eq!(bent[1].bulge, now[1].bulge);
+    for (corner, to) in [
+        (1, at(0.0, 0.0)),
+        (0, bent[0].start),
+        (0, at(f64::NAN, 0.0)),
+    ] {
+        let gone = p.doc.transact("No", |t| t.move_corner(grid, corner, to));
+        assert!(gone.is_err());
+    }
+    p.doc
+        .transact("Back", |t| t.move_corner(grid, 0, parts[0].end))
+        .unwrap();
     // All of it moves and turns over together.
     let mirror = Transform::mirror(line(0.0, 0.0, 0.0, 1.0)).unwrap();
     p.doc

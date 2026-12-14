@@ -205,10 +205,23 @@ fn notes_have_lines_leaders_and_a_size() {
         h.p.set(id, parameter, value.clone()).unwrap();
         assert_eq!(h.p.doc.parameter(id, parameter).unwrap().value, Some(value));
     }
-    // What it points to goes with it.
+    // By itself it still points to the same thing, and its corner goes with it.
     let up = Transform::translation(0.0, 100.0);
     h.edit(|t| t.transform(&BTreeSet::from([id]), &up));
+    let moved = h.p.doc.note(id).unwrap().clone();
+    assert_eq!(moved.at.y, AT.y + 100.0);
+    assert_eq!(
+        moved.leader,
+        [Point2::new(0.0, 0.0), Point2::new(500.0, 600.0)]
+    );
+    // With anything else, or turned, it points to where that has gone.
+    let line = line(0.0, 0.0, 1000.0, 0.0);
+    let grid = h.edit(|t| t.create_grid(None, line));
+    h.edit(|t| t.transform(&BTreeSet::from([id, grid]), &up));
     assert_eq!(h.p.doc.note(id).unwrap().leader[0].y, 100.0);
+    let over = Transform::mirror(Line2::new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))).unwrap();
+    h.edit(|t| t.transform(&BTreeSet::from([id]), &over));
+    assert_eq!(h.p.doc.note(id).unwrap().leader[0].y, -100.0);
     h.p.set(id, BuiltIn::TextWidth, Value::Length(0.0)).unwrap();
     assert_eq!(h.p.doc.note(id).unwrap().width, None);
 

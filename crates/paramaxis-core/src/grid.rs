@@ -2,6 +2,7 @@
 
 use crate::document::wrong_kind;
 use crate::model::Shape;
+use crate::transaction::check_jointed;
 use crate::{Document, ElementId, Error, Line2, Point2, Result, Transaction};
 
 /// Ends this near to being level with each other move together.
@@ -80,6 +81,23 @@ impl Document {
             Shape::Grid(grid) => Ok(grid.bubbles),
             _ => Err(wrong_kind(id, "grid")),
         }
+    }
+
+    /// What a grid that turns would be with one of its corners, counted from
+    /// its start, at a place. Arcs turn as far as they did.
+    pub fn cornered(&self, id: ElementId, corner: usize, to: Point2) -> Result<Vec<Line2>> {
+        let mut parts = self.grid_parts(id)?;
+        if corner + 1 >= parts.len() {
+            return Err(Error::NotFound(id));
+        }
+        parts[corner].end = to;
+        parts[corner + 1].start = to;
+        check_jointed(&parts)?;
+        if parts.iter().any(|part| part.length() < SHORTEST) {
+            let why = "that would leave nothing of it to see";
+            return Err(Error::InvalidValue(why.into()));
+        }
+        Ok(parts)
     }
 
     /// What a grid or reference plane, and others of its kind that end level
@@ -195,6 +213,18 @@ impl Transaction<'_> {
         let mut elbows = self.level_elbows(id)?;
         *elbows.get_mut(side).ok_or(Error::NotFound(id))? = above;
         self.update_level(id, |level| level.elbows = elbows)
+    }
+
+    /// Moves a corner of a grid that turns, counted from its start.
+    pub fn move_corner(&mut self, id: ElementId, corner: usize, to: Point2) -> Result<()> {
+        self.check_unpinned(&[id])?;
+        let parts = self.cornered(id, corner, to)?;
+        self.update_instance(id, |i| {
+            if let Shape::Grid(grid) = &mut i.shape {
+                grid.line = parts[0];
+                grid.more = parts[1..].to_vec();
+            }
+        })
     }
 
     /// Draws a grid or reference plane as far as a point, and others that end
