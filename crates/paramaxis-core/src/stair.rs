@@ -264,16 +264,34 @@ pub(crate) fn landing(from: Frame, to: Frame, width: f64) -> Loop {
     hull(points)
 }
 
-/// Steps round a corner, all the way from one run to the next.
+/// Steps round a corner, all the way from one run to the next. There are twice
+/// as many where a stair turns back on itself.
 const WINDERS: u32 = 3;
+
+/// The place that steps fan out from when a run goes back beside the last: the
+/// middle of the gap between them, level with the end of one and the start of
+/// the other.
+fn turn_back(from: Frame, to: Frame, width: f64) -> Option<(Point2, f64)> {
+    let end = from.line.end;
+    let (x, y) = (to.line.start.x - end.x, to.line.start.y - end.y);
+    let on = x * from.along.0 + y * from.along.1;
+    let left = y * from.along.0 - x * from.along.1;
+    let gap = left.abs() - width;
+    let fits = on.abs() < 5.0 && (-1.0..=width).contains(&gap);
+    let pivot = from.at(from.line.length(), left / 2.0);
+    fits.then(|| (pivot, std::f64::consts::PI * left.signum()))
+}
 
 /// The inner corner that steps fan out from, and how far they turn: to the left
 /// if positive. `None` if one run does not turn sharply enough from the other,
-/// or too sharply, or is too far from it.
+/// or too sharply without going right back, or is too far from it.
 fn turn(from: Frame, to: Frame, width: f64) -> Option<(Point2, f64)> {
     let (a, b) = (from.along, to.along);
     let cross = a.0 * b.1 - a.1 * b.0;
     let angle = cross.atan2(a.0 * b.0 + a.1 * b.1);
+    if angle.abs().to_degrees() > 179.0 {
+        return turn_back(from, to, width);
+    }
     if !(59.0..=121.0).contains(&angle.abs().to_degrees()) {
         return None;
     }
@@ -314,6 +332,14 @@ pub(crate) struct Winding {
     edges: Vec<Line2>,
     /// One if it turns to the left, and minus one to the right.
     way: f64,
+    goes_back: bool,
+}
+
+impl Winding {
+    /// How many more risers it has than a landing.
+    fn risers(&self) -> u32 {
+        self.steps.len() as u32 - 1
+    }
 }
 
 pub(crate) fn winders(from: Frame, to: Frame, width: f64) -> Option<Winding> {
@@ -321,24 +347,26 @@ pub(crate) fn winders(from: Frame, to: Frame, width: f64) -> Option<Winding> {
     let (way, whole) = (angle.signum(), landing(from, to, width));
     // From the inner corner to the outer edge, where the first run ends.
     let (dx, dy) = (from.along.1 * way, -from.along.0 * way);
+    let goes_back = angle.abs() > 3.0;
+    let count = if goes_back { WINDERS * 2 } else { WINDERS };
     let edge = |i: u32| {
-        let (sin, cos) = (angle * f64::from(i) / f64::from(WINDERS)).sin_cos();
+        let (sin, cos) = (angle * f64::from(i) / f64::from(count)).sin_cos();
         (dx * cos - dy * sin, dx * sin + dy * cos)
     };
-    let steps = (0..WINDERS).map(|i| {
+    let steps = (0..count).map(|i| {
         let mut step = whole.clone();
         if i > 0 {
             let (x, y) = edge(i);
             step = left_part(&step, pivot, (x * way, y * way));
         }
-        if i + 1 < WINDERS {
+        if i + 1 < count {
             let (x, y) = edge(i + 1);
             step = left_part(&step, pivot, (-x * way, -y * way));
         }
         step
     });
     let steps: Vec<_> = steps.collect();
-    let edges = (1..WINDERS).filter_map(|i| {
+    let edges = (1..count).filter_map(|i| {
         let (x, y) = edge(i);
         let out = |p: &Point2| (p.x - pivot.x) * x + (p.y - pivot.y) * y;
         let aside = |p: &Point2| (p.x - pivot.x) * y - (p.y - pivot.y) * x;
@@ -349,7 +377,12 @@ pub(crate) fn winders(from: Frame, to: Frame, width: f64) -> Option<Winding> {
     });
     let edges = edges.collect();
     let fits = steps.iter().all(|s| s.len() > 2);
-    fits.then_some(Winding { steps, edges, way })
+    fits.then_some(Winding {
+        steps,
+        edges,
+        way,
+        goes_back,
+    })
 }
 
 /// How many risers there are in runs of a stair, and between them.
@@ -361,8 +394,8 @@ pub fn risers_in(rules: &StairRules, runs: &[Line2], width: f64, has_winders: bo
 /// How many more risers there are after each run, before the next.
 fn turns(runs: &[Line2], width: f64, has_winders: bool) -> Vec<u32> {
     let pairs = runs.windows(2).map(|w| {
-        let round = has_winders && winders(Frame::new(w[0]), Frame::new(w[1]), width).is_some();
-        if round { WINDERS - 1 } else { 0 }
+        let round = has_winders.then(|| winders(Frame::new(w[0]), Frame::new(w[1]), width));
+        round.flatten().map_or(0, |w| w.risers())
     });
     pairs.chain([0]).collect()
 }
@@ -517,13 +550,25 @@ impl Stair {
                     true => winders(*frame, *next, self.width),
                     false => None,
                 };
-                if let Some(Winding { steps, edges, way }) = steps {
+                let mut walk = vec![frame.line.end, next.line.start];
+                if let Some(Winding {
+                    steps,
+                    edges,
+                    way,
+                    goes_back,
+                }) = steps
+                {
+                    if goes_back {
+                        let middle = self.width / 2.0;
+                        walk.insert(1, frame.at(length + middle, 0.0));
+                        walk.insert(2, next.at(-middle, 0.0));
+                    }
                     let (next_from, next_to) = climbs[i + 1];
                     let first_riser =
                         (next_to - next_from) / f64::from(run_risers(next.line.length(), rules));
                     let heights = [*to, next_from, next_from + first_riser].map(|z| base + z);
                     let outer = self.outside(*frame, *next, way, rules.parts.width / 2.0);
-                    built.winders(steps, &edges, outer, heights);
+                    built.winders(steps, &edges, &outer, heights);
                 } else if rules.is_ramp() {
                     let outline = self.landing_after(i);
                     let high = base + to;
@@ -532,7 +577,7 @@ impl Stair {
                 } else {
                     built.landing(self.landing_after(i), base + to);
                 }
-                symbol.push(Line2::new(frame.line.end, next.line.start));
+                symbol.extend(walk.windows(2).map(|w| Line2::new(w[0], w[1])));
             }
         }
         // An arrow at the top, as plans always show the way up.

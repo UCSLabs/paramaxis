@@ -229,7 +229,8 @@ const OPERATIONS: &[Operation] = &[
         name: "create_stair",
         about: "Adds a straight stair or ramp, with a landing between each run and the next. \
                 Each run goes up from its first point to its second. \
-                Set its parameter \"Winders at Turns\" for steps in place of square landings.",
+                Set its parameter \"Winders at Turns\" for steps in place of landings, where a run \
+                starts just round the corner from the last or goes back beside it.",
         required: &[
             LEVEL,
             ("runs", Lines, "Pairs of points."),

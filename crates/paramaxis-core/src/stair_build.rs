@@ -351,7 +351,7 @@ impl<'a> Builder<'a> {
         &mut self,
         steps: Vec<Loop>,
         edges: &[Line2],
-        outer: [Point2; 3],
+        outer: &[Point2],
         [first, next, after]: [f64; 3],
     ) {
         let rise = (next - first) / f64::from(steps.len() as u32 - 1);
@@ -383,23 +383,26 @@ impl<'a> Builder<'a> {
             );
         }
         // A string round the outside, whatever holds the runs up.
-        let lengths = [0, 1].map(|i| Line2::new(outer[i], outer[i + 1]).length());
-        let middle = first + (after - first) * lengths[0] / (lengths[0] + lengths[1]).max(1.0);
-        let heights = [first, middle, after].map(|z| z + OVER);
-        for i in 0..2 {
-            let climb = (heights[i + 1] - heights[i]) / lengths[i].max(1.0);
+        let sides = outer.windows(2).map(|w| Line2::new(w[0], w[1]).length());
+        let sides: Vec<_> = sides.collect();
+        let climb = (after - first) / sides.iter().sum::<f64>().max(1.0);
+        let past = parts.width / 2.0;
+        let mut from = first + OVER;
+        for (i, length) in sides.iter().enumerate() {
+            let to = from + climb * length;
             self.sloping(
                 Slope {
-                    ends: [(outer[i], heights[i]), (outer[i + 1], heights[i + 1])],
-                    past: match i {
-                        0 => [0.0, parts.width / 2.0],
-                        _ => [-parts.width / 2.0, 0.0],
-                    },
+                    ends: [(outer[i], from), (outer[i + 1], to)],
+                    past: [
+                        if i == 0 { 0.0 } else { -past },
+                        if i + 1 == sides.len() { 0.0 } else { past },
+                    ],
                     half: parts.width / 2.0,
                     drop: parts.depth * climb.hypot(1.0),
                 },
                 true,
             );
+            from = to;
         }
     }
 
@@ -456,13 +459,19 @@ impl<'a> Builder<'a> {
 
 impl Stair {
     /// Round the outside of a corner, half a string in from the edge.
-    pub(crate) fn outside(&self, from: Frame, to: Frame, way: f64, inset: f64) -> [Point2; 3] {
+    pub(crate) fn outside(&self, from: Frame, to: Frame, way: f64, inset: f64) -> Vec<Point2> {
         let left = -way * (self.width / 2.0 - inset);
         let (start, end) = (from.at(from.line.length(), left), to.at(0.0, left));
         let (a, b) = (from.along, to.along);
         let cross = a.0 * b.1 - a.1 * b.0;
+        // Right back: along the far edge, as deep as the stair is wide.
+        if a.0 * b.0 + a.1 * b.1 < -0.99 {
+            let far = self.width - inset;
+            let corner = from.at(from.line.length() + far, left);
+            return vec![start, corner, to.at(-far, left), end];
+        }
         let on = ((end.x - start.x) * b.1 - (end.y - start.y) * b.0) / cross;
-        [
+        vec![
             start,
             Point2::new(start.x + a.0 * on, start.y + a.1 * on),
             end,

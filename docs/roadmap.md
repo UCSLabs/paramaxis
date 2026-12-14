@@ -216,7 +216,8 @@ tested and committed before the next begins. Section numbers refer to the spec.
 205. Schedules that list only what the views on their sheet show, and keynotes only from inside crops (15.5)
 206. Callouts, sections and elevations that refer to a view there is already (10.2)
 207. Marks for other views dragged by their ends and corners, and sections of them turned round (10.2)
-208. Pick Lines on elevations, sections and sheets, for detail lines, model lines and the shapes of walls (10.5)
+208. Pick Lines on elevations, sections and sheets, for detail lines, model lines and what is sketched there, such as filled regions (10.5)
+209. Winders where a stair turns right back (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -322,8 +323,8 @@ Cloud features are excluded, as in the spec (21).
   are at the same sides and as far up or down in every elevation and section.
   Levels go right across every view, so they have no ends to drag. Ends that are level always move together, unless one is pinned.
 - Stairs have straight runs or a single spiral, and ramps straight runs only. The sides of a run can be
-  sketched, but its risers are always straight, square to it and evenly spaced, and it is as wide as the stair where steps go round. Posts of rails start at the line of the nosings, so some stand a little over the tread. Winders are always three steps, at turns of about a right angle, and narrow to a point at
-  the inner corner. Building rules usually want some width there, and nothing checks for it.
+  sketched, but its risers are always straight, square to it and evenly spaced, and it is as wide as the stair where steps go round. Posts of rails start at the line of the nosings, so some stand a little over the tread. Winders are always three steps at turns of about a right angle and six where a stair turns right back, and narrow to a point at
+  the inner side. Building rules usually want some width there, and nothing checks for it.
   A landing that was sketched stays as it is when the width of the stair changes, and goes when the stair is drawn again. There are none at the very top, and none of them can be where steps go round.
   Strings and beams are the same all the way up a stair, and none is changed or left out by itself. Round winders there is always a string on the outside, even on a stair on beams. Ramps are always solid. Stairs do not cut the
   floor above; use a shaft. Drawing one again starts from its first run. A stair that goes on up has the same steps in every storey, taller where the storey is, stops at every level on the way, and gives its risers for the first storey only.

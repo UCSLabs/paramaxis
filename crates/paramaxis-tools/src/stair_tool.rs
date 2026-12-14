@@ -179,6 +179,10 @@ impl StairTool {
         match (self.from, self.runs.len()) {
             (Some(_), _) => "Click the top of the run.",
             (None, 0) => "Click the foot of the first run.",
+            (None, _) if self.settings.winders => {
+                "Click the foot of the next run, round the corner or back beside the last; steps \
+                 join them. Enter finishes early."
+            }
             (None, _) => {
                 "Click the foot of the next run; a landing joins them. Enter finishes early."
             }
@@ -214,6 +218,26 @@ impl StairTool {
             let used = risers_in(&rules, runs, self.settings.width, self.settings.winders);
             f64::from(rules.risers(height)) - f64::from(used)
         })
+    }
+
+    /// Puts the foot of a run that goes back beside the last one level with the
+    /// end of it, so that steps can go round from one to the other.
+    fn line_up(&mut self, reach: f64) {
+        let is_next = self.settings.winders && !self.settings.spiral && self.from.is_none();
+        let (Some(last), Some(snap)) = (self.runs.last(), &mut self.snap) else {
+            return;
+        };
+        let along = (vec(last.end) - vec(last.start)).normalize_or_zero();
+        let by = vec(snap.point) - vec(last.end);
+        let on = by.dot(along);
+        let aside = (by - along * on).length();
+        let width = self.settings.width;
+        let is_beside = aside > width * 0.9 && aside <= width * 2.0;
+        if is_next && is_beside && on.abs() <= reach.max(width / 4.0) {
+            // No nearer than side by side.
+            let out = (by - along * on) / aside * aside.max(width);
+            snap.point = point(vec(last.end) + out);
+        }
     }
 
     /// The run that a click would add, a whole number of treads long.
@@ -260,6 +284,7 @@ impl StairTool {
             self.from,
             self.override_next,
         ));
+        self.line_up(pointer.reach);
         self.preview = None;
         self.readout = None;
         if self.settings.spiral {

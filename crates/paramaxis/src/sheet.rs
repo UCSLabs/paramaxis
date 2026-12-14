@@ -285,16 +285,21 @@ impl SheetView {
 
     /// What can be drawn along near a place. Lines that are drawn on the sheet
     /// can follow each other.
-    pub fn pickable(&self, at: Point2, reach: f64) -> Vec<(usize, Line2)> {
-        let own = self.guides().1;
-        let near = self.lines_near(at, reach).into_iter();
-        let near = near.map(|l| (usize::from(!own.contains(&l)), l));
-        near.collect()
+    pub fn pickable(&self, doc: &Document, at: Point2, reach: f64) -> Vec<(usize, Line2)> {
+        let drawn = doc.detail_lines_at(Side::Sheet(self.id));
+        let drawn = drawn.into_iter().map(|(_, line)| (0, line));
+        let shown = self.lines_in(&[&self.frame], at, reach).into_iter();
+        drawn.chain(shown.map(|line| (1, line))).collect()
     }
 
     /// Straight lines near a place: in what is drawn on the sheet and on its
     /// views, in its title block, and of its guide grid.
     pub fn lines_near(&self, at: Point2, reach: f64) -> Vec<Line2> {
+        self.lines_in(&[&self.written, &self.frame], at, reach)
+    }
+
+    /// Those of its guide grid, its views and some other drawings.
+    fn lines_in(&self, others: &[&Drawing], at: Point2, reach: f64) -> Vec<Line2> {
         let mut found = self.guides().1;
         let mut look = |drawing: &Drawing, by: Point2| {
             let on = p(at.x - by.x, at.y - by.y);
@@ -316,8 +321,9 @@ impl SheetView {
                 }
             }
         };
-        look(&self.written, p(0.0, 0.0));
-        look(&self.frame, p(0.0, 0.0));
+        for drawing in others {
+            look(drawing, p(0.0, 0.0));
+        }
         for (viewport, part) in &self.parts {
             look(part, viewport.at);
         }

@@ -2127,7 +2127,7 @@ impl App {
                     Some(Tool::Draft(tool, _)) => {
                         tool.side_pointer(&self.doc, side, at);
                         if tool.pen.picking {
-                            tool.offer(&view.pickable(at, reach), at, reach);
+                            tool.offer(&view.pickable(&self.doc, at, reach), at, reach);
                         }
                     }
                     Some(Tool::Note(tool)) => tool.pointer(Some(side), at),
@@ -2163,7 +2163,7 @@ impl App {
                 let made = match &mut self.tool {
                     Some(Tool::Draft(tool, _)) => {
                         if tool.pen.picking {
-                            tool.offer(&view.pickable(at, reach), at, reach);
+                            tool.offer(&view.pickable(&self.doc, at, reach), at, reach);
                         }
                         tool.side_click(&mut self.doc, side, at, reach)
                     }
@@ -2174,14 +2174,22 @@ impl App {
             }
             sheet::Message::Sketching(pointer) => {
                 if let Some(Tool::Sketch(sketch)) = &mut self.tool {
-                    let (ends, lines) = view.guides();
+                    let (ends, mut lines) = view.guides();
+                    if sketch.mode() == paramaxis_tools::SketchMode::PickLines {
+                        let found = view.pickable(&self.doc, pointer.at, pointer.reach);
+                        lines = found.into_iter().map(|(_, line)| line).collect();
+                    }
                     sketch.side_pointer((ends, &lines), pointer);
                 }
             }
             sheet::Message::Sketched(pointer, choice) => {
                 self.notice = None;
                 if let Some(Tool::Sketch(sketch)) = &mut self.tool {
-                    let (ends, lines) = view.guides();
+                    let (ends, mut lines) = view.guides();
+                    if sketch.mode() == paramaxis_tools::SketchMode::PickLines {
+                        let found = view.pickable(&self.doc, pointer.at, pointer.reach);
+                        lines = found.into_iter().map(|(_, line)| line).collect();
+                    }
                     sketch.adding = choice == Choice::Add;
                     if let Err(error) = sketch.side_click((ends, &lines), pointer) {
                         self.notice = Some(format!("Not drawn: {error}"));
@@ -17969,6 +17977,102 @@ mod tests {
             .iter()
             .all(|(q, _)| (view.across(*q) - high.x).abs() < 1.0);
         assert!(there, "{points:?}");
+    }
+
+    #[test]
+    fn lines_are_picked_on_sheets_and_for_regions() {
+        use paramaxis_core::{Draft, Point2, Side};
+        use paramaxis_tools::SketchMode;
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.add_sheet();
+        let id = ui.0.sheet_in_hand().unwrap();
+        let at = Point2::new;
+        ui.0.change("Draw", |t| {
+            let line = Draft::Line {
+                points: vec![at(50.0, 20.0), at(90.0, 20.0), at(90.0, 60.0)],
+                bulges: vec![],
+                dashed: false,
+            };
+            t.create_draft_on(Side::Sheet(id), line).map(|_| ())
+        });
+        ui.0.run(Command::Draft(DraftKind::Line));
+        ui.choose("Pick lines");
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Sheet(id, m)));
+        send(&mut ui, sheet::Message::Drawing(at(70.0, 20.5), 2.0));
+        ui.named(key::Named::Tab);
+        send(&mut ui, sheet::Message::Drew(at(70.0, 20.5), 2.0));
+        let drawn = ui.0.doc.drawn_on(Side::Sheet(id), 1.0);
+        assert_eq!(drawn.len(), 2, "{}", ui.0.status());
+        let Some(Draft::Line { points, .. }) = ui.0.doc.draft(drawn[1].0) else {
+            panic!()
+        };
+        assert_eq!(points.len(), 3, "{points:?}");
+
+        // For a region there too.
+        let mut region = None;
+        ui.0.change("Draw", |t| {
+            let outline = vec![at(150.0, 100.0), at(190.0, 100.0), at(190.0, 140.0)];
+            region = Some(t.create_draft_on(Side::Sheet(id), Draft::Region(outline.into()))?);
+            Ok(())
+        });
+        let edit = properties::Message::EditBoundary(region.unwrap());
+        let _ = ui.0.update(Message::Properties(edit));
+        let Some(Tool::Sketch(sketch)) = &mut ui.0.tool else {
+            panic!("{}", ui.0.status())
+        };
+        sketch.set_mode(SketchMode::PickLines);
+        let pointer = Pointer {
+            at: at(90.5, 40.0),
+            reach: 2.0,
+            orthogonal: false,
+        };
+        send(&mut ui, sheet::Message::Sketching(pointer));
+        send(&mut ui, sheet::Message::Sketched(pointer, Choice::Replace));
+        let Some(Tool::Sketch(sketch)) = &ui.0.tool else {
+            panic!("{}", ui.0.status())
+        };
+        let made = sketch.lines();
+        assert_eq!(made.len(), 4, "{}", ui.0.status());
+        assert_eq!((made[3].start.x, made[3].end.x), (90.0, 90.0));
+
+        // For a region on an elevation, along the top of the wall.
+        ui.0.run(Command::Select);
+        let south = Source::Facing(Facing::South);
+        ui.0.open_view(Panel::Elevation(south));
+        ui.move_to(PLAN);
+        let mut region = None;
+        ui.0.change("Draw", |t| {
+            let outline = vec![at(0.0, 0.0), at(900.0, 0.0), at(900.0, 900.0)];
+            let side = Side::Facing(Facing::South);
+            region = Some(t.create_draft_on(side, Draft::Region(outline.into()))?);
+            Ok(())
+        });
+        let edit = properties::Message::EditBoundary(region.unwrap());
+        let _ = ui.0.update(Message::Properties(edit));
+        let Some(Tool::Sketch(sketch)) = &mut ui.0.tool else {
+            panic!("{}", ui.0.status())
+        };
+        sketch.set_mode(SketchMode::PickLines);
+        let before = sketch.lines().len();
+        let [low, high] = ui.0.elevations[&south].built();
+        let pointer = Pointer {
+            at: at((low.x + high.x) / 2.0, high.y - 500.0),
+            reach: 50.0,
+            orthogonal: false,
+        };
+        let message = elevation::Message::Sketching(pointer);
+        let _ = ui.0.update(Message::Elevation(south, message));
+        let message = elevation::Message::Sketched(pointer, Choice::Replace);
+        let _ = ui.0.update(Message::Elevation(south, message));
+        let Some(Tool::Sketch(sketch)) = &ui.0.tool else {
+            panic!("{}", ui.0.status())
+        };
+        let lines = sketch.lines();
+        assert_eq!(lines.len(), before + 1, "{}", ui.0.status());
+        let made = lines.last().unwrap();
+        assert!((made.start.y - made.end.y).abs() < 1e-3, "{made:?}");
+        assert!((made.start.y - high.y + 500.0).abs() < 1.0, "{made:?}");
     }
 
     #[test]

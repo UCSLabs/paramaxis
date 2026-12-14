@@ -47,6 +47,34 @@ fn a_stair_is_finished_once_it_reaches_the_top() {
 }
 
 #[test]
+fn winders_go_back_beside_the_first_run() {
+    let (mut doc, level) = document();
+    let kind = doc.types_in(Category::Stairs)[0];
+    let mut settings = StairSettings::new(kind);
+    (settings.winders, settings.width) = (true, 1000.0);
+    let mut tool = StairTool::new(settings);
+    tool.click(&mut doc, level, &[], at(0.0, 0.0)).unwrap();
+    tool.click(&mut doc, level, &[], at(0.0, 5.0 * 270.0))
+        .unwrap();
+    // Neither quite level with the first run nor quite clear of it.
+    tool.click(&mut doc, level, &[], at(960.0, 1200.0)).unwrap();
+    let made = tool.click(&mut doc, level, &[], at(1000.0, -9000.0));
+    let stair = made.unwrap().expect("finished");
+    let count = doc.parameter(stair, BuiltIn::RiserCount).unwrap().value;
+    assert_eq!(count, Some(Value::Integer(17)));
+    let run = doc.stair_run(stair, 1).unwrap().loops.remove(0);
+    for (x, y) in [
+        (500.0, 0.0),
+        (1500.0, 0.0),
+        (500.0, 1350.0),
+        (1500.0, 1350.0),
+    ] {
+        let mut off = run.iter().map(|p| (p.x - x).hypot(p.y - y));
+        assert!(off.any(|o| o < 1e-6), "{run:?}");
+    }
+}
+
+#[test]
 fn ramps_go_on_until_they_have_climbed_enough() {
     let (mut doc, level) = document();
     let kind = doc.types_in(Category::Ramps)[0];

@@ -590,10 +590,81 @@ fn winders_climb_round_the_corner() {
     for (a, b) in h.parts(stair)[6..9].iter().zip(&h.parts(right)[6..9]) {
         assert!((area(&a.outline) - area(&b.outline)).abs() < 1.0);
     }
-    // Turning back on itself still needs a landing.
-    let back = h.stair(Category::Stairs, &dogleg());
-    h.edit(|t| t.set_parameter(back, BuiltIn::HasWinders, Value::YesNo(true)));
-    assert_eq!(h.p.value(back, BuiltIn::RiserCount), Value::Integer(18));
+    // Too far apart to turn back, and neither beside the other nor round a corner.
+    let apart = [runs[0], line(2100.0, 1620.0, 2100.0, 0.0)];
+    let slanted = [runs[0], line(1200.0, 1620.0, 1900.0, 0.0)];
+    for runs in [apart, slanted] {
+        let back = h.stair(Category::Stairs, &runs);
+        let before = h.p.value(back, BuiltIn::RiserCount);
+        h.edit(|t| t.set_parameter(back, BuiltIn::HasWinders, Value::YesNo(true)));
+        assert_eq!(h.p.value(back, BuiltIn::RiserCount), before);
+    }
+}
+
+#[test]
+fn winders_turn_right_back() {
+    let area = |l: &[Point2]| {
+        let pairs = l.iter().zip(l.iter().cycle().skip(1));
+        pairs.map(|(a, b)| a.x * b.y - b.x * a.y).sum::<f64>() / 2.0
+    };
+    let mut h = Tower::new();
+    h.edit(|t| t.add_stair_types());
+    let run = dogleg();
+    let mirrored = run.map(|r| line(-r.start.x, r.start.y, -r.end.x, r.end.y));
+    for (runs, side) in [(run, 1.0), (mirrored, -1.0)] {
+        let stair = h.stair(Category::Stairs, &runs);
+        h.edit(|t| t.set_parameter(stair, BuiltIn::HasRailings, Value::YesNo(false)));
+        let landing = area(&h.parts(stair)[8].outline);
+        h.edit(|t| t.set_parameter(stair, BuiltIn::HasWinders, Value::YesNo(true)));
+        // Six steps in place of the landing.
+        assert_eq!(h.p.value(stair, BuiltIn::RiserCount), Value::Integer(23));
+        let parts = h.parts(stair);
+        assert_eq!(parts.len(), 8 + 6 + 8);
+        let rise = 3000.0 / 23.0;
+        for (i, part) in parts.iter().enumerate() {
+            assert!((part.high - rise * (i + 1) as f64).abs() < 1e-6);
+        }
+        let steps = &parts[8..14];
+        let sum: f64 = steps.iter().map(|p| area(&p.outline)).sum();
+        assert!((sum - landing).abs() < 1.0, "{sum} is not {landing}");
+        // All of them reach the middle of the gap, and are the same both ways.
+        for (a, b) in steps.iter().zip(steps.iter().rev()) {
+            let mut off = a
+                .outline
+                .iter()
+                .map(|p| (p.x - 600.0 * side).hypot(p.y - 2160.0));
+            assert!(area(&a.outline) > 0.0 && off.any(|o| o < 1e-6));
+            assert!((area(&a.outline) - area(&b.outline)).abs() < 1.0);
+        }
+        // The line up the stair goes round with them.
+        let symbol = &h.model.components()[&stair].symbol;
+        assert!(
+            symbol
+                .iter()
+                .any(|l| (l.start.y - 2660.0).abs() < 1e-6 && (l.end.y - 2660.0).abs() < 1e-6)
+        );
+    }
+    // On strings, three more go round the outside, from one run to the next.
+    let strings = h.p.doc.types_in(Category::Stairs)[1];
+    let (l1, l2) = (h.p.l1, h.p.l2);
+    let top = TopConstraint::Level {
+        level: l2,
+        offset: 0.0,
+    };
+    let stair = h.edit(|t| t.create_stair(strings, l1, top, 1000.0, run.to_vec()));
+    h.edit(|t| t.set_parameter(stair, BuiltIn::HasRailings, Value::YesNo(false)));
+    h.edit(|t| t.set_parameter(stair, BuiltIn::HasWinders, Value::YesNo(true)));
+    let parts = h.parts(stair);
+    assert!(lowest(parts).abs() < 1e-6);
+    assert!(parts.iter().all(|p| p.high > p.low && p.outline.len() > 2));
+    let around = parts.iter().filter(|p| {
+        let (low, high) = p
+            .outline
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(a, b), q| (a.min(q.y), b.max(q.y)));
+        p.tilt != (0.0, 0.0) && (low + high) / 2.0 > 2160.0
+    });
+    assert_eq!(around.count(), 3);
 }
 
 #[test]
