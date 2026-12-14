@@ -198,7 +198,7 @@ impl Transaction<'_> {
             .array
             .ok_or(Error::InvalidValue("that is not in an array".into()))?;
         for extra in all.iter().skip(count as usize) {
-            for member in self.group(*extra)?.members().clone() {
+            for member in self.group(*extra)?.whole() {
                 if self.instance(member).is_ok() {
                     self.delete(member)?;
                 }
@@ -222,14 +222,15 @@ impl Transaction<'_> {
                         - 1.0;
                     let same = off < 1e-6 && turned.abs() < 1e-9 && now.mirrored == goes.mirrored;
                     if !same {
-                        self.transform(now.members(), &now.transform_to(&goes))?;
+                        self.transform(&now.whole(), &now.transform_to(&goes))?;
                     }
-                    goes.members = now.members;
+                    (goes.members, goes.written) = (now.members, now.written);
+                    goes.numbers = now.numbers;
                     goes.level = now.level;
                     self.write(*id, Some(Record::Group(goes)));
                 }
                 None => {
-                    goes.members = self.copy_members(first, &goes)?;
+                    self.copy_members(first, &mut goes)?;
                     made.extend(goes.members.iter().copied());
                     self.add(Record::Group(goes));
                 }

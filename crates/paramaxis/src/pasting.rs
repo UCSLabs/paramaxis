@@ -29,12 +29,16 @@ pub struct Copied {
 }
 
 impl Copied {
-    /// What another window has copied, as it looks by itself.
+    /// What another window has copied.
     fn read(text: &str) -> Result<Self> {
-        let clip = Clip::from_text(text)?;
+        Ok(Self::of(Clip::from_text(text)?))
+    }
+
+    /// Something copied as it looks by itself.
+    fn of(clip: Clip) -> Self {
         let ids = clip.built() | clip.drawn();
         let marks = marks_on(clip.source(), clip.was_on(), &ids);
-        Ok(Self { clip, marks })
+        Self { clip, marks }
     }
 
     #[cfg(test)]
@@ -358,6 +362,13 @@ impl App {
         let is_drawn = pasting.is_drawn();
         self.tool = Some(Tool::Paste(Box::new(pasting)));
         self.expect_view(is_drawn);
+    }
+
+    /// Starts putting something down that was not copied from here.
+    pub fn paste_this(&mut self, clip: Clip) {
+        let pasting = Pasting::new(Arc::new(Copied::of(clip)));
+        self.tool = Some(Tool::Paste(Box::new(pasting)));
+        self.expect_view(false);
     }
 
     /// Whether there is anything to paste.

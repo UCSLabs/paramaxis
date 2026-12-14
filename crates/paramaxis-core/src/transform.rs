@@ -477,14 +477,6 @@ impl Transaction<'_> {
     }
 
     /// The same without regard to groups.
-    pub(crate) fn copy_elements(
-        &mut self,
-        ids: &BTreeSet<ElementId>,
-        transform: &Transform,
-    ) -> Result<Vec<ElementId>> {
-        Ok(self.copy_pairs(ids, transform)?.into_values().collect())
-    }
-
     pub(crate) fn copy_pairs(
         &mut self,
         ids: &BTreeSet<ElementId>,

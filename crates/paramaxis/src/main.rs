@@ -21,6 +21,7 @@ mod family_plan;
 mod files;
 mod find;
 mod global_parameters;
+mod group_files;
 mod help;
 mod history;
 mod icons;

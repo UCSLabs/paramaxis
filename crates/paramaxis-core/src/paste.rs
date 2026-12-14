@@ -262,7 +262,8 @@ impl Transaction<'_> {
         if stays && same_level && same_view {
             self.check_gone(clip)?;
         }
-        let mut made = self.paste_built(clip, &clip.built, &shift, level)?;
+        let mut pairs = self.paste_built(clip, &clip.built, &shift, level)?;
+        let mut made: BTreeSet<_> = pairs.values().copied().collect();
         if let PasteOn::Plan(view) = on {
             let view = self.whole_view(view);
             for id in &made {
@@ -273,7 +274,10 @@ impl Transaction<'_> {
                 })?;
             }
         }
-        made.extend(self.paste_drawn(clip, &shift, on)?);
+        let drawn = self.paste_drawn(clip, &shift, on)?;
+        made.extend(drawn.values().copied());
+        pairs.extend(drawn);
+        self.write_with_groups(clip, &pairs)?;
         Ok(made)
     }
 
@@ -305,7 +309,10 @@ impl Transaction<'_> {
         let nowhere = Transform::translation(0.0, 0.0);
         let mut made = BTreeSet::new();
         for level in levels {
-            made.extend(self.paste_built(clip, &ids, &nowhere, Some(*level))?);
+            made.extend(
+                self.paste_built(clip, &ids, &nowhere, Some(*level))?
+                    .into_values(),
+            );
         }
         Ok(made)
     }
@@ -323,7 +330,10 @@ impl Transaction<'_> {
     /// Checks that all that a copied record needs is still in the project.
     fn check_needs(&self, clip: &Clip, record: &Record) -> Result<()> {
         let had = clip.source.records.keys();
-        let lost = had.filter(|id| self.record(**id).is_err() && !clip.with.contains(id));
+        let lost = had.filter(|id| {
+            let is_here = clip.with.contains(id) || clip.drawn.contains(id);
+            self.record(**id).is_err() && !is_here
+        });
         match record.depends_on(&lost.copied().collect()) {
             true => invalid("something that it belongs to has been deleted"),
             false => Ok(()),
@@ -336,9 +346,9 @@ impl Transaction<'_> {
         ids: &BTreeSet<ElementId>,
         shift: &Transform,
         level: Option<ElementId>,
-    ) -> Result<BTreeSet<ElementId>> {
+    ) -> Result<BTreeMap<ElementId, ElementId>> {
         if ids.is_empty() {
-            return Ok(BTreeSet::new());
+            return Ok(BTreeMap::new());
         }
         let is_whole = ids.len() == clip.built.len();
         let mut records = vec![];
@@ -382,7 +392,7 @@ impl Transaction<'_> {
             let is_element = matches!(r, Record::Instance(_));
             !is_element || self.record(*id).is_err()
         });
-        let made: BTreeSet<ElementId> = if are_gone && is_whole {
+        let pairs: BTreeMap<ElementId, ElementId> = if are_gone && is_whole {
             let elements = records.iter().filter_map(|(id, r)| match r {
                 Record::Instance(i) => Some((*id, i.shape.clone())),
                 _ => None,
@@ -416,7 +426,7 @@ impl Transaction<'_> {
                 }
             }
             self.transform(ids, shift)?;
-            elements.into_iter().map(|(id, _)| id).collect()
+            elements.into_iter().map(|(id, _)| (id, id)).collect()
         } else {
             // Copied from what they were, and whatever they are now put back.
             let mut now = vec![];
@@ -435,8 +445,9 @@ impl Transaction<'_> {
             for (id, record) in now {
                 self.write(id, record);
             }
-            pairs.into_values().collect()
+            pairs
         };
+        let made: BTreeSet<_> = pairs.values().copied().collect();
         let levels = self.levels();
         let place = |id: Option<ElementId>| levels.iter().position(|l| Some(*l) == id);
         if let (Some(from), Some(to)) = (place(clip.level), place(level))
@@ -455,7 +466,7 @@ impl Transaction<'_> {
                 self.write(id, Some(Record::Group(group)));
             }
         }
-        Ok(made)
+        Ok(pairs)
     }
 
     fn paste_drawn(
@@ -463,9 +474,9 @@ impl Transaction<'_> {
         clip: &Clip,
         shift: &Transform,
         on: PasteOn,
-    ) -> Result<BTreeSet<ElementId>> {
+    ) -> Result<BTreeMap<ElementId, ElementId>> {
         let revisions = self.revisions();
-        let mut made = BTreeSet::new();
+        let mut made = BTreeMap::new();
         for id in &clip.drawn {
             let mut instance = clip.source.instance(*id)?.clone();
             let Some((mut kind, was)) = drawing(&instance) else {
@@ -496,15 +507,50 @@ impl Transaction<'_> {
             };
             let record = Record::Instance(instance);
             self.check_needs(clip, &record)?;
-            made.insert(match self.record(*id) {
+            let new = match self.record(*id) {
                 Ok(_) => self.add(record),
                 Err(_) => {
                     self.write(*id, Some(record));
                     *id
                 }
-            });
+            };
+            made.insert(*id, new);
         }
         Ok(made)
+    }
+
+    /// Puts what came along with groups that was written about them in the
+    /// copies of those.
+    fn write_with_groups(
+        &mut self,
+        clip: &Clip,
+        pairs: &BTreeMap<ElementId, ElementId>,
+    ) -> Result<()> {
+        for (_, group) in clip
+            .source
+            .groups()
+            .filter(|(id, _)| clip.with.contains(id))
+        {
+            let first = group.members.first().and_then(|m| pairs.get(m));
+            let Some(copy) = first.and_then(|id| self.group_of(*id)) else {
+                continue;
+            };
+            let written = group.written.iter().filter_map(|id| pairs.get(id));
+            let written: BTreeSet<_> = written.copied().collect();
+            let copied = self.group(copy)?.clone();
+            let views: BTreeSet<_> = written.iter().map(|w| self.plan_written_on(*w)).collect();
+            let is_there = views.iter().flatten().all(|view| {
+                let kind = self.view_kind(*view);
+                kind.is_ok_and(|kind| kind.level() == copied.level)
+            });
+            // It may have been put on a plan of another level.
+            let written = if is_there { written } else { BTreeSet::new() };
+            self.write(
+                copy,
+                Some(Record::Group(crate::Group { written, ..copied })),
+            );
+        }
+        Ok(())
     }
 }
 
@@ -514,38 +560,49 @@ pub(crate) fn repoint(
     copies: &BTreeMap<ElementId, ElementId>,
 ) -> Result<()> {
     for copy in copies.values() {
-        t.update_instance(*copy, |i| match &mut i.shape {
-            shape if !shape.tag_hosts().is_empty() => {
-                let mut hosts = shape.tag_hosts();
-                for host in &mut hosts {
-                    host.of = *copies.get(&host.of).unwrap_or(&host.of);
-                }
-                shape.set_tag_hosts(&hosts);
-            }
-            Shape::Drafting(Drafting {
-                kind: Draft::Keynote {
-                    about: Some(about), ..
-                },
-                ..
-            }) => {
-                let of = about.element_mut();
-                *of = *copies.get(of).unwrap_or(of);
-            }
-            Shape::Drafting(Drafting {
-                kind:
-                    Draft::Radius { wall: of, .. }
-                    | Draft::Steps { stair: of, .. }
-                    | Draft::Way { of, .. },
-                ..
-            }) => *of = *copies.get(of).unwrap_or(of),
-            // All of them or none, or it would measure from one to the other.
-            Shape::Dimension(d) if d.references.iter().all(|r| copies.contains_key(&r.element)) => {
-                for reference in &mut d.references {
-                    reference.element = copies[&reference.element];
-                }
-            }
-            _ => {}
-        })?;
+        t.update_instance(*copy, |i| repoint_shape(&mut i.shape, copies, false))?;
     }
     Ok(())
+}
+
+/// The same for one of them. A dimension that measures between some that were
+/// copied and some that were not stays as it is unless `some_will_do`.
+pub(crate) fn repoint_shape(
+    shape: &mut Shape,
+    copies: &BTreeMap<ElementId, ElementId>,
+    some_will_do: bool,
+) {
+    match shape {
+        shape if !shape.tag_hosts().is_empty() => {
+            let mut hosts = shape.tag_hosts();
+            for host in &mut hosts {
+                host.of = *copies.get(&host.of).unwrap_or(&host.of);
+            }
+            shape.set_tag_hosts(&hosts);
+        }
+        Shape::Drafting(Drafting {
+            kind: Draft::Keynote {
+                about: Some(about), ..
+            },
+            ..
+        }) => {
+            let of = about.element_mut();
+            *of = *copies.get(of).unwrap_or(of);
+        }
+        Shape::Drafting(Drafting {
+            kind:
+                Draft::Radius { wall: of, .. } | Draft::Steps { stair: of, .. } | Draft::Way { of, .. },
+            ..
+        }) => *of = *copies.get(of).unwrap_or(of),
+        // All of them or none, or it would measure from one to the other.
+        Shape::Dimension(d)
+            if some_will_do || d.references.iter().all(|r| copies.contains_key(&r.element)) =>
+        {
+            for reference in &mut d.references {
+                let of = &mut reference.element;
+                *of = *copies.get(of).unwrap_or(of);
+            }
+        }
+        _ => {}
+    }
 }

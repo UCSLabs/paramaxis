@@ -15,7 +15,7 @@ use crate::dialog;
 use crate::exchange;
 use crate::sample;
 
-const EXTENSION: &str = "paramaxis";
+pub const EXTENSION: &str = "paramaxis";
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -395,7 +395,7 @@ mod system {
     }
 }
 
-fn with_extension(path: &Path) -> PathBuf {
+pub fn with_extension(path: &Path) -> PathBuf {
     if path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))

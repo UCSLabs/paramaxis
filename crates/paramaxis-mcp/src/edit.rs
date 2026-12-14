@@ -993,7 +993,7 @@ const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "create_group",
-        about: "Makes elements a group that can be placed again. What it makes is the group.",
+        about: "Makes elements a group that can be placed again, with any text, tags and dimensions given that are on one plan of its level. What it makes is the group.",
         required: &[("name", Text, ""), ("ids", Ids, "")],
         optional: &[],
     },

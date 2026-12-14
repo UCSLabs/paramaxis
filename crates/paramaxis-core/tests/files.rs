@@ -962,7 +962,9 @@ fn everything() -> (Project, ElementId) {
             t.set_phase_description(before, "Before anything")?;
             t.set_phases(wall, before, Some(last))?;
             t.set_view_phase(plan, Some(last))?;
-            t.create_group("Pair", &[wall].into())?;
+            let pair = t.create_group("Pair", &[wall].into())?;
+            let words = t.create_note(plan, Note::new(corner(0.1 + 0.2, 1.0 / 3.0), "Pair"))?;
+            t.set_group_writing(pair, &[words].into())?;
             let kind = t.default_wall_type();
             let post = line(0.0, -190_000.0, 1000.0, -190_000.0);
             let post = WallPlacement::new(kind, l1, post, WallExtent::Up(900.0));
@@ -2586,12 +2588,19 @@ fn files_saved_by_format_162_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_163_still_open() {
+    let doc = Document::from_file(include_str!("data/format-163.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_163_still_open() {
-    assert_eq!(FORMAT_VERSION, 163);
-    let text = include_str!("data/format-163.paramaxis");
+fn files_saved_by_format_164_still_open() {
+    assert_eq!(FORMAT_VERSION, 164);
+    let text = include_str!("data/format-164.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

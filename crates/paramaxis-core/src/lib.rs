@@ -43,6 +43,7 @@ mod geometry;
 mod global;
 mod grid;
 mod group;
+mod group_file;
 mod guide;
 mod hatch;
 mod import;

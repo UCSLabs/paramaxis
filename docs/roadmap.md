@@ -260,6 +260,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 249. Lines and arcs for plans in families, and what doors and windows look like there (16.8)
 250. Eaves cut square to the slope, and fascias and gutters that return round corners (9.1)
 251. Beams and beam systems cut back where they meet columns and beams, with the gap to leave (9.2)
+252. Groups with what is written about them, saved to files and put down from any project (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -279,7 +280,7 @@ Drawing and editing:
 7. Symbols in plans for doors and windows with parts of their own (done)
 8. Eaves cut square or upright, and returns on fascias and gutters (done)
 9. Beams cut back where they meet columns and each other (done)
-10. Groups with their writing, saved to files
+10. Groups with their writing, saved to files (done)
 
 Views, sheets and documents:
 
@@ -593,9 +594,12 @@ engineer to look at the results of the structural and energy checks.
   IFC, such as furniture and services, are written without one, and a file read back has two phases whatever it came from. Separation lines, grids and annotation have no phase.
 - Every view shows the same design option: the one being edited, or the primary. A view
   cannot be set to show another, and an element can be in only one option.
-- Groups hold model elements, not annotation. Finishing an edit rebuilds the other copies,
-  so tags and dimensions on those are lost. A group exists only while it has a copy, and
-  cannot be saved to a file.
+- What is written with a group is on one plan of its own level, and comes with every copy:
+  it cannot be left off one of them. Finishing an edit rebuilds the other copies. Tags and
+  dimensions of their own stay, but not locks between them and the rest of the project, and
+  copies made before version 164 of the file lose them the first time. A group exists only while it has a copy.
+  Groups cannot be in groups: a project put down as a group loses those in it. One loaded
+  from a file does not change with the file, nor replace one of the same name.
 - Assemblies get one plan and one sheet, with no 3D, section or parts-list views, and
   alike ones are not recognised as the same type.
 - Parts are the layers of walls, floors, ceilings and roofs, divided by straight lines drawn in

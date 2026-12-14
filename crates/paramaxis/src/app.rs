@@ -224,6 +224,7 @@ pub enum Message {
     Review(review::Message),
     /// Starts placing copies of a group.
     PlaceGroup(ElementId),
+    GroupFile(crate::group_files::Message),
     Key(keyboard::Key, keyboard::Modifiers),
     Frame(Instant),
     Captured(window::Screenshot),
@@ -1564,6 +1565,7 @@ impl App {
                     tool_options::update_site(tool, &mut self.texts, message);
                 }
             }
+            Message::GroupFile(message) => return self.update_group_files(message),
             Message::PlaceGroup(kind) => {
                 if !self.blocked_by_sketch() {
                     self.run(Command::Select);
@@ -5455,7 +5457,7 @@ impl App {
             whole.insert(id);
             let group = self.doc.group_of(id).filter(|g| Some(*g) != editing);
             if let Some(group) = group.and_then(|g| self.doc.group(g).ok()) {
-                whole.extend(group.members());
+                whole.extend(group.whole());
             }
         }
         let ids: Vec<_> = whole.into_iter().collect();
@@ -5926,7 +5928,7 @@ impl App {
         if self.doc.group(group).is_err()
             && let Some(first) = first.and_then(|g| self.doc.group(g).ok())
         {
-            self.view.selected = Arc::new(first.members().clone());
+            self.view.selected = Arc::new(first.whole());
         }
     }
 
@@ -6595,6 +6597,8 @@ impl App {
             let mut members = t.group(group)?.members().clone();
             members.extend(t.loose_since(first));
             t.set_group_members(group, &members)?;
+            let written = t.group(group)?.written() | &t.writing_about(group, first, None);
+            t.set_group_writing(group, &written)?;
             others = t.finish_group(group)?;
             Ok(())
         });
@@ -6978,6 +6982,11 @@ impl App {
                                 crate::bring::Message::File,
                             ))),
                         ),
+                        B::new(
+                            i::GROUP,
+                            "Load group…",
+                            Some(Message::GroupFile(crate::group_files::Message::Load)),
+                        ),
                     ],
                 ),
                 P::new(
@@ -6997,6 +7006,11 @@ impl App {
                             i::PLAN,
                             "Plan to DXF…",
                             exchange::Message::ExportPlan(CadFormat::Dxf),
+                        ),
+                        B::new(
+                            i::GROUP,
+                            "Save group…",
+                            any.then_some(Message::GroupFile(crate::group_files::Message::Save)),
                         ),
                     ],
                 ),
@@ -13633,7 +13647,7 @@ mod tests {
         let last = |tab| match tab {
             Tab::Architecture | Tab::Structure => "Grid",
             Tab::Systems => "Select connected",
-            Tab::Insert => "Plan to DXF…",
+            Tab::Insert => "Save group…",
             Tab::Annotate => "Tag all…",
             Tab::Analyse => "Structure…",
             Tab::Site => "From bearings…",
@@ -16764,6 +16778,37 @@ mod tests {
         let assembly = ui.0.doc.assemblies()[0];
         assert!(ui.0.doc.assembly(assembly).unwrap().members().len() >= 4);
         assert_eq!(ui.0.doc.sheets().len(), 1);
+    }
+
+    #[test]
+    fn groups_are_saved_and_loaded() {
+        use crate::group_files::Message as M;
+        let (mut ui, [a, b]) = room();
+        ui.drag(
+            Point::new(a.x - 20.0, a.y - 20.0),
+            Point::new(b.x + 20.0, b.y + 20.0),
+            keyboard::Modifiers::empty(),
+        );
+        ui.0.tab = Tab::Insert;
+        ui.centre_of("Load group…");
+        let _ = ui.0.update(Message::GroupFile(M::Save));
+        assert_eq!(ui.0.status(), "Select one group to save.");
+        ui.type_keys("gp");
+        let folder = std::env::temp_dir().join(format!("paramaxis-group-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("Cell.paramaxis");
+        let _ =
+            ui.0.update(Message::GroupFile(M::SaveAt(Some(path.clone()))));
+        assert!(ui.0.status().starts_with("Saved"), "{}", ui.0.status());
+
+        let doc = crate::files::read_project(&path).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        let name = "Cell".into();
+        let other = Arc::new(crate::bring::Other { name, doc });
+        let _ = ui.0.update(Message::GroupFile(M::Read(Ok(Some(other)))));
+        ui.click(Point::new((a.x + b.x) / 2.0, b.y + 150.0));
+        assert_eq!(ui.walls().len(), 8, "{}", ui.0.status());
+        assert_eq!(ui.0.doc.group_kinds().len(), 2);
     }
 
     /// An L of two lines and some writing, as a CAD program might have saved it.

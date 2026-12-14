@@ -1,7 +1,7 @@
 //! Collections of elements: groups, whose copies can be kept alike, and
 //! assemblies, which have views of their own.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +24,12 @@ pub struct Group {
     pub rotation: f64,
     pub mirrored: bool,
     pub(crate) members: BTreeSet<ElementId>,
+    /// Text, tags, dimensions and drawing on one plan that go with it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) written: BTreeSet<ElementId>,
+    /// A number for each member, the same in every copy, to know which is which.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) numbers: BTreeMap<ElementId, u32>,
     /// Its place in an array, if it is in one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub array: Option<crate::InArray>,
@@ -32,6 +38,28 @@ pub struct Group {
 impl Group {
     pub fn members(&self) -> &BTreeSet<ElementId> {
         &self.members
+    }
+
+    /// The text, tags, dimensions and drawing that go with it.
+    pub fn written(&self) -> &BTreeSet<ElementId> {
+        &self.written
+    }
+
+    /// All that is in it and on it.
+    pub fn whole(&self) -> BTreeSet<ElementId> {
+        &self.members | &self.written
+    }
+
+    /// Makes this hold the copies of what another does.
+    fn hold_copies(&mut self, of: &Self, pairs: &BTreeMap<ElementId, ElementId>) {
+        let copies = |ids: &BTreeSet<ElementId>| -> BTreeSet<ElementId> {
+            ids.iter().filter_map(|id| pairs.get(id)).copied().collect()
+        };
+        (self.members, self.written) = (copies(&of.members), copies(&of.written));
+        let numbers = of.numbers.iter();
+        self.numbers = numbers
+            .filter_map(|(id, n)| Some((*pairs.get(id)?, *n)))
+            .collect();
     }
 
     pub(crate) fn transform_to(&self, other: &Self) -> Transform {
@@ -88,7 +116,7 @@ impl Document {
     pub fn group_of(&self, element: ElementId) -> Option<ElementId> {
         let mut groups = self.groups();
         groups
-            .find(|(_, g)| g.members.contains(&element))
+            .find(|(_, g)| g.members.contains(&element) || g.written.contains(&element))
             .map(|(id, _)| id)
     }
 
@@ -101,6 +129,66 @@ impl Document {
         new.map(|(id, _)| id)
             .filter(|id| self.group_of(*id).is_none())
             .collect()
+    }
+
+    /// The plan that something is written or drawn on.
+    pub(crate) fn plan_written_on(&self, id: ElementId) -> Option<ElementId> {
+        match &self.instance(id).ok()?.shape {
+            Shape::Dimension(d) => Some(d.view),
+            Shape::Tag(t) => Some(t.view),
+            Shape::Note(n) => Some(n.view),
+            Shape::Drafting(d) => d.view,
+            _ => None,
+        }
+    }
+
+    /// Whether something written is about nothing but some elements.
+    fn is_about(&self, id: ElementId, members: &BTreeSet<ElementId>) -> bool {
+        let Ok(record) = self.record(id) else {
+            return false;
+        };
+        let needs = crate::adopt::carried(record, &BTreeMap::new());
+        needs.is_ok_and(|(_, ids)| {
+            let mut ids = ids.iter().filter(|id| self.instance(**id).is_ok());
+            ids.all(|id| members.contains(id))
+        })
+    }
+
+    /// What has been written about a group since `first`, on its own plan or
+    /// on the one given, and is not in any.
+    pub fn writing_about(
+        &self,
+        group: ElementId,
+        first: u64,
+        plan: Option<ElementId>,
+    ) -> BTreeSet<ElementId> {
+        let Ok(group) = self.group(group) else {
+            return BTreeSet::new();
+        };
+        let own = group
+            .written
+            .iter()
+            .find_map(|id| self.plan_written_on(*id));
+        let mut plan = own.or(plan);
+        let is_on_level = |view| {
+            let kind = self.view_kind(view);
+            kind.is_ok_and(|kind| kind.level() == group.level)
+        };
+        let taken: BTreeSet<_> = self.groups().flat_map(|(_, g)| g.written.clone()).collect();
+        let mut found = BTreeSet::new();
+        for (id, _) in self.instances().filter(|(id, _)| id.number() >= first) {
+            let Some(view) = self.plan_written_on(id).filter(|v| is_on_level(*v)) else {
+                continue;
+            };
+            if plan.is_none_or(|p| p == view)
+                && !taken.contains(&id)
+                && self.is_about(id, &group.members)
+            {
+                plan = Some(view);
+                found.insert(id);
+            }
+        }
+        found
     }
 
     pub fn assemblies(&self) -> Vec<ElementId> {
@@ -185,10 +273,19 @@ impl Document {
 }
 
 impl Transaction<'_> {
-    /// Makes elements a group, with anything set into them.
+    /// Makes elements a group, with anything set into them. What is written
+    /// about them on one plan of its level goes with it.
     pub fn create_group(&mut self, name: &str, ids: &BTreeSet<ElementId>) -> Result<ElementId> {
         self.check_unique(name, None, |r| matches!(r, Record::GroupKind(_)))?;
-        let members = self.collect_members(ids)?;
+        let is_written = |id: &&ElementId| {
+            use Shape::{Dimension, Drafting, Note, Tag};
+            let shape = self.instance(**id).map(|i| &i.shape);
+            matches!(shape, Ok(Dimension(_) | Tag(_) | Note(_) | Drafting(_)))
+        };
+        let written: BTreeSet<_> = ids.iter().filter(is_written).copied().collect();
+        let members = self.collect_members(&(ids - &written))?;
+        let on = written.iter().find_map(|id| self.plan_written_on(*id));
+        let on = on.and_then(|view| Some(self.view_kind(view).ok()?.level()));
         let points: Vec<_> = members
             .iter()
             .flat_map(|id| self.plan_extent(*id))
@@ -199,7 +296,10 @@ impl Transaction<'_> {
         };
         let position = Point2::new(range(|p| p.x), range(|p| p.y));
         let mut levels = members.iter().filter_map(|id| self.base_level(*id));
-        let level = levels.next().ok_or(Error::InvalidValue(
+        // That of the plan which it is written on, if anything in it is there.
+        let first = levels.next();
+        let level = on.filter(|on| first == Some(*on) || levels.any(|l| l == *on));
+        let level = level.or(first).ok_or(Error::InvalidValue(
             "a group needs something that is on a level".into(),
         ))?;
         let kind = self.add(Record::GroupKind(name.into()));
@@ -210,10 +310,61 @@ impl Transaction<'_> {
             rotation: 0.0,
             mirrored: false,
             members: members.clone(),
+            written: BTreeSet::new(),
+            numbers: BTreeMap::new(),
             array: None,
         }));
         self.check_members(group, &members)?;
+        self.number_members(group)?;
+        self.set_group_writing(group, &written)?;
         Ok(group)
+    }
+
+    /// Chooses what is written that goes with a group.
+    pub fn set_group_writing(
+        &mut self,
+        id: ElementId,
+        written: &BTreeSet<ElementId>,
+    ) -> Result<()> {
+        let mut group = self.group(id)?.clone();
+        let bad = |why: &str| Err(Error::InvalidValue(why.into()));
+        let mut on = None;
+        for item in written {
+            let Some(view) = self.plan_written_on(*item) else {
+                return bad("only what is written or drawn on a plan goes with a group");
+            };
+            if self.view_kind(view)?.level() != group.level || *on.get_or_insert(view) != view {
+                return bad("what is written goes with a group from one plan of its own level");
+            }
+            if !self.is_about(*item, &group.members) {
+                return bad("tags and dimensions go in a group only with all that they are of");
+            }
+            let mut others = self.groups().filter(|(other, _)| *other != id);
+            if others.any(|(_, g)| g.written.contains(item)) {
+                return Err(Error::InUse("something written with another group".into()));
+            }
+        }
+        group.written = written.clone();
+        self.write(id, Some(Record::Group(group)));
+        Ok(())
+    }
+
+    /// Gives members that have none a number that no other copy has used.
+    fn number_members(&mut self, id: ElementId) -> Result<()> {
+        let mut group = self.group(id)?.clone();
+        let copies = self.copies_of(group.kind);
+        let used = copies.iter().filter_map(|g| self.group(*g).ok());
+        let last = used.flat_map(|g| g.numbers.values()).max().copied();
+        let mut next = last.map_or(0, |n| n + 1);
+        group.numbers.retain(|id, _| group.members.contains(id));
+        for member in &group.members {
+            group.numbers.entry(*member).or_insert_with(|| {
+                next += 1;
+                next - 1
+            });
+        }
+        self.write(id, Some(Record::Group(group)));
+        Ok(())
     }
 
     /// Places another copy of a group.
@@ -235,16 +386,13 @@ impl Transaction<'_> {
             array: None,
             ..self.group(source)?.clone()
         };
-        copy.members = self.copy_members(source, &copy)?;
+        self.number_members(source)?;
+        self.copy_members(source, &mut copy)?;
         Ok(self.add(Record::Group(copy)))
     }
 
     /// Copies what is in a group to where another copy of it is.
-    pub(crate) fn copy_members(
-        &mut self,
-        from: ElementId,
-        to: &Group,
-    ) -> Result<BTreeSet<ElementId>> {
+    pub(crate) fn copy_members(&mut self, from: ElementId, to: &mut Group) -> Result<()> {
         let source = self.group(from)?.clone();
         let hosted = |id: &ElementId| {
             self.support_of(*id)
@@ -255,20 +403,53 @@ impl Transaction<'_> {
             .iter()
             .copied()
             .filter(|m| !hosted(m))
+            .chain(source.written.iter().copied())
             .collect();
-        let copies = self.copy_elements(&alone, &source.transform_to(to))?;
+        let pairs = self.copy_pairs(&alone, &source.transform_to(to))?;
+        to.hold_copies(&source, &pairs);
         if source.level != to.level {
             let levels = self.levels();
             let place = |id| levels.iter().position(|l| *l == id);
             let (Some(a), Some(b)) = (place(source.level), place(to.level)) else {
                 return Err(wrong_kind(to.level, "level"));
             };
-            for id in &copies {
+            for id in &to.members {
                 self.shift_levels(*id, &levels, b as isize - a as isize)?;
             }
-            self.leave_hosts(&copies.iter().copied().collect())?;
+            self.leave_hosts(&to.members)?;
+            self.write_on_level(to)?;
         }
-        Ok(copies.into_iter().collect())
+        Ok(())
+    }
+
+    /// Puts what is written with a group on a plan of its level that is like the
+    /// one it was on. If there is none, it is left out.
+    fn write_on_level(&mut self, group: &mut Group) -> Result<()> {
+        for id in group.written.clone() {
+            let Some(was) = self.plan_written_on(id) else {
+                continue;
+            };
+            let was = self.view_kind(was)?;
+            let is_like = |kind: ViewKind| {
+                kind.level() == group.level
+                    && kind.scheme() == was.scheme()
+                    && std::mem::discriminant(&kind) == std::mem::discriminant(&was)
+            };
+            let mut views = self.views().into_iter();
+            let Some((to, _)) = views.find(|(_, kind)| is_like(*kind)) else {
+                group.written.remove(&id);
+                self.delete(id)?;
+                continue;
+            };
+            self.update_instance(id, |i| match &mut i.shape {
+                Shape::Dimension(d) => d.view = to,
+                Shape::Tag(t) => t.view = to,
+                Shape::Note(n) => n.view = to,
+                Shape::Drafting(d) => d.view = Some(to),
+                _ => {}
+            })?;
+        }
+        Ok(())
     }
 
     /// Moves an element up or down by a number of levels.
@@ -352,17 +533,23 @@ impl Transaction<'_> {
             ..self.group(id)?.clone()
         };
         self.check_members(id, &group.members)?;
-        self.write(id, Some(Record::Group(group)));
+        // What was about something that is no longer in it is left out too.
+        let written = group.written.iter().copied();
+        let written = written.filter(|w| self.is_about(*w, &group.members));
+        let written = written.collect();
+        self.write(id, Some(Record::Group(Group { written, ..group })));
         Ok(())
     }
 
     /// Makes every other copy of a group like this one. Returns how many
-    /// there were. Tags and dimensions on the others are lost.
+    /// there were. Tags and dimensions of their own stay on whatever is still
+    /// there, as do marks and the numbers of rooms.
     pub fn finish_group(&mut self, id: ElementId) -> Result<usize> {
         let kind = self.group(id)?.kind;
         // Doors added to its walls since are part of it.
         let members = self.collect_members(&self.group(id)?.members.clone())?;
         self.set_group_members(id, &members)?;
+        self.number_members(id)?;
         let others: Vec<_> = self
             .copies_of(kind)
             .into_iter()
@@ -372,15 +559,33 @@ impl Transaction<'_> {
             let mut group = self.group(*other)?.clone();
             let like = group.members.first().and_then(|m| self.instance(*m).ok());
             let like = like.map(|i| (i.created, i.demolished, i.option));
-            // Taken out first, so that the group itself is not deleted.
-            let old = std::mem::take(&mut group.members);
+            let old = group.clone();
+            self.copy_members(id, &mut group)?;
+            // Written before the old ones go, so that it does not go with them.
             self.write(*other, Some(Record::Group(group.clone())));
-            for member in old {
-                if self.instance(member).is_ok() {
-                    self.delete(member)?;
+            let new: BTreeMap<_, _> = group.numbers.iter().map(|(id, n)| (*n, *id)).collect();
+            let pairs = old.numbers.iter();
+            let pairs: BTreeMap<_, _> = pairs
+                .filter_map(|(id, n)| Some((*id, *new.get(n)?)))
+                .collect();
+            self.point_at(&pairs, &old.written)?;
+            let kept: Vec<_> = pairs
+                .iter()
+                .map(|(was, now)| (*now, self.told_apart(*was)))
+                .collect();
+            for gone in old.whole() {
+                if self.instance(gone).is_ok() {
+                    self.delete(gone)?;
                 }
             }
-            group.members = self.copy_members(id, &group)?;
+            for (now, (mark, number)) in kept {
+                if let Some(mark) = mark {
+                    self.set_parameter(now, crate::BuiltIn::Mark, mark)?;
+                }
+                if let Some(number) = number {
+                    self.update_room(now, |r| r.number = number)?;
+                }
+            }
             for member in group.members.clone() {
                 let is_room = matches!(self.instance(member)?.shape, Shape::Room(_));
                 self.update_instance(member, |i| {
@@ -391,9 +596,41 @@ impl Transaction<'_> {
                     }
                 })?;
             }
-            self.write(*other, Some(Record::Group(group)));
         }
         Ok(others.len())
+    }
+
+    /// What says which of several alike an element is: its mark, or the number
+    /// of a room.
+    fn told_apart(&self, id: ElementId) -> (Option<crate::Value>, Option<String>) {
+        let mark = self.parameter(id, crate::BuiltIn::Mark).ok();
+        let mark = mark.and_then(|m| m.value);
+        let mark = mark.filter(|m| !matches!(m, crate::Value::Text(t) if t.is_empty()));
+        let number = match self.instance(id).map(|i| &i.shape) {
+            Ok(Shape::Room(room)) => Some(room.number.clone()),
+            _ => None,
+        };
+        (mark, number)
+    }
+
+    /// Points what is written about some elements at others in their place, all
+    /// but some of it.
+    fn point_at(
+        &mut self,
+        pairs: &BTreeMap<ElementId, ElementId>,
+        but: &BTreeSet<ElementId>,
+    ) -> Result<()> {
+        let written = self.instances().filter(|(id, _)| !but.contains(id));
+        let written = written.filter(|(id, _)| self.plan_written_on(*id).is_some());
+        let written: Vec<_> = written.map(|(id, _)| id).collect();
+        for id in written {
+            let mut shape = self.instance(id)?.shape.clone();
+            crate::paste::repoint_shape(&mut shape, pairs, true);
+            if shape != self.instance(id)?.shape {
+                self.update_instance(id, |i| i.shape = shape)?;
+            }
+        }
+        Ok(())
     }
 
     /// Sets elements free from a group, leaving them where they are.
@@ -421,7 +658,7 @@ impl Transaction<'_> {
         {
             let (position, rotation) = (&mut group.position, &mut group.rotation);
             transform.carry(position, rotation, &mut group.mirrored);
-            group.members = group.members.iter().map(|m| pairs[m]).collect();
+            group.hold_copies(&group.clone(), pairs);
             // A copy of one from an array is not in that as well.
             group.array = None;
             self.add(Record::Group(group));

@@ -364,6 +364,9 @@ impl Transaction<'_> {
                     }
                 }
                 Record::Group(group) => {
+                    let comes = |id: &ElementId| clip.with.contains(id) || clip.drawn.contains(id);
+                    group.written.retain(comes);
+                    group.numbers.retain(|id, _| comes(id));
                     let array = from.array_of(id);
                     if !array.iter().all(|g| groups.contains(g)) {
                         group.array = None;

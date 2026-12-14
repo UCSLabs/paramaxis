@@ -2912,7 +2912,12 @@ impl Document {
             };
             empty && !deleted.contains(id)
         });
-        emptied.map(|(id, _)| id).collect()
+        // What is written with a group goes with it.
+        let with = |(id, r): (ElementId, &Record)| match r {
+            Record::Group(group) => group.written.iter().copied().chain([id]).collect(),
+            _ => vec![id],
+        };
+        emptied.flat_map(with).collect()
     }
 
     /// `record` with every reference to a `deleted` element cleared.
@@ -3129,7 +3134,11 @@ impl Document {
                     u.forget_graphics(|id| deleted.contains(&id));
                 }
             }
-            Record::Group(g) => g.members.retain(|id| !deleted.contains(id)),
+            Record::Group(g) => {
+                g.members.retain(|id| !deleted.contains(id));
+                g.written.retain(|id| !deleted.contains(id));
+                g.numbers.retain(|id, _| !deleted.contains(id));
+            }
             Record::Assembly(a) => a.members.retain(|id| !deleted.contains(id)),
             Record::Circuit(c) => c.members.retain(|id| !deleted.contains(id)),
             Record::Combination(c) => c.factors.retain(|(id, _)| !deleted.contains(id)),
