@@ -187,6 +187,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 176. Numbers of revisions dragged to anywhere round their clouds, with a line to them (9.7)
 177. Title blocks with parts of pictures, and those pasted into a drawing
 178. Mirroring about any straight line: grids, reference planes, drawn lines and edges, on sheets, elevations and sections too
+179. PDFs with letters of any alphabet that the computer has a font for
 
 Cloud features are excluded, as in the spec (21).
 
@@ -319,7 +320,7 @@ Cloud features are excluded, as in the spec (21).
   printer. On Windows a PDF is saved or opened to print from. The printer's own settings, such as
   trays and both sides, are not in the print window, and neither is hiding marks of views or crop edges. The 3D view in
   front is printed as a picture of 1920 by 1080 dots, with the background that it has on screen. Text in
-  PDFs is Helvetica, with no letters beyond western European ones.
+  PDFs is Helvetica, or if it has other letters the font that the window shows it in. Arabic and the like may come out backwards when it is copied from a PDF, and lines that mix looks in other alphabets may have uneven gaps.
 - Detail level cannot be changed for one category,
   nor the patterns and transparency of faces. Underlays show one whole level as it is usually cut, without its rooms, writing or grids,
   and only their walls are snapped to.

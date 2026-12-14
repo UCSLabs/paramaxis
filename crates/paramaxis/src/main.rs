@@ -24,6 +24,7 @@ mod icons;
 mod ifc_export;
 mod keynotes;
 mod layers;
+mod letters;
 mod library;
 mod line_patterns;
 mod line_weights;

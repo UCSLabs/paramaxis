@@ -9,6 +9,7 @@ use pdf_writer::types::{LineCapStyle, LineJoinStyle};
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str};
 
 use crate::drawing::{Align, Drawing, HAIR, Item, Picture, width_in};
+use crate::letters::Letters;
 
 /// Points in a millimetre.
 const POINTS: f64 = 72.0 / 25.4;
@@ -41,8 +42,16 @@ pub fn bold_width(c: char) -> u16 {
         '“' | '”' => 500,
         '•' => 350,
         '²' | '³' | '¹' | '°' | '×' | '–' | '—' | '…' => width(c),
+        _ if is_square(c) => 1000,
         _ => 611,
     }
+}
+
+/// Whether it is one of the Chinese, Japanese and Korean characters, which are
+/// as wide as they are tall.
+fn is_square(c: char) -> bool {
+    matches!(c, '\u{1100}'..='\u{115f}' | '\u{2e80}'..='\u{a4cf}' | '\u{ac00}'..='\u{d7a3}'
+        | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ff60}' | '\u{20000}'..='\u{3ffff}')
 }
 
 pub fn width(c: char) -> u16 {
@@ -56,13 +65,19 @@ pub fn width(c: char) -> u16 {
         '‘' | '’' => 222,
         '“' | '”' => 333,
         '•' => 350,
+        _ if is_square(c) => 1000,
         _ => 556,
     }
 }
 
-/// Text in the encoding that the font uses. What it lacks becomes a question mark.
+/// Text in the encoding that the fonts use. What that lacks becomes a question
+/// mark, unless [`Letters`] has the text.
 fn encode(text: &str) -> Vec<u8> {
-    let byte = |c: char| match c {
+    text.chars().map(|c| byte(c).unwrap_or(b'?')).collect()
+}
+
+fn byte(c: char) -> Option<u8> {
+    Some(match c {
         '–' => 150,
         '—' => 151,
         '‘' => 145,
@@ -74,9 +89,19 @@ fn encode(text: &str) -> Vec<u8> {
         '€' => 128,
         // Elsewhere it is the same as the start of Unicode.
         ' '..='~' | '\u{a0}'..='\u{ff}' => c as u32 as u8,
-        _ => b'?',
-    };
-    text.chars().map(byte).collect()
+        _ => return None,
+    })
+}
+
+/// Fonts for all the writing that is not in that encoding.
+fn letters_of(pages: &[Page]) -> Letters {
+    let items = pages.iter().flat_map(|page| &page.drawing.items);
+    Letters::new(items.filter_map(|item| match item {
+        Item::Text { text, look, .. } if text.chars().any(|c| byte(c).is_none()) => {
+            Some((text.as_str(), *look))
+        }
+        _ => None,
+    }))
 }
 
 /// What pages call each font, and what it is: upright, bold, slanted and both.
@@ -135,6 +160,12 @@ pub fn write_pages(title: &str, pages: &[Page], inks: Inks) -> Vec<u8> {
             .base_font(Name(full))
             .encoding_predefined(Name(b"WinAnsiEncoding"));
     }
+    let letters = letters_of(pages);
+    let own: Vec<_> = letters
+        .names()
+        .map(|(i, short)| (i, short, reference()))
+        .collect();
+    letters.write(&mut pdf, &own, &mut reference);
     pdf.document_info(info)
         .title(pdf_writer::TextStr(title))
         .producer(pdf_writer::TextStr(paramaxis_core::APP_NAME));
@@ -169,6 +200,9 @@ pub fn write_pages(title: &str, pages: &[Page], inks: Inks) -> Vec<u8> {
         for (short, _, font) in fonts {
             named.pair(Name(short), font);
         }
+        for (_, short, font) in &own {
+            named.pair(Name(short.as_bytes()), *font);
+        }
         named.finish();
         if !pictures.is_empty() {
             let mut named = resources.x_objects();
@@ -178,7 +212,7 @@ pub fn write_pages(title: &str, pages: &[Page], inks: Inks) -> Vec<u8> {
         }
         resources.finish();
         written.finish();
-        pdf.stream(*contents, &place(on, inks));
+        pdf.stream(*contents, &place(on, inks, &letters));
         for (image, new) in pictures {
             let Some((mask, picture)) = new else { continue };
             let (width, height) = (picture.size.0 as i32, picture.size.1 as i32);
@@ -244,7 +278,7 @@ fn ink(color: Color, inks: Inks, is_fill: bool) -> [f32; 3] {
 }
 
 /// A drawing in its place on the paper.
-fn place(page: &Page, inks: Inks) -> Vec<u8> {
+fn place(page: &Page, inks: Inks, letters: &Letters) -> Vec<u8> {
     let mut content = Content::new();
     let as_it_is = page.scale == 1.0 && page.shift == (0.0, 0.0);
     if !as_it_is {
@@ -257,10 +291,10 @@ fn place(page: &Page, inks: Inks) -> Vec<u8> {
         content.rect(points(low.x), points(low.y), size[0], size[1]);
         content.clip_nonzero().end_path();
     }
-    draw(content, &page.drawing, inks)
+    draw(content, &page.drawing, inks, letters)
 }
 
-fn draw(mut content: Content, drawing: &Drawing, inks: Inks) -> Vec<u8> {
+fn draw(mut content: Content, drawing: &Drawing, inks: Inks, letters: &Letters) -> Vec<u8> {
     let mut pictures = 0;
     content.set_line_cap(LineCapStyle::RoundCap);
     content.set_line_join(LineJoinStyle::RoundJoin);
@@ -326,7 +360,9 @@ fn draw(mut content: Content, drawing: &Drawing, inks: Inks) -> Vec<u8> {
                 look,
             } => {
                 let [r, g, b] = ink(*color, inks, false);
-                let width = width_in(text, *height, *look);
+                let size = height / CAPITALS;
+                let own = letters.width(text, *look);
+                let width = own.map_or_else(|| width_in(text, *height, *look), |w| w * size);
                 let back = match align {
                     Align::Left => 0.0,
                     Align::Centre => width / 2.0,
@@ -339,8 +375,14 @@ fn draw(mut content: Content, drawing: &Drawing, inks: Inks) -> Vec<u8> {
                 content.begin_text();
                 content.set_fill_rgb(r, g, b);
                 let font = FONTS[usize::from(look.bold) + 2 * usize::from(look.italic)].0;
-                content.set_font(Name(font), points(height / CAPITALS));
                 let (sin, cos) = (sin as f32, cos as f32);
+                if own.is_some() {
+                    let from = (points(x), points(y));
+                    letters.show(&mut content, (text, *look), points(size), from, (cos, sin));
+                    content.end_text();
+                    continue;
+                }
+                content.set_font(Name(font), points(size));
                 content.set_text_matrix([cos, sin, -sin, cos, points(x), points(y)]);
                 content.show(Str(&encode(text)));
                 content.end_text();
@@ -388,7 +430,8 @@ mod tests {
             shift: (25.4, 50.8),
             within: Some([p(0.0, 0.0), p(25.4, 12.7)]),
         };
-        let written = |page: &Page, inks| String::from_utf8(place(page, inks)).unwrap();
+        let written =
+            |page: &Page, inks| String::from_utf8(place(page, inks, &Letters::default())).unwrap();
         let black = written(&page, Inks::BlackLines);
         assert!(black.contains("0.5 0 0 0.5 72 144 cm"), "{black}");
         assert!(black.contains("0 0 72 36 re\nW\nn"), "{black}");
@@ -412,7 +455,13 @@ mod tests {
         };
         drawing.fill(square(0.0), Color::BLACK);
         drawing.fill(square(9.0), Color::BLACK);
-        let page = String::from_utf8(draw(Content::new(), &drawing, Inks::Colour)).unwrap();
+        let page = String::from_utf8(draw(
+            Content::new(),
+            &drawing,
+            Inks::Colour,
+            &Letters::default(),
+        ))
+        .unwrap();
         // Filled and edged, both by the same rule for holes.
         assert_eq!(page.lines().filter(|l| *l == "B*").count(), 2, "{page}");
         assert!(!page.lines().any(|l| l == "f*"), "{page}");
@@ -423,5 +472,60 @@ mod tests {
         assert_eq!(width_of("", 2.5), 0.0);
         assert!((width_of("MM", 0.718) - 1.666).abs() < 1e-9);
         assert_eq!(encode("£5 – ✓"), [163, b'5', b' ', 150, b' ', b'?']);
+    }
+
+    /// Writing that the usual fonts lack.
+    #[test]
+    fn other_letters_are_put_in() {
+        const WORDS: [&str; 9] = [
+            "Kitchen",
+            "Łazienka 12.4 m²",
+            "Кухня и гостиная",
+            "Καθιστικό",
+            "厨房 キッチン 주방",
+            "مطبخ 12",
+            "ครัว",
+            "Łazienka 12.4 m²",
+            "≤ 30 ✓",
+        ];
+        let mut drawing = Drawing::default();
+        for (i, text) in WORDS.iter().enumerate() {
+            drawing.push(Item::Text {
+                at: p(100.0, 20.0 * i as f64 + 10.0),
+                angle: 0.1 * (i / 7) as f64,
+                height: 5.0,
+                text: text.to_string(),
+                color: Color::BLACK,
+                align: [Align::Left, Align::Centre, Align::Right][i % 3],
+                look: paramaxis_core::Lettering {
+                    bold: i == 7,
+                    italic: i == 3 || i == 7,
+                    ..Default::default()
+                },
+            });
+        }
+        let page = Page {
+            size: (210.0, 297.0),
+            drawing: Arc::new(drawing),
+            scale: 1.0,
+            shift: (0.0, 0.0),
+            within: None,
+        };
+        let pages = [page];
+        let letters = letters_of(&pages);
+        let wide = letters.width("Łazienka 12.4 m²", paramaxis_core::Lettering::default());
+        assert!((7.0..9.0).contains(&wide.unwrap()), "{wide:?}");
+        assert_eq!(
+            letters.width("Kitchen", paramaxis_core::Lettering::default()),
+            None
+        );
+        let file = write_pages("Rooms", &pages, Inks::Colour);
+        let text = String::from_utf8_lossy(&file);
+        assert!(text.contains("/Identity-H") && text.contains("/ToUnicode"));
+        // All of one of the computer's fonts would be several hundred thousand.
+        assert!(file.len() < 120_000, "{}", file.len());
+        if let Some(path) = std::env::var_os("PDF_OUT") {
+            std::fs::write(path, file).unwrap();
+        }
     }
 }
