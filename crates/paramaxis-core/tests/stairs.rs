@@ -1124,3 +1124,104 @@ fn curtain_panels_can_be_like_a_wall_type() {
     p.doc.transact("Delete", |t| t.delete(plain)).unwrap();
     assert!(p.doc.glazing(wall).unwrap().panels().is_empty());
 }
+
+#[test]
+fn steps_are_numbered_going_up() {
+    let mut h = Tower::new();
+    let stair = h.stair(Category::Stairs, &dogleg());
+    let (view, l1) = (h.p.doc.views()[0].0, h.p.l1);
+    // To the right of the first run, going up.
+    let draft = h.p.doc.steps_under(l1, Point2::new(300.0, 500.0)).unwrap();
+    assert!(
+        h.p.doc
+            .steps_under(l1, Point2::new(3000.0, 500.0))
+            .is_none()
+    );
+    let id = h.edit(|t| t.create_draft(view, draft));
+    let numbers = |h: &Tower| {
+        let draft = h.p.doc.draft(id)?;
+        Some(h.p.doc.drawn(view, draft, Some(&h.model))?.numbers)
+    };
+    // As far up as the plan shows it.
+    let shown: Vec<_> = numbers(&h).unwrap().into_iter().map(|n| n.1).collect();
+    assert_eq!(shown, ["1", "2", "3", "4", "5", "6", "7", "8"]);
+    let everything = ViewSettings {
+        cut_height: Some(3000.0),
+        ..ViewSettings::default()
+    };
+    h.edit(|t| t.set_view_settings(view, everything.clone()));
+    let all = numbers(&h).unwrap();
+    // Sixteen treads and a landing, which is the ninth.
+    assert_eq!(all.len(), 17);
+    let near = |p: Point2, x: f64, y: f64| Line2::new(p, Point2::new(x, y)).length() < 1e-6;
+    assert!(near(all[0].0, 300.0, 135.0) && all[0].1 == "1");
+    assert!(all[8].0.y > 2160.0 && all[8].1 == "9");
+    // Still to the right, which is the other way about coming back.
+    assert!(near(all[16].0, 900.0, 135.0) && all[16].1 == "17");
+
+    let set = |h: &mut Tower, what, value| h.edit(|t| t.set_parameter(id, what, value));
+    set(&mut h, BuiltIn::NumberRisers, Value::YesNo(true));
+    set(&mut h, BuiltIn::FirstNumber, Value::Integer(19));
+    let all = numbers(&h).unwrap();
+    assert_eq!((all.len(), &*all[0].1, &*all[17].1), (18, "19", "36"));
+    assert!(near(all[0].0, 300.0, 0.0) && near(all[17].0, 900.0, 0.0));
+    let below = h.p.doc.transact("No", |t| {
+        t.set_parameter(id, BuiltIn::FirstNumber, Value::Integer(-1))
+    });
+    assert!(below.is_err());
+
+    // There are as many as there are steps, round corners too.
+    for risers in [true, false] {
+        for on in [false, true] {
+            set(&mut h, BuiltIn::NumberRisers, Value::YesNo(risers));
+            h.edit(|t| t.set_parameter(stair, BuiltIn::HasWinders, Value::YesNo(on)));
+            let count = h.p.doc.parameter(stair, BuiltIn::RiserCount).unwrap().value;
+            let Some(Value::Integer(count)) = count else {
+                panic!("{count:?}");
+            };
+            let treads = count as usize - usize::from(!risers);
+            assert_eq!(numbers(&h).unwrap().len(), treads);
+        }
+    }
+    // The plan above has the storey that starts there, if it goes on.
+    let (l2, l3) = (h.p.l2, h.edit(|t| t.create_level(None, 6000.0)));
+    h.edit(|t| t.set_view_settings(view, ViewSettings::default()));
+    let on_l2 = |h: &Tower| {
+        let range = [2400.0, 4200.0];
+        let all = h.p.doc.step_numbers(stair, (0.0, false, 1), range);
+        all.into_iter().map(|n| n.1).collect::<Vec<_>>()
+    };
+    // Those just under the floor.
+    assert_eq!(on_l2(&h).last().map(String::as_str), Some("22"));
+    assert!(on_l2(&h).len() < 8);
+    h.edit(|t| t.continue_stair(stair, Some(l3)));
+    assert_eq!(on_l2(&h)[0], "1");
+    assert!(h.p.doc.steps_under(l2, Point2::new(300.0, 500.0)).is_some());
+    h.edit(|t| t.delete(stair));
+    assert!(h.p.doc.draft(id).is_none());
+}
+
+#[test]
+fn steps_of_spirals_are_numbered_round_them() {
+    let mut h = Tower::new();
+    let kind = h.p.doc.types_in(Category::Stairs)[0];
+    let (l1, l2) = (h.p.l1, h.p.l2);
+    let top = TopConstraint::Level {
+        level: l2,
+        offset: 0.0,
+    };
+    let ends = [Point2::new(1500.0, 0.0), Point2::new(0.0, 0.0)];
+    let stair = h.edit(|t| t.create_spiral_stair(kind, l1, top, 1000.0, ends, false));
+    // Near the outside, which is to the right going round anticlockwise.
+    let place = Point2::new(0.0, 1800.0);
+    let Some(Draft::Steps { aside, .. }) = h.p.doc.steps_under(l1, place) else {
+        panic!("it is on the stair");
+    };
+    assert!((aside + 0.6).abs() < 1e-6, "{aside}");
+    let all =
+        h.p.doc
+            .step_numbers(stair, (aside, true, 1), [-600.0, 9000.0]);
+    let out = |p: &Point2| p.x.hypot(p.y);
+    assert!(all.iter().all(|(p, _)| (out(p) - 1800.0).abs() < 1e-6));
+    assert!((all[0].0.x - 1800.0).abs() < 1e-6 && all[1].0.y > 0.0);
+}

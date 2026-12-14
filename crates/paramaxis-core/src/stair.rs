@@ -327,7 +327,7 @@ fn left_part(outline: &[Point2], at: Point2, (dx, dy): (f64, f64)) -> Loop {
 /// The steps that take the place of a landing.
 pub(crate) struct Winding {
     /// Going up.
-    steps: Vec<Loop>,
+    pub steps: Vec<Loop>,
     /// Between each and the next, from the inner corner to the outside.
     edges: Vec<Line2>,
     /// One if it turns to the left, and minus one to the right.
@@ -402,7 +402,7 @@ fn turns(runs: &[Line2], width: f64, has_winders: bool) -> Vec<u32> {
 
 impl Stair {
     /// How far it is along the middle of a run.
-    fn run_length(&self, run: &Line2) -> f64 {
+    pub(crate) fn run_length(&self, run: &Line2) -> f64 {
         match self.sweep {
             Some(sweep) => run.length() * sweep.abs(),
             None => run.length(),
@@ -410,7 +410,7 @@ impl Stair {
     }
 
     /// A place some way round a spiral, a distance from its centre.
-    fn round(&self, share: f64, radius: f64) -> Point2 {
+    pub(crate) fn round(&self, share: f64, radius: f64) -> Point2 {
         let run = self.runs[0];
         let (dx, dy) = (run.start.x - run.end.x, run.start.y - run.end.y);
         let angle = dy.atan2(dx) + self.sweep.unwrap_or_default() * share;

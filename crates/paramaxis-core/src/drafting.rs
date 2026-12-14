@@ -168,6 +168,18 @@ pub enum Draft {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mark: Option<ViewMark>,
     },
+    /// Numbers up the steps of a stair.
+    Steps {
+        stair: ElementId,
+        /// How far to the left of the middle they are, going up, as a share
+        /// of the way to the edge.
+        aside: f64,
+        /// On the risers, rather than the treads.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        risers: bool,
+        /// What the lowest is.
+        first: i64,
+    },
     /// Points north, so many radians anticlockwise from up the page.
     North {
         at: Point2,
@@ -347,6 +359,8 @@ pub struct Drawn {
     pub edges: Vec<DrawnEdge>,
     /// Written with its middle at a point.
     pub label: Option<(Point2, String)>,
+    /// More of those.
+    pub numbers: Vec<(Point2, String)>,
     pub note: Option<Box<crate::NoteShape>>,
     /// Whether the label can be moved, with the last line, which is round it.
     pub is_loose: bool,
@@ -412,7 +426,10 @@ impl Draft {
             Self::Text(_) => Category::TextNotes,
             Self::Spot { .. } | Self::Height { .. } => Category::SpotElevations,
             Self::Dimension { .. } => Category::Dimensions,
-            Self::Keynote { .. } | Self::Tag { .. } | Self::Reference { .. } => Category::Tags,
+            Self::Keynote { .. }
+            | Self::Tag { .. }
+            | Self::Reference { .. }
+            | Self::Steps { .. } => Category::Tags,
             Self::Line { .. }
             | Self::Cloud { .. }
             | Self::Matchline { .. }
@@ -437,6 +454,8 @@ impl Draft {
                 [Some(*at), end].into_iter().flatten().collect()
             }
             Self::Symbol(symbol) => vec![symbol.at],
+            // They are where their stair is.
+            Self::Steps { .. } => vec![],
             Self::Text(note) => note.points(),
             Self::Row { from, to, .. } | Self::Insulation { from, to, .. } => vec![*from, *to],
             Self::Keynote { at, to, .. } | Self::Height { at, to, .. } => vec![*at, *to],
@@ -470,6 +489,7 @@ impl Draft {
                 end.chain([at]).for_each(|p| *p = by.apply(*p));
             }
             Self::Text(note) => note.transform(by),
+            Self::Steps { .. } => {}
             Self::Symbol(symbol) => symbol.at = by.apply(symbol.at),
             Self::Item {
                 at, turn, mirrored, ..
@@ -531,6 +551,7 @@ impl Draft {
         match self {
             Self::Angle { references, .. } => references.map(|r| r.element).to_vec(),
             Self::Radius { wall, .. } => vec![*wall],
+            Self::Steps { stair, .. } => vec![*stair],
             Self::Dimension { references, .. } => references.iter().map(|r| r.element).collect(),
             Self::Tag { target, .. } => vec![*target],
             Self::Height { of, .. } => of.iter().map(|r| r.element).collect(),
@@ -562,6 +583,7 @@ impl Draft {
                 dashed,
                 bulges,
             } => Drawn {
+                numbers: vec![],
                 fills: vec![],
                 region: vec![],
                 edges: vec![],
@@ -638,6 +660,7 @@ impl Draft {
                     fills: vec![],
                     region: vec![],
                     edges: vec![],
+                    numbers: vec![],
                     lines: vec![(frame, false), (vec![corner(side, 0.0), *to], false)],
                     label: Some((*at, key.clone())),
                     is_loose: false,
@@ -678,6 +701,7 @@ impl Draft {
                     fills: vec![],
                     region: vec![],
                     edges: vec![],
+                    numbers: vec![],
                     lines: vec![
                         (arrow, false),
                         (vec![place(0.0, 9.0), place(0.0, -3.0)], false),
@@ -708,6 +732,7 @@ impl Draft {
                     fills: vec![],
                     region: vec![],
                     edges: vec![],
+                    numbers: vec![],
                     lines: vec![
                         (vec![*from, shift(from, beyond)], false),
                         (vec![*to, shift(to, beyond)], false),
@@ -1096,10 +1121,27 @@ impl Document {
                     fills: vec![],
                     region: vec![],
                     edges: vec![],
+                    numbers: vec![],
                     lines,
                     label: Some((label, text.replace(".0°", "°"))),
                     is_loose: false,
                     mark: None,
+                }
+            }
+            Draft::Steps {
+                stair,
+                aside,
+                risers,
+                first,
+            } => {
+                let numbers =
+                    self.step_numbers(*stair, (*aside, *risers, *first), self.steps_shown(view)?);
+                if numbers.is_empty() {
+                    return None;
+                }
+                Drawn {
+                    numbers,
+                    ..Drawn::default()
                 }
             }
             Draft::Radius { wall, at, says } => {
@@ -1152,6 +1194,7 @@ impl Document {
                     fills: vec![],
                     region: vec![],
                     edges: vec![],
+                    numbers: vec![],
                     lines,
                     label: Some((*at, text)),
                     is_loose: false,
@@ -1222,6 +1265,7 @@ impl Document {
                     fills: vec![],
                     region: vec![],
                     edges: vec![],
+                    numbers: vec![],
                     lines: vec![line(1.0, 0.0), line(0.0, 1.0)],
                     label: Some((Point2::new(at.x, at.y + paper * 4.0), text)),
                     is_loose: false,

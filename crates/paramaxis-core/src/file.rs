@@ -115,9 +115,9 @@ use crate::{
 /// several columns, 146 sizes and colours of schedules, 147 what
 /// parameters are for, and 148 headings and order of global parameters, and
 /// those that say how long something is, and 149 diameters, lengths of arcs,
-/// coordinates and slopes.
+/// coordinates and slopes, and 150 numbers of steps.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 149;
+pub const FORMAT_VERSION: u32 = 150;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

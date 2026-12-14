@@ -238,6 +238,8 @@ built_ins! {
     Rotation, "Rotation", Angle, Constraints, Instance;
     Contents, "Text", Text, IdentityData, Instance;
     EqualityDisplay, "Show EQ When Equally Spaced", YesNo, Graphics, Instance;
+    NumberRisers, "Number the Risers", YesNo, Graphics, Instance;
+    FirstNumber, "First Number", Integer, Graphics, Instance;
     Leader, "Leader Line", YesNo, Graphics, Instance;
     UpperLimit, "Upper Limit", Element, Constraints, Instance;
     LimitOffset, "Limit Offset", Length, Constraints, Instance;

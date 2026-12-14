@@ -242,6 +242,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 231. What parameters of your own are for, beside them in Properties (15.21)
 232. Global parameters under headings, in an order, and some that say how long a dimension is (15.22)
 233. Diameters, lengths of arcs, spot coordinates and spot slopes (9.7)
+234. Numbers on the treads or risers of stairs (9.7)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -352,6 +353,7 @@ Cloud features are excluded, as in the spec (21).
   and elevations and sections always have them at the top, straight above. Names of levels
   are at the same sides and as far up or down in every elevation and section.
   Levels go right across every view, so they have no ends to drag. Ends that are level always move together, unless one is pinned.
+- Numbers of treads and risers are for plans only, as far up a stair as the plan shows it, and start again in each storey of one that goes on up. A landing counts as a tread.
 - Stairs have straight runs or a single spiral, and ramps straight runs only. The sides of a run can be
   sketched, but its risers are always straight, square to it and evenly spaced, and it is as wide as the stair where steps go round. Posts of rails start at the line of the nosings, so some stand a little over the tread. Winders are always three steps at turns of about a right angle and six where a stair turns right back, and narrow to a point at
   the inner side. Building rules usually want some width there, and nothing checks for it.

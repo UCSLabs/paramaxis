@@ -34,6 +34,8 @@ pub enum DraftKind {
     /// Between any two points.
     Measure,
     Keynote,
+    /// Numbers up a stair.
+    Steps,
     Cloud,
     Matchline,
     /// To another view.
@@ -74,6 +76,7 @@ impl DraftKind {
             Self::Mask => "Masking region",
             Self::Measure => "Measure",
             Self::Keynote => "Keynote",
+            Self::Steps => "Tread numbers",
             Self::Cloud => "Revision cloud",
             Self::Matchline => "Matchline",
             Self::Reference => "View reference",
@@ -332,6 +335,8 @@ pub struct DraftTool {
     paper: f64,
     /// The upright view that the pointer is over, if not a plan.
     over: Option<Side>,
+    /// Numbers for the stair under the pointer.
+    steps: Option<Box<Draft>>,
     /// The key being typed for a keynote.
     typed: String,
     /// The key that each is to have, rather than typing it.
@@ -368,6 +373,7 @@ impl DraftTool {
             side: None,
             paper: 100.0,
             over: None,
+            steps: None,
             typed: String::new(),
             key: None,
             from: KeynoteFrom::User,
@@ -388,6 +394,7 @@ impl DraftTool {
                 None => "Click a curved wall.",
                 Some(_) => "Click where to write it.",
             },
+            (DraftKind::Steps, ..) => "Click the side of a stair to number its steps there.",
             (DraftKind::Coordinates, ..) => "Click a place on the plan.",
             (DraftKind::Slope, ..) => "Click a floor, a roof or the ground.",
             (DraftKind::Spot, _, 1) => "Click where to write it.",
@@ -633,6 +640,7 @@ impl DraftTool {
                     length,
                 })
             }
+            DraftKind::Steps => return self.steps.as_deref().cloned(),
             DraftKind::Row => match (self.item, self.points.first()) {
                 (Some(kind), Some(from)) if Line2::new(*from, at).length() >= 1.0 => Draft::Row {
                     kind,
@@ -701,6 +709,7 @@ impl DraftTool {
                 self.under = found.map(|(_, line)| line);
             }
             DraftKind::Angle => {}
+            DraftKind::Steps => self.steps = doc.steps_under(level, pointer.at).map(Box::new),
             kind if kind.curve().is_some() => {}
             _ => {
                 let is_line = self.kind == DraftKind::Line;

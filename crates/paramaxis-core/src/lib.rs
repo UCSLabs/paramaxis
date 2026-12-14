@@ -86,6 +86,7 @@ mod solver;
 mod stair;
 mod stair_build;
 mod stair_landing;
+mod stair_numbers;
 mod stair_run;
 mod standards;
 pub mod starter;

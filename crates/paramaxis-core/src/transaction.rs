@@ -1771,6 +1771,24 @@ impl<'a> Transaction<'a> {
                 self.set_curtain_grid(target, Some(grid))
             }
             (B::Rotation, Value::Angle(v)) => self.set_rotation(target, v),
+            (b @ (B::NumberRisers | B::FirstNumber), value) => {
+                if matches!(value, Value::Integer(n) if !(0..=9999).contains(&n)) {
+                    return Err(Error::InvalidValue(
+                        "steps are numbered from 0 to 9999".into(),
+                    ));
+                }
+                self.update_instance(target, |i| {
+                    if let Shape::Drafting(d) = &mut i.shape
+                        && let crate::Draft::Steps { risers, first, .. } = &mut d.kind
+                    {
+                        match (b, value) {
+                            (B::NumberRisers, Value::YesNo(on)) => *risers = on,
+                            (_, Value::Integer(n)) => *first = n,
+                            _ => {}
+                        }
+                    }
+                })
+            }
             (B::EqualityDisplay, Value::YesNo(on)) => self.update_instance(target, |i| {
                 if let Shape::Dimension(d) = &mut i.shape {
                     d.says_equal = on;

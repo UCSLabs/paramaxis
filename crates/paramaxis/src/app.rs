@@ -7063,6 +7063,7 @@ impl App {
                     ],
                     vec![
                         run(i::TAG_ALL, "Tag all", Command::TagAll),
+                        draft(i::STEPS, "Tread numbers", DraftKind::Steps),
                         run(i::ROOM, "Tag room", Command::TagRoom)
                             .active(matches!(&self.tool, Some(Tool::Tag(t)) if t.rooms)),
                     ],
@@ -16213,6 +16214,33 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(says(&ui, spot), SpotSays::Slope);
+        // A stair where that is has its steps numbered by clicking it.
+        let Some(Draft::Spot { at, .. }) = ui.0.doc.draft(spot).cloned() else {
+            panic!("it is still there");
+        };
+        let mut stair = None;
+        ui.0.change("Stair", |t| {
+            let levels = t.levels();
+            let top = TopConstraint::Level {
+                level: levels[1],
+                offset: 0.0,
+            };
+            let up = |y: f64| paramaxis_core::Point2::new(at.x, at.y + y);
+            let run = paramaxis_core::Line2::new(up(-600.0), up(2400.0));
+            let kind = t.types_in(Category::Stairs)[0];
+            stair = Some(t.create_stair(kind, levels[0], top, 1000.0, vec![run])?);
+            t.delete(spot).map(drop)
+        });
+        ui.act(|s| drop(s.click("Tread numbers").unwrap()));
+        ui.click(Point::new(560.0, 400.0));
+        let tags = ui.0.doc.types_in(Category::Tags).into_iter();
+        let tags = tags.flat_map(|t| ui.0.doc.instances_of(t));
+        let on: Vec<_> = tags.filter_map(|id| ui.0.doc.draft(id)).collect();
+        assert!(
+            matches!(on[..], [Draft::Steps { stair: on, .. }] if Some(*on) == stair),
+            "{on:?} {}",
+            ui.0.status()
+        );
         // A straight wall has no diameter to pick.
         ui.act(|s| drop(s.click("Diameter").unwrap()));
         assert!(ui.0.status().contains("curved wall"), "{}", ui.0.status());

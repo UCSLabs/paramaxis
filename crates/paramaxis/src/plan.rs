@@ -1032,7 +1032,8 @@ impl Plan {
                 let region = d.region.iter().flat_map(|r| r.loops.concat());
                 let lines = d.lines.iter().flat_map(|(points, _)| points.clone());
                 let lines = lines.chain(fills).chain(region);
-                lines.chain(d.label.iter().map(|(at, _)| *at)).collect()
+                let words = d.label.iter().chain(&d.numbers);
+                lines.chain(words.map(|(at, _)| *at)).collect()
             }
         });
         let marks = marks.flat_map(|p| {
@@ -1382,6 +1383,8 @@ fn corners([a, b]: [Point2; 2]) -> [Point2; 4] {
 
 /// Height of writing on paper.
 pub const PAPER_TEXT: f64 = 2.5;
+/// How large numbers of steps are beside other writing, as they have to fit.
+const SMALL: f64 = 0.7;
 
 /// Something written on a plan.
 #[derive(Debug, Clone)]
@@ -1572,6 +1575,9 @@ impl Mark {
                     d.line(points, THIN, ink_of(edge.graphics).unwrap_or(color));
                 }
                 d.pen = usual;
+                for (at, text) in &drawn.numbers {
+                    d.text(paper(at), TEXT * SMALL, text, color, Align::Centre);
+                }
                 if let Some((at, text)) = &drawn.label {
                     d.text(paper(at), TEXT, text, color, Align::Centre);
                 }
@@ -1649,9 +1655,10 @@ impl Mark {
                     || note.is_some_and(|n| notes::is_at(n, text_height / PAPER_TEXT, p, reach))
                     || fills.any(|(outline, _)| paramaxis_core::is_inside(outline, p))
                     || lines.any(|l| Line2::new(l.nearest(p), p).length() <= reach)
-                    || d.label.as_ref().is_some_and(|(at, text)| {
-                        within(*at, -width(text) / 2.0, width(text) / 2.0)
-                    })
+                    || d.label
+                        .iter()
+                        .chain(&d.numbers)
+                        .any(|(at, text)| within(*at, -width(text) / 2.0, width(text) / 2.0))
             }
         }
     }
@@ -1778,6 +1785,10 @@ impl Mark {
                         ..own
                     };
                     frame.stroke(&path, ink.stroke(0.8));
+                }
+                let small = height * SMALL as f32;
+                for (at, text) in &d.numbers {
+                    write(frame, text, screen(*at), 0.0, small, color, true);
                 }
                 if let Some((at, text)) = &d.label {
                     write(frame, text, screen(*at), 0.0, height, color, true);

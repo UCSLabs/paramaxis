@@ -2243,6 +2243,11 @@ impl Document {
                 Shape::Drafting(_) if self.note(target).is_ok() => {
                     Self::instance_built_ins(Category::TextNotes)
                 }
+                Shape::Drafting(ref d) if matches!(d.kind, crate::Draft::Steps { .. }) => &[
+                    BuiltIn::NumberRisers,
+                    BuiltIn::FirstNumber,
+                    BuiltIn::Comments,
+                ],
                 Shape::Drafting(_) if i.shape.is_drawn_line() => {
                     &[BuiltIn::LineStyle, BuiltIn::Comments]
                 }
@@ -2441,6 +2446,13 @@ impl Document {
                 Value::Length(derived.room(target)?.perimeter())
             }
             B::Volume if self.room(target).is_ok() => Value::Volume(derived.room(target)?.volume()),
+            B::NumberRisers | B::FirstNumber => match self.draft(target) {
+                Some(crate::Draft::Steps { risers, .. }) if parameter == B::NumberRisers => {
+                    Value::YesNo(*risers)
+                }
+                Some(crate::Draft::Steps { first, .. }) => Value::Integer(*first),
+                _ => return Err(wrong_kind(target, "numbers of steps")),
+            },
             B::EqualityDisplay => Value::YesNo(self.dimension(target)?.says_equal),
             B::Leader => Value::YesNo(self.tag_has_leader(target)?),
             B::Rotation => Value::Angle(self.component(target)?.rotation),
