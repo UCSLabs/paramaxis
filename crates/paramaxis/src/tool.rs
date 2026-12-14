@@ -528,6 +528,7 @@ pub enum Message {
     ToLast(bool),
     Radial(bool),
     Associate(bool),
+    Graphical(bool),
     Typed(String),
     Submitted,
 }
@@ -543,6 +544,11 @@ pub fn update(tool: &mut ModifyTool, texts: &mut Texts, message: Message) {
         Message::ToLast(on) => settings.to_last = on,
         Message::Radial(on) => {
             settings.radial = on;
+            tool.restart();
+        }
+        Message::Graphical(on) => {
+            settings.graphical = on;
+            texts.clear();
             tool.restart();
         }
         Message::PlaceCentre => tool.place_centre(),
@@ -583,7 +589,7 @@ pub fn strip<'a>(op: Op, settings: &ModifySettings, texts: &Texts) -> Element<'a
     let moves = matches!(op, Op::Move | Op::Copy);
     let number = match op {
         Op::Array => Some(("Number", settings.count.to_string())),
-        Op::Scale => Some(("Multiply by", settings.factor.to_string())),
+        Op::Scale if !settings.graphical => Some(("Multiply by", settings.factor.to_string())),
         Op::Split => Some(("Gap", format!("{} mm", settings.gap))),
         _ => None,
     };
@@ -607,6 +613,10 @@ pub fn strip<'a>(op: Op, settings: &ModifySettings, texts: &Texts) -> Element<'a
             (op == Op::Array)
                 .then(|| check("Keep as an array", settings.associate, Message::Associate)),
         )
+        .push(
+            matches!(op, Op::Offset | Op::Scale)
+                .then(|| check("By clicks", settings.graphical, Message::Graphical)),
+        )
         .push(number.map(|(label, value)| {
             let shown = texts.get(&Field::Distance).cloned().unwrap_or(value);
             let input = text_input("", &shown)
@@ -618,8 +628,8 @@ pub fn strip<'a>(op: Op, settings: &ModifySettings, texts: &Texts) -> Element<'a
                 .on_submit(Message::Submitted);
             row![text(label).size(12), input].spacing(6).align_y(Center)
         }))
-        .push((op == Op::Offset).then(|| text("Distance").size(12)))
-        .push((op == Op::Offset).then(|| {
+        .push((op == Op::Offset && !settings.graphical).then(|| text("Distance").size(12)))
+        .push((op == Op::Offset && !settings.graphical).then(|| {
             let input = tool_options::length(Field::Distance, settings.distance, texts)
                 .on_input(Message::Typed)
                 .on_submit(Message::Submitted);

@@ -276,6 +276,25 @@ fn offset_goes_to_the_side_pointed_at() {
 }
 
 #[test]
+fn offset_and_scale_go_by_clicks() {
+    let mut p = plan(Op::Offset, &[SOUTH], 0);
+    p.tool.settings.graphical = true;
+    // By the part of it that is held, so a face goes to the place.
+    assert_eq!(p.click(2000.0, 100.0), Outcome::Picked);
+    assert!(matches!(p.click(2200.0, 1600.0), Outcome::Changed { .. }));
+    let lines = [[0.0, 0.0, 5000.0, 0.0], [0.0, 1500.0, 5000.0, 1500.0]];
+    assert_eq!(p.lines(), lines);
+    assert!(!p.tool.escape(), "ready for another wall");
+
+    let mut p = plan(Op::Scale, &[SOUTH], 1);
+    p.tool.settings.graphical = true;
+    assert_eq!(p.click(0.0, 0.0), Outcome::Picked);
+    assert_eq!(p.click(5000.0, 0.0), Outcome::Picked);
+    assert!(matches!(p.click(0.0, 7500.0), Outcome::Changed { .. }));
+    assert_eq!(p.lines(), [[0.0, 0.0, 7500.0, 0.0]]);
+}
+
+#[test]
 fn align_matches_the_lines_clicked() {
     let mut p = plan(Op::Align, &[SOUTH, (0.0, 2000.0, 5000.0, 2000.0), EAST], 0);
     // Top face of one to the top face of the other.

@@ -199,6 +199,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 188. Stairs and ramps that go on up several storeys, drawn again, and flipped (9.1, 17.7)
 189. Arrays that stay linked, with a number that can be changed (11)
 190. Copying in one project and pasting into another (9.2)
+191. Offset and Scale by clicks, pins that show, and the number of an array on the plan (11)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -389,10 +390,9 @@ Cloud features are excluded, as in the spec (21).
   Heat loads and the energy model use the volume, but still take each room's top as flat for its
   surfaces. Plans outline rooms at the finish however their areas are measured. Area schemes have
   no descriptions, and an assistant cannot change how rooms are measured.
-- The number in an array is typed in Properties, not on the plan. One of its copies that is moved by itself goes back into line when that
-  number changes, and changes to one reach the others only on finishing the edit of its group. Writing, grids and the like are copied without being linked. Scale
-  goes by a typed number, not two clicks. Pinned things have no marker in views, and can
-  still be changed in Properties. Offset has no graphical mode.
+- One of its copies that is moved by itself goes back into line when that
+  number changes, and changes to one reach the others only on finishing the edit of its group. Writing, grids and the like are copied without being linked. Pins and the number of an array
+  show in plans only. Pinned things can still be changed in Properties. Offset takes one wall at a time, with no Tab for a run of them.
 - Moving a wall along its own length takes the walls at its corners with it and stretches any in line,
   but curved neighbours, and the side of a wall that its end runs into, are left behind.
 - Walls cannot be hosted on other walls.

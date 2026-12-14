@@ -2731,6 +2731,10 @@ impl App {
         let Some(retype) = self.retype.take() else {
             return;
         };
+        let gauge = match retype.what {
+            plan::Typing::Distance(gauge) => gauge,
+            plan::Typing::Count => return self.set_array_count(&retype.typed),
+        };
         let length = match properties::parse(paramaxis_core::DataType::Length, &retype.typed) {
             Some(Value::Length(length)) if length.is_finite() && length >= 0.0 => length,
             _ => {
@@ -2740,11 +2744,11 @@ impl App {
             }
         };
         // What was shown is rounded, and is not a change by itself.
-        if (length - retype.gauge.length()).abs() < 0.051 {
+        if (length - gauge.length()).abs() < 0.051 {
             return;
         }
-        let (dx, dy) = retype.gauge.shift(length);
-        let moved = BTreeSet::from([retype.gauge.element]);
+        let (dx, dy) = gauge.shift(length);
+        let moved = BTreeSet::from([gauge.element]);
         self.change("Move", |t| t.move_joined(&moved, dx, dy));
     }
 
@@ -2888,6 +2892,16 @@ impl App {
                 self.retype = Some(plan::Retype::new(id, *gauge, at));
                 return iced::widget::operation::focus("distance")
                     .chain(iced::widget::operation::select_all("distance"));
+            }
+            plan::Message::Count(count, at) => {
+                self.notice = None;
+                self.retype = Some(plan::Retype::count(id, count, at));
+                return iced::widget::operation::focus("distance")
+                    .chain(iced::widget::operation::select_all("distance"));
+            }
+            plan::Message::Unpin(id) => {
+                self.notice = None;
+                self.change("Unpin", |t| t.set_pinned(&[id].into(), false));
             }
             plan::Message::KeepGauge(gauge) => {
                 if let Some(references) = gauge.references {
@@ -10240,6 +10254,23 @@ mod tests {
         });
         assert_eq!(ui.walls().len(), 5, "{}", ui.0.status());
         assert_eq!(ui.0.doc.groups().count(), 2);
+        // The same from the number on the plan.
+        let plan = ui.0.active.unwrap();
+        let wall = ui.0.doc.group(ui.0.doc.groups().next().unwrap().0);
+        ui.0.set_selection(wall.unwrap().members().clone());
+        let count = plan::Message::Count(2, Point::new(200.0, 200.0));
+        let _ = ui.0.update(Message::Plan(plan, count));
+        ui.enter("distance", "4");
+        ui.act(|s| {
+            s.tap_key(key::Named::Enter);
+        });
+        assert_eq!(ui.walls().len(), 7, "{}", ui.0.status());
+        // What is pinned has a pin, which lets it go.
+        let one = *ui.0.view.selected.first().unwrap();
+        ui.type_keys("pn");
+        assert!(ui.0.doc.is_pinned(one));
+        let _ = ui.0.update(Message::Plan(plan, plan::Message::Unpin(one)));
+        assert!(!ui.0.doc.is_pinned(one));
     }
 
     #[test]

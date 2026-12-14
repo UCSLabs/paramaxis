@@ -138,6 +138,8 @@ pub struct ModifySettings {
     pub factor: f64,
     /// What Split leaves between the two parts.
     pub gap: f64,
+    /// Whether Offset and Scale go by where is clicked, and not by a number.
+    pub graphical: bool,
 }
 
 impl ModifySettings {
@@ -155,6 +157,7 @@ impl ModifySettings {
             associate: true,
             factor: 2.0,
             gap: 0.0,
+            graphical: false,
         }
     }
 }
@@ -305,6 +308,10 @@ impl ModifyTool {
             Op::MirrorPick => "Click a wall or a straight line to mirror about.",
             Op::MirrorDraw if !started => "Click the start of the mirror axis.",
             Op::MirrorDraw => "Click the end of the mirror axis.",
+            Op::Offset if self.settings.graphical && self.picked.is_none() => {
+                "Click a wall to take hold of it."
+            }
+            Op::Offset if self.settings.graphical => "Click where that part of it should be.",
             Op::Offset => "Point to one side of a wall and click.",
             Op::Align if self.reference.is_none() => "Click the line to align to.",
             Op::Align => "Click the line to move into place.",
@@ -323,7 +330,11 @@ impl ModifyTool {
             Op::Array if !started => "Click a point to go from.",
             Op::Array if self.settings.to_last => "Click where the last one goes.",
             Op::Array => "Click where the next one goes.",
-            Op::Scale => "Click the point that stays where it is.",
+            Op::Scale if !self.settings.graphical || self.centre.is_none() => {
+                "Click the point that stays where it is."
+            }
+            Op::Scale if !started => "Click another point of it, to measure from the first.",
+            Op::Scale => "Click how far from the first point that one should be.",
         }
     }
 
@@ -493,6 +504,7 @@ impl ModifyTool {
         // The rest pick whole walls, where a snap marker would mislead.
         let uses_points = moving
             || matches!(self.op, Op::Rotate | Op::MirrorDraw | Op::Array | Op::Scale)
+            || (self.op == Op::Offset && self.settings.graphical && self.picked.is_some())
             || (self.op == Op::Split && snapped.kind != SnapKind::Nearest);
         self.snap = uses_points.then_some(snapped);
         self.guides.clear();
@@ -569,7 +581,7 @@ impl ModifyTool {
         let Some(snapped) = self.snap else {
             return self.pick_first(walls, pointer);
         };
-        if self.op == Op::Split {
+        if matches!(self.op, Op::Split | Op::Offset) {
             return Ok(Outcome::Nothing);
         }
         Ok(self.picked_point(snapped.point))
@@ -577,7 +589,8 @@ impl ModifyTool {
 
     /// Takes a place as the next thing that it needs to know.
     fn picked_point(&mut self, at: Point2) -> Outcome {
-        let ring = self.op == Op::Array && self.settings.radial;
+        let ring = (self.op == Op::Array && self.settings.radial)
+            || (self.op == Op::Scale && self.settings.graphical);
         if self.placing_centre || (ring && self.centre.is_none()) {
             self.placing_centre = false;
             self.centre = Some(at);
@@ -617,6 +630,10 @@ impl ModifyTool {
                 Ok(Outcome::Picked)
             }
             Op::Align => invalid("only parallel walls can be aligned"),
+            Op::Offset if self.settings.graphical && self.picked.is_none() => {
+                self.picked = Some((wall.id, pointer.at));
+                Ok(Outcome::Picked)
+            }
             _ if trimming && self.picked.is_none() => {
                 self.picked = Some((wall.id, pointer.at));
                 Ok(Outcome::Picked)
@@ -684,7 +701,7 @@ impl ModifyTool {
     /// tool should exit.
     pub fn escape(&mut self) -> bool {
         let busy = self.from.is_some()
-            || (self.op == Op::Array && self.centre.is_some())
+            || (matches!(self.op, Op::Array | Op::Scale) && self.centre.is_some())
             || self.picked.is_some()
             || self.reference.is_some()
             || self.placing_centre
@@ -801,6 +818,19 @@ impl ModifyTool {
                 self.readout = Some((target, format!("{turn:.0}°")));
                 (steps > 0).then_some(Action::Ring(centre, turn * share, steps))
             }
+            Op::Scale if self.settings.graphical => {
+                let centre = self.centre?;
+                self.guides.push(Line2::new(centre, target));
+                let from = self.from?;
+                self.guides.push(Line2::new(centre, from));
+                let far = |p: Point2| (vec(p) - vec(centre)).length();
+                let factor = far(target) / far(from);
+                let shown = format!("× {:.3}", factor);
+                let shown = shown.trim_end_matches('0').trim_end_matches('.');
+                self.readout = Some((target, shown.into()));
+                (far(from) > 1e-6 && factor > 1e-6 && (factor - 1.0).abs() > 1e-9)
+                    .then_some(Action::Scale(centre, factor))
+            }
             Op::Scale => {
                 let factor = self.settings.factor;
                 self.readout = Some((target, format!("× {factor}")));
@@ -812,19 +842,35 @@ impl ModifyTool {
             }
             Op::MirrorDraw => self.mirror(Line2::new(self.from?, target)),
             Op::Offset => {
-                let wall = under(
-                    walls,
-                    Pointer {
-                        // Reaches as far as the wall will move, so either side can be shown.
-                        reach: pointer
-                            .reach
-                            .max(self.settings.distance.abs().min(pointer.reach * 5.0)),
-                        ..pointer
-                    },
-                )?;
+                let held = self.picked.filter(|_| self.settings.graphical);
+                if self.settings.graphical && held.is_none() {
+                    return None;
+                }
+                let wall = held.and_then(|(id, _)| walls.iter().find(|w| w.id == id));
+                let wall = wall.or_else(|| {
+                    under(
+                        walls,
+                        Pointer {
+                            // Reaches as far as the wall will move, so either side can be shown.
+                            reach: pointer
+                                .reach
+                                .max(self.settings.distance.abs().min(pointer.reach * 5.0)),
+                            ..pointer
+                        },
+                    )
+                })?;
                 let line = wall.location_line;
-                let side = line.left_of(pointer.at).signum();
-                let moved = line.offset_left(side * self.settings.distance);
+                let left = match held {
+                    Some((_, at)) => line.left_of(target) - line.left_of(at),
+                    None => line.left_of(pointer.at).signum() * self.settings.distance,
+                };
+                if held.is_some() {
+                    self.readout = Some((target, format!("{:.0} mm", left.abs())));
+                    if left.abs() < 1e-6 {
+                        return None;
+                    }
+                }
+                let moved = line.offset_left(left);
                 self.guides.push(moved);
                 if line.is_arc() {
                     return (moved.length() > 1.0).then_some(Action::Relay {
@@ -833,7 +879,7 @@ impl ModifyTool {
                         copy: self.settings.copy,
                     });
                 }
-                let by = direction(line).perp() * side * self.settings.distance;
+                let by = direction(line).perp() * left;
                 Some(Action::Offset {
                     wall: wall.id,
                     by,

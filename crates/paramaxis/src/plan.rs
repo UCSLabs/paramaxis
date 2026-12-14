@@ -110,6 +110,11 @@ pub enum Message {
     /// equal spacing.
     Lock(ElementId, [Reference; 2], bool),
     Equal(ElementId, bool),
+    /// The pin of something that is held where it is was clicked.
+    Unpin(ElementId),
+    /// The number of the array that is selected was clicked, and where on the
+    /// plan it is.
+    Count(usize, Point),
     /// Part of a section, or a jog in it, was dragged to a place, with what to
     /// round distances to.
     Jogged(ElementId, usize, Point2, f64),
@@ -130,11 +135,19 @@ pub enum Message {
     RetypeDone,
 }
 
-/// A distance being typed anew.
+/// What is being typed anew.
+#[derive(Debug, Clone)]
+pub enum Typing {
+    Distance(Box<Gauge>),
+    /// How many there are in the array that is selected.
+    Count,
+}
+
+/// A number being typed anew.
 #[derive(Debug, Clone)]
 pub struct Retype {
     pub view: ElementId,
-    pub gauge: Gauge,
+    pub what: Typing,
     pub typed: String,
     /// Where on the plan it is written.
     at: Point,
@@ -145,8 +158,17 @@ impl Retype {
         let length = (gauge.length() * 10.0).round() / 10.0;
         Self {
             view,
-            gauge,
+            what: Typing::Distance(gauge.into()),
             typed: length.to_string(),
+            at,
+        }
+    }
+
+    pub fn count(view: ElementId, count: usize, at: Point) -> Self {
+        Self {
+            view,
+            what: Typing::Count,
+            typed: count.to_string(),
             at,
         }
     }
@@ -1996,6 +2018,32 @@ fn draw_hold(frame: &mut Frame, hold: &Message, place: Point) {
             }
             frame.stroke(&body, stroke(ACCENT, 1.4));
         }
+        Message::Unpin(_) => {
+            let head = Path::new(|path| {
+                for (i, p) in [
+                    (-3.0, -7.0),
+                    (3.0, -7.0),
+                    (2.0, -2.0),
+                    (5.0, 1.0),
+                    (-5.0, 1.0),
+                    (-2.0, -2.0),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    match i {
+                        0 => path.move_to(at(p.0, p.1)),
+                        _ => path.line_to(at(p.0, p.1)),
+                    }
+                }
+                path.close();
+            });
+            frame.fill(&head, tone(ACCENT));
+            frame.stroke(&Path::line(at(0.0, 1.0), at(0.0, 7.0)), stroke(ACCENT, 1.4));
+        }
+        Message::Count(count, _) => {
+            bare_label(frame, count.to_string(), place, ACCENT);
+        }
         Message::Equal(_, on) => {
             bare_label(frame, "EQ".into(), place, ACCENT);
             if !on {
@@ -2006,6 +2054,9 @@ fn draw_hold(frame: &mut Frame, hold: &Message, place: Point) {
         _ => {}
     }
 }
+
+/// From one place on the screen to another.
+type FromTo = (Point, Point);
 
 struct Canvas<'a> {
     plan: &'a Plan,
@@ -2285,6 +2336,72 @@ impl Canvas<'_> {
     /// What changes whether the dimension that is selected holds its lengths,
     /// with where each is on the screen.
     fn holds(&self, size: Size) -> Vec<(Message, Point)> {
+        let mut holds = self.lengths_held(size);
+        holds.extend(self.pins(size));
+        let count = self.array(size);
+        holds.extend(count.map(|(n, at, _)| (Message::Count(n, at), at)));
+        holds
+    }
+
+    /// Those of what is selected that are held where they are.
+    fn pins(&self, size: Size) -> Vec<(Message, Point)> {
+        // More would hide what they are on.
+        const MOST: usize = 50;
+        if self.tool.is_some() {
+            return vec![];
+        }
+        let view = self.transform(size);
+        let pinned = self.selected.iter().filter(|id| self.doc.is_pinned(**id));
+        let places = pinned.take(MOST).filter_map(|id| {
+            let points = self.doc.plan_extent(*id);
+            let count = points.len() as f64;
+            let sum = |pick: fn(&Point2) -> f64| points.iter().map(pick).sum::<f64>() / count;
+            let middle = Point2::new(sum(|p| p.x), sum(|p| p.y));
+            (count > 0.0).then(|| (Message::Unpin(*id), view.to_screen(middle, size)))
+        });
+        places.collect()
+    }
+
+    /// The array that all of what is selected is in: how many
+    /// there are, where that is written, and lines that show what it counts.
+    fn array(&self, size: Size) -> Option<(usize, Point, [FromTo; 2])> {
+        let first = self.selected.first().filter(|_| self.tool.is_none())?;
+        let group = self.doc.group_of(*first)?;
+        let step = self.doc.group(group).ok()?.array?.step;
+        let all = self.doc.array_of(group);
+        let is_in = |id: &ElementId| self.doc.group_of(*id).is_some_and(|g| all.contains(&g));
+        if !self.selected.iter().all(is_in) {
+            return None;
+        }
+        let view = self.transform(size);
+        let at = |id: &ElementId| Some(self.doc.group(*id).ok()?.position);
+        let (start, end) = (at(all.first()?)?, at(all.last()?)?);
+        let ends = [start, end].map(|p| view.to_screen(p, size));
+        Some(match step {
+            paramaxis_core::ArrayStep::Ring(centre, _) => {
+                let centre = view.to_screen(centre, size);
+                (all.len(), centre, ends.map(|end| (centre, end)))
+            }
+            paramaxis_core::ArrayStep::Row(_) => {
+                let along = ends[1] - ends[0];
+                let length = along.x.hypot(along.y).max(1e-3);
+                let aside = iced::Vector::new(-along.y / length, along.x / length);
+                // Clear of everything in the first of them.
+                let members = self.doc.group(all[0]).ok()?.members().iter();
+                let points = members.flat_map(|id| self.doc.plan_extent(*id));
+                let out = points.map(|p| {
+                    let by = view.to_screen(p, size) - ends[0];
+                    by.x * aside.x + by.y * aside.y
+                });
+                let by = aside * (out.fold(0.0, f32::max) + 24.0);
+                let line = ends.map(|end| end + by);
+                let middle = mid(line[0], line[1]);
+                (all.len(), middle, [(middle, line[0]), (middle, line[1])])
+            }
+        })
+    }
+
+    fn lengths_held(&self, size: Size) -> Vec<(Message, Point)> {
         let id = match self.selected.first() {
             Some(id) if self.selected.len() == 1 && self.tool.is_none() => *id,
             _ => return vec![],
@@ -3202,6 +3319,10 @@ impl canvas::Program<Message> for Canvas<'_> {
             draw_gauge(&mut overlay, &gauge, view, self.plan.scale);
         }
         self.draw_grips(&mut overlay, state, cursor.position_from(bounds.position()));
+        for (from, to) in self.array(size).into_iter().flat_map(|(.., lines)| lines) {
+            overlay.stroke(&Path::line(from, to), stroke(ACCENT, 1.0));
+            overlay.fill(&Path::circle(to, 2.5), tone(ACCENT));
+        }
         for (message, place) in self.holds(size) {
             draw_hold(&mut overlay, &message, place);
         }
