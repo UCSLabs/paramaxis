@@ -1,8 +1,8 @@
 //! Draws angles, radii, spot heights, detail lines and hatched regions.
 
 use paramaxis_core::{
-    BuildingModel, Category, Document, Draft, Drawn, ElementId, Error, KeynoteOf, Line2, Placed,
-    Point2, Reference, Result, Side, Transaction, profile_lines,
+    BuildingModel, Category, Document, Draft, Drawn, ElementId, Error, HEIGHT_OVER, KeynoteOf,
+    Line2, Placed, Point2, Reference, Result, Side, SideReference, Transaction, profile_lines,
 };
 
 use crate::annotate::straight_under;
@@ -94,6 +94,7 @@ impl DraftKind {
                 | Self::Measure
                 | Self::Keynote
                 | Self::Cloud
+                | Self::Spot
                 | Self::Roof
                 | Self::Item
                 | Self::Row
@@ -241,6 +242,9 @@ pub struct DraftTool {
     pub region: Option<ElementId>,
     turn: f64,
     references: Vec<(Reference, Line2)>,
+    /// What a click on an upright view would give the height of, and that.
+    pub height: Option<(SideReference, f64)>,
+    of: Option<SideReference>,
     wall: Option<ElementId>,
     points: Vec<Point2>,
     snap: Option<Snap>,
@@ -273,6 +277,8 @@ impl DraftTool {
             region: None,
             turn: 0.0,
             references: vec![],
+            height: None,
+            of: None,
             wall: None,
             points: vec![],
             snap: None,
@@ -298,7 +304,10 @@ impl DraftTool {
             (DraftKind::Angle, ..) => "Click in the corner to measure.",
             (DraftKind::Radius, ..) if self.wall.is_none() => "Click a curved wall.",
             (DraftKind::Radius, ..) => "Click where to write it.",
-            (DraftKind::Spot, ..) => "Click a place on a floor or the ground.",
+            (DraftKind::Spot, _, 1) => "Click where to write it.",
+            (DraftKind::Spot, ..) => {
+                "Click a place on a floor or the ground, or an edge in an elevation or a section."
+            }
             (DraftKind::Measure, _, 1) => "Click the point to measure to.",
             (DraftKind::Measure, _, 2..) => "Click where the dimension goes.",
             (DraftKind::Keynote, _, 0) => "Click what the keynote is about.",
@@ -382,6 +391,33 @@ impl DraftTool {
         }
     }
 
+    /// A height on an upright view, written beside it until that is clicked too.
+    fn height_at(&self, at: Point2) -> Draft {
+        const PAPER: f64 = 100.0;
+        let over = PAPER * HEIGHT_OVER;
+        match self.points[..] {
+            [to] => {
+                // Level with it, if it nearly is.
+                let is_level = (at.y - to.y - over).abs() < PAPER * 3.0;
+                let y = if is_level { to.y + over } else { at.y };
+                let at = Point2::new(at.x, y);
+                Draft::Height {
+                    at,
+                    to,
+                    of: self.of,
+                }
+            }
+            _ => {
+                let to = Point2::new(at.x, self.height.map_or(at.y, |(_, z)| z));
+                Draft::Height {
+                    at: Point2::new(to.x + PAPER * 10.0, to.y + over),
+                    to,
+                    of: self.height.map(|(of, _)| of),
+                }
+            }
+        }
+    }
+
     /// What there would be with a click at a point.
     fn draft(&self, at: Point2) -> Option<Draft> {
         let mut points = self.points.clone();
@@ -405,6 +441,7 @@ impl DraftTool {
                 wall: self.wall?,
                 at,
             },
+            DraftKind::Spot if self.over.is_some() => return Some(self.height_at(at)),
             DraftKind::Spot => Draft::Spot { at },
             DraftKind::Measure => match self.points[..] {
                 [from, to] => Draft::Length { from, to, at },
@@ -638,6 +675,10 @@ impl DraftTool {
                 self.add(doc, view, at, pointer.reach)
             }
             _ => {
+                if self.side.is_some() && self.is_begun() {
+                    return Err(started_elsewhere());
+                }
+                self.side = None;
                 let at = self.snap.map_or(pointer.at, |s| s.point);
                 self.place(doc, view, at)
             }
@@ -680,7 +721,7 @@ impl DraftTool {
     ) -> Result<Option<ElementId>> {
         let full = match self.kind {
             DraftKind::Item => true,
-            DraftKind::Row => self.points.len() == 1,
+            DraftKind::Row | DraftKind::Spot => self.points.len() == 1,
             DraftKind::Measure | DraftKind::Insulation => self.points.len() == 2,
             DraftKind::North | DraftKind::Crop | DraftKind::Callout => self.points.len() == 1,
             DraftKind::Keynote if self.key.is_some() || self.about.is_some() => {
@@ -754,6 +795,12 @@ impl DraftTool {
             return Err(started_elsewhere());
         }
         self.side = Some(side);
+        self.over = Some(side);
+        let mut at = at;
+        if self.kind == DraftKind::Spot && self.points.is_empty() {
+            self.of = self.height.map(|(of, _)| of);
+            at.y = self.height.map_or(at.y, |(_, z)| z);
+        }
         // No plan has to do with it.
         let none = doc.views()[0].0;
         let made = match self.kind {
@@ -827,7 +874,7 @@ impl DraftTool {
                 .map(Some);
         }
         // Nothing is left behind that could not be shown.
-        let model = (self.kind == DraftKind::Spot).then(|| BuildingModel::new(doc));
+        let model = (kind == DraftKind::Spot).then(|| BuildingModel::new(doc));
         if doc.drawn(view, &draft, model.as_ref()).is_none() {
             return Ok(None);
         }

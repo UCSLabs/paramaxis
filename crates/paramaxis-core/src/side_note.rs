@@ -256,12 +256,70 @@ impl Document {
                 Draft::Tag { target, at, leader } => {
                     self.side_tag(side, (*target, *at, *leader), model)?
                 }
+                Draft::Height { of: Some(of), .. } => {
+                    let now = self.height_now(side, &d.kind, of, model)?;
+                    Annotation::Drawn(d.kind.category(), now.plainly(paper)?)
+                }
                 _ => return None,
             };
             Some((id, annotation))
         });
         all.extend(about);
         all
+    }
+
+    /// A height as it is now that what it is about may have moved, with its
+    /// writing as far from it as ever.
+    fn height_now(
+        &self,
+        side: Side,
+        was: &Draft,
+        of: &SideReference,
+        model: &BuildingModel,
+    ) -> Option<Draft> {
+        let Draft::Height { at, to, .. } = *was else {
+            return None;
+        };
+        let known = self.side_references(side, &[of.element], to, model);
+        let (_, line) = known.iter().find(|(r, _)| r == of)?;
+        let z = line.start.y;
+        Some(Draft::Height {
+            at: Point2::new(at.x, at.y + z - to.y),
+            to: Point2::new(to.x, z),
+            of: Some(*of),
+        })
+    }
+
+    /// The tops, undersides and levels among some things that are near a place
+    /// on an upright view, the nearest first.
+    pub fn heights_near(
+        &self,
+        side: Side,
+        ids: &[ElementId],
+        (at, reach): (Point2, f64),
+        model: &BuildingModel,
+    ) -> Vec<(SideReference, f64)> {
+        let all = self.side_references(side, ids, at, model).into_iter();
+        let is_level = |r: &SideReference, line: &Line2| match r.edge {
+            Edge::Top | Edge::Bottom => true,
+            Edge::Line => line.start.y == line.end.y,
+            Edge::Left | Edge::Right => false,
+        };
+        let near = all.filter(|(r, line)| {
+            let (low, high) = (line.start.x - reach, line.end.x + reach);
+            is_level(r, line)
+                && (line.start.y - at.y).abs() <= reach
+                && (low..=high).contains(&at.x)
+        });
+        let mut near: Vec<_> = near.map(|(r, line)| (r, line.start.y)).collect();
+        // Of two as near, what is built rather than the level it is on.
+        let order =
+            |(r, z): &(SideReference, f64)| ((z - at.y).abs().round(), r.edge == Edge::Line);
+        near.sort_by(|a, b| {
+            let (a, b) = (order(a), order(b));
+            a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))
+        });
+        near
     }
 
     /// Elements that have a tag on an upright view.

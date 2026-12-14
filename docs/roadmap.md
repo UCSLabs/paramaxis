@@ -188,6 +188,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 177. Title blocks with parts of pictures, and those pasted into a drawing
 178. Mirroring about any straight line: grids, reference planes, drawn lines and edges, on sheets, elevations and sections too
 179. PDFs with letters of any alphabet that the computer has a font for
+180. Heights on elevations and sections that follow what they are about (9.3)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -334,7 +335,8 @@ Cloud features are excluded, as in the spec (21).
   are never wider than their line, whatever their crop. A callout's outline
   is not selected along with other things, only by itself. Writing that starts inside a
   crop is printed whole, but cut off at the edge on screen.
-- Angles, radii and spot heights are for plans only. Elevations and sections have dimensions
+- Angles and radii are for plans only. Heights on elevations and sections read the top or the underside
+  of a whole thing, a level, or a place that stays as it is, and not a place along a slope. Elevations and sections have dimensions
   and tags that follow the model, but those dimensions are not locked or spaced equally, go to
   how far a thing reaches and not to a sloping edge or a layer, and stay at the same place
   across when a section is moved or turned round. Rooms are not tagged there. Text, lines, regions and

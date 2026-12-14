@@ -91,8 +91,9 @@ use crate::{
 /// 114 those that types and materials have,
 /// 115 what to print and how,
 /// 116 numbers of clouds put elsewhere,
-/// and 117 parts of pictures. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 117;
+/// 117 parts of pictures,
+/// and 118 heights on elevations and sections. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 118;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

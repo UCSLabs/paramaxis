@@ -276,6 +276,12 @@ fn everything() -> (Project, ElementId) {
                 leader: true,
             };
             t.create_draft_on(Side::Facing(Facing::South), tag)?;
+            let sill = Draft::Height {
+                at: corner(0.1 + 0.2, 900.0),
+                to: corner(0.0, 0.0),
+                of: Some(edges[1]),
+            };
+            t.create_draft_on(Side::Facing(Facing::South), sill)?;
             t.set_hidden_on(None, [Category::Roofs, Category::Ceilings].into())?;
             t.set_upright(Upright {
                 elements: [wall].into(),
@@ -1968,12 +1974,19 @@ fn files_saved_by_format_116_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_117_still_open() {
+    let doc = Document::from_file(include_str!("data/format-117.paramaxis")).unwrap();
+    assert_eq!(doc.project().title_blocks.len(), 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_117_still_open() {
-    assert_eq!(FORMAT_VERSION, 117);
-    let text = include_str!("data/format-117.paramaxis");
+fn files_saved_by_format_118_still_open() {
+    assert_eq!(FORMAT_VERSION, 118);
+    let text = include_str!("data/format-118.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

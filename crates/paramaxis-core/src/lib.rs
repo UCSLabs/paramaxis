@@ -99,6 +99,7 @@ pub use cloud::{
 pub use concrete::{ConcreteGrade, ConcreteUse};
 pub use cut::ShaftShape;
 pub use document::{DeletionImpact, Document};
+pub use drafting::HEIGHT_OVER;
 pub use drafting::{Draft, Drawn, DrawnEdge, RegionFill, Side};
 pub use edging::EdgeProfile;
 pub use energy::{

@@ -714,6 +714,29 @@ impl Elevation {
         found
     }
 
+    /// Has a click at a place give the height of the edge that is there, or else
+    /// of the place itself. Returns where that is.
+    pub fn aim_height(
+        &self,
+        (doc, model): (&Document, &BuildingModel),
+        scene: &Scene,
+        tool: &mut DraftTool,
+        (at, reach): (Point2, f64),
+    ) -> Point2 {
+        if tool.kind != paramaxis_tools::DraftKind::Spot || tool.from().is_some() {
+            return at;
+        }
+        let ids = self.measured_at(scene, at, reach);
+        let near = self
+            .side()
+            .map(|s| doc.heights_near(s, &ids, (at, reach), model));
+        tool.height = near.and_then(|near| near.first().copied());
+        match tool.height {
+            Some(_) => at,
+            None => self.snapped(at, reach),
+        }
+    }
+
     /// What a tag would be about at a place, and where the tag would go.
     pub fn taggable(
         &self,
@@ -930,6 +953,7 @@ impl Overlay<'_> {
 
     fn drawn_at(&self, at: Point2, reach: f64) -> Point2 {
         match self.draws {
+            Some(Draws::Draft(tool)) if tool.kind == paramaxis_tools::DraftKind::Spot => at,
             Some(Draws::Modify(_, tool)) if tool.op == paramaxis_tools::Op::MirrorPick => at,
             Some(Draws::Edges(_) | Draws::Trim(_) | Draws::Dimension(..) | Draws::Tag(..)) => at,
             _ => self.elevation.snapped(at, reach),

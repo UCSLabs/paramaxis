@@ -693,3 +693,66 @@ fn dimensions_and_tags_on_elevations_follow_the_model() {
         assert!(p.doc.category(id).is_err());
     }
 }
+
+#[test]
+fn heights_on_elevations_follow_what_they_are_about() {
+    let mut p = project();
+    let south = Side::Facing(Facing::South);
+    let wall = p.wall_to_l2();
+    let model = BuildingModel::new(&p.doc);
+    let near = p
+        .doc
+        .heights_near(south, &[wall, p.l1], (at(500.0, 20.0), 50.0), &model);
+    // The foot of the wall before the level that it stands on.
+    assert_eq!(near.len(), 2);
+    assert_eq!((near[0].0.element, near[0].0.edge), (wall, Edge::Bottom));
+    let aside = (at(7000.0, 20.0), 50.0);
+    let near = p.doc.heights_near(south, &[wall, p.l1], aside, &model);
+    assert_eq!(near.len(), 1);
+    let [level, free] = [Some(near[0].0), None];
+    let add = |p: &mut Project, of| {
+        let height = Draft::Height {
+            at: at(8000.0, 220.0),
+            to: at(7000.0, 0.0),
+            of,
+        };
+        let made = p
+            .doc
+            .transact("Height", |t| t.create_draft_on(south, height));
+        made.unwrap()
+    };
+    let (follows, stays) = (add(&mut p, level), add(&mut p, free));
+    let said = |doc: &Document, id| {
+        let model = BuildingModel::new(doc);
+        let mut all = doc.written_on(south, 100.0, &model).into_iter();
+        all.find_map(|(other, a)| match a {
+            Annotation::Drawn(_, drawn) if other == id => drawn.label,
+            _ => None,
+        })
+    };
+    assert_eq!(
+        said(&p.doc, follows),
+        Some((at(8000.0, 220.0), "+0.000".into()))
+    );
+    let l1 = p.l1;
+    p.set(l1, BuiltIn::Elevation, Value::Length(450.0)).unwrap();
+    assert_eq!(
+        said(&p.doc, follows),
+        Some((at(8000.0, 670.0), "+0.450".into()))
+    );
+    assert_eq!(said(&p.doc, stays).unwrap().1, "+0.000");
+    // Moving one about moves its writing, and the place only of one that is free.
+    let up = Transform::translation(100.0, 1000.0);
+    let both = [follows, stays].into();
+    p.doc.transact("Move", |t| t.transform(&both, &up)).unwrap();
+    assert_eq!(
+        said(&p.doc, follows),
+        Some((at(8100.0, 1670.0), "+0.450".into()))
+    );
+    assert_eq!(
+        said(&p.doc, stays),
+        Some((at(8100.0, 1220.0), "+1.000".into()))
+    );
+    let height = p.doc.draft(follows).unwrap().clone();
+    assert!(draw(&mut p, height).is_err());
+}

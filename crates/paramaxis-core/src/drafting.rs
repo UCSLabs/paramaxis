@@ -54,6 +54,17 @@ pub enum Draft {
     Spot {
         at: Point2,
     },
+    /// How high something seen on an elevation or a section is.
+    Height {
+        /// The middle of the writing.
+        at: Point2,
+        /// What it points to: as high as that was when it was drawn, if it is
+        /// about something.
+        to: Point2,
+        /// A place that stays as it is, if not given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<crate::SideReference>,
+    },
     Line {
         points: Vec<Point2>,
         dashed: bool,
@@ -206,6 +217,16 @@ fn arc(centre: Point2, radius: f64, from: f64, to: f64) -> Vec<Point2> {
         .collect()
 }
 
+/// How far the middle of what says a height is over the line under it, on paper.
+pub const HEIGHT_OVER: f64 = 2.2;
+
+/// A height in metres, from zero.
+fn said(z: f64) -> String {
+    // Not less than nothing by less than is written.
+    let z = if z.abs() < 0.5 { 0.0 } else { z };
+    format!("{:+.3}", z / 1000.0)
+}
+
 impl Draft {
     /// Whether it can be on a sheet itself. There is nothing there to measure,
     /// and whatever has a size of its own would be as large as it really is.
@@ -220,7 +241,7 @@ impl Draft {
         match self {
             Self::Angle { .. } | Self::Radius { .. } | Self::Length { .. } => Category::Dimensions,
             Self::Text(_) => Category::TextNotes,
-            Self::Spot { .. } => Category::SpotElevations,
+            Self::Spot { .. } | Self::Height { .. } => Category::SpotElevations,
             Self::Dimension { .. } => Category::Dimensions,
             Self::Keynote { .. } | Self::Tag { .. } | Self::Reference { .. } => Category::Tags,
             Self::Line { .. }
@@ -245,7 +266,7 @@ impl Draft {
             | Self::Item { at, .. } => vec![*at],
             Self::Text(note) => note.points(),
             Self::Row { from, to, .. } | Self::Insulation { from, to, .. } => vec![*from, *to],
-            Self::Keynote { at, to, .. } => vec![*at, *to],
+            Self::Keynote { at, to, .. } | Self::Height { at, to, .. } => vec![*at, *to],
             Self::Length { from, to, at } => vec![*from, *to, *at],
             Self::Line { points, bulges, .. } => run_points(points, bulges),
             Self::Cloud { outline, .. } => outline.clone(),
@@ -289,6 +310,13 @@ impl Draft {
             Self::Keynote { at, to, .. } => {
                 [at, to].into_iter().for_each(|p| *p = by.apply(*p));
             }
+            Self::Height { at, to, of } => {
+                *at = by.apply(*at);
+                let moved = by.apply(*to);
+                // What it is about stays as high as it is.
+                let y = if of.is_some() { to.y } else { moved.y };
+                *to = Point2::new(moved.x, y);
+            }
             Self::Length { from, to, at } => {
                 [from, to, at].into_iter().for_each(|p| *p = by.apply(*p));
             }
@@ -328,6 +356,7 @@ impl Draft {
             Self::Radius { wall, .. } => vec![*wall],
             Self::Dimension { references, .. } => references.iter().map(|r| r.element).collect(),
             Self::Tag { target, .. } => vec![*target],
+            Self::Height { of, .. } => of.iter().map(|r| r.element).collect(),
             Self::Keynote { about, .. } => about.iter().map(|a| a.element()).collect(),
             _ => vec![],
         }
@@ -392,6 +421,25 @@ impl Draft {
                 })),
                 ..Drawn::default()
             },
+            Self::Height { at, to, .. } => {
+                let says = said(to.y);
+                let half = says.chars().count() as f64 * paper * 0.9 + paper * 0.5;
+                let under = at.y - paper * HEIGHT_OVER;
+                let side = if to.x < at.x { -half } else { half };
+                let place = |x: f64, y: f64| Point2::new(x, y);
+                let tip = |x: f64| place(to.x + paper * x, to.y + paper * 2.4);
+                Drawn {
+                    lines: vec![
+                        (vec![*to, tip(-1.4), tip(1.4), *to], false),
+                        (
+                            vec![*to, place(at.x + side, under), place(at.x - side, under)],
+                            false,
+                        ),
+                    ],
+                    label: Some((*at, says)),
+                    ..Drawn::default()
+                }
+            }
             Self::Keynote { at, to, key, .. } => {
                 let half = (key.chars().count() as f64 * paper * 1.0).max(paper * 2.5);
                 let high = paper * 2.5;
@@ -576,8 +624,12 @@ impl Document {
                 | Draft::Insulation { .. }
                 | Draft::Dimension { .. }
                 | Draft::Tag { .. }
+                | Draft::Height { .. }
         );
-        let is_upright = matches!(drafting.kind, Draft::Dimension { .. } | Draft::Tag { .. });
+        let is_upright = matches!(
+            drafting.kind,
+            Draft::Dimension { .. } | Draft::Tag { .. } | Draft::Height { .. }
+        );
         if drafting.side.is_none() && is_upright {
             return Err(Error::InvalidValue(
                 "that can only go on an elevation or a section".into(),
@@ -805,7 +857,7 @@ impl Document {
                     let end = |by: f64| Point2::new(at.x + dx * by, at.y + dy * by);
                     (vec![end(-arm), end(arm)], false)
                 };
-                let text = height.map_or("?".into(), |z| format!("{:+.3}", z / 1000.0));
+                let text = height.map_or("?".into(), said);
                 Drawn {
                     note: None,
                     fills: vec![],
@@ -836,6 +888,8 @@ impl Document {
                 id,
                 d.kind.category(),
                 match &d.kind {
+                    // It needs to know how high that is now.
+                    Draft::Height { of: Some(_), .. } => return None,
                     Draft::Region(shape) => {
                         let style = self.region_style(i.type_id).ok()?;
                         self.region_drawn(shape, style, i.line_style, paper)

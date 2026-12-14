@@ -2369,6 +2369,8 @@ impl App {
                         tool.on_side = elevation.taggable((&self.doc, model), scene, at);
                     }
                     (Some(Tool::Draft(tool, _)), Some(side)) => {
+                        let of = (&self.doc, model);
+                        let at = elevation.aim_height(of, scene, tool, (at, reach));
                         tool.side_pointer(&self.doc, side, at);
                     }
                     (Some(Tool::Note(tool)), side) => tool.pointer(side, at),
@@ -2505,6 +2507,8 @@ impl App {
                                 return Task::none();
                             }
                         }
+                        let of = (&self.doc, model);
+                        let at = elevation.aim_height(of, scene, tool, (at, reach));
                         tool.side_click(&mut self.doc, side, at, reach)
                     }
                     (Some(Tool::Note(tool)), Some(side)) => {
@@ -15754,6 +15758,53 @@ mod tests {
             ui.0.status()
         );
         assert!((moved.y - 1000.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn heights_are_put_on_elevations() {
+        use paramaxis_core::{Annotation, Point2, Side};
+        let mut ui = Ui::with(sample::floors(2).unwrap());
+        let source = Source::Facing(Facing::South);
+        let panel = Panel::Elevation(source);
+        let _ = ui.0.update(Message::Browser(browser::Message::Open(panel)));
+        ui.0.run(Command::Draft(DraftKind::Spot));
+        let at = Point2::new;
+        let z = ui.0.doc.elevation(ui.0.doc.levels()[1]).unwrap();
+        let mut click = |to: Point2| {
+            let sent = elevation::Message::Drawing(to, 60.0);
+            let _ = ui.0.update(Message::Elevation(source, sent));
+            let Some(Tool::Draft(tool, _)) = &ui.0.tool else {
+                panic!()
+            };
+            let seen = tool.preview().unwrap().label.clone().unwrap();
+            let sent = elevation::Message::Drew(to, 60.0);
+            let _ = ui.0.update(Message::Elevation(source, sent));
+            seen
+        };
+        // Near the level, so just as high, and then level with it.
+        assert_eq!(
+            click(at(-2000.0, z + 30.0)).1,
+            format!("{:+.3}", z / 1000.0)
+        );
+        click(at(-4000.0, z + 400.0));
+        // Where there is nothing, the place itself.
+        assert_eq!(
+            click(at(-2000.0, z + 700.0)).1,
+            format!("{:+.3}", (z + 700.0) / 1000.0)
+        );
+        click(at(-4000.0, z + 2000.0));
+        let side = Side::Facing(Facing::South);
+        let all = ui.0.doc.written_on(side, 100.0, &ui.0.model);
+        let labels: Vec<_> = all
+            .iter()
+            .filter_map(|(_, a)| match a {
+                Annotation::Drawn(_, drawn) => drawn.label.clone(),
+                _ => None,
+            })
+            .map(|(at, _)| (at.x, (at.y - z).round()))
+            .collect();
+        // Those that depend on nothing come first.
+        assert_eq!(labels, [(-4000.0, 2000.0), (-4000.0, 220.0)]);
     }
 
     #[test]
