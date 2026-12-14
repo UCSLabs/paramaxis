@@ -20,11 +20,11 @@ use paramaxis_core::{
     ViewKind, VisualStyle, WallJoin, WorkPlane,
 };
 use paramaxis_tools::{
-    Clicked, ComponentSettings, ComponentTool, DimensionTool, DraftKind, DraftTool, EyeKind,
-    EyeTool, Facing, HoleSettings, HoleTool, JoinTool, LevelTool, LineKind, LineTool,
-    ModelLineTool, ModifySettings, ModifyTool, NoteTool, OnSide, Op, OpeningSettings, OpeningTool,
-    Outcome, Pointer, Prefer, RailingTool, RunSettings, RunTool, SiteKind, SiteTool, Sketch,
-    SketchSettings, SnapKind, SnapOverride, StairSettings, StairTool, StructureKind,
+    Clicked, ComponentSettings, ComponentTool, CurtainJob, CurtainTool, DimensionTool, DraftKind,
+    DraftTool, EyeKind, EyeTool, Facing, HoleSettings, HoleTool, JoinTool, LevelTool, LineKind,
+    LineTool, ModelLineTool, ModifySettings, ModifyTool, NoteTool, OnSide, Op, OpeningSettings,
+    OpeningTool, Outcome, Pointer, Prefer, RailingTool, RunSettings, RunTool, SiteKind, SiteTool,
+    Sketch, SketchSettings, SnapKind, SnapOverride, StairSettings, StairTool, StructureKind,
     StructureSettings, StructureTool, TextTool, WallSettings, WallTool, elements_in,
     move_from_side, planes_facing,
 };
@@ -156,6 +156,12 @@ pub enum Message {
     NoteOptions(crate::notes::Edit),
     NoteTo(ElementId, Box<paramaxis_core::Note>),
     RailFollows(bool),
+    /// What clicks on curtain walls do.
+    CurtainJob(CurtainJob),
+    CurtainPart(bool),
+    /// Puts mullions on every line, or goes back to the grid of the type.
+    CurtainFill,
+    CurtainReset,
     TagLeader(bool),
     /// Joins the picked corner in another way.
     Join(WallJoin),
@@ -301,6 +307,8 @@ pub enum Command {
     Tag,
     /// Chooses how walls meet.
     WallJoins,
+    /// Changes the grid of a curtain wall.
+    Curtain,
     Linework,
     /// Makes things the same type as another.
     MatchType,
@@ -495,9 +503,10 @@ const RECENT: usize = 5;
 const ROOMS_ON_PLANS: &str = "Plans say what every room is by themselves. Tag rooms on sections.";
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 71] = [
+const SHORTCUTS: [(&str, Command); 72] = [
     ("MA", Command::MatchType),
     ("LW", Command::Linework),
+    ("CG", Command::Curtain),
     ("WT", Command::Tile),
     ("BX", Command::SectionBox(Boxed::Selection)),
     ("DT", Command::Services(RunKind::Duct)),
@@ -613,6 +622,8 @@ pub struct App {
     stair_settings: HashMap<Category, StairSettings>,
     /// Whether new railings go up and down with what is under them.
     rail_follows: bool,
+    /// What was last done to curtain walls, and whether to part of a line.
+    curtain_job: (CurtainJob, bool),
     structure_settings: HashMap<StructureKind, StructureSettings>,
     run_settings: Vec<(RunKind, RunSettings)>,
     /// The sheet last worked on, unless a plan has been since.
@@ -815,6 +826,7 @@ impl App {
             detail_item: None,
             stair_settings: HashMap::new(),
             rail_follows: false,
+            curtain_job: (CurtainJob::Add(paramaxis_core::Way::Upright), false),
             structure_settings: HashMap::new(),
             run_settings: vec![],
             active_sheet: None,
@@ -1286,6 +1298,32 @@ impl App {
                 if let Some(Tool::Join(tool)) = &self.tool {
                     let done = tool.turn(&mut self.doc, forwards);
                     self.joined(done);
+                }
+            }
+            Message::CurtainJob(job) => {
+                if let Some(Tool::Curtain(tool)) = &mut self.tool {
+                    tool.set_job(job);
+                }
+            }
+            Message::CurtainPart(on) => {
+                if let Some(Tool::Curtain(tool)) = &mut self.tool {
+                    tool.part = on;
+                }
+            }
+            Message::CurtainFill | Message::CurtainReset => {
+                if let Some(Tool::Curtain(tool)) = &mut self.tool
+                    && let Some(wall) = tool.wall
+                {
+                    tool.escape();
+                    match matches!(message, Message::CurtainReset) {
+                        true => self.change("Reset Curtain Grid", |t| t.reset_glazing(wall)),
+                        false => self.change("Add Mullions", |t| {
+                            t.edit_glazing(wall, |g, _| {
+                                g.fill_bars();
+                                Ok(())
+                            })
+                        }),
+                    }
                 }
             }
             Message::RailFollows(on) => {
@@ -2426,6 +2464,12 @@ impl App {
                     tool.edge = found.map(|found| (view, found));
                     return Task::none();
                 }
+                if let Some(Tool::Curtain(tool)) = &mut self.tool {
+                    let scene = self.partial.get(&source).map_or(&self.scene, |(_, s)| s);
+                    let on = elevation.wall_at(scene, &self.model, at).map(|(id, _)| id);
+                    tool.side_pointer(&self.doc, elevation.plane(), on, at, reach);
+                    return Task::none();
+                }
                 if let Some(Tool::Structure(tool)) = &mut self.tool {
                     let scene = self.partial.get(&source).map_or(&self.scene, |(_, s)| s);
                     let on = elevation.wall_at(scene, &self.model, at);
@@ -2505,6 +2549,20 @@ impl App {
                     let scene = self.partial.get(&source).map_or(&self.scene, |(_, s)| s);
                     let found = elevation.edge_at(scene, at, reach, tool.line);
                     return self.restyle_edge(EdgeView::Upright(Some(side)), found);
+                }
+                if let Some(Tool::Curtain(tool)) = &mut self.tool {
+                    let scene = self.partial.get(&source).map_or(&self.scene, |(_, s)| s);
+                    let on = elevation.wall_at(scene, &self.model, at).map(|(id, _)| id);
+                    tool.side_pointer(&self.doc, elevation.plane(), on, at, reach);
+                    if !tool.is_on_wall() {
+                        self.notice = Some(CurtainTool::refusal(&self.doc, on).into());
+                        return Task::none();
+                    }
+                    match tool.side_click(&mut self.doc) {
+                        Ok(made) => self.marked(Ok(made)),
+                        Err(error) => self.notice = Some(format!("Not changed: {error}")),
+                    }
+                    return Task::none();
                 }
                 if let Some(Tool::Structure(tool)) = &mut self.tool {
                     let scene = self.partial.get(&source).map_or(&self.scene, |(_, s)| s);
@@ -3569,6 +3627,13 @@ impl App {
                 self.expect_plan();
             }
             Command::MatchType => self.start_matching(),
+            Command::Curtain => {
+                self.run(Command::Select);
+                self.select(None);
+                let (job, part) = self.curtain_job;
+                self.tool = Some(Tool::Curtain(CurtainTool::new(job, part)));
+                self.expect_upright();
+            }
             Command::Linework => {
                 self.run(Command::Select);
                 self.select(None);
@@ -3714,6 +3779,7 @@ impl App {
                     Some(Tool::Text(tool)) => self.last_text = Some(tool),
                     Some(Tool::Note(tool)) => self.last_note = tool,
                     Some(Tool::Linework(tool)) => self.linework = tool.line,
+                    Some(Tool::Curtain(tool)) => self.curtain_job = (tool.job, tool.part),
                     Some(Tool::Hole(tool, _)) => self.hole_settings = tool.settings,
                     Some(Tool::Component(tool)) => self.component_settings = Some(tool.settings),
                     Some(Tool::Run(tool)) => {
@@ -6254,6 +6320,8 @@ impl App {
                         climb(i::RAMP, "Ramp", Category::Ramps),
                         run(i::RAILING, "Railing", Command::Railing)
                             .active(matches!(self.tool, Some(Tool::Railing(_)))),
+                        run(i::CURTAIN, "Curtain", Command::Curtain)
+                            .active(matches!(self.tool, Some(Tool::Curtain(_)))),
                     ],
                 ),
                 P::new(
@@ -6935,6 +7003,7 @@ impl App {
             Tool::Through(_) => "Slab Opening".into(),
             Tool::Join(_) => "Wall Joins".into(),
             Tool::Linework(_) => "Linework".into(),
+            Tool::Curtain(_) => "Curtain Grid".into(),
             Tool::ModelLine(_) => "Place Model Lines".into(),
             Tool::Eye(t) => match t.kind {
                 EyeKind::Camera => "Place Camera".into(),
@@ -7294,6 +7363,26 @@ impl App {
             Some(Tool::Note(tool)) => {
                 let typed = self.texts.get(&tool_options::Field::Wrap);
                 Some(crate::notes::strip(&self.doc, tool, typed).map(Message::NoteOptions))
+            }
+            Some(Tool::Curtain(tool)) => {
+                let jobs = pick_list(CurtainJob::ALL, Some(tool.job), Message::CurtainJob)
+                    .text_size(12)
+                    .padding([3, 8]);
+                let parts = tool.job.has_parts();
+                let parts = parts.then(|| check("One part only", tool.part, Message::CurtainPart));
+                let own = tool.wall.filter(|w| self.doc.has_own_grid(*w));
+                let action = crate::dialog::action;
+                let all = row![
+                    text("Click to").size(12),
+                    jobs,
+                    parts,
+                    action("Mullions on every line", own.map(|_| Message::CurtainFill)),
+                    action(
+                        "Back to the type's grid",
+                        own.map(|_| Message::CurtainReset)
+                    ),
+                ];
+                Some(all.spacing(12).align_y(Center).into())
             }
             Some(Tool::Linework(tool)) => {
                 let all = sketch_options::looks(&self.doc, "As usual");
@@ -7825,6 +7914,7 @@ impl App {
                             Some(elevation::Draws::Trim(tool))
                         }
                         Some(Tool::Linework(tool)) => Some(elevation::Draws::Edges(tool)),
+                        Some(Tool::Curtain(tool)) => Some(elevation::Draws::Curtain(tool)),
                         _ => None,
                     };
                     let picking = self.tool.is_none() || self.choosing;
@@ -9661,6 +9751,89 @@ mod tests {
         let _ = ui.0.update(Message::Properties(to));
         let (low, high) = ui.0.model.components()[&rail[0]].extent();
         assert_eq!((low, high), (0.0, 1100.0));
+    }
+
+    #[test]
+    fn curtain_walls_are_changed_in_elevations() {
+        use paramaxis_core::{Bar, Category, Point2, Way};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let mut kinds = ui.0.doc.types_in(Category::Walls).into_iter();
+        let curtain = kinds.find(|k| ui.0.doc.curtain_grid(*k).is_some()).unwrap();
+        let walls = ui.0.model.walls().iter();
+        let middle = |w: &paramaxis_core::WallShape| {
+            let g = &w.geometry.centerline;
+            g.at(g.length() / 2.0)
+        };
+        let south = walls.min_by(|(_, a), (_, b)| middle(a).y.total_cmp(&middle(b).y));
+        let (wall, shape) = south.map(|(id, w)| (*id, w.clone())).unwrap();
+        ui.0.change("Curtain", |t| t.change_type(wall, curtain));
+        ui.0.run(Command::Curtain);
+        assert!(ui.0.status().contains("elevation"), "{}", ui.0.status());
+        let source = Source::Facing(Facing::South);
+        ui.0.open_view(Panel::Elevation(source));
+        ui.0.sync_views();
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Elevation(source, m)));
+        let (x, base) = (middle(&shape).x, shape.geometry.base_elevation);
+        let line = shape.geometry.centerline;
+        // West is on the left.
+        let west = line.start.x.min(line.end.x);
+        let click = |ui: &mut Ui, x: f64, up: f64| {
+            let at = Point2::new(x, base + up);
+            send(ui, elevation::Message::Drawing(at, 20.0));
+            send(ui, elevation::Message::Drew(at, 20.0));
+        };
+        let lines = |ui: &Ui, way| ui.0.doc.glazing(wall).unwrap().lines(way).to_vec();
+        let before = lines(&ui, Way::Level).len();
+        let _ =
+            ui.0.update(Message::CurtainJob(CurtainJob::Add(Way::Level)));
+        // Typed from the foot, as it is the one below.
+        send(
+            &mut ui,
+            elevation::Message::Drawing(Point2::new(x, base + 300.0), 20.0),
+        );
+        ui.type_keys("250");
+        ui.named(key::Named::Enter);
+        assert_eq!(
+            lines(&ui, Way::Level).len(),
+            before + 1,
+            "{}",
+            ui.0.status()
+        );
+        assert_eq!(lines(&ui, Way::Level)[0].at, 250.0);
+        // Picked up, and put down.
+        let _ = ui.0.update(Message::CurtainJob(CurtainJob::Move));
+        click(&mut ui, x, 255.0);
+        let up = lines(&ui, Way::Level)[1].at / 2.0;
+        click(&mut ui, x, up + 5.0);
+        assert!((lines(&ui, Way::Level)[0].at - up).abs() < 1e-6);
+        // Its mullion off, over one part only, and then all of it out.
+        let _ = ui.0.update(Message::CurtainJob(CurtainJob::Mullion));
+        ui.choose("One part only");
+        click(&mut ui, west + 300.0, up);
+        let along = line.distance_along(Point2::new(west + 300.0, line.start.y));
+        let far = line.length() - along;
+        let bars = |ui: &Ui| [along, far].map(|x| lines(ui, Way::Level)[0].bar(x));
+        assert_eq!(bars(&ui), [Bar::Joint, Bar::Mullion]);
+        ui.choose("Mullions on every line");
+        assert_eq!(bars(&ui), [Bar::Mullion; 2]);
+        let _ = ui.0.update(Message::CurtainJob(CurtainJob::Panel(
+            paramaxis_core::Panel::Solid,
+        )));
+        let solid = |ui: &Ui| {
+            let parts = ui.0.model.components()[&wall].prisms.iter();
+            let board = parts.filter(|p| p.color != paramaxis_core::Color::GLASS);
+            board.count()
+        };
+        let was = solid(&ui);
+        click(&mut ui, west + 300.0, up / 2.0);
+        assert_eq!(solid(&ui), was + 1);
+        ui.choose("Back to the type's grid");
+        assert!(!ui.0.doc.has_own_grid(wall));
+        // A wall that is not one.
+        ui.0.change("Plain", |t| t.change_type(wall, t.default_wall_type()));
+        click(&mut ui, x, 1000.0);
+        assert_eq!(ui.0.status(), "Click a curtain wall.");
     }
 
     #[test]

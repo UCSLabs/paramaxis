@@ -5,6 +5,7 @@
 
 mod annotate;
 mod component_tool;
+mod curtain_tool;
 mod datum;
 mod draft_tool;
 mod elevation;
@@ -31,6 +32,7 @@ mod wall_tool;
 
 pub use annotate::{DimensionTool, NoteTool, Prefer, can_tag, tag_place};
 pub use component_tool::{ComponentSettings, ComponentTool};
+pub use curtain_tool::{CurtainJob, CurtainPreview, CurtainTool};
 pub use datum::{LevelTool, LineKind, LineTool, round_elevation};
 pub use draft_tool::{DraftKind, DraftTool, KeynoteFrom, planes_facing};
 pub use elevation::{

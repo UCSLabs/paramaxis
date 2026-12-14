@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, Hatch, MemberCheck, ScheduleRow, Value, starter,
+    BuildingModel, Category, Document, ElementId, Hatch, MemberCheck, ScheduleRow, Value, Way,
+    starter,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -416,6 +417,18 @@ fn geometry(model: &BuildingModel, doc: &Document, id: ElementId) -> Json {
             "openings": openings.collect::<Vec<_>>(),
             "about": "start and end are of the centreline, and openings are measured along it",
         });
+        if let Ok(grid) = doc.glazing(id) {
+            let at = |way| {
+                grid.lines(way)
+                    .iter()
+                    .map(|l| tidy(l.at))
+                    .collect::<Vec<_>>()
+            };
+            out["curtain_grid"] = json!({
+                "upright": at(Way::Upright), "level": at(Way::Level),
+                "by_hand": doc.has_own_grid(id),
+            });
+        }
         if g.centerline.is_arc() {
             let middle = g.centerline.at(g.centerline.length() / 2.0);
             out["through"] = at(middle);

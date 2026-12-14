@@ -340,6 +340,9 @@ pub(crate) struct Wall {
     /// Walls that it runs through where they cross, whichever usually would.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub through: std::collections::BTreeSet<ElementId>,
+    /// The grid of a curtain wall, if not laid out by its type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glazing: Option<Box<crate::Glazing>>,
 }
 
 fn is_upright(slant: &f64) -> bool {

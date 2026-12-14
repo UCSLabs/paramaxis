@@ -3137,7 +3137,7 @@ impl canvas::Program<Message> for Canvas<'_> {
             Some(Tool::Sketch(sketch)) if sketch.side().is_some() => {}
             Some(Tool::Sketch(sketch)) => draw_sketch(&mut overlay, sketch, view),
             Some(Tool::Line(tool)) => draw_line_tool(&mut overlay, tool, view),
-            Some(Tool::Level(_)) => {}
+            Some(Tool::Level(_) | Tool::Curtain(_)) => {}
             Some(Tool::Linework(tool)) => {
                 tool.draw(
                     &mut overlay,

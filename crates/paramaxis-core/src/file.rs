@@ -96,8 +96,9 @@ use crate::{
 /// 119 courses of bricks, blocks, tiles and boards on faces,
 /// 120 widths and other looks of columns in schedules,
 /// 121 parts of schedules on sheets,
-/// and 122 what railings go up and down with. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 122;
+/// 122 what railings go up and down with,
+/// and 123 grids of curtain walls changed by hand. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 123;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

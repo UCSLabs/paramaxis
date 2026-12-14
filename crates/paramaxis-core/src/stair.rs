@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::document::wrong_kind;
 use crate::geometry::MIN_SIZE;
-use crate::joins::WallShape;
 use crate::model::{Record, Shape};
 use crate::slab::signed_area;
 use crate::transaction::{Transaction, check_points, check_straight};
@@ -19,7 +18,7 @@ const CONCRETE: Color = Color {
     g: 200,
     b: 193,
 };
-const STEEL: Color = Color {
+pub(crate) const STEEL: Color = Color {
     r: 110,
     g: 114,
     b: 120,
@@ -548,85 +547,6 @@ pub(crate) fn rail([a, b]: [Point2; 2], [from, to]: [f64; 2], height: f64) -> Ve
         });
     }
     prisms
-}
-
-/// The mullions and panels that a curtain wall is made of.
-pub(crate) fn curtain(id: ElementId, wall: &WallShape, grid: &CurtainGrid) -> ComponentShape {
-    let g = &wall.geometry;
-    let (length, base) = (g.length(), g.base_elevation);
-    let count = |size: f64, most: f64| (size / most - 1e-6).ceil().max(1.0);
-    let columns = count(length, grid.width);
-    let rows = count(wall.highest() - base, grid.height);
-    let half = grid.mullion / 2.0;
-    let mut prisms = vec![];
-    // Part of the wall between distances along it, through part of its thickness.
-    let part = |from: f64, to: f64, depth: [f64; 2]| -> Loop {
-        let corner = |along: f64, t: f64| {
-            let [a, b] = wall.across(along.clamp(0.0, length));
-            Point2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
-        };
-        let mut outline = vec![
-            corner(from, depth[0]),
-            corner(to, depth[0]),
-            corner(to, depth[1]),
-            corner(from, depth[1]),
-        ];
-        if signed_area(&outline) < 0.0 {
-            outline.reverse();
-        }
-        outline
-    };
-    let opens = |from: f64, to: f64, low: f64, high: f64| {
-        let mut openings = wall.openings().iter();
-        openings.any(|o| o.from < to && from < o.to && o.bottom < high && low < o.top)
-    };
-    let mut add = |from: f64, to: f64, low: f64, high: f64, glass: bool| {
-        if to - from < MIN_SIZE || high - low < MIN_SIZE || opens(from, to, low, high) {
-            return;
-        }
-        let (depth, color) = match glass {
-            true => ([0.4, 0.6], Color::GLASS),
-            false => ([0.0, 1.0], STEEL),
-        };
-        prisms.push(prism(part(from, to, depth), low, high, color));
-    };
-    let step = length / columns;
-    let x = |i: f64| step * i;
-    for i in 0..=columns as u32 {
-        let i = f64::from(i);
-        let (from, to) = ((x(i) - half).max(0.0), (x(i) + half).min(length));
-        add(from, to, wall.foot_at(x(i)), wall.top_at(x(i)), false);
-    }
-    for i in 0..columns as u32 {
-        let (from, to) = (x(f64::from(i)) + half, x(f64::from(i) + 1.0) - half);
-        // Under a sloping roof, each panel stops at its lower corner.
-        let top = wall.top_at(from).min(wall.top_at(to));
-        let base = wall.foot_at(from).max(wall.foot_at(to));
-        let rise = (top - base) / rows;
-        for j in 0..rows as u32 {
-            let (low, high) = (
-                base + rise * f64::from(j),
-                base + rise * (f64::from(j) + 1.0),
-            );
-            add(from, to, low, (low + grid.mullion).min(high), false);
-            let head = if j + 1 == rows as u32 {
-                grid.mullion
-            } else {
-                0.0
-            };
-            add(from, to, low + grid.mullion, high - head, true);
-            add(from, to, high - head, high, false);
-        }
-    }
-    ComponentShape {
-        id,
-        category: Category::Walls,
-        position: g.location_line.start,
-        prisms,
-        symbol: vec![],
-        strokes: vec![],
-        cloud: None,
-    }
 }
 
 impl Document {

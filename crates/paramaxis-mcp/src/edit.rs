@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 use paramaxis_core::{
     Boundary, BuildingModel, BuiltIn, Category, Color, ConnectionKind, DataType, ElementId, Error,
     Hatch, Layer, LayerFunction, Line2, Load, LoadDirection, LoadKind, Loop, OpeningPlacement,
-    ParameterGroup, Pattern, Point2, RoofProfile, RunKind, SlopeArrow, StructuralType, Texture,
-    Through, TopConstraint, Transaction, Transform, Value, WallExtent, WallPlacement,
-    WallStructure, starter,
+    Panel, ParameterGroup, Pattern, Point2, RoofProfile, RunKind, SlopeArrow, StructuralType,
+    Texture, Through, TopConstraint, Transaction, Transform, Value, WallExtent, WallPlacement,
+    WallStructure, Way, starter,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -604,6 +604,30 @@ const OPERATIONS: &[Operation] = &[
                 Anything,
                 "In mm, m², m³ or degrees. For a level or material, its number.",
             ),
+        ],
+        optional: &[],
+    },
+    Operation {
+        name: "set_curtain_grid",
+        about: "Puts the grid lines of one curtain wall where they are told to be, rather than \
+                spaced evenly by its type. With neither list it goes back to its type.",
+        required: &[("wall", Id, "")],
+        optional: &[
+            ("upright", Numbers, "Distances from the start of the wall."),
+            ("level", Numbers, "Heights above the foot of the wall."),
+        ],
+    },
+    Operation {
+        name: "set_curtain_panel",
+        about: "Changes what one panel of a curtain wall is.",
+        required: &[
+            ("wall", Id, ""),
+            (
+                "at",
+                Point,
+                "A place on it: how far from the start of the wall, and up from its foot.",
+            ),
+            ("panel", Text, "\"glass\", \"solid\" or \"empty\"."),
         ],
         optional: &[],
     },
@@ -1551,6 +1575,35 @@ fn run(
             for id in a.ids(t, names, "ids")? {
                 set_parameter(t, names, id, a)?;
             }
+            Ok(vec![])
+        }
+        "set_curtain_grid" => {
+            let wall = a.id(t, names, "wall")?;
+            let lines = [
+                (Way::Upright, a.numbers("upright")?),
+                (Way::Level, a.numbers("level")?),
+            ];
+            if lines.iter().all(|(_, at)| at.is_none()) {
+                t.reset_glazing(wall)?;
+                return Ok(vec![]);
+            }
+            t.edit_glazing(wall, |grid, size| {
+                for (way, at) in &lines {
+                    if let Some(at) = at {
+                        grid.set_lines(size, *way, at)?;
+                    }
+                }
+                Ok(())
+            })?;
+            Ok(vec![])
+        }
+        "set_curtain_panel" => {
+            let (wall, at) = (a.id(t, names, "wall")?, a.point("at")?);
+            let wanted = a.text("panel")?;
+            let mut all = Panel::ALL.into_iter();
+            let panel = all.find(|p| p.name().eq_ignore_ascii_case(wanted));
+            let panel = panel.ok_or("\"panel\" must be glass, solid or empty")?;
+            t.edit_glazing(wall, |grid, size| grid.set_panel(size, at, panel))?;
             Ok(vec![])
         }
         "change_type" => {

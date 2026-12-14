@@ -12,6 +12,7 @@ mod category;
 mod check;
 mod cloud;
 mod concrete;
+mod curtain;
 mod cut;
 mod dig;
 mod document;
@@ -98,6 +99,7 @@ pub use cloud::{
     CLOUD_FILES, CLOUD_SLICE, CloudBuilder, MOST_POINTS, PlacedCloud, PointCloud, is_cloud,
 };
 pub use concrete::{ConcreteGrade, ConcreteUse};
+pub use curtain::{Bar, CLOSEST, Glazing, GridLine, Panel, Way};
 pub use cut::ShaftShape;
 pub use document::{DeletionImpact, Document};
 pub use drafting::HEIGHT_OVER;

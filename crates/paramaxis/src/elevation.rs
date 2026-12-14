@@ -15,9 +15,9 @@ use paramaxis_core::{
     VisualStyle,
 };
 use paramaxis_tools::{
-    CutFace, CutLayers, DimensionTool, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool,
-    Plane, Pointer, SideBox, SideDrag, SideMove, Sketch, StructureTool, TextTool, can_tag,
-    cut_faces, depths, extent, round_elevation, side_boxes, stepped_faces, stepped_layers,
+    CurtainTool, CutFace, CutLayers, DimensionTool, DraftTool, Facing, LevelTool, ModelLineTool,
+    NoteTool, Plane, Pointer, SideBox, SideDrag, SideMove, Sketch, StructureTool, TextTool,
+    can_tag, cut_faces, depths, extent, round_elevation, side_boxes, stepped_faces, stepped_layers,
 };
 use paramaxis_view::{FlatView, Projection, Ray, Scene};
 
@@ -246,6 +246,8 @@ pub enum Draws<'a> {
     /// Changes what is there, so it goes by the place itself and not by what
     /// is near it.
     Edges(&'a LineworkTool),
+    /// Changes the grid of a curtain wall.
+    Curtain(&'a CurtainTool),
 }
 
 impl Elevation {
@@ -983,7 +985,13 @@ impl Overlay<'_> {
         match self.draws {
             Some(Draws::Draft(tool)) if tool.kind == paramaxis_tools::DraftKind::Spot => at,
             Some(Draws::Modify(_, tool)) if tool.op == paramaxis_tools::Op::MirrorPick => at,
-            Some(Draws::Edges(_) | Draws::Trim(_) | Draws::Dimension(..) | Draws::Tag(..)) => at,
+            Some(
+                Draws::Edges(_)
+                | Draws::Curtain(_)
+                | Draws::Trim(_)
+                | Draws::Dimension(..)
+                | Draws::Tag(..),
+            ) => at,
             _ => self.elevation.snapped(at, reach),
         }
     }
@@ -1756,6 +1764,30 @@ impl canvas::Program<Message> for Overlay<'_> {
                         let at = Point2::new(q[0], q[1]);
                         screen(self.elevation.plane.across(at), q[2])
                     });
+                }
+            }
+            Some(Draws::Curtain(tool)) => {
+                let shown = tool.preview();
+                let line = |[a, b]: [Point2; 2]| Path::line(screen(a.x, a.y), screen(b.x, b.y));
+                for part in &shown.grid {
+                    let strength = match part.bar {
+                        paramaxis_core::Bar::Mullion => 0.6,
+                        paramaxis_core::Bar::Joint => 0.35,
+                        paramaxis_core::Bar::Gone => 0.15,
+                    };
+                    frame.stroke(&line(part.ends), stroke(ACCENT.scale_alpha(strength), 1.0));
+                }
+                for [a, b] in shown.panels {
+                    let (a, b) = (screen(a.x, a.y), screen(b.x, b.y));
+                    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+                    let size = Size::new((a.x - b.x).abs(), (a.y - b.y).abs());
+                    frame.fill_rectangle(Point::new(x, y), size, ACCENT.scale_alpha(0.25));
+                }
+                for ends in shown.lines {
+                    frame.stroke(&line(ends), stroke(ACCENT, 2.5));
+                }
+                for (at, says) in shown.says {
+                    plan::label(&mut frame, says, screen(at.x, at.y), ACCENT);
                 }
             }
             Some(Draws::Trim(tool)) => {

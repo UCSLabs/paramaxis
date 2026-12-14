@@ -1194,6 +1194,7 @@ impl<'a> Transaction<'a> {
                 false => [WallJoin::Free; 2],
             },
             through: BTreeSet::new(),
+            glazing: None,
         };
         wall.line = wall.towards_exterior(p.line, p.offset);
         Ok(self.add_new(p.wall_type, Shape::Wall(wall), Values::new()))
@@ -1237,6 +1238,7 @@ impl<'a> Transaction<'a> {
             for id in hosted.map(|(id, _)| id).collect::<Vec<_>>() {
                 self.update_opening(id, |o| o.along -= shift)?;
             }
+            self.regrid(wall, |g| g.shift(shift))?;
         }
         Ok(())
     }

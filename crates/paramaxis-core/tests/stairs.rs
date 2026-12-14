@@ -297,14 +297,117 @@ fn curtain_walls_are_panels_and_mullions() {
     assert_eq!(glass(&h), 4 * 2);
     h.edit(|t| t.set_parameter(kind, BuiltIn::PanelWidth, Value::Length(1000.0)));
     assert_eq!(glass(&h), 6 * 2);
-    // A hole takes out the panels it meets.
+    // Panels go round a hole, less a sliver at each side.
     let l1 = h.p.l1;
     h.edit(|t| t.create_wall_opening(wall, l1, 500.0, 0.0, [900.0, 2100.0]));
-    assert_eq!(glass(&h), 5 * 2);
+    assert_eq!(glass(&h), 5 * 2 + 1);
     let thin = Value::Length(40.0);
     assert!(h.p.set(kind, BuiltIn::PanelWidth, thin).is_err());
     h.edit(|t| t.set_curtain_grid(kind, None));
     assert!(h.model.components().is_empty());
+}
+
+#[test]
+fn curtain_walls_are_changed_by_hand() {
+    let mut h = Tower::new();
+    let grid = CurtainGrid {
+        width: 1500.0,
+        height: 1500.0,
+        mullion: 50.0,
+    };
+    let mut placement = h.p.placement(WallExtent::Up(3000.0));
+    placement.line = line(0.0, 0.0, 6000.0, 0.0);
+    let wall = h.edit(|t| {
+        let kind = t.duplicate_type(t.default_wall_type(), "Curtain")?;
+        t.set_curtain_grid(kind, Some(grid))?;
+        placement.wall_type = kind;
+        t.create_wall(&placement)
+    });
+    // Where what is of some colour is, along the wall and up.
+    let of = |h: &Tower, wall, glass: bool| {
+        let parts = h.parts(wall).iter();
+        let parts = parts.filter(|p| (p.color == Color::GLASS) == glass);
+        let mut all: Vec<_> = parts
+            .map(|p| {
+                let x = p.outline.iter().map(|p| p.x);
+                let (a, b) = (
+                    x.clone().fold(f64::MAX, f64::min),
+                    x.fold(f64::MIN, f64::max),
+                );
+                [a, b, p.low, p.high].map(|v| v.round() as i32)
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    let at = |x, y| Point2::new(x, y);
+    assert_eq!(of(&h, wall, true).len(), 8);
+    assert!(!h.p.doc.has_own_grid(wall));
+    let (up, flat) = (Way::Upright, Way::Level);
+    h.edit(|t| t.edit_glazing(wall, |g, size| g.slide(size, up, 1500.0, 1000.0)));
+    assert!(h.p.doc.has_own_grid(wall));
+    let panes = of(&h, wall, true);
+    assert_eq!(panes[0], [25, 975, 50, 1475]);
+    assert_eq!(panes[2], [1025, 2975, 50, 1475]);
+    // Too near another, or over the edge.
+    for to in [2950.0, 50.0, 4000.0, f64::NAN] {
+        let close =
+            |t: &mut Transaction<'_>| t.edit_glazing(wall, |g, size| g.slide(size, up, 1000.0, to));
+        assert!(h.p.doc.transact("Slide", close).is_err());
+    }
+    // Part of a line, below the level one only.
+    h.edit(|t| t.edit_glazing(wall, |g, size| g.add(size, up, 500.0, Some(700.0))));
+    let panes = of(&h, wall, true);
+    assert_eq!(panes.len(), 9);
+    assert!(panes.contains(&[25, 475, 50, 1475]) && panes.contains(&[25, 975, 1525, 2950]));
+    // Two panels made one, and then not glass.
+    h.edit(|t| {
+        t.edit_glazing(wall, |g, size| {
+            g.set_bar(size, (flat, 1500.0), Some(2000.0), Bar::Gone)
+        })
+    });
+    assert!(of(&h, wall, true).contains(&[1025, 2975, 50, 2950]));
+    h.edit(|t| {
+        t.edit_glazing(wall, |g, size| {
+            g.set_panel(size, at(2000.0, 2500.0), Panel::Solid)
+        })
+    });
+    assert!(of(&h, wall, false).contains(&[1025, 2975, 50, 2950]));
+    // They stay so when a line beside them moves.
+    h.edit(|t| t.edit_glazing(wall, |g, size| g.slide(size, up, 3000.0, 2000.0)));
+    assert!(of(&h, wall, false).contains(&[1025, 1975, 50, 2950]));
+    let glazing = h.p.doc.glazing(wall).unwrap();
+    let found = glazing
+        .panel_at(at(6000.0, 3000.0), at(1100.0, 100.0))
+        .unwrap();
+    assert_eq!((found.0, found.1.len()), (Panel::Solid, 2));
+    // No mullion, so that panes nearly touch.
+    h.edit(|t| {
+        t.edit_glazing(wall, |g, size| {
+            g.set_bar(size, (up, 4500.0), None, Bar::Joint)
+        })
+    });
+    assert!(of(&h, wall, true).contains(&[2025, 4495, 50, 1475]));
+    h.edit(|t| {
+        t.edit_glazing(wall, |g, _| {
+            g.fill_bars();
+            Ok(())
+        })
+    });
+    assert!(of(&h, wall, true).contains(&[2025, 4475, 50, 1475]));
+
+    // It stays where it is as the wall grows at its start, and is split.
+    let before = of(&h, wall, true);
+    h.edit(|t| t.set_wall_line(wall, line(-400.0, 0.0, 6000.0, 0.0)));
+    assert!(before[2..].iter().all(|p| of(&h, wall, true).contains(p)));
+    let rest = h.edit(|t| t.split_wall(wall, at(3000.0, 0.0)));
+    assert!(of(&h, wall, true).contains(&[2025, 2975, 50, 1475]));
+    assert!(of(&h, rest, true).contains(&[4525, 5975, 50, 1475]));
+    h.edit(|t| t.reset_glazing(wall));
+    assert!(!h.p.doc.has_own_grid(wall));
+    let plain = h.p.wall_to_l2();
+    let none = |t: &mut Transaction<'_>| t.edit_glazing(plain, |g, _| g.remove(up, 10.0));
+    assert!(h.p.doc.transact("None", none).is_err());
 }
 
 #[test]

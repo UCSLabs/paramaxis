@@ -2810,6 +2810,7 @@ impl Document {
                     let faces = [g.exterior_face, g.interior_face];
                     let fits = faces.iter().all(|f| f.length() >= MIN_SIZE);
                     let wall = self.wall(id)?;
+                    wall.glazing.as_ref().map_or(Ok(()), |g| g.check())?;
                     if wall.slant != 0.0
                         && (wall.line.is_arc()
                             || wall.attached.is_some()

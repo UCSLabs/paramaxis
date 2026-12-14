@@ -761,6 +761,11 @@ impl Transaction<'_> {
         for id in hosted {
             self.update_opening(id, |o| o.along *= by)?;
         }
+        for id in ids {
+            if self.wall(*id).is_ok() {
+                self.regrid(*id, |g| g.stretch(by))?;
+            }
+        }
         Ok(())
     }
 
@@ -821,6 +826,7 @@ impl Transaction<'_> {
                 o.along -= cut;
             })?;
         }
+        self.regrid(rest, |g| g.shift(cut))?;
         // The new ends meet in the usual way. Only the old ones keep theirs.
         self.set_wall_join(rest, 0, WallJoin::Miter)?;
         self.set_wall_join(wall, 1, WallJoin::Miter)?;

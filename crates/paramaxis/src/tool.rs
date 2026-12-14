@@ -6,9 +6,9 @@ use iced::widget::{button, checkbox, container, row, text, text_input};
 use iced::{Center, Element};
 use paramaxis_core::{Document, ElementId, Enclosure, Point2, Result, Side};
 use paramaxis_tools::{
-    Clicked, ComponentTool, DimensionTool, DraftTool, EyeTool, HoleTool, JoinTool, LevelTool,
-    LineTool, ModelLineTool, ModifySettings, ModifyTool, NoteTool, Op, OpeningTool, Outcome,
-    PlanWall, Pointer, RailingTool, RunTool, SiteTool, Sketch, SnapOverride, StairTool,
+    Clicked, ComponentTool, CurtainTool, DimensionTool, DraftTool, EyeTool, HoleTool, JoinTool,
+    LevelTool, LineTool, ModelLineTool, ModifySettings, ModifyTool, NoteTool, Op, OpeningTool,
+    Outcome, PlanWall, Pointer, RailingTool, RunTool, SiteTool, Sketch, SnapOverride, StairTool,
     StructureTool, TextTool, WallTool,
 };
 
@@ -86,6 +86,8 @@ pub enum Tool {
     Eye(EyeTool),
     /// Draws edges in a line style, in one view only.
     Linework(LineworkTool),
+    /// Changes the grids of curtain walls, in elevations and sections.
+    Curtain(CurtainTool),
     /// Places copies of a group, each with one click.
     Group(ElementId),
     /// Puts down what was copied.
@@ -181,6 +183,7 @@ impl Tool {
             Self::Eye(t) => t.prompt(),
             Self::Text(t) => t.prompt(),
             Self::Linework(_) => LineworkTool::PROMPT,
+            Self::Curtain(t) => t.prompt(),
         }
     }
 
@@ -229,6 +232,7 @@ impl Tool {
             | Self::Through(_)
             | Self::Tag(_)
             | Self::Linework(_)
+            | Self::Curtain(_)
             | Self::Group(_)
             | Self::Paste(_) => {}
         }
@@ -292,7 +296,9 @@ impl Tool {
                 let made = doc.transact("Tag", |t| t.create_tag(view, target, at, leader));
                 Done::Marked(made.map(Some))
             }
-            Self::Level(_) | Self::Linework(_) | Self::Through(_) => Done::Marked(Ok(None)),
+            Self::Level(_) | Self::Linework(_) | Self::Curtain(_) | Self::Through(_) => {
+                Done::Marked(Ok(None))
+            }
             Self::Room(t) => {
                 let scheme = t.scheme;
                 let name = if scheme.is_some() { "Area" } else { "Room" };
@@ -314,6 +320,7 @@ impl Tool {
             Self::Opening(_) => Done::Opened(Ok(None)),
             Self::Sketch(t) => Done::Sketched(t.enter()),
             Self::Line(t) => Done::Marked(t.enter(doc)),
+            Self::Curtain(t) => Done::Marked(t.enter(doc)),
             Self::Level(t) => Done::Marked(t.enter(doc)),
             Self::Hole(t, level) => Done::Marked(t.enter(doc, *level)),
             Self::Room(_)
@@ -345,6 +352,7 @@ impl Tool {
             Self::Opening(_) => false,
             Self::Sketch(t) => t.type_char(c),
             Self::Line(t) => t.type_char(c),
+            Self::Curtain(t) => t.type_char(c),
             Self::Level(t) => t.type_char(c),
             Self::Note(t) => t.type_char(c),
             Self::Draft(t, _) => t.type_char(c),
@@ -380,6 +388,7 @@ impl Tool {
             Self::Opening(_) => {}
             Self::Sketch(t) => t.backspace(),
             Self::Line(t) => t.backspace(),
+            Self::Curtain(t) => t.backspace(),
             Self::Level(t) => t.backspace(),
             Self::Note(t) => t.backspace(),
             Self::Draft(t, _) => t.backspace(),
@@ -419,6 +428,7 @@ impl Tool {
                 true
             }
             Self::Line(t) => t.escape(),
+            Self::Curtain(t) => t.escape(),
             Self::Level(t) => t.escape(),
             Self::Note(t) => t.escape(),
             Self::Draft(t, _) => t.escape(),
@@ -449,6 +459,7 @@ impl Tool {
             Self::Modify(t) => t.restart(),
             Self::Opening(_) | Self::Sketch(_) => {}
             Self::Line(t) => drop(t.escape()),
+            Self::Curtain(t) => drop(t.escape()),
             Self::Level(t) => drop(t.escape()),
             Self::Note(t) => drop(t.escape()),
             Self::Draft(t, _) => drop(t.escape()),
@@ -501,6 +512,7 @@ impl Tool {
             | Self::Paste(_)
             | Self::Join(_)
             | Self::Linework(_)
+            | Self::Curtain(_)
             | Self::Note(_) => {}
         }
     }

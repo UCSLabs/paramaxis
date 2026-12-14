@@ -190,6 +190,37 @@ fn a_small_house_can_be_built() {
 }
 
 #[test]
+fn curtain_walls_and_railings_are_laid_out() {
+    let mut server = opened();
+    let kind = type_like(&mut server, "Walls", "Curtain");
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_walls", "level": "L1", "type": kind, "height": 3000,
+             "points": [[0, 0], [5000, 0]], "as": "glazed"},
+            {"op": "set_curtain_grid", "wall": "$glazed", "upright": [3000, 1200], "level": [2100]},
+            {"op": "set_curtain_panel", "wall": "$glazed", "at": [100, 100], "panel": "Solid"},
+            {"op": "create_slab", "category": "Floors", "level": "L2", "as": "floor",
+             "outline": [[0, 0], [5000, 0], [5000, 4000], [0, 4000]]},
+            {"op": "create_railing", "level": "L1", "path": [[0, 0], [5000, 0]], "on": "$floor"},
+        ]),
+    )
+    .unwrap();
+    let wall = made["results"][0]["ids"][0].clone();
+    let get = |server: &mut Server| {
+        let found = call(server, "get_elements", json!({"ids": [wall.clone()]})).unwrap();
+        found["elements"][0]["geometry"]["curtain_grid"].clone()
+    };
+    let grid = json!({"upright": [1200, 3000], "level": [2100], "by_hand": true});
+    assert_eq!(get(&mut server), grid);
+    let close = json!([{"op": "set_curtain_grid", "wall": wall, "upright": [1200, 1210]}]);
+    assert!(edit(&mut server, close).is_err());
+    let back = json!([{"op": "set_curtain_grid", "wall": wall}]);
+    edit(&mut server, back).unwrap();
+    assert_eq!(get(&mut server)["by_hand"], false);
+}
+
+#[test]
 fn an_edit_happens_entirely_or_not_at_all() {
     let mut server = opened();
     let walls =

@@ -265,6 +265,7 @@ fn about_tool(doc: &paramaxis_core::Document, tool: &Tool) -> &'static str {
         Tool::Text(_) => "Model text",
         Tool::Join(_) => "Wall corners",
         Tool::Linework(_) => "Linework",
+        Tool::Curtain(_) => "Curtain walls",
         Tool::Group(_) => "Groups, assemblies",
         Tool::Paste(_) => "Copy and paste",
     }
