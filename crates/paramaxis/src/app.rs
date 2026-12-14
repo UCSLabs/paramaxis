@@ -352,6 +352,8 @@ pub enum Command {
     Viewer,
     /// Tags every door and window on the plan in front.
     TagAll,
+    /// Moves tags off each other and off other writing.
+    TagsApart,
     /// Names the rooms that a section goes through.
     TagRoom,
     /// Opens the view that the callout or section in hand stands for.
@@ -496,6 +498,7 @@ impl Command {
             Self::Dimension => "Dimension".into(),
             Self::Tag => "Tag".into(),
             Self::TagAll => "Tag all…".into(),
+            Self::TagsApart => "Arrange tags".into(),
             Self::TagRoom => "Tag room".into(),
             Self::Crop3d(_) | Self::CropPlan(_) | Self::CropSide(_) => "Crop view".into(),
             Self::FindText => "Find/Replace".into(),
@@ -4021,6 +4024,7 @@ impl App {
                 }
             }
             Command::TagAll => self.open_review(review::Page::Tags),
+            Command::TagsApart => self.arrange_tags(),
             Command::FindText => self.open_find(),
             Command::Spelling => self.open_spelling(),
             Command::OpenMarked => {
@@ -7071,6 +7075,7 @@ impl App {
                     ],
                     vec![
                         run(i::TAG_ALL, "Tag all…", Command::TagAll),
+                        run(i::TAGS_APART, "Arrange tags", Command::TagsApart),
                         draft(i::MATERIAL_TAG, "Material tag", DraftKind::Material),
                         draft(i::STEPS, "Tread numbers", DraftKind::Steps),
                         draft(i::WAY, "Span or way up", DraftKind::Way),
@@ -18593,6 +18598,63 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn tags_are_kept_off_each_other() {
+        use crate::tag_all::Message as M;
+        use paramaxis_core::{PasteOn, Point2, TopConstraint};
+        let mut ui = Ui::with(paramaxis_core::starter::empty().unwrap());
+        let mut posts = vec![];
+        ui.0.change("Posts", |t| {
+            let (kind, level) = (t.types_in(Category::StructuralColumns)[0], t.levels()[0]);
+            let top = TopConstraint::Unconnected { height: 3000.0 };
+            for x in [0.0, 300.0, 600.0] {
+                posts.push(t.create_post(kind, level, top, Point2::new(x, 0.0), 0.0)?);
+            }
+            Ok(())
+        });
+        let view = ui.0.front_plan().unwrap();
+        let on = PasteOn::Plan(view);
+        let places = |ui: &Ui| -> Vec<Point2> {
+            let tags = ui.0.doc.tags_on(on).into_iter();
+            tags.map(|t| ui.0.doc.tag_at(t, on).unwrap()).collect()
+        };
+        let nearest = |all: &[Point2]| {
+            let gap = |a: Point2, b: Point2| (a.x - b.x).hypot(a.y - b.y);
+            let pairs = [(0, 1), (1, 2), (0, 2)];
+            let gaps = pairs.map(|(i, j)| gap(all[i], all[j]));
+            gaps.into_iter().fold(f64::MAX, f64::min)
+        };
+        let tag_all = |ui: &mut Ui, apart: bool| {
+            ui.0.run(Command::TagAll);
+            let _ =
+                ui.0.update(Message::Review(review::Message::Tags(M::Apart(apart))));
+            ui.choose("Add tags");
+            assert_eq!(ui.0.status(), "Added 3 tags.");
+        };
+        tag_all(&mut ui, false);
+        assert!((nearest(&places(&ui)) - 300.0).abs() < 1.0);
+        // The button moves them later, unless it is told of only some.
+        let first = ui.0.doc.tags_on(on)[0];
+        ui.0.select(Some(first));
+        ui.choose("Annotate");
+        ui.choose("Arrange tags");
+        assert_eq!(ui.0.status(), "Moved 1 tag.");
+        ui.0.select(None);
+        ui.0.run(Command::TagsApart);
+        assert_eq!(ui.0.status(), "Moved 1 tag.");
+        assert!(nearest(&places(&ui)) > 490.0);
+        ui.0.run(Command::TagsApart);
+        assert!(ui.0.status().contains("already"), "{}", ui.0.status());
+        // Or they start so, in one step.
+        ui.0.doc.undo(3);
+        ui.0.model_changed();
+        assert!(places(&ui).is_empty());
+        tag_all(&mut ui, true);
+        assert!(nearest(&places(&ui)) > 490.0);
+        ui.0.doc.undo(1);
+        assert!(places(&ui).is_empty());
     }
 
     #[test]

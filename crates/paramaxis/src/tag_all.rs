@@ -1,24 +1,21 @@
 //! The dialog that tags everything of some kinds that a view shows and that
 //! has no tag there yet.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use iced::widget::{checkbox, column, pick_list, radio, row, scrollable, space, text, text_input};
 use iced::{Center, Element, Fill};
-use paramaxis_core::{Category, Document, ElementId, Point2, Side, TagTurn};
+use paramaxis_core::{
+    BuildingModel, Category, Document, ElementId, PasteOn as On, Point2, Result, TagTurn,
+    TagsApart, Transaction,
+};
 
 use crate::app::App;
 use crate::dialog::{self, cancel};
 use crate::dock::Panel;
+use crate::elevation::Source;
 
 const TEXT_SIZE: f32 = 12.0;
-
-/// Where the tags go.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum On {
-    Plan(ElementId),
-    Side(Side),
-}
 
 /// One thing with no tag, and where that would go.
 #[derive(Debug, Clone, Copy)]
@@ -37,6 +34,8 @@ pub struct Draft {
     chosen: BTreeMap<Category, Row>,
     only_selected: bool,
     leader: bool,
+    /// Whether they are kept off each other and off other writing.
+    apart: bool,
     /// Whether those of long things run along them.
     along: bool,
     /// How long those are, in millimetres on paper.
@@ -57,6 +56,7 @@ pub enum Message {
     Kind(Category, Kind),
     OnlySelected(bool),
     Leader(bool),
+    Apart(bool),
     Along(bool),
     Length(String),
     Done,
@@ -99,6 +99,7 @@ impl Draft {
             only_selected: all.iter().any(|one| one.is_selected),
             all,
             leader: false,
+            apart: true,
             along: true,
             length: "10".into(),
         }
@@ -209,6 +210,7 @@ impl App {
             Message::OnlySelected(on) => draft.only_selected = on,
             Message::Leader(on) => draft.leader = on,
             Message::Along(on) => draft.along = on,
+            Message::Apart(on) => draft.apart = on,
             Message::Length(typed) => draft.length = typed,
             Message::Cancel => self.review.page = None,
             Message::Done => {
@@ -218,7 +220,7 @@ impl App {
                     true => draft.reach().unwrap_or(10.0) * f64::from(draft.scale) / 2_f64.sqrt(),
                     false => 0.0,
                 };
-                let leader = draft.leader;
+                let (leader, apart) = (draft.leader, draft.apart);
                 let wanted = draft.wanted();
                 let wanted: Vec<_> = wanted
                     .map(|(one, kind)| {
@@ -236,7 +238,9 @@ impl App {
                     return;
                 }
                 self.notice = None;
-                self.change("Tag All", |t| {
+                let mut kept = TagsApart::default();
+                self.change_tags("Tag All", on, |t, model| {
+                    let mut made = BTreeSet::new();
                     for (target, at, kind, turn) in wanted {
                         let tag = match on {
                             On::Plan(view) => {
@@ -259,14 +263,97 @@ impl App {
                         if let Some(kind) = kind {
                             t.change_type(tag, kind)?;
                         }
+                        made.insert(tag);
+                    }
+                    if apart {
+                        kept = t.keep_tags_apart(on, &made, model)?;
                     }
                     Ok(())
                 });
                 if self.notice.is_none() {
                     let s = if count == 1 { "" } else { "s" };
-                    self.notice = Some(format!("Added {count} tag{s}."));
+                    let left = left_over(kept.left);
+                    self.notice = Some(format!("Added {count} tag{s}.{left}"));
                 }
             }
+        }
+    }
+}
+
+/// What to say of tags that there is no room for.
+fn left_over(count: usize) -> String {
+    match count {
+        0 => String::new(),
+        1 => " One is still on other writing, as there is no room near it.".into(),
+        n => format!(" {n} are still on other writing, as there is no room near them."),
+    }
+}
+
+impl App {
+    /// The plan, elevation or section in front.
+    fn written_view(&self) -> Option<On> {
+        if let Some(view) = self.active_plan() {
+            return Some(On::Plan(view));
+        }
+        let mut open = self.dock.open_elevations().into_iter();
+        let source = open.find(|s| self.dock.is_visible(Panel::Elevation(*s)))?;
+        self.elevations.get(&source)?.side().map(On::Side)
+    }
+
+    /// Changes tags on a view, knowing the model as that view shows it.
+    fn change_tags(
+        &mut self,
+        name: &str,
+        on: On,
+        edit: impl FnOnce(&mut Transaction<'_>, &BuildingModel) -> Result<()>,
+    ) {
+        let partial = match on {
+            On::Plan(view) => {
+                let moment = self.doc.moment_of(view);
+                moment.and_then(|m| self.moments.get(&m))
+            }
+            On::Side(side) => {
+                let partial = Source::of(side).and_then(|s| self.partial.get(&s));
+                partial.map(|(model, _)| model)
+            }
+        };
+        let model = partial.unwrap_or(&self.model);
+        match self.doc.transact(name, |t| edit(t, model)) {
+            Ok(()) => self.model_changed(),
+            Err(error) => self.notice = Some(format!("Not changed: {error}")),
+        }
+    }
+
+    /// Moves the tags that are selected, or else all in the view in front, off
+    /// each other and off other writing.
+    pub fn arrange_tags(&mut self) {
+        let Some(on) = self.written_view() else {
+            self.notice =
+                Some("Open a plan, an elevation or a section to arrange its tags.".into());
+            return;
+        };
+        let all = self.doc.tags_on(on);
+        let is_chosen = |id: &ElementId| self.view.selected.contains(id);
+        let any = all.iter().any(is_chosen);
+        let tags: BTreeSet<_> = all.into_iter().filter(|id| !any || is_chosen(id)).collect();
+        if tags.is_empty() {
+            self.notice = Some("There are no tags here.".into());
+            return;
+        }
+        self.notice = None;
+        let mut kept = TagsApart::default();
+        self.change_tags("Arrange Tags", on, |t, model| {
+            kept = t.keep_tags_apart(on, &tags, model)?;
+            Ok(())
+        });
+        if self.notice.is_none() {
+            let left = left_over(kept.left);
+            self.notice = Some(match kept.moved {
+                0 if kept.left == 0 => "Every tag is clear of other writing already.".into(),
+                0 => left.trim_start().into(),
+                1 => format!("Moved 1 tag.{left}"),
+                n => format!("Moved {n} tags.{left}"),
+            });
         }
     }
 }
@@ -364,6 +451,13 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
         .push(length)
         .spacing(12)
         .align_y(Center),
+    )
+    .push(
+        checkbox(draft.apart)
+            .label("Keep them off each other and off other writing")
+            .size(14)
+            .text_size(TEXT_SIZE)
+            .on_toggle(Message::Apart),
     )
     .push(
         row![

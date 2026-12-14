@@ -3,9 +3,10 @@
 use std::collections::BTreeSet;
 
 use paramaxis_core::{
-    Calculation, Category, Column, Document, Draft, ElementId, Facing, Line2, MarkShape, Note,
-    PaperSize, Part, Placed, Point2, Reference, Revision, Schedule, ScheduleField, SchedulePart,
-    Share, Sheet, Side, Symbol, SymbolView, Transaction, ViewKind, ViewMark, Viewport,
+    BuildingModel, Calculation, Category, Column, Document, Draft, ElementId, Facing, Line2,
+    MarkShape, Note, PaperSize, Part, PasteOn, Placed, Point2, Reference, Revision, Schedule,
+    ScheduleField, SchedulePart, Share, Sheet, Side, Symbol, SymbolView, Transaction, ViewKind,
+    ViewMark, Viewport,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -246,8 +247,9 @@ pub const OPERATIONS: &[Operation] = &[
             (
                 "offset",
                 Point,
-                "How far from the middle of each, east and north. Doors and windows have theirs \
-                 just inside if left out, and others in the middle.",
+                "How far from the middle of each, east and north. If left out, doors and windows \
+                 have theirs just inside and others in the middle, or as near as there is no \
+                 other writing.",
             ),
             (
                 "type",
@@ -257,6 +259,19 @@ pub const OPERATIONS: &[Operation] = &[
                  the same kind of thing.",
             ),
         ],
+    },
+    Operation {
+        name: "arrange_tags",
+        about: "Moves tags off each other and off other writing on a plan, an elevation or a \
+                section, each to the nearest place that is clear. One that goes far gets a line \
+                to what it is about. Those that are pinned or in groups stay.",
+        required: &[(
+            "view",
+            Id,
+            "The number of a plan or section, or North, East, South or West. A level stands for \
+             its floor plan.",
+        )],
+        optional: &[("ids", Ids, "The tags to move. All on the view if left out.")],
     },
     Operation {
         name: "create_dimension",
@@ -773,7 +788,27 @@ pub fn run(
                 }
                 made.push(tag);
             }
+            if by.is_none() {
+                let model = BuildingModel::new(t);
+                let tags = made.iter().copied().collect();
+                t.keep_tags_apart(PasteOn::Plan(view), &tags, &model)?;
+            }
             Ok(made)
+        }
+        "arrange_tags" => {
+            let on = match placed(t, names, a)? {
+                Placed::Plan(id) => PasteOn::Plan(id),
+                Placed::Elevation(facing) => PasteOn::Side(Side::Facing(facing)),
+                Placed::Section(id) => PasteOn::Side(Side::Section(id)),
+                _ => return Err("tags are only on plans, elevations and sections".into()),
+            };
+            let tags: BTreeSet<_> = match a.get("ids") {
+                Some(_) => a.ids(t, names, "ids")?.into_iter().collect(),
+                None => t.tags_on(on).into_iter().collect(),
+            };
+            let model = BuildingModel::new(t);
+            t.keep_tags_apart(on, &tags, &model)?;
+            Ok(tags.into_iter().collect())
         }
         "create_dimension" => {
             let view = plan(t, names, a)?;

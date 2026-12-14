@@ -1804,9 +1804,10 @@ impl Mark {
                     return;
                 }
                 let tall = f64::from(height);
-                let wide = |line: &str| line.chars().count() as f64 * tall * 0.8;
+                // As it is in print.
+                let wide = |line: &str| crate::drawing::width_of(line, tall);
                 let [half, h] = extent(text, tall, wide);
-                let half = half.max(tall * 0.5) + tall * 0.5;
+                let half = half.max(tall * 0.5) + tall * 1.2 / PAPER_TEXT;
                 let round = around([half, h], tall) as f32;
                 let (w, h) = (half as f32, h as f32);
                 let shape = match category {

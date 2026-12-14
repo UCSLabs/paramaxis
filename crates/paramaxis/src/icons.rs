@@ -158,6 +158,7 @@ icons! {
     INSULATION = "i M3 5h18M3 19h18|a M3 19l3-14 3 14 3-14 3 14 3-14 3 14";
     TAG = "f M3 12l7-7h11v14H10z|a M12 12h6|d M8 12h.01";
     TAG_ALL = "f M2 9l5-5h9v10H7z|f M9 15l5-5h8v10h-8z";
+    TAGS_APART = "f M2 3h9v6H2z|f M13 15h9v6h-9z|a M13 6h6v6M16 9l3 3 3-3M11 18H5v-6M8 15l-3-3-3 3";
     TEXT = "i M5 7V4h14v3M12 4v16|a M9 20h6";
 
     // Checking.

@@ -1022,6 +1022,13 @@ fn a_set_of_drawings_can_be_made() {
         ]),
     );
     assert_eq!(again.unwrap()["results"][3]["ids"], json!([]));
+    let arranged = edit(
+        &mut server,
+        json!([{"op": "arrange_tags", "view": "L1"}, {"op": "arrange_tags", "view": "south"}]),
+    );
+    let arranged = arranged.unwrap();
+    assert_eq!(arranged["results"][0]["ids"].as_array().unwrap().len(), 2);
+    assert_eq!(arranged["results"][1]["ids"], json!([]));
     let views = call(&mut server, "list_views", json!({})).unwrap();
     let sheet_now = &views["sheets"][1];
     assert_eq!(sheet_now["number"], "X1");
