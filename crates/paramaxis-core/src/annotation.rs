@@ -261,10 +261,10 @@ impl Document {
                             let style = self.region_style(i.type_id).ok()?;
                             self.region_drawn(shape, style, i.line_style, paper)
                         }
-                        crate::Draft::Cloud { outline, revision } => {
+                        cloud @ crate::Draft::Cloud { .. } => {
                             let paper = f64::from(self.view_scale(view).unwrap_or(100));
                             let on = self.sheet_of(crate::Placed::Plan(view));
-                            self.cloud_drawn(outline, *revision, paper, on)?
+                            self.cloud_drawn(cloud, paper, on)?
                         }
                         kind => match crate::keynotes::numbered(self, kind, &numbers) {
                             Some(numbered) => self.drawn(view, &numbered, Some(model))?,

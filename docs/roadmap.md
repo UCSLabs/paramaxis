@@ -184,6 +184,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 173. Keynotes chosen from a file, with headings, and numbers on sheets in place of keys (9.7)
 174. Keynotes that take their key from a type or a material (9.7)
 175. A print window: printers or PDFs, what to print, the paper, and sets and setups that are kept (15.9, 15.10)
+176. Numbers of revisions dragged to anywhere round their clouds, with a line to them (9.7)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -311,8 +312,7 @@ Cloud features are excluded, as in the spec (21).
   size on paper, which does not change that of the sheet. Pictures in them
   come from PNG, JPEG and BMP files beside the drawing, are whole even if the drawing cuts
   them short, and are left out of sheets written as DWG or DXF and of drawings put on plans. Those
-  embedded in a drawing from another program are left out. The number of a revision is always at
-  the same corner of its cloud. A box on a sheet takes in what is drawn on the sheet
+  embedded in a drawing from another program are left out. A box on a sheet takes in what is drawn on the sheet
   and not its views, and notes by where they start. Notes stay level when they are turned with other things. Mirroring about something picked works in plans only. Matchlines and revision clouds are made of straight lines only, and a matchline is on one plan or all of them. Printing is by the printing system of macOS and Linux, and has not been tried on a real
   printer. On Windows a PDF is saved or opened to print from. The printer's own settings, such as
   trays and both sides, are not in the print window, and neither is hiding marks of views or crop edges. The 3D view in

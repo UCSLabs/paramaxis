@@ -113,8 +113,8 @@ pub enum Message {
     /// Part of a section, or a jog in it, was dragged to a place, with what to
     /// round distances to.
     Jogged(ElementId, usize, Point2, f64),
-    /// Part of a note was dragged, which makes it this.
-    NoteTo(ElementId, Box<paramaxis_core::Note>),
+    /// Part of a note or a cloud was dragged, which makes it this.
+    NoteTo(ElementId, crate::notes::Reshaped),
     /// The end of a grid or reference plane was dragged to a place.
     Stretched(ElementId, usize, Point2),
     /// A corner of a grid was dragged to a place.
@@ -2046,7 +2046,7 @@ impl Canvas<'_> {
     }
 
     /// The writing that is selected, if nothing else is.
-    fn note(&self) -> Option<(ElementId, &NoteShape)> {
+    fn note(&self) -> Option<(ElementId, notes::Chosen<'_>)> {
         self.tool
             .is_none()
             .then(|| notes::chosen(&self.plan.marks, self.selected))?

@@ -14,6 +14,7 @@ fn cloud(p: &mut Project, view: ElementId) -> Result<ElementId> {
     let draft = Draft::Cloud {
         outline,
         revision: None,
+        number_at: None,
     };
     p.doc.transact("Draw", |t| t.create_draft(view, draft))
 }
@@ -190,4 +191,48 @@ fn clouds_show_as_their_revision_says() {
         spoil(&mut bad);
         assert!(keep(&mut p, &bad, &[]).is_err());
     }
+}
+
+#[test]
+fn numbers_of_clouds_go_where_they_are_put() {
+    let mut p = project();
+    let view = p.doc.view_of(ViewKind::FloorPlan { level: p.l1 }).unwrap();
+    let mut list = three();
+    keep(&mut p, &list, &[]).unwrap();
+    let id = cloud(&mut p, view).unwrap();
+    let usual = tag(&p, view, id).unwrap();
+    let put =
+        |p: &mut Project, to: Option<Point2>| p.doc.transact("Put", |t| t.set_cloud_number(id, to));
+    // Close by it needs no line. Further off it has one, from the nearest edge.
+    put(&mut p, Some(at(1500.0, -600.0))).unwrap();
+    let near = tag(&p, view, id).unwrap();
+    assert_eq!(near.lines.len(), 2);
+    assert_eq!(near.label, Some((at(1500.0, -600.0), "P03".into())));
+    put(&mut p, Some(at(1500.0, -4000.0))).unwrap();
+    let far = tag(&p, view, id).unwrap();
+    assert_eq!(far.lines.len(), 3);
+    assert_eq!(far.lines[1].0[0], at(1500.0, 0.0));
+    let round = &far.lines[2].0;
+    assert!(round.iter().all(|q| q.y < -3000.0), "{round:?}");
+    // It goes with the cloud, and back by its corner.
+    let by = Transform::translation(100.0, 200.0);
+    let ids = BTreeSet::from([id]);
+    p.doc.transact("Move", |t| t.transform(&ids, &by)).unwrap();
+    let moved = tag(&p, view, id).unwrap().label.unwrap().0;
+    assert_eq!(moved, at(1600.0, -3800.0));
+    assert!(p.doc.is_number_moved(id));
+    let back = Transform::translation(-100.0, -200.0);
+    p.doc
+        .transact("Move", |t| t.transform(&ids, &back))
+        .unwrap();
+    put(&mut p, None).unwrap();
+    assert_eq!(tag(&p, view, id).unwrap(), usual);
+    assert!(put(&mut p, Some(at(f64::NAN, 0.0))).is_err());
+    // Not once it is issued.
+    list.all[2].issued = true;
+    keep(&mut p, &list, &[]).unwrap();
+    assert!(matches!(
+        put(&mut p, Some(at(0.0, 0.0))),
+        Err(Error::Locked(_))
+    ));
 }

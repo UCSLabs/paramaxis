@@ -448,6 +448,7 @@ impl DraftTool {
             DraftKind::Cloud if points.len() > 2 => Draft::Cloud {
                 outline: points,
                 revision: None,
+                number_at: None,
             },
             DraftKind::Matchline if points.len() > 1 => Draft::Matchline {
                 points,

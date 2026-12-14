@@ -40,6 +40,7 @@ fn parts_of_a_view_share_what_is_written() {
     let cloud = Draft::Cloud {
         outline: vec![at(7000.0, 0.0), at(8000.0, 0.0), at(8000.0, 1000.0)],
         revision: None,
+        number_at: None,
     };
     let cloud = p
         .doc

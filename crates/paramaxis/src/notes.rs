@@ -9,8 +9,8 @@ use iced::advanced::text::highlighter::{Format, Highlighter};
 use iced::widget::{button, canvas, column, pick_list, row, space, text, text_editor, text_input};
 use iced::{Center, Element, Fill, Font, Length, Point, Rectangle, Renderer, Size, Theme, mouse};
 use paramaxis_core::{
-    Category, Document, ElementId, Lettering, Line2, ListKind, Meets, Note, NoteShape, Point2,
-    TextAlign, Value,
+    Category, Document, Drawn, ElementId, Lettering, Line2, ListKind, Meets, Note, NoteShape,
+    Point2, TextAlign, Value,
 };
 use paramaxis_tools::NoteTool;
 
@@ -343,6 +343,24 @@ pub enum Hold {
     Leader(usize, usize),
     /// How wide it can be.
     Width,
+    /// The number of a cloud, which is no note.
+    Number,
+}
+
+/// What is selected, if parts of it can be dragged.
+#[derive(Clone, Copy)]
+pub enum Chosen<'a> {
+    Note(&'a NoteShape),
+    /// A cloud with a number beside it.
+    Cloud(&'a Drawn),
+}
+
+/// What it becomes by that.
+#[derive(Debug, Clone)]
+pub enum Reshaped {
+    Note(Box<Note>),
+    /// Where the number of a cloud goes.
+    Number(Point2),
 }
 
 /// What is held of the note that is selected, where that was pressed and where
@@ -361,23 +379,49 @@ impl Held {
         }
     }
 
-    /// The note once it is let go, if it was dragged at all.
-    pub fn done(self, shape: &NoteShape, paper: f64) -> Option<Box<Note>> {
-        Some(Box::new(dragged(shape, paper, self.hold, self.to?)))
+    /// What was held once it is let go, if it was dragged at all.
+    pub fn done(self, chosen: Chosen<'_>, paper: f64) -> Option<Reshaped> {
+        let to = self.to?;
+        Some(match chosen {
+            Chosen::Note(shape) => Reshaped::Note(Box::new(dragged(shape, paper, self.hold, to))),
+            Chosen::Cloud(drawn) => {
+                let (at, foot) = (drawn.label.as_ref()?.0, foot(drawn)?);
+                Reshaped::Number(p(to.x + at.x - foot.x, to.y + at.y - foot.y))
+            }
+        })
     }
 }
 
-/// The note that is selected, if nothing else is.
+/// The note or cloud that is selected, if nothing else is.
 pub fn chosen<'a>(
     marks: &'a [(ElementId, Mark)],
     selected: &BTreeSet<ElementId>,
-) -> Option<(ElementId, &'a NoteShape)> {
+) -> Option<(ElementId, Chosen<'a>)> {
     let id = selected.first().filter(|_| selected.len() == 1)?;
     let (_, mark) = marks.iter().find(|(mark, _)| mark == id)?;
-    Some((*id, mark.note()?))
+    let loose = match mark {
+        Mark::Drawn(_, drawn) if drawn.is_loose => Some(Chosen::Cloud(drawn)),
+        _ => None,
+    };
+    Some((*id, mark.note().map(Chosen::Note).or(loose)?))
 }
 
-fn holds(shape: &NoteShape, paper: f64) -> Vec<(Hold, Point2)> {
+/// The middle of the bottom of the triangle round a cloud's number, where it is
+/// held without hiding it.
+fn foot(drawn: &Drawn) -> Option<Point2> {
+    let (round, _) = drawn.lines.last()?;
+    let [a, b] = [*round.first()?, *round.get(1)?];
+    Some(p((a.x + b.x) / 2.0, (a.y + b.y) / 2.0))
+}
+
+fn holds(chosen: Chosen<'_>, paper: f64) -> Vec<(Hold, Point2)> {
+    let shape = match chosen {
+        Chosen::Note(shape) => shape,
+        Chosen::Cloud(drawn) => {
+            let at = foot(drawn).into_iter();
+            return at.map(|at| (Hold::Number, at)).collect();
+        }
+    };
     let [low, high] = extent(shape, paper);
     let x = match shape.note.align {
         TextAlign::Right => low.x,
@@ -392,14 +436,14 @@ fn holds(shape: &NoteShape, paper: f64) -> Vec<(Hold, Point2)> {
     leaders.chain([width]).collect()
 }
 
-/// What of the note would be dragged from a place on the screen.
+/// What would be dragged from a place on the screen.
 pub fn held_at(
-    shape: &NoteShape,
+    chosen: Chosen<'_>,
     paper: f64,
     (view, size): (Transform, Size),
     at: Point,
 ) -> Option<Held> {
-    let holds = holds(shape, paper).into_iter();
+    let holds = holds(chosen, paper).into_iter();
     let near = holds.map(|(hold, q)| (view.to_screen(q, size).distance(at), hold));
     let near = near.filter(|(off, _)| *off <= 7.0);
     let (_, hold) = near.min_by(|a, b| a.0.total_cmp(&b.0))?;
@@ -436,6 +480,7 @@ fn dragged(shape: &NoteShape, paper: f64, hold: Hold, to: Point2) -> Note {
             let wide = (wide / paper).max(shape.height * 2.0);
             note.width = Some((wide * 2.0).round() / 2.0);
         }
+        Hold::Number => {}
     }
     note
 }
@@ -443,21 +488,43 @@ fn dragged(shape: &NoteShape, paper: f64, hold: Hold, to: Point2) -> Note {
 /// Draws the dots to drag the selected note by, and how it would be.
 pub fn draw_holds(
     frame: &mut canvas::Frame,
-    shape: &NoteShape,
+    chosen: Chosen<'_>,
     scale: u32,
     view: Transform,
     held: Option<&Held>,
 ) {
     let (paper, size) = (f64::from(scale), frame.size());
-    let moved = held.and_then(|held| held.done(shape, paper));
-    let moved = moved.map(|note| NoteShape {
-        note: *note,
-        height: shape.height,
-    });
-    if let Some(moved) = &moved {
-        plan::draw_note(frame, moved, view, scale, ACCENT.into());
-    }
-    for (_, at) in holds(moved.as_ref().unwrap_or(shape), paper) {
+    let moved = held.and_then(|held| held.done(chosen, paper));
+    let places = match (chosen, moved) {
+        (Chosen::Note(shape), Some(Reshaped::Note(note))) => {
+            let height = shape.height;
+            let moved = NoteShape {
+                note: *note,
+                height,
+            };
+            plan::draw_note(frame, &moved, view, scale, ACCENT.into());
+            holds(Chosen::Note(&moved), paper)
+        }
+        (Chosen::Cloud(drawn), Some(Reshaped::Number(to))) => {
+            // The triangle that goes round it.
+            let by = drawn
+                .label
+                .as_ref()
+                .map(|(at, _)| (to.x - at.x, to.y - at.y));
+            let (x, y) = by.unwrap_or_default();
+            let carried = |q: &Point2| p(q.x + x, q.y + y);
+            if let Some((round, _)) = drawn.lines.last() {
+                let points: Vec<_> = round.iter().map(carried).collect();
+                let path = canvas::Path::new(|path| plan::add_line(path, &points, view, size));
+                let pen = canvas::Stroke::default().with_color(plan::tone(ACCENT));
+                frame.stroke(&path, pen.with_width(1.5));
+            }
+            let foot = foot(drawn).iter().map(carried).collect::<Vec<_>>();
+            foot.into_iter().map(|at| (Hold::Number, at)).collect()
+        }
+        _ => holds(chosen, paper),
+    };
+    for (_, at) in places {
         let dot = canvas::Path::circle(view.to_screen(at, size), 4.5);
         frame.fill(&dot, plan::tone(ACCENT));
         let rim = canvas::Stroke::default().with_color(plan::tone(plan::SHEET));

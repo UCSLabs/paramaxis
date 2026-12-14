@@ -229,6 +229,7 @@ fn clouds_bulge_outwards_either_way_round() {
             Draft::Cloud {
                 outline,
                 revision: None,
+                number_at: None,
             },
         )
         .unwrap();

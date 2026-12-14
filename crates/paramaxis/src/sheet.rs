@@ -56,8 +56,8 @@ pub enum Message {
     /// The pointer moved or clicked while the lines of something are changed.
     Sketching(Pointer),
     Sketched(Pointer, Picking),
-    /// Part of a note was dragged, which makes it this.
-    NoteTo(ElementId, Box<paramaxis_core::Note>),
+    /// Part of a note or a cloud was dragged, which makes it this.
+    NoteTo(ElementId, crate::notes::Reshaped),
 }
 
 /// What is being drawn on a sheet.

@@ -229,6 +229,12 @@ impl Document {
         self.change_cloud(id).map(|(_, revision)| revision)
     }
 
+    /// Whether the number of a cloud has been put somewhere of its own.
+    pub fn is_number_moved(&self, id: ElementId) -> bool {
+        let cloud = self.draft(id);
+        matches!(cloud, Some(Draft::Cloud { number_at, .. }) if number_at.is_some())
+    }
+
     /// Whether something is a cloud that has been issued as it is.
     pub(crate) fn is_issued(&self, id: ElementId) -> bool {
         let revision = self.change_cloud(id).and_then(|(_, r)| r);
@@ -265,7 +271,10 @@ impl Document {
         let clouds = self.instances().filter_map(|(_, i)| match &i.shape {
             Shape::Drafting(
                 d @ Drafting {
-                    kind: Draft::Cloud { revision, outline },
+                    kind:
+                        Draft::Cloud {
+                            revision, outline, ..
+                        },
                     ..
                 },
             ) if on(d, outline) => *revision,
@@ -298,11 +307,18 @@ impl Document {
     /// a corner. `None` if it is not shown.
     pub(crate) fn cloud_drawn(
         &self,
-        outline: &Loop,
-        revision: Option<u32>,
+        cloud: &Draft,
         paper: f64,
         sheet: Option<ElementId>,
     ) -> Option<Drawn> {
+        let Draft::Cloud {
+            outline,
+            revision,
+            number_at,
+        } = cloud
+        else {
+            return None;
+        };
         let revisions = self.revisions();
         let known = revision.and_then(|r| revisions.get(r));
         let show = known.map_or(CloudShow::Both, |r| r.show);
@@ -322,15 +338,34 @@ impl Document {
             revisions.number(r.id, |id| here.as_ref().is_none_or(|h| h.contains(&id)))
         });
         if !number.is_empty() {
-            // In a triangle, off the corner furthest up and to the right.
-            let corner = outline.iter().copied();
-            let corner = corner.max_by(|a, b| (a.x + a.y).total_cmp(&(b.x + b.y)))?;
             let wide = 4.5 + number.chars().count() as f64 * 1.2;
-            let at = |x: f64, y: f64| {
-                let (x, y) = (wide + 1.0 + x, 3.0 + y);
-                Point2::new(corner.x + x * paper, corner.y + y * paper)
-            };
             let high = wide * 1.2;
+            let usual = || {
+                // Off the corner furthest up and to the right.
+                let corner = outline.iter().copied();
+                let corner = corner.max_by(|a, b| (a.x + a.y).total_cmp(&(b.x + b.y)))?;
+                let (x, y) = (wide + 1.0, 3.0 + high * 0.36);
+                Some(Point2::new(corner.x + x * paper, corner.y + y * paper))
+            };
+            let middle = number_at.or_else(usual)?;
+            let at = |x: f64, y: f64| {
+                let y = y - high * 0.36;
+                Point2::new(middle.x + x * paper, middle.y + y * paper)
+            };
+            if show == CloudShow::Both && number_at.is_some() {
+                // A line from the cloud, if it is too far off to tell whose it is.
+                let edges = crate::slab::edges(outline).map(|e| e.nearest(middle));
+                let off = |q: &Point2| Line2::new(*q, middle).length();
+                let from = edges.min_by(|a, b| off(a).total_cmp(&off(b)))?;
+                let corners = [at(-wide, 0.0), at(wide, 0.0), at(0.0, high * 1.3)];
+                let gap = |q: &Point2| Line2::new(from, *q).length();
+                let sides = [at(0.0, 0.0)].into_iter().chain(corners);
+                let to = sides.min_by(|a, b| gap(a).total_cmp(&gap(b)))?;
+                let is_inside = crate::slab::contains(outline, middle);
+                if !is_inside && gap(&to) > 8.0 * paper {
+                    drawn.lines.push((vec![from, to], false));
+                }
+            }
             let round = vec![
                 at(-wide, 0.0),
                 at(wide, 0.0),
@@ -338,7 +373,8 @@ impl Document {
                 at(-wide, 0.0),
             ];
             drawn.lines.push((round, false));
-            drawn.label = Some((at(0.0, high * 0.36), number));
+            drawn.label = Some((middle, number));
+            drawn.is_loose = true;
         }
         Some(drawn)
     }
@@ -430,6 +466,29 @@ impl Transaction<'_> {
         self.check_unpinned([&id])?;
         self.check_open(revision)?;
         self.point_cloud(id, revision)
+    }
+
+    /// Puts the number of a cloud somewhere, or back by its corner.
+    pub fn set_cloud_number(&mut self, id: ElementId, at: Option<Point2>) -> Result<()> {
+        if self.change_cloud(id).is_none() {
+            return Err(crate::document::wrong_kind(id, "revision cloud"));
+        }
+        self.check_unpinned([&id])?;
+        if self.is_issued(id) {
+            return Err(Error::Locked("a revision that has been issued".into()));
+        }
+        if at.is_some_and(|q| !(q.x.is_finite() && q.y.is_finite())) {
+            return Err(Error::InvalidValue("that is no place for a number".into()));
+        }
+        self.update_instance(id, |i| {
+            if let Shape::Drafting(Drafting {
+                kind: Draft::Cloud { number_at, .. },
+                ..
+            }) = &mut i.shape
+            {
+                *number_at = at;
+            }
+        })
     }
 
     /// Nothing can be added to a revision once it has been issued.

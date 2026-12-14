@@ -79,6 +79,9 @@ pub enum Draft {
         /// The one of the project's revisions that it is for.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         revision: Option<u32>,
+        /// The middle of its number. By a corner of it, if not given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number_at: Option<Point2>,
     },
     /// Where one part of a plan leaves off and the next goes on.
     Matchline {
@@ -185,6 +188,8 @@ pub struct Drawn {
     /// Written with its middle at a point.
     pub label: Option<(Point2, String)>,
     pub note: Option<Box<crate::NoteShape>>,
+    /// Whether the label can be moved, with the last line, which is round it.
+    pub is_loose: bool,
 }
 
 fn away(a: Point2, b: Point2) -> f64 {
@@ -291,9 +296,12 @@ impl Draft {
                 carry_run(points, bulges, |p| by.apply(p));
             }
             Self::Cloud {
-                outline: points, ..
+                outline, number_at, ..
+            } => {
+                let all = outline.iter_mut().chain(number_at);
+                all.for_each(|p| *p = by.apply(*p));
             }
-            | Self::Matchline { points, .. } => {
+            Self::Matchline { points, .. } => {
                 points.iter_mut().for_each(|p| *p = by.apply(*p));
             }
         }
@@ -353,6 +361,7 @@ impl Draft {
                 lines: vec![(run_points(points, bulges), *dashed)],
                 label: None,
                 note: None,
+                is_loose: false,
             },
             Self::Insulation { from, to, width } => {
                 let line = Line2::new(*from, *to);
@@ -404,6 +413,7 @@ impl Draft {
                     edges: vec![],
                     lines: vec![(frame, false), (vec![corner(side, 0.0), *to], false)],
                     label: Some((*at, key.clone())),
+                    is_loose: false,
                 }
             }
             Self::Cloud { outline, .. } => Drawn {
@@ -446,6 +456,7 @@ impl Draft {
                     ],
                     label: Some((place(0.0, 13.0), "N".into())),
                     note: None,
+                    is_loose: false,
                 }
             }
             Self::Length { from, to, at } => {
@@ -480,6 +491,7 @@ impl Draft {
                         shift(&middle, off.signum() * paper * (3.0 + 4.0 * dy.abs())),
                         format!("{:.0}", line.length()),
                     )),
+                    is_loose: false,
                 }
             }
             _ => return None,
@@ -491,7 +503,14 @@ impl Draft {
         match self {
             Self::Line { points, bulges, .. } => check_run(points, bulges),
             Self::Region(shape) => shape.check(),
-            Self::Cloud { outline, .. } => check_loops(std::slice::from_ref(outline)),
+            Self::Cloud {
+                outline, number_at, ..
+            } => {
+                if number_at.is_some_and(|q| !(q.x.is_finite() && q.y.is_finite())) {
+                    return Err(Error::InvalidValue("that is no place for a number".into()));
+                }
+                check_loops(std::slice::from_ref(outline))
+            }
             Self::Matchline { points, .. } => check_run(points, &[]),
             Self::Keynote { about: Some(_), .. } => Ok(()),
             Self::Keynote { key, .. } => crate::transaction::check_name(key),
@@ -754,6 +773,7 @@ impl Document {
                     edges: vec![],
                     lines,
                     label: Some((label, text.replace(".0°", "°"))),
+                    is_loose: false,
                 }
             }
             Draft::Radius { wall, at } => {
@@ -774,6 +794,7 @@ impl Document {
                     edges: vec![],
                     lines,
                     label: Some((*at, format!("R {radius:.0}"))),
+                    is_loose: false,
                 }
             }
             Draft::Spot { at } => {
@@ -792,6 +813,7 @@ impl Document {
                     edges: vec![],
                     lines: vec![line(1.0, 0.0), line(0.0, 1.0)],
                     label: Some((Point2::new(at.x, at.y + paper * 4.0), text)),
+                    is_loose: false,
                 }
             }
             // Those that need nothing from the model are drawn already.
@@ -822,14 +844,14 @@ impl Document {
                         note: Some(Box::new(self.note_shape(note, i.type_id))),
                         ..Drawn::default()
                     },
-                    Draft::Cloud { outline, revision } => {
+                    cloud @ Draft::Cloud { .. } => {
                         let on = match side {
                             Side::Facing(facing) => self.sheet_of(crate::Placed::Elevation(facing)),
                             Side::Section(id) => self.sheet_of(crate::Placed::Section(id)),
                             Side::Sheet(id) => Some(id),
                             Side::Model(_) => None,
                         };
-                        self.cloud_drawn(outline, *revision, paper, on)?
+                        self.cloud_drawn(cloud, paper, on)?
                     }
                     kind => {
                         let kind = crate::keynotes::numbered(self, kind, &numbers)

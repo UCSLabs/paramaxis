@@ -292,7 +292,14 @@ fn sheets_are_drawn_on() {
     let cloud = |t: &mut Transaction, sheet| {
         let outline = vec![at(10.0, 10.0), at(60.0, 10.0), at(60.0, 40.0)];
         let revision = None;
-        t.create_draft_on(Side::Sheet(sheet), Draft::Cloud { outline, revision })
+        t.create_draft_on(
+            Side::Sheet(sheet),
+            Draft::Cloud {
+                outline,
+                revision,
+                number_at: None,
+            },
+        )
     };
     let made = p
         .doc

@@ -92,6 +92,8 @@ pub enum Message {
     SheetOptions(sheet::Edit),
     /// Which revision a cloud is for.
     CloudRevision(ElementId, Option<u32>),
+    /// Puts its number back by its corner.
+    CloudNumberBack(ElementId),
     MatchlineOnAll(ElementId, bool),
     /// Which view a reference is to.
     ReferTo(ElementId, paramaxis_core::Placed),
@@ -1302,6 +1304,10 @@ impl App {
             Message::Manage(message) => self.update_manage(message),
             Message::Layers(message) => self.update_layers(message),
             Message::Assistant(message) => return self.update_assistant(message),
+            Message::CloudNumberBack(id) => {
+                self.notice = None;
+                self.change("Move Revision Number", |t| t.set_cloud_number(id, None));
+            }
             Message::CloudRevision(id, to) => {
                 self.change("Revision", |t| t.set_cloud_revision(id, to));
             }
@@ -1989,7 +1995,7 @@ impl App {
                 let ids: BTreeSet<_> = ids.collect();
                 self.change("Move", |t| t.move_drawn(side, &ids, x, y));
             }
-            sheet::Message::NoteTo(note, to) => self.change_note(note, *to),
+            sheet::Message::NoteTo(note, to) => self.reshape(note, to),
             sheet::Message::Picked(i) => {
                 view.selected = i;
                 self.notice = None;
@@ -2268,7 +2274,7 @@ impl App {
             self.last_view = Some(Panel::Elevation(source));
         }
         match message {
-            M::NoteTo(note, to) => self.change_note(note, *to),
+            M::NoteTo(note, to) => self.reshape(note, to),
             M::ViewChanged(view) => {
                 if let Some(elevation) = self.elevations.get_mut(&source) {
                     elevation.set_view(Some(view));
@@ -2646,7 +2652,7 @@ impl App {
                 };
                 self.change(name, |t| t.lock_dimension(dimension, between, on));
             }
-            plan::Message::NoteTo(note, to) => self.change_note(note, *to),
+            plan::Message::NoteTo(note, to) => self.reshape(note, to),
             plan::Message::Stretched(line, end, to) => {
                 self.notice = None;
                 // Otherwise it would refit, and move under the pointer.
@@ -4515,6 +4521,18 @@ impl App {
     }
 
     /// A note that had its leaders or its width changed.
+    /// Part of a note or a cloud was dragged somewhere.
+    fn reshape(&mut self, id: ElementId, to: crate::notes::Reshaped) {
+        use crate::notes::Reshaped;
+        match to {
+            Reshaped::Note(note) => self.change_note(id, *note),
+            Reshaped::Number(at) => {
+                self.notice = None;
+                self.change("Move Revision Number", |t| t.set_cloud_number(id, Some(at)));
+            }
+        }
+    }
+
     fn change_note(&mut self, id: ElementId, to: paramaxis_core::Note) {
         self.notice = None;
         // Otherwise it would refit, and move under the pointer.
@@ -6870,7 +6888,12 @@ impl App {
         };
         let current = self.doc.cloud_revision(id)?;
         let strip = crate::revisions::strip(&self.doc, current);
-        Some(strip.map(move |to| Message::CloudRevision(id, to)))
+        let strip = strip.map(move |to| Message::CloudRevision(id, to));
+        let back = self.doc.is_number_moved(id);
+        let back = back.then(|| {
+            crate::dialog::action("Put its number back", Some(Message::CloudNumberBack(id)))
+        });
+        Some(row![strip].push(back).spacing(12).align_y(Center).into())
     }
 
     /// What a matchline or a reference to another view can be set to, if just
@@ -10643,6 +10666,33 @@ mod tests {
         let _ = ui.centre_of("Revision");
         let _ = ui.0.update(Message::CloudRevision(cloud, Some(1)));
         assert_eq!(ui.0.doc.cloud_revision(cloud), Some(Some(1)));
+
+        // Its number is dragged by the foot of its triangle, and put back.
+        let tag = |ui: &Ui| {
+            let all = ui.0.doc.annotations(view, &ui.0.model).into_iter();
+            let mut drawn = all.filter_map(|(id, a)| match a {
+                paramaxis_core::Annotation::Drawn(_, d) if id == cloud => Some(d),
+                _ => None,
+            });
+            drawn.next().unwrap()
+        };
+        let before = tag(&ui);
+        let round = &before.lines.last().unwrap().0;
+        let plan = &ui.0.plans[&view];
+        let size = plan.seen.get();
+        let foot = paramaxis_core::Point2::new((round[0].x + round[1].x) / 2.0, round[0].y);
+        let foot = in_pane(plan.transform(size).to_screen(foot, size), size);
+        let to = Point::new(foot.x + 80.0, foot.y - 60.0);
+        ui.drag(foot, to, keyboard::Modifiers::empty());
+        let (was, now) = (before.label.clone().unwrap().0, tag(&ui).label.unwrap().0);
+        assert!(
+            now.x > was.x && now.y > was.y,
+            "{was:?} {now:?} {}",
+            ui.0.status()
+        );
+        assert!(ui.0.doc.is_number_moved(cloud));
+        ui.choose("Put its number back");
+        assert_eq!(tag(&ui).label, before.label);
 
         ui.0.select(None);
         ui.0.add_sheet();
@@ -15467,7 +15517,14 @@ mod tests {
             let outline = corners.map(|(x, y)| at(x, y)).to_vec();
             made.push(t.create_draft_on(side, Draft::Region(outline.clone().into()))?);
             let revision = None;
-            made.push(t.create_draft_on(side, Draft::Cloud { outline, revision })?);
+            made.push(t.create_draft_on(
+                side,
+                Draft::Cloud {
+                    outline,
+                    revision,
+                    number_at: None,
+                },
+            )?);
             let points = vec![at(50.0, 20.0), at(90.0, 20.0)];
             let line = Draft::Line {
                 points,

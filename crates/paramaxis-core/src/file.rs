@@ -89,8 +89,9 @@ use crate::{
 /// 112 raised and lowered letters, capitals, and lists from other numbers,
 /// 113 keynotes from a file,
 /// 114 those that types and materials have,
-/// and 115 what to print and how. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 115;
+/// 115 what to print and how,
+/// and 116 numbers of clouds put elsewhere. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 116;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

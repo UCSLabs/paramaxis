@@ -11,8 +11,8 @@ use iced::widget::{shader, stack};
 use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 use paramaxis_core::{
     BuildingModel, Category, CategoryKind, CropFrame, DetailLevel, Document, Edge, EdgeLine,
-    EdgeView, ElementId, Line2, NoteShape, PasteOn, Pens, Place, Point2, SectionStep, Side, Sight,
-    Surface, VisualStyle,
+    EdgeView, ElementId, Line2, PasteOn, Pens, Place, Point2, SectionStep, Side, Sight, Surface,
+    VisualStyle,
 };
 use paramaxis_tools::{
     CutFace, CutLayers, DimensionTool, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool,
@@ -80,8 +80,8 @@ pub enum Message {
     /// Everything that a box takes in.
     Boxed(Vec<ElementId>, Choice),
     LevelDragged(ElementId, f64),
-    /// Part of a note was dragged, which makes it this.
-    NoteTo(ElementId, Box<paramaxis_core::Note>),
+    /// Part of a note or a cloud was dragged, which makes it this.
+    NoteTo(ElementId, crate::notes::Reshaped),
     /// Shows the name of a level at its left (0) or right (1), or not.
     LevelBubble(ElementId, usize, bool),
     /// Puts it so far above the level, in millimetres on paper.
@@ -909,7 +909,7 @@ impl Overlay<'_> {
     }
 
     /// The writing that is selected, if nothing else is.
-    fn note(&self) -> Option<(ElementId, &NoteShape)> {
+    fn note(&self) -> Option<(ElementId, notes::Chosen<'_>)> {
         let is_free = self.picking && self.tool.is_none() && self.draws.is_none();
         is_free.then(|| notes::chosen(&self.elevation.marks, self.selected))?
     }
