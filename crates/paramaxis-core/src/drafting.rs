@@ -359,6 +359,8 @@ pub struct Drawn {
     pub edges: Vec<DrawnEdge>,
     /// Written with its middle at a point.
     pub label: Option<(Point2, String)>,
+    /// How tall that is in millimetres on paper, if not as usual.
+    pub height: Option<f64>,
     /// More of those.
     pub numbers: Vec<(Point2, String)>,
     pub note: Option<Box<crate::NoteShape>>,
@@ -584,6 +586,7 @@ impl Draft {
                 bulges,
             } => Drawn {
                 numbers: vec![],
+                height: None,
                 fills: vec![],
                 region: vec![],
                 edges: vec![],
@@ -676,6 +679,7 @@ impl Draft {
                     region: vec![],
                     edges: vec![],
                     numbers: vec![],
+                    height: None,
                     lines: vec![(frame, false), (vec![corner(side, 0.0), *to], false)],
                     label: Some((*at, key.clone())),
                     is_loose: false,
@@ -717,6 +721,7 @@ impl Draft {
                     region: vec![],
                     edges: vec![],
                     numbers: vec![],
+                    height: None,
                     lines: vec![
                         (arrow, false),
                         (vec![place(0.0, 9.0), place(0.0, -3.0)], false),
@@ -748,6 +753,7 @@ impl Draft {
                     region: vec![],
                     edges: vec![],
                     numbers: vec![],
+                    height: None,
                     lines: vec![
                         (vec![*from, shift(from, beyond)], false),
                         (vec![*to, shift(to, beyond)], false),
@@ -1089,6 +1095,23 @@ impl Document {
         Some((along(1.0, 0.0)?, along(0.0, 1.0)?))
     }
 
+    /// How long something says that it is, and what that has in front.
+    pub(crate) fn length_said(&self, draft: &Draft) -> Option<(&'static str, f64)> {
+        match draft {
+            Draft::Length { from, to, .. } => Some(("", away(*from, *to))),
+            Draft::Radius { wall, says, .. } => {
+                let line = self.wall_geometry(*wall).ok()?.location_line;
+                let (_, radius) = line.circle()?;
+                Some(match says {
+                    CurveSays::Radius => ("R ", radius),
+                    CurveSays::Diameter => ("Ø ", radius * 2.0),
+                    CurveSays::Length => ("", line.length()),
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// What something drawn on a view looks like now. `None` if what it is
     /// about has changed so that it means nothing.
     pub fn drawn(
@@ -1146,6 +1169,7 @@ impl Document {
                     region: vec![],
                     edges: vec![],
                     numbers: vec![],
+                    height: None,
                     lines,
                     label: Some((label, text.replace(".0°", "°"))),
                     is_loose: false,
@@ -1219,6 +1243,7 @@ impl Document {
                     region: vec![],
                     edges: vec![],
                     numbers: vec![],
+                    height: None,
                     lines,
                     label: Some((*at, text)),
                     is_loose: false,
@@ -1290,6 +1315,7 @@ impl Document {
                     region: vec![],
                     edges: vec![],
                     numbers: vec![],
+                    height: None,
                     lines: vec![line(1.0, 0.0), line(0.0, 1.0)],
                     label: Some((Point2::new(at.x, at.y + paper * 4.0), text)),
                     is_loose: false,
@@ -1338,7 +1364,8 @@ impl Document {
                     kind => {
                         let kind = crate::keynotes::numbered(self, kind, &numbers)
                             .map_or(std::borrow::Cow::Borrowed(kind), std::borrow::Cow::Owned);
-                        self.drawn_plainly(&kind, paper)?
+                        let drawn = self.drawn_plainly(&kind, paper)?;
+                        self.styled(&kind, i.type_id, drawn)
                     }
                 },
             )),
@@ -1535,6 +1562,7 @@ impl Transaction<'_> {
         }
         let alike = match drafting.kind {
             Draft::Tag { target, .. } => self.tag_type_for(target),
+            _ if category == Category::Dimensions => self.next_dimension_type(),
             _ => None,
         };
         match drafting.kind.item().or(alike) {

@@ -331,7 +331,7 @@ pub struct DraftTool {
     points: Vec<Point2>,
     snap: Option<Snap>,
     override_next: Option<SnapOverride>,
-    preview: Option<Drawn>,
+    preview: Option<Box<Drawn>>,
     under: Option<Line2>,
     /// The upright view it was started on, if not a plan.
     side: Option<Side>,
@@ -469,7 +469,7 @@ impl DraftTool {
     }
 
     pub fn preview(&self) -> Option<&Drawn> {
-        self.preview.as_ref()
+        self.preview.as_deref()
     }
 
     /// What a click would pick, and what has been.
@@ -752,7 +752,8 @@ impl DraftTool {
         }
         let draft = self.draft(at);
         // Heights need the whole model, so they are left until the click.
-        self.preview = draft.and_then(|d| self.seen(&d).or_else(|| doc.drawn(view, &d, None)));
+        let drawn = draft.and_then(|d| self.seen(&d).or_else(|| doc.drawn(view, &d, None)));
+        self.preview = drawn.map(Box::new);
     }
 
     pub fn click(
@@ -907,7 +908,8 @@ impl DraftTool {
         self.preview = match here && suits {
             true => self
                 .draft(at)
-                .and_then(|d| self.seen(&d).or_else(|| doc.drawn_plainly(&d, paper))),
+                .and_then(|d| self.seen(&d).or_else(|| doc.drawn_plainly(&d, paper)))
+                .map(Box::new),
             false => None,
         };
     }
@@ -1133,7 +1135,7 @@ impl DraftTool {
     /// Draws the line again after a change to the pen.
     fn show_line(&mut self) {
         let line = self.line(&self.pen.lines());
-        self.preview = line.and_then(|d| d.plainly(self.paper));
+        self.preview = line.and_then(|d| d.plainly(self.paper)).map(Box::new);
     }
 
     pub fn is_typing(&self) -> bool {

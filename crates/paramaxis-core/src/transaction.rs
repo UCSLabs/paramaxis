@@ -861,7 +861,10 @@ impl<'a> Transaction<'a> {
             equal: false,
             says_equal: false,
         });
-        self.add_to(Category::Dimensions, shape)
+        match self.next_dimension_type() {
+            Some(kind) => Ok(self.add_new(kind, shape, Values::new())),
+            None => self.add_to(Category::Dimensions, shape),
+        }
     }
 
     pub fn create_tag(
@@ -1658,6 +1661,12 @@ impl<'a> Transaction<'a> {
         {
             return Ok(());
         }
+        if self.category(target) == Ok(Category::Dimensions)
+            && self.type_record(target).is_ok()
+            && self.set_dimension_value(target, b, &value)?
+        {
+            return Ok(());
+        }
         if self.category(target) == Ok(Category::TextNotes)
             && self.set_note_value(target, b, &value)?
         {
@@ -2025,6 +2034,7 @@ fn new_type(family: ElementId, name: &str, structure: Option<WallStructure>) -> 
         structural: None,
         run: None,
         region: None,
+        dimension: None,
         values: Values::new(),
     })
 }

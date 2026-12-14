@@ -24,6 +24,16 @@ fn everything() -> (Project, ElementId) {
             courses.families[0].dashes = vec![1.0 / 3.0, -2.0, 0.0].into();
             look.coat.hatch = Hatch::Own(t.add_pattern(courses)?);
             let mask = t.masking_type()?;
+            let metres = t.types_in(Category::Dimensions)[0];
+            let style = DimensionStyle {
+                tick: TickMark::Arrow,
+                unit: LengthUnit::Metres,
+                places: 2,
+                suffix: " m".into(),
+                also: Some(LengthUnit::FeetAndInches),
+                ..t.dimension_style(metres)?
+            };
+            t.set_dimension_style(metres, style)?;
             let style = RegionStyle {
                 hatch: look.coat.hatch,
                 ..t.region_style(mask)?
@@ -2429,12 +2439,19 @@ fn files_saved_by_format_150_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_151_still_open() {
+    let doc = Document::from_file(include_str!("data/format-151.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_151_still_open() {
-    assert_eq!(FORMAT_VERSION, 151);
-    let text = include_str!("data/format-151.paramaxis");
+fn files_saved_by_format_152_still_open() {
+    assert_eq!(FORMAT_VERSION, 152);
+    let text = include_str!("data/format-152.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

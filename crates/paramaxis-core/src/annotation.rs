@@ -47,6 +47,7 @@ pub struct DimensionShape {
     pub is_equal: bool,
     /// Whether it says that, and not how long each is.
     pub says_equal: bool,
+    pub style: crate::DimensionStyle,
 }
 
 impl DimensionShape {
@@ -54,7 +55,7 @@ impl DimensionShape {
     pub fn text(&self, length: f64) -> String {
         match self.says_equal {
             true => "EQ".into(),
-            false => format!("{length:.0}"),
+            false => self.style.says(length),
         }
     }
 }
@@ -112,6 +113,7 @@ pub(crate) fn string_of<R: Copy>(
         locked: vec![],
         is_equal: false,
         says_equal: false,
+        style: Default::default(),
     };
     Some((shape, references))
 }
@@ -321,7 +323,8 @@ impl Document {
                     if d.view == whole
                         && d.references.iter().all(|r| model.includes(self, r.element)) =>
                 {
-                    let shape = self.measure(&d.references, d.at, Some(model))?;
+                    let mut shape = self.measure(&d.references, d.at, Some(model))?;
+                    shape.style = self.dimension_style(i.type_id).unwrap_or_default();
                     Annotation::Dimension(self.held(d, shape))
                 }
                 Shape::Tag(tag) if tag.view == whole && model.includes(self, tag.target) => {
@@ -358,7 +361,9 @@ impl Document {
                         }
                         kind => match crate::keynotes::numbered(self, kind, &numbers) {
                             Some(numbered) => self.drawn(view, &numbered, Some(model))?,
-                            None => self.drawn(view, kind, Some(model))?,
+                            None => {
+                                self.styled(kind, i.type_id, self.drawn(view, kind, Some(model))?)
+                            }
                         },
                     };
                     Annotation::Drawn(d.kind.category(), drawn)

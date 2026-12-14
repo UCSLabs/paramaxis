@@ -115,9 +115,10 @@ use crate::{
 /// several columns, 146 sizes and colours of schedules, 147 what
 /// parameters are for, and 148 headings and order of global parameters, and
 /// those that say how long something is, and 149 diameters, lengths of arcs,
-/// coordinates and slopes, 150 numbers of steps, and 151 tags of materials.
+/// coordinates and slopes, 150 numbers of steps, 151 tags of materials,
+/// and 152 how types of dimension look.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 151;
+pub const FORMAT_VERSION: u32 = 152;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -380,6 +381,12 @@ impl Document {
                             return bad("something that is no region is filled like one");
                         }
                         self.check_region_style(region)?;
+                    }
+                    if let Some(style) = &t.dimension {
+                        if self.category(t.family)? != Category::Dimensions {
+                            return bad("something that is no dimension looks like one");
+                        }
+                        style.check()?;
                     }
                     let family = self.family_record(t.family)?;
                     let sized = family.category.is_hosted() && family.kind == FamilyKind::Loadable;

@@ -580,3 +580,72 @@ fn tags_say_what_the_label_of_their_type_asks_for() {
     label(&mut h, "").unwrap();
     assert_eq!(says(&h, tag), usual);
 }
+
+#[test]
+fn types_of_dimension_say_how_they_look() {
+    let mut h = plan();
+    let (view, walls) = (h.view, h.walls);
+    let ends = [walls[0], walls[1]].map(|w| to(w, Part::Centre));
+    let plain = h.edit(|t| t.create_dimension(view, ends.to_vec(), AT));
+    let usual = h.p.doc.type_of(plain).unwrap();
+    let says = |h: &Plan, id| match h.annotation(id) {
+        Some(Annotation::Dimension(d)) => d.text(d.lengths[0]),
+        Some(Annotation::Drawn(_, d)) => d.label.unwrap().1,
+        other => panic!("{other:?}"),
+    };
+    let was = says(&h, plain);
+    let metres = h.edit(|t| {
+        let metres = t.duplicate_type(usual, "Metres")?;
+        let choice = |name: &str| Value::Choice(name.into());
+        t.set_parameter(metres, BuiltIn::LengthUnits, choice("Metres"))?;
+        t.set_parameter(metres, BuiltIn::LengthSuffix, Value::Text(" m".into()))?;
+        t.set_parameter(metres, BuiltIn::TickMark, choice("Arrow"))?;
+        t.set_parameter(metres, BuiltIn::TextHeight, Value::Length(3.5))?;
+        t.change_type(plain, metres)?;
+        Ok(metres)
+    });
+    let length: f64 = was.parse().unwrap();
+    let in_metres = format!("{:.3} m", length / 1000.0);
+    assert_eq!(says(&h, plain), in_metres);
+    // The next is like the last, and so is one between two places.
+    let (a, b) = (Point2::new(0.0, 0.0), Point2::new(1500.0, 0.0));
+    let at = Point2::new(0.0, 900.0);
+    let free = h.edit(|t| t.create_draft(view, Draft::Length { from: a, to: b, at }));
+    assert_eq!(h.p.doc.type_of(free), Ok(metres));
+    assert_eq!(says(&h, free), "1.500 m");
+    let Some(Annotation::Drawn(_, drawn)) = h.annotation(free) else {
+        panic!("it is drawn");
+    };
+    assert_eq!(drawn.height, Some(3.5));
+    h.edit(|t| {
+        t.set_parameter(metres, BuiltIn::DecimalPlaces, Value::Integer(2))?;
+        let feet = Value::Choice("Feet and inches".into());
+        t.set_parameter(metres, BuiltIn::AlternateUnits, feet)
+    });
+    assert_eq!(says(&h, free), "1.50 m [4' - 11 1/16\"]");
+
+    // An arrow at each end, pointing out, or in from outside if it is short.
+    let Some(Annotation::Dimension(shape)) = h.annotation(plain) else {
+        panic!("it is a dimension");
+    };
+    let reach = |scale: f64| {
+        let marks = shape.marks(scale);
+        assert!(marks.len() == 2 && marks.iter().all(|(m, filled)| *filled && m.len() == 3));
+        (marks[0].0[1].x - marks[0].0[0].x) + (marks[0].0[1].y - marks[0].0[0].y)
+    };
+    assert!((reach(1.0) + reach(length)).abs() > 1.0);
+    assert!(reach(1.0) * reach(length) < 0.0);
+
+    for (parameter, value) in [
+        (BuiltIn::TextHeight, Value::Length(0.0)),
+        (BuiltIn::DecimalPlaces, Value::Integer(-1)),
+        (BuiltIn::LengthUnits, Value::Choice("Cubits".into())),
+        (BuiltIn::WitnessGap, Value::Length(-1.0)),
+        (BuiltIn::LengthPrefix, Value::Text("a\nb".into())),
+    ] {
+        let set =
+            h.p.doc
+                .transact("Bad", |t| t.set_parameter(metres, parameter, value));
+        assert!(set.is_err(), "{parameter:?}");
+    }
+}

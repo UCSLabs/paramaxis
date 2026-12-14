@@ -63,6 +63,7 @@ impl Gauge {
                 locked: vec![],
                 is_equal: false,
                 says_equal: false,
+                style: Default::default(),
             },
             away: (x / length, y / length),
             references,
@@ -389,6 +390,7 @@ pub fn gauges_in(
             away: (gauge.away.0 * times, gauge.away.1 * times),
             shape: DimensionShape {
                 says_equal: shape.says_equal,
+                style: shape.style.clone(),
                 ..gauge.shape
             },
             ..gauge

@@ -244,6 +244,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 233. Diameters, lengths of arcs, spot coordinates and spot slopes (9.7)
 234. Numbers on the treads or risers of stairs (9.7)
 235. Tags that say what things are made of (9.7)
+236. Types of dimension, with their own marks, sizes, units and second units (9.7)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -416,7 +417,7 @@ Cloud features are excluded, as in the spec (21).
   Typing a new value moves one thing that is selected, in plans only. Distances beside it are measured to the nearest faces of
   walls and edges of openings, or their middles, but not to the core of a wall, not for curved walls or sloping neighbours,
   and not while something is being drawn or dragged. Locks and equal spacing show only while their dimension is selected, go when it is deleted, cannot both be on one dimension, and are not shown ahead while something is dragged. Angles are between
-  straight walls and grids. Spot heights read floors, then ground, and are measured from
+  straight walls and grids. Types of dimension say how all of their kind look, but text is in one font and not bold, and strings cannot run from one end, stagger or leave out what is behind their numbers. Second units go after the first and not under, and have as many places as they need to be right to the millimetre. Radii, arcs, angles and distances between two points have the units and size of text of their type and not its marks. Spot heights read floors, then ground, and are measured from
   zero. Labels of tags
   are typed as text rather than built in an editor, with one size of writing and no shapes of their own, and leave
   out what the thing tagged does not have. A new tag is of the same type as the last one about the same kind of thing. The lines of text notes are in lists only once edited, not as they are first typed. In CAD files each part of a line that looks different is a text of its own, and bold and italic words in drawings brought in are plain. A note moved along with other things takes its arrow tips with it, and they do not follow a thing that is moved without it. Spelling is not checked while typing. Check Spelling and Find/Replace look only in text notes, not in keynotes, solid text, schedules or names. Keynotes and tags

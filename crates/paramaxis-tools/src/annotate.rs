@@ -111,6 +111,14 @@ impl DimensionTool {
         }
         self.under = self.reference_under(doc, walls, pointer);
         self.preview = doc.measure(&self.references, pointer.at, None);
+        self.dress(doc);
+    }
+
+    /// Has what is shown look as what is made will.
+    fn dress(&mut self, doc: &Document) {
+        if let Some(shape) = &mut self.preview {
+            shape.style = doc.next_dimension_style();
+        }
     }
 
     fn reference_under(
@@ -251,6 +259,7 @@ impl DimensionTool {
         let near = all.iter().filter(fits).filter(|(_, l)| gap(l) <= reach);
         self.side_under = near.min_by(|a, b| gap(&a.1).total_cmp(&gap(&b.1))).copied();
         self.preview = doc.side_measure(side, picked, at, model);
+        self.dress(doc);
     }
 
     /// Returns the dimension once it has been put somewhere.

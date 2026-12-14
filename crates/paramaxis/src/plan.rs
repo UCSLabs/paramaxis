@@ -1482,21 +1482,28 @@ impl Mark {
                 let (first, last) = (points[0], points[points.len() - 1]);
                 let (x, y) = Line2::new(first, last).direction_at(0.0);
                 let beyond = |q: Point2, by: f64| p(q.x + x * by, q.y + y * by);
-                d.line(vec![beyond(first, -2.0), beyond(last, 2.0)], THIN, color);
+                let style = &shape.style;
+                let ends = [beyond(first, -style.beyond), beyond(last, style.beyond)];
+                d.line(ends.to_vec(), THIN, color);
                 for (at, witness) in points.iter().zip(&shape.witnesses) {
                     let foot = paper(&witness.start);
                     let gap = (at.x - foot.x).hypot(at.y - foot.y);
-                    if gap > 2.0 {
+                    if gap > style.gap + 0.5 {
                         let (wx, wy) = ((at.x - foot.x) / gap, (at.y - foot.y) / gap);
-                        let from = p(foot.x + wx * 1.5, foot.y + wy * 1.5);
-                        d.line(vec![from, p(at.x + wx * 2.0, at.y + wy * 2.0)], THIN, color);
+                        let from = p(foot.x + wx * style.gap, foot.y + wy * style.gap);
+                        let to = p(at.x + wx * style.past, at.y + wy * style.past);
+                        d.line(vec![from, to], THIN, color);
                     }
-                    let slant = ((x - y) * 1.2, (y + x) * 1.2);
-                    let tick = [-1.0, 1.0].map(|s| p(at.x + slant.0 * s, at.y + slant.1 * s));
-                    d.line(tick.to_vec(), THICK, color);
+                }
+                for (mark, filled) in shape.marks(scale) {
+                    let mark = mark.iter().map(paper).collect();
+                    match filled {
+                        true => d.fill(vec![mark], color),
+                        false => d.line(mark, THICK, color),
+                    }
                 }
                 for (pair, length) in points.windows(2).zip(&shape.lengths) {
-                    let above = TEXT * 1.1;
+                    let above = style.height * 1.1;
                     let middle = p(
                         (pair[0].x + pair[1].x) / 2.0 - y * above,
                         (pair[0].y + pair[1].y) / 2.0 + x * above,
@@ -1504,7 +1511,7 @@ impl Mark {
                     d.push(Item::Text {
                         at: middle,
                         angle: y.atan2(x),
-                        height: TEXT,
+                        height: style.height,
                         text: shape.text(*length),
                         color,
                         align: Align::Centre,
@@ -1579,7 +1586,8 @@ impl Mark {
                     d.text(paper(at), TEXT * SMALL, text, color, Align::Centre);
                 }
                 if let Some((at, text)) = &drawn.label {
-                    d.text(paper(at), TEXT, text, color, Align::Centre);
+                    let height = drawn.height.unwrap_or(TEXT);
+                    d.text(paper(at), height, text, color, Align::Centre);
                 }
                 if let Some(note) = &drawn.note {
                     write_note(d, note, scale, color);
@@ -1791,7 +1799,8 @@ impl Mark {
                     write(frame, text, screen(*at), 0.0, small, color, true);
                 }
                 if let Some((at, text)) = &d.label {
-                    write(frame, text, screen(*at), 0.0, height, color, true);
+                    let own = d.height.map(|h| h / PAPER_TEXT).unwrap_or(1.0) as f32;
+                    write(frame, text, screen(*at), 0.0, height * own, color, true);
                 }
                 if let Some(note) = &d.note {
                     draw_note(frame, note, view, scale, own);
@@ -1942,27 +1951,33 @@ fn draw_dimensions(
     };
     let length = first.distance(*last).max(1e-3);
     let along = (*last - *first) * (1.0 / length);
+    let style = &d.style;
+    let [gap_to, past, beyond] = [style.gap, style.past, style.beyond].map(|v| v as f32 * paper);
     frame.stroke(
-        &Path::line(*first - along * paper * 2.0, *last + along * paper * 2.0),
+        &Path::line(*first - along * beyond, *last + along * beyond),
         stroke(color, 0.8),
     );
     for (point, witness) in points.iter().zip(&d.witnesses) {
         let foot = screen(witness.start);
         let gap = foot.distance(*point);
-        if gap > paper * 2.0 {
+        if gap > gap_to + paper * 0.5 {
             let way = (*point - foot) * (1.0 / gap);
-            let line = Path::line(foot + way * paper * 1.5, *point + way * paper * 2.0);
+            let line = Path::line(foot + way * gap_to, *point + way * past);
             frame.stroke(&line, stroke(color, 0.6));
         }
-        // A slanting tick, as architects draw them.
-        let slant = iced::Vector::new(along.x - along.y, along.y + along.x) * (paper * 1.2);
-        frame.stroke(
-            &Path::line(*point - slant, *point + slant),
-            stroke(color, 1.8),
-        );
+    }
+    for (mark, filled) in d.marks(f64::from(scale)) {
+        let path = Path::new(|path| {
+            path.move_to(screen(mark[0]));
+            mark[1..].iter().for_each(|p| path.line_to(screen(*p)));
+        });
+        match filled {
+            true => frame.fill(&path, tone(color)),
+            false => frame.stroke(&path, stroke(color, 1.8)),
+        }
     }
     let angle = along.y.atan2(along.x);
-    let height = PAPER_TEXT as f32 * paper;
+    let height = style.height as f32 * paper;
     for (pair, length) in points.windows(2).zip(&d.lengths) {
         let middle = mid(pair[0], pair[1]);
         let above = iced::Vector::new(along.y, -along.x) * (height * 1.1);
@@ -1991,7 +2006,8 @@ fn gauge_place(gauge: &Gauge, view: Transform, size: Size, scale: u32) -> Point 
     // It reads from the left, or failing that upwards, and is above its line.
     let back = dx < -1e-3 || (dx.abs() <= 1e-3 && dy > 0.0);
     let turn = if back { -1.0 } else { 1.0 };
-    let height = (PAPER_TEXT * f64::from(scale) / view.scale) as f32 * 1.1 * turn;
+    let tall = gauge.shape.style.height;
+    let height = (tall * f64::from(scale) / view.scale) as f32 * 1.1 * turn;
     Point::new(
         middle.x + dy / length * height,
         middle.y - dx / length * height,
@@ -2008,7 +2024,8 @@ fn draw_gauge(frame: &mut Frame, gauge: &Gauge, view: Transform, scale: u32) {
         let (dx, dy) = (ends[1].x - ends[0].x, ends[1].y - ends[0].y);
         let back = dx < -1e-3 || (dx.abs() <= 1e-3 && dy > 0.0);
         let angle = if back { (-dy).atan2(-dx) } else { dy.atan2(dx) };
-        let height = (PAPER_TEXT * f64::from(scale) / view.scale) as f32;
+        let tall = gauge.shape.style.height;
+        let height = (tall * f64::from(scale) / view.scale) as f32;
         write(frame, &shown, place, angle, height, ACCENT, true);
         return;
     }

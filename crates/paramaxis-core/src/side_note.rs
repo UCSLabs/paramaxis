@@ -339,7 +339,9 @@ impl Document {
             }
             let annotation = match &d.kind {
                 Draft::Dimension { references, at } => {
-                    Annotation::Dimension(self.side_measure(side, references, *at, model)?)
+                    let mut shape = self.side_measure(side, references, *at, model)?;
+                    shape.style = self.dimension_style(i.type_id).unwrap_or_default();
+                    Annotation::Dimension(shape)
                 }
                 Draft::Tag { target, at, leader } => {
                     self.side_tag(side, (*target, *at, *leader), Some(i.type_id), model)?

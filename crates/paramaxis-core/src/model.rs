@@ -123,6 +123,9 @@ pub(crate) struct FamilyType {
     /// Only on types of hatched region that have been changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<crate::RegionStyle>,
+    /// Only on types of dimension that have been changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dimension: Option<crate::DimensionStyle>,
     #[serde(with = "pairs", default, skip_serializing_if = "Values::is_empty")]
     pub values: Values,
 }

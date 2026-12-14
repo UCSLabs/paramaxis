@@ -133,6 +133,7 @@ impl Document {
                 structural: None,
                 run: None,
                 region: None,
+                dimension: None,
                 values: Values::new(),
             })
         };
@@ -234,6 +235,7 @@ impl Document {
                     structural: None,
                     run: None,
                     region: None,
+                    dimension: None,
                     values: Values::new(),
                 }));
             }
@@ -272,6 +274,7 @@ impl Document {
                     structural: None,
                     run: None,
                     region: None,
+                    dimension: None,
                     values: Values::new(),
                 }));
             }
@@ -299,6 +302,7 @@ impl Document {
                     structural: Some(structural),
                     run: None,
                     region: None,
+                    dimension: None,
                     values: Values::new(),
                 }));
             }
@@ -326,6 +330,7 @@ impl Document {
                     structural: None,
                     run: Some(*run),
                     region: None,
+                    dimension: None,
                     values: Values::new(),
                 }));
             }
@@ -375,6 +380,7 @@ impl Document {
                 structural: None,
                 run: None,
                 region: None,
+                dimension: None,
                 values: Values::new(),
             }));
         }
@@ -2094,6 +2100,21 @@ impl Document {
                 Keynote,
             ],
             Category::TextNotes => &[TextHeight, TypeMark, TypeComments],
+            Category::Dimensions => &[
+                TickMark,
+                WitnessGap,
+                WitnessExtension,
+                LineExtension,
+                TextHeight,
+                LengthUnits,
+                DecimalPlaces,
+                LengthPrefix,
+                LengthSuffix,
+                AlternateUnits,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
             Category::Tags => &[TagLabel, TypeMark, TypeComments, Keynote],
             Category::Connections => &[Thickness, Diameter, TypeMark, TypeComments, Keynote],
             Category::FilledRegions => &[
@@ -2188,6 +2209,21 @@ impl Document {
             Record::Type(t) if self.category(t.family) == Ok(Category::TextNotes) => {
                 &[TextHeight, TypeMark, TypeComments]
             }
+            Record::Type(t) if self.category(t.family) == Ok(Category::Dimensions) => &[
+                TickMark,
+                WitnessGap,
+                WitnessExtension,
+                LineExtension,
+                TextHeight,
+                LengthUnits,
+                DecimalPlaces,
+                LengthPrefix,
+                LengthSuffix,
+                AlternateUnits,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
             Record::Type(t) if self.category(t.family) == Ok(Category::FilledRegions) => &[
                 FillPattern,
                 Background,
@@ -2329,6 +2365,11 @@ impl Document {
         }
         if self.category(target) == Ok(Category::FilledRegions)
             && let Some(value) = self.region_value(target, parameter)
+        {
+            return Ok(value);
+        }
+        if self.category(target) == Ok(Category::Dimensions)
+            && let Some(value) = self.dimension_value(target, parameter)
         {
             return Ok(value);
         }
@@ -2525,6 +2566,15 @@ impl Document {
             | B::TextBold
             | B::TextItalic
             | B::FillPattern
+            | B::TickMark
+            | B::LengthUnits
+            | B::DecimalPlaces
+            | B::LengthPrefix
+            | B::LengthSuffix
+            | B::AlternateUnits
+            | B::WitnessGap
+            | B::WitnessExtension
+            | B::LineExtension
             | B::Background
             | B::Masking
             | B::Outlined
