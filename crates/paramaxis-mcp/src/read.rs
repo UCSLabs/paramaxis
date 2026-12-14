@@ -476,6 +476,7 @@ fn geometry(model: &BuildingModel, doc: &Document, id: ElementId) -> Json {
             Some(space) => json!({
                 "outline": outline(&space.outline),
                 "islands": space.islands.iter().map(|l| outline(l)).collect::<Vec<_>>(),
+                "bottom": tidy(room.bottom), "top": tidy(room.top),
             }),
             None => json!({"problem": "it is not enclosed"}),
         };

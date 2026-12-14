@@ -110,9 +110,10 @@ use crate::{
 /// 135 copies of elevations, 136 schedules of what their sheets show, 137
 /// marks for views that there are already, 138 walls with profiles, 139
 /// percentages in schedules, 140 dimensions driven by global parameters, 141
-/// reference planes that are level or slope, and 142 curtain panels of wall types.
+/// reference planes that are level or slope, 142 curtain panels of wall types, and 143
+/// rooms that go up to another level.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 142;
+pub const FORMAT_VERSION: u32 = 143;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -514,6 +515,7 @@ impl Document {
                             check_name(&room.number)?;
                             check_points(&[room.position])?;
                             self.level(room.level)?;
+                            room.upper.map_or(Ok(()), |l| self.level(l).map(|_| ()))?;
                             let category = match room.scheme {
                                 Some(scheme) => {
                                     self.area_scheme(scheme)?;

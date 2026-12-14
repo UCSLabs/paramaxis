@@ -285,6 +285,15 @@ impl Transaction<'_> {
         // Known before anything moves, for where there is no level to reach.
         let height = self.top_of(id).ok().map(|(_, height)| height);
         let mut shape = self.instance(id)?.shape.clone();
+        if let Shape::Room(room) = &mut shape
+            && let Some(upper) = room.upper
+        {
+            let tall = self.room_top(room)? - self.level(room.level)?.elevation;
+            room.upper = shifted(upper);
+            if room.upper.is_none() {
+                room.limit_offset = tall;
+            }
+        }
         let (base, top) = match &mut shape {
             Shape::Wall(w) => (&mut w.base_level, Some(&mut w.top)),
             Shape::Shaft(s) if s.through.is_some() => return Ok(()),

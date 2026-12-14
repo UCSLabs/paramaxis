@@ -782,6 +782,7 @@ impl<'a> Transaction<'a> {
             position,
             base_offset: 0.0,
             limit_offset: 2700.0,
+            upper: None,
             scheme,
         });
         self.add_to(category, shape)
@@ -1762,6 +1763,21 @@ impl<'a> Transaction<'a> {
                 }
                 _ => {}
             }),
+            (B::UpperLimit, Value::Element(Some(level))) => {
+                let room = self.room(target)?.clone();
+                let own = self.level(room.level)?.elevation;
+                self.level(level)?;
+                let (upper, limit_offset) = match (level == room.level, room.upper) {
+                    // As tall as it was.
+                    (true, _) => (None, self.room_top(&room)? - own),
+                    // Up to the level itself, until something else is asked for.
+                    (false, None) => (Some(level), 0.0),
+                    (false, Some(_)) => (Some(level), room.limit_offset),
+                };
+                self.update_room(target, |r| {
+                    (r.upper, r.limit_offset) = (upper, limit_offset)
+                })
+            }
             (B::LimitOffset, Value::Length(v)) => self.update_room(target, |r| r.limit_offset = v),
             (B::BaseOffset, Value::Length(v)) if self.room(target).is_ok() => {
                 self.update_room(target, |r| r.base_offset = v)

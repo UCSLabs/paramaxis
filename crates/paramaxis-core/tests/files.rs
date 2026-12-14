@@ -131,7 +131,9 @@ fn everything() -> (Project, ElementId) {
             let side = line(0.0, -170_000.0, 1000.0, -170_000.0);
             let vault = [corner(0.0, 0.1), corner(1500.0, 700.0), corner(3000.0, 0.0)];
             t.create_extruded_roof(roofs, l1, side, &vault, 1000.0 / 3.0, true)?;
-            t.create_room(l1, corner(1.0, 2.0))?;
+            let tall = t.create_room(l1, corner(1.0, 2.0))?;
+            t.set_parameter(tall, BuiltIn::UpperLimit, Value::Element(Some(p.l2)))?;
+            t.set_parameter(tall, BuiltIn::LimitOffset, Value::Length(-0.1 - 0.2))?;
             let stair = t.types_in(Category::Stairs)[0];
             let up = TopConstraint::Unconnected { height: 1000.0 };
             let run = line(0.0, 0.0, 1500.0, 0.0);
@@ -2328,12 +2330,19 @@ fn files_saved_by_format_141_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_142_still_open() {
+    let doc = Document::from_file(include_str!("data/format-142.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_142_still_open() {
-    assert_eq!(FORMAT_VERSION, 142);
-    let text = include_str!("data/format-142.paramaxis");
+fn files_saved_by_format_143_still_open() {
+    assert_eq!(FORMAT_VERSION, 143);
+    let text = include_str!("data/format-143.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

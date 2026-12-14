@@ -362,9 +362,12 @@ pub(crate) struct Room {
     pub number: String,
     pub level: ElementId,
     pub position: Point2,
-    /// Height above the level of its floor and of its top.
+    /// Height of its floor above the level.
     pub base_offset: f64,
+    /// Height of its top above its upper level, or above its own without one.
     pub limit_offset: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upper: Option<ElementId>,
     /// The area scheme it belongs to. A room has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheme: Option<ElementId>,

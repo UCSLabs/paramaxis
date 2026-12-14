@@ -1834,7 +1834,7 @@ impl BuildingModel {
                     None => RoomSpace::Open,
                 };
                 let bottom = elevation + room.base_offset;
-                let top = elevation + room.limit_offset;
+                let top = doc.room_top(room).unwrap_or(elevation);
                 let (lids, volume) = match &space {
                     RoomSpace::Enclosed(e) if scheme.is_none() => {
                         crate::measure::lids(e, [bottom, top], &covers)

@@ -1486,6 +1486,12 @@ impl Document {
         }
     }
 
+    /// How high up a room goes, if nothing is over it.
+    pub(crate) fn room_top(&self, room: &Room) -> Result<f64> {
+        let level = room.upper.unwrap_or(room.level);
+        Ok(self.level(level)?.elevation + room.limit_offset)
+    }
+
     /// What the top of a wall or shaft follows, and how far up it is.
     pub(crate) fn top_of(&self, id: ElementId) -> Result<(TopConstraint, f64)> {
         let (level, offset, top) = match &self.instance(id)?.shape {
@@ -1773,6 +1779,7 @@ impl Document {
             Category::Rooms => &[
                 Level,
                 BaseOffset,
+                UpperLimit,
                 LimitOffset,
                 Area,
                 Perimeter,
@@ -2413,6 +2420,10 @@ impl Document {
             B::EqualityDisplay => Value::YesNo(self.dimension(target)?.says_equal),
             B::Leader => Value::YesNo(self.tag_has_leader(target)?),
             B::Rotation => Value::Angle(self.component(target)?.rotation),
+            B::UpperLimit => {
+                let room = self.room(target)?;
+                Value::Element(Some(room.upper.unwrap_or(room.level)))
+            }
             B::LimitOffset => Value::Length(self.room(target)?.limit_offset),
             B::Number => Value::Text(self.room(target)?.number.clone()),
             B::Perimeter if self.shaft(target).is_ok() => {
@@ -2782,6 +2793,13 @@ impl Document {
                     let height = self.height_to(shaft.level, shaft.base_offset, shaft.top)?;
                     shaft.top = TopConstraint::Unconnected { height };
                 }
+                if let Shape::Room(room) = &mut i.shape
+                    && gone(&room.upper)
+                {
+                    room.limit_offset =
+                        self.room_top(room)? - self.level(room.level)?.elevation;
+                    room.upper = None;
+                }
                 if let Shape::Wall(wall) = &mut i.shape
                     && let TopConstraint::Level { level, .. } = wall.top
                     && deleted.contains(&level)
@@ -2933,7 +2951,7 @@ impl Document {
                 Shape::Level(_) | Shape::Component(_) | Shape::Slab(_) => {
                     self.elevation(id)?.is_finite()
                 }
-                Shape::Room(room) => room.limit_offset > room.base_offset,
+                Shape::Room(room) => self.room_top(room)? > self.elevation(id)?,
                 Shape::Shaft(s) if s.through.is_some() => true,
                 Shape::Shaft(_) => self.top_of(id)?.1 >= MIN_SIZE,
                 Shape::Stair(_) => self.check_stair(id)?,

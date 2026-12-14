@@ -437,3 +437,50 @@ fn sections_have_tags_of_the_rooms_that_they_go_through() {
     assert!(tag(&h).is_none());
     assert_eq!(h.p.doc.rooms_cut(side, &h.model)[0].0, right);
 }
+
+#[test]
+fn rooms_go_up_to_another_level_and_follow_it() {
+    let mut h = plan();
+    let room = h.room(1000.0, 1000.0);
+    let (l1, l2) = (h.p.l1, h.p.l2);
+    let set = |b, v: Value| move |t: &mut Transaction<'_>| t.set_parameter(room, b, v);
+    let top = |h: &Plan| h.model.rooms()[&room].top;
+    let upper = |h: &Plan| h.p.value(room, BuiltIn::UpperLimit);
+    let base = h.p.doc.elevation(l1).unwrap();
+    assert_eq!(upper(&h), Value::Element(Some(l1)));
+    let l3 = h.edit(|t| t.create_level(None, 6000.0));
+    h.edit(set(BuiltIn::UpperLimit, Value::Element(Some(l3))));
+    assert_eq!((top(&h), upper(&h)), (6000.0, Value::Element(Some(l3))));
+    h.edit(set(BuiltIn::LimitOffset, Value::Length(-300.0)));
+    assert_eq!(top(&h), 5700.0);
+    assert_eq!(
+        h.p.value(room, BuiltIn::Volume),
+        Value::Volume(LEFT * 5700.0)
+    );
+    h.edit(|t| t.move_level(l3, 6500.0));
+    assert_eq!(top(&h), 6200.0);
+    // A floor on the way up is where it stops.
+    let slab = h.edit(|t| {
+        let kind = t.types_in(Category::Floors)[0];
+        let at = |x, y| Point2::new(x, y);
+        let outline = vec![at(0.0, 0.0), at(8e3, 0.0), at(8e3, 4e3), at(0.0, 4e3)];
+        t.create_slab(kind, l2, 0.0, vec![outline])
+    });
+    let under = h.model.slabs()[&slab].bottom - base;
+    assert_eq!(
+        h.model.rooms()[&room].volume().round(),
+        (LEFT * under).round()
+    );
+    h.edit(|t| t.delete(slab));
+    // Not below its own floor.
+    let low = set(BuiltIn::LimitOffset, Value::Length(-7000.0));
+    assert!(h.p.doc.transact("Low", low).is_err());
+    // It stays as tall as it was, with or without its level.
+    h.edit(|t| t.delete(l3));
+    assert_eq!((top(&h), upper(&h)), (6200.0, Value::Element(Some(l1))));
+    h.edit(set(BuiltIn::UpperLimit, Value::Element(Some(l2))));
+    let there = top(&h);
+    h.edit(set(BuiltIn::UpperLimit, Value::Element(Some(l1))));
+    assert_eq!(top(&h), there);
+    Document::from_file(&h.p.doc.to_file()).unwrap();
+}

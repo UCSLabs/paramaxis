@@ -219,7 +219,15 @@ const OPERATIONS: &[Operation] = &[
         name: "create_room",
         about: "Makes an enclosed space a room.",
         required: &[LEVEL, ("at", Point, "Anywhere inside it.")],
-        optional: &[("name", Text, ""), ("number", Text, "")],
+        optional: &[
+            ("name", Text, ""),
+            ("number", Text, ""),
+            (
+                "top_level",
+                Id,
+                "The level its top follows, if not its own.",
+            ),
+        ],
     },
     Operation {
         name: "create_all_rooms",
@@ -1365,6 +1373,10 @@ fn run(
                 if let Some(text) = a.optional(key)? {
                     t.set_parameter(room, parameter, Value::Text(text.into()))?;
                 }
+            }
+            if a.get("top_level").is_some() {
+                let upper = a.level(t, names, "top_level")?;
+                t.set_parameter(room, BuiltIn::UpperLimit, Value::Element(Some(upper)))?;
             }
             one(room)
         }

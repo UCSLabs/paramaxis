@@ -210,6 +210,7 @@ built_ins! {
     Contents, "Text", Text, IdentityData, Instance;
     EqualityDisplay, "Show EQ When Equally Spaced", YesNo, Graphics, Instance;
     Leader, "Leader Line", YesNo, Graphics, Instance;
+    UpperLimit, "Upper Limit", Element, Constraints, Instance;
     LimitOffset, "Limit Offset", Length, Constraints, Instance;
     Number, "Number", Text, IdentityData, Instance;
     Department, "Department", Text, IdentityData, Instance;
