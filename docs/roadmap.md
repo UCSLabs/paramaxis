@@ -200,6 +200,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 189. Arrays that stay linked, with a number that can be changed (11)
 190. Copying in one project and pasting into another (9.2)
 191. Offset and Scale by clicks, pins that show, and the number of an array on the plan (11)
+192. Rails that go on over landings and round corners (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -307,9 +308,9 @@ Cloud features are excluded, as in the spec (21).
   runs. Winders are always three steps, at turns of about a right angle, and narrow to a point at
   the inner corner. Building rules usually want some width there, and nothing checks for it.
   Stairs have
-  one kind of structure, and rails that stop at landings. They do not cut the
+  one kind of structure. They do not cut the
   floor above; use a shaft. Drawing one again starts from its first run, and one run cannot be changed by itself. A stair that goes on up has the same steps in every storey, taller where the storey is, stops at every level on the way, and gives its risers for the first storey only.
-  Railings on their own are level, or go along one thing: a path that goes on from a stair to a floor takes two. Where a landing starts their rails stop and start again a riser apart, with no way to say how corners are joined, and on a spiral of more than one turn they are right for the first turn only. Openings in a floor make no difference to them. Grids of curtain walls are changed by hand in elevations and sections
+  Railings on their own are level, or go along one thing: a path that goes on from a stair to a floor takes two. Corners of rails are always mitred, with no other way to join them, and on a spiral of more than one turn they are right for the first turn only. Openings in a floor make no difference to them. Grids of curtain walls are changed by hand in elevations and sections
   only, not in 3D, and not on curved ones. Once changed they no longer follow the sizes of their type. Mullions are all of
   one size, and those round the edge cannot be taken off. Panels are glass, solid or empty, and none of them, nor the
   mullions, can be picked, scheduled or given a type by itself. The energy model takes solid panels as glass.

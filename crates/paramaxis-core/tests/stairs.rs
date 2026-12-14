@@ -595,3 +595,71 @@ fn winders_climb_round_the_corner() {
     h.edit(|t| t.set_parameter(back, BuiltIn::HasWinders, Value::YesNo(true)));
     assert_eq!(h.p.value(back, BuiltIn::RiserCount), Value::Integer(18));
 }
+
+#[test]
+fn rails_of_stairs_go_on_over_landings() {
+    let at = Point2::new;
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 3.0, "{a} is not {b}");
+    let mut h = Tower::new();
+    let stair = h.stair(Category::Stairs, &dogleg());
+    let riser = 3000.0 / 18.0;
+    let level = 1500.0 + 900.0;
+    // Out along the landing, across the back of it, and in again.
+    for p in [
+        at(-460.0, 2160.0 + 500.0),
+        at(400.0, 2160.0 + 960.0),
+        at(1660.0, 2160.0 + 500.0),
+        at(1660.0, 2160.0 + 271.0),
+    ] {
+        near(rail_top(&h, stair, p), level);
+    }
+    // Then up at the slope of the stair, before its first step.
+    near(
+        rail_top(&h, stair, at(1660.0, 2160.0 + 135.0)),
+        level + riser / 2.0,
+    );
+    // Straight across on the inside.
+    near(rail_top(&h, stair, at(600.0, 2160.0)), level + riser / 2.0);
+
+    // Round a corner with steps in it they climb, and a ramp's stay level.
+    let bend = [
+        line(0.0, 10e3, 0.0, 12_160.0),
+        line(500.0, 12_660.0, 2660.0, 12_660.0),
+    ];
+    let wound = h.stair(Category::Stairs, &bend);
+    h.edit(|t| t.set_parameter(wound, BuiltIn::HasWinders, Value::YesNo(true)));
+    let corner = rail_top(&h, wound, at(-460.0, 13_120.0));
+    let (before, after) = (
+        rail_top(&h, wound, at(-460.0, 12_500.0)),
+        rail_top(&h, wound, at(200.0, 13_120.0)),
+    );
+    assert!(before + 50.0 < corner && corner + 50.0 < after);
+    let ramp = [
+        line(20e3, 0.0, 38e3, 0.0),
+        line(38_500.0, 500.0, 38_500.0, 18_500.0),
+    ];
+    let ramp = h.stair(Category::Ramps, &ramp);
+    near(rail_top(&h, ramp, at(38_960.0, -460.0)), level);
+}
+
+#[test]
+fn rails_meet_at_corners() {
+    let at = Point2::new;
+    let mut h = Tower::new();
+    let l1 = h.p.l1;
+    let path = [(0.0, 0.0), (3e3, 0.0), (3e3, 2e3), (0.0, 2e3), (0.0, 0.0)];
+    let path: Vec<_> = path.into_iter().map(|(x, y)| at(x, y)).collect();
+    let rail = h.edit(|t| t.create_railing(l1, path));
+    // Right out to the corner of each, where square ends would leave a notch.
+    for p in [
+        at(-23.0, -15.0),
+        at(3023.0, -15.0),
+        at(3023.0, 2015.0),
+        at(-23.0, 2015.0),
+    ] {
+        assert_eq!(rail_top(&h, rail, p), 1100.0);
+    }
+    // One post at each corner, two more along the long sides and one along the
+    // others, with two rails for each side.
+    assert_eq!(h.parts(rail).len(), 4 + 6 + 8);
+}

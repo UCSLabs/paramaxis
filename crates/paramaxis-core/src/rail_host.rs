@@ -6,7 +6,8 @@ use std::ops::Range;
 
 use crate::document::wrong_kind;
 use crate::model::Shape;
-use crate::stair::{Frame, Stair, StairRules, rail, run_risers};
+use crate::rails::{Stop, rails};
+use crate::stair::{Frame, Stair, StairRules, run_risers};
 use crate::{Category, Document, ElementId, Line2, Point2, Prism, Result, SlabShape, Transaction};
 
 /// How closely a path is looked at for where what is under it changes.
@@ -253,32 +254,36 @@ impl Document {
     pub(crate) fn railing_parts(&self, id: ElementId) -> Option<Vec<Prism>> {
         let railing = self.railing(id).ok()?;
         let base = self.elevation(id).ok()?;
-        let pairs = railing.path.windows(2).map(|p| [p[0], p[1]]);
         let Some(under) = railing.host.and_then(|host| self.under(host, base)) else {
-            let parts = pairs.flat_map(|p| rail(p, [base; 2], railing.height));
-            return Some(parts.collect());
+            let stops: Vec<_> = railing.path.iter().map(|p| Stop::new(*p, base)).collect();
+            return Some(rails(&stops, railing.height));
         };
         let mut parts = vec![];
-        for [a, b] in pairs {
-            let line = Line2::new(a, b);
+        let mut stops: Vec<Stop> = vec![];
+        for pair in railing.path.windows(2) {
+            let line = Line2::new(pair[0], pair[1]);
             let height = |along: f64| match under.at(self, line.at(along)) {
                 Some((z, _)) => z + railing.offset,
                 None => base,
             };
-            let mut before: Option<f64> = None;
             for (along, heights) in even(line.length(), height) {
                 if along.end - along.start < SHORTEST {
-                    before = None;
+                    parts.extend(rails(&std::mem::take(&mut stops), railing.height));
                     continue;
                 }
-                let ends = [along.start, along.end].map(|x| line.at(x));
-                // The post where two meet belongs to the first.
-                let skip = before.is_some_and(|z| (z - heights[0]).abs() < CLOSE * 4.0);
-                let made = rail(ends, heights, railing.height).into_iter();
-                parts.extend(made.skip(usize::from(skip)));
-                before = Some(heights[1]);
+                let [from, to] = [along.start, along.end].map(|x| line.at(x));
+                let goes_on = stops.last().is_some_and(|last| {
+                    let apart = Line2::new(last.at, from).length();
+                    (last.z - heights[0]).abs() < CLOSE * 4.0 && apart < 1.0
+                });
+                if !goes_on {
+                    parts.extend(rails(&std::mem::take(&mut stops), railing.height));
+                    stops.push(Stop::new(from, heights[0]));
+                }
+                stops.push(Stop::new(to, heights[1]));
             }
         }
+        parts.extend(rails(&stops, railing.height));
         Some(parts)
     }
 }

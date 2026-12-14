@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::document::wrong_kind;
 use crate::geometry::MIN_SIZE;
 use crate::model::{Record, Shape};
+use crate::rails::{Stop, rails};
 use crate::slab::signed_area;
 use crate::transaction::{Transaction, check_points, check_straight};
 use crate::{
@@ -173,7 +174,7 @@ impl Frame {
     }
 
     /// Across the run between two distances along it, anticlockwise.
-    fn strip(&self, from: f64, to: f64, half: f64) -> Loop {
+    pub fn strip(&self, from: f64, to: f64, half: f64) -> Loop {
         vec![
             self.at(from, -half),
             self.at(to, -half),
@@ -387,16 +388,11 @@ impl Stair {
                 sides.push(inner + 40.0);
             }
             for side in sides {
-                for i in 0..treads {
-                    let ends = [0, 1].map(|n| self.round(share(f64::from(i + n)), side));
-                    let heights = [1, 2].map(|n| base + rise * f64::from(i + n));
-                    if Line2::new(ends[0], ends[1]).length() < 60.0 {
-                        continue;
-                    }
-                    // The post where two lengths meet belongs to the first.
-                    let skip = usize::from(i > 0);
-                    prisms.extend(rail(ends, heights, 900.0).into_iter().skip(skip));
-                }
+                let stops = (0..=treads).map(|i| {
+                    let at = self.round(share(f64::from(i)), side);
+                    Stop::new(at, base + rise * f64::from(i + 1))
+                });
+                prisms.extend(rails(&stops.collect::<Vec<_>>(), 900.0));
             }
         }
         let steps = treads * 2;
@@ -509,19 +505,7 @@ impl Stair {
             }
         }
         if self.railings {
-            for (frame, (from, to)) in frames.iter().zip(&climbs) {
-                let length = frame.line.length();
-                for side in [-half + 40.0, half - 40.0] {
-                    let ends = [0.0, length].map(|along| frame.at(along, side));
-                    // Over the nosings, which are a riser up at the foot of a run.
-                    let lift = match rules.is_ramp() {
-                        true => 0.0,
-                        false => (to - from) / f64::from(run_risers(frame.line.length(), rules)),
-                    };
-                    let heights = [base + from + lift, base + to];
-                    prisms.extend(rail(ends, heights, 900.0));
-                }
-            }
+            prisms.extend(self.rails(rules, base, &climbs));
         }
         (prisms, symbol)
     }
@@ -530,42 +514,6 @@ impl Stair {
 /// How many risers a run has. The last one is up to the landing or the floor.
 pub(crate) fn run_risers(length: f64, rules: &StairRules) -> u32 {
     (length / rules.tread).round().clamp(1.0, 1000.0) as u32 + 1
-}
-
-/// A handrail between two points at different heights, on posts.
-pub(crate) fn rail([a, b]: [Point2; 2], [from, to]: [f64; 2], height: f64) -> Vec<Prism> {
-    let frame = Frame::new(Line2::new(a, b));
-    let length = frame.line.length();
-    let slope = (to - from) / length;
-    let posts = (length / 1000.0).ceil().max(1.0);
-    let mut prisms: Vec<_> = (0..=posts as u32)
-        .map(|i| {
-            let along = (length * f64::from(i) / posts).clamp(20.0, (length - 20.0).max(20.0));
-            let at = from + slope * along;
-            prism(
-                frame.strip(along - 20.0, along + 20.0, 20.0),
-                at,
-                at + height - 40.0,
-                STEEL,
-            )
-        })
-        .collect();
-    let tilt = (frame.along.0 * slope, frame.along.1 * slope);
-    for (low, high, half) in [
-        (height - 40.0, height, 25.0),
-        (height * 0.45, height * 0.45 + 20.0, 10.0),
-    ] {
-        prisms.push(Prism {
-            tilt,
-            ..prism(
-                frame.strip(0.0, length, half),
-                from + low,
-                from + high,
-                STEEL,
-            )
-        });
-    }
-    prisms
 }
 
 impl Document {

@@ -1,0 +1,216 @@
+//! Handrails on posts that go on round corners and over landings.
+
+use crate::family::Prism;
+use crate::stair::{Frame, STEEL, Stair, StairRules, prism, run_risers};
+use crate::{Line2, Point2};
+
+/// Half as wide as a post.
+const POST: f64 = 20.0;
+/// How far apart posts are, at most.
+const APART: f64 = 1000.0;
+/// How far rails are in from the edge of a stair.
+const INSET: f64 = 40.0;
+/// Rails of stairs are this high over the nosings.
+const HEIGHT: f64 = 900.0;
+
+/// A place that a rail goes through, and what it is over there.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Stop {
+    pub at: Point2,
+    pub z: f64,
+    /// Whether a post stands there, besides those that corners and ends have.
+    pub post: bool,
+}
+
+impl Stop {
+    pub fn new(at: Point2, z: f64) -> Self {
+        Self { at, z, post: true }
+    }
+
+    fn passing(at: Point2, z: f64) -> Self {
+        Self { at, z, post: false }
+    }
+}
+
+fn gap(a: Point2, b: Point2) -> f64 {
+    (a.x - b.x).hypot(a.y - b.y)
+}
+
+/// How far one way turns from another, to the left if positive.
+fn turned(a: (f64, f64), b: (f64, f64)) -> f64 {
+    (a.0 * b.1 - a.1 * b.0).atan2(a.0 * b.0 + a.1 * b.1)
+}
+
+/// A handrail and a lower rail through places, `height` over each, on posts.
+/// Lengths of it are mitred where they meet.
+pub(crate) fn rails(stops: &[Stop], height: f64) -> Vec<Prism> {
+    let mut through: Vec<Stop> = vec![];
+    for stop in stops {
+        match through.last_mut() {
+            Some(last) if gap(last.at, stop.at) < 1.0 => last.post |= stop.post,
+            _ => through.push(*stop),
+        }
+    }
+    let frames: Vec<_> = through
+        .windows(2)
+        .map(|w| Frame::new(Line2::new(w[0].at, w[1].at)))
+        .collect();
+    let (Some(first), Some(last)) = (through.first(), through.last()) else {
+        return vec![];
+    };
+    let is_closed =
+        frames.len() > 2 && gap(first.at, last.at) < 1.0 && (first.z - last.z).abs() < 1.0;
+    let count = frames.len();
+    // How far it turns at each place.
+    let turns: Vec<f64> = (0..=count)
+        .map(|i| match (i, is_closed) {
+            (0, true) => turned(frames[count - 1].along, frames[0].along),
+            (i, true) if i == count => turned(frames[count - 1].along, frames[0].along),
+            (0, false) => 0.0,
+            (i, false) if i == count => 0.0,
+            _ => turned(frames[i - 1].along, frames[i].along),
+        })
+        .collect();
+
+    let mut prisms = vec![];
+    let post = |frame: &Frame, along: f64, z: f64| {
+        let outline = frame.strip(along - POST, along + POST, POST);
+        prism(outline, z, z + height - 40.0, STEEL)
+    };
+    for (i, frame) in frames.iter().enumerate() {
+        let length = frame.line.length();
+        let (from, to) = (through[i], through[i + 1]);
+        let slope = (to.z - from.z) / length;
+        let is_corner = |i: usize| turns[i].abs() > 0.1;
+        // One at the far end of each length, and the first has another.
+        if i == 0 && !is_closed {
+            let along = POST.min(length / 2.0);
+            prisms.push(post(frame, along, from.z + slope * along));
+        }
+        let spaces = (length / APART).ceil().max(1.0) as u32;
+        for n in 1..spaces {
+            let along = length * f64::from(n) / f64::from(spaces);
+            prisms.push(post(frame, along, from.z + slope * along));
+        }
+        if i + 1 == count && !is_closed {
+            let along = (length - POST).max(length / 2.0);
+            prisms.push(post(frame, along, from.z + slope * along));
+        } else if to.post || is_corner(i + 1) {
+            prisms.push(post(frame, length, to.z));
+        }
+        // Cut along the line that halves each corner.
+        let mitre = |turn: f64, half: f64| {
+            let cut = half * (turn / 2.0).tan();
+            let is_sharp = turn.abs() > 2.8 || cut.abs() > length / 2.0;
+            if is_sharp { 0.0 } else { cut }
+        };
+        for (low, high, half) in [
+            (height - 40.0, height, 25.0),
+            (height * 0.45, height * 0.45 + 20.0, 10.0),
+        ] {
+            let (start, end) = (mitre(turns[i], half), mitre(turns[i + 1], half));
+            let outline = vec![
+                frame.at(-start, -half),
+                frame.at(length + end, -half),
+                frame.at(length - end, half),
+                frame.at(start, half),
+            ];
+            let z = from.z - slope * start;
+            prisms.push(Prism {
+                tilt: (frame.along.0 * slope, frame.along.1 * slope),
+                ..prism(outline, z + low, z + high, STEEL)
+            });
+        }
+    }
+    prisms
+}
+
+/// Where the rail on one side goes between the head of a run and the foot of
+/// the next: the corners of it, and whether the last is straight back from that
+/// foot. `left` is how far to the left of the middle of both it is.
+fn corners(from: Frame, to: Frame, left: f64, width: f64) -> Vec<Point2> {
+    let (end, start) = (from.at(from.line.length(), left), to.at(0.0, left));
+    let angle = turned(from.along, to.along);
+    if angle.abs() < 0.05 {
+        return vec![];
+    }
+    if angle.abs() > std::f64::consts::PI - 0.1 {
+        // Straight across on the inside, and round the landing on the outside.
+        let (dx, dy) = from.along;
+        let aside =
+            dx * (to.line.start.y - from.line.end.y) - dy * (to.line.start.x - from.line.end.x);
+        if aside * left > 0.0 {
+            return vec![];
+        }
+        let out = width - INSET;
+        return vec![from.at(from.line.length() + out, left), to.at(-out, left)];
+    }
+    // Where both sides meet, if that is on from one and back from the other.
+    let (a, b) = (from.along, to.along);
+    let cross = a.0 * b.1 - a.1 * b.0;
+    let apart = (start.x - end.x, start.y - end.y);
+    let on = (apart.0 * b.1 - apart.1 * b.0) / cross;
+    let back = (apart.0 * a.1 - apart.1 * a.0) / cross;
+    match on > 1.0 && back < -1.0 {
+        true => vec![Point2::new(end.x + a.0 * on, end.y + a.1 * on)],
+        false => vec![],
+    }
+}
+
+impl Stair {
+    /// The rails on both sides of straight runs, over the landings between.
+    pub(crate) fn rails(&self, rules: &StairRules, base: f64, climbs: &[(f64, f64)]) -> Vec<Prism> {
+        let frames: Vec<_> = self.runs.iter().map(|r| Frame::new(*r)).collect();
+        let half = self.width / 2.0;
+        let mut prisms = vec![];
+        for left in [INSET - half, half - INSET] {
+            let mut stops: Vec<Stop> = vec![];
+            for (i, (frame, (from, to))) in frames.iter().zip(climbs).enumerate() {
+                let length = frame.line.length();
+                let risers = run_risers(length, rules);
+                // Over the nosings, which are a riser up at the foot of a run.
+                let lift = match rules.is_ramp() {
+                    true => 0.0,
+                    false => (to - from) / f64::from(risers),
+                };
+                let foot = Stop::new(frame.at(0.0, left), base + from + lift);
+                if let (Some(last), Some(before)) = (stops.last().copied(), i.checked_sub(1)) {
+                    let corners = corners(frames[before], *frame, left, self.width);
+                    let is_straight = !corners.is_empty()
+                        || turned(frames[before].along, frame.along).abs() < 0.05;
+                    let climbed = base + from - last.z;
+                    let way: Vec<_> = std::iter::once(last.at)
+                        .chain(corners)
+                        .chain([foot.at])
+                        .collect();
+                    let whole: f64 = way.windows(2).map(|w| gap(w[0], w[1])).sum();
+                    let mut gone = 0.0;
+                    for pair in way[..way.len() - 1].windows(2) {
+                        gone += gap(pair[0], pair[1]);
+                        // It climbs all the way where steps go round.
+                        let z = match climbed > 1.0 {
+                            true => last.z + (foot.z - last.z) * gone / whole,
+                            false => last.z,
+                        };
+                        stops.push(Stop::new(pair[1], z));
+                    }
+                    // Level until one tread before the first step.
+                    let going = length / f64::from((risers - 1).max(1));
+                    let left_over = gap(way[way.len() - 2], foot.at);
+                    if climbed <= 1.0 && is_straight && left_over > going + 1.0 {
+                        stops.push(Stop::passing(frame.at(-going, left), last.z));
+                    }
+                    if whole < 60.0 {
+                        // No room for a rail between, so a post takes both.
+                        prisms.extend(rails(&stops, HEIGHT));
+                        stops.clear();
+                    }
+                }
+                stops.push(foot);
+                stops.push(Stop::new(frame.at(length, left), base + to));
+            }
+            prisms.extend(rails(&stops, HEIGHT));
+        }
+        prisms
+    }
+}
