@@ -175,3 +175,74 @@ fn elevations_and_sections_are_copied() {
     assert!(doc.is_side_callout(again));
     assert_eq!(doc.side_callouts(south).len(), 2);
 }
+
+#[test]
+fn sheets_are_copied_with_as_much_as_is_wanted() {
+    let mut doc = starter::empty().unwrap();
+    let plan = doc.views()[0].0;
+    let schedule = doc.schedules()[0];
+    let on = |view, scale| Viewport {
+        view,
+        at: p(100.0, 100.0),
+        scale,
+        part: None,
+    };
+    let south = Placed::Elevation(Facing::South);
+    let sheet = doc
+        .transact("Sheet", |t| {
+            let saved = t.create_named_view("From the gate", t.upright(None))?;
+            let sheet = t.create_sheet(Sheet {
+                number: "A201".into(),
+                name: "Plans".into(),
+                viewports: vec![
+                    on(Placed::Plan(plan), 100),
+                    on(south, 50),
+                    on(Placed::Schedule(schedule), 100),
+                    on(Placed::Saved(saved), 200),
+                ],
+                revised: BTreeSet::from([1]),
+                ..Default::default()
+            })?;
+            let note = || Draft::Text(Note::new(p(10.0, 10.0), "Do not scale"));
+            t.create_draft_on(Side::Sheet(sheet), note())?;
+            t.create_draft_on(Side::Facing(Facing::South), note())?;
+            Ok(sheet)
+        })
+        .unwrap();
+    let copy = |doc: &mut Document, with| {
+        let made = doc.transact("Copy", |t| t.duplicate_sheet(sheet, with));
+        let made = made.unwrap();
+        let notes = doc.drawn_on(Side::Sheet(made), 1.0).len();
+        (doc.sheet(made).unwrap().clone(), notes)
+    };
+    let (empty, notes) = copy(&mut doc, SheetCopy::Empty);
+    assert_eq!(
+        (empty.number.as_str(), empty.name.as_str()),
+        ("A202", "Plans")
+    );
+    assert!(empty.viewports.is_empty() && empty.revised.is_empty() && notes == 0);
+    let (noted, notes) = copy(&mut doc, SheetCopy::Notes);
+    assert_eq!((noted.number.as_str(), notes), ("A203", 1));
+    assert_eq!(noted.viewports, [on(Placed::Schedule(schedule), 100)]);
+    for writing in [false, true] {
+        let (whole, notes) = copy(&mut doc, SheetCopy::Views { writing });
+        assert_eq!((whole.viewports.len(), notes), (4, 1));
+        let Placed::Section(elevation) = whole.viewports[1].view else {
+            panic!("{whole:?}");
+        };
+        assert!(doc.is_elevation_copy(elevation));
+        assert_eq!(doc.scale_of(whole.viewports[1].view), 50);
+        let written = doc.drawn_on(Side::Section(elevation), 50.0).len();
+        assert_eq!(written, usize::from(writing));
+        // Each has the number that the one it is like has.
+        let was = doc.sheet(sheet).unwrap();
+        for (old, new) in was.viewports.iter().zip(&whole.viewports) {
+            assert_eq!(was.number_of(old.view), whole.number_of(new.view));
+            assert_eq!(old.view == new.view, doc.repeats(old.view));
+        }
+    }
+    assert!(
+        doc.transact("No", |t| t.duplicate_sheet(plan, SheetCopy::Empty))
+            .is_err()
+    );
+}

@@ -271,6 +271,22 @@ pub const OPERATIONS: &[Operation] = &[
         optional: SHEET_FIELDS.split_at(7).0,
     },
     Operation {
+        name: "duplicate_sheet",
+        about: "Adds a sheet like another, with the next free number. Schedules and legends are \
+                shared, and other views are copied, as each can only be on one sheet.",
+        required: &[SHEET],
+        optional: &[
+            (
+                "with",
+                Text,
+                "\"nothing\", \"notes\" for what is drawn on it and its schedules and legends, \
+                 \"views\" for copies of its views too, or \"writing\" for what is written on \
+                 those as well. \"views\" if left out.",
+            ),
+            ("name", Text, "The same as the other if left out."),
+        ],
+    },
+    Operation {
         name: "set_sheet",
         about: "Changes what a sheet is called and what its title block says.",
         required: &[SHEET],
@@ -728,6 +744,28 @@ pub fn run(
             };
             fill(t, a, &mut sheet)?;
             one(t.create_sheet(sheet)?)
+        }
+        "duplicate_sheet" => {
+            use paramaxis_core::SheetCopy;
+            let id = a.id(t, names, "sheet")?;
+            let with = match a.get("with").is_some() {
+                true => a.text("with")?,
+                false => "views",
+            };
+            let with = match with {
+                "nothing" => SheetCopy::Empty,
+                "notes" => SheetCopy::Notes,
+                "views" => SheetCopy::Views { writing: false },
+                "writing" => SheetCopy::Views { writing: true },
+                _ => return Err("with is nothing, notes, views or writing".into()),
+            };
+            let copy = t.duplicate_sheet(id, with)?;
+            if a.get("name").is_some() {
+                let mut sheet = t.sheet(copy)?.clone();
+                sheet.name = a.text("name")?.into();
+                t.set_sheet(copy, sheet)?;
+            }
+            one(copy)
         }
         "set_sheet" => {
             let id = a.id(t, names, "sheet")?;

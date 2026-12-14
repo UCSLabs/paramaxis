@@ -111,6 +111,7 @@ pub use cloud::{
     CLOUD_FILES, CLOUD_SLICE, CloudBuilder, MOST_POINTS, PlacedCloud, PointCloud, is_cloud,
 };
 pub use concrete::{ConcreteGrade, ConcreteUse};
+pub use copy_views::SheetCopy;
 pub use curtain::{Bar, CLOSEST, Glazing, GridLine, Panel, Way};
 pub use cut::ShaftShape;
 pub use document::{DeletionImpact, Document};

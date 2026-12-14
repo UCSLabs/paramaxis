@@ -132,6 +132,7 @@ pub enum Message {
     DuplicateWhole(ElementId),
     /// Copies an elevation or a section, with what is drawn on it if so.
     DuplicateSide(paramaxis_core::Side, bool),
+    DuplicateSheet(ElementId, paramaxis_core::SheetCopy),
     /// Selects everything of a type.
     SelectType(ElementId),
     /// Does something in one plan, whichever was used last.
@@ -1054,6 +1055,7 @@ impl App {
                 | Message::Duplicate3d(_)
                 | Message::DuplicateWhole(_)
                 | Message::DuplicateSide(..)
+                | Message::DuplicateSheet(..)
                 | Message::Key(..)
         );
         if menu_done {
@@ -1159,6 +1161,13 @@ impl App {
                 if let Some(id) = made {
                     self.name_new_view(id);
                     return browser::start_typing();
+                }
+            }
+            Message::DuplicateSheet(id, with) => {
+                self.apply_drafts();
+                if !self.blocked_by_sketch() {
+                    self.run(Command::Select);
+                    self.make_sheet("Duplicate Sheet", |t| t.duplicate_sheet(id, with));
                 }
             }
             Message::DuplicateSide(side, detailing) => {
@@ -1947,9 +1956,18 @@ impl App {
             revised: Default::default(),
             ..last.unwrap_or_default()
         };
+        self.make_sheet("New Sheet", |t| t.create_sheet(sheet));
+    }
+
+    /// Adds a sheet and opens it.
+    fn make_sheet(
+        &mut self,
+        name: &str,
+        make: impl FnOnce(&mut paramaxis_core::Transaction<'_>) -> paramaxis_core::Result<ElementId>,
+    ) {
         let mut made = None;
-        self.change("New Sheet", |t| {
-            made = Some(t.create_sheet(sheet)?);
+        self.change(name, |t| {
+            made = Some(make(t)?);
             Ok(())
         });
         if let Some(id) = made {
@@ -4263,7 +4281,23 @@ impl App {
                         }
                         items.extend([rename(id), delete(id)]);
                     }
-                    Panel::Sheet(id) => items.extend([Item::Rule, delete(id)]),
+                    Panel::Sheet(id) => {
+                        use paramaxis_core::SheetCopy as C;
+                        let copy =
+                            |label, with| item(label, Some(Message::DuplicateSheet(id, with)));
+                        items.extend([
+                            Item::Rule,
+                            copy("Duplicate empty", C::Empty),
+                            copy("Duplicate with notes", C::Notes),
+                            copy("Duplicate with views", C::Views { writing: false }),
+                            copy(
+                                "Duplicate with views and writing",
+                                C::Views { writing: true },
+                            ),
+                            Item::Rule,
+                            delete(id),
+                        ]);
+                    }
                     _ => {}
                 }
                 items
@@ -9647,6 +9681,18 @@ mod tests {
         assert!(ui.0.dock.is_visible(shown));
         assert_eq!(shown.title(&ui.0.doc), "Elevation: South (copy)");
         ui.named(key::Named::Escape);
+
+        // Sheets are too, and the copy opens.
+        ui.0.add_sheet();
+        let sheet = ui.0.doc.sheets()[0];
+        let items = ui.0.node_items(browser::Node::View(Panel::Sheet(sheet)));
+        let copy = items.into_iter().find_map(|i| match i {
+            Item::Action { label, message, .. } if label == "Duplicate with views" => message,
+            _ => None,
+        });
+        let _ = ui.0.update(copy.unwrap());
+        let copy = *ui.0.doc.sheets().last().unwrap();
+        assert!(copy != sheet && ui.0.dock.is_visible(Panel::Sheet(copy)));
 
         // A file that cannot be read says so.
         send(&mut ui, M::Read(Err("it is not a project".into())));
