@@ -187,6 +187,9 @@ pub struct ProjectInfo {
     /// What keynotes stand for, such as `F10 = Facing brick; P20 = Skirting`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub keynotes: String,
+    /// The file that others are from.
+    #[serde(default, skip_serializing_if = "is_usual")]
+    pub keynote_table: crate::KeynoteTable,
     /// What sheets can have round them, besides the usual title block.
     #[serde(
         default,
@@ -252,7 +255,12 @@ impl ProjectInfo {
             .or_else(detail)
             .or_else(weights)
             .or_else(|| self.revisions.as_ref().and_then(|r| r.problem()))
+            .or_else(|| self.keynote_table.problem())
     }
+}
+
+fn is_usual(table: &crate::KeynoteTable) -> bool {
+    *table == crate::KeynoteTable::default()
 }
 
 /// The pairs in a list such as `P1 = First issue; P2 = Doors moved`.

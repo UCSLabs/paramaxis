@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use paramaxis_core::{Document, ImportedDrawing, Linked};
+use paramaxis_core::{Document, ImportedDrawing, Keynote, Linked};
 
 /// Where a linked file is: where it was, or else beside the project, as when
 /// both have been moved together.
@@ -14,6 +14,43 @@ fn find(path: &str, project: Option<&Path>) -> Option<PathBuf> {
     let relative = folder.map(|f| f.join(&given));
     let places = [Some(given), relative, beside];
     places.into_iter().flatten().find(|p| p.is_file())
+}
+
+/// The words in a file from any of the programs that make plain ones.
+fn words(bytes: &[u8]) -> String {
+    let wide = |pair: fn([u8; 2]) -> u16| {
+        let units = bytes[2..].as_chunks().0.iter().map(|c| pair(*c));
+        String::from_utf16_lossy(&units.collect::<Vec<_>>())
+    };
+    match bytes {
+        [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
+        [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
+        _ => match std::str::from_utf8(bytes) {
+            Ok(text) => text.trim_start_matches('\u{feff}').into(),
+            // As older Windows programs have it, near enough.
+            Err(_) => bytes
+                .iter()
+                .map(|b| match b {
+                    0x80 => '€',
+                    0x91 => '‘',
+                    0x92 => '’',
+                    0x93 => '“',
+                    0x94 => '”',
+                    0x96 => '–',
+                    0x97 => '—',
+                    0x80..0xa0 => ' ',
+                    b => char::from(*b),
+                })
+                .collect(),
+        },
+    }
+}
+
+/// Reads a keynote file, which is looked for beside the project too.
+pub fn read_keynote_file(path: &str, project: Option<&Path>) -> Result<Vec<Keynote>, String> {
+    let found = find(path, project).ok_or("it is not there any more")?;
+    let bytes = std::fs::read(found).map_err(|e| e.to_string())?;
+    paramaxis_core::read_keynotes(&words(&bytes))
 }
 
 /// The scans that a project links to, and where each is now. They take too long
@@ -99,4 +136,18 @@ fn read_drawings(doc: &mut Document, project: Option<&Path>) -> Vec<String> {
         problems.extend(done.err().map(|e| e.to_string()));
     }
     problems
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_are_read_however_they_are_written() {
+        let says = "F10\tBrick – 65 mm é";
+        let wide: Vec<u8> = says.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(words(&[&[0xff, 0xfe], &wide[..]].concat()), says);
+        assert_eq!(words(says.as_bytes()), says);
+        assert_eq!(words(b"F10\tBrick \x96 65 mm \xe9"), says);
+    }
 }

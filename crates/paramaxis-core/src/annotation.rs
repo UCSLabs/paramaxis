@@ -223,6 +223,7 @@ impl Document {
         model: &BuildingModel,
     ) -> Vec<(ElementId, Annotation)> {
         let whole = self.whole_view(view);
+        let numbers = self.keynote_numbers(crate::Placed::Plan(view));
         let shown = self.instances().filter_map(|(id, i)| {
             let annotation = match &i.shape {
                 Shape::Dimension(d)
@@ -265,7 +266,10 @@ impl Document {
                             let on = self.sheet_of(crate::Placed::Plan(view));
                             self.cloud_drawn(outline, *revision, paper, on)?
                         }
-                        kind => self.drawn(view, kind, Some(model))?,
+                        kind => match crate::keynotes::numbered(kind, &numbers) {
+                            Some(numbered) => self.drawn(view, &numbered, Some(model))?,
+                            None => self.drawn(view, kind, Some(model))?,
+                        },
                     };
                     Annotation::Drawn(d.kind.category(), drawn)
                 }

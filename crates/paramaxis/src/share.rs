@@ -238,6 +238,7 @@ impl App {
             Message::ModelText(message) => self.update_model_text(message),
             Message::Note(message) => self.update_note(message),
             Message::Referring(message) => self.update_referring(message),
+            Message::Keynotes(message) => return self.update_keynotes(message),
             Message::BoxSize(message) => self.update_box_size(message),
             Message::Paste(message) => self.update_pasting(message),
             Message::Templates(message) => self.update_templates(message),
@@ -496,6 +497,7 @@ impl App {
             Page::ModelText => self.edit_model_text(),
             Page::Note => self.edit_note(),
             Page::Referring => self.find_referring(),
+            Page::Keynotes => self.open_keynotes(),
             Page::Paste => self.review.pasting = Default::default(),
             Page::BoxSize => {
                 let around = self.usual_section_box();

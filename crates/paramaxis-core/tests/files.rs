@@ -533,6 +533,13 @@ fn everything() -> (Project, ElementId) {
             assert!(t.sheet(sheet).is_ok());
             t.set_project(ProjectInfo {
                 name: "A building".into(),
+                keynote_table: paramaxis_core::KeynoteTable {
+                    file: "Office keynotes.txt".into(),
+                    notes: paramaxis_core::read_keynotes("F\tMasonry\nF10\tBrick\tF")
+                        .unwrap()
+                        .into(),
+                    by_sheet: true,
+                },
                 guides: vec![GuideGrid {
                     name: "Plans".into(),
                     spacing: 25.1 + 0.2,
@@ -1865,12 +1872,19 @@ fn files_saved_by_format_111_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_112_still_open() {
+    let doc = Document::from_file(include_str!("data/format-112.paramaxis")).unwrap();
+    assert!(doc.project().keynote_table.notes.is_empty());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_112_still_open() {
-    assert_eq!(FORMAT_VERSION, 112);
-    let text = include_str!("data/format-112.paramaxis");
+fn files_saved_by_format_113_still_open() {
+    assert_eq!(FORMAT_VERSION, 113);
+    let text = include_str!("data/format-113.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

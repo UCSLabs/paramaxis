@@ -977,6 +977,7 @@ impl App {
                         | review::Message::ModelText(crate::model_text::Message::Help)
                         | review::Message::Note(crate::notes::Message::Help)
                         | review::Message::Referring(crate::referring::Message::Help)
+                        | review::Message::Keynotes(crate::keynotes::Message::Help)
                         | review::Message::BoxSize(crate::box_size::Message::Help)
                         | review::Message::Paste(crate::pasting::Message::Help)
                         | review::Message::Templates(crate::templates::Message::Help)
@@ -4538,6 +4539,18 @@ impl App {
         }
     }
 
+    /// Ends what is being drawn or typed, as Enter does.
+    pub fn finish_typing(&mut self) {
+        if let Some(tool) = &mut self.tool {
+            // Levels are typed in elevations, where there is no plan.
+            let view = self.pointer.map(|(view, _)| view);
+            let view = view.unwrap_or_else(|| self.doc.views()[0].0);
+            let done = tool.enter(&mut self.doc, view, &self.view.selected);
+            self.notice = None;
+            self.finish(view, done);
+        }
+    }
+
     /// Says so if nothing is open to draw on.
     pub fn expect_view(&mut self, upright_will_do: bool) {
         let open = self.dock.open_elevations();
@@ -4646,16 +4659,7 @@ impl App {
             }
             Key::Named(Named::F7) => self.run(Command::Spelling),
             Key::Named(Named::Enter) if self.tool.is_none() => self.run(Command::Repeat),
-            Key::Named(Named::Enter) => {
-                if let Some(tool) = &mut self.tool {
-                    // Levels are typed in elevations, where there is no plan.
-                    let view = self.pointer.map(|(view, _)| view);
-                    let view = view.unwrap_or_else(|| self.doc.views()[0].0);
-                    let done = tool.enter(&mut self.doc, view, &self.view.selected);
-                    self.notice = None;
-                    self.finish(view, done);
-                }
-            }
+            Key::Named(Named::Enter) => self.finish_typing(),
             Key::Named(Named::Space) => {
                 match &mut self.tool {
                     Some(Tool::Wall(tool)) => tool.flip(&mut self.doc),
@@ -7018,6 +7022,7 @@ impl App {
                     Some(both.spacing(14).align_y(Center).into())
                 }
                 DraftKind::Region => Some(self.line_options(draft.style, None)),
+                DraftKind::Keynote => self.keynote_bar(),
                 _ => None,
             },
             Some(Tool::Text(tool)) => {
@@ -7111,6 +7116,7 @@ impl App {
             None => self
                 .cloud_bar()
                 .or_else(|| self.sheet_mark_bar())
+                .or_else(|| self.keynote_bar())
                 .or_else(|| self.note_bar())
                 .or_else(|| self.measures_bar()),
             _ => None,
@@ -9691,6 +9697,91 @@ mod tests {
         // A click in the middle of the view picks something without trouble.
         let here = ui.centre_of("Annotate");
         ui.click(Point::new(here.x, 500.0));
+    }
+
+    #[test]
+    fn keynotes_are_chosen_from_a_file() {
+        use crate::keynotes::Message as K;
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        let file = std::env::temp_dir().join(format!("keynotes-{}.txt", std::process::id()));
+        let says = "F\tMasonry\nF10\tFacing brick\tF\nF30\tWall ties\tF\nP20\tSkirting";
+        std::fs::write(&file, says).unwrap();
+        ui.choose("Annotate");
+        ui.choose("Keynote");
+        ui.choose("Choose…");
+        let loaded = K::Loaded(Some(file.clone()));
+        let _ =
+            ui.0.update(Message::Review(review::Message::Keynotes(loaded)));
+        assert_eq!(ui.0.status(), "4 keynotes read.");
+        ui.choose("▸");
+        ui.choose("F10");
+        ui.choose("Use");
+        // Its two clicks are all that it needs now.
+        let above = Point::new((a.x + b.x) / 2.0, a.y);
+        ui.click(above);
+        ui.click(Point::new(b.x + 60.0, a.y - 40.0));
+        let used = |ui: &Ui| ui.0.doc.keynotes_used();
+        assert_eq!(used(&ui), [("F10".to_string(), "Facing brick".to_string())]);
+
+        // Another is typed as before, but chosen rather than finished.
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        ui.choose("Keynote");
+        ui.click(above);
+        ui.click(Point::new(b.x + 60.0, a.y + 60.0));
+        ui.choose("Choose…");
+        ui.choose("P20");
+        ui.choose("Use");
+        assert_eq!(used(&ui).len(), 2, "{}", ui.0.status());
+
+        // On a sheet they can go by numbers, and one can become another.
+        let plan = ui.0.front_plan().unwrap();
+        ui.0.change("Sheet", |t| {
+            let mut sheet = paramaxis_core::Sheet {
+                number: "A1".into(),
+                name: "Plans".into(),
+                ..Default::default()
+            };
+            sheet.viewports.push(paramaxis_core::Viewport {
+                view: paramaxis_core::Placed::Plan(plan),
+                at: paramaxis_core::Point2::new(200.0, 200.0),
+                scale: 100,
+            });
+            t.create_sheet(sheet)
+        });
+        let shown = |ui: &Ui| {
+            let all = ui.0.doc.annotations(plan, &ui.0.model).into_iter();
+            let all = all.filter_map(|(id, a)| match a {
+                paramaxis_core::Annotation::Drawn(Category::Tags, d) => Some((id, d.label?.1)),
+                _ => None,
+            });
+            all.collect::<Vec<_>>()
+        };
+        assert_eq!((&*shown(&ui)[0].1, &*shown(&ui)[1].1), ("F10", "P20"));
+        let numbers = review::Message::Keynotes(K::BySheet(true));
+        let _ = ui.0.update(Message::Review(numbers));
+        assert_eq!((&*shown(&ui)[0].1, &*shown(&ui)[1].1), ("1", "2"));
+        let _ =
+            ui.0.update(Message::Review(review::Message::Keynotes(K::BySheet(
+                false,
+            ))));
+        ui.0.run(Command::Select);
+        ui.0.select(Some(shown(&ui)[0].0));
+        ui.choose("Choose…");
+        ui.choose("F30");
+        ui.choose("Use");
+        assert_eq!(shown(&ui)[0].1, "F30");
+
+        // What the file says now.
+        std::fs::write(&file, says.replace("Wall ties", "Steel ties")).unwrap();
+        ui.choose("Choose…");
+        ui.choose("Reload");
+        assert_eq!(used(&ui)[0].1, "Steel ties");
+        std::fs::remove_file(&file).unwrap();
+        ui.choose("Reload");
+        ui.centre_of("Not read: it is not there any more.");
+        assert_eq!(used(&ui)[0].1, "Steel ties");
     }
 
     #[test]

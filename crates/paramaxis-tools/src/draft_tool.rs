@@ -241,6 +241,8 @@ pub struct DraftTool {
     over: Option<Side>,
     /// The key being typed for a keynote.
     typed: String,
+    /// The key that each is to have, rather than typing it.
+    pub key: Option<String>,
 }
 
 impl DraftTool {
@@ -265,6 +267,7 @@ impl DraftTool {
             side: None,
             over: None,
             typed: String::new(),
+            key: None,
         }
     }
 
@@ -399,7 +402,7 @@ impl DraftTool {
                 [to] => Draft::Keynote {
                     at,
                     to,
-                    key: "?".into(),
+                    key: self.key.clone().unwrap_or("?".into()),
                 },
                 [to, at] => Draft::Keynote {
                     at,
@@ -660,6 +663,7 @@ impl DraftTool {
             DraftKind::Row => self.points.len() == 1,
             DraftKind::Measure | DraftKind::Insulation => self.points.len() == 2,
             DraftKind::North | DraftKind::Crop | DraftKind::Callout => self.points.len() == 1,
+            DraftKind::Keynote if self.key.is_some() => self.points.len() == 1,
             // Now it needs typing.
             DraftKind::Keynote if self.points.len() == 2 => return Ok(None),
             _ => false,
@@ -849,6 +853,18 @@ impl DraftTool {
         typing
     }
 
+    /// Has this key for the one being typed, or else for each from now on.
+    /// Returns whether that finishes one.
+    pub fn choose_key(&mut self, key: String) -> bool {
+        if self.is_typing() {
+            self.typed = key;
+            self.retype();
+            return true;
+        }
+        self.key = Some(key);
+        false
+    }
+
     pub fn backspace(&mut self) {
         if self.kind == DraftKind::Line {
             self.pen.backspace();
@@ -894,6 +910,7 @@ impl DraftTool {
             start: self.start,
             item: self.item,
             turn: self.turn,
+            key: self.key.take(),
             ..Self::new(self.kind)
         };
         busy

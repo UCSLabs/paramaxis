@@ -86,8 +86,9 @@ use crate::{
 /// 109 what is drawn on sheets themselves,
 /// 110 pictures in title blocks,
 /// 111 several leaders on a note, and curved ones,
-/// and 112 raised and lowered letters, capitals, and lists from other numbers. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 112;
+/// 112 raised and lowered letters, capitals, and lists from other numbers,
+/// and 113 keynotes from a file. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 113;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

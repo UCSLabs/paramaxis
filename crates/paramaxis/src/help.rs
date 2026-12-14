@@ -202,6 +202,7 @@ impl App {
                 Page::LinePatterns | Page::LineWeights => "Line weights and patterns",
                 Page::ModelText => "Model text",
                 Page::Note => "Tags, text",
+                Page::Keynotes => "Keynotes",
                 Page::Referring => "Find what is where",
                 Page::BoxSize => "Section box",
                 Page::Paste => "Copy and paste",

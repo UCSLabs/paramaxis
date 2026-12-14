@@ -35,6 +35,7 @@ mod hatch;
 mod import;
 mod joins;
 mod joint;
+mod keynotes;
 mod line_style;
 mod linework;
 mod link;
@@ -121,6 +122,7 @@ pub use import::{
     PlacedDrawing,
 };
 pub use joins::{BuildingModel, RoomShape, RoomSpace, TopSlope, WallOpening, WallPiece, WallShape};
+pub use keynotes::{Keynote, KeynoteTable, read_keynotes};
 pub use linework::{EdgeView, Place, Relined, ViewEdge, divide, whole_edge};
 pub use link::{Drift, Linked, Monitor};
 pub use loads::{Climate, RoomLoad};

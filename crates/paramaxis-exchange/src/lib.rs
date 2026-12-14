@@ -15,5 +15,5 @@ pub use cloud::read_cloud;
 pub use gbxml::write_gbxml;
 pub use ifc_read::{Imported, read_ifc};
 pub use ifc_write::write_ifc;
-pub use links::{find_clouds, read_links};
+pub use links::{find_clouds, read_keynote_file, read_links};
 pub use time::timestamp;

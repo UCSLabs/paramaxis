@@ -846,6 +846,11 @@ const OPERATIONS: &[Operation] = &[
             ("client", Text, ""),
             ("address", Text, ""),
             ("status", Text, ""),
+            (
+                "keynotes",
+                Text,
+                "What keynotes stand for, such as `F10 = Facing brick; P20 = Skirting`. Replaces what was there.",
+            ),
         ],
     },
 ];
@@ -1726,6 +1731,7 @@ fn run(
                 ("client", &mut info.client),
                 ("address", &mut info.address),
                 ("status", &mut info.status),
+                ("keynotes", &mut info.keynotes),
             ] {
                 if let Some(text) = a.optional(key)? {
                     *field = text.trim().into();

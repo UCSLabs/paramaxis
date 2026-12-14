@@ -785,51 +785,14 @@ impl Document {
 }
 
 impl Document {
-    /// Every keynote in use, with what it stands for, in order.
-    pub fn keynotes_used(&self) -> Vec<(String, String)> {
-        self.keynotes_where(|_| true)
-    }
-
-    /// The same for those on some views, such as all that are on one sheet.
-    pub fn keynotes_on(&self, views: &[crate::Placed]) -> Vec<(String, String)> {
-        use crate::Placed;
-        self.keynotes_where(|d| {
-            views.iter().any(|v| match *v {
-                Placed::Plan(id) => d.view == Some(self.whole_view(id)),
-                Placed::Elevation(facing) => d.side == Some(Side::Facing(facing)),
-                Placed::Section(id) => d.side == Some(Side::Section(id)),
-                _ => false,
-            })
-        })
-    }
-
-    fn keynotes_where(&self, wanted: impl Fn(&Drafting) -> bool) -> Vec<(String, String)> {
-        let known = crate::read_pairs(&self.project().keynotes);
-        let used = self.instances().filter_map(|(_, i)| match &i.shape {
-            Shape::Drafting(
-                d @ Drafting {
-                    kind: Draft::Keynote { key, .. },
-                    ..
-                },
-            ) if wanted(d) => Some(key.clone()),
-            _ => None,
-        });
-        let used: std::collections::BTreeSet<_> = used.collect();
-        let mut used: Vec<_> = used
-            .into_iter()
-            .map(|key| {
-                let found = known.iter().find(|(k, _)| k.eq_ignore_ascii_case(&key));
-                let says = found.map_or("(not in the list)", |(_, says)| says);
-                (key, says.to_string())
-            })
-            .collect();
-        used.sort_by(|a, b| crate::schedule::natural(&a.0, &b.0));
-        used
-    }
-
     /// Everything drawn on an upright view, with points across and up, as
     /// it looks where each millimetre on paper is so many.
     pub fn drawn_on(&self, side: Side, paper: f64) -> Vec<(ElementId, Category, Drawn)> {
+        let numbers = match side {
+            Side::Facing(facing) => self.keynote_numbers(crate::Placed::Elevation(facing)),
+            Side::Section(id) => self.keynote_numbers(crate::Placed::Section(id)),
+            _ => Default::default(),
+        };
         let all = self.instances().filter_map(|(id, i)| match &i.shape {
             Shape::Drafting(d) if d.side == Some(side) => Some((
                 id,
@@ -852,7 +815,11 @@ impl Document {
                         };
                         self.cloud_drawn(outline, *revision, paper, on)?
                     }
-                    kind => self.drawn_plainly(kind, paper)?,
+                    kind => {
+                        let kind = crate::keynotes::numbered(kind, &numbers)
+                            .map_or(std::borrow::Cow::Borrowed(kind), std::borrow::Cow::Owned);
+                        self.drawn_plainly(&kind, paper)?
+                    }
                 },
             )),
             _ => None,

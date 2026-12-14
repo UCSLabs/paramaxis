@@ -869,7 +869,11 @@ fn elevation(
 fn keynotes(doc: &Document, sheet: &Sheet) -> Drawing {
     let mut drawing = Drawing::on(Category::Tags.name());
     let views: Vec<_> = sheet.viewports.iter().map(|v| v.view).collect();
-    let used = doc.keynotes_on(&views);
+    let mut used = doc.keynotes_on(&views);
+    if doc.keynote_table().is_some_and(|t| t.by_sheet) {
+        let numbers = used.iter_mut().zip(1..);
+        numbers.for_each(|((key, _), i)| *key = i.to_string());
+    }
     let widest = used
         .iter()
         .map(|(key, _)| width_of(key, TEXT))
