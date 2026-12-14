@@ -49,6 +49,14 @@ pub struct DeletionImpact {
 /// Records to remove, and replacements for the survivors that referred to them.
 type DeletionPlan = (BTreeSet<ElementId>, Vec<(ElementId, Record)>);
 
+/// Whether where beams stop can depend on something: all but most elements.
+fn alters_framing(record: &Record) -> bool {
+    match record {
+        Record::Instance(i) => matches!(i.shape, Shape::Structural(_) | Shape::Level(_)),
+        _ => true,
+    }
+}
+
 /// A building model.
 #[derive(Debug, Clone)]
 pub struct Document {
@@ -72,6 +80,8 @@ pub struct Document {
     pub(crate) closed: BTreeSet<ElementId>,
     /// What has been read from linked files, by where they are.
     pub(crate) linked: BTreeMap<String, Arc<crate::Linked>>,
+    /// Columns and beams, worked out when they are first wanted.
+    pub(crate) framing: std::sync::OnceLock<Arc<crate::framing::Framing>>,
 }
 
 /// Where new elements go. It is how the project is being worked on, rather
@@ -95,6 +105,7 @@ impl Document {
     /// A document with the system families and default object styles, and no levels.
     pub fn new() -> Self {
         let mut doc = Self {
+            framing: Default::default(),
             records: BTreeMap::new(),
             others: BTreeSet::new(),
             next_id: 1,
@@ -501,7 +512,10 @@ impl Document {
         match record {
             Some(record) => self.put(id, record),
             None => {
-                self.records.remove(&id);
+                let old = self.records.remove(&id);
+                if old.is_some_and(|r| alters_framing(&r)) {
+                    self.framing.take();
+                }
                 self.others.remove(&id);
             }
         }
@@ -513,7 +527,11 @@ impl Document {
             Record::Instance(_) => self.others.remove(&id),
             _ => self.others.insert(id),
         };
-        self.records.insert(id, record);
+        let is_framing = alters_framing(&record);
+        let old = self.records.insert(id, record);
+        if is_framing || old.is_some_and(|r| alters_framing(&r)) {
+            self.framing.take();
+        }
     }
 
     /// Every record but the elements, of which there are far fewer.
@@ -2678,6 +2696,8 @@ impl Document {
             | B::ZJustification
             | B::StartExtension
             | B::EndExtension
+            | B::StartCutback
+            | B::EndCutback
             | B::Spacing
             | B::Cover
             | B::EdgeOffset

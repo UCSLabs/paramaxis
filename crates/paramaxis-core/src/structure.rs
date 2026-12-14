@@ -538,6 +538,13 @@ pub(crate) struct Beam {
     /// How far it goes past each end, or stops short if negative.
     #[serde(default)]
     pub extensions: [f64; 2],
+    /// The gap between each end and what holds it, if not the usual one.
+    #[serde(default, skip_serializing_if = "are_usual")]
+    pub cutbacks: [Option<f64>; 2],
+}
+
+fn are_usual(cutbacks: &[Option<f64>; 2]) -> bool {
+    cutbacks.iter().all(Option::is_none)
 }
 
 /// A column that carries load.
@@ -762,6 +769,8 @@ impl Structural {
                 ZJustification,
                 StartExtension,
                 EndExtension,
+                StartCutback,
+                EndCutback,
                 Length,
                 Volume,
                 Weight,
@@ -848,8 +857,23 @@ impl Structural {
 
 /// A straight length of a member at some height, with its section drawn
 /// about its middle.
-fn member(profile: &Profile, line: Line2, heights: [f64; 2], color: Color) -> Vec<Prism> {
+pub(crate) fn member(
+    profile: &Profile,
+    line: Line2,
+    heights: [f64; 2],
+    color: Color,
+) -> Vec<Prism> {
     member_of(&profile.strips(), line, heights, color)
+}
+
+/// A straight line that goes so much further at each end.
+fn lengthen(line: Line2, [before, after]: [f64; 2]) -> Line2 {
+    let (dx, dy) = line.direction_at(0.0);
+    let at = |p: Point2, by: f64| Point2::new(p.x + dx * by, p.y + dy * by);
+    match before == 0.0 && after == 0.0 {
+        true => line,
+        false => Line2::new(at(line.start, -before), at(line.end, after)),
+    }
 }
 
 /// The same for a section given as its parts.
@@ -1077,6 +1101,43 @@ impl Document {
         else {
             return None;
         };
+        let (line, heights) = self.whole_beam(beam, &profile)?;
+        let held = self.held_beam(id, beam, &profile, stuff, (line, heights));
+        let [before, after] = held.map(|cut| cut.unwrap_or(0.0));
+        if before == 0.0 && after == 0.0 {
+            return Some((line, heights, profile, stuff));
+        }
+        let slope = (heights[1] - heights[0]) / line.length();
+        let heights = [heights[0] + slope * before, heights[1] - slope * after];
+        Some((lengthen(line, [-before, -after]), heights, profile, stuff))
+    }
+
+    /// How far a beam is cut back at each end for what holds it there.
+    fn held_beam(
+        &self,
+        id: ElementId,
+        beam: &Beam,
+        profile: &Profile,
+        stuff: Stuff,
+        (line, heights): (Line2, [f64; 2]),
+    ) -> [Option<f64>; 2] {
+        // An extension says where it ends whatever is there.
+        let gaps = [0, 1].map(|end| {
+            let is_free = beam.extensions[end] == 0.0;
+            is_free.then(|| self.cutback(id, beam, stuff, end))
+        });
+        let held = crate::framing::Held {
+            id,
+            line,
+            heights,
+            profile,
+            is_minor: false,
+        };
+        self.cuts(&held, gaps)
+    }
+
+    /// A beam's line and the heights of its middle before anything cuts it.
+    pub(crate) fn whole_beam(&self, beam: &Beam, profile: &Profile) -> Option<(Line2, [f64; 2])> {
         let level = self.level(beam.level).ok()?.elevation;
         let length = beam.line.length();
         let slope = (beam.ends[1] - beam.ends[0]) / length;
@@ -1090,17 +1151,43 @@ impl Document {
         // Only straight ones can be made longer or shorter.
         let line = match beam.line.is_arc() {
             true => beam.line,
-            false => {
-                let (dx, dy) = beam.line.direction_at(0.0);
-                let at = |p: Point2, by: f64| Point2::new(p.x + dx * by, p.y + dy * by);
-                Line2::new(at(beam.line.start, -before), at(beam.line.end, after))
-            }
+            false => lengthen(beam.line, beam.extensions),
         };
         let heights = match beam.line.is_arc() {
             true => beam.ends,
             false => [beam.ends[0] - slope * before, beam.ends[1] + slope * after],
         };
-        Some((line, heights.map(|z| level + z + shift), profile, stuff))
+        Some((line, heights.map(|z| level + z + shift)))
+    }
+
+    /// The same as built, clear of what holds them.
+    fn system_members(
+        &self,
+        id: ElementId,
+        system: &BeamSystem,
+        profile: &Profile,
+        stuff: Stuff,
+    ) -> Option<(Vec<Line2>, f64)> {
+        let top = self.level(system.level).ok()?.elevation + system.offset;
+        let middle = top - profile.size().1 / 2.0;
+        let gap = if stuff == Stuff::Steel {
+            crate::framing::GAP
+        } else {
+            0.0
+        };
+        let cut = |line: Line2| {
+            let held = crate::framing::Held {
+                id,
+                line,
+                heights: [middle; 2],
+                profile,
+                is_minor: true,
+            };
+            let cuts = self.cuts(&held, [Some(gap); 2]);
+            lengthen(line, cuts.map(|c| -c.unwrap_or(0.0)))
+        };
+        let lines = self.system_lines(system).into_iter().map(cut);
+        Some((lines.collect(), middle))
     }
 
     /// The members of a beam system as lines in plan.
@@ -1153,9 +1240,7 @@ impl Document {
                 upright(&profile, post.position, post.rotation, range, stuff.color())
             }
             (Structural::System(system), StructuralType::Member { profile, stuff }) => {
-                let top = self.level(system.level).ok()?.elevation + system.offset;
-                let middle = top - profile.size().1 / 2.0;
-                let lines = self.system_lines(system);
+                let (lines, middle) = self.system_members(id, system, &profile, stuff)?;
                 symbol.extend(&lines);
                 let members = lines.into_iter();
                 members
@@ -1311,7 +1396,17 @@ impl Document {
             }
             return Some(prisms);
         }
-        let (line, heights, profile, _) = self.beam_middle(connection.member)?;
+        let (line, heights, profile, stuff) = self.beam_middle(connection.member)?;
+        // Fin plates are fixed to what holds the beam, so they bridge the gap.
+        let gap = match self.structural(connection.member) {
+            Ok(Structural::Beam(beam)) => {
+                let whole = self.whole_beam(beam, &profile)?;
+                let cuts = self.held_beam(connection.member, beam, &profile, stuff, whole);
+                let gap = || self.cutback(connection.member, beam, stuff, connection.end);
+                cuts[connection.end].map_or(0.0, |_| gap().max(0.0))
+            }
+            _ => 0.0,
+        };
         // As if the beam began where the plate is.
         let (line, height) = match connection.end {
             0 => (line, heights[0]),
@@ -1327,7 +1422,7 @@ impl Document {
                 _ => w,
             };
             let side = web / 2.0 + thickness / 2.0;
-            let plate = line.part(0.0, 100.0).offset_left(side);
+            let plate = lengthen(line.part(0.0, 100.0), [gap, 0.0]).offset_left(side);
             // With 40 mm past the bolts at each end.
             let tall = f64::from(rows - 1) * BOLT_PITCH + 80.0;
             prisms.extend(member(&block(thickness, tall), plate, [height; 2], steel));
@@ -1594,8 +1689,9 @@ impl Document {
                 let [low, high] = self.post_range(id, post).ok_or_else(odd)?;
                 ((high - low) * profile.area(), high - low, 1)
             }
-            (Structural::System(system), StructuralType::Member { profile, .. }) => {
-                let lines = self.system_lines(system);
+            (Structural::System(system), StructuralType::Member { profile, stuff }) => {
+                let members = self.system_members(id, system, &profile, stuff);
+                let (lines, _) = members.ok_or_else(odd)?;
                 let length: f64 = lines.iter().map(|l| l.length()).sum();
                 (length * profile.area(), length, lines.len())
             }
@@ -1628,6 +1724,14 @@ impl Document {
             (B::EndOffset, Structural::Beam(beam)) => length(beam.ends[1]),
             (B::StartExtension, Structural::Beam(beam)) => length(beam.extensions[0]),
             (B::EndExtension, Structural::Beam(beam)) => length(beam.extensions[1]),
+            (B::StartCutback | B::EndCutback, Structural::Beam(beam)) => {
+                let Some(StructuralType::Member { stuff, .. }) =
+                    self.structural_type(self.type_of(id)?)
+                else {
+                    return Ok(None);
+                };
+                length(self.cutback(id, beam, stuff, usize::from(b == B::EndCutback)))
+            }
             (B::ZJustification, Structural::Beam(beam)) => {
                 Value::Choice(beam.justification.name().into())
             }
@@ -1834,6 +1938,7 @@ impl Transaction<'_> {
             ends,
             justification: Justification::default(),
             extensions: [0.0; 2],
+            cutbacks: [None; 2],
         };
         self.add_structural(type_id, Category::StructuralFraming, Structural::Beam(beam))
     }
@@ -1997,6 +2102,17 @@ impl Transaction<'_> {
             (B::EndOffset, Structural::Beam(beam)) => Some(&mut beam.ends[1]),
             (B::StartExtension, Structural::Beam(beam)) => Some(&mut beam.extensions[0]),
             (B::EndExtension, Structural::Beam(beam)) => Some(&mut beam.extensions[1]),
+            (B::StartCutback | B::EndCutback, Structural::Beam(beam)) => {
+                if let Value::Length(v) = value {
+                    if !(-1000.0..=1000.0).contains(v) {
+                        return Err(Error::InvalidValue(
+                            "a beam is cut back by 1 m at most".into(),
+                        ));
+                    }
+                    beam.cutbacks[usize::from(b == B::EndCutback)] = Some(*v);
+                }
+                None
+            }
             (B::ZJustification, Structural::Beam(beam)) => {
                 let mut all = Justification::ALL.into_iter();
                 let found = all.find(|j| *value == Value::Choice(j.name().into()));

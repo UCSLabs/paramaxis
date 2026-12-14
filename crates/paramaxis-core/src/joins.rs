@@ -2206,6 +2206,29 @@ impl BuildingModel {
                         |id: &ElementId| doc.datum_under(*id).is_some_and(|d| ids.contains(&d));
                     all.extend(lines.filter(on));
                 }
+                // Beams stop at columns and at each other.
+                let holds = |id: &ElementId| {
+                    use crate::structure::Structural::{Beam, Connection, Post};
+                    let was = self.components.get(id).is_some_and(|c| {
+                        matches!(
+                            c.category,
+                            Category::StructuralFraming
+                                | Category::StructuralColumns
+                                | Category::Connections
+                        )
+                    });
+                    let now = doc.structural(*id);
+                    was || now.is_ok_and(|s| matches!(s, Beam(_) | Post(_) | Connection(_)))
+                };
+                if ids.iter().any(holds) {
+                    let held = self.components.values().filter(|c| {
+                        matches!(
+                            c.category,
+                            Category::StructuralFraming | Category::BeamSystems
+                        )
+                    });
+                    all.extend(held.map(|c| c.id));
+                }
                 if !self.supports.is_empty() {
                     loop {
                         let resting = self.supports.iter();

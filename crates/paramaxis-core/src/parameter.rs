@@ -270,6 +270,8 @@ built_ins! {
     ZJustification, "z Justification", Choice, Constraints, Instance;
     StartExtension, "Start Extension", Length, Constraints, Instance;
     EndExtension, "End Extension", Length, Constraints, Instance;
+    StartCutback, "Start Join Cutback", Length, Constraints, Instance;
+    EndCutback, "End Join Cutback", Length, Constraints, Instance;
     Spacing, "Spacing", Length, Construction, Instance;
     Cover, "Rebar Cover", Length, Construction, Instance;
     Quantity, "Quantity", Integer, Dimensions, Instance;

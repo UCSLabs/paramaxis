@@ -38,6 +38,7 @@ mod finish;
 mod flows;
 mod follow;
 mod formula;
+mod framing;
 mod geometry;
 mod global;
 mod grid;

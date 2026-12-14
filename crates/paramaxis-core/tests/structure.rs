@@ -164,7 +164,8 @@ fn grids_set_out_columns_and_beams() {
     assert_eq!(number(&p, system, BuiltIn::Quantity), 12.0);
     near(
         number(&p, system, BuiltIn::TotalLength),
-        12.0 * 6000.0,
+        // Each stops at the sides of the beams, 165 mm wide, that hold it.
+        12.0 * (6000.0 - 165.0),
         1e-6,
     );
     // A symbol says what they are, beside an arrow along them.
@@ -189,7 +190,7 @@ fn grids_set_out_columns_and_beams() {
     assert_eq!(number(&p, system, BuiltIn::Quantity), 14.0);
     near(
         number(&p, system, BuiltIn::TotalLength),
-        14.0 * 5000.0,
+        14.0 * (5000.0 - 165.0),
         1e-3,
     );
     assert!(p.doc.transact("No", |t| fill(t, 20_000.0)).is_err());

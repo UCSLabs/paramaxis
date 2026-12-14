@@ -915,7 +915,8 @@ fn everything() -> (Project, ElementId) {
             for i in 0..4 {
                 let ((a, b), (c, d)) = (bay[i], bay[(i + 1) % 4]);
                 let side = line(a + 30_000.0, b, c + 30_000.0, d);
-                t.create_beam(framing, l1, side, [0.0, 10.0])?;
+                let beam = t.create_beam(framing, l1, side, [0.0, 10.0])?;
+                t.set_parameter(beam, BuiltIn::EndCutback, Value::Length(0.1 + 0.2))?;
             }
             let inside = corner(32_000.0, 1000.0);
             t.create_beam_system(of(t, Category::BeamSystems, 0), l1, inside, 0.5, 400.0)?;
@@ -2578,12 +2579,19 @@ fn files_saved_by_format_161_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_162_still_open() {
+    let doc = Document::from_file(include_str!("data/format-162.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_162_still_open() {
-    assert_eq!(FORMAT_VERSION, 162);
-    let text = include_str!("data/format-162.paramaxis");
+fn files_saved_by_format_163_still_open() {
+    assert_eq!(FORMAT_VERSION, 163);
+    let text = include_str!("data/format-163.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -259,6 +259,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 248. Fifteen designs of door and window, with sizes for their frames and panes (9.8)
 249. Lines and arcs for plans in families, and what doors and windows look like there (16.8)
 250. Eaves cut square to the slope, and fascias and gutters that return round corners (9.1)
+251. Beams and beam systems cut back where they meet columns and beams, with the gap to leave (9.2)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -277,7 +278,7 @@ Drawing and editing:
 6. More designs of door and window, and frames with sizes (done)
 7. Symbols in plans for doors and windows with parts of their own (done)
 8. Eaves cut square or upright, and returns on fascias and gutters (done)
-9. Beams cut back where they meet columns and each other
+9. Beams cut back where they meet columns and each other (done)
 10. Groups with their writing, saved to files
 
 Views, sheets and documents:
@@ -630,8 +631,11 @@ engineer to look at the results of the structural and energy checks.
   not drawn, and results are not kept in the project.
 - Section sizes are nominal, without root radii, and there is no table of sections to
   choose from beyond the few types built in.
-- Beams are not cut back where they meet columns or each other; use Start and End
-  Extension. There are no copes, mitres, welds, contour cuts, loose plates, or fabric
+- Beams are cut back, square to themselves, where they end at columns and beams, but not at
+  walls, trusses or beam systems, nor where they are curved or within about 15 degrees of the
+  beam they meet. Which of two beams goes past the other at a corner cannot be chosen, and the
+  one that does stops where it was drawn to. The structural analysis goes from middle to middle,
+  so it counts slightly more weight than Properties does. There are no copes, mitres, welds, contour cuts, loose plates, or fabric
   sheets, and nothing for precast. Connections are end, fin and base plates only, and
   Connections adds end plates: change the type for fin plates.
 - Reinforcement is one regular layout for each thing it is in, of straight bars: no laps,

@@ -118,7 +118,10 @@ fn its_own_weight_comes_out_at_the_feet() {
     };
     let weight: f64 = all.iter().map(weigh).sum();
     let result = under(&mut p, "Dead", Joints::default());
-    near(total(&result)[2], weight * 9.81 / 1000.0, 0.001);
+    // It goes from middle to middle, so beams weigh a little more than they do
+    // as they are cut.
+    let over = total(&result)[2] / (weight * 9.81 / 1000.0);
+    assert!(over > 1.0 && over < 1.03, "{over}");
     assert!(total(&result)[0].abs() < 1e-6);
 
     // A bay of beams loads what it rests on by the square metre.
