@@ -703,6 +703,11 @@ const OPERATIONS: &[Operation] = &[
                 Text,
                 "The GUID of a shared parameter, to have the same one as other projects.",
             ),
+            (
+                "about",
+                Text,
+                "What it is for, shown beside it. Up to 250 letters.",
+            ),
         ],
     },
     Operation {
@@ -750,12 +755,18 @@ const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "change_project_parameter",
-        about: "Changes which categories have a project parameter, or its heading. Whatever no \
+        about: "Changes which categories have a project parameter, its heading or what is said about \
+                it. Whatever no \
                 longer has it loses its value.",
         required: &[("parameter", Id, "")],
         optional: &[
             ("categories", Categories, "All that are to have it."),
             ("group", Text, "The heading it is listed under."),
+            (
+                "about",
+                Text,
+                "What it is for, shown beside it. Up to 250 letters.",
+            ),
         ],
     },
     Operation {
@@ -1822,6 +1833,7 @@ fn run(
             let def = NewParameter {
                 group: group(a)?.unwrap_or(ParameterGroup::IdentityData),
                 shared,
+                about: a.optional("about")?.unwrap_or_default().trim().into(),
                 ..NewParameter::new(a.text("name")?.trim(), kind, scope)
             };
             let categories: Vec<_> = a.categories("categories")?.into_iter().collect();
@@ -1884,6 +1896,9 @@ fn run(
                 new.categories = open_to(wanted)?.into_iter().collect();
             }
             new.group = group(a)?.unwrap_or(new.group);
+            if let Some(about) = a.optional("about")? {
+                new.about = about.trim().into();
+            }
             t.edit_project_parameter(id, new)?;
             Ok(vec![])
         }

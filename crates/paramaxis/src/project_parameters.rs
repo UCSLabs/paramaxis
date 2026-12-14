@@ -8,8 +8,8 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill, FillPortion, Task};
 use paramaxis_core::{
-    Category, DataType, Document, ElementId, NewParameter, ParameterGroup, ParameterScope,
-    ProjectParameter, SharedGuid,
+    Category, DataType, Document, ElementId, MOST_ABOUT, NewParameter, ParameterGroup,
+    ParameterScope, ProjectParameter, SharedGuid,
 };
 use paramaxis_exchange::{Definition, DefinitionChange};
 
@@ -49,6 +49,7 @@ impl Default for Draft {
                 group: ParameterGroup::IdentityData,
                 categories: BTreeSet::new(),
                 shared: None,
+                about: String::new(),
             },
             search: String::new(),
             among: String::new(),
@@ -68,6 +69,7 @@ pub enum Message {
     Choose(ElementId),
     New,
     Name(String),
+    About(String),
     Kind(DataType),
     Scope(ParameterScope),
     Group(ParameterGroup),
@@ -133,6 +135,9 @@ impl App {
                 };
             }
             Message::Name(name) => draft.now.name = name,
+            Message::About(about) => {
+                draft.now.about = about.chars().take(MOST_ABOUT).collect();
+            }
             Message::Kind(kind) => draft.now.data_type = kind,
             Message::Scope(scope) => draft.now.scope = scope,
             Message::Group(group) => draft.now.group = group,
@@ -263,6 +268,7 @@ impl App {
                     name: one.name.clone(),
                     data_type,
                     shared: Some(guid),
+                    about: one.about.chars().take(MOST_ABOUT).collect(),
                     // Often the next one is for the same things.
                     ..draft.now.clone()
                 };
@@ -335,7 +341,7 @@ impl App {
             kind: Some(now.data_type),
             holds: String::new(),
             group: now.group.name().into(),
-            about: String::new(),
+            about: now.about.clone(),
         };
         let more = paramaxis_exchange::with_definition(&bytes, &new)?;
         if more != bytes {
@@ -348,6 +354,7 @@ impl App {
         let Draft { chosen, now, .. } = self.review.parameters.clone();
         let now = ProjectParameter {
             name: now.name.trim().into(),
+            about: now.about.trim().into(),
             ..now
         };
         let mut kept = None;
@@ -361,6 +368,7 @@ impl App {
                 let def = NewParameter {
                     group: now.group,
                     shared: now.shared,
+                    about: now.about.clone(),
                     ..NewParameter::new(&now.name, now.data_type, now.scope)
                 };
                 let categories: Vec<_> = now.categories.iter().copied().collect();
@@ -614,6 +622,13 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
         field("Holds", kind),
         field("A value for", scope),
         field("Listed under", group.into()),
+        field(
+            "What it is for",
+            input("Shown beside it in Properties", &now.about)
+                .on_input(Message::About)
+                .on_submit(Message::Keep)
+                .into()
+        ),
         row![
             input("Find a category", &draft.among).on_input(Message::Among),
             action("All", Some(Message::All(true))),

@@ -160,8 +160,8 @@ pub use model::{Design, ElementId, FamilyKind, ViewKind};
 pub use notes::{Meets, NOTE_HEIGHT, Note, NoteOn, NoteShape};
 pub use option::{DesignOption, OptionSet};
 pub use parameter::{
-    BuiltIn, DataType, NewParameter, Parameter, ParameterGroup, ParameterId, ParameterScope,
-    ParameterSource, SharedGuid, Value,
+    BuiltIn, DataType, MOST_ABOUT, NewParameter, Parameter, ParameterGroup, ParameterId,
+    ParameterScope, ParameterSource, SharedGuid, Value,
 };
 pub use part::PartShape;
 pub use paste::{Clip, PasteOn};

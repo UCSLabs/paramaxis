@@ -1442,6 +1442,12 @@ impl<'a> Transaction<'a> {
         except: Option<ElementId>,
     ) -> Result<()> {
         check_name(&def.name)?;
+        if def.about.chars().count() > crate::MOST_ABOUT || def.about.contains(['\n', '\r', '\t']) {
+            return Err(Error::InvalidValue(format!(
+                "what is said about a parameter is one line of up to {} letters",
+                crate::MOST_ABOUT
+            )));
+        }
         if def.data_type == DataType::Choice {
             return Err(Error::InvalidValue(
                 "only built-in parameters can be a choice".into(),

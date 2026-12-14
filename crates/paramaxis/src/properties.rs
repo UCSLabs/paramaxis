@@ -5,7 +5,7 @@ use std::fmt;
 
 use iced::widget::{
     Column as Rows, button, checkbox, column, container, mouse_area, pick_list, row, scrollable,
-    text, text_input,
+    text, text_input, tooltip,
 };
 use iced::{Element, Fill, FillPortion};
 use paramaxis_core::{
@@ -949,6 +949,20 @@ fn small_button<'a>(label: &'a str, message: Message) -> Element<'a, Message> {
         .into()
 }
 
+/// Those of each heading together, whoever's they are, with the headings in
+/// the order that they first come in.
+pub fn by_group(common: &[Parameter]) -> Vec<&Parameter> {
+    let mut groups: Vec<ParameterGroup> = vec![];
+    for p in common {
+        if !groups.contains(&p.group) {
+            groups.push(p.group);
+        }
+    }
+    let all = groups.into_iter();
+    all.flat_map(|g| common.iter().filter(move |p| p.group == g))
+        .collect()
+}
+
 fn parameter_rows<'a>(
     mut rows: Rows<'a, Message>,
     doc: &'a Document,
@@ -957,7 +971,7 @@ fn parameter_rows<'a>(
     folded: &BTreeSet<ParameterGroup>,
 ) -> Rows<'a, Message> {
     let mut group = None;
-    for parameter in common {
+    for parameter in by_group(common) {
         let open = !folded.contains(&parameter.group);
         if group != Some(parameter.group) {
             group = Some(parameter.group);
@@ -967,8 +981,21 @@ fn parameter_rows<'a>(
             continue;
         }
         let name = text(parameter.name.clone()).size(TEXT_SIZE);
+        let name: Element<'a, Message> = match doc.about_parameter(parameter.id) {
+            Some(about) => {
+                let card = container(text(about).size(TEXT_SIZE))
+                    .padding([5, 9])
+                    .max_width(260)
+                    .style(container::bordered_box);
+                tooltip(name, card, tooltip::Position::Top)
+                    .gap(4)
+                    .delay(std::time::Duration::from_millis(450))
+                    .into()
+            }
+            None => name.into(),
+        };
         let line = row![
-            name.width(FillPortion(5)),
+            container(name).width(FillPortion(5)),
             container(editor(doc, parameter, drafts)).width(FillPortion(6)),
         ]
         .spacing(6)

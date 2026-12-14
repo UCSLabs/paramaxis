@@ -239,6 +239,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 228. Headings of a shared parameters file, and taking definitions out of it (15.6)
 229. Headings that go across several columns of a schedule (17.4)
 230. How high rows of schedules are, their lettering, lines and stripes (15.5)
+231. What parameters of your own are for, beside them in Properties (15.21)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -436,8 +437,7 @@ Cloud features are excluded, as in the spec (21).
 - A schedule of what its sheet shows counts things that stand behind others in an elevation, section or 3D view, and by itself lists everything.
 - Shared parameters can be taken from a file of them and put into one, but not renamed, as other projects know them
   by name. Headings with nothing under them stay in the file and are not listed, and those that hold what Paramaxis has no kind for are only listed. Parameters of families
-  cannot be shared. Project parameters have no description to
-  show as a tip and cannot vary within groups. They cannot hold materials.
+  cannot be shared. What a project parameter is for shows only in Properties, and not for those that are built in. Project parameters cannot vary within groups. They cannot hold materials.
 - Calculated columns cannot refer to totals or to percentages, and schedules cannot be filtered
   by a percentage. Taking a
   parameter away from a category leaves formulas that used it blank. Columns of schedules are dragged to a width only once they are open by themselves, not on the sheet, and one that is too narrow shows less on the screen where paper has more lines. Headings are not turned, go across columns one level deep only, and those that do are left out of what is exported for spreadsheets; all rows have the same height and lettering, in one typeface, and stripes are always grey on the screen. Parts of a schedule all have about as many rows, with no height typed for each, and a group that goes on into the next part does not say its heading again there. One split over several sheets is split on each of them by itself. Cells showing families, materials, calculations, and totals of several things cannot be changed in the table. One that belongs to a type changes everything of that type at once, and says so only afterwards.

@@ -112,9 +112,10 @@ use crate::{
 /// percentages in schedules, 140 dimensions driven by global parameters, 141
 /// reference planes that are level or slope, 142 curtain panels of wall types, 143
 /// rooms that go up to another level, 144 labels of tags, 145 headings over
-/// several columns, and 146 sizes and colours of schedules.
+/// several columns, 146 sizes and colours of schedules, and 147 what
+/// parameters are for.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 146;
+pub const FORMAT_VERSION: u32 = 147;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

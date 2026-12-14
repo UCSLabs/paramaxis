@@ -338,7 +338,13 @@ pub struct NewParameter {
     pub scope: ParameterScope,
     /// Set to make this a shared parameter.
     pub shared: Option<SharedGuid>,
+    /// What it is for, to show beside it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
 }
+
+/// The most letters that there can be about a parameter.
+pub const MOST_ABOUT: usize = 250;
 
 impl NewParameter {
     pub fn new(name: &str, data_type: DataType, scope: ParameterScope) -> Self {
@@ -348,6 +354,7 @@ impl NewParameter {
             group: ParameterGroup::Other,
             scope,
             shared: None,
+            about: String::new(),
         }
     }
 }

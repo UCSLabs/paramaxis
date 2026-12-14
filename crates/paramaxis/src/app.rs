@@ -15982,7 +15982,17 @@ mod tests {
             t.set_parameter(wall, of, Value::Text("A".into()))
         });
         ui.enter("Parameter name", "Fire zone");
+        ui.enter("Shown beside it in Properties", " As on the fire plan ");
         ui.choose("Keep changes");
+        assert_eq!(ui.0.doc.about_parameter(of), Some("As on the fire plan"));
+        // It is under the same heading as those that were there.
+        let parameters = ui.0.doc.parameters(wall).unwrap();
+        let listed = properties::by_group(&parameters);
+        assert_eq!(listed.len(), parameters.len());
+        let mut headings: Vec<_> = listed.iter().map(|p| p.group).collect();
+        headings.dedup();
+        let different: BTreeSet<_> = headings.iter().map(|g| g.name()).collect();
+        assert_eq!(headings.len(), different.len());
         let zone = ui.0.doc.parameter(wall, of).unwrap();
         assert_eq!(
             (zone.name.as_str(), zone.value),

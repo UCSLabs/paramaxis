@@ -38,6 +38,7 @@ fn everything() -> (Project, ElementId) {
             t.add_subcategory(Category::Walls, "Trim")?;
             let shared = NewParameter {
                 shared: Some(SharedGuid(u128::MAX - 7)),
+                about: "What is on the outside – “skin”".into(),
                 ..NewParameter::new("Skin", DataType::Material, ParameterScope::Instance)
             };
             let skin = t.add_project_parameter(shared, &[Category::Walls])?;
@@ -2373,12 +2374,19 @@ fn files_saved_by_format_145_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_146_still_open() {
+    let doc = Document::from_file(include_str!("data/format-146.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_146_still_open() {
-    assert_eq!(FORMAT_VERSION, 146);
-    let text = include_str!("data/format-146.paramaxis");
+fn files_saved_by_format_147_still_open() {
+    assert_eq!(FORMAT_VERSION, 147);
+    let text = include_str!("data/format-147.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

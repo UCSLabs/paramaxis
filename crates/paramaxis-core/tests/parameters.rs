@@ -502,6 +502,13 @@ fn what_a_parameter_is_known_by_is_written_one_way() {
         ..now.clone()
     };
     assert!(t.edit_project_parameter(id, none).is_err());
+    // What is said about it can change, but is short.
+    let mut said = now.clone();
+    said.about = "x".repeat(MOST_ABOUT + 1);
+    assert!(t.edit_project_parameter(id, said.clone()).is_err());
+    said.about.pop();
+    assert!(t.edit_project_parameter(id, said.clone()).is_ok());
+    assert_eq!(t.about_parameter(id.into()), Some(said.about.as_str()));
     let doors = ProjectParameter {
         categories: [Category::Doors].into(),
         ..now

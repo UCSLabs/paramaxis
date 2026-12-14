@@ -23,6 +23,8 @@ pub struct ProjectParameter {
     pub categories: BTreeSet<Category>,
     /// What makes it the same one in other projects, if it is shared.
     pub shared: Option<SharedGuid>,
+    /// What it is for, to show beside it.
+    pub about: String,
 }
 
 impl DataType {
@@ -97,6 +99,16 @@ impl ProjectParameter {
 }
 
 impl Document {
+    /// What a parameter is for, if it is one of the project's or of a family
+    /// and that was said.
+    pub fn about_parameter(&self, id: ParameterId) -> Option<&str> {
+        let ParameterId::User(id) = id else {
+            return None;
+        };
+        let about = self.user_parameter(id).ok()?.def.about.as_str();
+        (!about.is_empty()).then_some(about)
+    }
+
     /// Those of this project, by name.
     pub fn project_parameters(&self) -> Vec<ElementId> {
         let own = self.user_parameters();
@@ -116,6 +128,7 @@ impl Document {
                 group: p.def.group,
                 categories: categories.clone(),
                 shared: p.def.shared,
+                about: p.def.about.clone(),
             }),
             Binding::Family(_) => Err(Error::InvalidValue(
                 "that parameter belongs to a family".into(),
@@ -152,6 +165,7 @@ impl Transaction<'_> {
         record.def.name = new.name.clone();
         record.def.group = new.group;
         record.def.shared = new.shared;
+        record.def.about = new.about;
         record.binding = Binding::Categories(new.categories.clone());
         self.check_parameter(&record.def, &record.binding, Some(id))?;
         if new.name != old.name {
