@@ -484,3 +484,73 @@ fn rooms_go_up_to_another_level_and_follow_it() {
     assert_eq!(top(&h), there);
     Document::from_file(&h.p.doc.to_file()).unwrap();
 }
+
+#[test]
+fn rooms_go_through_gaps_in_the_profile_of_a_wall() {
+    let mut h = plan();
+    let (left, right) = (h.room(1000.0, 1000.0), h.room(5000.0, 1000.0));
+    let both = |h: &Plan| [left, right].map(|r| h.model.rooms()[&r].enclosure().is_some());
+    let middle = h.walls[4];
+    let shape = |points: &[(f64, f64)]| -> Boundary {
+        let points = points.iter().map(|(x, y)| Point2::new(*x, *y));
+        vec![points.collect::<Vec<_>>()].into()
+    };
+    // An arch from the floor up leaves only its piers, and so one space.
+    let arch = [
+        (0.0, 0.0),
+        (1000.0, 0.0),
+        (1000.0, 2000.0),
+        (3000.0, 2000.0),
+        (3000.0, 0.0),
+        (4000.0, 0.0),
+        (4000.0, 3000.0),
+        (0.0, 3000.0),
+    ];
+    h.edit(|t| t.set_wall_profile(middle, Some(shape(&arch))));
+    assert_eq!(both(&h), [true, false]);
+    // 7.8 × 3.8 m, but for what is left of the wall on each side.
+    let whole = 7800.0 * 3800.0;
+    let area = h.area(left);
+    assert!((area - (whole - 2.0 * 900.0 * 200.0)).abs() < 1.0, "{area}");
+    // A notch in the top is over their heads, and they are two again.
+    let notch = [
+        (0.0, 0.0),
+        (4000.0, 0.0),
+        (4000.0, 3000.0),
+        (3000.0, 3000.0),
+        (3000.0, 2000.0),
+        (1000.0, 2000.0),
+        (1000.0, 3000.0),
+        (0.0, 3000.0),
+    ];
+    h.edit(|t| t.set_wall_profile(middle, Some(shape(&notch))));
+    assert_eq!(both(&h), [true, true]);
+    assert_eq!((h.area(left), h.area(right)), (LEFT, RIGHT));
+}
+
+#[test]
+fn rooms_in_a_loft_find_the_gables() {
+    let mut h = plan();
+    let gable = |t: &mut Transaction<'_>, wall| {
+        let points = [
+            (0.0, 0.0),
+            (4000.0, 0.0),
+            (4000.0, 5000.0),
+            (2000.0, 6000.0),
+            (0.0, 5000.0),
+        ];
+        let points = points.map(|(x, y)| Point2::new(x, y));
+        t.set_wall_profile(wall, Some(vec![points.to_vec()].into()))
+    };
+    let (ends, l2) = ([h.walls[1], h.walls[3]], h.p.l2);
+    h.edit(|t| ends.into_iter().try_for_each(|wall| gable(t, wall)));
+    // Low walls along the eaves, on the floor above.
+    for y in [0.0, 4000.0] {
+        let mut low = h.p.placement(WallExtent::Up(1000.0));
+        (low.line, low.level) = (line(0.0, y, 8000.0, y), l2);
+        h.edit(|t| t.create_wall(&low));
+    }
+    let loft = h.edit(|t| t.create_room(l2, Point2::new(5000.0, 2000.0)));
+    assert!(h.model.rooms()[&loft].enclosure().is_some());
+    assert!(h.area(loft) > 7500.0 * 3700.0, "{}", h.area(loft));
+}

@@ -232,6 +232,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 221. Unsaved work kept in case of a crash, and offered at the next start
 222. Large projects open and change several times faster
 223. Rooms that go up to another level, and follow it (9.1)
+224. Rooms that go through the gaps that a wall's own profile leaves (9.1, 10.2)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -449,7 +450,8 @@ Cloud features are excluded, as in the spec (21).
 - The profile of a wall is one outline, with no more than one stretch of wall straight up from any place: holes are openings,
   and nothing overhangs. Curved and slanted walls cannot have one. Where its wall is made longer it goes on level. Panels
   of curtain walls stop level under a slope. A roof that a wall is attached to takes over from the top of its profile. Rooms
-  and how walls meet take no notice of one, and where such a wall runs through another, neither is divided. Walls read from IFC files come without theirs.
+  look for walls 100 mm above their level, so they go through a gap there and not through one higher up. How walls
+  meet takes no notice of a profile, and where such a wall runs through another, neither is divided. Walls read from IFC files come without theirs.
 - Curved walls, curtain walls and walls attached to a roof at top or base cannot slant, and no wall tapers.
   A slanted wall's thickness is measured level. Where it meets walls, only corners of two and
   walls ending on its side are followed; three or more at a point may leave gaps. Its length

@@ -732,6 +732,24 @@ impl WallShape {
         outlines
     }
 
+    /// What of it keeps rooms apart at an elevation: all of it, doors and
+    /// windows too, but for where its own outline leaves nothing there.
+    pub(crate) fn barrier(&self, elevation: f64) -> Vec<Vec<Point2>> {
+        let over = self.feet.iter().flat_map(|f| f.height);
+        let under = self.tops.iter().flat_map(|t| t.height);
+        let is_whole = over.fold(f64::MIN, f64::max) <= elevation
+            && under.fold(f64::MAX, f64::min) >= elevation;
+        if is_whole || self.is_leaning() {
+            return vec![self.outline()];
+        }
+        let solid = Self {
+            openings: vec![],
+            grooves: vec![],
+            ..self.clone()
+        };
+        solid.outlines_at(elevation)
+    }
+
     /// Lines along the wall where it is cut at an elevation, each some share of
     /// the way from its exterior to its interior.
     pub fn lines_at(&self, elevation: f64, shares: &[f64]) -> Vec<Line2> {
@@ -1684,8 +1702,8 @@ impl BuildingModel {
         let walls = self
             .shapes
             .values()
-            .filter(|s| s.lowest() <= height && height < s.geometry.top_elevation);
-        crate::cut::outsides(walls.map(WallShape::outline))
+            .filter(|s| s.lowest() <= height && height < s.highest());
+        crate::cut::outsides(walls.flat_map(|s| s.barrier(height)))
     }
 
     /// Every region on a level that a room could fill: those enclosed by walls
@@ -1708,10 +1726,10 @@ impl BuildingModel {
         let height = elevation + ROOM_HEIGHT;
         let walls = self.shapes.iter().filter(|(id, s)| {
             s.lowest() <= height
-                && height < s.geometry.top_elevation
+                && height < s.highest()
                 && self.walls.get(id).is_some_and(|w| w.bounding)
         });
-        let outlines: Vec<_> = walls.map(|(_, s)| s.outline()).collect();
+        let outlines: Vec<_> = walls.flat_map(|(_, s)| s.barrier(height)).collect();
         let mut lines: Vec<Line2> = outlines
             .iter()
             .flat_map(|o| crate::slab::edges(o))
@@ -2077,7 +2095,7 @@ impl BuildingModel {
         // Where walls were, and where they are now, are both levels to look at again.
         let heights = |model: &Self| -> Vec<(f64, f64)> {
             let walls = touched.iter().filter_map(|id| model.shapes.get(id));
-            let range = |w: &WallShape| (w.geometry.base_elevation, w.geometry.top_elevation);
+            let range = |w: &WallShape| (w.lowest(), w.highest());
             walls.map(range).collect()
         };
         let mut ranges = heights(self);
