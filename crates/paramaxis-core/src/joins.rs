@@ -172,6 +172,8 @@ pub struct WallShape {
     pub curtain: Option<CurtainGrid>,
     /// The same if that was done by hand.
     pub glazing: Option<Box<crate::Glazing>>,
+    /// What its panels that are of wall types are like.
+    pub(crate) fillings: crate::curtain::Fillings,
     /// How far it leans towards its exterior for each millimetre of height.
     pub slant: f64,
     /// The same for the corners at each end, which follow what they meet.
@@ -202,6 +204,7 @@ impl WallShape {
             feet: vec![],
             curtain: None,
             glazing: None,
+            fillings: Default::default(),
             slant: 0.0,
             leans: [(0.0, 0.0); 2],
             limits: None,
@@ -1034,6 +1037,7 @@ struct Candidate {
     bounding: bool,
     curtain: Option<CurtainGrid>,
     glazing: Option<Box<crate::Glazing>>,
+    fillings: crate::curtain::Fillings,
     joins: [WallJoin; 2],
     /// Walls that it was chosen to run through.
     through: BTreeSet<ElementId>,
@@ -1369,6 +1373,7 @@ fn shape<'a>(wall: &Candidate, near: impl Fn(Point2) -> Vec<&'a Candidate>) -> W
     let mut shape = WallShape::unjoined(wall.g);
     shape.curtain = wall.curtain;
     shape.glazing = wall.glazing.clone();
+    shape.fillings = wall.fillings.clone();
     shape.slant = wall.slant;
     shape.coats = wall.coats;
     shape.layers = wall.layers.clone();
@@ -1404,6 +1409,7 @@ fn shape<'a>(wall: &Candidate, near: impl Fn(Point2) -> Vec<&'a Candidate>) -> W
         return WallShape {
             curtain: wall.curtain,
             glazing: wall.glazing.clone(),
+            fillings: wall.fillings.clone(),
             slant: wall.slant,
             coats: wall.coats,
             layers: wall.layers.clone(),
@@ -1924,6 +1930,7 @@ impl BuildingModel {
                     (w.attached, w.over.clone(), w.standing.clone()),
                     w.bounding,
                     (w.curtain, w.glazing.clone(), w.coats, w.layers.clone()),
+                    w.fillings.clone(),
                     w.profile.clone(),
                     w.leaving,
                     w.arriving,
@@ -2409,6 +2416,7 @@ impl Document {
             through: wall.through.clone(),
             curtain: self.curtain_grid(type_id),
             glazing: wall.glazing.clone(),
+            fillings: self.fillings(wall.glazing.as_deref()),
             coats: [None; 2],
             layers: Layers::default(),
             slant: wall.slant.tan(),
@@ -2452,6 +2460,7 @@ impl Document {
             through: self.wall(wall)?.through.clone(),
             curtain: self.curtain_grid(self.type_of(wall)?),
             glazing: self.wall(wall)?.glazing.clone(),
+            fillings: self.fillings(self.wall(wall)?.glazing.as_deref()),
             slant: self.wall(wall)?.slant.tan(),
             leaving: false,
             arriving: false,

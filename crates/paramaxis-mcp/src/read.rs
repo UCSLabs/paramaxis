@@ -447,6 +447,14 @@ fn geometry(model: &BuildingModel, doc: &Document, id: ElementId) -> Json {
             out["curtain_grid"] = json!({
                 "upright": at(Way::Upright), "level": at(Way::Level),
                 "by_hand": doc.has_own_grid(id),
+                "not_glass": grid.panels().iter().map(|(p, panel)| json!({
+                    "at": [tidy(p.x), tidy(p.y)],
+                    "panel": panel.name().to_lowercase(),
+                    "type": match panel {
+                        paramaxis_core::Panel::Wall(kind) => Some(kind.number()),
+                        _ => None,
+                    },
+                })).collect::<Vec<_>>(),
             });
         }
         if g.centerline.is_arc() {

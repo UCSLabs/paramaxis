@@ -1067,3 +1067,60 @@ fn runs_are_given_sides_that_are_not_straight() {
     h.edit(|t| t.straighten_stair_runs(ramp));
     assert!((area(&h.parts(ramp)[0]) - 6e6).abs() < 1.0);
 }
+
+#[test]
+fn curtain_panels_can_be_like_a_wall_type() {
+    let mut p = project();
+    let at = Point2::new;
+    let (plain, curtain, wall) = p
+        .doc
+        .transact("Curtain", |t| {
+            let plain = t.duplicate_type(t.default_wall_type(), "Infill")?;
+            let curtain = t.duplicate_type(plain, "Curtain")?;
+            let grid = CurtainGrid {
+                width: 1000.0,
+                height: 3000.0,
+                mullion: 50.0,
+            };
+            t.set_curtain_grid(curtain, Some(grid))?;
+            let line = Line2::new(at(0.0, 0.0), at(4000.0, 0.0));
+            let placed = WallPlacement::new(curtain, p.l1, line, WallExtent::Up(3000.0));
+            let wall = t.create_wall(&placed)?;
+            t.edit_glazing(wall, |g, size| {
+                g.set_panel(size, at(500.0, 1500.0), Panel::Wall(plain))
+            })?;
+            Ok((plain, curtain, wall))
+        })
+        .unwrap();
+    let mut model = BuildingModel::new(&p.doc);
+    // How deep the deepest part that is neither steel nor glass is.
+    let depth = |model: &BuildingModel| {
+        let panels = model.components()[&wall].prisms.iter();
+        let deep = panels.map(|p| {
+            let ys = || p.outline.iter().map(|q| q.y);
+            ys().fold(f64::MIN, f64::max) - ys().fold(f64::MAX, f64::min)
+        });
+        deep.fold(0.0, f64::max)
+    };
+    let usual = p.doc.structure(plain).unwrap().width();
+    assert!((depth(&model) - usual).abs() < 1e-6);
+    // It follows its type, even one thicker than the wall it is in.
+    let layer = Layer::new(LayerFunction::Structure, usual * 2.0);
+    let thick = WallStructure::new(vec![], vec![layer], vec![]).unwrap();
+    p.doc
+        .transact("Thicker", |t| t.set_structure(plain, thick))
+        .unwrap();
+    let changes = p.doc.take_changes();
+    model.update(&p.doc, Some(&changes));
+    assert!((depth(&model) - usual * 2.0).abs() < 1e-6);
+    // It cannot be a curtain wall, and goes back to glass without its type.
+    let bad = p.doc.transact("Itself", |t| {
+        t.edit_glazing(wall, |g, size| {
+            g.set_panel(size, at(1500.0, 1500.0), Panel::Wall(curtain))
+        })
+    });
+    assert!(bad.is_err());
+    Document::from_file(&p.doc.to_file()).unwrap();
+    p.doc.transact("Delete", |t| t.delete(plain)).unwrap();
+    assert!(p.doc.glazing(wall).unwrap().panels().is_empty());
+}

@@ -2742,6 +2742,9 @@ impl Document {
                         wall.standing = None;
                     }
                     wall.through.retain(|id| !deleted.contains(id));
+                    if let Some(glazing) = &mut wall.glazing {
+                        glazing.forget(|id| deleted.contains(&id));
+                    }
                 }
                 if let Shape::Dimension(dimension) = &mut i.shape {
                     let references = &mut dimension.references;

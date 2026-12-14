@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// As walls are drawn in 3D.
-const BODY: Color = Color {
+pub(crate) const BODY: Color = Color {
     r: 214,
     g: 211,
     b: 203,

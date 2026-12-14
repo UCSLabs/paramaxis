@@ -765,9 +765,13 @@ const OPERATIONS: &[Operation] = &[
                 Point,
                 "A place on it: how far from the start of the wall, and up from its foot.",
             ),
-            ("panel", Text, "\"glass\", \"solid\" or \"empty\"."),
+            (
+                "panel",
+                Text,
+                "\"glass\", \"solid\", \"empty\" or \"wall\", for one like a wall type.",
+            ),
         ],
-        optional: &[],
+        optional: &[("type", Id, "The wall type that a \"wall\" panel is like.")],
     },
     Operation {
         name: "change_type",
@@ -1889,7 +1893,11 @@ fn run(
             let wanted = a.text("panel")?;
             let mut all = Panel::ALL.into_iter();
             let panel = all.find(|p| p.name().eq_ignore_ascii_case(wanted));
-            let panel = panel.ok_or("\"panel\" must be glass, solid or empty")?;
+            let panel = match panel {
+                Some(panel) => panel,
+                None if wanted.eq_ignore_ascii_case("wall") => Panel::Wall(a.id(t, names, "type")?),
+                None => return Err("\"panel\" must be glass, solid, empty or wall".into()),
+            };
             t.edit_glazing(wall, |grid, size| grid.set_panel(size, at, panel))?;
             Ok(vec![])
         }

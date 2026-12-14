@@ -26,6 +26,9 @@ const BOARD: Color = Color {
     b: 204,
 };
 
+/// How a wall looks if no material says.
+const PLAIN: (Color, crate::Texture) = (crate::slant::BODY, crate::Texture::Plaster);
+
 /// What fills a hole between grid lines.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Panel {
@@ -33,9 +36,16 @@ pub enum Panel {
     Glass,
     Solid,
     Empty,
+    /// As thick as a wall of some type, and what that is made of.
+    Wall(ElementId),
 }
 
+/// What the panels of a curtain wall that are of wall types are: how thick they
+/// are, and their layers.
+pub type Fillings = std::collections::BTreeMap<ElementId, (f64, crate::Layers)>;
+
 impl Panel {
+    /// Those that need no wall type.
     pub const ALL: [Self; 3] = [Self::Glass, Self::Solid, Self::Empty];
 
     pub fn name(self) -> &'static str {
@@ -43,6 +53,7 @@ impl Panel {
             Self::Glass => "Glass",
             Self::Solid => "Solid",
             Self::Empty => "Empty",
+            Self::Wall(_) => "Wall",
         }
     }
 }
@@ -137,6 +148,25 @@ impl Glazing {
             level: lines(size.y, grid.height),
             panels: vec![],
         }
+    }
+
+    /// Every panel that is not glass, by a place on it.
+    pub fn panels(&self) -> &[(Point2, Panel)] {
+        &self.panels
+    }
+
+    /// The wall types that its panels are of.
+    pub fn wall_types(&self) -> impl Iterator<Item = ElementId> {
+        self.panels.iter().filter_map(|(_, panel)| match panel {
+            Panel::Wall(id) => Some(*id),
+            _ => None,
+        })
+    }
+
+    /// Goes back to glass where panels were of types that are gone.
+    pub(crate) fn forget(&mut self, gone: impl Fn(ElementId) -> bool) {
+        self.panels
+            .retain(|(_, panel)| !matches!(panel, Panel::Wall(id) if gone(*id)));
     }
 
     pub fn lines(&self, way: Way) -> &[GridLine] {
@@ -498,15 +528,16 @@ pub(crate) fn curtain(id: ElementId, wall: &WallShape, grid: &CurtainGrid) -> Co
     let holes = wall.openings().iter();
     let holes: Vec<_> = holes.map(|o| [o.from, o.to, o.bottom, o.top]).collect();
     let mut prisms: Vec<Prism> = vec![];
-    let mut add = |piece: [f64; 4], depth: [f64; 2], color: Color, least: f64| {
-        let [from, to, low, high] = piece;
-        if to - from < 1.0 || high - low < 1.0 {
-            return;
-        }
-        for [from, to, low, high] in around(piece, &holes, least) {
-            prisms.push(prism(part(from, to, depth), low, high, color));
-        }
-    };
+    let add =
+        |prisms: &mut Vec<Prism>, piece: [f64; 4], depth: [f64; 2], color: Color, least: f64| {
+            let [from, to, low, high] = piece;
+            if to - from < 1.0 || high - low < 1.0 {
+                return;
+            }
+            for [from, to, low, high] in around(piece, &holes, least) {
+                prisms.push(prism(part(from, to, depth), low, high, color));
+            }
+        };
     let least = half.max(1.0);
 
     for (i, x) in xs.iter().copied().enumerate() {
@@ -526,6 +557,7 @@ pub(crate) fn curtain(id: ElementId, wall: &WallShape, grid: &CurtainGrid) -> Co
             let high = rise(i, i, ys[j]) + if j == rows { 0.0 } else { half };
             let top = wall.top_at(x);
             add(
+                &mut prisms,
                 [from, to, low.min(top), high.min(top)],
                 [0.0, 1.0],
                 STEEL,
@@ -560,6 +592,7 @@ pub(crate) fn curtain(id: ElementId, wall: &WallShape, grid: &CurtainGrid) -> Co
             let there = j == 0 || j == rows || at > foot + half && at < top - half;
             if there {
                 add(
+                    &mut prisms,
                     [from, to, low.max(foot), high.min(top)],
                     [0.0, 1.0],
                     STEEL,
@@ -577,11 +610,24 @@ pub(crate) fn curtain(id: ElementId, wall: &WallShape, grid: &CurtainGrid) -> Co
         }
         let cells = glazing.joined(stops, cell);
         done.extend(cells.iter().copied());
+        let (mut coats, mut texture) = ([None; 2], None);
         let (depth, color) = match glazing.panel_of(stops, &cells) {
             Panel::Glass => ([0.4, 0.6], Color::GLASS),
             Panel::Solid => ([0.3, 0.7], BOARD),
             Panel::Empty => continue,
+            Panel::Wall(id) => match wall.fillings.get(&id) {
+                Some((thickness, layers)) => {
+                    // In the middle of the wall, and out past it if thicker.
+                    let half = thickness / g.width / 2.0;
+                    coats = crate::material::coats(layers);
+                    let (color, look) = coats[0].map_or(PLAIN, |c| (c.color, c.texture));
+                    texture = Some(look);
+                    ([0.5 - half, 0.5 + half], color)
+                }
+                None => ([0.3, 0.7], BOARD),
+            },
         };
+        let first = prisms.len();
         let (a, b) = (cells[0], cells[cells.len() - 1]);
         let low = cells.iter().map(|c| c.1).min().unwrap_or(a.1);
         let high = cells.iter().map(|c| c.1).max().unwrap_or(b.1);
@@ -602,7 +648,28 @@ pub(crate) fn curtain(id: ElementId, wall: &WallShape, grid: &CurtainGrid) -> Co
             let top = rise(i, k + 1, size.y) - grid.mullion;
             let low = (rise(i, k + 1, ys[j]) + inset(level(j, i))).max(foot);
             let high = (rise(i, k + 1, ys[l + 1]) - inset(level(l + 1, i))).min(top);
-            add([from, to, low, high], depth, color, grid.mullion);
+            add(
+                &mut prisms,
+                [from, to, low, high],
+                depth,
+                color,
+                grid.mullion,
+            );
+        }
+        for made in &mut prisms[first..] {
+            if let Some(texture) = texture {
+                made.texture = texture;
+            }
+            if coats[0] != coats[1] && !g.centerline.is_arc() {
+                // The sides towards the interior look like the last layer.
+                let (x, y) = wall.normal();
+                let (color, texture) = coats[1].map_or(PLAIN, |c| (c.color, c.texture));
+                made.inside = Some(crate::Inside {
+                    way: (-x, -y),
+                    color,
+                    texture,
+                });
+            }
         }
     }
     ComponentShape {
@@ -638,6 +705,29 @@ impl Document {
         })
     }
 
+    /// What the wall types of a grid's panels are like.
+    pub(crate) fn fillings(&self, glazing: Option<&Glazing>) -> Fillings {
+        let types = glazing.into_iter().flat_map(Glazing::wall_types);
+        let each = types.filter_map(|id| {
+            let width = self.structure(id).ok()?.width();
+            Some((id, (width, self.made_of(id))))
+        });
+        each.collect()
+    }
+
+    /// Whether every panel of a wall type has one that can be a panel.
+    pub(crate) fn check_panels(&self, glazing: &Glazing) -> Result<()> {
+        for id in glazing.wall_types() {
+            self.wall_structure(id)?;
+            if self.curtain_grid(id).is_some() {
+                return Err(Error::InvalidValue(
+                    "a panel cannot be a curtain wall itself".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Whether a wall's grid was changed by hand, and no longer goes by its type.
     pub fn has_own_grid(&self, wall: ElementId) -> bool {
         let is_curtain = |t| self.curtain_grid(t).is_some();
@@ -657,6 +747,7 @@ impl Transaction<'_> {
         let mut glazing = self.glazing(wall)?;
         edit(&mut glazing, self.curtain_size(wall)?)?;
         glazing.check()?;
+        self.check_panels(&glazing)?;
         self.set_glazing(wall, Some(glazing))
     }
 

@@ -22,15 +22,14 @@ pub enum CurtainJob {
 }
 
 impl CurtainJob {
-    pub const ALL: [Self; 8] = [
+    /// Those to choose from. What a panel is made is chosen after that.
+    pub const ALL: [Self; 6] = [
         Self::Add(Way::Upright),
         Self::Add(Way::Level),
         Self::Move,
         Self::Remove,
         Self::Mullion,
         Self::Panel(Panel::Glass),
-        Self::Panel(Panel::Solid),
-        Self::Panel(Panel::Empty),
     ];
 
     /// Whether it can be done to part of a line.
@@ -47,9 +46,7 @@ impl std::fmt::Display for CurtainJob {
             Self::Move => "Move line",
             Self::Remove => "Remove or restore line",
             Self::Mullion => "Mullion on or off",
-            Self::Panel(Panel::Glass) => "Glass panel",
-            Self::Panel(Panel::Solid) => "Solid panel",
-            Self::Panel(Panel::Empty) => "Empty panel",
+            Self::Panel(_) => "Change panel",
         })
     }
 }

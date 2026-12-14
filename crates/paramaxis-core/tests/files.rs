@@ -170,10 +170,12 @@ fn everything() -> (Project, ElementId) {
             let glazed = line(0.0, -180_000.0, 4000.0, -180_000.0);
             let glazed = WallPlacement::new(curtain, l1, glazed, WallExtent::Up(2700.0));
             let glazed = t.create_wall(&glazed)?;
+            let brick_panel = t.default_wall_type();
             t.edit_glazing(glazed, |g, size| {
                 g.add(size, Way::Upright, 1000.0 / 3.0, Some(100.0))?;
                 g.set_bar(size, (Way::Level, 900.0), Some(100.0), Bar::Joint)?;
-                g.set_panel(size, corner(1000.1, 1000.0), Panel::Solid)
+                g.set_panel(size, corner(1000.1, 1000.0), Panel::Solid)?;
+                g.set_panel(size, corner(2000.0, 1000.0), Panel::Wall(brick_panel))
             })?;
             let stool = t.load_family("Stool", Category::Furniture)?;
             let seat = Solid {
@@ -2272,12 +2274,19 @@ fn files_saved_by_format_140_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_141_still_open() {
+    let doc = Document::from_file(include_str!("data/format-141.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_141_still_open() {
-    assert_eq!(FORMAT_VERSION, 141);
-    let text = include_str!("data/format-141.paramaxis");
+fn files_saved_by_format_142_still_open() {
+    assert_eq!(FORMAT_VERSION, 142);
+    let text = include_str!("data/format-142.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

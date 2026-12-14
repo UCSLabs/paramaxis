@@ -109,10 +109,10 @@ use crate::{
 /// strings and beams, 133 landings of any outline, 134 runs of one,
 /// 135 copies of elevations, 136 schedules of what their sheets show, 137
 /// marks for views that there are already, 138 walls with profiles, 139
-/// percentages in schedules, 140 dimensions driven by global parameters, and 141
-/// reference planes that are level or slope.
+/// percentages in schedules, 140 dimensions driven by global parameters, 141
+/// reference planes that are level or slope, and 142 curtain panels of wall types.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 141;
+pub const FORMAT_VERSION: u32 = 142;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -451,6 +451,9 @@ impl Document {
                         }
                         Shape::Wall(wall) => {
                             check_line(wall.line)?;
+                            if let Some(glazing) = &wall.glazing {
+                                self.check_panels(glazing)?;
+                            }
                             self.level(wall.base_level)?;
                             if let TopConstraint::Level { level, .. } = wall.top {
                                 self.level(level)?;

@@ -7884,9 +7884,32 @@ impl App {
                 Some(crate::notes::strip(&self.doc, tool, typed).map(Message::NoteOptions))
             }
             Some(Tool::Curtain(tool)) => {
-                let jobs = pick_list(CurtainJob::ALL, Some(tool.job), Message::CurtainJob)
+                use paramaxis_core::Panel as Fill;
+                let job = match tool.job {
+                    CurtainJob::Panel(_) => CurtainJob::Panel(Fill::Glass),
+                    job => job,
+                };
+                let jobs = pick_list(CurtainJob::ALL, Some(job), Message::CurtainJob)
                     .text_size(12)
                     .padding([3, 8]);
+                let fill = match tool.job {
+                    CurtainJob::Panel(now) => {
+                        let plain = Fill::ALL.map(|f| viewing::Named(f, f.name().into()));
+                        let walls = self.doc.types_in(Category::Walls).into_iter();
+                        let walls = walls.filter(|id| self.doc.curtain_grid(*id).is_none());
+                        let walls = walls.map(|id| {
+                            let name = self.doc.name(id).unwrap_or_default().into();
+                            viewing::Named(Fill::Wall(id), name)
+                        });
+                        let all: Vec<_> = plain.into_iter().chain(walls).collect();
+                        let shown = all.iter().find(|n| n.0 == now).cloned();
+                        let list =
+                            pick_list(all, shown, |n| Message::CurtainJob(CurtainJob::Panel(n.0)));
+                        let list = list.text_size(12).padding([3, 8]);
+                        Some(row![text("to").size(12), list].spacing(12).align_y(Center))
+                    }
+                    _ => None,
+                };
                 let parts = tool.job.has_parts();
                 let parts = parts.then(|| check("One part only", tool.part, Message::CurtainPart));
                 let own = tool.wall.filter(|w| self.doc.has_own_grid(*w));
@@ -7894,6 +7917,7 @@ impl App {
                 let all = row![
                     text("Click to").size(12),
                     jobs,
+                    fill,
                     parts,
                     action("Mullions on every line", own.map(|_| Message::CurtainFill)),
                     action(
@@ -10903,6 +10927,14 @@ mod tests {
         let was = solid(&ui);
         click(&mut ui, west + 300.0, up / 2.0);
         assert_eq!(solid(&ui), was + 1);
+        // One like a wall is chosen by the name of its type.
+        let plain = ui.0.doc.default_wall_type();
+        let like = CurtainJob::Panel(paramaxis_core::Panel::Wall(plain));
+        let _ = ui.0.update(Message::CurtainJob(like));
+        click(&mut ui, west + 300.0, up / 2.0);
+        assert_eq!(solid(&ui), was + 1);
+        let glazing = ui.0.doc.glazing(wall).unwrap();
+        assert_eq!(glazing.wall_types().collect::<Vec<_>>(), [plain]);
         ui.choose("Back to the type's grid");
         assert!(!ui.0.doc.has_own_grid(wall));
         // A wall that is not one.
