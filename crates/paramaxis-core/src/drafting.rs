@@ -75,6 +75,19 @@ pub enum Draft {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         revision: Option<u32>,
     },
+    /// Where one part of a plan leaves off and the next goes on.
+    Matchline {
+        points: Vec<Point2>,
+        /// Whether it is on every plan, rather than only where it was drawn.
+        #[serde(default, skip_serializing_if = "crate::upright::is_off")]
+        everywhere: bool,
+    },
+    /// Says which sheet to look at for another view.
+    Reference {
+        at: Point2,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<crate::Placed>,
+    },
     /// Points north, so many radians anticlockwise from up the page.
     North {
         at: Point2,
@@ -190,8 +203,11 @@ impl Draft {
             Self::Text(_) => Category::TextNotes,
             Self::Spot { .. } => Category::SpotElevations,
             Self::Dimension { .. } => Category::Dimensions,
-            Self::Keynote { .. } | Self::Tag { .. } => Category::Tags,
-            Self::Line { .. } | Self::Cloud { .. } | Self::North { .. } => Category::DetailLines,
+            Self::Keynote { .. } | Self::Tag { .. } | Self::Reference { .. } => Category::Tags,
+            Self::Line { .. }
+            | Self::Cloud { .. }
+            | Self::Matchline { .. }
+            | Self::North { .. } => Category::DetailLines,
             Self::Region(_) => Category::FilledRegions,
             Self::Item { .. } | Self::Row { .. } => Category::DetailItems,
             Self::Insulation { .. } => Category::DetailLines,
@@ -204,6 +220,7 @@ impl Draft {
             | Self::Radius { at, .. }
             | Self::Spot { at }
             | Self::North { at, .. }
+            | Self::Reference { at, .. }
             | Self::Dimension { at, .. }
             | Self::Tag { at, .. }
             | Self::Item { at, .. } => vec![*at],
@@ -213,6 +230,7 @@ impl Draft {
             Self::Length { from, to, at } => vec![*from, *to, *at],
             Self::Line { points, bulges, .. } => run_points(points, bulges),
             Self::Cloud { outline, .. } => outline.clone(),
+            Self::Matchline { points, .. } => points.clone(),
             Self::Region(shape) => shape.flat().concat(),
         }
     }
@@ -224,6 +242,7 @@ impl Draft {
             | Self::Spot { at }
             | Self::Dimension { at, .. }
             | Self::Tag { at, .. }
+            | Self::Reference { at, .. }
             | Self::North { at, .. } => *at = by.apply(*at),
             Self::Text(note) => note.transform(by),
             Self::Item {
@@ -248,8 +267,11 @@ impl Draft {
             Self::Line { points, bulges, .. } => {
                 carry_run(points, bulges, |p| by.apply(p));
             }
-            Self::Cloud { outline, .. } => {
-                outline.iter_mut().for_each(|p| *p = by.apply(*p));
+            Self::Cloud {
+                outline: points, ..
+            }
+            | Self::Matchline { points, .. } => {
+                points.iter_mut().for_each(|p| *p = by.apply(*p));
             }
         }
     }
@@ -367,6 +389,15 @@ impl Draft {
                 )],
                 ..Drawn::default()
             },
+            Self::Matchline { points, .. } => Drawn {
+                edges: vec![DrawnEdge {
+                    points: points.clone(),
+                    graphics: Graphics::default(),
+                    width: Some(0.7),
+                    pattern: Some(Dashes::CENTRE),
+                }],
+                ..Drawn::default()
+            },
             Self::North { at, turn } => {
                 let place = |across: f64, along: f64| {
                     let (sin, cos) = turn.sin_cos();
@@ -437,6 +468,7 @@ impl Draft {
             Self::Line { points, bulges, .. } => check_run(points, bulges),
             Self::Region(shape) => shape.check(),
             Self::Cloud { outline, .. } => check_loops(std::slice::from_ref(outline)),
+            Self::Matchline { points, .. } => check_run(points, &[]),
             Self::Keynote { key, .. } => crate::transaction::check_name(key),
             Self::North { turn, .. } if !turn.is_finite() => {
                 Err(Error::InvalidValue("that is no direction".into()))
@@ -510,6 +542,11 @@ impl Document {
         {
             return Err(wrong_kind(kind, "type of detail item"));
         }
+        if let Draft::Reference { to: Some(to), .. } = &drafting.kind
+            && let Some(id) = to.element()
+        {
+            self.record(id)?;
+        }
         if let Draft::Region(shape) = &drafting.kind {
             self.check_region_lines(shape)?;
         }
@@ -520,6 +557,23 @@ impl Document {
     /// `paper` is how many millimetres each one on paper stands for.
     pub fn drawn_plainly(&self, draft: &Draft, paper: f64) -> Option<Drawn> {
         match *draft {
+            Draft::Reference { at, to } => {
+                let says = to.map_or("See ?".into(), |to| self.referred(to));
+                let half = says.chars().count() as f64 * paper * 0.9 + paper * 1.5;
+                let corner = |x: f64, y: f64| Point2::new(at.x + half * x, at.y + paper * 2.5 * y);
+                let frame = [
+                    (-1.0, -1.0),
+                    (1.0, -1.0),
+                    (1.0, 1.0),
+                    (-1.0, 1.0),
+                    (-1.0, -1.0),
+                ];
+                Some(Drawn {
+                    lines: vec![(frame.map(|(x, y)| corner(x, y)).to_vec(), false)],
+                    label: Some((at, says)),
+                    ..Drawn::default()
+                })
+            }
             Draft::Region(ref shape) => {
                 Some(self.region_drawn(shape, RegionStyle::default(), None, paper))
             }
@@ -791,6 +845,41 @@ fn lines_of(kind: &Draft) -> Vec<Line2> {
 }
 
 impl Document {
+    /// What was drawn on a view, if an element is that.
+    pub fn draft(&self, id: ElementId) -> Option<&Draft> {
+        self.drafting(id).map(|d| &d.kind)
+    }
+
+    /// What to write where a drawing goes on in another view: the sheet that
+    /// is on, or what it is called until it is on one.
+    fn referred(&self, to: crate::Placed) -> String {
+        let sheet = self.sheet_of(to).and_then(|id| self.sheet(id).ok());
+        let says = match (sheet, to) {
+            (Some(sheet), _) => sheet.number.clone(),
+            (None, crate::Placed::Elevation(facing)) => facing.name().into(),
+            (None, to) => {
+                let name = to.element().and_then(|id| self.name(id).ok());
+                name.unwrap_or("?").into()
+            }
+        };
+        format!("See {says}")
+    }
+
+    /// The part of the same plan that is nearest to a point, other than the
+    /// one it is seen in.
+    pub fn next_part(&self, view: ElementId, at: Point2) -> Option<ElementId> {
+        let parts = self.view_parts(self.whole_view(view)).into_iter();
+        let away = |id: &ElementId| {
+            let [low, high] = self.stored_crop(*id)?;
+            let x = (low.x - at.x).max(at.x - high.x).max(0.0);
+            let y = (low.y - at.y).max(at.y - high.y).max(0.0);
+            Some(x.hypot(y))
+        };
+        let parts = parts.filter(|id| *id != view);
+        let parts = parts.filter_map(|id| Some((away(&id)?, id)));
+        parts.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id)
+    }
+
     fn drafting(&self, id: ElementId) -> Option<&Drafting> {
         match &self.instance(id).ok()?.shape {
             Shape::Drafting(drafting) => Some(drafting),
@@ -840,6 +929,41 @@ impl Document {
 }
 
 impl Transaction<'_> {
+    fn edit_draft(&mut self, id: ElementId, edit: impl FnOnce(&mut Draft)) -> Result<()> {
+        self.check_unpinned([&id])?;
+        let mut instance = self.instance(id)?.clone();
+        if let Shape::Drafting(drafting) = &mut instance.shape {
+            edit(&mut drafting.kind);
+            self.check_drafting(drafting)?;
+        }
+        self.write(id, Some(crate::model::Record::Instance(instance)));
+        Ok(())
+    }
+
+    /// Shows a matchline on every plan, or only on the one it was drawn on.
+    pub fn set_matchline(&mut self, id: ElementId, on_all: bool) -> Result<()> {
+        if !matches!(self.draft(id), Some(Draft::Matchline { .. })) {
+            return Err(wrong_kind(id, "matchline"));
+        }
+        self.edit_draft(id, |d| {
+            if let Draft::Matchline { everywhere, .. } = d {
+                *everywhere = on_all;
+            }
+        })
+    }
+
+    /// Says which view a reference is to.
+    pub fn set_reference(&mut self, id: ElementId, view: Option<crate::Placed>) -> Result<()> {
+        if !matches!(self.draft(id), Some(Draft::Reference { .. })) {
+            return Err(wrong_kind(id, "view reference"));
+        }
+        self.edit_draft(id, |d| {
+            if let Draft::Reference { to, .. } = d {
+                *to = view;
+            }
+        })
+    }
+
     /// Draws something on one view.
     pub fn create_draft(&mut self, view: ElementId, kind: Draft) -> Result<ElementId> {
         let category = kind.category();

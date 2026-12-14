@@ -113,3 +113,101 @@ fn parts_of_a_view_share_what_is_written() {
     assert!(p.doc.view_kind(left).is_err() && p.doc.view_kind(third).is_err());
     assert!(p.doc.view_kind(right).is_ok());
 }
+
+#[test]
+fn matchlines_and_references_join_up_the_parts() {
+    let mut p = project();
+    let plan = |level| ViewKind::FloorPlan { level };
+    let whole = p.doc.view_of(plan(p.l1)).unwrap();
+    let above = p.doc.view_of(plan(p.l2)).unwrap();
+    let [left, right] = [("Left", 0.0), ("Right", 5000.0)].map(|(name, x)| {
+        p.doc
+            .transact("Part", |t| {
+                let part = t.create_part(whole, name)?;
+                t.set_crop(part, Some([at(x, 0.0), at(x + 5000.0, 5000.0)]))?;
+                Ok(part)
+            })
+            .unwrap()
+    });
+    // Each goes on in the other, wherever in it the note is.
+    let middle = at(4900.0, 2000.0);
+    assert_eq!(p.doc.next_part(left, middle), Some(right));
+    assert_eq!(p.doc.next_part(right, middle), Some(left));
+    assert_eq!(p.doc.next_part(above, middle), None);
+
+    let (line, note) = p
+        .doc
+        .transact("Marks", |t| {
+            let points = vec![at(5000.0, 0.0), at(5000.0, 5000.0)];
+            let everywhere = true;
+            let line = t.create_draft(left, Draft::Matchline { points, everywhere })?;
+            let to = Some(Placed::Plan(right));
+            let note = t.create_draft(left, Draft::Reference { at: middle, to })?;
+            Ok((line, note))
+        })
+        .unwrap();
+    let on = |doc: &Document, view| -> BTreeSet<ElementId> {
+        let all = doc.annotations(view, &BuildingModel::new(doc)).into_iter();
+        all.map(|(id, _)| id).collect()
+    };
+    assert_eq!(on(&p.doc, right), BTreeSet::from([line, note]));
+    assert_eq!(on(&p.doc, above), BTreeSet::from([line]));
+    let says = |doc: &Document| {
+        let all = doc.annotations(left, &BuildingModel::new(doc));
+        let found = all.into_iter().find(|(id, _)| *id == note);
+        match found {
+            Some((_, Annotation::Drawn(_, drawn))) => drawn.label.unwrap().1,
+            other => panic!("{other:?}"),
+        }
+    };
+    // It has no sheet yet, then one, then that has another number.
+    assert_eq!(says(&p.doc), "See Right");
+    let mut sheet = Sheet {
+        number: "A102".into(),
+        name: "Right".into(),
+        viewports: vec![Viewport {
+            view: Placed::Plan(right),
+            at: at(200.0, 200.0),
+            scale: 100,
+        }],
+        ..Sheet::default()
+    };
+    let id = p
+        .doc
+        .transact("Sheet", |t| t.create_sheet(sheet.clone()))
+        .unwrap();
+    assert_eq!(says(&p.doc), "See A102");
+    sheet.number = "A205".into();
+    p.doc
+        .transact("Number", |t| t.set_sheet(id, sheet))
+        .unwrap();
+    assert_eq!(says(&p.doc), "See A205");
+
+    // A copy of the plan has its own note, but the line is on it already.
+    let copy = p
+        .doc
+        .transact("Copy", |t| t.duplicate_view(whole, "Copy", true))
+        .unwrap();
+    assert_eq!(on(&p.doc, copy).len(), 2);
+    assert!(on(&p.doc, copy).contains(&line));
+    p.doc
+        .transact("Here only", |t| {
+            t.set_matchline(line, false)?;
+            t.set_reference(note, Some(Placed::Elevation(Facing::North)))
+        })
+        .unwrap();
+    assert!(on(&p.doc, above).is_empty());
+    assert!(on(&p.doc, left).contains(&line));
+    assert_eq!(says(&p.doc), "See North");
+    let wrong = p.doc.transact("No", |t| t.set_matchline(note, true));
+    assert!(wrong.is_err());
+
+    // Without what it was to, it says so rather than going.
+    p.doc
+        .transact("Gone", |t| {
+            t.set_reference(note, Some(Placed::Plan(right)))?;
+            t.delete(right)
+        })
+        .unwrap();
+    assert_eq!(says(&p.doc), "See ?");
+}

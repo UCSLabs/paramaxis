@@ -79,8 +79,9 @@ use crate::{
 /// 102 what is filled in drawings, and how wide their lines are,
 /// 103 a project's revisions,
 /// 104 guide grids,
-/// and 105 views that are parts of others. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 105;
+/// 105 views that are parts of others,
+/// and 106 matchlines and references to views. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 106;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

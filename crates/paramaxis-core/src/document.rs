@@ -2557,6 +2557,12 @@ impl Document {
                 {
                     references.retain(|r| !deleted.contains(&r.element));
                 }
+                if let Shape::Drafting(d) = &mut i.shape
+                    && let crate::Draft::Reference { to, .. } = &mut d.kind
+                    && gone(&to.and_then(crate::Placed::element))
+                {
+                    *to = None;
+                }
                 if let Shape::Slab(slab) = &mut i.shape
                     && gone(&slab.joined)
                 {

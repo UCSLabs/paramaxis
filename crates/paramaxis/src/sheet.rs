@@ -1026,19 +1026,31 @@ pub fn choices(doc: &Document, sheet: &Sheet) -> Vec<Choice> {
     let free = views.filter(|view| {
         doc.sheet_of(*view).is_none() && !sheet.viewports.iter().any(|v| v.view == *view)
     });
-    free.map(|view| Choice {
-        view,
-        name: drawing::title(
-            doc,
-            &Viewport {
-                view,
-                at: p(0.0, 0.0),
-                scale: 100,
-            },
-        )
-        .0,
-    })
-    .collect()
+    free.map(|view| Choice::new(doc, view)).collect()
+}
+
+impl Choice {
+    fn new(doc: &Document, view: Placed) -> Self {
+        let viewport = Viewport {
+            view,
+            at: p(0.0, 0.0),
+            scale: 100,
+        };
+        Self {
+            view,
+            name: drawing::title(doc, &viewport).0,
+        }
+    }
+}
+
+/// Every view that a drawing can refer to.
+pub fn referable(doc: &Document) -> Vec<Choice> {
+    let views = doc.views().into_iter().map(|(id, _)| Placed::Plan(id));
+    let views = views
+        .chain(Facing::ALL.map(Placed::Elevation))
+        .chain(doc.sections().into_iter().map(Placed::Section))
+        .chain(doc.named_views().into_iter().map(Placed::Saved));
+    views.map(|view| Choice::new(doc, view)).collect()
 }
 
 pub fn palette<'a>(

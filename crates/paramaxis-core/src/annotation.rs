@@ -244,7 +244,14 @@ impl Document {
                     }
                 }
                 Shape::Drafting(d)
-                    if d.view == Some(whole)
+                    if (d.view == Some(whole)
+                        || matches!(
+                            d.kind,
+                            crate::Draft::Matchline {
+                                everywhere: true,
+                                ..
+                            }
+                        ))
                         && d.kind.needs().iter().all(|n| model.includes(self, *n)) =>
                 {
                     let drawn = match &d.kind {

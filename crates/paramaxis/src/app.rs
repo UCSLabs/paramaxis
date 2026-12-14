@@ -91,6 +91,9 @@ pub enum Message {
     SheetOptions(sheet::Edit),
     /// Which revision a cloud is for.
     CloudRevision(ElementId, Option<u32>),
+    MatchlineOnAll(ElementId, bool),
+    /// Which view a reference is to.
+    ReferTo(ElementId, paramaxis_core::Placed),
     Exchange(exchange::Message),
     Walk(walk::Message),
     Study(crate::sun_study::Message),
@@ -1257,6 +1260,12 @@ impl App {
             Message::Assistant(message) => return self.update_assistant(message),
             Message::CloudRevision(id, to) => {
                 self.change("Revision", |t| t.set_cloud_revision(id, to));
+            }
+            Message::MatchlineOnAll(id, on) => {
+                self.change("Matchline", |t| t.set_matchline(id, on));
+            }
+            Message::ReferTo(id, to) => {
+                self.change("View Reference", |t| t.set_reference(id, Some(to)));
             }
             Message::TitleBlock(_, Ok(None)) => {}
             Message::TitleBlock(_, Err(problem)) => {
@@ -6024,7 +6033,11 @@ impl App {
                     P::new(
                         "Sheets",
                         vec![press(i::SHEET, "New sheet", Some(sheet))],
-                        vec![open(i::CLOUD, "Revisions…", review::Page::Revisions)],
+                        vec![
+                            open(i::CLOUD, "Revisions…", review::Page::Revisions),
+                            draft(i::MATCHLINE, "Matchline", DraftKind::Matchline),
+                            draft(i::REFERENCE, "View reference", DraftKind::Reference),
+                        ],
                     ),
                     P::new(
                         "Windows",
@@ -6441,6 +6454,37 @@ impl App {
         Some(strip.map(move |to| Message::CloudRevision(id, to)))
     }
 
+    /// What a matchline or a reference to another view can be set to, if just
+    /// one is selected.
+    fn sheet_mark_bar(&self) -> Option<Element<'_, Message>> {
+        use paramaxis_core::Draft;
+        let mut selected = self.view.selected.iter();
+        let (Some(id), None) = (selected.next().copied(), selected.next()) else {
+            return None;
+        };
+        match *self.doc.draft(id)? {
+            Draft::Matchline { everywhere, .. } => {
+                let all = iced::widget::checkbox(everywhere)
+                    .label("On every plan")
+                    .size(14)
+                    .text_size(12)
+                    .on_toggle(move |on| Message::MatchlineOnAll(id, on));
+                Some(all.into())
+            }
+            Draft::Reference { to, .. } => {
+                let all = sheet::referable(&self.doc);
+                let now = all.iter().find(|c| Some(c.view) == to).cloned();
+                let pick = pick_list(all, now, move |c| Message::ReferTo(id, c.view))
+                    .placeholder("Choose a view…")
+                    .text_size(12)
+                    .padding([3, 8]);
+                let pick = row![text("Refers to").size(12), pick];
+                Some(pick.spacing(8).align_y(Center).into())
+            }
+            _ => None,
+        }
+    }
+
     /// What the distances beside what is selected go to, if there are any.
     fn measures_bar(&self) -> Option<Element<'_, Message>> {
         use paramaxis_tools::Measures;
@@ -6683,7 +6727,10 @@ impl App {
                 .into()
             }),
             Some(Tool::Tag(tag)) => Some(check("Leader", tag.leader, Message::TagLeader).into()),
-            None => self.cloud_bar().or_else(|| self.measures_bar()),
+            None => self
+                .cloud_bar()
+                .or_else(|| self.sheet_mark_bar())
+                .or_else(|| self.measures_bar()),
             _ => None,
         };
         let name = self.tool_name().map(|name| {
@@ -9531,6 +9578,61 @@ mod tests {
         let _ = ui.0.update(Message::Properties(P::DeleteView(part)));
         let _ = ui.0.update(Message::Properties(P::DeleteView(whole)));
         assert!(ui.0.status().contains("at least one"), "{}", ui.0.status());
+    }
+
+    #[test]
+    fn matchlines_say_where_a_plan_goes_on() {
+        use crate::properties::Message as P;
+        use paramaxis_core::{Draft, Placed};
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        let whole = ui.0.front_plan().unwrap();
+        let middle = (a.x + b.x) / 2.0;
+        ui.0.run(Command::Draft(DraftKind::Matchline));
+        ui.click(Point::new(middle, a.y - 30.0));
+        ui.click(Point::new(middle, b.y + 30.0));
+        ui.named(key::Named::Enter);
+        let drafts = |ui: &Ui| -> Vec<(ElementId, Draft)> {
+            let all = ui.0.doc.annotations(whole, &ui.0.model).into_iter();
+            all.filter_map(|(id, _)| Some((id, ui.0.doc.draft(id)?.clone())))
+                .collect()
+        };
+        let made = drafts(&ui);
+        let [(line, Draft::Matchline { points, everywhere })] = &made[..] else {
+            panic!("{made:?} {}", ui.0.status());
+        };
+        assert!(points.len() == 2 && *everywhere);
+        ui.0.run(Command::Select);
+        ui.0.select(Some(*line));
+        ui.act(|s| drop(s.click("On every plan").unwrap()));
+        let off = ui.0.doc.draft(*line);
+        assert!(matches!(
+            off,
+            Some(Draft::Matchline {
+                everywhere: false,
+                ..
+            })
+        ));
+
+        let _ = ui.0.update(Message::Properties(P::PartView(whole)));
+        let part = ui.0.front_plan().unwrap();
+        ui.named(key::Named::Escape);
+        ui.0.dock.open(Panel::Plan(whole));
+        ui.0.sync_views();
+        // With nothing cropped yet, there is none to say is the next.
+        ui.0.run(Command::Draft(DraftKind::Reference));
+        ui.click(Point::new(middle + 40.0, (a.y + b.y) / 2.0));
+        let made = drafts(&ui);
+        let (note, Draft::Reference { to: None, .. }) = &made[1] else {
+            panic!("{made:?} {}", ui.0.status());
+        };
+        ui.0.run(Command::Select);
+        ui.0.select(Some(*note));
+        let _ = ui.centre_of("Refers to");
+        let _ = ui.0.update(Message::ReferTo(*note, Placed::Plan(part)));
+        let to = ui.0.doc.draft(*note);
+        let wanted = Some(Placed::Plan(part));
+        assert!(matches!(to, Some(Draft::Reference { to, .. }) if *to == wanted));
     }
 
     #[test]

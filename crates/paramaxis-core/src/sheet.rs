@@ -86,7 +86,7 @@ pub enum Placed {
 }
 
 impl Placed {
-    fn element(self) -> Option<ElementId> {
+    pub(crate) fn element(self) -> Option<ElementId> {
         match self {
             Self::Plan(id) | Self::Section(id) | Self::Schedule(id) | Self::Saved(id) => Some(id),
             Self::Elevation(_) | Self::Model | Self::Keynotes => None,

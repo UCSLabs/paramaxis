@@ -829,7 +829,15 @@ impl<'a> Transaction<'a> {
             .filter_map(|(_, i)| {
                 let mut copy = i.clone();
                 if let Shape::Drafting(d) = &mut copy.shape {
-                    if d.view != Some(from) {
+                    // It is in the other already.
+                    let there = matches!(
+                        d.kind,
+                        crate::Draft::Matchline {
+                            everywhere: true,
+                            ..
+                        }
+                    );
+                    if d.view != Some(from) || there {
                         return None;
                     }
                     d.view = Some(to);

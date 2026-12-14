@@ -1,8 +1,8 @@
 //! Draws angles, radii, spot heights, detail lines and hatched regions.
 
 use paramaxis_core::{
-    BuildingModel, Category, Document, Draft, Drawn, ElementId, Error, Line2, Point2, Reference,
-    Result, Side, Transaction, profile_lines,
+    BuildingModel, Category, Document, Draft, Drawn, ElementId, Error, Line2, Placed, Point2,
+    Reference, Result, Side, Transaction, profile_lines,
 };
 
 use crate::annotate::straight_under;
@@ -28,6 +28,9 @@ pub enum DraftKind {
     Measure,
     Keynote,
     Cloud,
+    Matchline,
+    /// To another view.
+    Reference,
     North,
     /// A roof shaped from the side.
     Roof,
@@ -59,6 +62,8 @@ impl DraftKind {
             Self::Measure => "Measure",
             Self::Keynote => "Keynote",
             Self::Cloud => "Revision cloud",
+            Self::Matchline => "Matchline",
+            Self::Reference => "View reference",
             Self::North => "North arrow",
             Self::Roof => "Extruded roof",
             Self::Crop => "Crop view",
@@ -273,6 +278,10 @@ impl DraftTool {
             (DraftKind::Keynote, _, 0) => "Click what the keynote is about.",
             (DraftKind::Keynote, _, 1) => "Click where to write it.",
             (DraftKind::Keynote, ..) => "Type its key, then press Enter.",
+            (DraftKind::Reference, ..) => {
+                "Click where to write which sheet the drawing goes on in."
+            }
+            (DraftKind::Matchline, _, 1..) => "Click the next point, or press Enter to finish.",
             (DraftKind::North, _, 0) => "Click where the arrow goes.",
             (DraftKind::North, ..) => "Click towards the north.",
             (DraftKind::Item, ..) => "Click where it goes. Space turns it.",
@@ -412,6 +421,11 @@ impl DraftTool {
                 outline: points,
                 revision: None,
             },
+            DraftKind::Matchline if points.len() > 1 => Draft::Matchline {
+                points,
+                everywhere: true,
+            },
+            DraftKind::Reference => Draft::Reference { at, to: None },
             DraftKind::Region | DraftKind::Mask if points.len() > 2 => Draft::Region(points.into()),
             DraftKind::Line => return self.line(&self.pen.lines()),
             DraftKind::Region | DraftKind::Mask | DraftKind::Cloud if points.len() > 1 => {
@@ -474,7 +488,11 @@ impl DraftTool {
                     bulges: vec![],
                 }
             }
-            DraftKind::Region | DraftKind::Mask | DraftKind::Cloud | DraftKind::Roof => {
+            DraftKind::Region
+            | DraftKind::Mask
+            | DraftKind::Cloud
+            | DraftKind::Matchline
+            | DraftKind::Roof => {
                 return None;
             }
         })
@@ -570,6 +588,7 @@ impl DraftTool {
             | DraftKind::Measure
             | DraftKind::Keynote
             | DraftKind::Cloud
+            | DraftKind::Matchline
             | DraftKind::Crop
             | DraftKind::Callout
             | DraftKind::Row
@@ -732,6 +751,10 @@ impl DraftTool {
             return extruded_roof(doc, side, &points, curved, start).map(Some);
         }
         match self.draft(at) {
+            Some(Draft::Reference { at, .. }) => {
+                let to = doc.next_part(view, at).map(Placed::Plan);
+                self.leave(doc, view, Draft::Reference { at, to })
+            }
             Some(draft) => self.leave(doc, view, draft),
             None => Ok(None),
         }
@@ -779,6 +802,7 @@ impl DraftTool {
         }
         let least = match self.kind {
             DraftKind::Roof if self.side.is_some() => 2,
+            DraftKind::Matchline => 2,
             DraftKind::Region | DraftKind::Mask | DraftKind::Cloud => 3,
             DraftKind::Keynote if !self.typed.trim().is_empty() => 2,
             _ => return Ok(None),
