@@ -242,12 +242,21 @@ pub const OPERATIONS: &[Operation] = &[
                 a tag there already are left alone. Plans show the names and areas of rooms \
                 without one.",
         required: &[PLAN, ("ids", Ids, "")],
-        optional: &[(
-            "offset",
-            Point,
-            "How far from the middle of each, east and north. Doors and windows have theirs \
-             just inside if left out, and others in the middle.",
-        )],
+        optional: &[
+            (
+                "offset",
+                Point,
+                "How far from the middle of each, east and north. Doors and windows have theirs \
+                 just inside if left out, and others in the middle.",
+            ),
+            (
+                "type",
+                Id,
+                "A type of tag. What it says is its \"Label\" parameter, such as \
+                 \"{Mark}{New line}{Fire Rating}\". If left out, that of the last tag about \
+                 the same kind of thing.",
+            ),
+        ],
     },
     Operation {
         name: "create_dimension",
@@ -745,6 +754,10 @@ pub fn run(
             let view = plan(t, names, a)?;
             let mut tagged: BTreeSet<_> = t.tagged(view).into_iter().collect();
             let by = a.get("offset").map(|_| a.point("offset")).transpose()?;
+            let kind = match a.get("type") {
+                Some(_) => Some(a.id(t, names, "type")?),
+                None => None,
+            };
             let mut made = vec![];
             for id in a.ids(t, names, "ids")? {
                 if !tagged.insert(id) {
@@ -754,7 +767,11 @@ pub fn run(
                     (Some(by), Some(middle)) => Point2::new(middle.x + by.x, middle.y + by.y),
                     _ => tag_place(t, view, id)?,
                 };
-                made.push(t.create_tag(view, id, at, by.is_some())?);
+                let tag = t.create_tag(view, id, at, by.is_some())?;
+                if let Some(kind) = kind {
+                    t.change_type(tag, kind)?;
+                }
+                made.push(tag);
             }
             Ok(made)
         }

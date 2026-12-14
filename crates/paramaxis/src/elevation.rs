@@ -2234,7 +2234,7 @@ impl canvas::Program<Message> for Overlay<'_> {
             }
             Some(Draws::Tag(doc, tool)) => {
                 if let Some((on, id, at)) = tool.on_side.filter(|(on, ..)| Some(*on) == side)
-                    && let Some(tag) = doc.side_tag(on, (id, at, tool.leader), self.model)
+                    && let Some(tag) = doc.side_tag(on, (id, at, tool.leader), None, self.model)
                 {
                     Mark::new(doc, tag).draw(&mut frame, view, self.elevation.scale, ACCENT);
                 }

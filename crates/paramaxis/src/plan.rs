@@ -1434,6 +1434,22 @@ pub fn opening_lines(opening: &PlanOpening) -> Vec<Vec<Point2>> {
     lines
 }
 
+/// Half of how wide and how tall the writing of a tag is, in the units of its
+/// widest line and of its letters.
+fn extent(text: &str, height: f64, width: impl Fn(&str) -> f64) -> [f64; 2] {
+    let widest = text.lines().map(width).fold(0.0, f64::max);
+    let lines = text.lines().count().max(1) as f64;
+    [widest / 2.0, height * (0.8 * (lines - 1.0) + 1.0)]
+}
+
+/// How big a circle goes round that. Corners of several lines stay inside.
+fn around([half, tall]: [f64; 2], height: f64) -> f64 {
+    match tall > height {
+        true => half.hypot(tall - height * 0.4),
+        false => half.max(height),
+    }
+}
+
 /// The lines of a tag, and how far above its middle each is in heights of its
 /// letters.
 fn stacked(text: &str) -> impl Iterator<Item = (&str, f64)> {
@@ -1511,17 +1527,19 @@ impl Mark {
                     }
                     return;
                 }
-                let half = (crate::drawing::width_of(text, TEXT) / 2.0).max(TEXT / 2.0) + 1.2;
+                let [half, h] = extent(text, TEXT, |l| crate::drawing::width_of(l, TEXT));
+                let half = half.max(TEXT / 2.0) + 1.2;
                 let shape = if is_round(*category) {
-                    circle(at, half.max(TEXT))
+                    circle(at, around([half, h], TEXT))
                 } else {
-                    let h = TEXT;
                     let corners = [(-half, -h), (half, -h), (half, h), (-half, h)];
                     corners.map(|(x, y)| p(at.x + x, at.y + y)).to_vec()
                 };
                 d.fill(vec![shape.clone()], SHEET);
                 d.outline(shape, THIN, color);
-                d.text(at, TEXT, text, color, Align::Centre);
+                for (text, up) in stacked(text) {
+                    d.text(p(at.x, at.y + up * TEXT), TEXT, text, color, Align::Centre);
+                }
             }
             Self::Note(note) => write_note(d, note, scale, color),
             Self::Drawn(_, drawn) => {
@@ -1665,10 +1683,14 @@ impl Mark {
                     }
                     return;
                 }
-                let half = (text.chars().count() as f32 * height * 0.4).max(height * 0.5);
-                let (w, h) = (half + height * 0.5, height);
+                let tall = f64::from(height);
+                let wide = |line: &str| line.chars().count() as f64 * tall * 0.8;
+                let [half, h] = extent(text, tall, wide);
+                let half = half.max(tall * 0.5) + tall * 0.5;
+                let round = around([half, h], tall) as f32;
+                let (w, h) = (half as f32, h as f32);
                 let shape = match category {
-                    Category::Doors => Path::circle(at, w.max(h)),
+                    Category::Doors => Path::circle(at, round),
                     _ => {
                         let corner = Point::new(at.x - w, at.y - h);
                         Path::rectangle(corner, Size::new(w * 2.0, h * 2.0))
@@ -1676,7 +1698,10 @@ impl Mark {
                 };
                 frame.fill(&shape, tone(SHEET));
                 frame.stroke(&shape, own.stroke(1.0));
-                write(frame, text, at, 0.0, height, color, true);
+                for (text, up) in stacked(text) {
+                    let at = Point::new(at.x, at.y - up as f32 * height);
+                    write(frame, text, at, 0.0, height, color, true);
+                }
             }
             Self::Note(note) => draw_note(frame, note, view, scale, own),
             Self::Drawn(_, d) => {

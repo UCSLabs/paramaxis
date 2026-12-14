@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use crate::document::wrong_kind;
 use crate::model::Shape;
 use crate::{
-    BuildingModel, BuiltIn, Category, Column, Document, ElementId, Line2, Point2, Result, Value,
+    BuildingModel, BuiltIn, Category, Column, Document, ElementId, Error, Line2, Point2, Result,
+    Value,
 };
 
 /// Something for a dimension to measure to.
@@ -126,7 +127,97 @@ pub(crate) fn tagged_by(category: Category) -> Column {
     }
 }
 
+/// Starts another line in the label of a tag.
+const NEW_LINE: &str = "New line";
+
+/// What is wrong with the label of a type of tag, if anything.
+pub(crate) fn check_label(doc: &Document, label: &str) -> Result<()> {
+    let known: std::collections::BTreeSet<String> = Category::ALL
+        .iter()
+        .flat_map(|c| doc.schedule_columns(*c))
+        .map(|(_, name, _)| name.to_lowercase())
+        .collect();
+    let mut rest = label;
+    while let Some((_, after)) = rest.split_once('{') {
+        let (name, after) = after
+            .split_once('}')
+            .ok_or_else(|| Error::InvalidValue("a \"{\" in it has no \"}\"".into()))?;
+        let name = name.trim();
+        if !name.eq_ignore_ascii_case(NEW_LINE) && !known.contains(&name.to_lowercase()) {
+            return Err(Error::InvalidValue(format!(
+                "nothing has a parameter called {name:?}"
+            )));
+        }
+        rest = after;
+    }
+    Ok(())
+}
+
 impl Document {
+    /// The label of a type of tag, if it has one of its own.
+    fn tag_label(&self, kind: ElementId) -> Option<&str> {
+        match self
+            .type_record(kind)
+            .ok()?
+            .values
+            .get(&BuiltIn::TagLabel.into())?
+        {
+            Value::Text(label) => Some(label.as_str()).filter(|l| !l.is_empty()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn has_tag_label(&self, kind: Option<ElementId>) -> bool {
+        kind.is_some_and(|k| self.tag_label(k).is_some())
+    }
+
+    /// What a tag of some type says about an element: what the type's label
+    /// asks for, or else what is usual for its category.
+    pub(crate) fn tag_says(
+        &self,
+        kind: Option<ElementId>,
+        target: ElementId,
+        model: &BuildingModel,
+    ) -> Option<Value> {
+        let category = self.category(target).ok()?;
+        let Some(label) = kind.and_then(|k| self.tag_label(k)) else {
+            return self.schedule_value(&[target], tagged_by(category), false, model);
+        };
+        let known = self.schedule_columns(category);
+        let (mut out, mut rest) = (String::new(), label);
+        while let Some((before, after)) = rest.split_once('{') {
+            let (name, after) = after.split_once('}')?;
+            out += before;
+            let name = name.trim();
+            if name.eq_ignore_ascii_case(NEW_LINE) {
+                out.push('\n');
+            } else if let Some((column, ..)) =
+                known.iter().find(|(_, n, _)| n.eq_ignore_ascii_case(name))
+            {
+                // What it does not have is left out.
+                let value = self.schedule_value(&[target], *column, false, model);
+                out += &self
+                    .named(value)
+                    .map_or(String::new(), |v| crate::schedule::plain(&v));
+            }
+            rest = after;
+        }
+        out += rest;
+        let lines = out.lines().map(str::trim).filter(|l| !l.is_empty());
+        Some(Value::Text(lines.collect::<Vec<_>>().join("\n")))
+    }
+
+    /// The type that a new tag of something gets: that of the last one made
+    /// for anything of its category.
+    pub(crate) fn tag_type_for(&self, target: ElementId) -> Option<ElementId> {
+        let category = self.category(target).ok()?;
+        let tags = self.instances().filter(|(_, i)| {
+            let about = i.shape.tagged();
+            about.is_some_and(|t| self.category(t) == Ok(category))
+        });
+        tags.max_by_key(|(id, _)| *id).map(|(_, i)| i.type_id)
+    }
+
     /// Where a reference is now. `None` if it is gone, or curved.
     pub fn reference_line(
         &self,
@@ -235,10 +326,9 @@ impl Document {
                 }
                 Shape::Tag(tag) if tag.view == whole && model.includes(self, tag.target) => {
                     let category = self.category(tag.target).ok()?;
-                    let column = tagged_by(category);
                     Annotation::Tag {
                         at: tag.at,
-                        value: self.schedule_value(&[tag.target], column, false, model),
+                        value: self.tag_says(Some(i.type_id), tag.target, model),
                         category,
                         target: self.anchor(tag.target)?,
                         leader: tag.leader,

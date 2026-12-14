@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::annotation::{string_of, tagged_by};
+use crate::annotation::string_of;
 use crate::model::Shape;
 use crate::{
     Annotation, BuildingModel, Category, DimensionShape, Document, Draft, ElementId, Enclosure,
@@ -291,18 +291,21 @@ impl Document {
         Some(Point2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0))
     }
 
-    /// What a tag on an upright view looks like.
+    /// What a tag on an upright view looks like, of some type or of the one
+    /// that a new tag there would be.
     pub fn side_tag(
         &self,
         side: Side,
         (target, at, leader): (ElementId, Point2, bool),
+        kind: Option<ElementId>,
         model: &BuildingModel,
     ) -> Option<Annotation> {
         let category = self.category(target).ok()?;
+        let kind = kind.or_else(|| self.tag_type_for(target));
         let value = match model.rooms().get(&target) {
             // What a plan says of it.
-            Some(room) => Some(Value::Text(room.says().join("\n"))),
-            None => self.schedule_value(&[target], tagged_by(category), false, model),
+            Some(room) if !self.has_tag_label(kind) => Some(Value::Text(room.says().join("\n"))),
+            _ => self.tag_says(kind, target, model),
         };
         Some(Annotation::Tag {
             at,
@@ -339,7 +342,7 @@ impl Document {
                     Annotation::Dimension(self.side_measure(side, references, *at, model)?)
                 }
                 Draft::Tag { target, at, leader } => {
-                    self.side_tag(side, (*target, *at, *leader), model)?
+                    self.side_tag(side, (*target, *at, *leader), Some(i.type_id), model)?
                 }
                 Draft::Height { of: Some(of), .. } => {
                     let now = self.height_now(side, &d.kind, of, model)?;

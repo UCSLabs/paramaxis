@@ -2074,6 +2074,7 @@ impl Document {
                 Keynote,
             ],
             Category::TextNotes => &[TextHeight, TypeMark, TypeComments],
+            Category::Tags => &[TagLabel, TypeMark, TypeComments, Keynote],
             Category::Connections => &[Thickness, Diameter, TypeMark, TypeComments, Keynote],
             Category::FilledRegions => &[
                 FillPattern,
@@ -2176,6 +2177,9 @@ impl Document {
                 TypeComments,
                 Keynote,
             ],
+            Record::Type(t) if self.category(t.family) == Ok(Category::Tags) => {
+                &[TagLabel, TypeMark, TypeComments, Keynote]
+            }
             Record::Type(_) => &[TypeMark, TypeComments, Keynote],
             Record::Instance(i) => match i.shape {
                 Shape::Level(_) => Self::instance_built_ins(Category::Levels),
@@ -2323,7 +2327,7 @@ impl Document {
             B::Mark | B::Comments | B::Department | B::Occupancy => {
                 text_value(&self.instance(target)?.values, parameter)
             }
-            B::TypeMark | B::TypeComments | B::Keynote => {
+            B::TagLabel | B::TypeMark | B::TypeComments | B::Keynote => {
                 text_value(&self.type_record(target)?.values, parameter)
             }
             B::Width => Value::Length(match self.type_record(target)?.size {

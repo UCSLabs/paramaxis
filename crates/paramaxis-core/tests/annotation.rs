@@ -435,3 +435,67 @@ fn global_parameters_drive_dimensions() {
     assert_eq!(h.p.doc.held_lengths(id)[1].hold, Hold::Locked);
     assert_eq!(apart(&h), [4000.0, 2000.0]);
 }
+
+#[test]
+fn tags_say_what_the_label_of_their_type_asks_for() {
+    let mut h = plan();
+    let ([a, b, _], view) = (h.walls, h.view);
+    let rating = h.edit(|t| {
+        let rating = NewParameter::new("Rating", DataType::Text, ParameterScope::Instance);
+        t.add_project_parameter(rating, &[Category::Walls])
+    });
+    h.edit(|t| t.set_parameter(a, rating, Value::Text("FD30".into())));
+    h.edit(|t| t.set_parameter(a, BuiltIn::Mark, Value::Text("W1".into())));
+    let tag = h.edit(|t| t.create_tag(view, a, AT, false));
+    let says = |h: &Plan, tag| match h.annotation(tag) {
+        Some(Annotation::Tag {
+            value: Some(Value::Text(text)),
+            ..
+        }) => text,
+        other => panic!("{other:?}"),
+    };
+    let usual = says(&h, tag);
+    let kind = h.edit(|t| {
+        let kind = t.duplicate_type(t.type_of(tag)?, "Rated")?;
+        t.change_type(tag, kind)?;
+        Ok(kind)
+    });
+    // One without a label is like any other.
+    assert_eq!(says(&h, tag), usual);
+    let label = |h: &mut Plan, text: &str| {
+        let text = Value::Text(text.into());
+        h.p.set(kind, BuiltIn::TagLabel, text)
+    };
+    label(&mut h, "{mark}{New line}{ Rating } / {Length}").unwrap();
+    assert_eq!(says(&h, tag), "W1\nFD30 / 4000 mm");
+    // Names that nothing has, and braces left open, are mistakes.
+    assert!(label(&mut h, "{Ratnig}").is_err());
+    assert!(label(&mut h, "{Mark").is_err());
+    // It follows a parameter that is called something else, and leaves out
+    // lines that have nothing on them.
+    label(&mut h, "{Mark}{New line}{Rating}").unwrap();
+    h.edit(|t| {
+        let mut new = t.project_parameter(rating)?;
+        new.name = "Fire Rating".into();
+        t.edit_project_parameter(rating, new)
+    });
+    assert_eq!(
+        h.p.value(kind, BuiltIn::TagLabel),
+        Value::Text("{Mark}{New line}{Fire Rating}".into())
+    );
+    assert_eq!(says(&h, tag), "W1\nFD30");
+    h.edit(|t| t.set_parameter(a, rating, Value::Text(String::new())));
+    assert_eq!(says(&h, tag), "W1");
+    // The next tag of a wall is of the same type, on a section as well.
+    let next = h.edit(|t| t.create_tag(view, b, Point2::new(5.0, 5.0), false));
+    assert_eq!(h.p.doc.type_of(next).unwrap(), kind);
+    let upright = h.edit(|t| {
+        let (target, at, leader) = (a, Point2::new(0.0, 0.0), false);
+        let draft = Draft::Tag { target, at, leader };
+        t.create_draft_on(Side::Facing(Facing::North), draft)
+    });
+    assert_eq!(h.p.doc.type_of(upright).unwrap(), kind);
+    // Emptied, it is the usual again.
+    label(&mut h, "").unwrap();
+    assert_eq!(says(&h, tag), usual);
+}

@@ -881,7 +881,11 @@ impl<'a> Transaction<'a> {
             at,
             leader,
         });
-        self.add_to(Category::Tags, shape)
+        let kind = self.tag_type_for(target);
+        match kind {
+            Some(kind) => Ok(self.add_new(kind, shape, Values::new())),
+            None => self.add_to(Category::Tags, shape),
+        }
     }
 
     /// Gives one view everything that is written in another.
@@ -1606,6 +1610,10 @@ impl<'a> Transaction<'a> {
                 parameter: current.name,
             });
         }
+        if let (ParameterId::BuiltIn(BuiltIn::TagLabel), Value::Text(label)) = (current.id, &value)
+        {
+            crate::annotation::check_label(self, label)?;
+        }
         match current.id {
             ParameterId::BuiltIn(b) if !is_stored(b) => self.set_built_in(target, b, value),
             id if current.scope == ParameterScope::Type => self.update_type(target, |t| {
@@ -2059,6 +2067,7 @@ pub(crate) fn is_stored(b: BuiltIn) -> bool {
             | BuiltIn::Comments
             | BuiltIn::Department
             | BuiltIn::Occupancy
+            | BuiltIn::TagLabel
             | BuiltIn::TypeMark
             | BuiltIn::TypeComments
             | BuiltIn::Keynote

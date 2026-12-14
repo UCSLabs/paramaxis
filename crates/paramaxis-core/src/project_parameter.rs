@@ -7,8 +7,8 @@ use crate::formula::{Formula, is_referable};
 use crate::model::Record;
 use crate::parameter::{Binding, UserParameter};
 use crate::{
-    Category, CategoryKind, Column, DataType, Document, ElementId, Error, ParameterGroup,
-    ParameterId, ParameterScope, Result, Schedule, Transaction,
+    BuiltIn, Category, CategoryKind, Column, DataType, Document, ElementId, Error, ParameterGroup,
+    ParameterId, ParameterScope, Result, Schedule, Transaction, Value,
 };
 
 /// One of them, as it is set up.
@@ -159,6 +159,17 @@ impl Transaction<'_> {
 
     /// Puts a new name for a parameter into the formulas that use it.
     fn respell(&mut self, id: ElementId, name: &str) -> Result<()> {
+        let old = self.user_parameter(id)?.def.name.clone();
+        for kind in self.types_in(Category::Tags) {
+            let mut record = self.type_record(kind)?.clone();
+            if let Some(Value::Text(label)) = record.values.get_mut(&BuiltIn::TagLabel.into()) {
+                let new = in_template(label, &old, name);
+                if new != *label {
+                    *label = new;
+                    self.write(kind, Some(Record::Type(record)));
+                }
+            }
+        }
         for schedule in self.schedules() {
             let mut changed = self.schedule(schedule)?.clone();
             let column = Column::Parameter(ParameterId::User(id));

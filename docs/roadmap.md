@@ -233,6 +233,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 222. Large projects open and change several times faster
 223. Rooms that go up to another level, and follow it (9.1)
 224. Rooms that go through the gaps that a wall's own profile leaves (9.1, 10.2)
+225. Types of tag that say whatever is asked for, project parameters too (9.7)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -404,8 +405,9 @@ Cloud features are excluded, as in the spec (21).
   walls and edges of openings, or their middles, but not to the core of a wall, not for curved walls or sloping neighbours,
   and not while something is being drawn or dragged. Locks and equal spacing show only while their dimension is selected, go when it is deleted, cannot both be on one dimension, and are not shown ahead while something is dragged. Angles are between
   straight walls and grids. Spot heights read floors, then ground, and are measured from
-  zero. Tags say
-  the mark, or the type of a wall or floor. The lines of text notes are in lists only once edited, not as they are first typed. In CAD files each part of a line that looks different is a text of its own, and bold and italic words in drawings brought in are plain. A note moved along with other things takes its arrow tips with it, and they do not follow a thing that is moved without it. Spelling is not checked while typing. Check Spelling and Find/Replace look only in text notes, not in keynotes, solid text, schedules or names. Keynotes
+  zero. Labels of tags
+  are typed as text rather than built in an editor, with one size of writing and no shapes of their own, and leave
+  out what the thing tagged does not have. A new tag is of the same type as the last one about the same kind of thing. The lines of text notes are in lists only once edited, not as they are first typed. In CAD files each part of a line that looks different is a text of its own, and bold and italic words in drawings brought in are plain. A note moved along with other things takes its arrow tips with it, and they do not follow a thing that is moved without it. Spelling is not checked while typing. Check Spelling and Find/Replace look only in text notes, not in keynotes, solid text, schedules or names. Keynotes
   about a material keep to it, even if the type it was in has another instead. On elevations they take that of the outer layer facing you, and not of a painted face or a layer seen past the edge of another. A keynote file is looked for where it was, then beside the project. Numbers on sheets follow the order of the keys, so a new one can change others. The list on a sheet has the keys used on that sheet, in any part of a view that is not cropped away. The north arrow is the only symbol, and turns nothing else. Detail items are parts of a family seen from above, so they have no
   patterns, and white parts cover what is under them. Insulation and rows are redrawn rather
   than stretched, and rows have no typed spacing in the app.
@@ -428,7 +430,7 @@ Cloud features are excluded, as in the spec (21).
   through can only be zoomed by moving along.
 - A schedule of what its sheet shows counts things that stand behind others in an elevation, section or 3D view, and by itself lists everything.
 - Project parameters are not shared between projects by a definition file, have no description to
-  show as a tip and cannot vary within groups. They cannot hold materials, or be put in tags.
+  show as a tip and cannot vary within groups. They cannot hold materials.
 - Calculated columns cannot refer to totals or to percentages, and schedules cannot be filtered
   by a percentage. Taking a
   parameter away from a category leaves formulas that used it blank. Columns of schedules are dragged to a width only once they are open by themselves, not on the sheet, and one that is too narrow shows less on the screen where paper has more lines. Headings are not turned, joined or grouped, rows have no height or lettering of their own and stripes are grey. Parts of a schedule all have about as many rows, with no height typed for each, and a group that goes on into the next part does not say its heading again there. One split over several sheets is split on each of them by itself. Cells showing families, materials, calculations, and totals of several things cannot be changed in the table. One that belongs to a type changes everything of that type at once, and says so only afterwards.

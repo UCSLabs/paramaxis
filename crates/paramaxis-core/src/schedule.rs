@@ -996,7 +996,7 @@ impl Document {
     }
 
     /// A value to sort and filter by: elements by name, or for levels by height.
-    fn named(&self, value: Option<Value>) -> Option<Value> {
+    pub(crate) fn named(&self, value: Option<Value>) -> Option<Value> {
         match value {
             Some(Value::Element(Some(id)) | Value::Material(Some(id))) => {
                 Some(Value::Text(self.name(id).unwrap_or_default().into()))
@@ -1188,7 +1188,7 @@ impl Document {
 }
 
 /// A value as the title of a group.
-fn plain(value: &Value) -> String {
+pub(crate) fn plain(value: &Value) -> String {
     match value {
         Value::Text(t) | Value::Url(t) | Value::Choice(t) => t.clone(),
         Value::YesNo(v) => if *v { "Yes" } else { "No" }.into(),

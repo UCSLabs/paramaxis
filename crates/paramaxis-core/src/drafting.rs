@@ -1257,7 +1257,11 @@ impl Transaction<'_> {
             self.check_open(*revision)?;
             *revision = revision.or(self.open_revision());
         }
-        match drafting.kind.item() {
+        let alike = match drafting.kind {
+            Draft::Tag { target, .. } => self.tag_type_for(target),
+            _ => None,
+        };
+        match drafting.kind.item().or(alike) {
             Some(kind) => Ok(self.add_new(kind, Shape::Drafting(drafting), Values::new())),
             None => self.add_to(category, Shape::Drafting(drafting)),
         }

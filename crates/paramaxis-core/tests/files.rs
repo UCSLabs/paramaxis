@@ -297,7 +297,11 @@ fn everything() -> (Project, ElementId) {
                 cross(line(8.02e5, -3e3, 8.02e5, 3e3))?,
             ];
             t.set_crossing(crossing, Some(crossing[1]))?;
-            t.create_tag(plan, wall, corner(0.0, 200.0), true)?;
+            let tag = t.create_tag(plan, wall, corner(0.0, 200.0), true)?;
+            let kind = t.duplicate_type(t.type_of(tag)?, "Type and mark")?;
+            let label = Value::Text("{Type}{New line}{Mark}".into());
+            t.set_parameter(kind, BuiltIn::TagLabel, label)?;
+            t.change_type(tag, kind)?;
             let note = Draft::Text(paramaxis_core::Note::new(corner(0.1 + 0.2, 0.0), "Upright"));
             t.create_draft_on(Side::Facing(Facing::West), note)?;
             let edges = [Edge::Bottom, Edge::Top];
@@ -2337,12 +2341,19 @@ fn files_saved_by_format_142_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_143_still_open() {
+    let doc = Document::from_file(include_str!("data/format-143.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_143_still_open() {
-    assert_eq!(FORMAT_VERSION, 143);
-    let text = include_str!("data/format-143.paramaxis");
+fn files_saved_by_format_144_still_open() {
+    assert_eq!(FORMAT_VERSION, 144);
+    let text = include_str!("data/format-144.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }
