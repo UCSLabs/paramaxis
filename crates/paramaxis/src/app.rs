@@ -3469,6 +3469,7 @@ impl App {
                     self.leave_sketch();
                     self.model_changed();
                     self.select(Some(id));
+                    let warning = self.doc.stair_warning(id);
                     let seen = |(view, plan): (&ElementId, &Plan)| {
                         self.dock.is_visible(Panel::Plan(*view)) && plan.shows(id)
                     };
@@ -3477,6 +3478,9 @@ impl App {
                     if !on_side && !self.plans.iter().any(seen) {
                         self.notice =
                             Some("It is out of range of the open plans. See the 3D view.".into());
+                    }
+                    if warning.is_some() {
+                        self.notice = warning;
                     }
                 }
                 Err(error) => self.notice = Some(format!("Not finished: {error}")),
@@ -5424,6 +5428,22 @@ impl App {
                     }
                     Err(error) => self.notice = Some(format!("Not opened: {error}")),
                 }
+            }
+            M::EditRun(id, run) => {
+                self.apply_drafts();
+                match Sketch::edit_stair_run(&self.doc, id, run) {
+                    Ok(sketch) => {
+                        if let Some(level) = sketch.level() {
+                            self.open_plan_for(sketch.category, level);
+                        }
+                        self.start_sketch(sketch);
+                    }
+                    Err(error) => self.notice = Some(format!("Not opened: {error}")),
+                }
+            }
+            M::StraightRuns(id) => {
+                self.apply_drafts();
+                self.change("Straight Runs", |t| t.straighten_stair_runs(id));
             }
             M::UsualLandings(id) => {
                 self.apply_drafts();
@@ -18524,11 +18544,25 @@ mod tests {
         let Some(Tool::Sketch(sketch)) = &ui.0.tool else {
             panic!("{}", ui.0.status());
         };
-        assert!(sketch.is_of_landings() && sketch.lines().len() == 4);
+        assert!(sketch.is_of_stair() && sketch.lines().len() == 4);
         ui.centre_of("Stairs: editing landings");
         ui.choose("✓ Finish");
         assert!(ui.0.tool.is_none(), "{}", ui.0.status());
         assert!(ui.0.doc.has_sketched_landings(stair));
+        ui.choose("Edit run 2");
+        ui.centre_of("Stairs: editing run 2");
+        ui.choose("✓ Finish");
+        assert!(ui.0.tool.is_none() && !ui.0.doc.has_sketched_runs(stair));
+        let wide = [
+            (-900.0, 0.0),
+            (500.0, 0.0),
+            (500.0, 2160.0),
+            (-500.0, 2160.0),
+        ];
+        let wide = wide.map(|(x, y)| Point2::new(x, y)).to_vec();
+        ui.0.change("Run", |t| t.set_stair_run(stair, 0, vec![wide].into()));
+        ui.choose("Straight runs");
+        assert!(!ui.0.doc.has_sketched_runs(stair));
         ui.choose("Usual landings");
         assert!(!ui.0.doc.has_sketched_landings(stair));
     }

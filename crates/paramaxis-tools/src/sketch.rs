@@ -142,6 +142,8 @@ pub struct Sketch {
     override_next: Option<SnapOverride>,
     typed: String,
     preview: Vec<Line2>,
+    /// Which run of a stair it is of, if that is not its landings.
+    stair_run: Option<usize>,
     /// Of a roof shaped from the side, which is kept as it is.
     profile: Option<RoofProfile>,
     /// What a model line is seen against, if it is not drawn as in a plan.
@@ -176,6 +178,7 @@ impl Sketch {
             override_next: None,
             typed: String::new(),
             preview: vec![],
+            stair_run: None,
             profile: None,
             against: None,
             last: None,
@@ -249,11 +252,24 @@ impl Sketch {
         })
     }
 
+    /// One run of a stair or a ramp, counted up from zero.
+    pub fn edit_stair_run(doc: &Document, id: ElementId, run: usize) -> Result<Self> {
+        let outline = doc.stair_run(id, run)?;
+        Ok(Self {
+            stair_run: Some(run),
+            ..Self::edit_stair(doc, id, &outline)?
+        })
+    }
+
     /// All the landings of a stair together, as a closed outline for each.
     fn edit_landings(doc: &Document, id: ElementId, landings: &Boundary) -> Result<Self> {
         if landings.loops.is_empty() {
             return invalid("it has no landings");
         }
+        Self::edit_stair(doc, id, landings)
+    }
+
+    fn edit_stair(doc: &Document, id: ElementId, landings: &Boundary) -> Result<Self> {
         let category = doc.category(id)?;
         let settings = SketchSettings::new(category, doc.type_of(id)?);
         let lines = landings.edges().into_iter().map(|line| SketchLine {
@@ -271,8 +287,13 @@ impl Sketch {
         })
     }
 
-    /// Whether this is of the landings of a stair or a ramp.
-    pub fn is_of_landings(&self) -> bool {
+    /// Which run of a stair or a ramp this is of, from zero, if it is of one.
+    pub fn stair_run(&self) -> Option<usize> {
+        self.stair_run
+    }
+
+    /// Whether this is of the landings of a stair or a ramp, or of one run.
+    pub fn is_of_stair(&self) -> bool {
         matches!(self.category, Category::Stairs | Category::Ramps)
     }
 
@@ -412,7 +433,10 @@ impl Sketch {
             (SketchMode::Select, _) if self.is_of_lines() => {
                 "Click a line to select it, with Ctrl or Cmd for more. Draw more, or Finish."
             }
-            (SketchMode::Select, _) if self.is_of_landings() => {
+            (SketchMode::Select, _) if self.stair_run.is_some() => {
+                "Change its sides. It has to go straight across at its foot and its head. Then Finish."
+            }
+            (SketchMode::Select, _) if self.is_of_stair() => {
                 "Change the outline of each landing. It has to reach the runs on both sides. Then Finish."
             }
             (SketchMode::Select, _) => {
@@ -1214,7 +1238,11 @@ impl Sketch {
                 vec![]
             },
         };
-        if let Some(id) = self.editing.filter(|_| self.is_of_landings()) {
+        if let (Some(id), Some(run)) = (self.editing, self.stair_run) {
+            doc.transact("Edit Run", |t| t.set_stair_run(id, run, boundary))?;
+            return Ok(id);
+        }
+        if let Some(id) = self.editing.filter(|_| self.is_of_stair()) {
             doc.transact("Edit Landings", |t| {
                 t.set_stair_landings(id, Some(boundary))
             })?;

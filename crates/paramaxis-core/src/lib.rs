@@ -82,6 +82,7 @@ mod solver;
 mod stair;
 mod stair_build;
 mod stair_landing;
+mod stair_run;
 pub mod starter;
 mod steel;
 mod strength;

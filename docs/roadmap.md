@@ -210,6 +210,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 199. Scales of elevations and sections from view templates (15.12)
 200. Stairs of treads on strings or beams, with materials (9.1)
 201. Landings of stairs and ramps sketched to any outline (9.1)
+202. Runs of stairs and ramps sketched with sides of any shape (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -314,12 +315,12 @@ Cloud features are excluded, as in the spec (21).
   and elevations and sections always have them at the top, straight above. Names of levels
   are at the same sides and as far up or down in every elevation and section.
   Levels go right across every view, so they have no ends to drag. Ends that are level always move together, unless one is pinned.
-- Stairs have straight runs or a single spiral, and ramps straight runs only, with no sketched
-  runs. Winders are always three steps, at turns of about a right angle, and narrow to a point at
+- Stairs have straight runs or a single spiral, and ramps straight runs only. The sides of a run can be
+  sketched, but its risers are always straight, square to it and evenly spaced, and it is as wide as the stair where steps go round. Posts of rails start at the line of the nosings, so some stand a little over the tread. Winders are always three steps, at turns of about a right angle, and narrow to a point at
   the inner corner. Building rules usually want some width there, and nothing checks for it.
   A landing that was sketched stays as it is when the width of the stair changes, and goes when the stair is drawn again. There are none at the very top, and none of them can be where steps go round.
   Strings and beams are the same all the way up a stair, and none is changed or left out by itself. Round winders there is always a string on the outside, even on a stair on beams. Ramps are always solid. Stairs do not cut the
-  floor above; use a shaft. Drawing one again starts from its first run, and one run cannot be changed by itself. A stair that goes on up has the same steps in every storey, taller where the storey is, stops at every level on the way, and gives its risers for the first storey only.
+  floor above; use a shaft. Drawing one again starts from its first run. A stair that goes on up has the same steps in every storey, taller where the storey is, stops at every level on the way, and gives its risers for the first storey only.
   Railings on their own are level, or go along one thing: a path that goes on from a stair to a floor takes two. Corners of rails are always mitred, with no other way to join them, and on a spiral of more than one turn they are right for the first turn only. Openings in a floor make no difference to them. Grids of curtain walls are changed by hand in elevations and sections
   only, not in 3D, and not on curved ones. Once changed they no longer follow the sizes of their type. Mullions are all of
   one size, and those round the edge cannot be taken off. Panels are glass, solid or empty, and none of them, nor the

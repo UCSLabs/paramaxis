@@ -881,3 +881,118 @@ fn landings_are_given_other_outlines() {
     assert!(h.parts(stair) == was);
     assert!(!h.p.doc.has_sketched_landings(stair));
 }
+
+#[test]
+fn runs_are_given_sides_that_are_not_straight() {
+    let mut h = Tower::new();
+    h.edit(|t| t.add_stair_types());
+    let stair = h.stair(Category::Stairs, &dogleg());
+    let was = h.parts(stair).to_vec();
+    let usual = h.p.doc.stair_run(stair, 0).unwrap();
+    h.edit(|t| t.set_stair_run(stair, 0, usual));
+    assert!(h.parts(stair) == was && !h.p.doc.has_sketched_runs(stair));
+
+    // Flared to the left at its foot, then in a step, and curved to the right.
+    let at = |x: f64, y: f64| Point2::new(x, y);
+    let flared = Boundary {
+        bulges: vec![vec![0.0, 0.2, 0.0, 0.0, 0.0, 0.0]],
+        ..vec![vec![
+            at(-900.0, 0.0),
+            at(500.0, 0.0),
+            at(500.0, 2160.0),
+            at(-500.0, 2160.0),
+            at(-500.0, 1000.0),
+            at(-700.0, 1000.0),
+        ]]
+        .into()
+    };
+    let risers = |h: &Tower| {
+        let found = h.p.doc.parameter(stair, BuiltIn::RiserCount);
+        found.unwrap().value.unwrap()
+    };
+    let before = risers(&h);
+    h.edit(|t| t.set_stair_run(stair, 0, flared.clone()));
+    assert_eq!(h.p.doc.stair_run(stair, 0), Ok(flared.clone()));
+    assert_eq!(risers(&h), before);
+    let area = |p: &Prism| {
+        let next = p.outline.iter().cycle().skip(1);
+        let twice: f64 = p
+            .outline
+            .iter()
+            .zip(next)
+            .map(|(a, b)| a.x * b.y - a.y * b.x)
+            .sum();
+        twice / 2.0
+    };
+    let lowest_tread = &h.parts(stair)[0];
+    assert!(
+        area(lowest_tread) > 1380.0 * 270.0,
+        "{}",
+        area(lowest_tread)
+    );
+    for kind in h.p.doc.types_in(Category::Stairs) {
+        h.edit(|t| t.change_type(stair, kind));
+        let parts = h.parts(stair);
+        assert!(lowest(parts) >= -1e-6);
+        assert!(parts.iter().all(|p| area(p) > 1.0 && p.high > p.low));
+        let x = |p: &Prism| p.outline.iter().map(|p| p.x).fold(f64::MAX, f64::min);
+        let edge = parts.iter().map(x).fold(f64::MAX, f64::min);
+        assert!((edge + 900.0).abs() < 60.0, "{edge}");
+    }
+    h.edit(|t| t.flip_stair(stair));
+    assert_eq!(h.p.doc.stair_run(stair, 1), Ok(flared.clone()));
+    h.edit(|t| t.flip_stair(stair));
+
+    // Longer, so it has more treads, and reaches a landing further on.
+    let longer = vec![vec![
+        at(-500.0, -540.0),
+        at(500.0, -540.0),
+        at(500.0, 2160.0),
+        at(-500.0, 2160.0),
+    ]];
+    h.edit(|t| t.set_stair_run(stair, 0, longer.into()));
+    assert!(!h.p.doc.has_sketched_runs(stair));
+    assert_eq!(
+        (before, risers(&h)),
+        (Value::Integer(18), Value::Integer(20))
+    );
+
+    for wrong in [
+        // Slanting at its foot, going back on itself, and all to one side.
+        vec![
+            at(-500.0, 0.0),
+            at(500.0, 200.0),
+            at(500.0, 2160.0),
+            at(-500.0, 2160.0),
+        ],
+        vec![
+            at(-500.0, 0.0),
+            at(500.0, 0.0),
+            at(500.0, 2160.0),
+            at(-500.0, 2160.0),
+            at(-600.0, 800.0),
+            at(-400.0, 1200.0),
+        ],
+        vec![
+            at(100.0, 0.0),
+            at(500.0, 0.0),
+            at(500.0, 2160.0),
+            at(100.0, 2160.0),
+        ],
+    ] {
+        let doc = &mut h.p.doc;
+        let tried = doc.transact("Wrong", |t| t.set_stair_run(stair, 0, vec![wrong].into()));
+        assert!(tried.is_err());
+    }
+    let ramp = h.stair(Category::Ramps, &[line(9000.0, 0.0, 9000.0, 6000.0)]);
+    let wide = vec![
+        at(8000.0, 0.0),
+        at(10_000.0, 0.0),
+        at(9500.0, 6000.0),
+        at(8500.0, 6000.0),
+    ];
+    h.edit(|t| t.set_stair_run(ramp, 0, vec![wide].into()));
+    assert!((area(&h.parts(ramp)[0]) - 9e6).abs() < 1.0);
+    h.edit(|t| t.straighten_stair_runs(ramp));
+    assert!((area(&h.parts(ramp)[0]) - 6e6).abs() < 1.0);
+}

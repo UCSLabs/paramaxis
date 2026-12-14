@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::geometry::MIN_SIZE;
 use crate::slab::signed_area;
 use crate::stair::{Frame, STEEL, Stair, StairRules, prism};
+use crate::stair_run::RunSides;
 use crate::structure::Stuff;
 use crate::{
     Color, Document, ElementId, Error, Line2, Loop, Point2, Prism, Result, Texture, Transaction,
@@ -234,6 +235,9 @@ impl<'a> Builder<'a> {
             return;
         }
         let outline = frame.strip(from, to, slope.half);
+        if climb.abs() <= 1e-6 {
+            return self.push(outline, za - slope.drop, za, look, plan);
+        }
         self.prisms.push(Prism {
             texture: look.1,
             in_plan: plan,
@@ -243,16 +247,17 @@ impl<'a> Builder<'a> {
     }
 
     /// The treads of a straight run, and what is at their edges and under them.
-    pub fn run(&mut self, frame: Frame, width: f64, (from, to): (f64, f64), risers: u32) {
+    pub fn run(&mut self, frame: Frame, sides: &RunSides, (from, to): (f64, f64), risers: u32) {
         let length = frame.line.length();
         let rise = (to - from) / f64::from(risers);
         let going = length / f64::from(risers - 1);
         let parts = *self.parts();
-        let half = width / 2.0;
-        let beam = parts.width.min(width / 4.0);
+        let half = sides.narrowest();
+        let beam = parts.width.min(half / 2.0);
+        // Treads stop at the strings.
         let clear = match parts.support {
-            StairSupport::Strings => half - beam,
-            _ => half,
+            StairSupport::Strings => beam,
+            _ => 0.0,
         };
         for step in 0..risers {
             let along = going * f64::from(step);
@@ -262,10 +267,11 @@ impl<'a> Builder<'a> {
                 true => along - BOARD / 2.0,
                 false => along + BOARD / 2.0,
             };
-            let across = Line2::new(frame.at(face, -clear), frame.at(face, clear));
-            self.board(across, high, rise);
-            if step + 1 < risers {
-                self.step(frame.strip(along, along + going, clear), high, rise);
+            let is_last = step + 1 == risers;
+            self.board(sides.across(&frame, face, !is_last, clear), high, rise);
+            if !is_last {
+                let tread = sides.part(&frame, along, along + going, clear);
+                self.step(tread, high, rise);
             }
         }
         let climb = rise / going;
@@ -276,12 +282,15 @@ impl<'a> Builder<'a> {
             };
             sides.iter().map(|side| ends(*side)).collect::<Vec<_>>()
         };
-        let (found, plan) = match parts.support {
-            StairSupport::Solid => return,
-            StairSupport::Strings => {
-                let side = half - beam / 2.0;
-                (lines(&[-side, side], from + rise + OVER), true)
+        if parts.support == StairSupport::Strings {
+            let middles = sides.moved_in(beam / 2.0);
+            for side in [&middles.right, &middles.left] {
+                self.string(&frame, side, beam / 2.0, (from + rise + OVER, climb));
             }
+            return;
+        }
+        let (found, plan) = match parts.support {
+            StairSupport::Solid | StairSupport::Strings => return,
             StairSupport::TwoBeams => {
                 (lines(&[-half / 2.0, half / 2.0], from - parts.tread), false)
             }
@@ -310,6 +319,29 @@ impl<'a> Builder<'a> {
                 drop,
             };
             self.sloping(slope, plan);
+        }
+    }
+
+    /// A string along the side of a run, given its middle. It starts at a height, and climbs so much for each unit along the run.
+    fn string(
+        &mut self,
+        frame: &Frame,
+        side: &[(f64, f64)],
+        half: f64,
+        (start, climb): (f64, f64),
+    ) {
+        let count = side.len() - 1;
+        for (i, w) in side.windows(2).enumerate() {
+            let place = |(s, out): (f64, f64)| (frame.at(s, out), start + climb * s);
+            // Far enough to close the corners between lengths.
+            let past = |is_end: bool| if is_end { 0.0 } else { half * 0.5 };
+            let slope = Slope {
+                ends: [place(w[0]), place(w[1])],
+                past: [past(i == 0), past(i + 1 == count)],
+                half,
+                drop: self.parts().depth * climb.hypot(1.0),
+            };
+            self.sloping(slope, true);
         }
     }
 

@@ -249,7 +249,7 @@ impl Transaction<'_> {
                 {
                     *sweep = -*sweep;
                 }
-                for landing in &mut stair.landings {
+                for landing in stair.landings.iter_mut().chain(&mut stair.sketched_runs) {
                     landing.transform(transform);
                     check_points(&landing.outline)?;
                 }

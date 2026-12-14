@@ -251,6 +251,18 @@ const OPERATIONS: &[Operation] = &[
         ],
     },
     Operation {
+        name: "set_stair_run",
+        about: "Gives one run of a stair or ramp another outline, for sides that flare, taper or \
+                bend. It has to go straight across at its foot and its head, and the run becomes \
+                as long as it is.",
+        required: &[
+            ("id", Id, ""),
+            ("run", Number, "1 for the lowest."),
+            ("outline", Points, "Closed."),
+        ],
+        optional: &[],
+    },
+    Operation {
         name: "set_stair_landings",
         about: "Gives every landing of a stair or ramp an outline of its own, in any order. \
                 Each has to reach the head of one run and the foot of the next.",
@@ -1292,6 +1304,16 @@ fn run(
                 t.continue_stair(made, Some(on_to))?;
             }
             one(made)
+        }
+        "set_stair_run" => {
+            let id = a.id(t, names, "id")?;
+            let run = a.number("run")?;
+            if run < 1.0 || run.fract() != 0.0 {
+                return Err("runs are counted from 1 at the foot".into());
+            }
+            let outline = vec![a.points("outline")?];
+            t.set_stair_run(id, run as usize - 1, outline.into())?;
+            one(id)
         }
         "set_stair_landings" => {
             let id = a.id(t, names, "id")?;

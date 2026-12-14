@@ -11,7 +11,7 @@ use crate::model::{Record, Shape};
 use crate::rails::{Stop, rails};
 use crate::slab::signed_area;
 use crate::stair_build::{Builder, Looks, StairParts};
-use crate::stair_landing::SketchedLanding;
+use crate::stair_landing::Sketched;
 use crate::transaction::{Transaction, check_points, check_straight};
 use crate::{
     Category, Color, ComponentShape, Document, ElementId, Error, Levels, Line2, Loop, Point2,
@@ -110,7 +110,10 @@ pub(crate) struct Stair {
     pub on_to: Option<ElementId>,
     /// In place of the usual ones.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub landings: Vec<SketchedLanding>,
+    pub landings: Vec<Sketched>,
+    /// Those whose sides are not straight, or not as far apart as the rest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sketched_runs: Vec<Sketched>,
 }
 
 /// What a stair was drawn with, to draw it again.
@@ -486,7 +489,6 @@ impl Stair {
         if self.sweep.is_some() {
             return self.spiral(rules, looks, base, height);
         }
-        let half = self.width / 2.0;
         let frames: Vec<_> = self.runs.iter().map(|r| Frame::new(*r)).collect();
         let climbs = self.climbs(rules, height);
         let mut built = Builder::new(rules, looks, base);
@@ -495,7 +497,7 @@ impl Stair {
             let length = frame.line.length();
             if rules.is_ramp() {
                 let slope = (to - from) / length;
-                let outline = frame.strip(0.0, length, half);
+                let outline = self.run_sides(i).part(frame, 0.0, length, 0.0);
                 built.prisms.push(Prism {
                     tilt: (frame.along.0 * slope, frame.along.1 * slope),
                     ..prism(
@@ -507,7 +509,7 @@ impl Stair {
                 });
             } else {
                 let risers = run_risers(frame.line.length(), rules);
-                built.run(*frame, self.width, (base + from, base + to), risers);
+                built.run(*frame, &self.run_sides(i), (base + from, base + to), risers);
             }
             symbol.push(frame.line);
             if let Some(next) = frames.get(i + 1) {
@@ -729,6 +731,7 @@ impl Document {
         let stair = self.stair(id)?;
         let rules = self.stair_rules(self.type_of(id)?)?;
         rules.check()?;
+        stair.check_sketched_runs()?;
         stair.check_landings()?;
         let turns = stair.sweep.is_none_or(|sweep| {
             // There has to be room for treads, and not too many turns of them.
@@ -778,6 +781,7 @@ impl Transaction<'_> {
             winders: false,
             on_to: None,
             landings: vec![],
+            sketched_runs: vec![],
         });
         Ok(self.add_instance(type_id, shape))
     }
@@ -838,6 +842,7 @@ impl Transaction<'_> {
         self.update_stair(id, |s| {
             (s.runs, s.sweep) = (new.runs, new.sweep);
             s.landings.clear();
+            s.sketched_runs.clear();
         })
     }
 
@@ -858,6 +863,11 @@ impl Transaction<'_> {
                     landing.after = last.saturating_sub(landing.after);
                 }
                 s.landings.reverse();
+                let last = s.runs.len() - 1;
+                for run in &mut s.sketched_runs {
+                    run.after = last.saturating_sub(run.after);
+                }
+                s.sketched_runs.reverse();
             }
         })
     }

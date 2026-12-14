@@ -164,9 +164,8 @@ impl Stair {
     /// The rails on both sides of straight runs, over the landings between.
     pub(crate) fn rails(&self, rules: &StairRules, base: f64, climbs: &[(f64, f64)]) -> Vec<Prism> {
         let frames: Vec<_> = self.runs.iter().map(|r| Frame::new(*r)).collect();
-        let half = self.width / 2.0;
         let mut prisms = vec![];
-        for left in [INSET - half, half - INSET] {
+        for is_left in [false, true] {
             let mut stops: Vec<Stop> = vec![];
             for (i, (frame, (from, to))) in frames.iter().zip(climbs).enumerate() {
                 let length = frame.line.length();
@@ -176,15 +175,23 @@ impl Stair {
                     true => 0.0,
                     false => (to - from) / f64::from(risers),
                 };
+                let sides = self.run_sides(i).moved_in(INSET);
+                let side = if is_left { sides.left } else { sides.right };
+                let left = side[0].1;
                 let foot = Stop::new(frame.at(0.0, left), base + from + lift);
                 if let (Some(last), Some(before)) = (stops.last().copied(), i.checked_sub(1)) {
                     let climbed = base + from - last.z;
                     // Steps that go round have no landing to follow.
-                    let sketched = self.sketched_after(before).filter(|_| climbed <= 1.0);
+                    let is_odd = self.is_run_sketched(before) || self.is_run_sketched(i);
+                    let sketched = match is_odd {
+                        true => Some(self.landing_after(before)),
+                        false => self.sketched_after(before),
+                    };
+                    let sketched = sketched.filter(|_| climbed <= 1.0);
                     let corners = match &sketched {
                         Some(outline) => {
                             // On from the run, the edge to its right goes the same way round.
-                            way_round(outline, INSET, [last.at, foot.at], left < 0.0)
+                            way_round(outline, INSET, [last.at, foot.at], !is_left)
                         }
                         None => corners(frames[before], *frame, left, self.width),
                     };
@@ -239,7 +246,25 @@ impl Stair {
                     }
                 }
                 stops.push(foot);
-                stops.push(Stop::new(frame.at(length, left), base + to));
+                // Along its side, with posts as on a landing where that curves.
+                let mut posted = 0.0;
+                let corners = side.len() - 1;
+                for at in 1..corners {
+                    let [before, here, after] = [at - 1, at, at + 1].map(|i| side[i]);
+                    let ways = [(before, here), (here, after)].map(|(a, b)| (b.0 - a.0, b.1 - a.1));
+                    let post = turned(ways[0], ways[1]).abs() > CORNER || after.0 - posted > APART;
+                    if post {
+                        posted = here.0;
+                    }
+                    let share = here.0 / length;
+                    stops.push(Stop {
+                        at: frame.at(here.0, here.1),
+                        z: foot.z + (base + to - foot.z) * share,
+                        post,
+                    });
+                }
+                let head = frame.at(length, side[corners].1);
+                stops.push(Stop::new(head, base + to));
             }
             prisms.extend(rails(&stops, HEIGHT));
         }

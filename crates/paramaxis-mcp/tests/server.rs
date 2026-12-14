@@ -466,6 +466,32 @@ fn slabs_slope_along_an_arrow() {
 }
 
 #[test]
+fn runs_and_landings_are_given_outlines() {
+    let mut server = opened();
+    let run = |number: u32| {
+        json!({"op": "set_stair_run", "id": "$stair", "run": number,
+               "outline": [[-900, 0], [500, 0], [500, 2160], [-500, 2160]]})
+    };
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_stair", "level": "L1", "width": 1000, "height": 3000, "as": "stair",
+             "runs": [[[0, 0], [0, 2160]], [[1200, 2160], [1200, 0]]]},
+            run(1),
+            {"op": "set_stair_landings", "id": "$stair",
+             "outlines": [[[-500, 2160], [1700, 2160], [1700, 3600], [-500, 3600]]]},
+            {"op": "set_stair_landings", "id": "$stair"},
+        ]),
+    )
+    .unwrap();
+    let stair = made["results"][0]["ids"][0].clone();
+    let mut far = run(3);
+    far["id"] = stair;
+    let problem = edit(&mut server, json!([far])).unwrap_err();
+    assert!(problem.contains("the last is run 2"), "{problem}");
+}
+
+#[test]
 fn walls_are_given_mouldings() {
     let mut server = opened();
     let skirting = type_like(&mut server, "Wall Sweeps", "Skirting");

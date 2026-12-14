@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::slab::{flatten, signed_area};
-use crate::stair::{Frame, Stair, landing, winders};
+use crate::stair::{Frame, Stair, hull, landing, winders};
 use crate::{
     Boundary, Document, ElementId, Error, Line2, Loop, Point2, Result, Transaction, Transform,
     is_inside,
@@ -12,10 +12,10 @@ use crate::{
 /// How far the end of a run may be from the edge of a landing.
 const TOUCHING: f64 = 2.0;
 
-/// One that was sketched, in place of the usual.
+/// A landing or a run that was sketched, in place of the usual.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct SketchedLanding {
-    /// Which run it is at the head of, from zero.
+pub(crate) struct Sketched {
+    /// Which run it is, or is at the head of, from zero.
     pub after: usize,
     pub outline: Loop,
     /// How each edge curves. Empty if all are straight.
@@ -23,8 +23,19 @@ pub(crate) struct SketchedLanding {
     pub bulges: Vec<f64>,
 }
 
-impl SketchedLanding {
-    fn boundary(&self) -> Boundary {
+impl Sketched {
+    pub(crate) fn new(after: usize, outline: Loop, bulges: Vec<f64>) -> Self {
+        Self {
+            after,
+            outline,
+            bulges: match bulges.iter().all(|b| *b == 0.0) {
+                true => vec![],
+                false => bulges,
+            },
+        }
+    }
+
+    pub(crate) fn boundary(&self) -> Boundary {
         Boundary {
             bulges: match self.bulges.is_empty() {
                 true => vec![],
@@ -35,7 +46,7 @@ impl SketchedLanding {
     }
 
     /// Anticlockwise, with its curves as short straight edges.
-    fn flat(&self) -> Loop {
+    pub(crate) fn flat(&self) -> Loop {
         let Boundary { loops, bulges, .. } = self.boundary();
         let mut outline = flatten(&loops, &bulges).remove(0);
         if signed_area(&outline) < 0.0 {
@@ -143,14 +154,22 @@ impl Stair {
 
     pub(crate) fn sketched_after(&self, after: usize) -> Option<Loop> {
         let mut all = self.landings.iter();
-        all.find(|l| l.after == after).map(SketchedLanding::flat)
+        all.find(|l| l.after == after).map(Sketched::flat)
     }
 
     /// The landing at the head of a run.
     pub(crate) fn landing_after(&self, after: usize) -> Loop {
         self.sketched_after(after).unwrap_or_else(|| {
             let [from, to] = [after, after + 1].map(|i| Frame::new(self.runs[i]));
-            landing(from, to, self.width)
+            let usual = landing(from, to, self.width);
+            if !self.is_run_sketched(after) && !self.is_run_sketched(after + 1) {
+                return usual;
+            }
+            // As wide as they are where they meet it.
+            let end = from.line.length();
+            let head = self.run_sides(after).across(&from, end, false, 0.0);
+            let foot = self.run_sides(after + 1).across(&to, 0.0, true, 0.0);
+            hull([usual, vec![head.start, head.end, foot.start, foot.end]].concat())
         })
     }
 
@@ -236,14 +255,7 @@ impl Transaction<'_> {
         let (count, given) = (wanted.len(), to.loops.len());
         for (i, outline) in to.loops.into_iter().enumerate() {
             let bulges = to.bulges.get(i).cloned().unwrap_or_default();
-            let mut landing = SketchedLanding {
-                after: 0,
-                outline,
-                bulges: match bulges.iter().all(|b| *b == 0.0) {
-                    true => vec![],
-                    false => bulges,
-                },
-            };
+            let mut landing = Sketched::new(0, outline, bulges);
             let flat = landing.flat();
             let Some(at) = wanted.iter().position(|w| stair.joins(&flat, *w)) else {
                 return Err(Error::InvalidValue(
