@@ -1,9 +1,9 @@
 //! Draws angles, radii, spot heights, detail lines and hatched regions.
 
 use paramaxis_core::{
-    BuildingModel, Category, Document, Draft, Drawn, ElementId, Error, HEIGHT_OVER, KeynoteOf,
-    Line2, MarkShape, Placed, Point2, Reference, Result, Side, SideReference, Symbol, SymbolView,
-    Transaction, ViewMark, profile_lines,
+    BuildingModel, Category, CurveSays, Document, Draft, Drawn, ElementId, Error, HEIGHT_OVER,
+    KeynoteOf, Line2, MarkShape, Placed, Point2, Reference, Result, Side, SideReference, SpotSays,
+    Symbol, SymbolView, Transaction, ViewMark, profile_lines,
 };
 
 use crate::annotate::straight_under;
@@ -20,7 +20,13 @@ use crate::wall_tool::Pointer;
 pub enum DraftKind {
     Angle,
     Radius,
+    Diameter,
+    ArcLength,
     Spot,
+    /// Where a place on a plan is.
+    Coordinates,
+    /// How steep it is there.
+    Slope,
     Line,
     Region,
     /// A region that hides what is under it.
@@ -58,7 +64,11 @@ impl DraftKind {
         match self {
             Self::Angle => "Angle",
             Self::Radius => "Radius",
+            Self::Diameter => "Diameter",
+            Self::ArcLength => "Arc length",
             Self::Spot => "Spot height",
+            Self::Coordinates => "Spot coordinates",
+            Self::Slope => "Spot slope",
             Self::Line => "Detail line",
             Self::Region => "Hatched region",
             Self::Mask => "Masking region",
@@ -75,6 +85,26 @@ impl DraftKind {
             Self::Row => "Row of items",
             Self::Insulation => "Insulation",
             Self::Symbol => "Legend component",
+        }
+    }
+
+    /// What it says about a curve, if it measures one.
+    fn curve(self) -> Option<CurveSays> {
+        match self {
+            Self::Radius => Some(CurveSays::Radius),
+            Self::Diameter => Some(CurveSays::Diameter),
+            Self::ArcLength => Some(CurveSays::Length),
+            _ => None,
+        }
+    }
+
+    /// What it says about a place on a plan, if it is for that.
+    fn spot(self) -> Option<SpotSays> {
+        match self {
+            Self::Spot => Some(SpotSays::Height),
+            Self::Coordinates => Some(SpotSays::Coordinates),
+            Self::Slope => Some(SpotSays::Slope),
+            _ => None,
         }
     }
 
@@ -353,8 +383,13 @@ impl DraftTool {
             (DraftKind::Angle, 0, _) => "Click the first wall or grid.",
             (DraftKind::Angle, 1, _) => "Click another at an angle to it.",
             (DraftKind::Angle, ..) => "Click in the corner to measure.",
-            (DraftKind::Radius, ..) if self.wall.is_none() => "Click a curved wall.",
-            (DraftKind::Radius, ..) => "Click where to write it.",
+            (DraftKind::Radius | DraftKind::Diameter | DraftKind::ArcLength, ..) => match self.wall
+            {
+                None => "Click a curved wall.",
+                Some(_) => "Click where to write it.",
+            },
+            (DraftKind::Coordinates, ..) => "Click a place on the plan.",
+            (DraftKind::Slope, ..) => "Click a floor, a roof or the ground.",
             (DraftKind::Spot, _, 1) => "Click where to write it.",
             (DraftKind::Spot, ..) => {
                 "Click a place on a floor or the ground, or an edge in an elevation or a section."
@@ -499,12 +534,16 @@ impl DraftTool {
                     at,
                 }
             }
-            DraftKind::Radius => Draft::Radius {
+            DraftKind::Radius | DraftKind::Diameter | DraftKind::ArcLength => Draft::Radius {
                 wall: self.wall?,
                 at,
+                says: self.kind.curve()?,
             },
             DraftKind::Spot if self.over.is_some() => return Some(self.height_at(at)),
-            DraftKind::Spot => Draft::Spot { at },
+            DraftKind::Spot | DraftKind::Coordinates | DraftKind::Slope => Draft::Spot {
+                at,
+                says: self.kind.spot()?,
+            },
             DraftKind::Measure => match self.points[..] {
                 [from, to] => Draft::Length { from, to, at },
                 [from] if Line2::new(from, at).length() >= 1.0 => Draft::Line {
@@ -661,7 +700,8 @@ impl DraftTool {
                 });
                 self.under = found.map(|(_, line)| line);
             }
-            DraftKind::Angle | DraftKind::Radius => {}
+            DraftKind::Angle => {}
+            kind if kind.curve().is_some() => {}
             _ => {
                 let is_line = self.kind == DraftKind::Line;
                 // Held level or upright with it, a box would have no area.
@@ -717,7 +757,7 @@ impl DraftTool {
                 self.references.extend(found);
                 Ok(None)
             }
-            DraftKind::Radius if self.wall.is_none() => {
+            kind if kind.curve().is_some() && self.wall.is_none() => {
                 let wall = pick_wall(walls, pointer.at, pointer.reach);
                 let curved = |id: &ElementId| {
                     doc.wall_geometry(*id)
@@ -981,7 +1021,7 @@ impl DraftTool {
                 .map(Some);
         }
         // Nothing is left behind that could not be shown.
-        let model = (kind == DraftKind::Spot).then(|| BuildingModel::new(doc));
+        let model = kind.spot().map(|_| BuildingModel::new(doc));
         if doc.drawn(view, &draft, model.as_ref()).is_none() {
             return Ok(None);
         }

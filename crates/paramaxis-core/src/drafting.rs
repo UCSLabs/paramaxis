@@ -37,6 +37,59 @@ pub enum Side {
     Sheet(ElementId),
 }
 
+/// What is measured of a curve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CurveSays {
+    #[default]
+    Radius,
+    Diameter,
+    /// How long it is, along it.
+    Length,
+}
+
+impl CurveSays {
+    pub const ALL: [Self; 3] = [Self::Radius, Self::Diameter, Self::Length];
+
+    fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Radius => "Radius",
+            Self::Diameter => "Diameter",
+            Self::Length => "Length of arc",
+        }
+    }
+}
+
+/// What is said about one place on a plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SpotSays {
+    #[default]
+    Height,
+    /// How far across and up the plan it is from the origin of the project.
+    Coordinates,
+    /// How steep what is there is, and which way is down.
+    Slope,
+}
+
+impl SpotSays {
+    pub const ALL: [Self; 3] = [Self::Height, Self::Coordinates, Self::Slope];
+
+    fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Height => "Height",
+            Self::Coordinates => "Coordinates",
+            Self::Slope => "Slope",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Draft {
     /// Between two straight things, in whichever of the four corners between
@@ -49,10 +102,14 @@ pub enum Draft {
     Radius {
         wall: ElementId,
         at: Point2,
+        #[serde(default, skip_serializing_if = "CurveSays::is_usual")]
+        says: CurveSays,
     },
-    /// How high the floor or the ground is at a point.
+    /// How high the floor or the ground is at a point, or where that is.
     Spot {
         at: Point2,
+        #[serde(default, skip_serializing_if = "SpotSays::is_usual")]
+        says: SpotSays,
     },
     /// How high something seen on an elevation or a section is.
     Height {
@@ -316,9 +373,27 @@ pub const HEIGHT_OVER: f64 = 2.2;
 
 /// A height in metres, from zero.
 fn said(z: f64) -> String {
-    // Not less than nothing by less than is written.
-    let z = if z.abs() < 0.5 { 0.0 } else { z };
-    format!("{:+.3}", z / 1000.0)
+    format!("{:+.3}", in_metres(z))
+}
+
+/// Not less than nothing by less than is written.
+fn in_metres(v: f64) -> f64 {
+    if v.abs() < 0.5 { 0.0 } else { v / 1000.0 }
+}
+
+/// How steep something is, from how far it rises for each unit across: as a
+/// fall where it is slight, and an angle where it is not.
+fn steepness(rise: f64) -> String {
+    match 1.0 / rise {
+        run if run >= 4.95 => {
+            let run = format!("{run:.1}");
+            format!("1:{}", run.strip_suffix(".0").unwrap_or(&run))
+        }
+        _ => {
+            let angle = format!("{:.1}°", rise.atan().to_degrees());
+            angle.replace(".0°", "°")
+        }
+    }
 }
 
 impl Draft {
@@ -352,7 +427,7 @@ impl Draft {
         match self {
             Self::Angle { at, .. }
             | Self::Radius { at, .. }
-            | Self::Spot { at }
+            | Self::Spot { at, .. }
             | Self::North { at, .. }
             | Self::Dimension { at, .. }
             | Self::Tag { at, .. }
@@ -386,7 +461,7 @@ impl Draft {
         match self {
             Self::Angle { at, .. }
             | Self::Radius { at, .. }
-            | Self::Spot { at }
+            | Self::Spot { at, .. }
             | Self::Dimension { at, .. }
             | Self::Tag { at, .. }
             | Self::North { at, .. } => *at = by.apply(*at),
@@ -906,7 +981,8 @@ impl Document {
         let most = self.elevation(level).ok()? + 1200.0;
         let floors = model.slabs().values();
         let floors = floors.filter(|s| s.category == Category::Floors && s.covers(at));
-        let tops = floors.map(|s| s.top).filter(|z| *z <= most);
+        let tops = floors.filter_map(|s| Some(s.underside(at)? + s.thickness));
+        let tops = tops.filter(|z| *z <= most);
         let top = tops.fold(f64::MIN, f64::max);
         if top > f64::MIN {
             return Some(top);
@@ -914,6 +990,54 @@ impl Document {
         let here = |id: &ElementId| model.includes(self, *id);
         let ground = self.ground_under(at).filter(here)?;
         self.ground_at(ground, at).filter(|z| *z <= most)
+    }
+
+    /// How far up what slopes at a point goes for each unit across and up the
+    /// plan: the highest such roof or floor seen from somewhat above a level,
+    /// or the ground where there is neither. Nothing if what is there is
+    /// level, and `None` if nothing is there.
+    fn slope_at(&self, level: ElementId, at: Point2, model: &BuildingModel) -> Option<(f64, f64)> {
+        let most = self.elevation(level).ok()? + 1200.0;
+        let is_level = |(x, y): &(f64, f64)| x.hypot(*y) < 1e-4;
+        let over = model.slabs().values().filter_map(|s| {
+            let is_one = match s.category {
+                Category::Floors => true,
+                // It can go up a long way from where it starts.
+                Category::Roofs => s.bottom <= most,
+                _ => false,
+            };
+            let top = s.underside(at).filter(|_| is_one)? + s.thickness;
+            if s.category == Category::Floors && top > most {
+                return None;
+            }
+            let face = s.faces.iter().find(|f| f.covers(at));
+            let rise = face.map_or((0.0, 0.0), |f| {
+                let here = f.height_at(at);
+                let to = |x, y| f.height_at(Point2::new(at.x + x, at.y + y)) - here;
+                (to(1.0, 0.0), to(0.0, 1.0))
+            });
+            Some((top, rise))
+        });
+        let over: Vec<_> = over.collect();
+        let highest = |among: &mut dyn Iterator<Item = &(f64, (f64, f64))>| {
+            among.max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, r)| *r)
+        };
+        let sloping = highest(&mut over.iter().filter(|(_, r)| !is_level(r)));
+        if let Some(rise) = sloping.or(highest(&mut over.iter())) {
+            return Some(rise);
+        }
+        let shown = |id: &ElementId| model.includes(self, *id);
+        let ground = self.ground_under(at).filter(shown)?;
+        let here = self.ground_at(ground, at).filter(|z| *z <= most)?;
+        // Back from the other side at the edge of the ground.
+        let along = |x: f64, y: f64| {
+            let to = |by: f64| {
+                let z = self.ground_at(ground, Point2::new(at.x + x * by, at.y + y * by))?;
+                Some((z - here) / by)
+            };
+            to(1.0).or_else(|| to(-1.0))
+        };
+        Some((along(1.0, 0.0)?, along(0.0, 1.0)?))
     }
 
     /// What something drawn on a view looks like now. `None` if what it is
@@ -978,14 +1102,48 @@ impl Document {
                     mark: None,
                 }
             }
-            Draft::Radius { wall, at } => {
+            Draft::Radius { wall, at, says } => {
                 let line = self.wall_geometry(*wall).ok()?.location_line;
                 let (centre, radius) = line.circle()?;
+                if *says == CurveSays::Length {
+                    // Alongside it, as far out as it was put.
+                    let out = away(centre, *at).max(paper * 3.0);
+                    let beside = |p: Point2, by: f64| {
+                        let by = by / radius;
+                        let (x, y) = (p.x - centre.x, p.y - centre.y);
+                        Point2::new(centre.x + x * by, centre.y + y * by)
+                    };
+                    let length = line.length();
+                    let steps = 48;
+                    let along =
+                        (0..=steps).map(|i| line.at(length * f64::from(i) / f64::from(steps)));
+                    let along = along.map(|p| beside(p, out)).collect();
+                    let past = paper * 2.0 * (out - radius).signum();
+                    let ends =
+                        [line.start, line.end].map(|p| (vec![p, beside(p, out + past)], false));
+                    let clear = out + paper * 3.5;
+                    let middle = beside(line.at(length / 2.0), clear);
+                    return Some(Drawn {
+                        lines: [(along, false)].into_iter().chain(ends).collect(),
+                        label: Some((middle, format!("{length:.0}"))),
+                        ..Drawn::default()
+                    });
+                }
                 let on = line.nearest(*at);
+                let is_across = *says == CurveSays::Diameter;
+                let from = match is_across {
+                    // Right across, from the other side.
+                    true => Point2::new(centre.x * 2.0 - on.x, centre.y * 2.0 - on.y),
+                    false => centre,
+                };
+                let text = match is_across {
+                    true => format!("Ø {:.0}", radius * 2.0),
+                    false => format!("R {radius:.0}"),
+                };
                 // Short of the writing.
                 let out = Line2::new(on, *at);
                 let short = out.length() - paper * 7.0;
-                let mut lines = vec![(vec![centre, on], false)];
+                let mut lines = vec![(vec![from, on], false)];
                 if short > MIN_SIZE {
                     lines.push((vec![on, out.at(short)], false));
                 }
@@ -995,20 +1153,70 @@ impl Document {
                     region: vec![],
                     edges: vec![],
                     lines,
-                    label: Some((*at, format!("R {radius:.0}"))),
+                    label: Some((*at, text)),
                     is_loose: false,
                     mark: None,
                 }
             }
-            Draft::Spot { at } => {
+            Draft::Spot {
+                at,
+                says: SpotSays::Slope,
+            } => {
                 let level = self.view_kind(view).ok()?.level();
-                let height = self.surface_at(level, *at, model?);
+                let over = Point2::new(at.x, at.y + paper * 4.0);
+                let Some((x, y)) = self.slope_at(level, *at, model?) else {
+                    return Some(Drawn {
+                        label: Some((over, "?".into())),
+                        ..Drawn::default()
+                    });
+                };
+                let rise = x.hypot(y);
+                if rise < 1e-4 {
+                    return Some(Drawn {
+                        label: Some((over, "Level".into())),
+                        ..Drawn::default()
+                    });
+                }
+                // An arrow down the slope, with the writing to one side.
+                let (x, y) = (-x / rise, -y / rise);
+                let place = |along: f64, aside: f64| {
+                    let (along, aside) = (along * paper, aside * paper);
+                    Point2::new(at.x + x * along - y * aside, at.y + y * along + x * aside)
+                };
+                let side = if x < -1e-9 { -1.0 } else { 1.0 };
+                let text = steepness(rise);
+                // Clear of it however long that is, when it is beside it.
+                let wide = text.chars().count() as f64 * 0.75;
+                let clear = 2.5 + wide * y.abs();
+                Drawn {
+                    lines: vec![
+                        (vec![place(-6.0, 0.0), place(6.0, 0.0)], false),
+                        (
+                            vec![place(3.5, 1.0), place(6.0, 0.0), place(3.5, -1.0)],
+                            false,
+                        ),
+                    ],
+                    label: Some((place(0.0, side * clear), text)),
+                    ..Drawn::default()
+                }
+            }
+            Draft::Spot { at, says } => {
+                let level = self.view_kind(view).ok()?.level();
+                let text = match says {
+                    SpotSays::Coordinates => {
+                        let [x, y] = [at.x, at.y].map(in_metres);
+                        format!("E {x:.3}  N {y:.3}")
+                    }
+                    _ => {
+                        let height = self.surface_at(level, *at, model?);
+                        height.map_or("?".into(), said)
+                    }
+                };
                 let arm = paper * 1.5;
                 let line = |dx: f64, dy: f64| {
                     let end = |by: f64| Point2::new(at.x + dx * by, at.y + dy * by);
                     (vec![end(-arm), end(arm)], false)
                 };
-                let text = height.map_or("?".into(), said);
                 Drawn {
                     note: None,
                     fills: vec![],
@@ -1265,6 +1473,30 @@ impl Transaction<'_> {
             Some(kind) => Ok(self.add_new(kind, Shape::Drafting(drafting), Values::new())),
             None => self.add_to(category, Shape::Drafting(drafting)),
         }
+    }
+
+    /// Has what measures a curve say something else about it.
+    pub fn set_curve_says(&mut self, id: ElementId, to: CurveSays) -> Result<()> {
+        if !matches!(self.draft(id), Some(Draft::Radius { .. })) {
+            return Err(wrong_kind(id, "radius"));
+        }
+        self.edit_draft(id, |d| {
+            if let Draft::Radius { says, .. } = d {
+                *says = to;
+            }
+        })
+    }
+
+    /// Has what is written about a place say something else about it.
+    pub fn set_spot_says(&mut self, id: ElementId, to: SpotSays) -> Result<()> {
+        if !matches!(self.draft(id), Some(Draft::Spot { .. })) {
+            return Err(wrong_kind(id, "spot height on a plan"));
+        }
+        self.edit_draft(id, |d| {
+            if let Draft::Spot { says, .. } = d {
+                *says = to;
+            }
+        })
     }
 
     /// Draws something on an elevation or a section.

@@ -86,8 +86,27 @@ fn radii_follow_curved_walls() {
     );
     let wall = p.wall(&placement);
     let place = at(3000.0, 3000.0);
-    let id = draw(&mut p, Draft::Radius { wall, at: place }).unwrap();
+    let says_radius = Draft::Radius {
+        wall,
+        at: place,
+        says: CurveSays::Radius,
+    };
+    let id = draw(&mut p, says_radius).unwrap();
     assert_eq!(says(&p, id), "R 2500");
+    let mut set = |to| {
+        p.doc.transact("Say", |t| t.set_curve_says(id, to)).unwrap();
+        (says(&p, id), shown(&p, id).unwrap().lines)
+    };
+    let (text, lines) = set(CurveSays::Diameter);
+    assert_eq!(text, "Ø 5000");
+    assert!((Line2::new(lines[0].0[0], lines[0].0[1]).length() - 5000.0).abs() < 1e-6);
+    // A quarter of the way round, drawn where it was put.
+    let (text, lines) = set(CurveSays::Length);
+    assert_eq!(text, "3927");
+    let out = at(0.0, 0.0);
+    let far = lines[0].0.iter().map(|q| Line2::new(out, *q).length());
+    assert!(far.into_iter().all(|r| (r - 18e6_f64.sqrt()).abs() < 1e-6));
+    set(CurveSays::Radius);
     let drawn = shown(&p, id).unwrap();
     assert!(
         drawn.lines[0].0[0].x.abs() < 1e-6,
@@ -123,13 +142,72 @@ fn spot_heights_say_how_high_the_floor_is() {
             t.create_slab(floor, l1, 150.0, vec![square(0.0, 5000.0)])
         })
         .unwrap();
-    let mut spot = |x, y| draw(&mut p, Draft::Spot { at: at(x, y) }).unwrap();
+    let mut spot = |x, y| {
+        let says = SpotSays::Height;
+        draw(&mut p, Draft::Spot { at: at(x, y), says }).unwrap()
+    };
     let ids = [
         spot(1000.0, 1000.0),
         spot(9000.0, 9000.0),
         spot(-9000.0, 0.0),
     ];
     assert_eq!(ids.map(|id| says(&p, id)), ["+0.150", "-0.450", "?"]);
+    let mut set = |id, to| {
+        p.doc.transact("Say", |t| t.set_spot_says(id, to)).unwrap();
+        says(&p, id)
+    };
+    assert_eq!(set(ids[2], SpotSays::Coordinates), "E -9.000  N 0.000");
+    assert_eq!(set(ids[0], SpotSays::Slope), "Level");
+    assert_eq!(set(ids[2], SpotSays::Slope), "?");
+}
+
+#[test]
+fn slopes_say_which_way_is_down() {
+    let mut p = project();
+    let (l1, floor) = (p.l1, p.doc.types_in(Category::Floors)[0]);
+    let square = |x: f64, size: f64| {
+        vec![
+            at(x, 0.0),
+            at(x + size, 0.0),
+            at(x + size, size),
+            at(x, size),
+        ]
+    };
+    let slab = p
+        .doc
+        .transact("Floors", |t| {
+            // The ground falls to the left by 1 in 20.
+            let land = square(10_000.0, 10_000.0);
+            let spots = land.iter().map(|q| (*q, (q.x - 20_000.0) / 20.0));
+            let spots = spots.collect();
+            t.create_terrain(l1, land, spots)?;
+            t.create_slab(floor, l1, 150.0, vec![square(0.0, 4000.0)])
+        })
+        .unwrap();
+    let mut spot = |x, y, says| draw(&mut p, Draft::Spot { at: at(x, y), says }).unwrap();
+    let ground = spot(15_000.0, 5000.0, SpotSays::Slope);
+    let on_floor = spot(2000.0, 2000.0, SpotSays::Slope);
+    let height = spot(2000.0, 2000.0, SpotSays::Height);
+    assert_eq!(says(&p, ground), "1:20");
+    let arrow = shown(&p, ground).unwrap().lines[0].0.clone();
+    assert!(arrow[1].x < arrow[0].x && (arrow[1].y - arrow[0].y).abs() < 1e-6);
+    let mut slope = |tail: f64, head: f64| {
+        let arrow = SlopeArrow {
+            line: line(0.0, 0.0, 0.0, 4000.0),
+            tail,
+            head,
+        };
+        p.doc
+            .transact("Slope", |t| {
+                let mut boundary = t.slab_boundary(slab)?;
+                boundary.profile = Some(arrow.into());
+                t.set_slab_boundary(slab, boundary)
+            })
+            .unwrap();
+        [says(&p, on_floor), says(&p, height)]
+    };
+    assert_eq!(slope(0.0, 100.0), ["1:40", "+0.200"]);
+    assert_eq!(slope(-2000.0, 2000.0)[0], "45°");
 }
 
 #[test]
@@ -202,7 +280,10 @@ fn elevations_and_sections_can_be_written_on() {
     let again = Document::from_file(&p.doc.to_file()).unwrap();
     assert_eq!(again.drawn_on(cut, 100.0).len(), 1);
     // What needs a plan is refused, and what is on a section goes with it.
-    let spot = Draft::Spot { at: at(0.0, 0.0) };
+    let spot = Draft::Spot {
+        at: at(0.0, 0.0),
+        says: SpotSays::Height,
+    };
     let refused = p.doc.transact("No", |t| t.create_draft_on(south, spot));
     assert!(refused.is_err());
     p.doc.transact("Delete", |t| t.delete(section)).unwrap();

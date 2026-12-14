@@ -214,7 +214,13 @@ fn lines_are_drawn_in_styles() {
                     bulges: vec![],
                 },
             )?;
-            let spot = t.create_draft(view, Draft::Spot { at: p(0.0, 0.0) })?;
+            let spot = t.create_draft(
+                view,
+                Draft::Spot {
+                    at: p(0.0, 0.0),
+                    says: paramaxis_core::SpotSays::Height,
+                },
+            )?;
             let style = t.create_line_style("Fence", None)?;
             t.set_line_style(style, wavy)?;
             Ok((line, detail, spot, style))

@@ -9,9 +9,9 @@ use iced::widget::{
 };
 use iced::{Element, Fill, FillPortion};
 use paramaxis_core::{
-    BuiltIn, Category, Column, DataType, Document, ElementId, Hold, Parameter, ParameterGroup,
-    ParameterId, ParameterScope, PhaseFilter, Reference, Setting, Side, SymbolView, Underlay,
-    Value, ViewKind,
+    BuiltIn, Category, Column, CurveSays, DataType, Document, ElementId, Hold, Parameter,
+    ParameterGroup, ParameterId, ParameterScope, PhaseFilter, Reference, Setting, Side, SpotSays,
+    SymbolView, Underlay, Value, ViewKind,
 };
 use paramaxis_tools::Sketch;
 
@@ -70,6 +70,8 @@ pub enum Message {
     ResetProfile(ElementId),
     /// Whether a length of a dimension is free, locked or driven.
     HoldLength(ElementId, [Reference; 2], Hold),
+    /// Says something else about the same thing.
+    Measured(ElementId, Measured),
     /// The roof that the roofs selected stop at.
     JoinRoof(Option<ElementId>),
     TypeNamed(String),
@@ -108,6 +110,13 @@ pub enum Message {
     Uncrop(ElementId),
     /// Goes back to the elements.
     Done,
+}
+
+/// What something measured can say.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Measured {
+    Curve(CurveSays),
+    Spot(SpotSays),
 }
 
 /// Text typed but not yet applied.
@@ -243,6 +252,11 @@ pub fn view<'a>(
         .push(
             (selected.len() == 1)
                 .then(|| symbol_shown(doc, *first))
+                .flatten(),
+        )
+        .push(
+            (selected.len() == 1)
+                .then(|| measured(doc, *first))
                 .flatten(),
         )
         .push(
@@ -888,6 +902,29 @@ fn held_lengths<'a>(doc: &Document, id: ElementId) -> Option<Element<'a, Message
     let heading = text("Lengths").size(TEXT_SIZE).style(text::secondary);
     let rows = iced::widget::Column::from_iter(rows).spacing(4);
     Some(column![heading, rows].spacing(4).padding([0, 5]).into())
+}
+
+/// What is said about a curve or a place, to choose from.
+fn measured<'a>(doc: &Document, id: ElementId) -> Option<Element<'a, Message>> {
+    let (ways, now) = match doc.draft(id)? {
+        paramaxis_core::Draft::Radius { says, .. } => {
+            let ways = CurveSays::ALL.map(|s| Named(Measured::Curve(s), s.name().into()));
+            (ways, Measured::Curve(*says))
+        }
+        paramaxis_core::Draft::Spot { says, .. } => {
+            let ways = SpotSays::ALL.map(|s| Named(Measured::Spot(s), s.name().into()));
+            (ways, Measured::Spot(*says))
+        }
+        _ => return None,
+    };
+    let current = ways.iter().find(|w| w.0 == now).cloned();
+    let list = pick_list(ways, current, move |w| Message::Measured(id, w.0))
+        .text_size(TEXT_SIZE)
+        .padding([2, 6])
+        .width(FillPortion(6));
+    let label = text("Shows").size(TEXT_SIZE).width(FillPortion(5));
+    let line = row![label, list].spacing(6).align_y(iced::Center);
+    Some(line.padding([0, 5]).into())
 }
 
 /// What a legend shows, with the ways to change that one under another.

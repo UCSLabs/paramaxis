@@ -114,9 +114,10 @@ use crate::{
 /// rooms that go up to another level, 144 labels of tags, 145 headings over
 /// several columns, 146 sizes and colours of schedules, 147 what
 /// parameters are for, and 148 headings and order of global parameters, and
-/// those that say how long something is.
+/// those that say how long something is, and 149 diameters, lengths of arcs,
+/// coordinates and slopes.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 148;
+pub const FORMAT_VERSION: u32 = 149;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

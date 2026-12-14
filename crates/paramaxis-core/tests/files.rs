@@ -411,6 +411,11 @@ fn everything() -> (Project, ElementId) {
             for draft in [
                 Draft::Spot {
                     at: corner(0.1 + 0.2, 0.0),
+                    says: SpotSays::Height,
+                },
+                Draft::Spot {
+                    at: corner(0.1 + 0.2, 1.0),
+                    says: SpotSays::Slope,
                 },
                 Draft::Line {
                     points: vec![
@@ -2392,12 +2397,19 @@ fn files_saved_by_format_147_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_148_still_open() {
+    let doc = Document::from_file(include_str!("data/format-148.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_148_still_open() {
-    assert_eq!(FORMAT_VERSION, 148);
-    let text = include_str!("data/format-148.paramaxis");
+fn files_saved_by_format_149_still_open() {
+    assert_eq!(FORMAT_VERSION, 149);
+    let text = include_str!("data/format-149.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

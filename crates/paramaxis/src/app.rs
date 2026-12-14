@@ -5710,6 +5710,13 @@ impl App {
                 self.apply_drafts();
                 self.change("Dimension Length", |t| t.hold_length(id, between, to));
             }
+            M::Measured(id, to) => {
+                self.apply_drafts();
+                self.change("Change Measurement", |t| match to {
+                    properties::Measured::Curve(says) => t.set_curve_says(id, says),
+                    properties::Measured::Spot(says) => t.set_spot_says(id, says),
+                });
+            }
             M::JoinRoof(to) => {
                 self.apply_drafts();
                 let roofs = self.view.selected.clone();
@@ -7010,7 +7017,11 @@ impl App {
                     vec![
                         draft(i::ANGLE, "Angle", DraftKind::Angle),
                         draft(i::RADIUS, "Radius", DraftKind::Radius),
+                        draft(i::DIAMETER, "Diameter", DraftKind::Diameter),
+                        draft(i::ARC_LENGTH, "Arc length", DraftKind::ArcLength),
                         draft(i::SPOT, "Spot height", DraftKind::Spot),
+                        draft(i::COORDINATES, "Spot coordinates", DraftKind::Coordinates),
+                        draft(i::SLOPE, "Spot slope", DraftKind::Slope),
                         draft(i::MEASURE, "Measure", DraftKind::Measure),
                     ],
                 ),
@@ -16168,6 +16179,52 @@ mod tests {
         send(&mut ui, M::Typed(bay, Slot::Value, "far".into()));
         send(&mut ui, M::Close);
         assert!(ui.0.review.page.is_some());
+    }
+
+    #[test]
+    fn places_and_curves_are_measured_in_several_ways() {
+        use paramaxis_core::{CurveSays, Draft, SpotSays};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let drawn = |ui: &Ui| -> Vec<(ElementId, Draft)> {
+            let kinds = [Category::Dimensions, Category::SpotElevations];
+            let types = kinds.into_iter().flat_map(|c| ui.0.doc.types_in(c));
+            let all = types.flat_map(|t| ui.0.doc.instances_of(t));
+            all.filter_map(|id| Some((id, ui.0.doc.draft(id)?.clone())))
+                .collect()
+        };
+        ui.act(|s| drop(s.click("Annotate").unwrap()));
+        ui.act(|s| drop(s.click("Spot coordinates").unwrap()));
+        ui.click(Point::new(560.0, 400.0));
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        let all = drawn(&ui);
+        let [(spot, Draft::Spot { says, .. })] = all[..] else {
+            panic!("{all:?} {}", ui.0.status());
+        };
+        assert_eq!(says, SpotSays::Coordinates);
+        ui.0.select(Some(spot));
+        ui.act(|s| drop(s.find("Shows").unwrap()));
+        let to = properties::Measured::Spot(SpotSays::Slope);
+        let _ =
+            ui.0.update(Message::Properties(properties::Message::Measured(spot, to)));
+        let says = |ui: &Ui, id| match ui.0.doc.draft(id) {
+            Some(Draft::Spot { says, .. }) => *says,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(says(&ui, spot), SpotSays::Slope);
+        // A straight wall has no diameter to pick.
+        ui.act(|s| drop(s.click("Diameter").unwrap()));
+        assert!(ui.0.status().contains("curved wall"), "{}", ui.0.status());
+        let wall = *ui.0.model.walls().keys().next().unwrap();
+        let curve = Draft::Radius {
+            wall,
+            at: paramaxis_core::Point2::new(0.0, 0.0),
+            says: CurveSays::Length,
+        };
+        let view = ui.0.doc.views()[0].0;
+        let model = &ui.0.model;
+        assert!(ui.0.doc.drawn(view, &curve, Some(model)).is_none());
     }
 
     #[test]
