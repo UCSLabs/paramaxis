@@ -229,6 +229,7 @@ impl App {
             Message::Materials(message) => self.update_materials(message),
             Message::Patterns(message) => return self.update_patterns(message),
             Message::Detail(message) => self.update_detail_levels(message),
+            Message::Bring(message) => return self.update_bring(message),
             Message::Underlay(message) => self.update_underlay(message),
             Message::Measuring(message) => self.update_measuring(message),
             Message::Ifc(message) => return self.update_ifc(message),
@@ -478,7 +479,8 @@ impl App {
                 self.work_out_energy();
             }
             Page::Frame => self.review.frame.analysis = None,
-            Page::Links | Page::Shown | Page::DrawingLayers => {}
+            // It opens once a file has been read.
+            Page::Links | Page::Shown | Page::DrawingLayers | Page::Bring => {}
             Page::Sun => self.review.sun = crate::sun::Draft::new(&self.doc),
             Page::Styles => self.review.styles = Default::default(),
             Page::LinePatterns => {

@@ -128,6 +128,8 @@ pub enum Message {
     DeleteNode(ElementId),
     /// Copies a 3D view that has a name.
     Duplicate3d(ElementId),
+    /// Copies a drafting view, legend or schedule with all that is on it.
+    DuplicateWhole(ElementId),
     /// Selects everything of a type.
     SelectType(ElementId),
     /// Does something in one plan, whichever was used last.
@@ -1019,6 +1021,7 @@ impl App {
                         | review::Message::Materials(crate::materials::Message::Help)
                         | review::Message::Patterns(crate::patterns::Message::Help)
                         | review::Message::Detail(crate::detail_levels::Message::Help)
+                        | review::Message::Bring(crate::bring::Message::Help)
                         | review::Message::Measuring(crate::measuring::Message::Help)
                         | review::Message::Underlay(crate::underlay::Message::Help)
                         | review::Message::Styles(crate::object_styles::Message::Help)
@@ -1047,6 +1050,7 @@ impl App {
                 | Message::SelectType(_)
                 | Message::DeleteNode(_)
                 | Message::Duplicate3d(_)
+                | Message::DuplicateWhole(_)
                 | Message::Key(..)
         );
         if menu_done {
@@ -1141,6 +1145,18 @@ impl App {
             Message::Browser(browser::Message::New3d) => {
                 self.add_3d(None);
                 return browser::start_typing();
+            }
+            Message::DuplicateWhole(id) => {
+                self.apply_drafts();
+                let mut made = None;
+                self.change("Duplicate View", |t| {
+                    made = Some(t.duplicate_whole(id)?);
+                    Ok(())
+                });
+                if let Some(id) = made {
+                    self.name_new_view(id);
+                    return browser::start_typing();
+                }
             }
             Message::Duplicate3d(id) => {
                 self.add_3d(Some(id));
@@ -2752,14 +2768,22 @@ impl App {
             Ok(())
         });
         if let Some(id) = made {
-            self.run(Command::Select);
-            self.open_view(Panel::Elevation(Source::Section(id)));
-            self.browser.folded.remove("Views");
-            self.browser.folded.remove("Drafting Views");
-            self.browser.folded.remove("Legends");
-            let name = self.doc.name(id).unwrap_or_default().into();
-            self.browser.renaming = Some((id, name));
+            self.name_new_view(id);
         }
+    }
+
+    /// Opens a view that was just added, with its name ready to type.
+    fn name_new_view(&mut self, id: ElementId) {
+        self.run(Command::Select);
+        self.open_view(match self.doc.schedule(id) {
+            Ok(_) => Panel::Schedule(id),
+            Err(_) => Panel::Elevation(Source::Section(id)),
+        });
+        for group in ["Views", "Drafting Views", "Legends", "Schedules"] {
+            self.browser.folded.remove(group);
+        }
+        let name = self.doc.name(id).unwrap_or_default().into();
+        self.browser.renaming = Some((id, name));
     }
 
     /// Follows up adding a grid, section or level.
@@ -4199,7 +4223,11 @@ impl App {
                         ]);
                     }
                     Panel::Schedule(id) | Panel::Elevation(Source::Section(id)) => {
-                        items.extend([Item::Rule, rename(id), delete(id)]);
+                        items.push(Item::Rule);
+                        if self.doc.is_copied_whole(id) {
+                            items.push(item("Duplicate", Some(Message::DuplicateWhole(id))));
+                        }
+                        items.extend([rename(id), delete(id)]);
                     }
                     Panel::Sheet(id) => items.extend([Item::Rule, delete(id)]),
                     _ => {}
@@ -6661,11 +6689,20 @@ impl App {
                         "Import CAD…",
                         exchange::Message::ImportCad,
                     )],
-                    vec![exchange(
-                        i::SURVEY,
-                        "Ground from survey…",
-                        exchange::Message::ImportSurvey,
-                    )],
+                    vec![
+                        exchange(
+                            i::SURVEY,
+                            "Ground from survey…",
+                            exchange::Message::ImportSurvey,
+                        ),
+                        B::new(
+                            i::LEGEND,
+                            "Views from file…",
+                            Some(Message::Review(review::Message::Bring(
+                                crate::bring::Message::File,
+                            ))),
+                        ),
+                    ],
                 ),
                 P::new(
                     "Export",
@@ -9489,6 +9526,59 @@ mod tests {
         let (low, high) = drawing.bounds().unwrap();
         assert!((high.x - low.x - 70.0).abs() < 1.0, "{low:?} {high:?}");
         assert!(high.y - low.y < 1.0);
+    }
+
+    #[test]
+    fn views_are_brought_in_from_other_projects() {
+        use crate::bring::{Message as M, Other};
+        let (mut ui, _) = room();
+        let mut other = Document::new();
+        let legend = other
+            .transact("Key", |t| {
+                let legend = t.create_legend(Some("Key"), 20)?;
+                let kind = t.duplicate_type(t.default_wall_type(), "Boundary wall")?;
+                let symbol = Symbol {
+                    kind,
+                    at: paramaxis_core::Point2::new(0.0, 0.0),
+                    view: SymbolView::Plan,
+                    length: 1000.0,
+                };
+                t.create_symbol(legend, symbol)?;
+                Ok(legend)
+            })
+            .unwrap();
+        let other = std::sync::Arc::new(Other {
+            name: "Library".into(),
+            doc: other,
+        });
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Bring(m)));
+        };
+        send(&mut ui, M::Read(Ok(Some(other))));
+        ui.choose("Key");
+        // The tab has the same name as the button.
+        send(&mut ui, M::Insert);
+        assert!(ui.0.status().contains("Library"), "{}", ui.0.status());
+        let legends = ui.0.doc.legends();
+        assert_eq!(legends.len(), 1);
+        let source = Source::Section(legends[0]);
+        assert!(ui.0.dock.is_visible(Panel::Elevation(source)));
+        let walls = ui.0.doc.types_in(Category::Walls);
+        let is_there = |id: &ElementId| ui.0.doc.name(*id) == Ok("Boundary wall");
+        assert!(walls.iter().any(is_there));
+        assert_ne!(legends[0], legend, "the numbers are its own");
+
+        // Within the project it is copied from the browser.
+        let _ = ui.0.update(Message::DuplicateWhole(legends[0]));
+        let copy = ui.0.doc.legends()[1];
+        assert_eq!(ui.0.doc.name(copy), Ok("Key 2"));
+        let side = paramaxis_core::Side::Section(copy);
+        assert_eq!(ui.0.doc.drawn_on(side, 20.0).len(), 1);
+        assert!(ui.0.browser.renaming.is_some());
+
+        // A file that cannot be read says so.
+        send(&mut ui, M::Read(Err("it is not a project".into())));
+        assert!(ui.0.status().contains("Not opened"));
     }
 
     #[test]

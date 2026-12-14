@@ -159,10 +159,14 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "duplicate_view",
-        about: "Adds another plan like one there is.",
-        required: &[PLAN, ("name", Text, "")],
+        about: "Adds another plan, drafting view, legend or schedule like one there is.",
+        required: &[PLACED, ("name", Text, "")],
         optional: &[
-            ("with_writing", Flag, "Copy its notes, tags and dimensions."),
+            (
+                "with_writing",
+                Flag,
+                "Copy a plan's notes, tags and dimensions. The others always have theirs.",
+            ),
             (
                 "as_part",
                 Flag,
@@ -577,7 +581,13 @@ pub fn run(
             one(id)
         }
         "duplicate_view" => {
-            let (of, name) = (plan(t, names, a)?, a.text("name")?);
+            let name = a.text("name")?;
+            if let Placed::Section(id) | Placed::Schedule(id) = placed(t, names, a)? {
+                let copy = t.duplicate_whole(id)?;
+                t.rename(copy, name)?;
+                return Ok(vec![copy]);
+            }
+            let of = plan(t, names, a)?;
             one(match a.flag("as_part")? {
                 true => t.create_part(of, name)?,
                 false => t.duplicate_view(of, name, a.flag("with_writing")?)?,

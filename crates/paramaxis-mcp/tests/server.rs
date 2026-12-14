@@ -1087,3 +1087,32 @@ fn legends_show_types() {
                         "type": wall, "at": [[0, 0]], "seen_from": "behind"}]);
     assert!(edit(&mut server, wrong).is_err());
 }
+
+#[test]
+fn views_come_from_other_projects() {
+    let folder = std::env::temp_dir().join(format!("paramaxis-views-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = Folder(folder);
+    let library = folder.path("Library.paramaxis");
+    let mut server = opened();
+    let made = json!([
+        {"op": "create_drafting_view", "name": "Eaves", "scale": 5, "as": "eaves"},
+        {"op": "create_detail_lines", "view": "$eaves", "points": [[0, 0], [300, 0]]},
+        {"op": "duplicate_view", "view": "$eaves", "name": "Verge"},
+    ]);
+    edit(&mut server, made).unwrap();
+    call(&mut server, "save_project", json!({"path": library})).unwrap();
+
+    let mut server = opened();
+    let there = call(&mut server, "insert_views", json!({"path": library})).unwrap();
+    let names = there["can_be_inserted"].as_array().unwrap();
+    assert!(["Eaves", "Verge"].iter().all(|n| names.contains(&json!(n))));
+    let missing = json!({"path": library, "views": ["Ridge"]});
+    assert!(call(&mut server, "insert_views", missing).is_err());
+    let both = json!({"path": library, "views": ["Eaves", "Verge"]});
+    let made = call(&mut server, "insert_views", both).unwrap();
+    assert_eq!(made["inserted"][1]["name"], "Verge");
+    let views = call(&mut server, "list_views", json!({})).unwrap();
+    assert_eq!(views["drafting_views"].as_array().unwrap().len(), 2);
+    assert_eq!(views["drafting_views"][0]["scale"], 5);
+}

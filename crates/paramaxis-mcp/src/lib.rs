@@ -44,8 +44,8 @@ list of operations and does all of them or none. They show at once, and the pers
 can undo them. undo also takes back what the person did, so use it only for your own \
 last change. Saving and exporting ask the person first.";
 
-/// Tools that only make sense with nobody at the app.
-const ALONE: [&str; 2] = ["new_project", "open_project"];
+/// Tools that are for when nobody is at the app, who would choose files there.
+const ALONE: [&str; 3] = ["new_project", "open_project", "insert_views"];
 /// And those that need them to be there.
 const TOGETHER: [&str; 3] = ["get_selection", "select_elements", "export_pdf"];
 
@@ -131,7 +131,7 @@ pub fn wants(line: &str) -> Wants {
     }
     let given = &message["params"]["arguments"];
     match message["params"]["name"].as_str() {
-        Some("edit" | "undo" | "redo") => Wants::Change,
+        Some("edit" | "undo" | "redo" | "insert_views") => Wants::Change,
         Some("save_project") => Wants::Ask(Question::Save),
         Some("export_ifc" | "export_gbxml" | "export_pdf") => {
             let path = given["path"].as_str().unwrap_or_default();
@@ -341,6 +341,7 @@ impl Server {
                 }
                 Ok(result)
             }
+            "insert_views" => self.insert_views(&args),
             "get_selection" => {
                 let selected = self.selected.iter().flatten();
                 let ids: Vec<_> = selected.map(|id| id.number()).collect();
@@ -392,6 +393,43 @@ impl Server {
             }
             _ => Err(format!("there is no tool {name:?}")),
         }
+    }
+
+    /// Brings views in from another project, or says which it has.
+    fn insert_views(&mut self, args: &Args<'_>) -> Outcome {
+        let project = self.project()?;
+        let path = PathBuf::from(args.text("path")?);
+        let wrong = |e: String| format!("{}: {e}", path.display());
+        if !has_extension(&path, "paramaxis") {
+            return Err(wrong("it is not a .paramaxis project".into()));
+        }
+        let text = fs::read_to_string(&path).map_err(|e| wrong(e.to_string()))?;
+        let other = Document::from_file(&text).map_err(|e| wrong(e.to_string()))?;
+        let all = other.copied_whole();
+        let name = |id: ElementId| other.name(id).unwrap_or_default();
+        let Some(wanted) = args.get("views") else {
+            let names: Vec<_> = all.iter().map(|id| name(*id)).collect();
+            return Ok(json!({"can_be_inserted": names}));
+        };
+        let wanted = wanted.as_array().ok_or("\"views\" must be a list")?;
+        let find = |n: &Json| {
+            let n = n.as_str().unwrap_or_default();
+            let found = all.iter().find(|id| name(**id) == n);
+            found.copied().ok_or(format!("it has no view called {n:?}"))
+        };
+        let wanted = wanted.iter().map(find).collect::<Result<Vec<_>, _>>()?;
+        let mut made = vec![];
+        let done = project.doc.transact("Views from File", |t| {
+            made = t.bring_views(&other, &wanted)?;
+            Ok(())
+        });
+        done.map_err(|e| e.to_string())?;
+        project.refresh();
+        let views = made.into_iter().map(|id| {
+            let name = project.doc.name(id).unwrap_or_default();
+            json!({"view": id.number(), "name": name})
+        });
+        Ok(json!({"inserted": views.collect::<Vec<_>>()}))
     }
 
     /// Refuses to leave changes behind unless told to.
@@ -556,6 +594,22 @@ fn tools() -> Vec<Json> {
             "Opens a .paramaxis project, or an .ifc file as a new project. Returns its overview.",
             false,
             json!({"path": text("Full path of the file."), "discard_changes": discard}),
+            &["path"],
+        ),
+        tool(
+            "insert_views",
+            "Copies drafting views, legends and schedules from another .paramaxis project into \
+             the open one, with the types that they need. Without views it only says which \
+             there are.",
+            false,
+            json!({
+                "path": text("Full path of the other project."),
+                "views": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "The names of those to copy.",
+                },
+            }),
             &["path"],
         ),
         tool(

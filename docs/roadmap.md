@@ -206,6 +206,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 195. Scales of elevations and sections, which their writing and lines go by on screen too (9.7)
 196. Drafting views, to draw details on that are not built (9.11)
 197. Legends, which can be on several sheets and show types that are not built (9.6, 9.11)
+198. Copying drafting views, legends and schedules whole, and from other projects (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -352,7 +353,7 @@ Cloud features are excluded, as in the spec (21).
   materials. On screen a line is as thick however far in or out a view is zoomed. Half of a thick one can be hidden where a
   face in front of it meets it.
 - Legends show types in plan, from the front or from the side, as they usually are: not sloping,
-  nor with what belongs to one that is built. Drafting views have no callouts, and are not copied or brought in from other projects whole.
+  nor with what belongs to one that is built. Drafting views have no callouts.
 - Templates do not set the scale of elevations and sections, only that of plans.
 - Only plans can have parts that share their writing, and those are cropped one at a time.
   Crops and callouts are always upright rectangles, and callouts are not made by

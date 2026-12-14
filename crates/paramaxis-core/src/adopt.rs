@@ -19,7 +19,7 @@ type Renamed = BTreeMap<ElementId, ElementId>;
 
 /// What has been found so far of what copied elements need.
 #[derive(Default)]
-struct Found {
+pub(crate) struct Found {
     renamed: Renamed,
     /// What has no place in this project.
     left: BTreeSet<ElementId>,
@@ -224,7 +224,7 @@ impl Transaction<'_> {
     }
 
     /// A record of another project as it is in this one.
-    fn brought_over(
+    pub(crate) fn brought_over(
         &mut self,
         source: &Document,
         record: &Record,
@@ -242,6 +242,12 @@ impl Transaction<'_> {
             true => Ok(record),
             false => needs_more(),
         }
+    }
+
+    /// Gives parameters that came across their formulas, now that all are here.
+    pub(crate) fn add_formulas(&mut self, found: &Found) -> Result<()> {
+        let mut formulas = found.formulas.iter();
+        formulas.try_for_each(|(id, formula)| self.set_formula(*id, Some(formula)))
     }
 
     /// What was copied in another project, as if it had been copied from this
@@ -348,9 +354,7 @@ impl Transaction<'_> {
             }
             records.push((found.renamed[&id], record));
         }
-        for (id, formula) in &found.formulas {
-            self.set_formula(*id, Some(formula))?;
-        }
+        self.add_formulas(&found)?;
         let mut source = Document {
             undo: vec![],
             redo: vec![],

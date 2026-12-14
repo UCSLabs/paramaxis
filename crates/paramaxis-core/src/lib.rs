@@ -14,6 +14,7 @@ mod category;
 mod check;
 mod cloud;
 mod concrete;
+mod copy_views;
 mod curtain;
 mod cut;
 mod dig;
