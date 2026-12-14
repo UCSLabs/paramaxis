@@ -208,6 +208,10 @@ pub enum Message {
     StartAt(Option<ElementId>),
     /// Which detail item to draw.
     DetailItem(ElementId),
+    /// Changes, makes or loads a family to draw with.
+    EditItem,
+    NewItem,
+    LoadItem,
     /// What to show on a legend, which way and how much of it.
     Symbol((ElementId, SymbolView, f64)),
     Visibility(visibility::Message),
@@ -285,6 +289,19 @@ impl Tab {
             Self::Modify => "Modify",
         }
     }
+}
+
+/// Asks for the file of a family, and reads it.
+fn read_family() -> Task<Message> {
+    let dialog = rfd::AsyncFileDialog::new().add_filter("Paramaxis family", &["json"]);
+    let read = async move {
+        let Some(file) = dialog.pick_file().await else {
+            return Ok(None);
+        };
+        let text = std::fs::read_to_string(file.path());
+        text.map(Some).map_err(|e| e.to_string())
+    };
+    Task::perform(read, Message::FamilyRead)
 }
 
 /// Something a button or a typed shortcut can do.
@@ -657,6 +674,8 @@ pub struct App {
     pub assistant: Assistant,
     /// The type of detail item drawn last.
     detail_item: Option<ElementId>,
+    /// The same for symbols.
+    sign: Option<ElementId>,
     /// What was last shown on a legend, and how.
     symbol: Option<(ElementId, SymbolView, f64)>,
     stair_settings: HashMap<Category, StairSettings>,
@@ -894,6 +913,7 @@ impl App {
             component_settings: None,
             assistant: Assistant::default(),
             detail_item: None,
+            sign: None,
             symbol: None,
             stair_settings: HashMap::new(),
             rail_follows: false,
@@ -1336,11 +1356,31 @@ impl App {
                 }
             }
             Message::DetailItem(kind) => {
-                self.detail_item = Some(kind);
                 if let Some(Tool::Draft(tool, _)) = &mut self.tool {
                     tool.item = Some(kind);
+                    match tool.kind {
+                        DraftKind::Sign => self.sign = Some(kind),
+                        _ => self.detail_item = Some(kind),
+                    }
                 }
             }
+            Message::EditItem => {
+                if let Some(Tool::Draft(tool, _)) = &self.tool
+                    && let Some(family) = tool.item.and_then(|k| self.doc.family_of(k).ok())
+                {
+                    self.open_family(family);
+                }
+            }
+            Message::NewItem => {
+                if let Some(Tool::Draft(tool, _)) = &self.tool {
+                    let category = match tool.kind {
+                        DraftKind::Sign => Category::Symbols,
+                        _ => Category::DetailItems,
+                    };
+                    self.new_family(category);
+                }
+            }
+            Message::LoadItem => return read_family(),
             Message::StartAt(plane) => {
                 if let Some(Tool::Draft(tool, _)) = &mut self.tool {
                     tool.start = plane;
@@ -1959,15 +1999,7 @@ impl App {
             }
             M::Library(entry) => self.load_family(entry.file),
             M::FromFile => {
-                let dialog = rfd::AsyncFileDialog::new().add_filter("Paramaxis family", &["json"]);
-                let read = async move {
-                    let Some(file) = dialog.pick_file().await else {
-                        return Ok(None);
-                    };
-                    let text = std::fs::read_to_string(file.path());
-                    text.map(Some).map_err(|e| e.to_string())
-                };
-                return Task::perform(read, Message::FamilyRead);
+                return read_family();
             }
             M::Edit => {
                 let family = self.doc.family_of(tool.settings.type_id);
@@ -1976,21 +2008,26 @@ impl App {
                 }
             }
             M::New(category) => {
-                let families = self.doc.loaded_families().into_iter();
-                let names: Vec<_> = families.map(|(id, _)| id).collect();
-                let name = self.free_name("New family", &names);
-                let mut made = None;
-                self.change("New Family", |t| {
-                    made = Some(library::create(t, &name, category)?);
-                    Ok(())
-                });
-                if let Some(family) = made {
-                    self.place_family(family);
-                    self.open_family(family);
-                }
+                self.new_family(category);
             }
         }
         Task::none()
+    }
+
+    /// Makes a family to start from, and opens it.
+    fn new_family(&mut self, category: Category) {
+        let families = self.doc.loaded_families().into_iter();
+        let names: Vec<_> = families.map(|(id, _)| id).collect();
+        let name = self.free_name("New family", &names);
+        let mut made = None;
+        self.change("New Family", |t| {
+            made = Some(library::create(t, &name, category)?);
+            Ok(())
+        });
+        if let Some(family) = made {
+            self.place_family(family);
+            self.open_family(family);
+        }
     }
 
     fn load_family(&mut self, text: &str) {
@@ -2006,11 +2043,28 @@ impl App {
 
     /// Makes the Component tool place a family from now on.
     fn place_family(&mut self, family: ElementId) {
-        let hosted = self.doc.category(family).is_ok_and(Category::is_hosted);
-        if let Some(Tool::Component(tool)) = &mut self.tool
-            && let Some(kind) = self.doc.types_of(family).first().filter(|_| !hosted)
-        {
-            tool.settings.type_id = *kind;
+        let (Ok(category), Some(kind)) = (
+            self.doc.category(family),
+            self.doc.types_of(family).first().copied(),
+        ) else {
+            return;
+        };
+        match category {
+            Category::DetailItems => self.detail_item = Some(kind),
+            Category::Symbols => self.sign = Some(kind),
+            _ => {}
+        }
+        match &mut self.tool {
+            Some(Tool::Component(tool)) if !category.is_hosted() && !category.is_for_drawings() => {
+                tool.settings.type_id = kind;
+            }
+            Some(Tool::Draft(tool, _)) if tool.kind == DraftKind::Sign => {
+                tool.item = self.sign;
+            }
+            Some(Tool::Draft(tool, _)) if matches!(tool.kind, DraftKind::Item | DraftKind::Row) => {
+                tool.item = self.detail_item;
+            }
+            _ => {}
         }
     }
 
@@ -2163,7 +2217,7 @@ impl App {
             Kinds::Of(category) => vec![category],
             Kinds::Components => {
                 let all = self.doc.loaded_families().into_iter().map(|(_, c)| c);
-                let all = all.filter(|c| !c.is_hosted() && *c != Category::DetailItems);
+                let all = all.filter(|c| !c.is_hosted() && !c.is_for_drawings());
                 all.collect::<BTreeSet<_>>().into_iter().collect()
             }
         };
@@ -3947,7 +4001,7 @@ impl App {
                 self.select(None);
                 let usual = |doc: &Document| {
                     let mut families = doc.loaded_families().into_iter();
-                    let usable = |c: Category| !c.is_hosted() && c != Category::DetailItems;
+                    let usable = |c: Category| !c.is_hosted() && !c.is_for_drawings();
                     families
                         .find_map(|(f, c)| doc.types_of(f).first().copied().filter(|_| usable(c)))
                 };
@@ -4056,6 +4110,17 @@ impl App {
                     }
                     let types = self.doc.types_in(Category::DetailItems);
                     let last = self.detail_item.filter(|t| types.contains(t));
+                    tool.item = last.or(types.first().copied());
+                }
+                if kind == DraftKind::Sign {
+                    if self.doc.types_in(Category::Symbols).is_empty() {
+                        self.change("Load Symbols", |t| {
+                            let mut all = library::SYMBOLS.iter();
+                            all.try_for_each(|e| t.load_family_file(e.file).map(|_| ()))
+                        });
+                    }
+                    let types = self.doc.types_in(Category::Symbols);
+                    let last = self.sign.filter(|t| types.contains(t));
                     tool.item = last.or(types.first().copied());
                 }
                 if kind == DraftKind::Symbol {
@@ -4990,6 +5055,10 @@ impl App {
             Category::DetailItems => {
                 self.detail_item = self.doc.type_of(id).ok();
                 self.run(Command::Draft(DraftKind::Item));
+            }
+            Category::Symbols => {
+                self.sign = self.doc.type_of(id).ok();
+                self.run(Command::Draft(DraftKind::Sign));
             }
             Category::Levels => self.run(Command::Level),
             Category::Rooms => self.run(Command::Room),
@@ -7034,8 +7103,8 @@ impl App {
                         draft(i::SPOT, "Spot height", DraftKind::Spot),
                         draft(i::COORDINATES, "Spot coordinates", DraftKind::Coordinates),
                         draft(i::SLOPE, "Spot slope", DraftKind::Slope),
-                        draft(i::MEASURE, "Measure", DraftKind::Measure),
                         draft(i::NORTH, "North arrow", DraftKind::North),
+                        draft(i::SCALE_BAR, "Scale bar", DraftKind::ScaleBar),
                     ],
                 ),
                 P::new(
@@ -7045,7 +7114,7 @@ impl App {
                         draft(i::DETAIL_ITEM, "Detail item", DraftKind::Item),
                     ],
                     vec![
-                        draft(i::DETAIL_ROW, "Row of items", DraftKind::Row),
+                        draft(i::SYMBOL, "Symbol", DraftKind::Sign),
                         draft(i::INSULATION, "Insulation", DraftKind::Insulation),
                         draft(i::LEGEND, "Legend component", DraftKind::Symbol),
                         draft(i::REGION, "Hatched region", DraftKind::Region),
@@ -7380,6 +7449,8 @@ impl App {
         let paste =
             |art, label: &str, command| B::new(art, label, copied.then_some(Message::Run(command)));
         let levels = Command::Review(review::Page::Paste);
+        let is_measuring =
+            matches!(&self.tool, Some(Tool::Draft(t, _)) if t.kind == DraftKind::Measure);
         let mut panels = vec![
             P::new(
                 "Clipboard",
@@ -7445,6 +7516,12 @@ impl App {
                     on_selection(i::PIN, "Pin", Command::Pin(true)),
                     on_selection(i::FILTER, "Filter…", Command::Filter),
                     on_selection(i::EYE, "Hide in view", Command::HideSelection(true)),
+                    B::new(
+                        i::MEASURE,
+                        "Measure",
+                        Some(Message::Run(Command::Draft(DraftKind::Measure))),
+                    )
+                    .active(is_measuring),
                 ],
             ),
         ];
@@ -7845,9 +7922,13 @@ impl App {
                 Some(both.spacing(4).into())
             }
             Some(Tool::Draft(draft, _)) => match draft.kind {
-                DraftKind::Item | DraftKind::Row => {
+                DraftKind::Item | DraftKind::Row | DraftKind::Sign => {
+                    let category = match draft.kind {
+                        DraftKind::Sign => Category::Symbols,
+                        _ => Category::DetailItems,
+                    };
                     let name = |id| self.doc.name(id).unwrap_or_default();
-                    let types = self.doc.types_in(Category::DetailItems).into_iter();
+                    let types = self.doc.types_in(category).into_iter();
                     let types = types.map(|id| properties::Choice {
                         id: Some(id),
                         name: match self.doc.family_of(id) {
@@ -7860,7 +7941,25 @@ impl App {
                     let types = pick_list(types, current, |c| {
                         Message::DetailItem(c.id.expect("types always have an id"))
                     });
-                    Some(types.text_size(12).padding([3, 8]).into())
+                    let row_of = |label, kind| {
+                        let on = draft.kind == kind;
+                        tool(label, on, Some(Message::Run(Command::Draft(kind))))
+                    };
+                    let rows = (category == Category::DetailItems).then(|| {
+                        row![
+                            row_of("One item", DraftKind::Item),
+                            row_of("Row of items", DraftKind::Row),
+                        ]
+                        .spacing(4)
+                    });
+                    let all = row![
+                        rows,
+                        types.text_size(12).padding([3, 8]),
+                        tool("Edit", false, Some(Message::EditItem)),
+                        tool("New…", false, Some(Message::NewItem)),
+                        tool("Load…", false, Some(Message::LoadItem)),
+                    ];
+                    Some(all.spacing(4).into())
                 }
                 DraftKind::Roof => {
                     let choice = |id: Option<ElementId>| properties::Choice {
@@ -11683,8 +11782,8 @@ mod tests {
             ui.0.update(Message::Browser(browser::Message::Open(Panel::Elevation(
                 source,
             ))));
-        ui.choose("Annotate");
-        ui.choose("Measure");
+        ui.0.run(Command::Draft(DraftKind::Measure));
+        ui.0.tab = Tab::Annotate;
         // Where a height in the elevation is on screen depends on the layout, so
         // these go in as the view would send them.
         let at = paramaxis_core::Point2::new;
@@ -18655,6 +18754,85 @@ mod tests {
         assert!(nearest(&places(&ui)) > 490.0);
         ui.0.doc.undo(1);
         assert!(places(&ui).is_empty());
+    }
+
+    #[test]
+    fn symbols_are_put_on_drawings_and_changed() {
+        use crate::family::{Message as M, Slot};
+        use paramaxis_core::{Draft, Point2, SolidShape};
+        let (mut ui, [a, _]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let signs = |ui: &Ui| -> Vec<ElementId> {
+            let types = ui.0.doc.types_in(Category::Symbols).into_iter();
+            types.flat_map(|t| ui.0.doc.instances_of(t)).collect()
+        };
+        ui.choose("Annotate");
+        ui.choose("Symbol");
+        ui.named(key::Named::Space);
+        ui.click(Point::new(a.x + 60.0, a.y + 60.0));
+        let [first] = signs(&ui)[..] else {
+            panic!("{}", ui.0.status());
+        };
+        let turned = |ui: &Ui| match ui.0.doc.draft(first) {
+            Some(Draft::Sign { turn, .. }) => turn.to_degrees(),
+            other => panic!("{other:?}"),
+        };
+        assert!((turned(&ui) - 90.0).abs() < 1e-6);
+        ui.choose("Scale bar");
+        ui.click(Point::new(a.x + 60.0, a.y + 120.0));
+        let view = ui.0.front_plan().unwrap();
+        let bars = |ui: &Ui| {
+            let all = ui.0.doc.annotations(view, &ui.0.model).into_iter();
+            let bars =
+                all.filter(|(id, _)| matches!(ui.0.doc.draft(*id), Some(Draft::ScaleBar { .. })));
+            bars.count()
+        };
+        assert_eq!(bars(&ui), 1, "{}", ui.0.status());
+        // Another of the same kind starts from the one that is picked.
+        ui.0.run(Command::Select);
+        ui.0.set_selection([first].into());
+        ui.0.run(Command::CreateSimilar);
+        assert!(matches!(&ui.0.tool, Some(Tool::Draft(t, _)) if t.kind == DraftKind::Sign));
+        // One of one's own opens to be drawn, at sizes on paper.
+        ui.choose("New…");
+        let kind = ui.0.sign.unwrap();
+        let family = ui.0.doc.family_of(kind).unwrap();
+        assert_eq!(ui.0.doc.category(family), Ok(Category::Symbols));
+        ui.centre_of("Parts, in millimetres on paper or formulas");
+        for message in [
+            M::AddPart(crate::family::PartKind::Words),
+            M::Typed(Slot::Says(2), "No. {Letter}".into()),
+            M::Submitted,
+        ] {
+            let _ = ui.0.update(Message::Family(family, message));
+        }
+        let solids = ui.0.doc.solids(family).unwrap();
+        assert!(matches!(
+            &solids[2].shape,
+            SolidShape::Words { height, says, .. } if height == "2.5" && says == "No. {Letter}"
+        ));
+        // It is what the tool goes on with, and it can say what is typed.
+        ui.0.run(Command::Draft(DraftKind::Sign));
+        assert!(matches!(&ui.0.tool, Some(Tool::Draft(t, _)) if t.item == Some(kind)));
+        let mut made = None;
+        ui.0.change("Place", |t| {
+            let at = Point2::new(500.0, 500.0);
+            let sign = Draft::Sign {
+                kind,
+                at,
+                turn: 0.0,
+                mirrored: false,
+            };
+            made = Some(t.create_draft(view, sign)?);
+            Ok(())
+        });
+        ui.0.run(Command::Select);
+        ui.0.set_selection([made.unwrap()].into());
+        ui.enter("Letter", "Q");
+        ui.named(key::Named::Enter);
+        let words = ui.0.doc.family_words(kind, made).unwrap();
+        assert_eq!(words[1].says, "No. Q", "{}", ui.0.status());
     }
 
     #[test]

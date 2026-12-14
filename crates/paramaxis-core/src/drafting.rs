@@ -239,6 +239,18 @@ pub enum Draft {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spacing: Option<f64>,
     },
+    /// One of a type of symbol, as large on paper at any scale.
+    Sign {
+        kind: ElementId,
+        at: Point2,
+        /// Anticlockwise, in radians.
+        turn: f64,
+        mirrored: bool,
+    },
+    /// A bar that shows the scale of the view, from its left end.
+    ScaleBar {
+        at: Point2,
+    },
     /// A quilt along a line, so wide to its left, or to its right if negative.
     Insulation {
         from: Point2,
@@ -407,6 +419,8 @@ pub struct Drawn {
     pub height: Option<f64>,
     /// More of those.
     pub numbers: Vec<(Point2, String)>,
+    /// Those that are part of a symbol or a detail item.
+    pub words: Vec<crate::Words>,
     pub note: Option<Box<crate::NoteShape>>,
     /// Whether the label can be moved, with the last line, which is round it.
     pub is_loose: bool,
@@ -491,7 +505,11 @@ impl Draft {
     fn suits_sheets(&self) -> bool {
         matches!(
             self,
-            Self::Line { .. } | Self::Region(_) | Self::Text(_) | Self::Cloud { .. }
+            Self::Line { .. }
+                | Self::Region(_)
+                | Self::Text(_)
+                | Self::Cloud { .. }
+                | Self::Sign { .. }
         )
     }
 
@@ -515,7 +533,10 @@ impl Draft {
             | Self::North { .. } => Category::DetailLines,
             Self::Region(_) => Category::FilledRegions,
             Self::Item { .. } | Self::Row { .. } => Category::DetailItems,
-            Self::Insulation { .. } | Self::Symbol(_) => Category::DetailLines,
+            Self::Insulation { .. } | Self::Symbol(_) | Self::ScaleBar { .. } => {
+                Category::DetailLines
+            }
+            Self::Sign { .. } => Category::Symbols,
         }
     }
 
@@ -530,7 +551,9 @@ impl Draft {
             | Self::North { at, .. }
             | Self::Dimension { at, .. }
             | Self::Tag { at, .. }
-            | Self::Item { at, .. } => vec![*at],
+            | Self::Item { at, .. }
+            | Self::Sign { at, .. }
+            | Self::ScaleBar { at } => vec![*at],
             Self::Reference { at, mark, .. } => {
                 let end = mark.map(|m| m.end);
                 [Some(*at), end].into_iter().flatten().collect()
@@ -586,6 +609,7 @@ impl Draft {
             | Self::Spot { at, .. }
             | Self::Dimension { at, .. }
             | Self::Way { at, .. }
+            | Self::ScaleBar { at }
             | Self::North { at, .. } => *at = by.apply(*at),
             Self::Tag { at, line, also, .. } => {
                 *at = by.apply(*at);
@@ -600,6 +624,9 @@ impl Draft {
             Self::Steps { .. } => {}
             Self::Symbol(symbol) => symbol.at = by.apply(symbol.at),
             Self::Item {
+                at, turn, mirrored, ..
+            }
+            | Self::Sign {
                 at, turn, mirrored, ..
             } => by.carry(at, turn, mirrored),
             Self::Row { from, to, .. } => {
@@ -643,13 +670,15 @@ impl Draft {
     /// The type of detail item that it shows.
     pub(crate) fn item(&self) -> Option<ElementId> {
         match self {
-            Self::Item { kind, .. } | Self::Row { kind, .. } => Some(*kind),
+            Self::Item { kind, .. } | Self::Row { kind, .. } | Self::Sign { kind, .. } => {
+                Some(*kind)
+            }
             _ => None,
         }
     }
 
     pub(crate) fn set_item(&mut self, to: ElementId) {
-        if let Self::Item { kind, .. } | Self::Row { kind, .. } = self {
+        if let Self::Item { kind, .. } | Self::Row { kind, .. } | Self::Sign { kind, .. } = self {
             *kind = to;
         }
     }
@@ -700,6 +729,7 @@ impl Draft {
                 bulges,
             } => Drawn {
                 numbers: vec![],
+                words: vec![],
                 height: None,
                 fills: vec![],
                 region: vec![],
@@ -775,6 +805,7 @@ impl Draft {
                     region: vec![],
                     edges: vec![],
                     numbers: vec![],
+                    words: vec![],
                     height: None,
                     lines: vec![(frame, false), (vec![corner(side, 0.0), *to], false)],
                     label: Some((*at, key.clone())),
@@ -817,6 +848,7 @@ impl Draft {
                     region: vec![],
                     edges: vec![],
                     numbers: vec![],
+                    words: vec![],
                     height: None,
                     lines: vec![
                         (arrow, false),
@@ -849,6 +881,7 @@ impl Draft {
                     region: vec![],
                     edges: vec![],
                     numbers: vec![],
+                    words: vec![],
                     height: None,
                     lines: vec![
                         (vec![*from, shift(from, beyond)], false),
@@ -915,7 +948,7 @@ impl Draft {
                 Err(Error::InvalidValue("that is no direction".into()))
             }
             Self::Text(note) => note.check(),
-            Self::Item { turn, .. } if !turn.is_finite() => {
+            Self::Item { turn, .. } | Self::Sign { turn, .. } if !turn.is_finite() => {
                 Err(Error::InvalidValue("that is no direction".into()))
             }
             Self::Insulation { from, to, width }
@@ -954,7 +987,8 @@ impl Document {
                 self.sheet(sheet)?;
                 if !drafting.kind.suits_sheets() {
                     return Err(Error::InvalidValue(
-                        "only text, lines, regions and revision clouds go on a sheet".into(),
+                        "only text, lines, regions, symbols and revision clouds go on a sheet"
+                            .into(),
                     ));
                 }
             }
@@ -969,6 +1003,8 @@ impl Document {
                 | Draft::Keynote { .. }
                 | Draft::Cloud { .. }
                 | Draft::Item { .. }
+                | Draft::Sign { .. }
+                | Draft::ScaleBar { .. }
                 | Draft::Row { .. }
                 | Draft::Insulation { .. }
                 | Draft::Symbol(_)
@@ -1008,9 +1044,13 @@ impl Document {
             self.instance(id)?;
         }
         if let Some(kind) = drafting.kind.item()
-            && self.category(kind)? != Category::DetailItems
+            && self.category(kind)? != drafting.kind.category()
         {
-            return Err(wrong_kind(kind, "type of detail item"));
+            let what = match drafting.kind {
+                Draft::Sign { .. } => "type of symbol",
+                _ => "type of detail item",
+            };
+            return Err(wrong_kind(kind, what));
         }
         if let Draft::Reference { to: Some(to), .. } = &drafting.kind
             && let Some(id) = to.element()
@@ -1094,12 +1134,8 @@ impl Document {
             Draft::Region(ref shape) => {
                 Some(self.region_drawn(shape, RegionStyle::default(), None, paper))
             }
-            Draft::Item {
-                kind,
-                at,
-                turn,
-                mirrored,
-            } => self.item_drawn(kind, &[(at, turn, mirrored)]),
+            Draft::Item { .. } | Draft::Sign { .. } => self.item_as_placed(draft, paper, None),
+            Draft::ScaleBar { at } => Some(crate::symbols::scale_bar(at, paper)),
             Draft::Symbol(ref symbol) => self.symbol_drawn(symbol, paper),
             Draft::Row {
                 kind,
@@ -1111,14 +1147,7 @@ impl Document {
                 let (dx, dy) = line.direction_at(0.0);
                 let step = match spacing {
                     Some(step) => step,
-                    None => {
-                        let parts = self.prisms(kind, None, 0.0).ok()?;
-                        let xs = parts.iter().filter(|p| p.in_plan);
-                        let xs = xs.flat_map(|p| p.outline.iter().map(|q| q.x));
-                        let (a, b) =
-                            xs.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
-                        (b - a).max(MIN_SIZE)
-                    }
+                    None => self.item_width(kind)?.max(MIN_SIZE),
                 };
                 // The first starts where the line does, not half way over it.
                 let half = if spacing.is_none() { step / 2.0 } else { 0.0 };
@@ -1127,7 +1156,7 @@ impl Document {
                     .max(0.0);
                 let each = (0..=(count as u32).min(5000))
                     .map(|i| (line.at(half + step * f64::from(i)), dy.atan2(dx), false));
-                self.item_drawn(kind, &each.collect::<Vec<_>>())
+                self.item_drawn(kind, None, &each.collect::<Vec<_>>(), (1.0, paper))
             }
             Draft::Keynote {
                 at,
@@ -1151,27 +1180,6 @@ impl Document {
             }
             _ => draft.plainly(paper),
         }
-    }
-
-    /// The parts of a detail item as seen from above, at each of some places.
-    fn item_drawn(&self, kind: ElementId, places: &[(Point2, f64, bool)]) -> Option<Drawn> {
-        let mut parts = self.prisms(kind, None, 0.0).ok()?;
-        parts.retain(|p| p.in_plan);
-        // What is higher covers what is lower.
-        parts.sort_by(|a, b| a.high.total_cmp(&b.high));
-        let mut drawn = Drawn::default();
-        for (at, turn, mirrored) in places {
-            let (sin, cos) = turn.sin_cos();
-            let place = |p: &Point2| {
-                let x = if *mirrored { -p.x } else { p.x };
-                Point2::new(at.x + x * cos - p.y * sin, at.y + x * sin + p.y * cos)
-            };
-            for part in &parts {
-                let outline: Loop = part.outline.iter().map(place).collect();
-                drawn.fills.push((outline, part.color));
-            }
-        }
-        Some(drawn)
     }
 
     /// How high the top of the highest floor is at a point, up to somewhat
@@ -1357,6 +1365,7 @@ impl Document {
                     region: vec![],
                     edges: vec![],
                     numbers: vec![],
+                    words: vec![],
                     height: None,
                     lines: vec![line(1.0, 0.0), line(0.0, 1.0)],
                     label: Some((Point2::new(at.x, at.y + paper * 4.0), text)),
@@ -1405,6 +1414,9 @@ impl Document {
                             Side::Model(_) => None,
                         };
                         self.cloud_drawn(cloud, paper, on)?
+                    }
+                    kind @ (Draft::Item { .. } | Draft::Sign { .. }) => {
+                        self.item_as_placed(kind, paper, Some(id))?
                     }
                     kind => {
                         let kind = crate::keynotes::numbered(self, kind, &numbers)

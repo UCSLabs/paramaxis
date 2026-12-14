@@ -1,0 +1,193 @@
+{
+ "format": "paramaxis-family",
+ "version": 8,
+ "name": "Detail Number",
+ "category": "Symbols",
+ "parameters": [
+  {
+   "name": "Number",
+   "kind": "Text",
+   "per_instance": true,
+   "default": {
+    "Text": "1"
+   }
+  },
+  {
+   "name": "Sheet",
+   "kind": "Text",
+   "per_instance": true,
+   "default": {
+    "Text": "A101"
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Ring 1",
+   "shape": {
+    "Arc": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "from": [
+      "6",
+      "0"
+     ],
+     "to": [
+      "0",
+      "6"
+     ]
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Ring 2",
+   "shape": {
+    "Arc": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "from": [
+      "0",
+      "6"
+     ],
+     "to": [
+      "-6",
+      "0"
+     ]
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Ring 3",
+   "shape": {
+    "Arc": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "from": [
+      "-6",
+      "0"
+     ],
+     "to": [
+      "0",
+      "-6"
+     ]
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Ring 4",
+   "shape": {
+    "Arc": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "from": [
+      "0",
+      "-6"
+     ],
+     "to": [
+      "6",
+      "0"
+     ]
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Across",
+   "shape": {
+    "Line": {
+     "path": [
+      [
+       "-6",
+       "0"
+      ],
+      [
+       "6",
+       "0"
+      ]
+     ]
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Over",
+   "shape": {
+    "Words": {
+     "at": [
+      "0",
+      "2.6"
+     ],
+     "height": "2.5",
+     "says": "{Number}"
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Under",
+   "shape": {
+    "Words": {
+     "at": [
+      "0",
+      "-2.6"
+     ],
+     "height": "2",
+     "says": "{Sheet}"
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "Usual",
+   "values": {}
+  }
+ ]
+}

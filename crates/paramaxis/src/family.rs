@@ -40,6 +40,8 @@ pub enum Slot {
     /// A list of corners, all together. A blend has two: its bottom and top.
     Corners(usize, usize),
     Visible(usize),
+    /// What a part that is writing says.
+    Says(usize),
 }
 
 /// One of the designs that a door or window can look like in plans.
@@ -62,6 +64,7 @@ pub enum PartKind {
     Strip,
     Line,
     Arc,
+    Words,
 }
 
 #[derive(Debug, Clone)]
@@ -147,7 +150,9 @@ const fn paint(name: &'static str, r: u8, g: u8, b: u8) -> Paint {
     Paint(name, Color { r, g, b })
 }
 
-const PAINTS: [Paint; 10] = [
+const PAINTS: [Paint; 12] = [
+    paint("Black", 0, 0, 0),
+    paint("Blank paper", 255, 255, 255),
     paint("Oak", 176, 137, 92),
     paint("Walnut", 120, 86, 58),
     paint("White", 244, 244, 242),
@@ -254,6 +259,7 @@ impl FamilyEditor {
     pub fn act(&mut self, t: &mut Transaction<'_>, message: &Message) -> Result<()> {
         let family = self.id;
         let mut solids = t.solids(family)?.to_vec();
+        let on_paper = t.category(family) == Ok(Category::Symbols);
         match message {
             Message::NewType => {
                 let names: Vec<_> = t.types_of(family).into_iter().collect();
@@ -308,7 +314,9 @@ impl FamilyEditor {
                     _ => t.set_family_plane(family, *i, &to.formula),
                 };
             }
-            Message::AddPart(kind) => solids.push(new_part(*kind, solids.len() + 1)),
+            Message::AddPart(kind) => {
+                solids.push(new_part(*kind, solids.len() + 1, on_paper));
+            }
             Message::CopyPart(i) => {
                 let mut copy = solids[*i].clone();
                 copy.name.push_str(" copy");
@@ -328,7 +336,11 @@ impl FamilyEditor {
             Message::Finish | Message::Plan(family_plan::Message::Clicked(_)) => {
                 let has_height = t.category(family).is_ok_and(Category::is_hosted)
                     || family_plan::has_length(t, family, "Height");
-                let top = if has_height { "Height" } else { "500" };
+                let top = match (has_height, on_paper) {
+                    (true, _) => "Height",
+                    (_, true) => "1",
+                    _ => "500",
+                };
                 let corners = std::mem::take(&mut self.plan.corners);
                 let drawn = self.plan.draws.take();
                 if let (Some(Draws::Plane), [a, b]) = (drawn, &corners[..]) {
@@ -341,10 +353,21 @@ impl FamilyEditor {
                     return Ok(());
                 };
                 let n = solids.len() + 1;
-                solids.push(Solid {
+                let mut part = Solid {
                     shape,
-                    ..new_part(PartKind::Box, n)
-                });
+                    ..new_part(PartKind::Box, n, on_paper)
+                };
+                if let SolidShape::Strip { width, .. } = &mut part.shape
+                    && on_paper
+                {
+                    *width = "1".into();
+                }
+                if let SolidShape::Words { height, .. } = &mut part.shape
+                    && on_paper
+                {
+                    *height = "2.5".into();
+                }
+                solids.push(part);
             }
             Message::Plan(family_plan::Message::Dragged(handle, to)) => {
                 let (x, y) = handle.formulas;
@@ -411,21 +434,23 @@ impl FamilyEditor {
 
     pub fn view<'a>(&'a self, doc: &'a Document) -> Element<'a, Message> {
         let settings = container(scrollable(self.settings(doc)).height(Fill));
+        // There is nothing to see of a symbol in 3D.
+        let solid = (!self.is_symbol(doc))
+            .then(|| container(self.view.view().map(Message::View)).height(FillPortion(4)));
         row![
-            column![
-                container(self.view.view().map(Message::View)).height(FillPortion(4)),
-                self.tools(),
-                container(self.plan.view().map(Message::Plan)).height(FillPortion(5)),
-                text(self.plan.prompt()).size(11).style(text::secondary),
-            ]
-            .width(FillPortion(5)),
+            Column::new()
+                .push(solid)
+                .push(self.tools(doc))
+                .push(container(self.plan.view().map(Message::Plan)).height(FillPortion(5)))
+                .push(text(self.plan.prompt()).size(11).style(text::secondary))
+                .width(FillPortion(5)),
             settings.width(FillPortion(5)),
         ]
         .into()
     }
 
     /// What can be drawn in the plan under the 3D view.
-    fn tools(&self) -> Element<'_, Message> {
+    fn tools(&self, doc: &Document) -> Element<'_, Message> {
         let drawing = self.plan.draws;
         let draw = |label, kind| {
             let active = drawing == Some(kind);
@@ -450,18 +475,32 @@ impl FamilyEditor {
             draw("Line", Draws::Line),
             draw("Arc", Draws::Arc),
         ];
+        if self.has_writing(doc) {
+            tools.push(draw("Writing", Draws::Words));
+        }
         let levels = DetailLevel::ALL.map(Shown);
         let shown = pick_list(levels, Some(Shown(self.view.detail)), |s| {
             Message::Show(s.0)
         });
         let shown = shown.text_size(TEXT_SIZE).padding([2, 6]);
         let shown = row![text("Detail").size(TEXT_SIZE), shown];
-        tools.push(shown.spacing(4).align_y(Center).into());
+        if !self.is_symbol(doc) {
+            tools.push(shown.spacing(4).align_y(Center).into());
+        }
         if self.plan.can_finish() {
             tools.push(small_button("Finish", Message::Finish));
         }
         let tools = row(tools).spacing(4).align_y(Center).wrap();
         container(tools).padding(4).into()
+    }
+
+    fn is_symbol(&self, doc: &Document) -> bool {
+        doc.category(self.id) == Ok(Category::Symbols)
+    }
+
+    /// Whether parts of it can be writing.
+    fn has_writing(&self, doc: &Document) -> bool {
+        doc.category(self.id).is_ok_and(Category::is_for_drawings)
     }
 
     fn input<'a>(&self, slot: Slot, id: String, current: &str) -> Element<'a, Message> {
@@ -613,13 +652,16 @@ impl FamilyEditor {
                 .into(),
             });
         }
-        rows = rows.push(heading("Parts, in millimetres or formulas"));
+        rows = rows.push(heading(match doc.category(self.id) {
+            Ok(Category::Symbols) => "Parts, in millimetres on paper or formulas",
+            _ => "Parts, in millimetres or formulas",
+        }));
         let names = doc.material_parameters(self.id).into_iter();
         let names: Vec<String> = std::iter::once(COLOUR.into())
             .chain(names.map(|(_, name)| name))
             .collect();
         for (i, solid) in doc.solids(self.id).unwrap_or_default().iter().enumerate() {
-            rows = rows.push(self.part(i, solid, &names));
+            rows = rows.push(self.part(i, solid, &names, self.has_writing(doc)));
         }
         rows.push(
             row![
@@ -632,6 +674,10 @@ impl FamilyEditor {
                 small_button("Add plan line", Message::AddPart(PartKind::Line)),
                 small_button("Add plan arc", Message::AddPart(PartKind::Arc)),
             ]
+            .push(
+                self.has_writing(doc)
+                    .then(|| small_button("Add writing", Message::AddPart(PartKind::Words))),
+            )
             .spacing(2)
             .wrap(),
         )
@@ -681,7 +727,13 @@ impl FamilyEditor {
         .into()
     }
 
-    fn part<'a>(&self, i: usize, solid: &'a Solid, names: &[String]) -> Element<'a, Message> {
+    fn part<'a>(
+        &self,
+        i: usize,
+        solid: &'a Solid,
+        names: &[String],
+        is_flat: bool,
+    ) -> Element<'a, Message> {
         let made = match solid.material.is_empty() {
             true => COLOUR.to_string(),
             false => solid.material.clone(),
@@ -721,6 +773,12 @@ impl FamilyEditor {
                 row![field(0, "Centre X"), field(1, "Y")].spacing(8),
                 row![field(2, "From X"), field(3, "Y")].spacing(8),
                 row![field(4, "Towards X"), field(5, "Y")].spacing(8),
+            ],
+            SolidShape::Words { says, .. } => column![
+                text("Writing. {Letter} stands for the value of a parameter called Letter.")
+                    .size(TEXT_SIZE),
+                self.input(Slot::Says(i), format!("Part {} writing", i + 1), says),
+                row![field(0, "X"), field(1, "Y"), field(2, "Height")].spacing(8),
             ],
             SolidShape::Box { .. } => column![
                 row![field(0, "Left"), field(3, "Right")].spacing(8),
@@ -846,11 +904,12 @@ impl FamilyEditor {
         ]
         // A void is wherever the parts that it cuts are.
         .push((!solid.void && !is_line).then_some(views))
-        .push(
+        // Nor do drawings leave any out for their detail.
+        .push((!is_flat).then(|| {
             row![text("Shows at").size(TEXT_SIZE), row(levels).spacing(12)]
                 .spacing(12)
-                .align_y(Center),
-        )
+                .align_y(Center)
+        }))
         .spacing(4);
         container(contents)
             .padding(8)
@@ -911,6 +970,11 @@ fn drawn_shape(draws: Draws, corners: &[Spot], top: &str) -> Option<SolidShape> 
             from: a.formulas(),
             to: b.formulas(),
         },
+        (Draws::Words, [at]) => SolidShape::Words {
+            at: at.formulas(),
+            height: "50".into(),
+            says: "Text".into(),
+        },
         (Draws::Strip, [_, _, ..]) => SolidShape::Strip {
             path: all(),
             width: "50".into(),
@@ -936,11 +1000,12 @@ fn new_plane(t: &Transaction<'_>, family: ElementId, axis: FamilyAxis, at: &str)
     }
 }
 
-fn new_part(kind: PartKind, n: usize) -> Solid {
+/// A part to start from, which is much smaller if it is for paper.
+fn new_part(kind: PartKind, n: usize, on_paper: bool) -> Solid {
     let s = |v: &str| v.to_string();
     let (from, to) = (s("0"), s("500"));
     let list = |points: &[[&str; 2]]| points.iter().map(|c| c.map(String::from)).collect();
-    let shape = match kind {
+    let mut shape = match kind {
         PartKind::Blend => SolidShape::Blend {
             corners: list(&[
                 ["-250", "-250"],
@@ -964,6 +1029,11 @@ fn new_part(kind: PartKind, n: usize) -> Solid {
             centre: [s("0"), s("0")],
             from: [s("0"), s("500")],
             to: [s("500"), s("0")],
+        },
+        PartKind::Words => SolidShape::Words {
+            at: [s("0"), s("0")],
+            height: s("125"),
+            says: s("Text"),
         },
         PartKind::Turned => SolidShape::Turned {
             centre: [s("0"), s("0")],
@@ -993,10 +1063,17 @@ fn new_part(kind: PartKind, n: usize) -> Solid {
             to,
         },
     };
+    if on_paper {
+        for formula in shape.formulas_mut() {
+            if let Ok(size) = formula.parse::<f64>() {
+                *formula = format!("{}", size / 50.0);
+            }
+        }
+    }
     Solid {
         name: format!("Part {n}"),
         shape,
-        color: PAINTS[0].1,
+        color: PAINTS[2].1,
         material: String::new(),
         visible: String::new(),
         in_plan: true,
@@ -1071,6 +1148,11 @@ fn apply(
             Slot::Formula(id) => t.set_formula(id, (!typed.is_empty()).then_some(typed))?,
             Slot::PartName(i) => solids[i].name = typed.into(),
             Slot::Visible(i) => solids[i].visible = typed.into(),
+            Slot::Says(i) => {
+                if let SolidShape::Words { says, .. } = &mut solids[i].shape {
+                    *says = typed.into();
+                }
+            }
             Slot::Part(i, n) => {
                 if let Some(formula) = solids[i].shape.formulas_mut().into_iter().nth(n) {
                     *formula = typed.into();
@@ -1095,7 +1177,8 @@ fn apply(
                     (
                         SolidShape::Box { .. }
                         | SolidShape::Cylinder { .. }
-                        | SolidShape::Arc { .. },
+                        | SolidShape::Arc { .. }
+                        | SolidShape::Words { .. },
                         _,
                     ) => {}
                 }

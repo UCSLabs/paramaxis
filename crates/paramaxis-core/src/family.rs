@@ -112,6 +112,14 @@ pub enum SolidShape {
         from: [String; 2],
         to: [String; 2],
     },
+    /// Writing, with its middle at a point. Only symbols and detail items have
+    /// it. Names of parameters between braces stand for their values.
+    Words {
+        at: [String; 2],
+        /// How tall its capitals are.
+        height: String,
+        says: String,
+    },
 }
 
 /// A line that plans show for something placed, where it was drawn as part of
@@ -282,7 +290,23 @@ const SIDES: u32 = 24;
 impl SolidShape {
     /// Whether it is only for plans, and nothing that is really there.
     pub fn is_line(&self) -> bool {
+        matches!(
+            self,
+            Self::Line { .. } | Self::Arc { .. } | Self::Words { .. }
+        )
+    }
+
+    fn is_drawn(&self) -> bool {
         matches!(self, Self::Line { .. } | Self::Arc { .. })
+    }
+
+    /// Parameters that it has the names of in what it says.
+    fn mentions(&self) -> impl Iterator<Item = &str> {
+        let says = match self {
+            Self::Words { says, .. } => says,
+            _ => "",
+        };
+        crate::symbols::names_in(says)
     }
 
     /// Its lines, from the values of its formulas.
@@ -342,6 +366,7 @@ impl SolidShape {
             } => path.iter().flatten().chain([width, from, to]).collect(),
             Self::Line { path } => path.iter().flatten().collect(),
             Self::Arc { centre, from, to } => centre.iter().chain(from).chain(to).collect(),
+            Self::Words { at, height, .. } => at.iter().chain([height]).collect(),
         }
     }
 
@@ -378,6 +403,7 @@ impl SolidShape {
             } => path.iter_mut().flatten().chain([width, from, to]).collect(),
             Self::Line { path } => path.iter_mut().flatten().collect(),
             Self::Arc { centre, from, to } => centre.iter_mut().chain(from).chain(to).collect(),
+            Self::Words { at, height, .. } => at.iter_mut().chain([height]).collect(),
         }
     }
 
@@ -386,7 +412,7 @@ impl SolidShape {
         let pairs = |count: usize| (0..count).map(|i| (2 * i, 2 * i + 1)).collect();
         match self {
             Self::Box { .. } => vec![(0, 1), (3, 1), (3, 4), (0, 4)],
-            Self::Cylinder { .. } | Self::Turned { .. } => vec![(0, 1)],
+            Self::Cylinder { .. } | Self::Turned { .. } | Self::Words { .. } => vec![(0, 1)],
             Self::Extrusion { corners, .. } => pairs(corners.len()),
             Self::Blend { corners, top, .. } => pairs(corners.len() + top.len()),
             Self::Strip { path, .. } | Self::Line { path } => pairs(path.len()),
@@ -650,7 +676,7 @@ impl Document {
     /// Whether what plans show of a family was drawn for them.
     pub fn has_own_symbol(&self, family: ElementId) -> bool {
         let mut solids = self.solids(family).into_iter().flatten();
-        solids.any(|s| s.shape.is_line())
+        solids.any(|s| s.shape.is_drawn())
     }
 
     /// Parameters of a family, in the order they were added.
@@ -721,6 +747,7 @@ impl Document {
             || solids.iter().any(|s| {
                 s.shape.formulas().iter().any(|f| uses(f, DataType::Length))
                     || uses(&s.visible, DataType::YesNo)
+                    || s.shape.mentions().any(|n| self.name(parameter) == Ok(n))
                     || !s.material.is_empty() && self.name(parameter) == Ok(&s.material)
             })
     }
@@ -742,7 +769,7 @@ impl Document {
         let cache = RefCell::default();
         let resolve = |id| self.part_value(type_id, instance, depth, id, &cache);
         let mut lines = vec![];
-        for part in family.solids.iter().filter(|s| s.shape.is_line()) {
+        for part in family.solids.iter().filter(|s| s.shape.is_drawn()) {
             let named = |e: Error| Error::Formula(format!("{}: {e}", part.name));
             let read = |text: &String, kind| {
                 let formula = Formula::parse_in_family(text, &symbols, kind).map_err(named)?;
@@ -931,6 +958,7 @@ impl Document {
             }
             self.prisms(type_id, None, 200.0)?;
             self.symbol_lines(type_id, None, 200.0)?;
+            self.family_words(type_id, None)?;
         }
         Ok(())
     }
@@ -1130,9 +1158,9 @@ impl Transaction<'_> {
 const FORMAT: &str = "paramaxis-family";
 /// 2 has blends, turned parts, strips and voids, 3 reference
 /// planes, 4 parts that only show at some levels of detail, 5
-/// parts that some sides or plans do not show, 6 materials and frames, and 7
-/// lines for plans.
-const VERSION: u32 = 7;
+/// parts that some sides or plans do not show, 6 materials and frames, 7
+/// lines for plans, and 8 writing.
+const VERSION: u32 = 8;
 
 #[derive(Serialize, Deserialize)]
 struct FamilyFile {

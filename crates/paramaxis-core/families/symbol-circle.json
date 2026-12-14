@@ -1,0 +1,143 @@
+{
+ "format": "paramaxis-family",
+ "version": 8,
+ "name": "Letter in a Circle",
+ "category": "Symbols",
+ "parameters": [
+  {
+   "name": "Letter",
+   "kind": "Text",
+   "per_instance": true,
+   "default": {
+    "Text": "A"
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Ring 1",
+   "shape": {
+    "Arc": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "from": [
+      "4",
+      "0"
+     ],
+     "to": [
+      "0",
+      "4"
+     ]
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Ring 2",
+   "shape": {
+    "Arc": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "from": [
+      "0",
+      "4"
+     ],
+     "to": [
+      "-4",
+      "0"
+     ]
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Ring 3",
+   "shape": {
+    "Arc": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "from": [
+      "-4",
+      "0"
+     ],
+     "to": [
+      "0",
+      "-4"
+     ]
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Ring 4",
+   "shape": {
+    "Arc": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "from": [
+      "0",
+      "-4"
+     ],
+     "to": [
+      "4",
+      "0"
+     ]
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Writing",
+   "shape": {
+    "Words": {
+     "at": [
+      "0",
+      "0"
+     ],
+     "height": "3",
+     "says": "{Letter}"
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "Usual",
+   "values": {}
+  }
+ ]
+}

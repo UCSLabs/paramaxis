@@ -58,6 +58,9 @@ pub enum DraftKind {
     Insulation,
     /// A type, on a legend.
     Symbol,
+    /// One of a family of symbols, as large on paper at any scale.
+    Sign,
+    ScaleBar,
 }
 
 impl DraftKind {
@@ -94,6 +97,8 @@ impl DraftKind {
             Self::Row => "Row of items",
             Self::Insulation => "Insulation",
             Self::Symbol => "Legend component",
+            Self::Sign => "Symbol",
+            Self::ScaleBar => "Scale bar",
         }
     }
 
@@ -124,7 +129,10 @@ impl DraftKind {
 
     /// Whether it can go on a sheet itself.
     pub fn is_for_sheets(self) -> bool {
-        matches!(self, Self::Line | Self::Region | Self::Mask | Self::Cloud)
+        matches!(
+            self,
+            Self::Line | Self::Region | Self::Mask | Self::Cloud | Self::Sign
+        )
     }
 
     /// Whether it can go on elevations and sections too.
@@ -144,6 +152,8 @@ impl DraftKind {
                 | Self::Row
                 | Self::Insulation
                 | Self::Symbol
+                | Self::Sign
+                | Self::ScaleBar
                 | Self::Callout
                 | Self::Reference
         ) || self.picks_edges()
@@ -470,7 +480,8 @@ impl DraftTool {
             (DraftKind::Matchline, _, 1..) => "Click the next point, or press Enter to finish.",
             (DraftKind::North, _, 0) => "Click where the arrow goes.",
             (DraftKind::North, ..) => "Click towards the north.",
-            (DraftKind::Item, ..) => "Click where it goes. Space turns it.",
+            (DraftKind::Item | DraftKind::Sign, ..) => "Click where it goes. Space turns it.",
+            (DraftKind::ScaleBar, ..) => "Click where the left end of the bar goes.",
             (DraftKind::Symbol, ..) => "On a legend, click where it goes.",
             (DraftKind::Row, _, 0) => "Click where the row starts.",
             (DraftKind::Row, ..) => "Click where it ends.",
@@ -496,7 +507,7 @@ impl DraftTool {
 
     /// Turns what is being placed by a quarter. Returns whether there is such.
     pub fn turn(&mut self) -> bool {
-        let turns = self.kind == DraftKind::Item;
+        let turns = matches!(self.kind, DraftKind::Item | DraftKind::Sign);
         if turns {
             self.turn = (self.turn + std::f64::consts::FRAC_PI_2) % std::f64::consts::TAU;
         }
@@ -783,6 +794,13 @@ impl DraftTool {
                 turn: self.turn,
                 mirrored: false,
             },
+            DraftKind::Sign => Draft::Sign {
+                kind: self.item?,
+                at,
+                turn: self.turn,
+                mirrored: false,
+            },
+            DraftKind::ScaleBar => Draft::ScaleBar { at },
             DraftKind::Symbol => {
                 let (kind, view, length) = self.symbol?;
                 Draft::Symbol(Symbol {
@@ -948,6 +966,8 @@ impl DraftTool {
             | DraftKind::Row
             | DraftKind::Insulation
             | DraftKind::Symbol
+            | DraftKind::Sign
+            | DraftKind::ScaleBar
             | DraftKind::North => {
                 let at = self.snap.map_or(pointer.at, |s| s.point);
                 if self.kind == DraftKind::Line {
@@ -1002,7 +1022,7 @@ impl DraftTool {
         reach: f64,
     ) -> Result<Option<ElementId>> {
         let full = match self.kind {
-            DraftKind::Item | DraftKind::Symbol => true,
+            DraftKind::Item | DraftKind::Symbol | DraftKind::Sign | DraftKind::ScaleBar => true,
             DraftKind::Reference => self.mark.is_none() || self.points.len() == 1,
             DraftKind::Row | DraftKind::Spot | DraftKind::Coordinates => self.points.len() == 1,
             // Whatever it is about has been picked.

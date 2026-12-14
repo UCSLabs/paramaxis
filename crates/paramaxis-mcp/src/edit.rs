@@ -237,8 +237,8 @@ const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "load_family",
-        about: "Loads one of the families in the library that overview lists. What it \
-                makes, as, stands for its first type.",
+        about: "Loads one of the families in the library, or one of the symbols, that overview \
+                lists. What it makes, as, stands for its first type.",
         required: &[("name", Text, "")],
         optional: &[],
     },
@@ -1264,7 +1264,7 @@ fn top(t: &Transaction<'_>, names: &Names, a: &Args<'_>) -> Result<Option<TopCon
 }
 
 /// A type that was asked for, if it is one of a kind.
-fn kind_of(
+pub(crate) fn kind_of(
     t: &Transaction<'_>,
     names: &Names,
     a: &Args<'_>,
@@ -1423,7 +1423,7 @@ fn run(
         }
         "load_family" => {
             let name = a.text("name")?;
-            let mut library = starter::LIBRARY.iter();
+            let mut library = starter::LIBRARY.iter().chain(starter::SYMBOLS);
             let entry = library.find(|e| e.name.eq_ignore_ascii_case(name));
             let entry = entry.ok_or_else(|| format!("{name:?} is not in the library"))?;
             let loaded = t

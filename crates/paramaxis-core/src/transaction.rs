@@ -1043,10 +1043,10 @@ impl<'a> Transaction<'a> {
         if self.type_record(type_id)?.size.is_some() {
             return Err(wrong_kind(type_id, "type that stands by itself"));
         }
-        if self.category(type_id)? == Category::DetailItems {
+        if self.category(type_id)?.is_for_drawings() {
             return Err(wrong_kind(
                 type_id,
-                "type for the model rather than a detail",
+                "type for the model rather than for drawings",
             ));
         }
         self.check_in_place_is_free(type_id)?;

@@ -1103,8 +1103,9 @@ impl Plan {
                 let region = d.region.iter().flat_map(|r| r.loops.concat());
                 let lines = d.lines.iter().flat_map(|(points, _)| points.clone());
                 let lines = lines.chain(fills).chain(region);
-                let words = d.label.iter().chain(&d.numbers);
-                lines.chain(words.map(|(at, _)| *at)).collect()
+                let words = d.label.iter().chain(&d.numbers).map(|(at, _)| *at);
+                let words = words.chain(d.words.iter().map(|w| w.at));
+                lines.chain(words).collect()
             }
         });
         let marks = marks.flat_map(|p| {
@@ -1659,6 +1660,17 @@ impl Mark {
                 for (at, text) in &drawn.numbers {
                     d.text(paper(at), TEXT * SMALL, text, color, Align::Centre);
                 }
+                for words in &drawn.words {
+                    d.push(Item::Text {
+                        at: paper(&words.at),
+                        angle: words.angle,
+                        height: words.height,
+                        text: words.says.clone(),
+                        color,
+                        align: Align::Centre,
+                        look: Lettering::default(),
+                    });
+                }
                 if let Some((at, text)) = &drawn.label {
                     let height = drawn.height.unwrap_or(TEXT);
                     d.text(paper(at), height, text, color, Align::Centre);
@@ -1765,6 +1777,15 @@ impl Mark {
                         .iter()
                         .chain(&d.numbers)
                         .any(|(at, text)| within(*at, -width(text) / 2.0, width(text) / 2.0))
+                    || d.words.iter().any(|w| {
+                        let tall = text_height * w.height / PAPER_TEXT;
+                        let half = w.says.chars().count() as f64 * tall * 0.4;
+                        // Along the writing, and up it.
+                        let (sin, cos) = w.angle.sin_cos();
+                        let (x, y) = (p.x - w.at.x, p.y - w.at.y);
+                        (x * cos + y * sin).abs() <= half + reach
+                            && (y * cos - x * sin).abs() <= tall / 2.0 + reach
+                    })
             }
         }
     }
@@ -1911,6 +1932,11 @@ impl Mark {
                 let small = height * SMALL as f32;
                 for (at, text) in &d.numbers {
                     write(frame, text, screen(*at), 0.0, small, color, true);
+                }
+                for words in &d.words {
+                    let own = height * (words.height / PAPER_TEXT) as f32;
+                    let turn = -words.angle as f32;
+                    write(frame, &words.says, screen(words.at), turn, own, color, true);
                 }
                 if let Some((at, text)) = &d.label {
                     let own = d.height.map(|h| h / PAPER_TEXT).unwrap_or(1.0) as f32;

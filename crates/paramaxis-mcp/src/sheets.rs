@@ -12,7 +12,7 @@ use serde_json::{Map, Value as Json, json};
 
 use crate::args::Args;
 use crate::edit::Kind::{Calculations, Flag, Id, Ids, Number, Numbers, Point, Points, Text};
-use crate::edit::{Field, Operation, Problem};
+use crate::edit::{Field, Operation, Problem, kind_of};
 use crate::read::{at, tidy};
 use crate::{Names, Outcome, Project};
 
@@ -115,6 +115,32 @@ pub const OPERATIONS: &[Operation] = &[
                  1000 if left out.",
             ),
         ],
+    },
+    Operation {
+        name: "place_symbols",
+        about: "Puts a symbol on one view or sheet, as large on paper at any scale. load_family \
+                loads those that overview lists. What each says, such as its letter, is one of \
+                its parameters, for set_parameters.",
+        required: &[
+            (
+                "view",
+                Id,
+                "A plan, elevation, section or drafting view, or the number of a sheet, where \
+                 points are in mm on paper from its bottom left corner.",
+            ),
+            ("type", Id, "A type of symbol."),
+            ("at", Points, "Where each goes."),
+        ],
+        optional: &[("rotation", Number, "Degrees anticlockwise.")],
+    },
+    Operation {
+        name: "create_scale_bar",
+        about: "Draws a bar of five parts that shows the scale of a view, and follows it.",
+        required: &[
+            ("view", Id, "A plan, elevation, section or drafting view."),
+            ("at", Point, "Where its left end goes."),
+        ],
+        optional: &[],
     },
     Operation {
         name: "create_detail_lines",
@@ -646,6 +672,39 @@ pub fn run(
                 None => {
                     let view = plan(t, names, a)?;
                     t.create_draft(view, line)?
+                }
+            })
+        }
+        "place_symbols" => {
+            let kind = kind_of(t, names, a, |c| c == Category::Symbols)?;
+            let kind = kind.ok_or("\"type\" is missing")?;
+            let turn = a.number_or("rotation", 0.0)?.to_radians();
+            let side = drawn_on(t, names, a)?;
+            let mut made = vec![];
+            for at in a.points("at")? {
+                let sign = Draft::Sign {
+                    kind,
+                    at,
+                    turn,
+                    mirrored: false,
+                };
+                made.push(match side {
+                    Some(side) => t.create_draft_on(side, sign)?,
+                    None => {
+                        let view = plan(t, names, a)?;
+                        t.create_draft(view, sign)?
+                    }
+                });
+            }
+            Ok(made)
+        }
+        "create_scale_bar" => {
+            let bar = Draft::ScaleBar { at: a.point("at")? };
+            one(match drawn_on(t, names, a)? {
+                Some(side) => t.create_draft_on(side, bar)?,
+                None => {
+                    let view = plan(t, names, a)?;
+                    t.create_draft(view, bar)?
                 }
             })
         }

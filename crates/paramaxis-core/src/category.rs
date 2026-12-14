@@ -47,6 +47,11 @@ macro_rules! categories {
                 matches!(self, Self::Doors | Self::Windows | Self::WallOpenings)
             }
 
+            /// Whether families of this category are only for drawing with.
+            pub fn is_for_drawings(self) -> bool {
+                matches!(self, Self::DetailItems | Self::Symbols)
+            }
+
             /// Whether elements of this category have a boundary and a thickness.
             pub fn is_slab(self) -> bool {
                 matches!(self, Self::Floors | Self::Roofs | Self::Ceilings | Self::Soffits)
@@ -128,6 +133,7 @@ categories! {
     DetailLines, "Detail Lines", Annotation, true, false, [];
     FilledRegions, "Filled Regions", Annotation, true, false, [];
     DetailItems, "Detail Items", Annotation, false, false, [];
+    Symbols, "Symbols", Annotation, false, false, [];
     TextNotes, "Text Notes", Annotation, true, false, [];
     DoorTags, "Door Tags", Annotation, false, false, [];
     TitleBlocks, "Title Blocks", Annotation, false, false, ["Thin Lines", "Wide Lines"];

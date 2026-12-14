@@ -247,6 +247,7 @@ impl Transaction<'_> {
                     .map_err(|e| e.within(&solid.name))?;
             }
         }
+        self.check_words(family, &solids)?;
         (record.planes, record.solids) = (planes, solids);
         self.write(family, Some(Record::Family(record)));
         self.check_family(family)

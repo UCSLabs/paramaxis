@@ -154,10 +154,11 @@ icons! {
     CALLOUT = "h M3 3h11v11H3z|i M14 14l3 3|f M16 16h6v5h-6z";
     LEGEND = "f M3 4h5v4H3zM3 10h5v4H3zM3 16h5v4H3z|a M11 6h10M11 12h10M11 18h7";
     DETAIL_ITEM = "f M2 5h9v6H2zM13 5h9v6h-9zM7 13h10v6H7z";
-    DETAIL_ROW = "f M2 8h6v8H2zM9 8h6v8H9zM16 8h6v8h-6z";
     INSULATION = "i M3 5h18M3 19h18|a M3 19l3-14 3 14 3-14 3 14 3-14 3 14";
     TAG = "f M3 12l7-7h11v14H10z|a M12 12h6|d M8 12h.01";
     TAG_ALL = "f M2 9l5-5h9v10H7z|f M9 15l5-5h8v10h-8z";
+    SYMBOL = "f M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18z|a M8.5 16.5L12 7l3.5 9.5M9.8 13.5h4.4";
+    SCALE_BAR = "f M2 10h5v5H2z|f M12 10h5v5h-5z|i M2 10h20v5H2z|a M2 6v2M12 6v2M22 6v2";
     TAGS_APART = "f M2 3h9v6H2z|f M13 15h9v6h-9z|a M13 6h6v6M16 9l3 3 3-3M11 18H5v-6M8 15l-3-3-3 3";
     TEXT = "i M5 7V4h14v3M12 4v16|a M9 20h6";
 
@@ -286,6 +287,7 @@ pub fn of(category: Category) -> &'static str {
         C::ModelText => MODEL_TEXT,
         C::DetailLines => DETAIL_LINE,
         C::DetailItems => DETAIL_ITEM,
+        C::Symbols => SYMBOL,
         C::FilledRegions => REGION,
         C::Tags | C::DoorTags => TAG,
         C::TextNotes => TEXT,

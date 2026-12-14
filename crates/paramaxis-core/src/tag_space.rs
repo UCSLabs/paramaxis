@@ -139,8 +139,13 @@ fn of_drawn(drawn: &Drawn, paper: f64) -> Vec<Space> {
         half: half_of(text, letters).map(|v| v * paper),
         angle: 0.0,
     });
+    let own = drawn.words.iter().map(|w| Space {
+        at: w.at,
+        half: half_of(&w.says, w.height).map(|v| v * paper),
+        angle: w.angle,
+    });
     let note = drawn.note.iter().map(|n| of_note(n, paper));
-    words.chain(note).collect()
+    words.chain(own).chain(note).collect()
 }
 
 /// The room that something written takes up.

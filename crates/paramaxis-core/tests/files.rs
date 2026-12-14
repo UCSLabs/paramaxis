@@ -594,6 +594,19 @@ fn everything() -> (Project, ElementId) {
                 mirrored: true,
             };
             t.create_draft(plan, item)?;
+            let symbol = starter::SYMBOLS.iter().find(|e| e.name == "Fall Arrow");
+            let symbol = t.load_family_file(symbol.unwrap().file)?;
+            let sign = Draft::Sign {
+                kind: t.types_of(symbol)[0],
+                at: corner(0.1 + 0.2, 50.0),
+                turn: 0.1,
+                mirrored: true,
+            };
+            let sign = t.create_draft(plan, sign)?;
+            let says = t.family_parameters(symbol)[0];
+            t.set_parameter(sign, says, Value::Text("1:80".into()))?;
+            let bar = corner(0.1 + 0.2, -90.0);
+            t.create_draft(plan, Draft::ScaleBar { at: bar })?;
             let row = Draft::Row {
                 kind,
                 from: corner(0.0, 0.0),
@@ -2626,12 +2639,19 @@ fn files_saved_by_format_164_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_165_still_open() {
+    let doc = Document::from_file(include_str!("data/format-165.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_165_still_open() {
-    assert_eq!(FORMAT_VERSION, 165);
-    let text = include_str!("data/format-165.paramaxis");
+fn files_saved_by_format_166_still_open() {
+    assert_eq!(FORMAT_VERSION, 166);
+    let text = include_str!("data/format-166.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

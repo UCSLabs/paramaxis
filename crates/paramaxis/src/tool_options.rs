@@ -898,7 +898,7 @@ pub fn component_palette<'a>(
 ) -> Element<'a, ComponentMessage> {
     let name = |id| doc.name(id).unwrap_or_default();
     let families = doc.loaded_families().into_iter();
-    let families = families.filter(|(_, c)| !c.is_hosted() && *c != Category::DetailItems);
+    let families = families.filter(|(_, c)| !c.is_hosted() && !c.is_for_drawings());
     let types: Vec<_> = families
         .flat_map(|(family, _)| doc.types_of(family).into_iter().map(move |t| (family, t)))
         .map(|(family, id)| Choice {

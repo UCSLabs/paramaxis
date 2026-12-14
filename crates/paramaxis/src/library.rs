@@ -1,13 +1,13 @@
 //! Families that come with the program, loaded into a project when wanted.
 
-pub use paramaxis_core::starter::{DETAILS, Entry, LIBRARY};
+pub use paramaxis_core::starter::{DETAILS, Entry, LIBRARY, SYMBOLS};
 use paramaxis_core::{
     Category, Color, DataType, ElementId, FamilyAxis, FamilyPlane, NewParameter, ParameterScope,
     Result, Solid, SolidShape, Transaction, Value,
 };
 
 /// Categories that a new family can be made in.
-pub const CATEGORIES: [Category; 19] = [
+pub const CATEGORIES: [Category; 20] = [
     Category::Furniture,
     Category::Casework,
     Category::PlumbingFixtures,
@@ -25,6 +25,7 @@ pub const CATEGORIES: [Category; 19] = [
     Category::Parking,
     Category::GenericModels,
     Category::DetailItems,
+    Category::Symbols,
     Category::Doors,
     Category::Windows,
 ];
@@ -32,6 +33,10 @@ pub const CATEGORIES: [Category; 19] = [
 /// A family to start from: a block tied to a plane on each side, with one type.
 pub fn create(t: &mut Transaction<'_>, name: &str, category: Category) -> Result<ElementId> {
     let family = t.load_family(name, category)?;
+    if category == Category::Symbols {
+        start_symbol(t, family)?;
+        return Ok(family);
+    }
     let block = |from: [&str; 3], to: [&str; 3]| Solid {
         name: "Block".into(),
         shape: SolidShape::Box {
@@ -90,6 +95,45 @@ pub fn create(t: &mut Transaction<'_>, name: &str, category: Category) -> Result
     t.set_solids(family, vec![solid])?;
     t.create_type(family, "Type 1")?;
     Ok(family)
+}
+
+/// A letter in a box, of sizes on paper, and each with a letter of its own.
+fn start_symbol(t: &mut Transaction<'_>, family: ElementId) -> Result<()> {
+    let letter = NewParameter::new("Letter", DataType::Text, ParameterScope::Instance);
+    t.add_family_parameter(family, letter, Value::Text("A".into()))?;
+    let size = NewParameter::new("Size", DataType::Length, ParameterScope::Type);
+    t.add_family_parameter(family, size, Value::Length(8.0))?;
+    let corners = [
+        ["-Size/2", "-Size/2"],
+        ["Size/2", "-Size/2"],
+        ["Size/2", "Size/2"],
+        ["-Size/2", "Size/2"],
+        ["-Size/2", "-Size/2"],
+    ];
+    let part = |name: &str, shape| Solid {
+        name: name.into(),
+        shape,
+        color: Color { r: 0, g: 0, b: 0 },
+        visible: String::new(),
+        material: String::new(),
+        in_plan: true,
+        when_cut: false,
+        in_front: true,
+        in_side: true,
+        levels: Default::default(),
+        void: false,
+    };
+    let edge = SolidShape::Line {
+        path: corners.map(|c| c.map(String::from)).to_vec(),
+    };
+    let writing = SolidShape::Words {
+        at: ["0".into(), "0".into()],
+        height: "3".into(),
+        says: "{Letter}".into(),
+    };
+    t.set_solids(family, vec![part("Edge", edge), part("Writing", writing)])?;
+    t.create_type(family, "Type 1")?;
+    Ok(())
 }
 
 #[cfg(test)]

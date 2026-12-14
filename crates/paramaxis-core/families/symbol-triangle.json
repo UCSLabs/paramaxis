@@ -1,0 +1,74 @@
+{
+ "format": "paramaxis-family",
+ "version": 8,
+ "name": "Letter in a Triangle",
+ "category": "Symbols",
+ "parameters": [
+  {
+   "name": "Letter",
+   "kind": "Text",
+   "per_instance": true,
+   "default": {
+    "Text": "A"
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Edge",
+   "shape": {
+    "Line": {
+     "path": [
+      [
+       "-5",
+       "-3"
+      ],
+      [
+       "5",
+       "-3"
+      ],
+      [
+       "0",
+       "5.6"
+      ],
+      [
+       "-5",
+       "-3"
+      ]
+     ]
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Writing",
+   "shape": {
+    "Words": {
+     "at": [
+      "0",
+      "-0.6"
+     ],
+     "height": "2.5",
+     "says": "{Letter}"
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "Usual",
+   "values": {}
+  }
+ ]
+}

@@ -1823,6 +1823,7 @@ impl Document {
             | Category::SpotElevations
             | Category::DetailLines
             | Category::DetailItems
+            | Category::Symbols
             | Category::FilledRegions => &[Comments],
             Category::Tags => &[Leader, FreeEnd, TagOrientation, TagAngle],
             Category::TextNotes => &[Contents, Comments, TextAlign, TextWidth],

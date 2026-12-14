@@ -147,6 +147,17 @@ library! {
 }
 
 library! {
+    /// Symbols for drawings, as large on paper at any scale.
+    SYMBOLS:
+    "North Point", "symbol-north";
+    "Fall Arrow", "symbol-fall";
+    "Centre Line", "symbol-centre";
+    "Letter in a Circle", "symbol-circle";
+    "Letter in a Triangle", "symbol-triangle";
+    "Detail Number", "symbol-detail";
+}
+
+library! {
     LIBRARY:
     "Desk", "desk";
     "Office Chair", "chair";

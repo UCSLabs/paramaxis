@@ -1,0 +1,114 @@
+{
+ "format": "paramaxis-family",
+ "version": 8,
+ "name": "Fall Arrow",
+ "category": "Symbols",
+ "parameters": [
+  {
+   "name": "Says",
+   "kind": "Text",
+   "per_instance": true,
+   "default": {
+    "Text": "Fall"
+   }
+  },
+  {
+   "name": "Length",
+   "kind": "Length",
+   "default": {
+    "Length": 20.0
+   }
+  }
+ ],
+ "solids": [
+  {
+   "name": "Line",
+   "shape": {
+    "Line": {
+     "path": [
+      [
+       "-Length/2",
+       "0"
+      ],
+      [
+       "Length/2 - 3",
+       "0"
+      ]
+     ]
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Head",
+   "shape": {
+    "Extrusion": {
+     "corners": [
+      [
+       "Length/2",
+       "0"
+      ],
+      [
+       "Length/2 - 3",
+       "1"
+      ],
+      [
+       "Length/2 - 3",
+       "-1"
+      ]
+     ],
+     "from": "0",
+     "to": "1"
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Writing",
+   "shape": {
+    "Words": {
+     "at": [
+      "0",
+      "3"
+     ],
+     "height": "2.5",
+     "says": "{Says}"
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "Short",
+   "values": {
+    "Length": {
+     "Length": 12.0
+    }
+   }
+  },
+  {
+   "name": "Long",
+   "values": {
+    "Length": {
+     "Length": 30.0
+    }
+   }
+  }
+ ]
+}

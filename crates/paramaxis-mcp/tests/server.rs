@@ -1029,6 +1029,21 @@ fn a_set_of_drawings_can_be_made() {
     let arranged = arranged.unwrap();
     assert_eq!(arranged["results"][0]["ids"].as_array().unwrap().len(), 2);
     assert_eq!(arranged["results"][1]["ids"], json!([]));
+    // Symbols go on views and on sheets, and scale bars only on views.
+    let signs = edit(
+        &mut server,
+        json!([
+            {"op": "load_family", "name": "Letter in a Circle", "as": "kind"},
+            {"op": "place_symbols", "view": "L1", "type": "$kind", "at": [[0, 0], [900, 0]]},
+            {"op": "place_symbols", "view": sheet, "type": "$kind", "at": [[50, 50]],
+             "rotation": 90},
+            {"op": "create_scale_bar", "view": "L1", "at": [0, -2000]},
+        ]),
+    );
+    let signs = signs.unwrap();
+    assert_eq!(signs["results"][1]["ids"].as_array().unwrap().len(), 2);
+    let bar = json!([{"op": "create_scale_bar", "view": sheet, "at": [0, 0]}]);
+    assert!(edit(&mut server, bar).is_err());
     let views = call(&mut server, "list_views", json!({})).unwrap();
     let sheet_now = &views["sheets"][1];
     assert_eq!(sheet_now["number"], "X1");

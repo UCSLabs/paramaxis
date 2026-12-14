@@ -377,6 +377,10 @@ impl Document {
                             let on = self.sheet_of(crate::Placed::Plan(view));
                             self.cloud_drawn(cloud, paper, on)?
                         }
+                        kind @ (crate::Draft::Item { .. } | crate::Draft::Sign { .. }) => {
+                            let paper = f64::from(self.view_scale(view).unwrap_or(100));
+                            self.item_as_placed(kind, paper, Some(id))?
+                        }
                         kind => match crate::keynotes::numbered(self, kind, &numbers) {
                             Some(numbered) => self.drawn(view, &numbered, Some(model))?,
                             None => {

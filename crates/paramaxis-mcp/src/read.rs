@@ -142,6 +142,7 @@ pub fn overview(project: &mut Project) -> Outcome {
             Some(json!({"id": id.number(), "name": name}))
         }).collect::<Vec<_>>(),
         "library": starter::LIBRARY.iter().map(|e| e.name).collect::<Vec<_>>(),
+        "symbols": starter::SYMBOLS.iter().map(|e| e.name).collect::<Vec<_>>(),
         "can_undo": doc.undo_names().take(10).collect::<Vec<_>>(),
     }))
 }

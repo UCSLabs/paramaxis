@@ -1,0 +1,190 @@
+{
+ "format": "paramaxis-family",
+ "version": 8,
+ "name": "North Point",
+ "category": "Symbols",
+ "parameters": [],
+ "solids": [
+  {
+   "name": "Ring 1",
+   "shape": {
+    "Arc": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "from": [
+      "8",
+      "0"
+     ],
+     "to": [
+      "0",
+      "8"
+     ]
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Ring 2",
+   "shape": {
+    "Arc": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "from": [
+      "0",
+      "8"
+     ],
+     "to": [
+      "-8",
+      "0"
+     ]
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Ring 3",
+   "shape": {
+    "Arc": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "from": [
+      "-8",
+      "0"
+     ],
+     "to": [
+      "0",
+      "-8"
+     ]
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Ring 4",
+   "shape": {
+    "Arc": {
+     "centre": [
+      "0",
+      "0"
+     ],
+     "from": [
+      "0",
+      "-8"
+     ],
+     "to": [
+      "8",
+      "0"
+     ]
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Dark half",
+   "shape": {
+    "Extrusion": {
+     "corners": [
+      [
+       "0",
+       "8"
+      ],
+      [
+       "0",
+       "-4"
+      ],
+      [
+       "-4",
+       "-7"
+      ]
+     ],
+     "from": "0",
+     "to": "1"
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "Light half",
+   "shape": {
+    "Line": {
+     "path": [
+      [
+       "0",
+       "8"
+      ],
+      [
+       "4",
+       "-7"
+      ],
+      [
+       "0",
+       "-4"
+      ]
+     ]
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "North",
+   "shape": {
+    "Words": {
+     "at": [
+      "0",
+      "11"
+     ],
+     "height": "3.5",
+     "says": "N"
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "Usual",
+   "values": {}
+  }
+ ]
+}

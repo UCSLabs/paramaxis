@@ -3,10 +3,12 @@
 
 use iced::widget::canvas::{self, Event, Frame, Geometry, LineDash, Path, Stroke, Text};
 use iced::{Color, Element, Fill, Point, Rectangle, Renderer, Theme, mouse};
-use paramaxis_core::{DataType, Document, ElementId, FamilyAxis, Line2, Point2, Prism};
+use paramaxis_core::{
+    Category, DataType, Document, ElementId, FamilyAxis, Line2, Point2, Prism, Words,
+};
 
 use crate::menu::Drag;
-use crate::plan::{ACCENT, FAINT, INK, REACH, REFERENCE, SHEET, Transform, stroke, tone};
+use crate::plan::{ACCENT, FAINT, INK, REACH, REFERENCE, SHEET, Transform, stroke, tone, write};
 
 /// A place across or up, as a formula and what it comes to.
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +87,7 @@ pub enum Draws {
     /// Lines that only plans show.
     Line,
     Arc,
+    Words,
 }
 
 #[derive(Debug, Clone)]
@@ -103,6 +106,9 @@ pub enum Message {
 pub struct Plan {
     pub prisms: Vec<Prism>,
     symbol: Vec<Line2>,
+    words: Vec<Words>,
+    /// Whether its sizes are those on paper.
+    on_paper: bool,
     xs: Vec<Mark>,
     ys: Vec<Mark>,
     handles: Vec<Handle>,
@@ -125,6 +131,8 @@ impl Plan {
         self.prisms = doc.prisms(kind, None, 200.0).unwrap_or_default();
         let symbol = doc.symbol_lines(kind, None, 200.0).unwrap_or_default();
         self.symbol = symbol.into_iter().map(|l| l.line).collect();
+        self.words = doc.family_words(kind, None).unwrap_or_default();
+        self.on_paper = doc.category(family) == Ok(Category::Symbols);
         // Lines at the middle, and at lengths that the family has a name for.
         let names = doc.family_parameters(family).into_iter();
         let names = names.filter(|id| doc.parameter_type(*id) == Ok(DataType::Length));
@@ -223,6 +231,10 @@ impl Plan {
                 }
                 self.corners.len() == 2
             }
+            Draws::Words => {
+                self.corners = vec![spot];
+                true
+            }
             Draws::Arc => {
                 if !again {
                     self.corners.push(spot);
@@ -268,6 +280,7 @@ impl Plan {
             (Some(Draws::Arc), 0) => "Click the centre, such as a hinge.",
             (Some(Draws::Arc), 1) => "Click where the arc starts.",
             (Some(Draws::Arc), _) => "Click the way to where it ends.",
+            (Some(Draws::Words), _) => "Click where the middle of the writing goes.",
             (Some(Draws::Strip), 0) => "Click where the strip starts.",
             (Some(Draws::Strip), _) => "Click the next corner, or the last one again to finish.",
         }
@@ -307,8 +320,13 @@ impl Plan {
             let points = self.prisms.iter().flat_map(|p| p.outline.iter()).copied();
             let mut points: Vec<_> = points.collect();
             points.extend(self.symbol.iter().flat_map(|l| l.points()));
+            points.extend(self.words.iter().flat_map(|w| {
+                let half = w.says.chars().count() as f64 * w.height * 0.4;
+                [-1.0, 1.0].map(|s| Point2::new(w.at.x + s * half, w.at.y + s * w.height))
+            }));
             if points.is_empty() {
-                points = vec![Point2::new(-500.0, -500.0), Point2::new(500.0, 500.0)];
+                let far = if self.on_paper { 10.0 } else { 500.0 };
+                points = vec![Point2::new(-far, -far), Point2::new(far, far)];
             }
             Transform::fit(&points, size).widened(1.5)
         })
@@ -354,10 +372,10 @@ pub fn runs(a: Point2, b: Point2) -> FamilyAxis {
 
 /// A round number, as fine as can be told apart on the screen.
 fn round(v: f64, scale: f64) -> Mark {
-    let steps = [1.0, 5.0, 10.0, 50.0, 100.0, 500.0];
+    let steps = [0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0, 500.0];
     let step = steps.into_iter().find(|s| *s >= scale * 4.0);
     let step = step.unwrap_or(1000.0);
-    let at = (v / step).round() * step + 0.0;
+    let at = ((v / step).round() * step * 10.0).round() / 10.0 + 0.0;
     Mark {
         formula: format!("{at}"),
         at,
@@ -505,6 +523,18 @@ impl canvas::Program<Message> for &Plan {
         }
         for line in &self.symbol {
             frame.stroke(&follow(&line.points(), false), stroke(INK, 1.6));
+        }
+        for words in &self.words {
+            let height = (words.height / view.scale()) as f32;
+            write(
+                &mut frame,
+                &words.says,
+                screen(words.at),
+                0.0,
+                height,
+                INK,
+                true,
+            );
         }
         let guide = |color| Stroke {
             line_dash: LineDash {

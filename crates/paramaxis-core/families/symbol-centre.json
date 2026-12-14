@@ -1,0 +1,53 @@
+{
+ "format": "paramaxis-family",
+ "version": 8,
+ "name": "Centre Line",
+ "category": "Symbols",
+ "parameters": [],
+ "solids": [
+  {
+   "name": "C",
+   "shape": {
+    "Words": {
+     "at": [
+      "-0.6",
+      "0.8"
+     ],
+     "height": "3.5",
+     "says": "C"
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  },
+  {
+   "name": "L",
+   "shape": {
+    "Words": {
+     "at": [
+      "0.6",
+      "-0.8"
+     ],
+     "height": "3.5",
+     "says": "L"
+    }
+   },
+   "color": {
+    "r": 0,
+    "g": 0,
+    "b": 0
+   },
+   "in_plan": true
+  }
+ ],
+ "types": [
+  {
+   "name": "Usual",
+   "values": {}
+  }
+ ]
+}
