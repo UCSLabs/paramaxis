@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#174a7c"/>
+  <!-- A building as its three faces, with the axes that it is set out by. -->
+  <g stroke="#ffffff" stroke-width="20" stroke-linejoin="round">
+    <path d="M512 270 L722 391 L512 512 L302 391 Z" fill="#ffffff"/>
+    <path d="M302 391 L512 512 L512 754 L302 633 Z" fill="#8fbce6"/>
+    <path d="M722 391 L512 512 L512 754 L722 633 Z" fill="#3f84c4"/>
+  </g>
+  <g stroke="#ffb347" stroke-width="22" stroke-linecap="round" fill="none">
+    <path d="M512 754 V848"/>
+    <path d="M302 391 L220 344"/>
+    <path d="M722 391 L804 344"/>
+  </g>
+</svg>

@@ -23,6 +23,13 @@ This opens an empty project with two levels. Add a path to open a file, or `-- -
 building of 10,240 walls, or `-- --bench` to measure frame times with it.
 With `--building` as well, the sample has doors, windows, rooms, furniture and sheets.
 
+For a Mac app in a disk image, after `cargo build --release`:
+
+    packaging/mac/build.sh
+
+It goes in `target/mac`, for the kind of processor that it was built on, and is signed for that
+Mac only until there is a developer account to sign it for others. The icon is `packaging/icon.svg`.
+
 | | |
 |---|---|
 | New, open, save | Cmd+N, Cmd+O, Cmd+S, and Cmd+Shift+S to save as |

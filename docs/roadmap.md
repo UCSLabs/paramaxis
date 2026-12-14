@@ -250,8 +250,60 @@ tested and committed before the next begins. Section numbers refer to the spec.
 239. Which way floors span, and symbols for that, for beam systems and for the way up stairs (9.7)
 240. Lines of tags that bend, and end anywhere (9.7)
 241. Tags about several things, whose lines can be merged (9.7)
+242. A Mac app with an icon, in a disk image, and a plan to the first release
 
 Cloud features are excluded, as in the spec (21).
+
+## To the first release
+
+What an everyday project needs, in about this order. Each is a slice, though some
+may turn out to be two. Anything below that is not here ships as a known limit.
+
+Drawing and editing:
+
+1. Layers that join where walls end on each other, and wrap at openings
+2. A say in how walls meet: which runs through, whatever its height, or that they do not join
+3. Area boundaries and room lines that follow walls that move
+4. Curved neighbours, and walls that end on the side of one that moves, follow it
+5. Real materials for doors, windows, families, structure and stairs, not fixed looks
+6. More designs of door and window, and frames with sizes
+7. Symbols in plans for doors and windows with parts of their own
+8. Eaves cut square or upright, and returns on fascias and gutters
+9. Beams cut back where they meet columns and each other
+10. Groups with their writing, saved to files
+
+Views, sheets and documents:
+
+11. Angles, radii, spot coordinates and slopes on elevations and sections
+12. Tags that keep off each other
+13. Symbols of one's own for drawings, and a scale bar
+14. Parameters of one's own for views and sheets, and browsers sorted by them
+15. Sheets as large as their title block
+16. True north, a survey point and coordinates from it
+17. Crops that are not rectangles
+18. Colour schemes with chosen colours and ranges
+19. Object styles for parts of categories, line patterns of one's own, and patterns by category
+20. Views set to a design option, and phase filters of one's own
+21. Dimensions, layers by choice, and elevations in DWG and DXF files
+22. Contours with heights, and ground with areas of different materials
+23. Schedules with heights of rows, and lettering for each part
+
+Release:
+
+24. Structural and energy results marked as indicative wherever they are shown or written out
+25. Files opened by double-clicking them
+26. A version that says which it is, and notes of what changed
+27. A project to start from that shows what there is, and a guide to the first hour
+28. Help with pictures
+29. A Windows build, its installer and a printing window there
+30. A Linux build
+31. Signed and notarised installers
+32. A week of use on varied, large projects, and what that turns up
+
+Those need other people: developer accounts with Apple and for Windows, which also needs a
+machine to try it on; a licence for the app, and a view on that of `acadrust`; a search for
+the name; IFC, DWG, DXF and gbXML files opened in other programs; a drawing printed; and an
+engineer to look at the results of the structural and energy checks.
 
 ## Known gaps in finished slices
 
