@@ -178,5 +178,9 @@ The choice of UI toolkit is explained in `docs/iced-trial.md`.
 
 Not yet decided.
 
+Paramaxis is built with the work of others. Their licences are in the app under Help, then Licences
+and notices, and `paramaxis-cli notices` prints them. `notices/gather.py` collects them, and stops at
+any licence that nobody has looked at. Run it after changing what is in `Cargo.lock`.
+
 Solid text uses Fira Sans, which is under the SIL Open Font License. Its terms are in
 `crates/paramaxis-core/fonts/OFL.txt`, and go with any copy of the program.

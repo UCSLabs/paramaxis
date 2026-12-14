@@ -6,10 +6,11 @@ use std::sync::LazyLock;
 use iced::widget::{button, column, rich_text, row, scrollable, space, span, text, text_input};
 use iced::{Center, Element, Fill, Font};
 use paramaxis_core::Category;
+use paramaxis_core::notices::{self, Notice};
 use paramaxis_tools::{DraftKind, LineKind, Op};
 
 use crate::app::App;
-use crate::dialog::{self, main, title};
+use crate::dialog::{self, action, main, title};
 use crate::manage;
 use crate::review::Page;
 use crate::tool::Tool;
@@ -32,6 +33,8 @@ pub struct Help {
     /// What it was opened about, which heads the list.
     about: &'static str,
     search: String,
+    /// Which of the notices is read, if those are shown instead.
+    notice: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -40,6 +43,9 @@ pub enum Message {
     Open,
     Choose(&'static str),
     Search(String),
+    /// Goes to the notices, or back from them.
+    Notices(bool),
+    Notice(usize),
     Close,
 }
 
@@ -52,6 +58,7 @@ impl Help {
             topic,
             about: topic,
             search: String::new(),
+            notice: None,
         }
     }
 
@@ -83,7 +90,79 @@ impl Help {
         found
     }
 
+    /// The notices whose names or licences have every word looked for.
+    fn noticed(&self) -> Vec<(usize, &'static Notice)> {
+        let search = self.search.to_lowercase();
+        let all = notices::EACH.iter().enumerate();
+        let has = |(_, n): &(usize, &Notice)| {
+            let all = format!("{} {}", n.name, n.licence).to_lowercase();
+            search.split_whitespace().all(|w| all.contains(w))
+        };
+        all.filter(has).collect()
+    }
+
+    /// The licences of what the program is built with.
+    fn notices(&self, at: usize) -> Element<'_, Message> {
+        let found = self.noticed();
+        let shown = found.iter().find(|(i, _)| *i == at);
+        let shown = shown.or(found.first()).copied();
+        let names = found.iter().map(|(i, notice)| {
+            let here = shown.is_some_and(|(at, _)| at == *i);
+            button(text(notice.name).size(12))
+                .width(Fill)
+                .padding([4, 8])
+                .style(crate::ribbon::flat(here))
+                .on_press(Message::Notice(*i))
+                .into()
+        });
+        let side = column![
+            text_input("Search notices", &self.search)
+                .id("Search notices")
+                .size(12)
+                .padding([5, 8])
+                .on_input(Message::Search),
+            scrollable(column(names).padding(iced::Padding::ZERO.right(12))).height(Fill),
+        ]
+        .spacing(8)
+        .width(210);
+        let page: Element<'_, Message> = match shown {
+            None => text("Nothing is called that.")
+                .size(13)
+                .style(text::secondary)
+                .into(),
+            Some((_, notice)) => column![
+                text(notice.name).size(16),
+                text(format!("{}\n{}", notice.licence, notice.address))
+                    .size(12)
+                    .style(text::secondary),
+                text(notice.text).size(12).width(Fill),
+            ]
+            .spacing(10)
+            .padding(iced::Padding::ZERO.right(14))
+            .into(),
+        };
+        let body = column![
+            title("Licences and notices", Some(Message::Close), None),
+            text("Paramaxis is built with the work of others. These are their terms.")
+                .size(12)
+                .style(text::secondary),
+            row![side, scrollable(page).width(Fill).height(Fill)]
+                .spacing(18)
+                .height(Fill),
+            row![
+                action("Back to help", Some(Message::Notices(false))),
+                space().width(Fill),
+                main("Done", Some(Message::Close)),
+            ]
+            .align_y(Center),
+        ];
+        dialog::show(body.spacing(12), 760.0, 520.0)
+    }
+
     pub fn view(&self) -> Element<'_, Message> {
+        if let Some(at) = self.notice {
+            return self.notices(at);
+        }
         let found = self.found();
         // What is read stays among what was looked for.
         let shown = found.iter().find(|(name, _)| *name == self.topic);
@@ -127,8 +206,10 @@ impl Help {
                     .size(12)
                     .style(text::secondary),
                 space().width(Fill),
+                action("Licences and notices", Some(Message::Notices(true))),
                 main("Done", Some(Message::Close)),
             ]
+            .spacing(8)
             .align_y(Center),
         ];
         dialog::show(body.spacing(12), 760.0, 520.0)
@@ -158,6 +239,11 @@ impl App {
             (Message::Close, _) => self.help = None,
             (Message::Choose(topic), Some(help)) => help.topic = topic,
             (Message::Search(search), Some(help)) => help.search = search,
+            (Message::Notices(on), Some(help)) => {
+                help.notice = on.then_some(0);
+                help.search.clear();
+            }
+            (Message::Notice(at), Some(help)) => help.notice = Some(at),
             _ => {}
         }
     }
@@ -347,6 +433,16 @@ mod tests {
         for (name, says) in TOPICS.iter() {
             assert_eq!(says.matches('`').count() % 2, 0, "{name}");
         }
+    }
+
+    #[test]
+    fn notices_are_found_by_name_or_licence() {
+        let mut help = Help::about("Levels");
+        assert_eq!(help.noticed().len(), notices::EACH.len());
+        help.search = "mpl-2.0".into();
+        let found = help.noticed();
+        assert!(found.iter().any(|(_, n)| n.name.starts_with("acadrust ")));
+        assert!(found.iter().all(|(_, n)| n.licence.contains("MPL")));
     }
 
     #[test]

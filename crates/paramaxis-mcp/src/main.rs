@@ -23,6 +23,7 @@ Paramaxis on the command line
                                           Uses any tool that assistants have
   paramaxis-cli tools [TOOL]              Lists them, or what one takes
   paramaxis-cli mcp [FILE] [--alone]      Serves them to an assistant (MCP)
+  paramaxis-cli notices                   The licences of what this is built with
 
 FILE is a .paramaxis project or an .ifc model. Without one, call works on the
 project that is open in the app, as mcp does if the app is open to assistants:
@@ -205,6 +206,10 @@ fn run(typed: &Typed) -> Result<(), String> {
                 on(&mut server, "save_project", &given)?;
             }
             show(&done)?;
+        }
+        Some("notices") => {
+            // Whoever reads it may stop early.
+            let _ = io::stdout().write_all(paramaxis_core::notices::ALL.as_bytes());
         }
         Some("call") => {
             let tool = typed.word(1, "which tool")?;

@@ -228,6 +228,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 217. Copying types, styles and settings from another project (15.23)
 218. Reference planes that are level or slope, drawn in elevations and sections (9.1)
 219. Curtain wall panels that are like any wall type (9.1)
+220. Licences and notices of everything the app is built with, in the app and on the command line
 
 Cloud features are excluded, as in the spec (21).
 
@@ -469,6 +470,9 @@ Cloud features are excluded, as in the spec (21).
   3D solids and pictures, shows gradients as one colour, and always goes on one level. Linked drawings show as they last were if their file is missing,
   and one that has changed is updated as an edit that can be undone. Neither has been tried yet with files from, or in, other CAD programs.
 - Scans are read with the `e57` (MIT), `las` (MIT) and `laz` (Apache-2.0) crates.
+- The notices are gathered from what each package says of itself, which is not a legal opinion. Two
+  small ones that only Macs use, `block` and `dispatch`, say they are MIT but have no licence text
+  anywhere, so they are shown with the one their author gave `malloc_buf`.
 - DWG support is the `acadrust` crate (MPL-2.0). Its notices credit ACadSharp
   (MIT), but comments in its source also cite the format notes of LibreDWG, which
   is GPL. Worth a look by whoever decides on licensing before anything ships. Only

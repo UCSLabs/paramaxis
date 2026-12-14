@@ -55,6 +55,7 @@ mod material;
 mod measure;
 mod model;
 mod notes;
+pub mod notices;
 mod option;
 mod parameter;
 mod part;
