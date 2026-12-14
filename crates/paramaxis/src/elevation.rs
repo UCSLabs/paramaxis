@@ -972,26 +972,35 @@ impl Elevation {
         found
     }
 
-    /// Has a click at a place give the height of the edge that is there, or else
-    /// of the place itself. Returns where that is.
-    pub fn aim_height(
+    /// Tells what is being drawn which edge is at a place, if it is about those.
+    /// A height is of that, or else of the place itself. Returns where that is.
+    pub fn aim(
         &self,
         (doc, model): (&Document, &BuildingModel),
         scene: &Scene,
         tool: &mut DraftTool,
         (at, reach): (Point2, f64),
     ) -> Point2 {
-        if tool.kind != paramaxis_tools::DraftKind::Spot || tool.from().is_some() {
+        if !tool.wants_edge() {
             return at;
         }
+        let Some(side) = self.side() else {
+            return at;
+        };
         let ids = self.measured_at(scene, at, reach);
-        let near = self
-            .side()
-            .map(|s| doc.heights_near(s, &ids, (at, reach), model));
-        tool.height = near.and_then(|near| near.first().copied());
-        match tool.height {
-            Some(_) => at,
-            None => self.snapped(at, reach),
+        let is_height = tool.kind == paramaxis_tools::DraftKind::Spot;
+        if is_height {
+            let near = doc.heights_near(side, &ids, (at, reach), model);
+            tool.height = near.first().copied();
+        }
+        let near = match tool.height {
+            Some(_) => vec![],
+            None => doc.edges_near(side, &ids, (at, reach), model),
+        };
+        tool.offer_edges(&near);
+        match is_height && tool.height.is_none() && tool.picked_edges().next().is_none() {
+            true => self.snapped(at, reach),
+            false => at,
         }
     }
 
@@ -1264,7 +1273,7 @@ impl Overlay<'_> {
 
     fn drawn_at(&self, at: Point2, reach: f64) -> Point2 {
         match self.draws {
-            Some(Draws::Draft(tool)) if tool.kind == paramaxis_tools::DraftKind::Spot => at,
+            Some(Draws::Draft(tool)) if tool.kind.picks_edges() => at,
             Some(Draws::Modify(_, tool)) if tool.op == paramaxis_tools::Op::MirrorPick => at,
             Some(
                 Draws::Edges(_)
@@ -2268,6 +2277,10 @@ impl canvas::Program<Message> for Overlay<'_> {
                 }
             }
             Some(Draws::Draft(tool)) if side.is_some() && tool.shows_on(side) => {
+                for line in tool.picked_edges() {
+                    let [a, b] = [line.start, line.end].map(|p| screen(p.x, p.y));
+                    frame.stroke(&Path::line(a, b), stroke(ACCENT, 3.0));
+                }
                 if let Some(drawn) = tool.preview() {
                     let mark = Mark::Drawn(Category::DetailLines, drawn.clone());
                     mark.draw(&mut frame, view, self.elevation.scale, ACCENT);

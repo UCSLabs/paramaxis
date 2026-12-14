@@ -13,7 +13,7 @@ use crate::slab::check_loops;
 use crate::transaction::{Transaction, check_points};
 use crate::{
     BuildingModel, Category, Color, Dashes, Document, ElementId, Error, Facing, Graphics, Line2,
-    Loop, Point2, RegionShape, RegionStyle, Result, SideReference, Transform,
+    Loop, Point2, RegionShape, RegionStyle, Result, SideEdge, SideReference, Transform,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72,10 +72,16 @@ pub enum SpotSays {
     Coordinates,
     /// How steep what is there is, and which way is down.
     Slope,
+    /// That as a triangle, with how far it rises for every hundred along. Only
+    /// on elevations and sections.
+    Triangle,
 }
 
 impl SpotSays {
+    /// What can be said on plans.
     pub const ALL: [Self; 3] = [Self::Height, Self::Coordinates, Self::Slope];
+    /// What can be said on elevations and sections.
+    pub const UPRIGHT: [Self; 4] = [Self::Height, Self::Coordinates, Self::Slope, Self::Triangle];
 
     fn is_usual(&self) -> bool {
         *self == Self::default()
@@ -86,6 +92,7 @@ impl SpotSays {
             Self::Height => "Height",
             Self::Coordinates => "Coordinates",
             Self::Slope => "Slope",
+            Self::Triangle => "Slope as a triangle",
         }
     }
 }
@@ -121,6 +128,31 @@ pub enum Draft {
         /// A place that stays as it is, if not given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         of: Option<crate::SideReference>,
+    },
+    /// The angle between two edges seen on an elevation or a section, in the
+    /// corner that a point is in.
+    SideAngle {
+        edges: [SideEdge; 2],
+        at: Point2,
+    },
+    /// The same as a radius, of a curve that is seen there.
+    SideRadius {
+        edge: SideEdge,
+        at: Point2,
+        #[serde(default, skip_serializing_if = "CurveSays::is_usual")]
+        says: CurveSays,
+    },
+    /// What is said about a place on an edge there.
+    SideSpot {
+        edge: SideEdge,
+        /// How much of the way along the edge it is.
+        share: f64,
+        /// Where that was when `at` was chosen.
+        to: Point2,
+        /// Where the writing goes, or an arrow.
+        at: Point2,
+        #[serde(default, skip_serializing_if = "SpotSays::is_usual")]
+        says: SpotSays,
     },
     Line {
         points: Vec<Point2>,
@@ -382,7 +414,7 @@ pub struct Drawn {
     pub mark: Option<(Point2, ViewMark)>,
 }
 
-fn away(a: Point2, b: Point2) -> f64 {
+pub(crate) fn away(a: Point2, b: Point2) -> f64 {
     Line2::new(a, b).length()
 }
 
@@ -399,19 +431,48 @@ pub(crate) fn arc(centre: Point2, radius: f64, from: f64, to: f64) -> Vec<Point2
 /// How far the middle of what says a height is over the line under it, on paper.
 pub const HEIGHT_OVER: f64 = 2.2;
 
+/// Writing with a line under it, that goes on to point at a place.
+/// That has the mark of a height there, or else a cross.
+pub(crate) fn flagged(
+    (at, to): (Point2, Point2),
+    says: String,
+    paper: f64,
+    is_height: bool,
+) -> Drawn {
+    let half = says.chars().count() as f64 * paper * 0.9 + paper * 0.5;
+    let under = at.y - paper * HEIGHT_OVER;
+    let side = if to.x < at.x { -half } else { half };
+    let place = |x: f64, y: f64| Point2::new(x, y);
+    let tip = |x: f64| place(to.x + paper * x, to.y + paper * 2.4);
+    let arm = |x: f64, y: f64| place(to.x + paper * x, to.y + paper * y);
+    let marks = match is_height {
+        true => vec![(vec![to, tip(-1.4), tip(1.4), to], false)],
+        false => vec![
+            (vec![arm(-1.2, -1.2), arm(1.2, 1.2)], false),
+            (vec![arm(-1.2, 1.2), arm(1.2, -1.2)], false),
+        ],
+    };
+    let line = vec![to, place(at.x + side, under), place(at.x - side, under)];
+    Drawn {
+        lines: marks.into_iter().chain([(line, false)]).collect(),
+        label: Some((at, says)),
+        ..Drawn::default()
+    }
+}
+
 /// A height in metres, from zero.
-fn said(z: f64) -> String {
+pub(crate) fn said(z: f64) -> String {
     format!("{:+.3}", in_metres(z))
 }
 
 /// Not less than nothing by less than is written.
-fn in_metres(v: f64) -> f64 {
+pub(crate) fn in_metres(v: f64) -> f64 {
     if v.abs() < 0.5 { 0.0 } else { v / 1000.0 }
 }
 
 /// How steep something is, from how far it rises for each unit across: as a
 /// fall where it is slight, and an angle where it is not.
-fn steepness(rise: f64) -> String {
+pub(crate) fn steepness(rise: f64) -> String {
     match 1.0 / rise {
         run if run >= 4.95 => {
             let run = format!("{run:.1}");
@@ -437,8 +498,11 @@ impl Draft {
     pub fn category(&self) -> Category {
         match self {
             Self::Angle { .. } | Self::Radius { .. } | Self::Length { .. } => Category::Dimensions,
+            Self::SideAngle { .. } | Self::SideRadius { .. } => Category::Dimensions,
             Self::Text(_) => Category::TextNotes,
-            Self::Spot { .. } | Self::Height { .. } => Category::SpotElevations,
+            Self::Spot { .. } | Self::Height { .. } | Self::SideSpot { .. } => {
+                Category::SpotElevations
+            }
             Self::Dimension { .. } => Category::Dimensions,
             Self::Keynote { .. }
             | Self::Tag { .. }
@@ -459,6 +523,8 @@ impl Draft {
         match self {
             Self::Angle { at, .. }
             | Self::Radius { at, .. }
+            | Self::SideAngle { at, .. }
+            | Self::SideRadius { at, .. }
             | Self::Spot { at, .. }
             | Self::Way { at, .. }
             | Self::North { at, .. }
@@ -474,7 +540,11 @@ impl Draft {
             Self::Steps { .. } => vec![],
             Self::Text(note) => note.points(),
             Self::Row { from, to, .. } | Self::Insulation { from, to, .. } => vec![*from, *to],
-            Self::Keynote { at, to, .. } | Self::Height { at, to, .. } => vec![*at, *to],
+            Self::Keynote { at, to, .. }
+            | Self::Height { at, to, .. }
+            | Self::SideSpot { at, to, .. } => {
+                vec![*at, *to]
+            }
             Self::Length { from, to, at } => vec![*from, *to, *at],
             Self::Line { points, bulges, .. } => run_points(points, bulges),
             Self::Cloud { outline, .. } => outline.clone(),
@@ -507,8 +577,12 @@ impl Draft {
 
     pub(crate) fn transform(&mut self, by: &Transform) {
         match self {
+            // What a place on an edge is about stays where it is.
             Self::Angle { at, .. }
             | Self::Radius { at, .. }
+            | Self::SideAngle { at, .. }
+            | Self::SideRadius { at, .. }
+            | Self::SideSpot { at, .. }
             | Self::Spot { at, .. }
             | Self::Dimension { at, .. }
             | Self::Way { at, .. }
@@ -585,6 +659,8 @@ impl Draft {
         match self {
             Self::Angle { references, .. } => references.map(|r| r.element).to_vec(),
             Self::Radius { wall, .. } => vec![*wall],
+            Self::SideAngle { edges, .. } => edges.map(|e| e.element).to_vec(),
+            Self::SideRadius { edge, .. } | Self::SideSpot { edge, .. } => vec![edge.element],
             Self::Steps { stair, .. } => vec![*stair],
             Self::Way { of, .. } => vec![*of],
             Self::Dimension { references, .. } => references.iter().map(|r| r.element).collect(),
@@ -663,25 +739,7 @@ impl Draft {
                 })),
                 ..Drawn::default()
             },
-            Self::Height { at, to, .. } => {
-                let says = said(to.y);
-                let half = says.chars().count() as f64 * paper * 0.9 + paper * 0.5;
-                let under = at.y - paper * HEIGHT_OVER;
-                let side = if to.x < at.x { -half } else { half };
-                let place = |x: f64, y: f64| Point2::new(x, y);
-                let tip = |x: f64| place(to.x + paper * x, to.y + paper * 2.4);
-                Drawn {
-                    lines: vec![
-                        (vec![*to, tip(-1.4), tip(1.4), *to], false),
-                        (
-                            vec![*to, place(at.x + side, under), place(at.x - side, under)],
-                            false,
-                        ),
-                    ],
-                    label: Some((*at, says)),
-                    ..Drawn::default()
-                }
-            }
+            Self::Height { at, to, .. } => flagged((*at, *to), said(to.y), paper, true),
             // Words by themselves, that go on away from what they are about.
             Self::Keynote {
                 at,
@@ -842,6 +900,15 @@ impl Draft {
                     )),
                 }
             }
+            Self::SideAngle { edges, .. } => edges.iter().try_for_each(SideEdge::check),
+            Self::SideRadius { edge, .. } => edge.check(),
+            Self::SideSpot { edge, share, .. } => {
+                edge.check()?;
+                match (0.0..=1.0).contains(share) {
+                    true => Ok(()),
+                    false => Err(Error::InvalidValue("that is not on the edge".into())),
+                }
+            }
             Self::Keynote { about: Some(_), .. } => Ok(()),
             Self::Keynote { key, .. } => crate::transaction::check_name(key),
             Self::North { turn, .. } if !turn.is_finite() => {
@@ -908,11 +975,19 @@ impl Document {
                 | Draft::Dimension { .. }
                 | Draft::Tag { .. }
                 | Draft::Height { .. }
+                | Draft::SideAngle { .. }
+                | Draft::SideRadius { .. }
+                | Draft::SideSpot { .. }
                 | Draft::Reference { .. }
         );
         let is_upright = matches!(
             drafting.kind,
-            Draft::Dimension { .. } | Draft::Tag { .. } | Draft::Height { .. }
+            Draft::Dimension { .. }
+                | Draft::Tag { .. }
+                | Draft::Height { .. }
+                | Draft::SideAngle { .. }
+                | Draft::SideRadius { .. }
+                | Draft::SideSpot { .. }
         );
         if drafting.side.is_none() && is_upright {
             return Err(Error::InvalidValue(
@@ -944,6 +1019,21 @@ impl Document {
         }
         if let Draft::Region(shape) = &drafting.kind {
             self.check_region_lines(shape)?;
+        }
+        if let Draft::SideSpot { edge, says, .. } = &drafting.kind {
+            let is_upright = edge.way.abs() > std::f64::consts::FRAC_PI_2 - 1e-6;
+            let why = match says {
+                SpotSays::Slope | SpotSays::Triangle if is_upright => {
+                    Some("an upright edge has no slope to speak of")
+                }
+                SpotSays::Coordinates if self.is_datum(edge.element) => {
+                    Some("that goes on for ever, so it is not at one place")
+                }
+                _ => None,
+            };
+            if let Some(why) = why {
+                return Err(Error::InvalidValue(why.into()));
+            }
         }
         if let Draft::Way { of, .. } = &drafting.kind
             && !self.has_way(*of)
@@ -1155,12 +1245,8 @@ impl Document {
             Draft::Length { from, to, .. } => Some(("", away(*from, *to))),
             Draft::Radius { wall, says, .. } => {
                 let line = self.wall_geometry(*wall).ok()?.location_line;
-                let (_, radius) = line.circle()?;
-                Some(match says {
-                    CurveSays::Radius => ("R ", radius),
-                    CurveSays::Diameter => ("Ø ", radius * 2.0),
-                    CurveSays::Length => ("", line.length()),
-                })
+                line.circle()?;
+                Some(crate::SeenCurve::from(line).length(*says))
             }
             _ => None,
         }
@@ -1182,53 +1268,7 @@ impl Document {
             Draft::Angle { references, at } => {
                 let [a, b] = references.map(|r| self.reference_line(r, model));
                 let (a, b) = (a?, b?);
-                let corner = a.crossing(b, *at)?;
-                let radius = away(corner, *at).max(paper * 3.0);
-                let angle = |(x, y): (f64, f64)| y.atan2(x).rem_euclid(TAU);
-                let turned = |l: Line2| {
-                    let (x, y) = l.direction_at(0.0);
-                    [angle((x, y)), angle((-x, -y))]
-                };
-                let mut ways: Vec<_> = turned(a).into_iter().chain(turned(b)).collect();
-                ways.sort_by(f64::total_cmp);
-                let here = angle((at.x - corner.x, at.y - corner.y));
-                let after = ways.iter().position(|w| *w > here).unwrap_or(0);
-                let (mut from, to) = (ways[(after + 3) % 4], ways[after]);
-                if from > to {
-                    from -= TAU;
-                }
-                let mut lines = vec![(arc(corner, radius, from, to), false)];
-                for way in [from, to] {
-                    let end = arc(corner, radius + paper * 2.0, way, way)[0];
-                    // From the nearer end of whichever line goes that way.
-                    let reach = [a, b].into_iter().flat_map(|l| [l.start, l.end]);
-                    let on = |p: &Point2| {
-                        let off = angle((p.x - corner.x, p.y - corner.y)) - way;
-                        away(corner, *p) > 1.0 && off.sin().abs() < 1e-6 && off.cos() > 0.0
-                    };
-                    let far = reach
-                        .filter(on)
-                        .map(|p| away(corner, p))
-                        .fold(0.0, f64::max);
-                    if far < radius {
-                        let start = arc(corner, far, way, way)[0];
-                        lines.push((vec![start, end], false));
-                    }
-                }
-                let label = arc(corner, radius + paper * 7.0, (from + to) / 2.0, to)[0];
-                let text = format!("{:.1}°", (to - from).to_degrees());
-                Drawn {
-                    note: None,
-                    fills: vec![],
-                    region: vec![],
-                    edges: vec![],
-                    numbers: vec![],
-                    height: None,
-                    lines,
-                    label: Some((label, text.replace(".0°", "°"))),
-                    is_loose: false,
-                    mark: None,
-                }
+                crate::angle_between([a, b], *at, paper)?
             }
             Draft::Steps {
                 stair,
@@ -1249,61 +1289,8 @@ impl Document {
             Draft::Way { of, at } => self.way_drawn(view, *of, *at, paper)?,
             Draft::Radius { wall, at, says } => {
                 let line = self.wall_geometry(*wall).ok()?.location_line;
-                let (centre, radius) = line.circle()?;
-                if *says == CurveSays::Length {
-                    // Alongside it, as far out as it was put.
-                    let out = away(centre, *at).max(paper * 3.0);
-                    let beside = |p: Point2, by: f64| {
-                        let by = by / radius;
-                        let (x, y) = (p.x - centre.x, p.y - centre.y);
-                        Point2::new(centre.x + x * by, centre.y + y * by)
-                    };
-                    let length = line.length();
-                    let steps = 48;
-                    let along =
-                        (0..=steps).map(|i| line.at(length * f64::from(i) / f64::from(steps)));
-                    let along = along.map(|p| beside(p, out)).collect();
-                    let past = paper * 2.0 * (out - radius).signum();
-                    let ends =
-                        [line.start, line.end].map(|p| (vec![p, beside(p, out + past)], false));
-                    let clear = out + paper * 3.5;
-                    let middle = beside(line.at(length / 2.0), clear);
-                    return Some(Drawn {
-                        lines: [(along, false)].into_iter().chain(ends).collect(),
-                        label: Some((middle, format!("{length:.0}"))),
-                        ..Drawn::default()
-                    });
-                }
-                let on = line.nearest(*at);
-                let is_across = *says == CurveSays::Diameter;
-                let from = match is_across {
-                    // Right across, from the other side.
-                    true => Point2::new(centre.x * 2.0 - on.x, centre.y * 2.0 - on.y),
-                    false => centre,
-                };
-                let text = match is_across {
-                    true => format!("Ø {:.0}", radius * 2.0),
-                    false => format!("R {radius:.0}"),
-                };
-                // Short of the writing.
-                let out = Line2::new(on, *at);
-                let short = out.length() - paper * 7.0;
-                let mut lines = vec![(vec![from, on], false)];
-                if short > MIN_SIZE {
-                    lines.push((vec![on, out.at(short)], false));
-                }
-                Drawn {
-                    note: None,
-                    fills: vec![],
-                    region: vec![],
-                    edges: vec![],
-                    numbers: vec![],
-                    height: None,
-                    lines,
-                    label: Some((*at, text)),
-                    is_loose: false,
-                    mark: None,
-                }
+                line.circle()?;
+                crate::SeenCurve::from(line).measured(*at, *says, paper)
             }
             Draft::Spot {
                 at,
@@ -1398,7 +1385,10 @@ impl Document {
                 d.kind.category(),
                 match &d.kind {
                     // It needs to know how high that is now.
-                    Draft::Height { of: Some(_), .. } => return None,
+                    Draft::Height { of: Some(_), .. }
+                    | Draft::SideAngle { .. }
+                    | Draft::SideRadius { .. }
+                    | Draft::SideSpot { .. } => return None,
                     Draft::Region(shape) => {
                         let style = self.region_style(i.type_id).ok()?;
                         self.region_drawn(shape, style, i.line_style, paper)
@@ -1628,11 +1618,14 @@ impl Transaction<'_> {
 
     /// Has what measures a curve say something else about it.
     pub fn set_curve_says(&mut self, id: ElementId, to: CurveSays) -> Result<()> {
-        if !matches!(self.draft(id), Some(Draft::Radius { .. })) {
+        if !matches!(
+            self.draft(id),
+            Some(Draft::Radius { .. } | Draft::SideRadius { .. })
+        ) {
             return Err(wrong_kind(id, "radius"));
         }
         self.edit_draft(id, |d| {
-            if let Draft::Radius { says, .. } = d {
+            if let Draft::Radius { says, .. } | Draft::SideRadius { says, .. } = d {
                 *says = to;
             }
         })
@@ -1640,11 +1633,18 @@ impl Transaction<'_> {
 
     /// Has what is written about a place say something else about it.
     pub fn set_spot_says(&mut self, id: ElementId, to: SpotSays) -> Result<()> {
-        if !matches!(self.draft(id), Some(Draft::Spot { .. })) {
-            return Err(wrong_kind(id, "spot height on a plan"));
+        if !matches!(
+            self.draft(id),
+            Some(Draft::Spot { .. } | Draft::SideSpot { .. })
+        ) {
+            return Err(wrong_kind(id, "spot height"));
+        }
+        if to == SpotSays::Triangle && matches!(self.draft(id), Some(Draft::Spot { .. })) {
+            let why = "triangles for slopes only go on elevations and sections";
+            return Err(Error::InvalidValue(why.into()));
         }
         self.edit_draft(id, |d| {
-            if let Draft::Spot { says, .. } = d {
+            if let Draft::Spot { says, .. } | Draft::SideSpot { says, .. } = d {
                 *says = to;
             }
         })

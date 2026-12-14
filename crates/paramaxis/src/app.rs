@@ -2737,7 +2737,7 @@ impl App {
                     }
                     (Some(Tool::Draft(tool, _)), Some(side)) => {
                         let of = (&self.doc, model);
-                        let at = elevation.aim_height(of, scene, tool, (at, reach));
+                        let at = elevation.aim(of, scene, tool, (at, reach));
                         tool.side_pointer(&self.doc, side, at);
                         if tool.pen.picking {
                             tool.offer(&elevation.pickable(scene, at, reach), at, reach);
@@ -2957,7 +2957,7 @@ impl App {
                             }
                         }
                         let of = (&self.doc, model);
-                        let at = elevation.aim_height(of, scene, tool, (at, reach));
+                        let at = elevation.aim(of, scene, tool, (at, reach));
                         if tool.pen.picking {
                             tool.offer(&elevation.pickable(scene, at, reach), at, reach);
                         }
@@ -18476,6 +18476,123 @@ mod tests {
             .collect();
         // Those that depend on nothing come first.
         assert_eq!(labels, [(-4000.0, 2000.0), (-4000.0, 220.0)]);
+    }
+
+    #[test]
+    fn angles_and_slopes_are_put_on_elevations() {
+        use paramaxis_core::{Boundary, CurveSays, Draft, Point2, Side, SpotSays};
+        let at = Point2::new;
+        let mut doc = paramaxis_core::starter::empty().unwrap();
+        let (mut roof, mut vault) = (None, None);
+        // Of a quarter of a circle.
+        let half = 3000.0 * std::f64::consts::FRAC_1_SQRT_2;
+        doc.transact("Roofs", |t| {
+            let (kind, level) = (t.types_in(Category::Roofs)[0], t.levels()[1]);
+            let pitch = Some(std::f64::consts::FRAC_PI_6);
+            let boundary = Boundary {
+                loops: vec![vec![
+                    at(0.0, 0.0),
+                    at(8000.0, 0.0),
+                    at(8000.0, 6000.0),
+                    at(0.0, 6000.0),
+                ]],
+                slopes: vec![vec![None, pitch, None, pitch]],
+                ..Boundary::default()
+            };
+            roof = Some(t.create_slab(kind, level, 0.0, boundary)?);
+            let across = paramaxis_core::Line2::new(at(0.0, 0.0), at(1000.0, 0.0));
+            let shape = [
+                at(13_000.0 - half, 0.0),
+                at(13_000.0, 3000.0 - half),
+                at(13_000.0 + half, 0.0),
+            ];
+            vault = Some(t.create_extruded_roof(kind, level, across, &shape, 5000.0, true)?);
+            Ok(())
+        })
+        .unwrap();
+        let mut ui = Ui::with(doc);
+        let source = Source::Facing(Facing::South);
+        let panel = Panel::Elevation(source);
+        let _ = ui.0.update(Message::Browser(browser::Message::Open(panel)));
+        let z = ui.0.doc.elevation(ui.0.doc.levels()[1]).unwrap();
+        let slab = &ui.0.model.slabs()[&roof.unwrap()];
+        let top = slab.bottom + slab.thickness;
+        // On the slope to the left, so far in from its edge.
+        let rise = std::f64::consts::FRAC_PI_6.tan();
+        let slope = |x: f64| at(x, top + x * rise);
+        let click = |ui: &mut Ui, to: Point2| {
+            for sent in [
+                elevation::Message::Drawing(to, 40.0),
+                elevation::Message::Drew(to, 40.0),
+            ] {
+                let _ = ui.0.update(Message::Elevation(source, sent));
+            }
+        };
+        let made = |ui: &Ui| -> Vec<Draft> {
+            let side = Side::Facing(Facing::South);
+            let all = ui.0.doc.written_on(side, 100.0, &ui.0.model);
+            let all = all.into_iter().filter_map(|(id, _)| ui.0.doc.draft(id));
+            all.cloned().collect()
+        };
+        let says = |ui: &Ui| {
+            let side = Side::Facing(Facing::South);
+            let all = ui.0.doc.written_on(side, 100.0, &ui.0.model);
+            let texts = all.into_iter().filter_map(|(_, a)| match a {
+                paramaxis_core::Annotation::Drawn(_, drawn) => Some(drawn.label?.1),
+                _ => None,
+            });
+            texts.collect::<Vec<_>>()
+        };
+        ui.0.run(Command::Draft(DraftKind::Angle));
+        // Where there is nothing, it says so.
+        click(&mut ui, at(4000.0, z + 9000.0));
+        assert!(ui.0.status().contains("no edge"), "{}", ui.0.status());
+        click(&mut ui, slope(2000.0));
+        click(&mut ui, at(-3000.0, z));
+        click(&mut ui, at(5000.0, z + 900.0));
+        assert_eq!(says(&ui), ["30°"]);
+        ui.0.run(Command::Draft(DraftKind::Slope));
+        click(&mut ui, slope(2500.0));
+        ui.0.run(Command::Draft(DraftKind::Spot));
+        click(&mut ui, slope(1500.0));
+        click(&mut ui, at(0.0, z + 3000.0));
+        ui.0.run(Command::Draft(DraftKind::Coordinates));
+        click(&mut ui, slope(1000.0));
+        click(&mut ui, at(-2000.0, z + 1500.0));
+        ui.0.run(Command::Draft(DraftKind::Radius));
+        click(&mut ui, slope(1000.0));
+        assert!(ui.0.status().contains("no curved"), "{}", ui.0.status());
+        click(&mut ui, at(13_000.0, z + 3000.0 - half));
+        click(&mut ui, at(13_500.0, z + 5000.0));
+        let height = format!("{:+.3}", slope(1500.0).y / 1000.0);
+        let expected = ["30°", "30°", &height, "E 1.000  N 0.000", "R 3000"];
+        assert_eq!(says(&ui), expected);
+        assert!(matches!(
+            made(&ui)[4],
+            Draft::SideRadius {
+                says: CurveSays::Radius,
+                ..
+            }
+        ));
+        // Properties offer what else there is to say.
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        let side = Side::Facing(Facing::South);
+        let all = ui.0.doc.written_on(side, 100.0, &ui.0.model);
+        ui.0.select(Some(all[1].0));
+        ui.act(|s| drop(s.find("Shows").unwrap()));
+        let to = properties::Measured::Spot(SpotSays::Triangle);
+        let _ =
+            ui.0.update(Message::Properties(properties::Message::Measured(
+                all[1].0, to,
+            )));
+        assert!(matches!(
+            made(&ui)[1],
+            Draft::SideSpot {
+                says: SpotSays::Triangle,
+                ..
+            }
+        ));
     }
 
     #[test]

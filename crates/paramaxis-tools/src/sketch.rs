@@ -8,7 +8,6 @@ use paramaxis_core::{
     RegionShape, Result, RoofProfile, Side, SlopeArrow, Surface, Through, TopConstraint, Value,
 };
 
-use crate::elevation::Plane;
 use crate::geometry::{fillet, keep, nearest_on, point, rounded, vec};
 use crate::pen::run_of;
 use crate::pick::{lines_on, picked_at};
@@ -16,6 +15,7 @@ use crate::plan::{PlanWall, guides, pick_wall};
 use crate::shapes::{Drawn, Shape, spline, tangent_at};
 use crate::snap::{Request, Snap, SnapOverride, snap};
 use crate::wall_tool::{Pointer, parse_length};
+use paramaxis_core::Plane;
 
 /// How far apart two ends may be and still count as joined.
 const JOINED: f64 = 1.0;

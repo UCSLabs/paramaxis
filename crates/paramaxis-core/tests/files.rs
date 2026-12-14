@@ -400,6 +400,30 @@ fn everything() -> (Project, ElementId) {
                 of: Some(edges[1]),
             };
             t.create_draft_on(Side::Facing(Facing::South), sill)?;
+            let edge = |way: f64| SideEdge {
+                element: wall,
+                way,
+                at: [0.1 + 0.2, 1.0 / 3.0],
+            };
+            let angle = Draft::SideAngle {
+                edges: [edge(0.1 + 0.2), edge(0.0)],
+                at: corner(0.1 + 0.2, 900.0),
+            };
+            let radius = Draft::SideRadius {
+                edge: edge(-1.0 / 3.0),
+                at: corner(1.0 / 3.0, 900.0),
+                says: CurveSays::Length,
+            };
+            let fall = Draft::SideSpot {
+                edge: edge(1.0 / 3.0),
+                share: 0.1 + 0.2,
+                to: corner(1.0 / 3.0, 800.0),
+                at: corner(0.1 + 0.2, 900.0),
+                says: SpotSays::Triangle,
+            };
+            for draft in [angle, radius, fall] {
+                t.create_draft_on(Side::Facing(Facing::South), draft)?;
+            }
             t.set_hidden_on(None, [Category::Roofs, Category::Ceilings].into())?;
             t.set_upright(Upright {
                 elements: [wall].into(),
@@ -2595,12 +2619,19 @@ fn files_saved_by_format_163_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_164_still_open() {
+    let doc = Document::from_file(include_str!("data/format-164.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_164_still_open() {
-    assert_eq!(FORMAT_VERSION, 164);
-    let text = include_str!("data/format-164.paramaxis");
+fn files_saved_by_format_165_still_open() {
+    assert_eq!(FORMAT_VERSION, 165);
+    let text = include_str!("data/format-165.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

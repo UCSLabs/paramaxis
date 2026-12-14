@@ -6,12 +6,12 @@ use paramaxis_core::{
     ComponentShape, Document, ElementId, Error, ModelText, Point2, Result, Surface, WorkPlane,
 };
 
-use crate::elevation::Plane;
 use crate::plan::PlanWall;
 use crate::plane_tool::place_in;
 use crate::snap::{Snap, SnapOverride};
 use crate::stair_tool::find_snap;
 use crate::wall_tool::Pointer;
+use paramaxis_core::Plane;
 
 #[derive(Debug)]
 pub struct TextTool {

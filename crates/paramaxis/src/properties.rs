@@ -907,13 +907,18 @@ fn held_lengths<'a>(doc: &Document, id: ElementId) -> Option<Element<'a, Message
 /// What is said about a curve or a place, to choose from.
 fn measured<'a>(doc: &Document, id: ElementId) -> Option<Element<'a, Message>> {
     let (ways, now) = match doc.draft(id)? {
-        paramaxis_core::Draft::Radius { says, .. } => {
+        paramaxis_core::Draft::Radius { says, .. }
+        | paramaxis_core::Draft::SideRadius { says, .. } => {
             let ways = CurveSays::ALL.map(|s| Named(Measured::Curve(s), s.name().into()));
-            (ways, Measured::Curve(*says))
+            (ways.to_vec(), Measured::Curve(*says))
         }
         paramaxis_core::Draft::Spot { says, .. } => {
             let ways = SpotSays::ALL.map(|s| Named(Measured::Spot(s), s.name().into()));
-            (ways, Measured::Spot(*says))
+            (ways.to_vec(), Measured::Spot(*says))
+        }
+        paramaxis_core::Draft::SideSpot { says, .. } => {
+            let ways = SpotSays::UPRIGHT.map(|s| Named(Measured::Spot(s), s.name().into()));
+            (ways.to_vec(), Measured::Spot(*says))
         }
         _ => return None,
     };

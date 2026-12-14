@@ -85,6 +85,7 @@ mod services;
 mod sharing;
 mod sheet;
 mod side_callout;
+mod side_edge;
 mod side_note;
 mod site;
 mod slab;
@@ -111,6 +112,7 @@ mod transform;
 mod trim;
 mod underlay;
 mod upright;
+mod upright_cut;
 mod view;
 mod walk;
 mod wall;
@@ -200,6 +202,7 @@ pub use sharing::{Local, Merge, Sharing, Synced, Workset};
 pub use sheet::{
     Facing, PaperSize, Placed, ProjectInfo, SchedulePart, Sheet, TitleBlock, Viewport, read_pairs,
 };
+pub use side_edge::{NearEdge, SeenCurve, SeenEdge, SeenEdges, SideEdge, angle_between};
 pub use side_note::{Edge, SideReference};
 pub use site::{boundary_from_bearings, outline_round, read_bearings, read_survey};
 pub use slab::{Boundary, Loop, Region, SlabShape, is_inside};
@@ -218,6 +221,9 @@ pub use transaction::{OpeningPlacement, Transaction};
 pub use transform::Transform;
 pub use underlay::{Underlay, UnderlayStyle};
 pub use upright::{CropFrame, Orientation, Painted, SectionBox, Upright};
+pub use upright_cut::{
+    CutFace, CutLayers, Plane, cut_faces, cut_layers, depths, extent, stepped_faces, stepped_layers,
+};
 pub use view::{
     DetailLevel, DetailScales, FilterUse, Graphics, Levels, Look, Setting, Sides, Sight,
     ViewFilter, ViewSettings, ViewTemplate, VisualStyle,

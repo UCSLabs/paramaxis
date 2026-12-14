@@ -4,13 +4,13 @@ use std::collections::BTreeSet;
 
 use paramaxis_core::{Document, ElementId, Error, Line2, Point2, Result};
 
-use crate::elevation::Plane;
 use crate::geometry::{point, vec};
 use crate::pick::{lines_on, picked_at};
 use crate::plan::{PlanWall, guides};
 use crate::shapes::{Drawn, Shape};
 use crate::snap::{Request, Snap, SnapOverride, length_increment, snap};
 use crate::wall_tool::{Pointer, parse_length};
+use paramaxis_core::Plane;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineKind {

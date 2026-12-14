@@ -2,12 +2,12 @@
 
 use paramaxis_core::{
     BuildingModel, Category, CurveSays, Document, Draft, Drawn, ElementId, Error, HEIGHT_OVER,
-    KeynoteOf, Line2, MarkShape, Placed, Point2, Reference, Result, Side, SideReference, SpotSays,
-    Symbol, SymbolView, Transaction, ViewMark, profile_lines,
+    KeynoteOf, Line2, MarkShape, NearEdge, Placed, Plane, Point2, Reference, Result, Side,
+    SideReference, SpotSays, Symbol, SymbolView, Transaction, ViewMark, angle_between,
+    profile_lines,
 };
 
 use crate::annotate::straight_under;
-use crate::elevation::Plane;
 use crate::pen::{Pen, run_of};
 use crate::pick::lines_on;
 use crate::plan::{PlanWall, pick_wall};
@@ -146,7 +146,12 @@ impl DraftKind {
                 | Self::Symbol
                 | Self::Callout
                 | Self::Reference
-        )
+        ) || self.picks_edges()
+    }
+
+    /// Whether it is about edges on elevations and sections.
+    pub fn picks_edges(self) -> bool {
+        self == Self::Angle || self.curve().is_some() || self.spot().is_some()
     }
 }
 
@@ -330,6 +335,10 @@ pub struct DraftTool {
     /// What a click on an upright view would give the height of, and that.
     pub height: Option<(SideReference, f64)>,
     of: Option<SideReference>,
+    /// The edge that a click on an upright view would be about, and those that
+    /// have been picked.
+    near: Option<NearEdge>,
+    edges: Vec<NearEdge>,
     wall: Option<ElementId>,
     points: Vec<Point2>,
     snap: Option<Snap>,
@@ -373,6 +382,8 @@ impl DraftTool {
             references: vec![],
             height: None,
             of: None,
+            near: None,
+            edges: vec![],
             wall: None,
             points: vec![],
             snap: None,
@@ -399,9 +410,22 @@ impl DraftTool {
             return self.pen.prompt();
         }
         match (self.kind, self.references.len(), self.points.len()) {
+            (DraftKind::Angle, ..) if self.over.is_some() => match self.edges.len() {
+                0 => "Click the first edge, level or grid.",
+                1 => "Click another at an angle to it.",
+                _ => "Click in the corner to measure.",
+            },
             (DraftKind::Angle, 0, _) => "Click the first wall or grid.",
             (DraftKind::Angle, 1, _) => "Click another at an angle to it.",
             (DraftKind::Angle, ..) => "Click in the corner to measure.",
+            (DraftKind::Radius | DraftKind::Diameter | DraftKind::ArcLength, ..)
+                if self.over.is_some() =>
+            {
+                match self.edges.is_empty() {
+                    true => "Click a curved edge.",
+                    false => "Click where to write it.",
+                }
+            }
             (DraftKind::Radius | DraftKind::Diameter | DraftKind::ArcLength, ..) => match self.wall
             {
                 None => "Click a curved wall.",
@@ -411,7 +435,14 @@ impl DraftTool {
             (DraftKind::Way, ..) => {
                 "Click a floor, a beam system or a stair to show which way it goes."
             }
+            (DraftKind::Coordinates, _, 1) => "Click where to write it.",
+            (DraftKind::Coordinates, ..) if self.over.is_some() => {
+                "Click a place on the edge of something built."
+            }
             (DraftKind::Coordinates, ..) => "Click a place on the plan.",
+            (DraftKind::Slope, ..) if self.over.is_some() => {
+                "Click an edge to say how steep it is."
+            }
             (DraftKind::Slope, ..) => "Click a floor, a roof or the ground.",
             (DraftKind::Spot, _, 1) => "Click where to write it.",
             (DraftKind::Spot, ..) => {
@@ -512,22 +543,113 @@ impl DraftTool {
         }
     }
 
+    /// What a click on an upright view would pick, and what has been.
+    pub fn picked_edges(&self) -> impl Iterator<Item = Line2> {
+        let picked = self.edges.iter().chain(&self.near);
+        picked.map(|e| e.seen.line)
+    }
+
+    /// Whether the next click on an upright view has to be on an edge.
+    pub fn wants_edge(&self) -> bool {
+        match self.kind {
+            DraftKind::Angle => self.edges.len() < 2,
+            kind if kind.curve().is_some() => self.edges.is_empty(),
+            kind => kind.spot().is_some() && self.points.is_empty(),
+        }
+    }
+
+    /// Says which edges are near a place on an upright view, the nearest first.
+    pub fn offer_edges(&mut self, found: &[NearEdge]) {
+        let suits = |e: &&NearEdge| match self.kind {
+            DraftKind::Angle => self.edges.iter().all(|first| {
+                let (a, b) = [first, *e].map(|e| e.seen.line.direction_at(0.0)).into();
+                (a.0 * b.1 - a.1 * b.0).abs() > 1e-3
+            }),
+            // It can be anywhere on one that is there.
+            DraftKind::Coordinates => e.seen.depths.is_some(),
+            DraftKind::Spot | DraftKind::Slope => !e.seen.is_upright(),
+            _ => e.curve.is_some(),
+        };
+        let near = found.iter().find(suits).copied();
+        self.near = near.filter(|_| self.wants_edge());
+    }
+
+    /// Where writing goes, level with what it is about if it nearly is.
+    fn beside(&self, to: Point2, at: Point2) -> Point2 {
+        let over = self.paper * HEIGHT_OVER;
+        let is_level = (at.y - to.y - over).abs() < self.paper * 3.0;
+        Point2::new(at.x, if is_level { to.y + over } else { at.y })
+    }
+
+    /// The place on an edge that is written about, and where the writing goes.
+    fn spot_on(&self, at: Point2) -> Option<(NearEdge, Point2, Point2)> {
+        let paper = self.paper;
+        if let ([edge], [to]) = (&self.edges[..], &self.points[..]) {
+            return Some((*edge, *to, self.beside(*to, at)));
+        }
+        let edge = self.near?;
+        let to = edge.seen.place(edge.seen.share(at));
+        let at = match self.kind {
+            DraftKind::Slope => edge.seen.over(to, paper),
+            _ => Point2::new(to.x + paper * 10.0, to.y + paper * HEIGHT_OVER),
+        };
+        Some((edge, to, at))
+    }
+
+    /// What is about edges on an upright view, with a click at a point.
+    fn about_edges(&self, at: Point2) -> Option<Draft> {
+        match (self.kind, &self.edges[..]) {
+            (DraftKind::Angle, [a, b]) => Some(Draft::SideAngle {
+                edges: [a.of, b.of],
+                at,
+            }),
+            (DraftKind::Angle, _) => None,
+            (kind, edges) if kind.curve().is_some() => Some(Draft::SideRadius {
+                edge: edges.first()?.of,
+                at,
+                says: kind.curve()?,
+            }),
+            (kind, _) => {
+                let (edge, to, at) = self.spot_on(at)?;
+                Some(Draft::SideSpot {
+                    edge: edge.of,
+                    share: edge.seen.share(to),
+                    to,
+                    at,
+                    says: kind.spot()?,
+                })
+            }
+        }
+    }
+
+    /// What that would look like.
+    fn seen_about(&self, doc: &Document, side: Side, at: Point2) -> Option<Drawn> {
+        let paper = self.paper;
+        match (self.kind, &self.edges[..]) {
+            (DraftKind::Angle, [a, b]) => angle_between([a.seen.line, b.seen.line], at, paper),
+            (DraftKind::Angle, _) => None,
+            (kind, edges) if kind.curve().is_some() => {
+                let curve = edges.first()?.curve?;
+                Some(curve.measured(at, kind.curve()?, paper))
+            }
+            (kind, _) => {
+                let (edge, to, at) = self.spot_on(at)?;
+                let plane = doc.side_plane(side)?;
+                edge.seen.told((to, at), kind.spot()?, &plane, paper)
+            }
+        }
+    }
+
     /// A height on an upright view, written beside it until that is clicked too.
     fn height_at(&self, at: Point2) -> Draft {
         let paper = self.paper;
         let over = paper * HEIGHT_OVER;
         match self.points[..] {
-            [to] => {
-                // Level with it, if it nearly is.
-                let is_level = (at.y - to.y - over).abs() < paper * 3.0;
-                let y = if is_level { to.y + over } else { at.y };
-                let at = Point2::new(at.x, y);
-                Draft::Height {
-                    at,
-                    to,
-                    of: self.of,
-                }
-            }
+            [to] => Draft::Height {
+                at: self.beside(to, at),
+                to,
+                of: self.of,
+            },
             _ => {
                 let to = Point2::new(at.x, self.height.map_or(at.y, |(_, z)| z));
                 Draft::Height {
@@ -539,8 +661,21 @@ impl DraftTool {
         }
     }
 
+    /// Whether what is being done on an upright view is about edges, rather than
+    /// a height that something as a whole has.
+    fn is_about_edges(&self) -> bool {
+        let is_whole = self.height.is_some() || self.of.is_some();
+        match self.kind {
+            DraftKind::Spot => !is_whole && (self.near.is_some() || !self.edges.is_empty()),
+            kind => kind.picks_edges(),
+        }
+    }
+
     /// What there would be with a click at a point.
     fn draft(&self, at: Point2) -> Option<Draft> {
+        if self.over.is_some() && self.is_about_edges() {
+            return self.about_edges(at);
+        }
         let mut points = self.points.clone();
         if points
             .last()
@@ -776,6 +911,10 @@ impl DraftTool {
     ) -> Result<Option<ElementId>> {
         self.pointer(doc, (view, level), walls, pointer);
         self.override_next = None;
+        if self.side.is_some() && self.is_begun() {
+            return Err(started_elsewhere());
+        }
+        self.side = None;
         match self.kind {
             DraftKind::Roof => Err(Error::InvalidValue(
                 "draw the shape of the roof on an elevation or section".into(),
@@ -810,10 +949,6 @@ impl DraftTool {
             | DraftKind::Insulation
             | DraftKind::Symbol
             | DraftKind::North => {
-                if self.side.is_some() && self.is_begun() {
-                    return Err(started_elsewhere());
-                }
-                self.side = None;
                 let at = self.snap.map_or(pointer.at, |s| s.point);
                 if self.kind == DraftKind::Line {
                     let drawn = doc.detail_lines_on(view).into_iter().map(|(_, l)| l);
@@ -825,10 +960,6 @@ impl DraftTool {
                 self.add(doc, view, at, pointer.reach)
             }
             _ => {
-                if self.side.is_some() && self.is_begun() {
-                    return Err(started_elsewhere());
-                }
-                self.side = None;
                 let at = self.snap.map_or(pointer.at, |s| s.point);
                 self.place(doc, view, at)
             }
@@ -837,7 +968,8 @@ impl DraftTool {
 
     /// Whether anything has been clicked that the rest must be on the same view as.
     fn is_begun(&self) -> bool {
-        !self.points.is_empty() || self.pen.is_busy()
+        let is_about = !self.references.is_empty() || !self.edges.is_empty();
+        is_about || self.wall.is_some() || !self.points.is_empty() || self.pen.is_busy()
     }
 
     /// The place that the next one is drawn from, if there is one.
@@ -872,7 +1004,9 @@ impl DraftTool {
         let full = match self.kind {
             DraftKind::Item | DraftKind::Symbol => true,
             DraftKind::Reference => self.mark.is_none() || self.points.len() == 1,
-            DraftKind::Row | DraftKind::Spot => self.points.len() == 1,
+            DraftKind::Row | DraftKind::Spot | DraftKind::Coordinates => self.points.len() == 1,
+            // Whatever it is about has been picked.
+            kind if kind.picks_edges() => true,
             DraftKind::Measure | DraftKind::Insulation => self.points.len() == 2,
             DraftKind::North | DraftKind::Crop | DraftKind::Callout => self.points.len() == 1,
             DraftKind::Keynote | DraftKind::Material
@@ -917,6 +1051,7 @@ impl DraftTool {
             && self.kind.is_flat()
             && (!is_sheet || self.kind.is_for_sheets());
         self.preview = match here && suits {
+            true if self.is_about_edges() => self.seen_about(doc, side, at).map(Box::new),
             true => self
                 .draft(at)
                 .and_then(|d| self.seen(&d).or_else(|| doc.drawn_plainly(&d, paper)))
@@ -959,8 +1094,8 @@ impl DraftTool {
         if matches!(side, Side::Sheet(_)) && !self.kind.is_for_sheets() {
             return Err(Error::InvalidValue("that cannot go on a sheet".into()));
         }
-        if self.kind == DraftKind::Spot && is_blank(doc, side) {
-            let why = "there are no heights on a drafting view";
+        if self.kind.picks_edges() && is_blank(doc, side) {
+            let why = "there is nothing to measure on a drafting view";
             return Err(Error::InvalidValue(why.into()));
         }
         if self.is_begun() && self.side != Some(side) {
@@ -970,6 +1105,27 @@ impl DraftTool {
         self.over = Some(side);
         let mut at = at;
         self.paper = f64::from(doc.side_scale(side));
+        if self.is_about_edges() && self.wants_edge() {
+            let Some(near) = self.near.take() else {
+                let why = match self.kind.curve() {
+                    Some(_) => "there is no curved edge there",
+                    None => "there is no edge there that this can be about",
+                };
+                return Err(Error::InvalidValue(why.into()));
+            };
+            if self.kind == DraftKind::Slope {
+                self.near = Some(near);
+                let made = self.place(doc, doc.views()[0].0, at);
+                self.side_pointer(doc, side, at);
+                return made;
+            }
+            self.edges.push(near);
+            if self.kind.spot().is_some() {
+                self.points.push(near.seen.place(near.seen.share(at)));
+            }
+            self.side_pointer(doc, side, at);
+            return Ok(None);
+        }
         if self.kind == DraftKind::Spot && self.points.is_empty() {
             self.of = self.height.map(|(of, _)| of);
             at.y = self.height.map_or(at.y, |(_, z)| z);
@@ -1168,7 +1324,7 @@ impl DraftTool {
 
     /// Forgets what has been started. Returns false if nothing was.
     pub fn escape(&mut self) -> bool {
-        let busy = !self.references.is_empty() || self.wall.is_some() || self.is_begun();
+        let busy = self.is_begun();
         self.pen.escape();
         *self = Self {
             dashed: self.dashed,

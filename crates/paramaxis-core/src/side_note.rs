@@ -355,6 +355,19 @@ impl Document {
         let mut all: Vec<_> = drawn
             .map(|(id, category, drawn)| (id, Annotation::Drawn(category, drawn)))
             .collect();
+        let is_about_edges = |d: &Draft| {
+            matches!(
+                d,
+                Draft::SideAngle { .. } | Draft::SideRadius { .. } | Draft::SideSpot { .. }
+            )
+        };
+        let needed = self.instances().filter_map(|(_, i)| match &i.shape {
+            Shape::Drafting(d) if d.side == Some(side) && is_about_edges(&d.kind) => {
+                Some(d.kind.needs())
+            }
+            _ => None,
+        });
+        let edges = self.edges_on(side, &needed.flatten().collect(), model);
         let about = self.instances().filter_map(|(id, i)| {
             let Shape::Drafting(d) = &i.shape else {
                 return None;
@@ -386,6 +399,35 @@ impl Document {
                 Draft::Height { of: Some(of), .. } => {
                     let now = self.height_now(side, &d.kind, of, model)?;
                     Annotation::Drawn(d.kind.category(), now.plainly(paper)?)
+                }
+                Draft::SideAngle { edges: of, at } => {
+                    let [a, b] = of.map(|e| edges.edge(&e).map(|e| e.line));
+                    let drawn = crate::angle_between([a?, b?], *at, paper)?;
+                    let drawn = self.styled_as(None, i.type_id, drawn);
+                    Annotation::Drawn(d.kind.category(), drawn)
+                }
+                Draft::SideRadius { edge, at, says } => {
+                    let curve = edges.curve(edge)?;
+                    let drawn = curve.measured(*at, *says, paper);
+                    let drawn = self.styled_as(Some(curve.length(*says)), i.type_id, drawn);
+                    Annotation::Drawn(d.kind.category(), drawn)
+                }
+                Draft::SideSpot {
+                    edge,
+                    share,
+                    to,
+                    at,
+                    says,
+                } => {
+                    let edge = edges.edge(edge)?;
+                    let now = edge.place(*share);
+                    let at = Point2::new(at.x + now.x - to.x, at.y + now.y - to.y);
+                    let drawn = edge.told((now, at), *says, &edges.plane?, paper);
+                    let drawn = drawn.unwrap_or_else(|| crate::Drawn {
+                        label: Some((at, "?".into())),
+                        ..Default::default()
+                    });
+                    Annotation::Drawn(d.kind.category(), drawn)
                 }
                 _ => return None,
             };

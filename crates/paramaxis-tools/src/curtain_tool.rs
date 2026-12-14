@@ -5,9 +5,9 @@ use paramaxis_core::{
     Bar, CLOSEST, Document, ElementId, Error, Glazing, Panel, Point2, Result, Way,
 };
 
-use crate::elevation::Plane;
 use crate::snap::length_increment;
 use crate::wall_tool::parse_length;
+use paramaxis_core::Plane;
 
 /// What a click does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

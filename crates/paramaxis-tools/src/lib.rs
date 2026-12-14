@@ -8,7 +8,6 @@ mod component_tool;
 mod curtain_tool;
 mod datum;
 mod draft_tool;
-mod elevation;
 mod eye_tool;
 mod gauge;
 mod geometry;
@@ -37,15 +36,15 @@ pub use component_tool::{ComponentSettings, ComponentTool};
 pub use curtain_tool::{CurtainJob, CurtainPreview, CurtainTool};
 pub use datum::{LevelTool, LineKind, LineTool, round_elevation};
 pub use draft_tool::{DraftKind, DraftTool, KeynoteFrom, planes_facing};
-pub use elevation::{
-    CutFace, CutLayers, Plane, cut_faces, cut_layers, depths, extent, stepped_faces, stepped_layers,
-};
 pub use eye_tool::{EyeKind, EyeTool};
 pub use gauge::{Gauge, Measures, gauges, gauges_in};
 pub use join_tool::{Corner, JoinTool};
 pub use modify::{ModifySettings, ModifyTool, OnSide, Op, Outcome};
 pub use opening_tool::{HoleSettings, HoleTool, OpeningSettings, OpeningTool};
-pub use paramaxis_core::Facing;
+pub use paramaxis_core::{
+    CutFace, CutLayers, Facing, Plane, cut_faces, cut_layers, depths, extent, stepped_faces,
+    stepped_layers,
+};
 pub use pen::Pen;
 pub use plan::{
     CEILING_CUT, CUT_HEIGHT, LayerShape, PlanLine, PlanOpening, PlanSlab, PlanWall, ceilings_on,

@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use paramaxis_core::{BuildingModel, ElementId, Point2, Result, Side, Transaction};
 
-use crate::elevation::Plane;
 use crate::snap::length_increment;
+use paramaxis_core::Plane;
 
 /// Opposite corners: the lowest to the left, and the highest to the right.
 pub type SideBox = [Point2; 2];

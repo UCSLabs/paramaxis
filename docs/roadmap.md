@@ -261,6 +261,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 250. Eaves cut square to the slope, and fascias and gutters that return round corners (9.1)
 251. Beams and beam systems cut back where they meet columns and beams, with the gap to leave (9.2)
 252. Groups with what is written about them, saved to files and put down from any project (9.1)
+253. Angles, radii, spot coordinates and slopes on elevations and sections, and heights part of the way along a slope (9.7)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -284,7 +285,7 @@ Drawing and editing:
 
 Views, sheets and documents:
 
-11. Angles, radii, spot coordinates and slopes on elevations and sections
+11. Angles, radii, spot coordinates and slopes on elevations and sections (done)
 12. Tags that keep off each other
 13. Symbols of one's own for drawings, and a scale bar
 14. Parameters of one's own for views and sheets, and browsers sorted by them
@@ -484,9 +485,12 @@ engineer to look at the results of the structural and energy checks.
   are never wider than their line, whatever their crop. A callout's outline
   is not selected along with other things, only by itself. Writing that starts inside a
   crop is printed whole, but cut off at the edge on screen.
-- Angles, radii, diameters, lengths of arcs, spot coordinates and spot slopes are for plans only. Curves are measured along the middle of walls, not their faces. Coordinates are from the origin of the project
+- In plans, curves are measured along the middle of walls, not their faces. On elevations and sections, angles, curves, coordinates and slopes are about one edge, found again
+  by which way it ran and where it was on the thing: one that is changed into quite another shape can be about another edge than before. Slopes there are as steep as the edge looks, which for one that runs
+  at an angle to the view is not as steep as it is. The surface of the ground has edges only where it is cut, and curves need three straight parts or more.
+  Triangles for slopes say how far it rises for every hundred along, and nothing else. Coordinates are from the origin of the project
   and along its plans, with no survey point or true north. Spot slopes do not read ramps. Heights on elevations and sections read the top or the underside
-  of a whole thing, a level, or a place that stays as it is, and not a place along a slope. Elevations and sections have dimensions
+  of a whole thing, a level, a place along an edge, or a place that stays as it is. Elevations and sections have dimensions
   and tags that follow the model, but those dimensions are not locked or spaced equally, go to
   how far a thing reaches and not to a sloping edge or a layer, and stay at the same place
   across when a section is moved or turned round. Rooms are tagged on sections that go through them and not on elevations, always with name, number and area, and areas of an area plan are not. A tag of a room that a section no longer goes through is not shown. Text, lines, regions and

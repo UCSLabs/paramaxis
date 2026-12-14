@@ -1,81 +1,89 @@
 //! Elevations and sections: what lies on their planes, and levels in them.
 
-use glam::DVec2;
-use paramaxis_core::{
+use crate::{
     BuildingModel, Category, Coat, Color, ElementId, Facing, Hatch, Line2, Point2, Prism,
     SectionStep, Sight, SlabShape, Texture, WallShape,
 };
-
-use crate::geometry::{direction, point, vec};
 
 /// An upright plane that a view is drawn on.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Plane {
     /// Where the view's horizontal coordinate is zero.
-    origin: DVec2,
+    origin: Point2,
     /// Direction the view looks in.
-    forward: DVec2,
+    forward: (f64, f64),
 }
 
 impl Plane {
     /// The named elevation: the south one looks north, at the south side.
     pub fn facing(facing: Facing) -> Self {
         let forward = match facing {
-            Facing::North => DVec2::NEG_Y,
-            Facing::East => DVec2::NEG_X,
-            Facing::South => DVec2::Y,
-            Facing::West => DVec2::X,
+            Facing::North => (0.0, -1.0),
+            Facing::East => (-1.0, 0.0),
+            Facing::South => (0.0, 1.0),
+            Facing::West => (1.0, 0.0),
         };
         Self {
-            origin: DVec2::ZERO,
+            origin: Point2::new(0.0, 0.0),
             forward,
         }
     }
 
     /// A section along a line, looking to the left of it.
     pub fn section(line: Line2) -> Self {
+        let (x, y) = line.direction_at(0.0);
         Self {
-            origin: vec(line.start),
-            forward: direction(line).perp(),
+            origin: line.start,
+            forward: (-y, x),
         }
     }
 
     /// The same view, starting further on.
     pub fn moved(&self, beyond: f64) -> Self {
         Self {
-            origin: self.origin + self.forward * beyond,
+            origin: self.point(0.0, beyond),
             ..*self
         }
     }
 
-    fn right(&self) -> DVec2 {
-        -self.forward.perp()
+    fn right(&self) -> (f64, f64) {
+        (self.forward.1, -self.forward.0)
+    }
+
+    /// How far a point is from the origin, one way.
+    fn along(&self, p: Point2, (x, y): (f64, f64)) -> f64 {
+        (p.x - self.origin.x) * x + (p.y - self.origin.y) * y
     }
 
     /// Direction the view looks in, as a plan vector.
     pub fn forward(&self) -> (f64, f64) {
-        self.forward.into()
+        self.forward
     }
 
     /// How far right a point appears.
     pub fn across(&self, p: Point2) -> f64 {
-        (vec(p) - self.origin).dot(self.right())
+        self.along(p, self.right())
     }
 
     /// How far beyond the plane a point is.
     pub fn beyond(&self, p: Point2) -> f64 {
-        (vec(p) - self.origin).dot(self.forward)
+        self.along(p, self.forward)
     }
 
     /// The point in plan that is `across` to the right and `beyond` the plane.
     pub fn point(&self, across: f64, beyond: f64) -> Point2 {
-        point(self.origin + self.right() * across + self.forward * beyond)
+        let ((x, y), (u, v)) = (self.right(), self.forward);
+        Point2::new(
+            self.origin.x + x * across + u * beyond,
+            self.origin.y + y * across + v * beyond,
+        )
     }
 
     /// How far along a line in plan the place is that shows `across` this view,
     /// or `None` if the line is seen end on.
     pub fn meets(&self, line: Line2, across: f64) -> Option<f64> {
-        let along = direction(line).dot(self.right());
+        let ((x, y), (u, v)) = (line.direction_at(0.0), self.right());
+        let along = x * u + y * v;
         (along.abs() > 1e-4).then(|| (across - self.across(line.start)) / along)
     }
 
@@ -152,11 +160,34 @@ pub fn stepped_faces(
     steps: &[SectionStep],
     sight: Sight,
 ) -> Vec<CutFace> {
+    stepped(steps, |beyond| {
+        cut_faces(model, &plane.moved(beyond), sight)
+    })
+}
+
+/// The same for only some things.
+pub(crate) fn cut_of(
+    model: &BuildingModel,
+    plane: &Plane,
+    steps: &[SectionStep],
+    sight: Sight,
+    ids: &[ElementId],
+) -> Vec<CutFace> {
+    stepped(steps, |beyond| {
+        let mut faces = vec![];
+        for id in ids {
+            element_faces(model, *id, &plane.moved(beyond), sight, &mut faces);
+        }
+        faces
+    })
+}
+
+fn stepped(steps: &[SectionStep], cut: impl Fn(f64) -> Vec<CutFace>) -> Vec<CutFace> {
     if is_straight(steps) {
-        return cut_faces(model, plane, sight);
+        return cut(0.0);
     }
     let parts = steps.iter().flat_map(|step| {
-        let faces = cut_faces(model, &plane.moved(step.beyond), sight);
+        let faces = cut(step.beyond);
         faces.into_iter().filter_map(|f| f.within(step))
     });
     parts.collect()
@@ -228,6 +259,26 @@ pub fn cut_faces(model: &BuildingModel, plane: &Plane, sight: Sight) -> Vec<CutF
         }
     }
     faces
+}
+
+/// What a section cuts of one thing.
+fn element_faces(
+    model: &BuildingModel,
+    id: ElementId,
+    plane: &Plane,
+    sight: Sight,
+    faces: &mut Vec<CutFace>,
+) {
+    if let Some(wall) = model.walls().get(&id).filter(|w| !w.is_in_parts()) {
+        wall_faces(id, wall, plane, faces);
+    }
+    if let Some(slab) = model.slabs().get(&id) {
+        slab_faces(id, slab, plane, faces);
+    }
+    let component = model.components().get(&id);
+    for prism in component.iter().flat_map(|c| c.parts_at(sight)) {
+        prism_faces(id, prism, plane, faces);
+    }
 }
 
 fn prism_faces(id: ElementId, prism: &Prism, plane: &Plane, faces: &mut Vec<CutFace>) {
@@ -567,7 +618,7 @@ pub fn depths(model: &BuildingModel, plane: &Plane) -> Option<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paramaxis_core::{Category, Document, WallExtent, WallPlacement};
+    use crate::{Category, Document, WallExtent, WallPlacement};
 
     /// Two walls 200 mm thick and 3 m high running north, at x = 0 and 5 m,
     /// with a floor under both that has a hole between them.
@@ -608,7 +659,7 @@ mod tests {
             let faces = cut_faces(
                 &model,
                 &Plane::section(line),
-                paramaxis_core::DetailLevel::Fine.into(),
+                crate::DetailLevel::Fine.into(),
             );
             let span = |f: &CutFace| {
                 let [a, _, c, _] = f.outline[..] else {
@@ -677,7 +728,7 @@ mod tests {
                 (5500.0, 4500.0),
                 (-500.0, 4500.0),
             ];
-            let boundary = paramaxis_core::Boundary {
+            let boundary = crate::Boundary {
                 profile: None,
                 bulges: vec![],
                 loops: vec![corners.map(|(x, y)| Point2::new(x, y)).to_vec()],
@@ -692,7 +743,7 @@ mod tests {
         let faces = cut_faces(
             &model,
             &Plane::section(line),
-            paramaxis_core::DetailLevel::Fine.into(),
+            crate::DetailLevel::Fine.into(),
         );
         let roof = faces.iter().find(|f| f.contains(3500.0, 6200.0)).unwrap();
         assert_eq!(doc.category(roof.id), Ok(Category::Roofs));
@@ -719,7 +770,7 @@ mod tests {
 
     #[test]
     fn layers_meet_at_lines_inside_what_is_cut() {
-        use paramaxis_core::{Layer, LayerFunction::*, WallStructure};
+        use crate::{Layer, LayerFunction::*, WallStructure};
         let mut doc = building();
         let plane = Plane::section(Line2::new(
             Point2::new(-1000.0, 2000.0),
@@ -774,7 +825,7 @@ mod tests {
                 .map(|(a, b)| a.0 * b.1 - b.0 * a.1);
             twice.sum::<f64>().abs() / 2.0
         };
-        let whole = cut_faces(&model, &plane, paramaxis_core::DetailLevel::Fine.into());
+        let whole = cut_faces(&model, &plane, crate::DetailLevel::Fine.into());
         let whole: f64 = whole.iter().map(area).sum();
         let layers: f64 = found.faces.iter().map(|(f, _)| area(f)).sum();
         assert!((whole - layers).abs() < 1.0, "{whole} {layers}");
@@ -810,76 +861,13 @@ mod tests {
     }
 
     #[test]
-    fn layers_lean_with_their_wall() {
-        use paramaxis_core::{BuiltIn, Layer, LayerFunction, Value, WallStructure};
-        let mut doc = building();
-        let kind = doc.default_wall_type();
-        let wall = doc.instances_of(kind)[0];
-        doc.transact("Lean", |t| {
-            let usual = t.add_usual_materials()?;
-            let layer = |function, thickness, i: usize| Layer {
-                material: Some(usual[i]),
-                ..Layer::new(function, thickness)
-            };
-            let outer = layer(LayerFunction::Finish, 50.0, 0);
-            let core = layer(LayerFunction::Structure, 150.0, 1);
-            t.set_structure(kind, WallStructure::new(vec![outer], vec![core], vec![])?)?;
-            t.set_parameter(wall, BuiltIn::Slant, Value::Angle(0.4))
-        })
-        .unwrap();
-        let model = BuildingModel::new(&doc);
-        assert!(model.walls()[&wall].is_leaning());
-        let (a, b) = (Point2::new(-5000.0, 2000.0), Point2::new(4000.0, 2000.0));
-        let plane = Plane::section(Line2::new(a, b));
-        let found = cut_layers(&model, &plane);
-        let area = |outline: &[(f64, f64)]| {
-            let next = outline.iter().cycle().skip(1);
-            let twice = outline.iter().zip(next);
-            let twice: f64 = twice.map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum();
-            twice.abs() / 2.0
-        };
-        let all = found.faces.iter().filter(|(f, _)| f.id == wall);
-        let (mut areas, mut count) = ([0.0; 2], 0);
-        let first = all.clone().next().unwrap().1;
-        for (face, coat) in all {
-            areas[usize::from(*coat != first)] += area(&face.outline);
-            count += 1;
-        }
-        assert!((areas[0] - 50.0 * 3000.0).abs() < 1.0, "{areas:?}");
-        assert!((areas[1] - 150.0 * 3000.0).abs() < 1.0, "{areas:?}");
-        // One meets the other all the way up.
-        let joints = found.joints.iter().filter(|(id, _)| *id == wall);
-        assert_eq!(joints.clone().count() * 2, count);
-        let up: f64 = joints.map(|(_, [a, b])| (a.1 - b.1).abs()).sum();
-        assert!((up - 3000.0).abs() < 1.0);
-
-        // A plan shows them where they are at the height of its cut.
-        let level = doc.levels()[0];
-        let walls = crate::walls_on(&doc, model.walls(), level, 1200.0).unwrap();
-        let layers = crate::layer_shapes_on(&doc, model.walls(), &walls, level, 1200.0);
-        let layers: Vec<_> = layers.iter().filter(|l| l.id == wall).collect();
-        let whole = &model.walls()[&wall].outlines_at(1200.0)[0];
-        let range = |points: &[Point2]| {
-            let xs = points.iter().map(|p| p.x);
-            xs.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)))
-        };
-        let (low, high) = range(whole);
-        let spans: Vec<_> = layers.iter().map(|l| range(&l.outlines[0])).collect();
-        assert_eq!(spans.len(), 2);
-        let least = spans.iter().map(|s| s.0).fold(f64::MAX, f64::min);
-        let most = spans.iter().map(|s| s.1).fold(f64::MIN, f64::max);
-        assert!((least - low).abs() < 1e-6 && (most - high).abs() < 1e-6);
-        assert!((low + 100.0).abs() > 400.0, "well away from its foot");
-    }
-
-    #[test]
     fn parts_of_a_section_cut_in_different_places() {
         let doc = building();
         let model = BuildingModel::new(&doc);
         let at = Point2::new;
         let plane = Plane::section(Line2::new(at(-1000.0, 1000.0), at(6000.0, 1000.0)));
         let part = |from, to, beyond| SectionStep { from, to, beyond };
-        let sight = Sight::along(paramaxis_core::DetailLevel::Coarse, plane.forward());
+        let sight = Sight::along(crate::DetailLevel::Coarse, plane.forward());
         let whole = cut_faces(&model, &plane, sight);
         let count = |steps: &[SectionStep]| stepped_faces(&model, &plane, steps, sight);
         assert_eq!(count(&[part(0.0, 7000.0, 0.0)]), whole);

@@ -268,14 +268,23 @@ impl Document {
     }
 
     /// Has something drawn say how long it is in the way of its type.
-    pub(crate) fn styled(&self, draft: &Draft, type_id: ElementId, mut drawn: Drawn) -> Drawn {
+    pub(crate) fn styled(&self, draft: &Draft, type_id: ElementId, drawn: Drawn) -> Drawn {
+        self.styled_as(self.length_said(draft), type_id, drawn)
+    }
+
+    /// The same with how long it says that it is, if it does, and what that has
+    /// in front.
+    pub(crate) fn styled_as(
+        &self,
+        says: Option<(&str, f64)>,
+        type_id: ElementId,
+        mut drawn: Drawn,
+    ) -> Drawn {
         let Ok(style) = self.dimension_style(type_id) else {
             return drawn;
         };
-        if let (Some((_, says)), Some((before, length))) =
-            (&mut drawn.label, self.length_said(draft))
-        {
-            *says = format!("{before}{}", style.says(length));
+        if let (Some((_, label)), Some((before, length))) = (&mut drawn.label, says) {
+            *label = format!("{before}{}", style.says(length));
         }
         drawn.height = Some(style.height);
         drawn

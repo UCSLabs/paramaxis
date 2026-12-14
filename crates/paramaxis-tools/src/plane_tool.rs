@@ -3,7 +3,6 @@
 use paramaxis_core::{Document, ElementId, Error, Line2, Point2, Result, Surface, WorkPlane};
 
 use crate::draft_tool::pointer_at;
-use crate::elevation::Plane;
 use crate::pen::{Pen, run_of};
 use crate::pick::lines_on;
 use crate::plan::PlanWall;
@@ -11,6 +10,7 @@ use crate::shapes::{Shape, tangent_at};
 use crate::snap::{Snap, SnapOverride};
 use crate::stair_tool::find_snap_with;
 use crate::wall_tool::Pointer;
+use paramaxis_core::Plane;
 
 /// The place on a work plane that an upright view shows at `at`.
 pub(crate) fn place_in(
