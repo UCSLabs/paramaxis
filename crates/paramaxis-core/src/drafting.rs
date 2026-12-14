@@ -934,6 +934,11 @@ impl Document {
         self.drafting(id)?.side
     }
 
+    /// Places that something drawn on one view goes through, on that view.
+    pub fn drafted_points(&self, id: ElementId) -> Vec<Point2> {
+        self.drafting(id).map_or(vec![], |d| d.kind.points())
+    }
+
     /// The detail lines of a plan and the edges of its regions, with what each
     /// is part of.
     pub fn detail_lines_on(&self, view: ElementId) -> Vec<(ElementId, Line2)> {

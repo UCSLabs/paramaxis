@@ -327,9 +327,6 @@ impl Transaction<'_> {
                 check_points(&n.note.points())?;
             }
             Shape::Drafting(drafting) => {
-                if drafting.side.is_some() {
-                    return Err(wrong_kind(id, "element that can move in plan"));
-                }
                 drafting.kind.transform(transform);
                 check_points(&drafting.kind.points())?;
             }
@@ -361,6 +358,19 @@ impl Transaction<'_> {
         Ok(Record::Instance(instance))
     }
 
+    /// Checks that what is drawn on an elevation, a section or a sheet is by
+    /// itself, as across and up there are nothing like they are in plan.
+    fn check_one_side(&self, ids: &BTreeSet<ElementId>) -> Result<()> {
+        let mut sides = ids.iter().map(|id| self.drafted_side(*id));
+        let first = sides.next().flatten();
+        match sides.all(|side| side == first) {
+            true => Ok(()),
+            false => Err(Error::InvalidValue(
+                "what is drawn on an elevation, a section or a sheet changes by itself".into(),
+            )),
+        }
+    }
+
     /// Whether these are all notes, which then move without what they point to.
     pub(crate) fn are_only_pointers(&self, ids: &BTreeSet<ElementId>) -> bool {
         ids.iter().all(|id| {
@@ -379,6 +389,7 @@ impl Transaction<'_> {
     /// Moves elements, without regard to what they were joined to. Notes that
     /// are moved by themselves still point to what they did.
     pub fn transform(&mut self, ids: &BTreeSet<ElementId>, transform: &Transform) -> Result<()> {
+        self.check_one_side(ids)?;
         self.check_unpinned(ids)?;
         // Openings in roofs and the like go with them.
         let inside = self.openings_in(ids);
@@ -441,6 +452,7 @@ impl Transaction<'_> {
         ids: &BTreeSet<ElementId>,
         transform: &Transform,
     ) -> Result<std::collections::BTreeMap<ElementId, ElementId>> {
+        self.check_one_side(ids)?;
         let ids = &(ids | &self.openings_in(ids));
         let hosted: Vec<_> = self
             .openings()

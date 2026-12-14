@@ -49,6 +49,8 @@ pub enum Message {
     /// Something drawn on the sheet itself was clicked, or dragged so far.
     PickedMark(ElementId, Picking),
     MovedMark(ElementId, f64, f64),
+    /// What a box was drawn round.
+    Boxed(Vec<ElementId>, Picking),
     /// Part of a note was dragged, which makes it this.
     NoteTo(ElementId, Box<paramaxis_core::Note>),
 }
@@ -71,6 +73,8 @@ pub struct Shown<'a> {
     pub drafting: Option<Drafting>,
     /// What was copied, on its way to being put down.
     pub pasting: Option<&'a crate::pasting::Pasting>,
+    /// What is being moved, turned or the like.
+    pub modifying: Option<(&'a Document, &'a paramaxis_tools::ModifyTool)>,
 }
 
 /// A sheet that has a tab.
@@ -226,6 +230,21 @@ impl SheetView {
         let mut marks = self.marks.iter().rev();
         let found = marks.find(|(_, mark)| mark.is_at(at, crate::plan::PAPER_TEXT, reach));
         found.map(|(id, _)| *id)
+    }
+
+    /// What is drawn on the sheet itself inside a box, or also what it touches
+    /// if it was drawn leftwards.
+    fn caught(&self, from: Point, to: Point, size: Size) -> Vec<ElementId> {
+        let view = self.transform(size);
+        let (a, b) = (view.to_model(from, size), view.to_model(to, size));
+        let low = p(a.x.min(b.x), a.y.min(b.y));
+        let high = p(a.x.max(b.x), a.y.max(b.y));
+        let is_in = |mark: &Mark| {
+            let seen = crate::elevation::mark_box(mark);
+            seen.is_some_and(|s| crate::elevation::is_within(&s, [low, high], to.x < from.x))
+        };
+        let marks = self.marks.iter().filter(|(_, mark)| is_in(mark));
+        marks.map(|(id, _)| *id).collect()
     }
 
     /// Where a point goes when it is drawn near a place: to the end of a line,
@@ -789,6 +808,8 @@ struct State {
     /// The same of something drawn on the sheet itself.
     held: Option<(ElementId, Point, Point, bool)>,
     note: Option<notes::Held>,
+    /// Where a box was begun.
+    press: Option<Point>,
     modifiers: keyboard::Modifiers,
 }
 
@@ -855,6 +876,12 @@ impl canvas::Program<Message> for Paper<'_> {
                     return publish(Message::PickedMark(mark, choice))
                         .map(canvas::Action::and_capture);
                 }
+                let choice = Picking::from(state.modifiers);
+                if choice != Picking::Replace {
+                    // Over a view too, which would otherwise be dragged.
+                    state.press = Some(at);
+                    return Some(canvas::Action::capture());
+                }
                 let under = (0..self.0.parts.len()).rev().find(|i| {
                     let corners = self.0.corners(*i);
                     corners.is_some_and(|(a, b)| {
@@ -862,6 +889,7 @@ impl canvas::Program<Message> for Paper<'_> {
                     })
                 });
                 state.drag = under.map(|i| (i, at, at, false));
+                state.press = under.is_none().then_some(at);
                 publish(Message::Picked(under)).map(canvas::Action::and_capture)
             }
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
@@ -879,6 +907,14 @@ impl canvas::Program<Message> for Paper<'_> {
                     && let Some(at) = cursor.position_in(bounds)
                 {
                     return publish(Message::Dropped(view.to_model(at, size)));
+                }
+                if let Some(start) = state.press.take() {
+                    let end = cursor.position_from(bounds.position())?;
+                    if start.distance(end) < crate::plan::BOX_THRESHOLD {
+                        return Some(canvas::Action::request_redraw());
+                    }
+                    let caught = self.0.caught(start, end, size);
+                    return publish(Message::Boxed(caught, Picking::from(state.modifiers)));
                 }
                 if let Some(held) = state.note.take() {
                     let (id, shape) = notes::chosen(&self.0.marks, self.1.selected)?;
@@ -911,6 +947,9 @@ impl canvas::Program<Message> for Paper<'_> {
                     let on = view.to_model(cursor.position_in(bounds)?, size);
                     let from = self.1.drafting.as_ref().and_then(|d| d.from);
                     return publish(Message::Drawing(self.0.snapped(on, from, reach)));
+                }
+                if state.press.is_some() {
+                    return Some(canvas::Action::request_redraw());
                 }
                 if let Some(held) = &mut state.note {
                     let at = cursor.position_from(bounds.position())?;
@@ -947,7 +986,7 @@ impl canvas::Program<Message> for Paper<'_> {
         renderer: &Renderer,
         _theme: &Theme,
         bounds: Rectangle,
-        _cursor: mouse::Cursor,
+        cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let size = bounds.size();
         let view = self.0.transform(size);
@@ -1022,6 +1061,15 @@ impl canvas::Program<Message> for Paper<'_> {
         if let Some(pasting) = self.1.pasting {
             let on = PasteOn::Side(Side::Sheet(sheet.id));
             pasting.draw(&mut overlay, view, on, 1);
+        }
+        if let Some((doc, tool)) = self.1.modifying {
+            let on = Some(Side::Sheet(sheet.id));
+            crate::plan::draw_modify_on(&mut overlay, tool, on, (doc, view, 1));
+        }
+        if let (Some(start), Some(end)) = (state.press, cursor.position_from(bounds.position()))
+            && start.distance(end) >= crate::plan::BOX_THRESHOLD
+        {
+            crate::plan::draw_box(&mut overlay, start, end);
         }
         vec![still, overlay.into_geometry()]
     }

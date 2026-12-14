@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 
 use glam::DVec2;
 use paramaxis_core::{
-    Document, ElementId, Error, Line2, Point2, Result, SlabShape, Transaction, Transform, WallShape,
+    Annotation, BuildingModel, Document, ElementId, Error, Line2, Point2, Result, Side, SlabShape,
+    Transaction, Transform, WallShape,
 };
 
 use crate::geometry::{crossing, direction, fillet, keep, nearest_on, point, vec};
@@ -84,6 +85,14 @@ impl Op {
                 | Self::MirrorDraw
                 | Self::Array
                 | Self::Scale
+        )
+    }
+
+    /// Whether it works on what is drawn on an elevation, a section or a sheet.
+    pub fn suits_sides(self) -> bool {
+        matches!(
+            self,
+            Self::Move | Self::Copy | Self::Rotate | Self::MirrorDraw | Self::Array | Self::Scale
         )
     }
 
@@ -215,6 +224,21 @@ pub struct ModifyTool {
     lines: Vec<Line2>,
     guides: Vec<Line2>,
     readout: Option<(Point2, String)>,
+    /// Where it was last pointed at, if that was on an elevation or the like.
+    on: Option<OnSide>,
+    /// How what is drawn there would look.
+    drawn: Vec<Annotation>,
+}
+
+/// A place on an elevation, a section or a sheet.
+#[derive(Debug, Clone, Copy)]
+pub struct OnSide {
+    pub side: Side,
+    /// How many millimetres each one on paper stands for.
+    pub paper: f64,
+    pub at: Point2,
+    /// How far is near it.
+    pub reach: f64,
 }
 
 impl ModifyTool {
@@ -237,6 +261,8 @@ impl ModifyTool {
             lines: vec![],
             guides: vec![],
             readout: None,
+            on: None,
+            drawn: vec![],
         }
     }
 
@@ -316,7 +342,99 @@ impl ModifyTool {
         self.centre
     }
 
+    /// The elevation, section or sheet that it is being used on.
+    pub fn side(&self) -> Option<Side> {
+        self.on.map(|on| on.side)
+    }
+
+    /// How what is drawn there would look.
+    pub fn drawn(&self) -> &[Annotation] {
+        &self.drawn
+    }
+
+    /// The first point of a move, a ray or an axis.
+    pub fn from(&self) -> Option<Point2> {
+        self.from
+    }
+
     // ---- Input ----
+
+    /// The same as [`Self::pointer`] for what is drawn on an elevation, a
+    /// section or a sheet. The place has been snapped already.
+    pub fn side_pointer(
+        &mut self,
+        doc: &mut Document,
+        model: &BuildingModel,
+        selection: &BTreeSet<ElementId>,
+        on: OnSide,
+    ) {
+        if self.op == Op::Rotate && self.centre.is_none() {
+            self.centre = middle(doc, selection);
+        }
+        let mut at = on.at;
+        let is_moving = matches!(self.op, Op::Move | Op::Copy);
+        if let Some(from) = self.from.filter(|_| is_moving && self.settings.constrain) {
+            match (at.x - from.x).abs() > (at.y - from.y).abs() {
+                true => at.y = from.y,
+                false => at.x = from.x,
+            }
+        }
+        self.on = Some(on);
+        self.snap = None;
+        self.guides.clear();
+        self.readout = None;
+        let pointer = Pointer {
+            at,
+            reach: on.reach,
+            orthogonal: false,
+        };
+        let snapped = Snap {
+            point: at,
+            kind: SnapKind::Free,
+            wall: None,
+            guides: [None; 2],
+        };
+        self.action = None;
+        if self.check_place(doc, selection).is_ok() {
+            self.action = self.plan(doc, &[], pointer, snapped);
+        }
+        self.drawn.clear();
+        if let Some(action) = &self.action {
+            let mut t = doc.begin("Preview");
+            if let Ok(changed) = self.carry_out(&mut t, action, selection) {
+                let all = t.written_on(on.side, on.paper, model).into_iter();
+                let all = all.filter(|(id, _)| changed.contains(id));
+                self.drawn = all.map(|(_, drawn)| drawn).collect();
+            }
+        }
+    }
+
+    /// Brings that up to date after something was typed.
+    pub fn side_again(
+        &mut self,
+        doc: &mut Document,
+        model: &BuildingModel,
+        selection: &BTreeSet<ElementId>,
+    ) {
+        if let Some(on) = self.on {
+            self.side_pointer(doc, model, selection, on);
+        }
+    }
+
+    pub fn side_click(
+        &mut self,
+        doc: &mut Document,
+        model: &BuildingModel,
+        selection: &BTreeSet<ElementId>,
+        on: OnSide,
+    ) -> Result<Outcome> {
+        self.side_pointer(doc, model, selection, on);
+        self.check_place(doc, selection)?;
+        if self.action.is_some() {
+            return self.commit(doc, selection);
+        }
+        Ok(self.picked_point(on.at))
+    }
 
     /// Asks for the next click to set the centre of rotation.
     pub fn place_centre(&mut self) {
@@ -362,7 +480,11 @@ impl ModifyTool {
         self.snap = uses_points.then_some(snapped);
         self.guides.clear();
         self.readout = None;
-        self.action = self.plan(doc, walls, pointer, snapped);
+        (self.on, self.action) = (None, None);
+        self.drawn.clear();
+        if self.check_place(doc, selection).is_ok() {
+            self.action = self.plan(doc, walls, pointer, snapped);
+        }
         self.refresh_preview(doc, selection);
     }
 
@@ -422,6 +544,7 @@ impl ModifyTool {
     ) -> Result<Outcome> {
         self.pointer(doc, walls, selection, pointer);
         self.override_next = None;
+        self.check_place(doc, selection)?;
         if self.action.is_some() {
             return self.commit(doc, selection);
         }
@@ -431,16 +554,35 @@ impl ModifyTool {
         if self.op == Op::Split {
             return Ok(Outcome::Nothing);
         }
+        Ok(self.picked_point(snapped.point))
+    }
+
+    /// Takes a place as the next thing that it needs to know.
+    fn picked_point(&mut self, at: Point2) -> Outcome {
         let ring = self.op == Op::Array && self.settings.radial;
         if self.placing_centre || (ring && self.centre.is_none()) {
             self.placing_centre = false;
-            self.centre = Some(snapped.point);
+            self.centre = Some(at);
         } else if self.from.is_none() {
-            self.from = Some(snapped.point);
+            self.from = Some(at);
         } else {
-            return Ok(Outcome::Nothing);
+            return Outcome::Nothing;
         }
-        Ok(Outcome::Picked)
+        Outcome::Picked
+    }
+
+    /// Checks that what is selected is on the view being pointed at, as places
+    /// on one mean nothing on another.
+    fn check_place(&self, doc: &Document, selection: &BTreeSet<ElementId>) -> Result<()> {
+        let side = self.side();
+        if side.is_some() && !self.op.suits_sides() {
+            return invalid("that tool only works in floor plans");
+        }
+        let is_here = |id: &ElementId| doc.drafted_side(*id) == side;
+        match !self.op.needs_selection() || selection.iter().all(is_here) {
+            true => Ok(()),
+            false => invalid("not all that is selected is drawn on this view"),
+        }
     }
 
     fn pick_first(&mut self, walls: &[PlanWall], pointer: Pointer) -> Result<Outcome> {
@@ -763,6 +905,7 @@ impl ModifyTool {
     // ---- Doing it ----
 
     fn commit(&mut self, doc: &mut Document, selection: &BTreeSet<ElementId>) -> Result<Outcome> {
+        self.drawn.clear();
         let Some(action) = self.action.take() else {
             return Ok(Outcome::Nothing);
         };
@@ -906,7 +1049,11 @@ fn line_near(wall: &PlanWall, at: Point2) -> Line2 {
 
 /// Middle of the walls' extent, which is where Rotate turns about by default.
 fn middle(doc: &Document, ids: &BTreeSet<ElementId>) -> Option<Point2> {
-    let ends = ids.iter().flat_map(|id| doc.plan_extent(*id)).map(vec);
+    let ends = ids.iter().flat_map(|id| match doc.drafted_side(*id) {
+        Some(_) => doc.drafted_points(*id),
+        None => doc.plan_extent(*id),
+    });
+    let ends = ends.map(vec);
     let (low, high) = ends.fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(a, b), p| {
         (a.min(p), b.max(p))
     });

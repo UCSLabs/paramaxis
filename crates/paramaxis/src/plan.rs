@@ -15,8 +15,8 @@ use paramaxis_core::{
     Annotation, BuildingModel, CLOUD_SLICE, Category, CategoryKind, ComponentShape, Dashes, Design,
     DetailLevel, DimensionShape, Document, Drawn, EdgeLine, EdgeView, ElementId, Enclosure,
     GridName, Hatch, ImportedPath, ImportedText, Laid, Lettering, Line2, NoteShape, PasteOn,
-    Patterns, Pens, Place, Placed, PlacedDrawing, Point2, Reference, RoomShape, RoomSpace, Sizes,
-    ViewKind, VisualStyle, WallShape,
+    Patterns, Pens, Place, Placed, PlacedDrawing, Point2, Reference, RoomShape, RoomSpace, Side,
+    Sizes, ViewKind, VisualStyle, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, Gauge, HoleTool, LayerShape, LineKind, LineTool, ModifyTool,
@@ -4427,6 +4427,22 @@ pub fn draw_carried(frame: &mut Frame, tool: &ModifyTool, view: Transform) {
     if let Some(snap) = tool.snap() {
         draw_snap(frame, snap, view);
     }
+}
+
+/// The same on an elevation, a section or a sheet, if that is where it is.
+pub fn draw_modify_on(
+    frame: &mut Frame,
+    tool: &ModifyTool,
+    side: Option<Side>,
+    (doc, view, paper): (&Document, Transform, u32),
+) {
+    if side.is_none() || tool.side() != side {
+        return;
+    }
+    for drawn in tool.drawn() {
+        Mark::new(doc, drawn.clone()).draw(frame, view, paper, ACCENT);
+    }
+    draw_modify(frame, tool, view);
 }
 
 fn draw_modify(frame: &mut Frame, tool: &ModifyTool, view: Transform) {

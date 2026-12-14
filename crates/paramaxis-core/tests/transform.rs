@@ -311,3 +311,32 @@ fn walls_in_line_stretch_to_one_that_slides() {
     slide(&mut p, &[w[1]], 100.0, 0.0);
     assert_eq!(ends(&p, w[0]), [0.0, 0.0, 2400.0, 0.0]);
 }
+
+#[test]
+fn drawings_on_one_view_turn_by_themselves() {
+    let mut p = project();
+    let wall = p.wall_to_l2();
+    let south = Side::Facing(Facing::South);
+    let mut draw = |side| {
+        let points = [(0.0, 0.0), (1000.0, 0.0)].map(|(x, y)| Point2::new(x, y));
+        let drawn = Draft::Line {
+            points: points.to_vec(),
+            bulges: vec![],
+            dashed: false,
+        };
+        let made = p.doc.transact("Line", |t| t.create_draft_on(side, drawn));
+        made.unwrap()
+    };
+    let (id, other) = (draw(south), draw(Side::Facing(Facing::North)));
+    let quarter = Transform::rotation(Point2::new(0.0, 0.0), std::f64::consts::FRAC_PI_2);
+    let mut turn = |ids: &[_]| {
+        p.doc
+            .transact("Rotate", |t| t.transform(&set(ids), &quarter))
+    };
+    turn(&[id]).unwrap();
+    // Across and up are not the same on another view, or in plan.
+    assert!(turn(&[id, other]).is_err());
+    assert!(turn(&[id, wall]).is_err());
+    let ends = p.doc.drafted_points(id);
+    assert!(ends[1].x.abs() < 1e-6 && (ends[1].y - 1000.0).abs() < 1e-6);
+}

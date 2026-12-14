@@ -237,6 +237,7 @@ pub enum Draws<'a> {
     Tag(&'a Document, &'a TagTool),
     Note(&'a Document, &'a NoteTool),
     Paste(&'a crate::pasting::Pasting),
+    Modify(&'a Document, &'a paramaxis_tools::ModifyTool),
     /// Something to go along a wall.
     Trim(&'a StructureTool),
     Line(&'a Document, &'a ModelLineTool),
@@ -1042,10 +1043,7 @@ impl Overlay<'_> {
         let (a, b) = (view.to_model(from, size), view.to_model(to, size));
         let low = Point2::new(a.x.min(b.x), a.y.min(b.y));
         let high = Point2::new(a.x.max(b.x), a.y.max(b.y));
-        let is_in = |[p, q]: &SideBox| match is_crossing {
-            true => p.x <= high.x && q.x >= low.x && p.y <= high.y && q.y >= low.y,
-            false => p.x >= low.x && q.x <= high.x && p.y >= low.y && q.y <= high.y,
-        };
+        let is_in = |seen: &SideBox| is_within(seen, [low, high], is_crossing);
         let free = |id: &ElementId| !on.skip.contains(id);
         let drawn = on
             .marks
@@ -1742,6 +1740,9 @@ impl canvas::Program<Message> for Overlay<'_> {
                     tool.draw(&mut frame, view, PasteOn::Side(side), 100);
                 }
             }
+            Some(Draws::Modify(doc, tool)) => {
+                plan::draw_modify_on(&mut frame, tool, side, (doc, view, 100));
+            }
             Some(Draws::Note(doc, tool)) if side.is_some() && tool.side() == side => {
                 if let Some(note) = crate::notes::preview(doc, tool) {
                     let mark = Mark::Note(note);
@@ -1850,7 +1851,15 @@ fn typed(text: &str) -> Option<f64> {
 }
 
 /// How much of the view something drawn on it takes up.
-fn mark_box(mark: &Mark) -> Option<SideBox> {
+/// Whether a box is inside another, or only touches it if that is enough.
+pub fn is_within([p, q]: &SideBox, [low, high]: SideBox, touching: bool) -> bool {
+    match touching {
+        true => p.x <= high.x && q.x >= low.x && p.y <= high.y && q.y >= low.y,
+        false => p.x >= low.x && q.x <= high.x && p.y >= low.y && q.y <= high.y,
+    }
+}
+
+pub fn mark_box(mark: &Mark) -> Option<SideBox> {
     let drawn = match mark {
         Mark::Drawn(_, drawn) => drawn,
         Mark::Note(note) => return Some([note.note.at; 2]),

@@ -22,10 +22,11 @@ use paramaxis_core::{
 use paramaxis_tools::{
     Clicked, ComponentSettings, ComponentTool, DimensionTool, DraftKind, DraftTool, EyeKind,
     EyeTool, Facing, HoleSettings, HoleTool, JoinTool, LevelTool, LineKind, LineTool,
-    ModelLineTool, ModifySettings, ModifyTool, NoteTool, Op, OpeningSettings, OpeningTool, Outcome,
-    Pointer, Prefer, RailingTool, RunSettings, RunTool, SiteKind, SiteTool, Sketch, SketchSettings,
-    SnapKind, SnapOverride, StairSettings, StairTool, StructureKind, StructureSettings,
-    StructureTool, TextTool, WallSettings, WallTool, elements_in, move_from_side, planes_facing,
+    ModelLineTool, ModifySettings, ModifyTool, NoteTool, OnSide, Op, OpeningSettings, OpeningTool,
+    Outcome, Pointer, Prefer, RailingTool, RunSettings, RunTool, SiteKind, SiteTool, Sketch,
+    SketchSettings, SnapKind, SnapOverride, StairSettings, StairTool, StructureKind,
+    StructureSettings, StructureTool, TextTool, WallSettings, WallTool, elements_in,
+    move_from_side, planes_facing,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -1887,6 +1888,16 @@ impl App {
             sheet::Message::Drawing(at) => {
                 let side = paramaxis_core::Side::Sheet(id);
                 match &mut self.tool {
+                    Some(Tool::Modify(tool)) => {
+                        let on = OnSide {
+                            side,
+                            paper: 1.0,
+                            at,
+                            reach: 0.0,
+                        };
+                        let chosen = &self.view.selected;
+                        tool.side_pointer(&mut self.doc, &self.model, chosen, on);
+                    }
                     Some(Tool::Draft(tool, _)) => tool.side_pointer(&self.doc, side, at),
                     Some(Tool::Note(tool)) => tool.pointer(Some(side), at),
                     Some(Tool::Paste(tool)) => tool.side_pointer(side, at),
@@ -1903,12 +1914,29 @@ impl App {
                     self.pasted(made);
                     return;
                 }
+                if let Some(Tool::Modify(tool)) = &mut self.tool {
+                    let on = OnSide {
+                        side,
+                        paper: 1.0,
+                        at,
+                        reach,
+                    };
+                    let chosen = &self.view.selected;
+                    let done = tool.side_click(&mut self.doc, &self.model, chosen, on);
+                    self.modified(done);
+                    return;
+                }
                 let made = match &mut self.tool {
                     Some(Tool::Draft(tool, _)) => tool.side_click(&mut self.doc, side, at, reach),
                     Some(Tool::Note(tool)) => tool.side_click(&mut self.doc, side, at),
                     _ => Ok(None),
                 };
                 self.marked(made);
+            }
+            sheet::Message::Boxed(caught, choice) => {
+                view.selected = None;
+                self.notice = None;
+                self.choose(caught, choice);
             }
             sheet::Message::PickedMark(mark, choice) => {
                 view.selected = None;
@@ -1966,6 +1994,10 @@ impl App {
                 })
             }
             Tool::Paste(_) => Some(sheet::Drafting::default()),
+            Tool::Modify(tool) if tool.op.suits_sides() => Some(sheet::Drafting {
+                preview: None,
+                from: tool.from().filter(|_| tool.side() == side),
+            }),
             _ => None,
         }
     }
@@ -2286,6 +2318,15 @@ impl App {
                     }
                     (Some(Tool::Note(tool)), side) => tool.pointer(side, at),
                     (Some(Tool::Paste(tool)), Some(side)) => tool.side_pointer(side, at),
+                    (Some(Tool::Modify(tool)), Some(side)) => {
+                        let on = OnSide {
+                            side,
+                            paper: 100.0,
+                            at,
+                            reach,
+                        };
+                        tool.side_pointer(&mut self.doc, model, &self.view.selected, on);
+                    }
                     (Some(Tool::ModelLine(tool)), _) => {
                         tool.side_pointer(&self.doc, elevation.plane(), at);
                     }
@@ -2347,6 +2388,17 @@ impl App {
                     Some((model, scene)) => (model, scene),
                     None => (&self.model, &self.scene),
                 };
+                if let (Some(Tool::Modify(tool)), Some(side)) = (&mut self.tool, elevation.side()) {
+                    let on = OnSide {
+                        side,
+                        paper: 100.0,
+                        at,
+                        reach,
+                    };
+                    let done = tool.side_click(&mut self.doc, model, &self.view.selected, on);
+                    self.modified(done);
+                    return Task::none();
+                }
                 let made = match (&mut self.tool, elevation.side()) {
                     (Some(Tool::Dimension(tool)), Some(side)) => {
                         let ids = elevation.measured_at(scene, at, reach);
@@ -2801,7 +2853,19 @@ impl App {
     fn finish(&mut self, view: ElementId, done: Done) {
         match done {
             Done::Drew(result) => self.drawn(view, result),
-            Done::Modified(Ok(Outcome::Changed { select, finished })) => {
+            Done::Modified(done) => self.modified(done),
+            Done::Opened(Ok(None)) => {}
+            Done::Opened(Ok(Some(_))) => self.model_changed(),
+            Done::Sketched(Ok(())) => {}
+            Done::Marked(made) => self.marked(made),
+            Done::Sketched(Err(error)) => self.notice = Some(format!("Not drawn: {error}")),
+            Done::Opened(Err(error)) => self.notice = Some(format!("Not changed: {error}")),
+        }
+    }
+
+    fn modified(&mut self, done: Result<Outcome>) {
+        match done {
+            Ok(Outcome::Changed { select, finished }) => {
                 if finished {
                     self.run(Command::Select);
                 }
@@ -2810,14 +2874,18 @@ impl App {
                 }
                 self.model_changed();
             }
-            Done::Modified(Ok(Outcome::Nothing | Outcome::Picked)) | Done::Opened(Ok(None)) => {}
-            Done::Opened(Ok(Some(_))) => self.model_changed(),
-            Done::Sketched(Ok(())) => {}
-            Done::Marked(made) => self.marked(made),
-            Done::Sketched(Err(error)) => self.notice = Some(format!("Not drawn: {error}")),
-            Done::Modified(Err(error)) | Done::Opened(Err(error)) => {
-                self.notice = Some(format!("Not changed: {error}"))
+            Ok(Outcome::Nothing | Outcome::Picked) => {}
+            Err(error) => self.notice = Some(format!("Not changed: {error}")),
+        }
+    }
+
+    /// The same as [`Self::refresh_tool`] wherever the tool was last pointed.
+    fn refresh_anywhere(&mut self) {
+        match &mut self.tool {
+            Some(Tool::Modify(tool)) if tool.side().is_some() => {
+                tool.side_again(&mut self.doc, &self.model, &self.view.selected);
             }
+            _ => self.refresh_tool(),
         }
     }
 
@@ -3397,7 +3465,14 @@ impl App {
                 }
                 self.tool = Some(Tool::Modify(tool));
                 self.choosing = op.needs_selection() && self.view.selected.is_empty();
-                self.expect_plan();
+                // Some work on what is drawn on other views.
+                let visible = |panel| self.dock.is_visible(panel);
+                let on_sheet = self.sheets.keys().any(|id| visible(Panel::Sheet(*id)));
+                let mut sides = self.elevations.keys();
+                let on_side = sides.any(|source| visible(Panel::Elevation(*source)));
+                if !op.suits_sides() || !(on_sheet || on_side) {
+                    self.expect_plan();
+                }
             }
             Command::Select => {
                 // Settings last until the program closes.
@@ -4550,13 +4625,13 @@ impl App {
                     Some(_) => {}
                     None => self.flip_selection(),
                 }
-                self.refresh_tool();
+                self.refresh_anywhere();
             }
             Key::Named(Named::Backspace) if self.uses_backspace() => {
                 if let Some(tool) = &mut self.tool {
                     tool.backspace(&mut self.doc);
                 }
-                self.refresh_tool();
+                self.refresh_anywhere();
             }
             Key::Named(Named::Delete | Named::Backspace) => self.run(Command::Delete),
             Key::Character(c) if !modifiers.alt() && !modifiers.control() => {
@@ -4635,7 +4710,7 @@ impl App {
         if let Some(tool) = self.tool.as_mut().filter(|_| !self.choosing)
             && tool.type_char(&mut self.doc, c)
         {
-            self.refresh_tool();
+            self.refresh_anywhere();
             self.keys.clear();
             return;
         }
@@ -7414,6 +7489,9 @@ impl App {
                         }
                         Some(Tool::Note(tool)) => Some(elevation::Draws::Note(&self.doc, tool)),
                         Some(Tool::Paste(tool)) => Some(elevation::Draws::Paste(tool)),
+                        Some(Tool::Modify(tool)) if tool.op.suits_sides() && !self.choosing => {
+                            Some(elevation::Draws::Modify(&self.doc, tool))
+                        }
                         Some(Tool::Dimension(tool)) => {
                             Some(elevation::Draws::Dimension(&self.doc, tool))
                         }
@@ -7551,6 +7629,10 @@ impl App {
                         drafting: self.drafting_on(id),
                         pasting: match &self.tool {
                             Some(Tool::Paste(tool)) => Some(tool),
+                            _ => None,
+                        },
+                        modifying: match &self.tool {
+                            Some(Tool::Modify(tool)) => Some((&self.doc, tool)),
                             _ => None,
                         },
                     })
@@ -15019,6 +15101,41 @@ mod tests {
     }
 
     #[test]
+    fn writing_on_an_elevation_is_mirrored() {
+        use paramaxis_core::{Draft, Note, Point2, Side};
+        let mut ui = Ui::with(sample::floors(1).unwrap());
+        let source = Source::Facing(Facing::South);
+        let panel = Panel::Elevation(source);
+        let _ = ui.0.update(Message::Browser(browser::Message::Open(panel)));
+        let side = Side::Facing(Facing::South);
+        let at = Point2::new;
+        let mut note = None;
+        ui.0.change("Note", |t| {
+            let text = Draft::Text(Note::new(at(-3000.0, 1000.0), "Render"));
+            note = Some(t.create_draft_on(side, text)?);
+            Ok(())
+        });
+        ui.0.select(note);
+        ui.0.run(Command::Modify(Op::MirrorDraw));
+        if let Some(Tool::Modify(tool)) = &mut ui.0.tool {
+            tool.settings.copy = false;
+        }
+        for to in [at(-2000.0, 7000.0), at(-2000.0, 9000.0)] {
+            let sent = elevation::Message::Drawing(to, 10.0);
+            let _ = ui.0.update(Message::Elevation(source, sent));
+            let sent = elevation::Message::Drew(to, 10.0);
+            let _ = ui.0.update(Message::Elevation(source, sent));
+        }
+        let moved = ui.0.doc.note(note.unwrap()).unwrap().at;
+        assert!(
+            (moved.x + 1000.0).abs() < 0.01,
+            "{moved:?} {}",
+            ui.0.status()
+        );
+        assert!((moved.y - 1000.0).abs() < 0.01);
+    }
+
+    #[test]
     fn writing_is_copied_from_sheet_to_sheet() {
         use paramaxis_core::{Draft, Note, Point2, Side};
         let mut ui = Ui::with(sample::empty().unwrap());
@@ -15043,6 +15160,105 @@ mod tests {
         assert_eq!(notes.len(), 2, "{}", ui.0.status());
         assert_eq!(notes[1].2.at, at);
         assert_eq!(ui.0.doc.drafted_side(notes[1].0), Some(Side::Sheet(second)));
+    }
+
+    #[test]
+    fn writing_on_a_sheet_is_boxed_turned_and_copied() {
+        use paramaxis_core::{Draft, Note, Point2, Side};
+        let (mut ui, _) = room();
+        let walls = ui.0.doc.types_in(Category::Walls).into_iter();
+        let wall = walls.flat_map(|t| ui.0.doc.instances_of(t)).next().unwrap();
+        let before = ui.0.doc.plan_extent(wall);
+        ui.0.add_sheet();
+        let id = ui.0.sheet_in_hand().unwrap();
+        let side = Side::Sheet(id);
+        let at = Point2::new(100.0, 100.0);
+        let mut made = vec![];
+        ui.0.change("Draw", |t| {
+            let text = Draft::Text(Note::new(at, "Do not scale"));
+            made.push(t.create_draft_on(side, text)?);
+            let points = vec![Point2::new(100.0, 120.0), Point2::new(140.0, 120.0)];
+            let line = Draft::Line {
+                points,
+                bulges: vec![],
+                dashed: false,
+            };
+            made.push(t.create_draft_on(side, line)?);
+            Ok(())
+        });
+        let [note, line] = made[..] else { panic!() };
+        ui.move_to(PLAN);
+        let size = ui.0.sheets[&id].seen.get();
+        let view = ui.0.sheets[&id].transform(size);
+        let screen = |x, y| in_pane(view.to_screen(Point2::new(x, y), size), size);
+
+        // All of both to the right, and only what it touches to the left.
+        ui.drag(
+            screen(90.0, 130.0),
+            screen(150.0, 90.0),
+            keyboard::Modifiers::empty(),
+        );
+        assert_eq!(ui.selected(), 2);
+        ui.drag(
+            screen(90.0, 130.0),
+            screen(120.0, 110.0),
+            keyboard::Modifiers::empty(),
+        );
+        assert_eq!(ui.selected(), 0);
+        ui.drag(
+            screen(120.0, 130.0),
+            screen(90.0, 110.0),
+            keyboard::Modifiers::empty(),
+        );
+        assert!(ui.selected() == 1 && ui.0.view.selected.contains(&line));
+        ui.drag(
+            screen(90.0, 105.0),
+            screen(150.0, 95.0),
+            keyboard::Modifiers::CTRL,
+        );
+        assert_eq!(ui.selected(), 2);
+
+        // Turned a quarter round its middle, by typing how far.
+        ui.0.select(Some(line));
+        ui.0.run(Command::Modify(Op::Rotate));
+        ui.move_to(screen(130.0, 120.0));
+        ui.type_keys("90");
+        ui.named(key::Named::Enter);
+        let ends = ui.0.doc.drafted_points(line);
+        let near = |p: Point2, x: f64, y: f64| (p.x - x).hypot(p.y - y) < 0.01;
+        assert!(
+            near(ends[0], 120.0, 100.0) && near(ends[1], 120.0, 140.0),
+            "{ends:?}"
+        );
+
+        // A copy so far to the right, shown before it is there.
+        ui.0.select(Some(note));
+        ui.0.run(Command::Modify(Op::Copy));
+        ui.click(screen(200.0, 60.0));
+        ui.move_to(screen(230.0, 60.0));
+        let Some(Tool::Modify(tool)) = &ui.0.tool else {
+            panic!()
+        };
+        assert_eq!(tool.drawn().len(), 1);
+        ui.type_keys("25");
+        ui.named(key::Named::Enter);
+        let notes = ui.0.doc.notes();
+        assert_eq!(notes.len(), 2, "{}", ui.0.status());
+        assert!(near(notes[1].2.at, 125.0, 100.0), "{:?}", notes[1].2.at);
+        assert_eq!(ui.0.doc.drafted_side(notes[1].0), Some(side));
+
+        // Places on a sheet say nothing of where walls are.
+        ui.named(key::Named::Escape);
+        ui.0.select(Some(wall));
+        ui.0.run(Command::Modify(Op::Move));
+        ui.click(screen(200.0, 60.0));
+        assert!(
+            ui.0.status().contains("not all that is selected"),
+            "{}",
+            ui.0.status()
+        );
+        ui.click(screen(230.0, 60.0));
+        assert_eq!(ui.0.doc.plan_extent(wall), before);
     }
 
     #[test]
