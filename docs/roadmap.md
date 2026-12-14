@@ -198,6 +198,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 187. Grid lines, mullions and panels of curtain walls changed by hand (9.1)
 188. Stairs and ramps that go on up several storeys, drawn again, and flipped (9.1, 17.7)
 189. Arrays that stay linked, with a number that can be changed (11)
+190. Copying in one project and pasting into another (9.2)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -290,8 +291,9 @@ Cloud features are excluded, as in the spec (21).
   Properties. A box there can miss things of which hardly anything shows. Pipes, ducts and
   railings do not stretch to stay joined to what is moved, and raising one copy of a group leaves the
   others as they are until the group is next edited. Nothing is dragged in 3D but the section box.
-- What is copied is kept until the project is closed, and cannot be pasted into another one or into
-  other programs. What is built is pasted in plans only, held by its middle rather than by a point that is chosen,
+- What is copied is kept until Paramaxis is closed, and cannot be pasted into another window of it or into
+  other programs. In another project, types, materials and the like with the same name are taken to be the same, so that project's own are used.
+  Parameters of the same name but another kind are left off, as are phases, options, worksets and marks, and a group comes as a new group each time. What is built is pasted in plans only, held by its middle rather than by a point that is chosen,
   and is not turned on the way. Tags, dimensions and joins to what was left behind that went when something was cut
   do not come back with it unless they were selected too.
 - Grids that curve or turn show in plans only, and are neither dimensioned nor drawn on. None of the parts of one that

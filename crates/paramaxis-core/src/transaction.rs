@@ -121,6 +121,11 @@ impl<'a> Transaction<'a> {
         self.doc.restore(id, record.map(Arc::new));
     }
 
+    /// A number for a record that is written later.
+    pub(crate) fn new_number(&mut self) -> ElementId {
+        self.doc.allocate()
+    }
+
     pub(crate) fn add(&mut self, record: Record) -> ElementId {
         let id = self.doc.allocate();
         self.write(id, Some(record));

@@ -266,3 +266,189 @@ fn what_is_drawn_goes_on_the_view_it_is_pasted_on() {
     assert!(doc.clip(&[h.p.l1].into(), None).is_err());
     assert!(doc.clip(&BTreeSet::new(), None).is_err());
 }
+
+/// Reads a project back from a file, which checks all that is in it.
+fn check(doc: &Document) {
+    let read = Document::from_file(&doc.to_file()).unwrap();
+    assert_eq!(read.to_file(), doc.to_file());
+}
+
+#[test]
+fn what_is_copied_goes_into_another_project_with_its_types() {
+    let mut h = house();
+    let wall = h.wall;
+    let (note, group) = h
+        .p
+        .doc
+        .transact("More", |t| {
+            let kind = t.duplicate_type(t.default_wall_type(), "Bathroom")?;
+            let brick = t.add_material("Our brick")?;
+            let mut layer = t.structure(kind)?.core()[0].clone();
+            layer.material = Some(brick);
+            t.set_structure(kind, WallStructure::new(vec![], vec![layer], vec![])?)?;
+            t.change_type(wall, kind)?;
+            let def = NewParameter::new("Finished by", DataType::Text, ParameterScope::Instance);
+            let by = t.add_project_parameter(def, &[Category::Walls])?;
+            t.set_parameter(wall, by, Value::Text("Ann".into()))?;
+            let note = t.create_note(h.views[0], Note::new(Point2::new(0.0, 900.0), "As built"))?;
+            let array = ArrayStep::Row(Point2::new(0.0, 2000.0));
+            t.create_array(&[wall].into(), array, 2, ArrayKeeps::Step)?;
+            Ok((note, t.group_of(wall).unwrap()))
+        })
+        .unwrap();
+    let mut ids = BTreeSet::from([note, h.tag]);
+    for group in h.p.doc.array_of(group) {
+        ids.extend(h.p.doc.group(group).unwrap().members());
+    }
+    let clip = h.p.doc.clip(&ids, Some(h.views[0])).unwrap();
+    let clip = clip.from_elsewhere();
+
+    // The other project is on one level, has a wall of its own and a material
+    // of the same name.
+    let mut other = project();
+    other.wall_to_l2();
+    let ours = other
+        .doc
+        .transact("Material", |t| {
+            t.create_level(None, 9000.0)?;
+            t.add_material("Our brick")
+        })
+        .unwrap();
+    let level = other.l2;
+    let plan = other.doc.view_of(ViewKind::FloorPlan { level }).unwrap();
+    let before = other.doc.wall_shapes().len();
+    let paste = |doc: &mut Document, by| {
+        let made = doc.transact("Paste", |t| t.paste(&clip, (by, 0.0), PasteOn::Plan(plan)));
+        check(doc);
+        made.unwrap()
+    };
+    let made = paste(&mut other.doc, 100.0);
+    assert_eq!(other.doc.wall_shapes().len(), before + 2);
+    let is_wall = |id: &ElementId| other.doc.category(*id) == Ok(Category::Walls);
+    let walls: Vec<_> = made.iter().copied().filter(is_wall).collect();
+    let kind = other.doc.type_of(walls[0]).unwrap();
+    assert_eq!(other.doc.name(kind), Ok("Bathroom"));
+    let layers = other.doc.structure(kind).unwrap().core().to_vec();
+    assert_eq!(layers[0].material, Some(ours));
+    assert_eq!(other.extent(walls[0]), (3000.0, 9000.0));
+    let start = other.doc.wall_geometry(walls[0]).unwrap();
+    assert_eq!(start.location_line.start, Point2::new(100.0, 0.0));
+    let mut values = other.doc.parameters(walls[0]).unwrap().into_iter();
+    let by = values.find(|p| p.name == "Finished by").unwrap();
+    assert_eq!(by.value, Some(Value::Text("Ann".into())));
+    // Still an array, which can go on.
+    let group = other.doc.group_of(walls[0]).unwrap();
+    assert_eq!(other.doc.array_of(group).len(), 2);
+    let count = |t: &mut Transaction<'_>| t.set_array_count(group, 3);
+    other.doc.transact("Count", count).unwrap();
+    check(&other.doc);
+
+    // Another time uses the same types, and it all goes in one step.
+    let types = other.doc.types_in(Category::Walls).len();
+    paste(&mut other.doc, 9000.0);
+    assert_eq!(other.doc.types_in(Category::Walls).len(), types);
+    assert_eq!(other.doc.undo(3), 3);
+    assert_eq!(other.doc.wall_shapes().len(), before);
+    assert!(other.doc.types_in(Category::Doors).is_empty());
+}
+
+#[test]
+fn copies_from_another_project_go_on_several_levels() {
+    let h = house();
+    let clip = h.p.doc.clip(&[h.wall, h.tag].into(), None).unwrap();
+    let clip = clip.from_elsewhere();
+    let mut other = project();
+    let levels = other.doc.levels().into_iter().collect();
+    let made = other
+        .doc
+        .transact("Paste", |t| t.paste_on_levels(&clip, &levels))
+        .unwrap();
+    assert_eq!(made.len(), 4);
+    check(&other.doc);
+    let walls = other.doc.wall_shapes();
+    let tops: Vec<_> = walls.keys().map(|id| other.extent(*id)).collect();
+    assert_eq!(tops, [(0.0, 3e3), (3e3, 6e3)]);
+}
+
+#[test]
+fn every_kind_of_element_goes_into_another_project_or_is_refused() {
+    let text = include_str!("data/format-125.paramaxis");
+    let source = Document::from_file(text).unwrap();
+    let mut all = BTreeSet::new();
+    let (mut pasted, mut refused) = (BTreeSet::new(), vec![]);
+    for number in 1..source.next_number() {
+        let Some(id) = source.element(number) else {
+            continue;
+        };
+        let Ok(clip) = source.clip(&[id].into(), None) else {
+            continue;
+        };
+        let category = source.category(id).unwrap();
+        let clip = clip.from_elsewhere();
+        let mut other = project();
+        let l3 = other
+            .doc
+            .transact("Level", |t| t.create_level(None, 6000.0));
+        l3.unwrap();
+        let level = other.l1;
+        let plan = other.doc.view_of(ViewKind::FloorPlan { level }).unwrap();
+        // Numbers are used up even so.
+        let records = |doc: &Document| doc.to_file().split_once("records").unwrap().1.to_string();
+        let before = records(&other.doc);
+        let on = PasteOn::Plan(plan);
+        match other
+            .doc
+            .transact("Paste", |t| t.paste(&clip, (500.0, 0.0), on))
+        {
+            Ok(made) => {
+                assert!(!made.is_empty());
+                check(&other.doc);
+                pasted.insert(category);
+                all.insert(id);
+            }
+            Err(error) => {
+                assert!(records(&other.doc) == before, "{category:?}: {error}");
+                refused.push((category, error.to_string()));
+            }
+        }
+    }
+    assert!(all.len() > 75 && pasted.len() > 35, "{pasted:?}");
+    // Only what is nothing without something else.
+    refused.retain(|(_, error)| !error.contains("between a sheet and a view"));
+    for (category, error) in refused {
+        assert_ne!(category, Category::Floors, "{error}");
+        assert!(error.contains("along with it"), "{category:?}: {error}");
+    }
+
+    // All of the building at once, with its formulas.
+    let built: BTreeSet<_> = (1..source.next_number())
+        .filter_map(|number| source.element(number))
+        .filter(|id| {
+            let alone = source.clip(&[*id].into(), None);
+            alone.is_ok_and(|c| !c.built().is_empty())
+                && !matches!(
+                    source.category(*id),
+                    Ok(Category::Dimensions | Category::Tags)
+                )
+        })
+        .collect();
+    let clip = source.clip(&built, None).unwrap().from_elsewhere();
+    let mut other = project();
+    let l3 = other.doc.transact("Levels", |t| {
+        Ok((t.create_level(None, 6000.0)?, t.create_level(None, 9000.0)?))
+    });
+    l3.unwrap();
+    let levels = other.doc.levels()[..1].iter().copied().collect();
+    let made = other
+        .doc
+        .transact("Paste", |t| t.paste_on_levels(&clip, &levels));
+    assert!(made.unwrap().len() >= built.len());
+    check(&other.doc);
+    let half = |doc: &Document| {
+        let desk = doc.types_in(Category::Furniture).into_iter();
+        let mut values = desk.flat_map(|t| doc.parameters(t).unwrap());
+        values.rfind(|p| p.name == "Half Depth").unwrap().value
+    };
+    assert!(half(&other.doc).is_some());
+    assert_eq!(half(&other.doc), half(&source));
+}

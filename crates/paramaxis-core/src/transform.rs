@@ -158,7 +158,7 @@ fn ends(line: Line2) -> [Point2; 2] {
     [line.start, line.end]
 }
 
-fn unmarked(mut record: Record) -> Record {
+pub(crate) fn unmarked(mut record: Record) -> Record {
     if let Record::Instance(instance) = &mut record {
         instance.values.remove(&BuiltIn::Mark.into());
     }

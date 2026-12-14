@@ -143,7 +143,7 @@ impl Revisions {
     }
 
     /// The latest that has not been issued.
-    fn open(&self) -> Option<u32> {
+    pub(crate) fn open(&self) -> Option<u32> {
         let mut latest = self.all.iter().rev();
         latest.find(|r| !r.issued).map(|r| r.id)
     }

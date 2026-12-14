@@ -5,6 +5,7 @@
 //!
 //! Internal units are millimetres (and mm², mm³) and radians.
 
+mod adopt;
 mod analysis;
 mod annotation;
 mod array;

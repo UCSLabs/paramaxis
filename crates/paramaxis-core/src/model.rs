@@ -11,7 +11,7 @@ use crate::wall::{Wall, WallStructure};
 use crate::{Category, DataType, ObjectStyle, Point2};
 
 /// Identifies a record for the life of the document. Never reused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct ElementId(pub(crate) u64);
 
 impl ElementId {

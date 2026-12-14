@@ -298,6 +298,8 @@ impl Transaction<'_> {
             Shape::Slab(s) => (&mut s.level, None),
             Shape::Railing(r) => (&mut r.level, None),
             Shape::Room(r) => (&mut r.level, None),
+            Shape::Separator(s) => (&mut s.level, None),
+            Shape::Import(i) => (&mut i.level, None),
             Shape::Run(r) => (&mut r.level, None),
             Shape::Site(s) => (s.level_mut(), None),
             Shape::Line(crate::ModelLine { plane, .. })

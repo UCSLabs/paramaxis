@@ -24,6 +24,16 @@ pub struct Copied {
     marks: Vec<Mark>,
 }
 
+impl Copied {
+    /// The same once another project is open.
+    pub fn elsewhere(&self) -> Arc<Self> {
+        Arc::new(Self {
+            clip: self.clip.clone().from_elsewhere(),
+            marks: self.marks.clone(),
+        })
+    }
+}
+
 /// Copied elements on their way to being put down.
 #[derive(Debug)]
 pub struct Pasting {

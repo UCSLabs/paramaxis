@@ -773,7 +773,10 @@ impl App {
         let (assistant, dark) = (std::mem::take(&mut self.assistant), self.dark);
         let bench = self.bench.take();
         let preferences = std::mem::take(&mut self.preferences);
+        // What was copied can be put down in the next project.
+        let clip = self.clip.take().map(|copied| copied.elsewhere());
         *self = Self::with_document(doc, false);
+        self.clip = clip;
         self.bench = bench;
         self.preferences = preferences;
         (self.assistant, self.dark) = (assistant, dark);
@@ -16674,6 +16677,26 @@ mod tests {
         ui.0.update_sheet(sheet, sheet::Message::Drew(to, 1.0));
         let x = x_of(&ui, notes[1]);
         assert!((x - 200.0).abs() < 0.01, "{x} {}", ui.0.status());
+    }
+
+    #[test]
+    fn what_is_copied_is_pasted_in_the_next_project() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let walls: BTreeSet<_> = ui.0.model.walls().keys().copied().collect();
+        ui.0.set_selection(walls);
+        ui.0.run(Command::Clip);
+        let doc = sample::empty().unwrap();
+        let files = Files::new(&doc);
+        ui.0.replace_document(doc, files);
+        assert_eq!(ui.walls().len(), 0);
+        ui.0.run(Command::Paste);
+        ui.click(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
+        assert_eq!(ui.walls().len(), 4, "{}", ui.0.status());
+        assert_eq!(ui.selected(), 4);
+        let _ = ui.0.update(Message::History(history::Message::Undo(1)));
+        assert_eq!(ui.walls().len(), 0);
     }
 
     #[test]

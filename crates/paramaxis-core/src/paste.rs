@@ -18,17 +18,19 @@ pub enum PasteOn {
 /// Elements as they were when they were copied, whatever becomes of them.
 #[derive(Debug, Clone)]
 pub struct Clip {
-    source: Box<Document>,
+    pub(crate) source: Box<Document>,
     /// What can be on any level, and tags and dimensions with it.
-    built: BTreeSet<ElementId>,
+    pub(crate) built: BTreeSet<ElementId>,
     /// What is only drawn on a view.
-    drawn: BTreeSet<ElementId>,
+    pub(crate) drawn: BTreeSet<ElementId>,
     /// Whatever has to be there for those to be copied.
-    with: BTreeSet<ElementId>,
-    level: Option<ElementId>,
+    pub(crate) with: BTreeSet<ElementId>,
+    pub(crate) level: Option<ElementId>,
     /// Where they were, if that is one view.
-    on: Option<PasteOn>,
-    middle: Point2,
+    pub(crate) on: Option<PasteOn>,
+    pub(crate) middle: Point2,
+    /// Whether it was copied in another project.
+    pub(crate) is_foreign: bool,
 }
 
 impl Clip {
@@ -149,6 +151,7 @@ impl Document {
             middle: Point2::new(middle(|p| p.x), middle(|p| p.y)),
             built,
             drawn,
+            is_foreign: false,
             source: Box::new(Self {
                 undo: vec![],
                 redo: vec![],
@@ -203,6 +206,10 @@ impl Transaction<'_> {
                 return invalid("only what is drawn on a view can be pasted there");
             }
         };
+        if clip.is_foreign {
+            let clip = self.adopt(clip, Some(on), level)?;
+            return self.paste(&clip, (dx, dy), on);
+        }
         let same_level = clip.built.is_empty() || level == clip.level || clip.level.is_none();
         let same_view = clip.on.is_none_or(|was| was == on);
         if stays && same_level && same_view {
@@ -230,6 +237,11 @@ impl Transaction<'_> {
         clip: &Clip,
         levels: &BTreeSet<ElementId>,
     ) -> Result<BTreeSet<ElementId>> {
+        if clip.is_foreign {
+            let level = levels.first().copied();
+            let clip = self.adopt(&clip.only_built(), None, level)?;
+            return self.paste_on_levels(&clip, levels);
+        }
         let ids = clip.built.iter().copied();
         let ids: BTreeSet<_> = ids
             .filter(|id| {

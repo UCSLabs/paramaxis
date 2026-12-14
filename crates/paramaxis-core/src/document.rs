@@ -1425,6 +1425,8 @@ impl Document {
             Shape::Stair(s) => Some(s.level),
             Shape::Railing(r) => Some(r.level),
             Shape::Room(r) => Some(r.level),
+            Shape::Separator(s) => Some(s.level),
+            Shape::Import(i) => Some(i.level),
             Shape::Run(r) => Some(r.level),
             Shape::Site(s) => Some(s.level()),
             Shape::Line(_) | Shape::Text(_) => match self.plane_under(id) {
