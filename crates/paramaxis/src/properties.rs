@@ -1163,6 +1163,23 @@ fn editor<'a>(doc: &Document, p: &Parameter, drafts: &Drafts) -> Element<'a, Mes
             .width(Fill)
             .into()
         }
+        DataType::Material => {
+            let options = materials(doc);
+            let current = match &p.value {
+                Some(Value::Material(current)) => {
+                    options.iter().find(|o| o.id == *current).cloned()
+                }
+                _ => None,
+            };
+            pick_list(options, current, move |c| {
+                Message::Chose(id, Value::Material(c.id))
+            })
+            .placeholder("Varies")
+            .text_size(TEXT_SIZE)
+            .padding([2, 6])
+            .width(Fill)
+            .into()
+        }
         _ => {
             let shown = drafts.get(&id).cloned().unwrap_or_else(|| display(doc, p));
             text_input("", &shown)
@@ -1193,6 +1210,19 @@ pub fn elements_for(doc: &Document, id: ParameterId) -> Vec<Choice> {
     } else {
         levels(doc, id == BuiltIn::TopConstraint.into())
     }
+}
+
+/// Every material as a choice, after none in particular.
+pub fn materials(doc: &Document) -> Vec<Choice> {
+    let none = Choice {
+        id: None,
+        name: "As usual".into(),
+    };
+    let all = doc.materials().into_iter().map(|id| Choice {
+        id: Some(id),
+        name: doc.name(id).unwrap_or_default().into(),
+    });
+    std::iter::once(none).chain(all).collect()
 }
 
 /// Every level as a choice, optionally after "Unconnected".

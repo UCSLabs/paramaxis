@@ -42,6 +42,8 @@ pub struct WallOpening {
     pub hinge_far: bool,
     /// Its family has parts of its own, which are among the components.
     pub has_parts: bool,
+    /// What it is made of, where its type says.
+    pub coats: crate::OpeningCoats,
 }
 
 /// A length of wall between the edges of its openings.
@@ -2446,6 +2448,7 @@ impl Document {
             has_parts: self
                 .solids(self.family_of(id).ok()?)
                 .is_ok_and(|s| !s.is_empty()),
+            coats: self.opening_coats(self.type_of(id).ok()?),
         };
         Some((o.host, opening))
     }

@@ -429,6 +429,7 @@ fn parts_are_seen_only_at_their_levels_of_detail() {
         },
         color: Color::GLASS,
         visible: String::new(),
+        material: String::new(),
         in_plan: true,
         when_cut: false,
         in_front: true,

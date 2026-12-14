@@ -231,6 +231,13 @@ impl Transaction<'_> {
         let symbols = self.part_symbols(family, &planes)?;
         for solid in &solids {
             check_name(&solid.name)?;
+            let is_one = |s: &Symbol| s.data_type == DataType::Material && s.name == solid.material;
+            if !solid.material.is_empty() && !symbols.iter().any(is_one) {
+                return Err(Error::InvalidValue(format!(
+                    "the family has no material called {:?}",
+                    solid.material
+                )));
+            }
             for text in solid.shape.formulas() {
                 Formula::parse_in_family(text, &symbols, DataType::Length)
                     .map_err(|e| e.within(&solid.name))?;

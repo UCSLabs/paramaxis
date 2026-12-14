@@ -334,16 +334,17 @@ impl Document {
         }
     }
 
-    /// The types with a layer of a material, and how many there are of each.
+    /// The types that are made of a material, or have a layer of it, and how many there are of each.
     pub fn uses_of_material(&self, id: ElementId) -> Vec<(ElementId, usize)> {
         let types = self.others().filter_map(|(kind, record)| {
-            let structure = match record {
-                Record::Type(_) => self.structure(kind).ok()?,
-                _ => return None,
-            };
-            let all = [structure.exterior(), structure.core(), structure.interior()];
-            let mut layers = all.into_iter().flatten();
-            layers.any(|l| l.material == Some(id)).then_some(kind)
+            if !matches!(record, Record::Type(_)) {
+                return None;
+            }
+            let in_layers = self.structure(kind).is_ok_and(|s| {
+                let mut layers = [s.exterior(), s.core(), s.interior()].into_iter().flatten();
+                layers.any(|l| l.material == Some(id))
+            });
+            (in_layers || self.has_finish(kind, id)).then_some(kind)
         });
         types.map(|k| (k, self.instances_of(k).len())).collect()
     }

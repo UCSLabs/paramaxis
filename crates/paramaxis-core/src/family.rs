@@ -27,6 +27,10 @@ pub struct Solid {
     pub name: String,
     pub shape: SolidShape,
     pub color: Color,
+    /// The parameter of its family that says what material it is of, if one
+    /// does. Where that is no material, it is of its colour.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub material: String,
     /// A condition for it to be there at all. Always, if blank.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub visible: String,
@@ -578,6 +582,10 @@ impl Document {
         Ok(&self.family_record(family)?.solids)
     }
 
+    pub(crate) fn has_solids(&self, family: ElementId) -> bool {
+        self.solids(family).is_ok_and(|s| !s.is_empty())
+    }
+
     /// Parameters of a family, in the order they were added.
     pub fn family_parameters(&self, family: ElementId) -> Vec<ElementId> {
         let parameters = self.user_parameters();
@@ -646,6 +654,7 @@ impl Document {
             || solids.iter().any(|s| {
                 s.shape.formulas().iter().any(|f| uses(f, DataType::Length))
                     || uses(&s.visible, DataType::YesNo)
+                    || !s.material.is_empty() && self.name(parameter) == Ok(&s.material)
             })
     }
 
@@ -710,6 +719,12 @@ impl Document {
                     solid.name, kind.name
                 )));
             }
+            let mut made = symbols.iter().filter(|s| s.data_type == DataType::Material);
+            let made = made.find(|s| s.name == solid.material);
+            let coat = match made.map(|s| resolve(s.id)) {
+                Some(Ok(Value::Material(Some(id)))) => self.material(id).ok().map(|m| m.coat),
+                _ => None,
+            };
             let round = matches!(
                 solid.shape,
                 SolidShape::Cylinder { .. } | SolidShape::Turned { .. }
@@ -722,7 +737,7 @@ impl Document {
                 low,
                 high,
                 tilt: (0.0, 0.0),
-                color: solid.color,
+                color: coat.map_or(solid.color, |c| c.color),
                 in_plan: solid.in_plan,
                 when_cut: solid.when_cut,
                 sides: Sides {
@@ -733,11 +748,7 @@ impl Document {
                 is_round: round,
                 is_bare: false,
                 levels: solid.levels,
-                // Glass is all that is told from its colour.
-                texture: match solid.color == Color::GLASS {
-                    true => Texture::Glass,
-                    false => Texture::Plain,
-                },
+                texture: coat.map_or(crate::finish::texture_of(solid.color), |c| c.texture),
             });
             if !solid.void {
                 prisms.extend(built);
@@ -1021,6 +1032,14 @@ struct SavedType {
 }
 
 impl Document {
+    /// A value as files of families have it, where materials go by name.
+    fn to_save(&self, value: Value) -> Value {
+        match value {
+            Value::Material(Some(id)) => Value::Text(self.name(id).unwrap_or_default().into()),
+            value => value,
+        }
+    }
+
     /// The text of a file holding one family, to load into other projects.
     pub fn family_to_file(&self, id: ElementId) -> Result<String> {
         let family = self.family_record(id)?;
@@ -1034,7 +1053,7 @@ impl Document {
                 name: p.def.name.clone(),
                 kind: p.def.data_type,
                 per_instance: p.def.scope == ParameterScope::Instance,
-                default: p.default.clone().ok_or_else(|| wrong_kind(id, "family"))?,
+                default: self.to_save(p.default.clone().ok_or_else(|| wrong_kind(id, "family"))?),
                 formula: p.formula.as_ref().map(|f| f.text.clone()),
             })
         });
@@ -1046,7 +1065,7 @@ impl Document {
                 let own =
                     parameter.def.scope == ParameterScope::Type && parameter.formula.is_none();
                 if let Some(value) = kind.values.get(&(*p).into()).filter(|_| own) {
-                    values.insert(parameter.def.name.clone(), value.clone());
+                    values.insert(parameter.def.name.clone(), self.to_save(value.clone()));
                 }
             }
             Ok(SavedType {
@@ -1071,6 +1090,22 @@ impl Document {
 }
 
 impl Transaction<'_> {
+    /// A value from a file, with a material found by its name or else made.
+    fn read_saved(&mut self, kind: DataType, value: &Value) -> Result<Value> {
+        let Value::Text(name) = value else {
+            return Ok(value.clone());
+        };
+        if kind != DataType::Material {
+            return Ok(value.clone());
+        }
+        let mut known = self.materials().into_iter();
+        let known = known.find(|m| self.name(*m) == Ok(name));
+        Ok(Value::Material(Some(match known {
+            Some(id) => id,
+            None => self.add_material(name)?,
+        })))
+    }
+
     /// Loads a family from a file. One that the project already has, by name,
     /// is brought up to date: everything placed from it changes to match.
     pub fn load_family_file(&mut self, text: &str) -> Result<ElementId> {
@@ -1108,7 +1143,8 @@ impl Transaction<'_> {
                         false => ParameterScope::Type,
                     };
                     let def = NewParameter::new(&p.name, p.kind, scope);
-                    self.add_family_parameter(family, def, p.default.clone())?
+                    let start = self.read_saved(p.kind, &p.default)?;
+                    self.add_family_parameter(family, def, start)?
                 }
             };
             parameters.insert(p.name.clone(), id);
@@ -1131,7 +1167,9 @@ impl Transaction<'_> {
                 let id = parameters.get(name).ok_or_else(|| {
                     Error::BadFile(format!("type {:?} has a value for {name:?}", saved.name))
                 })?;
-                self.set_parameter(kind, *id, value.clone())?;
+                let data_type = self.user_parameter(*id)?.def.data_type;
+                let value = self.read_saved(data_type, value)?;
+                self.set_parameter(kind, *id, value)?;
             }
         }
         self.set_parts(family, file.planes, file.solids)?;

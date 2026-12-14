@@ -62,6 +62,9 @@ pub enum Message {
     DeleteType,
     YesNo(ElementId, bool),
     NewKind(Kind),
+    Material(ElementId, Option<ElementId>),
+    /// Which parameter says what a part is made of, or none.
+    OfMaterial(usize, String),
     PerInstance(bool),
     AddParameter,
     DeleteParameter(ElementId),
@@ -89,7 +92,7 @@ pub enum Message {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Kind(DataType);
+pub struct Kind(pub DataType);
 
 impl fmt::Display for Kind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -99,19 +102,24 @@ impl fmt::Display for Kind {
             DataType::Number => "Number",
             DataType::Integer => "Whole number",
             DataType::Angle => "Angle",
+            DataType::Material => "Material",
             _ => "Text",
         })
     }
 }
 
-const KINDS: [Kind; 6] = [
+const KINDS: [Kind; 7] = [
     Kind(DataType::Length),
     Kind(DataType::YesNo),
     Kind(DataType::Number),
     Kind(DataType::Integer),
     Kind(DataType::Angle),
     Kind(DataType::Text),
+    Kind(DataType::Material),
 ];
+
+/// What a part is of where no parameter says.
+const COLOUR: &str = "Its colour";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Paint(&'static str, Color);
@@ -250,6 +258,9 @@ impl FamilyEditor {
                 }
                 return Ok(());
             }
+            Message::Material(id, to) => {
+                return set_value(t, self.type_id, *id, Value::Material(*to));
+            }
             Message::YesNo(id, on) => return set_value(t, self.type_id, *id, Value::YesNo(*on)),
             Message::AddParameter => {
                 let name = self.texts.remove(&Slot::NewName).unwrap_or_default();
@@ -263,6 +274,7 @@ impl FamilyEditor {
                     DataType::Number => Value::Number(1.0),
                     DataType::Integer => Value::Integer(1),
                     DataType::Angle => Value::Angle(0.0),
+                    DataType::Material => Value::Material(None),
                     _ => Value::Text(String::new()),
                 };
                 let def = NewParameter::new(name.trim(), self.kind.0, scope);
@@ -289,6 +301,7 @@ impl FamilyEditor {
             }
             Message::RemovePart(i) => drop(solids.remove(*i)),
             Message::Paint(i, paint) => solids[*i].color = paint.1,
+            Message::OfMaterial(i, name) => solids[*i].material = name.clone(),
             Message::InPlan(i, on) => solids[*i].in_plan = *on,
             Message::WhenCut(i, on) => solids[*i].when_cut = *on,
             Message::InFront(i, on) => solids[*i].in_front = *on,
@@ -563,8 +576,12 @@ impl FamilyEditor {
         );
 
         rows = rows.push(heading("Parts, in millimetres or formulas"));
+        let names = doc.material_parameters(self.id).into_iter();
+        let names: Vec<String> = std::iter::once(COLOUR.into())
+            .chain(names.map(|(_, name)| name))
+            .collect();
         for (i, solid) in doc.solids(self.id).unwrap_or_default().iter().enumerate() {
-            rows = rows.push(self.part(i, solid));
+            rows = rows.push(self.part(i, solid, &names));
         }
         rows.push(
             row![
@@ -593,6 +610,15 @@ impl FamilyEditor {
                 .size(14)
                 .on_toggle(move |on| Message::YesNo(id, on))
                 .into(),
+            Some(Value::Material(current)) if formula.is_empty() => {
+                let options = properties::materials(doc);
+                let current = options.iter().find(|o| o.id == *current).cloned();
+                pick_list(options, current, move |c| Message::Material(id, c.id))
+                    .text_size(TEXT_SIZE)
+                    .padding([2, 6])
+                    .width(Fill)
+                    .into()
+            }
             value if formula.is_empty() => {
                 let shown = properties::shown(doc, value.as_ref());
                 self.input(Slot::Value(id.into()), format!("{name} value"), &shown)
@@ -615,7 +641,11 @@ impl FamilyEditor {
         .into()
     }
 
-    fn part<'a>(&self, i: usize, solid: &'a Solid) -> Element<'a, Message> {
+    fn part<'a>(&self, i: usize, solid: &'a Solid, names: &[String]) -> Element<'a, Message> {
+        let made = match solid.material.is_empty() {
+            true => COLOUR.to_string(),
+            false => solid.material.clone(),
+        };
         let current = PAINTS.into_iter().find(|p| p.1 == solid.color);
         let field = |n: usize, label: &'a str| {
             let formulas = solid.shape.formulas();
@@ -727,9 +757,19 @@ impl FamilyEditor {
                     .placeholder("Colour")
                     .text_size(TEXT_SIZE)
                     .padding([2, 6]),
+            ]
+            .push((names.len() > 1).then(|| {
+                pick_list(names.to_vec(), Some(made), move |name| {
+                    let name = if name == COLOUR { String::new() } else { name };
+                    Message::OfMaterial(i, name)
+                })
+                .text_size(TEXT_SIZE)
+                .padding([2, 6])
+            }))
+            .push(row![
                 small_button("Copy", Message::CopyPart(i)),
                 small_button("×", Message::RemovePart(i)),
-            ]
+            ])
             .spacing(6)
             .align_y(Center),
             shape.spacing(4),
@@ -889,6 +929,7 @@ fn new_part(kind: PartKind, n: usize) -> Solid {
         name: format!("Part {n}"),
         shape,
         color: PAINTS[0].1,
+        material: String::new(),
         visible: String::new(),
         in_plan: true,
         when_cut: false,

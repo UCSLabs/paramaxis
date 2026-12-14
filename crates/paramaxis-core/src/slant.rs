@@ -144,6 +144,13 @@ pub(crate) fn filling(wall: &WallShape, o: &WallOpening) -> Option<ComponentShap
         Category::Doors => Texture::Timber,
         _ => Texture::Glass,
     };
+    let coat = match design.category() {
+        Category::Doors => o.coats[1],
+        _ => o.coats[2],
+    };
+    if let Some(coat) = coat {
+        coat.put_on(&mut leaf);
+    }
     Some(ComponentShape {
         id: o.id,
         category: o.category,

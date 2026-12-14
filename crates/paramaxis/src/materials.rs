@@ -391,7 +391,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
             };
             let uses = doc.uses_of_material(id);
             let used: Element<_> = match uses.is_empty() {
-                true => text("No type of wall, floor, ceiling or roof has it yet.")
+                true => text("Nothing is made of it yet.")
                     .size(TEXT_SIZE)
                     .style(text::secondary)
                     .into(),

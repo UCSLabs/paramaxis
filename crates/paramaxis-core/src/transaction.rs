@@ -2149,6 +2149,10 @@ pub(crate) fn is_stored(b: BuiltIn) -> bool {
             | BuiltIn::Department
             | BuiltIn::Occupancy
             | BuiltIn::TagLabel
+            | BuiltIn::FrameMaterial
+            | BuiltIn::PanelMaterial
+            | BuiltIn::GlassMaterial
+            | BuiltIn::FinishMaterial
             | BuiltIn::TypeMark
             | BuiltIn::TypeComments
             | BuiltIn::Keynote

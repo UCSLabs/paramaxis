@@ -1164,6 +1164,7 @@ impl<'a> Import<'a> {
                 },
                 color: part.color.unwrap_or(GREY),
                 visible: String::new(),
+                material: String::new(),
                 in_plan: true,
                 when_cut: false,
                 in_front: true,

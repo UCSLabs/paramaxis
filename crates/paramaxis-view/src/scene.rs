@@ -1023,20 +1023,27 @@ impl Chunk {
         let frame = FRAME.min((o.to - o.from) / 4.0).min((high - low) / 4.0);
         let (from, to) = (o.from + frame, o.to - frame);
         let head = high - frame;
+        let usual = [Material::Frame, Material::Leaf, Material::Glass];
+        let mut own = usual.into_iter().zip(o.coats);
+        let mut look = || {
+            let (usual, coat) = own.next().expect("there are three");
+            coat.map_or(usual, Material::Coat)
+        };
+        let (frames, leaves, glazed) = (look(), look(), look());
         let mut part = |from, to, low, high, depth: [f64; 2], material| {
             self.block(shape, [from, to], [low, high], depth, material);
         };
         let around = [0.2, 0.8];
-        part(o.from, from, low, high, around, Material::Frame);
-        part(to, o.to, low, high, around, Material::Frame);
-        part(from, to, head, high, around, Material::Frame);
+        part(o.from, from, low, high, around, frames);
+        part(to, o.to, low, high, around, frames);
+        part(from, to, head, high, around, frames);
         let middle = (from + to) / 2.0;
         let width = to - from;
         // Doors reach the floor, and windows have a frame under them.
         let foot = match o.category {
             Category::Doors => low,
             _ => {
-                part(from, to, low, low + frame, around, Material::Frame);
+                part(from, to, low, low + frame, around, frames);
                 low + frame
             }
         };
@@ -1052,46 +1059,32 @@ impl Chunk {
                 );
                 [a, b]
             };
-            part(from, from + edge, foot, head, depth, Material::Leaf);
-            part(to - edge, to, foot, head, depth, Material::Leaf);
-            part(
-                from + edge,
-                to - edge,
-                foot,
-                foot + edge,
-                depth,
-                Material::Leaf,
-            );
-            part(
-                from + edge,
-                to - edge,
-                head - edge,
-                head,
-                depth,
-                Material::Leaf,
-            );
+            part(from, from + edge, foot, head, depth, leaves);
+            part(to - edge, to, foot, head, depth, leaves);
+            part(from + edge, to - edge, foot, foot + edge, depth, leaves);
+            part(from + edge, to - edge, head - edge, head, depth, leaves);
             part(
                 from + edge,
                 to - edge,
                 foot + edge,
                 head - edge,
                 glass,
-                Material::Glass,
+                glazed,
             );
         };
         // Leaves sit towards the face they open from.
         let leaf = if o.opens_out { [0.2, 0.4] } else { [0.6, 0.8] };
         match o.design {
             None | Some(Design::Doorway) => {}
-            Some(Design::SingleDoor) => part(from, to, foot, head, leaf, Material::Leaf),
+            Some(Design::SingleDoor) => part(from, to, foot, head, leaf, leaves),
             Some(Design::DoubleDoor) => {
                 // Far enough apart to see where they meet.
                 let gap = 2.0;
-                part(from, middle - gap, foot, head, leaf, Material::Leaf);
-                part(middle + gap, to, foot, head, leaf, Material::Leaf);
+                part(from, middle - gap, foot, head, leaf, leaves);
+                part(middle + gap, to, foot, head, leaf, leaves);
             }
             Some(Design::FixedWindow) => {
-                part(from, to, foot, head, [0.45, 0.55], Material::Glass);
+                part(from, to, foot, head, [0.45, 0.55], glazed);
             }
             Some(Design::CasementWindow) => sash(from, to, leaf),
             Some(Design::SlidingDoor | Design::SlidingWindow) => {

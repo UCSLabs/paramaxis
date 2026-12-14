@@ -298,6 +298,7 @@ impl StructuralType {
                     Width,
                     Height,
                     StructuralMaterial,
+                    FinishMaterial,
                     TypeMark,
                     TypeComments,
                     Keynote,
@@ -305,6 +306,7 @@ impl StructuralType {
                 Profile::Round { .. } => &[
                     Diameter,
                     StructuralMaterial,
+                    FinishMaterial,
                     TypeMark,
                     TypeComments,
                     Keynote,
@@ -315,6 +317,7 @@ impl StructuralType {
                     WebThickness,
                     FlangeThickness,
                     StructuralMaterial,
+                    FinishMaterial,
                     TypeMark,
                     TypeComments,
                     Keynote,
@@ -324,21 +327,37 @@ impl StructuralType {
                     Height,
                     WebThickness,
                     StructuralMaterial,
+                    FinishMaterial,
                     TypeMark,
                     TypeComments,
                     Keynote,
                 ],
             },
-            Self::Truss { .. } => &[Height, Panels, TypeMark, TypeComments, Keynote],
-            Self::Pad { .. } => &[
-                Width,
-                PlanLength,
-                Thickness,
+            Self::Truss { .. } => &[
+                Height,
+                Panels,
+                FinishMaterial,
                 TypeMark,
                 TypeComments,
                 Keynote,
             ],
-            Self::Strip { .. } => &[Width, Thickness, TypeMark, TypeComments, Keynote],
+            Self::Pad { .. } => &[
+                Width,
+                PlanLength,
+                Thickness,
+                FinishMaterial,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
+            Self::Strip { .. } => &[
+                Width,
+                Thickness,
+                FinishMaterial,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
             Self::Rebar { .. } => &[Diameter, TypeMark, TypeComments, Keynote],
             Self::Connection { .. } => &[Thickness, Diameter, TypeMark, TypeComments, Keynote],
             Self::Edge { profile, .. } => match profile {
@@ -349,6 +368,7 @@ impl StructuralType {
                     Width,
                     Height,
                     StructuralMaterial,
+                    FinishMaterial,
                     TypeMark,
                     TypeComments,
                     Keynote,
@@ -358,6 +378,7 @@ impl StructuralType {
                     Height,
                     Thickness,
                     StructuralMaterial,
+                    FinishMaterial,
                     TypeMark,
                     TypeComments,
                     Keynote,
@@ -366,6 +387,7 @@ impl StructuralType {
                     Width,
                     Thickness,
                     StructuralMaterial,
+                    FinishMaterial,
                     TypeMark,
                     TypeComments,
                     Keynote,
@@ -1228,6 +1250,10 @@ impl Document {
         for prism in &mut prisms {
             let made = Stuff::ALL.into_iter().find(|s| s.color() == prism.color);
             prism.texture = made.map_or(Texture::Metal, Stuff::texture);
+        }
+        // Bars and bolts are seen only where nothing covers them.
+        if let Some(coat) = self.finish(self.type_of(id).ok()?, BuiltIn::FinishMaterial) {
+            prisms.iter_mut().for_each(|p| coat.put_on(p));
         }
         Some(ComponentShape {
             id,

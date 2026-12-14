@@ -167,6 +167,7 @@ fn build(t: &mut Transaction<'_>) -> Result<()> {
             b: 30,
         },
         visible: String::new(),
+        material: String::new(),
         in_plan: true,
         when_cut: false,
         in_front: true,

@@ -20,6 +20,7 @@ fn block(name: &str, from: [&str; 3], to: [&str; 3]) -> Solid {
         },
         color: WOOD,
         visible: String::new(),
+        material: String::new(),
         in_plan: true,
         when_cut: false,
         in_front: true,

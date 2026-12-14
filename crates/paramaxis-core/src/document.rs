@@ -2058,9 +2058,16 @@ impl Document {
                 TypeComments,
                 Keynote,
             ],
-            Category::Doors | Category::Windows => {
-                &[Width, Height, TypeMark, TypeComments, Keynote]
-            }
+            Category::Doors | Category::Windows => &[
+                Width,
+                Height,
+                FrameMaterial,
+                PanelMaterial,
+                GlassMaterial,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
             _ if category.is_slab() => &[Thickness, TypeMark, TypeComments, Keynote],
             Category::Stairs => &[
                 MaxRiser,
@@ -2082,16 +2089,25 @@ impl Document {
                 Width,
                 Height,
                 StructuralMaterial,
+                FinishMaterial,
                 TypeMark,
                 TypeComments,
                 Keynote,
             ],
-            Category::Trusses => &[Height, Panels, TypeMark, TypeComments, Keynote],
+            Category::Trusses => &[
+                Height,
+                Panels,
+                FinishMaterial,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
             Category::WallReveals => &[Width, Height, TypeMark, TypeComments, Keynote],
             Category::Fascias | Category::SlabEdges | Category::WallSweeps => &[
                 Width,
                 Height,
                 StructuralMaterial,
+                FinishMaterial,
                 TypeMark,
                 TypeComments,
                 Keynote,
@@ -2101,6 +2117,7 @@ impl Document {
                 Height,
                 Thickness,
                 StructuralMaterial,
+                FinishMaterial,
                 TypeMark,
                 TypeComments,
                 Keynote,
@@ -2109,6 +2126,7 @@ impl Document {
                 Width,
                 PlanLength,
                 Thickness,
+                FinishMaterial,
                 TypeMark,
                 TypeComments,
                 Keynote,
@@ -2222,9 +2240,20 @@ impl Document {
             Record::Type(t) if t.structure.is_some() => {
                 &[Thickness, TypeMark, TypeComments, Keynote]
             }
-            Record::Type(t) if t.size.is_some() => {
+            // Where it has parts, each says what it is of.
+            Record::Type(t) if t.size.is_some() && self.has_solids(t.family) => {
                 &[Width, Height, TypeMark, TypeComments, Keynote]
             }
+            Record::Type(t) if t.size.is_some() => &[
+                Width,
+                Height,
+                FrameMaterial,
+                PanelMaterial,
+                GlassMaterial,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
             Record::Type(t) if let Some(structural) = &t.structural => structural.built_ins(),
             Record::Type(t) if self.category(t.family) == Ok(Category::ModelText) => &[
                 TextHeight,
@@ -2432,6 +2461,11 @@ impl Document {
                 Some(size) => size.width,
                 None => self.wall_structure(target)?.width(),
             }),
+            B::FrameMaterial | B::PanelMaterial | B::GlassMaterial | B::FinishMaterial => {
+                let values = &self.type_record(target)?.values;
+                let chosen = values.get(&parameter.into()).cloned();
+                chosen.unwrap_or(Value::Material(None))
+            }
             B::WrapsAtOpenings => Value::Choice(
                 self.wall_structure(target)?
                     .wrapping()

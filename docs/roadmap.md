@@ -255,6 +255,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 244. Finishes that turn the corner at openings and the ends of walls (2.4, 15.2)
 245. Corners of walls of different heights chosen, and walls that keep hold of each other as they slide (9.14, 10.2)
 246. Room lines and area boundaries that follow walls (9.1)
+247. Materials of doors, windows, structure and the parts of families (9.8, 13.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -269,7 +270,7 @@ Drawing and editing:
 2. A say in how walls meet: which runs through, whatever its height, or that they do not join (done)
 3. Area boundaries and room lines that follow walls that move (done)
 4. Curved neighbours, and walls that end on the side of one that moves, follow it (done)
-5. Real materials for doors, windows, families, structure and stairs, not fixed looks
+5. Real materials for doors, windows, families, structure and stairs, not fixed looks (done)
 6. More designs of door and window, and frames with sizes
 7. Symbols in plans for doors and windows with parts of their own
 8. Eaves cut square or upright, and returns on fascias and gutters
@@ -334,8 +335,9 @@ engineer to look at the results of the structural and energy checks.
   and has none for single buttons. Our names for commands are mostly the spec's own.
 - The realistic style draws fifteen kinds of surface worked out from their colour, each at one size,
   with no pictures of one's own, relief or lamps. Its sky does not change with the sun, and things
-  are not reflected in each other. Both ends and the top of a wall look like its outside. Doors, windows, families, structure and stairs have fixed looks
-  rather than materials, though glass is seen through. Patterns do not turn with what they
+  are not reflected in each other. Both ends and the top of a wall look like its outside. Doors, windows,
+  structure and parts of families have the colour and surface of their materials, but not
+  their patterns, on faces or where they are cut. Railings, curtain wall frames and services still have fixed looks. Patterns do not turn with what they
   fill where it is cut, and section boxes have none. Level floors have those of their faces in floor plans only, and level ceilings
   and soffits in ceiling plans. Walls and slopes have them in every other view, but not walls that lean, doors, structure and families, nor roofs in plans. Corners are not quoined, courses start at height 0 and
   cannot be moved on one wall. A pattern goes altogether where its lines are closer than 0.25 mm on paper. Materials of older projects stay plain until given one. They have no background or colour of their own,

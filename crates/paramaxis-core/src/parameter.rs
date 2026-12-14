@@ -226,6 +226,10 @@ built_ins! {
     RailHeight, "Rail Height", Length, Dimensions, Instance;
     WrapsAtOpenings, "Wrapping at Openings", Choice, Construction, Type;
     WrapsAtEnds, "Wrapping at Ends", Choice, Construction, Type;
+    FrameMaterial, "Frame Material", Material, Construction, Type;
+    PanelMaterial, "Panel Material", Material, Construction, Type;
+    GlassMaterial, "Glass Material", Material, Construction, Type;
+    FinishMaterial, "Finish Material", Material, Construction, Type;
     MaxRiser, "Maximum Riser Height", Length, Construction, Type;
     TreadDepth, "Tread Depth", Length, Construction, Type;
     StairSupport, "Support", Choice, Construction, Type;

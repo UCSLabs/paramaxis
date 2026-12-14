@@ -12920,7 +12920,7 @@ mod tests {
         let count = |ui: &Ui| ui.0.doc.materials().len();
         assert_eq!(count(&ui), paramaxis_core::USUAL.len());
         ui.choose("Facing Brick");
-        ui.centre_of("No type of wall, floor, ceiling or roof has it yet.");
+        ui.centre_of("Nothing is made of it yet.");
         ui.enter("Material Colour", "brown");
         ui.centre_of("A colour is six digits, such as #A65844.");
         // What is wrong has to be put right first.
@@ -20192,6 +20192,26 @@ mod tests {
         send(&mut ui, family::Message::Submitted);
         let (_, high) = ui.0.model.components()[&desk].extent();
         assert_eq!(high, 830.0, "{}", ui.0.status());
+
+        // A part is made of what a parameter says, once there is one.
+        ui.0.change("Steel", |t| t.add_material("Steel").map(|_| ()));
+        let steel = ui.0.doc.materials().into_iter().max().unwrap();
+        let of = family::Slot::NewName;
+        send(&mut ui, family::Message::Typed(of, "Made Of".into()));
+        let kind = family::Kind(paramaxis_core::DataType::Material);
+        send(&mut ui, family::Message::NewKind(kind));
+        send(&mut ui, family::Message::AddParameter);
+        let made = ui.0.doc.material_parameters(family);
+        assert_eq!(made.len(), 1, "{}", ui.0.status());
+        send(
+            &mut ui,
+            family::Message::OfMaterial(parts, "Made Of".into()),
+        );
+        send(&mut ui, family::Message::Material(made[0].0, Some(steel)));
+        let coat = ui.0.doc.material(steel).unwrap().coat;
+        let shape = &ui.0.model.components()[&desk];
+        assert_eq!(shape.prisms.last().unwrap().color, coat.color);
+        assert_ne!(shape.prisms[0].color, coat.color);
     }
 
     #[test]
