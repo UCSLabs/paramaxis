@@ -203,6 +203,7 @@ impl App {
                 Page::ModelText => "Model text",
                 Page::Note => "Tags, text",
                 Page::Keynotes => "Keynotes",
+                Page::Print => "Printing",
                 Page::Referring => "Find what is where",
                 Page::BoxSize => "Section box",
                 Page::Paste => "Copy and paste",

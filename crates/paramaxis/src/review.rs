@@ -70,6 +70,7 @@ pub enum Page {
     Revisions,
     /// Choosing one, and the file that they are from.
     Keynotes,
+    Print,
 }
 
 /// What the dialogs remember, whether or not one is open.
@@ -121,6 +122,7 @@ pub struct Review {
     pub line_weights: crate::line_weights::Draft,
     pub revisions: crate::revisions::Draft,
     pub keynotes: crate::keynotes::Draft,
+    pub print: crate::print::Draft,
 }
 
 #[derive(Debug, Clone)]
@@ -140,6 +142,7 @@ pub enum Message {
     LineWeights(crate::line_weights::Message),
     Revisions(crate::revisions::Message),
     Keynotes(crate::keynotes::Message),
+    Print(crate::print::Message),
     ModelText(crate::model_text::Message),
     Note(crate::notes::Message),
     Referring(crate::referring::Message),
@@ -1120,6 +1123,7 @@ impl Review {
             browsing: Default::default(),
             revisions: Default::default(),
             keynotes: Default::default(),
+            print: Default::default(),
             sun: crate::sun::Draft::default(),
             text: Default::default(),
             note: Default::default(),
@@ -1168,6 +1172,7 @@ impl Review {
             }
             Page::Revisions => crate::revisions::view(&self.revisions).map(Message::Revisions),
             Page::Keynotes => crate::keynotes::view(doc, &self.keynotes).map(Message::Keynotes),
+            Page::Print => crate::print::view(doc, &self.print).map(Message::Print),
             Page::LineWeights => {
                 crate::line_weights::view(&self.line_weights).map(Message::LineWeights)
             }
@@ -1194,6 +1199,7 @@ impl Review {
             Page::LineWeights => (720.0, 640.0),
             Page::Revisions => (980.0, 460.0),
             Page::Keynotes => (680.0, 600.0),
+            Page::Print => (860.0, 560.0),
             Page::ModelText => (600.0, 400.0),
             Page::Note => (640.0, 540.0),
             Page::Referring => (600.0, 460.0),

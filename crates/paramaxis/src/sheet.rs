@@ -1594,6 +1594,18 @@ pub fn drawing(
     view.whole()
 }
 
+/// How large a sheet is, and all that is on it.
+pub fn on_paper(
+    doc: &Document,
+    model: &BuildingModel,
+    scene: &Arc<Scene>,
+    id: ElementId,
+) -> ((f64, f64), Drawing) {
+    let mut view = SheetView::new(id);
+    view.refresh(doc, model, scene);
+    (view.size, view.whole())
+}
+
 /// Some sheets as a PDF, a page each.
 pub fn pdf(
     doc: &Document,
@@ -1601,14 +1613,8 @@ pub fn pdf(
     scene: &Arc<Scene>,
     ids: &[ElementId],
 ) -> Vec<u8> {
-    let pages: Vec<_> = ids
-        .iter()
-        .map(|id| {
-            let mut view = SheetView::new(*id);
-            view.refresh(doc, model, scene);
-            (view.size, view.whole())
-        })
-        .collect();
+    let pages = ids.iter().map(|id| on_paper(doc, model, scene, *id));
+    let pages: Vec<_> = pages.collect();
     let project = doc.project().name;
     let title = if project.is_empty() {
         "Sheets"
@@ -1641,8 +1647,7 @@ pub fn save(
     })
 }
 
-/// Opens a PDF in whatever the computer usually reads them with, which can
-/// print it on any printer.
+/// Opens a PDF in whatever the computer usually reads them with.
 pub fn print(name: &str, bytes: &[u8]) -> Result<(), String> {
     let safe: String = name
         .chars()

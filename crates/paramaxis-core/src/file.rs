@@ -88,8 +88,9 @@ use crate::{
 /// 111 several leaders on a note, and curved ones,
 /// 112 raised and lowered letters, capitals, and lists from other numbers,
 /// 113 keynotes from a file,
-/// and 114 those that types and materials have. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 114;
+/// 114 those that types and materials have,
+/// and 115 what to print and how. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 115;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

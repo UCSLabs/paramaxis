@@ -612,6 +612,23 @@ fn everything() -> (Project, ElementId) {
                         ..SunSettings::default()
                     },
                 }],
+                print_sets: vec![PrintSet {
+                    name: "For the builder".into(),
+                    of: vec![
+                        Printed::View(Placed::Elevation(Facing::South)),
+                        Printed::View(Placed::Model),
+                    ],
+                }],
+                print_setups: vec![NamedSetup {
+                    name: "Half size".into(),
+                    setup: PrintSetup {
+                        paper: Some(PaperSize::A3),
+                        turned: Turned::Portrait,
+                        corner: Some(corner(0.1 + 0.2, 5.0)),
+                        zoom: Some(50),
+                        inks: Inks::BlackLines,
+                    },
+                }],
                 title_blocks: vec![TitleBlock {
                     name: "Ours A3".into(),
                     drawing: std::sync::Arc::new(block),
@@ -1913,12 +1930,20 @@ fn files_saved_by_format_113_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_114_still_open() {
+    let doc = Document::from_file(include_str!("data/format-114.paramaxis")).unwrap();
+    assert!(doc.project().print_sets.is_empty());
+    assert!(doc.project().print_setups.is_empty());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_114_still_open() {
-    assert_eq!(FORMAT_VERSION, 114);
-    let text = include_str!("data/format-114.paramaxis");
+fn files_saved_by_format_115_still_open() {
+    assert_eq!(FORMAT_VERSION, 115);
+    let text = include_str!("data/format-115.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

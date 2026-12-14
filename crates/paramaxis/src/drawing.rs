@@ -178,6 +178,20 @@ impl Drawing {
         }
     }
 
+    /// One of nothing but a picture, so many millimetres across and up.
+    pub fn picture(picture: Arc<Picture>, (w, h): (f64, f64)) -> Self {
+        let mut drawing = Self::on("Pictures");
+        let (low, high) = (p(0.0, 0.0), p(w, h));
+        drawing.push(Item::Picture {
+            low,
+            high,
+            within: [low, high],
+            over: false,
+            picture,
+        });
+        drawing
+    }
+
     pub fn push(&mut self, item: Item) {
         self.items.push(item);
         self.layers.push(self.layer);
@@ -934,6 +948,19 @@ fn picture(shot: &Shot, (width, height): (f64, f64)) -> Option<Arc<Picture>> {
     let dark = is_white.then(|| take(&Shot { dark: true, ..shot }));
     let dark = dark.flatten();
     Some(Arc::new(Picture { size, handle, dark }))
+}
+
+/// A 3D view just as it is on screen, but in light colours. `None` if there is
+/// no graphics processor.
+pub fn screen(shot: &Shot) -> Option<Arc<Picture>> {
+    let pixels = shot.take()?;
+    let (w, h) = shot.size;
+    let handle = iced::widget::image::Handle::from_rgba(w, h, pixels);
+    Some(Arc::new(Picture {
+        size: shot.size,
+        handle,
+        dark: None,
+    }))
 }
 
 /// Puts a plan's shadows over it.

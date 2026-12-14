@@ -980,6 +980,7 @@ impl App {
                         | review::Message::Note(crate::notes::Message::Help)
                         | review::Message::Referring(crate::referring::Message::Help)
                         | review::Message::Keynotes(crate::keynotes::Message::Help)
+                        | review::Message::Print(crate::print::Message::Help)
                         | review::Message::BoxSize(crate::box_size::Message::Help)
                         | review::Message::Paste(crate::pasting::Message::Help)
                         | review::Message::Templates(crate::templates::Message::Help)
@@ -1516,6 +1517,9 @@ impl App {
                         _ => {}
                     }
                 } else if self.menu.take().is_none() {
+                    if modifiers.command() && key.as_ref() == key::Key::Character("p") {
+                        return self.open_print();
+                    }
                     self.key(&key, modifiers);
                 }
             }
@@ -2160,13 +2164,7 @@ impl App {
                 let drawing = sheet::drawing(&self.doc, &self.model, &self.scene, id);
                 return exchange::save_cad(name, &drawing, 1.0, format).map(Message::Exported);
             }
-            M::Print => {
-                let bytes = sheet::pdf(&self.doc, &self.model, &self.scene, &[id]);
-                match sheet::print(&sheet.number, &bytes) {
-                    Ok(()) => self.notice = Some("Opened as a PDF. Print it from there.".into()),
-                    Err(problem) => self.notice = Some(format!("Not printed: {problem}")),
-                }
-            }
+            M::Print => return self.open_print(),
         }
         Task::none()
     }
@@ -7213,6 +7211,12 @@ impl App {
                 Message::Walk(walk::Message::Picture),
             ),
             Item::Rule,
+            item(
+                "Print…",
+                "P",
+                Message::Review(review::Message::Print(crate::print::Message::Open)),
+            ),
+            Item::Rule,
             item("Close", "W", Message::File(F::Close)),
         ]
     }
@@ -9733,6 +9737,93 @@ mod tests {
         // A click in the middle of the view picks something without trouble.
         let here = ui.centre_of("Annotate");
         ui.click(Point::new(here.x, 500.0));
+    }
+
+    #[test]
+    fn sheets_and_views_are_printed_as_asked() {
+        use crate::print::Message as P;
+        let (mut ui, _) = room();
+        let mut sheets = vec![];
+        for number in ["A101", "A102"] {
+            ui.0.change("Sheet", |t| {
+                let sheet = paramaxis_core::Sheet {
+                    number: number.into(),
+                    name: "Plan".into(),
+                    ..Default::default()
+                };
+                sheets.push(t.create_sheet(sheet)?);
+                Ok(())
+            });
+        }
+        let press = keyboard::Key::Character("p".into());
+        let _ =
+            ui.0.update(Message::Key(press, keyboard::Modifiers::COMMAND));
+        assert_eq!(ui.0.review.page, Some(review::Page::Print));
+        fn tell(ui: &mut Ui, message: P) {
+            let message = review::Message::Print(message);
+            let _ = ui.0.update(Message::Review(message));
+        }
+        // What is in front is a plan, at its own scale with room round it.
+        let (name, whole) = ui.0.printed().unwrap().remove(0);
+        assert!(name.starts_with("Floor Plan"), "{name}");
+        assert_eq!((whole.scale, whole.within), (1.0, None));
+        assert!(
+            whole.size.0 > 20.0 && whole.size.0 < 841.0,
+            "{:?}",
+            whole.size
+        );
+        // Only part of it can be seen once it is closer.
+        let view = ui.0.front_plan().unwrap();
+        let plan = ui.0.plans.get_mut(&view).unwrap();
+        let size = plan.seen.get();
+        let at = paramaxis_core::Point2::new;
+        let near = crate::plan::Transform::fit(&[at(-300.0, -300.0), at(900.0, 600.0)], size);
+        plan.set_view(Some(near));
+        tell(&mut ui, P::Range(crate::print::Range::Seen));
+        let seen = ui.0.printed().unwrap().remove(0).1;
+        assert!(seen.within.is_some() && seen.size.0 < whole.size.0);
+
+        tell(&mut ui, P::Range(crate::print::Range::Chosen));
+        assert!(ui.0.printed().is_err(), "nothing is chosen yet");
+        tell(&mut ui, P::Print);
+        ui.centre_of("Not printed: choose some sheets or views first.");
+        for sheet in [sheets[1], sheets[0]] {
+            tell(
+                &mut ui,
+                P::Choose(paramaxis_core::Printed::Sheet(sheet), true),
+            );
+        }
+        let names = |ui: &Ui| -> Vec<String> {
+            let pages = ui.0.printed().unwrap().into_iter();
+            pages.map(|(name, _)| name).collect()
+        };
+        assert_eq!(names(&ui), ["A101: Plan", "A102: Plan"], "in order");
+        ui.choose("Last page first");
+        assert_eq!(names(&ui), ["A102: Plan", "A101: Plan"]);
+        tell(&mut ui, P::Paper(Some(paramaxis_core::PaperSize::A3)));
+        let page = ui.0.printed().unwrap().remove(0).1;
+        assert_eq!(page.size, (420.0, 297.0));
+        assert!((page.scale - 0.5).abs() < 0.001, "A1 on A3");
+
+        // Kept in the project by name, less what is deleted later.
+        ui.enter("Print set", "Issue");
+        tell(&mut ui, P::KeepSet);
+        ui.enter("Print setup", "Half size");
+        tell(&mut ui, P::KeepSetup);
+        tell(&mut ui, P::Paper(None));
+        tell(&mut ui, P::ChooseAll(false));
+        assert!(ui.0.printed().is_err());
+        ui.0.change("Delete", |t| t.delete(sheets[0]));
+        tell(&mut ui, P::UseSet("Issue".into()));
+        tell(&mut ui, P::UseSetup("Half size".into()));
+        assert_eq!(names(&ui), ["A102: Plan"]);
+        assert_eq!(ui.0.printed().unwrap()[0].1.size, (420.0, 297.0));
+        tell(&mut ui, P::ForgetSet);
+        assert!(ui.0.doc.project().print_sets.is_empty());
+        assert_eq!(ui.0.doc.project().print_setups.len(), 1);
+        tell(&mut ui, P::Done(Ok(Some("Sent 1 page to Plotter.".into()))));
+        assert_eq!(ui.0.review.page, None);
+        assert_eq!(ui.0.status(), "Sent 1 page to Plotter.");
     }
 
     #[test]

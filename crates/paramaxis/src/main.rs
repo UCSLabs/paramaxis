@@ -42,6 +42,7 @@ mod pdf;
 mod pictures;
 mod plan;
 mod plan_shadows;
+mod print;
 mod properties;
 mod referring;
 mod review;

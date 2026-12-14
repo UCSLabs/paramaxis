@@ -239,6 +239,7 @@ impl App {
             Message::Note(message) => self.update_note(message),
             Message::Referring(message) => self.update_referring(message),
             Message::Keynotes(message) => return self.update_keynotes(message),
+            Message::Print(message) => return self.update_print(message),
             Message::BoxSize(message) => self.update_box_size(message),
             Message::Paste(message) => self.update_pasting(message),
             Message::Templates(message) => self.update_templates(message),
@@ -498,6 +499,8 @@ impl App {
             Page::Note => self.edit_note(),
             Page::Referring => self.find_referring(),
             Page::Keynotes => self.open_keynotes(),
+            // It looks for printers, so has a message of its own.
+            Page::Print => {}
             Page::Paste => self.review.pasting = Default::default(),
             Page::BoxSize => {
                 let around = self.usual_section_box();

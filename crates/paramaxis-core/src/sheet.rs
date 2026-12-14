@@ -228,6 +228,12 @@ pub struct ProjectInfo {
     /// How rooms are measured, once that is changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measure: Option<crate::RoomSums>,
+    /// Sheets and views to print together.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub print_sets: Vec<crate::PrintSet>,
+    /// Ways to print them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub print_setups: Vec<crate::NamedSetup>,
 }
 
 impl ProjectInfo {
@@ -256,6 +262,7 @@ impl ProjectInfo {
             .or_else(weights)
             .or_else(|| self.revisions.as_ref().and_then(|r| r.problem()))
             .or_else(|| self.keynote_table.problem())
+            .or_else(|| crate::print::problem_of(&self.print_sets, &self.print_setups))
     }
 }
 

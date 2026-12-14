@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use iced::Color;
-use paramaxis_core::Point2;
+use paramaxis_core::{Inks, Point2};
 use pdf_writer::types::{LineCapStyle, LineJoinStyle};
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str};
 
@@ -91,8 +91,32 @@ fn points(v: f64) -> f32 {
     (v * POINTS) as f32
 }
 
+/// A drawing on paper.
+#[derive(Debug, Clone)]
+pub struct Page {
+    /// Of the paper, across and up, in millimetres.
+    pub size: (f64, f64),
+    pub drawing: Arc<Drawing>,
+    /// How large it is drawn, and then how far it is moved.
+    pub scale: f64,
+    pub shift: (f64, f64),
+    /// The part of the drawing that shows, if not all of it.
+    pub within: Option<[Point2; 2]>,
+}
+
 /// One page for each drawing, of the width and height given in millimetres.
 pub fn write(title: &str, pages: &[((f64, f64), Drawing)]) -> Vec<u8> {
+    let pages = pages.iter().map(|(size, drawing)| Page {
+        size: *size,
+        drawing: Arc::new(drawing.clone()),
+        scale: 1.0,
+        shift: (0.0, 0.0),
+        within: None,
+    });
+    write_pages(title, &pages.collect::<Vec<_>>(), Inks::Colour)
+}
+
+pub fn write_pages(title: &str, pages: &[Page], inks: Inks) -> Vec<u8> {
     let mut pdf = Pdf::new();
     let mut next = 1;
     let mut reference = || {
@@ -116,7 +140,8 @@ pub fn write(title: &str, pages: &[((f64, f64), Drawing)]) -> Vec<u8> {
         .producer(pdf_writer::TextStr(paramaxis_core::APP_NAME));
     // One that is on many pages, such as a logo, is only written once.
     let mut written_before: Vec<(*const Picture, Ref)> = vec![];
-    for (((width, height), drawing), (page, contents)) in pages.iter().zip(&ids) {
+    for (on, (page, contents)) in pages.iter().zip(&ids) {
+        let ((width, height), drawing) = (&on.size, &on.drawing);
         let pictures = drawing.items.iter().filter_map(|item| match item {
             Item::Picture { picture, .. } => Some(picture),
             _ => None,
@@ -153,12 +178,16 @@ pub fn write(title: &str, pages: &[((f64, f64), Drawing)]) -> Vec<u8> {
         }
         resources.finish();
         written.finish();
-        pdf.stream(*contents, &draw(drawing));
+        pdf.stream(*contents, &place(on, inks));
         for (image, new) in pictures {
             let Some((mask, picture)) = new else { continue };
             let (width, height) = (picture.size.0 as i32, picture.size.1 as i32);
             let (pixels, _) = picture.pixels().as_chunks::<4>();
-            let colors: Vec<u8> = pixels.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+            let colors = pixels.iter().flat_map(|p| match inks {
+                Inks::Greys => [(grey([p[0], p[1], p[2]].map(f32::from)).round()) as u8; 3],
+                _ => [p[0], p[1], p[2]],
+            });
+            let colors: Vec<u8> = colors.collect();
             let solid: Vec<u8> = pixels.iter().map(|p| p[3]).collect();
             let packed = |bytes: &[u8]| miniz_oxide::deflate::compress_to_vec_zlib(bytes, 6);
             let colors = packed(&colors);
@@ -198,9 +227,41 @@ fn picture_name(i: usize) -> String {
     format!("P{i}")
 }
 
-fn draw(drawing: &Drawing) -> Vec<u8> {
-    let mut pictures = 0;
+/// How light a colour looks.
+fn grey([r, g, b]: [f32; 3]) -> f32 {
+    0.299 * r + 0.587 * g + 0.114 * b
+}
+
+/// What a colour is printed in. Anything white only hides what is under it, and
+/// stays so.
+fn ink(color: Color, inks: Inks, is_fill: bool) -> [f32; 3] {
+    let Color { r, g, b, .. } = color;
+    match inks {
+        Inks::Greys => [grey([r, g, b]); 3],
+        Inks::BlackLines if !is_fill && grey([r, g, b]) < 0.99 => [0.0; 3],
+        _ => [r, g, b],
+    }
+}
+
+/// A drawing in its place on the paper.
+fn place(page: &Page, inks: Inks) -> Vec<u8> {
     let mut content = Content::new();
+    let as_it_is = page.scale == 1.0 && page.shift == (0.0, 0.0);
+    if !as_it_is {
+        let (x, y) = page.shift;
+        let scale = page.scale as f32;
+        content.transform([scale, 0.0, 0.0, scale, points(x), points(y)]);
+    }
+    if let Some([low, high]) = page.within {
+        let size = [points(high.x - low.x), points(high.y - low.y)];
+        content.rect(points(low.x), points(low.y), size[0], size[1]);
+        content.clip_nonzero().end_path();
+    }
+    draw(content, &page.drawing, inks)
+}
+
+fn draw(mut content: Content, drawing: &Drawing, inks: Inks) -> Vec<u8> {
+    let mut pictures = 0;
     content.set_line_cap(LineCapStyle::RoundCap);
     content.set_line_join(LineJoinStyle::RoundJoin);
     for item in &drawing.items {
@@ -218,10 +279,11 @@ fn draw(drawing: &Drawing) -> Vec<u8> {
                 points: path,
                 closed,
                 width,
-                color: Color { r, g, b, .. },
+                color,
                 pattern,
             } => {
-                content.set_stroke_rgb(*r, *g, *b);
+                let [r, g, b] = ink(*color, inks, false);
+                content.set_stroke_rgb(r, g, b);
                 content.set_line_width(points(*width));
                 let dashes = pattern.paper.iter();
                 content.set_dash_pattern(dashes.map(|d| points(f64::from(*d))), 0.0);
@@ -232,7 +294,7 @@ fn draw(drawing: &Drawing) -> Vec<u8> {
                 content.stroke();
             }
             Item::Hatch { lines, .. } => {
-                let Color { r, g, b, .. } = crate::plan::HATCH;
+                let [r, g, b] = ink(crate::plan::HATCH, inks, false);
                 content.set_stroke_rgb(r, g, b);
                 content.set_line_width(points(HAIR));
                 content.set_dash_pattern([], 0.0);
@@ -242,12 +304,10 @@ fn draw(drawing: &Drawing) -> Vec<u8> {
                 }
                 content.stroke();
             }
-            Item::Fill {
-                loops,
-                color: Color { r, g, b, .. },
-            } => {
-                content.set_fill_rgb(*r, *g, *b);
-                content.set_stroke_rgb(*r, *g, *b);
+            Item::Fill { loops, color } => {
+                let [r, g, b] = ink(*color, inks, true);
+                content.set_fill_rgb(r, g, b);
+                content.set_stroke_rgb(r, g, b);
                 content.set_line_width(points(SEAM));
                 content.set_dash_pattern([], 0.0);
                 for path in loops {
@@ -261,10 +321,11 @@ fn draw(drawing: &Drawing) -> Vec<u8> {
                 angle,
                 height,
                 text,
-                color: Color { r, g, b, .. },
+                color,
                 align,
                 look,
             } => {
+                let [r, g, b] = ink(*color, inks, false);
                 let width = width_in(text, *height, *look);
                 let back = match align {
                     Align::Left => 0.0,
@@ -276,7 +337,7 @@ fn draw(drawing: &Drawing) -> Vec<u8> {
                 let x = at.x - back * cos + height / 2.0 * sin;
                 let y = at.y - back * sin - height / 2.0 * cos;
                 content.begin_text();
-                content.set_fill_rgb(*r, *g, *b);
+                content.set_fill_rgb(r, g, b);
                 let font = FONTS[usize::from(look.bold) + 2 * usize::from(look.italic)].0;
                 content.set_font(Name(font), points(height / CAPITALS));
                 let (sin, cos) = (sin as f32, cos as f32);
@@ -314,6 +375,35 @@ mod tests {
     }
 
     #[test]
+    fn pages_are_moved_cut_and_put_in_black() {
+        let mut drawing = Drawing::default();
+        let red = Color::from_rgb(1.0, 0.0, 0.0);
+        drawing.line(vec![p(0.0, 0.0), p(25.4, 0.0)], 0.5, red);
+        drawing.line(vec![p(0.0, 0.0), p(25.4, 0.0)], 0.5, Color::WHITE);
+        drawing.fill(vec![vec![p(0.0, 0.0), p(9.0, 0.0), p(9.0, 9.0)]], red);
+        let mut page = Page {
+            size: (297.0, 210.0),
+            drawing: Arc::new(drawing),
+            scale: 0.5,
+            shift: (25.4, 50.8),
+            within: Some([p(0.0, 0.0), p(25.4, 12.7)]),
+        };
+        let written = |page: &Page, inks| String::from_utf8(place(page, inks)).unwrap();
+        let black = written(&page, Inks::BlackLines);
+        assert!(black.contains("0.5 0 0 0.5 72 144 cm"), "{black}");
+        assert!(black.contains("0 0 72 36 re\nW\nn"), "{black}");
+        assert!(black.contains("0 0 0 RG") && black.contains("1 1 1 RG"));
+        assert!(
+            black.contains("1 0 0 rg"),
+            "what is filled in stays: {black}"
+        );
+        let greys = written(&page, Inks::Greys);
+        assert!(greys.contains("0.299 0.299 0.299 rg"), "{greys}");
+        (page.scale, page.shift, page.within) = (1.0, (0.0, 0.0), None);
+        assert!(!written(&page, Inks::Colour).contains("cm"));
+    }
+
+    #[test]
     fn fills_that_touch_leave_no_seam() {
         let mut drawing = Drawing::default();
         let square = |x: f64| {
@@ -322,7 +412,7 @@ mod tests {
         };
         drawing.fill(square(0.0), Color::BLACK);
         drawing.fill(square(9.0), Color::BLACK);
-        let page = String::from_utf8(draw(&drawing)).unwrap();
+        let page = String::from_utf8(draw(Content::new(), &drawing, Inks::Colour)).unwrap();
         // Filled and edged, both by the same rule for holes.
         assert_eq!(page.lines().filter(|l| *l == "B*").count(), 2, "{page}");
         assert!(!page.lines().any(|l| l == "f*"), "{page}");
