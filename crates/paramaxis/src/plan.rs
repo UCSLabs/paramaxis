@@ -874,6 +874,74 @@ impl Plan {
         Some((target, self.tag_place(doc, target, pointer.at)))
     }
 
+    /// All that a tag here could be about, each with where that would go.
+    pub fn taggables(&self, doc: &Document) -> Vec<(ElementId, Point2)> {
+        let clear = PAPER_TEXT * 2.0 * f64::from(self.scale);
+        let mut all = BTreeMap::new();
+        for wall in &self.walls {
+            // On the inside, so that they stay clear of outside dimensions.
+            let [outer, inner] = [0, 1].map(|i| wall.faces[i].at(wall.faces[i].length() / 2.0));
+            for opening in &wall.openings {
+                if opening.is_cut && opening.design.is_some() {
+                    let at = self.tag_place(doc, opening.id, inner);
+                    all.insert(opening.id, at);
+                }
+            }
+            // Along it where there is the most room beside its doors and windows.
+            let tagged = wall.openings.iter().filter(|o| all.contains_key(&o.id));
+            let taken: Vec<_> = tagged.filter_map(|o| doc.anchor(o.id)).collect();
+            let room = |part: f64| {
+                let at = wall.faces[1].at(wall.faces[1].length() * part);
+                let away = taken.iter().map(|p| Line2::new(*p, at).length());
+                away.fold(clear * 5.0, f64::min)
+            };
+            let parts = [0.5, 0.35, 0.65, 0.2, 0.8].into_iter();
+            let best = parts.reduce(|a, b| if room(b) > room(a) + 1.0 { b } else { a });
+            let best = best.unwrap_or(0.5);
+            let [outer, inner] = [outer, inner].map(|p| {
+                let (x, y) = wall.faces[1].direction_at(0.0);
+                let along = wall.faces[1].length() * (best - 0.5);
+                match wall.faces[1].is_arc() {
+                    true => p,
+                    false => Point2::new(p.x + x * along, p.y + y * along),
+                }
+            });
+            let thick = Line2::new(outer, inner).length();
+            if thick > 1.0 {
+                let by = clear / thick;
+                let (x, y) = ((inner.x - outer.x) * by, (inner.y - outer.y) * by);
+                all.insert(wall.id, Point2::new(inner.x + x, inner.y + y));
+            }
+        }
+        let runs = self.thin.keys().copied();
+        let others = self.slabs.iter().map(|s| s.id).chain(runs);
+        for id in others {
+            if all.contains_key(&id) || !doc.category(id).is_ok_and(can_tag) {
+                continue;
+            }
+            let Some(middle) = doc.anchor(id) else {
+                continue;
+            };
+            // Beside what is long and thin, above it or to its left.
+            let at = match doc.plan_extent(id)[..] {
+                [a, b] if Line2::new(a, b).length() > clear => {
+                    let (x, y) = Line2::new(a, b).direction_at(0.0);
+                    let back = x < -1e-6 || (x.abs() <= 1e-6 && y < 0.0);
+                    let by = if back { -clear } else { clear };
+                    Point2::new(middle.x - y * by, middle.y + x * by)
+                }
+                _ => middle,
+            };
+            all.insert(id, at);
+        }
+        all.into_iter()
+            .filter(|(id, at)| {
+                let is_there = doc.anchor(*id).is_none_or(|p| self.is_shown(p));
+                self.is_shown(*at) && is_there
+            })
+            .collect()
+    }
+
     pub fn tag_place(&self, doc: &Document, target: ElementId, towards: Point2) -> Point2 {
         let clear = PAPER_TEXT * 2.0 * f64::from(self.scale);
         tag_place(doc, &self.walls, target, towards, clear)

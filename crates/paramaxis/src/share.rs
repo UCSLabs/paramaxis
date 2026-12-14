@@ -233,6 +233,7 @@ impl App {
             Message::Standards(message) => return self.update_standards(message),
             Message::Underlay(message) => self.update_underlay(message),
             Message::Measuring(message) => self.update_measuring(message),
+            Message::Tags(message) => self.update_tag_all(message),
             Message::Parameters(message) => return self.update_project_parameters(message),
             Message::Globals(message) => self.update_global_parameters(message),
             Message::Ifc(message) => return self.update_ifc(message),
@@ -497,6 +498,8 @@ impl App {
             Page::Detail => self.review.detail = crate::detail_levels::Draft::new(&self.doc),
             Page::Ifc => self.review.ifc = Default::default(),
             Page::Measuring => self.review.measuring = Default::default(),
+            // It opens only if there is something to tag.
+            Page::Tags => return self.ask_for_tags(),
             Page::Parameters => self.review.parameters = Default::default(),
             Page::Globals => self.review.globals = Default::default(),
             Page::Underlay => {

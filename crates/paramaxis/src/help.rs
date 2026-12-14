@@ -289,7 +289,7 @@ impl App {
                 Page::Styles => "Object styles",
                 Page::LinePatterns | Page::LineWeights => "Line weights and patterns",
                 Page::ModelText => "Model text",
-                Page::Note => "Tags, text",
+                Page::Note | Page::Tags => "Tags, text",
                 Page::Keynotes => "Keynotes",
                 Page::Print => "Printing",
                 Page::Referring => "Find what is where",

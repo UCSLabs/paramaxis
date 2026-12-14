@@ -1,8 +1,8 @@
 //! Tools for writing on plans: dimensions, tags and text.
 
 use paramaxis_core::{
-    BuildingModel, Category, DimensionShape, Document, Draft, Edge, ElementId, Error, Lettering,
-    Line2, Note, Part, Point2, Reference, Result, Side, SideReference, TextAlign,
+    BuildingModel, Category, CategoryKind, DimensionShape, Document, Draft, Edge, ElementId, Error,
+    Lettering, Line2, Note, Part, Point2, Reference, Result, Side, SideReference, TextAlign,
 };
 
 use crate::geometry::{nearest_on, vec};
@@ -328,10 +328,19 @@ fn begun_elsewhere() -> Error {
 /// Whether it is usual to tag a category of element.
 pub fn can_tag(category: Category) -> bool {
     use Category as C;
-    matches!(
+    let has_no_shape = matches!(
         category,
-        C::Walls | C::Doors | C::Windows | C::WallOpenings | C::Floors | C::Roofs | C::Ceilings
-    )
+        C::Shafts
+            | C::Rooms
+            | C::RoomSeparation
+            | C::Areas
+            | C::AreaBoundaries
+            | C::Topography
+            | C::PropertyLines
+            | C::Lines
+            | C::ModelText
+    );
+    category.kind() == CategoryKind::Model && !has_no_shape
 }
 
 /// Where a tag goes: beside its opening, on the side pointed at, or else just

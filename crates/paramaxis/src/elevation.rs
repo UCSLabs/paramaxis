@@ -1040,20 +1040,36 @@ impl Elevation {
         }
     }
 
-    /// The doors and windows that can be seen, with their middles.
-    pub fn openings_seen(&self, model: &BuildingModel, scene: &Scene) -> Vec<(ElementId, Point2)> {
-        let openings = model.walls().values().flat_map(|w| w.openings());
-        let openings = openings.filter(|o| o.design.is_some());
-        let ids: BTreeSet<_> = openings.map(|o| o.id).collect();
-        let boxes = model.seen_boxes(|p| self.plane.across(p), Some(&ids));
-        let seen = boxes.into_iter().filter(|(id, [a, b])| {
+    /// All that can be seen and that a tag here could be about, each with where
+    /// that would go.
+    pub fn taggables(
+        &self,
+        (doc, model): (&Document, &BuildingModel),
+        scene: &Scene,
+    ) -> Vec<(ElementId, Point2)> {
+        let boxes = model.seen_boxes(|p| self.plane.across(p), None);
+        let seen = boxes.into_iter().filter_map(|(id, [a, b])| {
+            let category = doc.category(id).ok().filter(|c| can_tag(*c))?;
             let part = |x: f64, z: f64| Point2::new(a.x + (b.x - a.x) * x, a.y + (b.y - a.y) * z);
+            let is_opening = matches!(category, Category::Doors | Category::Windows);
             // One that is seen edge on has nowhere for a tag.
+            let least = if is_opening { 400.0 } else { 20.0 };
+            if b.x - a.x <= least {
+                return None;
+            }
             let mut places = [(0.5, 0.5), (0.25, 0.3), (0.75, 0.7)].into_iter();
-            b.x - a.x > 400.0 && places.any(|(x, z)| self.built_at(scene, part(x, z)) == Some(*id))
+            let seen = places.find(|(x, z)| self.built_at(scene, part(*x, *z)) == Some(id))?;
+            let middle = part(0.5, 0.5);
+            Some((
+                id,
+                if is_opening {
+                    middle
+                } else {
+                    part(seen.0, seen.1)
+                },
+            ))
         });
-        seen.map(|(id, [a, b])| (id, Point2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)))
-            .collect()
+        seen.collect()
     }
 
     /// How it is looked at, unless it shows everything by itself.

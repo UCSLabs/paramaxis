@@ -67,6 +67,7 @@ mod standards;
 mod strip;
 mod sun;
 mod sun_study;
+mod tag_all;
 mod templates;
 mod theme;
 mod tool;

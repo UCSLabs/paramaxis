@@ -479,7 +479,7 @@ impl Command {
             Self::Level => "Level".into(),
             Self::Dimension => "Dimension".into(),
             Self::Tag => "Tag".into(),
-            Self::TagAll => "Tag all".into(),
+            Self::TagAll => "Tag all…".into(),
             Self::TagRoom => "Tag room".into(),
             Self::Crop3d(_) | Self::CropPlan(_) | Self::CropSide(_) => "Crop view".into(),
             Self::FindText => "Find/Replace".into(),
@@ -1066,6 +1066,7 @@ impl App {
                         | review::Message::Bring(crate::bring::Message::Help)
                         | review::Message::Standards(crate::standards::Message::Help)
                         | review::Message::Measuring(crate::measuring::Message::Help)
+                        | review::Message::Tags(crate::tag_all::Message::Help)
                         | review::Message::Parameters(crate::project_parameters::Message::Help)
                         | review::Message::Globals(crate::global_parameters::Message::Help)
                         | review::Message::Underlay(crate::underlay::Message::Help)
@@ -3973,7 +3974,7 @@ impl App {
                     tool.rooms = true;
                 }
             }
-            Command::TagAll => self.tag_all(),
+            Command::TagAll => self.open_review(review::Page::Tags),
             Command::FindText => self.open_find(),
             Command::Spelling => self.open_spelling(),
             Command::OpenMarked => {
@@ -4955,85 +4956,6 @@ impl App {
             }
             _ => self.notice = Some("There is no tool for these yet.".into()),
         }
-    }
-
-    /// Tags every door and window on the active plan that has no tag there.
-    fn tag_all(&mut self) {
-        let Some((view, plan)) = self
-            .active_plan()
-            .and_then(|v| Some((v, self.plans.get(&v)?)))
-        else {
-            self.tag_all_upright();
-            return;
-        };
-        let tagged: BTreeSet<_> = self.doc.tagged(view).into_iter().collect();
-        let openings = plan.walls.iter().flat_map(|w| {
-            // On the interior side, so that they stay clear of outside dimensions.
-            let inside = w.faces[1].at(w.faces[1].length() / 2.0);
-            let openings = w.openings.iter().filter(|o| o.is_cut && o.design.is_some());
-            openings.map(move |o| (o.id, inside))
-        });
-        let places: Vec<_> = openings
-            .filter(|(id, _)| !tagged.contains(id))
-            .map(|(id, inside)| (id, plan.tag_place(&self.doc, id, inside)))
-            .collect();
-        if places.is_empty() {
-            self.notice = Some("Every door and window here already has a tag.".into());
-            return;
-        }
-        let count = places.len();
-        self.change("Tag All", |t| {
-            let mut places = places.into_iter();
-            places.try_for_each(|(id, at)| t.create_tag(view, id, at, false).map(|_| ()))
-        });
-        self.notice = Some(format!("Added {count} tags."));
-    }
-
-    /// Tags the doors and windows that the elevation or section in front shows,
-    /// and the rooms that a section goes through.
-    fn tag_all_upright(&mut self) {
-        let open = self.dock.open_elevations();
-        let mut open = open.into_iter();
-        let Some(source) = open.find(|s| self.dock.is_visible(Panel::Elevation(*s))) else {
-            self.expect_plan();
-            return;
-        };
-        let Some((elevation, side)) = self
-            .elevations
-            .get(&source)
-            .and_then(|e| Some((e, e.side()?)))
-        else {
-            return;
-        };
-        let (model, scene) = match self.partial.get(&source) {
-            Some((model, scene)) => (model, scene),
-            None => (&self.model, &self.scene),
-        };
-        let tagged = self.doc.tagged_on(side);
-        let mut seen = elevation.openings_seen(model, scene);
-        let rooms = self.doc.rooms_cut(side, model).into_iter();
-        let rooms = rooms.filter_map(|(id, parts)| {
-            let middle = |[a, b]: [paramaxis_core::Point2; 2]| {
-                paramaxis_core::Point2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
-            };
-            let mut places = parts.into_iter().map(middle);
-            Some((id, places.find(|at| elevation.keeps(*at))?))
-        });
-        seen.extend(rooms);
-        seen.retain(|(id, _)| !tagged.contains(id));
-        if seen.is_empty() {
-            self.notice = Some("Every door, window and room seen here already has a tag.".into());
-            return;
-        }
-        let count = seen.len();
-        self.change("Tag All", |t| {
-            seen.into_iter().try_for_each(|(target, at)| {
-                let leader = false;
-                t.create_draft_on(side, paramaxis_core::Draft::Tag { target, at, leader })
-                    .map(|_| ())
-            })
-        });
-        self.notice = Some(format!("Added {count} tags."));
     }
 
     /// Makes a room of every free space on the plans in front.
@@ -7062,7 +6984,7 @@ impl App {
                             .active(matches!(&self.tool, Some(Tool::Tag(t)) if !t.rooms)),
                     ],
                     vec![
-                        run(i::TAG_ALL, "Tag all", Command::TagAll),
+                        run(i::TAG_ALL, "Tag all…", Command::TagAll),
                         draft(i::MATERIAL_TAG, "Material tag", DraftKind::Material),
                         draft(i::STEPS, "Tread numbers", DraftKind::Steps),
                         run(i::ROOM, "Tag room", Command::TagRoom)
@@ -10848,9 +10770,15 @@ mod tests {
         ui.0.doc.undo(1);
         ui.0.model_changed();
         ui.0.run(Command::TagAll);
+        let _ = ui.0.update(Message::Review(review::Message::Tags(
+            crate::tag_all::Message::OnlySelected(false),
+        )));
+        ui.choose("Add tags");
         assert_eq!(ui.0.doc.tagged_on(side), [window].into());
         ui.0.run(Command::TagAll);
-        assert!(ui.0.status().contains("already"), "{}", ui.0.status());
+        let left = ui.0.review.tags.of(Category::Windows).count();
+        assert_eq!(left, 0, "{}", ui.0.status());
+        ui.0.review.page = None;
     }
 
     #[test]
@@ -11021,9 +10949,12 @@ mod tests {
         let above = paramaxis_core::Point2::new(middle.x, middle.y + 2.0e4);
         assert_eq!(elevation.room_at(of, above), None);
         ui.0.run(Command::TagAll);
+        ui.choose("Add tags");
         assert_eq!(ui.0.doc.tagged_on(side), rooms.iter().copied().collect());
         ui.0.run(Command::TagAll);
-        assert!(ui.0.status().contains("already"), "{}", ui.0.status());
+        let left = ui.0.review.tags.of(Category::Rooms).count();
+        assert_eq!(left, 0, "{}", ui.0.status());
+        ui.0.review.page = None;
         let says = |ui: &Ui| {
             let written = ui.0.doc.written_on(side, 100.0, &ui.0.model);
             written.into_iter().find_map(|(_, a)| match a {
@@ -13547,7 +13478,7 @@ mod tests {
             Tab::Architecture | Tab::Structure => "Grid",
             Tab::Systems => "Select connected",
             Tab::Insert => "Plan to DXF…",
-            Tab::Annotate => "Tag all",
+            Tab::Annotate => "Tag all…",
             Tab::Analyse => "Structure…",
             Tab::Site => "From bearings…",
             Tab::Collaborate => "Assistant",
@@ -16780,10 +16711,13 @@ mod tests {
         );
 
         ui.act(|s| drop(s.click("Annotate").unwrap()));
-        ui.act(|s| drop(s.click("Tag all").unwrap()));
+        ui.act(|s| drop(s.click("Tag all…").unwrap()));
+        ui.choose("Add tags");
         assert_eq!(of(&ui, Category::Tags).len(), 1);
         ui.0.run(Command::TagAll);
-        assert!(ui.0.status().contains("already"), "{}", ui.0.status());
+        let left = ui.0.review.tags.of(Category::Doors).count();
+        assert_eq!(left, 0, "{}", ui.0.status());
+        ui.0.review.page = None;
 
         ui.type_keys("tx");
         ui.click(Point::new(a.x, b.y + 80.0));
@@ -20295,5 +20229,59 @@ mod tests {
         assert_eq!(ui.0.review.page, None);
         ui.0.run(Command::CreateSimilar);
         assert!(matches!(&ui.0.tool, Some(Tool::ModelLine(t)) if t.plane == Some(flat)));
+    }
+
+    #[test]
+    fn everything_of_a_kind_is_tagged_at_once() {
+        use crate::tag_all::Message as M;
+        let mut ui = Ui::with(paramaxis_core::starter::empty().unwrap());
+        let p = paramaxis_core::Point2::new;
+        let mut beams = vec![];
+        let mut kinds = vec![];
+        ui.0.change("Beams", |t| {
+            let level = t.levels()[0];
+            let kind = t.types_in(Category::StructuralFraming)[0];
+            for y in [0.0, 2000.0] {
+                let line = paramaxis_core::Line2::new(p(0.0, y), p(5000.0, y));
+                beams.push(t.create_beam(kind, level, line, [0.0; 2])?);
+            }
+            let usual = t.types_in(Category::Tags)[0];
+            kinds.push(t.duplicate_type(usual, "Beam marks")?);
+            Ok(())
+        });
+        let view = ui.0.front_plan().unwrap();
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Tags(m)));
+        };
+        ui.0.select(Some(beams[0]));
+        ui.0.run(Command::TagAll);
+        assert_eq!(
+            ui.0.review.page,
+            Some(review::Page::Tags),
+            "{}",
+            ui.0.status()
+        );
+        // Only the one that is selected, until asked otherwise.
+        ui.act(|s| drop(s.find("1 tag").unwrap()));
+        send(&mut ui, M::OnlySelected(false));
+        let kind = crate::tag_all::Kind::of(&ui.0.doc, kinds[0]);
+        send(&mut ui, M::Kind(Category::StructuralFraming, kind));
+        ui.choose("A line to each");
+        send(&mut ui, M::Length("far".into()));
+        ui.act(|s| drop(s.find("2 tags").unwrap()));
+        send(&mut ui, M::Length("20".into()));
+        ui.choose("Add tags");
+        assert_eq!(ui.0.status(), "Added 2 tags.");
+        assert_eq!(ui.0.doc.tagged(view).len(), 2);
+        let tags = ui.0.doc.instances_of(kinds[0]);
+        assert_eq!(tags.len(), 2);
+        let leader = ui.0.doc.parameter(tags[0], BuiltIn::Leader).unwrap().value;
+        assert_eq!(leader, Some(Value::YesNo(true)));
+        ui.0.run(Command::TagAll);
+        assert!(ui.0.status().contains("already"), "{}", ui.0.status());
+        assert_eq!(ui.0.review.page, None);
+        // One undo takes them all away.
+        ui.0.doc.undo(1);
+        assert!(ui.0.doc.tagged(view).is_empty());
     }
 }
