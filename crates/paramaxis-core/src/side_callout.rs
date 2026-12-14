@@ -4,14 +4,21 @@
 use crate::model::{Section, Shape};
 use crate::side_note::rightwards;
 use crate::{
-    Category, CropFrame, Document, ElementId, Error, Line2, Placed, Point2, Result, Setting, Side,
-    Transaction, Upright,
+    Category, CropFrame, Document, ElementId, Error, Facing, Line2, Placed, Point2, Result,
+    Setting, Side, Transaction, Upright,
 };
 
 /// How long the line of a callout of an elevation is, which only says which way
 /// it looks.
 const LONG: f64 = 1e6;
 const USUAL: u32 = 100;
+
+/// The line of something that shows what an elevation does, and how far it sees.
+pub(crate) fn endless(facing: Facing) -> (Line2, f64) {
+    let (x, y) = rightwards(facing);
+    let end = Point2::new(x * LONG, y * LONG);
+    (Line2::new(Point2::new(0.0, 0.0), end), LONG)
+}
 
 impl Document {
     /// A section that cuts the building where its own line is.
@@ -30,7 +37,13 @@ impl Document {
 
     /// Whether something is a callout of an elevation or a section.
     pub fn is_side_callout(&self, id: ElementId) -> bool {
-        self.section(id).is_ok_and(|s| s.of.is_some())
+        self.section(id).is_ok_and(|s| s.of.is_some() && !s.is_copy)
+    }
+
+    /// Whether something is another view of the same as one of the four
+    /// elevations that there always are.
+    pub fn is_elevation_copy(&self, id: ElementId) -> bool {
+        self.section(id).is_ok_and(|s| s.is_copy)
     }
 
     /// The elevation or section that a callout is of, or the same view if it is
@@ -47,7 +60,7 @@ impl Document {
     pub fn side_callouts(&self, side: Side) -> Vec<(ElementId, [Point2; 2])> {
         let of = Some(self.whole_side(side));
         let found = self.instances().filter_map(|(id, i)| match &i.shape {
-            Shape::Section(section) if section.of == of => {
+            Shape::Section(section) if section.of == of && !section.is_copy => {
                 let crop = self.own_upright(Some(Side::Section(id))).crop?;
                 Some((id, [crop.low, crop.high].map(|[x, y]| Point2::new(x, y))))
             }
@@ -131,11 +144,7 @@ impl Transaction<'_> {
         };
         let (line, depth) = match of {
             Side::Section(id) => self.section_cut(id)?,
-            Side::Facing(facing) => {
-                let (x, y) = rightwards(facing);
-                let end = Point2::new(x * LONG, y * LONG);
-                (Line2::new(Point2::new(0.0, 0.0), end), LONG)
-            }
+            Side::Facing(facing) => endless(facing),
             _ => unreachable!("that has been checked"),
         };
         let section = Section {
@@ -148,6 +157,7 @@ impl Transaction<'_> {
             level: None,
             blank: false,
             legend: false,
+            is_copy: false,
         };
         let id = self.add_named(Category::Sections, Shape::Section(section))?;
         let upright = Upright {

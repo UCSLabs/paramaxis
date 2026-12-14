@@ -45,6 +45,7 @@ impl Transaction<'_> {
             level: None,
             blank: true,
             legend,
+            is_copy: false,
         };
         let mut shape = Shape::Section(section);
         if name.is_none() {

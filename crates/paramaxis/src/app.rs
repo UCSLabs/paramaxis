@@ -130,6 +130,8 @@ pub enum Message {
     Duplicate3d(ElementId),
     /// Copies a drafting view, legend or schedule with all that is on it.
     DuplicateWhole(ElementId),
+    /// Copies an elevation or a section, with what is drawn on it if so.
+    DuplicateSide(paramaxis_core::Side, bool),
     /// Selects everything of a type.
     SelectType(ElementId),
     /// Does something in one plan, whichever was used last.
@@ -1051,6 +1053,7 @@ impl App {
                 | Message::DeleteNode(_)
                 | Message::Duplicate3d(_)
                 | Message::DuplicateWhole(_)
+                | Message::DuplicateSide(..)
                 | Message::Key(..)
         );
         if menu_done {
@@ -1151,6 +1154,18 @@ impl App {
                 let mut made = None;
                 self.change("Duplicate View", |t| {
                     made = Some(t.duplicate_whole(id)?);
+                    Ok(())
+                });
+                if let Some(id) = made {
+                    self.name_new_view(id);
+                    return browser::start_typing();
+                }
+            }
+            Message::DuplicateSide(side, detailing) => {
+                self.apply_drafts();
+                let mut made = None;
+                self.change("Duplicate View", |t| {
+                    made = Some(t.duplicate_side(side, detailing)?);
                     Ok(())
                 });
                 if let Some(id) = made {
@@ -2779,7 +2794,8 @@ impl App {
             Ok(_) => Panel::Schedule(id),
             Err(_) => Panel::Elevation(Source::Section(id)),
         });
-        for group in ["Views", "Drafting Views", "Legends", "Schedules"] {
+        let groups = ["Elevations", "Sections", "Drafting Views", "Legends"];
+        for group in groups.into_iter().chain(["Views", "Schedules"]) {
             self.browser.folded.remove(group);
         }
         let name = self.doc.name(id).unwrap_or_default().into();
@@ -4194,6 +4210,13 @@ impl App {
             shortcut: String::new(),
             message,
         };
+        let copies = |side| {
+            let copy = |writing| Some(Message::DuplicateSide(side, writing));
+            [
+                item("Duplicate", copy(false)),
+                item("Duplicate with writing", copy(true)),
+            ]
+        };
         let rename = |id| item("Rename…", Some(Message::Browser(B::Rename(id))));
         let delete = |id| item("Delete", Some(Message::DeleteNode(id)));
         match node {
@@ -4226,10 +4249,17 @@ impl App {
                             item("Delete", Some(gone)),
                         ]);
                     }
+                    Panel::Elevation(Source::Facing(facing)) => {
+                        items.push(Item::Rule);
+                        items.extend(copies(paramaxis_core::Side::Facing(facing)));
+                    }
                     Panel::Schedule(id) | Panel::Elevation(Source::Section(id)) => {
                         items.push(Item::Rule);
-                        if self.doc.is_copied_whole(id) {
-                            items.push(item("Duplicate", Some(Message::DuplicateWhole(id))));
+                        match self.doc.is_copied_whole(id) {
+                            true => {
+                                items.push(item("Duplicate", Some(Message::DuplicateWhole(id))));
+                            }
+                            false => items.extend(copies(paramaxis_core::Side::Section(id))),
                         }
                         items.extend([rename(id), delete(id)]);
                     }
@@ -9603,6 +9633,20 @@ mod tests {
         let side = paramaxis_core::Side::Section(copy);
         assert_eq!(ui.0.doc.drawn_on(side, 20.0).len(), 1);
         assert!(ui.0.browser.renaming.is_some());
+
+        // So are elevations, which have a menu for it.
+        let south = Panel::Elevation(Source::Facing(Facing::South));
+        let items = ui.0.node_items(browser::Node::View(south));
+        let copy = items.into_iter().find_map(|i| match i {
+            Item::Action { label, message, .. } if label == "Duplicate with writing" => message,
+            _ => None,
+        });
+        let _ = ui.0.update(copy.unwrap());
+        let copy = *ui.0.doc.sections().last().unwrap();
+        let shown = Panel::Elevation(Source::Section(copy));
+        assert!(ui.0.dock.is_visible(shown));
+        assert_eq!(shown.title(&ui.0.doc), "Elevation: South (copy)");
+        ui.named(key::Named::Escape);
 
         // A file that cannot be read says so.
         send(&mut ui, M::Read(Err("it is not a project".into())));

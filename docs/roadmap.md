@@ -211,6 +211,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 200. Stairs of treads on strings or beams, with materials (9.1)
 201. Landings of stairs and ramps sketched to any outline (9.1)
 202. Runs of stairs and ramps sketched with sides of any shape (9.1)
+203. Elevations, sections and their callouts duplicated (9.6)
 
 Cloud features are excluded, as in the spec (21).
 

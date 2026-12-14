@@ -440,6 +440,10 @@ pub(crate) struct Section {
     /// Whether it is one that can be on several sheets, and show types.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legend: bool,
+    /// Whether it shows all that the view it is of does, rather than part of
+    /// it. Only the four elevations that there always are have copies so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_copy: bool,
 }
 
 impl Shape {

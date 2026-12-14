@@ -61,6 +61,7 @@ impl Panel {
                     Some(_) => format!("Elevation: {name}"),
                     None if doc.is_legend(id) => format!("Legend: {name}"),
                     None if doc.is_drafting_view(id) => format!("Drafting View: {name}"),
+                    None if doc.is_elevation_copy(id) => format!("Elevation: {name}"),
                     None if doc.is_side_callout(id) => format!("Callout: {name}"),
                     None => format!("Section: {name}"),
                 };

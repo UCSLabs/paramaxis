@@ -638,6 +638,8 @@ impl<'a> Transaction<'a> {
         // Callouts are named after what they are of, and elevations by number.
         let is_plain = |id| {
             let is_other = self.is_side_callout(id) || self.is_drafting_view(id);
+            // Nor does a copy say how the numbers go on.
+            let is_other = is_other || self.name(id).is_ok_and(|n| n.ends_with(')'));
             !is_other && self.elevation_mark(id).is_none()
         };
         let last = self.iter().filter(|(id, r)| is_alike(r) && is_plain(*id));
@@ -707,6 +709,7 @@ impl<'a> Transaction<'a> {
             level: None,
             blank: false,
             legend: false,
+            is_copy: false,
         });
         let name = self.next_name(&shape);
         shape.set_name(&name);

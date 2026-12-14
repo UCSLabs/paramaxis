@@ -4,8 +4,9 @@
 use std::collections::BTreeSet;
 
 use crate::adopt::Found;
-use crate::model::{Record, Shape};
-use crate::{Document, ElementId, Error, PasteOn, Result, Side, Transaction};
+use crate::model::{Record, Section, Shape};
+use crate::side_callout::endless;
+use crate::{Category, Document, ElementId, Error, PasteOn, Result, Side, Transaction};
 
 impl Document {
     /// Whether something can be copied whole, with all that is on it.
@@ -36,6 +37,78 @@ impl Transaction<'_> {
     pub fn duplicate_whole(&mut self, view: ElementId) -> Result<ElementId> {
         let source = (**self).clone();
         self.copy_whole(&source, view, false)
+    }
+
+    /// Copies an elevation, a section or a callout, which then shows the same in
+    /// the same way until either is changed. What is drawn on it is copied if
+    /// `detailing`.
+    pub fn duplicate_side(&mut self, of: Side, detailing: bool) -> Result<ElementId> {
+        let section = match of {
+            Side::Section(id) if self.is_drafting_view(id) => return self.duplicate_whole(id),
+            Side::Section(id) => Section {
+                name: self.copy_name(self.name(id)?),
+                ..self.section(id)?.clone()
+            },
+            Side::Facing(facing) => {
+                let (line, depth) = endless(facing);
+                Section {
+                    name: self.copy_name(facing.name()),
+                    line,
+                    depth,
+                    jogs: vec![],
+                    of: Some(of),
+                    mark: None,
+                    level: None,
+                    blank: false,
+                    legend: false,
+                    is_copy: true,
+                }
+            }
+            _ => {
+                return Err(Error::InvalidValue(
+                    "that is not an elevation or a section".into(),
+                ));
+            }
+        };
+        let copy = self.add_named(Category::Sections, Shape::Section(section))?;
+        let side = Side::Section(copy);
+        let mut upright = self.own_upright(Some(of));
+        // On its sheet it may be drawn at another scale than its own.
+        (upright.on, upright.scale) = (Some(side), Some(self.side_scale(of)));
+        self.write_upright(upright);
+        if detailing {
+            let revisions = self.revisions();
+            let drawn = self.instances().filter_map(|(_, i)| {
+                let mut copy = i.clone();
+                let Shape::Drafting(d) = &mut copy.shape else {
+                    return None;
+                };
+                if d.side != Some(of) {
+                    return None;
+                }
+                d.side = Some(side);
+                d.kind.reopen(&revisions);
+                Some(copy)
+            });
+            let drawn: Vec<_> = drawn.collect();
+            for copy in drawn {
+                self.add(Record::Instance(copy));
+            }
+        }
+        Ok(copy)
+    }
+
+    /// What a copy of an elevation or section is called.
+    fn copy_name(&self, name: &str) -> String {
+        let name = match name.rsplit_once(" (copy") {
+            Some((name, rest)) if rest.ends_with(')') => name,
+            _ => name,
+        };
+        let taken = self.sections();
+        let is_free = |name: &String| !taken.iter().any(|id| self.name(*id) == Ok(name));
+        let numbered = (2..).map(|n| format!("{name} (copy {n})"));
+        let mut names = std::iter::once(format!("{name} (copy)")).chain(numbered);
+        names.find(is_free).expect("there is always another number")
     }
 
     /// Brings drafting views, legends and schedules in from another project,

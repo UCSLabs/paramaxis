@@ -159,13 +159,15 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "duplicate_view",
-        about: "Adds another plan, drafting view, legend or schedule like one there is.",
+        about: "Adds another plan, elevation, section, drafting view, legend or schedule like \
+                one there is.",
         required: &[PLACED, ("name", Text, "")],
         optional: &[
             (
                 "with_writing",
                 Flag,
-                "Copy a plan's notes, tags and dimensions. The others always have theirs.",
+                "Copy the notes, tags and dimensions of a plan, elevation or section. The others \
+                 always have theirs.",
             ),
             (
                 "as_part",
@@ -582,7 +584,21 @@ pub fn run(
         }
         "duplicate_view" => {
             let name = a.text("name")?;
-            if let Placed::Section(id) | Placed::Schedule(id) = placed(t, names, a)? {
+            let view = placed(t, names, a)?;
+            let side = match view {
+                Placed::Elevation(facing) => Some(Side::Facing(facing)),
+                Placed::Section(id) => Some(Side::Section(id)),
+                _ => None,
+            };
+            if let Some(side) = side {
+                if a.flag("as_part")? {
+                    return Err("only plans have parts: use create_callout for this".into());
+                }
+                let copy = t.duplicate_side(side, a.flag("with_writing")?)?;
+                t.rename(copy, name)?;
+                return one(copy);
+            }
+            if let Placed::Schedule(id) = view {
                 let copy = t.duplicate_whole(id)?;
                 t.rename(copy, name)?;
                 return Ok(vec![copy]);
@@ -836,13 +852,17 @@ pub fn views(project: &mut Project) -> Outcome {
     let sections = sections.map(|id| {
         let mut out = about(Placed::Section(id));
         out.insert("name".into(), json!(name(id)));
-        if doc.is_side_callout(id) {
+        if doc.is_side_callout(id) || doc.is_elevation_copy(id) {
             let of = match doc.whole_side(Side::Section(id)) {
                 Side::Facing(facing) => json!(facing.name()),
                 Side::Section(whole) => json!(whole.number()),
                 _ => Json::Null,
             };
-            out.insert("callout_of".into(), of);
+            let key = match doc.is_elevation_copy(id) {
+                true => "copy_of",
+                false => "callout_of",
+            };
+            out.insert(key.into(), of);
             if let Some(crop) = doc.upright(Some(Side::Section(id))).crop {
                 let corner = |[x, y]: [f64; 2]| at(Point2::new(x, y));
                 let corners = json!([corner(crop.low), corner(crop.high)]);
