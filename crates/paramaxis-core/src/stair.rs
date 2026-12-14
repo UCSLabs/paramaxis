@@ -663,6 +663,7 @@ impl Document {
             prisms,
             symbol,
             strokes: vec![],
+            lines: vec![],
             cloud: None,
         })
     }

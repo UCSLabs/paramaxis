@@ -10,9 +10,9 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill, FillPortion};
 use paramaxis_core::{
-    BuiltIn, Category, Color, ComponentShape, DataType, DetailLevel, Document, ElementId, Error,
-    FamilyAxis, FamilyPlane, NewParameter, ParameterId, ParameterScope, Point2, Result, Solid,
-    SolidShape, Transaction, Value,
+    BuiltIn, Category, Color, ComponentShape, DataType, Design, DetailLevel, Document, ElementId,
+    Error, FamilyAxis, FamilyPlane, NewParameter, ParameterId, ParameterScope, Point2, Result,
+    Solid, SolidShape, Transaction, Value,
 };
 use paramaxis_view::{Camera, Scene};
 
@@ -42,6 +42,16 @@ pub enum Slot {
     Visible(usize),
 }
 
+/// One of the designs that a door or window can look like in plans.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Look(pub Design);
+
+impl std::fmt::Display for Look {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0.name())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PartKind {
     Box,
@@ -50,6 +60,8 @@ pub enum PartKind {
     Blend,
     Turned,
     Strip,
+    Line,
+    Arc,
 }
 
 #[derive(Debug, Clone)]
@@ -62,6 +74,7 @@ pub enum Message {
     DeleteType,
     YesNo(ElementId, bool),
     NewKind(Kind),
+    Looks(Look),
     Material(ElementId, Option<ElementId>),
     /// Which parameter says what a part is made of, or none.
     OfMaterial(usize, String),
@@ -216,6 +229,7 @@ impl FamilyEditor {
             prisms: prisms.unwrap_or_default(),
             symbol: vec![],
             strokes: vec![],
+            lines: vec![],
             cloud: None,
         };
         let scene = Arc::new(Scene::of_components(&[shape]));
@@ -280,6 +294,7 @@ impl FamilyEditor {
                 let def = NewParameter::new(name.trim(), self.kind.0, scope);
                 return t.add_family_parameter(family, def, start).map(|_| ());
             }
+            Message::Looks(look) => return t.set_design(family, look.0),
             Message::DeleteParameter(id) => return t.delete(*id).map(|_| ()),
             Message::AddPlane(axis) => {
                 return t.add_family_plane(family, new_plane(t, family, *axis, "0"));
@@ -432,6 +447,8 @@ impl FamilyEditor {
             draw("Outline", Draws::Outline),
             draw("Strip", Draws::Strip),
             draw("Plane", Draws::Plane),
+            draw("Line", Draws::Line),
+            draw("Arc", Draws::Arc),
         ];
         let levels = DetailLevel::ALL.map(Shown);
         let shown = pick_list(levels, Some(Shown(self.view.detail)), |s| {
@@ -575,6 +592,27 @@ impl FamilyEditor {
             .spacing(2),
         );
 
+        if let Some(design) = doc.design_of(self.id) {
+            let category = design.category();
+            let looks = Design::ALL.into_iter().filter(|d| d.category() == category);
+            let looks: Vec<_> = looks.map(Look).collect();
+            rows = rows.push(heading("In plans"));
+            rows = rows.push(match doc.has_own_symbol(self.id) {
+                true => {
+                    Element::from(text("The lines and arcs among the parts below.").size(TEXT_SIZE))
+                }
+                false => row![
+                    text("Looks like").size(TEXT_SIZE).width(FillPortion(2)),
+                    pick_list(looks, Some(Look(design)), Message::Looks)
+                        .text_size(TEXT_SIZE)
+                        .padding([2, 6])
+                        .width(FillPortion(5)),
+                ]
+                .spacing(4)
+                .align_y(Center)
+                .into(),
+            });
+        }
         rows = rows.push(heading("Parts, in millimetres or formulas"));
         let names = doc.material_parameters(self.id).into_iter();
         let names: Vec<String> = std::iter::once(COLOUR.into())
@@ -591,6 +629,8 @@ impl FamilyEditor {
                 small_button("Add blend", Message::AddPart(PartKind::Blend)),
                 small_button("Add turned", Message::AddPart(PartKind::Turned)),
                 small_button("Add strip", Message::AddPart(PartKind::Strip)),
+                small_button("Add plan line", Message::AddPart(PartKind::Line)),
+                small_button("Add plan arc", Message::AddPart(PartKind::Arc)),
             ]
             .spacing(2)
             .wrap(),
@@ -671,6 +711,17 @@ impl FamilyEditor {
             .spacing(4)
         };
         let shape = match &solid.shape {
+            SolidShape::Line { path } => column![list(
+                0,
+                "A line that plans show: each point as x, y and then a semicolon",
+                path
+            )],
+            SolidShape::Arc { .. } => column![
+                text("An arc that plans show").size(TEXT_SIZE),
+                row![field(0, "Centre X"), field(1, "Y")].spacing(8),
+                row![field(2, "From X"), field(3, "Y")].spacing(8),
+                row![field(4, "Towards X"), field(5, "Y")].spacing(8),
+            ],
             SolidShape::Box { .. } => column![
                 row![field(0, "Left"), field(3, "Right")].spacing(8),
                 row![field(1, "Front"), field(4, "Back")].spacing(8),
@@ -735,6 +786,7 @@ impl FamilyEditor {
                 .text_size(TEXT_SIZE)
                 .on_toggle(move |on| message(i, on))
         };
+        let is_line = solid.shape.is_line();
         let views = row![
             text("Shows in").size(TEXT_SIZE),
             view("Plans", solid.in_plan, Message::InPlan),
@@ -747,18 +799,18 @@ impl FamilyEditor {
         .align_y(Center)
         .wrap();
         let contents = column![
-            row![
-                self.input(
-                    Slot::PartName(i),
-                    format!("Part {} name", i + 1),
-                    &solid.name
-                ),
+            row![self.input(
+                Slot::PartName(i),
+                format!("Part {} name", i + 1),
+                &solid.name
+            ),]
+            .push((!is_line).then(|| {
                 pick_list(PAINTS, current, move |p| Message::Paint(i, p))
                     .placeholder("Colour")
                     .text_size(TEXT_SIZE)
-                    .padding([2, 6]),
-            ]
-            .push((names.len() > 1).then(|| {
+                    .padding([2, 6])
+            }))
+            .push((names.len() > 1 && !is_line).then(|| {
                 pick_list(names.to_vec(), Some(made), move |name| {
                     let name = if name == COLOUR { String::new() } else { name };
                     Message::OfMaterial(i, name)
@@ -781,17 +833,19 @@ impl FamilyEditor {
                     &solid.visible
                 ))
                 .width(FillPortion(8)),
+            ]
+            .push((!is_line).then(|| {
                 checkbox(solid.void)
                     .label("Void")
                     .size(14)
                     .text_size(TEXT_SIZE)
-                    .on_toggle(move |on| Message::Void(i, on)),
-            ]
+                    .on_toggle(move |on| Message::Void(i, on))
+            }))
             .spacing(4)
             .align_y(Center),
         ]
         // A void is wherever the parts that it cuts are.
-        .push((!solid.void).then_some(views))
+        .push((!solid.void && !is_line).then_some(views))
         .push(
             row![text("Shows at").size(TEXT_SIZE), row(levels).spacing(12)]
                 .spacing(12)
@@ -851,6 +905,12 @@ fn drawn_shape(draws: Draws, corners: &[Spot], top: &str) -> Option<SolidShape> 
             from,
             to,
         },
+        (Draws::Line, [_, _, ..]) => SolidShape::Line { path: all() },
+        (Draws::Arc, [centre, a, b]) => SolidShape::Arc {
+            centre: centre.formulas(),
+            from: a.formulas(),
+            to: b.formulas(),
+        },
         (Draws::Strip, [_, _, ..]) => SolidShape::Strip {
             path: all(),
             width: "50".into(),
@@ -896,6 +956,14 @@ fn new_part(kind: PartKind, n: usize) -> Solid {
             ]),
             from,
             to,
+        },
+        PartKind::Line => SolidShape::Line {
+            path: list(&[["-250", "0"], ["250", "0"]]),
+        },
+        PartKind::Arc => SolidShape::Arc {
+            centre: [s("0"), s("0")],
+            from: [s("0"), s("500")],
+            to: [s("500"), s("0")],
         },
         PartKind::Turned => SolidShape::Turned {
             centre: [s("0"), s("0")],
@@ -1022,8 +1090,14 @@ fn apply(
                         },
                         _,
                     )
+                    | (SolidShape::Line { path: corners }, _)
                     | (SolidShape::Strip { path: corners, .. }, _) => *corners = new,
-                    (SolidShape::Box { .. } | SolidShape::Cylinder { .. }, _) => {}
+                    (
+                        SolidShape::Box { .. }
+                        | SolidShape::Cylinder { .. }
+                        | SolidShape::Arc { .. },
+                        _,
+                    ) => {}
                 }
             }
         }

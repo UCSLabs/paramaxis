@@ -101,6 +101,27 @@ pub enum SolidShape {
         from: String,
         to: String,
     },
+    /// Not solid: lines that only plans show, from each point to the next.
+    Line {
+        path: Vec<[String; 2]>,
+    },
+    /// The same, round a centre from one point to the direction of another,
+    /// the shorter way.
+    Arc {
+        centre: [String; 2],
+        from: [String; 2],
+        to: [String; 2],
+    },
+}
+
+/// A line that plans show for something placed, where it was drawn as part of
+/// its family.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SymbolLine {
+    pub line: Line2,
+    /// The elevation of what it is for.
+    pub at: f64,
+    pub levels: Levels,
 }
 
 /// An upright solid with the same outline all the way up. Its bottom and top
@@ -197,6 +218,8 @@ pub struct ComponentShape {
     pub symbol: Vec<Line2>,
     /// Lines by themselves, by the ends of each in plan and their elevations.
     pub strokes: Vec<[(Point2, f64); 2]>,
+    /// Lines in plans that were drawn as parts of its family.
+    pub lines: Vec<SymbolLine>,
     /// What a scanner measured, in place of any of those.
     pub cloud: Option<crate::PlacedCloud>,
 }
@@ -218,7 +241,10 @@ impl ComponentShape {
         if let Some(cloud) = &self.cloud {
             return cloud.extent();
         }
-        let ends = || self.strokes.iter().flatten().map(|(_, z)| *z);
+        let ends = || {
+            let lines = self.lines.iter().map(|l| l.at);
+            self.strokes.iter().flatten().map(|(_, z)| *z).chain(lines)
+        };
         let low = self.prisms.iter().map(|p| p.extent().0).chain(ends());
         let high = self.prisms.iter().map(|p| p.extent().1).chain(ends());
         (
@@ -254,6 +280,35 @@ const DEPTH: ElementId = ElementId(u64::MAX - 2);
 const SIDES: u32 = 24;
 
 impl SolidShape {
+    /// Whether it is only for plans, and nothing that is really there.
+    pub fn is_line(&self) -> bool {
+        matches!(self, Self::Line { .. } | Self::Arc { .. })
+    }
+
+    /// Its lines, from the values of its formulas.
+    fn drawn(&self, v: &[f64]) -> Vec<Line2> {
+        let at = |i: usize| Point2::new(v[2 * i], v[2 * i + 1]);
+        match self {
+            Self::Line { path } => {
+                let lines = (1..path.len()).map(|i| Line2::new(at(i - 1), at(i)));
+                lines.filter(|l| l.length() >= MIN_SIZE).collect()
+            }
+            Self::Arc { .. } => {
+                let (centre, from, to) = (at(0), at(1), at(2));
+                let far = |p: Point2| (p.x - centre.x).hypot(p.y - centre.y);
+                if far(from) < MIN_SIZE || far(to) < MIN_SIZE {
+                    return vec![];
+                }
+                let left = Line2::new(centre, from).left_of(to) >= 0.0;
+                let arc = Line2::around(centre, from, to, left);
+                // Right round to where it starts would be nothing.
+                let drawn = arc.length() >= MIN_SIZE && arc.bulge.is_finite();
+                drawn.then_some(arc).into_iter().collect()
+            }
+            _ => vec![],
+        }
+    }
+
     /// Its formulas, all of which give lengths.
     pub fn formulas(&self) -> Vec<&String> {
         match self {
@@ -285,6 +340,8 @@ impl SolidShape {
                 from,
                 to,
             } => path.iter().flatten().chain([width, from, to]).collect(),
+            Self::Line { path } => path.iter().flatten().collect(),
+            Self::Arc { centre, from, to } => centre.iter().chain(from).chain(to).collect(),
         }
     }
 
@@ -319,6 +376,8 @@ impl SolidShape {
                 from,
                 to,
             } => path.iter_mut().flatten().chain([width, from, to]).collect(),
+            Self::Line { path } => path.iter_mut().flatten().collect(),
+            Self::Arc { centre, from, to } => centre.iter_mut().chain(from).chain(to).collect(),
         }
     }
 
@@ -330,7 +389,8 @@ impl SolidShape {
             Self::Cylinder { .. } | Self::Turned { .. } => vec![(0, 1)],
             Self::Extrusion { corners, .. } => pairs(corners.len()),
             Self::Blend { corners, top, .. } => pairs(corners.len() + top.len()),
-            Self::Strip { path, .. } => pairs(path.len()),
+            Self::Strip { path, .. } | Self::Line { path } => pairs(path.len()),
+            Self::Arc { .. } => pairs(3),
         }
     }
 
@@ -583,7 +643,14 @@ impl Document {
     }
 
     pub(crate) fn has_solids(&self, family: ElementId) -> bool {
-        self.solids(family).is_ok_and(|s| !s.is_empty())
+        let mut solids = self.solids(family).into_iter().flatten();
+        solids.any(|s| !s.shape.is_line())
+    }
+
+    /// Whether what plans show of a family was drawn for them.
+    pub fn has_own_symbol(&self, family: ElementId) -> bool {
+        let mut solids = self.solids(family).into_iter().flatten();
+        solids.any(|s| s.shape.is_line())
     }
 
     /// Parameters of a family, in the order they were added.
@@ -658,6 +725,58 @@ impl Document {
             })
     }
 
+    /// The lines that plans show of a family, for one of its types or for one
+    /// thing placed from it, about its own middle.
+    pub fn symbol_lines(
+        &self,
+        type_id: ElementId,
+        instance: Option<ElementId>,
+        depth: f64,
+    ) -> Result<Vec<SymbolLine>> {
+        let kind = self.type_record(type_id)?;
+        let family = self.family_record(kind.family)?;
+        if !self.has_own_symbol(kind.family) {
+            return Ok(vec![]);
+        }
+        let symbols = self.part_symbols(kind.family, &family.planes)?;
+        let cache = RefCell::default();
+        let resolve = |id| self.part_value(type_id, instance, depth, id, &cache);
+        let mut lines = vec![];
+        for part in family.solids.iter().filter(|s| s.shape.is_line()) {
+            let named = |e: Error| Error::Formula(format!("{}: {e}", part.name));
+            let read = |text: &String, kind| {
+                let formula = Formula::parse_in_family(text, &symbols, kind).map_err(named)?;
+                formula.evaluate(kind, &resolve).map_err(named)
+            };
+            let there = part.visible.trim().is_empty()
+                || read(&part.visible, DataType::YesNo)? != Value::YesNo(false);
+            if !there {
+                continue;
+            }
+            let values =
+                part.shape
+                    .formulas()
+                    .into_iter()
+                    .map(|text| match read(text, DataType::Length)? {
+                        Value::Length(v) => Ok(v),
+                        _ => Err(named(Error::Formula("the result is not a length".into()))),
+                    });
+            let drawn = part.shape.drawn(&values.collect::<Result<Vec<_>>>()?);
+            if drawn.is_empty() {
+                return Err(Error::InvalidValue(format!(
+                    "{:?} would have no length in type {:?}",
+                    part.name, kind.name
+                )));
+            }
+            lines.extend(drawn.into_iter().map(|line| SymbolLine {
+                line,
+                at: 0.0,
+                levels: part.levels,
+            }));
+        }
+        Ok(lines)
+    }
+
     /// A family's parts for one of its types, or for one thing placed from it.
     /// `depth` is the thickness of the wall that a door or window is in.
     pub fn prisms(
@@ -688,6 +807,9 @@ impl Document {
                     "{:?} has to show at one level of detail at least",
                     solid.name
                 )));
+            }
+            if solid.shape.is_line() {
+                continue;
             }
             let named = |e: Error| Error::Formula(format!("{}: {e}", solid.name));
             if !solid.visible.trim().is_empty() {
@@ -808,6 +930,7 @@ impl Document {
                 self.part_value(type_id, None, 200.0, id, &cache)?;
             }
             self.prisms(type_id, None, 200.0)?;
+            self.symbol_lines(type_id, None, 200.0)?;
         }
         Ok(())
     }
@@ -901,6 +1024,23 @@ impl Document {
                 position.y + x * along.1 + p.y * along.0,
             )
         };
+        let lines = match self.has_own_symbol(family) {
+            true => self.symbol_lines(instance.type_id, Some(id), depth).ok()?,
+            false => vec![],
+        };
+        let lines = lines.into_iter().map(|l| SymbolLine {
+            line: Line2 {
+                start: place(&l.line.start),
+                end: place(&l.line.end),
+                bulge: if mirrored {
+                    -l.line.bulge
+                } else {
+                    l.line.bulge
+                },
+            },
+            at: bottom,
+            ..l
+        });
         let turn = along.1.atan2(along.0);
         let prisms = local.into_iter().map(|prism| {
             let placed = |outline: &Loop| {
@@ -929,6 +1069,7 @@ impl Document {
             prisms: prisms.collect(),
             symbol: vec![],
             strokes: vec![],
+            lines: lines.collect(),
             cloud: None,
         })
     }
@@ -989,8 +1130,9 @@ impl Transaction<'_> {
 const FORMAT: &str = "paramaxis-family";
 /// 2 has blends, turned parts, strips and voids, 3 reference
 /// planes, 4 parts that only show at some levels of detail, 5
-/// parts that some sides or plans do not show, and 6 materials and frames.
-const VERSION: u32 = 6;
+/// parts that some sides or plans do not show, 6 materials and frames, and 7
+/// lines for plans.
+const VERSION: u32 = 7;
 
 #[derive(Serialize, Deserialize)]
 struct FamilyFile {
@@ -1141,6 +1283,9 @@ impl Transaction<'_> {
         let mut families = self.loaded_families().into_iter();
         let old = families
             .find(|(id, c)| *c == file.category && self.name(*id).is_ok_and(|n| n == file.name));
+        if let (Some((id, _)), Some(design)) = (old, file.design) {
+            self.set_design(id, design)?;
+        }
         let family = match (old, file.design) {
             (Some((id, _)), _) => id,
             (None, Some(design)) if design.category() == file.category => {

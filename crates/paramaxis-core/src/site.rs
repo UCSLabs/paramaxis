@@ -526,6 +526,7 @@ impl Document {
                 }],
                 symbol: vec![],
                 strokes: vec![],
+                lines: vec![],
                 cloud: None,
             };
             return Some((shape, 0.0));
@@ -586,6 +587,7 @@ impl Document {
             prisms,
             symbol,
             strokes: vec![],
+            lines: vec![],
             cloud: None,
         };
         Some((shape, dug))

@@ -17,7 +17,7 @@ use crate::wrap::Wraps;
 pub const CUT_HEIGHT: f64 = 1200.0;
 
 /// A door or window as it appears in a plan.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PlanOpening {
     pub id: ElementId,
     pub category: Category,
@@ -28,6 +28,8 @@ pub struct PlanOpening {
     pub is_cut: bool,
     pub opens_out: bool,
     pub hinge_far: bool,
+    /// What its family shows in plans instead of what is usual.
+    pub own: Option<Vec<Vec<Point2>>>,
 }
 
 impl PlanOpening {
@@ -44,6 +46,7 @@ impl PlanOpening {
             is_cut: o.bottom <= cut && cut < o.top,
             opens_out: o.opens_out,
             hinge_far: o.hinge_far,
+            own: None,
         }
     }
 
@@ -55,6 +58,9 @@ impl PlanOpening {
     /// For each leaf of a door that swings: its hinge, its tip when open, and
     /// where the tip closes to.
     pub fn swings(&self) -> Vec<[Point2; 3]> {
+        if self.own.is_some() {
+            return vec![];
+        }
         let side = usize::from(!self.opens_out);
         let ends = [vec(self.ends[0][side]), vec(self.ends[1][side])];
         let outwards = (ends[0] - vec(self.ends[0][1 - side])).normalize_or_zero();
@@ -77,6 +83,9 @@ impl PlanOpening {
 
     /// Lines for glass, and for leaves that do not swing.
     pub fn panes(&self) -> Vec<Vec<Point2>> {
+        if let Some(own) = &self.own {
+            return own.clone();
+        }
         let [near, far] = self.ends.map(|end| end.map(vec));
         let at = |along: f64, depth: f64| {
             let across = |end: [DVec2; 2]| end[0].lerp(end[1], depth);
@@ -206,6 +215,39 @@ pub fn walls_on(
     Ok(walls.collect())
 }
 
+/// Gives doors and windows what their families show in plans, where those have
+/// lines of their own for that: these, and those of their parts that plans show.
+pub fn with_symbols(
+    doc: &Document,
+    model: &BuildingModel,
+    mut walls: Vec<PlanWall>,
+    level: ElementId,
+    cut_height: f64,
+    detail: DetailLevel,
+) -> Vec<PlanWall> {
+    let cut = doc.elevation(level).unwrap_or(0.0) + cut_height;
+    for opening in walls.iter_mut().flat_map(|w| &mut w.openings) {
+        let Some(shape) = model.components().get(&opening.id) else {
+            continue;
+        };
+        if shape.lines.is_empty() {
+            continue;
+        }
+        let lines = shape.lines.iter().filter(|l| l.levels.has(detail));
+        let parts = shape.parts_at(detail).filter(|p| {
+            let (low, high) = p.extent();
+            p.is_on_plan(cut) && low <= cut && high >= cut
+        });
+        let parts = parts.map(|p| {
+            let mut outline = p.outline.clone();
+            outline.extend(outline.first().copied());
+            outline
+        });
+        opening.own = Some(lines.map(|l| l.line.points()).chain(parts).collect());
+    }
+    walls
+}
+
 /// Where the layers of the walls that a plan cuts through meet each other.
 pub fn layers_on(
     doc: &Document,
@@ -332,11 +374,18 @@ pub fn components_on(
                     loops.filter(|l| l.len() > 2).collect()
                 }
             },
-            ridges: c.symbol.clone(),
+            ridges: {
+                let lines = c.lines.iter().filter(|l| l.levels.has(detail));
+                let lines = lines.map(|l| l.line);
+                c.symbol.iter().copied().chain(lines).collect()
+            },
         }
     });
     // Doors and windows are drawn with their walls.
-    let shown = shown.filter(|c| !c.category.is_hosted() && !c.loops.is_empty());
+    let shown = shown.filter(|c| {
+        let is_there = !c.loops.is_empty() || !c.ridges.is_empty();
+        !c.category.is_hosted() && is_there
+    });
     let mut shown: Vec<_> = shown.collect();
     // What is higher up covers what is lower, as a column does its footing.
     // Everything stands on the ground, however high it rises elsewhere.

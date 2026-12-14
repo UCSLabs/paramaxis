@@ -213,6 +213,7 @@ impl Link {
             prisms: prisms.collect(),
             symbol: vec![],
             strokes: vec![],
+            lines: vec![],
             cloud,
         }
     }

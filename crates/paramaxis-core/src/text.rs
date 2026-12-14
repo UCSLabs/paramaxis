@@ -544,6 +544,7 @@ impl Document {
                 })
                 .collect(),
             symbol: vec![],
+            lines: vec![],
             strokes: letters
                 .iter()
                 .flatten()

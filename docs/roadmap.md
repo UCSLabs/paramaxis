@@ -257,6 +257,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 246. Room lines and area boundaries that follow walls (9.1)
 247. Materials of doors, windows, structure and the parts of families (9.8, 13.1)
 248. Fifteen designs of door and window, with sizes for their frames and panes (9.8)
+249. Lines and arcs for plans in families, and what doors and windows look like there (16.8)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -273,7 +274,7 @@ Drawing and editing:
 4. Curved neighbours, and walls that end on the side of one that moves, follow it (done)
 5. Real materials for doors, windows, families, structure and stairs, not fixed looks (done)
 6. More designs of door and window, and frames with sizes (done)
-7. Symbols in plans for doors and windows with parts of their own
+7. Symbols in plans for doors and windows with parts of their own (done)
 8. Eaves cut square or upright, and returns on fascias and gutters
 9. Beams cut back where they meet columns and each other
 10. Groups with their writing, saved to files
@@ -366,7 +367,9 @@ engineer to look at the results of the structural and energy checks.
   leaves, sashes and the bars between panes have fixed ones, and there are no handles, sills,
   architraves or lights beside or over doors. In walls that lean they are one plain sheet. Plain
   openings are drawn in plans only, and do not highlight in 3D. Their sizes are
-  editable, and parts made in the family editor replace the built-in look.
+  editable, and parts made in the family editor replace the built-in look. Lines drawn in a family show in plans and
+  on legends only, all of one weight, and neither they nor the built-in designs mark in elevations which way
+  a leaf opens.
 - Edges of floors, ceilings, roofs and soffits follow walls that they were picked from, but not other
   things they were picked along. If a wall leaves an edge no room, the boundary stays as it was and
   nothing says so. Splitting a wall leaves its edge following the first part. Shafts and extruded roofs

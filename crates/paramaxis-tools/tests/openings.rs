@@ -108,7 +108,7 @@ fn doors_open_towards_the_pointer() {
         let mut p = plan(Category::Doors);
         p.click(1500.0, y);
         let walls = p.shown();
-        let door = walls[0].openings[0];
+        let door = &walls[0].openings[0];
         assert_eq!(door.opens_out, up);
         let [hinge, tip, shut] = door.swings()[0];
         let face = if up { 100.0 } else { -100.0 };

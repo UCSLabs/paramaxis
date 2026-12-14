@@ -117,9 +117,9 @@ use crate::{
 /// parameters are for, and 148 headings and order of global parameters, and
 /// those that say how long something is, and 149 diameters, lengths of arcs,
 /// coordinates and slopes, 150 numbers of steps, 151 tags of materials,
-/// 152 how types of dimension look, 153 tags that are turned, 154 which way floors span, 155 where the lines of tags bend and end, 156 tags about several things, 157 layers that wrap, 158 room lines that follow walls, 159 materials of doors, windows, structure and parts of families, and 160 more designs of door and window, and the sizes of their frames.
+/// 152 how types of dimension look, 153 tags that are turned, 154 which way floors span, 155 where the lines of tags bend and end, 156 tags about several things, 157 layers that wrap, 158 room lines that follow walls, 159 materials of doors, windows, structure and parts of families, 160 more designs of door and window, and the sizes of their frames, and 161 lines for plans in families.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 160;
+pub const FORMAT_VERSION: u32 = 161;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

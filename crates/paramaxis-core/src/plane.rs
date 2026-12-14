@@ -257,6 +257,7 @@ impl Document {
             position: surface.locate(line.points[0]).0,
             prisms: vec![],
             symbol: vec![],
+            lines: vec![],
             strokes: strokes.map(|s| s.map(|p| surface.locate(p))).collect(),
             cloud: None,
         })

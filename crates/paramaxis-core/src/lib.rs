@@ -140,7 +140,7 @@ pub use energy::{
 };
 pub use error::{Error, Result};
 pub use extrude::{RoofProfile, SlopeArrow, profile_lines};
-pub use family::{ComponentShape, Inside, Prism, Solid, SolidShape};
+pub use family::{ComponentShape, Inside, Prism, Solid, SolidShape, SymbolLine};
 pub use family_plane::{FamilyAxis, FamilyPlane};
 pub use file::FORMAT_VERSION;
 pub use finish::OpeningCoats;

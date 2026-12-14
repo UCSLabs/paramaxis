@@ -280,6 +280,23 @@ fn everything() -> (Project, ElementId) {
             let sash = t.create_type(sash, "Barred")?;
             t.set_parameter(sash, BuiltIn::FrameSetback, Value::Length(0.1 + 0.2))?;
             t.set_parameter(sash, BuiltIn::PanesAcross, Value::Integer(2))?;
+            let mark = |shape| Solid {
+                name: "Mark".into(),
+                shape,
+                ..solids[1].clone()
+            };
+            let turn = |a: &str| ["0.1 + 0.2".to_string(), a.to_string()];
+            let marks = [
+                mark(SolidShape::Line {
+                    path: vec![turn("0"), turn("90")],
+                }),
+                mark(SolidShape::Arc {
+                    centre: turn("0"),
+                    from: turn("90"),
+                    to: ["80".into(), "0".into()],
+                }),
+            ];
+            solids.extend(marks);
             t.set_solids(stool, solids)?;
             let edge = FamilyPlane {
                 name: "Edge".into(),
@@ -2537,12 +2554,19 @@ fn files_saved_by_format_159_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_160_still_open() {
+    let doc = Document::from_file(include_str!("data/format-160.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_160_still_open() {
-    assert_eq!(FORMAT_VERSION, 160);
-    let text = include_str!("data/format-160.paramaxis");
+fn files_saved_by_format_161_still_open() {
+    assert_eq!(FORMAT_VERSION, 161);
+    let text = include_str!("data/format-161.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

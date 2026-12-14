@@ -126,8 +126,7 @@ impl Document {
             || self.opening_size(kind).is_ok()
             || self
                 .family_of(kind)
-                .and_then(|f| self.solids(f))
-                .is_ok_and(|s| !s.is_empty())
+                .is_ok_and(|f| self.has_solids(f) || self.has_own_symbol(f))
     }
 
     pub(crate) fn check_symbol(&self, symbol: &Symbol) -> Result<()> {
@@ -148,6 +147,11 @@ impl Document {
         } else {
             let parts = self.prisms(symbol.kind, None, WALL).ok()?;
             let size = self.opening_size(symbol.kind).ok();
+            let family = self.family_of(symbol.kind).ok()?;
+            let own = match symbol.view {
+                SymbolView::Plan => self.has_own_symbol(family),
+                _ => false,
+            };
             let mut drawn = match (parts.is_empty(), size) {
                 (false, _) => parts_drawn(parts, symbol.view),
                 (true, Some(size)) => {
@@ -155,11 +159,19 @@ impl Document {
                     let make = self.opening_make(symbol.kind);
                     plain_opening(design, (size.width, size.height), &make, symbol.view)
                 }
+                (true, None) if own => Drawn::default(),
                 (true, None) => return None,
             };
             if let (Some(size), SymbolView::Plan) = (size, symbol.view) {
-                let design = self.design_of(self.family_of(symbol.kind).ok()?);
+                let design = self.design_of(family).filter(|_| !own);
                 in_a_wall(&mut drawn, design, size.width, symbol.length);
+            }
+            if own {
+                let lines = self.symbol_lines(symbol.kind, None, WALL).ok()?;
+                let lines = lines
+                    .iter()
+                    .filter(|l| l.levels.has(crate::DetailLevel::Fine));
+                drawn.lines.extend(lines.map(|l| (l.line.points(), false)));
             }
             drawn
         };

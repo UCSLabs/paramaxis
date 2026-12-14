@@ -12831,6 +12831,74 @@ mod tests {
     }
 
     #[test]
+    fn swings_are_drawn_for_plans() {
+        use crate::family::Message as M;
+        use crate::family_plan::{self, Mark, Spot};
+        let (mut ui, _) = room();
+        let mut placed = None;
+        let host = *ui.0.model.walls().keys().next().unwrap();
+        ui.0.change("Door", |t| {
+            let design = paramaxis_core::Design::SingleDoor;
+            let family = t.load_design("Drawn", design)?;
+            let type_id = t.create_type(family, "Usual")?;
+            let level = t.levels()[0];
+            let id = t.place_opening(&paramaxis_core::OpeningPlacement {
+                type_id,
+                host,
+                level,
+                along: 1500.0,
+                sill: 0.0,
+                opens_out: false,
+                hinge_far: false,
+            })?;
+            placed = Some((family, id));
+            Ok(())
+        });
+        let (family, id) = placed.expect("a door");
+        ui.0.open_family(family);
+        let shown = |ui: &Ui| {
+            let walls = ui.0.plans.values().flat_map(|p| &p.walls);
+            let mut all = walls.flat_map(|w| &w.openings);
+            all.find(|o| o.id == id).expect("the door").clone()
+        };
+        assert_eq!(shown(&ui).swings().len(), 1);
+        let send = |ui: &mut Ui, message| {
+            let _ = ui.0.update(Message::Family(family, message));
+        };
+        let click = |ui: &mut Ui, x: &str, at_x: f64, y: &str, at_y: f64| {
+            let mark = |formula: &str, at| Mark {
+                formula: formula.into(),
+                at,
+            };
+            let spot = Spot {
+                x: mark(x, at_x),
+                y: mark(y, at_y),
+            };
+            send(ui, M::Plan(family_plan::Message::Clicked(spot)));
+        };
+        ui.choose("Arc");
+        click(&mut ui, "-Width/2", -450.0, "0", 0.0);
+        click(&mut ui, "-Width/2", -450.0, "Width", 900.0);
+        click(&mut ui, "Width/2", 450.0, "0", 0.0);
+        ui.choose("Line");
+        click(&mut ui, "-Width/2", -450.0, "0", 0.0);
+        click(&mut ui, "-Width/2", -450.0, "Width", 900.0);
+        ui.choose("Finish");
+        let drawn = ui.0.doc.solids(family).unwrap();
+        assert_eq!(drawn.len(), 2, "{}", ui.0.status());
+        assert!(drawn.iter().all(|s| s.shape.is_line()));
+        // They take the place of the usual ones.
+        let now = shown(&ui);
+        assert!(now.swings().is_empty());
+        assert_eq!(now.panes().len(), 2);
+        send(&mut ui, M::RemovePart(1));
+        send(&mut ui, M::RemovePart(0));
+        let pair = family::Look(paramaxis_core::Design::DoubleDoor);
+        send(&mut ui, M::Looks(pair));
+        assert_eq!(shown(&ui).swings().len(), 2, "{}", ui.0.status());
+    }
+
+    #[test]
     fn parts_of_a_family_are_drawn() {
         use crate::family::Message as M;
         use crate::family_plan::{self, Draws, Mark, Spot};

@@ -11,7 +11,7 @@ use paramaxis_core::{
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, PlanSlab, PlanWall, Pointer, ceilings_on, components_on, elements_in,
-    pick_all, slabs_on, walls_on,
+    pick_all, slabs_on, walls_on, with_symbols,
 };
 
 use crate::app::App;
@@ -41,7 +41,8 @@ impl Under {
         own: &BTreeSet<ElementId>,
     ) -> Self {
         let cut = if up { CEILING_CUT } else { CUT_HEIGHT };
-        let mut walls = walls_on(doc, model.walls(), level, cut).unwrap_or_default();
+        let walls = walls_on(doc, model.walls(), level, cut).unwrap_or_default();
+        let mut walls = with_symbols(doc, model, walls, level, cut, detail);
         let slabs = match up {
             true => {
                 walls.retain(|w| w.is_cut);

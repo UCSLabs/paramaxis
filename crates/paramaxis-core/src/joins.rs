@@ -2273,7 +2273,21 @@ impl BuildingModel {
                     && !o.has_parts =>
                 {
                     let wall = self.shapes.get(host).filter(|w| w.is_leaning());
-                    wall.and_then(|w| crate::slant::filling(w, o))
+                    let filling = wall.and_then(|w| crate::slant::filling(w, o));
+                    // Its family may say how plans show it, and no more.
+                    let family = doc.family_of(id).ok();
+                    match family.is_some_and(|f| doc.has_own_symbol(f)) {
+                        true => {
+                            let built = built.get_or_insert_with(|| crate::family::Built::new(doc));
+                            let there = self.era.includes(doc, id);
+                            let drawn = there.then(|| doc.component_shape(id, built)).flatten();
+                            drawn.map(|drawn| ComponentShape {
+                                prisms: filling.map_or(vec![], |f| f.prisms),
+                                ..drawn
+                            })
+                        }
+                        false => filling,
+                    }
                 }
                 None if doc.trim(id).is_ok() => {
                     let there = self.era.includes(doc, id);
@@ -2447,9 +2461,7 @@ impl Document {
             top: bottom + size.height,
             opens_out: o.opens_out,
             hinge_far: o.hinge_far,
-            has_parts: self
-                .solids(self.family_of(id).ok()?)
-                .is_ok_and(|s| !s.is_empty()),
+            has_parts: self.has_solids(self.family_of(id).ok()?),
             coats: self.opening_coats(self.type_of(id).ok()?),
             make: self.opening_make(self.type_of(id).ok()?),
         };

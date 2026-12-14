@@ -3,7 +3,7 @@
 
 use iced::widget::canvas::{self, Event, Frame, Geometry, LineDash, Path, Stroke, Text};
 use iced::{Color, Element, Fill, Point, Rectangle, Renderer, Theme, mouse};
-use paramaxis_core::{DataType, Document, ElementId, FamilyAxis, Point2, Prism};
+use paramaxis_core::{DataType, Document, ElementId, FamilyAxis, Line2, Point2, Prism};
 
 use crate::menu::Drag;
 use crate::plan::{ACCENT, FAINT, INK, REACH, REFERENCE, SHEET, Transform, stroke, tone};
@@ -82,6 +82,9 @@ pub enum Draws {
     Outline,
     Strip,
     Plane,
+    /// Lines that only plans show.
+    Line,
+    Arc,
 }
 
 #[derive(Debug, Clone)]
@@ -99,6 +102,7 @@ pub enum Message {
 #[derive(Debug, Default)]
 pub struct Plan {
     pub prisms: Vec<Prism>,
+    symbol: Vec<Line2>,
     xs: Vec<Mark>,
     ys: Vec<Mark>,
     handles: Vec<Handle>,
@@ -119,6 +123,8 @@ impl Plan {
             return;
         };
         self.prisms = doc.prisms(kind, None, 200.0).unwrap_or_default();
+        let symbol = doc.symbol_lines(kind, None, 200.0).unwrap_or_default();
+        self.symbol = symbol.into_iter().map(|l| l.line).collect();
         // Lines at the middle, and at lengths that the family has a name for.
         let names = doc.family_parameters(family).into_iter();
         let names = names.filter(|id| doc.parameter_type(*id) == Ok(DataType::Length));
@@ -217,13 +223,19 @@ impl Plan {
                 }
                 self.corners.len() == 2
             }
+            Draws::Arc => {
+                if !again {
+                    self.corners.push(spot);
+                }
+                self.corners.len() == 3
+            }
             Draws::Outline if closes || again => self.can_finish(),
-            Draws::Strip if again => self.can_finish(),
-            Draws::Strip if closes => {
+            Draws::Strip | Draws::Line if again => self.can_finish(),
+            Draws::Strip | Draws::Line if closes => {
                 self.corners.push(spot);
                 true
             }
-            Draws::Outline | Draws::Strip => {
+            Draws::Outline | Draws::Strip | Draws::Line => {
                 self.corners.push(spot);
                 false
             }
@@ -233,7 +245,7 @@ impl Plan {
     pub fn can_finish(&self) -> bool {
         match self.draws {
             Some(Draws::Outline) => self.corners.len() > 2,
-            Some(Draws::Strip) => self.corners.len() > 1,
+            Some(Draws::Strip | Draws::Line) => self.corners.len() > 1,
             _ => false,
         }
     }
@@ -251,6 +263,11 @@ impl Plan {
             (Some(Draws::Plane), _) => "Click further along it, across or up.",
             (Some(Draws::Outline), 0) => "Click the first corner.",
             (Some(Draws::Outline), _) => "Click the next corner, or the first one to close it.",
+            (Some(Draws::Line), 0) => "Click where the line starts.",
+            (Some(Draws::Line), _) => "Click the next point, or the last one again to finish.",
+            (Some(Draws::Arc), 0) => "Click the centre, such as a hinge.",
+            (Some(Draws::Arc), 1) => "Click where the arc starts.",
+            (Some(Draws::Arc), _) => "Click the way to where it ends.",
             (Some(Draws::Strip), 0) => "Click where the strip starts.",
             (Some(Draws::Strip), _) => "Click the next corner, or the last one again to finish.",
         }
@@ -289,6 +306,7 @@ impl Plan {
         self.view.unwrap_or_else(|| {
             let points = self.prisms.iter().flat_map(|p| p.outline.iter()).copied();
             let mut points: Vec<_> = points.collect();
+            points.extend(self.symbol.iter().flat_map(|l| l.points()));
             if points.is_empty() {
                 points = vec![Point2::new(-500.0, -500.0), Point2::new(500.0, 500.0)];
             }
@@ -312,6 +330,10 @@ impl Plan {
                 let mut round = crate::drawing::circle(*a, (a.x - b.x).hypot(a.y - b.y));
                 round.push(round[0]);
                 round
+            }
+            (Some(Draws::Arc), [centre, from, to]) => {
+                let left = Line2::new(*centre, *from).left_of(*to) >= 0.0;
+                Line2::around(*centre, *from, *to, left).points()
             }
             (Some(Draws::Plane), [a, b]) => match runs(*a, *b) {
                 FamilyAxis::X => vec![*a, Point2::new(a.x, b.y)],
@@ -480,6 +502,9 @@ impl canvas::Program<Message> for &Plan {
             if let Some(top) = &prism.top {
                 frame.stroke(&follow(top, true), stroke(FAINT, 1.0));
             }
+        }
+        for line in &self.symbol {
+            frame.stroke(&follow(&line.points(), false), stroke(INK, 1.6));
         }
         let guide = |color| Stroke {
             line_dash: LineDash {

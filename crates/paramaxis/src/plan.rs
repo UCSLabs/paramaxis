@@ -22,7 +22,7 @@ use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, Gauge, HoleTool, LayerShape, LineKind, LineTool, ModifyTool,
     OpeningTool, PlanLine, PlanOpening, PlanSlab, PlanWall, Pointer, Sketch, Snap, SnapKind,
     WallTool, can_tag, ceilings_on, components_on, faces_at, layer_shapes_on, layers_on, lines_on,
-    model_lines_on, pick_all, slabs_on, tag_place, walls_on,
+    model_lines_on, pick_all, slabs_on, tag_place, walls_on, with_symbols,
 };
 
 use crate::callouts::{self, Callout};
@@ -758,6 +758,9 @@ impl Plan {
         }
         self.walls =
             walls_on(doc, model.walls(), level, cut.unwrap_or(CUT_HEIGHT)).unwrap_or_default();
+        let walls = std::mem::take(&mut self.walls);
+        let at = cut.unwrap_or(CUT_HEIGHT);
+        self.walls = with_symbols(doc, model, walls, level, at, detail);
         if detail >= DetailLevel::Medium {
             let cut = cut.unwrap_or(CUT_HEIGHT);
             self.layers = layers_on(doc, model.walls(), &self.walls, level, cut);

@@ -235,6 +235,22 @@ impl<'a> Transaction<'a> {
         Ok(id)
     }
 
+    /// Makes a door or window family look another way, where it has no parts and
+    /// no lines of its own for that.
+    pub fn set_design(&mut self, id: ElementId, design: Design) -> Result<()> {
+        let mut family = self.family_record(id)?.clone();
+        if family.kind != FamilyKind::Loadable || design.category() != family.category {
+            return Err(Error::InvalidValue(format!(
+                "{:?} cannot look like a {}",
+                family.name,
+                design.name().to_lowercase()
+            )));
+        }
+        family.design = Some(design);
+        self.write(id, Some(Record::Family(family)));
+        Ok(())
+    }
+
     /// Creates a one-off family inside the project. Returns the family and its only type.
     pub fn create_in_place_family(
         &mut self,

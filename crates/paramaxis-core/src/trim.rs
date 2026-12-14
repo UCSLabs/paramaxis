@@ -260,6 +260,7 @@ impl Document {
             prisms,
             symbol: vec![],
             strokes: vec![],
+            lines: vec![],
             cloud: None,
         })
     }

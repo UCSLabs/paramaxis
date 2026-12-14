@@ -679,6 +679,7 @@ pub(crate) fn curtain(id: ElementId, wall: &WallShape, grid: &CurtainGrid) -> Co
         prisms,
         symbol: vec![],
         strokes: vec![],
+        lines: vec![],
         cloud: None,
     }
 }
