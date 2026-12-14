@@ -28,6 +28,7 @@ mod line_patterns;
 mod line_weights;
 mod linework;
 mod manage;
+mod matching;
 mod materials;
 mod measuring;
 mod menu;

@@ -297,6 +297,8 @@ pub enum Command {
     /// Chooses how walls meet.
     WallJoins,
     Linework,
+    /// Makes things the same type as another.
+    MatchType,
     /// Draws lines on the work plane.
     ModelLine,
     /// Puts a camera, or draws the way for one to go.
@@ -482,7 +484,8 @@ fn held_key() -> &'static str {
 const RECENT: usize = 5;
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 69] = [
+const SHORTCUTS: [(&str, Command); 70] = [
+    ("MA", Command::MatchType),
     ("LW", Command::Linework),
     ("WT", Command::Tile),
     ("BX", Command::SectionBox(Boxed::Selection)),
@@ -620,6 +623,8 @@ pub struct App {
     pub show_plane: bool,
     /// Whether the next thing clicked gives the work plane.
     pub picking_plane: bool,
+    /// Whether clicks say what is to be of the same type.
+    pub matching: Option<crate::matching::Matching>,
     /// Where the pointer last was while a tool was active.
     pointer: Option<(ElementId, Pointer)>,
     /// Parameters shared by everything selected.
@@ -801,6 +806,7 @@ impl App {
             linework: EdgeLine::Invisible,
             show_plane: false,
             picking_plane: false,
+            matching: None,
             pointer: None,
             common: vec![],
             modify_settings: HashMap::new(),
@@ -3394,6 +3400,7 @@ impl App {
                 self.tool = Some(Tool::Join(JoinTool::default()));
                 self.expect_plan();
             }
+            Command::MatchType => self.start_matching(),
             Command::Linework => {
                 self.run(Command::Select);
                 self.select(None);
@@ -3555,11 +3562,13 @@ impl App {
                 }
                 self.choosing = false;
                 self.picking_plane = false;
+                self.matching = None;
                 self.texts.clear();
             }
             Command::Cancel if std::mem::take(&mut self.zooming) => {}
             Command::Cancel if std::mem::take(&mut self.grabbed) => self.tool = None,
             Command::Cancel if self.picking_plane => self.picking_plane = false,
+            Command::Cancel if self.stop_matching() => self.notice = None,
             Command::Cancel if self.retype.is_some() => self.retype = None,
             Command::Cancel => {
                 let choosing = self.choosing;
@@ -4783,6 +4792,10 @@ impl App {
     }
 
     fn choose(&mut self, ids: Vec<ElementId>, choice: Choice) {
+        if self.matching.is_some() {
+            self.match_to(&ids);
+            return;
+        }
         // A group is picked whole, except while its parts are being changed.
         let editing = self.editing_group.map(|(group, _)| group);
         let mut whole = BTreeSet::new();
@@ -5829,6 +5842,9 @@ impl App {
             return "Click what to draw on: a level, grid, plane, wall, floor or model line."
                 .into();
         }
+        if let Some(prompt) = self.matching_prompt() {
+            return prompt;
+        }
         if self.choosing {
             return "Select what to change, then press Enter.".into();
         }
@@ -5842,7 +5858,7 @@ impl App {
     }
 
     /// Category, family and type, as shown while hovering.
-    fn describe(&self, id: ElementId) -> Option<String> {
+    pub fn describe(&self, id: ElementId) -> Option<String> {
         let category = self.doc.category(id).ok()?.name();
         let family = self.doc.name(self.doc.family_of(id).ok()?).ok()?;
         let kind = self.doc.name(self.doc.type_of(id).ok()?).ok()?;
@@ -5891,7 +5907,7 @@ impl App {
     fn is_selecting(&self) -> bool {
         match &self.tool {
             Some(Tool::Sketch(sketch)) => sketch.mode() == paramaxis_tools::SketchMode::Select,
-            tool => tool.is_none() && !self.picking_plane,
+            tool => tool.is_none() && !self.picking_plane && self.matching.is_none(),
         }
     }
 
@@ -6530,6 +6546,13 @@ impl App {
                         },
                     )),
                     paste(i::PASTE_ON_LEVELS, "Paste on levels…", levels),
+                    B::new(
+                        i::MATCH,
+                        "Match type",
+                        Some(Message::Run(Command::MatchType)),
+                    )
+                    .keys(Command::MatchType.shortcut())
+                    .active(self.matching.is_some()),
                 ],
             ),
             P::new(
@@ -15269,6 +15292,62 @@ mod tests {
             "{}",
             ui.0.status()
         );
+    }
+
+    #[test]
+    fn types_are_matched_by_clicking() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        let middle = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        let left = Point::new(a.x, middle.y + 30.0);
+        let right = Point::new(b.x, middle.y + 30.0);
+        ui.click(left);
+        let first = *ui.0.view.selected.first().unwrap();
+        let of = |ui: &Ui, id| ui.0.doc.type_of(id).unwrap();
+        let usual = of(&ui, first);
+        let types = ui.0.doc.types_in(Category::Walls);
+        let structured = |id: &ElementId| ui.0.doc.structure(*id).is_ok();
+        let other = types.into_iter().filter(structured).find(|t| *t != usual);
+        let other = other.unwrap();
+        ui.0.change("Type", |t| t.change_type(first, other));
+
+        // From what is selected, to one that is clicked.
+        ui.type_keys("ma");
+        assert_eq!(ui.selected(), 0);
+        assert!(ui.0.status().contains("to be like"), "{}", ui.0.status());
+        let count = |ui: &Ui, kind| ui.0.doc.instances_of(kind).len();
+        assert_eq!((count(&ui, other), count(&ui, usual)), (1, 3));
+        ui.click(right);
+        assert_eq!(
+            (count(&ui, other), count(&ui, usual)),
+            (2, 2),
+            "{}",
+            ui.0.status()
+        );
+        assert_eq!(ui.selected(), 0);
+
+        // All that is in a box, as one step that can be taken back.
+        let corner = |x: f32, y: f32| Point::new(x, y);
+        let (low, high) = (
+            corner(a.x.min(b.x) - 25.0, a.y.min(b.y) - 25.0),
+            corner(a.x.max(b.x) + 25.0, a.y.max(b.y) + 25.0),
+        );
+        ui.drag(low, high, keyboard::Modifiers::empty());
+        assert_eq!(count(&ui, other), 4, "{}", ui.0.status());
+        ui.0.travel(history::Message::Undo(1));
+        assert_eq!(count(&ui, other), 2);
+
+        // Esc goes back a step at a time, and then clicks select again.
+        ui.named(key::Named::Escape);
+        assert!(
+            ui.0.status().starts_with("Click something"),
+            "{}",
+            ui.0.status()
+        );
+        ui.named(key::Named::Escape);
+        assert!(ui.0.matching.is_none());
+        ui.click(left);
+        assert_eq!(ui.selected(), 1);
     }
 
     #[test]

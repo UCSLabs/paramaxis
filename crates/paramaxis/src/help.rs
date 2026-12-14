@@ -208,6 +208,9 @@ impl App {
                 Page::Templates => "View templates",
             };
         }
+        if self.matching.is_some() {
+            return "Match type";
+        }
         if let Some(tool) = &self.tool {
             return about_tool(&self.doc, tool);
         }

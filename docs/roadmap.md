@@ -178,6 +178,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 167. Cut, copy and paste, in place and on other levels
 168. Moving, copying, turning, mirroring, repeating and scaling on sheets, elevations and sections, and boxes on sheets
 169. Regions, clouds and lines on sheets reshaped, and matchlines and clouds on plans
+170. Match Type: one thing is clicked, then others to be like it (9.14)
 
 Cloud features are excluded, as in the spec (21).
 

@@ -145,6 +145,24 @@ impl Transaction<'_> {
         self.set_object_style(Category::Lines, name.as_deref(), style)
     }
 
+    /// Makes things the same type as another, and lines the same style.
+    pub fn match_type(&mut self, from: ElementId, ids: &[ElementId]) -> Result<()> {
+        let (type_id, style) = (self.type_of(from)?, self.style_of_line(from));
+        let mut lines = BTreeSet::new();
+        for id in ids {
+            self.change_type(*id, type_id)?;
+            if matches!(self.category(*id)?, Category::DetailLines | Category::Lines)
+                && self.style_of_line(*id) != style
+            {
+                lines.insert(*id);
+            }
+        }
+        match lines.is_empty() {
+            true => Ok(()),
+            false => self.style_lines(&lines, style),
+        }
+    }
+
     /// Draws some lines in a style, or as usual.
     pub fn style_lines(
         &mut self,
