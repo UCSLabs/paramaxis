@@ -821,6 +821,7 @@ impl<'a> Transaction<'a> {
 
     /// Gives one view everything that is written in another.
     pub(crate) fn copy_annotations(&mut self, from: ElementId, to: ElementId) {
+        let revisions = self.revisions();
         let copies: Vec<_> = self
             .instances()
             .filter_map(|(_, i)| {
@@ -830,6 +831,7 @@ impl<'a> Transaction<'a> {
                         return None;
                     }
                     d.view = Some(to);
+                    d.kind.reopen(&revisions);
                     copy.values = i.values.clone();
                     return Some(copy);
                 }

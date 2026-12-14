@@ -71,6 +71,9 @@ pub enum Draft {
     /// Round what has changed since the last issue.
     Cloud {
         outline: Loop,
+        /// The one of the project's revisions that it is for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<u32>,
     },
     /// Points north, so many radians anticlockwise from up the page.
     North {
@@ -209,7 +212,7 @@ impl Draft {
             Self::Keynote { at, to, .. } => vec![*at, *to],
             Self::Length { from, to, at } => vec![*from, *to, *at],
             Self::Line { points, bulges, .. } => run_points(points, bulges),
-            Self::Cloud { outline } => outline.clone(),
+            Self::Cloud { outline, .. } => outline.clone(),
             Self::Region(shape) => shape.flat().concat(),
         }
     }
@@ -245,7 +248,7 @@ impl Draft {
             Self::Line { points, bulges, .. } => {
                 carry_run(points, bulges, |p| by.apply(p));
             }
-            Self::Cloud { outline } => {
+            Self::Cloud { outline, .. } => {
                 outline.iter_mut().for_each(|p| *p = by.apply(*p));
             }
         }
@@ -357,32 +360,13 @@ impl Draft {
                     label: Some((*at, key.clone())),
                 }
             }
-            Self::Cloud { outline } => {
-                let mut points: Vec<Point2> = vec![];
-                // Bumps all bulge outwards, whichever way it was drawn.
-                let out = if crate::slab::signed_area(outline) > 0.0 {
-                    -1.0
-                } else {
-                    1.0
-                };
-                for edge in crate::slab::edges(outline) {
-                    let bumps = (edge.length() / (paper * 8.0)).round().max(1.0);
-                    let step = edge.length() / bumps;
-                    for i in 0..bumps as u32 {
-                        let ends = [0, 1].map(|n| edge.at(step * f64::from(i + n)));
-                        points.extend(Line2::arc(ends[0], ends[1], -out * 0.6).points());
-                    }
-                }
-                points.push(outline[0]);
-                Drawn {
-                    fills: vec![],
-                    region: None,
-                    edges: vec![],
-                    lines: vec![(points, false)],
-                    label: None,
-                    note: None,
-                }
-            }
+            Self::Cloud { outline, .. } => Drawn {
+                lines: vec![(
+                    crate::revision::bumps(outline, paper * crate::revision::USUAL_ARC),
+                    false,
+                )],
+                ..Drawn::default()
+            },
             Self::North { at, turn } => {
                 let place = |across: f64, along: f64| {
                     let (sin, cos) = turn.sin_cos();
@@ -452,7 +436,7 @@ impl Draft {
         match self {
             Self::Line { points, bulges, .. } => check_run(points, bulges),
             Self::Region(shape) => shape.check(),
-            Self::Cloud { outline } => check_loops(std::slice::from_ref(outline)),
+            Self::Cloud { outline, .. } => check_loops(std::slice::from_ref(outline)),
             Self::Keynote { key, .. } => crate::transaction::check_name(key),
             Self::North { turn, .. } if !turn.is_finite() => {
                 Err(Error::InvalidValue("that is no direction".into()))
@@ -777,6 +761,14 @@ impl Document {
                         note: Some(Box::new(self.note_shape(note, i.type_id))),
                         ..Drawn::default()
                     },
+                    Draft::Cloud { outline, revision } => {
+                        let on = match side {
+                            Side::Facing(facing) => Some(crate::Placed::Elevation(facing)),
+                            Side::Section(id) => Some(crate::Placed::Section(id)),
+                            Side::Model(_) => None,
+                        };
+                        self.cloud_drawn(outline, *revision, paper, on)?
+                    }
                     kind => self.drawn_plainly(kind, paper)?,
                 },
             )),
@@ -858,8 +850,12 @@ impl Transaction<'_> {
         self.add_drafting(category, drafting)
     }
 
-    fn add_drafting(&mut self, category: Category, drafting: Drafting) -> Result<ElementId> {
+    fn add_drafting(&mut self, category: Category, mut drafting: Drafting) -> Result<ElementId> {
         self.check_drafting(&drafting)?;
+        if let Draft::Cloud { revision, .. } = &mut drafting.kind {
+            self.check_open(*revision)?;
+            *revision = revision.or(self.open_revision());
+        }
         match drafting.kind.item() {
             Some(kind) => Ok(self.add_new(kind, Shape::Drafting(drafting), Values::new())),
             None => self.add_to(category, Shape::Drafting(drafting)),

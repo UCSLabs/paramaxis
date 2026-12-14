@@ -1,5 +1,6 @@
 //! Sheets: pieces of paper with views on them and a title block.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -122,9 +123,13 @@ pub struct Sheet {
     pub checked_by: String,
     pub date: String,
     pub viewports: Vec<Viewport>,
-    /// Such as `P1 = First issue; P2 = Doors moved`, the latest last.
+    /// Any from before the project's list of them, such as
+    /// `P1 = First issue; P2 = Doors moved`, the latest last.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub revisions: String,
+    /// Those of the project that it has whether or not there are clouds on it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub revised: BTreeSet<u32>,
     /// Which of the project's title blocks is round it, by name. The usual one
     /// if it has none, or that has gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -178,6 +183,9 @@ pub struct ProjectInfo {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub title_blocks: Vec<TitleBlock>,
+    /// Once there are any, or how they are numbered is changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revisions: Option<crate::Revisions>,
     /// What the energy model and heat loads go by, once they are changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub energy: Option<crate::EnergySettings>,
@@ -228,6 +236,7 @@ impl ProjectInfo {
             .or_else(suns)
             .or_else(detail)
             .or_else(weights)
+            .or_else(|| self.revisions.as_ref().and_then(|r| r.problem()))
     }
 }
 

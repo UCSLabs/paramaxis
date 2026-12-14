@@ -223,6 +223,7 @@ impl App {
                 drifts.iter().try_for_each(|d| t.accept_drift(d.monitor))
             }),
             Message::Browsing(message) => self.update_browsing(message),
+            Message::Revisions(message) => self.update_revisions(message),
             Message::WorkPlane(message) => self.update_work_plane(message),
             Message::Sun(message) => self.update_sun(message),
             Message::Materials(message) => self.update_materials(message),
@@ -484,6 +485,7 @@ impl App {
                 let weights = self.doc.line_weights();
                 self.review.line_weights = crate::line_weights::Draft::new(weights);
             }
+            Page::Revisions => self.review.revisions = crate::revisions::Draft::new(&self.doc),
             Page::Detail => self.review.detail = crate::detail_levels::Draft::new(&self.doc),
             Page::Ifc => self.review.ifc = Default::default(),
             Page::Measuring => self.review.measuring = Default::default(),

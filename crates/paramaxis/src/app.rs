@@ -89,6 +89,8 @@ pub enum Message {
     ScheduleOptions(schedule_options::Message),
     Sheet(ElementId, sheet::Message),
     SheetOptions(sheet::Edit),
+    /// Which revision a cloud is for.
+    CloudRevision(ElementId, Option<u32>),
     Exchange(exchange::Message),
     Walk(walk::Message),
     Study(crate::sun_study::Message),
@@ -926,6 +928,7 @@ impl App {
                 | Message::Review(
                     review::Message::Help
                         | review::Message::Browsing(crate::browsing::Message::Help)
+                        | review::Message::Revisions(crate::revisions::Message::Help)
                         | review::Message::WorkPlane(crate::work_plane::Message::Help)
                         | review::Message::Sun(crate::sun::Message::Help)
                         | review::Message::Materials(crate::materials::Message::Help)
@@ -1252,6 +1255,9 @@ impl App {
             Message::Manage(message) => self.update_manage(message),
             Message::Layers(message) => self.update_layers(message),
             Message::Assistant(message) => return self.update_assistant(message),
+            Message::CloudRevision(id, to) => {
+                self.change("Revision", |t| t.set_cloud_revision(id, to));
+            }
             Message::TitleBlock(_, Ok(None)) => {}
             Message::TitleBlock(_, Err(problem)) => {
                 self.notice = Some(format!("Not used: {problem}"));
@@ -1908,6 +1914,13 @@ impl App {
                     }
                     Ok(())
                 });
+            }
+            M::Revised(revision, on) => {
+                match on {
+                    true => sheet.revised.insert(revision),
+                    false => sheet.revised.remove(&revision),
+                };
+                self.change("Revisions on Sheet", |t| t.set_sheet(id, sheet));
             }
             M::RemoveBlock => {
                 let name = sheet.title_block.unwrap_or_default();
@@ -5945,7 +5958,7 @@ impl App {
                     P::new(
                         "Sheets",
                         vec![press(i::SHEET, "New sheet", Some(sheet))],
-                        vec![],
+                        vec![open(i::CLOUD, "Revisions…", review::Page::Revisions)],
                     ),
                     P::new(
                         "Windows",
@@ -6351,6 +6364,17 @@ impl App {
         .into()
     }
 
+    /// Which revision the cloud that is selected is for, if one is.
+    fn cloud_bar(&self) -> Option<Element<'_, Message>> {
+        let mut selected = self.view.selected.iter();
+        let (Some(id), None) = (selected.next().copied(), selected.next()) else {
+            return None;
+        };
+        let current = self.doc.cloud_revision(id)?;
+        let strip = crate::revisions::strip(&self.doc, current);
+        Some(strip.map(move |to| Message::CloudRevision(id, to)))
+    }
+
     /// What the distances beside what is selected go to, if there are any.
     fn measures_bar(&self) -> Option<Element<'_, Message>> {
         use paramaxis_tools::Measures;
@@ -6593,7 +6617,7 @@ impl App {
                 .into()
             }),
             Some(Tool::Tag(tag)) => Some(check("Leader", tag.leader, Message::TagLeader).into()),
-            None => self.measures_bar(),
+            None => self.cloud_bar().or_else(|| self.measures_bar()),
             _ => None,
         };
         let name = self.tool_name().map(|name| {
@@ -9405,6 +9429,93 @@ mod tests {
         assert!(a.x <= low.x + 1e3 && b.x >= high.x && b.y >= high.y);
         ui.0.change("Delete", |t| t.delete(plan));
         assert!(ui.0.doc.view_kind(callout).is_ok());
+    }
+
+    #[test]
+    fn revisions_are_listed_once_for_every_sheet() {
+        use crate::revisions::Message as M;
+        let (mut ui, [a, _]) = room();
+        ui.named(key::Named::Escape);
+        ui.choose("View");
+        ui.choose("Revisions…");
+        // Nothing typed is nothing kept.
+        ui.choose("OK");
+        assert!(ui.0.doc.revisions().all.is_empty());
+        ui.choose("Revisions…");
+        ui.enter("revision 0", "First issue");
+        ui.choose("Add");
+        ui.enter("revision 1", "Doors moved");
+        ui.enter("revision date 1", "14 Dec");
+        ui.choose("Numbering");
+        ui.enter("numbering 0", "Planning");
+        ui.enter("numbering prefix 0", "PL");
+        ui.choose("OK");
+        let list = ui.0.doc.revisions();
+        assert_eq!(list.all.len(), 2, "{}", ui.0.status());
+        assert_eq!(list.all[1].numbering.as_deref(), Some("Planning"));
+
+        ui.choose("Annotate");
+        ui.choose("Revision cloud");
+        for (x, y) in [(10.0, 10.0), (60.0, 10.0), (60.0, 60.0)] {
+            ui.click(Point::new(a.x + x, a.y + y));
+        }
+        ui.named(key::Named::Enter);
+        ui.named(key::Named::Escape);
+        let view = ui.0.front_plan().unwrap();
+        let cloud = ui.0.doc.annotations(view, &ui.0.model)[0].0;
+        assert_eq!(ui.0.doc.cloud_revision(cloud), Some(Some(2)));
+        ui.0.select(Some(cloud));
+        // What it is for is beside the plan, and can be changed there.
+        let _ = ui.centre_of("Revision");
+        let _ = ui.0.update(Message::CloudRevision(cloud, Some(1)));
+        assert_eq!(ui.0.doc.cloud_revision(cloud), Some(Some(1)));
+
+        ui.0.select(None);
+        ui.0.add_sheet();
+        let id = ui.0.sheet_in_hand().unwrap();
+        ui.choose("PL02  Doors moved  14 Dec");
+        let place = |ui: &mut Ui| {
+            let sheet = ui.0.doc.sheet(id).unwrap();
+            let mut all = sheet::choices(&ui.0.doc, sheet).into_iter();
+            let plan = all.find(|c| c.view == paramaxis_core::Placed::Plan(view));
+            let edit = sheet::Edit::Place(plan.unwrap());
+            let _ = ui.0.update(Message::SheetOptions(edit));
+        };
+        let listed = |ui: &Ui| -> Vec<String> {
+            let sheet = ui.0.doc.sheet(id).unwrap();
+            let all = ui.0.doc.sheet_revisions(sheet).into_iter();
+            all.map(|r| r.number).collect()
+        };
+        assert_eq!(listed(&ui), ["PL02"]);
+        place(&mut ui);
+        assert_eq!(listed(&ui), ["PL01", "PL02"]);
+        let drawn = sheet::drawing(&ui.0.doc, &ui.0.model, &ui.0.scene, id);
+        let says = |what: &str| {
+            let is = |i: &&crate::drawing::Item| matches!(i, crate::drawing::Item::Text { text, .. } if text == what);
+            drawn.items.iter().filter(is).count()
+        };
+        // In the title block, and beside the cloud.
+        assert_eq!((says("PL01"), says("PL02"), says("14 Dec")), (2, 1, 1));
+
+        // Issued, it stays as it is until that is taken back.
+        ui.0.run(Command::Review(review::Page::Revisions));
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Revisions(m)));
+        };
+        send(&mut ui, M::Issued(0, true));
+        send(
+            &mut ui,
+            M::Typed(0, crate::revisions::Slot::Date, "no".into()),
+        );
+        send(&mut ui, M::Select(0));
+        send(&mut ui, M::Delete);
+        send(&mut ui, M::Merge(true));
+        send(&mut ui, M::Apply);
+        let list = ui.0.doc.revisions();
+        assert_eq!((list.all.len(), list.all[0].date.as_str()), (2, ""));
+        ui.0.change("Delete", |t| t.delete(cloud));
+        assert!(ui.0.status().contains("issued"), "{}", ui.0.status());
+        assert!(ui.0.doc.cloud_revision(cloud).is_some());
     }
 
     #[test]

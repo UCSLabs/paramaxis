@@ -408,7 +408,10 @@ impl DraftTool {
                     },
                 }
             }
-            DraftKind::Cloud if points.len() > 2 => Draft::Cloud { outline: points },
+            DraftKind::Cloud if points.len() > 2 => Draft::Cloud {
+                outline: points,
+                revision: None,
+            },
             DraftKind::Region | DraftKind::Mask if points.len() > 2 => Draft::Region(points.into()),
             DraftKind::Line => return self.line(&self.pen.lines()),
             DraftKind::Region | DraftKind::Mask | DraftKind::Cloud if points.len() > 1 => {

@@ -52,6 +52,7 @@ mod plane;
 mod raise;
 mod region_type;
 mod regions;
+mod revision;
 mod roof;
 mod schedule;
 mod section;
@@ -132,6 +133,7 @@ pub use phase::{Moment, Phase, PhaseFilter, PhaseStatus};
 pub use plane::{ModelLine, Surface, WorkPlane};
 pub use region_type::{EdgeLine, RegionShape, RegionStyle};
 pub use regions::Enclosure;
+pub use revision::{CloudShow, Numbering, Revision, Revisions, SheetRevision};
 pub use roof::RoofFace;
 pub use schedule::{
     Calculation, Column, Highlight, Schedule, ScheduleField, ScheduleFilter, ScheduleRow,

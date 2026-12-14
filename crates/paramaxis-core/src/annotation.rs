@@ -252,6 +252,11 @@ impl Document {
                             let style = self.region_style(i.type_id).ok()?;
                             self.region_drawn(shape, style, i.line_style, paper)
                         }
+                        crate::Draft::Cloud { outline, revision } => {
+                            let paper = f64::from(self.view_scale(view).unwrap_or(100));
+                            let on = Some(crate::Placed::Plan(view));
+                            self.cloud_drawn(outline, *revision, paper, on)?
+                        }
                         kind => self.drawn(view, kind, Some(model))?,
                     };
                     Annotation::Drawn(d.kind.category(), drawn)

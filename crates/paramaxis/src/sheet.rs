@@ -16,7 +16,7 @@ use iced::{
 };
 use paramaxis_core::{
     BuildingModel, Category, Document, ElementId, Facing, PaperSize, Placed, Point2, ProjectInfo,
-    Sheet, Viewport,
+    Sheet, SheetRevision, Viewport,
 };
 use paramaxis_exchange::CadFormat;
 use paramaxis_view::Scene;
@@ -201,9 +201,8 @@ fn scale_of(doc: &Document, sheet: &Sheet) -> String {
 }
 
 /// Words that a title block can have in it, and what they stand for.
-fn fields(doc: &Document, sheet: &Sheet, project: &ProjectInfo) -> [(&'static str, String); 13] {
-    let revisions = paramaxis_core::read_pairs(&sheet.revisions);
-    let (revision, reason) = revisions.last().cloned().unwrap_or_default();
+fn fields(doc: &Document, sheet: &Sheet, project: &ProjectInfo) -> [(&'static str, String); 14] {
+    let last = doc.sheet_revisions(sheet).pop().unwrap_or_default();
     [
         ("{number}", sheet.number.clone()),
         ("{name}", sheet.name.clone()),
@@ -211,8 +210,9 @@ fn fields(doc: &Document, sheet: &Sheet, project: &ProjectInfo) -> [(&'static st
         ("{drawn}", sheet.drawn_by.clone()),
         ("{checked}", sheet.checked_by.clone()),
         ("{scale}", scale_of(doc, sheet)),
-        ("{revision}", revision),
-        ("{reason}", reason),
+        ("{revision}", last.number),
+        ("{reason}", last.description),
+        ("{revised}", last.date),
         ("{project}", project.name.clone()),
         ("{project number}", project.number.clone()),
         ("{client}", project.client.clone()),
@@ -223,25 +223,22 @@ fn fields(doc: &Document, sheet: &Sheet, project: &ProjectInfo) -> [(&'static st
 
 /// What a word such as `{revision 2}` or `{reason 2}` stands for, which is the
 /// one before the latest. Nothing, if there have not been so many.
-fn earlier<'a>(word: &str, revisions: &'a [(String, String)]) -> Option<&'a str> {
+fn earlier<'a>(word: &str, revisions: &'a [SheetRevision]) -> Option<&'a str> {
     let word = word.trim_matches(['{', '}']).to_ascii_lowercase();
     let (kind, back) = word.split_once(' ')?;
     let back: usize = back.trim().parse().ok().filter(|n| *n > 0)?;
     let pair = revisions.len().checked_sub(back).map(|i| &revisions[i]);
     match kind {
-        "revision" => Some(pair.map_or("", |(key, _)| key)),
-        "reason" => Some(pair.map_or("", |(_, why)| why)),
+        "revision" => Some(pair.map_or("", |r| &r.number)),
+        "reason" => Some(pair.map_or("", |r| &r.description)),
+        "revised" => Some(pair.map_or("", |r| &r.date)),
         _ => None,
     }
 }
 
 /// Puts what words in braces stand for in place of them, whatever their case.
 /// What is put in is not looked through again.
-fn fill_in(
-    text: &str,
-    fields: &[(&'static str, String)],
-    revisions: &[(String, String)],
-) -> String {
+fn fill_in(text: &str, fields: &[(&'static str, String)], revisions: &[SheetRevision]) -> String {
     let (mut out, mut rest) = (String::new(), text);
     while let Some(start) = rest.find('{') {
         out += &rest[..start];
@@ -282,7 +279,7 @@ fn own_block(
     }
     let lines = drawing.bounds();
     let fields = fields(doc, sheet, project);
-    let revisions = paramaxis_core::read_pairs(&sheet.revisions);
+    let revisions = doc.sheet_revisions(sheet);
     for text in &block.texts {
         // From its baseline to the middle of its height.
         let (sin, cos) = text.angle.sin_cos();
@@ -327,13 +324,32 @@ fn title_block(doc: &Document, sheet: &Sheet) -> Drawing {
     drawing.outline(rectangle(left, bottom, right, top), THICK, INK);
 
     // Revisions stack up over the block, the latest nearest to it.
-    let revisions = paramaxis_core::read_pairs(&sheet.revisions);
-    for (i, (key, says)) in revisions.iter().rev().enumerate() {
+    let revisions = doc.sheet_revisions(sheet);
+    for (i, revision) in revisions.iter().rev().enumerate() {
         let low = top + 6.0 * i as f64;
         drawing.fill(vec![rectangle(left, low, right, low + 6.0)], SHEET);
         drawing.outline(rectangle(left, low, right, low + 6.0), THIN, INK);
-        drawing.text(p(left + 1.5, low + 3.0), TEXT, key, INK, Align::Left);
-        drawing.text(p(left + 22.0, low + 3.0), TEXT, says, INK, Align::Left);
+        drawing.text(
+            p(left + 1.5, low + 3.0),
+            TEXT,
+            &revision.number,
+            INK,
+            Align::Left,
+        );
+        let dated = !revision.date.is_empty();
+        let across = if dated { 44.0 } else { 22.0 };
+        drawing.text(
+            p(left + 22.0, low + 3.0),
+            TEXT,
+            &revision.date,
+            INK,
+            Align::Left,
+        );
+        let says = &revision.description;
+        let room = right - left - across - 1.5;
+        let fit = room / drawing::width_of(says, 1.0).max(1e-6);
+        let at = p(left + across, low + 3.0);
+        drawing.text(at, TEXT.min(fit), says, INK, Align::Left);
     }
     let scale = scale_of(doc, sheet);
     let mut cell = |x0: f64, y0: f64, x1: f64, y1: f64, label: &str, value: &str, height: f64| {
@@ -735,7 +751,7 @@ impl Field {
         (Self::Date, "Date"),
         (Self::Drawn, "Drawn By"),
         (Self::Checked, "Checked By"),
-        (Self::Revisions, "Revisions"),
+        (Self::Revisions, "Earlier Revisions"),
     ];
     const PROJECT: [(Self, &'static str); 6] = [
         (Self::Project, "Project Name"),
@@ -797,6 +813,8 @@ pub enum Edit {
     Block(Option<String>),
     /// Has the same one on every sheet.
     BlockEverywhere,
+    /// Whether it has one of the project's revisions.
+    Revised(u32, bool),
     /// Takes the one it has out of the project.
     RemoveBlock,
 }
@@ -944,41 +962,48 @@ pub fn palette<'a>(
             .push(small("Take off the sheet", Edit::Remove))
             .spacing(4)
     });
+    let revisions = crate::revisions::on_sheet(doc, sheet).into_iter();
+    let revisions = revisions.map(|e| e.map(|(id, on)| Edit::Revised(id, on)));
+    let revisions: Vec<_> = revisions.collect();
     let sheet_fields: Vec<_> = Field::SHEET.into_iter().map(&mut typed).collect();
     let project_fields: Vec<_> = Field::PROJECT.into_iter().map(&mut typed).collect();
-    let rows = column![
-        heading("Sheet"),
-        column(sheet_fields).spacing(4),
-        field("Size", sizes.into()),
-        field("Title block", blocks.into()),
-        row![small("Title block from a file…", Edit::TitleBlock)]
-            .push(other.then(|| small("On all sheets", Edit::BlockEverywhere)))
-            .push(own_block.then(|| small("Remove", Edit::RemoveBlock)))
+    let rows =
+        column![
+            heading("Sheet"),
+            column(sheet_fields).spacing(4),
+            field("Size", sizes.into()),
+            field("Title block", blocks.into()),
+            row![small("Title block from a file…", Edit::TitleBlock)]
+                .push(other.then(|| small("On all sheets", Edit::BlockEverywhere)))
+                .push(own_block.then(|| small("Remove", Edit::RemoveBlock)))
+                .spacing(4),
+            place,
+        ]
+        .push((!revisions.is_empty()).then(|| {
+            column![heading("Revisions on sheet"), column(revisions).spacing(4)].spacing(4)
+        }))
+        .push(chosen)
+        .push(heading("Output"))
+        .push(
+            row![
+                small("PDF…", Edit::Export(false)),
+                small("All sheets…", Edit::Export(true)),
+                small("Print…", Edit::Print),
+            ]
             .spacing(4),
-        place,
-    ]
-    .push(chosen)
-    .push(heading("Output"))
-    .push(
-        row![
-            small("PDF…", Edit::Export(false)),
-            small("All sheets…", Edit::Export(true)),
-            small("Print…", Edit::Print),
-        ]
-        .spacing(4),
-    )
-    .push(
-        row![
-            small("DWG…", Edit::Cad(CadFormat::Dwg)),
-            small("DXF…", Edit::Cad(CadFormat::Dxf)),
-        ]
-        .spacing(4),
-    )
-    .push(small("Delete this sheet", Edit::DeleteSheet))
-    .push(heading("Project"))
-    .push(column(project_fields).spacing(4))
-    .spacing(6)
-    .padding(8);
+        )
+        .push(
+            row![
+                small("DWG…", Edit::Cad(CadFormat::Dwg)),
+                small("DXF…", Edit::Cad(CadFormat::Dxf)),
+            ]
+            .spacing(4),
+        )
+        .push(small("Delete this sheet", Edit::DeleteSheet))
+        .push(heading("Project"))
+        .push(column(project_fields).spacing(4))
+        .spacing(6)
+        .padding(8);
     mouse_area(scrollable(rows).width(Fill).height(Fill))
         .on_exit(Edit::Left)
         .into()

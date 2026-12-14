@@ -484,6 +484,7 @@ fn everything() -> (Project, ElementId) {
                 number: "A101".into(),
                 name: "Plans".into(),
                 drawn_by: "A".into(),
+                revised: [3].into(),
                 viewports: vec![
                     Viewport {
                         view: Placed::Plan(plan),
@@ -501,6 +502,21 @@ fn everything() -> (Project, ElementId) {
             assert!(t.sheet(sheet).is_ok());
             t.set_project(ProjectInfo {
                 name: "A building".into(),
+                revisions: Some(Revisions {
+                    all: vec![Revision {
+                        id: 3,
+                        numbering: Some("Letters".into()),
+                        date: "2 Mar".into(),
+                        description: "First issue".into(),
+                        issued: true,
+                        issued_to: "Builder".into(),
+                        issued_by: "A".into(),
+                        show: CloudShow::Tag,
+                    }],
+                    per_sheet: true,
+                    arc: 0.1 + 6.2,
+                    ..Revisions::default()
+                }),
                 measure: Some(RoomSums {
                     areas_only: true,
                     edge: RoomEdge::Core,
@@ -1718,12 +1734,20 @@ fn files_saved_by_format_101_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_102_still_open() {
+    let doc = Document::from_file(include_str!("data/format-102.paramaxis")).unwrap();
+    assert!(doc.revisions().all.is_empty());
+    assert_eq!(doc.project().title_blocks[0].drawing.fills.len(), 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_102_still_open() {
-    assert_eq!(FORMAT_VERSION, 102);
-    let text = include_str!("data/format-102.paramaxis");
+fn files_saved_by_format_103_still_open() {
+    assert_eq!(FORMAT_VERSION, 103);
+    let text = include_str!("data/format-103.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -184,10 +184,16 @@ impl crate::Document {
         &self,
         ids: impl IntoIterator<Item = &'a ElementId>,
     ) -> Result<()> {
-        match ids.into_iter().find(|id| self.is_pinned(**id)) {
-            Some(id) => Err(Error::Locked(format!("element {id} is pinned, so it"))),
-            None => Ok(()),
+        for id in ids {
+            if self.is_pinned(*id) {
+                return Err(Error::Locked(format!("element {id} is pinned, so it")));
+            }
+            if self.is_issued(*id) {
+                let why = "a cloud of a revision that has been issued";
+                return Err(Error::Locked(why.into()));
+            }
         }
+        Ok(())
     }
 }
 
@@ -445,6 +451,7 @@ impl Transaction<'_> {
 
         let mut copies = std::collections::BTreeMap::new();
         let (phase, option) = (self.working_phase(), self.active_option());
+        let revisions = self.revisions();
         let fresh = |record: &mut Record| {
             // Built when and where everything else now is.
             if let Record::Instance(i) = record
@@ -454,6 +461,9 @@ impl Transaction<'_> {
             }
             if let Record::Instance(i) = record {
                 i.pinned = false;
+                if let Shape::Drafting(d) = &mut i.shape {
+                    d.kind.reopen(&revisions);
+                }
                 // It still measures what the other does, which holds that.
                 if let Shape::Dimension(d) = &mut i.shape {
                     d.locks.clear();

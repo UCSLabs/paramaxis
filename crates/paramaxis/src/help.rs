@@ -193,6 +193,7 @@ impl App {
                 Page::Sun => "Sun and shadows",
                 Page::Materials => "Materials",
                 Page::Patterns => "Patterns",
+                Page::Revisions => "Revisions",
                 Page::Detail => "Detail levels",
                 Page::Measuring => "Areas and volumes",
                 Page::Underlay => "Underlays",

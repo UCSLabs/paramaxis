@@ -224,7 +224,14 @@ fn clouds_bulge_outwards_either_way_round() {
         if backwards {
             outline.reverse();
         }
-        let id = draw(&mut p, Draft::Cloud { outline }).unwrap();
+        let id = draw(
+            &mut p,
+            Draft::Cloud {
+                outline,
+                revision: None,
+            },
+        )
+        .unwrap();
         let drawn = shown(&p, id).unwrap();
         for q in &drawn.lines[0].0 {
             let inside = (1.0..5999.0).contains(&q.x) && (1.0..3999.0).contains(&q.y);

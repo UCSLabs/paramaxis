@@ -65,6 +65,7 @@ pub enum Page {
     Styles,
     LinePatterns,
     LineWeights,
+    Revisions,
 }
 
 /// What the dialogs remember, whether or not one is open.
@@ -113,6 +114,7 @@ pub struct Review {
     pub styles: crate::object_styles::Draft,
     pub line_patterns: crate::line_patterns::Draft,
     pub line_weights: crate::line_weights::Draft,
+    pub revisions: crate::revisions::Draft,
 }
 
 #[derive(Debug, Clone)]
@@ -130,6 +132,7 @@ pub enum Message {
     Styles(crate::object_styles::Message),
     LinePatterns(crate::line_patterns::Message),
     LineWeights(crate::line_weights::Message),
+    Revisions(crate::revisions::Message),
     ModelText(crate::model_text::Message),
     Note(crate::notes::Message),
     Referring(crate::referring::Message),
@@ -1107,6 +1110,7 @@ impl Review {
             bearings: String::new(),
             drawing: None,
             browsing: Default::default(),
+            revisions: Default::default(),
             sun: crate::sun::Draft::default(),
             text: Default::default(),
             note: Default::default(),
@@ -1152,6 +1156,7 @@ impl Review {
             Page::LinePatterns => {
                 crate::line_patterns::view(doc, &self.line_patterns).map(Message::LinePatterns)
             }
+            Page::Revisions => crate::revisions::view(&self.revisions).map(Message::Revisions),
             Page::LineWeights => {
                 crate::line_weights::view(&self.line_weights).map(Message::LineWeights)
             }
@@ -1175,6 +1180,7 @@ impl Review {
             Page::Styles => (820.0, 620.0),
             Page::LinePatterns => (720.0, 480.0),
             Page::LineWeights => (720.0, 640.0),
+            Page::Revisions => (980.0, 460.0),
             Page::ModelText => (600.0, 400.0),
             Page::Note => (600.0, 370.0),
             Page::Referring => (600.0, 460.0),
