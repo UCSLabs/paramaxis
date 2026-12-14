@@ -943,7 +943,7 @@ fn group_heading<'a>(group: ParameterGroup, open: bool) -> Element<'a, Message> 
     let mark = if open { "▾" } else { "▸" };
     button(
         row![
-            text(heading(group)).size(TEXT_SIZE).width(Fill),
+            text(group.name()).size(TEXT_SIZE).width(Fill),
             text(mark).size(TEXT_SIZE),
         ]
         .align_y(iced::Center),
@@ -960,19 +960,6 @@ fn group_heading<'a>(group: ParameterGroup, open: bool) -> Element<'a, Message> 
     })
     .on_press(Message::Fold(group))
     .into()
-}
-
-fn heading(group: ParameterGroup) -> &'static str {
-    match group {
-        ParameterGroup::Constraints => "Constraints",
-        ParameterGroup::Construction => "Construction",
-        ParameterGroup::Graphics => "Graphics",
-        ParameterGroup::Structural => "Structural",
-        ParameterGroup::Dimensions => "Dimensions",
-        ParameterGroup::IdentityData => "Identity Data",
-        ParameterGroup::Phasing => "Phasing",
-        ParameterGroup::Other => "Other",
-    }
 }
 
 /// The one answer that all the elements give, if they agree.

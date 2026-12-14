@@ -5,9 +5,10 @@ use std::collections::BTreeSet;
 use paramaxis_core::{
     ArrayKeeps, ArrayStep, Boundary, BuildingModel, BuiltIn, Category, Color, ConnectionKind,
     DataType, ElementId, Error, Hatch, Layer, LayerFunction, Line2, Load, LoadDirection, LoadKind,
-    Loop, OpeningPlacement, Panel, ParameterGroup, Pattern, Point2, RoofProfile, RunKind,
-    SlopeArrow, StructuralType, Texture, Through, TopConstraint, Transaction, Transform, Value,
-    WallExtent, WallPlacement, WallStructure, Way, starter,
+    Loop, NewParameter, OpeningPlacement, Panel, ParameterGroup, ParameterScope, Pattern, Point2,
+    ProjectParameter, RoofProfile, RunKind, SlopeArrow, StructuralType, Texture, Through,
+    TopConstraint, Transaction, Transform, Value, WallExtent, WallPlacement, WallStructure, Way,
+    starter,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -31,6 +32,8 @@ pub enum Kind {
     Numbers,
     Layers,
     Anything,
+    /// Names of categories.
+    Categories,
 }
 
 pub type Field = (&'static str, Kind, &'static str);
@@ -42,7 +45,10 @@ pub struct Operation {
     pub optional: &'static [Field],
 }
 
-use Kind::{Anything, Flag, Id, Ids, Layers, Lines, Number, Numbers, Point, Points, Slopes, Text};
+use Kind::{
+    Anything, Categories, Flag, Id, Ids, Layers, Lines, Number, Numbers, Point, Points, Slopes,
+    Text,
+};
 
 const LEVEL: Field = ("level", Id, "The level it is on.");
 const TOP_LEVEL: Field = (
@@ -649,6 +655,42 @@ const OPERATIONS: &[Operation] = &[
         optional: &[],
     },
     Operation {
+        name: "add_project_parameter",
+        about: "Gives every element or type in some categories a parameter of the project's own, \
+                which set_parameter then sets. rename and delete work on it too.",
+        required: &[
+            ("name", Text, ""),
+            ("categories", Categories, "Such as Doors and Windows."),
+        ],
+        optional: &[
+            (
+                "holds",
+                Text,
+                "Text, Number, Whole number, Yes/No, Length, Area, Volume, Angle, Money or Link. Text if left out.",
+            ),
+            (
+                "per_type",
+                Flag,
+                "One value for each type, rather than for each element.",
+            ),
+            (
+                "group",
+                Text,
+                "The heading it is listed under, such as Construction. Identity Data if left out.",
+            ),
+        ],
+    },
+    Operation {
+        name: "change_project_parameter",
+        about: "Changes which categories have a project parameter, or its heading. Whatever no \
+                longer has it loses its value.",
+        required: &[("parameter", Id, "")],
+        optional: &[
+            ("categories", Categories, "All that are to have it."),
+            ("group", Text, "The heading it is listed under."),
+        ],
+    },
+    Operation {
         name: "set_curtain_grid",
         about: "Puts the grid lines of one curtain wall where they are told to be, rather than \
                 spaced evenly by its type. With neither list it goes back to its type.",
@@ -958,6 +1000,7 @@ pub fn schema() -> Json {
                 json!({"type": ["array", "integer", "string"], "items": {"type": ["integer", "string"]}})
             }
             Text => json!({"type": "string"}),
+            Categories => json!({"type": "array", "items": {"type": "string"}}),
             Number => json!({"type": "number"}),
             Flag => json!({"type": "boolean"}),
             Point => point_schema(""),
@@ -1665,6 +1708,36 @@ fn run(
             }
             Ok(vec![])
         }
+        "add_project_parameter" => {
+            let wanted = a.optional("holds")?.unwrap_or("Text");
+            let mut kinds = ProjectParameter::KINDS.into_iter();
+            let kind = kinds.find(|k| k.name().eq_ignore_ascii_case(wanted));
+            let kind = kind.ok_or_else(|| {
+                let kinds = ProjectParameter::KINDS.map(DataType::name);
+                format!("{wanted:?} cannot be held. These can: {}", kinds.join(", "))
+            })?;
+            let scope = match a.flag("per_type")? {
+                true => ParameterScope::Type,
+                false => ParameterScope::Instance,
+            };
+            let def = NewParameter {
+                group: group(a)?.unwrap_or(ParameterGroup::IdentityData),
+                ..NewParameter::new(a.text("name")?.trim(), kind, scope)
+            };
+            let categories: Vec<_> = a.categories("categories")?.into_iter().collect();
+            one(t.add_project_parameter(def, &open_to(categories)?)?)
+        }
+        "change_project_parameter" => {
+            let id = a.id(t, names, "parameter")?;
+            let mut new = t.project_parameter(id)?;
+            if a.get("categories").is_some() {
+                let wanted = a.categories("categories")?.into_iter().collect();
+                new.categories = open_to(wanted)?.into_iter().collect();
+            }
+            new.group = group(a)?.unwrap_or(new.group);
+            t.edit_project_parameter(id, new)?;
+            Ok(vec![])
+        }
         "set_curtain_grid" => {
             let wall = a.id(t, names, "wall")?;
             let lines = [
@@ -2113,6 +2186,32 @@ fn material(t: &mut Transaction<'_>, name: &str) -> Result<ElementId, Problem> {
     match found {
         Some(id) => Ok(id),
         None => Ok(t.add_material(name)?),
+    }
+}
+
+/// The heading that a parameter is to be listed under.
+fn group(a: &Args<'_>) -> Result<Option<ParameterGroup>, Problem> {
+    let Some(wanted) = a.optional("group")? else {
+        return Ok(None);
+    };
+    let mut all = ParameterGroup::OPEN.into_iter();
+    let found = all.find(|g| g.name().eq_ignore_ascii_case(wanted));
+    found.map(Some).ok_or_else(|| {
+        let all = ParameterGroup::OPEN.map(ParameterGroup::name);
+        format!(
+            "there is no heading {wanted:?}. There are: {}",
+            all.join(", ")
+        )
+        .into()
+    })
+}
+
+/// Refuses categories that cannot have parameters of one's own.
+fn open_to(categories: Vec<Category>) -> Result<Vec<Category>, Problem> {
+    let closed = |c: &&Category| ProjectParameter::open_to().all(|open| open != **c);
+    match categories.iter().find(closed) {
+        Some(c) => Err(format!("{} cannot be given parameters", c.name()).into()),
+        None => Ok(categories),
     }
 }
 

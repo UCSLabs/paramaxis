@@ -62,6 +62,7 @@ mod pens;
 mod phase;
 mod plane;
 mod print;
+mod project_parameter;
 mod rail_host;
 mod rails;
 mod raise;
@@ -164,6 +165,7 @@ pub use pens::{Dashes, LineMark, LinePattern, LineWeights, OwnLinePattern, PENS,
 pub use phase::{Moment, Phase, PhaseFilter, PhaseStatus};
 pub use plane::{ModelLine, Surface, WorkPlane};
 pub use print::{Inks, NamedSetup, PrintSet, PrintSetup, Printed, Turned};
+pub use project_parameter::ProjectParameter;
 pub use region_type::{EdgeLine, RegionShape, RegionStyle};
 pub use regions::Enclosure;
 pub use revision::{CloudShow, Numbering, Revision, Revisions, SheetRevision};

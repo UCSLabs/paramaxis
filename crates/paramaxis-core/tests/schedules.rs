@@ -509,3 +509,87 @@ fn losing_a_parameter_leaves_the_file_usable() {
     let cell = again.schedule_cell(schedule, field.unwrap(), &h.walls[..1], &model);
     assert_eq!(cell, None);
 }
+
+#[test]
+fn formulas_follow_parameters_that_are_renamed() {
+    let mut h = house();
+    let def = NewParameter::new("Rate", DataType::Number, ParameterScope::Instance);
+    let add = |t: &mut Transaction<'_>| t.add_project_parameter(def, &[Category::Walls]);
+    let rate = h.p.doc.transact("Add", add).unwrap();
+    let wall = h.walls[0];
+    h.p.doc
+        .transact("Set", |t| t.set_parameter(wall, rate, Value::Number(2.0)))
+        .unwrap();
+    let cost = calculated(&mut h, "Length * Rate").unwrap();
+    let label = calculated(&mut h, "{Mark}: {Rate}").unwrap();
+    h.set(|s| {
+        let column = Column::Parameter(rate.into());
+        s.fields.push(ScheduleField::new(column, "Rate"));
+    });
+    let rename = |h: &mut House, name: &str| h.p.doc.transact("Rename", |t| t.rename(rate, name));
+    rename(&mut h, "Cost per metre").unwrap();
+    let schedule = h.p.doc.schedule(h.id).unwrap().clone();
+    assert_eq!(
+        schedule.calculations[cost].formula,
+        "Length * Cost per metre"
+    );
+    assert_eq!(
+        schedule.calculations[label].formula,
+        "{Mark}: {Cost per metre}"
+    );
+    assert_eq!(schedule.fields.last().unwrap().heading, "Cost per metre");
+    let model = BuildingModel::new(&h.p.doc);
+    let cell =
+        h.p.doc
+            .schedule_cell(&schedule, &schedule.fields[7], &[wall], &model);
+    assert_eq!(cell, Some(Value::Length(2000.0)));
+    // Names that formulas cannot hold, and ones already taken, are refused.
+    assert!(rename(&mut h, "Cost+VAT").is_err());
+    assert!(rename(&mut h, "Length").is_err());
+    assert_eq!(h.p.doc.name(rate), Ok("Cost per metre"));
+}
+
+#[test]
+fn parameters_are_taken_from_categories() {
+    let mut h = house();
+    let def = NewParameter::new("Zone", DataType::Text, ParameterScope::Instance);
+    let both = [Category::Walls, Category::Doors];
+    let zone =
+        h.p.doc
+            .transact("Add", |t| t.add_project_parameter(def, &both))
+            .unwrap();
+    let wall = h.walls[0];
+    h.p.doc
+        .transact("Set", |t| {
+            t.set_parameter(wall, zone, Value::Text("A".into()))
+        })
+        .unwrap();
+    h.set(|s| {
+        let column = Column::Parameter(zone.into());
+        s.fields.push(ScheduleField::new(column, "Zone"));
+    });
+    let fields = h.p.doc.schedule(h.id).unwrap().fields.len();
+    let edit = |h: &mut House, edit: &dyn Fn(&mut paramaxis_core::ProjectParameter)| {
+        let mut new = h.p.doc.project_parameter(zone).unwrap();
+        edit(&mut new);
+        h.p.doc
+            .transact("Edit", |t| t.edit_project_parameter(zone, new))
+    };
+    assert!(edit(&mut h, &|p| p.categories.clear()).is_err());
+    assert!(edit(&mut h, &|p| p.data_type = DataType::Number).is_err());
+    // What still has it keeps its value.
+    edit(&mut h, &|p| {
+        p.categories.remove(&Category::Doors);
+    })
+    .unwrap();
+    let value = h.p.doc.parameter(wall, zone).unwrap().value;
+    assert_eq!(value, Some(Value::Text("A".into())));
+    edit(&mut h, &|p| p.categories = [Category::Doors].into()).unwrap();
+    assert!(h.p.doc.parameter(wall, zone).is_err());
+    assert_eq!(h.p.doc.schedule(h.id).unwrap().fields.len(), fields - 1);
+    // A file that still held the value would not open.
+    assert!(Document::from_file(&h.p.doc.to_file()).is_ok());
+    h.p.doc.undo(1);
+    let value = h.p.doc.parameter(wall, zone).unwrap().value;
+    assert_eq!(value, Some(Value::Text("A".into())));
+}

@@ -1178,3 +1178,28 @@ fn views_come_from_other_projects() {
     assert_eq!(views["drafting_views"].as_array().unwrap().len(), 2);
     assert_eq!(views["drafting_views"][0]["scale"], 5);
 }
+
+#[test]
+fn projects_are_given_parameters() {
+    let mut server = opened();
+    let add = |name: &str, holds: &str, category: &str| {
+        json!([{"op": "add_project_parameter", "name": name, "holds": holds,
+                "categories": [category]}])
+    };
+    assert!(edit(&mut server, add("Zone", "smells", "Walls")).is_err());
+    assert!(edit(&mut server, add("Zone", "text", "Tags")).is_err());
+    let made = edit(&mut server, add("Zone", "text", "Walls")).unwrap();
+    let id = made["results"][0]["ids"][0].clone();
+    let change = json!([{"op": "change_project_parameter", "parameter": id,
+                         "categories": ["Walls", "Doors"], "group": "Construction"},
+                        {"op": "rename", "id": id, "name": "Fire zone"}]);
+    edit(&mut server, change).unwrap();
+    let seen = call(&mut server, "overview", json!({})).unwrap();
+    let seen = &seen["project_parameters"][0];
+    assert_eq!(seen["name"], "Fire zone");
+    assert_eq!(seen["group"], "Construction");
+    assert_eq!(seen["categories"].as_array().unwrap().len(), 2);
+    edit(&mut server, json!([{"op": "delete", "ids": [id]}])).unwrap();
+    let seen = call(&mut server, "overview", json!({})).unwrap();
+    assert!(seen["project_parameters"].as_array().unwrap().is_empty());
+}

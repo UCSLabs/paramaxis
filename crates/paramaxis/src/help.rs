@@ -209,6 +209,7 @@ impl App {
                 Page::BoxSize => "Section box",
                 Page::Paste => "Copy and paste",
                 Page::Templates => "View templates",
+                Page::Parameters => "Project parameters",
             };
         }
         if self.matching.is_some() {

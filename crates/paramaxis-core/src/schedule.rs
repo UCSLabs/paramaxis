@@ -578,6 +578,18 @@ impl Document {
         ready.try_for_each(|r| r.map(|_| ()))
     }
 
+    /// Columns as formulas refer to them, with their places as numbers.
+    pub(crate) fn column_symbols(known: &[(Column, String, DataType)]) -> Vec<Symbol> {
+        let named = known.iter().enumerate();
+        let named = named.filter(|(_, (_, name, _))| is_referable(name));
+        let symbol = |(i, (_, name, kind)): (usize, &(Column, String, DataType))| Symbol {
+            id: ElementId(i as u64),
+            name: name.clone(),
+            data_type: *kind,
+        };
+        named.map(symbol).collect()
+    }
+
     fn calculations(&self, schedule: &Schedule) -> Calculations {
         if schedule.calculations.is_empty() {
             return Calculations {
@@ -586,15 +598,7 @@ impl Document {
             };
         }
         let known = self.schedule_columns(schedule.category);
-        let named = known.iter().enumerate();
-        let symbols: Vec<_> = named
-            .filter(|(_, (_, name, _))| is_referable(name))
-            .map(|(i, (_, name, kind))| Symbol {
-                id: ElementId(i as u64),
-                name: name.clone(),
-                data_type: *kind,
-            })
-            .collect();
+        let symbols = Self::column_symbols(&known);
         let formula = |text: &str| {
             // Whatever kind of value it makes, the column is of that.
             let mut problem = None;

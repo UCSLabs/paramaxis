@@ -201,11 +201,31 @@ impl Formula {
         instead: &str,
     ) -> Result<String> {
         Self::parse_in_family(text, symbols, target)?;
+        Self::renamed(text, symbols, id, instead, true)
+    }
+
+    /// The text of any other formula with `instead` wherever it refers to `id`.
+    pub fn respelled(
+        text: &str,
+        symbols: &[Symbol],
+        id: ElementId,
+        instead: &str,
+    ) -> Result<String> {
+        Self::renamed(text, symbols, id, instead, false)
+    }
+
+    fn renamed(
+        text: &str,
+        symbols: &[Symbol],
+        id: ElementId,
+        instead: &str,
+        millimetres: bool,
+    ) -> Result<String> {
         let mut parser = Parser {
             rest: text,
             symbols,
             depth: 0,
-            millimetres: true,
+            millimetres,
             named: vec![],
         };
         parser.comparison()?;

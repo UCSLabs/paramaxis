@@ -1039,6 +1039,7 @@ impl App {
                         | review::Message::Detail(crate::detail_levels::Message::Help)
                         | review::Message::Bring(crate::bring::Message::Help)
                         | review::Message::Measuring(crate::measuring::Message::Help)
+                        | review::Message::Parameters(crate::project_parameters::Message::Help)
                         | review::Message::Underlay(crate::underlay::Message::Help)
                         | review::Message::Styles(crate::object_styles::Message::Help)
                         | review::Message::LinePatterns(crate::line_patterns::Message::Help)
@@ -7199,6 +7200,7 @@ impl App {
                         vec![
                             open(i::PATTERNS, "Patterns…", review::Page::Patterns),
                             open(i::EYE, "Object styles…", review::Page::Styles),
+                            open(i::LAYERS, "Project parameters…", review::Page::Parameters),
                             open(i::LAYERS, "Detail levels…", review::Page::Detail),
                             open(i::LAYERS, "Halftone / Underlay…", review::Page::Underlay),
                         ],
@@ -14342,6 +14344,7 @@ mod tests {
             P::BoxSize,
             P::Paste,
             P::Templates,
+            P::Parameters,
             P::Materials,
             P::Patterns,
             P::Detail,
@@ -15710,6 +15713,44 @@ mod tests {
         assert_eq!(ui.0.model.components().len(), 8);
         ui.0.run(Command::Delete);
         assert!(ui.0.model.components().is_empty());
+    }
+
+    #[test]
+    fn projects_have_parameters_of_their_own() {
+        use crate::project_parameters::Message as M;
+        use paramaxis_core::{ParameterId, Value};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let wall = *ui.0.model.walls().keys().next().unwrap();
+        ui.0.run(Command::Review(review::Page::Parameters));
+        ui.enter("Parameter name", "Zone");
+        // It has to be for something.
+        assert!(ui.0.doc.project_parameters().is_empty());
+        ui.enter("Find a category", "walls");
+        ui.choose("Walls");
+        ui.choose("Add");
+        let [id] = ui.0.doc.project_parameters()[..] else {
+            panic!("{}", ui.0.status());
+        };
+        assert_eq!(ui.0.doc.name(id), Ok("Zone"));
+        let of = ParameterId::User(id);
+        ui.0.change("Edit", |t| {
+            t.set_parameter(wall, of, Value::Text("A".into()))
+        });
+        ui.enter("Parameter name", "Fire zone");
+        ui.choose("Keep changes");
+        let zone = ui.0.doc.parameter(wall, of).unwrap();
+        assert_eq!(
+            (zone.name.as_str(), zone.value),
+            ("Fire zone", Some(Value::Text("A".into())))
+        );
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Parameters(m)));
+        };
+        send(&mut ui, M::Delete);
+        assert!(ui.0.doc.project_parameters().is_empty());
+        let _ = ui.0.update(Message::History(history::Message::Undo(1)));
+        assert_eq!(ui.0.doc.project_parameters(), [id]);
     }
 
     #[test]

@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, Hatch, MemberCheck, ScheduleRow, Value, Way,
-    starter,
+    BuildingModel, Category, Document, ElementId, Hatch, MemberCheck, ParameterScope, ScheduleRow,
+    Value, Way, starter,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -94,6 +94,12 @@ pub fn overview(project: &mut Project) -> Outcome {
         "groups": doc.groups().map(|(id, g)| {
             json!({"id": id.number(), "name": doc.name(id).unwrap_or_default(),
                    "members": g.members().len()})
+        }).collect::<Vec<_>>(),
+        "project_parameters": doc.project_parameters().into_iter().filter_map(|id| {
+            let p = doc.project_parameter(id).ok()?;
+            Some(json!({"id": id.number(), "name": p.name, "holds": p.data_type.name(),
+                        "per_type": p.scope == ParameterScope::Type, "group": p.group.name(),
+                        "categories": p.categories.iter().map(|c| c.name()).collect::<Vec<_>>()}))
         }).collect::<Vec<_>>(),
         "systems": doc.systems().into_iter().filter_map(|s| doc.name(s).ok()).collect::<Vec<_>>(),
         "circuits": doc.circuits().into_iter().map(|(id, c)| {

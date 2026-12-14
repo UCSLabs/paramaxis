@@ -46,6 +46,7 @@ mod pictures;
 mod plan;
 mod plan_shadows;
 mod print;
+mod project_parameters;
 mod properties;
 mod referring;
 mod review;

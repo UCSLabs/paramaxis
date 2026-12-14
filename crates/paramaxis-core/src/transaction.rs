@@ -334,6 +334,13 @@ impl<'a> Transaction<'a> {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::Template(_)))?;
                 template.name = name.into();
             }
+            Record::Parameter(_) => {
+                let new = crate::ProjectParameter {
+                    name: name.into(),
+                    ..self.project_parameter(id)?
+                };
+                return self.edit_project_parameter(id, new);
+            }
             Record::Phase(phase) => {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::Phase(_)))?;
                 phase.name = name.into();
@@ -1380,13 +1387,29 @@ impl<'a> Transaction<'a> {
         binding: Binding,
         default: Option<Value>,
     ) -> Result<ElementId> {
+        self.check_parameter(&def, &binding, None)?;
+        Ok(self.add(Record::Parameter(UserParameter {
+            def,
+            binding,
+            default,
+            formula: None,
+        })))
+    }
+
+    /// Checks that nothing else that could be on the same element has the name.
+    pub(crate) fn check_parameter(
+        &self,
+        def: &NewParameter,
+        binding: &Binding,
+        except: Option<ElementId>,
+    ) -> Result<()> {
         check_name(&def.name)?;
         if def.data_type == DataType::Choice {
             return Err(Error::InvalidValue(
                 "only built-in parameters can be a choice".into(),
             ));
         }
-        let taken = match &binding {
+        let taken = match binding {
             // A desk can have a width of its own, where a door already has one.
             Binding::Family(family) => {
                 let category = self.category(*family)?;
@@ -1397,9 +1420,9 @@ impl<'a> Transaction<'a> {
             Binding::Categories(_) => BuiltIn::ALL.iter().any(|b| b.name() == def.name),
         };
         if taken {
-            return Err(Error::DuplicateName(def.name));
+            return Err(Error::DuplicateName(def.name.clone()));
         }
-        for (_, other) in self.user_parameters() {
+        for (_, other) in self.user_parameters().filter(|(id, _)| Some(*id) != except) {
             if def.shared.is_some()
                 && def.shared == other.def.shared
                 && (&def.name, def.data_type) != (&other.def.name, other.def.data_type)
@@ -1409,16 +1432,11 @@ impl<'a> Transaction<'a> {
                     other.def.name
                 )));
             }
-            if def.name == other.def.name && self.bindings_overlap(&binding, &other.binding)? {
-                return Err(Error::DuplicateName(def.name));
+            if def.name == other.def.name && self.bindings_overlap(binding, &other.binding)? {
+                return Err(Error::DuplicateName(def.name.clone()));
             }
         }
-        Ok(self.add(Record::Parameter(UserParameter {
-            def,
-            binding,
-            default,
-            formula: None,
-        })))
+        Ok(())
     }
 
     /// Whether some element could carry parameters with both bindings.

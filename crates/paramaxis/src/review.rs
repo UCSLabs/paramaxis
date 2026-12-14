@@ -55,6 +55,7 @@ pub enum Page {
     /// Which levels to put copies on.
     Paste,
     Templates,
+    Parameters,
     Materials,
     /// The project's own patterns.
     Patterns,
@@ -119,6 +120,7 @@ pub struct Review {
     pub bring: crate::bring::Draft,
     pub underlay: crate::underlay::Draft,
     pub measuring: crate::measuring::Draft,
+    pub parameters: crate::project_parameters::Draft,
     pub ifc: crate::ifc_export::Draft,
     pub styles: crate::object_styles::Draft,
     pub line_patterns: crate::line_patterns::Draft,
@@ -139,6 +141,7 @@ pub enum Message {
     Detail(crate::detail_levels::Message),
     Bring(crate::bring::Message),
     Measuring(crate::measuring::Message),
+    Parameters(crate::project_parameters::Message),
     Underlay(crate::underlay::Message),
     Ifc(crate::ifc_export::Message),
     Styles(crate::object_styles::Message),
@@ -1140,6 +1143,7 @@ impl Review {
             detail: Default::default(),
             bring: Default::default(),
             measuring: Default::default(),
+            parameters: Default::default(),
             plane: Default::default(),
         }
     }
@@ -1188,6 +1192,9 @@ impl Review {
             Page::BoxSize => crate::box_size::view(&self.box_size).map(Message::BoxSize),
             Page::Paste => crate::pasting::view(doc, &self.pasting).map(Message::Paste),
             Page::Templates => crate::templates::view(doc, &self.templates).map(Message::Templates),
+            Page::Parameters => {
+                crate::project_parameters::view(doc, &self.parameters).map(Message::Parameters)
+            }
         };
         // As large as what is in it needs.
         let (width, height) = match self.page? {
@@ -1213,6 +1220,7 @@ impl Review {
             Page::BoxSize => (460.0, 300.0),
             Page::Paste => (420.0, 380.0),
             Page::Templates => (700.0, 520.0),
+            Page::Parameters => (700.0, 580.0),
             Page::Worksets if doc.sharing().is_none() => (560.0, 270.0),
             Page::Shown | Page::Backups => (560.0, 560.0),
             _ => (820.0, 620.0),
