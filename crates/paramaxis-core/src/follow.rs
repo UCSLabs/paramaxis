@@ -44,26 +44,26 @@ fn faces(wall: &WallGeometry) -> [Line2; 2] {
     }
 }
 
-fn gap(a: Point2, b: Point2) -> f64 {
+pub(crate) fn gap(a: Point2, b: Point2) -> f64 {
     (a.x - b.x).hypot(a.y - b.y)
 }
 
 /// Whether one goes the same way as another between its ends.
-fn same_way(a: Line2, b: Line2) -> bool {
+pub(crate) fn same_way(a: Line2, b: Line2) -> bool {
     let chord = |l: Line2| (l.end.x - l.start.x, l.end.y - l.start.y);
     let ((ax, ay), (bx, by)) = (chord(a), chord(b));
     ax * bx + ay * by > 0.0
 }
 
 /// Whether all of a line is on another, continued past its ends.
-fn lies_on(line: Line2, on: Line2) -> bool {
+pub(crate) fn lies_on(line: Line2, on: Line2) -> bool {
     let places = [line.start, line.at(line.length() / 2.0), line.end];
     places.iter().all(|p| on.left_of(*p).abs() <= SAME)
 }
 
 impl EdgeWall {
     /// For a line that runs beside a wall, if it does.
-    fn beside(id: ElementId, wall: &WallGeometry, line: Line2) -> Option<Self> {
+    pub(crate) fn beside(id: ElementId, wall: &WallGeometry, line: Line2) -> Option<Self> {
         let all = faces(wall).into_iter().zip([true, false]);
         let all = all.map(|(face, left)| Self {
             wall: id,
@@ -74,8 +74,17 @@ impl EdgeWall {
         lies_on(line, nearest.line(wall)).then_some(nearest)
     }
 
+    /// For a place in or on a wall.
+    pub(crate) fn at(id: ElementId, wall: &WallGeometry, at: Point2) -> Self {
+        Self {
+            wall: id,
+            left: true,
+            out: faces(wall)[0].left_of(at),
+        }
+    }
+
     /// The line that it keeps to, though not where that ends.
-    fn line(self, wall: &WallGeometry) -> Line2 {
+    pub(crate) fn line(self, wall: &WallGeometry) -> Line2 {
         faces(wall)[usize::from(!self.left)].offset_left(self.out)
     }
 }
@@ -205,18 +214,22 @@ impl Transaction<'_> {
         })
     }
 
-    /// Takes floors and the like along with the walls that their edges follow,
-    /// if any of those have changed.
-    pub(crate) fn settle_slabs(&mut self) -> Result<()> {
-        let has_moved = self.touched().any(|(id, before)| {
+    /// Whether any walls, or what they are made of, are not as they were.
+    pub(crate) fn walls_changed(&self) -> bool {
+        self.touched().any(|(id, before)| {
             let is_one = |record: &Record| match record {
                 Record::Instance(i) => matches!(i.shape, Shape::Wall(_)),
                 Record::Type(_) => true,
                 _ => false,
             };
             before.is_some_and(is_one) || self.record(id).is_ok_and(is_one)
-        });
-        if !has_moved {
+        })
+    }
+
+    /// Takes floors and the like along with the walls that their edges follow,
+    /// if any of those have changed.
+    pub(crate) fn settle_slabs(&mut self) -> Result<()> {
+        if !self.walls_changed() {
             return Ok(());
         }
         let slabs = self.instances().filter_map(|(id, i)| match &i.shape {

@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use crate::model::{Grid, OpeningSize, Record, RefPlane, Shape};
 use crate::parameter::Binding;
 use crate::transaction::{
-    check_jointed, check_line, check_name, check_points, check_size, check_straight, is_stored,
+    check_finite, check_jointed, check_line, check_name, check_points, check_size, check_straight,
+    is_stored,
 };
 use crate::{
     Boundary, Category, DataType, Document, ElementId, Error, FamilyKind, ParameterId, PhaseFilter,
@@ -116,9 +117,9 @@ use crate::{
 /// parameters are for, and 148 headings and order of global parameters, and
 /// those that say how long something is, and 149 diameters, lengths of arcs,
 /// coordinates and slopes, 150 numbers of steps, 151 tags of materials,
-/// 152 how types of dimension look, 153 tags that are turned, 154 which way floors span, 155 where the lines of tags bend and end, 156 tags about several things, and 157 layers that wrap.
+/// 152 how types of dimension look, 153 tags that are turned, 154 which way floors span, 155 where the lines of tags bend and end, 156 tags about several things, 157 layers that wrap, and 158 room lines that follow walls.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 157;
+pub const FORMAT_VERSION: u32 = 158;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -540,6 +541,10 @@ impl Document {
                         }
                         Shape::Separator(separator) => {
                             check_straight(separator.line)?;
+                            for wall in separator.walls.all() {
+                                self.wall(wall.wall)?;
+                                check_finite(wall.out, "distance")?;
+                            }
                             self.level(separator.level)?;
                             let category = match separator.scheme {
                                 Some(scheme) => {

@@ -77,6 +77,7 @@ impl<'a> Transaction<'a> {
     pub fn commit(mut self) -> Result<()> {
         self.settle_dimensions()?;
         self.settle_slabs()?;
+        self.settle_lines()?;
         self.settle_dormers()?;
         let mut changes = vec![];
         for (id, before) in &self.before {
@@ -807,6 +808,7 @@ impl<'a> Transaction<'a> {
             level,
             line,
             scheme,
+            walls: Default::default(),
         });
         let category = match scheme {
             Some(_) => Category::AreaBoundaries,
@@ -2160,7 +2162,7 @@ pub(crate) fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn check_finite(value: f64, what: &str) -> Result<()> {
+pub(crate) fn check_finite(value: f64, what: &str) -> Result<()> {
     if value.is_finite() {
         Ok(())
     } else {

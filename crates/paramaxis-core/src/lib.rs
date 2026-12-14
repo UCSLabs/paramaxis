@@ -9,6 +9,7 @@ mod adopt;
 mod analysis;
 mod annotation;
 mod array;
+mod boundary_walls;
 pub mod browse;
 mod category;
 mod check;

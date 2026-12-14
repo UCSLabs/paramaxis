@@ -609,3 +609,73 @@ fn rooms_that_go_up_past_a_floor_are_on_the_plans_above() {
     // So there can be a room on the gallery.
     assert_eq!(h.model.free_regions(&h.p.doc, l2, None).len(), 2);
 }
+
+#[test]
+fn boundaries_of_areas_follow_their_walls() {
+    let mut h = plan();
+    let l1 = h.p.l1;
+    let scheme = h.p.doc.area_schemes()[0];
+    let outline = h.model.footprint(&h.p.doc, l1);
+    h.edit(|t| t.create_area_plan(l1, scheme, &outline));
+    // One across, along the middle of the wall between the rooms.
+    let cut = h.edit(|t| t.create_boundary(l1, Some(scheme), line(3000.0, -100.0, 3000.0, 4100.0)));
+    assert!(h.p.doc.separator_walls(cut).contains(&h.walls[4]));
+    let area = h.edit(|t| t.create_space(l1, Some(scheme), Point2::new(6000.0, 2000.0)));
+    assert_eq!(h.area(area), 5100.0 * 4200.0);
+    let slide = |h: &mut Plan, wall: usize, dx: f64, dy: f64| {
+        let ids = BTreeSet::from([h.walls[wall]]);
+        h.edit(|t| t.move_joined(&ids, dx, dy));
+    };
+    slide(&mut h, 4, -500.0, 0.0);
+    assert_eq!(h.area(area), 5600.0 * 4200.0);
+    // An outer wall takes its own boundary, and those that end on it.
+    slide(&mut h, 2, 0.0, 800.0);
+    assert_eq!(h.area(area), 5600.0 * 5000.0);
+    slide(&mut h, 1, 250.0, 0.0);
+    assert_eq!(h.area(area), 5850.0 * 5000.0);
+    h.p.doc.undo(3);
+    h.follow();
+    assert_eq!(h.area(area), 5100.0 * 4200.0);
+    h.p.doc.redo(3);
+    h.follow();
+    // Files keep which walls they follow.
+    h.p.doc = Document::from_file(&h.p.doc.to_file()).unwrap();
+    h.model = BuildingModel::new(&h.p.doc);
+    slide(&mut h, 4, 500.0, 0.0);
+    assert_eq!(h.area(area), 5350.0 * 5000.0);
+
+    // One that is pinned stays, as does one whose wall has gone.
+    h.edit(|t| t.set_pinned(&BTreeSet::from([cut]), true));
+    slide(&mut h, 4, 500.0, 0.0);
+    assert_eq!(h.area(area), 5350.0 * 5000.0);
+    h.edit(|t| t.set_pinned(&BTreeSet::from([cut]), false));
+    let wall = h.walls[4];
+    h.edit(|t| t.delete(wall));
+    assert!(!h.p.doc.separator_walls(cut).contains(&wall));
+    assert!(Document::from_file(&h.p.doc.to_file()).is_ok());
+}
+
+#[test]
+fn room_lines_reach_the_walls_that_they_end_on() {
+    let mut h = plan();
+    let l1 = h.p.l1;
+    // From the face of one wall to that of another.
+    let cut = h.edit(|t| t.create_separator(l1, line(5000.0, 100.0, 5000.0, 3900.0)));
+    let room = h.room(7000.0, 1000.0);
+    assert_eq!(h.area(room), 2900.0 * 3800.0);
+    assert_eq!(h.p.doc.separator_walls(cut).len(), 2);
+    let top = BTreeSet::from([h.walls[2]]);
+    h.edit(|t| t.move_joined(&top, 0.0, 1000.0));
+    // It would leak round the end otherwise, into the other side.
+    assert_eq!(h.area(room), 2900.0 * 4800.0);
+    // A wall that only gets thicker pushes nothing about, and all still meet.
+    h.edit(|t| t.move_joined(&top, 0.0, -2000.0));
+    assert_eq!(h.area(room), 2900.0 * 2800.0);
+    // Moved by hand, it follows what it is at then.
+    let one = BTreeSet::from([cut]);
+    h.edit(|t| t.transform(&one, &Transform::translation(500.0, 0.0)));
+    h.edit(|t| t.move_joined(&top, 0.0, 1000.0));
+    assert_eq!(h.area(room), 2400.0 * 3800.0);
+    h.edit(|t| t.transform(&one, &Transform::translation(20_000.0, 0.0)));
+    assert!(h.p.doc.separator_walls(cut).is_empty());
+}

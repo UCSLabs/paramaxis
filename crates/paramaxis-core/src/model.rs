@@ -5,6 +5,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::boundary_walls::LineWalls;
 use crate::formula::Formula;
 use crate::parameter::{ParameterId, UserParameter, Value};
 use crate::wall::{Wall, WallStructure};
@@ -391,6 +392,8 @@ pub(crate) struct Separator {
     /// The area scheme it belongs to. One between rooms has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheme: Option<ElementId>,
+    #[serde(default, skip_serializing_if = "LineWalls::is_none")]
+    pub walls: LineWalls,
 }
 
 /// A named line to set buildings out from.

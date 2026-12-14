@@ -254,6 +254,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 243. Layers that join where one wall ends on another (2.4)
 244. Finishes that turn the corner at openings and the ends of walls (2.4, 15.2)
 245. Corners of walls of different heights chosen, and walls that keep hold of each other as they slide (9.14, 10.2)
+246. Room lines and area boundaries that follow walls (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -266,7 +267,7 @@ Drawing and editing:
 
 1. Layers that join and wrap (done, in plans)
 2. A say in how walls meet: which runs through, whatever its height, or that they do not join (done)
-3. Area boundaries and room lines that follow walls that move
+3. Area boundaries and room lines that follow walls that move (done)
 4. Curved neighbours, and walls that end on the side of one that moves, follow it (done)
 5. Real materials for doors, windows, families, structure and stairs, not fixed looks
 6. More designs of door and window, and frames with sizes
@@ -489,7 +490,8 @@ engineer to look at the results of the structural and energy checks.
   about a material keep to it, even if the type it was in has another instead. On elevations they take that of the outer layer facing you, and not of a painted face or a layer seen past the edge of another. Tags of materials say only the description or the name, on one line. A keynote file is looked for where it was, then beside the project. Numbers on sheets follow the order of the keys, so a new one can change others. The list on a sheet has the keys used on that sheet, in any part of a view that is not cropped away. The north arrow is the only symbol, and turns nothing else. Detail items are parts of a family seen from above, so they have no
   patterns, and white parts cover what is under them. Insulation and rows are redrawn rather
   than stretched, and rows have no typed spacing in the app.
-- Area boundaries do not follow walls that move. Colour fills use
+- Area boundaries and room lines follow the walls that they run along or end on when they are
+  drawn or moved, so those from files saved before that was so follow none until they are moved. They cannot be told not to, other than by a pin, nor go from one side of a wall to another by what the areas are for. Colour fills use
   colours of their own choosing, one for each value rather than for ranges.
 - What is drawn along a picked line does not follow it when it moves. On elevations and sections, Tab takes a run only
   of what is drawn there or cut, and not of edges seen beyond; on sheets, only of what is drawn on the sheet itself. Corners rounded as they are drawn
