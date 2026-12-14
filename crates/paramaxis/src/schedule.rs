@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use iced::mouse::Interaction;
 use iced::widget::scrollable::{AbsoluteOffset, Viewport};
 use iced::widget::{
-    Id, button, column, container, mouse_area, operation, responsive, right, row, rule, scrollable,
-    space, stack, text, text_input,
+    Id, button, checkbox, column, container, mouse_area, operation, pick_list, responsive, right,
+    row, rule, scrollable, space, stack, text, text_input,
 };
 use iced::{Center, Element, Fill, Padding, Right, Size, Task, Theme};
 use paramaxis_core::{
@@ -14,7 +14,7 @@ use paramaxis_core::{
     ScheduleField, ScheduleRow, Value,
 };
 
-use crate::properties;
+use crate::properties::{self, Choice};
 
 const ROW_HEIGHT: f32 = 22.0;
 const TEXT_SIZE: f32 = 12.0;
@@ -34,6 +34,10 @@ pub enum Message {
     /// Something was typed in a cell, given by row and field.
     Typed(usize, usize, String),
     Submitted,
+    /// Something was picked in a cell, given by row and field.
+    Chose(usize, usize, Value),
+    /// What a row stands for was given another type.
+    TypeChose(usize, ElementId),
     /// Shows the schedule's settings.
     Edit,
     Export,
@@ -128,7 +132,7 @@ impl Schedule {
         let column = doc.schedule(self.id).ok().and_then(|s| s.fields.get(field));
         if let Some(Column::Parameter(parameter)) = column.map(|f| f.column) {
             self.draft = Some(Draft {
-                elements: self.elements(row).to_vec(),
+                elements: holders(doc, self.elements(row), parameter),
                 parameter,
                 kind: self.kinds[field],
                 typed,
@@ -375,7 +379,19 @@ impl Schedule {
             let width = *width;
             let value = schedule.and_then(|s| doc.schedule_cell(s, field, ids, model));
             let color = doc.highlight_of(field, value.as_ref());
-            if editing && is_editable(doc, ids, field.column, *kind) {
+            // One that adds up several has no value of its own to change.
+            let can_change = editing && !(field.total && ids.len() > 1);
+            if can_change
+                && let Some(picked) = picker(doc, (index, i), ids, field, *kind, value.as_ref())
+            {
+                let side = match align_of(field, *kind) {
+                    CellAlign::Left => iced::Left,
+                    CellAlign::Centre => Center.into(),
+                    CellAlign::Right => Right,
+                };
+                return container(picked).width(width).align_x(side).into();
+            }
+            if can_change && is_editable(doc, ids, field.column, *kind) {
                 let draft = self.draft.as_ref();
                 let draft = draft.filter(|d| (d.row, d.field) == (index, i));
                 let shown = draft.map_or_else(
@@ -461,8 +477,29 @@ impl Schedule {
     }
 }
 
-/// Whether a cell can be typed in. Type parameters are left to Edit Type, as
-/// changing one reaches further than the row.
+/// What holds a parameter for some elements: they themselves, or their types.
+pub fn holders(doc: &Document, ids: &[ElementId], parameter: ParameterId) -> Vec<ElementId> {
+    match doc.scope_of(parameter) {
+        Err(_) => vec![],
+        Ok(ParameterScope::Instance) => ids.to_vec(),
+        Ok(ParameterScope::Type) => {
+            let types = ids.iter().filter_map(|id| doc.type_of(*id).ok());
+            types.collect::<BTreeSet<_>>().into_iter().collect()
+        }
+    }
+}
+
+/// Whether a parameter can be changed for all of some elements.
+fn is_open(doc: &Document, ids: &[ElementId], parameter: ParameterId) -> bool {
+    let holders = holders(doc, ids, parameter);
+    !holders.is_empty()
+        && holders.iter().all(|id| {
+            let parameter = doc.parameter(*id, parameter);
+            parameter.is_ok_and(|p| !p.read_only)
+        })
+}
+
+/// Whether a cell can be typed in.
 fn is_editable(doc: &Document, ids: &[ElementId], column: Column, kind: DataType) -> bool {
     let Column::Parameter(parameter) = column else {
         return false;
@@ -471,16 +508,88 @@ fn is_editable(doc: &Document, ids: &[ElementId], column: Column, kind: DataType
         kind,
         DataType::YesNo | DataType::Element | DataType::Material | DataType::Choice
     );
-    let of_instances = match parameter {
-        ParameterId::BuiltIn(b) => b.scope() == ParameterScope::Instance,
-        ParameterId::User(_) => true,
+    typed && is_open(doc, ids, parameter)
+}
+
+/// What to change a cell with that is picked rather than typed: a type, a
+/// level or the like, one of a few names, or yes or no.
+fn picker<'a>(
+    doc: &Document,
+    (row, at): (usize, usize),
+    ids: &[ElementId],
+    field: &ScheduleField,
+    kind: DataType,
+    value: Option<&Value>,
+) -> Option<Element<'a, Message>> {
+    let parameter = match field.column {
+        Column::Parameter(parameter) => parameter,
+        Column::Type => {
+            let family = doc.family_of(*ids.first()?).ok()?;
+            if ids.iter().any(|id| doc.family_of(*id) != Ok(family)) {
+                return None;
+            }
+            let choice = |id| Choice {
+                id: Some(id),
+                name: doc.name(id).unwrap_or_default().into(),
+            };
+            let types: Vec<_> = doc.types_of(family).into_iter().map(choice).collect();
+            let current = doc.type_of(ids[0]).ok();
+            let same = ids.iter().all(|id| doc.type_of(*id).ok() == current);
+            let current = current.filter(|_| same).map(choice);
+            return Some(list(types, current, move |c| {
+                Message::TypeChose(row, c.id.expect("types always have an id"))
+            }));
+        }
+        _ => return None,
     };
-    typed
-        && of_instances
-        && ids.iter().all(|id| {
-            let parameter = doc.parameter(*id, parameter);
-            parameter.is_ok_and(|p| !p.read_only)
-        })
+    if !is_open(doc, ids, parameter) {
+        return None;
+    }
+    Some(match kind {
+        DataType::YesNo => {
+            let on = matches!(value, Some(Value::YesNo(true)));
+            let toggle = checkbox(on)
+                .size(14)
+                .on_toggle(move |on| Message::Chose(row, at, Value::YesNo(on)));
+            container(toggle).padding([0, 4]).into()
+        }
+        DataType::Choice => {
+            let ParameterId::BuiltIn(b) = parameter else {
+                return None;
+            };
+            let current = match value {
+                Some(Value::Choice(name)) => Some(name.clone()),
+                _ => None,
+            };
+            list(doc.choices(b), current, move |name| {
+                Message::Chose(row, at, Value::Choice(name))
+            })
+        }
+        DataType::Element => {
+            let all = properties::elements_for(doc, parameter);
+            let current = match value {
+                Some(Value::Element(current)) => all.iter().find(|c| c.id == *current).cloned(),
+                _ => None,
+            };
+            list(all, current, move |c| {
+                Message::Chose(row, at, Value::Element(c.id))
+            })
+        }
+        _ => return None,
+    })
+}
+
+fn list<'a, T: ToString + PartialEq + Clone + 'a>(
+    all: Vec<T>,
+    current: Option<T>,
+    chose: impl Fn(T) -> Message + 'a,
+) -> Element<'a, Message> {
+    pick_list(all, current, chose)
+        .placeholder("varies")
+        .text_size(TEXT_SIZE)
+        .padding([0, 4])
+        .width(Fill)
+        .into()
 }
 
 fn unit(kind: DataType) -> &'static str {

@@ -1663,6 +1663,23 @@ impl App {
                 }
             }
             schedule::Message::Submitted => self.apply_drafts(),
+            schedule::Message::Chose(row, field, value) => {
+                let ids = schedule.elements(row).to_vec();
+                self.apply_drafts();
+                let column = self.doc.schedule(id).ok().and_then(|s| s.fields.get(field));
+                let column = column.map(|f| f.column);
+                if let Some(paramaxis_core::Column::Parameter(parameter)) = column {
+                    let holders = schedule::holders(&self.doc, &ids, parameter);
+                    self.set_cell(&holders, parameter, &value);
+                }
+            }
+            schedule::Message::TypeChose(row, kind) => {
+                let ids = schedule.elements(row).to_vec();
+                self.apply_drafts();
+                self.change("Change type", |t| {
+                    ids.iter().try_for_each(|e| t.change_type(*e, kind))
+                });
+            }
             // Handled before this, as it takes a while.
             schedule::Message::Export => {}
             schedule::Message::Grab(field, room) => schedule.grabbed(field, room),
@@ -5434,14 +5451,40 @@ impl App {
             return;
         };
         match properties::parse(cell.kind, &cell.typed) {
-            Some(value) => self.change(&format!("Change {}", current.name), |t| {
-                let mut elements = cell.elements.iter();
-                elements.try_for_each(|e| t.set_parameter(*e, cell.parameter, value.clone()))
-            }),
+            Some(value) => self.set_cell(&cell.elements, cell.parameter, &value),
             None => {
                 let (typed, name) = (cell.typed, current.name);
                 self.notice = Some(format!("{typed:?} is not a valid {name}"));
             }
+        }
+    }
+
+    /// Changes a parameter of some elements or types, as a schedule shows it.
+    fn set_cell(
+        &mut self,
+        holders: &[ElementId],
+        parameter: paramaxis_core::ParameterId,
+        value: &paramaxis_core::Value,
+    ) {
+        let current = holders.first();
+        let Some(current) = current.and_then(|id| self.doc.parameter(*id, parameter).ok()) else {
+            return;
+        };
+        let before = self.doc.undo_names().count();
+        self.change(&format!("Change {}", current.name), |t| {
+            let mut holders = holders.iter();
+            holders.try_for_each(|id| t.set_parameter(*id, parameter, value.clone()))
+        });
+        // Changing a type reaches further than the row.
+        let of_types = current.scope == paramaxis_core::ParameterScope::Type;
+        if of_types && self.doc.undo_names().count() > before {
+            let count = |id: &ElementId| self.doc.instances_of(*id).len();
+            let count: usize = holders.iter().map(count).sum();
+            let name = current.name;
+            self.notice = Some(match count {
+                0 | 1 => format!("{name} changed."),
+                n => format!("{name} is the type's, so it changed for all {n} of that type."),
+            });
         }
     }
 
@@ -9313,6 +9356,62 @@ mod tests {
         assert_eq!(height(&ui), before);
         ui.key("z", keyboard::Modifiers::COMMAND);
         assert_eq!(mark(&ui), Some(Value::Text("W1".into())));
+    }
+
+    #[test]
+    fn schedule_cells_are_picked_from_lists_too() {
+        use paramaxis_core::{Category, Column, ScheduleField};
+        let mut ui = Ui::new();
+        let id = ui.0.doc.schedules()[0];
+        let mut other = None;
+        ui.0.change("Set up", |t| {
+            let kind = t.default_wall_type();
+            other = Some(t.duplicate_type(kind, "Other wall")?);
+            let mut s = t.schedule(id)?.clone();
+            s.fields = vec![
+                ScheduleField::new(Column::Type, "Type"),
+                ScheduleField::new(Column::Parameter(BuiltIn::BaseConstraint.into()), "Base"),
+                ScheduleField::new(Column::Parameter(BuiltIn::RoomBounding.into()), "Bounds"),
+                ScheduleField::new(Column::Parameter(BuiltIn::TypeMark.into()), "Type mark"),
+            ];
+            t.set_schedule(id, s)
+        });
+        let other = other.unwrap();
+        let wall = ui.select_first_wall();
+        let kind = ui.0.doc.type_of(wall).unwrap();
+        assert_eq!(ui.0.doc.category(wall), Ok(Category::Walls));
+        // A type's own is typed here too, and says how far it reaches.
+        ui.enter("Type mark cell", "EW1");
+        let value = |ui: &Ui, id, b: BuiltIn| ui.0.doc.parameter(id, b).unwrap().value;
+        let text = |t: &str| Some(paramaxis_core::Value::Text(t.into()));
+        assert_eq!(value(&ui, kind, BuiltIn::TypeMark), text("EW1"));
+        assert!(ui.0.status().contains("for all"), "{}", ui.0.status());
+
+        let rows = &ui.0.schedules[&id].rows;
+        let row = rows
+            .iter()
+            .position(|r| matches!(r, paramaxis_core::ScheduleRow::Elements(e) if e == &[wall]))
+            .unwrap();
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Schedule(id, m)));
+        use schedule::Message as S;
+        let no = paramaxis_core::Value::YesNo(false);
+        send(&mut ui, S::Chose(row, 2, no.clone()));
+        assert_eq!(value(&ui, wall, BuiltIn::RoomBounding), Some(no));
+        let level = paramaxis_core::Value::Element(Some(ui.0.doc.levels()[1]));
+        send(&mut ui, S::Chose(row, 1, level.clone()));
+        // Its top is there, so that would leave nothing of it.
+        assert_ne!(
+            value(&ui, wall, BuiltIn::BaseConstraint),
+            Some(level.clone())
+        );
+        assert!(ui.0.status().contains("Not changed"), "{}", ui.0.status());
+        let free = paramaxis_core::Value::Element(None);
+        ui.0.set_cell(&[wall], BuiltIn::TopConstraint.into(), &free);
+        send(&mut ui, S::Chose(row, 1, level.clone()));
+        assert_eq!(value(&ui, wall, BuiltIn::BaseConstraint), Some(level));
+        send(&mut ui, S::TypeChose(row, other));
+        assert_eq!(ui.0.doc.type_of(wall), Ok(other));
+        assert_eq!(ui.0.doc.undo_names().next(), Some("Change type"));
     }
 
     impl Ui {

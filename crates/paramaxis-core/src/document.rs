@@ -708,6 +708,14 @@ impl Document {
         family.design.or_else(|| Design::usual(family.category))
     }
 
+    /// Whether a parameter is of types or of each instance.
+    pub fn scope_of(&self, parameter: crate::ParameterId) -> Result<crate::ParameterScope> {
+        match parameter {
+            crate::ParameterId::BuiltIn(b) => Ok(b.scope()),
+            crate::ParameterId::User(p) => Ok(self.user_parameter(p)?.def.scope),
+        }
+    }
+
     pub(crate) fn user_parameter(&self, id: ElementId) -> Result<&UserParameter> {
         match self.record(id)? {
             Record::Parameter(p) => Ok(p),

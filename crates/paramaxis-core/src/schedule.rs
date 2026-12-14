@@ -753,11 +753,7 @@ impl Document {
             Column::Family => name(self.family_of(id).ok()?),
             Column::Type => name(self.type_of(id).ok()?),
             Column::Parameter(parameter) => {
-                let scope = match parameter {
-                    ParameterId::BuiltIn(b) => b.scope(),
-                    ParameterId::User(p) => self.user_parameter(p).ok()?.def.scope,
-                };
-                let target = match scope {
+                let target = match self.scope_of(parameter).ok()? {
                     ParameterScope::Type => self.type_of(id).ok()?,
                     ParameterScope::Instance => id,
                 };

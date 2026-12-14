@@ -828,21 +828,7 @@ fn editor<'a>(doc: &Document, p: &Parameter, drafts: &Drafts) -> Element<'a, Mes
             .into()
         }
         DataType::Element => {
-            let options = if id == BuiltIn::PhaseCreated.into() {
-                phases(doc, false)
-            } else if id == BuiltIn::System.into() {
-                let systems = doc.systems().into_iter().map(|id| Choice {
-                    id: Some(id),
-                    name: doc.name(id).unwrap_or_default().into(),
-                });
-                systems.collect()
-            } else if id == BuiltIn::PhaseDemolished.into() {
-                phases(doc, true)
-            } else if id == BuiltIn::LineStyle.into() {
-                line_styles(doc)
-            } else {
-                levels(doc, id == BuiltIn::TopConstraint.into())
-            };
+            let options = elements_for(doc, id);
             let current = match &p.value {
                 Some(Value::Element(current)) => options.iter().find(|o| o.id == *current).cloned(),
                 _ => None,
@@ -866,6 +852,25 @@ fn editor<'a>(doc: &Document, p: &Parameter, drafts: &Drafts) -> Element<'a, Mes
                 .on_submit(Message::Submitted)
                 .into()
         }
+    }
+}
+
+/// The elements that a parameter can be.
+pub fn elements_for(doc: &Document, id: ParameterId) -> Vec<Choice> {
+    if id == BuiltIn::PhaseCreated.into() {
+        phases(doc, false)
+    } else if id == BuiltIn::System.into() {
+        let systems = doc.systems().into_iter().map(|id| Choice {
+            id: Some(id),
+            name: doc.name(id).unwrap_or_default().into(),
+        });
+        systems.collect()
+    } else if id == BuiltIn::PhaseDemolished.into() {
+        phases(doc, true)
+    } else if id == BuiltIn::LineStyle.into() {
+        line_styles(doc)
+    } else {
+        levels(doc, id == BuiltIn::TopConstraint.into())
     }
 }
 
