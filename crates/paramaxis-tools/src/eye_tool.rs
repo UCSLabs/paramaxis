@@ -13,6 +13,8 @@ pub enum EyeKind {
     Camera,
     /// Places to go through.
     Walk,
+    /// Where an elevation looks from, which is towards the nearest wall.
+    Elevation,
 }
 
 /// Places closer together than this are one.
@@ -25,6 +27,8 @@ pub struct EyeTool {
     points: Vec<Point2>,
     snap: Option<Snap>,
     override_next: Option<SnapOverride>,
+    /// The nearest place on a wall, for an elevation to face.
+    facing: Option<Point2>,
 }
 
 impl EyeTool {
@@ -35,6 +39,7 @@ impl EyeTool {
             points: vec![],
             snap: None,
             override_next: None,
+            facing: None,
         }
     }
 
@@ -42,6 +47,10 @@ impl EyeTool {
         match (self.kind, self.points.len()) {
             (EyeKind::Camera, 0) => "Click where to stand.",
             (EyeKind::Camera, _) => "Click what to look at.",
+            (EyeKind::Elevation, _) => {
+                "Click where to look from. It faces the nearest wall, and Properties has the \
+                 other three ways."
+            }
             (EyeKind::Walk, 0) => "Click where the walk starts.",
             (EyeKind::Walk, 1) => "Click the next place to walk to.",
             (EyeKind::Walk, _) => "Click the next place to walk to, or press Enter to finish.",
@@ -59,7 +68,13 @@ impl EyeTool {
     /// The places so far, and the one that a click would add.
     pub fn preview(&self) -> Vec<Point2> {
         let next = self.snap.map(|s| s.point);
-        self.points.iter().copied().chain(next).collect()
+        let facing = next.and(self.facing);
+        self.points
+            .iter()
+            .copied()
+            .chain(next)
+            .chain(facing)
+            .collect()
     }
 
     pub fn pointer(
@@ -72,6 +87,12 @@ impl EyeTool {
         let from = self.points.last().copied();
         let snap = find_snap(doc, level, walls, pointer, from, self.override_next);
         self.snap = Some(snap);
+        let at = snap.point;
+        let sides = walls.iter().flat_map(|w| w.edges().collect::<Vec<_>>());
+        let near = sides.map(|side| side.nearest(at));
+        let near = near.map(|p| ((p.x - at.x).hypot(p.y - at.y), p));
+        let near = near.filter(|(gap, _)| self.kind == EyeKind::Elevation && *gap >= LEAST);
+        self.facing = near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, p)| p);
     }
 
     /// Returns the new view once there is enough to make one of.
@@ -87,6 +108,11 @@ impl EyeTool {
         let Some(at) = self.snap.map(|s| s.point) else {
             return Ok(None);
         };
+        if self.kind == EyeKind::Elevation {
+            let facing = self.facing;
+            let made = doc.transact("Elevation", |t| t.create_elevation(level, at, facing))?;
+            return Ok(Some(made));
+        }
         // It is all on the level of the plan that it was begun in.
         let level = *self.level.get_or_insert(level);
         let last = self.points.last();

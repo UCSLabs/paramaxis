@@ -428,6 +428,12 @@ pub(crate) struct Section {
     /// Then it shows what that does, whatever its own line is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of: Option<crate::Side>,
+    /// Where its mark is in plans, if it is an elevation, and the level that it
+    /// was placed on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<crate::Point2>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<ElementId>,
 }
 
 impl Shape {

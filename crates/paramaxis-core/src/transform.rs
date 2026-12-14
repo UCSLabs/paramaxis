@@ -345,6 +345,7 @@ impl Transaction<'_> {
                     *value *= by;
                 }
                 section.line = line;
+                section.mark = section.mark.map(|at| transform.apply(at));
                 // Turned round if mirrored, as it looks to the left.
                 if transform.is_mirrored() {
                     section.turn(false);
@@ -390,6 +391,7 @@ impl Transaction<'_> {
     /// are moved by themselves still point to what they did.
     pub fn transform(&mut self, ids: &BTreeSet<ElementId>, transform: &Transform) -> Result<()> {
         self.check_one_side(ids)?;
+        let ids = &self.with_marks(ids);
         self.check_unpinned(ids)?;
         // Openings in roofs and the like go with them.
         let inside = self.openings_in(ids);
@@ -530,7 +532,21 @@ impl Transaction<'_> {
                 let name = self.next_name(&i.shape);
                 i.shape.set_name(&name);
             }
-            copies.insert(id, self.add(record));
+            let is_section =
+                matches!(&record, Record::Instance(i) if matches!(i.shape, Shape::Section(_)));
+            let copy = self.add(record);
+            copies.insert(id, copy);
+            if is_section {
+                // It is cropped and shown in the same way.
+                let side = crate::Side::Section;
+                let shown = self.own_upright(Some(side(id)));
+                if shown != self.plain_upright(Some(side(id))) {
+                    self.write_upright(crate::Upright {
+                        on: Some(side(copy)),
+                        ..shown
+                    });
+                }
+            }
         }
         for copy in copies.values() {
             // Walls copied with the roof over or under them follow the new one.

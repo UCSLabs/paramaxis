@@ -626,16 +626,18 @@ impl<'a> Transaction<'a> {
     /// The next unused name for an element like `shape`, following on from the
     /// last one made.
     pub(crate) fn next_name(&self, shape: &Shape) -> String {
+        if let Shape::Section(Section { mark: Some(at), .. }) = shape {
+            return self.elevation_name(*at);
+        }
         let is_alike = same_kind(shape);
         let taken: Vec<&str> = self
             .iter()
             .filter(|(_, r)| is_alike(r))
             .filter_map(|(id, _)| self.name(id).ok())
             .collect();
-        // Callouts are named after what they are of.
-        let last = self
-            .iter()
-            .filter(|(id, r)| is_alike(r) && !self.is_side_callout(*id));
+        // Callouts are named after what they are of, and elevations by number.
+        let is_plain = |id| !self.is_side_callout(id) && self.elevation_mark(id).is_none();
+        let last = self.iter().filter(|(id, r)| is_alike(r) && is_plain(*id));
         let last = last.filter_map(|(id, _)| self.name(id).ok()).last();
         let first = match shape {
             Shape::Level(_) => "L0",
@@ -698,6 +700,8 @@ impl<'a> Transaction<'a> {
             depth,
             jogs: vec![],
             of: None,
+            mark: None,
+            level: None,
         });
         let name = self.next_name(&shape);
         shape.set_name(&name);

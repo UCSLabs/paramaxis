@@ -21,6 +21,7 @@ mod document;
 mod dormer;
 mod drafting;
 mod edging;
+mod elevation_mark;
 mod energy;
 mod error;
 mod extrude;

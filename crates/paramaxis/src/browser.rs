@@ -61,10 +61,13 @@ impl Node {
     }
 }
 
-/// Whether a view enlarges part of an elevation, and is listed with those.
+/// Whether a view is an elevation, or enlarges part of one, and is listed with
+/// those.
 fn is_of_elevation(doc: &Document, id: ElementId) -> bool {
-    let of = doc.whole_side(paramaxis_core::Side::Section(id));
-    matches!(of, paramaxis_core::Side::Facing(_))
+    match doc.whole_side(paramaxis_core::Side::Section(id)) {
+        paramaxis_core::Side::Section(id) => doc.elevation_mark(id).is_some(),
+        _ => true,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -648,7 +651,11 @@ pub fn view<'a>(
                     .filter(|id| is_of_elevation(doc, *id));
                 let callouts = callouts.filter_map(|id| {
                     let panel = Panel::Elevation(Source::Section(id));
-                    tree.view(icons::CALLOUT, name(id), panel)
+                    let icon = match doc.is_side_callout(id) {
+                        true => icons::CALLOUT,
+                        false => icons::DOOR_FRONT,
+                    };
+                    tree.view(icon, name(id), panel)
                 });
                 elevations.chain(callouts).collect()
             }),

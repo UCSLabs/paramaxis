@@ -57,6 +57,21 @@ pub const OPERATIONS: &[Operation] = &[
         ],
     },
     Operation {
+        name: "create_elevation",
+        about: "Adds an elevation seen from a place in plan, such as one wall of a room from \
+                inside it. In a room it shows that wall from floor to ceiling. Those from the \
+                same place share a mark.",
+        required: &[("level", Id, ""), ("at", Point, "")],
+        optional: &[
+            (
+                "towards",
+                Point,
+                "A place that it looks towards. The nearest wall if left out.",
+            ),
+            ("name", Text, ""),
+        ],
+    },
+    Operation {
         name: "create_callout",
         about: "Adds a view of part of a plan, elevation or section at a larger scale, marked \
                 on it.",
@@ -398,6 +413,15 @@ pub fn run(
         "create_section" => {
             let line = Line2::new(a.point("from")?, a.point("to")?);
             let id = t.create_section(line, a.number_or("depth", 10_000.0)?)?;
+            if let Some(name) = a.optional("name")? {
+                t.rename(id, name)?;
+            }
+            one(id)
+        }
+        "create_elevation" => {
+            let towards = a.get("towards").is_some().then(|| a.point("towards"));
+            let level = a.level(t, names, "level")?;
+            let id = t.create_elevation(level, a.point("at")?, towards.transpose()?)?;
             if let Some(name) = a.optional("name")? {
                 t.rename(id, name)?;
             }

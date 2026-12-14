@@ -50,6 +50,9 @@ pub enum Message {
     ArrayCount(String),
     /// Has stairs built again as far as a level.
     ContinueStair(Option<ElementId>),
+    /// Adds an elevation that looks so many quarter turns clockwise from one, or
+    /// deletes it.
+    ElevationBeside(ElementId, u8, bool),
     /// Draws a stair or ramp again.
     RedrawStair(ElementId),
     /// Has railings go up and down with something.
@@ -207,6 +210,11 @@ pub fn view<'a>(
             }),
         )
         .push((selected.len() == 1).then(|| circuits(doc, *first)))
+        .push(
+            (selected.len() == 1)
+                .then(|| elevation_ways(doc, *first))
+                .flatten(),
+        )
         .push(group.and_then(|group| {
             let count = doc.array_of(group).len();
             (count > 0).then(|| {
@@ -753,6 +761,27 @@ pub fn edit_label(doc: &Document, id: ElementId) -> &'static str {
         Ok(Category::DetailLines | Category::Lines) => "Edit line",
         _ => "Edit boundary",
     }
+}
+
+/// The other ways that elevations can look from the mark of one.
+fn elevation_ways<'a>(doc: &Document, id: ElementId) -> Option<Element<'a, Message>> {
+    let (_, (x, y)) = doc.elevation_mark(id)?;
+    // Which way it looks, clockwise from up the plan.
+    let up = (x.atan2(y) / std::f64::consts::FRAC_PI_2).round() as i32;
+    let ways = (0..4).map(|way| {
+        let quarter = (way - up).rem_euclid(4) as u8;
+        let is_on = doc.elevation_beside(id, quarter).is_some();
+        let change = (quarter != 0).then_some(move |on| Message::ElevationBeside(id, quarter, on));
+        checkbox(is_on)
+            .label(["Up", "Right", "Down", "Left"][way as usize])
+            .on_toggle_maybe(change)
+            .size(14)
+            .text_size(TEXT_SIZE)
+            .into()
+    });
+    let looks = text("Looks").size(TEXT_SIZE).style(text::secondary);
+    let ways = iced::widget::Row::from_iter(ways).spacing(10);
+    Some(column![looks, ways].spacing(4).padding([0, 5]).into())
 }
 
 fn small_button<'a>(label: &'a str, message: Message) -> Element<'a, Message> {

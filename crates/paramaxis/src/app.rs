@@ -456,6 +456,7 @@ impl Command {
             Self::Slab(c) => c.name().trim_end_matches('s').into(),
             Self::Eye(EyeKind::Camera) => "Camera".into(),
             Self::Eye(EyeKind::Walk) => "Walkthrough".into(),
+            Self::Eye(EyeKind::Elevation) => "Elevation".into(),
             Self::Line(LineKind::Grid) => "Grid".into(),
             Self::Line(LineKind::Section) => "Section".into(),
             Self::Line(LineKind::Plane) => "Reference plane".into(),
@@ -5301,6 +5302,10 @@ impl App {
                     self.notice = Some(warning);
                 }
             }
+            M::ElevationBeside(id, quarter, on) => {
+                self.notice = None;
+                self.change("Elevation", |t| t.set_elevation_beside(id, quarter, on));
+            }
             M::RedrawStair(id) => {
                 self.apply_drafts();
                 match StairTool::redraw(&self.doc, id) {
@@ -6787,6 +6792,8 @@ impl App {
                         "Create",
                         vec![
                             line(i::SECTION, "Section", LineKind::Section),
+                            run(i::DOOR_FRONT, "Elevation", Command::Eye(EyeKind::Elevation))
+                                .active(eye(EyeKind::Elevation)),
                             draft(i::CALLOUT, "Callout", DraftKind::Callout),
                             press(i::MODEL, "3D view", Some(another)),
                             run(i::CAMERA, "Camera", Command::Eye(EyeKind::Camera))
@@ -7123,6 +7130,7 @@ impl App {
             Tool::Eye(t) => match t.kind {
                 EyeKind::Camera => "Place Camera".into(),
                 EyeKind::Walk => "Draw Walkthrough".into(),
+                EyeKind::Elevation => "Place Elevation".into(),
             },
             Tool::Text(_) => "Place Model Text".into(),
             Tool::Note(_) => "Place Text".into(),
@@ -9318,6 +9326,40 @@ mod tests {
         ui.0.select(Some(ui.0.doc.sections()[0]));
         ui.named(key::Named::Delete);
         assert!(ui.0.elevations.is_empty());
+    }
+
+    #[test]
+    fn elevations_are_placed_in_rooms() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.act(|s| drop(s.click("View").unwrap()));
+        ui.act(|s| drop(s.click("Elevation").unwrap()));
+        assert!(matches!(&ui.0.tool, Some(Tool::Eye(t)) if t.kind == EyeKind::Elevation));
+        let at = Point::new(a.x + (b.x - a.x) * 0.3, (a.y + b.y) / 2.0);
+        ui.click(at);
+        assert!(
+            ui.0.status().contains("Added Elevation 1 - a"),
+            "{}",
+            ui.0.status()
+        );
+        ui.named(key::Named::Escape);
+        let id = ui.0.doc.sections()[0];
+        // The wall on the left is the nearest. Its mark is picked by the arrow.
+        let (_, (x, _)) = ui.0.doc.elevation_mark(id).unwrap();
+        assert!(x < -0.99, "{x}");
+        ui.click(Point::new(at.x - 4.0, at.y));
+        assert!(ui.0.view.selected.contains(&id), "{}", ui.0.status());
+        ui.choose("Right");
+        assert_eq!(ui.0.doc.elevations_with(id).len(), 2, "{}", ui.0.status());
+        ui.choose("Right");
+        assert_eq!(ui.0.doc.elevations_with(id).len(), 1);
+        // It opens with the wall in it, and is listed with the elevations.
+        let panel = ui.0.view_of_mark(id).unwrap();
+        assert_eq!(panel.title(&ui.0.doc), "Elevation 1 - a");
+        ui.0.open_view(panel);
+        let elevation = &ui.0.elevations[&Source::Section(id)];
+        assert!(elevation.frame.is_some());
+        ui.centre_of("Elevation 1 - a");
     }
 
     #[test]

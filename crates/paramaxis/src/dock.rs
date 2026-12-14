@@ -55,9 +55,12 @@ impl Panel {
             Self::Elevation(Source::WorkPlane) => "Work Plane Viewer",
             Self::Elevation(Source::Section(id)) => {
                 let name = doc.name(id).unwrap_or_default();
-                return match doc.is_side_callout(id) {
-                    true => format!("Callout: {name}"),
-                    false => format!("Section: {name}"),
+                return match doc.elevation_mark(id) {
+                    // Its name says what it is, unless it has been given another.
+                    Some(_) if name.starts_with("Elevation ") => name.into(),
+                    Some(_) => format!("Elevation: {name}"),
+                    None if doc.is_side_callout(id) => format!("Callout: {name}"),
+                    None => format!("Section: {name}"),
                 };
             }
             Self::Saved(id) => {

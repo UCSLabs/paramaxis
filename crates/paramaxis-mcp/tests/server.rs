@@ -814,6 +814,8 @@ fn parts_of_elevations_and_sections_are_enlarged() {
             {"op": "create_callout", "view": "$cut", "name": "Eaves", "corners": corners,
              "as": "eaves"},
             {"op": "create_callout", "view": "South", "name": "Porch", "corners": corners},
+            {"op": "create_elevation", "level": "L1", "at": [500, 500], "towards": [900, 500],
+             "name": "Kitchen"},
             {"op": "create_sheet", "name": "Details", "as": "sheet"},
             {"op": "place_view", "sheet": "$sheet", "view": "$eaves"},
         ]),
@@ -828,6 +830,7 @@ fn parts_of_elevations_and_sections_are_enlarged() {
     assert_eq!(sections[2]["callout_of"], "South");
     assert_eq!(sections[1]["crop"], corners);
     assert!(sections[1].get("from").is_none());
+    assert_eq!(sections[3]["name"], "Kitchen");
     let sheets = views["sheets"].as_array().unwrap();
     assert_eq!(sheets.last().unwrap()["views"][0]["scale"], 50);
     let scaled = json!({"op": "create_callout", "view": "South", "name": "Door", "scale": 20,

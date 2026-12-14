@@ -261,6 +261,7 @@ fn about_tool(doc: &paramaxis_core::Document, tool: &Tool) -> &'static str {
         Tool::Run(_) => "Services",
         Tool::Site(_) => "Site",
         Tool::ModelLine(_) => "Work planes",
+        Tool::Eye(tool) if tool.kind == paramaxis_tools::EyeKind::Elevation => "Grids, sections",
         Tool::Eye(_) => "Cameras, walkthroughs",
         Tool::Text(_) => "Model text",
         Tool::Join(_) => "Wall corners",

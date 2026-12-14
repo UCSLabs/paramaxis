@@ -783,6 +783,10 @@ impl Plan {
         self.slabs.extend(placed.unwrap_or_default());
         let scheme = self.kind.scheme();
         self.lines = lines_on(doc, level, scheme);
+        let paper = f64::from(self.scale);
+        for mark in self.lines.iter_mut().filter(|l| l.is_mark) {
+            mark.line.end = mark.line.at(ELEVATION_MARK * paper);
+        }
         if scheme.is_none() {
             let cut = cut.unwrap_or(CUT_HEIGHT);
             self.lines.extend(model_lines_on(doc, model, level, cut));
@@ -1224,6 +1228,26 @@ impl Plan {
                         d.circle(bubble, GridName::RADIUS, MEDIUM, ink);
                         d.text(bubble, TEXT, &mark.name, ink, Align::Centre);
                     }
+                }
+                Category::Sections if mark.is_mark => {
+                    d.circle(start, ELEVATION_MARK / 2.0, MEDIUM, ink);
+                    let shape = elevation_arrow().map(|[ahead, left]| {
+                        p(
+                            start.x + x * ahead - y * left,
+                            start.y + y * ahead + x * left,
+                        )
+                    });
+                    d.fill(vec![shape.to_vec()], ink);
+                    let name = p(
+                        start.x + x * (ELEVATION_MARK + 1.5),
+                        start.y + y * (ELEVATION_MARK + 1.5 + TEXT / 2.0),
+                    );
+                    let align = match x {
+                        x if x > 0.5 => Align::Left,
+                        x if x < -0.5 => Align::Right,
+                        _ => Align::Centre,
+                    };
+                    d.text(name, TEXT, &mark.name, ink, align);
                 }
                 Category::Sections => {
                     let path: Vec<_> = mark.path.iter().map(|q| paper(*q)).collect();
@@ -3689,6 +3713,7 @@ struct NamedLine<'a> {
     path: &'a [Point2],
     more: &'a [Line2],
     names: Names,
+    is_mark: bool,
 }
 
 impl<'a> NamedLine<'a> {
@@ -3700,8 +3725,24 @@ impl<'a> NamedLine<'a> {
             path: &line.path,
             more: &line.more,
             names: Names::of(line),
+            is_mark: line.is_mark,
         }
     }
+}
+
+/// How far the arrow of the mark of an elevation reaches from its middle, in
+/// millimetres on paper. Its ring is half as far out.
+const ELEVATION_MARK: f64 = 6.0;
+
+/// The corners of that arrow, ahead of the middle and to the left of it. Its
+/// sides run along the ring.
+fn elevation_arrow() -> [[f64; 2]; 3] {
+    let half = ELEVATION_MARK / 2.0;
+    [
+        [ELEVATION_MARK, 0.0],
+        [half * 0.5, half * 0.866],
+        [half * 0.5, -half * 0.866],
+    ]
 }
 
 /// A grid with its name in a bubble, or a section with arrows the way it looks.
@@ -3722,6 +3763,7 @@ fn draw_line(frame: &mut Frame, mark: NamedLine<'_>, view: Transform, ink: Ink) 
         path,
         more,
         names,
+        is_mark,
     } = mark;
     let color = ink.color();
     let size = frame.size();
@@ -3779,6 +3821,25 @@ fn draw_line(frame: &mut Frame, mark: NamedLine<'_>, view: Transform, ink: Ink) 
     }
     // On screen y runs down, so the left of the line is this way.
     let left = iced::Vector::new(along.y, -along.x);
+    if is_mark {
+        let one = length / ELEVATION_MARK as f32;
+        let ring = Path::circle(a, length / 2.0);
+        frame.fill(&ring, tone(SHEET));
+        frame.stroke(&ring, ink.stroke(1.2));
+        let arrow = elevation_arrow()
+            .map(|[ahead, aside]| a + along * (ahead as f32 * one) + left * (aside as f32 * one));
+        let arrow = Path::new(|path| {
+            path.move_to(arrow[0]);
+            arrow[1..].iter().for_each(|p| path.line_to(*p));
+            path.close();
+        });
+        frame.fill(&arrow, tone(color));
+        // Clear of the arrow, whichever way that points.
+        let wide = name.chars().count() as f32 * 3.4 + 6.0;
+        let out = along.x.abs() * wide + along.y.abs() * 10.0 + 2.0;
+        label(frame, name.into(), b + along * out, color);
+        return;
+    }
     let corners: Vec<_> = path.iter().map(|p| view.to_screen(*p, size)).collect();
     let (a, b) = match corners[..] {
         [first, .., last] => (first, last),
@@ -3829,6 +3890,7 @@ fn draw_line_tool(frame: &mut Frame, tool: &LineTool, view: Transform) {
                 path: &[],
                 more: &[],
                 names: Names::default(),
+                is_mark: false,
             },
             view,
             ACCENT.into(),

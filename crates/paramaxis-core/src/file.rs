@@ -100,8 +100,9 @@ use crate::{
 /// 123 grids of curtain walls changed by hand,
 /// 124 stairs that go on past their top level,
 /// 125 arrays,
-/// and 126 callouts of elevations and sections. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 126;
+/// 126 callouts of elevations and sections,
+/// and 127 elevations from a place in a plan. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 127;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -509,6 +510,7 @@ impl Document {
                             if let Some(of) = section.of {
                                 self.check_callout(of)?;
                             }
+                            check_points(&section.mark.into_iter().collect::<Vec<_>>())?;
                             section.depth.is_finite()
                                 && section.depth > 0.0
                                 && (section.jogs.is_empty() || section.check().is_ok())

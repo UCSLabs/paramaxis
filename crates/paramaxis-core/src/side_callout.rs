@@ -107,6 +107,8 @@ impl Transaction<'_> {
             depth,
             jogs: vec![],
             of: Some(of),
+            mark: None,
+            level: None,
         };
         let id = self.add_named(Category::Sections, Shape::Section(section))?;
         let upright = Upright {

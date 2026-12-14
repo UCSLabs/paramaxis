@@ -360,10 +360,15 @@ impl Document {
     /// The same as it would be without its template.
     pub(crate) fn own_upright(&self, view: Option<Side>) -> Upright {
         let found = self.uprights().find(|(_, u)| u.on == view);
-        found.map(|(_, u)| u.clone()).unwrap_or(Upright {
+        found.map_or_else(|| self.plain_upright(view), |(_, u)| u.clone())
+    }
+
+    /// The same as it would be had nothing been changed.
+    pub(crate) fn plain_upright(&self, view: Option<Side>) -> Upright {
+        Upright {
             on: view,
             ..Default::default()
-        })
+        }
     }
 
     /// The categories that an elevation, section or the 3D view leaves out.

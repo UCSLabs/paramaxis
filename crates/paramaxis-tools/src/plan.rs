@@ -89,7 +89,7 @@ pub struct PlanWall {
 }
 
 impl PlanWall {
-    fn edges(&self) -> impl Iterator<Item = Line2> {
+    pub(crate) fn edges(&self) -> impl Iterator<Item = Line2> {
         self.outlines.iter().flat_map(|outline| edges(outline))
     }
 
@@ -308,6 +308,9 @@ pub struct PlanLine {
     pub path: Vec<Point2>,
     /// What it goes on to after `line`, if it is a grid that turns.
     pub more: Vec<Line2>,
+    /// Whether it is the mark of an elevation, and `line` goes from that the way
+    /// that it looks. How long that is depends on the scale.
+    pub is_mark: bool,
 }
 
 impl PlanLine {
@@ -341,6 +344,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         elbows: doc.grid_elbows(id).unwrap_or_default(),
         path: vec![],
         more: vec![],
+        is_mark: false,
     };
     let mut grids: Vec<PlanLine> = vec![];
     for (id, line) in doc.grids() {
@@ -357,6 +361,14 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         let path = Some(doc.section_path(id).ok()?).filter(|p| p.len() > 2);
         let place = doc.place_on_sheet(Placed::Section(id));
         let name = doc.name(id).unwrap_or_default();
+        if let Some((at, (x, y))) = doc.elevation_mark(id) {
+            let tip = Point2::new(at.x + x * 1000.0, at.y + y * 1000.0);
+            return Some(PlanLine {
+                name: place.unwrap_or_else(|| name.into()),
+                is_mark: true,
+                ..plan_line(id, Category::Sections, Line2::new(at, tip))
+            });
+        }
         Some(PlanLine {
             path: path.unwrap_or_default(),
             name: match place {
@@ -380,6 +392,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         elbows: [0.0; 2],
         path: vec![],
         more: vec![],
+        is_mark: false,
     });
     // Those on the land mean nothing among the areas of a scheme.
     let site = doc.site_lines(level).into_iter();
@@ -394,6 +407,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         elbows: [0.0; 2],
         path: vec![],
         more: vec![],
+        is_mark: false,
     });
     grids
         .into_iter()
@@ -443,6 +457,7 @@ pub fn model_lines_on(
                 elbows: [0.0; 2],
                 path: vec![],
                 more: vec![],
+                is_mark: false,
             })
         })
     });
@@ -465,6 +480,7 @@ pub fn model_lines_on(
                 elbows: [0.0; 2],
                 path: vec![],
                 more: vec![],
+                is_mark: false,
             })
         })
     });

@@ -202,6 +202,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 191. Offset and Scale by clicks, pins that show, and the number of an array on the plan (11)
 192. Rails that go on over landings and round corners (9.1)
 193. Callouts of elevations and sections (9.7)
+194. Elevations from a mark in a plan, for the walls of rooms, up to four from each (9.7)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -287,7 +288,8 @@ Cloud features are excluded, as in the spec (21).
   way. They have built-in shapes, are placed in elevations and sections only, and belong to one wall
   rather than its type. Sweeps go on through a wall that ends on the same face. Curtain walls and
   walls that lean have neither. IFC files have reveals as part of the shape of their wall.
-- Elevations always look at the building from one of four sides. Sections jog in up to eight
+- The marks of elevations are hidden and shown along with sections, and have one look. An elevation in a room
+  goes by the room as it was when it was placed. There are no elevations of frames that follow a grid. Sections jog in up to eight
   parts, all looking the same way, with nothing in the view to show where one part meets the next. Their parts are dragged and not typed.
 - What is dragged in an elevation or a section is shown on the way as a box, not as itself.
   A distance is typed there only while dragging, and not for levels, whose heights are typed in
