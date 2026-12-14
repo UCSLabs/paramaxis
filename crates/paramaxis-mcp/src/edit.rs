@@ -1388,15 +1388,10 @@ fn run(
         "create_all_rooms" => {
             let level = a.level(t, names, "level")?;
             let model = BuildingModel::new(t);
-            let here = model.rooms().values();
-            let taken: Vec<_> = here
-                .filter(|r| r.level == level && r.scheme.is_none())
-                .map(|r| r.position)
-                .collect();
             let mut made = vec![];
-            for space in model.regions_on(t, level, None) {
+            for space in model.free_regions(t, level, None) {
                 // Slivers between walls are not rooms.
-                let free = space.area() > 0.5e6 && !taken.iter().any(|p| space.contains(*p));
+                let free = space.area() > 0.5e6;
                 if let Some(middle) = space.middle().filter(|_| free) {
                     made.push(t.create_room(level, middle)?);
                 }

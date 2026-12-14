@@ -15,9 +15,9 @@ use iced::{
 };
 use paramaxis_core::{
     BuildingModel, BuiltIn, Category, ConnectionKind, Document, EdgeLine, EdgeView, ElementId,
-    Enclosure, FilterUse, Graphics, LocationLine, Moment, Parameter, ParameterGroup, ParameterId,
-    Result, RunKind, Setting, StructuralType, Symbol, SymbolView, TopConstraint, Transaction,
-    Value, ViewFilter, ViewKind, VisualStyle, WallJoin, WorkPlane,
+    FilterUse, Graphics, LocationLine, Moment, Parameter, ParameterGroup, ParameterId, Result,
+    RunKind, Setting, StructuralType, Symbol, SymbolView, TopConstraint, Transaction, Value,
+    ViewFilter, ViewKind, VisualStyle, WallJoin, WorkPlane,
 };
 use paramaxis_tools::{
     Clicked, ComponentSettings, ComponentTool, CurtainJob, CurtainTool, DimensionTool, DraftKind,
@@ -3281,7 +3281,7 @@ impl App {
                 }
                 if let Tool::Room(tool) = tool {
                     let model = model_in(&self.doc, &self.model, &self.moments, id);
-                    let mut regions = free_regions(&self.doc, model, level, scheme).into_iter();
+                    let mut regions = model.free_regions(&self.doc, level, scheme).into_iter();
                     if !regions.any(|r| r.contains(pointer.at)) {
                         self.notice = Some(
                             "There is no free enclosed space there. Look for gaps in the walls."
@@ -3385,7 +3385,8 @@ impl App {
                 let same = tool.region.as_ref().is_some_and(|r| r.contains(pointer.at));
                 if !same {
                     let model = model_in(&self.doc, &self.model, &self.moments, view);
-                    tool.region = free_regions(&self.doc, model, level, tool.scheme)
+                    tool.region = model
+                        .free_regions(&self.doc, level, tool.scheme)
                         .into_iter()
                         .find(|r| r.contains(pointer.at));
                 }
@@ -5051,7 +5052,7 @@ impl App {
             .into_iter()
             .flat_map(|((level, scheme), view)| {
                 let model = model_in(&self.doc, &self.model, &self.moments, view);
-                let regions = free_regions(&self.doc, model, level, scheme);
+                let regions = model.free_regions(&self.doc, level, scheme);
                 regions.into_iter().map(move |r| ((level, scheme), r))
             })
             // Slivers between walls are not rooms.
@@ -8700,22 +8701,6 @@ fn next_level(doc: &Document, level: ElementId) -> Option<ElementId> {
     let from = doc.elevation(level).ok()?;
     let mut above = doc.levels().into_iter();
     above.find(|l| doc.elevation(*l).is_ok_and(|e| e > from + 1.0))
-}
-
-/// Enclosed spaces on a level that no room has yet.
-fn free_regions(
-    doc: &Document,
-    model: &BuildingModel,
-    level: ElementId,
-    scheme: Option<ElementId>,
-) -> Vec<Enclosure> {
-    let mut regions = model.regions_on(doc, level, scheme);
-    regions.retain(|region| {
-        let rooms = model.rooms().values();
-        let mut rooms = rooms.filter(|r| r.level == level && r.scheme == scheme);
-        !rooms.any(|r| region.contains(r.position))
-    });
-    regions
 }
 
 fn tab_style(theme: &Theme, active: bool) -> container::Style {

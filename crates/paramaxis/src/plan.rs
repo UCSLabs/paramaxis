@@ -791,14 +791,12 @@ impl Plan {
             let cut = cut.unwrap_or(CUT_HEIGHT);
             self.lines.extend(model_lines_on(doc, model, level, cut));
         }
-        let rooms = model.rooms().values();
-        let rooms = rooms.filter(|r| r.level == level && r.scheme == scheme);
-        self.rooms = rooms.cloned().collect();
+        self.rooms = model.rooms_shown(level, scheme, self.cut_at(doc));
         if scheme.is_some() {
             // Floors would only be mistaken for boundaries.
             self.slabs.clear();
         }
-        let groups = doc.color_groups(self.id, model);
+        let groups = doc.color_groups_of(self.id, self.rooms.iter(), model);
         self.colors = (groups.iter().enumerate())
             .flat_map(|(i, (_, ids))| ids.iter().map(move |id| (*id, i)))
             .collect();

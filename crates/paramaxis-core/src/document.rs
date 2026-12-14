@@ -1026,12 +1026,25 @@ impl Document {
         view: ElementId,
         model: &BuildingModel,
     ) -> Vec<(Option<Value>, Vec<ElementId>)> {
-        let (Ok(kind), Some(parameter)) = (self.view_kind(view), self.view_color(view)) else {
+        let Ok(kind) = self.view_kind(view) else {
+            return vec![];
+        };
+        let shown = |r: &&crate::RoomShape| r.level == kind.level() && r.scheme == kind.scheme();
+        self.color_groups_of(view, model.rooms().values().filter(shown), model)
+    }
+
+    /// The same for the rooms that it is known to show.
+    pub fn color_groups_of<'a>(
+        &self,
+        view: ElementId,
+        rooms: impl Iterator<Item = &'a crate::RoomShape>,
+        model: &BuildingModel,
+    ) -> Vec<(Option<Value>, Vec<ElementId>)> {
+        let Some(parameter) = self.view_color(view) else {
             return vec![];
         };
         let mut groups: Vec<(Option<Value>, Vec<ElementId>)> = vec![];
-        let shown = |r: &&crate::RoomShape| r.level == kind.level() && r.scheme == kind.scheme();
-        for room in model.rooms().values().filter(shown) {
+        for room in rooms {
             let column = crate::Column::Parameter(parameter);
             let value = self.schedule_value(&[room.id], column, false, model);
             match groups.iter_mut().find(|(v, _)| *v == value) {

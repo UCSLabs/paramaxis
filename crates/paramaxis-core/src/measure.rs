@@ -9,7 +9,7 @@ use crate::model::Record;
 use crate::slab::{edges, signed_area};
 use crate::{
     BuildingModel, Document, ElementId, Enclosure, Error, Line2, LocationLine, Loop, Point2,
-    Result, SlabShape, Transaction,
+    Result, RoomShape, SlabShape, Transaction,
 };
 
 /// How far into a wall the area of a room goes.
@@ -77,6 +77,143 @@ impl Plane {
     fn at(&self, p: Point2) -> f64 {
         let (dx, dy) = (p.x - self.origin.x, p.y - self.origin.y);
         self.z + dx * self.tilt.0 + dy * self.tilt.1
+    }
+}
+
+/// How high above a level something has to be for there to be a room there.
+const CLEAR: f64 = 100.0;
+
+impl Lid {
+    /// The plane that it is in, as its corners have it.
+    fn plane(&self) -> Plane {
+        let origin = self.outline[0];
+        let z = self.heights[0];
+        // Twice its area, and that seen along each axis.
+        let (mut whole, mut x, mut y) = (0.0, 0.0, 0.0);
+        let count = self.outline.len();
+        for i in 1..count - 1 {
+            let from = |j: usize| {
+                let p = self.outline[j];
+                (p.x - origin.x, p.y - origin.y, self.heights[j] - z)
+            };
+            let (a, b) = (from(i), from(i + 1));
+            whole += a.0 * b.1 - a.1 * b.0;
+            x += a.2 * b.1 - b.2 * a.1;
+            y += a.0 * b.2 - b.0 * a.2;
+        }
+        Plane {
+            origin,
+            z,
+            tilt: (x / whole, y / whole),
+        }
+    }
+}
+
+impl RoomShape {
+    /// The largest part of it that goes up past an elevation, if any does.
+    fn open_at(&self, z: f64) -> Option<Enclosure> {
+        let space = self.enclosure()?;
+        if !(self.bottom < z && z < self.top) {
+            return None;
+        }
+        let under: Vec<Loop> = self
+            .lids
+            .iter()
+            .filter(|l| l.heights.iter().any(|h| *h <= z))
+            .map(|l| {
+                let plane = l.plane();
+                part(&l.outline, &|p| z - plane.at(p))
+            })
+            .filter(|l| l.len() > 2)
+            .collect();
+        if under.is_empty() {
+            return Some(space.clone());
+        }
+        let whole: Vec<_> = std::iter::once(&space.outline)
+            .chain(&space.islands)
+            .cloned()
+            .collect();
+        let shapes = crate::cut::less(&whole, &crate::cut::union(&under)).into_iter();
+        let turned = |mut l: Loop, left: bool| {
+            if (signed_area(&l) > 0.0) != left {
+                l.reverse();
+            }
+            l
+        };
+        let parts = shapes.filter_map(|shape| {
+            let mut loops = shape.into_iter();
+            Some(Enclosure {
+                outline: turned(loops.next()?, true),
+                islands: loops.map(|l| turned(l, false)).collect(),
+            })
+        });
+        let largest = parts.max_by(|a, b| a.area().total_cmp(&b.area()))?;
+        // Slivers along an edge of a floor are not worth a name.
+        (largest.area() > 0.5e6).then_some(largest)
+    }
+}
+
+impl BuildingModel {
+    /// The rooms or areas to show on a plan: those on its level, and any from
+    /// below that go up past where it is cut, as far as they do. Those keep the
+    /// area that they have on their own level.
+    pub fn rooms_shown(
+        &self,
+        level: ElementId,
+        scheme: Option<ElementId>,
+        cut: f64,
+    ) -> Vec<RoomShape> {
+        let rooms = self.rooms().values().filter(|r| r.scheme == scheme);
+        let shown = rooms.filter_map(|room| {
+            if room.level == level {
+                return Some(room.clone());
+            }
+            if scheme.is_some() {
+                return None;
+            }
+            let open = room.open_at(cut)?;
+            let position = match open.contains(room.position) {
+                true => room.position,
+                false => open.middle()?,
+            };
+            let mut seen = room.clone();
+            seen.position = position;
+            seen.measured = seen.measured.or(room.enclosure().cloned());
+            seen.space = crate::RoomSpace::Enclosed(open);
+            Some(seen)
+        });
+        shown.collect()
+    }
+
+    /// Enclosed spaces on a level that no room has yet, and that are not the
+    /// upper part of one from below.
+    pub fn free_regions(
+        &self,
+        doc: &Document,
+        level: ElementId,
+        scheme: Option<ElementId>,
+    ) -> Vec<Enclosure> {
+        let mut regions = self.regions_on(doc, level, scheme);
+        let here = doc.elevation(level).unwrap_or_default() + CLEAR;
+        let rooms = self.rooms_shown(level, scheme, here);
+        regions.retain(|region| {
+            !rooms.iter().any(|room| {
+                if room.level == level {
+                    return region.contains(room.position);
+                }
+                let Some(open) = room.enclosure() else {
+                    return false;
+                };
+                let loops = |e: &Enclosure| {
+                    let all = std::iter::once(&e.outline).chain(&e.islands);
+                    all.cloned().collect::<Vec<_>>()
+                };
+                let both = crate::cut::pieces(&loops(region), &loops(open), true);
+                let both: f64 = both.iter().map(|l| signed_area(l).abs()).sum();
+                both > region.area() * 0.9
+            })
+        });
+        regions
     }
 }
 

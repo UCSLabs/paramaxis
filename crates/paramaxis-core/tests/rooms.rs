@@ -554,3 +554,48 @@ fn rooms_in_a_loft_find_the_gables() {
     assert!(h.model.rooms()[&loft].enclosure().is_some());
     assert!(h.area(loft) > 7500.0 * 3700.0, "{}", h.area(loft));
 }
+
+#[test]
+fn rooms_that_go_up_past_a_floor_are_on_the_plans_above() {
+    let mut h = plan();
+    let l2 = h.p.l2;
+    let up = h.p.doc.elevation(l2).unwrap();
+    // The walls of the hall go on up, with another room beside its upper part.
+    let walls = h.walls.clone();
+    h.edit(|t| {
+        let l3 = t.create_level(None, 2.0 * up)?;
+        let mut walls = walls.iter();
+        walls
+            .try_for_each(|w| t.set_parameter(*w, BuiltIn::TopConstraint, Value::Element(Some(l3))))
+    });
+    let room = h.room(5000.0, 1000.0);
+    let shown = |h: &Plan| h.model.rooms_shown(l2, None, up + 1200.0);
+    assert!(shown(&h).is_empty());
+    assert_eq!(h.model.free_regions(&h.p.doc, l2, None).len(), 2);
+    h.edit(|t| t.set_parameter(room, BuiltIn::UpperLimit, Value::Element(Some(l2))));
+    assert!(shown(&h).is_empty());
+    h.edit(|t| t.set_parameter(room, BuiltIn::LimitOffset, Value::Length(2500.0)));
+    let [seen] = &shown(&h)[..] else { panic!() };
+    assert_eq!((seen.id, seen.area()), (room, RIGHT));
+    assert_eq!(seen.enclosure(), h.model.rooms()[&room].enclosure());
+    // That space is not for another room, and nor is it an area.
+    assert_eq!(h.model.free_regions(&h.p.doc, l2, None).len(), 1);
+    // A gallery over the part with its name leaves the rest of it open.
+    h.edit(|t| {
+        let kind = t.types_in(Category::Floors)[0];
+        let at = |x, y| Point2::new(x, y);
+        let outline = vec![at(3e3, 0.0), at(5.5e3, 0.0), at(5.5e3, 4e3), at(3e3, 4e3)];
+        t.create_slab(kind, l2, 0.0, vec![outline])
+    });
+    let [seen] = &shown(&h)[..] else { panic!() };
+    assert_eq!(seen.area(), RIGHT);
+    let open = seen.enclosure().unwrap();
+    assert!(
+        (open.area() - 2400.0 * 3800.0).abs() < 1.0,
+        "{}",
+        open.area()
+    );
+    assert!(open.contains(seen.position));
+    // So there can be a room on the gallery.
+    assert_eq!(h.model.free_regions(&h.p.doc, l2, None).len(), 2);
+}
