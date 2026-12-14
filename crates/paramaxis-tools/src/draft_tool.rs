@@ -34,6 +34,8 @@ pub enum DraftKind {
     /// Between any two points.
     Measure,
     Keynote,
+    /// Says what something is made of.
+    Material,
     /// Numbers up a stair.
     Steps,
     Cloud,
@@ -76,6 +78,7 @@ impl DraftKind {
             Self::Mask => "Masking region",
             Self::Measure => "Measure",
             Self::Keynote => "Keynote",
+            Self::Material => "Material tag",
             Self::Steps => "Tread numbers",
             Self::Cloud => "Revision cloud",
             Self::Matchline => "Matchline",
@@ -130,6 +133,7 @@ impl DraftKind {
                 | Self::Mask
                 | Self::Measure
                 | Self::Keynote
+                | Self::Material
                 | Self::Cloud
                 | Self::Spot
                 | Self::Roof
@@ -376,7 +380,10 @@ impl DraftTool {
             steps: None,
             typed: String::new(),
             key: None,
-            from: KeynoteFrom::User,
+            from: match kind {
+                DraftKind::Material => KeynoteFrom::Material,
+                _ => KeynoteFrom::User,
+            },
             about: None,
         }
     }
@@ -404,8 +411,9 @@ impl DraftTool {
             (DraftKind::Measure, _, 1) => "Click the point to measure to.",
             (DraftKind::Measure, _, 2..) => "Click where the dimension goes.",
             (DraftKind::Keynote, _, 0) => "Click what the keynote is about.",
-            (DraftKind::Keynote, _, 1) => "Click where to write it.",
-            (DraftKind::Keynote, ..) => "Type its key, then press Enter.",
+            (DraftKind::Material, _, 0) => "Click a layer or a face to say what it is made of.",
+            (DraftKind::Keynote | DraftKind::Material, _, 1) => "Click where to write it.",
+            (DraftKind::Keynote | DraftKind::Material, ..) => "Type its key, then press Enter.",
             (DraftKind::Reference, _, placed) if self.mark.is_some() => match (self.mark, placed) {
                 (Some(MarkShape::Callout), 0) => "Click one corner of what the view is of.",
                 (Some(MarkShape::Callout), _) => "Click the opposite corner.",
@@ -560,7 +568,7 @@ impl DraftTool {
                 },
                 _ => return None,
             },
-            DraftKind::Keynote => match self.points[..] {
+            DraftKind::Keynote | DraftKind::Material => match self.points[..] {
                 [to] => Draft::Keynote {
                     at,
                     to,
@@ -780,6 +788,7 @@ impl DraftTool {
             | DraftKind::Mask
             | DraftKind::Measure
             | DraftKind::Keynote
+            | DraftKind::Material
             | DraftKind::Cloud
             | DraftKind::Matchline
             | DraftKind::Crop
@@ -854,7 +863,9 @@ impl DraftTool {
             DraftKind::Row | DraftKind::Spot => self.points.len() == 1,
             DraftKind::Measure | DraftKind::Insulation => self.points.len() == 2,
             DraftKind::North | DraftKind::Crop | DraftKind::Callout => self.points.len() == 1,
-            DraftKind::Keynote if self.key.is_some() || self.about.is_some() => {
+            DraftKind::Keynote | DraftKind::Material
+                if self.key.is_some() || self.about.is_some() =>
+            {
                 self.points.len() == 1
             }
             // Now it needs typing.
@@ -1080,7 +1091,21 @@ impl DraftTool {
 
     /// Whether the next click has to be on something that has a key.
     pub fn wants_target(&self) -> bool {
-        self.kind == DraftKind::Keynote && self.from != KeynoteFrom::User && self.points.is_empty()
+        let is_about = matches!(self.kind, DraftKind::Keynote | DraftKind::Material);
+        is_about && self.from != KeynoteFrom::User && self.points.is_empty()
+    }
+
+    /// What was found there. Returns whether that is any use.
+    pub fn aim(&mut self, doc: &Document, about: Option<KeynoteOf>) -> bool {
+        self.about = match (self.kind, about) {
+            (DraftKind::Material, Some(KeynoteOf::Material { of, material })) => {
+                // For while it is being placed.
+                self.key = doc.described(material).map(String::from);
+                Some(KeynoteOf::Description { of, material })
+            }
+            (_, about) => about,
+        };
+        self.about.is_some()
     }
 
     /// Has this key for the one being typed, or else for each from now on.

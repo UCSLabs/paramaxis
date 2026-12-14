@@ -2902,8 +2902,8 @@ impl App {
                             let is_cut = elevation.is_cut();
                             let beyond = if is_cut { 0.0 } else { -1.0e9 };
                             let about = found.map(|f| (f.1, plane.point(at.x, beyond), seen));
-                            tool.about = crate::keynotes::about(&self.doc, model, tool.from, about);
-                            if tool.about.is_none() {
+                            let about = crate::keynotes::about(&self.doc, model, tool.from, about);
+                            if !tool.aim(&self.doc, about) {
                                 let why = crate::keynotes::nothing_there(tool.from);
                                 self.notice = Some(why.into());
                                 return Task::none();
@@ -3297,8 +3297,8 @@ impl App {
                     let target = plan.taggable(&self.doc, pointer).map(|(id, _)| id);
                     let model = model_in(&self.doc, &self.model, &self.moments, id);
                     let about = target.map(|id| (id, pointer.at, None));
-                    tool.about = crate::keynotes::about(&self.doc, model, tool.from, about);
-                    if tool.about.is_none() {
+                    let about = crate::keynotes::about(&self.doc, model, tool.from, about);
+                    if !tool.aim(&self.doc, about) {
                         self.notice = Some(crate::keynotes::nothing_there(tool.from).into());
                         return Task::none();
                     }
@@ -7023,6 +7023,7 @@ impl App {
                         draft(i::COORDINATES, "Spot coordinates", DraftKind::Coordinates),
                         draft(i::SLOPE, "Spot slope", DraftKind::Slope),
                         draft(i::MEASURE, "Measure", DraftKind::Measure),
+                        draft(i::NORTH, "North arrow", DraftKind::North),
                     ],
                 ),
                 P::new(
@@ -7038,7 +7039,6 @@ impl App {
                         draft(i::REGION, "Hatched region", DraftKind::Region),
                         draft(i::MASK, "Masking region", DraftKind::Mask),
                         draft(i::CLOUD, "Revision cloud", DraftKind::Cloud),
-                        draft(i::NORTH, "North arrow", DraftKind::North),
                     ],
                 ),
                 P::new(
@@ -7063,6 +7063,7 @@ impl App {
                     ],
                     vec![
                         run(i::TAG_ALL, "Tag all", Command::TagAll),
+                        draft(i::MATERIAL_TAG, "Material tag", DraftKind::Material),
                         draft(i::STEPS, "Tread numbers", DraftKind::Steps),
                         run(i::ROOM, "Tag room", Command::TagRoom)
                             .active(matches!(&self.tool, Some(Tool::Tag(t)) if t.rooms)),
@@ -11901,7 +11902,43 @@ mod tests {
         assert_eq!(shown(&ui).len(), 2, "{}", ui.0.status());
         let mut all = ui.0.doc.materials().into_iter();
         let brick = all.find(|m| ui.0.doc.name(*m) == Ok("Facing Brick"));
-        assert_eq!(ui.0.doc.material(brick.unwrap()).unwrap().keynote, "F30");
+        let brick = brick.unwrap();
+        assert_eq!(ui.0.doc.material(brick).unwrap().keynote, "F30");
+
+        // A tag says what it is in words, and is no keynote.
+        ui.named(key::Named::Escape);
+        ui.choose("Material tag");
+        ui.click(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
+        assert!(
+            ui.0.status().contains("with a material"),
+            "{}",
+            ui.0.status()
+        );
+        ui.click(wall);
+        ui.click(Point::new(beside.x, beside.y + 200.0));
+        assert_eq!((ui.0.review.page, shown(&ui).len()), (None, 2));
+        let says = |ui: &Ui| {
+            let view = ui.0.front_plan().unwrap();
+            let all = ui.0.doc.annotations(view, &ui.0.model).into_iter();
+            let words = all.filter_map(|(_, a)| match a {
+                paramaxis_core::Annotation::Drawn(Category::Tags, d) => {
+                    Some((d.lines.len(), d.label?.1))
+                }
+                _ => None,
+            });
+            words.collect::<Vec<_>>()
+        };
+        assert!(
+            says(&ui).contains(&(1, "Facing Brick".into())),
+            "{:?}",
+            says(&ui)
+        );
+        ui.0.change("Describe", |t| {
+            let mut new = t.material(brick)?.clone();
+            new.description = "Red facing brick".into();
+            t.set_material(brick, new)
+        });
+        assert!(says(&ui).contains(&(1, "Red facing brick".into())));
     }
 
     #[test]

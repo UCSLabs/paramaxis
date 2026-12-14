@@ -46,19 +46,26 @@ pub enum KeynoteOf {
     Element(ElementId),
     /// The material of one layer of it has the key.
     Material { of: ElementId, material: ElementId },
+    /// What the material of one layer of it is, in words. This is no keynote,
+    /// though it looks and is placed like one.
+    Description { of: ElementId, material: ElementId },
 }
 
 impl KeynoteOf {
     /// What it points to.
     pub fn element(self) -> ElementId {
         match self {
-            Self::Element(id) | Self::Material { of: id, .. } => id,
+            Self::Element(id)
+            | Self::Material { of: id, .. }
+            | Self::Description { of: id, .. } => id,
         }
     }
 
     pub(crate) fn element_mut(&mut self) -> &mut ElementId {
         match self {
-            Self::Element(id) | Self::Material { of: id, .. } => id,
+            Self::Element(id)
+            | Self::Material { of: id, .. }
+            | Self::Description { of: id, .. } => id,
         }
     }
 }
@@ -212,12 +219,26 @@ impl Document {
                 let material = self.material(material);
                 material.map_or(String::new(), |m| m.keynote.clone())
             }
+            KeynoteOf::Description { .. } => String::new(),
         }
+    }
+
+    /// What a material is described as, or what it is called if it is not.
+    pub fn described(&self, material: ElementId) -> Option<&str> {
+        let material = self.material(material).ok()?;
+        Some(match material.description.trim() {
+            "" => &material.name,
+            description => description,
+        })
     }
 
     /// The key that a keynote shows, if it is one.
     pub fn key_of(&self, draft: &Draft) -> Option<String> {
         match draft {
+            Draft::Keynote {
+                about: Some(KeynoteOf::Description { .. }),
+                ..
+            } => None,
             Draft::Keynote {
                 about: Some(about), ..
             } => Some(self.key_about(*about)),
@@ -342,6 +363,7 @@ impl Transaction<'_> {
                     new.keynote = to.into();
                     return self.set_material(material, new);
                 }
+                Some(KeynoteOf::Description { .. }) => return Err(wrong_kind(id, "keynote")),
             },
             _ => return Err(wrong_kind(id, "keynote")),
         }

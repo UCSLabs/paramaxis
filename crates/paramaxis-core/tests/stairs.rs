@@ -1225,3 +1225,28 @@ fn steps_of_spirals_are_numbered_round_them() {
     assert!(all.iter().all(|(p, _)| (out(p) - 1800.0).abs() < 1e-6));
     assert!((all[0].0.x - 1800.0).abs() < 1e-6 && all[1].0.y > 0.0);
 }
+
+#[test]
+fn numbers_copied_with_their_stair_are_of_the_copy() {
+    let mut h = Tower::new();
+    let kind = h.p.doc.types_in(Category::Stairs)[0];
+    let (l1, l2) = (h.p.l1, h.p.l2);
+    let top = TopConstraint::Level {
+        level: l2,
+        offset: 0.0,
+    };
+    let run = Line2::new(Point2::new(0.0, 0.0), Point2::new(0.0, 5000.0));
+    let stair = h.edit(|t| t.create_stair(kind, l1, top, 1000.0, vec![run]));
+    let view = h.p.doc.views()[0].0;
+    let draft = h.p.doc.steps_under(l1, Point2::new(300.0, 500.0)).unwrap();
+    let numbers = h.edit(|t| t.create_draft(view, draft));
+    let of = |h: &Tower, id| match h.p.doc.draft(id) {
+        Some(Draft::Steps { stair, .. }) => Some(*stair),
+        _ => None,
+    };
+    let along = Transform::translation(3000.0, 0.0);
+    let made = h.edit(|t| t.copy(&[stair, numbers].into(), &along));
+    let copied = made.iter().find_map(|id| of(&h, *id)).unwrap();
+    assert!(copied != stair && made.contains(&copied));
+    assert_eq!(of(&h, numbers), Some(stair));
+}

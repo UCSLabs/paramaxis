@@ -641,6 +641,21 @@ impl Draft {
                     ..Drawn::default()
                 }
             }
+            // Words by themselves, that go on away from what they are about.
+            Self::Keynote {
+                at,
+                to,
+                key,
+                about: Some(crate::KeynoteOf::Description { .. }),
+            } => {
+                let away = if to.x < at.x { 1.0 } else { -1.0 };
+                let half = (long(key) * 3.5 / 2.0 + 0.8) * paper;
+                Drawn {
+                    lines: vec![(vec![*at, *to], false)],
+                    label: Some((Point2::new(at.x + away * half, at.y), key.clone())),
+                    ..Drawn::default()
+                }
+            }
             Self::Keynote { at, to, key, .. } => {
                 let half = (key.chars().count() as f64 * paper * 1.0).max(paper * 2.5);
                 let high = paper * 2.5;
@@ -963,6 +978,15 @@ impl Document {
                 let each = (0..=(count as u32).min(5000))
                     .map(|i| (line.at(half + step * f64::from(i)), dy.atan2(dx), false));
                 self.item_drawn(kind, &each.collect::<Vec<_>>())
+            }
+            Draft::Keynote {
+                at,
+                to,
+                about: about @ Some(crate::KeynoteOf::Description { material, .. }),
+                ..
+            } => {
+                let key = self.described(material).unwrap_or("?").to_string();
+                Draft::Keynote { at, to, key, about }.plainly(paper)
             }
             Draft::Keynote {
                 at,
@@ -1553,4 +1577,17 @@ impl Transaction<'_> {
         };
         self.add_drafting(category, drafting)
     }
+}
+
+/// Roughly how long words are in plain writing, for writing one high from one
+/// line to the next. Nothing here knows the letters that they are drawn with.
+fn long(words: &str) -> f64 {
+    let one = |c: char| match c {
+        'i' | 'j' | 'l' | 'I' | ' ' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' => 0.26,
+        'f' | 'r' | 't' | '(' | ')' | '-' | '/' => 0.32,
+        'm' | 'w' | 'M' | 'W' | '@' | '%' => 0.85,
+        c if c.is_uppercase() => 0.7,
+        _ => 0.54,
+    };
+    words.chars().map(one).sum()
 }

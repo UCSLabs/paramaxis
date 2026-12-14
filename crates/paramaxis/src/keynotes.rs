@@ -435,7 +435,9 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
     let about = about.map(|about| {
         let name = match about {
             KeynoteOf::Element(id) => doc.type_of(id).and_then(|kind| doc.name(kind)),
-            KeynoteOf::Material { material, .. } => doc.name(material),
+            KeynoteOf::Material { material, .. } | KeynoteOf::Description { material, .. } => {
+                doc.name(material)
+            }
         };
         let name = name.unwrap_or_default();
         let says =

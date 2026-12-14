@@ -525,6 +525,10 @@ pub(crate) fn repoint(
                 let of = about.element_mut();
                 *of = *copies.get(of).unwrap_or(of);
             }
+            Shape::Drafting(Drafting {
+                kind: Draft::Radius { wall: of, .. } | Draft::Steps { stair: of, .. },
+                ..
+            }) => *of = *copies.get(of).unwrap_or(of),
             // All of them or none, or it would measure from one to the other.
             Shape::Dimension(d) if d.references.iter().all(|r| copies.contains_key(&r.element)) => {
                 for reference in &mut d.references {
