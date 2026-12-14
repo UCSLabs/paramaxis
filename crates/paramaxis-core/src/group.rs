@@ -280,7 +280,10 @@ impl Transaction<'_> {
             Shape::Wall(w) => (&mut w.base_level, Some(&mut w.top)),
             Shape::Shaft(s) if s.through.is_some() => return Ok(()),
             Shape::Shaft(s) => (&mut s.level, Some(&mut s.top)),
-            Shape::Stair(s) => (&mut s.level, Some(&mut s.top)),
+            Shape::Stair(s) => {
+                s.on_to = s.on_to.and_then(shifted);
+                (&mut s.level, Some(&mut s.top))
+            }
             Shape::Component(c) => (&mut c.level, None),
             Shape::Opening(o) => (&mut o.level, None),
             Shape::Slab(s) => (&mut s.level, None),

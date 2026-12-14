@@ -97,8 +97,9 @@ use crate::{
 /// 120 widths and other looks of columns in schedules,
 /// 121 parts of schedules on sheets,
 /// 122 what railings go up and down with,
-/// and 123 grids of curtain walls changed by hand. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 123;
+/// 123 grids of curtain walls changed by hand,
+/// and 124 stairs that go on past their top level. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 124;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -553,6 +554,7 @@ impl Document {
                             if let TopConstraint::Level { level, .. } = stair.top {
                                 self.level(level)?;
                             }
+                            stair.on_to.map_or(Ok(()), |l| self.level(l).map(drop))?;
                             stair.runs.iter().try_for_each(|r| check_straight(*r))?;
                             kind.stair.is_some()
                         }

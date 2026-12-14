@@ -243,6 +243,11 @@ const OPERATIONS: &[Operation] = &[
                 Id,
                 "A stair or ramp type. The usual stair if left out.",
             ),
+            (
+                "on_to",
+                Id,
+                "A level above its top, to build the same again up to, a storey at a time.",
+            ),
         ],
     },
     Operation {
@@ -1256,7 +1261,12 @@ fn run(
                 _ => Err(Problem::from("each run must be two points")),
             });
             let runs = runs.collect::<Result<Vec<_>, _>>()?;
-            one(t.create_stair(kind, level, top, a.number("width")?, runs)?)
+            let made = t.create_stair(kind, level, top, a.number("width")?, runs)?;
+            if a.get("on_to").is_some() {
+                let on_to = a.level(t, names, "on_to")?;
+                t.continue_stair(made, Some(on_to))?;
+            }
+            one(made)
         }
         "create_beams" => {
             let level = a.level(t, names, "level")?;

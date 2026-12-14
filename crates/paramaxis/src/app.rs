@@ -2702,6 +2702,10 @@ impl App {
             }
             Ok(Some(id)) => {
                 self.model_changed();
+                if matches!(&self.tool, Some(Tool::Stair(t)) if t.is_redrawing()) {
+                    self.run(Command::Select);
+                    self.select(Some(id));
+                }
                 let name = self.doc.name(id).unwrap_or_default().to_string();
                 self.notice = match self.doc.category(id) {
                     Ok(Category::Levels) => Some(format!(
@@ -2710,6 +2714,7 @@ impl App {
                     Ok(Category::Sections) => {
                         Some(format!("Added {name}. Open it from the Project Browser."))
                     }
+                    Ok(Category::Stairs | Category::Ramps) => self.doc.stair_warning(id),
                     _ => None,
                 };
                 self.ask_for_key(id);
@@ -3789,6 +3794,8 @@ impl App {
                     Some(Tool::Structure(tool)) => {
                         self.structure_settings.insert(tool.kind, tool.settings);
                     }
+                    // What it was drawn with before is not what the next will be.
+                    Some(Tool::Stair(tool)) if tool.is_redrawing() => {}
                     Some(Tool::Stair(tool)) => {
                         if let Ok(category) = self.doc.category(tool.settings.type_id) {
                             self.stair_settings.insert(category, tool.settings);
@@ -4991,6 +4998,7 @@ impl App {
                         }
                     }
                     None if t.category(*id) == Ok(Category::Walls) => t.flip_wall(*id)?,
+                    None if t.stair_goes_on_to(*id).is_ok() => t.flip_stair(*id)?,
                     None if t.category(*id) == Ok(Category::Sections) => t.flip_section(*id)?,
                     None if let Ok(Parameter {
                         value: Some(Value::Angle(turn)),
@@ -5232,6 +5240,30 @@ impl App {
                         self.open_plan_for(host.unwrap_or(sketch.category), level);
                     }
                     self.start_sketch(sketch);
+                }
+            }
+            M::ContinueStair(on_to) => {
+                self.apply_drafts();
+                let stairs = self.view.selected.clone();
+                self.change("Select Levels", |t| {
+                    stairs.iter().try_for_each(|s| t.continue_stair(*s, on_to))
+                });
+                let mut warnings = stairs.iter().filter_map(|s| self.doc.stair_warning(*s));
+                if let Some(warning) = warnings.next() {
+                    self.notice = Some(warning);
+                }
+            }
+            M::RedrawStair(id) => {
+                self.apply_drafts();
+                match StairTool::redraw(&self.doc, id) {
+                    Ok(tool) => {
+                        if let Ok(drawn) = self.doc.stair_drawn(id) {
+                            self.open_plan_for(Category::Stairs, drawn.level);
+                        }
+                        self.run(Command::Select);
+                        self.tool = Some(Tool::Stair(tool));
+                    }
+                    Err(error) => self.notice = Some(format!("Not opened: {error}")),
                 }
             }
             M::HostRailing(on) => {
@@ -6933,6 +6965,10 @@ impl App {
                     edit,
                 ));
             }
+            if self.doc.stair_goes_on_to(*first).is_ok() {
+                let edit = about(properties::Message::RedrawStair(*first));
+                own.push(B::new(i::EDIT, "Redraw", edit));
+            }
             if self.doc.model_text(*first).is_ok() {
                 let edit = Command::Review(review::Page::ModelText);
                 own.push(press(i::EDIT, "Edit text…", edit));
@@ -7013,6 +7049,7 @@ impl App {
             Tool::Note(_) => "Place Text".into(),
             Tool::Draft(t, _) => t.kind.name().into(),
             Tool::Component(_) => "Place Component".into(),
+            Tool::Stair(tool) if tool.is_redrawing() => "Redraw Stair or Ramp".into(),
             Tool::Stair(_) => "Place Stair or Ramp".into(),
             Tool::Railing(_) => "Place Railing".into(),
             Tool::Structure(t) => format!("Place {}", t.kind.name()),
@@ -7954,7 +7991,7 @@ impl App {
                     !sample::missing(&self.doc, tool.category).is_empty(),
                 )
                 .map(Message::OpeningOptions),
-                Some(Tool::Stair(tool)) => {
+                Some(Tool::Stair(tool)) if !tool.is_redrawing() => {
                     let category = self.doc.category(tool.settings.type_id);
                     let category = category.unwrap_or(Category::Stairs);
                     tool_options::stair_palette(&self.doc, category, &tool.settings, &self.texts)
@@ -17824,6 +17861,49 @@ mod tests {
         send(&mut ui, family::Message::Submitted);
         let (_, high) = ui.0.model.components()[&desk].extent();
         assert_eq!(high, 830.0, "{}", ui.0.status());
+    }
+
+    #[test]
+    fn stairs_are_redrawn_and_go_on_up() {
+        use paramaxis_core::{Category, Line2, Point2, TopConstraint};
+        let mut ui = Ui::with(paramaxis_core::starter::empty().unwrap());
+        let mut stair = None;
+        ui.0.change("Stair", |t| {
+            let level = t.levels()[0];
+            for z in [6000.0, 9000.0] {
+                t.create_level(None, z)?;
+            }
+            let kind = t.types_in(Category::Stairs)[0];
+            let run = Line2::new(Point2::new(0.0, 0.0), Point2::new(4320.0, 0.0));
+            let top = TopConstraint::Unconnected { height: 3000.0 };
+            stair = Some(t.create_stair(kind, level, top, 1000.0, vec![run])?);
+            Ok(())
+        });
+        let stair = stair.unwrap();
+        ui.0.select(Some(stair));
+        let high = |ui: &Ui| ui.0.model.components()[&stair].extent().1;
+        let was = high(&ui);
+        let last = *ui.0.doc.levels_over_stair(stair).last().unwrap();
+        let to = |on_to| Message::Properties(properties::Message::ContinueStair(on_to));
+        let _ = ui.0.update(to(Some(last)));
+        assert!((high(&ui) - was - 6000.0).abs() < 1e-6, "{}", high(&ui));
+        assert_eq!(ui.0.status(), "Ready");
+
+        ui.choose("Redraw");
+        assert!(matches!(&ui.0.tool, Some(Tool::Stair(t)) if t.is_redrawing()));
+        let plan = *ui.0.plans.keys().next().unwrap();
+        let size = ui.0.plans[&plan].seen.get();
+        let view = ui.0.plans[&plan].transform(size);
+        let screen = |x: f64, y: f64| in_pane(view.to_screen(Point2::new(x, y), size), size);
+        // Shorter than it has to be, so its risers are too tall.
+        ui.click(screen(300.0, 400.0));
+        ui.click(screen(3000.0, 400.0));
+        ui.named(key::Named::Enter);
+        assert!(ui.0.status().contains("type allows"), "{}", ui.0.status());
+        assert!(ui.0.tool.is_none() && ui.0.view.selected.contains(&stair));
+        let kind = ui.0.doc.types_in(Category::Stairs)[0];
+        assert_eq!(ui.0.doc.instances_of(kind), [stair]);
+        assert_eq!(ui.0.doc.stair_goes_on_to(stair), Ok(Some(last)));
     }
 
     #[test]

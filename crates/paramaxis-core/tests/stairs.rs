@@ -126,6 +126,78 @@ fn ramps_slope_and_rest() {
 }
 
 #[test]
+fn stairs_go_on_up_to_other_levels() {
+    let mut h = Tower::new();
+    let stair = h.stair(Category::Stairs, &dogleg());
+    let one = h.parts(stair).len();
+    let (l3, l4) = h.edit(|t| Ok((t.create_level(None, 6000.0)?, t.create_level(None, 9600.0)?)));
+    assert_eq!(h.p.doc.levels_over_stair(stair), [l3, l4]);
+    h.edit(|t| t.continue_stair(stair, Some(l3)));
+    assert_eq!(h.parts(stair).len(), one * 2);
+    assert!(h.p.doc.stair_warning(stair).is_none());
+    // The last storey is taller, so the same steps are too.
+    h.edit(|t| t.continue_stair(stair, Some(l4)));
+    assert_eq!(h.parts(stair).len(), one * 3);
+    let tops = h.parts(stair).iter().filter(|p| p.color != Color::GLASS);
+    assert!(tops.map(|p| p.extent().1).fold(0.0, f64::max) > 9600.0);
+    let warning = h.p.doc.stair_warning(stair).unwrap();
+    assert!(
+        warning.contains("needs 20") && warning.contains("200 mm"),
+        "{warning}"
+    );
+    // A railing on the next floor up goes by the storey it is on.
+    let l2 = h.p.l2;
+    let path = vec![Point2::new(-400.0, 0.0), Point2::new(-400.0, 2000.0)];
+    let rail = h.edit(|t| {
+        let made = t.create_railing(l2, path)?;
+        t.host_railing(made, Some(stair))?;
+        Ok(made)
+    });
+    let (low, high) = h.model.components()[&rail].extent();
+    assert!(low > 3000.0 && high < 6000.0, "{low} {high}");
+    // Without its last level, it goes as far as the one below.
+    h.edit(|t| t.delete(l4));
+    assert_eq!(h.p.doc.stair_goes_on_to(stair), Ok(Some(l3)));
+    let l1 = h.p.l1;
+    let below = |t: &mut Transaction<'_>| t.continue_stair(stair, Some(l1));
+    assert!(h.p.doc.transact("Below", below).is_err());
+    h.edit(|t| t.continue_stair(stair, None));
+    assert_eq!(h.parts(stair).len(), one);
+}
+
+#[test]
+fn stairs_are_flipped_and_drawn_again() {
+    let mut h = Tower::new();
+    let stair = h.stair(Category::Stairs, &dogleg());
+    let first = h.parts(stair)[0].outline.clone();
+    h.edit(|t| t.flip_stair(stair));
+    // It now starts where it ended, beside where it did.
+    let x = |outline: &[Point2]| outline.iter().map(|p| p.x).fold(f64::MAX, f64::min);
+    assert!((x(&h.parts(stair)[0].outline) - x(&first) - 1200.0).abs() < 1e-6);
+    h.edit(|t| t.flip_stair(stair));
+    assert!((x(&h.parts(stair)[0].outline) - x(&first)).abs() < 1e-6);
+    let straight = [line(0.0, 0.0, 270.0 * 17.0, 0.0)];
+    let drawn = h.stair(Category::Stairs, &straight);
+    h.edit(|t| t.redraw_stair(stair, drawn));
+    assert!(h.p.doc.category(drawn).is_err());
+    let alike = h.stair(Category::Stairs, &straight);
+    assert_eq!(h.parts(stair), h.parts(alike));
+    // A spiral ends up at the same places the other way round.
+    let kind = h.p.doc.types_in(Category::Stairs)[0];
+    let (l1, l2) = (h.p.l1, h.p.l2);
+    let top = TopConstraint::Level {
+        level: l2,
+        offset: 0.0,
+    };
+    let ends = [Point2::new(2000.0, 0.0), Point2::new(0.0, 0.0)];
+    let spiral = h.edit(|t| t.create_spiral_stair(kind, l1, top, 900.0, ends, false));
+    let before = h.p.doc.stair_drawn(spiral).unwrap();
+    h.edit(|t| t.flip_stair(spiral));
+    let after = h.p.doc.stair_drawn(spiral).unwrap();
+    assert!(after.clockwise && !before.clockwise);
+}
+
+#[test]
 fn railings_run_along_a_path() {
     let mut h = Tower::new();
     let l1 = h.p.l1;

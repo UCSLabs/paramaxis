@@ -165,7 +165,7 @@ pub use sheet::{
 pub use side_note::{Edge, SideReference};
 pub use site::{boundary_from_bearings, outline_round, read_bearings, read_survey};
 pub use slab::{Boundary, Loop, Region, SlabShape, is_inside};
-pub use stair::{CurtainGrid, StairRules, risers_in};
+pub use stair::{CurtainGrid, StairDrawn, StairRules, risers_in};
 pub use steel::{Grade, SteelRules, SteelUse};
 pub use strength::{MemberCheck, MemberRules};
 pub use structure::{ConnectionKind, Justification, Profile, StructuralType, Stuff};

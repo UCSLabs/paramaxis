@@ -1,6 +1,8 @@
 //! Stairs, ramps, railings and the insides of curtain walls. All are built from
 //! [`Prism`]s, like things from families.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::document::wrong_kind;
@@ -91,6 +93,23 @@ pub(crate) struct Stair {
     /// Whether steps carry on round the corners between runs, in place of
     /// landings.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub winders: bool,
+    /// The level that the same stair is built again up to, a storey at a time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_to: Option<ElementId>,
+}
+
+/// What a stair was drawn with, to draw it again.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StairDrawn {
+    pub type_id: ElementId,
+    pub level: ElementId,
+    pub top: TopConstraint,
+    /// How far up it goes.
+    pub height: f64,
+    pub width: f64,
+    pub spiral: bool,
+    pub clockwise: bool,
     pub winders: bool,
 }
 
@@ -586,12 +605,16 @@ impl Document {
 
     /// Stairs, ramps and railings, as built.
     pub(crate) fn stair_shape(&self, id: ElementId) -> Option<ComponentShape> {
-        let base = self.elevation(id).ok()?;
         let (prisms, symbol, position) = match &self.instance(id).ok()?.shape {
             Shape::Stair(stair) => {
                 let rules = self.stair_rules(self.type_of(id).ok()?).ok()?;
-                let height = self.top_of(id).ok()?.1;
-                let (prisms, symbol) = stair.prisms(&rules, base, height);
+                let mut prisms = vec![];
+                let mut symbol = vec![];
+                for (base, height) in self.flights(id).ok()? {
+                    let (built, shown) = stair.prisms(&rules, base, height);
+                    prisms.extend(built);
+                    symbol = shown;
+                }
                 (prisms, symbol, stair.runs.first()?.start)
             }
             Shape::Railing(railing) => (self.railing_parts(id)?, vec![], *railing.path.first()?),
@@ -605,6 +628,111 @@ impl Document {
             symbol,
             strokes: vec![],
             cloud: None,
+        })
+    }
+
+    /// The base of each storey that a stair climbs, and how high that is.
+    pub(crate) fn flights(&self, id: ElementId) -> Result<Vec<(f64, f64)>> {
+        let mut flights = vec![(self.elevation(id)?, self.top_of(id)?.1)];
+        let mut at = flights[0].0 + flights[0].1;
+        for (_, up_to) in self.storeys_above(at, self.stair(id)?.on_to)? {
+            flights.push((at, up_to - at));
+            at = up_to;
+        }
+        Ok(flights)
+    }
+
+    fn top_elevation(&self, stair: &Stair) -> Result<f64> {
+        let height = self.height_to(stair.level, stair.base_offset, stair.top)?;
+        Ok(self.level(stair.level)?.elevation + stair.base_offset + height)
+    }
+
+    /// Levels over the top of a stair, as far as one of them.
+    fn storeys_above(&self, top: f64, last: Option<ElementId>) -> Result<Vec<(ElementId, f64)>> {
+        let Some(last) = last else {
+            return Ok(vec![]);
+        };
+        let last = self.level(last)?.elevation;
+        let levels = self.levels().into_iter();
+        let heights = levels.filter_map(|l| Some((l, self.level(l).ok()?.elevation)));
+        let mut above: Vec<_> = heights
+            .filter(|(_, z)| *z > top + MIN_SIZE && *z <= last + 1e-6)
+            .collect();
+        above.sort_by(|a, b| a.1.total_cmp(&b.1));
+        above.dedup_by(|a, b| (a.1 - b.1).abs() < MIN_SIZE);
+        Ok(above)
+    }
+
+    /// The level that a stair or ramp is built again up to, if it goes on past
+    /// its top.
+    pub fn stair_goes_on_to(&self, id: ElementId) -> Result<Option<ElementId>> {
+        Ok(self.stair(id)?.on_to)
+    }
+
+    /// Levels that it could go on up to, the lowest first.
+    pub fn levels_over_stair(&self, id: ElementId) -> Vec<ElementId> {
+        let height = |l: &ElementId| self.level(*l).map_or(f64::MIN, |l| l.elevation);
+        let levels = self.levels().into_iter();
+        let last = levels.max_by(|a, b| height(a).total_cmp(&height(b)));
+        let top = self.stair(id).and_then(|s| self.top_elevation(s));
+        let above = top.and_then(|top| self.storeys_above(top, last));
+        let above = above.unwrap_or_default();
+        above.into_iter().map(|(level, _)| level).collect()
+    }
+
+    /// The highest level still there that a stair can go on to, when its own
+    /// is deleted.
+    pub(crate) fn next_stop_down(
+        &self,
+        stair: &Stair,
+        gone: &BTreeSet<ElementId>,
+    ) -> Result<Option<ElementId>> {
+        let above = self.storeys_above(self.top_elevation(stair)?, stair.on_to)?;
+        let mut left = above.into_iter().map(|(level, _)| level);
+        Ok(left.rfind(|level| !gone.contains(level)))
+    }
+
+    pub fn stair_drawn(&self, id: ElementId) -> Result<StairDrawn> {
+        let stair = self.stair(id)?;
+        Ok(StairDrawn {
+            type_id: self.type_of(id)?,
+            level: stair.level,
+            top: stair.top,
+            height: self.top_of(id)?.1,
+            width: stair.width,
+            spiral: stair.sweep.is_some(),
+            clockwise: stair.sweep.is_some_and(|s| s < 0.0),
+            winders: stair.winders,
+        })
+    }
+
+    /// What is wrong with how a stair climbs, if anything: risers taller than
+    /// its type allows, or a ramp that is too steep.
+    pub fn stair_warning(&self, id: ElementId) -> Option<String> {
+        let stair = self.stair(id).ok()?;
+        let rules = self.stair_rules(self.type_of(id).ok()?).ok()?;
+        let flights = self.flights(id).ok()?;
+        let most = flights.iter().map(|f| f.1).fold(0.0, f64::max);
+        if rules.is_ramp() {
+            let run: f64 = stair.runs.iter().map(|r| r.length()).sum();
+            let slope = run / most;
+            return (slope < rules.run_per_rise - 0.05).then(|| {
+                let allowed = rules.run_per_rise;
+                format!("It is too steep: 1 in {slope:.1}, where its type has 1 in {allowed:.1}.")
+            });
+        }
+        let risers = match stair.sweep {
+            Some(_) => run_risers(stair.run_length(&stair.runs[0]), &rules),
+            None => risers_in(&rules, &stair.runs, stair.width, stair.winders),
+        };
+        let riser = most / f64::from(risers);
+        (riser > rules.max_riser + 0.5).then(|| {
+            let wanted = rules.risers(most);
+            let allowed = rules.max_riser;
+            format!(
+                "It has {risers} risers and needs {wanted}: they are {riser:.0} mm, where its \
+                 type allows {allowed:.0} mm."
+            )
         })
     }
 
@@ -658,6 +786,7 @@ impl Transaction<'_> {
             railings: true,
             sweep: None,
             winders: false,
+            on_to: None,
         });
         Ok(self.add_instance(type_id, shape))
     }
@@ -689,6 +818,49 @@ impl Transaction<'_> {
             s.sweep = Some(if clockwise { -sweep } else { sweep })
         })?;
         Ok(id)
+    }
+
+    /// Has a stair or ramp built again on top of itself, up to a level, or no
+    /// more than once.
+    pub fn continue_stair(&mut self, id: ElementId, on_to: Option<ElementId>) -> Result<()> {
+        self.stair(id)?;
+        if let Some(level) = on_to
+            && !self.levels_over_stair(id).contains(&level)
+        {
+            return Err(Error::InvalidValue(
+                "that level is not above the top of the stair".into(),
+            ));
+        }
+        self.update_stair(id, |s| s.on_to = on_to)
+    }
+
+    /// Gives a stair the runs of another that was drawn to take its place,
+    /// which goes.
+    pub fn redraw_stair(&mut self, id: ElementId, drawn: ElementId) -> Result<()> {
+        let (old, new) = (self.stair(id)?.level, self.stair(drawn)?.clone());
+        if id == drawn || old != new.level {
+            return Err(Error::InvalidValue(
+                "a stair is drawn again on its own level".into(),
+            ));
+        }
+        self.delete(drawn)?;
+        self.update_stair(id, |s| (s.runs, s.sweep) = (new.runs, new.sweep))
+    }
+
+    /// Has a stair or ramp start where it ended, and the other way round.
+    pub fn flip_stair(&mut self, id: ElementId) -> Result<()> {
+        let stair = self.stair(id)?.clone();
+        self.update_stair(id, |s| match stair.sweep {
+            Some(sweep) => {
+                let centre = stair.runs[0].end;
+                s.runs = vec![Line2::new(stair.round(1.0, stair.runs[0].length()), centre)];
+                s.sweep = Some(-sweep);
+            }
+            None => {
+                let runs = stair.runs.iter().rev();
+                s.runs = runs.map(|r| Line2::new(r.end, r.start)).collect();
+            }
+        })
     }
 
     pub fn create_railing(&mut self, level: ElementId, path: Vec<Point2>) -> Result<ElementId> {

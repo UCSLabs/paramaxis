@@ -168,11 +168,15 @@ fn even(length: f64, height: impl Fn(f64) -> f64) -> Vec<(Range<f64>, [f64; 2])>
 }
 
 impl Document {
-    fn under(&self, host: ElementId) -> Option<Under<'_>> {
+    /// `from` is the height of a railing over it, which says which storey of a
+    /// stair it is on.
+    fn under(&self, host: ElementId, from: f64) -> Option<Under<'_>> {
         Some(match &self.instance(host).ok()?.shape {
             Shape::Stair(stair) => {
                 let rules = self.stair_rules(self.type_of(host).ok()?).ok()?;
-                let (base, height) = (self.elevation(host).ok()?, self.top_of(host).ok()?.1);
+                let flights = self.flights(host).ok()?;
+                let below = flights.iter().rev().find(|f| f.0 <= from + 1.0);
+                let (base, height) = *below.or(flights.first())?;
                 Under::Stair(stair, rules, base, height)
             }
             Shape::Slab(_) if !self.is_overhead(host) => {
@@ -217,7 +221,7 @@ impl Document {
         let mut found: Vec<_> = self
             .instances()
             .filter_map(|(id, _)| {
-                let under = self.under(id)?;
+                let under = self.under(id, base)?;
                 let near = points.iter().filter_map(|p| under.at(self, *p));
                 // At the very edge counts, as that is where most railings go.
                 let near: Vec<_> = near.filter(|(_, off)| *off <= 150.0).collect();
@@ -250,7 +254,7 @@ impl Document {
         let railing = self.railing(id).ok()?;
         let base = self.elevation(id).ok()?;
         let pairs = railing.path.windows(2).map(|p| [p[0], p[1]]);
-        let Some(under) = railing.host.and_then(|host| self.under(host)) else {
+        let Some(under) = railing.host.and_then(|host| self.under(host, base)) else {
             let parts = pairs.flat_map(|p| rail(p, [base; 2], railing.height));
             return Some(parts.collect());
         };
@@ -296,7 +300,7 @@ impl Transaction<'_> {
     pub fn host_railing(&mut self, railing: ElementId, on: Option<ElementId>) -> Result<()> {
         self.railing(railing)?;
         if let Some(on) = on
-            && self.under(on).is_none()
+            && self.under(on, 0.0).is_none()
         {
             return Err(wrong_kind(on, "stair, ramp, floor, roof or ground"));
         }

@@ -46,6 +46,10 @@ pub enum Message {
     /// What the tops of the walls selected follow, and then their feet.
     FollowTop(Option<ElementId>),
     FollowBase(Option<ElementId>),
+    /// Has stairs built again as far as a level.
+    ContinueStair(Option<ElementId>),
+    /// Draws a stair or ramp again.
+    RedrawStair(ElementId),
     /// Has railings go up and down with something.
     HostRailing(Option<ElementId>),
     /// The roof that the roofs selected stop at.
@@ -187,7 +191,9 @@ pub fn view<'a>(
                     _ => None,
                 };
                 let any = attached.flatten().any(|a| a.is_some());
+                let stair = one && doc.stair_goes_on_to(*first).is_ok();
                 row![small_button("Edit type", Message::EditType(id))]
+                    .push(stair.then(|| small_button("Redraw", Message::RedrawStair(*first))))
                     .push(boundary.then(|| {
                         small_button(edit_label(doc, *first), Message::EditBoundary(*first))
                     }))
@@ -272,6 +278,26 @@ fn followed<'a>(doc: &Document, selected: &BTreeSet<ElementId>) -> Option<Elemen
             |c| Message::HostRailing(c.id),
         );
     }
+    if selected.iter().all(|id| doc.stair_goes_on_to(*id).is_ok()) {
+        let mut all = doc.levels_over_stair(first);
+        let now = shared(selected.iter().map(|id| doc.stair_goes_on_to(*id).ok()));
+        if let Some(id) = now.flatten().filter(|id| !all.contains(id)) {
+            all.push(id);
+        }
+        let choice = |id| Choice {
+            id: Some(id),
+            name: doc.name(id).unwrap_or_default().into(),
+        };
+        let nothing = Choice {
+            id: None,
+            name: "(no further)".into(),
+        };
+        let shown = now.map(|id| id.map_or(nothing.clone(), choice));
+        let choices = std::iter::once(nothing).chain(all.into_iter().map(choice));
+        return choose_row("Goes on up to", choices.collect(), shown, |c| {
+            Message::ContinueStair(c.id)
+        });
+    }
     if !selected.iter().all(|id| doc.attached_to(*id).is_ok()) {
         return None;
     }
@@ -324,6 +350,15 @@ fn follow_row<'a>(
     let choices: Vec<_> = std::iter::once(nothing)
         .chain(all.into_iter().map(choice))
         .collect();
+    choose_row(label, choices, shown, choose)
+}
+
+fn choose_row<'a>(
+    label: &'a str,
+    choices: Vec<Choice>,
+    shown: Option<Choice>,
+    choose: fn(Choice) -> Message,
+) -> Option<Element<'a, Message>> {
     (choices.len() > 1).then(|| {
         row![
             text(label).size(TEXT_SIZE).width(FillPortion(5)),

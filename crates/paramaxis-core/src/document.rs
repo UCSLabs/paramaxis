@@ -1443,7 +1443,12 @@ impl Document {
         self.height_to(wall.base_level, wall.base_offset, wall.top)
     }
 
-    fn height_to(&self, level: ElementId, offset: f64, top: TopConstraint) -> Result<f64> {
+    pub(crate) fn height_to(
+        &self,
+        level: ElementId,
+        offset: f64,
+        top: TopConstraint,
+    ) -> Result<f64> {
         let base = self.level(level)?.elevation + offset;
         match top {
             TopConstraint::Unconnected { height } => Ok(height),
@@ -2663,6 +2668,11 @@ impl Document {
                 {
                     let height = self.height_to(stair.level, stair.base_offset, stair.top)?;
                     stair.top = TopConstraint::Unconnected { height };
+                }
+                if let Shape::Stair(stair) = &mut i.shape
+                    && gone(&stair.on_to)
+                {
+                    stair.on_to = self.next_stop_down(stair, deleted)?;
                 }
                 if let Shape::Structural(crate::structure::Structural::Post(post)) = &mut i.shape
                     && let TopConstraint::Level { level, .. } = post.top

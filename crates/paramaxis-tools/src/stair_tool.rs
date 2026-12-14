@@ -37,11 +37,6 @@ impl StairSettings {
             winders: false,
         }
     }
-
-    /// What the top follows, and how high it is.
-    fn top(&self, doc: &Document, level: ElementId) -> (TopConstraint, f64) {
-        top_of(doc, level, self.to_next_level, self.height)
-    }
 }
 
 /// What something on a level goes up to, and how high that is: the next level
@@ -111,6 +106,8 @@ pub struct StairTool {
     override_next: Option<SnapOverride>,
     preview: Option<ComponentShape>,
     readout: Option<(Point2, String)>,
+    /// The stair that is being drawn again, and what it goes up to.
+    redraws: Option<(ElementId, TopConstraint, f64)>,
 }
 
 impl StairTool {
@@ -124,6 +121,51 @@ impl StairTool {
             override_next: None,
             preview: None,
             readout: None,
+            redraws: None,
+        }
+    }
+
+    /// Draws a stair that is there again. It keeps all but its runs.
+    pub fn redraw(doc: &Document, id: ElementId) -> Result<Self> {
+        let drawn = doc.stair_drawn(id)?;
+        let settings = StairSettings {
+            type_id: drawn.type_id,
+            width: drawn.width,
+            to_next_level: false,
+            height: drawn.height,
+            spiral: drawn.spiral,
+            clockwise: drawn.clockwise,
+            winders: drawn.winders,
+        };
+        Ok(Self {
+            level: Some(drawn.level),
+            redraws: Some((id, drawn.top, drawn.height)),
+            ..Self::new(settings)
+        })
+    }
+
+    pub fn is_redrawing(&self) -> bool {
+        self.redraws.is_some()
+    }
+
+    /// What the top follows, and how high it is.
+    fn top(&self, doc: &Document, level: ElementId) -> (TopConstraint, f64) {
+        match self.redraws {
+            Some((_, top, height)) => (top, height),
+            None => top_of(
+                doc,
+                level,
+                self.settings.to_next_level,
+                self.settings.height,
+            ),
+        }
+    }
+
+    /// Puts what was drawn in place of what is drawn again, if anything.
+    fn replace(&self, t: &mut Transaction<'_>, made: ElementId) -> Result<ElementId> {
+        match self.redraws {
+            Some((old, ..)) => t.redraw_stair(old, made).map(|()| old),
+            None => Ok(made),
         }
     }
 
@@ -164,7 +206,7 @@ impl StairTool {
     /// millimetres of length.
     fn remaining(&self, doc: &Document, level: ElementId, runs: &[Line2]) -> Result<f64> {
         let rules = doc.stair_rules(self.settings.type_id)?;
-        let (_, height) = self.settings.top(doc, level);
+        let (_, height) = self.top(doc, level);
         Ok(if rules.is_ramp() {
             let lengths = runs.iter().map(|r| r.length());
             height * rules.run_per_rise - lengths.sum::<f64>()
@@ -252,9 +294,8 @@ impl StairTool {
             self.readout = Some((run.end, shown));
         }
         if !runs.is_empty() {
-            let settings = self.settings;
             let mut t = doc.begin("Preview");
-            let made = build(&mut t, &settings, level, runs);
+            let made = self.build(&mut t, level, runs);
             self.preview = made.ok().and_then(|id| t.component_as_built(id));
         }
     }
@@ -280,7 +321,10 @@ impl StairTool {
             return Ok(None);
         }
         if let Some(ends) = self.spiral_ends().filter(|_| self.settings.spiral) {
-            let made = doc.transact("Stair", |t| self.wind(t, level, ends))?;
+            let made = doc.transact("Stair", |t| {
+                let made = self.wind(t, level, ends)?;
+                self.replace(t, made)
+            })?;
             self.escape();
             return Ok(Some(made));
         }
@@ -307,7 +351,7 @@ impl StairTool {
         ends: [Point2; 2],
     ) -> Result<ElementId> {
         let settings = &self.settings;
-        let (top, _) = settings.top(t, level);
+        let (top, _) = self.top(t, level);
         let (kind, width) = (settings.type_id, settings.width);
         t.create_spiral_stair(kind, level, top, width, ends, settings.clockwise)
     }
@@ -318,36 +362,43 @@ impl StairTool {
         let Some(level) = self.level.filter(|_| !self.runs.is_empty()) else {
             return Ok(None);
         };
-        let (settings, runs) = (self.settings, std::mem::take(&mut self.runs));
-        self.escape();
-        let name = match doc.stair_rules(settings.type_id)?.is_ramp() {
+        let runs = std::mem::take(&mut self.runs);
+        let name = match doc.stair_rules(self.settings.type_id)?.is_ramp() {
             true => "Ramp",
             false => "Stair",
         };
-        let made = doc.transact(name, |t| build(t, &settings, level, runs))?;
-        Ok(Some(made))
+        let made = doc.transact(name, |t| {
+            let made = self.build(t, level, runs)?;
+            self.replace(t, made)
+        });
+        self.escape();
+        made.map(Some)
     }
 
     /// Forgets what has been drawn. Returns false if there was nothing.
     pub fn escape(&mut self) -> bool {
         let busy = self.from.is_some() || !self.runs.is_empty();
-        *self = Self::new(self.settings);
+        *self = Self {
+            level: self.redraws.and(self.level),
+            redraws: self.redraws,
+            ..Self::new(self.settings)
+        };
         busy
     }
-}
 
-fn build(
-    t: &mut Transaction<'_>,
-    settings: &StairSettings,
-    level: ElementId,
-    runs: Vec<Line2>,
-) -> Result<ElementId> {
-    let (top, _) = settings.top(t, level);
-    let made = t.create_stair(settings.type_id, level, top, settings.width, runs)?;
-    if settings.winders {
-        t.set_parameter(made, BuiltIn::HasWinders, Value::YesNo(true))?;
+    fn build(
+        &self,
+        t: &mut Transaction<'_>,
+        level: ElementId,
+        runs: Vec<Line2>,
+    ) -> Result<ElementId> {
+        let (settings, (top, _)) = (&self.settings, self.top(t, level));
+        let made = t.create_stair(settings.type_id, level, top, settings.width, runs)?;
+        if settings.winders {
+            t.set_parameter(made, BuiltIn::HasWinders, Value::YesNo(true))?;
+        }
+        Ok(made)
     }
-    Ok(made)
 }
 
 /// Draws a railing, a corner at a time.
