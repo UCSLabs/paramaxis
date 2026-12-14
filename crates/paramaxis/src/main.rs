@@ -52,6 +52,7 @@ mod settings;
 mod share;
 mod sheet;
 mod sketch_options;
+mod spelling;
 mod strip;
 mod sun;
 mod sun_study;

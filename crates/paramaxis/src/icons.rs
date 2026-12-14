@@ -37,6 +37,7 @@ icons! {
     PLAN = "f M4 4h16v16H4z|i M4 13h7M11 4v9|a M15 13h5";
     PALETTE = "i M3 4h18v16H3z|f M3 4h7v16H3z|a M5 8h3M5 11h3M5 14h3";
     FIND = "i M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13|a M15.5 15.5L20 20|a M8 10.5h5";
+    SPELLING = "i M3 15l4-10 4 10M4.500 11.500h5|a M11 17l3 3 7-8";
     HISTORY = "i M4 12a8 8 0 1 0 3-6.2M4 4v4h4|a M12 8v4l3 2";
     FOLD = "a M6 15l6-6 6 6";
     UNFOLD = "a M6 9l6 6 6-6";

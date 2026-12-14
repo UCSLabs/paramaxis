@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use crate::spelling::{Language, Rules};
 use paramaxis_tools::Measures;
 use serde_json::{Value, json};
 
@@ -95,6 +96,7 @@ pub struct Settings {
     pub selecting: Selecting,
     /// What distances beside what is selected go to.
     pub measures: Measures,
+    pub spelling: Rules,
 }
 
 impl Settings {
@@ -114,9 +116,24 @@ impl Settings {
             wall_centres: said["wall centres"].as_bool().unwrap_or_default(),
             opening_centres: said["opening centres"].as_bool().unwrap_or_default(),
         };
+        let usual = Rules::default();
+        let rule = |name: &str, usual: bool| said["spelling"][name].as_bool().unwrap_or(usual);
+        let words = said["spelling"]["words"].as_array().cloned();
+        let words = words.unwrap_or_default().into_iter();
+        let spelling = Rules {
+            language: match rule("american", false) {
+                true => Language::American,
+                false => Language::British,
+            },
+            skip_capitals: rule("skip capitals", usual.skip_capitals),
+            skip_numbers: rule("skip numbers", usual.skip_numbers),
+            find_repeated: rule("find repeated", usual.find_repeated),
+            words: words.filter_map(|v| Some(v.as_str()?.into())).collect(),
+        };
         Self {
             selecting,
             measures,
+            spelling,
             dark: said["dark"].as_bool().unwrap_or_default(),
             folded: said["folded ribbon"].as_bool().unwrap_or_default(),
             hidden: hidden.filter_map(|v| Some(v.as_str()?.into())).collect(),
@@ -133,6 +150,13 @@ impl Settings {
             "selecting": Value::Object(selecting.into_iter().collect()),
             "wall centres": self.measures.wall_centres,
             "opening centres": self.measures.opening_centres,
+            "spelling": {
+                "american": self.spelling.language == Language::American,
+                "skip capitals": self.spelling.skip_capitals,
+                "skip numbers": self.spelling.skip_numbers,
+                "find repeated": self.spelling.find_repeated,
+                "words": self.spelling.words,
+            },
             "dark": self.dark,
             "folded ribbon": self.folded,
             "hidden tabs": self.hidden,
@@ -184,6 +208,12 @@ mod tests {
             measures: Measures {
                 wall_centres: true,
                 opening_centres: false,
+            },
+            spelling: Rules {
+                language: Language::American,
+                skip_numbers: false,
+                words: ["zedcor".to_string()].into(),
+                ..Rules::default()
             },
         };
         assert_eq!(Settings::read(&all.write()), all);

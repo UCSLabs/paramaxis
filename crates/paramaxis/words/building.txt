@@ -1,0 +1,25 @@
+# Words of building that the usual dictionaries may not have. Each can have an
+# s after it. Our own list.
+architrave airbrick aggregate arris ashlar astragal baluster balustrade bargeboard batten battening bitumen blockwork bollard brickwork bressummer bulkhead
+café façade façadism casement catnic cavity chamfer chipboard cladding clerestory coffer coping corbel cornice cladder counterbatten countertop coursework coving
+dado damproof datum deadlock decking downlight downlighter downpipe downstand drywall dwarf
+easement eaves escutcheon extrados fanlight fascia fibreboard fiberboard fibreglass finial firestop firestopping flashings flitch flushboard formwork freeboard
+gable galvanised galvanized geotextile glazing glulam grout gutter gypsum
+handrail hardcore hardstanding hardwood headroom herringbone hopper hoarding
+inglenook insitu intrados intumescent ironmongery
+joist joinery kerb kickplate ladderless lintel lintol louvre louver luminaire
+masonry mastic mezzanine mineral mitre monopitch mortar mortice mortise mullion muntin
+newel nogging noggin nosing
+ogee oriel oversite overcladding
+padstone parapet parquet pargeting paver paviour pebbledash pelmet penstock perpend pilaster pitchline plasterboard plasterwork plinth plywood polycarbonate polythene polyurethane polyisocyanurate polystyrene precast purlin
+quadrant quoin rafter rainscreen rainwater rawlplug rebar rebate render reveal retrofit ringbeam riser roofer rooflight roofline roofscape
+sarking sarnafil screed scrim setback setout shiplap shuttering sidelight skirting skylight snecked soakaway soffit softwood spandrel splashback spigot spreader stairwell stairwells standpipe stretcher stringer stringcourse strutting stucco studwork subfloor subframe substrate subsoil sump
+tanking terrazzo threshold throating tingle toughened topcoat topsoil transom trunking trussed tundish
+underfloor underlay underpinning undercroft undercloak undercoat underside upstand upvc
+vapour ventilator verge voussoir
+wainscot wallplate wallplates waterproofing weatherbar weatherboard weatherboarding weatherproof weatherstrip weephole weldmesh windowsill windpost wingwall
+dwg dxf pdf ifc bim
+downlit uplighter uplight washdown worktop washbasin handbasin cloakroom plantroom switchgear switchroom sprinkler pipework ductwork ductile cableway busbar calorifier diffuser flowrate manifold pipe thermostat
+subcontractor subcontract setting workmanship chainage invert manhole gully interceptor kerbing tarmac macadam bitmac blinding backfill geocell piling pilecap groundworks groundwork wayleave curtilage
+pre re non sub ie eg etc nr approx incl excl max min dia
+mm cm km sqm kn kpa kw kwh lux uno tbc tba dpc dpm ffl ssl fgl rwp svp mdf osb hw sw galv ms pir pur eps xps epdm grp

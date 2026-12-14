@@ -33,6 +33,7 @@ pub enum Panel {
     History,
     /// Finds words in text notes.
     Find,
+    Spelling,
 }
 
 impl Panel {
@@ -73,6 +74,7 @@ impl Panel {
             Self::Properties => "Properties",
             Self::History => "History",
             Self::Find => "Find/Replace",
+            Self::Spelling => "Check Spelling",
         };
         name.into()
     }
@@ -226,7 +228,7 @@ impl Dock {
         let is_3d = |p: &Panel| matches!(p, Panel::View | Panel::Saved(_));
         let solid = is_3d(&panel);
         // Clear of the views, which show what it finds.
-        let finds = (panel == Panel::Find).then(|| holds(Self::is_palette));
+        let finds = matches!(panel, Panel::Find | Panel::Spelling).then(|| holds(Self::is_palette));
         let home = beside
             .flatten()
             .or(finds.flatten())
@@ -386,7 +388,7 @@ impl Dock {
     fn is_palette(panel: &Panel) -> bool {
         matches!(
             panel,
-            Panel::Browser | Panel::Properties | Panel::History | Panel::Find
+            Panel::Browser | Panel::Properties | Panel::History | Panel::Find | Panel::Spelling
         )
     }
 

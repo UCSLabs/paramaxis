@@ -14,7 +14,7 @@ use crate::elevation::Source;
 
 const TEXT_SIZE: f32 = 12.0;
 /// No more than this many are listed, though all are counted and changed.
-const LISTED: usize = 500;
+pub const LISTED: usize = 500;
 /// How many searches are kept to choose from again.
 const KEPT: usize = 10;
 
@@ -27,7 +27,7 @@ pub enum Scope {
 }
 
 impl Scope {
-    const ALL: [Self; 3] = [Self::Selection, Self::View, Self::Project];
+    pub const ALL: [Self; 3] = [Self::Selection, Self::View, Self::Project];
 }
 
 impl fmt::Display for Scope {
@@ -73,11 +73,11 @@ pub enum Message {
 /// Words that were found.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
-    id: ElementId,
+    pub id: ElementId,
     /// Where in the text, in bytes.
-    range: Range<usize>,
-    text: String,
-    panel: Panel,
+    pub range: Range<usize>,
+    pub text: String,
+    pub panel: Panel,
 }
 
 /// Everywhere in a text that has some words, none overlapping.
@@ -104,7 +104,7 @@ fn matches(text: &str, what: &str, case: bool, whole: bool) -> Vec<Range<usize>>
     found
 }
 
-fn panel_of(on: NoteOn) -> Option<Panel> {
+pub fn panel_of(on: NoteOn) -> Option<Panel> {
     match on {
         NoteOn::Plan(view) => Some(Panel::Plan(view)),
         NoteOn::Side(Side::Sheet(sheet)) => Some(Panel::Sheet(sheet)),
@@ -244,25 +244,31 @@ impl App {
 
     /// Puts other words where some were found. Returns whether it could.
     fn replace_found(&mut self, found: &[Found], name: &str) -> bool {
+        let with = self.find.with.clone();
+        let done = self.put_in_place(found, &with, name);
+        self.find.says = done.as_ref().err().cloned();
+        done.is_ok()
+    }
+
+    /// The same for any words, or why it could not. Those found are in the order
+    /// that they are in their notes.
+    pub fn put_in_place(&mut self, found: &[Found], with: &str, name: &str) -> Result<(), String> {
         let mut notes: Vec<(ElementId, Note)> = vec![];
         // The last first, so that those before stay where they are.
         for one in found.iter().rev() {
             if notes.last().is_none_or(|(id, _)| *id != one.id) {
-                let Ok(note) = self.doc.note(one.id) else {
-                    return false;
-                };
+                let note = self.doc.note(one.id).map_err(|e| e.to_string())?;
                 notes.push((one.id, note.clone()));
             }
             if let Some((_, note)) = notes.last_mut() {
-                note.replace(one.range.clone(), &self.find.with);
+                note.replace(one.range.clone(), with);
             }
         }
         for (_, note) in &mut notes {
             note.tidy();
             if note.text.is_empty() {
                 let why = "That would leave a note with nothing in it. Delete the note instead.";
-                self.find.says = Some(why.into());
-                return false;
+                return Err(why.into());
             }
         }
         self.notice = None;
@@ -271,11 +277,8 @@ impl App {
             notes.try_for_each(|(id, note)| t.set_note(id, note))
         });
         match self.notice.take() {
-            Some(problem) => {
-                self.find.says = Some(problem);
-                false
-            }
-            None => true,
+            Some(problem) => Err(problem),
+            None => Ok(()),
         }
     }
 
@@ -287,6 +290,10 @@ impl App {
             return;
         };
         self.find.at = Some((found.id, found.range.start));
+        self.go_to(found);
+    }
+
+    pub fn go_to(&mut self, found: &Found) {
         let place: Option<Point2> = self.doc.note(found.id).ok().map(|n| n.at);
         self.run(Command::Select);
         self.dock.open(found.panel);
@@ -299,7 +306,7 @@ impl App {
 }
 
 /// The line of a text that something is in, shortened either side of it.
-fn around(text: &str, range: &Range<usize>) -> [String; 3] {
+pub fn around(text: &str, range: &Range<usize>) -> [String; 3] {
     const MOST: usize = 24;
     let before = text[..range.start].rsplit('\n').next().unwrap_or_default();
     let after = text[range.end..].split('\n').next().unwrap_or_default();

@@ -99,6 +99,7 @@ pub enum Message {
     Study(crate::sun_study::Message),
     Exported(std::result::Result<Option<std::path::PathBuf>, String>),
     Find(crate::find::Message),
+    Spelling(crate::spelling::Message),
     History(history::Message),
     Run(Command),
     /// Shows another set of tools.
@@ -310,6 +311,7 @@ pub enum Command {
     OpenSheet,
     /// Opens the palette that finds words in notes.
     FindText,
+    Spelling,
     Note,
     /// Angles, radii, spot heights, lines and hatching.
     Draft(DraftKind),
@@ -439,6 +441,7 @@ impl Command {
             Self::TagAll => "Tag all".into(),
             Self::Crop3d(_) | Self::CropPlan(_) | Self::CropSide(_) => "Crop view".into(),
             Self::FindText => "Find/Replace".into(),
+            Self::Spelling => "Check Spelling".into(),
             Self::OpenMarked => "Open its view".into(),
             Self::OpenSheet => "Open sheet".into(),
             Self::Note => "Text".into(),
@@ -591,6 +594,7 @@ pub struct App {
     pub last_text: Option<TextTool>,
     last_note: NoteTool,
     pub find: crate::find::State,
+    pub spelling: crate::spelling::State,
     /// What the linework tool last drew edges as.
     pub linework: EdgeLine,
     pub show_plane: bool,
@@ -772,6 +776,7 @@ impl App {
             last_text: None,
             last_note: NoteTool::default(),
             find: Default::default(),
+            spelling: Default::default(),
             linework: EdgeLine::Invisible,
             show_plane: false,
             picking_plane: false,
@@ -1414,6 +1419,7 @@ impl App {
             Message::Properties(message) => self.edit_properties(message),
             Message::History(message) => self.travel(message),
             Message::Find(message) => self.update_find(message),
+            Message::Spelling(message) => self.update_spelling(message),
             Message::Help(message) => self.update_help(message),
             Message::Run(command) => self.run(command),
             Message::Key(key, modifiers) => {
@@ -3234,6 +3240,7 @@ impl App {
             }
             Command::TagAll => self.tag_all(),
             Command::FindText => self.open_find(),
+            Command::Spelling => self.open_spelling(),
             Command::OpenMarked => {
                 if let Some(panel) = self.view_in_hand() {
                     self.open_view(panel);
@@ -4389,6 +4396,7 @@ impl App {
             {
                 self.character('\n');
             }
+            Key::Named(Named::F7) => self.run(Command::Spelling),
             Key::Named(Named::Enter) if self.tool.is_none() => self.run(Command::Repeat),
             Key::Named(Named::Enter) => {
                 if let Some(tool) = &mut self.tool {
@@ -5954,6 +5962,8 @@ impl App {
                         draft(i::KEYNOTE, "Keynote", DraftKind::Keynote),
                         run(i::FIND, "Find/Replace", Command::FindText)
                             .active(self.dock.is_open(Panel::Find)),
+                        run(i::SPELLING, "Spelling", Command::Spelling)
+                            .active(self.dock.is_open(Panel::Spelling)),
                     ],
                 ),
                 P::new(
@@ -7387,6 +7397,13 @@ impl App {
                 None => space().into(),
             },
             Panel::History => history::view(&self.doc).map(Message::History),
+            Panel::Spelling => crate::spelling::view(
+                &self.doc,
+                &self.spelling,
+                &self.preferences.spelling,
+                &self.misspelt(),
+            )
+            .map(Message::Spelling),
             Panel::Find => {
                 crate::find::view(&self.doc, &self.find, &self.found()).map(Message::Find)
             }
@@ -14756,6 +14773,60 @@ mod tests {
                     .unwrap(),
             )
         });
+    }
+
+    #[test]
+    fn spelling_is_checked_and_put_right() {
+        use crate::spelling::{Language, Message as M};
+        use paramaxis_core::Note;
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let view = *ui.0.plans.keys().next().unwrap();
+        let mut made = vec![];
+        ui.0.change("Notes", |t| {
+            for (i, words) in [
+                "Insualtion to all walls",
+                "Skrim coat, insualtion by by others",
+                "insualtion and Zedcor colour",
+            ]
+            .iter()
+            .enumerate()
+            {
+                let at = paramaxis_core::Point2::new(1000.0 * i as f64, 1000.0);
+                made.push(t.create_note(view, Note::new(at, words))?);
+            }
+            Ok(())
+        });
+        let says = |ui: &Ui, i: usize| ui.0.doc.note(made[i]).unwrap().text.clone();
+        ui.named(key::Named::F7);
+        assert_eq!(ui.0.misspelt().len(), 6);
+        ui.centre_of("“Insualtion”");
+        assert_eq!(ui.0.view.selected.first(), Some(&made[0]));
+        ui.choose("Insulation");
+        assert_eq!(says(&ui, 0), "Insulation to all walls");
+        ui.centre_of("“Skrim”");
+        ui.enter("Change To", "Skim");
+        assert_eq!(says(&ui, 1), "Skim coat, insualtion by by others");
+        ui.choose("Change all");
+        assert_eq!(says(&ui, 1), "Skim coat, insulation by by others");
+        assert_eq!(says(&ui, 2), "insulation and Zedcor colour");
+        ui.choose("Delete one");
+        assert_eq!(says(&ui, 1), "Skim coat, insulation by others");
+        ui.choose("Add to my words");
+        ui.centre_of("Nothing looks wrong. Only text notes are checked.");
+        ui.choose("My words (1)");
+        ui.choose("zedcor  ×");
+        ui.centre_of("“Zedcor”");
+        ui.choose("Ignore");
+        assert!(ui.0.misspelt().is_empty());
+        let _ =
+            ui.0.update(Message::Spelling(M::Language(Language::American)));
+        ui.centre_of("“colour”");
+        ui.choose("Ignore all");
+        assert!(ui.0.misspelt().is_empty());
+        // Each change can be undone.
+        ui.0.travel(history::Message::Undo(1));
+        assert_eq!(ui.0.misspelt().len(), 1);
     }
 
     #[test]
