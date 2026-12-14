@@ -24,6 +24,8 @@ pub enum Slot {
     Name,
     Heading(usize),
     Width(usize),
+    /// The heading above its own.
+    Over(usize),
     FilterValue(usize),
     /// The formula of a field that is worked out.
     Formula(usize),
@@ -186,6 +188,11 @@ pub fn apply_texts(schedule: &mut Schedule, texts: Texts) -> Result<(), String> 
             Slot::Heading(i) => {
                 if let Some(field) = schedule.fields.get_mut(i) {
                     field.heading = typed.into();
+                }
+            }
+            Slot::Over(i) => {
+                if let Some(field) = schedule.fields.get_mut(i) {
+                    field.over = (!typed.is_empty()).then(|| typed.into());
                 }
             }
             Slot::Width(i) => {
@@ -435,6 +442,16 @@ pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'
             .spacing(4)
             .align_y(Center),
         );
+        let slot = Slot::Over(i);
+        let over = field.over.clone().unwrap_or_default();
+        let over = text_input("none", &typed(slot, over))
+            .id(format!("Over {}", i + 1))
+            .size(TEXT_SIZE)
+            .padding([2, 6])
+            .on_input(move |typed| Message::Typed(slot, typed))
+            .on_submit(Message::Submitted);
+        let over = row![text("Under").size(10).style(text::secondary), over];
+        rows = rows.push(over.spacing(4).align_y(Center));
         if let Column::Calculated(n) = field.column
             && let Some(calculation) = schedule.calculations.get(n)
         {

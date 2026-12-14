@@ -11342,6 +11342,18 @@ mod tests {
         assert!(ui.0.status().contains("formula"), "{}", ui.0.status());
         typed(&mut ui, Slot::Formula(field - 1), "Area * 2");
         typed(&mut ui, Slot::Heading(field - 1), "Both, sides");
+        // A heading over two of them, taken off one again.
+        let over = |ui: &Ui| {
+            let schedule = ui.0.doc.schedule(id).unwrap();
+            let over = schedule.headings_over().into_iter();
+            over.filter_map(|(name, n)| Some((name?.to_string(), n)))
+                .collect::<Vec<_>>()
+        };
+        typed(&mut ui, Slot::Over(0), "What");
+        typed(&mut ui, Slot::Over(1), " What ");
+        assert_eq!(over(&ui), [("What".to_string(), 2)]);
+        typed(&mut ui, Slot::Over(1), "");
+        assert_eq!(over(&ui), [("What".to_string(), 1)]);
         let text = schedule::delimited(&ui.0.doc, &ui.0.model, id).unwrap();
         let mut lines = text.lines();
         let headings = lines.next().unwrap();

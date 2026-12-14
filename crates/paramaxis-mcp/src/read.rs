@@ -644,6 +644,7 @@ pub fn schedule(project: &mut Project, args: &Args<'_>) -> Outcome {
             true => format!("{} (%)", f.heading),
             false => f.heading.clone(),
         }).collect::<Vec<_>>(),
+        "headings_over": schedule.headings_over(),
         "total_rows": total,
         "rows": rows.collect::<Vec<_>>(),
         "units": "mm, m², m³ and degrees",

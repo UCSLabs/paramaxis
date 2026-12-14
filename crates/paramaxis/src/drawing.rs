@@ -1188,7 +1188,7 @@ fn table(
         });
     }
     let is_whole = |row: &[String]| row.len() != columns.len() || columns.is_empty();
-    let widths: Vec<f64> = columns
+    let mut widths: Vec<f64> = columns
         .iter()
         .enumerate()
         .map(|(i, column)| {
@@ -1198,6 +1198,23 @@ fn table(
             column.width.unwrap_or_else(needed)
         })
         .collect();
+    let over = match look.no_headings {
+        true => vec![],
+        false => schedule.headings_over(),
+    };
+    // Room for those that go across several, where the columns can give it.
+    let mut at = 0;
+    for (name, count) in &over {
+        let across = at..at + count;
+        at += count;
+        let free = across.clone().filter(|i| columns[*i].width.is_none());
+        let free: Vec<_> = free.collect();
+        let has: f64 = widths[across].iter().sum();
+        let needs = name.map_or(0.0, |n| width_of(n, TEXT) + GAP * 2.0);
+        for i in &free {
+            widths[*i] += (needs - has).max(0.0) / free.len() as f64;
+        }
+    }
     if let Some(part) = part {
         let kept = part.rows(rows);
         let is_kept = |n: usize| n < first || kept.contains(&(n - first));
@@ -1215,6 +1232,37 @@ fn table(
             None => schedule.name.clone(),
         };
         drawing.text(at, TEXT * 1.3, &title, INK, Align::Left);
+    }
+    if !over.is_empty() {
+        let mut x = 0.0;
+        let mut at = 0;
+        let spans: Vec<_> = over
+            .iter()
+            .map(|(name, count)| {
+                let width: f64 = widths[at..at + count].iter().sum();
+                at += count;
+                let lines = wrapped(name.unwrap_or_default(), width - GAP * 2.0, TEXT);
+                (name.is_some(), width, lines)
+            })
+            .collect();
+        let most = spans.iter().map(|(_, _, l)| l.len()).max().unwrap_or(1);
+        let height = ROW + (most - 1) as f64 * LINE;
+        for (is_named, width, lines) in spans {
+            if x > 0.0 {
+                drawing.line(vec![p(x, 0.0), p(x, -height)], THIN, INK);
+            }
+            for (k, line) in lines.iter().enumerate().filter(|(_, l)| !l.is_empty()) {
+                let down = ROW / 2.0 + k as f64 * LINE;
+                let middle = p(x + width / 2.0, -down);
+                drawing.text(middle, TEXT, line, INK, Align::Centre);
+            }
+            // The headings of other columns go all the way up.
+            if is_named {
+                drawing.line(vec![p(x, -height), p(x + width, -height)], THIN, INK);
+            }
+            x += width;
+        }
+        y -= height;
     }
     // Where it is ruled from top to bottom: not through rows of one cell.
     let mut ruled: Vec<[f64; 2]> = vec![];

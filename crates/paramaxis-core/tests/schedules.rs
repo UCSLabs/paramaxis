@@ -765,3 +765,22 @@ fn columns_show_percentages() {
             .is_err()
     );
 }
+
+#[test]
+fn headings_go_across_the_columns_that_share_them() {
+    let mut schedule = Schedule::standard(Category::Walls);
+    assert!(schedule.fields.len() >= 5);
+    schedule.fields.truncate(5);
+    assert!(schedule.headings_over().is_empty());
+    for i in [1, 2, 4] {
+        schedule.fields[i].over = Some("Size".into());
+    }
+    let size = Some("Size");
+    assert_eq!(
+        schedule.headings_over(),
+        [(None, 1), (size, 2), (None, 1), (size, 1)]
+    );
+    // What is hidden does not come between.
+    schedule.fields[3].hidden = true;
+    assert_eq!(schedule.headings_over(), [(None, 1), (size, 3)]);
+}

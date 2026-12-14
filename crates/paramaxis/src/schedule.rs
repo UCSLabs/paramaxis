@@ -316,7 +316,29 @@ impl Schedule {
             let name = cell(align_of(field, *kind), *width, label(heading, true));
             stack![name, right(side)].width(*width).into()
         });
-        row(cells.collect::<Vec<_>>())
+        let names = row(cells.collect::<Vec<_>>());
+        let mut widths = schedule
+            .fields
+            .iter()
+            .zip(widths)
+            .filter(|(f, _)| !f.hidden)
+            .map(|(_, width)| *width);
+        let over = schedule.headings_over().into_iter().map(|(name, count)| {
+            let width: f32 = widths.by_ref().take(count).sum();
+            let Some(name) = name else {
+                return space().width(width).into();
+            };
+            let name = label(name.into(), true);
+            column![
+                cell(CellAlign::Centre, width, name),
+                container(rule::horizontal(1)).padding([0, 6])
+            ]
+            .width(width)
+            .into()
+        });
+        let over: Vec<_> = over.collect();
+        column![(!over.is_empty()).then(|| row(over)), names]
+            .spacing(2)
             .padding(ROW_PADDING.top(4).bottom(4))
             .into()
     }

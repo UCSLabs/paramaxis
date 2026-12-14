@@ -157,6 +157,10 @@ pub struct ScheduleField {
     /// Whether it is only there to filter, sort or work things out by.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Another heading above its own, which goes across all the columns side
+    /// by side that have the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<String>,
 }
 
 impl ScheduleField {
@@ -169,6 +173,7 @@ impl ScheduleField {
             width: None,
             align: None,
             hidden: false,
+            over: None,
         }
     }
 }
@@ -564,6 +569,24 @@ impl Schedule {
     }
 
     /// What a calculated column is called, by the first field that shows it.
+    /// The headings above those of its columns, if it has any: each with how
+    /// many of the columns that show it goes across, from the first to the
+    /// last. Columns without one are by themselves.
+    pub fn headings_over(&self) -> Vec<(Option<&str>, usize)> {
+        let shown = self.fields.iter().filter(|f| !f.hidden);
+        let mut spans: Vec<(Option<&str>, usize)> = vec![];
+        for over in shown.map(|f| f.over.as_deref()) {
+            match spans.last_mut() {
+                Some((last, count)) if over.is_some() && *last == over => *count += 1,
+                _ => spans.push((over, 1)),
+            }
+        }
+        match spans.iter().any(|(over, _)| over.is_some()) {
+            true => spans,
+            false => vec![],
+        }
+    }
+
     fn heading_of(&self, column: Column) -> String {
         let field = self.fields.iter().find(|f| f.column == column);
         match (field, column) {
