@@ -618,3 +618,80 @@ fn which_of_two_crossing_walls_runs_through_is_chosen() {
     let bad = p.doc.transact("No", |t| t.set_crossing(both, Some(other)));
     assert!(bad.is_err());
 }
+
+#[test]
+fn the_lower_of_two_walls_can_make_the_corner() {
+    let mut p = project();
+    let w = walls_with_heights(
+        &mut p,
+        &[
+            (0.0, 0.0, 5000.0, 0.0, 1000.0),
+            (5000.0, 0.0, 5000.0, 3000.0, 3000.0),
+        ],
+    );
+    // The taller does unless it is said otherwise.
+    assert_eq!(outline(&p, w[0])[1], (4900.0, 100.0));
+    assert_eq!(outline(&p, w[1])[0], (4900.0, -100.0));
+    set(&mut p, w[0], 1, WallJoin::Butt);
+    assert_eq!(outline(&p, w[0])[1], (5100.0, 100.0));
+    assert_eq!(outline(&p, w[1])[0], (4900.0, 100.0));
+    let shapes = p.doc.wall_shapes();
+    assert_eq!(shapes[&w[0]], p.doc.wall_shape(w[0]).unwrap());
+    // Asking for it of the taller is as it was.
+    set(&mut p, w[0], 1, WallJoin::Miter);
+    set(&mut p, w[1], 0, WallJoin::Butt);
+    assert_eq!(outline(&p, w[0])[1], (4900.0, 100.0));
+    assert_eq!(outline(&p, w[1])[0], (4900.0, -100.0));
+}
+
+fn slide(p: &mut Project, wall: ElementId, dx: f64, dy: f64) -> Result<()> {
+    p.doc
+        .transact("Move", |t| t.move_joined(&[wall].into(), dx, dy))
+}
+
+fn line_of(p: &Project, wall: ElementId) -> Line2 {
+    p.doc.wall_geometry(wall).unwrap().location_line
+}
+
+#[test]
+fn an_end_on_the_side_of_a_wall_stays_there() {
+    let mut p = project();
+    let lines = [(0.0, 0.0, 8000.0, 0.0), (4000.0, 0.0, 4000.0, 3000.0)];
+    let w = walls(&mut p, &lines);
+    let level = p.l1;
+    let hole = p.doc.transact("Hole", |t| {
+        t.create_wall_opening(w[1], level, 1500.0, 0.0, [900.0, 2000.0])
+    });
+    let hole = hole.unwrap();
+    // It gets longer, with its opening going along as far as it was moved.
+    slide(&mut p, w[1], 0.0, 700.0).unwrap();
+    assert_eq!(line_of(&p, w[1]), line(4000.0, 0.0, 4000.0, 3700.0));
+    let at = |p: &Project| {
+        let shape = p.doc.wall_shape(w[1]).unwrap();
+        let openings = shape.openings();
+        openings.iter().find(|o| o.id == hole).unwrap().from
+    };
+    assert!((at(&p) - 1750.0).abs() < 1e-6, "{}", at(&p));
+    assert_eq!(line_of(&p, w[0]), line(0.0, 0.0, 8000.0, 0.0));
+    // Sideways it goes as it always has.
+    slide(&mut p, w[1], 500.0, 0.0).unwrap();
+    assert_eq!(line_of(&p, w[1]), line(4500.0, 0.0, 4500.0, 3700.0));
+}
+
+#[test]
+fn curved_walls_go_along_with_a_wall_at_their_end() {
+    let mut p = project();
+    let straight = walls(&mut p, &[(0.0, 0.0, 5000.0, 0.0)])[0];
+    let mut placement = p.placement(WallExtent::Up(3000.0));
+    placement.line = Line2::arc(Point2::new(5000.0, 0.0), Point2::new(9000.0, 4000.0), 0.4);
+    let curved = p.wall(&placement);
+    slide(&mut p, straight, 600.0, 0.0).unwrap();
+    let line = line_of(&p, curved);
+    assert_eq!(line.start, Point2::new(5600.0, 0.0));
+    assert_eq!(line.end, Point2::new(9000.0, 4000.0));
+    assert_eq!(line.bulge, 0.4);
+    // Not so far that it would turn back on itself.
+    let before = p.doc.to_file();
+    assert!(slide(&mut p, straight, 20000.0, 0.0).is_err());
+    assert_eq!(p.doc.to_file(), before);
+}

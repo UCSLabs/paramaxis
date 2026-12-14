@@ -1300,9 +1300,11 @@ fn join(wall: &Candidate, i: usize, near: &[&Candidate]) -> Option<Vec<Point2>> 
         .flat_map(|o| [0, 1].map(|i| (o, o.end(i), o.joins[i])))
         .filter(|(_, e, join)| *join != WallJoin::Free && distance(e.at, end.at) <= TOLERANCE)
         .collect();
+    // One that was chosen to make the corner does, however high it is.
+    let chosen = wall.joins[i].leads() || mates.iter().any(|(.., join)| join.leads());
     let equals: Vec<_> = mates
         .iter()
-        .filter(|(o, ..)| o.contains_height_of(wall) && wall.contains_height_of(o))
+        .filter(|(o, ..)| chosen || o.contains_height_of(wall) && wall.contains_height_of(o))
         .collect();
     let same_height: Vec<&End> = equals.iter().map(|(_, e, _)| e).collect();
     if same_height.is_empty() {

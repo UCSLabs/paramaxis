@@ -253,6 +253,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 242. A Mac app with an icon, in a disk image, and a plan to the first release
 243. Layers that join where one wall ends on another (2.4)
 244. Finishes that turn the corner at openings and the ends of walls (2.4, 15.2)
+245. Corners of walls of different heights chosen, and walls that keep hold of each other as they slide (9.14, 10.2)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -264,9 +265,9 @@ may turn out to be two. Anything below that is not here ships as a known limit.
 Drawing and editing:
 
 1. Layers that join and wrap (done, in plans)
-2. A say in how walls meet: which runs through, whatever its height, or that they do not join
+2. A say in how walls meet: which runs through, whatever its height, or that they do not join (done)
 3. Area boundaries and room lines that follow walls that move
-4. Curved neighbours, and walls that end on the side of one that moves, follow it
+4. Curved neighbours, and walls that end on the side of one that moves, follow it (done)
 5. Real materials for doors, windows, families, structure and stairs, not fixed looks
 6. More designs of door and window, and frames with sizes
 7. Symbols in plans for doors and windows with parts of their own
@@ -352,7 +353,7 @@ engineer to look at the results of the structural and energy checks.
 - Two crossing walls still overlap, with no choice of which runs through, if either curves,
   leans or is a curtain wall, if a door or window of the one that stops is there, if a third wall
   passes through the same place, or if they are under different roofs. Where walls of different heights
-  meet, the taller always makes the corner. Plans always draw joined walls
+  meet, the taller makes the corner unless another is chosen, and what is above a lower one that does is left with a square end short of it. Plans always draw joined walls
   clean, and cannot be told not to.
 - A building of 30,000 elements on 20 floors opens in a fifth of a second and follows most edits in
   under 20 ms. With 90,000, edits take about 60 ms and moving a level 200 ms or, many times over, more.
@@ -522,8 +523,9 @@ engineer to look at the results of the structural and energy checks.
 - One of its copies that is moved by itself goes back into line when that
   number changes, and changes to one reach the others only on finishing the edit of its group. Writing, grids and the like are copied without being linked. Pins and the number of an array
   show in plans only. Pinned things can still be changed in Properties. Offset takes one wall at a time, with no Tab for a run of them.
-- Moving a wall along its own length takes the walls at its corners with it and stretches any in line,
-  but curved neighbours, and the side of a wall that its end runs into, are left behind.
+- Moving a wall along its own length takes the walls at its corners with it and stretches any in line or curved.
+  A curved one keeps how far it turns, so one that ran smoothly on from a straight wall may no longer. An end on the side of another wall stays
+  there, and the wall gets longer or shorter instead.
 - Walls cannot be hosted on other walls.
 - The foot of a wall that stands on a roof is level across its thickness, low enough to meet a slope all the way
   across, and ignores openings in the roof. Where such a wall runs through another, neither is divided, and clash checks

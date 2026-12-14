@@ -656,8 +656,9 @@ impl Transaction<'_> {
     ///
     /// Neighbours stay on their own lines and grow or shrink to the new
     /// corner. Those at the ends of a wall that moves along itself go with it,
-    /// or stretch if they are in line with it. Where that is impossible the
-    /// join is simply left behind.
+    /// or stretch if they are in line with it or curved, while an end that is on
+    /// the side of another stays there. Where that is impossible the join is
+    /// simply left behind.
     pub fn move_joined(&mut self, ids: &BTreeSet<ElementId>, dx: f64, dy: f64) -> Result<()> {
         let walls: Vec<(ElementId, Line2)> = self
             .instances()
@@ -698,9 +699,15 @@ impl Transaction<'_> {
                 if is_along(*old) {
                     for (mate, l) in &still {
                         let met = ends(*l).into_iter().position(|e| near(e, at));
-                        let met = met.filter(|_| !l.is_arc() && l.crossing(*old, at).is_none());
                         if let Some(mate_end) = met {
                             let to = transform.apply(at);
+                            if l.is_arc() {
+                                self.bend_wall_end(*mate, mate_end, to)?;
+                                continue;
+                            }
+                            if l.crossing(*old, at).is_some() {
+                                continue;
+                            }
                             let turned = l.with_end(mate_end, to);
                             let (a, b) = (l.direction_at(0.0), turned.direction_at(0.0));
                             if a.0 * b.0 + a.1 * b.1 <= 0.0 {
@@ -708,6 +715,17 @@ impl Transaction<'_> {
                                 return Err(Error::InvalidValue(why.into()));
                             }
                             self.move_wall_end(*mate, mate_end, to)?;
+                        }
+                    }
+                    let is_side = |l: &Line2| {
+                        let ends = ends(*l).iter().any(|e| near(*e, at));
+                        !ends && gap(*l, at) <= 1.0 && l.crossing(*old, at).is_some()
+                    };
+                    if still.iter().any(|(_, l)| is_side(l)) {
+                        let held = line.with_end(end, at);
+                        let (a, b) = (old.direction_at(0.0), held.direction_at(0.0));
+                        if held.length() > 1.0 && a.0 * b.0 + a.1 * b.1 > 0.0 {
+                            line = held;
                         }
                     }
                     continue;
@@ -737,6 +755,12 @@ impl Transaction<'_> {
                         for (mate, _, mate_end) in &mates {
                             self.move_wall_end(*mate, *mate_end, corner)?;
                         }
+                    } else if let [(mate, l, mate_end)] = mates[..]
+                        && corner.is_none()
+                        && l.is_arc()
+                    {
+                        // Out of reach of its circle.
+                        self.bend_wall_end(mate, mate_end, transform.apply(at))?;
                     }
                 } else if let Some((_, host)) = still.iter().find(|(_, l)| gap(*l, at) <= 1.0) {
                     // It ran into the side of a wall that is staying put.
@@ -761,6 +785,28 @@ impl Transaction<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Takes one end of a curved wall somewhere else. It turns through as much
+    /// as it did, on another circle.
+    fn bend_wall_end(&mut self, wall: ElementId, end: usize, to: Point2) -> Result<()> {
+        if self.is_pinned(wall) {
+            return Ok(());
+        }
+        let mut line = self.wall(wall)?.line;
+        let way = |l: Line2| (l.end.x - l.start.x, l.end.y - l.start.y);
+        let old = way(line);
+        match end {
+            0 => line.start = to,
+            _ => line.end = to,
+        }
+        let new = way(line);
+        if old.0 * new.0 + old.1 * new.1 <= 0.0 {
+            return Err(Error::InvalidValue(
+                "there is no room for the curved wall at its end".into(),
+            ));
+        }
+        self.set_wall_line(wall, line)
     }
 
     fn move_wall_end(&mut self, wall: ElementId, end: usize, to: Point2) -> Result<()> {
