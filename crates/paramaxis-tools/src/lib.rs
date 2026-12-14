@@ -13,6 +13,7 @@ mod eye_tool;
 mod gauge;
 mod geometry;
 mod join_tool;
+mod layers;
 mod modify;
 mod opening_tool;
 mod pen;

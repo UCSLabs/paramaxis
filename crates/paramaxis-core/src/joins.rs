@@ -163,6 +163,8 @@ pub struct WallShape {
     /// points, or three where several walls meet at the middle one.
     ends: [Vec<Point2>; 2],
     joined: [bool; 2],
+    /// The wall whose side each end is against.
+    ends_on: [Option<ElementId>; 2],
     openings: Vec<WallOpening>,
     /// The whole top in order, if it follows a roof. Otherwise empty.
     tops: Vec<TopSlope>,
@@ -199,6 +201,7 @@ impl WallShape {
                 vec![g.exterior_face.end, g.interior_face.end],
             ],
             joined: [false; 2],
+            ends_on: [None; 2],
             openings: vec![],
             tops: vec![],
             feet: vec![],
@@ -586,6 +589,11 @@ impl WallShape {
         let base = base.unwrap_or(self.geometry.base_elevation);
         let course = self.course.map_or(f64::NEG_INFINITY, |c| c.low);
         course.max(base)
+    }
+
+    /// The wall whose side each end runs into, if it does.
+    pub fn ends_on(&self) -> [Option<ElementId>; 2] {
+        self.ends_on
     }
 
     /// Corners of each end, on its exterior and interior faces.
@@ -1264,6 +1272,17 @@ fn cut(end: &End, line: Ray) -> Option<Vec<Point2>> {
     Some(vec![end.left.crossing(line)?, end.right.crossing(line)?])
 }
 
+/// The wall whose side one end runs into.
+fn host_at<'a>(wall: &Candidate, i: usize, near: &[&'a Candidate]) -> Option<&'a Candidate> {
+    let end = wall.end(i);
+    near.iter()
+        .copied()
+        .filter(|o| o.id != wall.id && wall.joins[i] != WallJoin::Free)
+        .filter(|o| o.contains_height_of(wall) && o.holds(end.at))
+        .filter(|o| is_steep(end.away, o.direction_by(end.at)))
+        .min_by_key(|o| o.id)
+}
+
 /// New corners for one end, left side first, or `None` to leave it square.
 fn join(wall: &Candidate, i: usize, near: &[&Candidate]) -> Option<Vec<Point2>> {
     if wall.joins[i] == WallJoin::Free {
@@ -1273,11 +1292,7 @@ fn join(wall: &Candidate, i: usize, near: &[&Candidate]) -> Option<Vec<Point2>> 
     let others = || near.iter().copied().filter(|o| o.id != wall.id);
 
     // Running into the side of another wall.
-    let host = others()
-        .filter(|o| o.contains_height_of(wall) && o.holds(end.at))
-        .filter(|o| is_steep(end.away, o.direction_by(end.at)))
-        .min_by_key(|o| o.id);
-    if let Some(host) = host {
+    if let Some(host) = host_at(wall, i, near) {
         return cut(&end, host.face(end.away, true, end.at));
     }
 
@@ -1398,9 +1413,11 @@ fn shape<'a>(wall: &Candidate, near: impl Fn(Point2) -> Vec<&'a Candidate>) -> W
     shape.leans = [0, 1].map(|i| wall.lean(i, &near));
     let line = wall.g.location_line;
     for (i, at) in [line.start, line.end].into_iter().enumerate() {
-        let Some(mut corners) = join(wall, i, &near(at)) else {
+        let near = near(at);
+        let Some(mut corners) = join(wall, i, &near) else {
             continue;
         };
+        shape.ends_on[i] = host_at(wall, i, &near).map(|o| o.id);
         // Stored exterior first, which is on the left only from one end.
         let end = wall.end(i);
         let faces = [wall.g.exterior_face, wall.g.interior_face];

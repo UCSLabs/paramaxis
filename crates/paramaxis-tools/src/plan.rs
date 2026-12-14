@@ -175,7 +175,7 @@ pub fn layers_on(
         let lines = shape.lines_at(at, &joints).into_iter();
         Some(lines.map(|l| (w.id, l)).collect::<Vec<_>>())
     });
-    lines.flatten().collect()
+    crate::layers::LayerJoins::new(doc, shapes, walls).mend_lines(lines.flatten().collect())
 }
 
 /// The layers of the walls that a plan cuts through, as shapes, with how each
@@ -189,20 +189,24 @@ pub fn layer_shapes_on(
 ) -> Vec<LayerShape> {
     let bottom = doc.elevation(level).unwrap_or_default();
     let cut = walls.iter().filter(|w| w.is_cut && !w.is_curtain);
+    let joins = &crate::layers::LayerJoins::new(doc, shapes, walls);
     let layers = cut.filter_map(|w| {
         let shape = shapes.get(&w.id)?;
         let at = (bottom + cut_height).max(shape.geometry.base_elevation);
-        let layers = shape.each_layer().into_iter();
-        let layers = layers.filter_map(move |(layer, coat)| {
+        let layers = shape.each_layer();
+        let ends = || shape.layers.iter().map(|(to, _)| *to);
+        let shares: Vec<_> = std::iter::once(0.0).chain(ends()).zip(ends()).collect();
+        let layers = layers.into_iter().zip(shares);
+        let layers = layers.filter_map(move |((layer, coat), (from, to))| {
             Some(LayerShape {
                 id: w.id,
-                outlines: layer.outlines_at(at),
+                outlines: joins.mend_layer(w.id, [from, to], layer.outlines_at(at)),
                 coat: coat?,
             })
         });
         Some(layers)
     });
-    layers.flatten().collect()
+    layers.flatten().chain(joins.own_layers()).collect()
 }
 
 /// One layer of a wall that a plan cuts through.
