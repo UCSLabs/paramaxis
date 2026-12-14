@@ -738,7 +738,7 @@ impl Transaction<'_> {
             name,
             ..Default::default()
         };
-        let (w, h) = sheet.size.size();
+        let (w, h) = self.sheet_size(&sheet);
         sheet.viewports.push(Viewport {
             view: Placed::Plan(view),
             at: Point2::new(w / 2.0, h / 2.0 + 20.0),

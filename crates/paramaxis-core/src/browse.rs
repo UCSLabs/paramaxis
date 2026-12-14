@@ -403,7 +403,7 @@ impl Document {
                 Some(match fact {
                     Fact::Name => sheet.name.clone(),
                     Fact::Number => sheet.number.clone(),
-                    Fact::Paper => sheet.size.name().into(),
+                    Fact::Paper => self.sheet_size_name(sheet),
                     Fact::DrawnBy => sheet.drawn_by.clone(),
                     Fact::CheckedBy => sheet.checked_by.clone(),
                     Fact::Date => sheet.date.clone(),

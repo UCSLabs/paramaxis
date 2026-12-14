@@ -1593,10 +1593,8 @@ impl App {
                 let drawing = Arc::new(read.drawing);
                 self.change("Title Block", |t| {
                     t.set_title_block(&name, drawing)?;
-                    let sheet = paramaxis_core::Sheet {
-                        title_block: Some(name.trim().into()),
-                        ..t.sheet(id)?.clone()
-                    };
+                    let sheet = t.sheet(id)?.clone();
+                    let sheet = sheet.framed(t, Some(name.trim().into()));
                     t.set_sheet(id, sheet)
                 });
                 if self.notice.is_none() && !read.notes.is_empty() {
@@ -2474,18 +2472,21 @@ impl App {
                 return Task::perform(read, move |read| Message::TitleBlock(id, read));
             }
             M::Block(block) => {
-                sheet.title_block = block;
+                let sheet = sheet.framed(&self.doc, block);
                 self.change("Title Block", |t| t.set_sheet(id, sheet));
             }
             M::BlockEverywhere => {
-                let block = sheet.title_block;
                 self.change("Title Blocks", |t| {
                     for id in t.sheets() {
-                        let sheet = paramaxis_core::Sheet {
-                            title_block: block.clone(),
-                            ..t.sheet(id)?.clone()
-                        };
-                        t.set_sheet(id, sheet)?;
+                        let mut other = t.sheet(id)?.clone();
+                        other.title_block.clone_from(&sheet.title_block);
+                        // Those have to be large enough for it.
+                        if sheet.title_block.is_some() {
+                            (other.size, other.shape) = (sheet.size, sheet.shape);
+                        } else if other.shape == paramaxis_core::SheetShape::AsBlock {
+                            other.shape = paramaxis_core::SheetShape::Wide;
+                        }
+                        t.set_sheet(id, other)?;
                     }
                     Ok(())
                 });
@@ -2517,12 +2518,12 @@ impl App {
                 let name = sheet.title_block.unwrap_or_default();
                 self.change("Remove Title Block", |t| t.remove_title_block(&name));
             }
-            M::Size(size) => {
-                sheet.size = size;
+            M::Size(size, shape) => {
+                (sheet.size, sheet.shape) = (size, shape);
                 self.change("Paper Size", |t| t.set_sheet(id, sheet));
             }
             M::Place(choice) => {
-                let (w, h) = sheet.size.size();
+                let (w, h) = self.doc.sheet_size(&sheet);
                 sheet.viewports.push(paramaxis_core::Viewport {
                     view: choice.view,
                     // Clear of the title block, at the bottom right.
@@ -12720,7 +12721,7 @@ mod tests {
             (guide.spacing, guide.low.x, guide.low.y),
             (50.0, 20.0, 10.0)
         );
-        let (w, _) = ui.0.doc.sheet(id).unwrap().size.size();
+        let (w, _) = ui.0.doc.sheet_size(ui.0.doc.sheet(id).unwrap());
         assert_eq!(guide.high.x, w, "as wide as it was");
 
         // Where the grids of the plan are on the sheet, from its drawing.
@@ -13017,6 +13018,61 @@ mod tests {
         assert!(ui.0.doc.project().title_blocks.is_empty());
         assert_eq!((block(&ui, id), block(&ui, other)), (None, None));
         assert!(words(&drawn(&ui)).len() > 10);
+    }
+
+    #[test]
+    fn sheets_take_the_size_of_their_title_block() {
+        use paramaxis_core::SheetShape;
+        use paramaxis_exchange::{CadFormat, CadItem, CadShape, read_cad, write_cad};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        ui.0.add_sheet();
+        let id = ui.0.sheet_in_hand().unwrap();
+        let at = paramaxis_core::Point2::new;
+        let far = [(500.0, 200.0), (1400.0, 200.0), (1400.0, 800.0)];
+        let frame = CadItem {
+            layer: "Frame".into(),
+            color: paramaxis_core::Color { r: 0, g: 0, b: 0 },
+            shape: CadShape::Line {
+                points: far
+                    .into_iter()
+                    .chain([(500.0, 800.0)])
+                    .map(|(x, y)| at(x, y))
+                    .collect(),
+                closed: true,
+                width: 0.5,
+                pattern: paramaxis_core::Dashes::SOLID,
+            },
+        };
+        let bytes = write_cad(&[frame], 1.0, CadFormat::Dxf).unwrap();
+        let read = read_cad(bytes, "Wide").map(Some);
+        let _ = ui.0.update(Message::TitleBlock(id, read));
+        let name = |ui: &Ui| {
+            let doc = &ui.0.doc;
+            doc.sheet_size_name(doc.sheet(id).unwrap())
+        };
+        assert_eq!(name(&ui), "900 x 600 mm", "{}", ui.0.status());
+        let paper = |ui: &Ui| {
+            let app = &ui.0;
+            sheet::on_paper(&app.doc, &app.model, &app.scene, id)
+        };
+        let (size, drawn) = paper(&ui);
+        assert!((size.0 - 900.0).abs() < 0.01 && (size.1 - 600.0).abs() < 0.01);
+        let (low, high) = drawn.bounds().unwrap();
+        assert!(low.x.abs() < 0.1 && low.y.abs() < 0.1, "from its corner");
+        assert!((high.x - 900.0).abs() < 0.1 && (high.y - 600.0).abs() < 0.1);
+
+        // The usual one is drawn for whatever there is, upright too.
+        let edit = |ui: &mut Ui, edit| drop(ui.0.update(Message::SheetOptions(edit)));
+        edit(&mut ui, sheet::Edit::Block(None));
+        let small = sheet::Edit::Size(paramaxis_core::PaperSize::A4, SheetShape::Upright);
+        edit(&mut ui, small);
+        assert_eq!(name(&ui), "A4 upright");
+        let (size, drawn) = paper(&ui);
+        assert_eq!(size, (210.0, 297.0));
+        let (low, high) = drawn.bounds().unwrap();
+        assert!(low.x >= 0.0 && high.x <= 210.0 && high.y <= 297.0);
     }
 
     #[test]

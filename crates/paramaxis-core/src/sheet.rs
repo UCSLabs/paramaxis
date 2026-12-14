@@ -33,7 +33,7 @@ impl Facing {
     }
 }
 
-/// A paper size, always with its long side across.
+/// A paper size. Sheets can have either side of it across.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum PaperSize {
     A0,
@@ -168,6 +168,8 @@ pub struct Sheet {
     pub number: String,
     pub name: String,
     pub size: PaperSize,
+    #[serde(default, skip_serializing_if = "is_usual")]
+    pub shape: crate::SheetShape,
     pub drawn_by: String,
     pub checked_by: String,
     /// What the project's own parameters are on it.
@@ -317,8 +319,8 @@ impl ProjectInfo {
     }
 }
 
-fn is_usual(table: &crate::KeynoteTable) -> bool {
-    *table == crate::KeynoteTable::default()
+fn is_usual<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 /// The pairs in a list such as `P1 = First issue; P2 = Doors moved`.

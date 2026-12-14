@@ -504,3 +504,69 @@ fn sheets_are_drawn_on() {
     assert!(p.doc.category(made).is_err());
     assert_eq!(p.doc.notes().len(), 1);
 }
+
+#[test]
+fn sheets_are_as_large_as_their_title_block() {
+    let frame = |x: f64, y: f64, w: f64, h: f64| {
+        let points = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h), (0.0, 0.0)];
+        std::sync::Arc::new(ImportedDrawing {
+            name: "Frame".into(),
+            layers: vec!["0".into()],
+            paths: vec![ImportedPath {
+                layer: 0,
+                color: Color { r: 0, g: 0, b: 0 },
+                points: points.map(|(a, b)| Point2::new(x + a, y + b)).to_vec(),
+                bulges: vec![],
+                width: None,
+            }],
+            ..Default::default()
+        })
+    };
+    use {PaperSize::*, SheetShape::*};
+    let on = |x, y, w, h| frame(x, y, w, h).drawn_for();
+    assert_eq!(on(0.0, 0.0, 420.0, 297.0), Some((A3, Wide)));
+    // Wherever it was drawn, if it is the paper itself.
+    assert_eq!(on(-900.0, 50.0, 297.0, 420.0), Some((A3, Upright)));
+    // Or its border, some way in.
+    assert_eq!(on(20.0, 10.0, 811.0, 574.0), Some((A1, Wide)));
+    assert_eq!(on(10.0, 10.0, 190.0, 277.0), Some((A4, Upright)));
+    let odd = Some((A1, AsBlock));
+    assert_eq!(on(0.0, 0.0, 900.0, 600.0), odd);
+    // Only the corner of a sheet.
+    assert_eq!(on(0.0, 0.0, 180.0, 50.0), None);
+
+    let mut p = project();
+    let id = p.doc.transact("Sheet", |t| {
+        t.set_title_block("Ours", frame(70.0, 70.0, 900.0, 600.0))?;
+        t.set_title_block("Corner", frame(0.0, 0.0, 180.0, 50.0))?;
+        t.create_sheet(Sheet {
+            size: A2,
+            ..sheet("A1", &[])
+        })
+    });
+    let id = id.unwrap();
+    let size = |p: &Project| p.doc.sheet_size(p.doc.sheet(id).unwrap());
+    let name = |p: &Project| p.doc.sheet_size_name(p.doc.sheet(id).unwrap());
+    let has = |p: &mut Project, block: Option<&str>| {
+        let block = block.map(String::from);
+        let new = p.doc.sheet(id).unwrap().clone().framed(&p.doc, block);
+        p.doc.transact("Block", |t| t.set_sheet(id, new)).unwrap();
+    };
+    assert_eq!(name(&p), "A2");
+    has(&mut p, Some("Corner"));
+    assert_eq!(name(&p), "A2", "it goes on any");
+    has(&mut p, Some("Ours"));
+    assert_eq!((size(&p), &*name(&p)), ((900.0, 600.0), "900 x 600 mm"));
+    // It follows the title block, and does without once that has gone.
+    let larger = frame(0.0, 0.0, 1000.0, 700.0);
+    p.doc
+        .transact("Larger", |t| t.set_title_block("Ours", larger))
+        .unwrap();
+    assert_eq!(size(&p), (1000.0, 700.0));
+    p.doc
+        .transact("Gone", |t| t.remove_title_block("Ours"))
+        .unwrap();
+    assert_eq!(name(&p), "A2");
+    has(&mut p, None);
+    assert_eq!(p.doc.sheet(id).unwrap().shape, Wide);
+}

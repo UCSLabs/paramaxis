@@ -16,7 +16,8 @@ use iced::{
 };
 use paramaxis_core::{
     BuildingModel, Category, Document, ElementId, Facing, GuideGrid, Line2, PaperSize, ParameterId,
-    PasteOn, Placed, Point2, ProjectInfo, SchedulePart, Sheet, SheetRevision, Side, Viewport,
+    PasteOn, Placed, Point2, ProjectInfo, SchedulePart, Sheet, SheetRevision, SheetShape, Side,
+    Viewport,
 };
 use paramaxis_exchange::CadFormat;
 use paramaxis_view::Scene;
@@ -24,7 +25,7 @@ use paramaxis_view::Scene;
 use crate::drawing::{self, Align, Drawing, HAIR, Item, MEDIUM, Picture, TEXT, THICK, THIN, p};
 // Sheets are paper, and white whatever the window is.
 use crate::notes;
-use crate::pictures;
+use crate::{pictures, viewing};
 use paramaxis_tools::Pointer;
 
 use crate::plan::{ACCENT, Choice as Picking, INK, Mark, SHEET, Transform, pen, tone};
@@ -184,7 +185,7 @@ impl SheetView {
         }
         let lines = doc.detail_lines_at(on).into_iter();
         self.ends = lines.flat_map(|(_, l)| [l.start, l.end]).collect();
-        self.size = sheet.size.size();
+        self.size = doc.sheet_size(sheet);
         self.frame = title_block(doc, sheet);
         self.guide = doc.guide_of(sheet);
         self.selected = self.selected.filter(|i| *i < self.parts.len());
@@ -599,7 +600,7 @@ fn own_block(
         points.extend(parts);
         drawing.line(points, path.width.unwrap_or(MEDIUM), ink(path.color));
     }
-    let lines = drawing.bounds();
+    let lines = block.border().map(|[a, b]| (a, b));
     let fields = fields(doc, sheet, project);
     let revisions = doc.sheet_revisions(sheet);
     for text in &block.texts {
@@ -624,7 +625,7 @@ fn own_block(
             look: Default::default(),
         });
     }
-    let (w, h) = sheet.size.size();
+    let (w, h) = doc.sheet_size(sheet);
     if let Some((a, b)) = lines.or(drawing.bounds()) {
         let fits = a.x >= -1.0 && a.y >= -1.0 && b.x <= w + 1.0 && b.y <= h + 1.0;
         if !fits {
@@ -679,7 +680,7 @@ fn title_block(doc: &Document, sheet: &Sheet) -> Drawing {
         return own_block(doc, sheet, &project, &block);
     }
     let mut drawing = Drawing::on(Category::TitleBlocks.name());
-    let (w, h) = sheet.size.size();
+    let (w, h) = doc.sheet_size(sheet);
     let rectangle =
         |x0: f64, y0: f64, x1: f64, y1: f64| vec![p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)];
     drawing.outline(
@@ -1355,7 +1356,7 @@ pub fn new_guide(doc: &Document, sheet: &Sheet) -> GuideGrid {
     let all = doc.project().guides;
     let mut names = (1..).map(|n| format!("Guide grid {n}"));
     let name = names.find(|n| !all.iter().any(|g| g.name == *n));
-    let (w, h) = sheet.size.size();
+    let (w, h) = doc.sheet_size(sheet);
     GuideGrid {
         name: name.expect("there is always another number"),
         spacing: 25.0,
@@ -1424,7 +1425,7 @@ pub enum Edit {
     Left,
     /// Something about the project's own parameters.
     Own(Box<crate::properties::Message>),
-    Size(PaperSize),
+    Size(PaperSize, SheetShape),
     Place(Choice),
     Scale(u32),
     /// How many parts a schedule is in, side by side.
@@ -1487,15 +1488,6 @@ struct Guide(Option<String>);
 impl fmt::Display for Guide {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.0.as_deref().unwrap_or("(none)"))
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Named<T>(T, &'static str);
-
-impl<T> fmt::Display for Named<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.1)
     }
 }
 
@@ -1590,13 +1582,27 @@ pub fn palette<'a>(
         let title = text(title).size(13).style(text::primary);
         column![title, rule::horizontal(1)].spacing(2)
     };
-    let sizes = PaperSize::ALL.map(|s| Named(s, s.name()));
-    let sizes = pick_list(sizes, Some(Named(sheet.size, sheet.size.name())), |s| {
-        Edit::Size(s.0)
-    })
-    .text_size(TEXT_SIZE)
-    .padding([2, 6])
-    .width(Fill);
+    let ways = [SheetShape::Wide, SheetShape::Upright];
+    let sizes = ways.into_iter().flat_map(|shape| {
+        PaperSize::ALL.map(|size| {
+            let (w, h) = size.turned(shape);
+            viewing::Named((size, shape), paramaxis_core::paper_name(w, h))
+        })
+    });
+    let as_block = doc.title_block_of(sheet).and_then(|b| b.as_sheet());
+    let as_block = as_block.map(|(w, h)| {
+        let name = format!("As title block: {}", paramaxis_core::paper_name(w, h));
+        viewing::Named((sheet.size, SheetShape::AsBlock), name)
+    });
+    let sizes: Vec<_> = sizes.chain(as_block).collect();
+    let current = sizes.iter().find(|s| s.0 == (sheet.size, sheet.shape));
+    // As wide as usual, if it has no title block to go by.
+    let current = current.or_else(|| sizes.iter().find(|s| s.0.0 == sheet.size));
+    let current = current.cloned();
+    let sizes = pick_list(sizes, current, |s| Edit::Size(s.0.0, s.0.1))
+        .text_size(TEXT_SIZE)
+        .padding([2, 6])
+        .width(Fill);
     let blocks = doc.project().title_blocks.into_iter();
     let blocks: Vec<_> = [Block(None)]
         .into_iter()

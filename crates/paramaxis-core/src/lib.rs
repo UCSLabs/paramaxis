@@ -85,6 +85,8 @@ mod section;
 mod services;
 mod sharing;
 mod sheet;
+mod sheet_size;
+pub use sheet_size::{SheetShape, paper_name};
 mod side_callout;
 mod side_edge;
 mod side_note;

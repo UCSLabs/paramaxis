@@ -265,6 +265,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 254. Tags that keep off each other and off other writing, by themselves or when asked (15.30)
 255. Symbols of one's own for drawings, as large on paper at any scale, with writing that each has of its own, and bars that show the scale of a view (9.7)
 256. Parameters of one's own for views, sheets and schedules, in Properties and title blocks, and browsers sorted by them (15.17, 15.21)
+257. Sheets as large as their title block, and upright ones (9.7, 9.11)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -292,7 +293,7 @@ Views, sheets and documents:
 12. Tags that keep off each other (done)
 13. Symbols of one's own for drawings, and a scale bar (done)
 14. Parameters of one's own for views and sheets, and browsers sorted by them (done)
-15. Sheets as large as their title block
+15. Sheets as large as their title block (done)
 16. True north, a survey point and coordinates from it
 17. Crops that are not rectangles
 18. Colour schemes with chosen colours and ranges
@@ -466,7 +467,8 @@ engineer to look at the results of the structural and energy checks.
   families or lookup tables. A door or window with parts of its own still shows its usual
   symbol in plans.
 - Title blocks are the one built in, or any from DWG or DXF files at their
-  size on paper, which does not change that of the sheet. Pictures in them
+  size on paper. A sheet that gets smaller leaves the views on it where they were, which can be off its edge. A title block
+  of an odd size with a border inside the edge of its paper has to have that edge drawn too, or the sheet ends at the border. Pictures in them
   come from PNG, JPEG and BMP files beside the drawing or within it, and are left out of sheets written
   as DWG or DXF and of drawings put on plans. Anything pasted in that is kept as a Windows metafile, as
   from a spreadsheet or a word processor, is left out, and the import says so. A box on a sheet takes in what is drawn on the sheet

@@ -1326,3 +1326,20 @@ fn views_are_given_parameters() {
     let told = edit(&mut server, wrong).unwrap_err();
     assert!(told.contains("They have: Stage"), "{told}");
 }
+
+#[test]
+fn sheets_can_be_upright() {
+    let mut server = opened();
+    edit(
+        &mut server,
+        json!([{"op": "create_sheet", "name": "Plans", "size": "A3 upright"}]),
+    )
+    .unwrap();
+    let views = call(&mut server, "list_views", json!({})).unwrap();
+    let sheet = &views["sheets"][0];
+    assert_eq!(sheet["size"], "A3 upright");
+    assert_eq!(sheet["paper"], json!([297.0, 420.0]));
+    let wrong = json!([{"op": "set_sheet", "sheet": sheet["sheet"], "size": "title block"}]);
+    let told = edit(&mut server, wrong).unwrap_err();
+    assert!(told.contains("no title block"), "{told}");
+}

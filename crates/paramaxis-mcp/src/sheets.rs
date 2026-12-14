@@ -6,8 +6,8 @@ use paramaxis_core::browse::Listed;
 use paramaxis_core::{
     BuildingModel, Calculation, Category, Column, Document, Draft, ElementId, Facing, Line2,
     MarkShape, Note, PaperSize, ParameterId, Part, PasteOn, Placed, Point2, Reference, Revision,
-    Schedule, ScheduleField, SchedulePart, Share, Sheet, Side, Symbol, SymbolView, Transaction,
-    ViewKind, ViewMark, Viewport,
+    Schedule, ScheduleField, SchedulePart, Share, Sheet, SheetShape, Side, Symbol, SymbolView,
+    Transaction, ViewKind, ViewMark, Viewport,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -32,7 +32,12 @@ const PLACED: Field = (
 );
 const SHEET: Field = ("sheet", Id, "");
 const SHEET_FIELDS: [Field; 8] = [
-    ("size", Text, "A0 to A4, always with the long side across."),
+    (
+        "size",
+        Text,
+        "A0 to A4, or one of those and upright, such as \"A3 upright\", or \"title block\" to be as \
+     large as that. A title block sets it if this is left out.",
+    ),
     ("date", Text, ""),
     ("drawn_by", Text, ""),
     ("checked_by", Text, ""),
@@ -580,15 +585,10 @@ fn fill(t: &Document, a: &Args<'_>, sheet: &mut Sheet) -> Result<(), Problem> {
             *field = text.trim().into();
         }
     }
-    if let Some(wanted) = a.optional("size")? {
-        let mut sizes = PaperSize::ALL.into_iter();
-        let size = sizes.find(|s| s.name().eq_ignore_ascii_case(wanted.trim()));
-        sheet.size = size.ok_or("\"size\" must be A0, A1, A2, A3 or A4")?;
-    }
     if let Some(wanted) = a.optional("title_block")? {
         let blocks = t.project().title_blocks;
         let names: Vec<_> = blocks.into_iter().map(|b| b.name).collect();
-        sheet.title_block = match wanted.trim() {
+        let block = match wanted.trim() {
             "" => None,
             wanted => Some(
                 names
@@ -603,6 +603,24 @@ fn fill(t: &Document, a: &Args<'_>, sheet: &mut Sheet) -> Result<(), Problem> {
                     })?,
             ),
         };
+        *sheet = std::mem::take(sheet).framed(t, block);
+    }
+    if let Some(wanted) = a.optional("size")? {
+        let wanted = wanted.trim().to_ascii_lowercase();
+        let (name, shape) = match wanted.strip_suffix("upright") {
+            Some(name) => (name.trim_end(), SheetShape::Upright),
+            None => (&wanted[..], SheetShape::Wide),
+        };
+        if wanted == "title block" {
+            let block = t.title_block_of(sheet).and_then(|b| b.as_sheet());
+            block.ok_or("it has no title block large enough to be a sheet")?;
+            sheet.shape = SheetShape::AsBlock;
+        } else {
+            let mut sizes = PaperSize::ALL.into_iter();
+            let size = sizes.find(|s| s.name().eq_ignore_ascii_case(name));
+            let size = size.ok_or("\"size\" must be A0, A1, A2, A3 or A4")?;
+            (sheet.size, sheet.shape) = (size, shape);
+        }
     }
     if let Some(given) = a.numbers("revisions")? {
         let all = t.revisions();
@@ -1063,7 +1081,7 @@ pub fn run(
             let mut views = sheet.viewports.iter();
             let found = views.position(|v| v.view == view && v.part == part);
             let i = found.unwrap_or_else(|| {
-                let (w, h) = sheet.size.size();
+                let (w, h) = t.sheet_size(&sheet);
                 sheet.viewports.push(Viewport {
                     view,
                     at: Point2::new(w / 2.0, h / 2.0),
@@ -1195,7 +1213,7 @@ pub fn views(project: &mut Project) -> Outcome {
     let schedules = doc.schedules().into_iter();
     let sheets = doc.sheets().into_iter().filter_map(|id| {
         let sheet = doc.sheet(id).ok()?;
-        let (w, h) = sheet.size.size();
+        let (w, h) = doc.sheet_size(sheet);
         let views = sheet.viewports.iter().map(|v| {
             let mut out = Map::new();
             out.insert("view".into(), number_of(v.view));
@@ -1217,7 +1235,7 @@ pub fn views(project: &mut Project) -> Outcome {
             .map(|r| json!({"number": r.number, "date": r.date, "description": r.description}));
         Some(json!({
             "sheet": id.number(), "number": sheet.number, "name": sheet.name,
-            "size": sheet.size.name(), "paper": [w, h],
+            "size": doc.sheet_size_name(sheet), "paper": [w, h],
             "date": sheet.date, "drawn_by": sheet.drawn_by, "checked_by": sheet.checked_by,
             "title_block": sheet.title_block,
             "parameters": own(doc, Listed::Sheet(id)),

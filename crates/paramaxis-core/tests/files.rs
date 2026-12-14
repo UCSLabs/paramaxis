@@ -712,6 +712,7 @@ fn everything() -> (Project, ElementId) {
             });
             t.create_draft(plan, Draft::Reference { at, to, mark })?;
             let sheet = t.create_sheet(Sheet {
+                shape: SheetShape::Upright,
                 number: "A101".into(),
                 name: "Plans".into(),
                 drawn_by: "A".into(),
@@ -2667,12 +2668,19 @@ fn files_saved_by_format_166_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_167_still_open() {
+    let doc = Document::from_file(include_str!("data/format-167.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_167_still_open() {
-    assert_eq!(FORMAT_VERSION, 167);
-    let text = include_str!("data/format-167.paramaxis");
+fn files_saved_by_format_168_still_open() {
+    assert_eq!(FORMAT_VERSION, 168);
+    let text = include_str!("data/format-168.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }
