@@ -150,8 +150,8 @@ pub use regions::Enclosure;
 pub use revision::{CloudShow, Numbering, Revision, Revisions, SheetRevision};
 pub use roof::RoofFace;
 pub use schedule::{
-    Calculation, Column, Highlight, Schedule, ScheduleField, ScheduleFilter, ScheduleRow,
-    ScheduleSort, Test,
+    COLUMN_WIDTHS, Calculation, CellAlign, Column, Highlight, Schedule, ScheduleField,
+    ScheduleFilter, ScheduleLook, ScheduleRow, ScheduleSort, Test,
 };
 pub use section::{MOST_STEPS, SectionStep};
 pub use services::{Circuit, Fitting, FittingKind, RunKind, ServiceSystem, SystemClass};

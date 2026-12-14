@@ -2,15 +2,16 @@
 
 use std::collections::BTreeSet;
 
+use iced::mouse::Interaction;
 use iced::widget::scrollable::{AbsoluteOffset, Viewport};
 use iced::widget::{
-    Id, button, column, container, operation, responsive, row, rule, scrollable, space, text,
-    text_input,
+    Id, button, column, container, mouse_area, operation, responsive, right, row, rule, scrollable,
+    space, stack, text, text_input,
 };
-use iced::{Center, Element, Fill, FillPortion, Padding, Right, Size, Task, Theme};
+use iced::{Center, Element, Fill, Padding, Right, Size, Task, Theme};
 use paramaxis_core::{
-    BuildingModel, Column, DataType, Document, ElementId, ParameterId, ParameterScope, ScheduleRow,
-    Value,
+    BuildingModel, CellAlign, Column, DataType, Document, ElementId, ParameterId, ParameterScope,
+    ScheduleField, ScheduleRow, Value,
 };
 
 use crate::properties;
@@ -36,7 +37,28 @@ pub enum Message {
     /// Shows the schedule's settings.
     Edit,
     Export,
+    /// Takes hold of the right side of a column, where all of them have so much
+    /// room.
+    Grab(usize, f32),
+    Dragged(f32),
+    Dropped,
+    /// Makes a column as wide as it needs to be.
+    Fit(usize),
 }
+
+/// A column whose side is being dragged.
+#[derive(Debug, Clone, Copy)]
+struct Grab {
+    field: usize,
+    room: f32,
+    /// In millimetres on paper, once it has moved.
+    width: Option<f64>,
+}
+
+/// How large a millimetre on paper is, if there is room.
+const PER_MM: f32 = 5.0;
+/// How wide the side of a column is to take hold of.
+const HANDLE: f32 = 7.0;
 
 /// A cell being typed in.
 #[derive(Debug, Clone)]
@@ -60,6 +82,7 @@ pub struct Schedule {
     /// Kept here because iced forgets a scrollable's position when its tab is hidden.
     offset: f32,
     height: f32,
+    grab: Option<Grab>,
 }
 
 impl Schedule {
@@ -72,6 +95,7 @@ impl Schedule {
             draft: None,
             offset: 0.0,
             height: 300.0,
+            grab: None,
         }
     }
 
@@ -117,6 +141,72 @@ impl Schedule {
     pub fn scrolled(&mut self, viewport: Viewport) {
         self.offset = viewport.absolute_offset().y;
         self.height = viewport.bounds().height;
+    }
+
+    pub fn grabbed(&mut self, field: usize, room: f32) {
+        let width = None;
+        self.grab = Some(Grab { field, room, width });
+    }
+
+    /// Finds how wide the column has to be for its side to be at `x`. Those
+    /// before it move too, as they share what room it leaves.
+    pub fn dragged(&mut self, doc: &Document, x: f32) {
+        let (Some(grab), Ok(schedule)) = (self.grab, doc.schedule(self.id)) else {
+            return;
+        };
+        let (mut low, mut high) = paramaxis_core::COLUMN_WIDTHS;
+        while high - low > 0.1 {
+            let middle = (low + high) / 2.0;
+            self.grab = Some(Grab {
+                width: Some(middle),
+                ..grab
+            });
+            let widths = self.widths(&schedule.fields, grab.room);
+            let side = widths[..=grab.field].iter().sum::<f32>() + ROW_PADDING.left;
+            match side < x {
+                true => low = middle,
+                false => high = middle,
+            }
+        }
+        self.grab = Some(Grab {
+            width: Some(high.round()),
+            ..grab
+        });
+    }
+
+    /// Lets go of a column, and says how wide which is now if it has changed.
+    pub fn dropped(&mut self) -> Option<(usize, f64)> {
+        let grab = self.grab.take()?;
+        Some((grab.field, grab.width?))
+    }
+
+    /// How wide each column is on the screen. Those that are hidden are 0.
+    fn widths(&self, fields: &[ScheduleField], room: f32) -> Vec<f32> {
+        const LEAST: f32 = 40.0;
+        let grabbed = |i: usize| self.grab.filter(|g| g.field == i).and_then(|g| g.width);
+        let all = fields.iter().zip(&self.kinds).enumerate();
+        // Those without a width of their own share what is left.
+        let each: Vec<_> = all
+            .map(|(i, (f, kind))| match (f.hidden, grabbed(i).or(f.width)) {
+                (true, _) => (0.0, 0.0),
+                (_, Some(width)) => (width as f32 * PER_MM, 0.0),
+                _ => (0.0, if is_number(*kind) { 3.0 } else { 4.0 }),
+            })
+            .collect();
+        let (fixed, parts) = each
+            .iter()
+            .fold((0.0, 0.0), |(a, b), (c, d)| (a + c, b + d));
+        let least = each.iter().filter(|(_, part)| *part > 0.0).count() as f32 * LEAST;
+        let scale = match fixed > 0.0 {
+            true => ((room - least).max(LEAST) / fixed).min(1.0),
+            false => 1.0,
+        };
+        let left = (room - fixed * scale).max(least);
+        let width = |(fixed, part): (f32, f32)| match part > 0.0 {
+            true => left * part / parts,
+            false => fixed * scale,
+        };
+        each.into_iter().map(width).collect()
     }
 
     fn scroll_id(&self) -> Id {
@@ -178,18 +268,49 @@ impl Schedule {
         .align_y(Center)
         .spacing(8)
         .padding([2, 0]);
-        let headings = schedule.fields.iter().zip(&self.kinds);
-        let header = row(headings.map(|(field, kind)| {
+        let body = responsive(move |size| {
+            let room = size.width - ROW_PADDING.left - ROW_PADDING.right;
+            let widths = self.widths(&schedule.fields, room);
+            let header = self.headings(schedule, &widths, room);
+            let table = self.table(doc, model, selected, size, widths);
+            let all = mouse_area(column![header, rule::horizontal(1), table])
+                .on_release(Message::Dropped)
+                .on_exit(Message::Dropped);
+            if self.grab.is_none() {
+                return all.into();
+            }
+            all.on_move(|at| Message::Dragged(at.x))
+                .interaction(Interaction::ResizingHorizontally)
+                .into()
+        });
+        column![strip, body].into()
+    }
+
+    /// What each column is called, with sides that can be dragged.
+    fn headings<'a>(
+        &self,
+        schedule: &paramaxis_core::Schedule,
+        widths: &[f32],
+        room: f32,
+    ) -> Element<'a, Message> {
+        let fields = schedule.fields.iter().zip(&self.kinds).zip(widths);
+        let shown = fields.enumerate().filter(|(_, ((f, _), _))| !f.hidden);
+        let cells = shown.map(|(i, ((field, kind), width))| {
             let unit = unit(*kind);
             let heading = match unit.is_empty() {
                 true => field.heading.clone(),
                 false => format!("{} ({unit})", field.heading),
             };
-            cell(*kind, label(heading, true))
-        }))
-        .padding(ROW_PADDING.top(4).bottom(4));
-        let body = responsive(move |size| self.table(doc, model, selected, size));
-        column![strip, header, rule::horizontal(1), body].into()
+            let side = mouse_area(container(rule::vertical(1)).center_x(HANDLE).height(16))
+                .on_press(Message::Grab(i, room))
+                .on_double_click(Message::Fit(i))
+                .interaction(Interaction::ResizingHorizontally);
+            let name = cell(align_of(field, *kind), *width, label(heading, true));
+            stack![name, right(side)].width(*width).into()
+        });
+        row(cells.collect::<Vec<_>>())
+            .padding(ROW_PADDING.top(4).bottom(4))
+            .into()
     }
 
     fn table<'a>(
@@ -198,6 +319,7 @@ impl Schedule {
         model: &'a BuildingModel,
         selected: &'a BTreeSet<ElementId>,
         size: Size,
+        widths: Vec<f32>,
     ) -> Element<'a, Message> {
         let count = self.rows.len();
         // A couple of spare rows either side hide the frame it takes to catch up.
@@ -208,7 +330,10 @@ impl Schedule {
         let last = (first + shown).min(count);
         let blank = |rows: usize| space().height(rows as f32 * ROW_HEIGHT);
         let rows = (first..last).map(|i| match &self.rows[i] {
-            ScheduleRow::Elements(ids) => self.elements_row(doc, model, selected, i, ids),
+            ScheduleRow::Elements(ids) => {
+                self.elements_row(doc, model, selected, (i, ids), &widths)
+            }
+            ScheduleRow::Blank => blank(1).into(),
             ScheduleRow::Header(title) => {
                 let title = if title.is_empty() { "(none)" } else { title };
                 container(label(title.into(), true))
@@ -220,7 +345,7 @@ impl Schedule {
                 title,
                 count,
                 totals,
-            } => self.footer(title, *count, totals),
+            } => self.footer(doc, (title, *count, totals), &widths),
         });
         scrollable(column![blank(first), column(rows), blank(count - last)])
             .id(self.scroll_id())
@@ -235,16 +360,19 @@ impl Schedule {
         doc: &'a Document,
         model: &BuildingModel,
         selected: &BTreeSet<ElementId>,
-        index: usize,
-        ids: &[ElementId],
+        (index, ids): (usize, &[ElementId]),
+        widths: &[f32],
     ) -> Element<'a, Message> {
         let is_selected = ids.iter().any(|id| selected.contains(id));
         // Cells can be typed in once their row, and nothing else, is selected.
         let editing = selected.len() == ids.len() && ids.iter().all(|id| selected.contains(id));
         let schedule = doc.schedule(self.id).ok();
         let fields = schedule.map_or(&[][..], |s| &s.fields);
-        let cells = fields.iter().zip(&self.kinds).enumerate();
-        let cells = cells.map(|(i, (field, kind))| {
+        let stripes = schedule.is_some_and(|s| s.look.stripes) && index % 2 == 1;
+        let cells = fields.iter().zip(&self.kinds).zip(widths).enumerate();
+        let cells = cells.filter(|(_, ((f, _), _))| !f.hidden);
+        let cells = cells.map(|(i, ((field, kind), width))| {
+            let width = *width;
             let value = schedule.and_then(|s| doc.schedule_cell(s, field, ids, model));
             let color = doc.highlight_of(field, value.as_ref());
             if editing && is_editable(doc, ids, field.column, *kind) {
@@ -260,18 +388,18 @@ impl Schedule {
                     .padding([0, 4])
                     .on_input(move |typed| Message::Typed(index, i, typed))
                     .on_submit(Message::Submitted);
-                return container(input).width(portion(*kind)).into();
+                return container(input).width(width).into();
             }
             // Elements in a shared row may differ.
             let shown = match &value {
                 None if ids.len() > 1 => "varies".into(),
                 value => in_cell(doc, value.as_ref()),
             };
-            let shown = cell(*kind, label(shown, false));
+            let shown = cell(align_of(field, *kind), width, label(shown, false));
             match color {
                 None => shown,
                 Some(c) => container(shown)
-                    .width(portion(*kind))
+                    .width(width)
                     .style(move |_: &Theme| {
                         container::background(iced::Color::from_rgb8(c.r, c.g, c.b))
                     })
@@ -287,6 +415,7 @@ impl Schedule {
                 let pair = match (is_selected, status) {
                     (true, _) => palette.primary.weak,
                     (false, button::Status::Hovered) => palette.background.weak,
+                    _ if stripes => palette.background.weakest,
                     _ => palette.background.base,
                 };
                 button::Style {
@@ -301,19 +430,25 @@ impl Schedule {
 
     fn footer<'a>(
         &'a self,
-        title: &str,
-        count: usize,
-        totals: &[Option<Value>],
+        doc: &Document,
+        (title, count, totals): (&str, usize, &[Option<Value>]),
+        widths: &[f32],
     ) -> Element<'a, Message> {
+        let fields = doc.schedule(self.id).map_or(&[][..], |s| &s.fields);
         let title = if title.is_empty() { "(none)" } else { title };
         let mut title = Some(format!("{title}: {count}"));
-        let cells = totals.iter().zip(&self.kinds).map(|(total, kind)| {
+        let cells = totals
+            .iter()
+            .zip(&self.kinds)
+            .zip(fields.iter().zip(widths));
+        let cells = cells.filter(|(_, (f, _))| !f.hidden);
+        let cells = cells.map(|((total, kind), (field, width))| {
             let shown = match total {
                 Some(v) => number_in_cell(v),
                 // The title goes in the first cell that has room for it.
                 None => title.take().unwrap_or_default(),
             };
-            cell(*kind, label(shown, true))
+            cell(align_of(field, *kind), *width, label(shown, true))
         });
         container(row(cells))
             .padding(ROW_PADDING)
@@ -369,12 +504,15 @@ fn is_number(kind: DataType) -> bool {
 /// A column as it is headed, for printing.
 pub struct Heading {
     pub heading: String,
-    pub is_number: bool,
+    pub align: CellAlign,
+    /// On paper, if it has one of its own.
+    pub width: Option<f64>,
 }
 
+/// The columns that are not hidden.
 pub fn columns(doc: &Document, schedule: &paramaxis_core::Schedule) -> Vec<Heading> {
     let columns = doc.columns_of(schedule);
-    let fields = schedule.fields.iter().map(|field| {
+    let fields = shown(schedule).map(|field| {
         let found = columns.iter().find(|(c, _, _)| *c == field.column);
         let kind = found.map_or(DataType::Text, |(_, _, kind)| *kind);
         Heading {
@@ -382,7 +520,8 @@ pub fn columns(doc: &Document, schedule: &paramaxis_core::Schedule) -> Vec<Headi
                 "" => field.heading.clone(),
                 unit => format!("{} ({unit})", field.heading),
             },
-            is_number: is_number(kind),
+            align: align_of(field, kind),
+            width: field.width,
         }
     });
     fields.collect()
@@ -396,9 +535,9 @@ pub fn highlights(
     row: &ScheduleRow,
 ) -> Vec<Option<paramaxis_core::Color>> {
     let ScheduleRow::Elements(ids) = row else {
-        return vec![None; schedule.fields.len()];
+        return vec![None; shown(schedule).count()];
     };
-    let fields = schedule.fields.iter().map(|f| {
+    let fields = shown(schedule).map(|f| {
         f.highlight.as_ref()?;
         let value = doc.schedule_cell(schedule, f, ids, model);
         doc.highlight_of(f, value.as_ref())
@@ -415,7 +554,7 @@ pub fn cells(
 ) -> Vec<String> {
     match row {
         ScheduleRow::Elements(ids) => {
-            let fields = schedule.fields.iter().map(|f| {
+            let fields = shown(schedule).map(|f| {
                 let value = doc.schedule_cell(schedule, f, ids, model);
                 match &value {
                     None if ids.len() > 1 => "varies".into(),
@@ -430,14 +569,30 @@ pub fn cells(
             totals,
         } => {
             let mut title = Some(format!("{title}: {count}"));
-            let cells = totals.iter().map(|total| match total {
+            let cells = totals.iter().zip(&schedule.fields);
+            let cells = cells.filter(|(_, f)| !f.hidden);
+            let cells = cells.map(|(total, _)| match total {
                 Some(v) => number_in_cell(v),
                 None => title.take().unwrap_or_default(),
             });
             cells.collect()
         }
         ScheduleRow::Header(title) => vec![title.clone()],
+        ScheduleRow::Blank => vec![String::new(); shown(schedule).count()],
     }
+}
+
+fn shown(schedule: &paramaxis_core::Schedule) -> impl Iterator<Item = &ScheduleField> {
+    schedule.fields.iter().filter(|f| !f.hidden)
+}
+
+fn align_of(field: &ScheduleField, kind: DataType) -> CellAlign {
+    // Numbers line up on the right.
+    let usual = match is_number(kind) {
+        true => CellAlign::Right,
+        false => CellAlign::Left,
+    };
+    field.align.unwrap_or(usual)
 }
 
 /// The whole schedule as text that spreadsheets open, with commas between.
@@ -499,17 +654,14 @@ fn label<'a>(value: String, heading: bool) -> text::Text<'a> {
     }
 }
 
-fn portion(kind: DataType) -> iced::Length {
-    FillPortion(if is_number(kind) { 3 } else { 4 })
-}
-
-fn cell<'a>(kind: DataType, label: text::Text<'a>) -> Element<'a, Message> {
-    let cell = container(label).width(portion(kind)).clip(true);
-    // Numbers line up on the right.
-    if is_number(kind) {
-        cell.align_x(Right)
-    } else {
-        cell
+fn cell<'a>(align: CellAlign, width: f32, label: text::Text<'a>) -> Element<'a, Message> {
+    // Clear of the side that is dragged.
+    let padding = Padding::ZERO.right(HANDLE);
+    let cell = container(label).width(width).padding(padding).clip(true);
+    match align {
+        CellAlign::Left => cell,
+        CellAlign::Centre => cell.align_x(Center),
+        CellAlign::Right => cell.align_x(Right),
     }
     .into()
 }

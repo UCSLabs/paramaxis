@@ -6,8 +6,8 @@ use std::sync::Arc;
 use glam::Vec3;
 use iced::Color;
 use paramaxis_core::{
-    BuildingModel, Category, CategoryKind, CropFrame, Dashes, Document, EdgeView, ElementId,
-    Facing, Graphics, GridName, Hatch, Lettering, Line2, Patterns, Pens, Placed, Point2,
+    BuildingModel, Category, CategoryKind, CellAlign, CropFrame, Dashes, Document, EdgeView,
+    ElementId, Facing, Graphics, GridName, Hatch, Lettering, Line2, Patterns, Pens, Placed, Point2,
     ScheduleRow, Sheet, Side, Sight, Sizes, Upright, Viewport, VisualStyle,
 };
 use paramaxis_tools::{Plane, depths, extent, stepped_faces, stepped_layers};
@@ -1112,63 +1112,107 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
 fn table(doc: &Document, model: &BuildingModel, id: ElementId) -> Drawing {
     const ROW: f64 = 6.0;
     const GAP: f64 = 2.0;
+    /// From one line of a cell to the next.
+    const LINE: f64 = 4.0;
+    const STRIPE: u8 = 238;
     let mut drawing = Drawing::on("Schedules");
     let model = &*doc.model_listed(id, model);
     let (Ok(schedule), Ok(rows)) = (doc.schedule(id), doc.schedule_rows(id, model)) else {
         return drawing;
     };
     let columns = schedule::columns(doc, schedule);
-    let mut cells: Vec<Vec<String>> = vec![columns.iter().map(|c| c.heading.clone()).collect()];
-    let mut colors = vec![vec![None; columns.len()]];
+    let look = schedule.look;
+    let blank = || vec![String::new(); columns.len()];
+    let mut cells: Vec<Vec<String>> = vec![];
+    if !look.no_headings {
+        cells.push(columns.iter().map(|c| c.heading.clone()).collect());
+    }
+    let headings = cells.len();
+    if look.gap {
+        cells.push(blank());
+    }
+    let mut colors = vec![vec![None; columns.len()]; cells.len()];
+    let first = cells.len();
     for row in &rows {
         colors.push(schedule::highlights(doc, model, schedule, row));
         cells.push(match row {
             ScheduleRow::Header(title) => vec![title.clone()],
+            ScheduleRow::Blank => blank(),
             _ => schedule::cells(doc, model, schedule, row),
         });
     }
-    let widths: Vec<f64> = (0..columns.len())
-        .map(|i| {
-            let shown = cells.iter().filter(|row| row.len() == columns.len());
+    let is_whole = |row: &[String]| row.len() != columns.len() || columns.is_empty();
+    let widths: Vec<f64> = columns
+        .iter()
+        .enumerate()
+        .map(|(i, column)| {
+            let shown = cells.iter().filter(|row| !is_whole(row));
             let widest = shown.map(|row| width_of(&row[i], TEXT));
-            widest.fold(10.0, f64::max) + GAP * 2.0
+            let needed = || widest.fold(10.0, f64::max) + GAP * 2.0;
+            column.width.unwrap_or_else(needed)
         })
         .collect();
     let total: f64 = widths.iter().sum();
     let mut y = 0.0;
-    drawing.text(
-        p(0.0, ROW * 0.8),
-        TEXT * 1.3,
-        &schedule.name,
-        INK,
-        Align::Left,
-    );
+    if !look.no_title {
+        let at = p(0.0, ROW * 0.8);
+        drawing.text(at, TEXT * 1.3, &schedule.name, INK, Align::Left);
+    }
+    // Where it is ruled from top to bottom: not through rows of one cell.
+    let mut ruled: Vec<[f64; 2]> = vec![];
     for (n, row) in cells.iter().enumerate() {
         let mut x = 0.0;
-        for (i, shown) in row.iter().enumerate() {
-            // A heading has one cell, however many columns there are.
-            let whole = row.len() != columns.len();
+        // A heading has one cell, however many columns there are.
+        let whole = is_whole(row);
+        let lines: Vec<Vec<String>> = row
+            .iter()
+            .enumerate()
+            .map(|(i, shown)| match !whole && columns[i].width.is_some() {
+                true => wrapped(shown, widths[i] - GAP * 2.0, TEXT),
+                false => vec![shown.clone()],
+            })
+            .collect();
+        let most = lines.iter().map(Vec::len).max().unwrap_or(1);
+        let height = ROW + (most - 1) as f64 * LINE;
+        if look.stripes && n >= first && (n - first) % 2 == 1 {
+            let corners = [(0.0, y - height), (total, y - height), (total, y), (0.0, y)];
+            let tint = Color::from_rgb8(STRIPE, STRIPE, STRIPE);
+            drawing.fill(vec![corners.map(|(x, y)| p(x, y)).to_vec()], tint);
+        }
+        for (i, lines) in lines.iter().enumerate() {
             let width = if whole { total } else { widths[i] };
             let color = colors[n].get(i).copied().flatten();
             if let Some(c) = color.filter(|_| !whole) {
                 let cell = vec![
-                    p(x, y - ROW),
-                    p(x + width, y - ROW),
+                    p(x, y - height),
+                    p(x + width, y - height),
                     p(x + width, y),
                     p(x, y),
                 ];
                 drawing.fill(vec![cell], Color::from_rgb8(c.r, c.g, c.b));
             }
-            let (at, align) = if !whole && columns[i].is_number {
-                (x + width - GAP, Align::Right)
-            } else {
-                (x + GAP, Align::Left)
+            let side = match whole {
+                true => CellAlign::Left,
+                false => columns[i].align,
             };
-            drawing.text(p(at, y - ROW / 2.0), TEXT, shown, INK, align);
+            let (at, align) = match side {
+                CellAlign::Left => (x + GAP, Align::Left),
+                CellAlign::Centre => (x + width / 2.0, Align::Centre),
+                CellAlign::Right => (x + width - GAP, Align::Right),
+            };
+            for (k, line) in lines.iter().enumerate().filter(|(_, l)| !l.is_empty()) {
+                let down = ROW / 2.0 + k as f64 * LINE;
+                drawing.text(p(at, y - down), TEXT, line, INK, align);
+            }
             x += width;
         }
-        let pen = if n == 0 { MEDIUM } else { THIN };
-        y -= ROW;
+        match ruled.last_mut() {
+            _ if whole => {}
+            Some(last) if last[1] == y => last[1] = y - height,
+            _ => ruled.push([y, y - height]),
+        }
+        let pen = if n + 1 == headings { MEDIUM } else { THIN };
+        y -= height;
         drawing.line(vec![p(0.0, y), p(total, y)], pen, INK);
     }
     drawing.outline(
@@ -1179,9 +1223,41 @@ fn table(doc: &Document, model: &BuildingModel, id: ElementId) -> Drawing {
     let mut x = 0.0;
     for width in &widths[..widths.len().saturating_sub(1)] {
         x += width;
-        drawing.line(vec![p(x, 0.0), p(x, y)], THIN, INK);
+        for [from, to] in &ruled {
+            drawing.line(vec![p(x, *from), p(x, *to)], THIN, INK);
+        }
     }
     drawing
+}
+
+/// Text as lines no wider than that, broken between words where they can be.
+fn wrapped(text: &str, width: f64, height: f64) -> Vec<String> {
+    let fits = |text: &str| width_of(text, height) <= width + 1e-6;
+    let mut lines = vec![String::new()];
+    for word in text.split_whitespace() {
+        let last = lines.last_mut().expect("there is always one");
+        let both = match last.is_empty() {
+            true => word.to_string(),
+            false => format!("{last} {word}"),
+        };
+        if fits(&both) {
+            *last = both;
+            continue;
+        }
+        if !last.is_empty() {
+            lines.push(String::new());
+        }
+        // A word that is too long by itself goes on wherever it is full.
+        for letter in word.chars() {
+            let last = lines.last_mut().expect("there is always one");
+            if !last.is_empty() && !fits(&format!("{last}{letter}")) {
+                lines.push(letter.into());
+            } else {
+                last.push(letter);
+            }
+        }
+    }
+    lines
 }
 
 /// A line, straight or curved, on paper.
@@ -1198,6 +1274,22 @@ pub fn is_round(category: Category) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_go_on_the_next_line_where_there_is_no_room() {
+        let all = "Single flush door, painted";
+        assert_eq!(wrapped(all, 500.0, TEXT), [all]);
+        let lines = wrapped(all, 20.0, TEXT);
+        assert!(lines.len() > 1 && lines.join(" ") == all, "{lines:?}");
+        let long = wrapped("Incombustible", 8.0, TEXT);
+        assert!(long.len() > 1 && long.concat() == "Incombustible");
+        for line in lines.iter().chain(&long) {
+            assert!(width_of(line, TEXT) <= 20.0, "{line}");
+        }
+        assert_eq!(wrapped("", 8.0, TEXT), [""]);
+        // Never without end, however narrow.
+        assert_eq!(wrapped("ab", 0.1, TEXT), ["a", "b"]);
+    }
 
     const BOX: [Point2; 2] = [p0(0.0, 0.0), p0(10.0, 10.0)];
 

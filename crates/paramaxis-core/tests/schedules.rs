@@ -14,6 +14,7 @@ fn sort(column: Column) -> ScheduleSort {
         descending: false,
         header: false,
         footer: false,
+        blank: false,
     }
 }
 
@@ -216,6 +217,42 @@ fn groups_have_headers_footers_and_totals() {
 }
 
 #[test]
+fn groups_can_have_an_empty_row_between_them() {
+    let mut h = house();
+    let empty = |h: &House| -> Vec<usize> {
+        let rows = h.rows().into_iter().enumerate();
+        let blank = rows.filter(|(_, r)| *r == ScheduleRow::Blank);
+        blank.map(|(i, _)| i).collect()
+    };
+    h.set(|s| {
+        s.sorting = vec![
+            sort(column(BuiltIn::BaseConstraint)),
+            sort(column(BuiltIn::Mark)),
+        ];
+        s.sorting[0].blank = true;
+    });
+    // Not after the last, unless something else comes there.
+    assert_eq!((h.rows().len(), empty(&h)), (5, vec![2]));
+    h.set(|s| s.grand_total = true);
+    assert_eq!((h.rows().len(), empty(&h)), (7, vec![2, 5]));
+    // Two groups that end together have one between them.
+    h.set(|s| s.sorting[1].blank = true);
+    assert_eq!((h.rows().len(), empty(&h)), (9, vec![1, 3, 5, 7]));
+}
+
+#[test]
+fn columns_are_neither_too_narrow_nor_too_wide() {
+    let mut h = house();
+    for (width, is_fine) in [(4.0, true), (500.0, true), (3.9, false), (f64::NAN, false)] {
+        let mut schedule = h.p.doc.schedule(h.id).unwrap().clone();
+        schedule.fields[1].width = Some(width);
+        let id = h.id;
+        let set = h.p.doc.transact("Width", |t| t.set_schedule(id, schedule));
+        assert_eq!(set.is_ok(), is_fine, "{width}");
+    }
+}
+
+#[test]
 fn alike_elements_share_a_row_when_not_itemized() {
     let mut h = house();
     h.set(|s| {
@@ -301,10 +338,8 @@ fn calculated(h: &mut House, formula: &str) -> Result<usize> {
     });
     let n = schedule.calculations.len() - 1;
     schedule.fields.push(ScheduleField {
-        column: Column::Calculated(n),
-        heading: formula.into(),
         total: true,
-        highlight: None,
+        ..ScheduleField::new(Column::Calculated(n), formula)
     });
     let id = h.id;
     h.p.doc

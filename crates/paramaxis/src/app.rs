@@ -1658,12 +1658,35 @@ impl App {
             schedule::Message::Submitted => self.apply_drafts(),
             // Handled before this, as it takes a while.
             schedule::Message::Export => {}
+            schedule::Message::Grab(field, room) => schedule.grabbed(field, room),
+            schedule::Message::Dragged(x) => schedule.dragged(&self.doc, x),
+            schedule::Message::Dropped => {
+                if let Some((field, width)) = schedule.dropped() {
+                    self.set_column_width(id, field, Some(width));
+                }
+            }
+            schedule::Message::Fit(field) => {
+                schedule.dropped();
+                self.set_column_width(id, field, None);
+            }
             schedule::Message::Edit => {
                 if !self.blocked_by_sketch() {
                     self.run(Command::Select);
                     self.show_schedule_options(id);
                 }
             }
+        }
+    }
+
+    /// `None` for as wide as it needs to be.
+    fn set_column_width(&mut self, id: ElementId, field: usize, width: Option<f64>) {
+        self.apply_drafts();
+        let Ok(mut schedule) = self.doc.schedule(id).cloned() else {
+            return;
+        };
+        if let Some(field) = schedule.fields.get_mut(field).filter(|f| f.width != width) {
+            field.width = width;
+            self.change("Column Width", |t| t.set_schedule(id, schedule));
         }
     }
 
@@ -9173,20 +9196,28 @@ mod tests {
         ui.enter("Heading 4", "Run");
         ui.centre_of("Long walls");
         ui.centre_of("Run (mm)");
-        ui.act(|s| drop(s.click("Add a filter").unwrap()));
         let change = |ui: &mut Ui, change| {
             let message = schedule_options::Message::Change(change);
             let _ = ui.0.update(Message::ScheduleOptions(message));
         };
         use schedule_options::Change;
+        change(&mut ui, Change::AddFilter);
         change(
             &mut ui,
             Change::FilterTest(0, paramaxis_core::Test::DoesNotEqual),
         );
-        ui.enter("Filter 1", "Generic - 200mm");
+        for message in [
+            schedule_options::Message::Typed(
+                schedule_options::Slot::FilterValue(0),
+                "Generic - 200mm".into(),
+            ),
+            schedule_options::Message::Submitted,
+        ] {
+            let _ = ui.0.update(Message::ScheduleOptions(message));
+        }
         assert!(ui.0.schedules[&id].rows.is_empty());
         change(&mut ui, Change::RemoveFilter(0));
-        ui.act(|s| drop(s.click("Grand totals").unwrap()));
+        change(&mut ui, Change::GrandTotal(true));
         let rows = ui.0.schedules[&id].rows.len();
         assert_eq!(rows, ui.0.model.walls().len() + 1);
 
@@ -9705,6 +9736,100 @@ mod tests {
             (number(field - 1) - number(field - 3) * 2.0).abs() < 0.011,
             "{first:?}"
         );
+    }
+
+    #[test]
+    fn columns_of_schedules_are_dragged_hidden_and_put_on_sheets() {
+        use paramaxis_core::{Placed, Point2, Sheet, Viewport};
+        use schedule::Message as S;
+        use schedule_options::{Change, Message as M, Slot};
+        let mut ui = Ui::with(sample::floors(1).unwrap());
+        let id = ui.0.doc.schedules()[0];
+        let width = |ui: &Ui, i: usize| ui.0.doc.schedule(id).unwrap().fields[i].width;
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Schedule(id, m)));
+        // Letting go without moving changes nothing.
+        send(&mut ui, S::Grab(2, 900.0));
+        send(&mut ui, S::Dropped);
+        assert_eq!(width(&ui, 2), None);
+        send(&mut ui, S::Grab(2, 900.0));
+        send(&mut ui, S::Dragged(600.0));
+        send(&mut ui, S::Dragged(0.0));
+        assert_eq!(width(&ui, 2), None, "only once it is let go");
+        send(&mut ui, S::Dropped);
+        assert_eq!(width(&ui, 2), Some(4.0), "never less");
+        send(&mut ui, S::Dragged(400.0));
+        assert_eq!(width(&ui, 2), Some(4.0));
+        ui.0.set_column_width(id, 2, Some(20.0));
+
+        // On paper too, with what is too long on more lines.
+        let texts = |ui: &mut Ui| -> Vec<String> {
+            let mut sheet = None;
+            ui.0.change("Sheet", |t| {
+                let viewport = Viewport {
+                    view: Placed::Schedule(id),
+                    at: Point2::new(100.0, 100.0),
+                    scale: 1,
+                };
+                sheet = Some(t.create_sheet(Sheet {
+                    number: format!("S{}", t.sheets().len()),
+                    name: "Types".into(),
+                    viewports: vec![viewport],
+                    ..Default::default()
+                })?);
+                Ok(())
+            });
+            let app = &ui.0;
+            let sheet = sheet.unwrap();
+            let drawn = crate::sheet::on_paper(&app.doc, &app.model, &app.view.scene, sheet);
+            let items = drawn.1.items.into_iter();
+            let text = items.filter_map(|i| match i {
+                crate::drawing::Item::Text { text, .. } => Some(text),
+                _ => None,
+            });
+            text.collect()
+        };
+        let all = texts(&mut ui);
+        assert!(all.iter().any(|t| t == "Type"));
+        assert!(!all.iter().any(|t| t == "Generic - 200mm"), "in two lines");
+        assert!(all.iter().any(|t| t.starts_with("Generic")));
+
+        ui.0.show_schedule_options(id);
+        let option = |ui: &mut Ui, m| drop(ui.0.update(Message::ScheduleOptions(m)));
+        option(&mut ui, M::Typed(Slot::Width(2), "wide".into()));
+        option(&mut ui, M::Submitted);
+        assert!(ui.0.status().contains("not a width"), "{}", ui.0.status());
+        option(&mut ui, M::Typed(Slot::Width(2), "60 mm".into()));
+        option(&mut ui, M::Submitted);
+        assert_eq!(width(&ui, 2), Some(60.0));
+        assert!(texts(&mut ui).iter().any(|t| t == "Generic - 200mm"));
+        send(&mut ui, S::Fit(2));
+        assert_eq!(width(&ui, 2), None);
+        option(&mut ui, M::Change(Change::Hidden(2, true)));
+        assert!(!texts(&mut ui).iter().any(|t| t == "Type"));
+        let csv = schedule::delimited(&ui.0.doc, &ui.0.model, id).unwrap();
+        assert!(!csv.lines().next().unwrap().contains("Type"));
+        option(&mut ui, M::Change(Change::Hidden(2, false)));
+        option(&mut ui, M::Done);
+
+        // By hand: the line is just right of what a number is headed with.
+        let mut heading = iced::Rectangle::default();
+        ui.act(|s| heading = s.find("Length (mm)").unwrap().bounds());
+        let from = Point::new(heading.x + heading.width + 4.0, heading.center_y());
+        let left = mouse::Button::Left;
+        ui.press(from, left);
+        for x in [5.0, 20.0, 50.0] {
+            ui.move_to(Point::new(from.x + x, from.y));
+        }
+        let to = Point::new(from.x + 50.0, from.y);
+        assert_eq!(width(&ui, 3), None);
+        ui.release(to, left);
+        let wide = width(&ui, 3).unwrap();
+        ui.act(|s| heading = s.find("Length (mm)").unwrap().bounds());
+        let now = heading.x + heading.width + 4.0;
+        assert!((now - to.x).abs() < 6.0, "{now} {to:?} {wide}");
+        // Moving on afterwards leaves it alone.
+        ui.move_to(from);
+        assert_eq!(width(&ui, 3), Some(wide));
     }
 
     #[test]
@@ -12950,6 +13075,7 @@ mod tests {
             column,
             descending: false,
             header: true,
+            blank: false,
             footer: true,
         }];
         ui.0.change("Empty", |t| t.set_schedule(id, schedule));

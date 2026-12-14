@@ -581,6 +581,7 @@ pub fn schedule(project: &mut Project, args: &Args<'_>) -> Outcome {
             json!({"ids": ids, "cells": cells})
         }
         ScheduleRow::Header(title) => json!({"header": title}),
+        ScheduleRow::Blank => json!({"blank": true}),
         ScheduleRow::Footer {
             title,
             count,

@@ -9,8 +9,8 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill};
 use paramaxis_core::{
-    Calculation, Color, Column, DataType, Document, ElementId, Highlight, PhaseFilter, Schedule,
-    ScheduleField, ScheduleFilter, ScheduleSort, Test, Value,
+    Calculation, CellAlign, Color, Column, DataType, Document, ElementId, Highlight, PhaseFilter,
+    Schedule, ScheduleField, ScheduleFilter, ScheduleLook, ScheduleSort, Test, Value,
 };
 
 use crate::properties;
@@ -22,6 +22,7 @@ const TEXT_SIZE: f32 = 12.0;
 pub enum Slot {
     Name,
     Heading(usize),
+    Width(usize),
     FilterValue(usize),
     /// The formula of a field that is worked out.
     Formula(usize),
@@ -56,6 +57,9 @@ pub enum Change {
     /// Moves a field towards the start.
     Earlier(usize),
     Total(usize, bool),
+    Align(usize, Option<CellAlign>),
+    Hidden(usize, bool),
+    Look(ScheduleLook),
     AddFilter,
     FilterColumn(usize, Choice),
     FilterTest(usize, Test),
@@ -65,6 +69,7 @@ pub enum Change {
     Descending(usize, bool),
     Header(usize, bool),
     Footer(usize, bool),
+    Blank(usize, bool),
     RemoveSort(usize),
     Itemize(bool),
     GrandTotal(bool),
@@ -83,6 +88,28 @@ pub struct Choice {
 impl fmt::Display for Choice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.name)
+    }
+}
+
+/// Which side of its column a field is on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SideName(Option<CellAlign>);
+
+const SIDES: [SideName; 4] = [
+    SideName(None),
+    SideName(Some(CellAlign::Left)),
+    SideName(Some(CellAlign::Centre)),
+    SideName(Some(CellAlign::Right)),
+];
+
+impl fmt::Display for SideName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self.0 {
+            None => "Usual side",
+            Some(CellAlign::Left) => "Left",
+            Some(CellAlign::Centre) => "Centre",
+            Some(CellAlign::Right) => "Right",
+        })
     }
 }
 
@@ -157,6 +184,18 @@ pub fn apply_texts(schedule: &mut Schedule, texts: Texts) -> Result<(), String> 
                     field.heading = typed.into();
                 }
             }
+            Slot::Width(i) => {
+                if let Some(field) = schedule.fields.get_mut(i) {
+                    let value = match typed.is_empty() {
+                        true => None,
+                        false => match properties::parse(DataType::Length, typed) {
+                            Some(Value::Length(width)) => Some(width),
+                            _ => return Err(format!("{typed:?} is not a width")),
+                        },
+                    };
+                    field.width = value;
+                }
+            }
             Slot::Formula(i) => {
                 let column = schedule.fields.get(i).map(|f| f.column);
                 if let Some(Column::Calculated(i)) = column
@@ -186,23 +225,16 @@ pub fn apply_texts(schedule: &mut Schedule, texts: Texts) -> Result<(), String> 
 
 pub fn apply(schedule: &mut Schedule, change: Change) {
     match change {
-        Change::AddField(c) => schedule.fields.push(ScheduleField {
-            column: c.column,
-            heading: c.name,
-            total: false,
-            highlight: None,
-        }),
+        Change::AddField(c) => schedule.fields.push(ScheduleField::new(c.column, c.name)),
         Change::Calculate => {
             schedule.calculations.push(Calculation {
                 formula: "Count * 1".into(),
             });
             let i = schedule.calculations.len();
-            schedule.fields.push(ScheduleField {
-                column: Column::Calculated(i - 1),
-                heading: format!("Calculation {i}"),
-                total: false,
-                highlight: None,
-            });
+            schedule.fields.push(ScheduleField::new(
+                Column::Calculated(i - 1),
+                format!("Calculation {i}"),
+            ));
         }
         Change::Highlight(i, on) => {
             schedule.fields[i].highlight = on.then(|| Highlight {
@@ -224,6 +256,9 @@ pub fn apply(schedule: &mut Schedule, change: Change) {
         Change::RemoveField(i) => drop(schedule.fields.remove(i)),
         Change::Earlier(i) => schedule.fields.swap(i, i - 1),
         Change::Total(i, on) => schedule.fields[i].total = on,
+        Change::Align(i, align) => schedule.fields[i].align = align,
+        Change::Hidden(i, on) => schedule.fields[i].hidden = on,
+        Change::Look(look) => schedule.look = look,
         Change::AddFilter => schedule.filters.push(ScheduleFilter {
             column: Column::Type,
             // Lets everything through until it is set up.
@@ -245,10 +280,12 @@ pub fn apply(schedule: &mut Schedule, change: Change) {
             descending: false,
             header: false,
             footer: false,
+            blank: false,
         }),
         Change::Descending(i, on) => schedule.sorting[i].descending = on,
         Change::Header(i, on) => schedule.sorting[i].header = on,
         Change::Footer(i, on) => schedule.sorting[i].footer = on,
+        Change::Blank(i, on) => schedule.sorting[i].blank = on,
         Change::RemoveSort(i) => drop(schedule.sorting.remove(i)),
         Change::Itemize(on) => schedule.itemize = on,
         Change::GrandTotal(on) => schedule.grand_total = on,
@@ -306,7 +343,8 @@ pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'
         .spacing(6),
     ]
     .spacing(4)
-    .padding(8);
+    // Clear of the scrollbar.
+    .padding(iced::Padding::new(8.0).right(16));
 
     rows = heading(rows, "Fields");
     for (i, field) in schedule.fields.iter().enumerate() {
@@ -328,6 +366,34 @@ pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'
                 Change::Highlight(i, field.highlight.is_none()),
             ))
             .push(change_button("×", Change::RemoveField(i)))
+            .spacing(4)
+            .align_y(Center),
+        );
+        let slot = Slot::Width(i);
+        let width = field
+            .width
+            .map_or(String::new(), |w| properties::number(w, "mm"));
+        let width = text_input("as needed", &typed(slot, width))
+            .id(format!("Width {}", i + 1))
+            .size(TEXT_SIZE)
+            .padding([2, 6])
+            .width(68)
+            .on_input(move |typed| Message::Typed(slot, typed))
+            .on_submit(Message::Submitted);
+        let align = pick_list(SIDES, Some(SideName(field.align)), move |s| {
+            Message::Change(Change::Align(i, s.0))
+        })
+        .text_size(TEXT_SIZE)
+        .padding([2, 6])
+        .width(Fill);
+        let hidden = check("Hide", field.hidden, move |on| Change::Hidden(i, on));
+        rows = rows.push(
+            row![
+                text("Width").size(10).style(text::secondary),
+                width,
+                align,
+                hidden
+            ]
             .spacing(4)
             .align_y(Center),
         );
@@ -438,6 +504,7 @@ pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'
                     }),
                     check("Header", sort.header, move |on| Change::Header(i, on)),
                     check("Footer", sort.footer, move |on| Change::Footer(i, on)),
+                    check("Blank line", sort.blank, move |on| Change::Blank(i, on)),
                 ]
                 .spacing(8),
             );
@@ -453,6 +520,36 @@ pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'
             "Grand totals",
             schedule.grand_total,
             Change::GrandTotal,
+        ));
+    rows = heading(rows, "On sheets");
+    let look = schedule.look;
+    let with = |change: fn(&mut ScheduleLook, bool)| {
+        move |on| {
+            let mut look = look;
+            change(&mut look, on);
+            Change::Look(look)
+        }
+    };
+    rows = rows
+        .push(check(
+            "Title",
+            !look.no_title,
+            with(|l, on| l.no_title = !on),
+        ))
+        .push(check(
+            "Headings",
+            !look.no_headings,
+            with(|l, on| l.no_headings = !on),
+        ))
+        .push(check(
+            "Blank line under headings",
+            look.gap,
+            with(|l, on| l.gap = on),
+        ))
+        .push(check(
+            "Striped rows",
+            look.stripes,
+            with(|l, on| l.stripes = on),
         ));
     mouse_area(scrollable(rows).width(Fill).height(Fill))
         .on_exit(Message::Left)

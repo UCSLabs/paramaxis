@@ -65,7 +65,62 @@ pub struct ScheduleField {
     pub total: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub highlight: Option<Highlight>,
+    /// In millimetres on paper, or as wide as it needs to be.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    /// Numbers go to the right and the rest to the left, unless it says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align: Option<CellAlign>,
+    /// Whether it is only there to filter, sort or work things out by.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
+
+impl ScheduleField {
+    pub fn new(column: Column, heading: impl Into<String>) -> Self {
+        Self {
+            column,
+            heading: heading.into(),
+            total: false,
+            highlight: None,
+            width: None,
+            align: None,
+            hidden: false,
+        }
+    }
+}
+
+/// Which side of its column something is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CellAlign {
+    Left,
+    Centre,
+    Right,
+}
+
+/// How a schedule is laid out, besides its columns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScheduleLook {
+    /// Leaves out the name above it on sheets.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_title: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_headings: bool,
+    /// Every other row on a tint.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stripes: bool,
+    /// An empty row under the headings.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gap: bool,
+}
+
+fn is_usual(look: &ScheduleLook) -> bool {
+    *look == ScheduleLook::default()
+}
+
+/// The narrowest and widest that a column can be, in millimetres on paper.
+pub const COLUMN_WIDTHS: (f64, f64) = (4.0, 500.0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Test {
@@ -168,6 +223,9 @@ pub struct ScheduleSort {
     pub header: bool,
     /// Put a count and totals below each group.
     pub footer: bool,
+    /// Leave an empty row after each group.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blank: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -190,6 +248,8 @@ pub struct Schedule {
     /// Which of them, by how they stand then.
     #[serde(default = "complete", skip_serializing_if = "is_complete")]
     pub phase_filter: PhaseFilter,
+    #[serde(default, skip_serializing_if = "is_usual")]
+    pub look: ScheduleLook,
 }
 
 fn complete() -> PhaseFilter {
@@ -205,6 +265,8 @@ pub enum ScheduleRow {
     /// One element, or several alike.
     Elements(Vec<ElementId>),
     Header(String),
+    /// An empty one, between groups.
+    Blank,
     /// The count, and the total of each field that has one.
     Footer {
         title: String,
@@ -381,10 +443,8 @@ impl Schedule {
         let fields = columns
             .iter()
             .map(|(column, heading, total)| ScheduleField {
-                column: *column,
-                heading: (*heading).into(),
                 total: *total,
-                highlight: None,
+                ..ScheduleField::new(*column, *heading)
             });
         Self {
             name: format!("{singular} Schedule"),
@@ -397,6 +457,7 @@ impl Schedule {
             calculations: vec![],
             phase: None,
             phase_filter: complete(),
+            look: ScheduleLook::default(),
         }
     }
 
@@ -422,6 +483,13 @@ impl Schedule {
         if self.filters.len() > MAX_RULES || self.sorting.len() > MAX_RULES {
             return Err(Error::InvalidValue(format!(
                 "a schedule can have up to {MAX_RULES} filters, and as many levels of sorting"
+            )));
+        }
+        let (least, most) = COLUMN_WIDTHS;
+        let mut widths = self.fields.iter().filter_map(|f| f.width);
+        if widths.any(|w| !(least..=most).contains(&w)) {
+            return Err(Error::InvalidValue(format!(
+                "a column is between {least} and {most} mm wide on paper"
             )));
         }
         for column in self.columns() {
@@ -802,6 +870,10 @@ impl Document {
 
         let mut out = vec![];
         self.group_rows((schedule, &calculations), &rows, 0, &derived, &mut out);
+        // One is between things, not after them all.
+        if !schedule.grand_total && out.last() == Some(&ScheduleRow::Blank) {
+            out.pop();
+        }
         if schedule.grand_total {
             let all: Vec<_> = rows.iter().map(|(_, id)| *id).collect();
             out.push(self.footer(
@@ -846,6 +918,9 @@ impl Document {
             if sort.footer {
                 let all: Vec<_> = group.iter().map(|(_, id)| *id).collect();
                 out.push(self.footer((schedule, calculations), title, &all, derived));
+            }
+            if sort.blank && out.last() != Some(&ScheduleRow::Blank) {
+                out.push(ScheduleRow::Blank);
             }
         }
     }
