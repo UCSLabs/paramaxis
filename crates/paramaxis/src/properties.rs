@@ -71,6 +71,10 @@ pub enum Message {
     Only(Category),
     /// Copies a view, with or without what is written in it.
     DuplicateView(ElementId, bool),
+    /// Adds a view of part of one, with the same writing.
+    PartView(ElementId),
+    /// Makes one of those a view in its own right.
+    OwnView(ElementId),
     DeleteView(ElementId),
     /// Starts drawing the only part of the plan to show.
     Crop,

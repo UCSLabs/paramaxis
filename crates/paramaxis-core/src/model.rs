@@ -273,6 +273,10 @@ pub(crate) struct View {
     /// The view that it enlarges part of, which shows where.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callout_of: Option<ElementId>,
+    /// The view that it is only part of. It has the same writing and looks the
+    /// same, but has a name and a crop of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_of: Option<ElementId>,
     /// Another level shown under its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub underlay: Option<crate::Underlay>,
@@ -297,6 +301,7 @@ impl View {
             crop_off: false,
             crop_unseen: false,
             callout_of: None,
+            part_of: None,
             underlay: None,
             linework: vec![],
             settings: Default::default(),

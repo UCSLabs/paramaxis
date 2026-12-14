@@ -3557,11 +3557,16 @@ impl App {
                     Panel::Plan(id) => {
                         let copy =
                             |writing| Some(Message::Properties(P::DuplicateView(id, writing)));
+                        let part = Some(Message::Properties(P::PartView(id)));
+                        let own = (self.doc.whole_view(id) != id)
+                            .then_some(Message::Properties(P::OwnView(id)));
                         let gone = Message::Properties(P::DeleteView(id));
                         items.extend([
                             Item::Rule,
                             item("Duplicate", copy(false)),
                             item("Duplicate with writing", copy(true)),
+                            item("Duplicate as part", part),
+                            item("Make independent", own),
                             rename(id),
                             item("Delete", Some(gone)),
                         ]);
@@ -4597,6 +4602,10 @@ impl App {
                 };
                 if let Some(sketch) = sketch {
                     if let Some(view) = self.doc.drafted_plan(id) {
+                        // A part of it will do, if that is what is open.
+                        let open = self.active_plan();
+                        let open = open.filter(|v| self.doc.whole_view(*v) == view);
+                        let view = open.unwrap_or(view);
                         self.dock.open(Panel::Plan(view));
                         self.sync_views();
                     } else if let Some(source) = sketch.side().and_then(Source::of) {
@@ -4726,10 +4735,39 @@ impl App {
                     self.sync_views();
                 }
             }
+            M::PartView(view) => {
+                self.apply_drafts();
+                let whole = self.doc.whole_view(view);
+                let views: Vec<_> = self.doc.views().into_iter().map(|(id, _)| id).collect();
+                let base = format!("{} - Part", self.doc.name(whole).unwrap_or_default());
+                let mut names = (1..).map(|n| format!("{base} {n}"));
+                let taken = |n: &String| views.iter().any(|v| self.doc.name(*v) == Ok(n));
+                let name = names.find(|n| !taken(n));
+                let name = name.expect("there is always another number");
+                let mut made = None;
+                self.change("Part of View", |t| {
+                    made = Some(t.create_part(view, &name)?);
+                    Ok(())
+                });
+                if let Some(view) = made {
+                    self.active = Some(view);
+                    self.dock.open(Panel::Plan(view));
+                    self.sync_views();
+                    // Which part is the next thing to say.
+                    self.run(Command::Draft(DraftKind::Crop));
+                }
+            }
+            M::OwnView(view) => {
+                self.change("Independent View", |t| t.make_independent(view));
+            }
             M::DeleteView(view) => {
                 let kind = self.doc.view_kind(view);
                 let alike = self.doc.views().into_iter();
                 // Tools rely on every level having a plan to open.
+                let alike = alike.filter(|(id, _)| {
+                    // Parts go with it.
+                    *id == view || self.doc.whole_view(*id) != view
+                });
                 if alike.filter(|(_, k)| Ok(*k) == kind).count() < 2
                     && kind.is_ok_and(|k| k.scheme().is_none())
                 {
@@ -9457,6 +9495,42 @@ mod tests {
         assert!(a.x <= low.x + 1e3 && b.x >= high.x && b.y >= high.y);
         ui.0.change("Delete", |t| t.delete(plan));
         assert!(ui.0.doc.view_kind(callout).is_ok());
+    }
+
+    #[test]
+    fn large_plans_are_split_into_parts() {
+        use crate::properties::Message as P;
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        let whole = ui.0.front_plan().unwrap();
+        let _ = ui.0.update(Message::Properties(P::PartView(whole)));
+        let part = ui.0.front_plan().unwrap();
+        assert_eq!(ui.0.doc.whole_view(part), whole, "{}", ui.0.status());
+        assert_eq!(ui.0.doc.name(part), Ok("L1 - Part 1"));
+        // It asks for its corners at once.
+        ui.click(Point::new(a.x - 30.0, a.y - 30.0));
+        ui.click(Point::new((a.x + b.x) / 2.0, b.y + 30.0));
+        assert!(ui.0.doc.crop(part).is_some(), "{}", ui.0.status());
+        assert_eq!(ui.0.doc.crop(whole), None);
+        ui.named(key::Named::Escape);
+        // What is drawn in it is in the whole plan.
+        let wall = *ui.0.model.walls().keys().next().unwrap();
+        ui.0.change("Tag", |t| {
+            t.create_tag(part, wall, paramaxis_core::Point2::new(500.0, 500.0), false)
+                .map(drop)
+        });
+        let count = |ui: &Ui, view| ui.0.doc.annotations(view, &ui.0.model).len();
+        assert!(count(&ui, part) > 0, "{}", ui.0.status());
+        assert_eq!(count(&ui, part), count(&ui, whole));
+        let _ = ui.centre_of("L1 - Part 1");
+        let _ = ui.0.update(Message::Properties(P::OwnView(part)));
+        assert_eq!(ui.0.doc.whole_view(part), part);
+        let _ = ui.0.update(Message::Properties(P::PartView(whole)));
+        ui.named(key::Named::Escape);
+        // With the part gone, only the copy is left for the level.
+        let _ = ui.0.update(Message::Properties(P::DeleteView(part)));
+        let _ = ui.0.update(Message::Properties(P::DeleteView(whole)));
+        assert!(ui.0.status().contains("at least one"), "{}", ui.0.status());
     }
 
     #[test]

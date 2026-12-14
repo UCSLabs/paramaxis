@@ -561,12 +561,22 @@ pub fn view<'a>(
     let plans = |art, shown: fn(ViewKind) -> bool| {
         let views = all_views.iter().copied();
         let views = views.filter(|(_, kind)| shown(*kind));
+        // Parts of a view are under the whole of it.
+        let views = views.filter(|(id, _)| doc.whole_view(*id) == *id);
+        let views = views.flat_map(|(id, kind)| {
+            let parts = doc.view_parts(id).into_iter();
+            std::iter::once((id, kind)).chain(parts.map(move |part| (part, kind)))
+        });
         let items = views.filter_map(|(id, kind)| {
             let name = match kind.scheme() {
                 Some(scheme) => format!("{}: {}", name(scheme), name(id)),
                 None => name(id).to_string(),
             };
-            tree.view(art, &name, Panel::Plan(id))
+            let row = tree.view(art, &name, Panel::Plan(id))?;
+            Some(match doc.whole_view(id) == id {
+                true => row,
+                false => container(row).padding(padding::left(14)).into(),
+            })
         });
         items.collect::<Vec<_>>()
     };

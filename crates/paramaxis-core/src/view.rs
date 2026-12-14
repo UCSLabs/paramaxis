@@ -575,6 +575,24 @@ impl Document {
         }
     }
 
+    /// The view that another is part of, or that itself. What is written in
+    /// any part of a view belongs to the whole of it.
+    pub fn whole_view(&self, id: ElementId) -> ElementId {
+        let whole = self.view(id).ok().and_then(|v| v.part_of);
+        whole.unwrap_or(id)
+    }
+
+    /// The views that are parts of another, in order of their names.
+    pub fn view_parts(&self, id: ElementId) -> Vec<ElementId> {
+        let parts = self.others().filter_map(|(other, r)| match r {
+            Record::View(v) if v.part_of == Some(id) => Some((v.name.as_deref()?, other)),
+            _ => None,
+        });
+        let mut parts: Vec<_> = parts.collect();
+        parts.sort_by(|a, b| crate::schedule::natural(a.0, b.0));
+        parts.into_iter().map(|(_, id)| id).collect()
+    }
+
     pub fn filter(&self, id: ElementId) -> Result<&ViewFilter> {
         match self.record(id)? {
             Record::Filter(filter) => Ok(filter),
@@ -687,6 +705,7 @@ impl Document {
 
     /// The views that enlarge parts of another, and which parts.
     pub fn callouts_in(&self, view: ElementId) -> Vec<(ElementId, [Point2; 2])> {
+        let view = self.whole_view(view);
         let views = self.others().filter_map(|(id, r)| match r {
             Record::View(v) if v.callout_of == Some(view) => Some((id, v.crop?)),
             _ => None,
@@ -768,6 +787,22 @@ pub(crate) fn locked(by: &ViewTemplate) -> Error {
     ))
 }
 
+impl View {
+    /// This one, looking in every way as another does: all but what it is
+    /// called and which part it shows.
+    fn like(&self, other: &Self) -> Self {
+        Self {
+            name: self.name.clone(),
+            crop: self.crop,
+            crop_off: self.crop_off,
+            crop_unseen: self.crop_unseen,
+            callout_of: self.callout_of,
+            part_of: self.part_of,
+            ..other.clone()
+        }
+    }
+}
+
 impl Transaction<'_> {
     pub(crate) fn update_view(
         &mut self,
@@ -776,7 +811,16 @@ impl Transaction<'_> {
     ) -> Result<()> {
         let mut view = self.view(id)?.clone();
         edit(&mut view);
-        self.write(id, Some(Record::View(view)));
+        let whole = view.part_of.unwrap_or(id);
+        self.write(id, Some(Record::View(view.clone())));
+        // The rest of them look the same.
+        for other in std::iter::once(whole).chain(self.view_parts(whole)) {
+            let old = self.view(other)?;
+            let new = old.like(&view);
+            if new != *old {
+                self.write(other, Some(Record::View(new)));
+            }
+        }
         Ok(())
     }
 
@@ -912,7 +956,8 @@ impl Transaction<'_> {
             name: Some(name.into()),
             crop: Some(crop),
             crop_off: false,
-            callout_of: Some(of),
+            callout_of: Some(self.whole_view(of)),
+            part_of: None,
             color_by: None,
             template: None,
             settings,
@@ -931,11 +976,42 @@ impl Transaction<'_> {
         self.check_view_name(self.view(view)?.kind, name, None)?;
         let mut copy = self.view(view)?.clone();
         copy.name = Some(name.into());
+        copy.part_of = None;
         let copy = self.add(Record::View(copy));
         if detailing {
-            self.copy_annotations(view, copy);
+            self.copy_annotations(self.whole_view(view), copy);
         }
         Ok(copy)
+    }
+
+    /// Adds a view of part of another, which shares what is written in it and
+    /// how it looks. It starts by showing as much.
+    pub fn create_part(&mut self, of: ElementId, name: &str) -> Result<ElementId> {
+        self.check_view_name(self.view(of)?.kind, name, None)?;
+        let part = View {
+            name: Some(name.into()),
+            part_of: Some(self.whole_view(of)),
+            callout_of: None,
+            ..self.view(of)?.clone()
+        };
+        Ok(self.add(Record::View(part)))
+    }
+
+    /// Gives a part of a view its own copy of what is written in the whole, so
+    /// that they can differ from then on.
+    pub fn make_independent(&mut self, view: ElementId) -> Result<()> {
+        let Some(whole) = self.view(view)?.part_of else {
+            return Err(Error::InvalidValue(
+                "that is a view in its own right".into(),
+            ));
+        };
+        let own = View {
+            part_of: None,
+            ..self.view(view)?.clone()
+        };
+        self.write(view, Some(Record::View(own)));
+        self.copy_annotations(whole, view);
+        Ok(())
     }
 
     /// Plans of one kind cannot share a name.

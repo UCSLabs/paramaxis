@@ -78,8 +78,9 @@ use crate::{
 /// 101 more than one title block,
 /// 102 what is filled in drawings, and how wide their lines are,
 /// 103 a project's revisions,
-/// and 104 guide grids. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 104;
+/// 104 guide grids,
+/// and 105 views that are parts of others. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 105;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -639,6 +640,12 @@ impl Document {
                     view.only.map_or(Ok(()), |a| self.assembly(a).map(|_| ()))?;
                     view.callout_of
                         .map_or(Ok(()), |v| self.view(v).map(|_| ()))?;
+                    if let Some(whole) = view.part_of {
+                        let whole = self.view(whole)?;
+                        if whole.part_of.is_some() || whole.kind != view.kind {
+                            return bad("part of a view is of the wrong one");
+                        }
+                    }
                     view.crop.map_or(Ok(()), crate::view::check_crop)?;
                     let of = view.kind.level();
                     view.underlay

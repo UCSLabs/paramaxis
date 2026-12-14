@@ -222,16 +222,17 @@ impl Document {
         view: ElementId,
         model: &BuildingModel,
     ) -> Vec<(ElementId, Annotation)> {
+        let whole = self.whole_view(view);
         let shown = self.instances().filter_map(|(id, i)| {
             let annotation = match &i.shape {
                 Shape::Dimension(d)
-                    if d.view == view
+                    if d.view == whole
                         && d.references.iter().all(|r| model.includes(self, r.element)) =>
                 {
                     let shape = self.measure(&d.references, d.at, Some(model))?;
                     Annotation::Dimension(self.held(d, shape))
                 }
-                Shape::Tag(tag) if tag.view == view && model.includes(self, tag.target) => {
+                Shape::Tag(tag) if tag.view == whole && model.includes(self, tag.target) => {
                     let category = self.category(tag.target).ok()?;
                     let column = tagged_by(category);
                     Annotation::Tag {
@@ -243,7 +244,7 @@ impl Document {
                     }
                 }
                 Shape::Drafting(d)
-                    if d.view == Some(view)
+                    if d.view == Some(whole)
                         && d.kind.needs().iter().all(|n| model.includes(self, *n)) =>
                 {
                     let drawn = match &d.kind {
@@ -261,7 +262,7 @@ impl Document {
                     };
                     Annotation::Drawn(d.kind.category(), drawn)
                 }
-                Shape::Note(n) if n.view == view => {
+                Shape::Note(n) if n.view == whole => {
                     Annotation::Note(self.note_shape(&n.note, i.type_id))
                 }
                 _ => return None,
@@ -273,6 +274,7 @@ impl Document {
 
     /// Elements that have a tag in a view.
     pub fn tagged(&self, view: ElementId) -> Vec<ElementId> {
+        let view = self.whole_view(view);
         let tags = self.instances().filter_map(|(_, i)| match &i.shape {
             Shape::Tag(tag) if tag.view == view => Some(tag.target),
             _ => None,

@@ -480,6 +480,7 @@ fn everything() -> (Project, ElementId) {
             t.import_drawing(l1, corner(100.0, 0.1 + 0.2), drawing.clone())?;
             let linked = t.link_drawing(l1, corner(0.0, 0.0), drawing, "Survey.dwg")?;
             t.set_layer_shown(linked, "Walls", false)?;
+            t.create_part(plan, "Left half")?;
             let sheet = t.create_sheet(Sheet {
                 number: "A101".into(),
                 name: "Plans".into(),
@@ -1757,12 +1758,20 @@ fn files_saved_by_format_103_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_104_still_open() {
+    let doc = Document::from_file(include_str!("data/format-104.paramaxis")).unwrap();
+    assert!(doc.views().iter().all(|(id, _)| doc.whole_view(*id) == *id));
+    assert_eq!(doc.project().guides.len(), 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_104_still_open() {
-    assert_eq!(FORMAT_VERSION, 104);
-    let text = include_str!("data/format-104.paramaxis");
+fn files_saved_by_format_105_still_open() {
+    assert_eq!(FORMAT_VERSION, 105);
+    let text = include_str!("data/format-105.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

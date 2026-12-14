@@ -789,6 +789,7 @@ impl<'a> Transaction<'a> {
                 "a dimension needs two parallel things to measure between".into(),
             ));
         }
+        let view = self.whole_view(view);
         let shape = Shape::Dimension(Dimension {
             view,
             references,
@@ -810,6 +811,7 @@ impl<'a> Transaction<'a> {
         self.view_kind(view)?;
         self.instance(target)?;
         check_points(&[at])?;
+        let view = self.whole_view(view);
         let shape = Shape::Tag(Tag {
             view,
             target,
@@ -874,12 +876,7 @@ impl<'a> Transaction<'a> {
         if let Some(ParameterId::User(id)) = by {
             self.user_parameter(id)?;
         }
-        let Record::View(mut record) = self.record(view)?.clone() else {
-            return Err(wrong_kind(view, "view"));
-        };
-        record.color_by = by;
-        self.write(view, Some(Record::View(record)));
-        Ok(())
+        self.update_view(view, |v| v.color_by = by)
     }
 
     pub(crate) fn next_room_number(&self, areas: bool) -> String {

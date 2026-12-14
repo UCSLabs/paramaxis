@@ -713,7 +713,7 @@ impl Document {
         use crate::Placed;
         self.keynotes_where(|d| {
             views.iter().any(|v| match *v {
-                Placed::Plan(id) => d.view == Some(id),
+                Placed::Plan(id) => d.view == Some(self.whole_view(id)),
                 Placed::Elevation(facing) => d.side == Some(Side::Facing(facing)),
                 Placed::Section(id) => d.side == Some(Side::Section(id)),
                 _ => false,
@@ -820,6 +820,7 @@ impl Document {
     /// The detail lines of a plan and the edges of its regions, with what each
     /// is part of.
     pub fn detail_lines_on(&self, view: ElementId) -> Vec<(ElementId, Line2)> {
+        let view = self.whole_view(view);
         self.drafted_lines(|d| d.view == Some(view))
     }
 
@@ -843,7 +844,7 @@ impl Transaction<'_> {
     pub fn create_draft(&mut self, view: ElementId, kind: Draft) -> Result<ElementId> {
         let category = kind.category();
         let drafting = Drafting {
-            view: Some(view),
+            view: Some(self.whole_view(view)),
             side: None,
             kind,
         };

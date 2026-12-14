@@ -237,9 +237,21 @@ impl Document {
 
     /// The revisions of the clouds on what is on a sheet.
     pub fn clouded(&self, sheet: &Sheet) -> BTreeSet<u32> {
-        let on = |d: &Drafting| {
+        let on = |d: &Drafting, outline: &Loop| {
             sheet.viewports.iter().any(|v| match v.view {
-                Placed::Plan(id) => d.view == Some(id),
+                // Of those on a plan, only what is in its crop is on the sheet.
+                Placed::Plan(id) => {
+                    let seen = self.crop(id).is_none_or(|[low, high]| {
+                        let reach = |of: fn(&Point2) -> f64| {
+                            let all = outline.iter().map(of);
+                            let least = all.clone().fold(f64::MAX, f64::min);
+                            (least, all.fold(f64::MIN, f64::max))
+                        };
+                        let (x, y) = (reach(|q| q.x), reach(|q| q.y));
+                        x.0 < high.x && x.1 > low.x && y.0 < high.y && y.1 > low.y
+                    });
+                    seen && d.view == Some(self.whole_view(id))
+                }
                 Placed::Elevation(facing) => d.side == Some(Side::Facing(facing)),
                 Placed::Section(id) => d.side == Some(Side::Section(id)),
                 _ => false,
@@ -248,10 +260,10 @@ impl Document {
         let clouds = self.instances().filter_map(|(_, i)| match &i.shape {
             Shape::Drafting(
                 d @ Drafting {
-                    kind: Draft::Cloud { revision, .. },
+                    kind: Draft::Cloud { revision, outline },
                     ..
                 },
-            ) if on(d) => *revision,
+            ) if on(d, outline) => *revision,
             _ => None,
         });
         clouds.collect()

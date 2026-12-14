@@ -1157,7 +1157,9 @@ impl Document {
     /// The first view of a kind.
     pub fn view_of(&self, kind: ViewKind) -> Option<ElementId> {
         let mut views = self.views().into_iter();
-        views.find(|(_, k)| *k == kind).map(|(id, _)| id)
+        views
+            .find(|(id, k)| *k == kind && self.whole_view(*id) == *id)
+            .map(|(id, _)| id)
     }
 
     /// A floor, ceiling or roof before any shafts are taken out.
@@ -2963,7 +2965,12 @@ impl Record {
                     }
             }
             Self::View(view) => {
-                let needs = [view.kind.scheme(), view.only, Some(view.kind.level())];
+                let needs = [
+                    view.kind.scheme(),
+                    view.only,
+                    view.part_of,
+                    Some(view.kind.level()),
+                ];
                 needs.into_iter().flatten().any(|id| ids.contains(&id))
             }
             Self::DesignOption(option) => ids.contains(&option.set),

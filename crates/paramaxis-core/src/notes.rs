@@ -159,6 +159,7 @@ impl Transaction<'_> {
     pub fn create_note(&mut self, view: ElementId, note: Note) -> Result<ElementId> {
         self.view_kind(view)?;
         note.check()?;
+        let view = self.whole_view(view);
         let shape = Shape::Note(crate::model::ViewNote { view, note });
         self.add_to(Category::TextNotes, shape)
     }

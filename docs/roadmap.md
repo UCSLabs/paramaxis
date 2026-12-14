@@ -165,6 +165,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 154. Filled shapes, hatches and line widths of DWG and DXF files (9.7)
 155. A project's revisions, for clouds and sheets (15.24)
 156. Guide grids for lining views up on sheets (9.11)
+157. Parts of a plan that share its writing, for large buildings (9.11, 11)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -297,7 +298,8 @@ Cloud features are excluded, as in the spec (21).
   materials. On screen a line is as thick however far in or out a view is zoomed, and those of
   elevations and sections are as at 1:100. Half of a thick one can be hidden where a
   face in front of it meets it.
-- Only plans can be enlarged in callouts, and crops are always upright rectangles. Sections
+- Only plans can have parts that share their writing, and those are cropped one at a time.
+  Only plans can be enlarged in callouts, and crops are always upright rectangles. Sections
   are never wider than their line, whatever their crop. A callout's outline
   is not selected along with other things, only by itself. Writing that starts inside a
   crop is printed whole, but cut off at the edge on screen.

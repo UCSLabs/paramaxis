@@ -353,9 +353,7 @@ impl Transaction<'_> {
         self.check_view_edges(&kept)?;
         match view {
             EdgeView::Plan(id) => {
-                let mut record = self.view(id)?.clone();
-                record.linework = kept;
-                self.write(id, Some(Record::View(record)));
+                self.update_view(id, |v| v.linework = kept)?;
             }
             EdgeView::Upright(side) => self.update_upright(side, |u: &mut Upright| {
                 u.linework = kept;
