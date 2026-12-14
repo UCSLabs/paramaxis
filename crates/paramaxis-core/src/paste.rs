@@ -351,7 +351,7 @@ impl Transaction<'_> {
                 Record::Instance(i) => match &i.shape {
                     // They go on another view.
                     Shape::Dimension(d) => d.references.iter().map(|r| r.element).collect(),
-                    Shape::Tag(t) => vec![t.target],
+                    shape @ Shape::Tag(_) => shape.tag_hosts().into_iter().map(|h| h.of).collect(),
                     _ => vec![],
                 },
                 _ => vec![],
@@ -515,7 +515,13 @@ pub(crate) fn repoint(
 ) -> Result<()> {
     for copy in copies.values() {
         t.update_instance(*copy, |i| match &mut i.shape {
-            Shape::Tag(tag) => tag.target = *copies.get(&tag.target).unwrap_or(&tag.target),
+            shape if !shape.tag_hosts().is_empty() => {
+                let mut hosts = shape.tag_hosts();
+                for host in &mut hosts {
+                    host.of = *copies.get(&host.of).unwrap_or(&host.of);
+                }
+                shape.set_tag_hosts(&hosts);
+            }
             Shape::Drafting(Drafting {
                 kind: Draft::Keynote {
                     about: Some(about), ..

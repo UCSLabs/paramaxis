@@ -184,6 +184,10 @@ pub enum Message {
     CurtainReset,
     TagLeader(bool),
     TagTurn(TagTurn),
+    /// Choose what else a tag is about.
+    TagMore(ElementId),
+    /// Whether the lines of a tag bend at one place.
+    TagMerge(ElementId, bool),
     /// Joins the picked corner in another way.
     Join(WallJoin),
     /// The other of two crossing walls is to run through, or the usual one.
@@ -1458,6 +1462,18 @@ impl App {
                 if let Some(Tool::Tag(tool)) = &mut self.tool {
                     tool.leader = on;
                 }
+            }
+            Message::TagMore(to) => {
+                self.tool = Some(Tool::Tag(TagTool {
+                    to: Some(to),
+                    leader: true,
+                    ..TagTool::default()
+                }));
+            }
+            Message::TagMerge(id, on) => {
+                self.notice = None;
+                self.hold_plans_still(id);
+                self.change("Merge Leaders", |t| t.merge_tag_lines(id, on));
             }
             Message::TagTurn(TagTurn(turn)) => {
                 if let Some(Tool::Tag(tool)) = &mut self.tool {
@@ -2877,6 +2893,11 @@ impl App {
                     (Some(Tool::Tag(tool)), Some(_)) => {
                         let rooms = tool.rooms;
                         match elevation.tagged_at((&self.doc, model), scene, at, rooms) {
+                            Some((side, target, _)) if tool.to.is_some() => tool.add_to(
+                                &mut self.doc,
+                                paramaxis_core::PasteOn::Side(side),
+                                target,
+                            ),
                             Some((side, target, at)) => {
                                 let (leader, turn) = (tool.leader, tool.turn);
                                 let tag = paramaxis_core::Draft::Tag {
@@ -2885,6 +2906,7 @@ impl App {
                                     leader,
                                     turn,
                                     line: Default::default(),
+                                    also: vec![],
                                 };
                                 let made =
                                     self.doc.transact("Tag", |t| t.create_draft_on(side, tag));
@@ -5060,10 +5082,10 @@ impl App {
                 self.hold_plans_still(id);
                 self.change("Move Mark", |t| t.move_mark(id, start, end));
             }
-            Reshaped::Tag(line) => {
+            Reshaped::Tag(of, line) => {
                 self.notice = None;
                 self.hold_plans_still(id);
-                self.change("Change Leader", |t| t.set_tag_line(id, line));
+                self.change("Change Leader", |t| t.set_tag_line_to(id, of, line));
             }
         }
     }
@@ -5102,6 +5124,29 @@ impl App {
             height: self.doc.note_height(self.doc.type_of(id).ok()?),
         };
         Some(crate::notes::bar(&shape, paper).map(move |to| Message::NoteTo(id, to)))
+    }
+
+    /// What can be done to the tag that is selected by itself.
+    fn tag_bar(&self) -> Option<Element<'_, Message>> {
+        let id = *self.view.selected.first()?;
+        if self.view.selected.len() != 1 {
+            return None;
+        }
+        let about = self.doc.tag_hosts(id).ok()?;
+        let press = |label: &'static str, to: Message| {
+            button(text(label).size(12))
+                .padding([3, 8])
+                .style(button::subtle)
+                .on_press(to)
+        };
+        let merged = self.doc.is_tag_merged(id);
+        let merge = match merged {
+            true => "Separate lines",
+            false => "Merge lines",
+        };
+        let merge = (about.len() > 1).then(|| press(merge, Message::TagMerge(id, !merged)));
+        let more = press("Point to more…", Message::TagMore(id));
+        Some(row![more].push(merge).spacing(4).align_y(Center).into())
     }
 
     /// The tool for writing, as it was last set or to make more like one there is.
@@ -7488,6 +7533,7 @@ impl App {
             Tool::Hole(..) => "Place Opening".into(),
             Tool::Dimension(_) => "Place Dimension".into(),
             Tool::Tag(tag) if tag.rooms => "Place Room Tag".into(),
+            Tool::Tag(tag) if tag.to.is_some() => "Point to More".into(),
             Tool::Tag(_) => "Place Tag".into(),
             Tool::Through(pick) if pick.dormer => "Dormer".into(),
             Tool::Through(_) => "Slab Opening".into(),
@@ -7988,6 +8034,8 @@ impl App {
                 let label = "Goes up and down with what is under it";
                 Some(check(label, rail.follows, Message::RailFollows).into())
             }
+            // What it adds to has these already.
+            Some(Tool::Tag(tag)) if tag.to.is_some() => None,
             Some(Tool::Tag(tag)) => {
                 // An angle is typed in Properties once it is there.
                 let turns: Vec<_> = paramaxis_core::TagTurn::ALL[..3]
@@ -8005,6 +8053,7 @@ impl App {
                 .or_else(|| self.sheet_mark_bar())
                 .or_else(|| self.keynote_bar())
                 .or_else(|| self.note_bar())
+                .or_else(|| self.tag_bar())
                 .or_else(|| self.measures_bar()),
             _ => None,
         };
@@ -18767,6 +18816,24 @@ mod tests {
         assert_eq!(line(&ui).corner, None);
         ui.drag(screen(now), screen(anchor), none);
         assert_eq!(line(&ui).end, None);
+
+        // It is about another wall too once that is clicked.
+        let other = *ui.0.model.walls().keys().nth(1).unwrap();
+        ui.choose("Point to more…");
+        let place = ui.0.doc.anchor(other).unwrap();
+        ui.click(screen(place));
+        let about = |ui: &Ui| ui.0.doc.tag_hosts(tag).unwrap().len();
+        assert_eq!(about(&ui), 2, "{}", ui.0.status());
+        ui.click(screen(place));
+        assert_eq!(about(&ui), 1, "{}", ui.0.status());
+        ui.click(screen(place));
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        ui.0.select(Some(tag));
+        ui.choose("Merge lines");
+        assert!(ui.0.doc.is_tag_merged(tag));
+        ui.choose("Separate lines");
+        assert!(!ui.0.doc.is_tag_merged(tag));
     }
 
     #[test]

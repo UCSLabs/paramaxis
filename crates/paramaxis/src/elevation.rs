@@ -13,7 +13,7 @@ use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboa
 use paramaxis_core::{
     BuildingModel, Category, CategoryKind, CropFrame, DetailLevel, Document, Edge, EdgeLine,
     EdgeView, ElementId, Line2, PasteOn, Pens, Place, Point2, SectionStep, Side, Sight, Surface,
-    TagLine, VisualStyle,
+    VisualStyle,
 };
 use paramaxis_tools::{
     CurtainTool, CutFace, CutLayers, DimensionTool, DraftTool, Facing, LevelTool, LineTool,
@@ -2248,14 +2248,21 @@ impl canvas::Program<Message> for Overlay<'_> {
                     }
                 }
             }
+            Some(Draws::Tag(doc, tool)) if tool.to.is_some() => {
+                let onto = tool.on_side.filter(|(on, ..)| Some(*on) == side);
+                if let (Some((on, id, _)), Some(to)) = (onto, tool.to)
+                    && let Some(from) = doc.tag_at(to, PasteOn::Side(on))
+                    && let Some(onto) = doc.side_anchor(on, id, self.model)
+                {
+                    let line = canvas::Path::line(screen(from.x, from.y), screen(onto.x, onto.y));
+                    let pen = canvas::Stroke::default().with_color(plan::tone(ACCENT));
+                    frame.stroke(&line, pen.with_width(1.5));
+                }
+            }
             Some(Draws::Tag(doc, tool)) => {
                 if let Some((on, id, at)) = tool.on_side.filter(|(on, ..)| Some(*on) == side)
-                    && let Some(tag) = doc.side_tag(
-                        on,
-                        (id, at, tool.leader, tool.turn, TagLine::default()),
-                        None,
-                        self.model,
-                    )
+                    && let Some(tag) =
+                        doc.side_tag(on, (id, at, tool.leader, tool.turn), None, self.model)
                 {
                     Mark::new(doc, tag).draw(&mut frame, view, self.elevation.scale, ACCENT);
                 }

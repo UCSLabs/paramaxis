@@ -71,8 +71,9 @@ pub enum Annotation {
         category: Category,
         target: Point2,
         leader: bool,
-        /// How the line to it goes, if that shows.
-        line: crate::TagLine,
+        /// Each thing that it is about, the first among them, and how the line
+        /// to it goes if that shows.
+        ends: Vec<crate::TagEnd>,
         /// Which way it runs, in radians. Never upside down.
         angle: f64,
     },
@@ -331,15 +332,26 @@ impl Document {
                     shape.style = self.dimension_style(i.type_id).unwrap_or_default();
                     Annotation::Dimension(self.held(d, shape))
                 }
-                Shape::Tag(tag) if tag.view == whole && model.includes(self, tag.target) => {
-                    let category = self.category(tag.target).ok()?;
+                Shape::Tag(tag) if tag.view == whole => {
+                    let mut hosts = i.shape.tag_hosts();
+                    hosts.retain(|h| model.includes(self, h.of));
+                    let category = self.category(hosts.first()?.of).ok()?;
+                    let ends = hosts.iter().filter_map(|h| {
+                        Some(crate::TagEnd {
+                            of: h.of,
+                            anchor: self.anchor(h.of)?,
+                            line: h.line,
+                        })
+                    });
+                    let ends: Vec<_> = ends.collect();
+                    let says = |of| self.tag_says(Some(i.type_id), of, model);
                     Annotation::Tag {
                         at: tag.at,
-                        value: self.tag_says(Some(i.type_id), tag.target, model),
+                        value: self.tag_says_all(&hosts, says),
                         category,
-                        target: self.anchor(tag.target)?,
+                        target: ends.first()?.anchor,
+                        ends,
                         leader: tag.leader,
-                        line: tag.line,
                         angle: self.tag_angle(tag.turn, tag.target),
                     }
                 }
@@ -387,11 +399,12 @@ impl Document {
     /// Elements that have a tag in a view.
     pub fn tagged(&self, view: ElementId) -> Vec<ElementId> {
         let view = self.whole_view(view);
-        let tags = self.instances().filter_map(|(_, i)| match &i.shape {
-            Shape::Tag(tag) if tag.view == view => Some(tag.target),
-            _ => None,
-        });
-        tags.collect()
+        let tags = self
+            .instances()
+            .filter(|(_, i)| matches!(&i.shape, Shape::Tag(tag) if tag.view == view));
+        tags.flat_map(|(_, i)| i.shape.tag_hosts())
+            .map(|h| h.of)
+            .collect()
     }
 
     pub(crate) fn tag_has_leader(&self, id: ElementId) -> Result<bool> {

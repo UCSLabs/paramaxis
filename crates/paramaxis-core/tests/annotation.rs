@@ -579,6 +579,7 @@ fn tags_say_what_the_label_of_their_type_asks_for() {
             leader,
             turn,
             line: TagLine::default(),
+            also: vec![],
         };
         t.create_draft_on(Side::Facing(Facing::North), draft)
     });
@@ -707,9 +708,7 @@ fn lines_of_tags_bend_and_end_anywhere() {
     let anchor = h.p.doc.anchor(wall).unwrap();
     let tag = h.edit(|t| t.create_tag(view, wall, AT, true));
     let path = |h: &Plan| match h.annotation(tag) {
-        Some(Annotation::Tag {
-            at, target, line, ..
-        }) => line.path(at, target),
+        Some(Annotation::Tag { at, ends, .. }) => ends[0].line.path(at, ends[0].anchor),
         other => panic!("{other:?}"),
     };
     assert_eq!(path(&h), [AT, anchor]);
@@ -745,4 +744,88 @@ fn lines_of_tags_bend_and_end_anywhere() {
     // It follows its wall again.
     h.edit(|t| t.set_parameter(tag, BuiltIn::FreeEnd, Value::YesNo(false)));
     assert_eq!(path(&h)[2], h.p.doc.anchor(wall).unwrap());
+}
+
+#[test]
+fn a_tag_can_be_about_several_things() {
+    let mut h = plan();
+    let (view, a, b, c) = (h.view, h.walls[0], h.walls[1], h.walls[2]);
+    let tag = h.edit(|t| t.create_tag(view, a, AT, false));
+    let shown = |h: &Plan| match h.annotation(tag) {
+        Some(Annotation::Tag {
+            value,
+            ends,
+            leader,
+            ..
+        }) => (value, ends, leader),
+        other => panic!("{other:?}"),
+    };
+    let alone = shown(&h).0;
+    h.edit(|t| t.toggle_tag_host(tag, b));
+    h.edit(|t| t.toggle_tag_host(tag, c));
+    let (value, ends, leader) = shown(&h);
+    // Walls of one type all say the same, and each has a line.
+    assert_eq!(value, alone);
+    assert!(leader && ends.iter().map(|e| e.of).eq([a, b, c]));
+    assert_eq!(ends[2].anchor, h.p.doc.anchor(c).unwrap());
+    assert_eq!(h.p.doc.tagged(view), [a, b, c]);
+    // Only once each, and not about something of another kind.
+    let level = h.p.l1;
+    assert!(
+        h.p.doc
+            .transact("Bad", |t| t.toggle_tag_host(tag, level))
+            .is_err()
+    );
+    let twice = [h.p.doc.tag_hosts(tag).unwrap()[0]; 2];
+    assert!(
+        h.p.doc
+            .transact("Bad", |t| t.set_tag_hosts(tag, &twice))
+            .is_err()
+    );
+
+    // One of another type, and it can no longer say what they all are.
+    let kind = h.edit(|t| t.duplicate_type(t.type_of(b)?, "Other"));
+    h.edit(|t| t.change_type(b, kind));
+    assert_eq!(shown(&h).0, Some(Value::Text("<varies>".into())));
+
+    // Bent at one place, however many there are, then not.
+    h.edit(|t| t.merge_tag_lines(tag, true));
+    assert!(h.p.doc.is_tag_merged(tag));
+    h.edit(|t| t.toggle_tag_host(tag, b));
+    h.edit(|t| t.toggle_tag_host(tag, b));
+    assert!(h.p.doc.is_tag_merged(tag));
+    h.edit(|t| t.merge_tag_lines(tag, false));
+    assert!(shown(&h).1.iter().all(|e| e.line == TagLine::default()));
+
+    // Copied along with them, it is about the copies.
+    let by = Transform::translation(20000.0, 0.0);
+    let copies = h.edit(|t| t.copy(&[tag, a, b, c].into(), &by));
+    let of = |id: &ElementId| h.p.doc.tag_hosts(*id).ok();
+    let hosts = copies.iter().find_map(of).unwrap();
+    assert!(
+        hosts
+            .iter()
+            .all(|x| copies.contains(&x.of) && ![a, b, c].contains(&x.of))
+    );
+    let again = Document::from_file(&h.p.doc.to_file()).unwrap();
+    assert_eq!(again.tag_hosts(tag), h.p.doc.tag_hosts(tag));
+
+    // It stays until the last of them goes.
+    h.edit(|t| t.delete(a));
+    let left: Vec<_> =
+        h.p.doc
+            .tag_hosts(tag)
+            .unwrap()
+            .iter()
+            .map(|x| x.of)
+            .collect();
+    assert_eq!(left, [c, b]);
+    h.edit(|t| t.delete(b));
+    assert!(
+        h.p.doc
+            .transact("Bad", |t| t.toggle_tag_host(tag, c))
+            .is_err()
+    );
+    h.edit(|t| t.delete(c));
+    assert!(h.p.doc.tag_hosts(tag).is_err());
 }

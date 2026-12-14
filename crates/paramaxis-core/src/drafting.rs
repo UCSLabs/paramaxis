@@ -235,6 +235,9 @@ pub enum Draft {
         turn: crate::TagTurn,
         #[serde(default, skip_serializing_if = "crate::TagLine::is_usual")]
         line: crate::TagLine,
+        /// What else it is about.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        also: Vec<crate::TagHost>,
     },
 }
 
@@ -485,7 +488,19 @@ impl Draft {
         match (self, was) {
             (Self::Text(note), Self::Text(was)) => note.point_as(was),
             (Self::Keynote { to, .. }, Self::Keynote { to: was, .. }) => *to = *was,
-            (Self::Tag { line, .. }, Self::Tag { line: was, .. }) => line.end = was.end,
+            (
+                Self::Tag { line, also, .. },
+                Self::Tag {
+                    line: was,
+                    also: others,
+                    ..
+                },
+            ) => {
+                line.end = was.end;
+                for (new, was) in also.iter_mut().zip(others) {
+                    new.line.end = was.line.end;
+                }
+            }
             _ => {}
         }
     }
@@ -498,9 +513,10 @@ impl Draft {
             | Self::Dimension { at, .. }
             | Self::Way { at, .. }
             | Self::North { at, .. } => *at = by.apply(*at),
-            Self::Tag { at, line, .. } => {
+            Self::Tag { at, line, also, .. } => {
                 *at = by.apply(*at);
                 line.transform(by);
+                also.iter_mut().for_each(|h| h.line.transform(by));
             }
             Self::Reference { at, mark, .. } => {
                 let end = mark.iter_mut().map(|m| &mut m.end);
@@ -572,7 +588,10 @@ impl Draft {
             Self::Steps { stair, .. } => vec![*stair],
             Self::Way { of, .. } => vec![*of],
             Self::Dimension { references, .. } => references.iter().map(|r| r.element).collect(),
-            Self::Tag { target, .. } => vec![*target],
+            Self::Tag { target, also, .. } => {
+                let also = also.iter().map(|h| h.of);
+                [*target].into_iter().chain(also).collect()
+            }
             Self::Height { of, .. } => of.iter().map(|r| r.element).collect(),
             Self::Keynote { about, .. } => about.iter().map(|a| a.element()).collect(),
             _ => vec![],
@@ -589,6 +608,8 @@ impl Draft {
                 left.retain(|id| !ids.contains(id));
                 left.len() < 2
             }
+            // It is still about the rest.
+            Self::Tag { .. } => left.iter().all(|id| ids.contains(id)),
             _ => left.iter().any(|id| ids.contains(id)),
         }
     }
@@ -929,9 +950,16 @@ impl Document {
         {
             return Err(wrong_kind(*of, "floor, beam system or stair"));
         }
-        if let Draft::Tag { turn, line, .. } = &drafting.kind {
+        if let Draft::Tag {
+            turn, line, also, ..
+        } = &drafting.kind
+        {
             turn.check()?;
             line.check()?;
+            for host in also {
+                host.line.check()?;
+                self.instance(host.of)?;
+            }
         }
         drafting.kind.check()
     }

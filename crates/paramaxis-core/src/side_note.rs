@@ -296,24 +296,48 @@ impl Document {
     pub fn side_tag(
         &self,
         side: Side,
-        (target, at, leader, turn, line): (ElementId, Point2, bool, crate::TagTurn, crate::TagLine),
+        (target, at, leader, turn): (ElementId, Point2, bool, crate::TagTurn),
         kind: Option<ElementId>,
         model: &BuildingModel,
     ) -> Option<Annotation> {
+        let host = crate::TagHost {
+            of: target,
+            line: crate::TagLine::default(),
+        };
+        self.side_tag_about(side, &[host], (at, leader, turn), kind, model)
+    }
+
+    fn side_tag_about(
+        &self,
+        side: Side,
+        hosts: &[crate::TagHost],
+        (at, leader, turn): (Point2, bool, crate::TagTurn),
+        kind: Option<ElementId>,
+        model: &BuildingModel,
+    ) -> Option<Annotation> {
+        let target = hosts.first()?.of;
         let category = self.category(target).ok()?;
         let kind = kind.or_else(|| self.tag_type_for(target));
-        let value = match model.rooms().get(&target) {
+        let says = |of: ElementId| match model.rooms().get(&of) {
             // What a plan says of it.
             Some(room) if !self.has_tag_label(kind) => Some(Value::Text(room.says().join("\n"))),
-            _ => self.tag_says(kind, target, model),
+            _ => self.tag_says(kind, of, model),
         };
+        let ends = hosts.iter().filter_map(|h| {
+            Some(crate::TagEnd {
+                of: h.of,
+                anchor: self.side_anchor(side, h.of, model)?,
+                line: h.line,
+            })
+        });
+        let ends: Vec<_> = ends.collect();
         Some(Annotation::Tag {
             at,
-            value,
+            value: self.tag_says_all(hosts, says),
             category,
-            target: self.side_anchor(side, target, model)?,
+            target: ends.first()?.anchor,
+            ends,
             leader,
-            line,
             angle: self.side_tag_angle(side, turn, target, model),
         })
     }
@@ -336,7 +360,13 @@ impl Document {
                 return None;
             };
             let is_there = |id: &ElementId| model.includes(self, *id);
-            if d.side != Some(side) || !d.kind.needs().iter().all(is_there) {
+            let needs = d.kind.needs();
+            let shows = match d.kind {
+                // About those of them that are.
+                Draft::Tag { .. } => needs.iter().any(is_there),
+                _ => needs.iter().all(is_there),
+            };
+            if d.side != Some(side) || !shows {
                 return None;
             }
             let annotation = match &d.kind {
@@ -346,17 +376,13 @@ impl Document {
                     Annotation::Dimension(shape)
                 }
                 Draft::Tag {
-                    target,
-                    at,
-                    leader,
-                    turn,
-                    line,
-                } => self.side_tag(
-                    side,
-                    (*target, *at, *leader, *turn, *line),
-                    Some(i.type_id),
-                    model,
-                )?,
+                    at, leader, turn, ..
+                } => {
+                    let mut hosts = i.shape.tag_hosts();
+                    hosts.retain(|h| is_there(&h.of));
+                    let how = (*at, *leader, *turn);
+                    self.side_tag_about(side, &hosts, how, Some(i.type_id), model)?
+                }
                 Draft::Height { of: Some(of), .. } => {
                     let now = self.height_now(side, &d.kind, of, model)?;
                     Annotation::Drawn(d.kind.category(), now.plainly(paper)?)
@@ -425,11 +451,12 @@ impl Document {
 
     /// Elements that have a tag on an upright view.
     pub fn tagged_on(&self, side: Side) -> BTreeSet<ElementId> {
-        let tags = self.instances().filter_map(|(_, i)| match &i.shape {
-            Shape::Drafting(d) if d.side == Some(side) => i.shape.tagged(),
-            _ => None,
-        });
-        tags.collect()
+        let tags = self
+            .instances()
+            .filter(|(_, i)| matches!(&i.shape, Shape::Drafting(d) if d.side == Some(side)));
+        tags.flat_map(|(_, i)| i.shape.tag_hosts())
+            .map(|h| h.of)
+            .collect()
     }
 }
 

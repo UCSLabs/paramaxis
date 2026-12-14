@@ -885,6 +885,7 @@ impl<'a> Transaction<'a> {
             leader,
             turn: Default::default(),
             line: Default::default(),
+            also: vec![],
         });
         let kind = self.tag_type_for(target);
         match kind {

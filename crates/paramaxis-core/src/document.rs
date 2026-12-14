@@ -2845,6 +2845,9 @@ impl Document {
                 {
                     *to = None;
                 }
+                let mut hosts = i.shape.tag_hosts();
+                hosts.retain(|h| !deleted.contains(&h.of));
+                i.shape.set_tag_hosts(&hosts);
                 if let Shape::Slab(slab) = &mut i.shape
                     && gone(&slab.joined)
                 {
@@ -3291,7 +3294,11 @@ impl Record {
                             let left = left.filter(|r| !ids.contains(&r.element)).count();
                             ids.contains(&d.view) || left < 2
                         }
-                        Shape::Tag(t) => ids.contains(&t.view) || ids.contains(&t.target),
+                        Shape::Tag(t) => {
+                            // It is still about the rest.
+                            let mut about = i.shape.tag_hosts().into_iter();
+                            ids.contains(&t.view) || about.all(|h| ids.contains(&h.of))
+                        }
                         Shape::Note(n) => ids.contains(&n.view),
                         Shape::Drafting(d) => {
                             let section = match d.side {

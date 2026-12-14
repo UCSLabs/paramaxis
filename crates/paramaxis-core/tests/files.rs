@@ -352,6 +352,7 @@ fn everything() -> (Project, ElementId) {
                     end: Some(corner(100.0, 700.0)),
                     corner: Some(corner(50.0, 900.0)),
                 },
+                also: vec![],
             };
             t.create_draft_on(Side::Facing(Facing::South), tag)?;
             let sill = Draft::Height {
@@ -2479,12 +2480,19 @@ fn files_saved_by_format_154_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_155_still_open() {
+    let doc = Document::from_file(include_str!("data/format-155.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_155_still_open() {
-    assert_eq!(FORMAT_VERSION, 155);
-    let text = include_str!("data/format-155.paramaxis");
+fn files_saved_by_format_156_still_open() {
+    assert_eq!(FORMAT_VERSION, 156);
+    let text = include_str!("data/format-156.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

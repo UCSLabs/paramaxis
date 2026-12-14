@@ -251,6 +251,7 @@ impl App {
                                     leader,
                                     turn,
                                     line: Default::default(),
+                                    also: vec![],
                                 };
                                 t.create_draft_on(side, tag)?
                             }

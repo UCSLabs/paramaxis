@@ -335,9 +335,12 @@ impl Transaction<'_> {
             Shape::Part(_) => return Err(wrong_kind(id, "element that can move by itself")),
             Shape::Tag(tag) => {
                 tag.at = transform.apply(tag.at);
-                tag.line.transform(transform);
                 check_points(&[tag.at])?;
-                tag.line.check()?;
+                let also = tag.also.iter_mut().map(|h| &mut h.line);
+                for line in also.chain([&mut tag.line]) {
+                    line.transform(transform);
+                    line.check()?;
+                }
             }
             Shape::Dimension(Dimension { at, .. }) => {
                 *at = transform.apply(*at);
@@ -432,7 +435,13 @@ impl Transaction<'_> {
                 if points && let Record::Instance(new) = &mut record {
                     match (&mut new.shape, &self.instance(*id)?.shape) {
                         (Shape::Note(new), Shape::Note(was)) => new.note.point_as(&was.note),
-                        (Shape::Tag(new), Shape::Tag(was)) => new.line.end = was.line.end,
+                        (new @ Shape::Tag(_), was) => {
+                            let mut hosts = new.tag_hosts();
+                            for (new, was) in hosts.iter_mut().zip(was.tag_hosts()) {
+                                new.line.end = was.line.end;
+                            }
+                            new.set_tag_hosts(&hosts);
+                        }
                         (Shape::Drafting(new), Shape::Drafting(was)) => {
                             new.kind.point_as(&was.kind);
                         }

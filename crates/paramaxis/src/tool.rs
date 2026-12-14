@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use iced::widget::{button, checkbox, container, row, text, text_input};
 use iced::{Center, Element};
-use paramaxis_core::{Document, ElementId, Enclosure, Point2, Result, Side};
+use paramaxis_core::{Document, ElementId, Enclosure, Error, PasteOn, Point2, Result, Side};
 use paramaxis_tools::{
     Clicked, ComponentTool, CurtainTool, DimensionTool, DraftTool, EyeTool, HoleTool, JoinTool,
     LevelTool, LineTool, ModelLineTool, ModifySettings, ModifyTool, NoteTool, Op, OpeningTool,
@@ -104,9 +104,32 @@ pub struct TagTool {
     pub leader: bool,
     /// Which way its writing runs.
     pub turn: paramaxis_core::TagTurn,
+    /// The tag that what is clicked is added to, or taken off, rather than
+    /// having one of its own.
+    pub to: Option<ElementId>,
     /// Whether it is for the rooms that a section goes through, and not for
     /// what is built.
     pub rooms: bool,
+}
+
+impl TagTool {
+    /// Adds something to what its tag is about, or takes it off.
+    pub fn add_to(
+        &mut self,
+        doc: &mut Document,
+        on: PasteOn,
+        target: ElementId,
+    ) -> Result<Option<ElementId>> {
+        let Some(tag) = self.to else {
+            return Ok(None);
+        };
+        if doc.tag_at(tag, on).is_none() {
+            let why = "the tag is on another view, so click there";
+            return Err(Error::InvalidValue(why.into()));
+        }
+        doc.transact("Point Tag", |t| t.toggle_tag_host(tag, target))?;
+        Ok(Some(tag))
+    }
 }
 
 /// Puts rooms into enclosed regions.
@@ -168,6 +191,9 @@ impl Tool {
             Self::Hole(t, _) => t.prompt(),
             Self::Dimension(t) => t.prompt(),
             Self::Tag(tag) if tag.rooms => "Click a room that the section goes through.",
+            Self::Tag(tag) if tag.to.is_some() => {
+                "Click what else the tag is about, or what it points to already to leave that out."
+            }
             Self::Tag(_) => "Click an element to tag it.",
             Self::Through(pick) => pick.prompt(),
             Self::Group(_) => "Click where the middle of the group goes.",
@@ -296,6 +322,9 @@ impl Tool {
                 let Some((target, at)) = t.target.take() else {
                     return Done::Marked(Ok(None));
                 };
+                if t.to.is_some() {
+                    return Done::Marked(t.add_to(doc, PasteOn::Plan(view), target));
+                }
                 let leader = t.leader;
                 let turn = t.turn;
                 let made = doc.transact("Tag", |t| {

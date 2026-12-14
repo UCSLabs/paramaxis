@@ -402,8 +402,8 @@ impl Document {
                 !seen.contains(id) && !host.is_ok_and(|h| kept.contains(&h))
             }
             shape => {
-                let of = shape.tagged();
-                !seen.contains(id) && !of.is_some_and(|of| kept.contains(&of))
+                let about = shape.tag_hosts();
+                !seen.contains(id) && !about.iter().any(|h| kept.contains(&h.of))
             }
         });
         others.map(|(id, _)| id).collect()
@@ -412,7 +412,7 @@ impl Document {
     /// Some things, and the tags that say something about them.
     pub fn with_tags(&self, mut ids: BTreeSet<ElementId>) -> BTreeSet<ElementId> {
         let tags = self.instances();
-        let tags = tags.filter(|(_, i)| i.shape.tagged().is_some_and(|of| ids.contains(&of)));
+        let tags = tags.filter(|(_, i)| i.shape.tag_hosts().iter().any(|h| ids.contains(&h.of)));
         let tags: Vec<_> = tags.map(|(id, _)| id).collect();
         ids.extend(tags);
         ids

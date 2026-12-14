@@ -226,6 +226,9 @@ pub(crate) struct Tag {
     pub turn: crate::TagTurn,
     #[serde(default, skip_serializing_if = "crate::TagLine::is_usual")]
     pub line: crate::TagLine,
+    /// What else it is about.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<crate::TagHost>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
