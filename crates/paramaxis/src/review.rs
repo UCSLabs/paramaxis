@@ -64,6 +64,7 @@ pub enum Page {
     Detail,
     /// Choosing views of another project to bring in.
     Bring,
+    Standards,
     /// How rooms are measured, and the ways of dividing up areas.
     Measuring,
     Underlay,
@@ -119,6 +120,7 @@ pub struct Review {
     pub patterns: crate::patterns::Draft,
     pub detail: crate::detail_levels::Draft,
     pub bring: crate::bring::Draft,
+    pub standards: crate::standards::Draft,
     pub underlay: crate::underlay::Draft,
     pub measuring: crate::measuring::Draft,
     pub parameters: crate::project_parameters::Draft,
@@ -142,6 +144,7 @@ pub enum Message {
     Patterns(crate::patterns::Message),
     Detail(crate::detail_levels::Message),
     Bring(crate::bring::Message),
+    Standards(crate::standards::Message),
     Measuring(crate::measuring::Message),
     Parameters(crate::project_parameters::Message),
     Globals(crate::global_parameters::Message),
@@ -1148,6 +1151,7 @@ impl Review {
             measuring: Default::default(),
             parameters: Default::default(),
             globals: Default::default(),
+            standards: Default::default(),
             plane: Default::default(),
         }
     }
@@ -1177,6 +1181,7 @@ impl Review {
             Page::Patterns => crate::patterns::view(doc, &self.patterns).map(Message::Patterns),
             Page::Detail => crate::detail_levels::view(&self.detail).map(Message::Detail),
             Page::Bring => crate::bring::view(&self.bring).map(Message::Bring),
+            Page::Standards => crate::standards::view(&self.standards).map(Message::Standards),
             Page::Measuring => crate::measuring::view(doc, &self.measuring).map(Message::Measuring),
             Page::Underlay => crate::underlay::view(doc, &self.underlay).map(Message::Underlay),
             Page::Ifc => crate::ifc_export::view(doc, &self.ifc).map(Message::Ifc),
@@ -1212,6 +1217,7 @@ impl Review {
             Page::Patterns => (700.0, 500.0),
             Page::Detail => (560.0, 380.0),
             Page::Bring => (480.0, 480.0),
+            Page::Standards => (600.0, 520.0),
             Page::Measuring => (480.0, 440.0),
             Page::Underlay => (480.0, 330.0),
             Page::Ifc => (500.0, 260.0),

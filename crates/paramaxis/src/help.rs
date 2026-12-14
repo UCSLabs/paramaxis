@@ -196,6 +196,7 @@ impl App {
                 Page::Revisions => "Revisions",
                 Page::Detail => "Detail levels",
                 Page::Bring => "Views from another project",
+                Page::Standards => "Project standards",
                 Page::Measuring => "Areas and volumes",
                 Page::Underlay => "Underlays",
                 Page::Ifc => "IFC",

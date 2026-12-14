@@ -1038,6 +1038,7 @@ impl App {
                         | review::Message::Patterns(crate::patterns::Message::Help)
                         | review::Message::Detail(crate::detail_levels::Message::Help)
                         | review::Message::Bring(crate::bring::Message::Help)
+                        | review::Message::Standards(crate::standards::Message::Help)
                         | review::Message::Measuring(crate::measuring::Message::Help)
                         | review::Message::Parameters(crate::project_parameters::Message::Help)
                         | review::Message::Globals(crate::global_parameters::Message::Help)
@@ -7209,12 +7210,13 @@ impl App {
                             open(i::LAYERS, "Global parameters…", review::Page::Globals),
                             open(i::LAYERS, "Detail levels…", review::Page::Detail),
                             open(i::LAYERS, "Halftone / Underlay…", review::Page::Underlay),
-                        ],
-                    ),
-                    P::new(
-                        "Lines",
-                        vec![],
-                        vec![
+                            B::new(
+                                i::IMPORT,
+                                "Project standards…",
+                                Some(Message::Review(review::Message::Standards(
+                                    crate::standards::Message::File,
+                                ))),
+                            ),
                             open(i::PATTERNS, "Line patterns…", review::Page::LinePatterns),
                             open(i::LAYERS, "Line weights…", review::Page::LineWeights),
                         ],
@@ -9778,6 +9780,50 @@ mod tests {
         let (low, high) = drawing.bounds().unwrap();
         assert!((high.x - low.x - 70.0).abs() < 1.0, "{low:?} {high:?}");
         assert!(high.y - low.y < 1.0);
+    }
+
+    #[test]
+    fn standards_are_copied_from_other_projects() {
+        use crate::bring::Other;
+        use crate::standards::Message as M;
+        let (mut ui, _) = room();
+        let mut other = Document::new();
+        other
+            .transact("Standards", |t| {
+                t.duplicate_type(t.default_wall_type(), "Boundary wall")?;
+                let mut weights = t.line_weights();
+                weights.perspective[0] += 0.1;
+                t.set_line_weights(weights)
+            })
+            .unwrap();
+        let wanted = other.line_weights();
+        let other = std::sync::Arc::new(Other {
+            name: "Office".into(),
+            doc: other,
+        });
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Standards(m)));
+        };
+        let has_type = |ui: &Ui| {
+            let walls = ui.0.doc.types_in(Category::Walls);
+            walls
+                .iter()
+                .any(|w| ui.0.doc.name(*w) == Ok("Boundary wall"))
+        };
+        // Those that are here already are asked about first.
+        for (answer, overwrite) in [("New only", false), ("Overwrite", true)] {
+            send(&mut ui, M::Read(Ok(Some(other.clone()))));
+            ui.choose("Choose all");
+            send(&mut ui, M::Copy);
+            assert!(ui.0.review.page.is_some(), "it waits for an answer");
+            ui.choose(answer);
+            assert_eq!(ui.0.review.page, None);
+            assert!(ui.0.status().contains("Office"), "{}", ui.0.status());
+            assert!(has_type(&ui));
+            assert_eq!(ui.0.doc.line_weights() == wanted, overwrite);
+        }
+        let _ = ui.0.update(Message::History(history::Message::Undo(2)));
+        assert!(!has_type(&ui));
     }
 
     #[test]

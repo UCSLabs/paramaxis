@@ -18,13 +18,29 @@ use crate::{Document, Draft, ElementId, Error, FamilyKind, PasteOn, Result, Side
 type Renamed = BTreeMap<ElementId, ElementId>;
 
 /// What has been found so far of what copied elements need.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Found {
     renamed: Renamed,
     /// What has no place in this project.
     left: BTreeSet<ElementId>,
     /// Formulas refer to others by name, so they wait until those are there.
     formulas: Vec<(ElementId, String)>,
+    /// Whether settings come along too, and not only what elements need.
+    settings: bool,
+}
+
+impl Found {
+    pub(crate) fn for_standards() -> Self {
+        Self {
+            settings: true,
+            ..Self::default()
+        }
+    }
+
+    /// What does for something of the other project in this one.
+    pub(crate) fn here(&self, id: ElementId) -> Option<ElementId> {
+        self.renamed.get(&id).copied()
+    }
 }
 
 thread_local! {
@@ -71,6 +87,14 @@ fn comes_along(record: &Record) -> bool {
             | Record::Style(_)
             | Record::AreaScheme(_)
             | Record::System(_)
+    )
+}
+
+/// Whether it is a setting that only comes along if that was asked for.
+fn is_setting(record: &Record) -> bool {
+    matches!(
+        record,
+        Record::Global(_) | Record::Filter(_) | Record::Template(_)
     )
 }
 
@@ -128,6 +152,9 @@ impl Transaction<'_> {
             (Record::Style(a), Record::Style(b)) => {
                 a.category == b.category && a.subcategory == b.subcategory
             }
+            (Record::Global(a), Record::Global(b)) => {
+                a.name == b.name && a.data_type == b.data_type
+            }
             _ => {
                 let alike = std::mem::discriminant(*record) == std::mem::discriminant(wanted);
                 alike && self.name(*here).ok() == name
@@ -138,7 +165,12 @@ impl Transaction<'_> {
 
     /// Finds or adds what does for a record of another project. Whatever has no
     /// place here is found.left.
-    fn bring(&mut self, source: &Document, id: ElementId, found: &mut Found) -> Result<()> {
+    pub(crate) fn bring(
+        &mut self,
+        source: &Document,
+        id: ElementId,
+        found: &mut Found,
+    ) -> Result<()> {
         // Some numbers stand for sizes and planes that every family has.
         let Ok(record) = source.record(id) else {
             return Ok(());
@@ -146,7 +178,7 @@ impl Transaction<'_> {
         if found.renamed.contains_key(&id) || found.left.contains(&id) {
             return Ok(());
         }
-        if !comes_along(record) {
+        if !comes_along(record) && !(found.settings && is_setting(record)) {
             found.left.insert(id);
             return Ok(());
         }
@@ -171,6 +203,13 @@ impl Transaction<'_> {
         match record {
             Record::Family(f) if f.kind == FamilyKind::InPlace => {
                 return Err(Error::Locked("an in-place family's single instance".into()));
+            }
+            Record::Global(g) => {
+                let mut others = self.others();
+                if others.any(|(_, r)| matches!(r, Record::Global(o) if o.name == g.name)) {
+                    found.left.insert(id);
+                    return Ok(());
+                }
             }
             Record::Parameter(p) => {
                 // One of that name which is something else stays as it is.
@@ -202,8 +241,13 @@ impl Transaction<'_> {
         let new = self.new_number();
         found.renamed.insert(id, new);
         let mut record = record.clone();
-        if let Record::Parameter(p) = &mut record
-            && let Some(formula) = &p.formula
+        let slot = match &mut record {
+            Record::Parameter(p) => Some(&mut p.formula),
+            Record::Global(g) => Some(&mut g.formula),
+            _ => None,
+        };
+        if let Some(slot) = slot
+            && let Some(formula) = slot.take()
         {
             for needed in formula.references() {
                 self.bring(source, needed, found)?;
@@ -211,7 +255,6 @@ impl Transaction<'_> {
             if formula.references().is_disjoint(&found.left) {
                 found.formulas.push((new, formula.text.clone()));
             }
-            p.formula = None;
         }
         let record = self.brought_over(source, &record, found)?;
         self.write(new, Some(record));

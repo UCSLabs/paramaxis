@@ -22,6 +22,18 @@ pub struct Other {
     pub doc: Document,
 }
 
+/// Asks for another project and reads it, unless that is given up.
+pub async fn pick_project() -> Result<Option<Arc<Other>>, String> {
+    let dialog = rfd::AsyncFileDialog::new().add_filter("Paramaxis project", &["paramaxis"]);
+    let Some(file) = dialog.pick_file().await else {
+        return Ok(None);
+    };
+    let name = file.path().file_stem().unwrap_or_default();
+    let name = name.to_string_lossy().into_owned();
+    let doc = crate::files::read_project(file.path())?;
+    Ok(Some(Arc::new(Other { name, doc })))
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Draft {
     from: Option<Arc<Other>>,
@@ -47,18 +59,7 @@ impl App {
         match message {
             Message::Help | Message::Read(Ok(None)) => {}
             Message::File => {
-                let dialog =
-                    rfd::AsyncFileDialog::new().add_filter("Paramaxis project", &["paramaxis"]);
-                let read = async move {
-                    let Some(file) = dialog.pick_file().await else {
-                        return Ok(None);
-                    };
-                    let name = file.path().file_stem().unwrap_or_default();
-                    let name = name.to_string_lossy().into_owned();
-                    let doc = crate::files::read_project(file.path())?;
-                    Ok(Some(Arc::new(Other { name, doc })))
-                };
-                return Task::perform(read, |read| {
+                return Task::perform(pick_project(), |read| {
                     AppMessage::Review(review::Message::Bring(Message::Read(read)))
                 });
             }

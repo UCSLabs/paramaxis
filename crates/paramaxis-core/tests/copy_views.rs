@@ -246,3 +246,105 @@ fn sheets_are_copied_with_as_much_as_is_wanted() {
             .is_err()
     );
 }
+
+#[test]
+fn standards_are_copied_from_another_project() {
+    let mut other = Document::new();
+    other
+        .transact("Set up", |t| {
+            let brick = t.add_material("Our Brick")?;
+            let plain = t.default_wall_type();
+            let layers = |t: &Transaction<'_>, width| {
+                let layer = Layer {
+                    material: Some(brick),
+                    ..Layer::new(LayerFunction::Structure, width)
+                };
+                let _ = t;
+                WallStructure::new(vec![], vec![layer], vec![])
+            };
+            let special = t.duplicate_type(plain, "Boundary wall")?;
+            let structure = layers(t, 215.0)?;
+            t.set_structure(special, structure)?;
+            let structure = layers(t, 333.0)?;
+            t.set_structure(plain, structure)?;
+            let bay = t.add_global_parameter("Bay", Value::Length(5000.0))?;
+            let half = t.add_global_parameter("Half", Value::Length(0.0))?;
+            t.set_formula(half, Some("Bay / 2"))?;
+            let _ = bay;
+            let def = NewParameter::new("Zone", DataType::Text, ParameterScope::Instance);
+            let zone = t.add_project_parameter(def, &[Category::Walls, Category::Doors])?;
+            t.create_filter(ViewFilter {
+                name: "Zoned".into(),
+                category: Category::Walls,
+                rules: vec![ScheduleFilter {
+                    column: Column::Parameter(zone.into()),
+                    test: Test::HasValue,
+                    value: Value::Text(String::new()),
+                }],
+            })?;
+            t.create_level(None, 0.0)?;
+            let view = t.views()[0].0;
+            t.create_template("Our plans", view).map(|_| ())
+        })
+        .unwrap();
+
+    let mut doc = Document::new();
+    let plain = doc.default_wall_type();
+    doc.transact("Set up", |t| {
+        // It goes the other way round here.
+        let half = t.add_global_parameter("Half", Value::Length(1000.0))?;
+        let bay = t.add_global_parameter("Bay", Value::Length(0.0))?;
+        t.set_formula(bay, Some("Half * 2"))?;
+        let _ = half;
+        let def = NewParameter::new("Zone", DataType::Text, ParameterScope::Instance);
+        t.add_project_parameter(def, &[Category::Walls]).map(|_| ())
+    })
+    .unwrap();
+    let was = doc.to_file();
+    let seen = doc.compare_standards(&other);
+    assert!(doc.to_file() == was, "only looking changes nothing");
+    let of = |kind| {
+        seen.iter()
+            .find(|(k, _)| *k == kind)
+            .map(|(_, c)| c.clone())
+    };
+    let walls = of(Standard::Types(Category::Walls)).unwrap();
+    assert_eq!(
+        (walls.new.len(), walls.different.len()),
+        (1, 1),
+        "{walls:?}"
+    );
+    assert_eq!(of(Standard::GlobalParameters).unwrap().different.len(), 2);
+    assert_eq!(of(Standard::ProjectParameters).unwrap().different, ["Zone"]);
+    assert_eq!(of(Standard::Templates).unwrap().new, ["Our plans"]);
+    assert_eq!(of(Standard::LineWeights), None);
+
+    // New ones alone leave the others as they are.
+    let all: BTreeSet<_> = Standard::all().collect();
+    let width = |doc: &Document, id| doc.structure(id).unwrap().width();
+    let before = width(&doc, plain);
+    doc.transact("Copy", |t| t.copy_standards(&other, &all, false))
+        .unwrap();
+    assert_eq!(width(&doc, plain), before);
+    let walls = doc.types_in(Category::Walls);
+    let special = walls
+        .iter()
+        .find(|id| doc.name(**id) == Ok("Boundary wall"));
+    assert_eq!(width(&doc, *special.unwrap()), 215.0);
+    assert_eq!((doc.filters().len(), doc.templates().len()), (1, 1));
+
+    doc.transact("Copy", |t| t.copy_standards(&other, &all, true))
+        .unwrap();
+    assert_eq!(width(&doc, plain), 333.0);
+    let globals = doc.global_parameters();
+    let half = globals
+        .iter()
+        .find(|g| doc.name(**g) == Ok("Half"))
+        .unwrap();
+    assert_eq!(doc.global_value(*half), Ok(Value::Length(2500.0)));
+    let zone = doc.project_parameter(doc.project_parameters()[0]).unwrap();
+    assert_eq!(zone.categories.len(), 2);
+    // After that there is nothing left to do, and it can be saved.
+    assert_eq!(doc.compare_standards(&other), []);
+    Document::from_file(&doc.to_file()).unwrap();
+}

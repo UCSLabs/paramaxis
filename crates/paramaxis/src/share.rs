@@ -230,6 +230,7 @@ impl App {
             Message::Patterns(message) => return self.update_patterns(message),
             Message::Detail(message) => self.update_detail_levels(message),
             Message::Bring(message) => return self.update_bring(message),
+            Message::Standards(message) => return self.update_standards(message),
             Message::Underlay(message) => self.update_underlay(message),
             Message::Measuring(message) => self.update_measuring(message),
             Message::Parameters(message) => self.update_project_parameters(message),
@@ -482,7 +483,7 @@ impl App {
             }
             Page::Frame => self.review.frame.analysis = None,
             // It opens once a file has been read.
-            Page::Links | Page::Shown | Page::DrawingLayers | Page::Bring => {}
+            Page::Links | Page::Shown | Page::DrawingLayers | Page::Bring | Page::Standards => {}
             Page::Sun => self.review.sun = crate::sun::Draft::new(&self.doc),
             Page::Styles => self.review.styles = Default::default(),
             Page::LinePatterns => {

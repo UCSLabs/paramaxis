@@ -225,6 +225,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 214. Project parameters, added to categories and changed later, with schedule formulas following new names (15.21)
 215. Calculated schedule columns that use each other, and percentages of the total or of each group (15.5)
 216. Global parameters that drive dimensions, and areas and volumes in formulas (15.22)
+217. Copying types, styles and settings from another project (15.23)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -443,6 +444,10 @@ Cloud features are excluded, as in the spec (21).
   and volume in schedules are those at its foot. Rooms, floors and heat loads take walls at
   their foot too. Doors and windows in it lean as plain panels without frames, and families
   with parts of their own stay upright. IFC import brings slanted walls in as blocks.
+- Project standards come from a file, not from another window, and whole kinds at a time rather than
+  one by one. Overwriting a type changes its sizes, layers and values, but not the parts of its family.
+  Phases, sheets, revisions, services and load cases are not among them, schedules come by Views from
+  file instead, and an assistant cannot copy any.
 - Global parameters drive dimensions on plans, one length at a time, and nothing else: not
   parameters of elements, families or schedules. They are listed by name, with no groups or order
   of their own, and none report a length. Deleting one leaves what it drove locked.
