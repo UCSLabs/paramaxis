@@ -97,6 +97,7 @@ pub enum Message {
     MatchlineOnAll(ElementId, bool),
     /// Which view a reference is to.
     ReferTo(ElementId, paramaxis_core::Placed),
+    Reshape(ElementId, crate::notes::Reshaped),
     /// How the next ones are drawn, and the view that they are to.
     ReferAs(Option<paramaxis_core::MarkShape>),
     ReferNext(paramaxis_core::Placed),
@@ -1452,6 +1453,7 @@ impl App {
             Message::ReferTo(id, to) => {
                 self.change("View Reference", |t| t.set_reference(id, Some(to)));
             }
+            Message::Reshape(id, to) => self.reshape(id, to),
             Message::ReferAs(shape) => {
                 if let Some(Tool::Draft(tool, _)) = &mut self.tool {
                     tool.escape();
@@ -4977,16 +4979,26 @@ impl App {
                 self.notice = None;
                 self.change("Move Revision Number", |t| t.set_cloud_number(id, Some(at)));
             }
+            Reshaped::Mark(start, end) => {
+                self.notice = None;
+                self.hold_plans_still(id);
+                self.change("Move Mark", |t| t.move_mark(id, start, end));
+            }
+        }
+    }
+
+    /// Otherwise they would refit, and what is dragged on them move under the
+    /// pointer.
+    fn hold_plans_still(&mut self, id: ElementId) {
+        for plan in self.plans.values_mut().filter(|p| p.shows(id)) {
+            let view = plan.transform(plan.seen.get());
+            plan.set_view(Some(view));
         }
     }
 
     fn change_note(&mut self, id: ElementId, to: paramaxis_core::Note) {
         self.notice = None;
-        // Otherwise it would refit, and move under the pointer.
-        for plan in self.plans.values_mut().filter(|p| p.shows(id)) {
-            let view = plan.transform(plan.seen.get());
-            plan.set_view(Some(view));
-        }
+        self.hold_plans_still(id);
         self.change("Change Note", |t| t.set_note(id, to));
     }
 
@@ -7515,14 +7527,20 @@ impl App {
                     .on_toggle(move |on| Message::MatchlineOnAll(id, on));
                 Some(all.into())
             }
-            Draft::Reference { to, .. } => {
+            Draft::Reference { at, to, mark } => {
                 let all = sheet::referable(&self.doc);
                 let now = all.iter().find(|c| Some(c.view) == to).cloned();
                 let pick = pick_list(all, now, move |c| Message::ReferTo(id, c.view))
                     .placeholder("Choose a view…")
                     .text_size(12)
                     .padding([3, 8]);
-                let pick = row![text("Refers to").size(12), pick];
+                // A section looks the other way if it goes the other way.
+                let turned = mark.filter(|m| m.shape == paramaxis_core::MarkShape::Section);
+                let turned = turned.map(|m| {
+                    let to = crate::notes::Reshaped::Mark(m.end, at);
+                    crate::dialog::action("Look the other way", Some(Message::Reshape(id, to)))
+                });
+                let pick = row![text("Refers to").size(12), pick].push(turned);
                 Some(pick.spacing(8).align_y(Center).into())
             }
             _ => None,
@@ -9859,8 +9877,37 @@ mod tests {
         let is = (Some(detail), Some(MarkShape::Section));
         assert_eq!(shape_of(&marks(&ui)[1].1), is, "{}", ui.0.status());
 
-        // A double click opens what it stands for.
+        // Ends and corners are dragged, and a section is turned round.
         ui.0.run(Command::Select);
+        let ends = |ui: &Ui, i: usize| match marks(ui)[i].1 {
+            Draft::Reference { at, mark, .. } => [at, mark.unwrap().end],
+            _ => unreachable!("they are all references"),
+        };
+        let (none, was) = (keyboard::Modifiers::empty(), ends(&ui, 0));
+        ui.click(Point::new((from.x + to.x) / 2.0, from.y));
+        ui.drag(to, Point::new(to.x + 20.0, to.y + 15.0), none);
+        let now = ends(&ui, 0);
+        assert_eq!(now[0], was[0], "{}", ui.0.status());
+        assert!(
+            now[1].x > was[1].x && now[1].y < was[1].y,
+            "{now:?} {was:?}"
+        );
+        let corner = Point::new(to.x + 20.0, from.y);
+        ui.drag(corner, Point::new(to.x, from.y - 5.0), none);
+        let last = ends(&ui, 0);
+        assert!((last[0].x, last[1].y) == (now[0].x, now[1].y));
+        assert!(last[1].x < now[1].x && last[0].y > now[0].y);
+        ui.0.doc.undo(2);
+        ui.0.model_changed();
+        assert_eq!(ends(&ui, 0), was);
+        let cut = ends(&ui, 1);
+        let section = marks(&ui)[1].0;
+        ui.0.select(Some(section));
+        ui.choose("Look the other way");
+        assert_eq!(ends(&ui, 1), [cut[1], cut[0]]);
+        ui.0.select(None);
+
+        // A double click opens what it stands for.
         let on = Point::new((from.x + to.x) / 2.0, from.y);
         ui.click(on);
         assert!(ui.0.view.selected.contains(&made[0].0), "{}", ui.0.status());

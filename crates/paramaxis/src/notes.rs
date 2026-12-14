@@ -9,8 +9,8 @@ use iced::advanced::text::highlighter::{Format, Highlighter};
 use iced::widget::{button, canvas, column, pick_list, row, space, text, text_editor, text_input};
 use iced::{Center, Element, Fill, Font, Length, Point, Rectangle, Renderer, Size, Theme, mouse};
 use paramaxis_core::{
-    Category, Document, Drawn, ElementId, Lettering, Line2, ListKind, Meets, Note, NoteShape,
-    Point2, TextAlign, Value,
+    Category, Document, Drawn, ElementId, Lettering, Line2, ListKind, MarkShape, Meets, Note,
+    NoteShape, Point2, TextAlign, Value, ViewMark,
 };
 use paramaxis_tools::NoteTool;
 
@@ -345,6 +345,9 @@ pub enum Hold {
     Width,
     /// The number of a cloud, which is no note.
     Number,
+    /// A corner of a mark for another view, in order round it, or an end: 0
+    /// for where it starts, and 2 for the other.
+    Corner(usize),
 }
 
 /// What is selected, if parts of it can be dragged.
@@ -353,6 +356,8 @@ pub enum Chosen<'a> {
     Note(&'a NoteShape),
     /// A cloud with a number beside it.
     Cloud(&'a Drawn),
+    /// What stands for another view, where it starts, and its name.
+    Mark(Point2, ViewMark, &'a str),
 }
 
 /// What it becomes by that.
@@ -361,6 +366,8 @@ pub enum Reshaped {
     Note(Box<Note>),
     /// Where the number of a cloud goes.
     Number(Point2),
+    /// Where a mark for another view starts and ends.
+    Mark(Point2, Point2),
 }
 
 /// What is held of the note that is selected, where that was pressed and where
@@ -388,11 +395,42 @@ impl Held {
                 let (at, foot) = (drawn.label.as_ref()?.0, foot(drawn)?);
                 Reshaped::Number(p(to.x + at.x - foot.x, to.y + at.y - foot.y))
             }
+            Chosen::Mark(start, mark, _) => {
+                let [start, end] = remarked(start, mark, paper, self.hold, to);
+                Reshaped::Mark(start, end)
+            }
         })
     }
 }
 
-/// The note or cloud that is selected, if nothing else is.
+/// Where a mark for another view starts and ends once part of it is dragged.
+fn remarked(start: Point2, mark: ViewMark, paper: f64, hold: Hold, to: Point2) -> [Point2; 2] {
+    let (mut start, mut end) = (start, mark.end);
+    if mark.shape == MarkShape::Callout {
+        // Each corner has the one before and the one after level with it.
+        match hold {
+            Hold::Corner(0) => start = to,
+            Hold::Corner(1) => (end.x, start.y) = (to.x, to.y),
+            Hold::Corner(2) => end = to,
+            _ => (start.x, end.y) = (to.x, to.y),
+        }
+        return [start, end];
+    }
+    // The other end stays, and it settles level or upright with that.
+    let other = if hold == Hold::Corner(0) { end } else { start };
+    let mut to = to;
+    if (to.y - other.y).abs() < 1.5 * paper {
+        to.y = other.y;
+    } else if (to.x - other.x).abs() < 1.5 * paper {
+        to.x = other.x;
+    }
+    match hold {
+        Hold::Corner(0) => [to, end],
+        _ => [start, to],
+    }
+}
+
+/// The note, cloud or mark that is selected, if nothing else is.
 pub fn chosen<'a>(
     marks: &'a [(ElementId, Mark)],
     selected: &BTreeSet<ElementId>,
@@ -401,6 +439,10 @@ pub fn chosen<'a>(
     let (_, mark) = marks.iter().find(|(mark, _)| mark == id)?;
     let loose = match mark {
         Mark::Drawn(_, drawn) if drawn.is_loose => Some(Chosen::Cloud(drawn)),
+        Mark::Drawn(_, drawn) => drawn.mark.map(|(start, mark)| {
+            let says = drawn.label.as_ref().map_or("", |(_, says)| says);
+            Chosen::Mark(start, mark, says)
+        }),
         _ => None,
     };
     Some((*id, mark.note().map(Chosen::Note).or(loose)?))
@@ -420,6 +462,25 @@ fn holds(chosen: Chosen<'_>, paper: f64) -> Vec<(Hold, Point2)> {
         Chosen::Cloud(drawn) => {
             let at = foot(drawn).into_iter();
             return at.map(|at| (Hold::Number, at)).collect();
+        }
+        Chosen::Mark(start, mark, _) => {
+            let end = mark.end;
+            let places = match mark.shape {
+                MarkShape::Callout => {
+                    vec![start, p(end.x, start.y), end, p(start.x, end.y)]
+                }
+                MarkShape::Section => vec![start, start, end],
+                // By the tip of its arrow, however far off it looks.
+                MarkShape::Elevation => {
+                    let (x, y) = Line2::new(start, end).direction_at(0.0);
+                    let tip = p(start.x + x * 6.0 * paper, start.y + y * 6.0 * paper);
+                    vec![start, start, tip]
+                }
+            };
+            let places = places.into_iter().enumerate();
+            let is_held = |i: &usize| *i != 1 || mark.shape == MarkShape::Callout;
+            let places = places.filter(|(i, _)| is_held(i));
+            return places.map(|(i, at)| (Hold::Corner(i), at)).collect();
         }
     };
     let [low, high] = extent(shape, paper);
@@ -480,7 +541,7 @@ fn dragged(shape: &NoteShape, paper: f64, hold: Hold, to: Point2) -> Note {
             let wide = (wide / paper).max(shape.height * 2.0);
             note.width = Some((wide * 2.0).round() / 2.0);
         }
-        Hold::Number => {}
+        Hold::Number | Hold::Corner(_) => {}
     }
     note
 }
@@ -521,6 +582,13 @@ pub fn draw_holds(
             }
             let foot = foot(drawn).iter().map(carried).collect::<Vec<_>>();
             foot.into_iter().map(|at| (Hold::Number, at)).collect()
+        }
+        (Chosen::Mark(_, mark, says), Some(Reshaped::Mark(start, end))) => {
+            let moved = ViewMark { end, ..mark };
+            let drawn = moved.drawn(start, says.into(), paper);
+            let drawn = Mark::Drawn(paramaxis_core::Category::Tags, drawn);
+            drawn.draw(frame, view, scale, ACCENT);
+            holds(Chosen::Mark(start, moved, says), paper)
         }
         _ => holds(chosen, paper),
     };

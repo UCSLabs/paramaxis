@@ -297,6 +297,28 @@ fn marks_stand_for_views_there_are_already() {
         .unwrap();
     assert_eq!(says(&p.doc, all[0]), "South");
 
+    // Moving one takes both ends, which can also go their own ways.
+    let ends = |doc: &Document, id| match doc.draft(id) {
+        Some(Draft::Reference {
+            at,
+            mark: Some(mark),
+            ..
+        }) => [*at, mark.end],
+        other => panic!("{other:?}"),
+    };
+    let up = Transform::translation(0.0, 500.0);
+    p.doc
+        .transact("Move", |t| t.transform(&[all[1]].into(), &up))
+        .unwrap();
+    assert_eq!(ends(&p.doc, all[1]), [at(0.0, 500.0), at(3000.0, 2500.0)]);
+    let [a, b] = [at(100.0, 0.0), at(100.0, 900.0)];
+    p.doc
+        .transact("Drag", |t| t.move_mark(all[1], a, b))
+        .unwrap();
+    assert_eq!(ends(&p.doc, all[1]), [a, b]);
+    let nothing = p.doc.transact("Drag", |t| t.move_mark(all[1], a, a));
+    assert!(nothing.is_err() && ends(&p.doc, all[1]) == [a, b]);
+
     // One with no size is no mark.
     let flat = Draft::Reference {
         at: at(0.0, 0.0),

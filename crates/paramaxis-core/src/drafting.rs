@@ -193,7 +193,7 @@ pub struct ViewMark {
 impl ViewMark {
     /// The lines of it, and the middle of what is written with it, from where
     /// it starts. That is so many millimetres across on paper.
-    fn drawn(self, start: Point2, says: String, paper: f64) -> Drawn {
+    pub fn drawn(self, start: Point2, says: String, paper: f64) -> Drawn {
         let half = says.chars().count() as f64 * 0.75;
         let end = self.end;
         let (dx, dy) = match away(start, end) > 0.0 {
@@ -240,6 +240,7 @@ impl ViewMark {
         Drawn {
             lines,
             label: Some((at, says)),
+            mark: Some((start, self)),
             ..Drawn::default()
         }
     }
@@ -292,6 +293,8 @@ pub struct Drawn {
     pub note: Option<Box<crate::NoteShape>>,
     /// Whether the label can be moved, with the last line, which is round it.
     pub is_loose: bool,
+    /// What it stands for another view by, and where that starts.
+    pub mark: Option<(Point2, ViewMark)>,
 }
 
 fn away(a: Point2, b: Point2) -> f64 {
@@ -491,6 +494,7 @@ impl Draft {
                 label: None,
                 note: None,
                 is_loose: false,
+                mark: None,
             },
             Self::Insulation { from, to, width } => {
                 let line = Line2::new(*from, *to);
@@ -562,6 +566,7 @@ impl Draft {
                     lines: vec![(frame, false), (vec![corner(side, 0.0), *to], false)],
                     label: Some((*at, key.clone())),
                     is_loose: false,
+                    mark: None,
                 }
             }
             Self::Cloud { outline, .. } => Drawn {
@@ -605,6 +610,7 @@ impl Draft {
                     label: Some((place(0.0, 13.0), "N".into())),
                     note: None,
                     is_loose: false,
+                    mark: None,
                 }
             }
             Self::Length { from, to, at } => {
@@ -640,6 +646,7 @@ impl Draft {
                         format!("{:.0}", line.length()),
                     )),
                     is_loose: false,
+                    mark: None,
                 }
             }
             _ => return None,
@@ -968,6 +975,7 @@ impl Document {
                     lines,
                     label: Some((label, text.replace(".0°", "°"))),
                     is_loose: false,
+                    mark: None,
                 }
             }
             Draft::Radius { wall, at } => {
@@ -989,6 +997,7 @@ impl Document {
                     lines,
                     label: Some((*at, format!("R {radius:.0}"))),
                     is_loose: false,
+                    mark: None,
                 }
             }
             Draft::Spot { at } => {
@@ -1008,6 +1017,7 @@ impl Document {
                     lines: vec![line(1.0, 0.0), line(0.0, 1.0)],
                     label: Some((Point2::new(at.x, at.y + paper * 4.0), text)),
                     is_loose: false,
+                    mark: None,
                 }
             }
             // Those that need nothing from the model are drawn already.
@@ -1209,6 +1219,23 @@ impl Transaction<'_> {
         self.edit_draft(id, |d| {
             if let Draft::Reference { to, .. } = d {
                 *to = view;
+            }
+        })
+    }
+
+    /// Has one that marks what its view is of start and end elsewhere.
+    pub fn move_mark(&mut self, id: ElementId, start: Point2, end: Point2) -> Result<()> {
+        if !matches!(self.draft(id), Some(Draft::Reference { mark: Some(_), .. })) {
+            return Err(wrong_kind(id, "mark for a view"));
+        }
+        self.edit_draft(id, |d| {
+            if let Draft::Reference {
+                at,
+                mark: Some(mark),
+                ..
+            } = d
+            {
+                (*at, mark.end) = (start, end);
             }
         })
     }
