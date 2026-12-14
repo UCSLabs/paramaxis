@@ -246,6 +246,9 @@ impl<Message> canvas::Program<Message> for Overlay<'_> {
                 crate::cropping::draw(view, crop, frame, theme, near);
             }
         };
+        if let Some(carried) = &view.carried {
+            carried.draw(view, &mut frame);
+        }
         let Some(of) = &view.section_box else {
             crop(&mut frame);
             return vec![frame.into_geometry()];

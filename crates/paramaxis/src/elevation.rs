@@ -35,7 +35,7 @@ use crate::tool::TagTool;
 use crate::viewport;
 
 /// How far the pointer must move to drag a level, in pixels.
-const DRAG_THRESHOLD: f32 = 4.0;
+pub const DRAG_THRESHOLD: f32 = 4.0;
 
 /// Which view this is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -2212,7 +2212,7 @@ fn boxes_moving(
 }
 
 /// A distance that was typed, if it is one.
-fn typed(text: &str) -> Option<f64> {
+pub fn typed(text: &str) -> Option<f64> {
     use paramaxis_core::{DataType, Value};
     match crate::properties::parse(DataType::Length, text) {
         Some(Value::Length(length)) if length.is_finite() && length > 0.0 => Some(length),

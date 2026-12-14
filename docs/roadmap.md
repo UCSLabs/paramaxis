@@ -220,6 +220,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 209. Winders where a stair turns right back (9.1)
 210. Profiles of walls: gables, steps, notches and arches, drawn on an elevation or a section (10.2)
 211. Pasting into another window of Paramaxis, whatever project it has open (10.2)
+212. Things dragged in the 3D view, along the level or up and down (4.2)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -312,7 +313,9 @@ Cloud features are excluded, as in the spec (21).
   A distance is typed there only while dragging, and not for levels, whose heights are typed in
   Properties. A box there can miss things of which hardly anything shows. Pipes, ducts and
   railings do not stretch to stay joined to what is moved, and raising one copy of a group leaves the
-  others as they are until the group is next edited. Nothing is dragged in 3D but the section box.
+  others as they are until the group is next edited. In 3D, things are shown on the way by their edges. Nothing is
+  made longer or taller there by its ends, what is drawn or written is not dragged there, and a wall shows where it would go by itself, though
+  its corners stay on the walls that it meets.
 - What is copied can be pasted into other windows of Paramaxis of the same version or newer, but not into
   other programs. It stays in a file that only its owner can read until something else is copied, even after
   Paramaxis is closed. From another window it is taken to be from another project, even if both have the same one open. In another project, types, materials and the like with the same name are taken to be the same, so that project's own are used.

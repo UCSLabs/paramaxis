@@ -832,6 +832,8 @@ impl App {
                 locked: false,
                 on_foot: false,
                 skip: Arc::default(),
+                drags: Some(false),
+                carried: None,
                 key: 0,
                 camera: Camera::fit(scene.centre(), scene.radius()),
                 whole: scene.clone(),
@@ -1519,6 +1521,18 @@ impl App {
                     self.keep_section_box();
                     self.keep_crop_3d();
                     return Task::none();
+                }
+                match message {
+                    V::Pull(pull) => {
+                        self.auto_fit = false;
+                        self.carry(pull);
+                        return Task::none();
+                    }
+                    V::Dropped(keep) => {
+                        self.put_down(keep);
+                        return Task::none();
+                    }
+                    _ => {}
                 }
                 self.auto_fit &= matches!(message, V::Pick { .. });
                 if let (Some(Tool::Linework(_)), V::Pick { at, aspect, .. }) =
@@ -13951,6 +13965,168 @@ mod tests {
         // Another view made from here stays where it is.
         ui.0.add_3d(None);
         assert!(ui.0.open_walk().is_none() && ui.0.trail().is_none());
+    }
+
+    #[test]
+    fn things_are_dragged_in_the_3d_view() {
+        use iced::widget::shader::Program;
+        use paramaxis_core::Point2;
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let bounds = iced::Rectangle::new(Point::new(50.0, 80.0), Size::new(600.0, 400.0));
+        let aspect = 1.5;
+        let mut state = viewport::State::default();
+        // As the window would pass them on, with whatever comes of it done.
+        let mut send = |ui: &mut Ui, event: Event, at: Point| {
+            let cursor = mouse::Cursor::Available(at);
+            let view = &ui.0.view;
+            let action = Program::update(&view, &mut state, &event, bounds, cursor);
+            if let Some(message) = action.and_then(|a| a.into_inner().0) {
+                let _ = ui.0.update(Message::View(message));
+            }
+        };
+        let seen = |ui: &Ui, p: [f64; 3]| {
+            let at = ui.0.view.scene.locate(Point2::new(p[0], p[1]), p[2]);
+            let at = ui.0.view.camera.see(at, aspect).unwrap();
+            Point::new(50.0 + (at.x + 1.0) * 300.0, 80.0 + (1.0 - at.y) * 200.0)
+        };
+        let press = || Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let release = || Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let moved = |position| Event::Mouse(mouse::Event::CursorMoved { position });
+        let hold = |modifiers| Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers));
+
+        // The wall that is nearest, by the middle of its top.
+        let eye = ui.0.view.scene.place(ui.0.view.camera.eye());
+        let walls: Vec<_> =
+            ui.0.model
+                .walls()
+                .iter()
+                .map(|(id, w)| {
+                    let line = w.geometry.location_line;
+                    (
+                        *id,
+                        Point2::new(
+                            (line.start.x + line.end.x) / 2.0,
+                            (line.start.y + line.end.y) / 2.0,
+                        ),
+                    )
+                })
+                .collect();
+        let off = |p: &Point2| (p.x - eye[0]).hypot(p.y - eye[1]);
+        let (wall, middle) = *walls
+            .iter()
+            .min_by(|a, b| off(&a.1).total_cmp(&off(&b.1)))
+            .unwrap();
+        let top = ui.0.doc.wall_geometry(wall).unwrap().base_elevation
+            + ui.0.doc.wall_geometry(wall).unwrap().height();
+        let start = [middle.x, middle.y, top];
+        let place = |ui: &Ui| {
+            let g = ui.0.doc.wall_geometry(wall).unwrap();
+            let line = g.location_line;
+            [
+                (line.start.x + line.end.x) / 2.0,
+                (line.start.y + line.end.y) / 2.0,
+                g.base_elevation,
+            ]
+        };
+        let from = seen(&ui, start);
+        let was = place(&ui);
+
+        // It is not dragged before it is selected, unless that is wanted.
+        let to = seen(&ui, [start[0] + 2300.0, start[1] + 3100.0, top]);
+        send(&mut ui, press(), from);
+        assert_eq!(ui.selected(), 1, "{}", ui.0.status());
+        assert!(ui.0.view.selected.contains(&wall));
+        send(&mut ui, moved(to), to);
+        assert!(ui.0.view.carried.is_none());
+        send(&mut ui, release(), to);
+        assert_eq!(place(&ui), was);
+
+        // Then it goes along the level, and only once it is let go.
+        send(&mut ui, press(), from);
+        send(&mut ui, moved(to), to);
+        assert!(ui.0.view.carried.is_some());
+        assert!(ui.0.status().contains("one way"), "{}", ui.0.status());
+        assert_eq!(place(&ui), was);
+        send(&mut ui, release(), to);
+        assert!(ui.0.view.carried.is_none());
+        let now = place(&ui);
+        // Its corners stay on the lines of the walls that it meets.
+        let gone = [0, 1, 2].map(|i| now[i] - was[i]);
+        assert!(
+            gone[0] == 0.0 && (gone[1] - 3100.0).abs() < 500.0,
+            "{gone:?}"
+        );
+        assert_eq!(gone[2], 0.0);
+        ui.0.travel(history::Message::Undo(1));
+        assert_eq!(place(&ui), was);
+
+        // With Alt it goes up, by just what is typed.
+        let up = seen(&ui, [start[0], start[1], top + 2000.0]);
+        send(&mut ui, press(), from);
+        send(&mut ui, moved(up), up);
+        send(&mut ui, hold(keyboard::Modifiers::ALT), up);
+        let by = ui.0.view.carried.as_ref().unwrap().distance();
+        assert!((by.2 - 2000.0).abs() < 500.0 && by.0 == 0.0, "{by:?}");
+        for typed in ["1", "2", "5"] {
+            let key = Event::Keyboard(keyboard::Event::KeyPressed {
+                key: key::Key::Character(typed.into()),
+                modified_key: key::Key::Character(typed.into()),
+                physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+                location: keyboard::Location::Standard,
+                modifiers: keyboard::Modifiers::ALT,
+                text: None,
+                repeat: false,
+            });
+            send(&mut ui, key, up);
+        }
+        send(&mut ui, release(), up);
+        send(&mut ui, hold(keyboard::Modifiers::empty()), up);
+        assert_eq!(place(&ui)[2] - was[2], 125.0, "{}", ui.0.status());
+        ui.0.travel(history::Message::Undo(1));
+
+        // With Shift it goes one way, and Escape puts it back.
+        send(&mut ui, press(), from);
+        send(&mut ui, hold(keyboard::Modifiers::SHIFT), from);
+        send(&mut ui, moved(to), to);
+        let by = ui.0.view.carried.as_ref().unwrap().distance();
+        assert!(by.0 == 0.0 && by.1 != 0.0, "{by:?}");
+        let escape = Event::Keyboard(keyboard::Event::KeyPressed {
+            key: key::Key::Named(key::Named::Escape),
+            modified_key: key::Key::Named(key::Named::Escape),
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        });
+        send(&mut ui, escape, to);
+        send(&mut ui, hold(keyboard::Modifiers::empty()), to);
+        send(&mut ui, release(), to);
+        assert_eq!(place(&ui), was);
+
+        // Several go together, and a click on one leaves it by itself.
+        let all: BTreeSet<_> = walls.iter().map(|w| w.0).collect();
+        ui.0.set_selection(all);
+        send(&mut ui, press(), from);
+        assert_eq!(ui.selected(), 4);
+        send(&mut ui, moved(to), to);
+        send(&mut ui, release(), to);
+        let other = walls.iter().find(|w| w.0 != wall).unwrap();
+        let line = ui.0.doc.wall_geometry(other.0).unwrap().location_line;
+        assert!((line.start.x + line.end.x) / 2.0 - other.1.x > 500.0);
+        ui.0.travel(history::Message::Undo(1));
+        send(&mut ui, press(), from);
+        send(&mut ui, release(), from);
+        assert_eq!(ui.selected(), 1);
+
+        // While something is being drawn, nothing is taken hold of.
+        ui.type_keys("wa");
+        ui.0.set_selection([wall].into());
+        send(&mut ui, press(), from);
+        send(&mut ui, moved(to), to);
+        assert!(ui.0.view.carried.is_none());
     }
 
     #[test]

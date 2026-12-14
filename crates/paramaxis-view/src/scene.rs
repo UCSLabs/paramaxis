@@ -472,6 +472,16 @@ impl Scene {
         sight: impl Into<Sight>,
         skip: &BTreeSet<ElementId>,
     ) -> Option<ElementId> {
+        self.hit_but(ray, sight, skip).map(|(_, id)| id)
+    }
+
+    /// The same, with how far along the ray it is.
+    pub fn hit_but(
+        &self,
+        ray: Ray,
+        sight: impl Into<Sight>,
+        skip: &BTreeSet<ElementId>,
+    ) -> Option<(f32, ElementId)> {
         let sight = sight.into().bits();
         self.elements()
             .filter(|(_, e)| !skip.contains(&e.id))
@@ -489,7 +499,33 @@ impl Scene {
                 (nearest <= ray.reach).then_some((nearest, e.id))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, id)| id)
+    }
+
+    /// The edges of some elements, from point to point. Only for a scene that
+    /// has not been cut.
+    pub fn outlines_of(
+        &self,
+        ids: &BTreeSet<ElementId>,
+        sight: impl Into<Sight>,
+    ) -> Vec<[Vec3; 2]> {
+        let sight = sight.into().bits();
+        let mut found = vec![];
+        for chunk in self.chunks.values() {
+            let chosen = chunk.elements.iter().filter(|e| ids.contains(&e.id));
+            let chosen: Vec<_> = chosen.map(|e| e.vertices.clone()).collect();
+            if chosen.is_empty() {
+                continue;
+            }
+            let (lines, _) = chunk.lines.as_chunks::<2>();
+            for line in lines {
+                let is_one = chosen.iter().any(|v| v.contains(&(line[0] as usize)));
+                let ends = line.map(|i| chunk.vertices[i as usize]);
+                if is_one && ends[0].skip & sight == 0 {
+                    found.push(ends.map(|v| Vec3::from_array(v.position)));
+                }
+            }
+        }
+        found
     }
 }
 

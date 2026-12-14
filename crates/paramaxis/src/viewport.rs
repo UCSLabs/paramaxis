@@ -3,12 +3,14 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use iced::widget::shader::{self, Viewport};
 use iced::{Element, Event, Fill, Point, Rectangle, keyboard, mouse, wgpu};
 use paramaxis_core::{CropFrame, DetailLevel, ElementId, Pens, SectionBox, Sight, VisualStyle};
 use paramaxis_view::{Camera, Frame, Lines, Projection, Renderer, Scene, Sunlight};
 
+use crate::carrying::{Carried, Pull};
+use crate::elevation::DRAG_THRESHOLD;
 use crate::menu::Drag;
 use crate::plan::Choice;
 use crate::{cropping, section_box};
@@ -42,6 +44,10 @@ pub enum Message {
     },
     /// Lets go of it.
     Stretched,
+    /// Takes what is selected further, or takes hold of it.
+    Pull(Pull),
+    /// Lets go of that, to stay there or go back.
+    Dropped(bool),
 }
 
 #[derive(Debug, Clone)]
@@ -72,6 +78,10 @@ pub struct View {
     pub on_foot: bool,
     /// What clicks do not pick.
     pub skip: Arc<BTreeSet<ElementId>>,
+    /// Whether things can be dragged, and if so without being selected first.
+    pub drags: Option<bool>,
+    /// What is being dragged.
+    pub carried: Option<Box<Carried>>,
 }
 
 impl View {
@@ -118,7 +128,7 @@ impl View {
                 }
             }
             // Those are for the app.
-            Message::Menu { .. } | Message::Stretched => {}
+            Message::Menu { .. } | Message::Stretched | Message::Pull(_) | Message::Dropped(_) => {}
         }
         None
     }
@@ -130,16 +140,22 @@ impl View {
     }
 
     pub fn under(&self, at: Vec2, aspect: f32) -> Option<ElementId> {
+        self.hit(at, aspect).map(|(_, id)| id)
+    }
+
+    /// The same, with where in the scene that is.
+    pub fn hit(&self, at: Vec2, aspect: f32) -> Option<(Vec3, ElementId)> {
         if !cropping::keeps(self, at, aspect) {
             return None;
         }
         let ray = self.camera.ray(at, aspect);
-        self.scene.pick_but(ray, self.detail, &self.skip)
+        let (far, id) = self.scene.hit_but(ray, self.detail, &self.skip)?;
+        Some((ray.origin + ray.direction * far, id))
     }
 
     pub fn view(&self) -> Element<'_, Message> {
         let model = iced::widget::shader(self).width(Fill).height(Fill);
-        if self.section_box.is_none() && self.crop.is_none() {
+        if self.section_box.is_none() && self.crop.is_none() && self.carried.is_none() {
             return model.into();
         }
         let overlay = iced::widget::canvas(section_box::Overlay(self));
@@ -147,12 +163,56 @@ impl View {
     }
 }
 
+/// Something that may be on its way elsewhere.
+#[derive(Debug)]
+struct Held {
+    /// Where the pointer started, and where it is.
+    start: Point,
+    at: Point,
+    has_moved: bool,
+    /// Whether it is one of several, which a click would leave by itself.
+    is_one_of: bool,
+    /// A distance typed on the way.
+    typed: String,
+}
+
 #[derive(Debug, Default)]
 pub struct State {
     drag: Option<Drag>,
     /// The handle of the section box that is held.
     side: Option<usize>,
+    held: Option<Held>,
     modifiers: keyboard::Modifiers,
+}
+
+impl Held {
+    fn pull(&self, modifiers: keyboard::Modifiers, bounds: Rectangle) -> Pull {
+        Pull {
+            from: normalised(self.start, bounds),
+            at: normalised(self.at, bounds),
+            size: bounds.size(),
+            up: modifiers.alt(),
+            straight: modifiers.shift(),
+            length: crate::elevation::typed(&self.typed),
+        }
+    }
+}
+
+impl View {
+    /// What can be dragged from a place: anything that is selected, unless a
+    /// click is to add to that.
+    fn held_at(&self, at: Point, bounds: Rectangle, choice: Choice) -> Option<Held> {
+        let first = self.drags.filter(|_| choice == Choice::Replace)?;
+        let under = self.under(normalised(at, bounds), bounds.width / bounds.height)?;
+        let is_chosen = self.selected.contains(&under);
+        (is_chosen || first).then(|| Held {
+            start: at,
+            at,
+            has_moved: false,
+            is_one_of: is_chosen && self.selected.len() > 1,
+            typed: String::new(),
+        })
+    }
 }
 
 /// Pointer position as normalised device coordinates, Y up.
@@ -179,7 +239,29 @@ impl shader::Program<Message> for &View {
         match event {
             Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
                 state.modifiers = *modifiers;
-                None
+                let held = state.held.as_ref().filter(|h| h.has_moved)?;
+                publish(Message::Pull(held.pull(*modifiers, bounds)))
+            }
+            Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) if state.held.is_some() => {
+                use keyboard::{Key, key::Named};
+                let held = state.held.as_mut().filter(|h| h.has_moved)?;
+                match key {
+                    Key::Named(Named::Escape) => {
+                        state.held = None;
+                        return publish(Message::Dropped(false));
+                    }
+                    Key::Named(Named::Enter) => {
+                        state.held = None;
+                        return publish(Message::Dropped(true));
+                    }
+                    Key::Named(Named::Backspace) => drop(held.typed.pop()),
+                    Key::Character(c) => {
+                        let wanted = |c: &char| c.is_ascii_digit() || ".m".contains(*c);
+                        held.typed.extend(c.chars().filter(wanted));
+                    }
+                    _ => return None,
+                }
+                publish(Message::Pull(held.pull(state.modifiers, bounds)))
             }
             Event::Mouse(event) => match *event {
                 mouse::Event::ButtonPressed(button) => {
@@ -191,8 +273,13 @@ impl shader::Program<Message> for &View {
                         return Some(shader::Action::capture());
                     }
                     if button == mouse::Button::Left {
-                        let at = normalised(at, bounds);
                         let choice = Choice::from(state.modifiers);
+                        state.held = self.held_at(at, bounds, choice);
+                        let at = normalised(at, bounds);
+                        if state.held.as_ref().is_some_and(|h| h.is_one_of) {
+                            // Whether that is a click is known once it is let go.
+                            return Some(shader::Action::capture());
+                        }
                         return publish(Message::Pick { at, aspect, choice });
                     }
                     state.drag = Some(Drag::new(button, cursor.position()?));
@@ -201,6 +288,17 @@ impl shader::Program<Message> for &View {
                 mouse::Event::ButtonReleased(mouse::Button::Left) if state.side.is_some() => {
                     state.side = None;
                     publish(Message::Stretched)
+                }
+                mouse::Event::ButtonReleased(mouse::Button::Left) if state.held.is_some() => {
+                    let held = state.held.take()?;
+                    if held.has_moved {
+                        return publish(Message::Dropped(true));
+                    }
+                    if !held.is_one_of {
+                        return Some(shader::Action::capture());
+                    }
+                    let (at, choice) = (normalised(held.start, bounds), Choice::Replace);
+                    publish(Message::Pick { at, aspect, choice })
                 }
                 mouse::Event::ButtonReleased(button)
                     if state.drag.as_ref().is_some_and(|d| d.button() == button) =>
@@ -216,6 +314,14 @@ impl shader::Program<Message> for &View {
                         let at = Point::ORIGIN + (position - bounds.position());
                         let at = normalised(at, bounds);
                         return publish(Message::Stretch { side, at, aspect });
+                    }
+                    if let Some(held) = &mut state.held {
+                        held.at = Point::ORIGIN + (position - bounds.position());
+                        held.has_moved |= held.start.distance(held.at) > DRAG_THRESHOLD;
+                        if !held.has_moved {
+                            return None;
+                        }
+                        return publish(Message::Pull(held.pull(state.modifiers, bounds)));
                     }
                     // What the pointer is over is drawn larger.
                     if state.drag.is_none() && (self.section_box.is_some() || self.crop.is_some()) {
@@ -270,7 +376,8 @@ impl shader::Program<Message> for &View {
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
         let over = || self.handle_at(cursor.position_in(bounds)?, bounds.size());
-        if state.drag.is_some() || state.side.is_some() {
+        let is_held = state.held.as_ref().is_some_and(|h| h.has_moved);
+        if state.drag.is_some() || state.side.is_some() || is_held {
             mouse::Interaction::Grabbing
         } else if over().is_some() {
             mouse::Interaction::Grab

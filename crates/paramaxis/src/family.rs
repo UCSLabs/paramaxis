@@ -172,6 +172,8 @@ impl FamilyEditor {
                 locked: false,
                 on_foot: false,
                 skip: Arc::default(),
+                drags: None,
+                carried: None,
                 // No other view has a number this large.
                 key: 1 << 40 | id.number(),
                 scene: Arc::default(),

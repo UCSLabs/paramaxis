@@ -185,8 +185,10 @@ impl App {
             elevation.drags = now.drags;
         }
         self.view.skip = skip.clone();
+        self.view.drags = Some(now.drags);
         for waiting in self.waiting.values_mut() {
             waiting.view.skip = skip.clone();
+            waiting.view.drags = Some(now.drags);
         }
     }
 

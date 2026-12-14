@@ -8,6 +8,7 @@ mod bring;
 mod browser;
 mod browsing;
 mod callouts;
+mod carrying;
 mod cropping;
 mod detail_levels;
 mod dialog;
