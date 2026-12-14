@@ -74,8 +74,9 @@ use crate::{
 /// 97 curved grids,
 /// 98 openings that follow their dormer,
 /// 99 names to the side of their levels,
-/// and 100 grids that turn. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 100;
+/// 100 grids that turn,
+/// and 101 more than one title block. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 101;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -176,6 +177,18 @@ impl Document {
         doc.transact("Open", |t| {
             for (id, text) in &formulas {
                 t.set_formula(*id, Some(text))?;
+            }
+            // There was one for every sheet, if any.
+            if header.version < 101
+                && let Some(block) = t.project().title_blocks.first()
+            {
+                for id in t.sheets() {
+                    let sheet = crate::Sheet {
+                        title_block: Some(block.name.clone()),
+                        ..t.sheet(id)?.clone()
+                    };
+                    t.set_sheet(id, sheet)?;
+                }
             }
             if header.version < 74 {
                 t.centre_old_notes();
@@ -647,9 +660,7 @@ impl Document {
                     unique("sheet".into(), &sheet.number)?;
                 }
                 Record::Project(project) => {
-                    if let Some(block) = &project.title_block {
-                        block.check()?;
-                    }
+                    project.check_title_blocks()?;
                     if let Some(problem) = project.problem() {
                         return bad(problem);
                     }

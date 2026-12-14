@@ -519,7 +519,10 @@ fn everything() -> (Project, ElementId) {
                         ..SunSettings::default()
                     },
                 }],
-                title_block: Some(std::sync::Arc::new(block)),
+                title_blocks: vec![TitleBlock {
+                    name: "Ours A3".into(),
+                    drawing: std::sync::Arc::new(block),
+                }],
                 underlay: Some(UnderlayStyle {
                     brightness: 40,
                     ..UnderlayStyle::default()
@@ -1681,12 +1684,25 @@ fn files_saved_by_format_99_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_100_still_open() {
+    let doc = Document::from_file(include_str!("data/format-100.paramaxis")).unwrap();
+    let block = doc.project().title_blocks.remove(0);
+    let sheets = doc.sheets();
+    assert!(!sheets.is_empty());
+    for id in sheets {
+        let sheet = doc.sheet(id).unwrap();
+        assert_eq!(doc.title_block_of(sheet), Some(block.drawing.clone()));
+    }
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_100_still_open() {
-    assert_eq!(FORMAT_VERSION, 100);
-    let text = include_str!("data/format-100.paramaxis");
+fn files_saved_by_format_101_still_open() {
+    assert_eq!(FORMAT_VERSION, 101);
+    let text = include_str!("data/format-101.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -1,5 +1,7 @@
 //! Sheets: pieces of paper with views on them and a title block.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::document::wrong_kind;
@@ -123,6 +125,38 @@ pub struct Sheet {
     /// Such as `P1 = First issue; P2 = Doors moved`, the latest last.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub revisions: String,
+    /// Which of the project's title blocks is round it, by name. The usual one
+    /// if it has none, or that has gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_block: Option<String>,
+}
+
+/// Something drawn round sheets in place of the usual title block, at its size
+/// on paper. Words in it such as `{number}` stand for what they name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TitleBlock {
+    pub name: String,
+    pub drawing: Arc<crate::ImportedDrawing>,
+}
+
+/// There was only one at first, for every sheet, and it had no name.
+fn title_blocks<'de, D>(from: D) -> std::result::Result<Vec<TitleBlock>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Many(Vec<TitleBlock>),
+        One(Arc<crate::ImportedDrawing>),
+    }
+    Ok(match Saved::deserialize(from)? {
+        Saved::Many(all) => all,
+        Saved::One(drawing) => vec![TitleBlock {
+            name: "Title block".into(),
+            drawing,
+        }],
+    })
 }
 
 /// What every title block says about the project.
@@ -136,10 +170,14 @@ pub struct ProjectInfo {
     /// What keynotes stand for, such as `F10 = Facing brick; P20 = Skirting`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub keynotes: String,
-    /// Drawn round every sheet in place of the usual one, at its size on paper.
-    /// Words in it such as `{number}` stand for what they name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title_block: Option<std::sync::Arc<crate::ImportedDrawing>>,
+    /// What sheets can have round them, besides the usual title block.
+    #[serde(
+        default,
+        alias = "title_block",
+        deserialize_with = "title_blocks",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub title_blocks: Vec<TitleBlock>,
     /// What the energy model and heat loads go by, once they are changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub energy: Option<crate::EnergySettings>,
@@ -167,6 +205,17 @@ pub struct ProjectInfo {
 }
 
 impl ProjectInfo {
+    pub(crate) fn check_title_blocks(&self) -> Result<()> {
+        for (i, block) in self.title_blocks.iter().enumerate() {
+            check_name(&block.name)?;
+            block.drawing.check()?;
+            if self.title_blocks[..i].iter().any(|b| b.name == block.name) {
+                return Err(Error::DuplicateName(block.name.clone()));
+            }
+        }
+        Ok(())
+    }
+
     /// What is wrong with the settings in it, if anything.
     pub(crate) fn problem(&self) -> Option<&'static str> {
         let energy = self.energy.and_then(|e| e.problem());
@@ -257,6 +306,13 @@ impl Document {
         found.unwrap_or_default()
     }
 
+    /// The title block that a sheet has, unless it is the usual one.
+    pub fn title_block_of(&self, sheet: &Sheet) -> Option<Arc<crate::ImportedDrawing>> {
+        let name = sheet.title_block.as_ref()?;
+        let mut blocks = self.project().title_blocks.into_iter();
+        Some(blocks.find(|b| b.name == *name)?.drawing)
+    }
+
     /// The number after that of the last sheet.
     pub fn next_sheet_number(&self) -> String {
         let last = self.sheets().last().and_then(|id| self.sheet(*id).ok());
@@ -293,10 +349,43 @@ impl Transaction<'_> {
         Ok(())
     }
 
-    pub fn set_project(&mut self, project: ProjectInfo) -> Result<()> {
-        if let Some(block) = &project.title_block {
-            block.check()?;
+    /// Adds a title block for sheets to have, or changes the one with that name
+    /// wherever it is.
+    pub fn set_title_block(
+        &mut self,
+        name: &str,
+        drawing: Arc<crate::ImportedDrawing>,
+    ) -> Result<()> {
+        let mut project = self.project();
+        let name = name.trim().to_string();
+        let mut blocks = project.title_blocks.iter_mut();
+        match blocks.find(|b| b.name == name) {
+            Some(block) => block.drawing = drawing,
+            None => project.title_blocks.push(TitleBlock { name, drawing }),
         }
+        self.set_project(project)
+    }
+
+    /// Takes a title block away. Sheets that had it have the usual one.
+    pub fn remove_title_block(&mut self, name: &str) -> Result<()> {
+        let mut project = self.project();
+        project.title_blocks.retain(|b| b.name != name);
+        self.set_project(project)?;
+        for id in self.sheets() {
+            let sheet = self.sheet(id)?;
+            if sheet.title_block.as_deref() == Some(name) {
+                let sheet = Sheet {
+                    title_block: None,
+                    ..sheet.clone()
+                };
+                self.write(id, Some(Record::Sheet(sheet)));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn set_project(&mut self, project: ProjectInfo) -> Result<()> {
+        project.check_title_blocks()?;
         if let Some(problem) = project.problem() {
             return Err(Error::InvalidValue(problem.into()));
         }

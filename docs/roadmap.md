@@ -161,6 +161,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 150. Openings of dormers that follow their walls and roofs (9.1)
 151. Names of levels at either side, and dragged up or down with an elbow (2.2)
 152. Grids of several lines and arcs (2.3)
+153. Several title blocks in a project, chosen for each sheet, with earlier revisions (9.7)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -280,9 +281,9 @@ Cloud features are excluded, as in the spec (21).
   in a project snaps or is dimensioned to them. Families in the library are not built on them yet. There are no families inside
   families or lookup tables. A door or window with parts of its own still shows its usual
   symbol in plans.
-- Title blocks are the one built in, or one for the whole project from a DWG or DXF file at
-  its size on paper. Sheets of other sizes need it changed. Its lines are all one width, filled
-  shapes are left out, only the latest revision can be shown, and long names run on. Revisions are typed on each sheet, and clouds are
+- Title blocks are the one built in, or any from DWG or DXF files at their
+  size on paper, which does not change that of the sheet. Their lines are all one width, filled
+  shapes are left out, and long names run on. Revisions are typed on each sheet, and clouds are
   not tied to them. There are no guide grids or
   matchlines. Print opens a PDF to print from rather than a print dialog. Text in
   PDFs is Helvetica, with no letters beyond western European ones.

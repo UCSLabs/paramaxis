@@ -169,7 +169,10 @@ pub enum Message {
     Layers(layers::Message),
     Assistant(assistant::Message),
     /// A file was read for a title block. `None` if the user changed their mind.
-    TitleBlock(std::result::Result<Option<paramaxis_exchange::CadDrawing>, String>),
+    TitleBlock(
+        ElementId,
+        std::result::Result<Option<paramaxis_exchange::CadDrawing>, String>,
+    ),
     Review(review::Message),
     /// Starts placing copies of a group.
     PlaceGroup(ElementId),
@@ -1249,17 +1252,22 @@ impl App {
             Message::Manage(message) => self.update_manage(message),
             Message::Layers(message) => self.update_layers(message),
             Message::Assistant(message) => return self.update_assistant(message),
-            Message::TitleBlock(Ok(None)) => {}
-            Message::TitleBlock(Err(problem)) => {
+            Message::TitleBlock(_, Ok(None)) => {}
+            Message::TitleBlock(_, Err(problem)) => {
                 self.notice = Some(format!("Not used: {problem}"));
             }
-            Message::TitleBlock(Ok(Some(read))) => {
+            Message::TitleBlock(id, Ok(Some(read))) => {
                 self.notice = None;
-                let project = paramaxis_core::ProjectInfo {
-                    title_block: Some(Arc::new(read.drawing)),
-                    ..self.doc.project()
-                };
-                self.change("Title Block", |t| t.set_project(project));
+                let name = read.drawing.name.clone();
+                let drawing = Arc::new(read.drawing);
+                self.change("Title Block", |t| {
+                    t.set_title_block(&name, drawing)?;
+                    let sheet = paramaxis_core::Sheet {
+                        title_block: Some(name.trim().into()),
+                        ..t.sheet(id)?.clone()
+                    };
+                    t.set_sheet(id, sheet)
+                });
                 if self.notice.is_none() && !read.notes.is_empty() {
                     self.notice = Some(exchange::summary("Title block changed", &read.notes));
                 }
@@ -1882,14 +1890,28 @@ impl App {
                     let bytes = std::fs::read(file.path()).map_err(|e| e.to_string())?;
                     paramaxis_exchange::read_cad(bytes, &name).map(Some)
                 };
-                return Task::perform(read, Message::TitleBlock);
+                return Task::perform(read, move |read| Message::TitleBlock(id, read));
             }
-            M::UsualBlock => {
-                let project = paramaxis_core::ProjectInfo {
-                    title_block: None,
-                    ..self.doc.project()
-                };
-                self.change("Title Block", |t| t.set_project(project));
+            M::Block(block) => {
+                sheet.title_block = block;
+                self.change("Title Block", |t| t.set_sheet(id, sheet));
+            }
+            M::BlockEverywhere => {
+                let block = sheet.title_block;
+                self.change("Title Blocks", |t| {
+                    for id in t.sheets() {
+                        let sheet = paramaxis_core::Sheet {
+                            title_block: block.clone(),
+                            ..t.sheet(id)?.clone()
+                        };
+                        t.set_sheet(id, sheet)?;
+                    }
+                    Ok(())
+                });
+            }
+            M::RemoveBlock => {
+                let name = sheet.title_block.unwrap_or_default();
+                self.change("Remove Title Block", |t| t.remove_title_block(&name));
             }
             M::Size(size) => {
                 sheet.size = size;
@@ -9422,13 +9444,14 @@ mod tests {
                 at: at(300.0, 10.0),
                 height: 5.0,
                 angle: 0.0,
-                text: "{Number} {revision}: {name}".into(),
+                text: "{Number} {revision}: {name}, {Revision 2} {reason 2}{reason 3}{odd 1}"
+                    .into(),
             }),
         ];
         let bytes = write_cad(&items, 1.0, CadFormat::Dxf).unwrap();
         let read = read_cad(bytes, "Frame").map(Some);
-        let _ = ui.0.update(Message::TitleBlock(read));
         let id = ui.0.doc.sheets()[0];
+        let _ = ui.0.update(Message::TitleBlock(id, read));
         let drawn = |ui: &Ui| sheet::drawing(&ui.0.doc, &ui.0.model, &ui.0.scene, id);
         let words = |d: &crate::drawing::Drawing| -> Vec<String> {
             let words = d.items.iter().filter_map(|i| match i {
@@ -9438,16 +9461,36 @@ mod tests {
             words.collect()
         };
         let sheet = drawn(&ui);
-        assert_eq!(words(&sheet), ["S-204 P2: Roof plan"], "{}", ui.0.status());
+        assert_eq!(
+            words(&sheet),
+            ["S-204 P2: Roof plan, P1 First issue{odd 1}"],
+            "{}",
+            ui.0.status()
+        );
         // Where its file has it, as that is on the paper.
         let (low, high) = sheet.bounds().unwrap();
         assert!((low.x - 15.0).abs() < 0.1 && (high.y - 292.0).abs() < 0.1);
         let _ =
             ui.0.update(Message::Browser(browser::Message::Open(Panel::Sheet(id))));
-        ui.choose("Usual title block");
+        // Another sheet starts with the same one, and can have the usual one.
+        ui.0.add_sheet();
+        let other = ui.0.sheet_in_hand().unwrap();
+        let block = |ui: &Ui, id| ui.0.doc.sheet(id).unwrap().title_block.clone();
+        assert_eq!(block(&ui, other).as_deref(), Some("Frame"));
+        let edit = |ui: &mut Ui, edit| drop(ui.0.update(Message::SheetOptions(edit)));
+        edit(&mut ui, sheet::Edit::Block(None));
+        assert_eq!(block(&ui, other), None);
+        assert_eq!(words(&drawn(&ui)).len(), 1, "the first keeps its own");
+        ui.choose("On all sheets");
         assert!(words(&drawn(&ui)).len() > 10);
         ui.0.travel(history::Message::Undo(1));
         assert_eq!(words(&drawn(&ui)).len(), 1);
+        // Out of the project, it is off every sheet that had it.
+        edit(&mut ui, sheet::Edit::Block(Some("Frame".into())));
+        ui.choose("Remove");
+        assert!(ui.0.doc.project().title_blocks.is_empty());
+        assert_eq!((block(&ui, id), block(&ui, other)), (None, None));
+        assert!(words(&drawn(&ui)).len() > 10);
     }
 
     #[test]

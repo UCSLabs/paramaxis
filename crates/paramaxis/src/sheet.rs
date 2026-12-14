@@ -221,9 +221,27 @@ fn fields(doc: &Document, sheet: &Sheet, project: &ProjectInfo) -> [(&'static st
     ]
 }
 
+/// What a word such as `{revision 2}` or `{reason 2}` stands for, which is the
+/// one before the latest. Nothing, if there have not been so many.
+fn earlier<'a>(word: &str, revisions: &'a [(String, String)]) -> Option<&'a str> {
+    let word = word.trim_matches(['{', '}']).to_ascii_lowercase();
+    let (kind, back) = word.split_once(' ')?;
+    let back: usize = back.trim().parse().ok().filter(|n| *n > 0)?;
+    let pair = revisions.len().checked_sub(back).map(|i| &revisions[i]);
+    match kind {
+        "revision" => Some(pair.map_or("", |(key, _)| key)),
+        "reason" => Some(pair.map_or("", |(_, why)| why)),
+        _ => None,
+    }
+}
+
 /// Puts what words in braces stand for in place of them, whatever their case.
 /// What is put in is not looked through again.
-fn fill_in(text: &str, fields: &[(&'static str, String)]) -> String {
+fn fill_in(
+    text: &str,
+    fields: &[(&'static str, String)],
+    revisions: &[(String, String)],
+) -> String {
     let (mut out, mut rest) = (String::new(), text);
     while let Some(start) = rest.find('{') {
         out += &rest[..start];
@@ -233,7 +251,11 @@ fn fill_in(text: &str, fields: &[(&'static str, String)]) -> String {
         let known = fields
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case(word));
-        out += known.map_or(word, |(_, says)| says);
+        out += match (known, earlier(word, revisions)) {
+            (Some((_, says)), _) => says,
+            (None, Some(says)) => says,
+            (None, None) => word,
+        };
         rest = after;
     }
     out + rest
@@ -257,6 +279,7 @@ fn own_block(
     }
     let lines = drawing.bounds();
     let fields = fields(doc, sheet, project);
+    let revisions = paramaxis_core::read_pairs(&sheet.revisions);
     for text in &block.texts {
         // From its baseline to the middle of its height.
         let (sin, cos) = text.angle.sin_cos();
@@ -265,7 +288,7 @@ fn own_block(
             at: p(text.at.x - sin * up, text.at.y + cos * up),
             angle: text.angle,
             height: text.height,
-            text: fill_in(&text.text, &fields),
+            text: fill_in(&text.text, &fields, &revisions),
             color: ink(text.color),
             align: Align::Left,
         });
@@ -283,8 +306,8 @@ fn own_block(
 /// The border, and what it says in the corner.
 fn title_block(doc: &Document, sheet: &Sheet) -> Drawing {
     let project = doc.project();
-    if let Some(block) = &project.title_block {
-        return own_block(doc, sheet, &project, block);
+    if let Some(block) = doc.title_block_of(sheet) {
+        return own_block(doc, sheet, &project, &block);
     }
     let mut drawing = Drawing::on(Category::TitleBlocks.name());
     let (w, h) = sheet.size.size();
@@ -765,10 +788,14 @@ pub enum Edit {
     Cad(CadFormat),
     /// Opens it as a PDF to print from.
     Print,
-    /// Asks for a CAD file to use as the title block of every sheet.
+    /// Asks for a CAD file to use as the title block.
     TitleBlock,
-    /// Goes back to the one built in.
-    UsualBlock,
+    /// Has another of the project's title blocks, or the usual one.
+    Block(Option<String>),
+    /// Has the same one on every sheet.
+    BlockEverywhere,
+    /// Takes the one it has out of the project.
+    RemoveBlock,
 }
 
 /// A view that could go on the sheet.
@@ -781,6 +808,16 @@ pub struct Choice {
 impl fmt::Display for Choice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.name)
+    }
+}
+
+/// One of the project's title blocks by its name, or the usual one.
+#[derive(Debug, Clone, PartialEq)]
+struct Block(Option<String>);
+
+impl fmt::Display for Block {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.as_deref().unwrap_or("Usual"))
     }
 }
 
@@ -868,6 +905,22 @@ pub fn palette<'a>(
     .text_size(TEXT_SIZE)
     .padding([2, 6])
     .width(Fill);
+    let blocks = doc.project().title_blocks.into_iter();
+    let blocks: Vec<_> = [Block(None)]
+        .into_iter()
+        .chain(blocks.map(|b| Block(Some(b.name))))
+        .collect();
+    let current = blocks.iter().find(|b| b.0 == sheet.title_block);
+    let current = current.unwrap_or(&Block(None)).clone();
+    let own_block = current.0.is_some();
+    let other = doc.sheets().into_iter().any(|id| {
+        let its = doc.sheet(id).map(|s| s.title_block.clone());
+        its.is_ok_and(|b| b != sheet.title_block)
+    });
+    let blocks = pick_list(blocks, Some(current), |b| Edit::Block(b.0))
+        .text_size(TEXT_SIZE)
+        .padding([2, 6])
+        .width(Fill);
     let place = pick_list(choices(doc, sheet), None::<Choice>, Edit::Place)
         .placeholder("Place a view…")
         .text_size(TEXT_SIZE)
@@ -894,6 +947,11 @@ pub fn palette<'a>(
         heading("Sheet"),
         column(sheet_fields).spacing(4),
         field("Size", sizes.into()),
+        field("Title block", blocks.into()),
+        row![small("Title block from a file…", Edit::TitleBlock)]
+            .push(other.then(|| small("On all sheets", Edit::BlockEverywhere)))
+            .push(own_block.then(|| small("Remove", Edit::RemoveBlock)))
+            .spacing(4),
         place,
     ]
     .push(chosen)
@@ -916,15 +974,6 @@ pub fn palette<'a>(
     .push(small("Delete this sheet", Edit::DeleteSheet))
     .push(heading("Project"))
     .push(column(project_fields).spacing(4))
-    .push(
-        row![small("Title block…", Edit::TitleBlock)]
-            .push(
-                doc.project()
-                    .title_block
-                    .map(|_| small("Usual title block", Edit::UsualBlock)),
-            )
-            .spacing(4),
-    )
     .spacing(6)
     .padding(8);
     mouse_area(scrollable(rows).width(Fill).height(Fill))
@@ -1025,7 +1074,7 @@ mod tests {
             ("{number}", "A101".to_string()),
             ("{name}", "{number}".into()),
         ];
-        let filled = |text| fill_in(text, &fields);
+        let filled = |text| fill_in(text, &fields, &[]);
         assert_eq!(filled("No. {number} rev"), "No. A101 rev");
         assert_eq!(filled("{NUMBER}{Number}"), "A101A101");
         // Neither what is put in, nor what is not known, is touched.
