@@ -4,7 +4,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, RgbaImage};
-use paramaxis_core::{ImportedPicture, Point2};
+use paramaxis_core::{ImportedPicture, PictureClip, Point2};
+use paramaxis_exchange::PictureFrom;
 
 use crate::drawing::Picture;
 
@@ -15,7 +16,15 @@ const MOST: u32 = 3000;
 /// where it is.
 pub type Placed = (Arc<Picture>, [Point2; 2]);
 
-/// Reads a picture that a drawing in a folder has, by the path that it gives.
+/// Reads a picture that a drawing in a folder has.
+pub fn found(folder: &Path, from: PictureFrom) -> Result<Vec<u8>, String> {
+    match from {
+        PictureFrom::Path(path) => beside(folder, path),
+        PictureFrom::Within(file) => prepared(file.to_vec()),
+    }
+}
+
+/// Reads one that has a file of its own, by the path that it gives.
 /// That is often one on somebody else's computer, so only its name is used, or
 /// the way to it from that folder if it is further in.
 pub fn beside(folder: &Path, path: &str) -> Result<Vec<u8>, String> {
@@ -82,6 +91,7 @@ fn decoded(file: &[u8]) -> Result<DynamicImage, String> {
 struct Kept {
     file: Weak<[u8]>,
     sides: [Point2; 2],
+    clip: Option<PictureClip>,
     made: Option<Arc<Picture>>,
 }
 
@@ -91,20 +101,44 @@ static KEPT: Mutex<Vec<Kept>> = Mutex::new(vec![]);
 
 /// `None` if its file cannot be read.
 pub fn placed(picture: &ImportedPicture) -> Option<Placed> {
-    let corners = picture.corners();
-    let low = corners.into_iter().reduce(|a, b| least(a, b, f64::min))?;
-    let high = corners.into_iter().reduce(|a, b| least(a, b, f64::max))?;
     let sides = [picture.across, picture.up];
+    let corners = match &picture.clip {
+        Some(clip) if !clip.is_hole => {
+            // No more of it than shows.
+            let shown = clip.outline.iter().map(|q| {
+                let (s, t) = (q.x.clamp(0.0, 1.0), q.y.clamp(0.0, 1.0));
+                let [a, u] = sides;
+                let (x, y) = (a.x * s + u.x * t, a.y * s + u.y * t);
+                Point2::new(picture.corner.x + x, picture.corner.y + y)
+            });
+            shown.collect()
+        }
+        _ => picture.corners().to_vec(),
+    };
+    let low = corners
+        .iter()
+        .copied()
+        .reduce(|a, b| least(a, b, f64::min))?;
+    let high = corners.into_iter().reduce(|a, b| least(a, b, f64::max))?;
+    if !(high.x > low.x && high.y > low.y) {
+        return None;
+    }
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     kept.retain(|k| k.file.strong_count() > 0);
     let file = Arc::downgrade(&picture.file);
     let mut known = kept.iter();
-    let known = known.find(|k| k.sides == sides && k.file.ptr_eq(&file));
+    let known = known.find(|k| k.sides == sides && k.clip == picture.clip && k.file.ptr_eq(&file));
     let made = match known {
         Some(known) => known.made.clone(),
         None => {
             let made = decoded(&picture.file).ok().map(|from| {
-                let pixels = turned(from.to_rgba8(), sides, [low, high], picture.corner);
+                let pixels = turned(
+                    from.to_rgba8(),
+                    sides,
+                    [low, high],
+                    picture.corner,
+                    picture.clip.as_ref(),
+                );
                 Arc::new(Picture {
                     size: pixels.dimensions(),
                     handle: iced::widget::image::Handle::from_rgba(
@@ -118,6 +152,7 @@ pub fn placed(picture: &ImportedPicture) -> Option<Placed> {
             kept.push(Kept {
                 file,
                 sides,
+                clip: picture.clip.clone(),
                 made: made.clone(),
             });
             made
@@ -130,18 +165,19 @@ fn least(a: Point2, b: Point2, of: fn(f64, f64) -> f64) -> Point2 {
     Point2::new(of(a.x, b.x), of(a.y, b.y))
 }
 
-/// A picture as it is seen upright, if its sides are not. What is round it is
-/// clear.
+/// A picture as it is seen upright, if its sides are not, and only what shows of
+/// it. What is round it is clear.
 fn turned(
     from: RgbaImage,
     [across, up]: [Point2; 2],
     [low, high]: [Point2; 2],
     corner: Point2,
+    clip: Option<&PictureClip>,
 ) -> RgbaImage {
     let long = |v: Point2| v.x.hypot(v.y);
     let slight = 1e-6 * long(across).max(long(up));
     let is_upright = across.y.abs() < slight && up.x.abs() < slight;
-    if is_upright && across.x > 0.0 && up.y > 0.0 {
+    if clip.is_none() && is_upright && across.x > 0.0 && up.y > 0.0 {
         return from;
     }
     let (w, h) = (f64::from(from.width()), f64::from(from.height()));
@@ -157,6 +193,7 @@ fn turned(
         let s = (x * up.y - y * up.x) / area;
         let t = (across.x * y - across.y * x) / area;
         let inside = (0.0..1.0).contains(&s) && (0.0..1.0).contains(&t);
+        let inside = inside && clip.is_none_or(|c| c.shows(Point2::new(s, t)));
         let (u, v) = (s * w, (1.0 - t) * h);
         match inside {
             true => *from.get_pixel(
@@ -185,14 +222,54 @@ mod tests {
             sides,
             [p(0.0, 0.0), p(10.0, 20.0)],
             p(10.0, 0.0),
+            None,
         );
         assert_eq!(to.dimensions(), (1, 2));
         assert_eq!(to.get_pixel(0, 1).0, colors[0]);
         assert_eq!(to.get_pixel(0, 0).0, colors[1]);
         // Seen in a mirror.
         let sides = [p(-20.0, 0.0), p(0.0, 10.0)];
-        let to = turned(from, sides, [p(0.0, 0.0), p(20.0, 10.0)], p(20.0, 0.0));
+        let to = turned(
+            from,
+            sides,
+            [p(0.0, 0.0), p(20.0, 10.0)],
+            p(20.0, 0.0),
+            None,
+        );
         assert_eq!(to.get_pixel(0, 0).0, colors[1]);
+    }
+
+    #[test]
+    fn only_part_of_a_picture_shows() {
+        // Each dot a different red, in rows of four.
+        let from = RgbaImage::from_fn(4, 4, |x, y| image::Rgba([(y * 4 + x) as u8, 0, 0, 255]));
+        let mut file = std::io::Cursor::new(vec![]);
+        from.write_to(&mut file, ImageFormat::Png).unwrap();
+        let p = Point2::new;
+        let mut picture = ImportedPicture {
+            layer: 0,
+            name: "logo.png".into(),
+            corner: p(100.0, 50.0),
+            across: p(40.0, 0.0),
+            up: p(0.0, 40.0),
+            file: file.into_inner().into(),
+            clip: Some(PictureClip {
+                outline: vec![p(0.5, 0.0), p(1.0, 0.0), p(1.0, 0.5), p(0.5, 0.5)],
+                is_hole: false,
+            }),
+        };
+        // The bottom right quarter, and no room for the rest.
+        let (part, place) = placed(&picture).unwrap();
+        assert_eq!(place, [p(120.0, 50.0), p(140.0, 70.0)]);
+        assert_eq!(part.size, (2, 2));
+        let reds: Vec<_> = part.pixels().chunks(4).map(|d| (d[0], d[3])).collect();
+        assert_eq!(reds, [(10, 255), (11, 255), (14, 255), (15, 255)]);
+        // All but that.
+        picture.clip.as_mut().unwrap().is_hole = true;
+        let (rest, place) = placed(&picture).unwrap();
+        assert_eq!(place, [p(100.0, 50.0), p(140.0, 90.0)]);
+        let clear = rest.pixels().chunks(4).filter(|d| d[3] == 0).count();
+        assert_eq!((rest.size, clear), ((4, 4), 4));
     }
 
     #[test]

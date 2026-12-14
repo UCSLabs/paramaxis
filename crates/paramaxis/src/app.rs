@@ -2075,7 +2075,9 @@ impl App {
                     let name = name.to_string_lossy().into_owned();
                     let bytes = std::fs::read(file.path()).map_err(|e| e.to_string())?;
                     let folder = file.path().parent().unwrap_or(std::path::Path::new(""));
-                    let find = |path: &str| crate::pictures::beside(folder, path);
+                    let find = |from: paramaxis_exchange::PictureFrom| {
+                        crate::pictures::found(folder, from)
+                    };
                     paramaxis_exchange::read_cad_with(bytes, &name, &find).map(Some)
                 };
                 return Task::perform(read, move |read| Message::TitleBlock(id, read));
@@ -10483,6 +10485,7 @@ mod tests {
                 across: Point2::new(40.0, 0.0),
                 up: Point2::new(0.0, 20.0),
                 file: file.into_inner().into(),
+                clip: None,
             }],
             ..Default::default()
         };

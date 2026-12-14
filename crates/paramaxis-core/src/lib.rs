@@ -120,7 +120,7 @@ pub use hatch::{
 };
 pub use import::{
     ImportedDrawing, ImportedFill, ImportedPath, ImportedPicture, ImportedText, PICTURE_BYTES,
-    PlacedDrawing,
+    PictureClip, PlacedDrawing,
 };
 pub use joins::{BuildingModel, RoomShape, RoomSpace, TopSlope, WallOpening, WallPiece, WallShape};
 pub use keynotes::{Keynote, KeynoteOf, KeynoteTable, read_keynotes};

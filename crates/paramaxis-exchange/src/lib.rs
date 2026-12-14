@@ -10,7 +10,9 @@ mod solid;
 mod step;
 mod time;
 
-pub use cad::{CadDrawing, CadFormat, CadItem, CadShape, read_cad, read_cad_with, write_cad};
+pub use cad::{
+    CadDrawing, CadFormat, CadItem, CadShape, PictureFrom, read_cad, read_cad_with, write_cad,
+};
 pub use cloud::read_cloud;
 pub use gbxml::write_gbxml;
 pub use ifc_read::{Imported, read_ifc};

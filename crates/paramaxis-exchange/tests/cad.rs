@@ -566,7 +566,7 @@ fn pictures_are_read_from_their_files() {
     use acadrust::objects::{ImageDefinition, ObjectType};
     use acadrust::types::Vector3;
     use acadrust::{CadDocument, DwgWriter, DxfWriter};
-    use paramaxis_exchange::read_cad_with;
+    use paramaxis_exchange::{PictureFrom, read_cad_with};
     let mut doc = CadDocument::new();
     doc.header.insertion_units = 5;
     for path in [r"C:\Office\logo.png", "gone.png"] {
@@ -584,9 +584,9 @@ fn pictures_are_read_from_their_files() {
         DwgWriter::write_to_vec(&doc).unwrap(),
         DxfWriter::new(&doc).write_to_vec().unwrap(),
     ];
-    let find = |path: &str| match path.ends_with("logo.png") {
-        true => Ok(vec![1, 2, 3]),
-        false => Err("it is not there".to_string()),
+    let find = |from: PictureFrom| match from {
+        PictureFrom::Path(path) if path.ends_with("logo.png") => Ok(vec![1, 2, 3]),
+        _ => Err("it is not there".to_string()),
     };
     for bytes in files {
         // Without somewhere to look, they are only counted.
@@ -608,6 +608,130 @@ fn pictures_are_read_from_their_files() {
         assert_eq!(
             read.notes,
             ["left out the picture gone.png: it is not there"]
+        );
+    }
+}
+
+/// The bytes of a small BMP of two dots, red and blue, after its file header.
+fn two_dots() -> Vec<u8> {
+    let mut bits = vec![];
+    for part in [40u32, 2, 1] {
+        bits.extend(part.to_le_bytes());
+    }
+    for part in [1u16, 24] {
+        bits.extend(part.to_le_bytes());
+    }
+    for part in [0u32, 8, 0, 0, 0, 0] {
+        bits.extend(part.to_le_bytes());
+    }
+    bits.extend([0, 0, 255, 255, 0, 0, 0, 0]);
+    bits
+}
+
+#[test]
+fn parts_of_pictures_and_those_within_are_read() {
+    use acadrust::compound_file::{
+        BinaryRecord, CompoundEntry, CompoundFile, CompoundStorage, CompoundStream,
+        CompoundStreamContent, StructuredStoragePayload,
+    };
+    use acadrust::entities::{
+        ClipBoundary, ClipMode, EntityType, Ole2Frame, OleFrameEnvelope, RasterImage,
+    };
+    use acadrust::objects::{ImageDefinition, ObjectType};
+    use acadrust::types::{Vector2, Vector3};
+    use acadrust::{CadDocument, DwgWriter, DxfWriter};
+    use paramaxis_exchange::{PictureFrom, read_cad_with};
+    let mut doc = CadDocument::new();
+    doc.header.insertion_units = 4;
+    let at = Vector2::new;
+    // The right half, the same as a hole, and a triangle.
+    let half = || ClipBoundary::rectangular(at(19.5, -0.5), at(39.5, 19.5));
+    let mut hole = half();
+    hole.clip_mode = ClipMode::Inside;
+    let triangle = vec![at(-0.5, 19.5), at(39.5, 19.5), at(-0.5, -0.5)];
+    for clip in [half(), hole, ClipBoundary::polygonal(triangle)] {
+        let mut definition = ImageDefinition::new("logo.png");
+        (definition.handle, definition.size_in_pixels) = (doc.allocate_handle(), (40, 20));
+        definition.is_loaded = true;
+        let mut logo = RasterImage::with_size("logo.png", Vector3::ZERO, 40.0, 20.0, 40.0, 20.0);
+        logo.definition_handle = Some(definition.handle);
+        (logo.clip_boundary, logo.clipping_enabled) = (clip, true);
+        let kept = ObjectType::ImageDefinition(definition.clone());
+        doc.objects.insert(definition.handle, kept);
+        doc.add_entity(EntityType::RasterImage(logo)).unwrap();
+    }
+    // What is pasted is kept without the start of its file, or as something else.
+    for data in [two_dots(), b"a spreadsheet, say".to_vec()] {
+        let mut root = CompoundStorage::root();
+        let mut stream = vec![];
+        for part in [0xFFFF_FFFFu32, 8, 4, 1, 0xFFFF_FFFF, 0, 0, 0, 0] {
+            stream.extend(part.to_le_bytes());
+        }
+        stream.extend((data.len() as u32).to_le_bytes());
+        stream.extend(&data);
+        // Anything else is not marked as a picture.
+        if data.starts_with(b"a") {
+            stream[4] = 1;
+        }
+        root.entries.push(CompoundEntry::Stream(CompoundStream {
+            name: "\u{2}OlePres000".into(),
+            class_id: [0; 16],
+            state_bits: 0,
+            creation_time: 0,
+            modified_time: 0,
+            content: CompoundStreamContent::Binary(BinaryRecord::split(&stream, 4096)),
+        }));
+        let mut frame = Ole2Frame::new();
+        frame.upper_left_corner = Vector3::new(100.0, 30.0, 0.0);
+        frame.lower_right_corner = Vector3::new(140.0, 10.0, 0.0);
+        frame.storage = StructuredStoragePayload {
+            compound_file: Some(CompoundFile {
+                root,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        frame.envelope = OleFrameEnvelope::Geometry {
+            marker: 0x5580,
+            upper_right: Vector3::new(140.0, 30.0, 0.0),
+            lower_left: Vector3::new(100.0, 10.0, 0.0),
+            extension_records: BinaryRecord::split(&[0; 26], 4096),
+        };
+        doc.add_entity(EntityType::Ole2Frame(Box::new(frame)))
+            .unwrap();
+    }
+    let find = |from: PictureFrom| match from {
+        PictureFrom::Path(_) => Ok(vec![1]),
+        PictureFrom::Within(file) => Ok(file.to_vec()),
+    };
+    for bytes in [
+        DxfWriter::new(&doc).write_to_vec().unwrap(),
+        DwgWriter::write_to_vec(&doc).unwrap(),
+    ] {
+        let is_dwg = bytes.starts_with(b"AC");
+        let read = read_cad_with(bytes, "Block", &find).unwrap();
+        let [a, b, c, pasted] = &read.drawing.pictures[..] else {
+            panic!("{:?} {:?}", read.drawing.pictures, read.notes);
+        };
+        let shows = |p: &paramaxis_core::ImportedPicture, x, y| {
+            p.clip.as_ref().unwrap().shows(Point2::new(x, y))
+        };
+        assert!(shows(a, 0.75, 0.5) && !shows(a, 0.25, 0.5), "{:?}", a.clip);
+        // The library reads holes in DWG files, but does not write them.
+        if !is_dwg {
+            assert!(!shows(b, 0.75, 0.5) && shows(b, 0.25, 0.5), "{:?}", b.clip);
+        }
+        // Their dots count down from the top, and shares up from the bottom.
+        assert!(shows(c, 0.2, 0.2) && !shows(c, 0.8, 0.8), "{:?}", c.clip);
+        assert_eq!(pasted.clip, None);
+        assert_eq!(pasted.corners()[0], Point2::new(100.0, 10.0));
+        assert_eq!(pasted.corners()[2], Point2::new(140.0, 30.0));
+        assert!(pasted.file.starts_with(b"BM"));
+        assert_eq!(pasted.file[10], 54, "where its dots start");
+        assert_eq!(&pasted.file[14..], two_dots());
+        assert_eq!(
+            read.notes,
+            ["left out something embedded in it: it is not kept there as a picture"]
         );
     }
 }

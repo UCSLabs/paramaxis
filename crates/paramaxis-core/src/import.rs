@@ -76,6 +76,24 @@ pub struct ImportedPicture {
     /// A whole PNG or JPEG file. Shared, as it never changes and may be large.
     #[serde(with = "as_text")]
     pub file: Arc<[u8]>,
+    /// Which part of it shows, if not all of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<PictureClip>,
+}
+
+/// Part of a picture, by shares of the way across it and up it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PictureClip {
+    pub outline: Vec<Point2>,
+    /// Whether it is what is outside that which shows.
+    pub is_hole: bool,
+}
+
+impl PictureClip {
+    /// Whether a place on the picture shows.
+    pub fn shows(&self, at: Point2) -> bool {
+        crate::slab::is_inside(&self.outline, at) != self.is_hole
+    }
 }
 
 /// The most that the file of a picture may be.
@@ -333,6 +351,12 @@ impl ImportedDrawing {
             let has_area = (a.x * u.y - a.y * u.x).abs() > 1e-9;
             if !has_area || picture.file.is_empty() || picture.file.len() > PICTURE_BYTES {
                 return invalid("a picture in the drawing makes no sense");
+            }
+            if let Some(clip) = &picture.clip {
+                check_points(&clip.outline)?;
+                if clip.outline.len() < 3 {
+                    return invalid("part of a picture in the drawing has no area");
+                }
             }
         }
         for text in &self.texts {

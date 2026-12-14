@@ -10,15 +10,15 @@ use std::sync::Arc;
 
 use acadrust::entities::hatch::{BoundaryPathFlags, PolylineEdge};
 use acadrust::entities::{
-    BoundaryEdge, BoundaryPath, EntityCommon, EntityType, Hatch, LwPolyline, LwVertex, RasterImage,
-    Spline, Text,
+    BoundaryEdge, BoundaryPath, ClipMode, EntityCommon, EntityType, Hatch, LwPolyline, LwVertex,
+    Ole2Frame, OlePresentation, RasterImage, Spline, Text,
 };
 use acadrust::tables::{Layer, LineType, LineTypeElement, TextStyle};
 use acadrust::types::{Color as CadColor, LineWeight, Vector2, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfVersion, DxfWriter};
 use paramaxis_core::{
     Color, Dashes, ImportedDrawing, ImportedFill, ImportedPath, ImportedPicture, ImportedText,
-    Line2, PICTURE_BYTES, Point2,
+    Line2, PICTURE_BYTES, PictureClip, Point2,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,7 +264,16 @@ pub fn read_cad(bytes: Vec<u8>, name: &str) -> Result<CadDrawing, String> {
 
 /// Gives the contents of a picture as a PNG or JPEG file, from what a drawing
 /// says is the path of its own one, or says why it cannot.
-pub type FindPicture<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, String>;
+pub type FindPicture<'a> = &'a dyn Fn(PictureFrom) -> Result<Vec<u8>, String>;
+
+/// Where a picture in a drawing is.
+#[derive(Debug, Clone, Copy)]
+pub enum PictureFrom<'a> {
+    /// In a file of its own, by the path that the drawing gives.
+    Path(&'a str),
+    /// In the drawing: what would be in a file of its own.
+    Within(&'a [u8]),
+}
 
 /// The same with the pictures in it, whose files are apart from it.
 pub fn read_cad_with(bytes: Vec<u8>, name: &str, find: FindPicture) -> Result<CadDrawing, String> {
@@ -283,6 +292,56 @@ fn read(bytes: Vec<u8>, name: &str, find: Option<FindPicture>) -> Result<CadDraw
             .and_then(|doc| Reader::read(&doc, name, find))
     }));
     read.unwrap_or_else(|_| Err("the file is damaged".into()))
+}
+
+/// Which part of a picture shows, if not all of it. Drawings give that in dots
+/// from the middle of the one at the top left.
+fn clip_of(image: &RasterImage) -> Option<PictureClip> {
+    let (w, h) = (image.size.x, image.size.y);
+    let given = &image.clip_boundary;
+    if !image.clipping_enabled || !(w > 0.0 && h > 0.0) {
+        return None;
+    }
+    let is_hole = given.clip_mode == ClipMode::Inside;
+    let mut corners: Vec<_> = given.vertices.iter().map(|v| (v.x, v.y)).collect();
+    if let [a, b] = corners[..] {
+        let is_whole = (a.0 - b.0).abs() >= w - 1.5 && (a.1 - b.1).abs() >= h - 1.5;
+        if is_whole && !is_hole {
+            return None;
+        }
+        corners = vec![a, (b.0, a.1), b, (a.0, b.1)];
+    }
+    if corners.len() > 1 && corners.first() == corners.last() {
+        corners.pop();
+    }
+    let share = |(x, y): (f64, f64)| Point2::new((x + 0.5) / w, 1.0 - (y + 0.5) / h);
+    let outline: Vec<_> = corners.into_iter().map(share).collect();
+    let usable = outline.iter().all(|q| q.x.abs() < 1e6 && q.y.abs() < 1e6);
+    (outline.len() > 2 && usable).then_some(PictureClip { outline, is_hole })
+}
+
+/// A whole BMP file of what is kept without the start of one.
+fn with_header(bits: Vec<u8>) -> Option<Vec<u8>> {
+    let long = |at: usize| Some(u32::from_le_bytes(bits.get(at..at + 4)?.try_into().ok()?));
+    let header = long(0).filter(|h| (40..=124).contains(h))?;
+    let depth = u16::from_le_bytes(bits.get(14..16)?.try_into().ok()?);
+    let colors = match (long(32)?, depth) {
+        (0, 1..=8) => 1 << depth,
+        (n, _) => n.min(256),
+    };
+    // Where each colour is in a dot comes after the shortest header.
+    let masks = if header == 40 && long(16)? == 3 {
+        12
+    } else {
+        0
+    };
+    let size = u32::try_from(bits.len()).ok()?.checked_add(14)?;
+    let mut file = b"BM".to_vec();
+    for part in [size, 0, 14 + header + masks + colors * 4] {
+        file.extend(part.to_le_bytes());
+    }
+    file.extend(bits);
+    Some(file)
 }
 
 struct Reader<'a> {
@@ -420,23 +479,11 @@ impl<'a> Reader<'a> {
         let Some(find) = self.find else { return };
         let problems = &mut self.problems;
         let found = self.found.entry(path.clone()).or_insert_with(|| {
-            let found = find(path).and_then(|file| match file.len() {
+            let found = find(PictureFrom::Path(path)).and_then(|file| match file.len() {
                 0 => Err("its file is empty".into()),
                 n if n > PICTURE_BYTES => Err("its file is too large".into()),
                 _ => Ok(file),
             });
-            let whole = match &image.clip_boundary.vertices[..] {
-                [a, b] => {
-                    let (w, h) = ((a.x - b.x).abs(), (a.y - b.y).abs());
-                    w >= image.size.x - 1.5 && h >= image.size.y - 1.5
-                }
-                corners => corners.is_empty(),
-            };
-            if found.is_ok() && image.clipping_enabled && !whole {
-                problems.push(format!(
-                    "the picture {name} is cut short there, and is whole here"
-                ));
-            }
             found
                 .map_err(|e| problems.push(format!("left out the picture {name}: {e}")))
                 .map(Arc::from)
@@ -453,7 +500,53 @@ impl<'a> Reader<'a> {
             across: side(image.u_vector, image.size.x),
             up: side(image.v_vector, image.size.y),
             file,
+            clip: clip_of(image),
         };
+        self.keep_picture(picture);
+    }
+
+    /// One that is in the drawing itself.
+    fn embedded(&mut self, frame: &Ole2Frame) {
+        let Some((layer, _)) = self.look(&frame.common) else {
+            return;
+        };
+        let Some(find) = self.find else { return };
+        let unreadable = || "it is not kept there as a picture".to_string();
+        let file = match frame.presentation() {
+            Some(OlePresentation::Raster(file)) => Ok(file),
+            Some(OlePresentation::Dib(bits)) => with_header(bits).ok_or_else(unreadable),
+            _ => Err(unreadable()),
+        };
+        let file = file.and_then(|file| find(PictureFrom::Within(&file)));
+        let file = file.and_then(|file| match file.len() {
+            n if n > PICTURE_BYTES => Err("it is too large".into()),
+            _ => Ok(file),
+        });
+        let file = match file {
+            Ok(file) => file,
+            Err(why) => {
+                let problem = format!("left out something embedded in it: {why}");
+                if !self.problems.contains(&problem) {
+                    self.problems.push(problem);
+                }
+                return;
+            }
+        };
+        let corners = [frame.upper_left_corner, frame.lower_right_corner];
+        let [a, b] = corners.map(|c| self.point(c));
+        let low = Point2::new(a.x.min(b.x), a.y.min(b.y));
+        self.keep_picture(ImportedPicture {
+            layer,
+            name: "Embedded".into(),
+            corner: low,
+            across: Point2::new((a.x - b.x).abs(), 0.0),
+            up: Point2::new(0.0, (a.y - b.y).abs()),
+            file: file.into(),
+            clip: None,
+        });
+    }
+
+    fn keep_picture(&mut self, picture: ImportedPicture) {
         let (a, u) = (picture.across, picture.up);
         let area = (a.x * u.y - a.y * u.x).abs();
         if area.is_finite() && area > 1e-6 && self.drawing.pictures.len() < 1000 {
@@ -817,6 +910,7 @@ impl<'a> Reader<'a> {
             EntityType::Viewport(_) | EntityType::Point(_) => {}
             EntityType::Hatch(hatch) => self.hatch(hatch),
             EntityType::RasterImage(image) if self.find.is_some() => self.picture(image),
+            EntityType::Ole2Frame(frame) if self.find.is_some() => self.embedded(frame),
             other => {
                 *self
                     .skipped
