@@ -204,6 +204,7 @@ impl App {
                 Page::Note => "Tags, text",
                 Page::Referring => "Find what is where",
                 Page::BoxSize => "Section box",
+                Page::Paste => "Copy and paste",
                 Page::Templates => "View templates",
             };
         }
@@ -260,6 +261,7 @@ fn about_tool(doc: &paramaxis_core::Document, tool: &Tool) -> &'static str {
         Tool::Join(_) => "Wall corners",
         Tool::Linework(_) => "Linework",
         Tool::Group(_) => "Groups, assemblies",
+        Tool::Paste(_) => "Copy and paste",
     }
 }
 

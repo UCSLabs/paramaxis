@@ -262,7 +262,12 @@ impl Transaction<'_> {
     }
 
     /// Moves an element up or down by a number of levels.
-    fn shift_levels(&mut self, id: ElementId, levels: &[ElementId], by: isize) -> Result<()> {
+    pub(crate) fn shift_levels(
+        &mut self,
+        id: ElementId,
+        levels: &[ElementId],
+        by: isize,
+    ) -> Result<()> {
         let shifted = |level: ElementId| {
             let from = levels.iter().position(|l| *l == level)?;
             levels.get(from.checked_add_signed(by)?).copied()
@@ -297,7 +302,7 @@ impl Transaction<'_> {
             _ => return Ok(()),
         };
         *base = shifted(*base).ok_or(Error::InvalidValue(
-            "part of the group would be above or below every level".into(),
+            "part of it would be above or below every level".into(),
         ))?;
         if let Some(top) = top
             && let TopConstraint::Level { level, offset } = *top

@@ -314,6 +314,13 @@ pub enum Command {
     FindText,
     Spelling,
     Note,
+    /// Takes a copy of what is selected, to put down elsewhere.
+    Clip,
+    /// The same, and deletes it.
+    Cut,
+    Paste,
+    /// Puts it just where it was, on the view in front.
+    PasteInPlace,
     /// Angles, radii, spot heights, lines and hatching.
     Draft(DraftKind),
     Zoom(Zoom),
@@ -461,6 +468,15 @@ impl Command {
     }
 }
 
+/// The key that is held for usual shortcuts, as menus say it.
+fn held_key() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl+"
+    }
+}
+
 /// How many commands the menu offers to repeat.
 const RECENT: usize = 5;
 
@@ -593,6 +609,8 @@ pub struct App {
     pub work_plane: Option<WorkPlane>,
     /// The last solid text placed, for the next to be like.
     pub last_text: Option<TextTool>,
+    /// What was copied last.
+    pub clip: Option<Arc<crate::pasting::Copied>>,
     last_note: NoteTool,
     pub find: crate::find::State,
     pub spelling: crate::spelling::State,
@@ -775,6 +793,7 @@ impl App {
             choosing: false,
             work_plane: None,
             last_text: None,
+            clip: None,
             last_note: NoteTool::default(),
             find: Default::default(),
             spelling: Default::default(),
@@ -952,6 +971,7 @@ impl App {
                         | review::Message::Note(crate::notes::Message::Help)
                         | review::Message::Referring(crate::referring::Message::Help)
                         | review::Message::BoxSize(crate::box_size::Message::Help)
+                        | review::Message::Paste(crate::pasting::Message::Help)
                         | review::Message::Templates(crate::templates::Message::Help)
                 )
         );
@@ -1869,6 +1889,7 @@ impl App {
                 match &mut self.tool {
                     Some(Tool::Draft(tool, _)) => tool.side_pointer(&self.doc, side, at),
                     Some(Tool::Note(tool)) => tool.pointer(Some(side), at),
+                    Some(Tool::Paste(tool)) => tool.side_pointer(side, at),
                     _ => {}
                 }
             }
@@ -1876,6 +1897,12 @@ impl App {
                 let side = paramaxis_core::Side::Sheet(id);
                 view.selected = None;
                 self.notice = None;
+                if let Some(Tool::Paste(tool)) = &mut self.tool {
+                    tool.side_pointer(side, at);
+                    let made = tool.place(&mut self.doc);
+                    self.pasted(made);
+                    return;
+                }
                 let made = match &mut self.tool {
                     Some(Tool::Draft(tool, _)) => tool.side_click(&mut self.doc, side, at, reach),
                     Some(Tool::Note(tool)) => tool.side_click(&mut self.doc, side, at),
@@ -1938,6 +1965,7 @@ impl App {
                     from: None,
                 })
             }
+            Tool::Paste(_) => Some(sheet::Drafting::default()),
             _ => None,
         }
     }
@@ -2257,6 +2285,7 @@ impl App {
                         tool.side_pointer(&self.doc, side, at);
                     }
                     (Some(Tool::Note(tool)), side) => tool.pointer(side, at),
+                    (Some(Tool::Paste(tool)), Some(side)) => tool.side_pointer(side, at),
                     (Some(Tool::ModelLine(tool)), _) => {
                         tool.side_pointer(&self.doc, elevation.plane(), at);
                     }
@@ -2306,6 +2335,12 @@ impl App {
                         self.notice = Some("Click a wall.".into());
                     }
                     self.marked(made);
+                    return Task::none();
+                }
+                if let (Some(Tool::Paste(tool)), Some(side)) = (&mut self.tool, elevation.side()) {
+                    tool.side_pointer(side, at);
+                    let made = tool.place(&mut self.doc);
+                    self.pasted(made);
                     return Task::none();
                 }
                 let (model, scene) = match self.partial.get(&source) {
@@ -2694,6 +2729,19 @@ impl App {
         self.model_changed();
     }
 
+    /// How things that are written on the open views look.
+    pub fn marks_of(&self, ids: &BTreeSet<ElementId>) -> Vec<plan::Mark> {
+        let plans = self.plans.values().flat_map(|v| v.marks_of(ids));
+        let elevations = self.elevations.values().flat_map(|v| v.marks_of(ids));
+        let sheets = self.sheets.values().flat_map(|v| v.marks_of(ids));
+        // Several views of one level can show the same.
+        let mut found = BTreeMap::new();
+        for (id, mark) in plans.chain(elevations).chain(sheets) {
+            found.entry(id).or_insert_with(|| mark.clone());
+        }
+        found.into_values().collect()
+    }
+
     /// Brings the active tool's snap and preview up to date.
     fn refresh_tool(&mut self) {
         if let Some(tool) = self.tool.as_mut().filter(|_| !self.choosing)
@@ -2730,6 +2778,10 @@ impl App {
                 return;
             }
             let walls = plan.walls_to_snap(tool.only_own());
+            if let Tool::Paste(tool) = tool {
+                tool.plan_pointer(view, walls, pointer);
+                return;
+            }
             tool.pointer(&mut self.doc, level, walls, selected, pointer);
         }
     }
@@ -3390,7 +3442,7 @@ impl App {
                     Some(Tool::Opening(tool)) => {
                         self.opening_settings.insert(tool.category, tool.settings);
                     }
-                    Some(Tool::Group(_)) => {}
+                    Some(Tool::Group(_) | Tool::Paste(_)) => {}
                     None => {}
                 }
                 self.choosing = false;
@@ -3448,6 +3500,10 @@ impl App {
                 }
             }
             Command::CreateSimilar => self.create_similar(),
+            Command::Clip => self.copy_selection(false),
+            Command::Cut => self.copy_selection(true),
+            Command::Paste => self.paste(),
+            Command::PasteInPlace => self.paste_in_place(),
             Command::SelectAll(level) => self.select_all(level),
             Command::SelectPrevious => {
                 self.run(Command::Select);
@@ -3736,6 +3792,17 @@ impl App {
             if selected.iter().any(turns) {
                 items.push(action("Flip", Command::Flip, true));
             }
+            let key = |key: &str| format!("{}{key}", held_key());
+            let with = |label: &str, keys: String, command, possible: bool| Item::Action {
+                label: label.into(),
+                shortcut: keys,
+                message: possible.then_some(Message::Run(command)),
+            };
+            let copied = self.clip.is_some();
+            items.push(with("Cut", key("X"), Command::Cut, any));
+            items.push(with("Copy", key("C"), Command::Clip, any));
+            items.push(with("Paste", key("V"), Command::Paste, copied));
+            items.push(Item::Rule);
             items.push(action("Create similar", Command::CreateSimilar, any));
             let previous = !self.previous.is_empty();
             items.push(action("Select previous", Command::SelectPrevious, previous));
@@ -4266,7 +4333,7 @@ impl App {
         self.notice = Some(format!("Added {count} rooms."));
     }
 
-    fn delete_selection(&mut self) {
+    pub fn delete_selection(&mut self) {
         // Edits still being typed go with the elements.
         self.drafts.clear();
         let selected = self.view.selected.clone();
@@ -4361,6 +4428,7 @@ impl App {
         let for_sheets = match &self.tool {
             Some(Tool::Draft(tool, _)) => tool.kind.is_for_sheets(),
             Some(Tool::Note(_)) => true,
+            Some(Tool::Paste(tool)) => tool.is_drawn(),
             _ => false,
         };
         if for_sheets && self.sheet_in_hand().is_some() {
@@ -4415,6 +4483,12 @@ impl App {
                 "z" if modifiers.shift() => self.travel(history::Message::Redo(1)),
                 "z" => self.travel(history::Message::Undo(1)),
                 "y" => self.travel(history::Message::Redo(1)),
+                // Nothing selected is meant while words are being typed.
+                "c" | "x" | "v" if matches!(&self.tool, Some(Tool::Note(t)) if t.is_writing()) => {}
+                "c" => self.run(Command::Clip),
+                "x" => self.run(Command::Cut),
+                "v" if modifiers.shift() => self.run(Command::PasteInPlace),
+                "v" => self.run(Command::Paste),
                 c @ ("b" | "i" | "u") => self.letter(match c {
                     "b" => crate::notes::Which::Bold,
                     "i" => crate::notes::Which::Italic,
@@ -6321,7 +6395,32 @@ impl App {
         let on_selection = |art, label: &str, command: Command| {
             B::new(art, label, any.then_some(Message::Run(command))).keys(command.shortcut())
         };
+        let copied = self.clip.is_some();
+        let keys = |key: &str| format!("{}{key}", held_key());
+        let paste =
+            |art, label: &str, command| B::new(art, label, copied.then_some(Message::Run(command)));
+        let levels = Command::Review(review::Page::Paste);
         let mut panels = vec![
+            P::new(
+                "Clipboard",
+                vec![
+                    paste(i::PASTE, "Paste", Command::Paste)
+                        .keys(keys("V"))
+                        .active(matches!(self.tool, Some(Tool::Paste(_)))),
+                ],
+                vec![
+                    on_selection(i::CUT, "Cut", Command::Cut).keys(keys("X")),
+                    on_selection(i::CLIP, "Copy to clipboard", Command::Clip).keys(keys("C")),
+                    paste(i::PASTE_IN_PLACE, "Paste in place", Command::PasteInPlace).keys(keys(
+                        if cfg!(target_os = "macos") {
+                            "⇧V"
+                        } else {
+                            "Shift+V"
+                        },
+                    )),
+                    paste(i::PASTE_ON_LEVELS, "Paste on levels…", levels),
+                ],
+            ),
             P::new(
                 "Modify",
                 vec![op(Op::Move), op(Op::Copy), op(Op::Rotate), op(Op::Align)],
@@ -6477,6 +6576,7 @@ impl App {
             Tool::Run(t) => format!("Place {}", t.kind.category().name().trim_end_matches('s')),
             Tool::Site(t) => t.kind.name().into(),
             Tool::Group(_) => "Place Group".into(),
+            Tool::Paste(_) => "Paste".into(),
         })
     }
 
@@ -6499,11 +6599,7 @@ impl App {
                 self.doc.redo_names().next().is_some(),
             ),
         };
-        let command = if cfg!(target_os = "macos") {
-            "⌘"
-        } else {
-            "Ctrl+"
-        };
+        let command = held_key();
         let file = |art, label: &str, message, key: &str| {
             let keys = format!("{command}{key}");
             let b = B::new(art, label, Some(Message::File(message))).keys(keys);
@@ -6901,11 +6997,7 @@ impl App {
 
     /// The menu under File.
     fn file_menu(&self) -> Vec<Item<Message>> {
-        let command = if cfg!(target_os = "macos") {
-            "⌘"
-        } else {
-            "Ctrl+"
-        };
+        let command = held_key();
         let item = |label: &str, key: &str, message| Item::Action {
             label: label.into(),
             shortcut: match key {
@@ -7321,6 +7413,7 @@ impl App {
                             Some(elevation::Draws::Draft(tool))
                         }
                         Some(Tool::Note(tool)) => Some(elevation::Draws::Note(&self.doc, tool)),
+                        Some(Tool::Paste(tool)) => Some(elevation::Draws::Paste(tool)),
                         Some(Tool::Dimension(tool)) => {
                             Some(elevation::Draws::Dimension(&self.doc, tool))
                         }
@@ -7456,6 +7549,10 @@ impl App {
                         catching: self.dragging.is_some(),
                         selected,
                         drafting: self.drafting_on(id),
+                        pasting: match &self.tool {
+                            Some(Tool::Paste(tool)) => Some(tool),
+                            _ => None,
+                        },
                     })
                     .map(move |m| Message::Sheet(id, m)),
                 None => space().into(),
@@ -11932,6 +12029,7 @@ mod tests {
             P::Note,
             P::Referring,
             P::BoxSize,
+            P::Paste,
             P::Templates,
             P::Materials,
             P::Patterns,
@@ -11953,6 +12051,7 @@ mod tests {
                 | P::ModelText
                 | P::Note
                 | P::BoxSize
+                | P::Paste
                 | P::LineWeights
                 | P::Underlay
                 | P::Detail => "Cancel",
@@ -14857,6 +14956,93 @@ mod tests {
                     .unwrap(),
             )
         });
+    }
+
+    #[test]
+    fn things_are_cut_copied_and_pasted() {
+        let (mut ui, [a, b]) = room();
+        let none = keyboard::Modifiers::empty();
+        let hold = keyboard::Modifiers::COMMAND;
+        ui.named(key::Named::Escape);
+        ui.key("v", hold);
+        assert!(ui.0.status().contains("Nothing"), "{}", ui.0.status());
+        let plan = ui.0.front_plan().unwrap();
+        ui.move_to(PLAN);
+        let size = ui.0.plans[&plan].seen.get();
+        let view = ui.0.plans[&plan].transform(size);
+        ui.0.plans.get_mut(&plan).unwrap().set_view(Some(view));
+        let walls = |ui: &Ui| ui.0.model.walls().len();
+        let around = [
+            Point::new(a.x - 20.0, a.y - 20.0),
+            Point::new(b.x + 20.0, b.y + 20.0),
+        ];
+        ui.drag(around[0], around[1], none);
+        ui.key("c", hold);
+        assert!(ui.0.status().contains("4 elements"), "{}", ui.0.status());
+        ui.key("v", hold);
+        // They follow the pointer, and stay where it is clicked.
+        let place = Point::new(a.x - 80.0, b.y + 40.0);
+        ui.move_to(place);
+        assert_eq!(walls(&ui), 4);
+        ui.click(place);
+        assert_eq!((walls(&ui), ui.selected()), (8, 4), "{}", ui.0.status());
+        assert!(ui.0.tool.is_none());
+
+        // Cut, they go, and come back in place under the same numbers.
+        let selected = ui.0.view.selected.clone();
+        ui.key("x", hold);
+        assert_eq!(walls(&ui), 4);
+        assert!(ui.0.status().contains("Cut 4"), "{}", ui.0.status());
+        ui.key("v", hold | keyboard::Modifiers::SHIFT);
+        assert_eq!((walls(&ui), &ui.0.view.selected), (8, &selected));
+        ui.key("v", hold | keyboard::Modifiers::SHIFT);
+        assert!(ui.0.status().contains("already"), "{}", ui.0.status());
+
+        // And on the level above.
+        let level = ui.0.doc.levels()[1];
+        ui.0.run(Command::Review(review::Page::Paste));
+        let _ = ui.centre_of("Paste on Levels");
+        for message in [
+            crate::pasting::Message::Level(level, true),
+            crate::pasting::Message::Ok,
+        ] {
+            ui.0.update_pasting(message);
+        }
+        assert!(ui.0.review.page.is_none());
+        assert_eq!((walls(&ui), ui.selected()), (12, 4), "{}", ui.0.status());
+        let base = ui.0.view.selected.iter().map(|id| {
+            let shape = ui.0.doc.wall_geometry(*id).unwrap();
+            shape.base_elevation
+        });
+        let up = ui.0.doc.elevation(level).unwrap();
+        assert!(base.clone().count() == 4 && base.clone().all(|z| z == up));
+    }
+
+    #[test]
+    fn writing_is_copied_from_sheet_to_sheet() {
+        use paramaxis_core::{Draft, Note, Point2, Side};
+        let mut ui = Ui::with(sample::empty().unwrap());
+        ui.0.add_sheet();
+        let first = ui.0.sheet_in_hand().unwrap();
+        let mut note = None;
+        ui.0.change("Note", |t| {
+            let text = Draft::Text(Note::new(Point2::new(100.0, 100.0), "Do not scale"));
+            note = Some(t.create_draft_on(Side::Sheet(first), text)?);
+            Ok(())
+        });
+        ui.0.select(note);
+        ui.0.run(Command::Clip);
+        ui.0.add_sheet();
+        let second = ui.0.sheet_in_hand().unwrap();
+        ui.0.run(Command::Paste);
+        assert_eq!(ui.0.status(), ui.0.tool.as_ref().unwrap().prompt());
+        let at = Point2::new(200.0, 150.0);
+        ui.0.update_sheet(second, sheet::Message::Drawing(at));
+        ui.0.update_sheet(second, sheet::Message::Drew(at, 1.0));
+        let notes = ui.0.doc.notes();
+        assert_eq!(notes.len(), 2, "{}", ui.0.status());
+        assert_eq!(notes[1].2.at, at);
+        assert_eq!(ui.0.doc.drafted_side(notes[1].0), Some(Side::Sheet(second)));
     }
 
     #[test]

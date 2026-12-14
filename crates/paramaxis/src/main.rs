@@ -34,6 +34,7 @@ mod menu;
 mod model_text;
 mod notes;
 mod object_styles;
+mod pasting;
 mod patterns;
 mod pdf;
 mod pictures;

@@ -1102,7 +1102,11 @@ impl<'a> Transaction<'a> {
         self.update_slab(slab, |s| s.offset = offset)
     }
 
-    fn update_room(&mut self, id: ElementId, edit: impl FnOnce(&mut Room)) -> Result<()> {
+    pub(crate) fn update_room(
+        &mut self,
+        id: ElementId,
+        edit: impl FnOnce(&mut Room),
+    ) -> Result<()> {
         let mut room = self.room(id)?.clone();
         edit(&mut room);
         self.update_instance(id, |i| i.shape = Shape::Room(room))
@@ -1877,7 +1881,7 @@ fn default_size(category: Category) -> Option<OpeningSize> {
 }
 
 /// Tells whether a record is the same kind of element as `shape`.
-fn same_kind(shape: &Shape) -> impl Fn(&Record) -> bool + use<> {
+pub(crate) fn same_kind(shape: &Shape) -> impl Fn(&Record) -> bool + use<> {
     let kind = std::mem::discriminant(shape);
     move |record| matches!(record, Record::Instance(i) if std::mem::discriminant(&i.shape) == kind)
 }

@@ -240,6 +240,14 @@ impl ModifyTool {
         }
     }
 
+    /// Copies from a point that is already known, which is where they are held.
+    pub fn holding(from: Point2) -> Self {
+        Self {
+            from: Some(from),
+            ..Self::new(Op::Copy)
+        }
+    }
+
     // ---- What to show ----
 
     pub fn prompt(&self) -> &'static str {

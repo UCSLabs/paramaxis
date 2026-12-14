@@ -15,8 +15,8 @@ use iced::{
     alignment, keyboard, mouse,
 };
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, Facing, GuideGrid, PaperSize, Placed, Point2,
-    ProjectInfo, Sheet, SheetRevision, Side, Viewport,
+    BuildingModel, Category, Document, ElementId, Facing, GuideGrid, PaperSize, PasteOn, Placed,
+    Point2, ProjectInfo, Sheet, SheetRevision, Side, Viewport,
 };
 use paramaxis_exchange::CadFormat;
 use paramaxis_view::Scene;
@@ -69,6 +69,8 @@ pub struct Shown<'a> {
     pub selected: &'a BTreeSet<ElementId>,
     /// `None` unless something is being drawn.
     pub drafting: Option<Drafting>,
+    /// What was copied, on its way to being put down.
+    pub pasting: Option<&'a crate::pasting::Pasting>,
 }
 
 /// A sheet that has a tab.
@@ -99,6 +101,12 @@ pub struct SheetView {
 }
 
 impl SheetView {
+    /// How some things that are drawn on it look.
+    pub fn marks_of(&self, ids: &BTreeSet<ElementId>) -> impl Iterator<Item = (ElementId, &Mark)> {
+        let marks = self.marks.iter().filter(|(id, _)| ids.contains(id));
+        marks.map(|(id, mark)| (*id, mark))
+    }
+
     pub fn new(id: ElementId) -> Self {
         Self {
             id,
@@ -1010,6 +1018,10 @@ impl canvas::Program<Message> for Paper<'_> {
         }
         if let Some(preview) = self.1.drafting.as_ref().and_then(|d| d.preview.as_ref()) {
             preview.draw(&mut overlay, view, 1, ACCENT);
+        }
+        if let Some(pasting) = self.1.pasting {
+            let on = PasteOn::Side(Side::Sheet(sheet.id));
+            pasting.draw(&mut overlay, view, on, 1);
         }
         vec![still, overlay.into_geometry()]
     }

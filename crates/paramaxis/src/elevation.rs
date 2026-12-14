@@ -11,8 +11,8 @@ use iced::widget::{shader, stack};
 use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 use paramaxis_core::{
     BuildingModel, Category, CategoryKind, CropFrame, DetailLevel, Document, Edge, EdgeLine,
-    EdgeView, ElementId, Line2, NoteShape, Pens, Place, Point2, SectionStep, Side, Sight, Surface,
-    VisualStyle,
+    EdgeView, ElementId, Line2, NoteShape, PasteOn, Pens, Place, Point2, SectionStep, Side, Sight,
+    Surface, VisualStyle,
 };
 use paramaxis_tools::{
     CutFace, CutLayers, DimensionTool, DraftTool, Facing, LevelTool, ModelLineTool, NoteTool,
@@ -236,6 +236,7 @@ pub enum Draws<'a> {
     Dimension(&'a Document, &'a DimensionTool),
     Tag(&'a Document, &'a TagTool),
     Note(&'a Document, &'a NoteTool),
+    Paste(&'a crate::pasting::Pasting),
     /// Something to go along a wall.
     Trim(&'a StructureTool),
     Line(&'a Document, &'a ModelLineTool),
@@ -247,6 +248,12 @@ pub enum Draws<'a> {
 }
 
 impl Elevation {
+    /// How some things that are drawn on it look.
+    pub fn marks_of(&self, ids: &BTreeSet<ElementId>) -> impl Iterator<Item = (ElementId, &Mark)> {
+        let marks = self.marks.iter().filter(|(id, _)| ids.contains(id));
+        marks.map(|(id, mark)| (*id, mark))
+    }
+
     /// `None` if the section it is for no longer exists.
     pub fn new(
         doc: &Document,
@@ -1728,6 +1735,11 @@ impl canvas::Program<Message> for Overlay<'_> {
                 if let Some((at, shown)) = tool.readout() {
                     let at = screen(at.x, at.y);
                     plan::label(&mut frame, shown, Point::new(at.x, at.y - 22.0), ACCENT);
+                }
+            }
+            Some(Draws::Paste(tool)) => {
+                if let Some(side) = side {
+                    tool.draw(&mut frame, view, PasteOn::Side(side), 100);
                 }
             }
             Some(Draws::Note(doc, tool)) if side.is_some() && tool.side() == side => {

@@ -14,9 +14,9 @@ use iced::{
 use paramaxis_core::{
     Annotation, BuildingModel, CLOUD_SLICE, Category, CategoryKind, ComponentShape, Dashes, Design,
     DetailLevel, DimensionShape, Document, Drawn, EdgeLine, EdgeView, ElementId, Enclosure,
-    GridName, Hatch, ImportedPath, ImportedText, Laid, Lettering, Line2, NoteShape, Patterns, Pens,
-    Place, Placed, PlacedDrawing, Point2, Reference, RoomShape, RoomSpace, Sizes, ViewKind,
-    VisualStyle, WallShape,
+    GridName, Hatch, ImportedPath, ImportedText, Laid, Lettering, Line2, NoteShape, PasteOn,
+    Patterns, Pens, Place, Placed, PlacedDrawing, Point2, Reference, RoomShape, RoomSpace, Sizes,
+    ViewKind, VisualStyle, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, Gauge, HoleTool, LayerShape, LineKind, LineTool, ModifyTool,
@@ -364,6 +364,12 @@ pub fn cut_color(coat: paramaxis_core::Coat, dark: bool) -> Color {
 }
 
 impl Plan {
+    /// How some things that are written on it look.
+    pub fn marks_of(&self, ids: &BTreeSet<ElementId>) -> impl Iterator<Item = (ElementId, &Mark)> {
+        let marks = self.marks.iter().filter(|(id, _)| ids.contains(id));
+        marks.map(|(id, mark)| (*id, mark))
+    }
+
     /// `None` if the view has gone.
     pub fn new(doc: &Document, model: &BuildingModel, view: ElementId) -> Option<Self> {
         let mut plan = Self {
@@ -1349,6 +1355,7 @@ fn corners([a, b]: [Point2; 2]) -> [Point2; 4] {
 pub const PAPER_TEXT: f64 = 2.5;
 
 /// Something written on a plan.
+#[derive(Debug, Clone)]
 pub enum Mark {
     Dimension(DimensionShape),
     Tag {
@@ -3142,6 +3149,10 @@ impl canvas::Program<Message> for Canvas<'_> {
                     }
                 }
             }
+            Some(Tool::Paste(tool)) => {
+                let on = PasteOn::Plan(self.plan.id);
+                tool.draw(&mut overlay, view, on, self.plan.scale);
+            }
             Some(Tool::Group(kind)) => {
                 let pointer = cursor.position_in(bounds).map(|p| view.to_model(p, size));
                 let copy = self.doc.copies_of(*kind).first().copied();
@@ -4394,7 +4405,8 @@ pub fn draw_box(frame: &mut Frame, start: Point, end: Point) {
     }
 }
 
-fn draw_modify(frame: &mut Frame, tool: &ModifyTool, view: Transform) {
+/// Draws what a tool would move or make, and what it snaps to.
+pub fn draw_carried(frame: &mut Frame, tool: &ModifyTool, view: Transform) {
     let size = frame.size();
     let screen = |p| view.to_screen(p, size);
     let body = Path::new(|path| {
@@ -4412,18 +4424,24 @@ fn draw_modify(frame: &mut Frame, tool: &ModifyTool, view: Transform) {
     for line in tool.preview_lines() {
         frame.stroke(&path_of(*line, view, size), stroke(ACCENT, 1.5));
     }
+    if let Some(snap) = tool.snap() {
+        draw_snap(frame, snap, view);
+    }
+}
+
+fn draw_modify(frame: &mut Frame, tool: &ModifyTool, view: Transform) {
+    let size = frame.size();
+    let screen = |p| view.to_screen(p, size);
     for guide in tool.guides() {
         frame.stroke(&path_of(*guide, view, size), dashed(SNAP));
     }
+    draw_carried(frame, tool, view);
     if let Some(centre) = tool.centre() {
         frame.stroke(&Path::circle(screen(centre), 6.0), stroke(SNAP, 2.0));
     }
     if let Some((at, shown)) = tool.readout() {
         let at = screen(at);
         label(frame, shown.into(), Point::new(at.x, at.y - 22.0), ACCENT);
-    }
-    if let Some(snap) = tool.snap() {
-        draw_snap(frame, snap, view);
     }
 }
 

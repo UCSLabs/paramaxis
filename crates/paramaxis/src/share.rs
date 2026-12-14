@@ -239,6 +239,7 @@ impl App {
             Message::Note(message) => self.update_note(message),
             Message::Referring(message) => self.update_referring(message),
             Message::BoxSize(message) => self.update_box_size(message),
+            Message::Paste(message) => self.update_pasting(message),
             Message::Templates(message) => self.update_templates(message),
             Message::Choose(view) => self.review.shown = view,
             Message::ShowCategory(category, on) => {
@@ -495,6 +496,7 @@ impl App {
             Page::ModelText => self.edit_model_text(),
             Page::Note => self.edit_note(),
             Page::Referring => self.find_referring(),
+            Page::Paste => self.review.pasting = Default::default(),
             Page::BoxSize => {
                 let around = self.usual_section_box();
                 self.review.box_size = crate::box_size::Draft::new(around);

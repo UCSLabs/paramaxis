@@ -52,6 +52,8 @@ pub enum Page {
     Referring,
     /// How large the section box is.
     BoxSize,
+    /// Which levels to put copies on.
+    Paste,
     Templates,
     Materials,
     /// The project's own patterns.
@@ -104,6 +106,7 @@ pub struct Review {
     pub note: crate::notes::Draft,
     pub referring: crate::referring::Draft,
     pub box_size: crate::box_size::Draft,
+    pub pasting: crate::pasting::Draft,
     pub templates: crate::templates::Draft,
     pub materials: crate::materials::Draft,
     pub patterns: crate::patterns::Draft,
@@ -137,6 +140,7 @@ pub enum Message {
     Note(crate::notes::Message),
     Referring(crate::referring::Message),
     BoxSize(crate::box_size::Message),
+    Paste(crate::pasting::Message),
     Templates(crate::templates::Message),
     Compare(usize, Category, bool),
     Look,
@@ -1116,6 +1120,7 @@ impl Review {
             note: Default::default(),
             referring: Default::default(),
             box_size: Default::default(),
+            pasting: Default::default(),
             templates: Default::default(),
             materials: Default::default(),
             patterns: Default::default(),
@@ -1164,6 +1169,7 @@ impl Review {
             Page::Note => crate::notes::view(doc, &self.note).map(Message::Note),
             Page::Referring => crate::referring::view(doc, &self.referring).map(Message::Referring),
             Page::BoxSize => crate::box_size::view(&self.box_size).map(Message::BoxSize),
+            Page::Paste => crate::pasting::view(doc, &self.pasting).map(Message::Paste),
             Page::Templates => crate::templates::view(doc, &self.templates).map(Message::Templates),
         };
         // As large as what is in it needs.
@@ -1185,6 +1191,7 @@ impl Review {
             Page::Note => (640.0, 540.0),
             Page::Referring => (600.0, 460.0),
             Page::BoxSize => (460.0, 300.0),
+            Page::Paste => (420.0, 380.0),
             Page::Templates => (700.0, 520.0),
             Page::Worksets if doc.sharing().is_none() => (560.0, 270.0),
             Page::Shown | Page::Backups => (560.0, 560.0),

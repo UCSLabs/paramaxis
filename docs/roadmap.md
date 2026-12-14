@@ -175,6 +175,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 164. Checking the spelling of notes, in British or American English
 165. Several leaders on a note, curved ones, and dragging them
 166. Notes moved without what they point to, and corners of grids dragged
+167. Cut, copy and paste, in place and on other levels
 
 Cloud features are excluded, as in the spec (21).
 
@@ -266,6 +267,10 @@ Cloud features are excluded, as in the spec (21).
   Properties. A box there can miss things of which hardly anything shows. Pipes, ducts and
   railings do not stretch to stay joined to what is moved, and raising one copy of a group leaves the
   others as they are until the group is next edited. Nothing is dragged in 3D but the section box.
+- What is copied is kept until the project is closed, and cannot be pasted into another one or into
+  other programs. What is built is pasted in plans only, held by its middle rather than by a point that is chosen,
+  and is not turned on the way. Tags, dimensions and joins to what was left behind that went when something was cut
+  do not come back with it unless they were selected too.
 - Grids that curve or turn show in plans only, and are neither dimensioned nor drawn on. None of the parts of one that
   turns is drawn to the side of where it is clicked.
   How long grids are, which ends have names and how far aside those are is the same in every plan,
@@ -300,7 +305,7 @@ Cloud features are excluded, as in the spec (21).
   them short, and are left out of sheets written as DWG or DXF and of drawings put on plans. Those
   embedded in a drawing from another program are left out. The number of a revision is always at
   the same corner of its cloud. What is drawn on a sheet itself cannot be
-  copied, turned or selected with a box there, and regions on one cannot be reshaped. Matchlines cannot be reshaped, and are on one plan or all of them. Print opens a PDF to print from rather than a print dialog. Text in
+  turned or selected with a box there, and regions on one cannot be reshaped. Matchlines cannot be reshaped, and are on one plan or all of them. Print opens a PDF to print from rather than a print dialog. Text in
   PDFs is Helvetica, with no letters beyond western European ones.
 - Detail level cannot be changed for one category,
   nor the patterns and transparency of faces. Underlays show one whole level as it is usually cut, without its rooms, writing or grids,

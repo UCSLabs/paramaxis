@@ -88,6 +88,8 @@ pub enum Tool {
     Linework(LineworkTool),
     /// Places copies of a group, each with one click.
     Group(ElementId),
+    /// Puts down what was copied.
+    Paste(Box<crate::pasting::Pasting>),
 }
 
 /// Puts tags beside elements.
@@ -161,6 +163,7 @@ impl Tool {
             Self::Tag(_) => "Click an element to tag it.",
             Self::Through(pick) => pick.prompt(),
             Self::Group(_) => "Click where the middle of the group goes.",
+            Self::Paste(_) => "Click where the middle of what was copied goes.",
             Self::Note(t) => t.prompt(),
             Self::Draft(t, _) => t.prompt(),
             Self::Component(t) => t.prompt(),
@@ -222,7 +225,8 @@ impl Tool {
             | Self::Through(_)
             | Self::Tag(_)
             | Self::Linework(_)
-            | Self::Group(_) => {}
+            | Self::Group(_)
+            | Self::Paste(_) => {}
         }
     }
 
@@ -270,6 +274,7 @@ impl Tool {
                 t.click(doc, walls, pointer);
                 Done::Marked(Ok(None))
             }
+            Self::Paste(t) => Done::Modified(t.plan_click(doc, view, walls, pointer)),
             Self::Group(kind) => {
                 let placed =
                     doc.transact("Place Group", |t| t.place_group(*kind, level, pointer.at));
@@ -312,6 +317,7 @@ impl Tool {
             | Self::Through(_)
             | Self::Component(_)
             | Self::Group(_)
+            | Self::Paste(_)
             | Self::Join(_)
             | Self::Structure(_)
             | Self::Text(_)
@@ -343,6 +349,7 @@ impl Tool {
             | Self::Through(_)
             | Self::Component(_)
             | Self::Group(_)
+            | Self::Paste(_)
             | Self::Structure(_)
             | Self::Run(_)
             | Self::Stair(_)
@@ -378,6 +385,7 @@ impl Tool {
             | Self::Through(_)
             | Self::Component(_)
             | Self::Group(_)
+            | Self::Paste(_)
             | Self::Structure(_)
             | Self::Run(_)
             | Self::Stair(_)
@@ -423,6 +431,7 @@ impl Tool {
             | Self::Through(_)
             | Self::Component(_)
             | Self::Group(_)
+            | Self::Paste(_)
             | Self::Linework(_)
             | Self::Text(_) => false,
             Self::Hole(t, _) => t.escape(),
@@ -453,6 +462,7 @@ impl Tool {
             | Self::Through(_)
             | Self::Component(_)
             | Self::Group(_)
+            | Self::Paste(_)
             | Self::Linework(_)
             | Self::Text(_) => {}
             Self::Hole(t, _) => drop(t.escape()),
@@ -484,6 +494,7 @@ impl Tool {
             | Self::Tag(_)
             | Self::Through(_)
             | Self::Group(_)
+            | Self::Paste(_)
             | Self::Join(_)
             | Self::Linework(_)
             | Self::Note(_) => {}

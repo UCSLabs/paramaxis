@@ -48,6 +48,7 @@ mod notes;
 mod option;
 mod parameter;
 mod part;
+mod paste;
 mod pens;
 mod phase;
 mod plane;
@@ -135,6 +136,7 @@ pub use parameter::{
     ParameterSource, SharedGuid, Value,
 };
 pub use part::PartShape;
+pub use paste::{Clip, PasteOn};
 pub use pens::{Dashes, LineMark, LinePattern, LineWeights, OwnLinePattern, PENS, Pens};
 pub use phase::{Moment, Phase, PhaseFilter, PhaseStatus};
 pub use plane::{ModelLine, Surface, WorkPlane};

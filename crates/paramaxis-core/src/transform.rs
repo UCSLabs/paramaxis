@@ -436,7 +436,7 @@ impl Transaction<'_> {
         Ok(self.copy_pairs(ids, transform)?.into_values().collect())
     }
 
-    fn copy_pairs(
+    pub(crate) fn copy_pairs(
         &mut self,
         ids: &BTreeSet<ElementId>,
         transform: &Transform,
@@ -579,6 +579,7 @@ impl Transaction<'_> {
             }
             copies.insert(id, self.add(record));
         }
+        crate::paste::repoint(self, &copies)?;
         Ok(copies)
     }
 
