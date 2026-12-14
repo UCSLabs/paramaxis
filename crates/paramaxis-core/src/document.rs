@@ -1271,7 +1271,7 @@ impl Document {
             let ridge = corners.map(|(_, z)| *z).fold(0.0, f64::max);
             // The same everywhere, so that the top meets at hips and ridges.
             let thickness = thickness / steepest.atan().cos();
-            return Ok(SlabShape {
+            let mut shape = SlabShape {
                 id,
                 category,
                 loops: crate::slab::flatten(&slab.loops, &slab.bulges),
@@ -1282,7 +1282,11 @@ impl Document {
                 coats,
                 layers,
                 joined: slab.joined,
-            });
+            };
+            if slab.rafters == crate::RafterCut::Square {
+                shape.cut_square();
+            }
+            return Ok(shape);
         }
         let (bottom, top) = if category == Category::Floors {
             (at - thickness, at)
@@ -1924,7 +1928,22 @@ impl Document {
                 PhaseCreated,
                 PhaseDemolished,
             ],
-            Category::Roofs | Category::Ceilings | Category::Soffits => &[
+            Category::Roofs => &[
+                RafterCut,
+                Level,
+                HeightOffset,
+                PatternAcross,
+                PatternUp,
+                PatternTurn,
+                Perimeter,
+                Area,
+                Volume,
+                Mark,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
+            Category::Ceilings | Category::Soffits => &[
                 Level,
                 HeightOffset,
                 PatternAcross,
@@ -2030,6 +2049,7 @@ impl Document {
             Category::Fascias | Category::Gutters | Category::SlabEdges => &[
                 UpOffset,
                 EdgeOffset,
+                ReturnLength,
                 Length,
                 Volume,
                 Weight,
@@ -2343,8 +2363,11 @@ impl Document {
                 }
                 Shape::Opening(_) => Self::instance_built_ins(Category::WallOpenings),
                 // Only floors span.
-                Shape::Slab(_) if self.category(target)? != Category::Floors => {
+                Shape::Slab(ref s) if !s.slopes.is_empty() && s.profile.is_none() => {
                     Self::instance_built_ins(Category::Roofs)
+                }
+                Shape::Slab(_) if self.category(target)? != Category::Floors => {
+                    Self::instance_built_ins(Category::Ceilings)
                 }
                 Shape::Slab(_) => Self::instance_built_ins(Category::Floors),
                 Shape::Shaft(ref s) if s.through.is_some() => &[
@@ -2504,6 +2527,7 @@ impl Document {
                     .name()
                     .into(),
             ),
+            B::RafterCut => Value::Choice(self.slab(target)?.rafters.name().into()),
             B::WrapsAtEnds => {
                 Value::Choice(self.wall_structure(target)?.wrapping().ends.name().into())
             }
@@ -2657,6 +2681,7 @@ impl Document {
             | B::Spacing
             | B::Cover
             | B::EdgeOffset
+            | B::ReturnLength
             | B::UpOffset
             | B::WallOffset
             | B::OnInterior

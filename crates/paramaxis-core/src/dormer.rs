@@ -142,8 +142,16 @@ impl SlabShape {
             .flat_map(|face| {
                 let parts = crate::cut::pieces(&[face.outline()], &kept, true);
                 let parts = parts.into_iter().filter_map(tidy).map(move |outline| {
+                    let leans = match face.leans.is_empty() {
+                        true => vec![],
+                        false => outline
+                            .iter()
+                            .map(|p| crate::cut::lean_at(&face, *p))
+                            .collect(),
+                    };
                     let corners = outline.into_iter().map(|p| (p, face.height_at(p)));
                     RoofFace {
+                        leans,
                         corners: corners.collect(),
                         ..face.clone()
                     }

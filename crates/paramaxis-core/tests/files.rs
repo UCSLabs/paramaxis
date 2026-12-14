@@ -883,6 +883,16 @@ fn everything() -> (Project, ElementId) {
             let edges = std::collections::BTreeSet::from([0, 2]);
             let board = t.create_edging(of(t, Category::Fascias, 0), roof, &edges)?;
             t.set_parameter(board, BuiltIn::EdgeOffset, Value::Length(0.1 + 0.2))?;
+            t.set_parameter(board, BuiltIn::ReturnLength, Value::Length(100.0 / 3.0))?;
+            let cut = Value::Choice(RafterCut::Square.name().into());
+            let lean_to = [(0.0, 0.0), (2000.0, 0.0), (2000.0, 1500.0), (0.0, 1500.0)];
+            let lean_to = Boundary {
+                loops: vec![lean_to.map(|(x, y)| corner(x - 40_000.0, y)).to_vec()],
+                slopes: vec![vec![Some(0.1 + 0.2), None, None, None]],
+                ..Boundary::default()
+            };
+            let lean_to = t.create_slab(of(t, Category::Roofs, 0), l1, 2000.0, lean_to)?;
+            t.set_parameter(lean_to, BuiltIn::RafterCut, cut)?;
             let arrow = SlopeArrow {
                 line: line(-30_000.0, 0.0, -29_000.0, 1000.0 / 3.0),
                 tail: 0.1 + 0.2,
@@ -2561,12 +2571,19 @@ fn files_saved_by_format_160_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_161_still_open() {
+    let doc = Document::from_file(include_str!("data/format-161.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_161_still_open() {
-    assert_eq!(FORMAT_VERSION, 161);
-    let text = include_str!("data/format-161.paramaxis");
+fn files_saved_by_format_162_still_open() {
+    assert_eq!(FORMAT_VERSION, 162);
+    let text = include_str!("data/format-162.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

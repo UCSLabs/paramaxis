@@ -150,6 +150,13 @@ pub(crate) struct Edging {
     /// How far it is above where it would be, and out from the edge.
     pub up: f64,
     pub out: f64,
+    /// How far it goes on round the corner at each end that meets nothing.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub returns: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 /// A straight piece of an edge, with the outside on its right.
@@ -158,12 +165,24 @@ struct Piece {
     line: Line2,
     /// Elevations of the underside of the host at its ends.
     heights: [f64; 2],
+    /// Where its host is cut square to its slope, how far the top of that is
+    /// beyond its foot, for each millimetre up, and how steep the slope is.
+    lean: f64,
+    pitch: f64,
+    /// How much lower than usual it is, and how far the host goes out there.
+    drop: f64,
+    beyond: f64,
 }
 
 impl Piece {
     fn outwards(&self) -> (f64, f64) {
         let (dx, dy) = self.line.direction_at(0.0);
         (dy, -dx)
+    }
+
+    /// Whether it is along eaves that are cut square.
+    fn is_square(&self) -> bool {
+        self.lean > 1e-6 && self.slope().abs() < 1e-4
     }
 
     fn slope(&self) -> f64 {
@@ -210,10 +229,15 @@ fn pieces(boundary: &Boundary, slab: &SlabShape, edges: &BTreeSet<usize>) -> Vec
         true => Piece {
             line: Line2::new(p.line.end, p.line.start),
             heights: [p.heights[1], p.heights[0]],
+            ..p
         },
     };
     pieces.into_iter().map(turn).collect()
 }
+
+/// The side of a face along an edge: how far along and how high each end is, how
+/// its top leans, and how steep the face is.
+type Side = ([(f64, f64); 2], [f64; 2]);
 
 /// A straight edge, in as many pieces as the roof has slopes along it.
 fn along_faces(edge: Line2, slab: &SlabShape) -> Vec<Piece> {
@@ -221,28 +245,106 @@ fn along_faces(edge: Line2, slab: &SlabShape) -> Vec<Piece> {
         return vec![Piece {
             line: edge,
             heights: [slab.bottom; 2],
+            lean: 0.0,
+            pitch: 0.0,
+            drop: 0.0,
+            beyond: 0.0,
         }];
     }
-    let mut found: Vec<[(f64, f64); 2]> = vec![];
+    let mut found: Vec<Side> = vec![];
+    let (dx, dy) = edge.direction_at(0.0);
     for face in &slab.faces {
         let next = face.corners.iter().cycle().skip(1);
-        for ((a, low), (b, high)) in face.corners.iter().zip(next) {
+        for (i, ((a, low), (b, high))) in face.corners.iter().zip(next).enumerate() {
             let on = |p: Point2| edge.left_of(p).abs() < 0.5;
             let (from, to) = (edge.distance_along(*a), edge.distance_along(*b));
             let mut ends = [(from, *low), (to, *high)];
             ends.sort_by(|a, b| a.0.total_cmp(&b.0));
             let inside = ends[0].0 > -0.5 && ends[1].0 < edge.length() + 0.5;
             if on(*a) && on(*b) && inside && ends[1].0 - ends[0].0 > 0.5 {
-                found.push(ends);
+                // How far its top is out from its foot, of what is across the edge.
+                let across = |i: usize| {
+                    let lean = face.leans.get(i % face.corners.len());
+                    lean.map_or(0.0, |(x, y)| (x * dy - y * dx).abs())
+                };
+                let lean = (across(i) + across(i + 1)) / 2.0;
+                found.push((ends, [lean, face.pitch]));
             }
         }
     }
-    found.sort_by(|a, b| a[0].0.total_cmp(&b[0].0));
-    let piece = |[(from, low), (to, high)]: [(f64, f64); 2]| Piece {
+    found.sort_by(|a, b| a.0[0].0.total_cmp(&b.0[0].0));
+    let piece = |([(from, low), (to, high)], [lean, pitch]): Side| Piece {
         line: edge.part(from, to),
         heights: [slab.bottom + low, slab.bottom + high],
+        lean,
+        pitch,
+        drop: lean * pitch * slab.thickness,
+        beyond: lean * slab.thickness,
     };
     found.into_iter().map(piece).collect()
+}
+
+/// Short pieces that go on round the corner from the ends of others, level,
+/// where those meet nothing.
+fn returns(pieces: &[Piece], slab: &SlabShape, length: f64) -> Vec<Piece> {
+    let mut found = vec![];
+    let sides: Vec<Line2> = slab
+        .loops
+        .iter()
+        .flat_map(|l| crate::slab::edges(l))
+        .collect();
+    for piece in pieces.iter().filter(|p| p.slope().abs() < 1e-4) {
+        for (i, at) in [piece.line.start, piece.line.end].into_iter().enumerate() {
+            let meets = |p: &Piece| near(if i == 0 { p.line.end } else { p.line.start }, at);
+            if pieces.iter().any(meets) {
+                continue;
+            }
+            // Along the side that the edge meets there.
+            let mut away = sides.iter().filter_map(|s| match () {
+                () if near(s.start, at) => Some(*s),
+                () if near(s.end, at) => Some(Line2::new(s.end, s.start)),
+                () => None,
+            });
+            let own = piece.line.direction_at(0.0);
+            let side = away.find(|s| {
+                let (x, y) = s.direction_at(0.0);
+                (x * own.1 - y * own.0).abs() > 0.05
+            });
+            let Some(side) = side else { continue };
+            let end = side.at(length.min(side.length()));
+            found.push(Piece {
+                line: match i {
+                    0 => Line2::new(end, at),
+                    _ => Line2::new(at, end),
+                },
+                heights: [piece.heights[i]; 2],
+                lean: 0.0,
+                pitch: 0.0,
+                beyond: 0.0,
+                drop: piece.drop,
+            });
+        }
+    }
+    found
+}
+
+/// Where the corner goes of two lines that move so far out: how far along each
+/// of their directions out.
+fn corner_out(own: ((f64, f64), f64), other: Option<((f64, f64), f64)>) -> (f64, f64) {
+    let ((x, y), far) = own;
+    let alone = (x * far, y * far);
+    let Some(((p, q), off)) = other else {
+        return alone;
+    };
+    let along = x * p + y * q;
+    let square = 1.0 - along * along;
+    // Turning back on itself would make a spike, and straight on has no corner.
+    if along <= -0.9 || square < 1e-3 {
+        let (x, y) = mitre((x, y), Some((p, q)));
+        return (x * far, y * far);
+    }
+    let (a, b) = ((far - along * off) / square, (off - along * far) / square);
+    (x * a + p * b, y * a + q * b)
 }
 
 /// How far each step out from a corner goes, to meet the same from the piece
@@ -330,7 +432,11 @@ impl Document {
             self.slab_boundary(edging.host)?,
             self.uncut_slab(edging.host)?,
         );
-        let pieces = pieces(&boundary, &slab, &edging.edges);
+        let mut pieces = pieces(&boundary, &slab, &edging.edges);
+        if edging.returns >= MIN_SIZE {
+            let returns = returns(&pieces, &slab, edging.returns);
+            pieces.extend(returns);
+        }
         Ok((pieces, slab.thickness))
     }
 
@@ -360,30 +466,49 @@ impl Document {
             let own = piece.outwards();
             let before = pieces.iter().find(|p| near(p.line.end, start));
             let after = pieces.iter().find(|p| near(p.line.start, end));
-            let first = mitre(own, before.map(Piece::outwards));
-            let last = mitre(own, after.map(Piece::outwards));
-            let place = |p: Point2, by: (f64, f64), out: f64| {
-                let out = out + edging.out;
-                Point2::new(p.x + by.0 * out, p.y + by.1 * out)
+            // Boards lie against the eaves, and the rest hang upright beyond them.
+            let leans = matches!(profile, EdgeProfile::Board { .. });
+            let over = |p: &Piece, out: f64, z: f64| {
+                let back = match leans && p.is_square() {
+                    true => z * p.pitch,
+                    false => 0.0,
+                };
+                out + edging.out + p.beyond + back
+            };
+            let place = |p: Point2, next: Option<&Piece>, out: f64, z: f64| {
+                let next = next.map(|n| (n.outwards(), over(n, out, z)));
+                let (x, y) = corner_out((own, over(piece, out, z)), next);
+                Point2::new(p.x + x, p.y + y)
             };
             let (slope, (dx, dy)) = (piece.slope(), piece.line.direction_at(0.0));
             for [inner, outer, low, high] in &strips {
-                let outline = vec![
-                    place(start, first, *outer),
-                    place(end, last, *outer),
-                    place(end, last, *inner),
-                    place(start, first, *inner),
-                ];
+                let outline = |z: f64| {
+                    vec![
+                        place(start, before, *outer, z),
+                        place(end, after, *outer, z),
+                        place(end, after, *inner, z),
+                        place(start, before, *inner, z),
+                    ]
+                };
+                let (foot, top) = (outline(*low), outline(*high));
                 // Nothing is left of a piece shorter than its corners take up.
                 let long = |a: Point2, b: Point2| (b.x - a.x) * dx + (b.y - a.y) * dy > 0.1;
-                if !long(outline[0], outline[1]) || !long(outline[3], outline[2]) {
+                if [&foot, &top]
+                    .iter()
+                    .any(|l| !long(l[0], l[1]) || !long(l[3], l[2]))
+                {
                     continue;
                 }
-                let along = (outline[0].x - start.x) * dx + (outline[0].y - start.y) * dy;
-                let z = piece.heights[0] + up + slope * along;
+                let along = (foot[0].x - start.x) * dx + (foot[0].y - start.y) * dy;
+                let z = piece.heights[0] + up - piece.drop + slope * along;
+                let is_upright = foot
+                    .iter()
+                    .zip(&top)
+                    .all(|(a, b)| (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6);
                 prisms.push(Prism {
                     tilt: (dx * slope, dy * slope),
-                    ..prism(outline, z + low, z + high, color)
+                    top: (!is_upright && slope.abs() < 1e-4).then_some(top),
+                    ..prism(foot, z + low, z + high, color)
                 });
             }
         }
@@ -434,6 +559,7 @@ impl Transaction<'_> {
             edges: edges.clone(),
             up: 0.0,
             out: out.fold(0.0, f64::max),
+            returns: 0.0,
         };
         self.add_structural(type_id, category, Structural::Edging(edging))
     }

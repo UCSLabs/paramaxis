@@ -18,9 +18,9 @@ pub struct RoofFace {
     pub edge: Line2,
     /// Height above the eaves at that edge.
     pub base: f64,
-    /// How far each corner of its top leans from the one under it, from 0 for
-    /// upright to 1 for square to the slope. Empty if all are upright.
-    pub leans: Vec<f64>,
+    /// How far each corner of its top is east and north of the one under it, for
+    /// each millimetre up. Empty if all are upright.
+    pub leans: Vec<(f64, f64)>,
 }
 
 impl RoofFace {
@@ -42,10 +42,9 @@ impl RoofFace {
         if self.leans.is_empty() {
             return self.corners.clone();
         }
-        let (x, y) = self.lean(rise);
         let corners = self.corners.iter().zip(&self.leans);
-        let corners = corners.map(|((p, _), share)| {
-            let p = Point2::new(p.x + x * share, p.y + y * share);
+        let corners = corners.map(|((p, _), (x, y))| {
+            let p = Point2::new(p.x + x * rise, p.y + y * rise);
             (p, self.height_at(p))
         });
         corners.collect()

@@ -215,6 +215,8 @@ built_ins! {
     EdgeOffset, "Offset From Edge", Length, Constraints, Instance;
     WallOffset, "Offset From Wall", Length, Constraints, Instance;
     OnInterior, "On Interior Face", YesNo, Constraints, Instance;
+    ReturnLength, "Return Length", Length, Constraints, Instance;
+    RafterCut, "Rafter Cut", Choice, Construction, Instance;
     UpOffset, "Vertical Offset", Length, Constraints, Instance;
     FarClip, "Far Clip Offset", Length, Constraints, Instance;
     RunWidth, "Run Width", Length, Dimensions, Instance;

@@ -586,6 +586,9 @@ pub(crate) struct Slab {
     /// The roof that this one stops at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joined: Option<ElementId>,
+    /// How the eaves of a roof that slopes are cut.
+    #[serde(default, skip_serializing_if = "crate::RafterCut::is_usual")]
+    pub rafters: crate::RafterCut,
 }
 
 /// Where the pattern of a face starts from its middle, and how far that is

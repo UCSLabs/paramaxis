@@ -1269,6 +1269,19 @@ mod tests {
         assert!((whole - shape.volume() - gone).abs() < 1e4);
         assert!((volume(&points, &faces) / (whole - gone) - 1.0).abs() < 1e-4);
         assert!(is_closed(&faces));
+        // So are ones with their eaves cut square.
+        doc.transact("Cut", |t| {
+            let cut = paramaxis_core::RafterCut::Square.name();
+            let cut = paramaxis_core::Value::Choice(cut.into());
+            t.set_parameter(roof, paramaxis_core::BuiltIn::RafterCut, cut)
+        })
+        .unwrap();
+        let shape = doc.slab_shape(roof).unwrap();
+        let Body::Mesh { points, faces } = sloping(&shape) else {
+            panic!()
+        };
+        assert!(is_closed(&faces));
+        assert!((volume(&points, &faces) / shape.volume() - 1.0).abs() < 1e-4);
     }
 
     #[test]

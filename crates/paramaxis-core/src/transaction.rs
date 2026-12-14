@@ -1147,6 +1147,7 @@ impl<'a> Transaction<'a> {
                 pattern: Default::default(),
                 span: Default::default(),
                 joined: None,
+                rafters: Default::default(),
             }),
             Values::new(),
         ))
@@ -2000,6 +2001,12 @@ impl<'a> Transaction<'a> {
                     _ => size.height = v,
                 }
                 self.update_type(target, |t| t.size = Some(size))
+            }
+            (B::RafterCut, Value::Choice(name)) => {
+                let cut = crate::RafterCut::from_name(&name).ok_or_else(|| {
+                    Error::InvalidValue(format!("rafters cannot have a \"{name}\""))
+                })?;
+                self.update_slab(target, |s| s.rafters = cut)
             }
             (B::WrapsAtOpenings | B::WrapsAtEnds, Value::Choice(name)) => {
                 let wrap = crate::Wrap::from_name(&name).ok_or_else(|| {

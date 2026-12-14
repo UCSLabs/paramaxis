@@ -131,7 +131,7 @@ fn without_holes(shape: Vec<Loop>) -> Vec<Loop> {
 }
 
 /// How far a point leans, going by the side of a face that it is on.
-fn lean_at(face: &RoofFace, p: Point2) -> f64 {
+pub(crate) fn lean_at(face: &RoofFace, p: Point2) -> (f64, f64) {
     let count = face.leans.len();
     let sides = (0..count).map(|i| (i, (i + 1) % count));
     let mut found = sides.filter_map(|(i, j)| {
@@ -140,9 +140,10 @@ fn lean_at(face: &RoofFace, p: Point2) -> f64 {
         let along = side.distance_along(p);
         let is_on = side.left_of(p).abs() < 0.1 && along > -0.1 && along < length + 0.1;
         let share = (along / length).clamp(0.0, 1.0);
-        is_on.then(|| face.leans[i] + (face.leans[j] - face.leans[i]) * share)
+        let (a, b) = (face.leans[i], face.leans[j]);
+        is_on.then_some((a.0 + (b.0 - a.0) * share, a.1 + (b.1 - a.1) * share))
     });
-    found.next().unwrap_or(0.0)
+    found.next().unwrap_or((0.0, 0.0))
 }
 
 pub(crate) fn is_around(loops: &[Loop], p: Point2) -> bool {
@@ -214,11 +215,11 @@ impl SlabShape {
                         let mut leans = vec![];
                         if is_square || !face.leans.is_empty() {
                             let lean = |p: &Point2| match is_around(loops, *p) {
-                                true if is_square => 1.0,
+                                true if is_square => face.lean(1.0),
                                 _ => lean_at(&face, *p),
                             };
                             leans = outline.iter().map(lean).collect();
-                            if leans.iter().all(|l| *l == 0.0) {
+                            if leans.iter().all(|l| *l == (0.0, 0.0)) {
                                 leans.clear();
                             }
                         }

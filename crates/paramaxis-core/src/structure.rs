@@ -746,6 +746,7 @@ impl Structural {
             Self::Edging(_) => &[
                 UpOffset,
                 EdgeOffset,
+                ReturnLength,
                 Length,
                 Volume,
                 Weight,
@@ -1640,6 +1641,7 @@ impl Document {
             (B::OnInterior, Structural::Trim(trim)) => Value::YesNo(trim.interior),
             (B::UpOffset, Structural::Edging(edging)) => length(edging.up),
             (B::EdgeOffset, Structural::Edging(edging)) => length(edging.out),
+            (B::ReturnLength, Structural::Edging(edging)) => length(edging.returns),
             (B::Volume, _) => Value::Volume(self.quantities(id)?.0),
             (B::Length | B::TotalLength, _) => length(self.quantities(id)?.1),
             (B::Quantity, _) => Value::Integer(self.quantities(id)?.2 as i64),
@@ -1667,6 +1669,7 @@ impl Document {
             BuiltIn::WrapsAtOpenings | BuiltIn::WrapsAtEnds => {
                 crate::Wrap::ALL.map(|w| w.name()).to_vec()
             }
+            BuiltIn::RafterCut => crate::RafterCut::ALL.map(|c| c.name()).to_vec(),
             BuiltIn::StairSupport => crate::StairSupport::ALL.map(|s| s.name()).to_vec(),
             BuiltIn::ZJustification => Justification::ALL.map(|j| j.name()).to_vec(),
             BuiltIn::TagOrientation => crate::TagTurn::ALL.map(|t| t.name()).to_vec(),
@@ -2017,6 +2020,16 @@ impl Transaction<'_> {
             }
             (B::UpOffset, Structural::Edging(edging)) => Some(&mut edging.up),
             (B::EdgeOffset, Structural::Edging(edging)) => Some(&mut edging.out),
+            (B::ReturnLength, Structural::Edging(edging)) => {
+                if let Value::Length(v) = value
+                    && !(0.0..=10_000.0).contains(v)
+                {
+                    return Err(Error::InvalidValue(
+                        "returns go from 0 to 10 m round a corner".into(),
+                    ));
+                }
+                Some(&mut edging.returns)
+            }
             // The rest are shared with other kinds of element.
             _ => return Ok(false),
         };

@@ -762,7 +762,7 @@ fn plan_slab(s: &SlabShape) -> PlanSlab {
     PlanSlab {
         id: s.id,
         category: s.category,
-        loops: s.loops.clone(),
+        loops: s.top_loops(),
         ridges: s.ridges(),
     }
 }

@@ -272,8 +272,19 @@ impl SlabShape {
         if self.faces.is_empty() {
             return self.area() * self.thickness;
         }
-        let plan = |f: &RoofFace| f.area() * f.pitch.atan().cos();
-        self.faces.iter().map(plan).sum::<f64>() * self.thickness
+        // Right however its sides lean, as they are flat.
+        let plan = |f: &RoofFace, up: f64| {
+            let outline: Loop = f.corners_up(up).iter().map(|(p, _)| *p).collect();
+            signed_area(&outline).abs()
+        };
+        let whole = |f: &RoofFace| match f.leans.is_empty() {
+            true => plan(f, 0.0),
+            false => {
+                let [low, middle, high] = [0.0, 0.5, 1.0].map(|t| plan(f, self.thickness * t));
+                (low + 4.0 * middle + high) / 6.0
+            }
+        };
+        self.faces.iter().map(whole).sum::<f64>() * self.thickness
     }
 }
 

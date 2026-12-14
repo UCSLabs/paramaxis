@@ -258,6 +258,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 247. Materials of doors, windows, structure and the parts of families (9.8, 13.1)
 248. Fifteen designs of door and window, with sizes for their frames and panes (9.8)
 249. Lines and arcs for plans in families, and what doors and windows look like there (16.8)
+250. Eaves cut square to the slope, and fascias and gutters that return round corners (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -275,7 +276,7 @@ Drawing and editing:
 5. Real materials for doors, windows, families, structure and stairs, not fixed looks (done)
 6. More designs of door and window, and frames with sizes (done)
 7. Symbols in plans for doors and windows with parts of their own (done)
-8. Eaves cut square or upright, and returns on fascias and gutters
+8. Eaves cut square or upright, and returns on fascias and gutters (done)
 9. Beams cut back where they meet columns and each other
 10. Groups with their writing, saved to files
 
@@ -391,8 +392,8 @@ engineer to look at the results of the structural and energy checks.
   is level, at its lowest point. Soffits do not follow the roof if it changes, and neither is cut
   where they overlap. Fascias, gutters and slab edges are picked in plans only,
   have built-in shapes rather than drawn profiles, and the ground is not dug out for slab edges.
-  Their ends are cut square, with no returns or downpipes. Where a sloping fascia meets a
-  level one their edges differ by a little, as the slope goes on across the board's thickness. Eaves are cut upright, and an attached wall meets the roof at
+  Their ends are cut square, with no stop ends or downpipes, and a return is level and goes along one side only. Where a sloping fascia meets a
+  level one their edges differ by a little, as the slope goes on across the board's thickness. Eaves are cut upright or square, with no level cut under a square or upright one; where the slopes on either side of a hip differ neither is quite square. Roofs drawn from the side and by a slope arrow have upright ones only. An attached wall meets the roof at
   the height of the wall's middle rather than following it across its thickness.
 - Layers show in plans at 1:50 and larger, and where sections and section boxes cut, unless the view is
   coarse. In plans, those of a wall that ends on the side of another go on through its finishes to

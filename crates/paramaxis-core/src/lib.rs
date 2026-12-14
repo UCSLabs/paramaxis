@@ -25,6 +25,7 @@ mod document;
 mod dormer;
 mod drafting;
 mod drafting_view;
+mod eaves;
 mod edging;
 mod elevation_mark;
 mod energy;
@@ -133,6 +134,7 @@ pub use document::{DeletionImpact, Document};
 pub use drafting::HEIGHT_OVER;
 pub use drafting::{CurveSays, SpotSays};
 pub use drafting::{Draft, Drawn, DrawnEdge, MarkShape, RegionFill, Side, ViewMark};
+pub use eaves::RafterCut;
 pub use edging::EdgeProfile;
 pub use energy::{
     Beyond, EnergyModel, EnergyMonth, EnergyOpening, EnergySettings, EnergySpace, EnergySurface,
