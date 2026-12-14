@@ -11527,6 +11527,24 @@ mod tests {
         assert!(texts(&mut ui).iter().any(|t| t == "Generic - 200mm"));
         send(&mut ui, S::Fit(2));
         assert_eq!(width(&ui, 2), None);
+        // Rows and lettering have sizes of their own, or the usual ones.
+        use schedule_options::Size;
+        let look = |ui: &Ui| ui.0.doc.schedule(id).unwrap().look;
+        option(&mut ui, M::Typed(Slot::Size(Size::Row), "big".into()));
+        option(&mut ui, M::Submitted);
+        assert!(ui.0.status().contains("not a size"), "{}", ui.0.status());
+        option(&mut ui, M::Typed(Slot::Size(Size::Row), "12".into()));
+        option(&mut ui, M::Typed(Slot::Size(Size::Text), "5 mm".into()));
+        option(&mut ui, M::Submitted);
+        assert_eq!((look(&ui).row, look(&ui).text), (Some(12.0), Some(5.0)));
+        option(&mut ui, M::Typed(Slot::Size(Size::Text), "900".into()));
+        option(&mut ui, M::Submitted);
+        assert_eq!(look(&ui).text, Some(5.0));
+        for which in [Size::Row, Size::Text] {
+            option(&mut ui, M::Typed(Slot::Size(which), String::new()));
+        }
+        option(&mut ui, M::Submitted);
+        assert_eq!(look(&ui), Default::default());
         option(&mut ui, M::Change(Change::Hidden(2, true)));
         assert!(!texts(&mut ui).iter().any(|t| t == "Type"));
         let csv = schedule::delimited(&ui.0.doc, &ui.0.model, id).unwrap();

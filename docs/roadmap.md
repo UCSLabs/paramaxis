@@ -238,6 +238,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 227. Rooms that go up past a floor, on the plans above as well (9.1)
 228. Headings of a shared parameters file, and taking definitions out of it (15.6)
 229. Headings that go across several columns of a schedule (17.4)
+230. How high rows of schedules are, their lettering, lines and stripes (15.5)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -439,7 +440,7 @@ Cloud features are excluded, as in the spec (21).
   show as a tip and cannot vary within groups. They cannot hold materials.
 - Calculated columns cannot refer to totals or to percentages, and schedules cannot be filtered
   by a percentage. Taking a
-  parameter away from a category leaves formulas that used it blank. Columns of schedules are dragged to a width only once they are open by themselves, not on the sheet, and one that is too narrow shows less on the screen where paper has more lines. Headings are not turned, go across columns one level deep only, and those that do are left out of what is exported for spreadsheets; rows have no height or lettering of their own and stripes are grey. Parts of a schedule all have about as many rows, with no height typed for each, and a group that goes on into the next part does not say its heading again there. One split over several sheets is split on each of them by itself. Cells showing families, materials, calculations, and totals of several things cannot be changed in the table. One that belongs to a type changes everything of that type at once, and says so only afterwards.
+  parameter away from a category leaves formulas that used it blank. Columns of schedules are dragged to a width only once they are open by themselves, not on the sheet, and one that is too narrow shows less on the screen where paper has more lines. Headings are not turned, go across columns one level deep only, and those that do are left out of what is exported for spreadsheets; all rows have the same height and lettering, in one typeface, and stripes are always grey on the screen. Parts of a schedule all have about as many rows, with no height typed for each, and a group that goes on into the next part does not say its heading again there. One split over several sheets is split on each of them by itself. Cells showing families, materials, calculations, and totals of several things cannot be changed in the table. One that belongs to a type changes everything of that type at once, and says so only afterwards.
 - Room volumes stop at ceilings, floors and roofs, but not at beams, stairs or walls that lean or
   stop short, and are always to the faces of the walls. A room that goes up past another floor is
   listed only on its own level. Plans above show the largest part of it that is open there, with the area that it has below,

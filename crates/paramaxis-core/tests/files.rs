@@ -964,6 +964,16 @@ fn everything() -> (Project, ElementId) {
                 }],
                 look: ScheduleLook {
                     stripes: true,
+                    no_lines: true,
+                    tint: Some(Color {
+                        r: 205,
+                        g: 225,
+                        b: 250,
+                    }),
+                    row: Some(0.1 + 8.2),
+                    title: Some(5.0),
+                    headings: Some(3.5),
+                    text: Some(1.8),
                     ..ScheduleLook::default()
                 },
                 phase: t.phases().first().copied(),
@@ -2356,12 +2366,19 @@ fn files_saved_by_format_144_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_145_still_open() {
+    let doc = Document::from_file(include_str!("data/format-145.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_145_still_open() {
-    assert_eq!(FORMAT_VERSION, 145);
-    let text = include_str!("data/format-145.paramaxis");
+fn files_saved_by_format_146_still_open() {
+    assert_eq!(FORMAT_VERSION, 146);
+    let text = include_str!("data/format-146.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

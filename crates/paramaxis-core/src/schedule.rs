@@ -187,7 +187,7 @@ pub enum CellAlign {
 }
 
 /// How a schedule is laid out, besides its columns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScheduleLook {
     /// Leaves out the name above it on sheets.
@@ -201,6 +201,43 @@ pub struct ScheduleLook {
     /// An empty row under the headings.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub gap: bool,
+    /// Leaves out the lines between rows and between columns.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_lines: bool,
+    /// What stripes are, if not grey.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tint: Option<Color>,
+    /// The least that a row is, in millimetres on paper. One is never too low
+    /// for what is in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<f64>,
+    /// How tall capitals are in the title, in headings and in the rest, in
+    /// millimetres on paper.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub headings: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<f64>,
+}
+
+impl ScheduleLook {
+    fn check(&self) -> Result<()> {
+        let [least, most] = [1.0, 50.0];
+        let mut sizes = [self.title, self.headings, self.text].into_iter().flatten();
+        if sizes.any(|s| !(least..=most).contains(&s)) {
+            return Err(Error::InvalidValue(format!(
+                "lettering in a schedule is between {least} and {most} mm on paper"
+            )));
+        }
+        let [least, most] = [2.0, 200.0];
+        if self.row.is_some_and(|r| !(least..=most).contains(&r)) {
+            return Err(Error::InvalidValue(format!(
+                "a row is between {least} and {most} mm on paper"
+            )));
+        }
+        Ok(())
+    }
 }
 
 fn is_usual(look: &ScheduleLook) -> bool {
@@ -646,6 +683,7 @@ impl Schedule {
                 "a schedule can have up to {MAX_RULES} filters, and as many levels of sorting"
             )));
         }
+        self.look.check()?;
         let (least, most) = COLUMN_WIDTHS;
         let mut widths = self.fields.iter().filter_map(|f| f.width);
         if widths.any(|w| !(least..=most).contains(&w)) {

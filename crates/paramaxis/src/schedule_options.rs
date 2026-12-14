@@ -30,6 +30,34 @@ pub enum Slot {
     /// The formula of a field that is worked out.
     Formula(usize),
     HighlightValue(usize),
+    Size(Size),
+}
+
+/// What has a size on paper of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Size {
+    Row,
+    Title,
+    Headings,
+    Text,
+}
+
+impl Size {
+    const ALL: [(Self, &'static str); 4] = [
+        (Self::Row, "Row height"),
+        (Self::Title, "Title text"),
+        (Self::Headings, "Heading text"),
+        (Self::Text, "Row text"),
+    ];
+
+    fn of(self, look: &mut ScheduleLook) -> &mut Option<f64> {
+        match self {
+            Self::Row => &mut look.row,
+            Self::Title => &mut look.title,
+            Self::Headings => &mut look.headings,
+            Self::Text => &mut look.text,
+        }
+    }
 }
 
 /// Text typed but not yet applied.
@@ -179,6 +207,15 @@ fn blank(kind: DataType) -> Value {
     }
 }
 
+/// Millimetres on paper, or nothing if that is what was typed.
+fn size(typed: &str, what: &str) -> Result<Option<f64>, String> {
+    match (typed.is_empty(), properties::parse(DataType::Length, typed)) {
+        (true, _) => Ok(None),
+        (_, Some(Value::Length(size))) => Ok(Some(size)),
+        _ => Err(format!("{typed:?} is not a {what}")),
+    }
+}
+
 /// Puts typed text into a schedule, or says which of it makes no sense.
 pub fn apply_texts(schedule: &mut Schedule, texts: Texts) -> Result<(), String> {
     for (slot, typed) in texts {
@@ -197,16 +234,10 @@ pub fn apply_texts(schedule: &mut Schedule, texts: Texts) -> Result<(), String> 
             }
             Slot::Width(i) => {
                 if let Some(field) = schedule.fields.get_mut(i) {
-                    let value = match typed.is_empty() {
-                        true => None,
-                        false => match properties::parse(DataType::Length, typed) {
-                            Some(Value::Length(width)) => Some(width),
-                            _ => return Err(format!("{typed:?} is not a width")),
-                        },
-                    };
-                    field.width = value;
+                    field.width = size(typed, "width")?;
                 }
             }
+            Slot::Size(which) => *which.of(&mut schedule.look) = size(typed, "size")?,
             Slot::Formula(i) => {
                 let column = schedule.fields.get(i).map(|f| f.column);
                 if let Some(Column::Calculated(i)) = column
@@ -317,6 +348,9 @@ const fn pale(r: u8, g: u8, b: u8) -> Color {
 }
 
 /// Colours that text can be read on.
+/// What stripes are unless they are one of the others.
+const GREY: &str = "Grey";
+
 const PALE: [(&str, Color); 4] = [
     ("Red", pale(250, 205, 200)),
     ("Yellow", pale(252, 238, 180)),
@@ -611,7 +645,41 @@ pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'
             "Striped rows",
             look.stripes,
             with(|l, on| l.stripes = on),
+        ))
+        .push(look.stripes.then(|| {
+            let name = look.tint.map_or(Some(GREY), |c| {
+                let found = PALE.iter().find(|(_, pale)| *pale == c);
+                found.map(|(name, _)| *name)
+            });
+            let names: Vec<_> = std::iter::once(GREY)
+                .chain(PALE.map(|(name, _)| name))
+                .collect();
+            pick_list(names, name, move |name| {
+                let tint = PALE.iter().find(|(n, _)| *n == name).map(|(_, c)| *c);
+                Message::Change(Change::Look(ScheduleLook { tint, ..look }))
+            })
+            .text_size(TEXT_SIZE)
+            .padding([2, 6])
+        }))
+        .push(check(
+            "Lines between",
+            !look.no_lines,
+            with(|l, on| l.no_lines = !on),
         ));
+    for (which, label) in Size::ALL {
+        let mut look = look;
+        let now = which.of(&mut look);
+        let now = now.map_or(String::new(), |v| properties::number(v, " mm"));
+        let slot = Slot::Size(which);
+        let input = text_input("as usual", &typed(slot, now))
+            .id(label)
+            .size(TEXT_SIZE)
+            .padding([2, 6])
+            .on_input(move |typed| Message::Typed(slot, typed))
+            .on_submit(Message::Submitted);
+        let label = text(label).size(TEXT_SIZE).width(90);
+        rows = rows.push(row![label, input].spacing(4).align_y(Center));
+    }
     mouse_area(scrollable(rows).width(Fill).height(Fill))
         .on_exit(Message::Left)
         .into()

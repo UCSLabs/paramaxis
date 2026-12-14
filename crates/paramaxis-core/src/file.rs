@@ -111,10 +111,10 @@ use crate::{
 /// marks for views that there are already, 138 walls with profiles, 139
 /// percentages in schedules, 140 dimensions driven by global parameters, 141
 /// reference planes that are level or slope, 142 curtain panels of wall types, 143
-/// rooms that go up to another level, 144 labels of tags, and 145 headings over
-/// several columns.
+/// rooms that go up to another level, 144 labels of tags, 145 headings over
+/// several columns, and 146 sizes and colours of schedules.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 145;
+pub const FORMAT_VERSION: u32 = 146;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

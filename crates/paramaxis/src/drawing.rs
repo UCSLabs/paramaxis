@@ -1156,10 +1156,7 @@ fn table(
     rows: &[ScheduleRow],
     part: Option<SchedulePart>,
 ) -> Drawing {
-    const ROW: f64 = 6.0;
     const GAP: f64 = 2.0;
-    /// From one line of a cell to the next.
-    const LINE: f64 = 4.0;
     const STRIPE: u8 = 238;
     let mut drawing = Drawing::on("Schedules");
     let Ok(schedule) = doc.schedule(id) else {
@@ -1168,6 +1165,14 @@ fn table(
     let columns = schedule::columns(doc, schedule);
     let worked = doc.schedule_worked(schedule, rows, model);
     let look = schedule.look;
+    let sizes = [look.headings, look.text].map(|s| s.unwrap_or(TEXT));
+    // How high a row of some lines is, in letters of some size, and how far
+    // it is from one of those lines to the next.
+    let between = |size: f64| size * 1.6;
+    let high = |lines: usize, size: f64| {
+        let text = (lines.max(1) - 1) as f64 * between(size) + size * 1.4;
+        look.row.map_or(text + size, |row| row.max(text))
+    };
     let blank = || vec![String::new(); columns.len()];
     let mut cells: Vec<Vec<String>> = vec![];
     if !look.no_headings {
@@ -1192,8 +1197,9 @@ fn table(
         .iter()
         .enumerate()
         .map(|(i, column)| {
-            let shown = cells.iter().filter(|row| !is_whole(row));
-            let widest = shown.map(|row| width_of(&row[i], TEXT));
+            let shown = cells.iter().enumerate();
+            let shown = shown.filter(|(_, row)| !is_whole(row));
+            let widest = shown.map(|(n, row)| width_of(&row[i], sizes[usize::from(n >= headings)]));
             let needed = || widest.fold(10.0, f64::max) + GAP * 2.0;
             column.width.unwrap_or_else(needed)
         })
@@ -1210,7 +1216,7 @@ fn table(
         let free = across.clone().filter(|i| columns[*i].width.is_none());
         let free: Vec<_> = free.collect();
         let has: f64 = widths[across].iter().sum();
-        let needs = name.map_or(0.0, |n| width_of(n, TEXT) + GAP * 2.0);
+        let needs = name.map_or(0.0, |n| width_of(n, sizes[0]) + GAP * 2.0);
         for i in &free {
             widths[*i] += (needs - has).max(0.0) / free.len() as f64;
         }
@@ -1226,12 +1232,13 @@ fn table(
     let total: f64 = widths.iter().sum();
     let mut y = 0.0;
     if !look.no_title {
-        let at = p(0.0, ROW * 0.8);
+        let size = look.title.unwrap_or(TEXT * 1.3);
+        let at = p(0.0, size * 1.5);
         let title = match part {
             Some(part) => format!("{} ({} of {})", schedule.name, part.nth, part.of),
             None => schedule.name.clone(),
         };
-        drawing.text(at, TEXT * 1.3, &title, INK, Align::Left);
+        drawing.text(at, size, &title, INK, Align::Left);
     }
     if !over.is_empty() {
         let mut x = 0.0;
@@ -1241,20 +1248,21 @@ fn table(
             .map(|(name, count)| {
                 let width: f64 = widths[at..at + count].iter().sum();
                 at += count;
-                let lines = wrapped(name.unwrap_or_default(), width - GAP * 2.0, TEXT);
+                let lines = wrapped(name.unwrap_or_default(), width - GAP * 2.0, sizes[0]);
                 (name.is_some(), width, lines)
             })
             .collect();
         let most = spans.iter().map(|(_, _, l)| l.len()).max().unwrap_or(1);
-        let height = ROW + (most - 1) as f64 * LINE;
+        let height = high(most, sizes[0]);
+        let top = (height - (most - 1) as f64 * between(sizes[0])) / 2.0;
         for (is_named, width, lines) in spans {
-            if x > 0.0 {
+            if x > 0.0 && !look.no_lines {
                 drawing.line(vec![p(x, 0.0), p(x, -height)], THIN, INK);
             }
             for (k, line) in lines.iter().enumerate().filter(|(_, l)| !l.is_empty()) {
-                let down = ROW / 2.0 + k as f64 * LINE;
+                let down = top + k as f64 * between(sizes[0]);
                 let middle = p(x + width / 2.0, -down);
-                drawing.text(middle, TEXT, line, INK, Align::Centre);
+                drawing.text(middle, sizes[0], line, INK, Align::Centre);
             }
             // The headings of other columns go all the way up.
             if is_named {
@@ -1270,19 +1278,23 @@ fn table(
         let mut x = 0.0;
         // A heading has one cell, however many columns there are.
         let whole = is_whole(row);
+        let size = sizes[usize::from(n >= headings)];
         let lines: Vec<Vec<String>> = row
             .iter()
             .enumerate()
             .map(|(i, shown)| match !whole && columns[i].width.is_some() {
-                true => wrapped(shown, widths[i] - GAP * 2.0, TEXT),
+                true => wrapped(shown, widths[i] - GAP * 2.0, size),
                 false => vec![shown.clone()],
             })
             .collect();
         let most = lines.iter().map(Vec::len).max().unwrap_or(1);
-        let height = ROW + (most - 1) as f64 * LINE;
+        let height = high(most, size);
+        // Lines of a cell that has fewer than others start level with theirs.
+        let top = (height - (most - 1) as f64 * between(size)) / 2.0;
         if look.stripes && n >= first && (n - first) % 2 == 1 {
             let corners = [(0.0, y - height), (total, y - height), (total, y), (0.0, y)];
-            let tint = Color::from_rgb8(STRIPE, STRIPE, STRIPE);
+            let grey = Color::from_rgb8(STRIPE, STRIPE, STRIPE);
+            let tint = look.tint.map_or(grey, |c| Color::from_rgb8(c.r, c.g, c.b));
             drawing.fill(vec![corners.map(|(x, y)| p(x, y)).to_vec()], tint);
         }
         for (i, lines) in lines.iter().enumerate() {
@@ -1307,8 +1319,8 @@ fn table(
                 CellAlign::Right => (x + width - GAP, Align::Right),
             };
             for (k, line) in lines.iter().enumerate().filter(|(_, l)| !l.is_empty()) {
-                let down = ROW / 2.0 + k as f64 * LINE;
-                drawing.text(p(at, y - down), TEXT, line, INK, align);
+                let down = top + k as f64 * between(size);
+                drawing.text(p(at, y - down), size, line, INK, align);
             }
             x += width;
         }
@@ -1319,7 +1331,10 @@ fn table(
         }
         let pen = if n + 1 == headings { MEDIUM } else { THIN };
         y -= height;
-        drawing.line(vec![p(0.0, y), p(total, y)], pen, INK);
+        // There is always one under the headings.
+        if !look.no_lines || n + 1 == headings {
+            drawing.line(vec![p(0.0, y), p(total, y)], pen, INK);
+        }
     }
     drawing.outline(
         vec![p(0.0, 0.0), p(total, 0.0), p(total, y), p(0.0, y)],
@@ -1327,7 +1342,9 @@ fn table(
         INK,
     );
     let mut x = 0.0;
-    for width in &widths[..widths.len().saturating_sub(1)] {
+    let between = widths.len().saturating_sub(1);
+    let between = if look.no_lines { 0 } else { between };
+    for width in &widths[..between] {
         x += width;
         for [from, to] in &ruled {
             drawing.line(vec![p(x, *from), p(x, *to)], THIN, INK);
