@@ -30,6 +30,7 @@ mod formula;
 mod geometry;
 mod grid;
 mod group;
+mod guide;
 mod hatch;
 mod import;
 mod joins;
@@ -109,6 +110,7 @@ pub use flows::{Branches, PanelRow, Section, Terminal};
 pub use geometry::{Line2, Point2};
 pub use grid::GridName;
 pub use group::{Assembly, Group};
+pub use guide::GuideGrid;
 pub use hatch::{
     Family as LineFamily, Hatch, Laid, Pattern, Patterns, Sizes, read_patterns, write_patterns,
 };

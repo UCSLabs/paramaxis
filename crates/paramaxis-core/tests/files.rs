@@ -485,6 +485,7 @@ fn everything() -> (Project, ElementId) {
                 name: "Plans".into(),
                 drawn_by: "A".into(),
                 revised: [3].into(),
+                guide: Some("Plans".into()),
                 viewports: vec![
                     Viewport {
                         view: Placed::Plan(plan),
@@ -502,6 +503,12 @@ fn everything() -> (Project, ElementId) {
             assert!(t.sheet(sheet).is_ok());
             t.set_project(ProjectInfo {
                 name: "A building".into(),
+                guides: vec![GuideGrid {
+                    name: "Plans".into(),
+                    spacing: 25.1 + 0.2,
+                    low: corner(10.0, 10.0),
+                    high: corner(800.0, 500.0),
+                }],
                 revisions: Some(Revisions {
                     all: vec![Revision {
                         id: 3,
@@ -1742,12 +1749,20 @@ fn files_saved_by_format_102_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_103_still_open() {
+    let doc = Document::from_file(include_str!("data/format-103.paramaxis")).unwrap();
+    assert!(doc.project().guides.is_empty());
+    assert_eq!(doc.revisions().all.len(), 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_103_still_open() {
-    assert_eq!(FORMAT_VERSION, 103);
-    let text = include_str!("data/format-103.paramaxis");
+fn files_saved_by_format_104_still_open() {
+    assert_eq!(FORMAT_VERSION, 104);
+    let text = include_str!("data/format-104.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

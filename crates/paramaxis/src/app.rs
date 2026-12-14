@@ -1716,6 +1716,9 @@ impl App {
             number: self.doc.next_sheet_number(),
             name: "Unnamed".into(),
             viewports: vec![],
+            // It has not been through any of them.
+            revisions: String::new(),
+            revised: Default::default(),
             ..last.unwrap_or_default()
         };
         let mut made = None;
@@ -1914,6 +1917,22 @@ impl App {
                     }
                     Ok(())
                 });
+            }
+            M::Guide(guide) => {
+                sheet.guide = guide;
+                self.change("Guide Grid", |t| t.set_sheet(id, sheet));
+            }
+            M::NewGuide => {
+                let guide = sheet::new_guide(&self.doc, &sheet);
+                sheet.guide = Some(guide.name.clone());
+                self.change("New Guide Grid", |t| {
+                    t.create_guide(guide)?;
+                    t.set_sheet(id, sheet)
+                });
+            }
+            M::RemoveGuide => {
+                let name = sheet.guide.unwrap_or_default();
+                self.change("Delete Guide Grid", |t| t.set_guide(&name, None));
             }
             M::Revised(revision, on) => {
                 match on {
@@ -4789,6 +4808,8 @@ impl App {
         {
             let (mut sheet, old) = (current.clone(), self.doc.project());
             let mut project = old.clone();
+            let guide = self.doc.guide_of(&current);
+            let typed = guide.as_ref().map(|g| sheet::guide_typed(g, &texts));
             sheet::apply_texts(&mut sheet, &mut project, texts);
             if sheet != current || project != old {
                 self.change("Edit Sheet", |t| {
@@ -4800,6 +4821,13 @@ impl App {
                     sheet.stale = true;
                 }
                 self.sync_views();
+            }
+            match (guide, typed) {
+                (Some(old), Some(Ok(new))) if old != new => {
+                    self.change("Guide Grid", |t| t.set_guide(&old.name, Some(new)));
+                }
+                (_, Some(Err(problem))) => self.notice = Some(problem),
+                _ => {}
             }
         }
         let texts = std::mem::take(&mut self.schedule_texts);
@@ -9429,6 +9457,117 @@ mod tests {
         assert!(a.x <= low.x + 1e3 && b.x >= high.x && b.y >= high.y);
         ui.0.change("Delete", |t| t.delete(plan));
         assert!(ui.0.doc.view_kind(callout).is_ok());
+    }
+
+    #[test]
+    fn views_line_up_with_guide_grids() {
+        use paramaxis_core::Placed;
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let plan = ui.0.front_plan().unwrap();
+        ui.0.change("Grids", |t| {
+            let at = paramaxis_core::Point2::new;
+            t.create_grid(
+                None,
+                paramaxis_core::Line2::new(at(700.0, -3000.0), at(700.0, 9000.0)),
+            )?;
+            t.create_grid(
+                None,
+                paramaxis_core::Line2::new(at(-3000.0, 450.0), at(9000.0, 450.0)),
+            )
+        });
+        ui.0.add_sheet();
+        let id = ui.0.sheet_in_hand().unwrap();
+        let place = |ui: &mut Ui, view| {
+            let sheet = ui.0.doc.sheet(id).unwrap();
+            let mut all = sheet::choices(&ui.0.doc, sheet).into_iter();
+            let choice = all.find(|c| c.view == view).unwrap();
+            let _ =
+                ui.0.update(Message::SheetOptions(sheet::Edit::Place(choice)));
+        };
+        let edit = |ui: &mut Ui, edit| drop(ui.0.update(Message::SheetOptions(edit)));
+        edit(&mut ui, sheet::Edit::NewGuide);
+        let name = ui.0.doc.sheet(id).unwrap().guide.clone().unwrap();
+        assert_eq!(name, "Guide grid 1");
+        ui.enter("Guide Spacing", "50");
+        ui.enter("From the Left", "20 mm");
+        edit(&mut ui, sheet::Edit::Submitted);
+        let guide = ui.0.doc.project().guides.remove(0);
+        assert_eq!(
+            (guide.spacing, guide.low.x, guide.low.y),
+            (50.0, 20.0, 10.0)
+        );
+        let (w, _) = ui.0.doc.sheet(id).unwrap().size.size();
+        assert_eq!(guide.high.x, w, "as wide as it was");
+
+        // Where the grids of the plan are on the sheet, from its drawing.
+        place(&mut ui, Placed::Plan(plan));
+        let crossing = |ui: &Ui| {
+            let sheet = ui.0.doc.sheet(id).unwrap();
+            let whole = sheet::drawing(&ui.0.doc, &ui.0.model, &ui.0.scene, id);
+            let lines = whole.items.iter().filter_map(|i| match i {
+                crate::drawing::Item::Line { points, .. } if points.len() == 2 => Some(points),
+                _ => None,
+            });
+            // They are the longest lines that are not of the sheet itself.
+            let grids = lines.filter(|l| {
+                let length = (l[0].x - l[1].x).hypot(l[0].y - l[1].y);
+                (length - 120.0).abs() < 0.5
+            });
+            let (mut x, mut y) = (f64::NAN, f64::NAN);
+            for l in grids {
+                match (l[0].x - l[1].x).abs() < 0.01 {
+                    true => x = l[0].x,
+                    false => y = l[0].y,
+                }
+            }
+            (x, y, sheet.viewports[0].at)
+        };
+        let off =
+            |v: f64, from: f64| ((v - from) / 50.0 - ((v - from) / 50.0).round()).abs() * 50.0;
+        let (x, y, at) = crossing(&ui);
+        assert!(x.is_finite() && y.is_finite());
+        let scale = ui.0.sheets[&id]
+            .transform(ui.0.sheets[&id].seen.get())
+            .scale();
+        // To within five pixels of a line each way.
+        let to = |v: f64, from: f64| {
+            let line = ((v - from) / 50.0).round() * 50.0 + from;
+            line - v + 5.0 * scale
+        };
+        let by = (to(x, 20.0), to(y, 10.0));
+        let carried = ui.0.sheets[&id].carried(0, by, 8.0 * scale);
+        let _ = ui.0.update(Message::Sheet(
+            id,
+            sheet::Message::Moved(0, carried.0, carried.1),
+        ));
+        let (x, y, moved) = crossing(&ui);
+        assert!(off(x, 20.0) < 1e-6 && off(y, 10.0) < 1e-6, "{x} {y}");
+        assert_ne!(at, moved);
+        // Too far from any, it goes where it is put.
+        let free = ui.0.sheets[&id].carried(0, (20.0, 20.0), 8.0 * scale.min(1.0));
+        assert_eq!(free, (20.0, 20.0));
+
+        // Never on paper, and a new name goes wherever it is used.
+        let plain = sheet::drawing(&ui.0.doc, &ui.0.model, &ui.0.scene, id);
+        edit(&mut ui, sheet::Edit::Guide(None));
+        assert_eq!(ui.0.sheets[&id].carried(0, by, 8.0 * scale), by);
+        let without = sheet::drawing(&ui.0.doc, &ui.0.model, &ui.0.scene, id);
+        assert_eq!(plain.items.len(), without.items.len());
+        edit(&mut ui, sheet::Edit::Guide(Some(name)));
+        let _ =
+            ui.0.update(Message::Sheet(id, sheet::Message::Picked(None)));
+        ui.enter("Guide Name", "Plans");
+        edit(&mut ui, sheet::Edit::Submitted);
+        ui.0.add_sheet();
+        let next = ui.0.sheet_in_hand().unwrap();
+        let shown = |ui: &Ui, id| ui.0.doc.sheet(id).unwrap().guide.clone();
+        assert_eq!(shown(&ui, next).as_deref(), Some("Plans"));
+        ui.enter("Guide Spacing", "wide");
+        edit(&mut ui, sheet::Edit::Submitted);
+        assert!(ui.0.status().contains("not a length"), "{}", ui.0.status());
+        edit(&mut ui, sheet::Edit::RemoveGuide);
+        assert_eq!((shown(&ui, id), shown(&ui, next)), (None, None));
     }
 
     #[test]

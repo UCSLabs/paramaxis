@@ -112,6 +112,9 @@ pub struct Drawing {
     pub layer: &'static str,
     /// What draws the lines added from now on, whatever is usual for them.
     pub pen: Pen,
+    /// Where grids, levels and the edges of what is shown are, across and up,
+    /// for lining it up on a sheet.
+    pub marks: [Vec<f64>; 2],
 }
 
 /// How a view says that something is drawn, as far as it does.
@@ -368,6 +371,9 @@ impl Drawing {
     }
 
     pub fn shift(&mut self, x: f64, y: f64) {
+        for (marks, by) in self.marks.iter_mut().zip([x, y]) {
+            marks.iter_mut().for_each(|m| *m += by);
+        }
         let shifted = |q: &mut Point2| *q = p(q.x + x, q.y + y);
         for item in &mut self.items {
             match item {
@@ -503,14 +509,45 @@ pub fn of(
             if let Some(cast) = Cast::new(doc, &doc.sun(), model, whole, &plan) {
                 shade(&mut drawing, &cast, &plan);
             }
+            drawing.marks = marks(doc, view);
             drawing
         }
-        Placed::Elevation(facing) => elevation(doc, model, scene, scale, Source::Facing(facing)),
-        Placed::Section(id) => elevation(doc, model, scene, scale, Source::Section(id)),
+        Placed::Elevation(_) | Placed::Section(_) => {
+            let source = match viewport.view {
+                Placed::Section(id) => Source::Section(id),
+                Placed::Elevation(facing) => Source::Facing(facing),
+                _ => unreachable!("only those two are here"),
+            };
+            let mut drawing = elevation(doc, model, scene, scale, source);
+            let levels = doc.levels().into_iter();
+            let levels = levels.filter_map(|id| doc.elevation(id).ok());
+            drawing.marks[1] = levels.map(|z| z / scale).collect();
+            drawing
+        }
         Placed::Schedule(id) => table(doc, model, id),
         Placed::Model | Placed::Saved(_) => model_view(doc, scene, scale, &upright),
         Placed::Keynotes => keynotes(doc, sheet),
     }
+}
+
+/// Where the upright and level grids of a plan are on paper, and the edges that
+/// it is cropped to.
+fn marks(doc: &Document, view: ElementId) -> [Vec<f64>; 2] {
+    let scale = f64::from(doc.view_scale(view).unwrap_or(100));
+    let mut marks = [vec![], vec![]];
+    for (_, line) in doc.straight_grids() {
+        let (a, b) = (line.start, line.end);
+        if (a.x - b.x).abs() < 0.01 {
+            marks[0].push(a.x / scale);
+        } else if (a.y - b.y).abs() < 0.01 {
+            marks[1].push(a.y / scale);
+        }
+    }
+    if let Some(corners) = doc.crop(view) {
+        marks[0].extend(corners.map(|q| q.x / scale));
+        marks[1].extend(corners.map(|q| q.y / scale));
+    }
+    marks
 }
 
 /// The name that goes under a viewport, and its scale if it has one.

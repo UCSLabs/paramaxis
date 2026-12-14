@@ -15,8 +15,8 @@ use iced::{
     alignment, mouse,
 };
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, Facing, PaperSize, Placed, Point2, ProjectInfo,
-    Sheet, SheetRevision, Viewport,
+    BuildingModel, Category, Document, ElementId, Facing, GuideGrid, PaperSize, Placed, Point2,
+    ProjectInfo, Sheet, SheetRevision, Viewport,
 };
 use paramaxis_exchange::CadFormat;
 use paramaxis_view::Scene;
@@ -30,6 +30,8 @@ const TEXT_SIZE: f32 = 12.0;
 const MARGIN: f64 = 10.0;
 /// How far the pointer must move to drag a view, in pixels.
 const THRESHOLD: f32 = 4.0;
+/// How near a guide grid pulls it in, in pixels.
+const REACH: f64 = 8.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -50,6 +52,7 @@ pub struct SheetView {
     pub outdated: bool,
     size: (f64, f64),
     frame: Drawing,
+    guide: Option<GuideGrid>,
     parts: Vec<(Viewport, Drawing)>,
     pub selected: Option<usize>,
     view: Option<Transform>,
@@ -69,6 +72,7 @@ impl SheetView {
             outdated: true,
             size: PaperSize::A1.size(),
             frame: Drawing::default(),
+            guide: None,
             parts: vec![],
             selected: None,
             view: None,
@@ -103,6 +107,7 @@ impl SheetView {
         self.parts = parts.collect();
         self.size = sheet.size.size();
         self.frame = title_block(doc, sheet);
+        self.guide = doc.guide_of(sheet);
         self.selected = self.selected.filter(|i| *i < self.parts.len());
         self.stale = false;
         self.outdated = false;
@@ -143,6 +148,25 @@ impl SheetView {
         })
     }
 
+    /// How far a viewport goes when dragged so many millimetres: on to the
+    /// guide grid, if a line of it is within reach of one of its own.
+    pub fn carried(&self, i: usize, by: (f64, f64), reach: f64) -> (f64, f64) {
+        let (Some(guide), Some((viewport, part))) = (&self.guide, self.parts.get(i)) else {
+            return by;
+        };
+        let settle = |marks: &[f64], lines: Vec<f64>, at: f64| {
+            let offs = marks
+                .iter()
+                .flat_map(|m| lines.iter().map(move |line| line - (m + at)));
+            let nearest = offs.min_by(|a, b| a.abs().total_cmp(&b.abs()));
+            nearest.filter(|off| off.abs() <= reach).unwrap_or(0.0)
+        };
+        let [across, up] = &part.marks;
+        let x = settle(across, guide.across().collect(), viewport.at.x + by.0);
+        let y = settle(up, guide.up().collect(), viewport.at.y + by.1);
+        (by.0 + x, by.1 + y)
+    }
+
     /// Corners of a viewport on the sheet.
     fn corners(&self, i: usize) -> Option<(Point2, Point2)> {
         let (viewport, drawing) = self.parts.get(i)?;
@@ -170,6 +194,12 @@ fn centred(doc: &Document, mut drawing: Drawing, viewport: &Viewport) -> Drawing
         drawing.text(p(0.0, 0.0), TEXT, "(nothing to show)", INK, Align::Centre);
         return drawing;
     };
+    // Whatever has nothing better is lined up by its edges.
+    for (marks, edges) in drawing.marks.iter_mut().zip([[a.x, b.x], [a.y, b.y]]) {
+        if marks.is_empty() {
+            marks.extend(edges);
+        }
+    }
     drawing.shift(-(a.x + b.x) / 2.0, -(a.y + b.y) / 2.0);
     let (left, bottom) = ((a.x - b.x) / 2.0, (a.y - b.y) / 2.0 - 8.0);
     if let Placed::Schedule(_) = viewport.view {
@@ -578,11 +608,22 @@ struct State {
     drag: Option<(usize, Point, Point, bool)>,
 }
 
+/// How far a viewport goes on the sheet when the pointer goes so far.
+fn dragged(sheet: &SheetView, i: usize, by: iced::Vector, view: Transform) -> (f64, f64) {
+    let scale = view.scale();
+    let by = (f64::from(by.x) * scale, f64::from(-by.y) * scale);
+    sheet.carried(i, by, REACH * scale)
+}
+
 impl State {
     /// How far the viewport being dragged has gone, in pixels.
-    fn moved(&self, i: usize) -> iced::Vector {
+    fn moved(&self, i: usize, sheet: &SheetView, view: Transform) -> iced::Vector {
         match self.drag {
-            Some((held, from, to, true)) if held == i => to - from,
+            Some((held, from, to, true)) if held == i => {
+                let (x, y) = dragged(sheet, i, to - from, view);
+                let scale = view.scale();
+                iced::Vector::new((x / scale) as f32, (-y / scale) as f32)
+            }
             _ => iced::Vector::ZERO,
         }
     }
@@ -632,11 +673,8 @@ impl canvas::Program<Message> for Paper<'_> {
                 }
                 let (i, from, to, moved) = state.drag.take()?;
                 self.0.lifted.set(None);
-                let by = to - from;
-                let (x, y) = (f64::from(by.x), f64::from(-by.y));
-                moved
-                    .then(|| publish(Message::Moved(i, x * view.scale(), y * view.scale())))
-                    .flatten()
+                let (x, y) = dragged(self.0, i, to - from, view);
+                moved.then(|| publish(Message::Moved(i, x, y))).flatten()
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 if let Some((_, last)) = &mut state.pan {
@@ -647,7 +685,12 @@ impl canvas::Program<Message> for Paper<'_> {
                 let (i, from, to, moved) = state.drag.as_mut()?;
                 *to = cursor.position_from(bounds.position())?;
                 *moved |= from.distance(*to) > THRESHOLD;
-                self.0.lifted.set(moved.then_some((*i, *to - *from)));
+                let i = *i;
+                self.0.lifted.set(None);
+                if *moved {
+                    let by = state.moved(i, self.0, view);
+                    self.0.lifted.set(Some((i, by)));
+                }
                 Some(canvas::Action::request_redraw())
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
@@ -671,6 +714,18 @@ impl canvas::Program<Message> for Paper<'_> {
         let sheet = self.0;
         let dragging = state.drag.filter(|(.., moved)| *moved).map(|(i, ..)| i);
         let paint = |frame: &mut Frame| {
+            if let Some(guide) = &sheet.guide {
+                let (low, high) = (guide.low, guide.high);
+                let path = Path::new(|path| {
+                    let mut line = |a: Point2, b: Point2| {
+                        path.move_to(view.to_screen(a, size));
+                        path.line_to(view.to_screen(b, size));
+                    };
+                    guide.across().for_each(|x| line(p(x, low.y), p(x, high.y)));
+                    guide.up().for_each(|y| line(p(low.x, y), p(high.x, y)));
+                });
+                frame.stroke(&path, pen(ACCENT.scale_alpha(0.35), 1.0));
+            }
             draw(frame, &sheet.frame, view, (0.0, 0.0));
             for (i, (viewport, part)) in sheet.parts.iter().enumerate() {
                 if dragging != Some(i) {
@@ -689,7 +744,7 @@ impl canvas::Program<Message> for Paper<'_> {
         if let Some(i) = sheet.selected
             && let Some((a, b)) = sheet.corners(i)
         {
-            let by = state.moved(i);
+            let by = state.moved(i, sheet, view);
             let corner = view.to_screen(p(a.x, b.y), size) + by;
             let other = view.to_screen(p(b.x, a.y), size) + by;
             if let Some((viewport, part)) = sheet.parts.get(i)
@@ -742,6 +797,95 @@ pub enum Field {
     Address,
     Status,
     Keynotes,
+    /// About the guide grid of the sheet.
+    Guide(GuidePart),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GuidePart {
+    Name,
+    Spacing,
+    Left,
+    Bottom,
+    Width,
+    Height,
+}
+
+impl GuidePart {
+    const ALL: [(Self, &'static str); 6] = [
+        (Self::Name, "Guide Name"),
+        (Self::Spacing, "Guide Spacing"),
+        (Self::Left, "From the Left"),
+        (Self::Bottom, "From the Bottom"),
+        (Self::Width, "Width"),
+        (Self::Height, "Height"),
+    ];
+
+    fn says(self, guide: &GuideGrid) -> String {
+        let (low, high) = (guide.low, guide.high);
+        let length = match self {
+            Self::Name => return guide.name.clone(),
+            Self::Spacing => guide.spacing,
+            Self::Left => low.x,
+            Self::Bottom => low.y,
+            Self::Width => high.x - low.x,
+            Self::Height => high.y - low.y,
+        };
+        format!("{}", (length * 100.0).round() / 100.0)
+    }
+}
+
+/// A guide grid with what has been typed about it. Moving it keeps its size.
+pub fn guide_typed(guide: &GuideGrid, texts: &Texts) -> Result<GuideGrid, String> {
+    let mut new = guide.clone();
+    for (field, typed) in texts {
+        let Field::Guide(part) = *field else {
+            continue;
+        };
+        let typed = typed.trim();
+        // What was not changed is as exact as it was.
+        if typed == part.says(guide) {
+            continue;
+        }
+        if part == GuidePart::Name {
+            new.name = typed.into();
+            continue;
+        }
+        let length: f64 = typed
+            .trim_end_matches("mm")
+            .trim()
+            .parse()
+            .map_err(|_| format!("{typed:?} is not a length"))?;
+        match part {
+            GuidePart::Name => {}
+            GuidePart::Spacing => new.spacing = length,
+            GuidePart::Left => {
+                new.high.x += length - new.low.x;
+                new.low.x = length;
+            }
+            GuidePart::Bottom => {
+                new.high.y += length - new.low.y;
+                new.low.y = length;
+            }
+            GuidePart::Width => new.high.x = new.low.x + length,
+            GuidePart::Height => new.high.y = new.low.y + length,
+        }
+    }
+    Ok(new)
+}
+
+/// One that fills a sheet inside its border.
+pub fn new_guide(doc: &Document, sheet: &Sheet) -> GuideGrid {
+    let all = doc.project().guides;
+    let mut names = (1..).map(|n| format!("Guide grid {n}"));
+    let name = names.find(|n| !all.iter().any(|g| g.name == *n));
+    let (w, h) = sheet.size.size();
+    GuideGrid {
+        name: name.expect("there is always another number"),
+        spacing: 25.0,
+        low: p(MARGIN, MARGIN),
+        high: p(w - MARGIN, h - MARGIN),
+    }
 }
 
 impl Field {
@@ -763,8 +907,9 @@ impl Field {
     ];
 
     /// Where its text is kept.
-    fn of<'a>(self, sheet: &'a mut Sheet, project: &'a mut ProjectInfo) -> &'a mut String {
-        match self {
+    fn of<'a>(self, sheet: &'a mut Sheet, project: &'a mut ProjectInfo) -> Option<&'a mut String> {
+        Some(match self {
+            Self::Guide(_) => return None,
             Self::Number => &mut sheet.number,
             Self::Name => &mut sheet.name,
             Self::Date => &mut sheet.date,
@@ -777,7 +922,7 @@ impl Field {
             Self::Client => &mut project.client,
             Self::Address => &mut project.address,
             Self::Status => &mut project.status,
-        }
+        })
     }
 }
 
@@ -786,7 +931,9 @@ pub type Texts = BTreeMap<Field, String>;
 
 pub fn apply_texts(sheet: &mut Sheet, project: &mut ProjectInfo, texts: Texts) {
     for (field, typed) in texts {
-        *field.of(sheet, project) = typed.trim().into();
+        if let Some(text) = field.of(sheet, project) {
+            *text = typed.trim().into();
+        }
     }
 }
 
@@ -817,6 +964,11 @@ pub enum Edit {
     Revised(u32, bool),
     /// Takes the one it has out of the project.
     RemoveBlock,
+    /// Shows one of the guide grids, or none.
+    Guide(Option<String>),
+    NewGuide,
+    /// Takes the one it has out of the project.
+    RemoveGuide,
 }
 
 /// A view that could go on the sheet.
@@ -839,6 +991,16 @@ struct Block(Option<String>);
 impl fmt::Display for Block {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.0.as_deref().unwrap_or("Usual"))
+    }
+}
+
+/// A guide grid by its name, or none.
+#[derive(Debug, Clone, PartialEq)]
+struct Guide(Option<String>);
+
+impl fmt::Display for Guide {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.as_deref().unwrap_or("(none)"))
     }
 }
 
@@ -898,8 +1060,13 @@ pub fn palette<'a>(
         .into()
     };
     let (mut own, mut project) = (sheet.clone(), doc.project());
+    let guide = doc.guide_of(sheet);
     let mut typed = |(which, label): (Field, &'static str)| {
-        let current = which.of(&mut own, &mut project).clone();
+        let current = match which {
+            Field::Guide(part) => guide.as_ref().map(|g| part.says(g)),
+            _ => which.of(&mut own, &mut project).map(|t| t.clone()),
+        };
+        let current = current.unwrap_or_default();
         let shown = texts.get(&which).cloned().unwrap_or(current);
         let input = text_input("", &shown)
             .id(label)
@@ -965,6 +1132,31 @@ pub fn palette<'a>(
     let revisions = crate::revisions::on_sheet(doc, sheet).into_iter();
     let revisions = revisions.map(|e| e.map(|(id, on)| Edit::Revised(id, on)));
     let revisions: Vec<_> = revisions.collect();
+    let guides = doc.project().guides.into_iter();
+    let guides: Vec<_> = std::iter::once(Guide(None))
+        .chain(guides.map(|g| Guide(Some(g.name))))
+        .collect();
+    let shown = Guide(guide.as_ref().map(|g| g.name.clone()));
+    let guides = pick_list(guides, Some(shown), |g| Edit::Guide(g.0))
+        .text_size(TEXT_SIZE)
+        .padding([2, 6])
+        .width(Fill);
+    let parts = GuidePart::ALL.into_iter().filter(|_| guide.is_some());
+    let parts = parts.map(|(part, label)| typed((Field::Guide(part), label)));
+    let parts: Vec<_> = parts.collect();
+    let guide_rows = column![
+        heading("Guide grid"),
+        field("Shown", guides.into()),
+        column(parts).spacing(4),
+        row![small("New guide grid", Edit::NewGuide)]
+            .push(
+                guide
+                    .is_some()
+                    .then(|| small("Delete it", Edit::RemoveGuide))
+            )
+            .spacing(4),
+    ]
+    .spacing(4);
     let sheet_fields: Vec<_> = Field::SHEET.into_iter().map(&mut typed).collect();
     let project_fields: Vec<_> = Field::PROJECT.into_iter().map(&mut typed).collect();
     let rows =
@@ -983,6 +1175,7 @@ pub fn palette<'a>(
             column![heading("Revisions on sheet"), column(revisions).spacing(4)].spacing(4)
         }))
         .push(chosen)
+        .push(guide_rows)
         .push(heading("Output"))
         .push(
             row![

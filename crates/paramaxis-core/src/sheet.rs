@@ -134,6 +134,9 @@ pub struct Sheet {
     /// if it has none, or that has gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_block: Option<String>,
+    /// The name of the guide grid shown on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<String>,
 }
 
 /// Something drawn round sheets in place of the usual title block, at its size
@@ -183,6 +186,9 @@ pub struct ProjectInfo {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub title_blocks: Vec<TitleBlock>,
+    /// What sheets can have to line views up with.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guides: Vec<crate::GuideGrid>,
     /// Once there are any, or how they are numbered is changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revisions: Option<crate::Revisions>,
@@ -395,6 +401,7 @@ impl Transaction<'_> {
 
     pub fn set_project(&mut self, project: ProjectInfo) -> Result<()> {
         project.check_title_blocks()?;
+        crate::guide::check_guides(&project.guides)?;
         if let Some(problem) = project.problem() {
             return Err(Error::InvalidValue(problem.into()));
         }

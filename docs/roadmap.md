@@ -164,6 +164,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 153. Several title blocks in a project, chosen for each sheet, with earlier revisions (9.7)
 154. Filled shapes, hatches and line widths of DWG and DXF files (9.7)
 155. A project's revisions, for clouds and sheets (15.24)
+156. Guide grids for lining views up on sheets (9.11)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -286,8 +287,7 @@ Cloud features are excluded, as in the spec (21).
 - Title blocks are the one built in, or any from DWG or DXF files at their
   size on paper, which does not change that of the sheet. Pictures in them
   are left out, and long names run on. The number of a revision is always at
-  the same corner of its cloud, and clouds cannot be drawn on a sheet itself. There are no guide grids or
-  matchlines. Print opens a PDF to print from rather than a print dialog. Text in
+  the same corner of its cloud, and clouds cannot be drawn on a sheet itself. There are no matchlines. Print opens a PDF to print from rather than a print dialog. Text in
   PDFs is Helvetica, with no letters beyond western European ones.
 - Detail level cannot be changed for one category,
   nor the patterns and transparency of faces. Underlays show one whole level as it is usually cut, without its rooms, writing or grids,

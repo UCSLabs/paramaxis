@@ -77,8 +77,9 @@ use crate::{
 /// 100 grids that turn,
 /// 101 more than one title block,
 /// 102 what is filled in drawings, and how wide their lines are,
-/// and 103 a project's revisions. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 103;
+/// 103 a project's revisions,
+/// and 104 guide grids. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 104;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -663,6 +664,7 @@ impl Document {
                 }
                 Record::Project(project) => {
                     project.check_title_blocks()?;
+                    crate::guide::check_guides(&project.guides)?;
                     if let Some(problem) = project.problem() {
                         return bad(problem);
                     }
