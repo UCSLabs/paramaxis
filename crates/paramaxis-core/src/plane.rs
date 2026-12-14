@@ -350,6 +350,9 @@ impl Transaction<'_> {
     /// Draws a model or detail line through other points, curving as
     /// [`Line2::bulge`] says.
     pub fn set_run(&mut self, id: ElementId, points: Vec<Point2>, bulges: Vec<f64>) -> Result<()> {
+        if self.draft(id).is_some() {
+            self.check_unpinned([&id])?;
+        }
         let instance = self.with_run(id, points, bulges)?;
         self.write(id, Some(Record::Instance(instance)));
         Ok(())
@@ -381,6 +384,32 @@ impl Transaction<'_> {
                 kind: crate::Draft::Line { points, bulges, .. },
                 ..
             }) => (points, bulges),
+            Shape::Drafting(drafting) => {
+                let straight = curves.iter().all(|b| *b == 0.0);
+                match &mut drafting.kind {
+                    crate::Draft::Matchline { points, .. } if straight => *points = to,
+                    crate::Draft::Cloud { outline, .. } if straight => {
+                        let [first, .., last] = to[..] else {
+                            return Err(wrong_kind(id, "line"));
+                        };
+                        if Line2::new(first, last).length() > crate::geometry::MIN_SIZE {
+                            return Err(Error::InvalidValue(
+                                "a revision cloud has to go back to where it starts".into(),
+                            ));
+                        }
+                        *outline = to;
+                        outline.pop();
+                    }
+                    crate::Draft::Matchline { .. } | crate::Draft::Cloud { .. } => {
+                        return Err(Error::InvalidValue(
+                            "the lines of these have to be straight".into(),
+                        ));
+                    }
+                    _ => return Err(wrong_kind(id, "detail line")),
+                }
+                drafting.kind.check()?;
+                return Ok(instance);
+            }
             _ => return Err(wrong_kind(id, "model or detail line")),
         };
         (*points, *bulges) = (to, curves);

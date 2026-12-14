@@ -80,6 +80,13 @@ impl SketchSettings {
         }
     }
 
+    /// What is drawn on paper is smaller than what is built.
+    fn suit(&mut self, side: Option<Side>) {
+        if let Some(Side::Sheet(_)) = side {
+            self.radius = 5.0;
+        }
+    }
+
     fn top(&self) -> TopConstraint {
         match self.to_level {
             Some(level) => TopConstraint::Level { level, offset: 0.0 },
@@ -139,6 +146,8 @@ pub struct Sketch {
     profile: Option<RoofProfile>,
     /// What a model line is seen against, if it is not drawn as in a plan.
     against: Option<Plane>,
+    /// Where it was last pointed at, if that was not in a plan.
+    last: Option<Pointer>,
 }
 
 impl Sketch {
@@ -169,7 +178,13 @@ impl Sketch {
             preview: vec![],
             profile: None,
             against: None,
+            last: None,
         }
+    }
+
+    /// Where it was last pointed at on an elevation, a section or a sheet.
+    pub fn last_pointed(&self) -> Option<Pointer> {
+        self.last
     }
 
     /// Reopens the boundary of something already built.
@@ -232,13 +247,9 @@ impl Sketch {
     }
 
     fn edit_region(doc: &Document, id: ElementId, shape: &RegionShape) -> Result<Self> {
-        if let Some(Side::Sheet(_)) = doc.drafted_side(id) {
-            return Err(Error::InvalidValue(
-                "a region on a sheet cannot be changed, so draw another instead".into(),
-            ));
-        }
         let level = drafted_level(doc, id)?;
-        let settings = SketchSettings::new(Category::FilledRegions, doc.type_of(id)?);
+        let mut settings = SketchSettings::new(Category::FilledRegions, doc.type_of(id)?);
+        settings.suit(doc.drafted_side(id));
         let lines = shape.edges().into_iter().flatten();
         let lines = lines.map(|(line, look)| SketchLine {
             line,
@@ -256,7 +267,7 @@ impl Sketch {
         })
     }
 
-    /// Whether things of a category are lines that need not close.
+    /// Whether things of a category are kept as lines that follow each other.
     fn is_run(category: Category) -> bool {
         matches!(category, Category::DetailLines | Category::Lines)
     }
@@ -271,12 +282,13 @@ impl Sketch {
         doc.slab_level(id).is_ok()
             || doc.region_shape(id).is_ok()
             || doc.model_line(id).is_ok()
-            || doc.detail_line(id).is_ok()
+            || doc.drawn_run(id).is_ok()
     }
 
     fn edit_run(doc: &Document, id: ElementId) -> Result<Self> {
         let category = doc.category(id)?;
-        let settings = SketchSettings::new(category, doc.type_of(id)?);
+        let mut settings = SketchSettings::new(category, doc.type_of(id)?);
+        settings.suit(doc.drafted_side(id));
         let mut sketch = Self {
             mode: SketchMode::Select,
             editing: Some(id),
@@ -298,7 +310,7 @@ impl Sketch {
             Err(_) => {
                 sketch.level = drafted_level(doc, id)?;
                 sketch.side = doc.drafted_side(id);
-                doc.detail_line(id)?
+                doc.drawn_run(id)?
             }
         };
         sketch.lines = lines.into_iter().map(|l| sketch.sloped(l)).collect();
@@ -613,6 +625,7 @@ impl Sketch {
 
     /// The same on an elevation or a section, with what there is to snap to.
     pub fn side_pointer(&mut self, to: (&[Point2], &[Line2]), pointer: Pointer) {
+        self.last = Some(pointer);
         self.follow(&[], to, pointer);
     }
 

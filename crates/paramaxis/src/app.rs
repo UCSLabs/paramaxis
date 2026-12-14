@@ -1933,6 +1933,22 @@ impl App {
                 };
                 self.marked(made);
             }
+            sheet::Message::Sketching(pointer) => {
+                if let Some(Tool::Sketch(sketch)) = &mut self.tool {
+                    let (ends, lines) = view.guides();
+                    sketch.side_pointer((ends, &lines), pointer);
+                }
+            }
+            sheet::Message::Sketched(pointer, choice) => {
+                self.notice = None;
+                if let Some(Tool::Sketch(sketch)) = &mut self.tool {
+                    let (ends, lines) = view.guides();
+                    sketch.adding = choice == Choice::Add;
+                    if let Err(error) = sketch.side_click((ends, &lines), pointer) {
+                        self.notice = Some(format!("Not drawn: {error}"));
+                    }
+                }
+            }
             sheet::Message::Boxed(caught, choice) => {
                 view.selected = None;
                 self.notice = None;
@@ -2885,6 +2901,21 @@ impl App {
             Some(Tool::Modify(tool)) if tool.side().is_some() => {
                 tool.side_again(&mut self.doc, &self.model, &self.view.selected);
             }
+            Some(Tool::Sketch(sketch)) if sketch.side().is_some() => {
+                let (Some(side), Some(pointer)) = (sketch.side(), sketch.last_pointed()) else {
+                    return;
+                };
+                let guides = match side {
+                    paramaxis_core::Side::Sheet(id) => self.sheets.get(&id).map(|s| s.guides()),
+                    _ => {
+                        let view = Source::of(side).and_then(|s| self.elevations.get(&s));
+                        view.map(|v| v.guides())
+                    }
+                };
+                if let Some((points, lines)) = guides {
+                    sketch.side_pointer((points, &lines), pointer);
+                }
+            }
             _ => self.refresh_tool(),
         }
     }
@@ -3094,6 +3125,8 @@ impl App {
     fn leave_sketch(&mut self) {
         if let Some(Tool::Sketch(sketch)) = self.tool.take()
             && sketch.settings.through.is_none()
+            // Those for paper are too small for anything else.
+            && !matches!(sketch.side(), Some(paramaxis_core::Side::Sheet(_)))
         {
             self.sketch_settings
                 .insert(sketch.category, sketch.settings);
@@ -4904,6 +4937,9 @@ impl App {
                         let open = open.filter(|v| self.doc.whole_view(*v) == view);
                         let view = open.unwrap_or(view);
                         self.dock.open(Panel::Plan(view));
+                        self.sync_views();
+                    } else if let Some(paramaxis_core::Side::Sheet(sheet)) = sketch.side() {
+                        self.dock.open(Panel::Sheet(sheet));
                         self.sync_views();
                     } else if let Some(source) = sketch.side().and_then(Source::of) {
                         self.dock.open(Panel::Elevation(source));
@@ -7629,6 +7665,14 @@ impl App {
                         drafting: self.drafting_on(id),
                         pasting: match &self.tool {
                             Some(Tool::Paste(tool)) => Some(tool),
+                            _ => None,
+                        },
+                        sketch: match &self.tool {
+                            Some(Tool::Sketch(sketch))
+                                if sketch.side() == Some(paramaxis_core::Side::Sheet(id)) =>
+                            {
+                                Some(sketch)
+                            }
                             _ => None,
                         },
                         modifying: match &self.tool {
@@ -15098,6 +15142,133 @@ mod tests {
         });
         let up = ui.0.doc.elevation(level).unwrap();
         assert!(base.clone().count() == 4 && base.clone().all(|z| z == up));
+    }
+
+    #[test]
+    fn what_is_drawn_on_a_sheet_is_reshaped() {
+        use paramaxis_core::{Draft, Point2, Side};
+        use paramaxis_tools::{Shape, SketchMode};
+        let (mut ui, [a, b]) = room();
+        ui.0.add_sheet();
+        let id = ui.0.sheet_in_hand().unwrap();
+        let at = Point2::new;
+        let mut made = vec![];
+        ui.0.change("Draw", |t| {
+            let side = Side::Sheet(id);
+            let corners = [(50.0, 50.0), (90.0, 50.0), (90.0, 80.0), (50.0, 80.0)];
+            let outline = corners.map(|(x, y)| at(x, y)).to_vec();
+            made.push(t.create_draft_on(side, Draft::Region(outline.clone().into()))?);
+            let revision = None;
+            made.push(t.create_draft_on(side, Draft::Cloud { outline, revision })?);
+            let points = vec![at(50.0, 20.0), at(90.0, 20.0)];
+            let line = Draft::Line {
+                points,
+                bulges: vec![],
+                dashed: false,
+            };
+            made.push(t.create_draft_on(side, line)?);
+            Ok(())
+        });
+        let [region, cloud, line] = made[..] else {
+            panic!()
+        };
+        let edit = |ui: &mut Ui, id| {
+            // From somewhere else, so that it has to come to the front itself.
+            let plan = *ui.0.plans.keys().next().unwrap();
+            ui.0.dock.open(Panel::Plan(plan));
+            ui.0.sync_views();
+            let edit = Message::Properties(properties::Message::EditBoundary(id));
+            let _ = ui.0.update(edit);
+            assert!(ui.0.is_sketching(), "{}", ui.0.status());
+        };
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Sheet(id, m)));
+        let click = |ui: &mut Ui, x, y| {
+            let pointer = Pointer {
+                at: at(x, y),
+                reach: 2.0,
+                orthogonal: false,
+            };
+            send(ui, sheet::Message::Sketching(pointer));
+            send(ui, sheet::Message::Sketched(pointer, Choice::Replace));
+        };
+        let mode = |ui: &mut Ui, mode| {
+            let _ =
+                ui.0.update(Message::Sketch(sketch_options::Message::Mode(mode)));
+        };
+        // The side on the right goes, and a point takes its place.
+        for id_of in [region, cloud] {
+            edit(&mut ui, id_of);
+            assert!(ui.0.dock.is_visible(Panel::Sheet(id)));
+            click(&mut ui, 90.0, 65.0);
+            ui.0.run(Command::Delete);
+            ui.choose("✓ Finish");
+            assert!(ui.0.is_sketching(), "open on one side");
+            mode(&mut ui, SketchMode::Draw(Shape::Line));
+            for (x, y) in [(90.0, 50.0), (110.0, 65.0), (90.0, 80.0)] {
+                click(&mut ui, x, y);
+            }
+            ui.choose("✓ Finish");
+            assert!(!ui.0.is_sketching(), "{}", ui.0.status());
+            let points = ui.0.doc.drafted_points(id_of);
+            assert_eq!(points.len(), 5);
+            assert!(points.contains(&at(110.0, 65.0)), "{points:?}");
+        }
+        // A cloud is scalloped already, and has no curves of its own.
+        edit(&mut ui, cloud);
+        click(&mut ui, 50.0, 65.0);
+        ui.0.run(Command::Delete);
+        mode(&mut ui, SketchMode::Draw(Shape::EndsArc));
+        for (x, y) in [(50.0, 50.0), (50.0, 80.0), (40.0, 65.0)] {
+            click(&mut ui, x, y);
+        }
+        ui.choose("✓ Finish");
+        assert!(ui.0.status().contains("straight"), "{}", ui.0.status());
+        ui.choose("✗ Cancel");
+
+        // As long as is typed.
+        edit(&mut ui, line);
+        mode(&mut ui, SketchMode::Draw(Shape::Line));
+        click(&mut ui, 90.0, 20.0);
+        let pointer = Pointer {
+            at: at(90.0, 33.0),
+            reach: 2.0,
+            orthogonal: false,
+        };
+        send(&mut ui, sheet::Message::Sketching(pointer));
+        ui.type_keys("25");
+        ui.named(key::Named::Enter);
+        ui.choose("✓ Finish");
+        let points = ui.0.doc.drafted_points(line);
+        assert_eq!(points.len(), 3, "{}", ui.0.status());
+        assert!((points[2].y - 45.0).abs() < 0.01, "{points:?}");
+
+        // Matchlines are changed on their plan.
+        ui.0.run(Command::Select);
+        let plan = *ui.0.plans.keys().next().unwrap();
+        ui.0.dock.open(Panel::Plan(plan));
+        ui.0.sync_views();
+        let middle = (a.x + b.x) / 2.0;
+        ui.0.run(Command::Draft(DraftKind::Matchline));
+        ui.click(Point::new(middle, a.y - 30.0));
+        ui.click(Point::new(middle, b.y + 30.0));
+        ui.named(key::Named::Enter);
+        ui.0.run(Command::Select);
+        let all = ui.0.doc.annotations(plan, &ui.0.model).into_iter();
+        let mut all = all.map(|(id, _)| id);
+        let is_match =
+            |id: &ElementId| matches!(ui.0.doc.draft(*id), Some(Draft::Matchline { .. }));
+        let matchline = all.find(is_match).unwrap();
+        edit(&mut ui, matchline);
+        mode(&mut ui, SketchMode::Draw(Shape::Line));
+        ui.click(Point::new(middle, b.y + 30.0));
+        ui.click(Point::new(middle + 60.0, b.y + 30.0));
+        ui.choose("✓ Finish");
+        assert_eq!(
+            ui.0.doc.drafted_points(matchline).len(),
+            3,
+            "{}",
+            ui.0.status()
+        );
     }
 
     #[test]

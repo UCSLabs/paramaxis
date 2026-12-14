@@ -923,6 +923,20 @@ impl Document {
         }
     }
 
+    /// The lines of a detail line, a matchline or a revision cloud, the last of
+    /// which go back to where they start.
+    pub fn drawn_run(&self, id: ElementId) -> Result<Vec<Line2>> {
+        match self.draft(id) {
+            Some(Draft::Matchline { points, .. }) => Ok(run(points, &[])),
+            Some(Draft::Cloud { outline, .. }) => {
+                let mut points = outline.clone();
+                points.extend(outline.first());
+                Ok(run(&points, &[]))
+            }
+            _ => self.detail_line(id),
+        }
+    }
+
     /// The plan that a region or a detail line is on, unless it is on an
     /// upright view.
     pub fn drafted_plan(&self, id: ElementId) -> Option<ElementId> {

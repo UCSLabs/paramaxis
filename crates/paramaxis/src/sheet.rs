@@ -15,8 +15,8 @@ use iced::{
     alignment, keyboard, mouse,
 };
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, Facing, GuideGrid, PaperSize, PasteOn, Placed,
-    Point2, ProjectInfo, Sheet, SheetRevision, Side, Viewport,
+    BuildingModel, Category, Document, ElementId, Facing, GuideGrid, Line2, PaperSize, PasteOn,
+    Placed, Point2, ProjectInfo, Sheet, SheetRevision, Side, Viewport,
 };
 use paramaxis_exchange::CadFormat;
 use paramaxis_view::Scene;
@@ -25,6 +25,8 @@ use crate::drawing::{self, Align, Drawing, HAIR, Item, MEDIUM, Picture, TEXT, TH
 // Sheets are paper, and white whatever the window is.
 use crate::notes;
 use crate::pictures;
+use paramaxis_tools::Pointer;
+
 use crate::plan::{ACCENT, Choice as Picking, INK, Mark, SHEET, Transform, pen, tone};
 
 const TEXT_SIZE: f32 = 12.0;
@@ -51,6 +53,9 @@ pub enum Message {
     MovedMark(ElementId, f64, f64),
     /// What a box was drawn round.
     Boxed(Vec<ElementId>, Picking),
+    /// The pointer moved or clicked while the lines of something are changed.
+    Sketching(Pointer),
+    Sketched(Pointer, Picking),
     /// Part of a note was dragged, which makes it this.
     NoteTo(ElementId, Box<paramaxis_core::Note>),
 }
@@ -74,6 +79,8 @@ pub struct Shown<'a> {
     /// What was copied, on its way to being put down.
     pub pasting: Option<&'a crate::pasting::Pasting>,
     /// What is being moved, turned or the like.
+    /// What has its lines changed on it.
+    pub sketch: Option<&'a paramaxis_tools::Sketch>,
     pub modifying: Option<(&'a Document, &'a paramaxis_tools::ModifyTool)>,
 }
 
@@ -223,6 +230,18 @@ impl SheetView {
             let (w, h) = self.size;
             Transform::fit(&[p(-5.0, -5.0), p(w + 5.0, h + 5.0)], size)
         })
+    }
+
+    /// What a sketch on it snaps to: places, and lines of its guide grid.
+    pub fn guides(&self) -> (&[Point2], Vec<Line2>) {
+        let lines = self.guide.iter().flat_map(|g| {
+            let up = g
+                .across()
+                .map(|x| Line2::new(p(x, g.low.y), p(x, g.high.y)));
+            let across = g.up().map(|y| Line2::new(p(g.low.x, y), p(g.high.x, y)));
+            up.chain(across).collect::<Vec<_>>()
+        });
+        (&self.ends, lines.collect())
     }
 
     /// What is drawn on the sheet itself at a place, the last one first.
@@ -813,6 +832,14 @@ struct State {
     modifiers: keyboard::Modifiers,
 }
 
+fn sketching(state: &State, at: Point2, reach: f64) -> Pointer {
+    Pointer {
+        at,
+        reach,
+        orthogonal: state.modifiers.shift(),
+    }
+}
+
 /// How far a viewport goes on the sheet when the pointer goes so far.
 fn dragged(sheet: &SheetView, i: usize, by: iced::Vector, view: Transform) -> (f64, f64) {
     let scale = view.scale();
@@ -856,6 +883,12 @@ impl canvas::Program<Message> for Paper<'_> {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let at = cursor.position_in(bounds)?;
                 let on = view.to_model(at, size);
+                if self.1.sketch.is_some() {
+                    let pointer = sketching(state, on, reach);
+                    let choice = Picking::from(state.modifiers);
+                    return publish(Message::Sketched(pointer, choice))
+                        .map(canvas::Action::and_capture);
+                }
                 if let Some(drafting) = &self.1.drafting {
                     let on = self.0.snapped(on, drafting.from, reach);
                     return publish(Message::Drew(on, reach)).map(canvas::Action::and_capture);
@@ -942,6 +975,10 @@ impl canvas::Program<Message> for Paper<'_> {
                     let moved = position - *last;
                     *last = position;
                     return publish(Message::ViewChanged(view.panned(moved)));
+                }
+                if self.1.sketch.is_some() {
+                    let on = view.to_model(cursor.position_in(bounds)?, size);
+                    return publish(Message::Sketching(sketching(state, on, reach)));
                 }
                 if self.1.drafting.is_some() {
                     let on = view.to_model(cursor.position_in(bounds)?, size);
@@ -1062,6 +1099,9 @@ impl canvas::Program<Message> for Paper<'_> {
             let on = PasteOn::Side(Side::Sheet(sheet.id));
             pasting.draw(&mut overlay, view, on, 1);
         }
+        if let Some(sketch) = self.1.sketch {
+            crate::plan::draw_sketch(&mut overlay, sketch, view);
+        }
         if let Some((doc, tool)) = self.1.modifying {
             let on = Some(Side::Sheet(sheet.id));
             crate::plan::draw_modify_on(&mut overlay, tool, on, (doc, view, 1));
@@ -1083,7 +1123,7 @@ impl canvas::Program<Message> for Paper<'_> {
         let dragging = state.drag.is_some_and(|(.., moved)| moved);
         if state.pan.is_some() || dragging || state.held.is_some_and(|(.., moved)| moved) {
             mouse::Interaction::Grabbing
-        } else if self.1.drafting.is_some() {
+        } else if self.1.drafting.is_some() || self.1.sketch.is_some() {
             mouse::Interaction::Crosshair
         } else {
             mouse::Interaction::default()
