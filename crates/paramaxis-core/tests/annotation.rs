@@ -437,6 +437,87 @@ fn global_parameters_drive_dimensions() {
 }
 
 #[test]
+fn global_parameters_say_how_long_something_is() {
+    let mut h = plan();
+    let ([a, b, _], view) = (h.walls, h.view);
+    let ends = [a, b].map(|w| to(w, Part::Centre));
+    let id = h.edit(|t| t.create_dimension(view, ends.to_vec(), AT));
+    let says = h.edit(|t| t.add_global_parameter("Clear", Value::Length(1.0)));
+    let half = h.edit(|t| {
+        let half = t.add_global_parameter("Half", Value::Length(0.0))?;
+        t.set_formula(half, Some("Clear / 2"))?;
+        Ok(half)
+    });
+    let length = h.p.doc.held_lengths(id)[0];
+    h.edit(|t| t.hold_length(id, length.between, Hold::Tells(says)));
+    assert_eq!(h.p.doc.held_lengths(id)[0].hold, Hold::Tells(says));
+    assert_eq!(h.p.doc.reported_by(says), Some(id));
+    let now = |h: &Plan, id| match h.p.doc.global_value(id) {
+        Ok(Value::Length(length)) => length.round(),
+        other => panic!("{other:?}"),
+    };
+    let first = now(&h, says);
+    assert_eq!(first, length.length.round());
+    shift(&mut h, a, 100.0).unwrap();
+    let moved = now(&h, says);
+    assert_eq!((moved - first).abs(), 100.0);
+    assert_eq!(now(&h, half), (moved / 2.0).round());
+
+    let second = h.edit(|t| t.create_dimension(view, ends.to_vec(), AT));
+    // It only says, and nothing can go round in a circle.
+    let mut refused = |f: &dyn Fn(&mut Transaction<'_>) -> Result<()>| {
+        assert!(h.p.doc.transact("No", |t| f(t)).is_err());
+    };
+    refused(&|t| t.set_global_value(says, Value::Length(5.0)));
+    refused(&|t| t.set_formula(says, Some("100 mm")));
+    refused(&|t| t.hold_length(id, length.between, Hold::Tells(half)));
+    refused(&|t| t.hold_length(second, length.between, Hold::By(half)));
+    refused(&|t| t.hold_length(second, length.between, Hold::By(says)));
+
+    let again = Document::from_file(&h.p.doc.to_file()).unwrap();
+    assert_eq!(again.held_lengths(id), h.p.doc.held_lengths(id));
+    // Without the dimension it stays as it was, and is like any other.
+    h.edit(|t| t.delete(id));
+    assert_eq!((now(&h, says), h.p.doc.reported_by(says)), (moved, None));
+    h.edit(|t| t.set_global_value(says, Value::Length(5.0)));
+}
+
+#[test]
+fn global_parameters_are_listed_in_an_order_of_their_own() {
+    let mut doc = Document::new();
+    let names = |doc: &Document| {
+        let all = doc.global_parameters().into_iter();
+        all.map(|id| doc.name(id).unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let mut made = vec![];
+    doc.transact("Add", |t| {
+        for name in ["B", "c", "A"] {
+            made.push(t.add_global_parameter(name, Value::Number(1.0))?);
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(names(&doc), ["B", "c", "A"]);
+    doc.transact("Move", |t| t.move_global(made[2], true))
+        .unwrap();
+    assert_eq!(names(&doc), ["B", "A", "c"]);
+    doc.transact("Move", |t| t.move_global(made[0], true))
+        .unwrap();
+    assert_eq!(names(&doc), ["B", "A", "c"]);
+    doc.transact("Sort", |t| t.sort_globals(true)).unwrap();
+    assert_eq!(names(&doc), ["c", "B", "A"]);
+    let group = ParameterGroup::Construction;
+    doc.transact("Group", |t| t.set_global_group(made[2], group))
+        .unwrap();
+    assert_eq!(names(&doc), ["A", "c", "B"]);
+    // It is last under its heading, so stays there.
+    doc.transact("Move", |t| t.move_global(made[2], false))
+        .unwrap();
+    assert_eq!(names(&doc), ["A", "c", "B"]);
+}
+
+#[test]
 fn tags_say_what_the_label_of_their_type_asks_for() {
     let mut h = plan();
     let ([a, b, _], view) = (h.walls, h.view);

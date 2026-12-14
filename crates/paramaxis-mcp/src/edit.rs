@@ -733,6 +733,11 @@ const OPERATIONS: &[Operation] = &[
                 Text,
                 "Such as Bay / 2 + 100 mm, using others by name. Empty to have none.",
             ),
+            (
+                "group",
+                Text,
+                "The heading it is listed under. Other if left out.",
+            ),
         ],
     },
     Operation {
@@ -745,6 +750,12 @@ const OPERATIONS: &[Operation] = &[
                 "by",
                 Text,
                 "The global parameter's name. Lets it go if left out.",
+            ),
+            (
+                "says",
+                Text,
+                "Instead of by: the global parameter that is to say how long it is, whatever that \
+                 comes to. Formulas can use it, but it cannot drive dimensions.",
             ),
             (
                 "length",
@@ -1868,16 +1879,22 @@ fn run(
                 let value = value_of(t, names, a, (kind, ParameterGroup::Other))?;
                 t.set_global_value(id, value)?;
             }
+            if let Some(group) = group(a)? {
+                t.set_global_group(id, group)?;
+            }
             one(id)
         }
         "drive_dimension" => {
             let id = a.id(t, names, "dimension")?;
-            let hold = match a.optional("by")? {
-                None => Hold::Free,
-                Some(name) => {
-                    let found = global(t, name.trim());
-                    Hold::By(found.ok_or_else(|| format!("there is no global {name:?}"))?)
-                }
+            let found = |name: &str| {
+                let found = global(t, name.trim());
+                found.ok_or_else(|| format!("there is no global {name:?}"))
+            };
+            let hold = match (a.optional("by")?, a.optional("says")?) {
+                (None, None) => Hold::Free,
+                (Some(name), None) => Hold::By(found(name)?),
+                (None, Some(name)) => Hold::Tells(found(name)?),
+                _ => return Err("give by or says, not both".to_string().into()),
             };
             let lengths = t.held_lengths(id);
             let which = a.number_or("length", 1.0)?;

@@ -98,7 +98,9 @@ pub fn overview(project: &mut Project) -> Outcome {
         "global_parameters": doc.global_parameters().into_iter().filter_map(|id| {
             let now = doc.global_value(id).ok()?;
             Some(json!({"id": id.number(), "name": doc.name(id).ok()?, "value": value(doc, &now),
-                        "formula": doc.formula(id).ok()?, "drives": doc.driven_by(id).iter()
+                        "formula": doc.formula(id).ok()?,
+                        "group": doc.global_group(id).ok()?.name(),
+                        "says_length_of": doc.reported_by(id).map(|d| d.number()), "drives": doc.driven_by(id).iter()
                             .map(|d| d.number()).collect::<Vec<_>>()}))
         }).collect::<Vec<_>>(),
         "project_parameters": doc.project_parameters().into_iter().filter_map(|id| {

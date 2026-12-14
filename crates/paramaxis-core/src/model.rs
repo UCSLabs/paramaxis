@@ -617,6 +617,29 @@ pub(crate) struct GlobalParameter {
     pub data_type: DataType,
     pub value: Value,
     pub formula: Option<Formula>,
+    /// What it is listed under, and where among the others there.
+    #[serde(default = "other", skip_serializing_if = "is_other")]
+    pub group: crate::ParameterGroup,
+    #[serde(default)]
+    pub order: u32,
+    /// The length of a dimension that it says, rather than one of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reports: Option<Report>,
+}
+
+/// A length of a dimension.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Report {
+    pub dimension: ElementId,
+    pub between: [crate::Reference; 2],
+}
+
+fn other() -> crate::ParameterGroup {
+    crate::ParameterGroup::Other
+}
+
+fn is_other(group: &crate::ParameterGroup) -> bool {
+    *group == crate::ParameterGroup::Other
 }
 
 /// Graphics of a category, or of one of its subcategories.

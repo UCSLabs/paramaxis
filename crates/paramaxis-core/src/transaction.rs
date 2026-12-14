@@ -1511,13 +1511,16 @@ impl<'a> Transaction<'a> {
             data_type,
             value,
             formula: None,
+            group: crate::ParameterGroup::Other,
+            order: self.next_place(crate::ParameterGroup::Other),
+            reports: None,
         })))
     }
 
     pub fn set_global_value(&mut self, global: ElementId, value: Value) -> Result<()> {
         let mut record = self.global_record(global)?.clone();
         self.check_value(&value, record.data_type, &record.name)?;
-        if record.formula.is_some() {
+        if record.formula.is_some() || record.reports.is_some() {
             return Err(Error::ReadOnly {
                 parameter: record.name,
             });
@@ -1541,6 +1544,11 @@ impl<'a> Transaction<'a> {
                     ));
                 }
                 (&mut p.formula, p.def.data_type)
+            }
+            Record::Global(g) if g.reports.is_some() && text.is_some() => {
+                return Err(Error::ReadOnly {
+                    parameter: g.name.clone(),
+                });
             }
             Record::Global(g) => (&mut g.formula, g.data_type),
             _ => return Err(wrong_kind(parameter, "parameter")),

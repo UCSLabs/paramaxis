@@ -1234,7 +1234,7 @@ impl Review {
             Page::Paste => (420.0, 380.0),
             Page::Templates => (700.0, 520.0),
             Page::Parameters => (700.0, 580.0),
-            Page::Globals => (760.0, 440.0),
+            Page::Globals => (940.0, 500.0),
             Page::Worksets if doc.sharing().is_none() => (560.0, 270.0),
             Page::Shown | Page::Backups => (560.0, 560.0),
             _ => (820.0, 620.0),

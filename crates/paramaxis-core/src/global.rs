@@ -4,8 +4,11 @@
 use crate::document::wrong_kind;
 use crate::formula::{Formula, is_referable};
 use crate::lock::Lock;
+use crate::model::Report;
 use crate::model::{Record, Shape};
-use crate::{DataType, Document, ElementId, Error, Reference, Result, Transaction, Value};
+use crate::{
+    DataType, Document, ElementId, Error, ParameterGroup, Reference, Result, Transaction, Value,
+};
 
 /// What a length of a dimension does to what it measures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +19,8 @@ pub enum Hold {
     Locked,
     /// Makes it as long as a global parameter says.
     By(ElementId),
+    /// Follows it, and has a global parameter say how long it is.
+    Tells(ElementId),
 }
 
 /// One length of a dimension.
@@ -56,6 +61,18 @@ impl Value {
     }
 }
 
+impl crate::model::GlobalParameter {
+    /// Has it only be as long as what it reported last was, as that does not
+    /// go where it is going.
+    pub(crate) fn report_ended(&mut self, doc: &Document, id: ElementId) {
+        if self.reports.take().is_some()
+            && let Ok(value) = doc.global_value(id)
+        {
+            self.value = value;
+        }
+    }
+}
+
 impl Document {
     pub fn global_kind(&self, id: ElementId) -> Result<DataType> {
         Ok(self.global_record(id)?.data_type)
@@ -63,6 +80,12 @@ impl Document {
 
     /// How long a global parameter says that something is.
     pub(crate) fn global_length(&self, id: ElementId) -> Result<f64> {
+        if self.rests_on_report(id)? {
+            return Err(Error::InvalidValue(format!(
+                "{:?} says how long something is, so it cannot drive a dimension",
+                self.name(id)?
+            )));
+        }
         match self.global_value(id)? {
             Value::Length(length) if length >= 0.0 => Ok(length),
             Value::Length(_) => Err(Error::InvalidValue(format!(
@@ -71,6 +94,41 @@ impl Document {
             ))),
             _ => Err(wrong_kind(id, "global length")),
         }
+    }
+
+    /// Whether it says how long something is, or is worked out from one that does.
+    fn rests_on_report(&self, id: ElementId) -> Result<bool> {
+        if self.global_record(id)?.reports.is_some() {
+            return Ok(true);
+        }
+        let Some(formula) = self.formula_of(id)? else {
+            return Ok(false);
+        };
+        for used in formula.references() {
+            if self.rests_on_report(used)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn global_group(&self, id: ElementId) -> Result<ParameterGroup> {
+        Ok(self.global_record(id)?.group)
+    }
+
+    /// The dimension whose length a global parameter says, if it does.
+    pub fn reported_by(&self, id: ElementId) -> Option<ElementId> {
+        Some(self.global_record(id).ok()?.reports?.dimension)
+    }
+
+    /// How long what it reports is now. Not there while it cannot be measured.
+    pub(crate) fn reported_length(&self, report: &Report) -> Option<f64> {
+        let d = self.dimension(report.dimension).ok()?;
+        let shape = self.measure(&d.references, d.at, None)?;
+        let mut pairs = shape.references.windows(2).zip(&shape.lengths);
+        let [a, b] = report.between;
+        let found = pairs.find(|(pair, _)| **pair == [a, b] || **pair == [b, a]);
+        found.map(|(_, length)| *length)
     }
 
     /// The lengths of a dimension in order, and what each does. Empty if it is
@@ -82,18 +140,27 @@ impl Document {
         let Some(shape) = self.measure(&d.references, d.at, None) else {
             return vec![];
         };
+        let reports = self.others().filter_map(|(global, r)| match r {
+            Record::Global(g) => Some((global, g.reports.filter(|r| r.dimension == id)?)),
+            _ => None,
+        });
+        let reports: Vec<_> = reports.collect();
         let pairs = shape.references.windows(2).zip(&shape.lengths);
         pairs
             .map(|(pair, length)| {
                 let between = [pair[0], pair[1]];
                 let lock = d.locks.iter().find(|l| l.is_between(between));
+                let [a, b] = between;
+                let mut told = reports.iter();
+                let told = told.find(|(_, r)| r.between == [a, b] || r.between == [b, a]);
                 HeldLength {
                     between,
                     length: *length,
-                    hold: match lock {
-                        None => Hold::Free,
-                        Some(Lock { by: None, .. }) => Hold::Locked,
-                        Some(Lock { by: Some(id), .. }) => Hold::By(*id),
+                    hold: match (told, lock) {
+                        (Some((global, _)), _) => Hold::Tells(*global),
+                        (_, None) => Hold::Free,
+                        (_, Some(Lock { by: None, .. })) => Hold::Locked,
+                        (_, Some(Lock { by: Some(id), .. })) => Hold::By(*id),
                     },
                 }
             })
@@ -113,7 +180,43 @@ impl Document {
 impl Transaction<'_> {
     /// Sets what a length of a dimension does.
     pub fn hold_length(&mut self, id: ElementId, between: [Reference; 2], to: Hold) -> Result<()> {
-        self.lock_dimension(id, between, to != Hold::Free)?;
+        let is_held = matches!(to, Hold::Locked | Hold::By(_));
+        self.lock_dimension(id, between, is_held)?;
+        let [a, b] = between;
+        for global in self.global_parameters() {
+            let mut record = self.global_record(global)?.clone();
+            let Some(report) = record.reports else {
+                continue;
+            };
+            let is_this = report.between == [a, b] || report.between == [b, a];
+            if report.dimension == id && is_this {
+                // It goes on as long as it last was.
+                record.value = self.global_value(global)?;
+                record.reports = None;
+                self.write(global, Some(Record::Global(record)));
+            }
+        }
+        if let Hold::Tells(global) = to {
+            let mut record = self.global_record(global)?.clone();
+            if record.data_type != DataType::Length {
+                return Err(wrong_kind(global, "global length"));
+            }
+            if record.formula.is_some() {
+                return Err(Error::ReadOnly {
+                    parameter: record.name,
+                });
+            }
+            let report = Report {
+                dimension: id,
+                between,
+            };
+            let length = self.reported_length(&report);
+            let length = length
+                .ok_or_else(|| Error::InvalidValue("there is nothing to measure between".into()))?;
+            record.value = Value::Length(length);
+            record.reports = Some(report);
+            self.write(global, Some(Record::Global(record)));
+        }
         if let Hold::By(global) = to {
             let length = self.global_length(global)?;
             let mut d = self.dimension(id)?.clone();
@@ -148,6 +251,64 @@ impl Transaction<'_> {
         }
         for (id, dimension) in changed {
             self.put_dimension(id, dimension)?;
+        }
+        Ok(())
+    }
+
+    /// Lists a global parameter under another heading, last there.
+    pub fn set_global_group(&mut self, id: ElementId, group: ParameterGroup) -> Result<()> {
+        let mut record = self.global_record(id)?.clone();
+        if record.group != group {
+            record.group = group;
+            record.order = self.next_place(group);
+            self.write(id, Some(Record::Global(record)));
+        }
+        Ok(())
+    }
+
+    /// The place after all the others that are listed under a heading.
+    pub(crate) fn next_place(&self, group: ParameterGroup) -> u32 {
+        let places = self.others().filter_map(|(_, r)| match r {
+            Record::Global(g) if g.group == group => Some(g.order.saturating_add(1)),
+            _ => None,
+        });
+        places.max().unwrap_or(0)
+    }
+
+    /// Moves a global parameter one place up or down under its heading. One
+    /// that is first or last there stays.
+    pub fn move_global(&mut self, id: ElementId, up: bool) -> Result<()> {
+        let group = self.global_record(id)?.group;
+        let mut all = self.global_parameters();
+        all.retain(|g| self.global_group(*g) == Ok(group));
+        let at = all.iter().position(|g| *g == id);
+        let at = at.ok_or(Error::NotFound(id))?;
+        let to = if up { at.checked_sub(1) } else { Some(at + 1) };
+        if let Some(to) = to.filter(|to| *to < all.len()) {
+            all.swap(at, to);
+            self.put_in_order(&all)?;
+        }
+        Ok(())
+    }
+
+    /// Puts all global parameters in the order of their names, each under its
+    /// own heading.
+    pub fn sort_globals(&mut self, descending: bool) -> Result<()> {
+        let mut all = self.global_parameters();
+        all.sort_by_key(|id| self.name(*id).unwrap_or_default().to_lowercase());
+        if descending {
+            all.reverse();
+        }
+        self.put_in_order(&all)
+    }
+
+    fn put_in_order(&mut self, all: &[ElementId]) -> Result<()> {
+        for (order, id) in (0..).zip(all) {
+            let mut record = self.global_record(*id)?.clone();
+            if record.order != order {
+                record.order = order;
+                self.write(*id, Some(Record::Global(record)));
+            }
         }
         Ok(())
     }

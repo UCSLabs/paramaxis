@@ -64,6 +64,9 @@ impl Document {
                 Record::Family(_) => wanted.extend(self.family_parameters(id)),
                 _ => {}
             }
+            if let Record::Global(g) = &mut record {
+                g.report_ended(self, id);
+            }
             let formula = match &record {
                 Record::Parameter(p) => p.formula.as_ref(),
                 Record::Global(g) => g.formula.as_ref(),

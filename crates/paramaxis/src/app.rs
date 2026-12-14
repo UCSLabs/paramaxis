@@ -16141,6 +16141,28 @@ mod tests {
         send(&mut ui, M::Show(half));
         assert_eq!(ui.0.doc.held_lengths(id)[0].length.round(), 4000.0);
         assert!(ui.0.view.selected.iter().eq([&id]));
+        // One can say how long it is instead.
+        ui.0.run(Command::Review(review::Page::Globals));
+        ui.enter("New parameter", "Found");
+        ui.choose("Add");
+        ui.choose("Sort Z–A");
+        let names = |ui: &Ui| {
+            let all = ui.0.doc.global_parameters().into_iter();
+            all.map(|id| ui.0.doc.name(id).unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&ui), ["Half", "Found", "Bay"]);
+        let found = ui.0.doc.global_parameters()[1];
+        ui.enter("Find a parameter", "fou");
+        ui.act(|s| assert!(s.find("Delete").is_ok()));
+        ui.choose("Done");
+        let hold = properties::Message::HoldLength(id, length.between, Hold::Tells(found));
+        let _ = ui.0.update(Message::Properties(hold));
+        assert_eq!(ui.0.doc.global_value(found), Ok(Value::Length(4000.0)));
+        ui.0.run(Command::Review(review::Page::Globals));
+        ui.act(|s| drop(s.find("How long a dimension is").unwrap()));
+        send(&mut ui, M::Show(found));
+        assert!(ui.0.view.selected.iter().eq([&id]));
         // What makes no sense keeps the dialog open.
         ui.0.run(Command::Review(review::Page::Globals));
         send(&mut ui, M::Typed(bay, Slot::Value, "far".into()));

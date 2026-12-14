@@ -112,10 +112,11 @@ use crate::{
 /// percentages in schedules, 140 dimensions driven by global parameters, 141
 /// reference planes that are level or slope, 142 curtain panels of wall types, 143
 /// rooms that go up to another level, 144 labels of tags, 145 headings over
-/// several columns, 146 sizes and colours of schedules, and 147 what
-/// parameters are for.
+/// several columns, 146 sizes and colours of schedules, 147 what
+/// parameters are for, and 148 headings and order of global parameters, and
+/// those that say how long something is.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 147;
+pub const FORMAT_VERSION: u32 = 148;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -702,6 +703,12 @@ impl Document {
                 Record::Global(g) => {
                     self.check_value(&g.value, g.data_type, &g.name)?;
                     unique("global".into(), &g.name)?;
+                    if let Some(report) = g.reports {
+                        self.dimension(report.dimension)?;
+                        if g.data_type != DataType::Length || g.formula.is_some() {
+                            return bad(format!("{:?} cannot say how long something is", g.name));
+                        }
+                    }
                 }
                 Record::View(view) => {
                     self.level(view.kind.level())?;

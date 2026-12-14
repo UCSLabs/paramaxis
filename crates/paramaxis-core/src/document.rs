@@ -1640,11 +1640,15 @@ impl Document {
         }
     }
 
+    /// In the order that they are listed.
     pub fn global_parameters(&self) -> Vec<ElementId> {
-        self.others()
-            .filter(|(_, r)| matches!(r, Record::Global(_)))
-            .map(|(id, _)| id)
-            .collect()
+        let globals = self.others().filter_map(|(id, r)| match r {
+            Record::Global(g) => Some((g.group, g.order, id)),
+            _ => None,
+        });
+        let mut globals: Vec<_> = globals.collect();
+        globals.sort_unstable();
+        globals.into_iter().map(|(_, _, id)| id).collect()
     }
 
     pub fn schedule(&self, id: ElementId) -> Result<&crate::Schedule> {
@@ -1694,6 +1698,9 @@ impl Document {
         cache: &RefCell<BTreeMap<ElementId, Value>>,
     ) -> Result<Value> {
         let global = self.global_record(id)?;
+        if let Some(length) = global.reports.and_then(|r| self.reported_length(&r)) {
+            return Ok(Value::Length(length));
+        }
         let Some(formula) = &global.formula else {
             return Ok(global.value.clone());
         };
@@ -2827,7 +2834,19 @@ impl Document {
                 }
             }
             Record::Parameter(p) => p.default.iter_mut().for_each(clear),
-            Record::Global(g) => clear(&mut g.value),
+            Record::Global(g) => {
+                clear(&mut g.value);
+                let is_gone = |r: &crate::model::Report| {
+                    let ends = r.between.iter().map(|e| e.element);
+                    ends.chain([r.dimension]).any(|id| deleted.contains(&id))
+                };
+                // It goes on as long as that last was.
+                if let Some(report) = g.reports.filter(is_gone) {
+                    let length = self.reported_length(&report).map(Value::Length);
+                    g.value = length.unwrap_or(g.value.clone());
+                    g.reports = None;
+                }
+            }
             Record::Style(s) => {
                 if gone(&s.style.material) {
                     s.style.material = None;

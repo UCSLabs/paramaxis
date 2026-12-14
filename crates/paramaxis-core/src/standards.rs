@@ -190,6 +190,7 @@ impl Transaction<'_> {
             let mut record = record.clone();
             let mut formula = None;
             if let Record::Global(g) = &mut record {
+                g.report_ended(source, id);
                 formula = g.formula.take().map(|f| f.text);
             }
             let new = self.try_bringing(&mut found, |t, found| {
@@ -203,6 +204,11 @@ impl Transaction<'_> {
             let mut is_same = true;
             match (&mut now, &mut new) {
                 (Record::Global(now), Record::Global(new)) => {
+                    new.order = now.order;
+                    if now.reports.is_some() {
+                        // What it says is how long something is here.
+                        (new.reports, new.value) = (now.reports, now.value.clone());
+                    }
                     let text = now.formula.take().map(|f| f.text);
                     is_same = text == formula;
                     // What it was before it had one makes no difference.

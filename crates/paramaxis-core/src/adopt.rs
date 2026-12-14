@@ -241,6 +241,9 @@ impl Transaction<'_> {
         let new = self.new_number();
         found.renamed.insert(id, new);
         let mut record = record.clone();
+        if let Record::Global(g) = &mut record {
+            g.report_ended(source, id);
+        }
         let slot = match &mut record {
             Record::Parameter(p) => Some(&mut p.formula),
             Record::Global(g) => Some(&mut g.formula),

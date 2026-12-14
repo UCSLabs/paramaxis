@@ -240,6 +240,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 229. Headings that go across several columns of a schedule (17.4)
 230. How high rows of schedules are, their lettering, lines and stripes (15.5)
 231. What parameters of your own are for, beside them in Properties (15.21)
+232. Global parameters under headings, in an order, and some that say how long a dimension is (15.22)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -473,8 +474,8 @@ Cloud features are excluded, as in the spec (21).
   Phases, sheets, revisions, services and load cases are not among them, schedules come by Views from
   file instead, and an assistant cannot copy any.
 - Global parameters drive dimensions on plans, one length at a time, and nothing else: not
-  parameters of elements, families or schedules. They are listed by name, with no groups or order
-  of their own, and none report a length. Deleting one leaves what it drove locked.
+  parameters of elements, families or schedules. Those that say how long something is, and any worked out from them, cannot drive
+  dimensions. Deleting one leaves what it drove locked.
 - Formulas lack `size_lookup`, and there are no discipline-specific units.
 - IFC import makes native levels, grids, walls, floors, ceilings, roofs, doors,
   windows, openings and rooms. Everything else, stairs included, becomes a family

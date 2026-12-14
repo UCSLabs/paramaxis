@@ -856,7 +856,19 @@ fn held_lengths<'a>(doc: &Document, id: ElementId) -> Option<Element<'a, Message
         Named(Hold::Free, "Free".to_string()),
         Named(Hold::Locked, "Locked".into()),
     ];
-    ways.extend(globals.map(|g| Named(Hold::By(g), doc.name(g).unwrap_or_default().into())));
+    let named = |g| doc.name(g).unwrap_or_default();
+    for global in globals {
+        // One that already says how long something is cannot drive anything.
+        let is_told = doc.reported_by(global).is_some();
+        let has_formula = matches!(doc.formula(global), Ok(Some(_)));
+        if !is_told {
+            ways.push(Named(Hold::By(global), named(global).into()));
+        }
+        if !has_formula {
+            let says = format!("{} says this", named(global));
+            ways.push(Named(Hold::Tells(global), says));
+        }
+    }
     let rows = lengths.into_iter().map(|length| {
         let current = ways.iter().find(|w| w.0 == length.hold).cloned();
         let shown = text(number(length.length.round(), " mm")).size(TEXT_SIZE);
