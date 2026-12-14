@@ -98,8 +98,9 @@ use crate::{
 /// 121 parts of schedules on sheets,
 /// 122 what railings go up and down with,
 /// 123 grids of curtain walls changed by hand,
-/// and 124 stairs that go on past their top level. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 124;
+/// 124 stairs that go on past their top level,
+/// and 125 arrays. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 125;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -718,6 +719,7 @@ impl Document {
                     }
                     self.level(group.level)?;
                     check_points(&[group.position])?;
+                    group.array.map_or(Ok(()), |a| a.check())?;
                     if !group.rotation.is_finite() || group.members().is_empty() {
                         return bad(format!("group {id} has the wrong contents"));
                     }

@@ -5310,6 +5310,7 @@ impl App {
             M::TypeNamed(name) => self.type_name = Some(name),
             M::ViewNamed(name) => self.view_draft.name = Some(name),
             M::ViewCut(typed) => self.view_draft.cut = Some(typed),
+            M::ArrayCount(typed) => self.view_draft.count = Some(typed),
             M::ViewTemplate(view, template) => {
                 self.change("View Template", |t| t.set_view_template(view, template));
             }
@@ -5468,9 +5469,39 @@ impl App {
         free.expect("there is always another number")
     }
 
+    /// Has the array that is selected have as many in it as was typed.
+    fn set_array_count(&mut self, typed: &str) {
+        let first = self.view.selected.first();
+        let group = first.and_then(|id| self.doc.group_of(*id));
+        let Some(group) = group.filter(|g| !self.doc.array_of(*g).is_empty()) else {
+            return;
+        };
+        let Ok(count) = typed.trim().parse::<u32>() else {
+            self.notice = Some(format!("{typed:?} is not a number of copies"));
+            return;
+        };
+        if count as usize == self.doc.array_of(group).len() {
+            return;
+        }
+        let mut first = None;
+        self.change("Number in Array", |t| {
+            first = t.array_of(group).first().copied();
+            t.set_array_count(group, count).map(drop)
+        });
+        // The one that was selected may have gone.
+        if self.doc.group(group).is_err()
+            && let Some(first) = first.and_then(|g| self.doc.group(g).ok())
+        {
+            self.view.selected = Arc::new(first.members().clone());
+        }
+    }
+
     /// Applies what has been typed about the active plan.
     fn apply_view_draft(&mut self) {
         let draft = std::mem::take(&mut self.view_draft);
+        if let Some(typed) = draft.count {
+            self.set_array_count(&typed);
+        }
         let Some(view) = self.active_plan() else {
             return;
         };
@@ -10193,6 +10224,19 @@ mod tests {
         ui.click(Point::new(edge.x, edge.y));
         ui.click(Point::new(edge.x, edge.y - 30.0));
         assert_eq!(ui.walls().len(), 6, "{}", ui.0.status());
+        // It can have more in it afterwards, and then fewer.
+        ui.click(edge);
+        ui.enter("array-count", "5");
+        ui.act(|s| {
+            s.tap_key(key::Named::Enter);
+        });
+        assert_eq!(ui.walls().len(), 8, "{}", ui.0.status());
+        ui.enter("array-count", "2");
+        ui.act(|s| {
+            s.tap_key(key::Named::Enter);
+        });
+        assert_eq!(ui.walls().len(), 5, "{}", ui.0.status());
+        assert_eq!(ui.0.doc.groups().count(), 2);
     }
 
     #[test]

@@ -221,6 +221,30 @@ fn curtain_walls_and_railings_are_laid_out() {
 }
 
 #[test]
+fn linked_arrays_change_their_number() {
+    let mut server = opened();
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_walls", "level": "L1", "points": [[0, 0], [5000, 0]], "as": "wall"},
+            {"op": "array", "ids": "$wall", "count": 3, "by": [0, 1000], "linked": true},
+        ]),
+    )
+    .unwrap();
+    let last = made["results"][1]["ids"][1].clone();
+    let walls = |server: &mut Server| {
+        let list = call(server, "list_elements", json!({"category": "Walls"})).unwrap();
+        list["total"].as_u64().unwrap()
+    };
+    assert_eq!(walls(&mut server), 3);
+    let more = json!([{"op": "set_array_count", "id": last, "count": 6}]);
+    edit(&mut server, more).unwrap();
+    assert_eq!(walls(&mut server), 6);
+    let fewer = json!([{"op": "set_array_count", "id": last, "count": 1}]);
+    assert!(edit(&mut server, fewer).is_err());
+}
+
+#[test]
 fn an_edit_happens_entirely_or_not_at_all() {
     let mut server = opened();
     let walls =

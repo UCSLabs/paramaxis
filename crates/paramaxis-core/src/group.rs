@@ -24,6 +24,9 @@ pub struct Group {
     pub rotation: f64,
     pub mirrored: bool,
     pub(crate) members: BTreeSet<ElementId>,
+    /// Its place in an array, if it is in one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub array: Option<crate::InArray>,
 }
 
 impl Group {
@@ -31,7 +34,7 @@ impl Group {
         &self.members
     }
 
-    fn transform_to(&self, other: &Self) -> Transform {
+    pub(crate) fn transform_to(&self, other: &Self) -> Transform {
         Transform::between(
             (self.position, self.rotation, self.mirrored),
             (other.position, other.rotation, other.mirrored),
@@ -123,7 +126,7 @@ impl Document {
     }
 
     /// Elements with whatever is set into them, if they can all be collected.
-    fn collect_members(&self, ids: &BTreeSet<ElementId>) -> Result<BTreeSet<ElementId>> {
+    pub(crate) fn collect_members(&self, ids: &BTreeSet<ElementId>) -> Result<BTreeSet<ElementId>> {
         for id in ids {
             let shape = &self.instance(*id)?.shape;
             if !is_phased(shape) {
@@ -207,6 +210,7 @@ impl Transaction<'_> {
             rotation: 0.0,
             mirrored: false,
             members: members.clone(),
+            array: None,
         }));
         self.check_members(group, &members)?;
         Ok(group)
@@ -228,6 +232,7 @@ impl Transaction<'_> {
         let mut copy = Group {
             level,
             position: at,
+            array: None,
             ..self.group(source)?.clone()
         };
         copy.members = self.copy_members(source, &copy)?;
@@ -235,7 +240,11 @@ impl Transaction<'_> {
     }
 
     /// Copies what is in a group to where another copy of it is.
-    fn copy_members(&mut self, from: ElementId, to: &Group) -> Result<BTreeSet<ElementId>> {
+    pub(crate) fn copy_members(
+        &mut self,
+        from: ElementId,
+        to: &Group,
+    ) -> Result<BTreeSet<ElementId>> {
         let source = self.group(from)?.clone();
         let hosted = |id: &ElementId| {
             self.support_of(*id)
@@ -402,6 +411,8 @@ impl Transaction<'_> {
             let (position, rotation) = (&mut group.position, &mut group.rotation);
             transform.carry(position, rotation, &mut group.mirrored);
             group.members = group.members.iter().map(|m| pairs[m]).collect();
+            // A copy of one from an array is not in that as well.
+            group.array = None;
             self.add(Record::Group(group));
         }
     }
@@ -421,7 +432,15 @@ impl Transaction<'_> {
         };
         let moved = self.groups().filter(|(_, g)| g.members.iter().all(alone));
         let moved: Vec<_> = moved.map(|(id, g)| (id, g.clone())).collect();
+        let whole: BTreeSet<_> = moved.iter().map(|(id, _)| *id).collect();
         for (id, mut group) in moved {
+            // An array goes on the way it did, if it moves as one.
+            let all = self.array_of(id);
+            if all.iter().all(|g| whole.contains(g))
+                && let Some(array) = &mut group.array
+            {
+                array.carry(transform);
+            }
             let (position, rotation) = (&mut group.position, &mut group.rotation);
             transform.carry(position, rotation, &mut group.mirrored);
             self.write(id, Some(Record::Group(group)));

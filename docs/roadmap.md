@@ -197,6 +197,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 186. Railings that go up and down with a stair, a ramp, a floor, a roof or the ground (9.1)
 187. Grid lines, mullions and panels of curtain walls changed by hand (9.1)
 188. Stairs and ramps that go on up several storeys, drawn again, and flipped (9.1, 17.7)
+189. Arrays that stay linked, with a number that can be changed (11)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -386,7 +387,8 @@ Cloud features are excluded, as in the spec (21).
   Heat loads and the energy model use the volume, but still take each room's top as flat for its
   surfaces. Plans outline rooms at the finish however their areas are measured. Area schemes have
   no descriptions, and an assistant cannot change how rooms are measured.
-- Arrays are separate copies, not a group with a count that can be changed later. Scale
+- The number in an array is typed in Properties, not on the plan. One of its copies that is moved by itself goes back into line when that
+  number changes, and changes to one reach the others only on finishing the edit of its group. Writing, grids and the like are copied without being linked. Scale
   goes by a typed number, not two clicks. Pinned things have no marker in views, and can
   still be changed in Properties. Offset has no graphical mode.
 - Moving a wall along its own length takes the walls at its corners with it and stretches any in line,
@@ -434,7 +436,7 @@ Cloud features are excluded, as in the spec (21).
   cannot be set to show another, and an element can be in only one option.
 - Groups hold model elements, not annotation. Finishing an edit rebuilds the other copies,
   so tags and dimensions on those are lost. A group exists only while it has a copy, and
-  cannot be saved to a file. Arrays do not make groups, as there are no arrays.
+  cannot be saved to a file.
 - Assemblies get one plan and one sheet, with no 3D, section or parts-list views, and
   alike ones are not recognised as the same type.
 - Parts are the layers of walls, floors, ceilings and roofs, divided by straight lines drawn in

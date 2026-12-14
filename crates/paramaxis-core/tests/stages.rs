@@ -365,6 +365,111 @@ fn one_option_of_a_set_stands_at_a_time() {
 }
 
 #[test]
+fn arrays_can_have_more_or_fewer() {
+    let mut p = project();
+    let wall = p.wall(&p.placement(WallExtent::Up(3000.0)));
+    let start = |p: &Project, id| p.doc.wall_geometry(id).unwrap().location_line.start;
+    let from = start(&p, wall);
+    // How far each one is from the first.
+    let shifts = |p: &Project, group| {
+        let all = p.doc.array_of(group).into_iter();
+        let all = all.map(|g| {
+            let members = p.doc.group(g).unwrap().members().clone();
+            let at = start(p, *members.first().unwrap());
+            (
+                (at.x - from.x).round() as i32,
+                (at.y - from.y).round() as i32,
+            )
+        });
+        all.collect::<Vec<_>>()
+    };
+    let step = ArrayStep::Row(at(0.0, 2000.0));
+    let ids = BTreeSet::from([wall]);
+    assert!(p.doc.can_group(&ids));
+    let made = p
+        .doc
+        .transact("Array", |t| t.create_array(&ids, step, 3, ArrayKeeps::Step))
+        .unwrap();
+    assert_eq!(made.len(), 2);
+    let group = p.doc.group_of(wall).unwrap();
+    assert_eq!(shifts(&p, group), [(0, 0), (0, 2000), (0, 4000)]);
+    let count = |p: &mut Project, n| {
+        p.doc
+            .transact("Count", |t| t.set_array_count(group, n).map(drop))
+    };
+    count(&mut p, 5).unwrap();
+    assert_eq!(shifts(&p, group).last(), Some(&(0, 8000)));
+    // One moved by itself goes back into line, and surplus ones go.
+    let second = p.doc.array_of(group)[1];
+    let members = p.doc.group(second).unwrap().members().clone();
+    let push = |t: &mut Transaction<'_>| t.transform(&members, &Transform::translation(70.0, 0.0));
+    p.doc.transact("Move", push).unwrap();
+    assert_eq!(shifts(&p, group)[1], (70, 2000));
+    count(&mut p, 2).unwrap();
+    assert_eq!(shifts(&p, group), [(0, 0), (0, 2000)]);
+    assert!(count(&mut p, 1).is_err() && count(&mut p, 501).is_err());
+    // Turned as a whole, it goes on the way it now points.
+    let all: BTreeSet<_> = p.doc.array_of(group).into_iter().collect();
+    let all = all
+        .iter()
+        .flat_map(|g| p.doc.group(*g).unwrap().members().clone());
+    let all: BTreeSet<_> = all.collect();
+    let turn = Transform::rotation(from, std::f64::consts::FRAC_PI_2);
+    p.doc
+        .transact("Turn", |t| t.transform(&all, &turn))
+        .unwrap();
+    count(&mut p, 3).unwrap();
+    assert_eq!(shifts(&p, group), [(0, 0), (-2000, 0), (-4000, 0)]);
+    // A copy of one is not in it, and it goes on without its first.
+    let second = p.doc.array_of(group)[1];
+    let one = p.doc.group(second).unwrap().members().clone();
+    let away = Transform::translation(0.0, 50_000.0);
+    let copy = p.doc.transact("Copy", |t| t.copy(&one, &away)).unwrap();
+    assert!(p.doc.array_of(p.doc.group_of(copy[0]).unwrap()).is_empty());
+    assert_eq!(p.doc.array_of(group).len(), 3);
+    p.doc.transact("Delete", |t| t.delete(wall)).unwrap();
+    let left = p.doc.array_of(second);
+    assert_eq!(left.len(), 2);
+    p.doc
+        .transact("Count", |t| t.set_array_count(second, 3))
+        .unwrap();
+    assert_eq!(shifts(&p, second), [(-2000, 0), (-4000, 0), (-6000, 0)]);
+}
+
+#[test]
+fn arrays_keep_their_length_or_go_all_the_way_round() {
+    for keeps in [ArrayKeeps::Whole, ArrayKeeps::Circle] {
+        let mut p = project();
+        let mut placement = p.placement(WallExtent::Up(3000.0));
+        placement.line = line(5000.0, -500.0, 5000.0, 500.0);
+        let wall = p.wall(&placement);
+        let step = match keeps {
+            ArrayKeeps::Whole => ArrayStep::Row(at(3000.0, 0.0)),
+            _ => ArrayStep::Ring(at(0.0, 0.0), 180.0),
+        };
+        let make = |t: &mut Transaction<'_>| t.create_array(&[wall].into(), step, 2, keeps);
+        p.doc.transact("Array", make).unwrap();
+        let group = p.doc.group_of(wall).unwrap();
+        p.doc
+            .transact("Count", |t| t.set_array_count(group, 4))
+            .unwrap();
+        let middles = p.doc.array_of(group).into_iter().map(|g| {
+            let members = p.doc.group(g).unwrap().members().clone();
+            let line = p.doc.wall_geometry(*members.first().unwrap()).unwrap();
+            let m = line.location_line.at(500.0);
+            (m.x.round() as i32, m.y.round() as i32)
+        });
+        let middles: Vec<_> = middles.collect();
+        match keeps {
+            ArrayKeeps::Whole => {
+                assert_eq!(middles, [(5000, 0), (6000, 0), (7000, 0), (8000, 0)]);
+            }
+            _ => assert_eq!(middles, [(5000, 0), (0, 5000), (-5000, 0), (0, -5000)]),
+        }
+    }
+}
+
+#[test]
 fn groups_copy_move_and_follow_each_other() {
     let mut p = project();
     let walls = room(&mut p);

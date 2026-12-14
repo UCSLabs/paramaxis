@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 
 use paramaxis_core::{
-    Boundary, BuildingModel, BuiltIn, Category, Color, ConnectionKind, DataType, ElementId, Error,
-    Hatch, Layer, LayerFunction, Line2, Load, LoadDirection, LoadKind, Loop, OpeningPlacement,
-    Panel, ParameterGroup, Pattern, Point2, RoofProfile, RunKind, SlopeArrow, StructuralType,
-    Texture, Through, TopConstraint, Transaction, Transform, Value, WallExtent, WallPlacement,
-    WallStructure, Way, starter,
+    ArrayKeeps, ArrayStep, Boundary, BuildingModel, BuiltIn, Category, Color, ConnectionKind,
+    DataType, ElementId, Error, Hatch, Layer, LayerFunction, Line2, Load, LoadDirection, LoadKind,
+    Loop, OpeningPlacement, Panel, ParameterGroup, Pattern, Point2, RoofProfile, RunKind,
+    SlopeArrow, StructuralType, Texture, Through, TopConstraint, Transaction, Transform, Value,
+    WallExtent, WallPlacement, WallStructure, Way, starter,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -680,7 +680,21 @@ const OPERATIONS: &[Operation] = &[
                 Number,
                 "Degrees anticlockwise from each to the next.",
             ),
+            (
+                "linked",
+                Flag,
+                "Keeps the copies alike, so that set_array_count can change how many there are.",
+            ),
         ],
+    },
+    Operation {
+        name: "set_array_count",
+        about: "Changes how many there are in an array that was made linked.",
+        required: &[
+            ("id", Id, "Anything in it."),
+            ("count", Number, "How many there are in the end."),
+        ],
+        optional: &[],
     },
     Operation {
         name: "scale",
@@ -1642,6 +1656,14 @@ fn run(
             if count.fract() != 0.0 || !(2.0..=500.0).contains(&count) {
                 return Err("\"count\" must be between 2 and 500".into());
             }
+            if a.get("linked").is_some() && a.flag("linked")? {
+                let step = match (a.get("by"), a.get("centre")) {
+                    (Some(_), None) => ArrayStep::Row(a.point("by")?),
+                    (None, Some(_)) => ArrayStep::Ring(a.point("centre")?, a.number("angle")?),
+                    _ => return Err("give either by, or centre and angle".into()),
+                };
+                return Ok(t.create_array(&ids, step, count as u32, ArrayKeeps::Step)?);
+            }
             let mut made = vec![];
             for i in 1..count as u32 {
                 let times = f64::from(i);
@@ -1659,6 +1681,15 @@ fn run(
                 made.extend(t.copy(&ids, &transform)?);
             }
             Ok(made)
+        }
+        "set_array_count" => {
+            let group = t.group_of(a.id(t, names, "id")?);
+            let group = group.ok_or("that is not in an array")?;
+            let count = a.number("count")?;
+            if count.fract() != 0.0 || !(2.0..=500.0).contains(&count) {
+                return Err("\"count\" must be between 2 and 500".into());
+            }
+            Ok(t.set_array_count(group, count as u32)?)
         }
         "scale" => {
             t.scale(&set(t, names, a)?, a.point("about")?, a.number("factor")?)?;

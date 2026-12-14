@@ -46,6 +46,8 @@ pub enum Message {
     /// What the tops of the walls selected follow, and then their feet.
     FollowTop(Option<ElementId>),
     FollowBase(Option<ElementId>),
+    /// How many an array is to have, as it is typed.
+    ArrayCount(String),
     /// Has stairs built again as far as a level.
     ContinueStair(Option<ElementId>),
     /// Draws a stair or ramp again.
@@ -205,6 +207,27 @@ pub fn view<'a>(
             }),
         )
         .push((selected.len() == 1).then(|| circuits(doc, *first)))
+        .push(group.and_then(|group| {
+            let count = doc.array_of(group).len();
+            (count > 0).then(|| {
+                let shown = typed.count.clone().unwrap_or(count.to_string());
+                row![
+                    text("Number in array")
+                        .size(TEXT_SIZE)
+                        .width(FillPortion(5)),
+                    text_input("", &shown)
+                        .id("array-count")
+                        .size(TEXT_SIZE)
+                        .padding([2, 6])
+                        .width(FillPortion(6))
+                        .on_input(Message::ArrayCount)
+                        .on_submit(Message::Submitted),
+                ]
+                .spacing(6)
+                .padding([0, 5])
+                .align_y(iced::Center)
+            })
+        }))
         .push(followed(doc, selected))
         .spacing(3)
         .padding(8);
@@ -414,6 +437,8 @@ impl fmt::Display for ColorBy {
 pub struct ViewDraft {
     pub name: Option<String>,
     pub cut: Option<String>,
+    /// How many there are to be in the array that is selected.
+    pub count: Option<String>,
 }
 
 /// What plans are usually drawn at.

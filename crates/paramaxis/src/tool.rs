@@ -527,6 +527,7 @@ pub enum Message {
     PlaceCentre,
     ToLast(bool),
     Radial(bool),
+    Associate(bool),
     Typed(String),
     Submitted,
 }
@@ -538,6 +539,7 @@ pub fn update(tool: &mut ModifyTool, texts: &mut Texts, message: Message) {
         Message::Constrain(on) => settings.constrain = on,
         Message::Disjoin(on) => settings.disjoin = on,
         Message::Multiple(on) => settings.multiple = on,
+        Message::Associate(on) => settings.associate = on,
         Message::ToLast(on) => settings.to_last = on,
         Message::Radial(on) => {
             settings.radial = on;
@@ -600,6 +602,10 @@ pub fn strip<'a>(op: Op, settings: &ModifySettings, texts: &Texts) -> Element<'a
         .push(
             (op == Op::Array)
                 .then(|| check("Click sets the last", settings.to_last, Message::ToLast)),
+        )
+        .push(
+            (op == Op::Array)
+                .then(|| check("Keep as an array", settings.associate, Message::Associate)),
         )
         .push(number.map(|(label, value)| {
             let shown = texts.get(&Field::Distance).cloned().unwrap_or(value);

@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use glam::DVec2;
 use paramaxis_core::{
-    Annotation, BuildingModel, Document, ElementId, Error, Line2, Point2, Result, Side, SlabShape,
-    Transaction, Transform, WallShape,
+    Annotation, ArrayKeeps, ArrayStep, BuildingModel, Document, ElementId, Error, Line2, Point2,
+    Result, Side, SlabShape, Transaction, Transform, WallShape,
 };
 
 use crate::geometry::{crossing, direction, fillet, keep, nearest_on, point, vec};
@@ -132,6 +132,8 @@ pub struct ModifySettings {
     pub to_last: bool,
     /// Whether an array goes round a centre, rather than along a line.
     pub radial: bool,
+    /// Whether an array stays one, so that the number in it can be changed.
+    pub associate: bool,
     /// What Scale multiplies by.
     pub factor: f64,
     /// What Split leaves between the two parts.
@@ -150,6 +152,7 @@ impl ModifySettings {
             count: 3,
             to_last: false,
             radial: false,
+            associate: true,
             factor: 2.0,
             gap: 0.0,
         }
@@ -963,6 +966,11 @@ impl ModifyTool {
         Ok(Outcome::Changed { select, finished })
     }
 
+    /// Whether what is copied can be kept together. Writing and grids cannot.
+    fn associates(&self, doc: &Document, selection: &BTreeSet<ElementId>) -> bool {
+        self.settings.associate && doc.can_group(selection)
+    }
+
     /// Makes the change. Returns the elements that were changed or created.
     fn carry_out(
         &self,
@@ -983,6 +991,24 @@ impl ModifyTool {
             Action::Move(by) => {
                 slide(t, selection, *by)?;
                 Ok(chosen())
+            }
+            Action::Row(by, steps) if self.associates(t, selection) => {
+                let step = ArrayStep::Row(Point2::new(by.x, by.y));
+                let keeps = match self.settings.to_last {
+                    true => ArrayKeeps::Whole,
+                    false => ArrayKeeps::Step,
+                };
+                t.create_array(selection, step, steps + 1, keeps)
+            }
+            Action::Ring(centre, degrees, steps) if self.associates(t, selection) => {
+                let round = (degrees * f64::from(steps + 1) - 360.0).abs() < 1e-6;
+                let keeps = match (round, self.settings.to_last) {
+                    (true, _) => ArrayKeeps::Circle,
+                    (_, true) => ArrayKeeps::Whole,
+                    _ => ArrayKeeps::Step,
+                };
+                let step = ArrayStep::Ring(*centre, *degrees);
+                t.create_array(selection, step, steps + 1, keeps)
             }
             Action::Row(by, count) => {
                 let mut made = vec![];

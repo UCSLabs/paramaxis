@@ -823,6 +823,12 @@ fn everything() -> (Project, ElementId) {
             t.set_phases(wall, before, Some(last))?;
             t.set_view_phase(plan, Some(last))?;
             t.create_group("Pair", &[wall].into())?;
+            let kind = t.default_wall_type();
+            let post = line(0.0, -190_000.0, 1000.0, -190_000.0);
+            let post = WallPlacement::new(kind, l1, post, WallExtent::Up(900.0));
+            let post = t.create_wall(&post)?;
+            let step = ArrayStep::Ring(corner(-5000.1, -190_000.0), 100.0 / 3.0);
+            t.create_array(&[post].into(), step, 3, ArrayKeeps::Whole)?;
             let assembly = t.create_assembly("Wall", &[wall].into())?;
             t.create_assembly_views(assembly)?;
             let filter = t.create_filter(ViewFilter {
@@ -2060,12 +2066,19 @@ fn files_saved_by_format_123_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_124_still_open() {
+    let doc = Document::from_file(include_str!("data/format-124.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_124_still_open() {
-    assert_eq!(FORMAT_VERSION, 124);
-    let text = include_str!("data/format-124.paramaxis");
+fn files_saved_by_format_125_still_open() {
+    assert_eq!(FORMAT_VERSION, 125);
+    let text = include_str!("data/format-125.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

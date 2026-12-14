@@ -7,6 +7,7 @@
 
 mod analysis;
 mod annotation;
+mod array;
 pub mod browse;
 mod category;
 mod check;
@@ -93,6 +94,7 @@ pub use analysis::{
     MemberResult, Reaction, Unsound,
 };
 pub use annotation::{Annotation, DimensionShape, Part, Reference};
+pub use array::{ArrayKeeps, ArrayStep, InArray, MOST_IN_ARRAY};
 pub use category::{Category, CategoryKind, Color, ObjectStyle};
 pub use check::{Clash, Fault};
 pub use cloud::{
