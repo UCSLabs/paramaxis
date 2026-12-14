@@ -10,5 +10,6 @@ publish.workspace = true
 serde = { version = "1", features = ["derive", "rc"] }
 # Without float_roundtrip, coordinates could change by a hair on each save.
 serde_json = { version = "1", features = ["float_roundtrip"] }
+base64 = "0.22"
 i_overlay = "9.3"
 ttf-parser = "0.25"

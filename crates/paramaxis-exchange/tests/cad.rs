@@ -517,3 +517,55 @@ fn filled_shapes_and_widths_are_read() {
         assert_eq!(lines[0].width, None);
     }
 }
+
+#[test]
+fn pictures_are_read_from_their_files() {
+    use acadrust::entities::{EntityType, RasterImage};
+    use acadrust::objects::{ImageDefinition, ObjectType};
+    use acadrust::types::Vector3;
+    use acadrust::{CadDocument, DwgWriter, DxfWriter};
+    use paramaxis_exchange::read_cad_with;
+    let mut doc = CadDocument::new();
+    doc.header.insertion_units = 5;
+    for path in [r"C:\Office\logo.png", "gone.png"] {
+        let mut definition = ImageDefinition::new(path);
+        (definition.handle, definition.size_in_pixels) = (doc.allocate_handle(), (40, 20));
+        definition.is_loaded = true;
+        let at = Vector3::new(1.0, 2.0, 0.0);
+        let mut logo = RasterImage::with_size(path, at, 40.0, 20.0, 4.0, 2.0);
+        logo.definition_handle = Some(definition.handle);
+        let kept = ObjectType::ImageDefinition(definition.clone());
+        doc.objects.insert(definition.handle, kept);
+        doc.add_entity(EntityType::RasterImage(logo)).unwrap();
+    }
+    let files = [
+        DwgWriter::write_to_vec(&doc).unwrap(),
+        DxfWriter::new(&doc).write_to_vec().unwrap(),
+    ];
+    let find = |path: &str| match path.ends_with("logo.png") {
+        true => Ok(vec![1, 2, 3]),
+        false => Err("it is not there".to_string()),
+    };
+    for bytes in files {
+        // Without somewhere to look, they are only counted.
+        assert!(read_cad(bytes.clone(), "Block").is_err());
+        let read = read_cad_with(bytes, "Block", &find).unwrap();
+        let [logo] = &read.drawing.pictures[..] else {
+            panic!("{:?}", read.drawing.pictures);
+        };
+        assert_eq!(
+            (&logo.name[..], &logo.file[..]),
+            ("logo.png", &[1, 2, 3][..])
+        );
+        let [a, _, c, _] = logo.corners();
+        assert_eq!((a.x, a.y), (10.0, 20.0));
+        assert!(
+            (c.x - 50.0).abs() < 1e-6 && (c.y - 40.0).abs() < 1e-6,
+            "{c:?}"
+        );
+        assert_eq!(
+            read.notes,
+            ["left out the picture gone.png: it is not there"]
+        );
+    }
+}

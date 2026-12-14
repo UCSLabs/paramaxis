@@ -22,6 +22,9 @@ pub struct ImportedDrawing {
     /// Under the rest.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fills: Vec<ImportedFill>,
+    /// Over the fills and under the rest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<ImportedPicture>,
     /// What was taken off every place in it, if the file had it far from its
     /// own origin.
     #[serde(default = "nowhere", skip_serializing_if = "is_nowhere")]
@@ -57,6 +60,68 @@ pub struct ImportedFill {
     pub color: Color,
     /// Loops inside others are holes.
     pub loops: Vec<Vec<Point2>>,
+}
+
+/// A picture from a file beside the drawing's own.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportedPicture {
+    pub layer: usize,
+    /// Of its file.
+    pub name: String,
+    /// Its bottom left corner.
+    pub corner: Point2,
+    /// From there to its bottom right corner, and to its top left one.
+    pub across: Point2,
+    pub up: Point2,
+    /// A whole PNG or JPEG file. Shared, as it never changes and may be large.
+    #[serde(with = "as_text")]
+    pub file: Arc<[u8]>,
+}
+
+/// The most that the file of a picture may be.
+pub const PICTURE_BYTES: usize = 8 << 20;
+
+impl ImportedPicture {
+    pub fn corners(&self) -> [Point2; 4] {
+        let Self {
+            corner: c,
+            across: a,
+            up: u,
+            ..
+        } = *self;
+        [
+            c,
+            Point2::new(c.x + a.x, c.y + a.y),
+            Point2::new(c.x + a.x + u.x, c.y + a.y + u.y),
+            Point2::new(c.x + u.x, c.y + u.y),
+        ]
+    }
+}
+
+impl std::fmt::Debug for ImportedPicture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let bytes = self.file.len();
+        write!(f, "{:?} at {:?}, {bytes} bytes", self.name, self.corners())
+    }
+}
+
+/// Bytes as letters and digits, which take far less room than a list of numbers.
+mod as_text {
+    use std::sync::Arc;
+
+    use base64::Engine;
+    use base64::prelude::BASE64_STANDARD;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &Arc<[u8]>, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(&BASE64_STANDARD.encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Arc<[u8]>, D::Error> {
+        let text = String::deserialize(from)?;
+        let bytes = BASE64_STANDARD.decode(text);
+        bytes.map(Arc::from).map_err(serde::de::Error::custom)
+    }
 }
 
 impl ImportedPath {
@@ -190,7 +255,7 @@ impl PlacedDrawing {
     /// Opposite corners of everything in it, as places in plan.
     pub fn extent(&self) -> Vec<Point2> {
         let points = self.drawing.points();
-        let bounds = points.map(|p| self.place(*p)).map(|p| (p, p));
+        let bounds = points.map(|p| self.place(p)).map(|p| (p, p));
         let bounds = bounds.reduce(|(a, b), (p, _)| {
             (
                 Point2::new(a.x.min(p.x), a.y.min(p.y)),
@@ -209,6 +274,7 @@ impl Default for ImportedDrawing {
             paths: vec![],
             texts: vec![],
             fills: vec![],
+            pictures: vec![],
             origin: nowhere(),
         }
     }
@@ -216,15 +282,20 @@ impl Default for ImportedDrawing {
 
 impl ImportedDrawing {
     pub fn is_empty(&self) -> bool {
-        self.paths.is_empty() && self.texts.is_empty() && self.fills.is_empty()
+        self.paths.is_empty()
+            && self.texts.is_empty()
+            && self.fills.is_empty()
+            && self.pictures.is_empty()
     }
 
     /// Everywhere that its lines turn, its fills have corners and its writing
     /// starts.
-    pub fn points(&self) -> impl Iterator<Item = &Point2> {
+    pub fn points(&self) -> impl Iterator<Item = Point2> {
         let paths = self.paths.iter().flat_map(|p| &p.points);
         let fills = self.fills.iter().flat_map(|f| f.loops.iter().flatten());
-        paths.chain(fills).chain(self.texts.iter().map(|t| &t.at))
+        let pictures = self.pictures.iter().flat_map(ImportedPicture::corners);
+        let rest = fills.chain(self.texts.iter().map(|t| &t.at));
+        paths.chain(rest).copied().chain(pictures)
     }
 
     pub(crate) fn check(&self) -> Result<()> {
@@ -235,6 +306,7 @@ impl ImportedDrawing {
         }
         let layers = self.paths.iter().map(|p| p.layer);
         let layers = layers.chain(self.fills.iter().map(|f| f.layer));
+        let layers = layers.chain(self.pictures.iter().map(|p| p.layer));
         let mut layers = layers.chain(self.texts.iter().map(|t| t.layer));
         if layers.any(|l| l >= self.layers.len()) {
             return invalid("something in the drawing is on a layer that is not there");
@@ -253,6 +325,14 @@ impl ImportedDrawing {
             check_points(points)?;
             if points.len() < 3 {
                 return invalid("something filled in the drawing has no area");
+            }
+        }
+        for picture in &self.pictures {
+            check_points(&picture.corners())?;
+            let (a, u) = (picture.across, picture.up);
+            let has_area = (a.x * u.y - a.y * u.x).abs() > 1e-9;
+            if !has_area || picture.file.is_empty() || picture.file.len() > PICTURE_BYTES {
+                return invalid("a picture in the drawing makes no sense");
             }
         }
         for text in &self.texts {

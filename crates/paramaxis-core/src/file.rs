@@ -83,8 +83,9 @@ use crate::{
 /// 106 matchlines and references to views,
 /// 107 numbers of views on sheets,
 /// 108 bold, italic and underlined words and lists in notes,
-/// and 109 what is drawn on sheets themselves. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 109;
+/// 109 what is drawn on sheets themselves,
+/// and 110 pictures in title blocks. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 110;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

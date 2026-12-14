@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 glam.workspace = true
 iced.workspace = true
+image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png"] }
 miniz_oxide.workspace = true
 paramaxis-core.workspace = true
 paramaxis-exchange.workspace = true

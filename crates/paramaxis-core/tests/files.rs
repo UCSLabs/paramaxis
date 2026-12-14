@@ -451,6 +451,7 @@ fn everything() -> (Project, ElementId) {
             t.hide_crop(enlarged, true)?;
             let black = Color { r: 0, g: 0, b: 0 };
             let drawing = ImportedDrawing {
+                pictures: vec![],
                 origin: corner(0.1 + 0.2, 5e6),
                 name: "Survey".into(),
                 layers: vec!["Walls".into()],
@@ -479,7 +480,15 @@ fn everything() -> (Project, ElementId) {
                     text: "Ø200".into(),
                 }],
             };
-            let block = drawing.clone();
+            let mut block = drawing.clone();
+            block.pictures = vec![ImportedPicture {
+                layer: 0,
+                name: "logo.png".into(),
+                corner: corner(0.1 + 0.2, 4.0),
+                across: corner(30.0, 1.0 / 3.0),
+                up: corner(0.0, 12.0),
+                file: (0..=255).collect::<Vec<u8>>().into(),
+            }];
             t.import_drawing(l1, corner(100.0, 0.1 + 0.2), drawing.clone())?;
             let linked = t.link_drawing(l1, corner(0.0, 0.0), drawing, "Survey.dwg")?;
             t.set_layer_shown(linked, "Walls", false)?;
@@ -1813,12 +1822,24 @@ fn files_saved_by_format_108_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_109_still_open() {
+    let doc = Document::from_file(include_str!("data/format-109.paramaxis")).unwrap();
+    assert!(
+        doc.project()
+            .title_blocks
+            .iter()
+            .all(|b| b.drawing.pictures.is_empty())
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_109_still_open() {
-    assert_eq!(FORMAT_VERSION, 109);
-    let text = include_str!("data/format-109.paramaxis");
+fn files_saved_by_format_110_still_open() {
+    assert_eq!(FORMAT_VERSION, 110);
+    let text = include_str!("data/format-110.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

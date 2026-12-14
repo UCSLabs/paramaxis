@@ -171,6 +171,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 160. Bold, italic and underlined words and lists in text notes (9.7)
 161. Assistants making views, notes, tags, dimensions, schedules, revisions and sheets, and PDFs of them
 162. Notes, lines, regions and revision clouds drawn on sheets themselves
+163. Pictures in title blocks from CAD files, and long names in them made to fit
 
 Cloud features are excluded, as in the spec (21).
 
@@ -292,7 +293,9 @@ Cloud features are excluded, as in the spec (21).
   symbol in plans.
 - Title blocks are the one built in, or any from DWG or DXF files at their
   size on paper, which does not change that of the sheet. Pictures in them
-  are left out, and long names run on. The number of a revision is always at
+  come from PNG, JPEG and BMP files beside the drawing, are whole even if the drawing cuts
+  them short, and are left out of sheets written as DWG or DXF and of drawings put on plans. Those
+  embedded in a drawing from another program are left out. The number of a revision is always at
   the same corner of its cloud. What is drawn on a sheet itself cannot be
   copied, turned or selected with a box there, and regions on one cannot be reshaped. Matchlines cannot be reshaped, and are on one plan or all of them. Print opens a PDF to print from rather than a print dialog. Text in
   PDFs is Helvetica, with no letters beyond western European ones.

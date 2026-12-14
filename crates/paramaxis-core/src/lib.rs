@@ -115,7 +115,10 @@ pub use guide::GuideGrid;
 pub use hatch::{
     Family as LineFamily, Hatch, Laid, Pattern, Patterns, Sizes, read_patterns, write_patterns,
 };
-pub use import::{ImportedDrawing, ImportedFill, ImportedPath, ImportedText, PlacedDrawing};
+pub use import::{
+    ImportedDrawing, ImportedFill, ImportedPath, ImportedPicture, ImportedText, PICTURE_BYTES,
+    PlacedDrawing,
+};
 pub use joins::{BuildingModel, RoomShape, RoomSpace, TopSlope, WallOpening, WallPiece, WallShape};
 pub use linework::{EdgeView, Place, Relined, ViewEdge, divide, whole_edge};
 pub use link::{Drift, Linked, Monitor};

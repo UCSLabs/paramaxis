@@ -6,16 +6,19 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 
 use acadrust::entities::hatch::{BoundaryPathFlags, PolylineEdge};
 use acadrust::entities::{
-    BoundaryEdge, BoundaryPath, EntityCommon, EntityType, Hatch, LwPolyline, LwVertex, Spline, Text,
+    BoundaryEdge, BoundaryPath, EntityCommon, EntityType, Hatch, LwPolyline, LwVertex, RasterImage,
+    Spline, Text,
 };
 use acadrust::tables::{Layer, LineType, LineTypeElement};
 use acadrust::types::{Color as CadColor, LineWeight, Vector2, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfVersion, DxfWriter};
 use paramaxis_core::{
-    Color, Dashes, ImportedDrawing, ImportedFill, ImportedPath, ImportedText, Line2, Point2,
+    Color, Dashes, ImportedDrawing, ImportedFill, ImportedPath, ImportedPicture, ImportedText,
+    Line2, PICTURE_BYTES, Point2,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,6 +224,19 @@ const MOST: usize = 400_000;
 
 /// Reads everything visible in a file's model space, flattened into plan.
 pub fn read_cad(bytes: Vec<u8>, name: &str) -> Result<CadDrawing, String> {
+    read(bytes, name, None)
+}
+
+/// Gives the contents of a picture as a PNG or JPEG file, from what a drawing
+/// says is the path of its own one, or says why it cannot.
+pub type FindPicture<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, String>;
+
+/// The same with the pictures in it, whose files are apart from it.
+pub fn read_cad_with(bytes: Vec<u8>, name: &str, find: FindPicture) -> Result<CadDrawing, String> {
+    read(bytes, name, Some(find))
+}
+
+fn read(bytes: Vec<u8>, name: &str, find: Option<FindPicture>) -> Result<CadDrawing, String> {
     // Files can be damaged in ways that the library does not expect.
     let read = catch_unwind(AssertUnwindSafe(|| {
         let doc = if bytes.starts_with(b"AC10") {
@@ -229,7 +245,7 @@ pub fn read_cad(bytes: Vec<u8>, name: &str) -> Result<CadDrawing, String> {
             DxfReader::from_reader(Cursor::new(bytes)).and_then(DxfReader::read)
         };
         doc.map_err(|e| e.to_string())
-            .and_then(|doc| Reader::read(&doc, name))
+            .and_then(|doc| Reader::read(&doc, name, find))
     }));
     read.unwrap_or_else(|_| Err("the file is damaged".into()))
 }
@@ -242,10 +258,18 @@ struct Reader<'a> {
     layers: HashMap<String, usize>,
     skipped: BTreeMap<&'static str, usize>,
     too_many: bool,
+    find: Option<FindPicture<'a>>,
+    /// What each path gave, as a drawing can have a picture many times.
+    found: HashMap<String, Option<Arc<[u8]>>>,
+    problems: Vec<String>,
 }
 
 impl<'a> Reader<'a> {
-    fn read(doc: &'a CadDocument, name: &str) -> Result<CadDrawing, String> {
+    fn read(
+        doc: &'a CadDocument,
+        name: &str,
+        find: Option<FindPicture<'a>>,
+    ) -> Result<CadDrawing, String> {
         let mut notes = vec![];
         let scale = match doc.header.insertion_units {
             1 => 25.4,
@@ -273,10 +297,14 @@ impl<'a> Reader<'a> {
             layers: HashMap::new(),
             skipped: BTreeMap::new(),
             too_many: false,
+            find,
+            found: HashMap::new(),
+            problems: vec![],
         };
         for entity in doc.model_space_entities() {
             reader.entity(entity, 0);
         }
+        notes.append(&mut reader.problems);
         if reader.drawing.is_empty() {
             return Err("there is nothing in it that can be shown in a plan".into());
         }
@@ -311,6 +339,7 @@ impl<'a> Reader<'a> {
         for p in paths
             .chain(fills)
             .chain(self.drawing.texts.iter_mut().map(|t| &mut t.at))
+            .chain(self.drawing.pictures.iter_mut().map(|p| &mut p.corner))
         {
             *p = Point2::new(p.x - x, p.y - y);
         }
@@ -344,6 +373,57 @@ impl<'a> Reader<'a> {
 
     fn point(&self, p: Vector3) -> Point2 {
         Point2::new(p.x * self.scale, p.y * self.scale)
+    }
+
+    fn picture(&mut self, image: &RasterImage) {
+        let Some((layer, _)) = self.look(&image.common).filter(|_| image.is_visible()) else {
+            return;
+        };
+        let path = &image.file_path;
+        // It may have been made on another kind of computer.
+        let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+        let Some(find) = self.find else { return };
+        let problems = &mut self.problems;
+        let found = self.found.entry(path.clone()).or_insert_with(|| {
+            let found = find(path).and_then(|file| match file.len() {
+                0 => Err("its file is empty".into()),
+                n if n > PICTURE_BYTES => Err("its file is too large".into()),
+                _ => Ok(file),
+            });
+            let whole = match &image.clip_boundary.vertices[..] {
+                [a, b] => {
+                    let (w, h) = ((a.x - b.x).abs(), (a.y - b.y).abs());
+                    w >= image.size.x - 1.5 && h >= image.size.y - 1.5
+                }
+                corners => corners.is_empty(),
+            };
+            if found.is_ok() && image.clipping_enabled && !whole {
+                problems.push(format!(
+                    "the picture {name} is cut short there, and is whole here"
+                ));
+            }
+            found
+                .map_err(|e| problems.push(format!("left out the picture {name}: {e}")))
+                .map(Arc::from)
+                .ok()
+        });
+        let Some(file) = found.clone() else { return };
+        let side = |v: Vector3, pixels: f64| {
+            Point2::new(v.x * pixels * self.scale, v.y * pixels * self.scale)
+        };
+        let picture = ImportedPicture {
+            layer,
+            name: name.into(),
+            corner: self.point(image.insertion_point),
+            across: side(image.u_vector, image.size.x),
+            up: side(image.v_vector, image.size.y),
+            file,
+        };
+        let (a, u) = (picture.across, picture.up);
+        let area = (a.x * u.y - a.y * u.x).abs();
+        if area.is_finite() && area > 1e-6 && self.drawing.pictures.len() < 1000 {
+            self.drawing.pictures.push(picture);
+        }
     }
 
     fn path(&mut self, common: &EntityCommon, points: Vec<Point2>, bulges: Vec<f64>) {
@@ -701,6 +781,7 @@ impl<'a> Reader<'a> {
             EntityType::AttributeDefinition(_) | EntityType::AttributeEntity(_) => {}
             EntityType::Viewport(_) | EntityType::Point(_) => {}
             EntityType::Hatch(hatch) => self.hatch(hatch),
+            EntityType::RasterImage(image) if self.find.is_some() => self.picture(image),
             other => {
                 *self
                     .skipped

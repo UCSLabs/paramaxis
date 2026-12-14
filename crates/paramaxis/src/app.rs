@@ -1964,7 +1964,9 @@ impl App {
                     let name = file.path().file_stem().unwrap_or_default();
                     let name = name.to_string_lossy().into_owned();
                     let bytes = std::fs::read(file.path()).map_err(|e| e.to_string())?;
-                    paramaxis_exchange::read_cad(bytes, &name).map(Some)
+                    let folder = file.path().parent().unwrap_or(std::path::Path::new(""));
+                    let find = |path: &str| crate::pictures::beside(folder, path);
+                    paramaxis_exchange::read_cad_with(bytes, &name, &find).map(Some)
                 };
                 return Task::perform(read, move |read| Message::TitleBlock(id, read));
             }
@@ -9815,6 +9817,58 @@ mod tests {
     }
 
     #[test]
+    fn title_blocks_have_pictures() {
+        use crate::drawing::Item;
+        use paramaxis_core::{ImportedDrawing, ImportedPicture, Point2, Sheet};
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let mut file = std::io::Cursor::new(vec![]);
+        let logo = image::RgbaImage::from_pixel(4, 2, image::Rgba([200, 40, 30, 255]));
+        logo.write_to(&mut file, image::ImageFormat::Png).unwrap();
+        let block = ImportedDrawing {
+            name: "Studio".into(),
+            layers: vec!["Logo".into()],
+            pictures: vec![ImportedPicture {
+                layer: 0,
+                name: "logo.png".into(),
+                corner: Point2::new(300.0, 10.0),
+                across: Point2::new(40.0, 0.0),
+                up: Point2::new(0.0, 20.0),
+                file: file.into_inner().into(),
+            }],
+            ..Default::default()
+        };
+        let mut sheets = vec![];
+        ui.0.change("Sheets", |t| {
+            t.set_title_block("Studio", Arc::new(block))?;
+            for number in ["A1", "A2"] {
+                sheets.push(t.create_sheet(Sheet {
+                    number: number.into(),
+                    name: "Plan".into(),
+                    title_block: Some("Studio".into()),
+                    ..Default::default()
+                })?);
+            }
+            Ok(())
+        });
+        let drawn = |id| sheet::drawing(&ui.0.doc, &ui.0.model, &ui.0.scene, id);
+        let [first, second] = [0, 1].map(|i| match drawn(sheets[i]).items.remove(0) {
+            Item::Picture {
+                low, high, picture, ..
+            } => (low, high, picture),
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(
+            (first.0, first.1),
+            (Point2::new(300.0, 10.0), Point2::new(340.0, 30.0))
+        );
+        // It is read, and put in a PDF, once for them all.
+        assert!(Arc::ptr_eq(&first.2, &second.2));
+        let pdf = sheet::pdf(&ui.0.doc, &ui.0.model, &ui.0.view.scene, &sheets);
+        let text = String::from_utf8_lossy(&pdf);
+        assert_eq!(text.matches("/ColorSpace /DeviceRGB").count(), 1);
+    }
+
+    #[test]
     fn views_line_up_with_guide_grids() {
         use paramaxis_core::Placed;
         let (mut ui, _) = room();
@@ -10088,6 +10142,19 @@ mod tests {
         assert!((low.x - 15.0).abs() < 0.1 && (high.y - 292.0).abs() < 0.1);
         let _ =
             ui.0.update(Message::Browser(browser::Message::Open(Panel::Sheet(id))));
+        // A long name gets smaller, to end before the border.
+        let mut long = ui.0.doc.sheet(id).unwrap().clone();
+        long.name = "Roof plan with every rooflight, vent and gutter on it".into();
+        let usual = ui.0.doc.sheet(id).unwrap().clone();
+        ui.0.change("Name", |t| t.set_sheet(id, long));
+        let written = drawn(&ui).items.into_iter().find_map(|i| match i {
+            Item::Text { height, text, .. } => Some((height, text)),
+            _ => None,
+        });
+        let (height, text) = written.unwrap();
+        let end = 300.0 + crate::drawing::width_of(&text, height);
+        assert!(height < 5.0 && end > 412.0 && end < 415.0, "{height} {end}");
+        ui.0.change("Name", |t| t.set_sheet(id, usual));
         // Another sheet starts with the same one, and can have the usual one.
         ui.0.add_sheet();
         let other = ui.0.sheet_in_hand().unwrap();

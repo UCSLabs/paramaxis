@@ -1,12 +1,14 @@
 //! Writes drawings to a PDF, as lines and text, with pictures only of
 //! what those cannot show.
 
+use std::sync::Arc;
+
 use iced::Color;
 use paramaxis_core::Point2;
 use pdf_writer::types::{LineCapStyle, LineJoinStyle};
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str};
 
-use crate::drawing::{Align, Drawing, HAIR, Item, width_in};
+use crate::drawing::{Align, Drawing, HAIR, Item, Picture, width_in};
 
 /// Points in a millimetre.
 const POINTS: f64 = 72.0 / 25.4;
@@ -112,12 +114,26 @@ pub fn write(title: &str, pages: &[((f64, f64), Drawing)]) -> Vec<u8> {
     pdf.document_info(info)
         .title(pdf_writer::TextStr(title))
         .producer(pdf_writer::TextStr(paramaxis_core::APP_NAME));
+    // One that is on many pages, such as a logo, is only written once.
+    let mut written_before: Vec<(*const Picture, Ref)> = vec![];
     for (((width, height), drawing), (page, contents)) in pages.iter().zip(&ids) {
         let pictures = drawing.items.iter().filter_map(|item| match item {
             Item::Picture { picture, .. } => Some(picture),
             _ => None,
         });
-        let pictures: Vec<_> = pictures.map(|p| (reference(), reference(), p)).collect();
+        let pictures = pictures.map(|picture| {
+            let which = Arc::as_ptr(picture);
+            let mut before = written_before.iter();
+            match before.find(|(other, _)| *other == which) {
+                Some((_, image)) => (*image, None),
+                None => {
+                    let image = reference();
+                    written_before.push((which, image));
+                    (image, Some((reference(), picture)))
+                }
+            }
+        });
+        let pictures: Vec<_> = pictures.collect();
         let mut written = pdf.page(*page);
         written
             .parent(tree)
@@ -138,7 +154,8 @@ pub fn write(title: &str, pages: &[((f64, f64), Drawing)]) -> Vec<u8> {
         resources.finish();
         written.finish();
         pdf.stream(*contents, &draw(drawing));
-        for (image, mask, picture) in pictures {
+        for (image, new) in pictures {
+            let Some((mask, picture)) = new else { continue };
             let (width, height) = (picture.size.0 as i32, picture.size.1 as i32);
             let (pixels, _) = picture.pixels().as_chunks::<4>();
             let colors: Vec<u8> = pixels.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();

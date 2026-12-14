@@ -36,6 +36,7 @@ mod notes;
 mod object_styles;
 mod patterns;
 mod pdf;
+mod pictures;
 mod plan;
 mod plan_shadows;
 mod properties;

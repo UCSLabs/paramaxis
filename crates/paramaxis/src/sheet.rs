@@ -23,6 +23,7 @@ use paramaxis_view::Scene;
 
 use crate::drawing::{self, Align, Drawing, HAIR, Item, MEDIUM, Picture, TEXT, THICK, THIN, p};
 // Sheets are paper, and white whatever the window is.
+use crate::pictures;
 use crate::plan::{ACCENT, Choice as Picking, INK, Mark, SHEET, Transform, pen, tone};
 
 const TEXT_SIZE: f32 = 12.0;
@@ -411,6 +412,15 @@ fn own_block(
     for fill in &block.fills {
         drawing.fill(fill.loops.clone(), ink(fill.color));
     }
+    for (picture, [low, high]) in block.pictures.iter().filter_map(pictures::placed) {
+        drawing.push(Item::Picture {
+            low,
+            high,
+            within: [low, high],
+            over: true,
+            picture,
+        });
+    }
     for path in &block.paths {
         let mut points = vec![path.points[0]];
         let parts = path.lines().flat_map(|l| l.points().into_iter().skip(1));
@@ -423,12 +433,20 @@ fn own_block(
     for text in &block.texts {
         // From its baseline to the middle of its height.
         let (sin, cos) = text.angle.sin_cos();
+        let says = fill_in(&text.text, &fields, &revisions);
+        let mut height = text.height;
+        if says != text.text {
+            // Long names are written smaller rather than run over the next line.
+            let wide = drawing::width_of(&says, height);
+            let room = room_for(text, block, wide);
+            height *= (room / wide.max(1e-6)).clamp(LEAST_FIT, 1.0);
+        }
         let up = text.height / 2.0;
         drawing.push(Item::Text {
             at: p(text.at.x - sin * up, text.at.y + cos * up),
             angle: text.angle,
-            height: text.height,
-            text: fill_in(&text.text, &fields, &revisions),
+            height,
+            text: says,
             color: ink(text.color),
             align: Align::Left,
             look: Default::default(),
@@ -442,6 +460,44 @@ fn own_block(
         }
     }
     drawing
+}
+
+/// How small writing that fills in a title block can get, as part of what it was.
+/// A line nearer than that leaves is not the edge of its box.
+const LEAST_FIT: f64 = 0.35;
+
+/// How far writing so wide can go before it meets a line of its title block, or
+/// other writing on the same line.
+fn room_for(
+    text: &paramaxis_core::ImportedText,
+    block: &paramaxis_core::ImportedDrawing,
+    wide: f64,
+) -> f64 {
+    let (sin, cos) = text.angle.sin_cos();
+    // Along the writing, and up from its baseline.
+    let seen = |q: Point2| {
+        let (x, y) = (q.x - text.at.x, q.y - text.at.y);
+        (x * cos + y * sin, y * cos - x * sin)
+    };
+    let middle = text.height / 2.0;
+    let least = wide * LEAST_FIT;
+    let lines = block.paths.iter().flat_map(|p| p.lines());
+    let lines = lines.flat_map(|l| {
+        let points = l.points();
+        let pairs: Vec<_> = points.windows(2).map(|w| [w[0], w[1]]).collect();
+        pairs
+    });
+    let met = lines.filter_map(|ends| {
+        let [(x0, y0), (x1, y1)] = ends.map(seen);
+        let crosses = (y0 > middle) != (y1 > middle);
+        crosses.then(|| x0 + (x1 - x0) * (middle - y0) / (y1 - y0))
+    });
+    let others = block.texts.iter().filter(|t| !std::ptr::eq(*t, text));
+    let others = others.map(|t| seen(t.at));
+    let others = others.filter(|(_, y)| y.abs() < middle).map(|(x, _)| x);
+    let gap = (text.height * 0.4).min(1.0);
+    let met = met.chain(others).map(|x| x - gap);
+    met.filter(|x| *x > least).fold(f64::INFINITY, f64::min)
 }
 
 /// The border, and what it says in the corner.
