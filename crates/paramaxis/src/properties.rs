@@ -111,6 +111,8 @@ pub enum Message {
     Crop,
     /// Shows all of a view again.
     Uncrop(ElementId),
+    /// Asks for an outline to crop a plan to.
+    CropShape,
     /// Types in or chooses one of the project's parameters for a view, sheet or
     /// schedule.
     Own(Listed, Box<Message>),
@@ -787,7 +789,11 @@ fn view_palette<'a>(
             small_button("Visibility…", Message::Visibility),
             small_button("Save as template", Message::SaveTemplate(view)),
         ],
-        row![small_button("Crop…", Message::Crop)].push(
+        row![
+            small_button("Crop…", Message::Crop),
+            small_button("to a shape…", Message::CropShape)
+        ]
+        .push(
             doc.crop(view)
                 .map(|_| small_button("Show all of it", Message::Uncrop(view)))
         ),

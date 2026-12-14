@@ -3,7 +3,7 @@
 use glam::{Vec2, Vec3};
 use iced::widget::canvas::{Frame, Path, Stroke};
 use iced::{Color, Point, Size, Theme};
-use paramaxis_core::{CropFrame, ElementId, Point2, Upright};
+use paramaxis_core::{CropFrame, ElementId, Loop, Point2, Upright, box_of};
 use paramaxis_view::{Camera, Scene};
 
 use crate::app::App;
@@ -130,6 +130,9 @@ impl App {
                 "Crop View"
             }
         };
+        if what == Cropping::Round {
+            upright.crop_shape = None;
+        }
         self.change(name, |t| t.set_upright(upright));
     }
 
@@ -166,20 +169,48 @@ impl App {
             return;
         };
         let mut upright = self.doc.upright(Some(side));
-        let before = upright.crop;
+        let before = (upright.crop, upright.crop_shape.clone());
         if let Some(crop) = &mut upright.crop {
             (crop.low, crop.high) = ([low.x, low.y], [high.x, high.y]);
         }
-        if upright.crop != before {
+        upright.crop_shape = elevation.shape.clone();
+        if (upright.crop, &upright.crop_shape) != (before.0, &before.1) {
+            self.notice = None;
             self.change("Crop Region", |t| t.set_upright(upright));
+        }
+        // It may not have been possible, as when its sides would cross.
+        let kept = self.doc.upright(Some(side)).cropped_shape().cloned();
+        let crop = self.doc.upright(Some(side)).cropped_to();
+        if let Some(elevation) = self.elevations.get_mut(&source)
+            && elevation.shape != kept
+        {
+            elevation.shape = kept;
+            elevation.frame = crop.map(|c| [c.low, c.high].map(|[x, y]| Point2::new(x, y)));
         }
     }
 
     /// Keeps the crop of a plan as it was dragged.
     pub fn keep_crop_plan(&mut self, view: ElementId) {
-        let crop = self.plans.get(&view).and_then(|p| p.crop);
-        if crop.is_some() && crop != self.doc.crop(view) {
-            self.change("Crop Region", |t| t.set_crop(view, crop));
+        let Some(plan) = self.plans.get(&view) else {
+            return;
+        };
+        let (crop, shape) = (plan.crop, plan.shape.clone());
+        let now = (self.doc.crop(view), self.doc.crop_shape(view));
+        if crop.is_some() && (crop, shape.as_ref()) != now {
+            self.notice = None;
+            self.change("Crop Region", |t| match shape {
+                Some(shape) => t.set_crop_shape(view, shape),
+                None => t.set_crop(view, crop),
+            });
+        }
+        // It may not have been possible, as when its sides would cross.
+        let kept = self.doc.crop_shape(view).cloned();
+        if let Some(plan) = self.plans.get_mut(&view)
+            && plan.shape != kept
+        {
+            plan.shape = kept;
+            plan.crop = self.doc.crop(view);
+            plan.redraw();
         }
     }
 
@@ -246,6 +277,66 @@ pub fn moved([mut low, mut high]: [Point2; 2], edge: usize, to: Point2) -> [Poin
     [low, high]
 }
 
+/// The corners of the rectangle that a flat view is cropped to, and the outline
+/// inside it if it has one.
+pub type Cut = ([Point2; 2], Option<Loop>);
+
+/// The same once one of its handles has been taken to a place: an edge of a
+/// rectangle, or a corner of anything else.
+pub fn dragged(crop: [Point2; 2], shape: Option<&Loop>, held: usize, to: Point2) -> Cut {
+    let Some(mut shape) = shape.cloned() else {
+        return (moved(crop, held, to), None);
+    };
+    if let Some(corner) = shape.get_mut(held) {
+        *corner = to;
+    }
+    (box_of(&shape), Some(shape))
+}
+
+/// Which corner of an outline has its handle at a place.
+pub fn nearest_corner(corners: &[Point], at: Point) -> Option<usize> {
+    let near = corners.iter().map(|p| p.distance(at)).enumerate();
+    let near = near.filter(|(_, away)| *away <= REACH);
+    near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
+}
+
+/// Draws a dot on each corner of an outline, the nearest to the pointer larger.
+pub fn draw_corners(
+    frame: &mut Frame,
+    corners: &[Point],
+    colors: (Color, Color),
+    near: Option<usize>,
+) {
+    for (i, p) in corners.iter().enumerate() {
+        draw_dot(frame, *p, colors, near == Some(i));
+    }
+}
+
+fn draw_dot(frame: &mut Frame, at: Point, (color, rim): (Color, Color), is_near: bool) {
+    let dot = Path::circle(at, if is_near { 1.35 } else { 1.0 } * HANDLE);
+    frame.fill(&dot, color);
+    frame.stroke(&dot, Stroke::default().with_color(rim).with_width(1.0));
+}
+
+/// Covers what is between a rectangle and an outline in it.
+pub fn cover_round(frame: &mut Frame, around: iced::Rectangle, outline: &[Point], blank: Color) {
+    let path = Path::new(|path| {
+        // A little further, so that nothing shows along its edges.
+        let around = around.expand(1.0);
+        path.rectangle(around.position(), around.size());
+        if let Some((first, rest)) = outline.split_first() {
+            path.move_to(*first);
+            rest.iter().for_each(|p| path.line_to(*p));
+            path.close();
+        }
+    });
+    let fill = iced::widget::canvas::Fill {
+        rule: iced::widget::canvas::fill::Rule::EvenOdd,
+        ..blank.into()
+    };
+    frame.fill(&path, fill);
+}
+
 /// Draws a dot on each edge, the nearest to the pointer larger.
 pub fn draw_handles(
     frame: &mut Frame,
@@ -254,10 +345,7 @@ pub fn draw_handles(
     near: Option<usize>,
 ) {
     for (i, p) in handles(crop, frame.size()).into_iter().enumerate() {
-        let size = if near == Some(i) { 1.35 } else { 1.0 } * HANDLE;
-        let dot = Path::circle(p, size);
-        frame.fill(&dot, color);
-        frame.stroke(&dot, Stroke::default().with_color(rim).with_width(1.0));
+        draw_dot(frame, p, (color, rim), near == Some(i));
     }
 }
 

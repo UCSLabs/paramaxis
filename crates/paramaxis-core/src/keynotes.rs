@@ -177,13 +177,9 @@ impl Document {
     /// The same for those on some views, such as all that are on one sheet.
     /// What a view is cropped to leaves out the others on it.
     pub fn keynotes_on(&self, views: &[Placed]) -> Vec<(String, String)> {
-        let side = |side| {
-            let crop = self.upright(Some(side)).cropped_to();
-            let crop = crop.map(|c| [c.low, c.high].map(|[x, y]| Point2::new(x, y)));
-            (None, Some(side), crop)
-        };
+        let side = |side| (None, Some(side), None);
         let views = views.iter().filter_map(|v| match *v {
-            Placed::Plan(id) => Some((Some(self.whole_view(id)), None, self.crop(id))),
+            Placed::Plan(id) => Some((Some(self.whole_view(id)), None, Some(id))),
             Placed::Elevation(facing) => Some(side(Side::Facing(facing))),
             Placed::Section(id) => Some(side(Side::Section(id))),
             _ => None,
@@ -193,11 +189,13 @@ impl Document {
             let Draft::Keynote { at, .. } = d.kind else {
                 return false;
             };
-            views.iter().any(|(view, side, crop)| {
-                let is_seen = crop.is_none_or(|[low, high]| {
-                    (low.x..=high.x).contains(&at.x) && (low.y..=high.y).contains(&at.y)
-                });
-                (d.view, d.side) == (*view, *side) && is_seen
+            views.iter().any(|(view, side, plan)| {
+                let is_seen = || match (plan, side) {
+                    (Some(id), _) => self.crop_holds(*id, at),
+                    (None, Some(side)) => self.upright(Some(*side)).keeps([at.x, at.y]),
+                    _ => true,
+                };
+                (d.view, d.side) == (*view, *side) && is_seen()
             })
         }))
     }

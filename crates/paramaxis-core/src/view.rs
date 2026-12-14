@@ -817,6 +817,7 @@ impl View {
         Self {
             name: self.name.clone(),
             crop: self.crop,
+            crop_shape: self.crop_shape.clone(),
             crop_off: self.crop_off,
             crop_unseen: self.crop_unseen,
             callout_of: self.callout_of,
@@ -949,7 +950,9 @@ impl Transaction<'_> {
     pub fn set_crop(&mut self, view: ElementId, corners: Option<[Point2; 2]>) -> Result<()> {
         let crop = corners.map(ordered);
         crop.map_or(Ok(()), check_crop)?;
-        self.update_view(view, |v| (v.crop, v.crop_off) = (crop, false))
+        self.update_view(view, |v| {
+            (v.crop, v.crop_shape, v.crop_off) = (crop, None, false);
+        })
     }
 
     /// Has a view show everything for now, or no more than its crop again.
@@ -977,6 +980,7 @@ impl Transaction<'_> {
         let view = View {
             name: Some(name.into()),
             crop: Some(crop),
+            crop_shape: None,
             crop_off: false,
             callout_of: Some(self.whole_view(of)),
             part_of: None,

@@ -2718,7 +2718,7 @@ impl App {
                     elevation.set_view(Some(view));
                     let mut callouts = elevation.callouts.iter_mut();
                     if let Some(callout) = callouts.find(|c| c.id == callout) {
-                        callout.part = part;
+                        callout.stretch(part);
                     }
                 }
             }
@@ -2734,9 +2734,10 @@ impl App {
                 self.choose(caught, choice);
             }
             M::Menu(under, at) => self.open_menu(Panel::Elevation(source), under, at),
-            M::CropTo(frame, view) => {
+            M::CropTo((frame, shape), view) => {
                 if let Some(elevation) = self.elevations.get_mut(&source) {
                     elevation.frame = Some(frame);
+                    elevation.shape = shape;
                     elevation.set_view(Some(view));
                 }
             }
@@ -3089,7 +3090,13 @@ impl App {
     /// Follows up adding a grid, section or level.
     fn marked(&mut self, made: Result<Option<ElementId>>) {
         match made {
-            Ok(None) => {}
+            Ok(None) => {
+                let done = |t: &DraftTool| t.is_cropped;
+                if matches!(&self.tool, Some(Tool::Draft(t, _)) if done(t)) {
+                    self.model_changed();
+                    self.run(Command::Select);
+                }
+            }
             Ok(Some(view)) if self.doc.view_kind(view).is_ok() => {
                 // A plan was cropped, or a callout made of part of it.
                 self.model_changed();
@@ -3233,9 +3240,10 @@ impl App {
                     self.tool = None;
                 }
             }
-            plan::Message::CropTo(crop, view) => {
+            plan::Message::CropTo((crop, shape), view) => {
                 // Otherwise it would refit, and move under the pointer.
                 plan.crop = Some(crop);
+                plan.shape = shape;
                 plan.set_view(Some(view));
             }
             plan::Message::Cropped => self.keep_crop_plan(id),
@@ -3342,7 +3350,7 @@ impl App {
                 plan.set_view(Some(view));
                 let mut callouts = plan.callouts.iter_mut();
                 if let Some(callout) = callouts.find(|c| c.id == callout) {
-                    callout.part = part;
+                    callout.stretch(part);
                 }
             }
             plan::Message::CalloutMoved => self.keep_callout(id),
@@ -5881,6 +5889,7 @@ impl App {
                 self.set_selection(only.collect());
             }
             M::Crop => self.run(Command::Draft(DraftKind::Crop)),
+            M::CropShape => self.run(Command::Draft(DraftKind::CropShape)),
             M::Uncrop(view) => {
                 self.change("Crop View Off", |t| t.set_crop_off(view, true));
                 if let Some(plan) = self.plans.get_mut(&view) {
@@ -7389,7 +7398,10 @@ impl App {
                             run(i::WALK, "Walkthrough", Command::Eye(EyeKind::Walk))
                                 .active(eye(EyeKind::Walk)),
                         ],
-                        vec![draft(i::CROP, "Crop view", DraftKind::Crop)],
+                        vec![
+                            draft(i::CROP, "Crop view", DraftKind::Crop),
+                            draft(i::CROP_SHAPE, "Crop to a shape", DraftKind::CropShape),
+                        ],
                     ),
                     P::new(
                         "Sheets",
@@ -12452,6 +12464,134 @@ mod tests {
         assert!(a.x <= low.x + 1e3 && b.x >= high.x && b.y >= high.y);
         ui.0.change("Delete", |t| t.delete(plan));
         assert!(ui.0.doc.view_kind(callout).is_ok());
+    }
+
+    #[test]
+    fn views_are_cropped_to_shapes() {
+        use crate::drawing::Item;
+        use paramaxis_core::{Facing, Point2, Side, is_inside};
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let view = ui.0.front_plan().unwrap();
+        let whole = ui.0.plans[&view].drawing().items.len();
+        let (x, y) = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        // All of the room but its upper right quarter.
+        let (left, right) = (a.x - 25.0, b.x + 25.0);
+        let (top, bottom) = (a.y - 25.0, b.y + 25.0);
+        let corners = [
+            (left, bottom),
+            (right, bottom),
+            (right, y),
+            (x, y),
+            (x, top),
+            (left, top),
+        ];
+        ui.choose("to a shape…");
+        for (x, y) in corners {
+            ui.click(Point::new(x, y));
+        }
+        ui.named(key::Named::Enter);
+        let shape = ui.0.doc.crop_shape(view).cloned();
+        let shape = shape.unwrap_or_else(|| panic!("{}", ui.0.status()));
+        assert_eq!(shape.len(), 6);
+        assert!(ui.0.tool.is_none());
+        let plan = &ui.0.plans[&view];
+        let inner = shape[3];
+        let gone = Point2::new(inner.x + 300.0, inner.y + 300.0);
+        assert!(!plan.is_shown(gone));
+        // Nothing in the notch is drawn, though there is still the rest.
+        let drawn = plan.drawing();
+        let scale = f64::from(ui.0.doc.view_scale(view).unwrap());
+        let mut lines = 0;
+        for item in &drawn.items {
+            let loops = match item {
+                Item::Line { points, .. } => vec![points.clone()],
+                Item::Fill { loops, .. } => loops.clone(),
+                _ => vec![],
+            };
+            for q in loops.concat() {
+                lines += 1;
+                let q = Point2::new(q.x * scale, q.y * scale);
+                let in_notch = q.x > inner.x + 1.0 && q.y > inner.y + 1.0;
+                assert!(!in_notch, "{q:?} {inner:?}");
+            }
+        }
+        assert!(lines > 8 && whole > 0);
+
+        // A corner is dragged, unless its sides would cross others.
+        let none = keyboard::Modifiers::empty();
+        let place = |ui: &Ui, q: Point2| {
+            let plan = &ui.0.plans[&view];
+            let size = plan.seen.get();
+            in_pane(plan.transform(size).to_screen(q, size), size)
+        };
+        ui.move_to(PLAN);
+        let from = place(&ui, inner);
+        ui.drag(from, Point::new(from.x - 30.0, from.y + 10.0), none);
+        let now = ui.0.doc.crop_shape(view).unwrap().clone();
+        assert!(now[3].x < inner.x - 10.0, "{now:?} {}", ui.0.status());
+        assert_eq!(now[0], shape[0]);
+        let from = place(&ui, now[3]);
+        let beyond = place(&ui, now[0]);
+        ui.drag(from, Point::new(beyond.x - 40.0, beyond.y + 40.0), none);
+        assert_eq!(ui.0.doc.crop_shape(view), Some(&now), "{}", ui.0.status());
+        assert_eq!(ui.0.plans[&view].shape.as_ref(), Some(&now));
+        ui.0.run(Command::CropPlan(Cropping::Round));
+        assert!(ui.0.doc.crop_shape(view).is_none());
+
+        // Elevations too, with the gable of a lean-to say.
+        let side = Side::Facing(Facing::South);
+        let source = Source::Facing(Facing::South);
+        ui.0.open_view(Panel::Elevation(source));
+        ui.0.run(Command::Draft(DraftKind::CropShape));
+        ui.move_to(PLAN);
+        let on_side = |ui: &Ui, x: f64, z: f64| {
+            let on = &ui.0.elevations[&source];
+            let size = on.seen.get();
+            in_pane(on.transform(size).to_screen(Point2::new(x, z), size), size)
+        };
+        let [(low, high), _] =
+            paramaxis_tools::extent(&ui.0.model, &paramaxis_tools::Plane::facing(Facing::South))
+                .unwrap();
+        for (x, z) in [(low - 200.0, 100.0), (high, 100.0), (low - 200.0, 2500.0)] {
+            let at = on_side(&ui, x, z);
+            ui.click(at);
+        }
+        ui.named(key::Named::Enter);
+        assert!(ui.0.tool.is_none(), "{}", ui.0.status());
+        let shape = ui.0.doc.upright(Some(side)).crop_shape.unwrap();
+        assert_eq!(
+            (shape.len(), ui.0.elevations[&source].shape.as_ref()),
+            (3, Some(&shape))
+        );
+        let on = &ui.0.elevations[&source];
+        assert!(on.keeps(Point2::new(low, 300.0)) && !on.keeps(Point2::new(high - 100.0, 2000.0)));
+        let sheet = paramaxis_core::Sheet::default();
+        let viewport = paramaxis_core::Viewport {
+            view: paramaxis_core::Placed::Elevation(Facing::South),
+            at: Point2::default(),
+            scale: 50,
+            part: None,
+        };
+        let (doc, model, scene) = (&ui.0.doc, &ui.0.model, &ui.0.scene);
+        let drawn = crate::drawing::of(doc, model, scene, &sheet, &viewport);
+        let wide: Vec<_> = shape
+            .iter()
+            .map(|q| Point2::new(q.x / 50.0, q.y / 50.0))
+            .collect();
+        let outlines = drawn.items.iter().zip(drawn.layers());
+        let mut seen = 0;
+        for (item, layer) in outlines {
+            if let (Item::Line { points, .. }, "Outlines") = (item, layer) {
+                for w in points.windows(2) {
+                    seen += 1;
+                    let middle = Point2::new((w[0].x + w[1].x) / 2.0, (w[0].y + w[1].y) / 2.0);
+                    assert!(is_inside(&wide, middle), "{middle:?}");
+                }
+            }
+        }
+        assert!(seen > 0, "some of the wall is left");
     }
 
     #[test]

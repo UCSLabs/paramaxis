@@ -163,6 +163,7 @@ impl Transaction<'_> {
         let upright = Upright {
             on: Some(Side::Section(id)),
             crop: Some(crop),
+            crop_shape: None,
             template: None,
             scale: Some(scale),
             ..like
@@ -230,9 +231,7 @@ impl Transaction<'_> {
             return Err(crate::document::wrong_kind(id, "callout"));
         }
         self.update_upright(Some(Side::Section(id)), |u| {
-            if let Some(crop) = &mut u.crop {
-                (crop.low, crop.high) = ([low.x, low.y], [high.x, high.y]);
-            }
+            u.stretch_crop([low, high]);
         })
     }
 }

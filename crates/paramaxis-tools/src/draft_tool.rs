@@ -49,6 +49,8 @@ pub enum DraftKind {
     Roof,
     /// The only part of a plan to show.
     Crop,
+    /// The only part of a view to show, with any number of straight sides.
+    CropShape,
     /// A part of a plan to show larger, in a view of its own.
     Callout,
     /// One detail item, such as a brick.
@@ -92,6 +94,7 @@ impl DraftKind {
             Self::North => "North arrow",
             Self::Roof => "Extruded roof",
             Self::Crop => "Crop view",
+            Self::CropShape => "Crop to a shape",
             Self::Callout => "Callout",
             Self::Item => "Detail item",
             Self::Row => "Row of items",
@@ -155,6 +158,7 @@ impl DraftKind {
                 | Self::Sign
                 | Self::ScaleBar
                 | Self::Callout
+                | Self::CropShape
                 | Self::Reference
         ) || self.picks_edges()
     }
@@ -345,6 +349,8 @@ pub struct DraftTool {
     /// What a click on an upright view would give the height of, and that.
     pub height: Option<(SideReference, f64)>,
     of: Option<SideReference>,
+    /// Whether it has cropped an upright view, and so is done.
+    pub is_cropped: bool,
     /// The edge that a click on an upright view would be about, and those that
     /// have been picked.
     near: Option<NearEdge>,
@@ -394,6 +400,7 @@ impl DraftTool {
             references: vec![],
             height: None,
             of: None,
+            is_cropped: false,
             near: None,
             edges: vec![],
             wall: None,
@@ -502,9 +509,14 @@ impl DraftTool {
             }
             (DraftKind::Roof, ..) => "Click the next point, or press Enter to finish.",
             (_, _, 0) => "Click the first point.",
-            (DraftKind::Region | DraftKind::Mask | DraftKind::Cloud | DraftKind::Line, ..) => {
-                "Click the next corner, or press Enter to close it."
-            }
+            (
+                DraftKind::Region
+                | DraftKind::Mask
+                | DraftKind::Cloud
+                | DraftKind::CropShape
+                | DraftKind::Line,
+                ..,
+            ) => "Click the next corner, or press Enter to close it.",
         }
     }
 
@@ -785,6 +797,11 @@ impl DraftTool {
             }
             DraftKind::Region | DraftKind::Mask if points.len() > 2 => Draft::Region(points.into()),
             DraftKind::Line => return self.line(&self.pen.lines()),
+            DraftKind::CropShape if points.len() > 1 => Draft::Line {
+                points,
+                dashed: true,
+                bulges: vec![],
+            },
             DraftKind::Region | DraftKind::Mask | DraftKind::Cloud if points.len() > 1 => {
                 Draft::Line {
                     points,
@@ -867,6 +884,7 @@ impl DraftTool {
             | DraftKind::Mask
             | DraftKind::Cloud
             | DraftKind::Matchline
+            | DraftKind::CropShape
             | DraftKind::Roof => {
                 return None;
             }
@@ -975,6 +993,7 @@ impl DraftTool {
             | DraftKind::Cloud
             | DraftKind::Matchline
             | DraftKind::Crop
+            | DraftKind::CropShape
             | DraftKind::Callout
             | DraftKind::Reference
             | DraftKind::Row
@@ -1060,7 +1079,7 @@ impl DraftTool {
         if closes
             && matches!(
                 self.kind,
-                DraftKind::Region | DraftKind::Mask | DraftKind::Cloud
+                DraftKind::Region | DraftKind::Mask | DraftKind::Cloud | DraftKind::CropShape
             )
         {
             return self.finish(doc, view);
@@ -1205,6 +1224,21 @@ impl DraftTool {
                 .transact("Callout", |t| t.create_callout(view, &name, corners))
                 .map(Some);
         }
+        if self.kind == DraftKind::CropShape {
+            let (points, side) = (std::mem::take(&mut self.points), self.side);
+            self.escape();
+            return match side {
+                Some(side) => {
+                    doc.transact("Crop View", |t| t.set_side_crop_shape(side, points))?;
+                    self.is_cropped = true;
+                    Ok(None)
+                }
+                None => {
+                    doc.transact("Crop View", |t| t.set_crop_shape(view, points))?;
+                    Ok(Some(view))
+                }
+            };
+        }
         if let (DraftKind::Roof, Some(side)) = (self.kind, self.side) {
             let (points, curved) = (std::mem::take(&mut self.points), self.curved);
             self.escape();
@@ -1268,7 +1302,7 @@ impl DraftTool {
         let least = match self.kind {
             DraftKind::Roof if self.side.is_some() => 2,
             DraftKind::Matchline => 2,
-            DraftKind::Region | DraftKind::Mask | DraftKind::Cloud => 3,
+            DraftKind::Region | DraftKind::Mask | DraftKind::Cloud | DraftKind::CropShape => 3,
             DraftKind::Keynote if !self.typed.trim().is_empty() => 2,
             _ => return Ok(None),
         };

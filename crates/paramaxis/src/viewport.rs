@@ -399,8 +399,8 @@ pub struct Primitive {
     pub sky: Arc<Vec<[f32; 3]>>,
     pub pens: Arc<Pens>,
     pub dark: bool,
-    /// Nothing but shadows, between two corners seen from above.
-    pub only_shadows: Option<[Vec2; 2]>,
+    /// Nothing but shadows, inside an outline seen from above.
+    pub only_shadows: Option<Arc<[Vec2]>>,
 }
 
 pub struct Pipeline(Renderer);
@@ -439,7 +439,7 @@ impl shader::Primitive for Primitive {
             lines: Lines::on_screen(self.pens.clone(), scale),
             dark: self.dark,
             on_paper: false,
-            only_shadows: self.only_shadows,
+            only_shadows: self.only_shadows.clone(),
             size: (
                 (bounds.width * scale).round() as u32,
                 (bounds.height * scale).round() as u32,

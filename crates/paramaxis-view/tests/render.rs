@@ -598,7 +598,7 @@ fn shadows_can_be_drawn_by_themselves_from_above() {
     let scene = Arc::new(Scene::new(&BuildingModel::new(&doc)));
     let at = |x: f64, y: f64| Point2::new(500_000_000.0 + x, 180_000_000.0 + y);
     // Ten metres high, in a hundred rows, with north at the top.
-    let seen = |low: Point2| {
+    let inside = |outline: &[Point2]| {
         paramaxis_view::Shot {
             scene: scene.clone(),
             view: Projection::Flat(FlatView {
@@ -614,12 +614,21 @@ fn shadows_can_be_drawn_by_themselves_from_above() {
                 direction: glam::Vec3::new(0.0, 0.7, 0.7).normalize(),
                 ground: Some(scene.locate(at(0.0, 0.0), 0.0).z),
             }),
-            only_shadows: Some([low, at(1.0e6, 1.0e6)].map(|p| scene.locate(p, 0.0).truncate())),
+            only_shadows: Some({
+                let corners = outline.iter();
+                corners.map(|p| scene.locate(*p, 0.0).truncate()).collect()
+            }),
             dark: false,
             lines: Default::default(),
             size: (100, 100),
         }
         .take()
+    };
+    let far = 1.0e6;
+    let seen = |low: Point2| {
+        let high = at(far, far);
+        let (right, left) = (Point2::new(high.x, low.y), Point2::new(low.x, high.y));
+        inside(&[low, right, high, left])
     };
     let Some(all) = seen(at(-1.0e6, -1.0e6)) else {
         eprintln!("skipped: no GPU available");
@@ -647,6 +656,20 @@ fn shadows_can_be_drawn_by_themselves_from_above() {
     let cropped = seen(at(-1.0e6, -1000.0)).unwrap();
     assert_eq!(pixel(&cropped, 50, -1500.0)[3], 0);
     assert!(pixel(&cropped, 50, 2000.0)[3] > 40);
+    // With a corner that points inwards.
+    let corners = [
+        (-far, -far),
+        (far, -far),
+        (far, 1000.0),
+        (4000.0, 1000.0),
+        (4000.0, far),
+        (-far, far),
+    ];
+    let notched = inside(&corners.map(|(x, y)| at(x, y))).unwrap();
+    assert!(pixel(&all, 70, 2000.0)[3] > 40);
+    assert_eq!(pixel(&notched, 70, 2000.0)[3], 0);
+    assert!(pixel(&notched, 50, 2000.0)[3] > 40);
+    assert!(pixel(&notched, 70, -1500.0)[3] > 40);
 }
 
 /// A picture of one level line 4 m long, 100 pixels to the metre, seen from

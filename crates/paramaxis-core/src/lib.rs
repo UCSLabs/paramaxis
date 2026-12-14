@@ -17,6 +17,7 @@ mod clip_file;
 mod cloud;
 mod concrete;
 mod copy_views;
+mod crop_shape;
 mod curtain;
 mod cut;
 mod dig;
@@ -137,8 +138,10 @@ pub use cloud::{
 };
 pub use concrete::{ConcreteGrade, ConcreteUse};
 pub use copy_views::SheetCopy;
+pub use crop_shape::{MOST_CROP_CORNERS, box_of, stretched};
 pub use curtain::{Bar, CLOSEST, Glazing, GridLine, Panel, Way};
 pub use cut::ShaftShape;
+pub use cut::within;
 pub use dimension_style::{DimensionStyle, LengthUnit, TickMark};
 pub use document::{DeletionImpact, Document};
 pub use drafting::HEIGHT_OVER;

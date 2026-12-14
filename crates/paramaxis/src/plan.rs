@@ -14,7 +14,7 @@ use iced::{
 use paramaxis_core::{
     Annotation, BuildingModel, CLOUD_SLICE, Category, CategoryKind, ComponentShape, Dashes,
     DetailLevel, DimensionShape, Document, Drawn, EdgeLine, EdgeView, ElementId, Enclosure,
-    GridName, Hatch, ImportedPath, ImportedText, Laid, Lettering, Line2, NoteShape, PasteOn,
+    GridName, Hatch, ImportedPath, ImportedText, Laid, Lettering, Line2, Loop, NoteShape, PasteOn,
     Patterns, Pens, Place, Placed, PlacedDrawing, Point2, Reference, RoomShape, RoomSpace, Side,
     Sizes, TagEnd, TagLine, ViewKind, VisualStyle, WallShape,
 };
@@ -101,7 +101,7 @@ pub enum Message {
     Grabbed(ElementId, Pointer, Transform),
     Dropped(Pointer),
     /// An edge of the crop is being dragged, in a view.
-    CropTo([Point2; 2], Transform),
+    CropTo(cropping::Cut, Transform),
     /// It was let go.
     Cropped,
     /// The number of a distance was clicked, and where on the plan it is.
@@ -339,6 +339,8 @@ pub struct Plan {
     pub crop: Option<[Point2; 2]>,
     /// Whether its edges are left out.
     pub hides_crop: bool,
+    /// The outline inside the crop, if it is not simply a rectangle.
+    pub shape: Option<Loop>,
     /// Parts that other views show larger, and the names of those.
     pub callouts: Vec<Callout>,
     /// The one of them that was clicked.
@@ -416,6 +418,7 @@ impl Plan {
             linework: Linework::default(),
             crop: None,
             hides_crop: false,
+            shape: None,
             callouts: vec![],
             chosen: None,
             under: None,
@@ -614,7 +617,7 @@ impl Plan {
         pointer: Pointer,
         line: EdgeLine,
     ) -> Option<(ElementId, Vec<[Place; 2]>)> {
-        if !self.crop.is_none_or(|c| is_in(pointer.at, c)) {
+        if !self.is_shown(pointer.at) {
             return None;
         }
         let walls: Vec<_> = self.walls.iter().filter(|w| !w.is_curtain).collect();
@@ -671,6 +674,7 @@ impl Plan {
         self.scale = self.scale_of(doc);
         self.crop = doc.crop(self.id);
         self.hides_crop = doc.hides_crop(self.id);
+        self.shape = doc.crop_shape(self.id).cloned();
         let settings = doc.view_settings(self.id).ok();
         let detail = settings
             .as_ref()
@@ -968,7 +972,9 @@ impl Plan {
 
     /// Whether a place is not cut off.
     pub fn is_shown(&self, at: Point2) -> bool {
+        let shape = self.shape.as_ref();
         self.crop.is_none_or(|c| is_in(at, c))
+            && shape.is_none_or(|s| paramaxis_core::is_inside(s, at))
     }
 
     /// What is at a point, allowing for any steps made with Tab.
@@ -994,7 +1000,7 @@ impl Plan {
     /// All that a click there could select.
     fn pickable(&self, pointer: Pointer) -> Vec<ElementId> {
         let mut found = self.under(pointer);
-        if self.selecting.faces && self.crop.is_none_or(|c| is_in(pointer.at, c)) {
+        if self.selecting.faces && self.is_shown(pointer.at) {
             let faces = faces_at(&self.slabs, pointer.at);
             found.extend(
                 faces
@@ -1014,7 +1020,7 @@ impl Plan {
     }
 
     fn under(&self, pointer: Pointer) -> Vec<ElementId> {
-        if !self.crop.is_none_or(|c| is_in(pointer.at, c)) {
+        if !self.is_shown(pointer.at) {
             return vec![];
         }
         let reach = pointer.reach / 2.0;
@@ -1365,6 +1371,9 @@ impl Plan {
         if let Some(crop) = self.crop {
             d = d.cropped(crop.map(paper));
         }
+        if let Some(shape) = &self.shape {
+            d = d.within(&path(shape));
+        }
         d.layer = "Legend";
         if let Some((low, _)) = d.bounds().filter(|_| !self.legend.is_empty()) {
             for (i, shown) in self.legend.iter().enumerate() {
@@ -1449,7 +1458,7 @@ fn is_in(at: Point2, [low, high]: [Point2; 2]) -> bool {
 }
 
 /// All four corners of a box, anticlockwise from the lowest on the left.
-fn corners([a, b]: [Point2; 2]) -> [Point2; 4] {
+pub fn corners([a, b]: [Point2; 2]) -> [Point2; 4] {
     [a, p(b.x, a.y), b, p(a.x, b.y)]
 }
 
@@ -2670,10 +2679,20 @@ impl Canvas<'_> {
         Some([a.x, b.y, b.x, a.y])
     }
 
+    /// Every corner of its outline there, if it is no rectangle.
+    fn shape_on_screen(&self, size: Size) -> Option<Vec<Point>> {
+        let view = self.transform(size);
+        let shape = self.plan.shape.as_ref()?;
+        Some(shape.iter().map(|q| view.to_screen(*q, size)).collect())
+    }
+
     /// The edge of the crop whose handle is at a place. Tools come first.
     fn edge_at(&self, at: Point, size: Size) -> Option<usize> {
         let crop = self.crop_on_screen(size).filter(|_| self.tool.is_none())?;
-        cropping::nearest(crop, at, size)
+        match self.shape_on_screen(size) {
+            Some(corners) => cropping::nearest_corner(&corners, at),
+            None => cropping::nearest(crop, at, size),
+        }
     }
 
     /// What of the walkthrough beside it can be dragged from a place.
@@ -2977,7 +2996,8 @@ impl canvas::Program<Message> for Canvas<'_> {
                     let view = self.transform(size);
                     let at = position - (bounds.position() - Point::ORIGIN);
                     let to = view.to_model(at, size);
-                    let crop = cropping::moved(self.plan.crop?, edge, to);
+                    let shape = self.plan.shape.as_ref();
+                    let crop = cropping::dragged(self.plan.crop?, shape, edge, to);
                     return publish(Message::CropTo(crop, view));
                 }
                 if let Some(held) = &mut state.note {
@@ -3158,11 +3178,16 @@ impl canvas::Program<Message> for Canvas<'_> {
                         let centre = view.to_model(region.center(), size);
                         draw(frame, Transform { centre, ..view });
                     });
+                    let shape = self.shape_on_screen(size);
+                    if let Some(corners) = &shape {
+                        cropping::cover_round(frame, region, corners, tone(SHEET));
+                    }
                     if !self.plan.hides_crop {
-                        frame.stroke(
-                            &Path::rectangle(region.position(), region.size()),
-                            dashed(FAINT),
-                        );
+                        let path = match &self.plan.shape {
+                            Some(shape) => outline(shape, view, size),
+                            None => Path::rectangle(region.position(), region.size()),
+                        };
+                        frame.stroke(&path, dashed(FAINT));
                     }
                 }
             }
@@ -3173,7 +3198,11 @@ impl canvas::Program<Message> for Canvas<'_> {
         if let Some(crop) = self.crop_on_screen(size).filter(|_| self.tool.is_none()) {
             let near = cursor.position_in(bounds);
             let near = state.edge.or(near.and_then(|at| self.edge_at(at, size)));
-            cropping::draw_handles(&mut overlay, crop, (tone(ACCENT), tone(SHEET)), near);
+            let colors = (tone(ACCENT), tone(SHEET));
+            match self.shape_on_screen(size) {
+                Some(corners) => cropping::draw_corners(&mut overlay, &corners, colors, near),
+                None => cropping::draw_handles(&mut overlay, crop, colors, near),
+            }
         }
         if let Some((_, edges)) = self.callout_on_screen(size) {
             let near = cursor.position_in(bounds);
@@ -3731,7 +3760,7 @@ pub fn pen(color: Color, width: f32) -> Stroke<'static> {
         .with_line_join(LineJoin::Round)
 }
 
-fn outline(points: &[Point2], view: Transform, size: Size) -> Path {
+pub fn outline(points: &[Point2], view: Transform, size: Size) -> Path {
     let points: Vec<_> = points.iter().map(|p| view.to_screen(*p, size)).collect();
     Path::new(|path| add_outline(path, &points))
 }

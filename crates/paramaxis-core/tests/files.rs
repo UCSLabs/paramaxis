@@ -632,6 +632,10 @@ fn everything() -> (Project, ElementId) {
                 unseen: true,
             });
             t.set_upright(cropped)?;
+            let shape = [(0.1 + 0.2, 0.0), (1.0e4 / 3.0, 0.0), (0.1 + 0.2, 2500.0)];
+            let shape: Loop = shape.map(|(x, y)| corner(x, y)).into();
+            t.set_side_crop_shape(Side::Facing(Facing::East), shape.clone())?;
+            t.set_crop_shape(plan, shape)?;
             let on = EdgeView::Upright(north);
             t.set_view_edges(on, &model, wall, &[edge], EdgeLine::Invisible)?;
             let enlarged = t.create_callout(
@@ -2690,12 +2694,23 @@ fn files_saved_by_format_168_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_169_still_open() {
+    let doc = Document::from_file(include_str!("data/format-169.paramaxis")).unwrap();
+    assert!(
+        doc.views()
+            .iter()
+            .all(|(v, _)| doc.stored_crop_shape(*v).is_none())
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_169_still_open() {
-    assert_eq!(FORMAT_VERSION, 169);
-    let text = include_str!("data/format-169.paramaxis");
+fn files_saved_by_format_170_still_open() {
+    assert_eq!(FORMAT_VERSION, 170);
+    let text = include_str!("data/format-170.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

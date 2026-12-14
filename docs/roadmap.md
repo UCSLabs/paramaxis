@@ -267,6 +267,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 256. Parameters of one's own for views, sheets and schedules, in Properties and title blocks, and browsers sorted by them (15.17, 15.21)
 257. Sheets as large as their title block, and upright ones (9.7, 9.11)
 258. True north, survey points, coordinates from them, plans turned to true north on sheets, and links and IFC files that share them (2.13, 15.47)
+259. Plans, elevations, sections and callouts cropped to any outline of straight sides (4, 9.11)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -296,7 +297,7 @@ Views, sheets and documents:
 14. Parameters of one's own for views and sheets, and browsers sorted by them (done)
 15. Sheets as large as their title block (done)
 16. True north, a survey point and coordinates from it (done)
-17. Crops that are not rectangles
+17. Crops that are not rectangles (done)
 18. Colour schemes with chosen colours and ranges
 19. Object styles for parts of categories, line patterns of one's own, and patterns by category
 20. Views set to a design option, and phase filters of one's own
@@ -488,7 +489,8 @@ engineer to look at the results of the structural and energy checks.
 - Legends show types in plan, from the front or from the side, as they usually are: not sloping,
   nor with what belongs to one that is built. Drafting views have no callouts.
 - Only plans can have parts that share their writing, and those are cropped one at a time.
-  Crops and callouts are always upright rectangles. A mark that made a view cannot
+  Crops and callouts have straight sides only, and 3D views only upright
+  rectangles. A mark that made a view cannot
   be turned into one that refers to another. Sections
   are never wider than their line, whatever their crop. A callout's outline
   is not selected along with other things, only by itself. Writing that starts inside a

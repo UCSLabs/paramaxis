@@ -20,8 +20,8 @@ use crate::viewport;
 pub struct Cast {
     scene: Arc<Scene>,
     sun: Sunlight,
-    /// Nothing is seen outside these corners.
-    within: [Vec2; 2],
+    /// Nothing is seen outside this outline.
+    within: Arc<[Vec2]>,
 }
 
 /// Ground this far above or below a plan, in millimetres, still has shadows on it.
@@ -83,10 +83,12 @@ impl Cast {
         if sun.direction.z <= 0.0 {
             return None;
         }
-        let corners = plan
-            .crop
-            .unwrap_or([Point2::new(-FAR, -FAR), Point2::new(FAR, FAR)]);
-        let within = corners.map(|p| scene.locate(p, 0.0).truncate());
+        let corners = plan.crop;
+        let corners = corners.unwrap_or([Point2::new(-FAR, -FAR), Point2::new(FAR, FAR)]);
+        let round = plan.shape.clone();
+        let round = round.unwrap_or_else(|| crate::plan::corners(corners).into());
+        let within = round.iter().map(|p| scene.locate(*p, 0.0).truncate());
+        let within = within.collect();
         Some(Self {
             scene: Arc::new(scene),
             sun,
@@ -128,7 +130,7 @@ impl Cast {
             style: paramaxis_core::VisualStyle::HiddenLine,
             sight,
             sun: Some(self.sun),
-            only_shadows: Some(self.within),
+            only_shadows: Some(self.within.clone()),
             dark: false,
             lines: Default::default(),
             size: (0, 0),
@@ -163,7 +165,7 @@ impl<Message> shader::Program<Message> for Over<'_> {
             sky: Arc::default(),
             pens: Arc::default(),
             dark: crate::plan::is_dark(),
-            only_shadows: Some(self.cast.within),
+            only_shadows: Some(self.cast.within.clone()),
         }
     }
 }

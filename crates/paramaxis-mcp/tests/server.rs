@@ -1371,3 +1371,26 @@ fn projects_can_be_put_on_a_survey() {
     let told = edit(&mut server, turn).unwrap_err();
     assert!(told.contains("only plans"), "{told}");
 }
+
+#[test]
+fn views_are_cropped_to_outlines() {
+    let mut server = opened();
+    let before = call(&mut server, "list_views", json!({})).unwrap();
+    let plan = before["plans"][0]["view"].clone();
+    let shape = json!([[0, 0], [4000, 0], [0, 3000]]);
+    let crop = json!([{"op": "set_view", "view": plan, "crop": shape},
+                      {"op": "set_view", "view": "South", "crop": shape},
+                      {"op": "set_view", "view": "North", "crop": [[0, 0], [4000, 3000]]},
+                      {"op": "set_view", "view": "North", "cropped": false}]);
+    edit(&mut server, crop).unwrap();
+    let now = call(&mut server, "list_views", json!({})).unwrap();
+    assert_eq!(now["plans"][0]["crop"], shape);
+    let none = json!([{"op": "set_view", "view": "East", "cropped": false}]);
+    assert!(edit(&mut server, none).unwrap_err().contains("no crop yet"));
+    let few = json!([{"op": "set_view", "view": plan, "crop": [[0, 0]]}]);
+    assert!(
+        edit(&mut server, few)
+            .unwrap_err()
+            .contains("two points or more")
+    );
+}

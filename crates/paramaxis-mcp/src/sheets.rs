@@ -240,12 +240,17 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "set_view",
-        about: "Changes how large a plan, elevation or section is drawn, and how much of a plan \
-                is shown.",
+        about: "Changes how large a plan, elevation or section is drawn, and how much of it is \
+                shown.",
         required: &[PLACED],
         optional: &[
             ("scale", Number, "Such as 50, for 1:50."),
-            ("crop", Points, "Two opposite corners of what to show."),
+            (
+                "crop",
+                Points,
+                "Two opposite corners of what to show, or every corner of another outline. On \
+                 elevations and sections they are across and up.",
+            ),
             ("cropped", Flag, "False shows everything again."),
             (
                 "true_north_up",
@@ -577,6 +582,16 @@ fn corners(a: &Args<'_>, key: &str) -> Result<[Point2; 2], Problem> {
     Ok(points.map_err(|_| format!("{key:?} needs two points"))?)
 }
 
+/// Every corner of what two opposite ones, or three or more, stand for.
+fn outline(a: &Args<'_>, key: &str) -> Result<Vec<Point2>, Problem> {
+    let points = a.points(key)?;
+    match points[..] {
+        [a, b] => Ok(vec![a, Point2::new(b.x, a.y), b, Point2::new(a.x, b.y)]),
+        [_, _, _, ..] => Ok(points),
+        _ => Err(format!("{key:?} needs two points or more").into()),
+    }
+}
+
 /// Changes what was given of a sheet.
 fn fill(t: &Document, a: &Args<'_>, sheet: &mut Sheet) -> Result<(), Problem> {
     for (key, field) in [
@@ -864,14 +879,27 @@ pub fn run(
                 _ => None,
             };
             if let Some(side) = side {
-                if a.get("crop").is_some() || a.get("cropped").is_some() {
-                    return Err("only plans are cropped here".into());
-                }
                 if a.get("true_north_up").is_some() {
                     return Err("only plans can have true north up the sheet".into());
                 }
                 if let Some(scale) = scale(a)? {
                     t.set_side_scale(side, scale)?;
+                }
+                if a.get("crop").is_some() {
+                    let mut upright = t.upright(Some(side));
+                    upright.shape_crop(outline(a, "crop")?);
+                    if a.points("crop")?.len() == 2 {
+                        upright.crop_shape = None;
+                    }
+                    t.set_upright(upright)?;
+                }
+                if a.get("cropped").is_some() {
+                    let mut upright = t.upright(Some(side));
+                    match &mut upright.crop {
+                        Some(crop) => crop.off = !a.flag("cropped")?,
+                        None => return Err("that view has no crop yet".into()),
+                    }
+                    t.set_upright(upright)?;
                 }
                 return Ok(vec![]);
             }
@@ -880,7 +908,10 @@ pub fn run(
                 t.set_view_scale(view, scale)?;
             }
             if a.get("crop").is_some() {
-                t.set_crop(view, Some(corners(a, "crop")?))?;
+                match a.points("crop")?.len() {
+                    2 => t.set_crop(view, Some(corners(a, "crop")?))?,
+                    _ => t.set_crop_shape(view, outline(a, "crop")?)?,
+                }
             }
             if a.get("cropped").is_some() {
                 t.set_crop_off(view, !a.flag("cropped")?)?;
@@ -1175,7 +1206,10 @@ pub fn views(project: &mut Project) -> Outcome {
         out.insert("level".into(), json!(name(kind.level())));
         out.insert("scale".into(), json!(doc.view_scale(id).ok()));
         if let Some([low, high]) = doc.crop(id) {
-            out.insert("crop".into(), json!([at(low), at(high)]));
+            let shape = doc.crop_shape(id).cloned();
+            let shape = shape.unwrap_or_else(|| vec![low, high]);
+            let shape: Vec<_> = shape.into_iter().map(at).collect();
+            out.insert("crop".into(), json!(shape));
         }
         let whole = doc.whole_view(id);
         if whole != id {

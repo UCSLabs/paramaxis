@@ -7,7 +7,8 @@ struct Globals {
     style: u32,
     // Of the image, in pixels.
     size: vec2<f32>,
-    // More than 0 to draw nothing but shadows.
+    // How many corners there are round the only shadows to draw, with nothing
+    // else, or 0 to draw everything.
     only_shadows: f32,
     // How many of those a millimetre on paper is.
     per_mm: f32,
@@ -22,8 +23,8 @@ struct Globals {
     texel: f32,
     // The middle of the ground, and how far it goes each way.
     ground: vec4<f32>,
-    // Opposite corners of the only part to draw those in.
-    within: vec4<f32>,
+    // Those corners in order, two to each.
+    within: array<vec4<f32>, 32>,
     // Where the scene is, for patterns on faces, and how many metres there a
     // millimetre on paper is, or 0 to draw none.
     hatching: vec4<f32>,
@@ -155,10 +156,27 @@ fn sun_face(in: Fragment) {
 }
 
 // How dark a shadow drawn over something else is.
+fn corner_within(i: u32) -> vec2<f32> {
+    let two = globals.within[i / 2u];
+    return select(two.zw, two.xy, i % 2u == 0u);
+}
+
+// Whether a place is inside those corners.
+fn is_within(at: vec2<f32>) -> bool {
+    let count = u32(globals.only_shadows);
+    var inside = false;
+    for (var i = 0u; i < count; i++) {
+        let a = corner_within(i);
+        let b = corner_within((i + 1u) % count);
+        if (a.y > at.y) != (b.y > at.y) && at.x < a.x + (b.x - a.x) * (at.y - a.y) / (b.y - a.y) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
 fn shadow_alone(in: Fragment) -> vec4<f32> {
-    let at = in.world.xy;
-    let is_out = any(at < globals.within.xy) || any(at > globals.within.zw);
-    if is_out && globals.only_shadows > 0.0 {
+    if globals.only_shadows > 0.0 && !is_within(in.world.xy) {
         return vec4(0.0);
     }
     let shade = 1.0 - sunlight(in.world, in.normal);

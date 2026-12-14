@@ -310,6 +310,8 @@ impl Transaction<'_> {
             if let Some(crop) = &mut upright.crop {
                 crop.low[0] += by;
                 crop.high[0] += by;
+                let shape = upright.crop_shape.iter_mut().flatten();
+                shape.for_each(|q| q.x += by);
                 self.write_upright(upright);
             }
         }

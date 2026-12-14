@@ -8,8 +8,9 @@ use glam::Vec3;
 use iced::Color;
 use paramaxis_core::{
     BuildingModel, Category, CategoryKind, CellAlign, CropFrame, Dashes, Document, EdgeView,
-    ElementId, Facing, Graphics, GridName, Hatch, Lettering, Line2, Patterns, Pens, Placed, Point2,
-    SchedulePart, ScheduleRow, Sheet, Side, Sight, Sizes, Upright, Viewport, VisualStyle,
+    ElementId, Facing, Graphics, GridName, Hatch, Lettering, Line2, Loop, Patterns, Pens, Placed,
+    Point2, SchedulePart, ScheduleRow, Sheet, Side, Sight, Sizes, Upright, Viewport, VisualStyle,
+    is_inside,
 };
 use paramaxis_tools::{Plane, depths, extent, stepped_faces, stepped_layers};
 use paramaxis_view::{Camera, FlatView, Lines, Projection, Ruled, Scene, Shot, Viewpoint};
@@ -60,6 +61,42 @@ fn pixels_of(handle: &iced::widget::image::Handle) -> &[u8] {
 }
 
 impl Picture {
+    /// It with everything outside an outline made clear, between its corners.
+    fn masked(&self, [low, high]: [Point2; 2], shape: &[Point2]) -> Self {
+        let (w, h) = self.size;
+        let across = |x: f64| (x - low.x) / (high.x - low.x) * f64::from(w);
+        let rows: Vec<Vec<f64>> = (0..h)
+            .map(|j| {
+                let y = high.y - (f64::from(j) + 0.5) / f64::from(h) * (high.y - low.y);
+                let next = shape.iter().cycle().skip(1);
+                let sides = shape.iter().zip(next);
+                let sides = sides.filter(|(a, b)| (a.y > y) != (b.y > y));
+                let crossed = sides.map(|(a, b)| a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y));
+                let mut crossed: Vec<_> = crossed.map(across).collect();
+                crossed.sort_by(f64::total_cmp);
+                crossed
+            })
+            .collect();
+        let masked = |of: &iced::widget::image::Handle| {
+            let mut pixels = pixels_of(of).to_vec();
+            let wide = (w as usize * 4).max(1);
+            for (row, crossed) in pixels.chunks_exact_mut(wide).zip(&rows) {
+                for (i, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let x = i as f64 + 0.5;
+                    if crossed.iter().filter(|c| **c < x).count() % 2 == 0 {
+                        pixel[3] = 0;
+                    }
+                }
+            }
+            iced::widget::image::Handle::from_rgba(w, h, pixels)
+        };
+        Self {
+            size: self.size,
+            handle: masked(&self.handle),
+            dark: self.dark.as_ref().map(masked),
+        }
+    }
+
     /// What it looks like turned about the origin, and the corners of that, from
     /// those that it has. What was beyond its edges is clear.
     fn turned(&self, [low, high]: [Point2; 2], by: f64) -> (Self, [Point2; 2]) {
@@ -467,6 +504,69 @@ impl Drawing {
         kept
     }
 
+    /// Only what is inside an outline, which can have corners that point inwards.
+    /// Writing is kept whole if it starts there.
+    pub fn within(self, shape: &Loop) -> Self {
+        let mut kept = Self::default();
+        for (item, layer) in self.items.into_iter().zip(self.layers) {
+            kept.layer = layer;
+            match item {
+                Item::Picture {
+                    low,
+                    high,
+                    within,
+                    over,
+                    picture,
+                } => kept.push(Item::Picture {
+                    low,
+                    high,
+                    within,
+                    over,
+                    picture: Arc::new(picture.masked([low, high], shape)),
+                }),
+                Item::Line {
+                    mut points,
+                    closed,
+                    width,
+                    color,
+                    pattern,
+                } => {
+                    if closed && let Some(first) = points.first().copied() {
+                        points.push(first);
+                    }
+                    for points in path_within(&points, shape) {
+                        kept.push(Item::Line {
+                            points,
+                            closed: false,
+                            width,
+                            color,
+                            pattern,
+                        });
+                    }
+                }
+                Item::Hatch { lines, spacing } => {
+                    let parts = lines.iter().flat_map(|l| path_within(l, shape));
+                    let lines: Vec<_> = parts.map(|l| [l[0], l[l.len() - 1]]).collect();
+                    if !lines.is_empty() {
+                        kept.push(Item::Hatch { lines, spacing });
+                    }
+                }
+                Item::Fill { loops, color } => {
+                    for loops in paramaxis_core::within(&loops, shape) {
+                        kept.push(Item::Fill { loops, color });
+                    }
+                }
+                Item::Text { at, .. } => {
+                    if is_inside(shape, at) {
+                        kept.push(item);
+                    }
+                }
+            }
+        }
+        kept.layer = self.layer;
+        kept
+    }
+
     /// Turns it all anticlockwise about its origin. What was level stays the right
     /// way up with the rest, and other writing still reads from below or the right.
     pub fn turn(&mut self, by: f64) {
@@ -586,6 +686,45 @@ fn clip_path(points: &[Point2], [low, high]: [Point2; 2]) -> Vec<Vec<Point2>> {
             && let Some(end) = parts.last_mut().and_then(|part| part.last_mut())
         {
             *end = b;
+        }
+    }
+    parts
+}
+
+/// The parts of a line through some points that are inside an outline.
+fn path_within(points: &[Point2], shape: &[Point2]) -> Vec<Vec<Point2>> {
+    let mut parts: Vec<Vec<Point2>> = vec![];
+    for w in points.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let next = shape.iter().cycle().skip(1);
+        // Where it crosses each side.
+        let crossed = shape.iter().zip(next).filter_map(|(c, d)| {
+            let (ex, ey) = (d.x - c.x, d.y - c.y);
+            let across = dx * ey - dy * ex;
+            if across.abs() < 1e-12 {
+                return None;
+            }
+            let t = ((c.x - a.x) * ey - (c.y - a.y) * ex) / across;
+            let u = ((c.x - a.x) * dy - (c.y - a.y) * dx) / across;
+            (t > 0.0 && t < 1.0 && (0.0..=1.0).contains(&u)).then_some(t)
+        });
+        let mut cuts: Vec<f64> = [0.0, 1.0].into_iter().chain(crossed).collect();
+        cuts.sort_by(f64::total_cmp);
+        let at = |t: f64| match t {
+            0.0 => a,
+            1.0 => b,
+            t => p(a.x + dx * t, a.y + dy * t),
+        };
+        for cut in cuts.windows(2) {
+            if cut[1] - cut[0] < 1e-9 || !is_inside(shape, at((cut[0] + cut[1]) / 2.0)) {
+                continue;
+            }
+            let (from, to) = (at(cut[0]), at(cut[1]));
+            match parts.last_mut() {
+                Some(part) if part.last() == Some(&from) => part.push(to),
+                _ => parts.push(vec![from, to]),
+            }
         }
     }
     parts
@@ -791,12 +930,22 @@ fn elevation(
         drawing.pen = Pen::default();
     };
     let blank = matches!(side, Side::Section(id) if doc.is_drafting_view(id));
+    let shape = upright.cropped_shape();
+    let shape = shape.map(|s| {
+        s.iter()
+            .map(|q| p(q.x / scale, q.y / scale))
+            .collect::<Loop>()
+    });
     if blank {
         write(&mut drawing);
         return match upright.cropped_to() {
             Some(CropFrame { low, high, .. }) => {
                 let corner = |[x, y]: [f64; 2]| p(x / scale, y / scale);
-                drawing.cropped([corner(low), corner(high)])
+                let drawing = drawing.cropped([corner(low), corner(high)]);
+                match &shape {
+                    Some(shape) => drawing.within(shape),
+                    None => drawing,
+                }
             }
             None => drawing,
         };
@@ -1019,6 +1168,9 @@ fn elevation(
         write(&mut drawing);
         callouts(&mut drawing);
         drawing = drawing.cropped([paper(low[0], low[1]), paper(high[0], high[1])]);
+        if let Some(shape) = &shape {
+            drawing = drawing.within(shape);
+        }
     }
 
     let margin = 12.0;

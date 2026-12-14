@@ -63,6 +63,16 @@ pub(crate) fn common(a: &[Loop], b: &[Loop]) -> Vec<Loop> {
     shapes.into_iter().flatten().collect()
 }
 
+/// What of some loops is inside an outline, however little that is. One inside
+/// another is a hole, and each shape that is left is an outline and its holes.
+pub fn within(loops: &[Loop], outline: &Loop) -> Vec<Vec<Loop>> {
+    let outline = contours(std::slice::from_ref(outline));
+    let shapes = contours(loops).overlay(&outline, OverlayRule::Intersect, FillRule::EvenOdd);
+    let back = |c: Contour| c.into_iter().map(|[x, y]| Point2::new(x, y)).collect();
+    let shapes = shapes.into_iter();
+    shapes.map(|s| s.into_iter().map(back).collect()).collect()
+}
+
 /// The outer edges of shapes merged together, without any corners too close to
 /// tell apart.
 pub(crate) fn outsides(shapes: impl Iterator<Item = Loop>) -> Vec<Loop> {

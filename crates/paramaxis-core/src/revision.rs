@@ -259,7 +259,13 @@ impl Document {
                                 (least, all.fold(f64::MIN, f64::max))
                             };
                             let (x, y) = (reach(|q| q.x), reach(|q| q.y));
-                            x.0 < high.x && x.1 > low.x && y.0 < high.y && y.1 > low.y
+                            let is_near =
+                                x.0 < high.x && x.1 > low.x && y.0 < high.y && y.1 > low.y;
+                            let shape = self.crop_shape(id).filter(|_| is_near);
+                            shape.map_or(is_near, |s| {
+                                let cloud = std::slice::from_ref(outline);
+                                !crate::within(cloud, s).is_empty()
+                            })
                         });
                         seen && d.view == Some(self.whole_view(id))
                     }

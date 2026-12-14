@@ -62,6 +62,9 @@ pub struct Upright {
     /// The edges that it is cut off at, if it has had any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crop: Option<CropFrame>,
+    /// The outline inside that, across and up, if it is not simply a rectangle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop_shape: Option<crate::Loop>,
     /// Whether it can only be moved and zoomed, not turned.
     #[serde(default, skip_serializing_if = "is_off")]
     pub locked: bool,
@@ -458,6 +461,15 @@ impl Document {
                 true => CropFrame::LEAST_FLAT,
                 false => CropFrame::LEAST,
             })?;
+            if !is_flat && upright.crop_shape.is_some() {
+                let why = "3D views are only cropped to rectangles";
+                return Err(Error::InvalidValue(why.into()));
+            }
+        }
+        if let Some(shape) = &upright.crop_shape {
+            let corner = |[x, y]: [f64; 2]| crate::Point2::new(x, y);
+            let crop = upright.crop.map(|c| [c.low, c.high].map(corner));
+            crate::crop_shape::check_shape(shape, crop)?;
         }
         if upright.scale == Some(0) {
             return Err(Error::InvalidValue("that scale is out of range".into()));

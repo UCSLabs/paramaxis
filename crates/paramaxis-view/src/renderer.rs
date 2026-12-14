@@ -36,7 +36,8 @@ struct Globals {
     style: u32,
     /// Of the image, in pixels.
     size: [f32; 2],
-    /// More than 0 to draw nothing but shadows.
+    /// How many corners there are round the only shadows to draw, or 0 to draw
+    /// everything.
     only_shadows: f32,
     /// How many of those a millimetre on paper is, where lines have a width.
     per_mm: f32,
@@ -49,8 +50,8 @@ struct Globals {
     sun: [f32; 3],
     texel: f32,
     ground: [f32; 4],
-    /// Opposite corners of the only part to draw shadows in.
-    within: [f32; 4],
+    /// Those corners, two to each.
+    within: [[f32; 4]; paramaxis_core::MOST_CROP_CORNERS / 2],
     /// Where the scene is, for patterns on faces, and how many metres there a
     /// millimetre on paper is, or 0 to draw none.
     hatching: [f32; 4],
@@ -111,8 +112,8 @@ pub struct Frame {
     pub on_paper: bool,
     /// What casts shadows, if anything does.
     pub sun: Option<Sunlight>,
-    /// Draws nothing but those, and only between two corners seen from above.
-    pub only_shadows: Option<[Vec2; 2]>,
+    /// Draws nothing but those, and only inside an outline seen from above.
+    pub only_shadows: Option<Arc<[Vec2]>>,
     /// Lines in the sky, as pairs of points.
     pub sky: Arc<Vec<[f32; 3]>>,
     /// How edges are drawn that have a pen or pattern.
@@ -551,6 +552,8 @@ impl Renderer {
         let view = Vec2::new(size.0 as f32, size.1 as f32);
         let matrix = frame.projection.matrix(view.x / view.y);
         let is_real = frame.style == VisualStyle::Realistic;
+        let outline = frame.only_shadows.as_deref().unwrap_or_default();
+        let outline = &outline[..outline.len().min(paramaxis_core::MOST_CROP_CORNERS)];
         let globals = Globals {
             view_projection: matrix.to_cols_array_2d(),
             eye: frame.projection.eye().to_array(),
@@ -562,7 +565,7 @@ impl Renderer {
                 + 32 * u32::from(is_real)
                 + 64 * frame.sight.bits(),
             size: view.to_array(),
-            only_shadows: f32::from(u8::from(frame.only_shadows.is_some())),
+            only_shadows: outline.len() as f32,
             per_mm: frame.lines.pixels,
             inverse: matrix.inverse().to_cols_array_2d(),
             origin: {
@@ -574,9 +577,13 @@ impl Renderer {
             sun: sun.map_or(Vec3::Z, |s| s.direction).to_array(),
             texel: 2.0 * radius / self.sun_map.size as f32,
             ground: ground.unwrap_or_default(),
-            within: frame
-                .only_shadows
-                .map_or([0.0; 4], |[low, high]| [low.x, low.y, high.x, high.y]),
+            within: {
+                let mut within = [[0.0; 4]; paramaxis_core::MOST_CROP_CORNERS / 2];
+                for (i, at) in outline.iter().enumerate() {
+                    within[i / 2][i % 2 * 2..][..2].copy_from_slice(&at.to_array());
+                }
+                within
+            },
             hatching: {
                 let is_shown = !frame.on_paper && !is_real && frame.only_shadows.is_none();
                 let scale = frame.lines.pens.scale() as f32 / 1000.0;

@@ -12,8 +12,8 @@ use iced::widget::{shader, stack};
 use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 use paramaxis_core::{
     BuildingModel, Category, CategoryKind, CropFrame, DetailLevel, Document, Edge, EdgeLine,
-    EdgeView, ElementId, Line2, PasteOn, Pens, Place, Point2, SectionStep, Side, Sight, Surface,
-    VisualStyle,
+    EdgeView, ElementId, Line2, Loop, PasteOn, Pens, Place, Point2, SectionStep, Side, Sight,
+    Surface, VisualStyle,
 };
 use paramaxis_tools::{
     CurtainTool, CutFace, CutLayers, DimensionTool, DraftTool, Facing, LevelTool, LineTool,
@@ -113,7 +113,7 @@ pub enum Message {
     /// A double click on one, or on what refers to another view.
     Opened(ElementId),
     /// An edge of the frame is being dragged, in a view.
-    CropTo([Point2; 2], Transform),
+    CropTo(cropping::Cut, Transform),
     /// It was let go.
     Cropped,
 }
@@ -267,6 +267,8 @@ pub struct Elevation {
     referring: BTreeSet<ElementId>,
     /// Whether the edges of that are left out.
     pub hides_frame: bool,
+    /// The outline inside the frame, if it is not simply a rectangle.
+    pub shape: Option<Loop>,
     /// Which parts of it other views enlarge, and the one that was clicked.
     pub callouts: Vec<Callout>,
     pub chosen: Option<ElementId>,
@@ -369,6 +371,7 @@ impl Elevation {
             frame: None,
             referring: BTreeSet::new(),
             hides_frame: false,
+            shape: None,
             callouts: vec![],
             chosen: None,
             extent: None,
@@ -433,7 +436,9 @@ impl Elevation {
     /// Whether a place is neither beyond the ends of a section nor cut off.
     pub fn keeps(&self, at: Point2) -> bool {
         let within = self.crop.is_none_or(|(a, b)| at.x >= a && at.x <= b);
-        within && self.reaches(at.x) && self.rises_to(at.y)
+        let shape = self.shape.as_ref();
+        let inside = shape.is_none_or(|s| paramaxis_core::is_inside(s, at));
+        within && inside && self.reaches(at.x) && self.rises_to(at.y)
     }
 
     /// Whether it is cut where its plane is, and not from outside.
@@ -485,6 +490,7 @@ impl Elevation {
         let crop = upright.cropped_to();
         self.frame = crop.map(|c| [corner(c.low), corner(c.high)]);
         self.hides_frame = crop.is_some_and(|c| c.unseen);
+        self.shape = upright.cropped_shape().cloned();
         // Its ground is seen edge on.
         self.sun = crate::sun::light_of(doc, &doc.sun(), &upright, None);
         // A callout shows what the view it is of does.
@@ -1303,8 +1309,19 @@ impl Overlay<'_> {
         Some([a.x, b.y, b.x, a.y])
     }
 
+    /// Every corner of its outline there, if it is no rectangle.
+    fn shape_on_screen(&self, size: Size) -> Option<Vec<Point>> {
+        let view = self.elevation.transform(size);
+        let shape = self.elevation.shape.as_ref()?;
+        Some(shape.iter().map(|q| view.to_screen(*q, size)).collect())
+    }
+
     fn edge_at(&self, at: Point, size: Size) -> Option<usize> {
-        cropping::nearest(self.frame_on_screen(size)?, at, size)
+        let edges = self.frame_on_screen(size)?;
+        match self.shape_on_screen(size) {
+            Some(corners) => cropping::nearest_corner(&corners, at),
+            None => cropping::nearest(edges, at, size),
+        }
     }
 
     /// The callout whose outline is under the pointer, while things are picked.
@@ -1894,7 +1911,8 @@ impl canvas::Program<Message> for Overlay<'_> {
                 if let Some(edge) = state.edge {
                     let at = position - (bounds.position() - Point::ORIGIN);
                     let to = view.to_model(at, size);
-                    let frame = cropping::moved(self.elevation.frame?, edge, to);
+                    let shape = self.elevation.shape.as_ref();
+                    let frame = cropping::dragged(self.elevation.frame?, shape, edge, to);
                     return publish(Message::CropTo(frame, view));
                 }
                 if let Some((edge, from)) = state.callout {
@@ -2046,13 +2064,20 @@ impl canvas::Program<Message> for Overlay<'_> {
             frame.fill_rectangle(Point::ORIGIN, full(a), tone(SHEET));
             frame.fill_rectangle(Point::new(b, 0.0), full(size.width - b), tone(SHEET));
         }
+        let corners = self.shape_on_screen(size);
         let kept = self.elevation.frame.map(|[low, high]| {
             let (a, b) = (screen(low.x, low.y), screen(high.x, high.y));
             let edges = [a.x, b.y, b.x, a.y];
             cropping::cover(&mut frame, edges, tone(SHEET));
             let shape = Rectangle::new(Point::new(a.x, b.y), Size::new(b.x - a.x, a.y - b.y));
+            if let Some(corners) = &corners {
+                cropping::cover_round(&mut frame, shape, corners, tone(SHEET));
+            }
             if !self.elevation.hides_frame {
-                let path = Path::rectangle(shape.position(), shape.size());
+                let path = match &self.elevation.shape {
+                    Some(shape) => plan::outline(shape, view, size),
+                    None => Path::rectangle(shape.position(), shape.size()),
+                };
                 frame.stroke(&path, dashed(FAINT));
             }
             shape
@@ -2152,6 +2177,15 @@ impl canvas::Program<Message> for Overlay<'_> {
                         frame.translate(region.position() - Point::ORIGIN);
                         draw_marks(frame, view.centred_on(view.to_model(region.center(), size)));
                     });
+                    if let Some(corners) = &corners {
+                        cropping::cover_round(&mut written, kept, corners, tone(SHEET));
+                        if !self.elevation.hides_frame
+                            && let Some(shape) = &self.elevation.shape
+                        {
+                            let path = plan::outline(shape, view, size);
+                            written.stroke(&path, dashed(FAINT));
+                        }
+                    }
                 }
             }
         }
@@ -2349,7 +2383,11 @@ impl canvas::Program<Message> for Overlay<'_> {
         if let Some(edges) = self.frame_on_screen(size) {
             let near = cursor.position_in(bounds);
             let near = state.edge.or(near.and_then(|at| self.edge_at(at, size)));
-            cropping::draw_handles(&mut over, edges, (tone(ACCENT), tone(SHEET)), near);
+            let colors = (tone(ACCENT), tone(SHEET));
+            match &corners {
+                Some(corners) => cropping::draw_corners(&mut over, corners, colors, near),
+                None => cropping::draw_handles(&mut over, edges, colors, near),
+            }
         }
         vec![
             frame.into_geometry(),

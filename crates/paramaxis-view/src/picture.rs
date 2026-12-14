@@ -21,8 +21,8 @@ pub struct Shot {
     pub style: VisualStyle,
     pub sight: Sight,
     pub sun: Option<Sunlight>,
-    /// Nothing but shadows, between two corners seen from above.
-    pub only_shadows: Option<[Vec2; 2]>,
+    /// Nothing but shadows, inside an outline seen from above.
+    pub only_shadows: Option<Arc<[Vec2]>>,
     /// For paper that is shown dark.
     pub dark: bool,
     /// How edges are drawn that have a pen or pattern.
@@ -71,7 +71,7 @@ impl Studio {
             sight: shot.sight,
             dark: shot.dark,
             on_paper: matches!(shot.view, Projection::Flat(_)),
-            only_shadows: shot.only_shadows,
+            only_shadows: shot.only_shadows.clone(),
             sun: shot.sun,
             sky: Arc::default(),
             lines: shot.lines.clone(),

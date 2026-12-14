@@ -3,7 +3,9 @@
 
 use iced::widget::canvas::{Frame, Path};
 use iced::{Point, Size};
-use paramaxis_core::{Category, Document, Draft, ElementId, Line2, Placed, Point2, Side};
+use paramaxis_core::{
+    Category, Document, Draft, ElementId, Line2, Loop, Placed, Point2, Side, stretched,
+};
 use paramaxis_tools::Pointer;
 
 use crate::app::App;
@@ -22,6 +24,8 @@ pub struct Callout {
     pub id: ElementId,
     pub name: String,
     pub part: [Point2; 2],
+    /// The outline inside that, if it is not simply a rectangle.
+    pub shape: Option<Loop>,
 }
 
 /// The corners of a part, in order round it.
@@ -32,12 +36,34 @@ fn corners([a, b]: [Point2; 2]) -> [Point2; 4] {
 impl Callout {
     /// The outline of one, whose name says where its view is on the sheets.
     pub fn new(doc: &Document, view: Placed, id: ElementId, part: [Point2; 2]) -> Self {
+        let shape = match view {
+            Placed::Plan(id) => doc.stored_crop_shape(id).cloned(),
+            Placed::Section(id) => doc.upright(Some(Side::Section(id))).crop_shape,
+            _ => None,
+        };
         let name = doc.name(id).unwrap_or_default();
         let name = match doc.place_on_sheet(view) {
             Some(place) => format!("{name}, {place}"),
             None => name.into(),
         };
-        Self { id, name, part }
+        Self {
+            id,
+            name,
+            part,
+            shape,
+        }
+    }
+
+    /// Every corner of its outline, in order.
+    fn outline(&self) -> Loop {
+        let plain = || corners(self.part).to_vec();
+        self.shape.clone().unwrap_or_else(plain)
+    }
+
+    /// Has it show another part, with any shape that it has made to fit.
+    pub fn stretch(&mut self, part: [Point2; 2]) {
+        self.part = part;
+        self.shape = self.shape.take().map(|s| stretched(&s, part));
     }
 
     /// Its edges on the screen: left, top, right and bottom.
@@ -49,7 +75,11 @@ impl Callout {
     pub fn draw(&self, frame: &mut Frame, view: Transform, scale: u32) {
         let [left, top, right, bottom] = self.on_screen(view, frame.size());
         let (at, across) = (Point::new(left, top), Size::new(right - left, bottom - top));
-        frame.stroke(&Path::rectangle(at, across), plan::dashed(INK));
+        let path = match &self.shape {
+            Some(shape) => plan::outline(shape, view, frame.size()),
+            None => Path::rectangle(at, across),
+        };
+        frame.stroke(&path, plan::dashed(INK));
         let height = (plan::PAPER_TEXT * f64::from(scale) / view.scale()) as f32;
         let at = Point::new(left, top - height);
         plan::write(frame, &self.name, at, 0.0, height, INK, false);
@@ -57,9 +87,10 @@ impl Callout {
 
     /// Draws it on paper, where `paper` says that places go.
     pub fn add_to(&self, drawing: &mut Drawing, paper: impl Fn(Point2) -> Point2) {
-        let corners = corners(self.part).map(paper);
+        let corners = corners(self.part).map(&paper);
         drawing.layer = "Callouts";
-        let outline = [&corners[..], &corners[..1]].concat();
+        let mut outline: Vec<_> = self.outline().into_iter().map(&paper).collect();
+        outline.push(outline[0]);
         drawing.dashed(outline, drawing::MEDIUM, INK);
         let at = Point2::new(corners[3].x, corners[3].y + drawing::TEXT);
         drawing.text(at, drawing::TEXT, &self.name, INK, Align::Left);
@@ -67,8 +98,8 @@ impl Callout {
 
     /// How far a place is from its outline.
     fn gap(&self, at: Point2) -> f64 {
-        let c = corners(self.part);
-        let sides = (0..4).map(|i| Line2::new(c[i], c[(i + 1) % 4]));
+        let c = self.outline();
+        let sides = (0..c.len()).map(|i| Line2::new(c[i], c[(i + 1) % c.len()]));
         let gaps = sides.map(|side| Line2::new(side.nearest(at), at).length());
         gaps.fold(f64::INFINITY, f64::min)
     }
@@ -224,7 +255,7 @@ impl App {
         }
         let is_off = self.doc.crop(id).is_none();
         self.change("Move Callout", |t| {
-            t.set_crop(id, Some(part))?;
+            t.stretch_crop(id, part)?;
             t.set_crop_off(id, is_off)
         });
     }
