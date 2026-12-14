@@ -44,6 +44,8 @@ pub struct WallOpening {
     pub has_parts: bool,
     /// What it is made of, where its type says.
     pub coats: crate::OpeningCoats,
+    /// The sizes of its frame.
+    pub make: crate::OpeningMake,
 }
 
 /// A length of wall between the edges of its openings.
@@ -2449,6 +2451,7 @@ impl Document {
                 .solids(self.family_of(id).ok()?)
                 .is_ok_and(|s| !s.is_empty()),
             coats: self.opening_coats(self.type_of(id).ok()?),
+            make: self.opening_make(self.type_of(id).ok()?),
         };
         Some((o.host, opening))
     }

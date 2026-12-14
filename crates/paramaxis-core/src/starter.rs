@@ -84,22 +84,24 @@ pub fn missing(doc: &Document, category: Category) -> Vec<Design> {
 }
 
 fn load_family(t: &mut Transaction<'_>, design: Design) -> Result<()> {
-    let (name, sizes): (_, &[(f64, f64)]) = match design {
-        Design::SingleDoor => (
-            "Single Door",
-            &[(726.0, 2040.0), (826.0, 2040.0), (926.0, 2040.0)],
-        ),
-        Design::DoubleDoor => ("Double Door", &[(1250.0, 2040.0), (1650.0, 2040.0)]),
-        Design::SlidingDoor => ("Sliding Door", &[(1800.0, 2100.0), (2400.0, 2100.0)]),
-        Design::Doorway => ("Doorway", &[(926.0, 2100.0), (1200.0, 2100.0)]),
-        Design::FixedWindow => (
-            "Fixed Window",
-            &[(600.0, 1200.0), (1200.0, 1200.0), (1800.0, 1200.0)],
-        ),
-        Design::CasementWindow => ("Casement Window", &[(600.0, 900.0), (600.0, 1200.0)]),
-        Design::SlidingWindow => ("Sliding Window", &[(1200.0, 1200.0), (1800.0, 1200.0)]),
+    let sizes: &[(f64, f64)] = match design {
+        Design::SingleDoor => &[(726.0, 2040.0), (826.0, 2040.0), (926.0, 2040.0)],
+        Design::GlazedDoor => &[(826.0, 2040.0), (926.0, 2040.0)],
+        Design::PocketDoor => &[(726.0, 2040.0), (826.0, 2040.0)],
+        Design::DoubleDoor => &[(1250.0, 2040.0), (1650.0, 2040.0)],
+        Design::GlazedDoubleDoor => &[(1500.0, 2100.0), (1800.0, 2100.0)],
+        Design::SlidingDoor => &[(1800.0, 2100.0), (2400.0, 2100.0)],
+        Design::FoldingDoor => &[(2400.0, 2100.0), (3000.0, 2100.0), (4000.0, 2100.0)],
+        Design::GarageDoor => &[(2134.0, 2134.0), (2438.0, 2134.0), (4267.0, 2134.0)],
+        Design::Doorway => &[(926.0, 2100.0), (1200.0, 2100.0)],
+        Design::FixedWindow => &[(600.0, 1200.0), (1200.0, 1200.0), (1800.0, 1200.0)],
+        Design::CasementWindow => &[(600.0, 900.0), (600.0, 1200.0)],
+        Design::DoubleCasementWindow => &[(1200.0, 1050.0), (1200.0, 1200.0)],
+        Design::TopHungWindow => &[(600.0, 600.0), (900.0, 600.0)],
+        Design::SashWindow => &[(900.0, 1500.0), (1100.0, 1700.0)],
+        Design::SlidingWindow => &[(1200.0, 1200.0), (1800.0, 1200.0)],
     };
-    let family = t.load_design(name, design)?;
+    let family = t.load_design(design.name(), design)?;
     for (width, height) in sizes {
         let kind = t.create_type(family, &format!("{width} × {height} mm"))?;
         t.set_parameter(kind, BuiltIn::Width, Value::Length(*width))?;

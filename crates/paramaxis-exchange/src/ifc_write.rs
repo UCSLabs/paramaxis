@@ -814,21 +814,25 @@ impl Export<'_> {
         let left = o.opens_out != o.hinge_far;
         let model = self.model;
         let own = model.components().get(&o.id).map(bodies);
-        let parts = own.unwrap_or_else(|| panel(wall, o, design));
+        let parts = own.unwrap_or_else(|| built(wall, o));
         let size = format!("{},{}", real(o.top - o.bottom), real(o.to - o.from));
         let (kind, rest) = if o.category == Category::Doors {
             let swing = match (design, left) {
-                (Design::SingleDoor, true) => ".SINGLE_SWING_LEFT.",
-                (Design::SingleDoor, false) => ".SINGLE_SWING_RIGHT.",
-                (Design::DoubleDoor, _) => ".DOUBLE_DOOR_SINGLE_SWING.",
-                (Design::SlidingDoor, true) => ".SLIDING_TO_LEFT.",
-                (Design::SlidingDoor, false) => ".SLIDING_TO_RIGHT.",
+                (Design::SingleDoor | Design::GlazedDoor, true) => ".SINGLE_SWING_LEFT.",
+                (Design::SingleDoor | Design::GlazedDoor, false) => ".SINGLE_SWING_RIGHT.",
+                (Design::DoubleDoor | Design::GlazedDoubleDoor, _) => ".DOUBLE_DOOR_SINGLE_SWING.",
+                (Design::SlidingDoor | Design::PocketDoor, true) => ".SLIDING_TO_LEFT.",
+                (Design::SlidingDoor | Design::PocketDoor, false) => ".SLIDING_TO_RIGHT.",
+                (Design::FoldingDoor, true) => ".FOLDING_TO_LEFT.",
+                (Design::FoldingDoor, false) => ".FOLDING_TO_RIGHT.",
+                (Design::GarageDoor, _) => ".ROLLINGUP.",
                 _ => ".NOTDEFINED.",
             };
             ("IFCDOOR", format!(",{size},.DOOR.,{swing},$"))
         } else {
             let panels = match design {
-                Design::SlidingWindow => ".DOUBLE_PANEL_VERTICAL.",
+                Design::SlidingWindow | Design::DoubleCasementWindow => ".DOUBLE_PANEL_VERTICAL.",
+                Design::SashWindow => ".DOUBLE_PANEL_HORIZONTAL.",
                 _ => ".SINGLE_PANEL.",
             };
             ("IFCWINDOW", format!(",{size},.WINDOW.,{panels},$"))
@@ -1169,30 +1173,32 @@ fn bodies(component: &ComponentShape) -> Vec<(Body, Option<Color>)> {
     parts.map(|p| (body(p), Some(p.color))).collect()
 }
 
-/// The leaf or the glass of a door or window with no parts of its own.
-fn panel(wall: &WallShape, o: &WallOpening, design: Design) -> Vec<(Body, Option<Color>)> {
-    let ends = [o.from, o.to].map(|x| wall.across(x));
-    let at =
-        |[a, b]: [Point2; 2], t: f64| Point2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
-    let glazed = !matches!(design, Design::SingleDoor | Design::DoubleDoor);
-    let color = match glazed {
-        true => [160, 204, 228],
-        false => [184, 135, 92],
-    };
-    let outline = vec![
-        at(ends[0], 0.4),
-        at(ends[1], 0.4),
-        at(ends[1], 0.6),
-        at(ends[0], 0.6),
-    ];
-    let body = Body::Extrusion {
-        outline: anticlockwise(outline),
-        holes: vec![],
-        low: o.bottom,
-        high: o.top,
-    };
-    let [r, g, b] = color;
-    vec![(body, Some(Color { r, g, b }))]
+/// The frame, leaves and glass of a door or window with no parts of its own.
+fn built(wall: &WallShape, o: &WallOpening) -> Vec<(Body, Option<Color>)> {
+    let usual = [[232, 232, 228], [184, 135, 92], [160, 204, 228]];
+    let parts = o.parts(wall).into_iter().map(|part| {
+        let at = |x: f64, t: f64| {
+            let [a, b] = wall.across(x);
+            Point2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+        };
+        let ([from, to], [out, inside]) = (part.along, part.depth);
+        let outline = vec![at(from, out), at(to, out), at(to, inside), at(from, inside)];
+        let i = match part.piece {
+            paramaxis_core::Piece::Frame => 0,
+            paramaxis_core::Piece::Panel => 1,
+            paramaxis_core::Piece::Glass => 2,
+        };
+        let [r, g, b] = usual[i];
+        let color = o.coats[i].map_or(Color { r, g, b }, |c| c.color);
+        let body = Body::Extrusion {
+            outline: anticlockwise(outline),
+            holes: vec![],
+            low: part.up[0],
+            high: part.up[1],
+        };
+        (body, Some(color))
+    });
+    parts.collect()
 }
 
 #[cfg(test)]

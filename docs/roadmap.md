@@ -256,6 +256,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 245. Corners of walls of different heights chosen, and walls that keep hold of each other as they slide (9.14, 10.2)
 246. Room lines and area boundaries that follow walls (9.1)
 247. Materials of doors, windows, structure and the parts of families (9.8, 13.1)
+248. Fifteen designs of door and window, with sizes for their frames and panes (9.8)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -271,7 +272,7 @@ Drawing and editing:
 3. Area boundaries and room lines that follow walls that move (done)
 4. Curved neighbours, and walls that end on the side of one that moves, follow it (done)
 5. Real materials for doors, windows, families, structure and stairs, not fixed looks (done)
-6. More designs of door and window, and frames with sizes
+6. More designs of door and window, and frames with sizes (done)
 7. Symbols in plans for doors and windows with parts of their own
 8. Eaves cut square or upright, and returns on fascias and gutters
 9. Beams cut back where they meet columns and each other
@@ -361,7 +362,9 @@ engineer to look at the results of the structural and energy checks.
 - A building of 30,000 elements on 20 floors opens in a fifth of a second and follows most edits in
   under 20 ms. With 90,000, edits take about 60 ms and moving a level 200 ms or, many times over, more.
   Those are of a made-up building on one fast Mac; a real one has more varied parts.
-- Doors and windows come in seven built-in designs, with a fixed frame. Plain
+- Doors and windows come in fifteen built-in designs. Their frames and panes have sizes, but
+  leaves, sashes and the bars between panes have fixed ones, and there are no handles, sills,
+  architraves or lights beside or over doors. In walls that lean they are one plain sheet. Plain
   openings are drawn in plans only, and do not highlight in 3D. Their sizes are
   editable, and parts made in the family editor replace the built-in look.
 - Edges of floors, ceilings, roofs and soffits follow walls that they were picked from, but not other

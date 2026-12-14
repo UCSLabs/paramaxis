@@ -708,6 +708,10 @@ impl Document {
         }
     }
 
+    fn is_glazed(&self, family: ElementId) -> bool {
+        self.design_of(family).is_some_and(Design::is_glazed)
+    }
+
     /// What a door or window family looks like. `None` for anything else.
     pub fn design_of(&self, family: ElementId) -> Option<Design> {
         let family = self.family_record(family).ok()?;
@@ -2061,6 +2065,11 @@ impl Document {
             Category::Doors | Category::Windows => &[
                 Width,
                 Height,
+                FrameWidth,
+                FrameDepth,
+                FrameSetback,
+                PanesAcross,
+                PanesUp,
                 FrameMaterial,
                 PanelMaterial,
                 GlassMaterial,
@@ -2244,9 +2253,26 @@ impl Document {
             Record::Type(t) if t.size.is_some() && self.has_solids(t.family) => {
                 &[Width, Height, TypeMark, TypeComments, Keynote]
             }
+            Record::Type(t) if t.size.is_some() && !self.is_glazed(t.family) => &[
+                Width,
+                Height,
+                FrameWidth,
+                FrameDepth,
+                FrameSetback,
+                FrameMaterial,
+                PanelMaterial,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
             Record::Type(t) if t.size.is_some() => &[
                 Width,
                 Height,
+                FrameWidth,
+                FrameDepth,
+                FrameSetback,
+                PanesAcross,
+                PanesUp,
                 FrameMaterial,
                 PanelMaterial,
                 GlassMaterial,
@@ -2461,6 +2487,11 @@ impl Document {
                 Some(size) => size.width,
                 None => self.wall_structure(target)?.width(),
             }),
+            B::FrameWidth => Value::Length(self.opening_make(target).frame_width),
+            B::FrameDepth => Value::Length(self.opening_make(target).frame_depth),
+            B::FrameSetback => Value::Length(self.opening_make(target).setback),
+            B::PanesAcross => Value::Integer(self.opening_make(target).panes[0].into()),
+            B::PanesUp => Value::Integer(self.opening_make(target).panes[1].into()),
             B::FrameMaterial | B::PanelMaterial | B::GlassMaterial | B::FinishMaterial => {
                 let values = &self.type_record(target)?.values;
                 let chosen = values.get(&parameter.into()).cloned();

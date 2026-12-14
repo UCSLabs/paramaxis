@@ -4,6 +4,7 @@
 use crate::document::wrong_kind;
 use crate::drafting::{Drawn, RegionFill, arc};
 use crate::hatch::Sizes;
+use crate::opening_build::{OpeningMake, OpeningPart, Piece};
 use crate::{
     Category, Color, Design, Document, Draft, ElementId, Error, Loop, Placed, Point2, Prism,
     Result, Side, Transaction,
@@ -32,10 +33,8 @@ const GLASS: Color = Color {
     g: 232,
     b: 245,
 };
-/// How thick the wall is that doors and windows are shown in, and how wide their
-/// frames are if they have no parts of their own.
+/// How thick the wall is that doors and windows are shown in.
 const WALL: f64 = 200.0;
-const FRAME: f64 = 50.0;
 
 /// Which way a type is looked at.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,7 +152,8 @@ impl Document {
                 (false, _) => parts_drawn(parts, symbol.view),
                 (true, Some(size)) => {
                     let design = self.design_of(self.family_of(symbol.kind).ok()?)?;
-                    plain_opening(design, (size.width, size.height), symbol.view)
+                    let make = self.opening_make(symbol.kind);
+                    plain_opening(design, (size.width, size.height), &make, symbol.view)
                 }
                 (true, None) => return None,
             };
@@ -263,50 +263,45 @@ fn parts_drawn(mut parts: Vec<Prism>, view: SymbolView) -> Drawn {
 }
 
 /// A door or window with no parts of its own, as its design says.
-fn plain_opening(design: Design, (width, height): (f64, f64), view: SymbolView) -> Drawn {
-    let mut drawn = Drawn::default();
+fn plain_opening(
+    design: Design,
+    (width, height): (f64, f64),
+    make: &OpeningMake,
+    view: SymbolView,
+) -> Drawn {
     let half = width / 2.0;
-    let is_door = design.category() == Category::Doors;
-    let frame = FRAME.min(width / 4.0).min(height / 4.0);
-    let mut fill = |across, up, color| drawn.fills.push((block(across, up), color));
-    match view {
-        SymbolView::Plan => {
-            let deep = [-WALL * 0.3, WALL * 0.3];
-            fill([-half, -half + frame], deep, PALE);
-            fill([half - frame, half], deep, PALE);
-            if !is_door || design == Design::SlidingDoor {
-                fill([frame - half, half - frame], [-10.0, 10.0], GLASS);
-            }
-        }
-        SymbolView::Side => fill([-WALL * 0.3, WALL * 0.3], [0.0, height], PALE),
-        SymbolView::Front => {
-            fill([-half, half], [0.0, height], PALE);
-            let foot = if is_door { 0.0 } else { frame };
-            let up = [foot, height - frame];
-            let inner = half - frame;
-            let leaves = match design {
-                Design::DoubleDoor | Design::SlidingDoor | Design::SlidingWindow => {
-                    vec![[-inner, 0.0], [0.0, inner]]
-                }
-                _ => vec![[-inner, inner]],
-            };
-            let glazed = !matches!(
-                design,
-                Design::SingleDoor | Design::DoubleDoor | Design::Doorway
-            );
-            for [a, b] in leaves {
-                fill([a, b], up, PALE);
-                if glazed {
-                    let sash = match design {
-                        Design::FixedWindow => 0.0,
-                        _ => (frame * 0.8).min((b - a) / 4.0).min((up[1] - up[0]) / 4.0),
-                    };
-                    fill([a + sash, b - sash], [up[0] + sash, up[1] - sash], GLASS);
-                }
-            }
-        }
+    let mut parts = design.parts([-half, half], [0.0, height], WALL, false, make);
+    // Those nearest to who looks at them come last.
+    parts.sort_by(|a, b| b.depth[0].total_cmp(&a.depth[0]));
+    let through = |p: &OpeningPart| p.depth.map(|t| WALL * (t - 0.5));
+    if view == SymbolView::Plan {
+        // Cut half way up, or under what is there.
+        let cut = height * 0.45;
+        let swings = matches!(
+            design,
+            Design::SingleDoor | Design::DoubleDoor | Design::GlazedDoor | Design::GlazedDoubleDoor
+        );
+        parts.retain(|p| {
+            let moves = swings && p.piece != Piece::Frame;
+            p.up[0] <= cut && cut < p.up[1] && !moves
+        });
     }
-    drawn
+    let fills = parts.iter().map(|p| {
+        let outline = match view {
+            SymbolView::Plan => block(p.along, through(p)),
+            SymbolView::Side => block(through(p), p.up),
+            SymbolView::Front => block(p.along, p.up),
+        };
+        let color = match p.piece {
+            Piece::Glass => GLASS,
+            _ => PALE,
+        };
+        (outline, color)
+    });
+    Drawn {
+        fills: fills.collect(),
+        ..Drawn::default()
+    }
 }
 
 /// Adds the wall on both sides of a door or window in plan, and how it swings.
@@ -329,8 +324,8 @@ fn in_a_wall(drawn: &mut Drawn, design: Option<Design>, width: f64, length: f64)
             .push((arc(at, width.abs(), shut, quarter), false));
     };
     match design {
-        Some(Design::SingleDoor) => leaf(-half, width),
-        Some(Design::DoubleDoor) => {
+        Some(Design::SingleDoor | Design::GlazedDoor) => leaf(-half, width),
+        Some(Design::DoubleDoor | Design::GlazedDoubleDoor) => {
             leaf(-half, half);
             leaf(half, -half);
         }

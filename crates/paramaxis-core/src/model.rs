@@ -67,25 +67,68 @@ pub enum Design {
     FixedWindow,
     CasementWindow,
     SlidingWindow,
+    GlazedDoor,
+    GlazedDoubleDoor,
+    /// Glazed leaves that fold against one side.
+    FoldingDoor,
+    /// One that slides into the wall.
+    PocketDoor,
+    GarageDoor,
+    DoubleCasementWindow,
+    TopHungWindow,
+    /// Two sashes, one above the other, that slide up and down.
+    SashWindow,
 }
 
 impl Design {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 15] = [
         Self::SingleDoor,
         Self::DoubleDoor,
+        Self::GlazedDoor,
+        Self::GlazedDoubleDoor,
         Self::SlidingDoor,
+        Self::FoldingDoor,
+        Self::PocketDoor,
+        Self::GarageDoor,
         Self::Doorway,
         Self::FixedWindow,
         Self::CasementWindow,
+        Self::DoubleCasementWindow,
+        Self::TopHungWindow,
+        Self::SashWindow,
         Self::SlidingWindow,
     ];
 
+    /// What the family that comes with it is called.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::SingleDoor => "Single Door",
+            Self::DoubleDoor => "Double Door",
+            Self::SlidingDoor => "Sliding Door",
+            Self::Doorway => "Doorway",
+            Self::FixedWindow => "Fixed Window",
+            Self::CasementWindow => "Casement Window",
+            Self::SlidingWindow => "Sliding Window",
+            Self::GlazedDoor => "Glazed Door",
+            Self::GlazedDoubleDoor => "Glazed Double Door",
+            Self::FoldingDoor => "Folding Door",
+            Self::PocketDoor => "Pocket Door",
+            Self::GarageDoor => "Garage Door",
+            Self::DoubleCasementWindow => "Double Casement Window",
+            Self::TopHungWindow => "Top Hung Window",
+            Self::SashWindow => "Sash Window",
+        }
+    }
+
     pub fn category(self) -> Category {
         match self {
-            Self::SingleDoor | Self::DoubleDoor | Self::SlidingDoor | Self::Doorway => {
-                Category::Doors
-            }
-            Self::FixedWindow | Self::CasementWindow | Self::SlidingWindow => Category::Windows,
+            Self::FixedWindow
+            | Self::CasementWindow
+            | Self::SlidingWindow
+            | Self::DoubleCasementWindow
+            | Self::TopHungWindow
+            | Self::SashWindow => Category::Windows,
+            _ => Category::Doors,
         }
     }
 

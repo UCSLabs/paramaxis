@@ -12,7 +12,7 @@ use iced::{
     mouse,
 };
 use paramaxis_core::{
-    Annotation, BuildingModel, CLOUD_SLICE, Category, CategoryKind, ComponentShape, Dashes, Design,
+    Annotation, BuildingModel, CLOUD_SLICE, Category, CategoryKind, ComponentShape, Dashes,
     DetailLevel, DimensionShape, Document, Drawn, EdgeLine, EdgeView, ElementId, Enclosure,
     GridName, Hatch, ImportedPath, ImportedText, Laid, Lettering, Line2, NoteShape, PasteOn,
     Patterns, Pens, Place, Placed, PlacedDrawing, Point2, Reference, RoomShape, RoomSpace, Side,
@@ -1479,28 +1479,13 @@ fn is_cover(fill: paramaxis_core::Color) -> bool {
 /// The lines that show an opening: its edges, and what is in it.
 pub fn opening_lines(opening: &PlanOpening) -> Vec<Vec<Point2>> {
     let [near, far] = opening.ends;
-    let between = |a: Point2, b: Point2, t: f64| p(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
-    let along = |from: f64, to: f64, depth: f64| {
-        let ends = [near, far].map(|[a, b]| between(a, b, depth));
-        vec![
-            between(ends[0], ends[1], from),
-            between(ends[0], ends[1], to),
-        ]
-    };
-    let mut lines = vec![along(0.0, 1.0, 0.0), along(0.0, 1.0, 1.0)];
+    let mut lines = vec![vec![near[0], far[0]], vec![near[1], far[1]]];
     for [hinge, tip, shut] in opening.swings() {
         lines.push(vec![hinge, tip]);
         let left = Line2::new(hinge, tip).left_of(shut) > 0.0;
         lines.push(Line2::around(hinge, tip, shut, left).points());
     }
-    match opening.design {
-        Some(Design::FixedWindow | Design::CasementWindow) => lines.push(along(0.0, 1.0, 0.5)),
-        Some(Design::SlidingDoor | Design::SlidingWindow) => {
-            lines.push(along(0.0, 0.53, 0.4));
-            lines.push(along(0.47, 1.0, 0.6));
-        }
-        _ => {}
-    }
+    lines.extend(opening.panes());
     lines
 }
 
@@ -4673,23 +4658,16 @@ fn draw_opening(frame: &mut Frame, opening: &PlanOpening, view: Transform, ink: 
     };
     frame.stroke(&line(near[0], far[0]), edge);
     frame.stroke(&line(near[1], far[1]), edge);
-    let along = |a: f32, b: f32, depth: f32| {
-        let at = |t: f32| {
-            let across = |end: [Point; 2]| end[0] + (end[1] - end[0]) * depth;
-            let (near, far) = (across(near), across(far));
-            near + (far - near) * t
-        };
-        line(at(a), at(b))
-    };
-    match opening.design {
-        Some(Design::FixedWindow | Design::CasementWindow) => {
-            frame.stroke(&along(0.0, 1.0, 0.5), thin);
-        }
-        Some(Design::SlidingDoor | Design::SlidingWindow) => {
-            frame.stroke(&along(0.0, 0.53, 0.4), thin);
-            frame.stroke(&along(0.47, 1.0, 0.6), thin);
-        }
-        _ => {}
+    for pane in opening.panes() {
+        let path = Path::new(|path| {
+            for (i, point) in pane.into_iter().map(screen).enumerate() {
+                match i {
+                    0 => path.move_to(point),
+                    _ => path.line_to(point),
+                }
+            }
+        });
+        frame.stroke(&path, thin);
     }
 }
 

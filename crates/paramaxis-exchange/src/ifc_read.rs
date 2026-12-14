@@ -835,13 +835,25 @@ impl<'a> Import<'a> {
         let says = |word: &str| hint.contains(word);
         let design = if self.entity(id).kind.starts_with("IFCWINDOW") {
             match () {
+                () if says("double casement") => Design::DoubleCasementWindow,
+                () if says("top hung") || says("awning") => Design::TopHungWindow,
+                () if says("sash") || says("hung") || operation == "DOUBLE_PANEL_HORIZONTAL" => {
+                    Design::SashWindow
+                }
                 () if says("slid") || operation == "DOUBLE_PANEL_VERTICAL" => Design::SlidingWindow,
                 () if says("casement") => Design::CasementWindow,
                 () => Design::FixedWindow,
             }
         } else {
             match () {
+                () if says("pocket") => Design::PocketDoor,
+                () if operation.contains("FOLDING") || says("bifold") || says("folding") => {
+                    Design::FoldingDoor
+                }
+                () if operation.contains("ROLLING") || says("garage") => Design::GarageDoor,
                 () if operation.contains("SLIDING") => Design::SlidingDoor,
+                () if operation.contains("DOUBLE") && says("glazed") => Design::GlazedDoubleDoor,
+                () if operation.contains("SWING") && says("glazed") => Design::GlazedDoor,
                 () if operation.contains("DOUBLE") => Design::DoubleDoor,
                 () if operation.contains("SWING") => Design::SingleDoor,
                 () if says("doorway") => Design::Doorway,
@@ -858,16 +870,7 @@ impl<'a> Import<'a> {
         let family = match self.made_types.get(&of_design) {
             Some(family) => *family,
             None => {
-                let name = match design {
-                    Design::SingleDoor => "Single Door",
-                    Design::DoubleDoor => "Double Door",
-                    Design::SlidingDoor => "Sliding Door",
-                    Design::Doorway => "Doorway",
-                    Design::FixedWindow => "Fixed Window",
-                    Design::CasementWindow => "Casement Window",
-                    Design::SlidingWindow => "Sliding Window",
-                };
-                let made = t.load_design(&free_family(t, name), design).ok()?;
+                let made = t.load_design(&free_family(t, design.name()), design).ok()?;
                 self.made_types.insert(of_design, made);
                 made
             }

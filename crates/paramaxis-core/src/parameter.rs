@@ -226,6 +226,11 @@ built_ins! {
     RailHeight, "Rail Height", Length, Dimensions, Instance;
     WrapsAtOpenings, "Wrapping at Openings", Choice, Construction, Type;
     WrapsAtEnds, "Wrapping at Ends", Choice, Construction, Type;
+    FrameWidth, "Frame Width", Length, Construction, Type;
+    FrameDepth, "Frame Depth", Length, Construction, Type;
+    FrameSetback, "Frame Setback", Length, Construction, Type;
+    PanesAcross, "Panes Across", Integer, Construction, Type;
+    PanesUp, "Panes Up", Integer, Construction, Type;
     FrameMaterial, "Frame Material", Material, Construction, Type;
     PanelMaterial, "Panel Material", Material, Construction, Type;
     GlassMaterial, "Glass Material", Material, Construction, Type;

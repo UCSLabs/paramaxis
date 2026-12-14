@@ -59,6 +59,7 @@ mod measure;
 mod model;
 mod notes;
 pub mod notices;
+mod opening_build;
 mod option;
 mod parameter;
 mod part;
@@ -168,6 +169,7 @@ pub use measure::{Lid, RoomEdge, RoomSums};
 pub use model::Through;
 pub use model::{Design, ElementId, FamilyKind, ViewKind};
 pub use notes::{Meets, NOTE_HEIGHT, Note, NoteOn, NoteShape};
+pub use opening_build::{OpeningMake, OpeningPart, Piece};
 pub use option::{DesignOption, OptionSet};
 pub use parameter::{
     BuiltIn, DataType, MOST_ABOUT, NewParameter, Parameter, ParameterGroup, ParameterId,

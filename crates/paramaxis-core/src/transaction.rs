@@ -1637,6 +1637,9 @@ impl<'a> Transaction<'a> {
         {
             crate::annotation::check_label(self, label)?;
         }
+        if let ParameterId::BuiltIn(b) = current.id {
+            crate::opening_build::check_make(b, &value)?;
+        }
         match current.id {
             ParameterId::BuiltIn(b) if !is_stored(b) => self.set_built_in(target, b, value),
             id if current.scope == ParameterScope::Type => self.update_type(target, |t| {
@@ -2149,6 +2152,11 @@ pub(crate) fn is_stored(b: BuiltIn) -> bool {
             | BuiltIn::Department
             | BuiltIn::Occupancy
             | BuiltIn::TagLabel
+            | BuiltIn::FrameWidth
+            | BuiltIn::FrameDepth
+            | BuiltIn::FrameSetback
+            | BuiltIn::PanesAcross
+            | BuiltIn::PanesUp
             | BuiltIn::FrameMaterial
             | BuiltIn::PanelMaterial
             | BuiltIn::GlassMaterial

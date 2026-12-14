@@ -988,9 +988,9 @@ impl Transaction<'_> {
 
 const FORMAT: &str = "paramaxis-family";
 /// 2 has blends, turned parts, strips and voids, 3 reference
-/// planes, 4 parts that only show at some levels of detail, and 5
-/// parts that some sides or plans do not show.
-const VERSION: u32 = 5;
+/// planes, 4 parts that only show at some levels of detail, 5
+/// parts that some sides or plans do not show, and 6 materials and frames.
+const VERSION: u32 = 6;
 
 #[derive(Serialize, Deserialize)]
 struct FamilyFile {
@@ -1029,7 +1029,22 @@ struct SavedType {
     size: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     values: BTreeMap<String, Value>,
+    /// The frame of a door or window, and what that is of.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    frame: BTreeMap<String, Value>,
 }
+
+/// What a type of door or window says of its frame.
+const OF_FRAMES: [BuiltIn; 8] = [
+    BuiltIn::FrameWidth,
+    BuiltIn::FrameDepth,
+    BuiltIn::FrameSetback,
+    BuiltIn::PanesAcross,
+    BuiltIn::PanesUp,
+    BuiltIn::FrameMaterial,
+    BuiltIn::PanelMaterial,
+    BuiltIn::GlassMaterial,
+];
 
 impl Document {
     /// A value as files of families have it, where materials go by name.
@@ -1068,10 +1083,16 @@ impl Document {
                     values.insert(parameter.def.name.clone(), self.to_save(value.clone()));
                 }
             }
+            let frame = OF_FRAMES.into_iter().filter_map(|b| {
+                let value = kind.values.get(&b.into())?.clone();
+                let is_none = value == Value::Material(None);
+                (!is_none).then(|| (b.name().to_string(), self.to_save(value)))
+            });
             Ok(SavedType {
                 name: kind.name.clone(),
                 size: kind.size.map(|s| [s.width, s.height]),
                 values,
+                frame: frame.collect(),
             })
         });
         let file = FamilyFile {
@@ -1162,6 +1183,16 @@ impl Transaction<'_> {
             if let Some([width, height]) = saved.size {
                 self.set_parameter(kind, BuiltIn::Width, Value::Length(width))?;
                 self.set_parameter(kind, BuiltIn::Height, Value::Length(height))?;
+            }
+            for b in OF_FRAMES {
+                let Some(value) = saved.frame.get(b.name()) else {
+                    continue;
+                };
+                // One with parts of its own has no use for them.
+                if self.parameter(kind, b).is_ok() {
+                    let value = self.read_saved(b.data_type(), value)?;
+                    self.set_parameter(kind, b, value)?;
+                }
             }
             for (name, value) in &saved.values {
                 let id = parameters.get(name).ok_or_else(|| {

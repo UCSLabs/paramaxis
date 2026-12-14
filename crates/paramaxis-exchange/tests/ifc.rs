@@ -869,3 +869,49 @@ fn how_things_stand_goes_there_and_back() {
     // They were all new once.
     assert_eq!(standing(&written(existing, false)), [2, 0, 0]);
 }
+
+#[test]
+fn every_design_of_door_and_window_comes_back() {
+    let mut doc = starter::empty().unwrap();
+    let placed = doc.transact("All", |t| {
+        let level = t.levels()[0];
+        let kind = t.default_wall_type();
+        let line = line(0.0, 0.0, 60_000.0, 0.0);
+        let host = t.create_wall(&WallPlacement::new(
+            kind,
+            level,
+            line,
+            WallExtent::Up(3000.0),
+        ))?;
+        let mut placed = BTreeMap::new();
+        for (i, design) in Design::ALL.into_iter().enumerate() {
+            let family = t.load_design(&format!("{} again", design.name()), design)?;
+            let type_id = t.create_type(family, "Usual")?;
+            let mark = Value::Text(design.name().into());
+            let id = t.place_opening(&OpeningPlacement {
+                type_id,
+                host,
+                level,
+                along: 2000.0 + 3500.0 * i as f64,
+                sill: 0.0,
+                opens_out: false,
+                hinge_far: false,
+            })?;
+            t.set_parameter(id, BuiltIn::Mark, mark)?;
+            placed.insert(design.name(), design);
+        }
+        Ok(placed)
+    });
+    let placed = placed.unwrap();
+    let back = there_and_back(&doc).1.doc;
+    let model = BuildingModel::new(&back);
+    let mut count = 0;
+    for o in model.walls().values().flat_map(|w| w.openings()) {
+        let Some(Value::Text(mark)) = back.parameter(o.id, BuiltIn::Mark).unwrap().value else {
+            panic!()
+        };
+        assert_eq!(o.design, Some(placed[mark.as_str()]), "{mark}");
+        count += 1;
+    }
+    assert_eq!(count, Design::ALL.len());
+}

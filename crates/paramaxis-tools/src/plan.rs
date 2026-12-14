@@ -63,11 +63,59 @@ impl PlanOpening {
             [hinge, tip, shut].map(point)
         };
         match self.design {
-            Some(Design::SingleDoor) if self.hinge_far => vec![leaf(ends[1], ends[0])],
-            Some(Design::SingleDoor) => vec![leaf(ends[0], ends[1])],
-            Some(Design::DoubleDoor) => {
+            Some(Design::SingleDoor | Design::GlazedDoor) if self.hinge_far => {
+                vec![leaf(ends[1], ends[0])]
+            }
+            Some(Design::SingleDoor | Design::GlazedDoor) => vec![leaf(ends[0], ends[1])],
+            Some(Design::DoubleDoor | Design::GlazedDoubleDoor) => {
                 let middle = (ends[0] + ends[1]) / 2.0;
                 vec![leaf(ends[0], middle), leaf(ends[1], middle)]
+            }
+            _ => vec![],
+        }
+    }
+
+    /// Lines for glass, and for leaves that do not swing.
+    pub fn panes(&self) -> Vec<Vec<Point2>> {
+        let [near, far] = self.ends.map(|end| end.map(vec));
+        let at = |along: f64, depth: f64| {
+            let across = |end: [DVec2; 2]| end[0].lerp(end[1], depth);
+            point(across(near).lerp(across(far), along))
+        };
+        let line = |from: f64, to: f64, depth: f64| vec![at(from, depth), at(to, depth)];
+        // As seen from the side that its leaves go to.
+        let from_hinge = |t: f64| if self.hinge_far { 1.0 - t } else { t };
+        let face = if self.opens_out { 0.0 } else { 1.0 };
+        match self.design {
+            Some(
+                Design::FixedWindow
+                | Design::CasementWindow
+                | Design::DoubleCasementWindow
+                | Design::TopHungWindow
+                | Design::SashWindow,
+            ) => vec![line(0.0, 1.0, 0.5)],
+            Some(Design::SlidingDoor | Design::SlidingWindow) => {
+                vec![line(0.0, 0.53, 0.4), line(0.47, 1.0, 0.6)]
+            }
+            Some(Design::GarageDoor) => vec![line(0.0, 1.0, 0.8)],
+            // Half way into the wall beside it.
+            Some(Design::PocketDoor) => {
+                vec![line(from_hinge(-0.6), from_hinge(0.4), 0.5)]
+            }
+            Some(Design::FoldingDoor) => {
+                let wide = near[0].distance(far[0]).max(1.0);
+                let count = Design::folds(wide);
+                let thick = near[0].distance(near[1]).max(1.0);
+                // Half open: each leaf leans one way and then the other.
+                let leaf = wide / count as f64;
+                let out = leaf * 0.75_f64.sqrt() / thick;
+                let away = if self.opens_out { -out } else { out };
+                let points = (0..=count).map(|i| {
+                    let along = i as f64 * 0.5 / count as f64;
+                    let depth = if i % 2 == 0 { face } else { face + away };
+                    at(from_hinge(along), depth)
+                });
+                vec![points.collect()]
             }
             _ => vec![],
         }
