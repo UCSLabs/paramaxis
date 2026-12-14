@@ -40,6 +40,7 @@ mod linework;
 mod link;
 mod loads;
 mod lock;
+mod looks;
 mod material;
 mod measure;
 mod model;
@@ -119,6 +120,7 @@ pub use joins::{BuildingModel, RoomShape, RoomSpace, TopSlope, WallOpening, Wall
 pub use linework::{EdgeView, Place, Relined, ViewEdge, divide, whole_edge};
 pub use link::{Drift, Linked, Monitor};
 pub use loads::{Climate, RoomLoad};
+pub use looks::{Lettering, ListKind, Listed, Stretch};
 pub use material::{Coat, Layers, Material, Texture, USUAL};
 pub use measure::{Lid, RoomEdge, RoomSums};
 pub use model::Through;

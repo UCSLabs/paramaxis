@@ -7,8 +7,8 @@ use glam::Vec3;
 use iced::Color;
 use paramaxis_core::{
     BuildingModel, Category, CategoryKind, CropFrame, Dashes, Document, EdgeView, ElementId,
-    Facing, Graphics, GridName, Hatch, Line2, Patterns, Pens, Placed, Point2, ScheduleRow, Sheet,
-    Side, Sight, Sizes, Upright, Viewport, VisualStyle,
+    Facing, Graphics, GridName, Hatch, Lettering, Line2, Patterns, Pens, Placed, Point2,
+    ScheduleRow, Sheet, Side, Sight, Sizes, Upright, Viewport, VisualStyle,
 };
 use paramaxis_tools::{Plane, depths, extent, stepped_faces, stepped_layers};
 use paramaxis_view::{Camera, FlatView, Lines, Projection, Scene, Shot, Viewpoint};
@@ -100,6 +100,8 @@ pub enum Item {
         text: String,
         color: Color,
         align: Align,
+        /// Any line under it is drawn apart.
+        look: Lettering,
     },
 }
 
@@ -259,6 +261,7 @@ impl Drawing {
             text: text.into(),
             color,
             align,
+            look: Lettering::default(),
         });
     }
 
@@ -285,9 +288,10 @@ impl Drawing {
                     text,
                     align,
                     angle,
+                    look,
                     ..
                 } => {
-                    let width = width_of(text, *height);
+                    let width = width_in(text, *height, *look);
                     let left = match align {
                         Align::Left => 0.0,
                         Align::Centre => -width / 2.0,
@@ -466,7 +470,16 @@ pub fn circle(at: Point2, radius: f64) -> Vec<Point2> {
 
 /// How wide text is when its capitals are a certain height.
 pub fn width_of(text: &str, height: f64) -> f64 {
-    let units: u32 = text.chars().map(|c| u32::from(crate::pdf::width(c))).sum();
+    width_in(text, height, Lettering::default())
+}
+
+/// The same for text that may be bold.
+pub fn width_in(text: &str, height: f64, look: Lettering) -> f64 {
+    let width = match look.bold {
+        true => crate::pdf::bold_width,
+        false => crate::pdf::width,
+    };
+    let units: u32 = text.chars().map(|c| u32::from(width(c))).sum();
     f64::from(units) / 1000.0 * height / crate::pdf::CAPITALS
 }
 

@@ -6,7 +6,7 @@ use paramaxis_core::Point2;
 use pdf_writer::types::{LineCapStyle, LineJoinStyle};
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str};
 
-use crate::drawing::{Align, Drawing, HAIR, Item, width_of};
+use crate::drawing::{Align, Drawing, HAIR, Item, width_in};
 
 /// Points in a millimetre.
 const POINTS: f64 = 72.0 / 25.4;
@@ -23,6 +23,26 @@ const WIDTHS: [u16; 95] = [
     222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
 ];
 
+/// The same for bold letters. Slanted ones are as wide as upright ones.
+const BOLD: [u16; 95] = [
+    278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975, 722, 722, 722, 722, 667,
+    611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+    667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556,
+    278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
+];
+
+pub fn bold_width(c: char) -> u16 {
+    match c {
+        ' '..='~' => BOLD[c as usize - 32],
+        '‘' | '’' => 278,
+        '“' | '”' => 500,
+        '•' => 350,
+        '²' | '³' | '¹' | '°' | '×' | '–' | '—' | '…' => width(c),
+        _ => 611,
+    }
+}
+
 pub fn width(c: char) -> u16 {
     match c {
         ' '..='~' => WIDTHS[c as usize - 32],
@@ -33,6 +53,7 @@ pub fn width(c: char) -> u16 {
         '—' | '…' => 1000,
         '‘' | '’' => 222,
         '“' | '”' => 333,
+        '•' => 350,
         _ => 556,
     }
 }
@@ -56,6 +77,14 @@ fn encode(text: &str) -> Vec<u8> {
     text.chars().map(byte).collect()
 }
 
+/// What pages call each font, and what it is: upright, bold, slanted and both.
+const FONTS: [(&[u8], &[u8]); 4] = [
+    (b"F1", b"Helvetica"),
+    (b"F2", b"Helvetica-Bold"),
+    (b"F3", b"Helvetica-Oblique"),
+    (b"F4", b"Helvetica-BoldOblique"),
+];
+
 fn points(v: f64) -> f32 {
     (v * POINTS) as f32
 }
@@ -68,15 +97,18 @@ pub fn write(title: &str, pages: &[((f64, f64), Drawing)]) -> Vec<u8> {
         next += 1;
         Ref::new(next - 1)
     };
-    let (catalog, tree, font, info) = (reference(), reference(), reference(), reference());
+    let (catalog, tree, info) = (reference(), reference(), reference());
+    let fonts = FONTS.map(|(short, full)| (short, full, reference()));
     let ids: Vec<_> = pages.iter().map(|_| (reference(), reference())).collect();
     pdf.catalog(catalog).pages(tree);
     pdf.pages(tree)
         .kids(ids.iter().map(|(page, _)| *page))
         .count(ids.len() as i32);
-    pdf.type1_font(font)
-        .base_font(Name(b"Helvetica"))
-        .encoding_predefined(Name(b"WinAnsiEncoding"));
+    for (_, full, font) in fonts {
+        pdf.type1_font(font)
+            .base_font(Name(full))
+            .encoding_predefined(Name(b"WinAnsiEncoding"));
+    }
     pdf.document_info(info)
         .title(pdf_writer::TextStr(title))
         .producer(pdf_writer::TextStr(paramaxis_core::APP_NAME));
@@ -92,7 +124,11 @@ pub fn write(title: &str, pages: &[((f64, f64), Drawing)]) -> Vec<u8> {
             .media_box(Rect::new(0.0, 0.0, points(*width), points(*height)))
             .contents(*contents);
         let mut resources = written.resources();
-        resources.fonts().pair(Name(b"F1"), font);
+        let mut named = resources.fonts();
+        for (short, _, font) in fonts {
+            named.pair(Name(short), font);
+        }
+        named.finish();
         if !pictures.is_empty() {
             let mut named = resources.x_objects();
             for (i, (image, ..)) in pictures.iter().enumerate() {
@@ -210,11 +246,13 @@ fn draw(drawing: &Drawing) -> Vec<u8> {
                 text,
                 color: Color { r, g, b, .. },
                 align,
+                look,
             } => {
+                let width = width_in(text, *height, *look);
                 let back = match align {
                     Align::Left => 0.0,
-                    Align::Centre => width_of(text, *height) / 2.0,
-                    Align::Right => width_of(text, *height),
+                    Align::Centre => width / 2.0,
+                    Align::Right => width,
                 };
                 let (sin, cos) = angle.sin_cos();
                 // From the middle of the capitals to where the text starts.
@@ -222,7 +260,8 @@ fn draw(drawing: &Drawing) -> Vec<u8> {
                 let y = at.y - back * sin - height / 2.0 * cos;
                 content.begin_text();
                 content.set_fill_rgb(*r, *g, *b);
-                content.set_font(Name(b"F1"), points(height / CAPITALS));
+                let font = FONTS[usize::from(look.bold) + 2 * usize::from(look.italic)].0;
+                content.set_font(Name(font), points(height / CAPITALS));
                 let (sin, cos) = (sin as f32, cos as f32);
                 content.set_text_matrix([cos, sin, -sin, cos, points(x), points(y)]);
                 content.show(Str(&encode(text)));
@@ -236,7 +275,7 @@ fn draw(drawing: &Drawing) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drawing::p;
+    use crate::drawing::{p, width_of};
 
     #[test]
     fn pages_have_their_size_and_contents() {

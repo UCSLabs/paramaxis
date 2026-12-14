@@ -34,6 +34,12 @@ pub struct Note {
     /// Empty if it points to nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub leader: Vec<Point2>,
+    /// The parts of it that are bold and so on, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub looks: Vec<crate::Stretch>,
+    /// The lines of it that are in lists, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lists: Vec<crate::Listed>,
 }
 
 fn left() -> TextAlign {
@@ -48,6 +54,8 @@ impl Note {
             align: TextAlign::Left,
             width: None,
             leader: vec![],
+            looks: vec![],
+            lists: vec![],
         }
     }
 
@@ -77,6 +85,7 @@ impl Note {
         if let Some(width) = self.width {
             check_size(width, "the width of the text")?;
         }
+        self.check_looks()?;
         check_points(&self.points())
     }
 }
@@ -198,7 +207,7 @@ impl Transaction<'_> {
         }
         let mut note = self.note(target)?.clone();
         match (parameter, value) {
-            (BuiltIn::Contents, Value::Text(v)) => note.text.clone_from(v),
+            (BuiltIn::Contents, Value::Text(v)) => drop(note.retype(v)),
             (BuiltIn::TextWidth, Value::Length(v)) => note.width = Some(*v).filter(|v| *v != 0.0),
             (BuiltIn::TextAlign, Value::Choice(v)) => {
                 let found = TextAlign::ALL.into_iter().find(|a| a.name() == v);

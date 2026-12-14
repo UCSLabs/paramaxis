@@ -1182,7 +1182,7 @@ impl Review {
             Page::LineWeights => (720.0, 640.0),
             Page::Revisions => (980.0, 460.0),
             Page::ModelText => (600.0, 400.0),
-            Page::Note => (600.0, 370.0),
+            Page::Note => (640.0, 540.0),
             Page::Referring => (600.0, 460.0),
             Page::BoxSize => (460.0, 300.0),
             Page::Templates => (700.0, 520.0),

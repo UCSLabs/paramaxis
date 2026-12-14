@@ -14319,6 +14319,67 @@ mod tests {
     }
 
     #[test]
+    fn words_in_notes_are_made_bold_and_listed() {
+        use crate::notes::{Message as M, Which};
+        use iced::widget::text_editor::{Action, Edit, Motion};
+        use paramaxis_core::ListKind;
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let plan = ui.0.front_plan().unwrap();
+        let mut id = None;
+        ui.0.change("Text", |t| {
+            let at = paramaxis_core::Point2::new(900.0, 900.0);
+            id = Some(t.create_note(plan, paramaxis_core::Note::new(at, "Fire door"))?);
+            Ok(())
+        });
+        let id = id.unwrap();
+        ui.0.run(Command::Select);
+        ui.0.select(Some(id));
+        ui.choose("Edit text…");
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Review(review::Message::Note(m))));
+        let act = |ui: &mut Ui, a| send(ui, M::Words(a));
+        // The first word, by its button.
+        act(&mut ui, Action::Move(Motion::DocumentStart));
+        act(&mut ui, Action::Select(Motion::WordRight));
+        ui.choose("B");
+        act(&mut ui, Action::Move(Motion::DocumentEnd));
+        // Nothing is selected, so what is typed next is underlined.
+        send(&mut ui, M::Look(Which::Underline));
+        for c in " FD30".chars() {
+            act(&mut ui, Action::Edit(Edit::Insert(c)));
+        }
+        act(&mut ui, Action::Edit(Edit::Enter));
+        send(&mut ui, M::List(Some(ListKind::Bullets)));
+        act(&mut ui, Action::Edit(Edit::Insert('x')));
+        act(&mut ui, Action::Edit(Edit::Enter));
+        act(&mut ui, Action::Edit(Edit::Insert('y')));
+        act(&mut ui, Action::Edit(Edit::Enter));
+        // Enter again ends the list, and stays on the line.
+        act(&mut ui, Action::Edit(Edit::Enter));
+        act(&mut ui, Action::Edit(Edit::Insert('z')));
+        send(&mut ui, M::Apply);
+        assert!(ui.0.review.page.is_none());
+        let note = ui.0.doc.note(id).unwrap();
+        assert_eq!(note.text, "Fire door FD30\nx\ny\nz");
+        assert!(note.look_of(0..4).bold && !note.look_of(5..9).bold);
+        assert!(note.look_of(9..14).underline && !note.look_of(5..9).underline);
+        let marks: Vec<_> = note.marks().into_iter().map(|m| m.is_some()).collect();
+        assert_eq!(marks, [false, true, true, false]);
+        // Changing words in Find/Replace leaves the rest as they are.
+        use crate::find::Message as F;
+        for m in [
+            F::What("FD30".into()),
+            F::With("FD60 S".into()),
+            F::ReplaceAll,
+        ] {
+            ui.0.update_find(m);
+        }
+        let note = ui.0.doc.note(id).unwrap();
+        assert!(note.text.starts_with("Fire door FD60 S"));
+        assert!(note.look_of(0..4).bold && note.look_of(9..16).underline);
+    }
+
+    #[test]
     fn views_that_have_something_in_them_are_listed() {
         use crate::referring::Message as M;
         use paramaxis_core::{Line2, Placed, Sheet, Viewport};

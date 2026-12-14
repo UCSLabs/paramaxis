@@ -372,6 +372,9 @@ fn everything() -> (Project, ElementId) {
             note.width = Some(40.0);
             note.align = paramaxis_core::TextAlign::Right;
             note.leader = vec![corner(900.0, 0.0), corner(500.0, 300.0)];
+            note.set_look(2..6, |l| (l.bold, l.underline) = (true, true));
+            note.set_list(1..=1, Some(paramaxis_core::ListKind::Letters));
+            note.indent(1..=1, true);
             t.create_note(plan, note)?;
             let family = t.load_family_file(starter::DETAILS[0].file)?;
             let kind = t.types_of(family)[0];
@@ -1786,12 +1789,23 @@ fn files_saved_by_format_106_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_107_still_open() {
+    let doc = Document::from_file(include_str!("data/format-107.paramaxis")).unwrap();
+    assert!(
+        doc.notes()
+            .iter()
+            .all(|(_, _, n)| n.looks.is_empty() && n.lists.is_empty())
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_107_still_open() {
-    assert_eq!(FORMAT_VERSION, 107);
-    let text = include_str!("data/format-107.paramaxis");
+fn files_saved_by_format_108_still_open() {
+    assert_eq!(FORMAT_VERSION, 108);
+    let text = include_str!("data/format-108.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

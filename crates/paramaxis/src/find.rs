@@ -253,11 +253,11 @@ impl App {
                 notes.push((one.id, note.clone()));
             }
             if let Some((_, note)) = notes.last_mut() {
-                note.text.replace_range(one.range.clone(), &self.find.with);
+                note.replace(one.range.clone(), &self.find.with);
             }
         }
         for (_, note) in &mut notes {
-            note.text = note.text.trim().to_string();
+            note.tidy();
             if note.text.is_empty() {
                 let why = "That would leave a note with nothing in it. Delete the note instead.";
                 self.find.says = Some(why.into());

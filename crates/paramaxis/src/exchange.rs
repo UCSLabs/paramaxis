@@ -5,7 +5,7 @@ use paramaxis_core::{ElementId, Point2};
 use paramaxis_exchange::{CadDrawing, CadFormat, CadItem, CadShape, Imported, read_cad, write_cad};
 
 use crate::app::{App, Message as AppMessage};
-use crate::drawing::{Align, Drawing, Item, width_of};
+use crate::drawing::{Align, Drawing, Item, width_in};
 use crate::sheet;
 
 #[derive(Debug, Clone)]
@@ -94,11 +94,13 @@ pub fn cad_items(drawing: &Drawing) -> Vec<CadItem> {
                 text,
                 color,
                 align,
+                look,
             } => {
+                let width = width_in(text, *height, *look);
                 let back = match align {
                     Align::Left => 0.0,
-                    Align::Centre => width_of(text, *height) / 2.0,
-                    Align::Right => width_of(text, *height),
+                    Align::Centre => width / 2.0,
+                    Align::Right => width,
                 };
                 let (sin, cos) = angle.sin_cos();
                 let shape = CadShape::Text {

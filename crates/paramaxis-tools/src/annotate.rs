@@ -422,11 +422,10 @@ impl NoteTool {
 
     fn note(&self, at: Point2, text: String) -> Note {
         Note {
-            at,
-            text,
             align: self.align,
             width: self.width,
             leader: self.leader.clone(),
+            ..Note::new(at, &text)
         }
     }
 

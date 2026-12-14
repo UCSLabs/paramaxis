@@ -353,6 +353,7 @@ fn own_block(
             text: fill_in(&text.text, &fields, &revisions),
             color: ink(text.color),
             align: Align::Left,
+            look: Default::default(),
         });
     }
     let (w, h) = sheet.size.size();
@@ -552,6 +553,7 @@ fn draw(frame: &mut Frame, drawing: &Drawing, view: Transform, (dx, dy): (f64, f
                 text,
                 color,
                 align,
+                look,
             } => {
                 let height = (height * zoom) as f32;
                 // Too small to read.
@@ -567,13 +569,14 @@ fn draw(frame: &mut Frame, drawing: &Drawing, view: Transform, (dx, dy): (f64, f
                         content: text.clone(),
                         position: Point::ORIGIN,
                         color: tone(*color),
-                        size: (height / 0.7).into(),
+                        size: (height / crate::pdf::CAPITALS as f32).into(),
                         align_x: match align {
                             Align::Left => iced::widget::text::Alignment::Left,
                             Align::Centre => iced::widget::text::Alignment::Center,
                             Align::Right => iced::widget::text::Alignment::Right,
                         },
                         align_y: alignment::Vertical::Center,
+                        font: crate::notes::font(*look),
                         ..Text::default()
                     });
                 });

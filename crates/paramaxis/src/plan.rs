@@ -14,9 +14,9 @@ use iced::{
 use paramaxis_core::{
     Annotation, BuildingModel, CLOUD_SLICE, Category, CategoryKind, ComponentShape, Dashes, Design,
     DetailLevel, DimensionShape, Document, Drawn, EdgeLine, EdgeView, ElementId, Enclosure,
-    GridName, Hatch, ImportedPath, ImportedText, Laid, Line2, NoteShape, Patterns, Pens, Place,
-    Placed, PlacedDrawing, Point2, Reference, RoomShape, RoomSpace, Sizes, ViewKind, VisualStyle,
-    WallShape,
+    GridName, Hatch, ImportedPath, ImportedText, Laid, Lettering, Line2, NoteShape, Patterns, Pens,
+    Place, Placed, PlacedDrawing, Point2, Reference, RoomShape, RoomSpace, Sizes, ViewKind,
+    VisualStyle, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, Gauge, HoleTool, LayerShape, LineKind, LineTool, ModifyTool,
@@ -202,6 +202,14 @@ impl Transform {
         Self {
             centre: Point2::new((x0 + x1) / 2.0, (y0 + y1) / 2.0),
             scale: (wide.max(high) * 1.15).clamp(0.1, 10_000.0),
+        }
+    }
+
+    /// The same, but with each pixel at least so many millimetres.
+    pub fn at_least(self, scale: f64) -> Self {
+        Self {
+            scale: self.scale.max(scale),
+            ..self
         }
     }
 
@@ -1050,6 +1058,7 @@ impl Plan {
                     text: text.text.clone(),
                     color,
                     align: Align::Left,
+                    look: Lettering::default(),
                 });
             }
         }
@@ -1432,6 +1441,7 @@ impl Mark {
                         text: shape.text(*length),
                         color,
                         align: Align::Centre,
+                        look: Lettering::default(),
                     });
                 }
             }
@@ -1685,9 +1695,20 @@ impl Mark {
 /// Puts a note on paper, at a scale.
 fn write_note(d: &mut Drawing, note: &NoteShape, scale: f64, color: Color) {
     let paper = |q: &Point2| p(q.x / scale, q.y / scale);
-    let align = notes::align(note.note.align);
-    for (at, line) in notes::placed(note, scale) {
-        d.text(paper(&at), note.height, &line, color, align);
+    for run in notes::placed(note, scale) {
+        d.push(Item::Text {
+            at: paper(&run.at),
+            angle: 0.0,
+            height: note.height,
+            text: run.text.clone(),
+            color,
+            align: run.align,
+            look: run.look,
+        });
+        if let Some(under) = run.underline(note.height, scale) {
+            let width = note.height * notes::UNDERLINE;
+            d.line(under.iter().map(paper).collect(), width, color);
+        }
     }
     if let Some(leader) = notes::leader(note, scale) {
         d.line(leader.points.iter().map(paper).collect(), THIN, color);
@@ -1695,14 +1716,29 @@ fn write_note(d: &mut Drawing, note: &NoteShape, scale: f64, color: Color) {
     }
 }
 
-fn draw_note(frame: &mut Frame, note: &NoteShape, view: Transform, scale: u32, own: Ink) {
+pub fn draw_note(frame: &mut Frame, note: &NoteShape, view: Transform, scale: u32, own: Ink) {
     let (size, color) = (frame.size(), own.color());
     let screen = |p| view.to_screen(p, size);
     let paper = f64::from(scale);
     let height = (note.height * paper / view.scale) as f32;
-    let align = notes::align(note.note.align);
-    for (at, line) in notes::placed(note, paper) {
-        write_aligned(frame, &line, screen(at), 0.0, height, color, align);
+    for run in notes::placed(note, paper) {
+        let at = screen(run.at);
+        write_aligned(
+            frame,
+            &run.text,
+            at,
+            0.0,
+            height,
+            color,
+            (run.align, run.look),
+        );
+        if let Some([a, b]) = run.underline(note.height, paper).filter(|_| height >= 2.0) {
+            let stroke = Stroke {
+                width: (height * notes::UNDERLINE as f32).max(0.5),
+                ..own.stroke(1.0)
+            };
+            frame.stroke(&Path::line(screen(a), screen(b)), stroke);
+        }
     }
     if let Some(leader) = notes::leader(note, paper) {
         let line = Path::new(|path| {
@@ -1734,7 +1770,15 @@ fn write(
     centred: bool,
 ) {
     let align = if centred { Align::Centre } else { Align::Left };
-    write_aligned(frame, text, at, angle, height, color, align);
+    write_aligned(
+        frame,
+        text,
+        at,
+        angle,
+        height,
+        color,
+        (align, Lettering::default()),
+    );
 }
 
 fn write_aligned(
@@ -1744,7 +1788,7 @@ fn write_aligned(
     angle: f32,
     height: f32,
     color: Color,
-    align: Align,
+    (align, look): (Align, Lettering),
 ) {
     if height < 2.0 {
         return;
@@ -1759,13 +1803,14 @@ fn write_aligned(
             position: Point::ORIGIN,
             color: tone(color),
             // Capitals are about seven tenths as tall as the font's size.
-            size: (height / 0.7).into(),
+            size: (height / crate::pdf::CAPITALS as f32).into(),
             align_x: match align {
                 Align::Left => iced::widget::text::Alignment::Left,
                 Align::Centre => iced::widget::text::Alignment::Center,
                 Align::Right => iced::widget::text::Alignment::Right,
             },
             align_y: alignment::Vertical::Center,
+            font: notes::font(look),
             ..Text::default()
         });
     });
@@ -3266,6 +3311,7 @@ fn draw_legend(frame: &mut Frame, legend: &[String]) {
             position: Point::new(42.0, y + 6.5),
             color: tone(INK),
             size: 12.0.into(),
+            font: notes::font(Lettering::default()),
             align_y: alignment::Vertical::Center,
             ..Text::default()
         });
@@ -4311,6 +4357,7 @@ fn bare_label(frame: &mut Frame, content: String, at: Point, color: Color) {
         position: at,
         color: tone(color),
         size: 12.0.into(),
+        font: notes::font(Lettering::default()),
         align_x: iced::widget::text::Alignment::Center,
         align_y: alignment::Vertical::Center,
         ..Text::default()

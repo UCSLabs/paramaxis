@@ -81,8 +81,9 @@ use crate::{
 /// 104 guide grids,
 /// 105 views that are parts of others,
 /// 106 matchlines and references to views,
-/// and 107 numbers of views on sheets. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 107;
+/// 107 numbers of views on sheets,
+/// and 108 bold, italic and underlined words and lists in notes. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 108;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
