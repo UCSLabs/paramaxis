@@ -11,7 +11,7 @@ use iced::widget::{shader, stack};
 use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 use paramaxis_core::{
     BuildingModel, Category, CategoryKind, CropFrame, DetailLevel, Document, Edge, EdgeLine,
-    EdgeView, ElementId, Line2, Pens, Place, Point2, SectionStep, Side, Sight, Surface,
+    EdgeView, ElementId, Line2, NoteShape, Pens, Place, Point2, SectionStep, Side, Sight, Surface,
     VisualStyle,
 };
 use paramaxis_tools::{
@@ -24,6 +24,7 @@ use paramaxis_view::{FlatView, Projection, Ray, Scene};
 use crate::cropping;
 use crate::linework::{Found, Linework, LineworkTool, beside, closed, sides};
 use crate::menu::Drag;
+use crate::notes;
 use crate::plan::{
     self, ACCENT, CUT_FILL, Choice, FAINT, INK, Mark, REACH, SHEET, Transform, dashed, label,
     stroke, tone,
@@ -79,6 +80,8 @@ pub enum Message {
     /// Everything that a box takes in.
     Boxed(Vec<ElementId>, Choice),
     LevelDragged(ElementId, f64),
+    /// Part of a note was dragged, which makes it this.
+    NoteTo(ElementId, Box<paramaxis_core::Note>),
     /// Shows the name of a level at its left (0) or right (1), or not.
     LevelBubble(ElementId, usize, bool),
     /// Puts it so far above the level, in millimetres on paper.
@@ -872,6 +875,7 @@ struct State {
     /// The same for the name of one, with the side that it is at.
     name: Option<(ElementId, usize, Point, bool)>,
     held: Option<Held>,
+    note: Option<notes::Held>,
     /// Where a click or a box was begun, and what was there.
     press: Option<(Point, Option<ElementId>)>,
     /// The edge of the frame that is held.
@@ -894,6 +898,12 @@ impl Overlay<'_> {
             Some(Draws::Edges(_) | Draws::Trim(_) | Draws::Dimension(..) | Draws::Tag(..)) => at,
             _ => self.elevation.snapped(at, reach),
         }
+    }
+
+    /// The writing that is selected, if nothing else is.
+    fn note(&self) -> Option<(ElementId, &NoteShape)> {
+        let is_free = self.picking && self.tool.is_none() && self.draws.is_none();
+        is_free.then(|| notes::chosen(&self.elevation.marks, self.selected))?
     }
 
     /// Where the frame is on the screen: left, top, right and bottom. `None`
@@ -1267,6 +1277,12 @@ impl canvas::Program<Message> for Overlay<'_> {
                 if !self.picking {
                     return None;
                 }
+                if let Some((_, shape)) = self.note()
+                    && let Some(held) = notes::held_at(shape, 100.0, (view, size), at)
+                {
+                    state.note = Some(held);
+                    return Some(canvas::Action::capture());
+                }
                 let choice = Choice::from(state.modifiers);
                 if let Some(message) = self.tick_at(at, size) {
                     return publish(message).map(canvas::Action::and_capture);
@@ -1312,6 +1328,24 @@ impl canvas::Program<Message> for Overlay<'_> {
             {
                 state.edge = None;
                 publish(Message::Cropped).map(canvas::Action::and_capture)
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if state.note.is_some() =>
+            {
+                let (id, shape) = self.note()?;
+                match state.note.take()?.done(shape, 100.0) {
+                    Some(note) => {
+                        publish(Message::NoteTo(id, note)).map(canvas::Action::and_capture)
+                    }
+                    None => Some(canvas::Action::request_redraw().and_capture()),
+                }
+            }
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                ..
+            }) if state.note.is_some() => {
+                state.note = None;
+                Some(canvas::Action::request_redraw().and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
                 if state.held.is_some() =>
@@ -1390,6 +1424,11 @@ impl canvas::Program<Message> for Overlay<'_> {
                     let to = view.to_model(at, size);
                     let frame = cropping::moved(self.elevation.frame?, edge, to);
                     return publish(Message::CropTo(frame, view));
+                }
+                if let Some(held) = &mut state.note {
+                    let at = position - (bounds.position() - Point::ORIGIN);
+                    held.drag(at, view.to_model(at, size));
+                    return Some(canvas::Action::request_redraw().and_capture());
                 }
                 if let Some(drag) = &mut state.pan {
                     let moved = drag.moved(position)?;
@@ -1698,6 +1737,9 @@ impl canvas::Program<Message> for Overlay<'_> {
                 }
             }
             _ => {}
+        }
+        if let Some((_, shape)) = self.note() {
+            notes::draw_holds(&mut frame, shape, 100, view, state.note.as_ref());
         }
         if let Some(tool) = self.tool
             && let Some(at) = tool.at()

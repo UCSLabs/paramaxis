@@ -23,6 +23,7 @@ use paramaxis_view::Scene;
 
 use crate::drawing::{self, Align, Drawing, HAIR, Item, MEDIUM, Picture, TEXT, THICK, THIN, p};
 // Sheets are paper, and white whatever the window is.
+use crate::notes;
 use crate::pictures;
 use crate::plan::{ACCENT, Choice as Picking, INK, Mark, SHEET, Transform, pen, tone};
 
@@ -48,6 +49,8 @@ pub enum Message {
     /// Something drawn on the sheet itself was clicked, or dragged so far.
     PickedMark(ElementId, Picking),
     MovedMark(ElementId, f64, f64),
+    /// Part of a note was dragged, which makes it this.
+    NoteTo(ElementId, Box<paramaxis_core::Note>),
 }
 
 /// What is being drawn on a sheet.
@@ -777,6 +780,7 @@ struct State {
     drag: Option<(usize, Point, Point, bool)>,
     /// The same of something drawn on the sheet itself.
     held: Option<(ElementId, Point, Point, bool)>,
+    note: Option<notes::Held>,
     modifiers: keyboard::Modifiers,
 }
 
@@ -827,6 +831,12 @@ impl canvas::Program<Message> for Paper<'_> {
                     let on = self.0.snapped(on, drafting.from, reach);
                     return publish(Message::Drew(on, reach)).map(canvas::Action::and_capture);
                 }
+                if let Some((_, shape)) = notes::chosen(&self.0.marks, self.1.selected)
+                    && let Some(held) = notes::held_at(shape, 1.0, (view, size), at)
+                {
+                    state.note = Some(held);
+                    return Some(canvas::Action::capture());
+                }
                 if let Some(mark) = self.0.mark_at(on, reach / 2.0) {
                     state.held = Some((mark, at, at, false));
                     let choice = Picking::from(state.modifiers);
@@ -862,6 +872,13 @@ impl canvas::Program<Message> for Paper<'_> {
                 {
                     return publish(Message::Dropped(view.to_model(at, size)));
                 }
+                if let Some(held) = state.note.take() {
+                    let (id, shape) = notes::chosen(&self.0.marks, self.1.selected)?;
+                    return match held.done(shape, 1.0) {
+                        Some(note) => publish(Message::NoteTo(id, note)),
+                        None => Some(canvas::Action::request_redraw()),
+                    };
+                }
                 if let Some((mark, from, to, moved)) = state.held.take() {
                     let by = to - from;
                     let (x, y) = (f64::from(by.x), f64::from(-by.y));
@@ -886,6 +903,11 @@ impl canvas::Program<Message> for Paper<'_> {
                     let on = view.to_model(cursor.position_in(bounds)?, size);
                     let from = self.1.drafting.as_ref().and_then(|d| d.from);
                     return publish(Message::Drawing(self.0.snapped(on, from, reach)));
+                }
+                if let Some(held) = &mut state.note {
+                    let at = cursor.position_from(bounds.position())?;
+                    held.drag(at, view.to_model(at, size));
+                    return Some(canvas::Action::request_redraw());
                 }
                 if let Some((_, from, to, moved)) = &mut state.held {
                     *to = cursor.position_from(bounds.position())?;
@@ -980,6 +1002,11 @@ impl canvas::Program<Message> for Paper<'_> {
             if self.1.selected.contains(id) {
                 mark.draw(&mut overlay, view.panned(by), 1, ACCENT);
             }
+        }
+        let is_still = self.1.drafting.is_none() && by == iced::Vector::ZERO;
+        let note = notes::chosen(&sheet.marks, self.1.selected).filter(|_| is_still);
+        if let Some((_, shape)) = note {
+            notes::draw_holds(&mut overlay, shape, 1, view, state.note.as_ref());
         }
         if let Some(preview) = self.1.drafting.as_ref().and_then(|d| d.preview.as_ref()) {
             preview.draw(&mut overlay, view, 1, ACCENT);

@@ -34,6 +34,15 @@ pub struct Note {
     /// Empty if it points to nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub leader: Vec<Point2>,
+    /// The same for what else it points to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<Vec<Point2>>,
+    /// Whether its leaders bend round their corners rather than turn at them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub curved: bool,
+    /// Which line of it leaders on the left go to, and those on the right.
+    #[serde(default, skip_serializing_if = "is_usual")]
+    pub meets: [Meets; 2],
     /// The parts of it that are bold and so on, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub looks: Vec<crate::Stretch>,
@@ -41,6 +50,26 @@ pub struct Note {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lists: Vec<crate::Listed>,
 }
+
+/// The line of a note that a leader goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Meets {
+    #[default]
+    First,
+    /// Half way down all of them.
+    Middle,
+    Last,
+}
+
+impl Meets {
+    pub const ALL: [Self; 3] = [Self::First, Self::Middle, Self::Last];
+}
+
+fn is_usual(meets: &[Meets; 2]) -> bool {
+    *meets == [Meets::First; 2]
+}
+
+const MOST_LEADERS: usize = 50;
 
 fn left() -> TextAlign {
     TextAlign::Left
@@ -54,19 +83,35 @@ impl Note {
             align: TextAlign::Left,
             width: None,
             leader: vec![],
+            more: vec![],
+            curved: false,
+            meets: Default::default(),
             looks: vec![],
             lists: vec![],
         }
     }
 
     pub(crate) fn points(&self) -> Vec<Point2> {
-        let leader = self.leader.iter().copied();
-        std::iter::once(self.at).chain(leader).collect()
+        let leaders = self.leaders().flatten().copied();
+        std::iter::once(self.at).chain(leaders).collect()
+    }
+
+    /// Everything that it points to, each with any corner on the way.
+    pub fn leaders(&self) -> impl Iterator<Item = &Vec<Point2>> {
+        let first = Some(&self.leader).filter(|l| !l.is_empty());
+        first.into_iter().chain(&self.more)
+    }
+
+    pub fn set_leaders(&mut self, all: Vec<Vec<Point2>>) {
+        let mut all = all.into_iter();
+        self.leader = all.next().unwrap_or_default();
+        self.more = all.collect();
     }
 
     pub(crate) fn transform(&mut self, by: &Transform) {
         self.at = by.apply(self.at);
-        self.leader.iter_mut().for_each(|p| *p = by.apply(*p));
+        let leaders = self.more.iter_mut().chain([&mut self.leader]);
+        leaders.flatten().for_each(|p| *p = by.apply(*p));
     }
 
     pub(crate) fn check(&self) -> Result<()> {
@@ -79,8 +124,15 @@ impl Note {
         if text.chars().count() > MOST_LETTERS {
             return invalid("the text is too long");
         }
-        if self.leader.len() > 2 {
+        if self.leaders().any(|l| l.len() > 2) {
             return invalid("a leader has one corner at most");
+        }
+        let is_gap = |l: &Vec<Point2>| l.is_empty();
+        if self.more.iter().any(is_gap) || (self.leader.is_empty() && !self.more.is_empty()) {
+            return invalid("a leader points to nothing");
+        }
+        if self.more.len() >= MOST_LEADERS {
+            return invalid("a note has too many leaders");
         }
         if let Some(width) = self.width {
             check_size(width, "the width of the text")?;

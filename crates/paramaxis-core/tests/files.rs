@@ -519,8 +519,14 @@ fn everything() -> (Project, ElementId) {
                 ],
                 ..Default::default()
             })?;
-            let words = Draft::Text(Note::new(Point2::new(20.0, 30.0), "On paper"));
-            t.create_draft_on(Side::Sheet(sheet), words)?;
+            let words = Note {
+                leader: vec![corner(0.1 + 0.2, 3.0)],
+                more: vec![vec![corner(1.0, 1.0), corner(2.0, 1.0 / 3.0)]],
+                curved: true,
+                meets: [Meets::Last, Meets::Middle],
+                ..Note::new(Point2::new(20.0, 30.0), "On paper")
+            };
+            t.create_draft_on(Side::Sheet(sheet), Draft::Text(words))?;
             assert!(t.sheet(sheet).is_ok());
             t.set_project(ProjectInfo {
                 name: "A building".into(),
@@ -1834,12 +1840,23 @@ fn files_saved_by_format_109_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_110_still_open() {
+    let doc = Document::from_file(include_str!("data/format-110.paramaxis")).unwrap();
+    assert!(
+        doc.notes()
+            .iter()
+            .all(|(_, _, n)| n.more.is_empty() && !n.curved)
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_110_still_open() {
-    assert_eq!(FORMAT_VERSION, 110);
-    let text = include_str!("data/format-110.paramaxis");
+fn files_saved_by_format_111_still_open() {
+    assert_eq!(FORMAT_VERSION, 111);
+    let text = include_str!("data/format-111.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

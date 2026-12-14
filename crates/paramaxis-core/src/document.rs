@@ -1726,7 +1726,7 @@ impl Document {
             | Category::DetailItems
             | Category::FilledRegions => &[Comments],
             Category::Tags => &[Leader],
-            Category::TextNotes => &[Contents, TextAlign, TextWidth, Comments],
+            Category::TextNotes => &[Contents, Comments, TextAlign, TextWidth],
             Category::ImportedDrawings => &[Level, Comments],
             Category::Areas => &[Level, Area, Perimeter, Number, Name, Comments],
             Category::Rooms => &[

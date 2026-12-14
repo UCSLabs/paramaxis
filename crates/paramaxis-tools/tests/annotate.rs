@@ -90,7 +90,7 @@ fn text_can_point_to_things_and_have_several_lines() {
     let view = doc.view_of(ViewKind::FloorPlan { level }).unwrap();
     let p = Point2::new;
     let mut tool = NoteTool::default();
-    tool.set_corners(2);
+    tool.set_corners(2, false);
     assert_eq!(tool.writing(), None);
     tool.click(&mut doc, view, p(0.0, 0.0)).unwrap();
     assert!(!tool.type_char('a'));

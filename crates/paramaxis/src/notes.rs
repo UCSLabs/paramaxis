@@ -1,21 +1,23 @@
 //! Writing on views: how it is laid out on paper, the options for placing it
 //! and the dialog that changes it.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::ops::Range;
 
 use iced::advanced::text::highlighter::{Format, Highlighter};
 use iced::widget::{button, canvas, column, pick_list, row, space, text, text_editor, text_input};
-use iced::{Center, Element, Fill, Font, Length, Rectangle, Renderer, Theme, mouse};
+use iced::{Center, Element, Fill, Font, Length, Point, Rectangle, Renderer, Size, Theme, mouse};
 use paramaxis_core::{
-    Category, Document, ElementId, Lettering, Line2, ListKind, Note, NoteShape, Point2, TextAlign,
-    Value,
+    Category, Document, ElementId, Lettering, Line2, ListKind, Meets, Note, NoteShape, Point2,
+    TextAlign, Value,
 };
 use paramaxis_tools::NoteTool;
 
 use crate::app::App;
 use crate::dialog::{cancel, main, title};
 use crate::drawing::{Align, p, width_in};
+use crate::plan::{self, ACCENT, BOX_THRESHOLD, Mark, Transform};
 use crate::properties;
 
 const TEXT_SIZE: f32 = 12.0;
@@ -227,18 +229,56 @@ pub fn extent(shape: &NoteShape, paper: f64) -> [Point2; 2] {
     [p(left, at.y - down - half), p(left + wide, at.y + half)]
 }
 
-/// From what a note points to, to the nearer side of its first line.
-pub fn leader(shape: &NoteShape, paper: f64) -> Option<Leader> {
-    let note = &shape.note;
-    let (tip, from) = (*note.leader.first()?, *note.leader.last()?);
+/// Where leaders that come from the left meet it, and those from the right.
+fn meeting(shape: &NoteShape, paper: f64) -> [Point2; 2] {
     let [low, high] = extent(shape, paper);
     let gap = shape.height * GAP * paper;
-    let end = match from.x <= (low.x + high.x) / 2.0 {
-        true => p(low.x - gap, note.at.y),
-        false => p(high.x + gap, note.at.y),
+    let half = shape.height * paper / 2.0;
+    let y = |side: usize| match shape.note.meets[side] {
+        Meets::First => high.y - half,
+        Meets::Middle => (low.y + high.y) / 2.0,
+        Meets::Last => low.y + half,
     };
-    let mut points = note.leader.clone();
-    points.push(end);
+    [p(low.x - gap, y(0)), p(high.x + gap, y(1))]
+}
+
+/// Which side a leader comes from: 0 for the left.
+fn side_of(shape: &NoteShape, paper: f64, leader: &[Point2]) -> usize {
+    let [low, high] = extent(shape, paper);
+    let from = leader.last().map_or(low.x, |q| q.x);
+    usize::from(from > (low.x + high.x) / 2.0)
+}
+
+/// How many lines a leader that bends is made of.
+const BENDS: usize = 24;
+
+/// From each thing that a note points to, to the nearer side of it.
+pub fn leaders(shape: &NoteShape, paper: f64) -> Vec<Leader> {
+    let ends = meeting(shape, paper);
+    let all = shape.note.leaders();
+    let all = all.map(|leader| {
+        let end = ends[side_of(shape, paper, leader)];
+        match leader[..] {
+            [tip, corner] if shape.note.curved => {
+                let bent = (0..=BENDS).map(|i| {
+                    let t = i as f64 / BENDS as f64;
+                    let [a, b, c] = [(1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t];
+                    p(
+                        a * tip.x + b * corner.x + c * end.x,
+                        a * tip.y + b * corner.y + c * end.y,
+                    )
+                });
+                pointing(bent.collect(), paper)
+            }
+            _ => pointing(leader.iter().copied().chain([end]).collect(), paper),
+        }
+    });
+    all.collect()
+}
+
+/// A leader by those points, the first of which is its tip.
+fn pointing(points: Vec<Point2>, paper: f64) -> Leader {
+    let tip = points[0];
     let first = Line2::new(tip, points[1]);
     let (x, y) = match first.length() > 1e-6 {
         true => first.direction_at(0.0),
@@ -251,10 +291,289 @@ pub fn leader(shape: &NoteShape, paper: f64) -> Option<Leader> {
             tip.y + y * long + x * half * side,
         )
     };
-    Some(Leader {
+    Leader {
         points,
         head: [tip, corner(1.0), corner(-1.0)],
+    }
+}
+
+// ---- Dragging ----
+
+/// Part of a note that can be dragged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    /// A point of one of its leaders: 0 for the tip, or 1 for the corner.
+    Leader(usize, usize),
+    /// How wide it can be.
+    Width,
+}
+
+/// What is held of the note that is selected, where that was pressed and where
+/// it has been taken to.
+#[derive(Debug, Clone, Copy)]
+pub struct Held {
+    hold: Hold,
+    from: Point,
+    to: Option<Point2>,
+}
+
+impl Held {
+    pub fn drag(&mut self, at: Point, to: Point2) {
+        if self.to.is_some() || self.from.distance(at) >= BOX_THRESHOLD {
+            self.to = Some(to);
+        }
+    }
+
+    /// The note once it is let go, if it was dragged at all.
+    pub fn done(self, shape: &NoteShape, paper: f64) -> Option<Box<Note>> {
+        Some(Box::new(dragged(shape, paper, self.hold, self.to?)))
+    }
+}
+
+/// The note that is selected, if nothing else is.
+pub fn chosen<'a>(
+    marks: &'a [(ElementId, Mark)],
+    selected: &BTreeSet<ElementId>,
+) -> Option<(ElementId, &'a NoteShape)> {
+    let id = selected.first().filter(|_| selected.len() == 1)?;
+    let (_, mark) = marks.iter().find(|(mark, _)| mark == id)?;
+    Some((*id, mark.note()?))
+}
+
+fn holds(shape: &NoteShape, paper: f64) -> Vec<(Hold, Point2)> {
+    let [low, high] = extent(shape, paper);
+    let x = match shape.note.align {
+        TextAlign::Right => low.x,
+        _ => high.x,
+    };
+    let leaders = shape.note.leaders().enumerate();
+    let leaders = leaders.flat_map(|(i, leader)| {
+        let points = leader.iter().enumerate();
+        points.map(move |(j, q)| (Hold::Leader(i, j), *q))
+    });
+    let width = (Hold::Width, p(x, (low.y + high.y) / 2.0));
+    leaders.chain([width]).collect()
+}
+
+/// What of the note would be dragged from a place on the screen.
+pub fn held_at(
+    shape: &NoteShape,
+    paper: f64,
+    (view, size): (Transform, Size),
+    at: Point,
+) -> Option<Held> {
+    let holds = holds(shape, paper).into_iter();
+    let near = holds.map(|(hold, q)| (view.to_screen(q, size).distance(at), hold));
+    let near = near.filter(|(off, _)| *off <= 7.0);
+    let (_, hold) = near.min_by(|a, b| a.0.total_cmp(&b.0))?;
+    Some(Held {
+        hold,
+        from: at,
+        to: None,
     })
+}
+
+fn dragged(shape: &NoteShape, paper: f64, hold: Hold, to: Point2) -> Note {
+    let mut note = shape.note.clone();
+    match hold {
+        Hold::Leader(i, j) => {
+            let mut all: Vec<_> = note.leaders().cloned().collect();
+            let Some(point) = all.get_mut(i).and_then(|l| l.get_mut(j)) else {
+                return note;
+            };
+            *point = to;
+            // A corner settles level with the line that the leader goes to.
+            let level = meeting(shape, paper)[side_of(shape, paper, &all[i])].y;
+            if j == 1 && (to.y - level).abs() < 1.5 * paper {
+                all[i][j].y = level;
+            }
+            note.set_leaders(all);
+        }
+        Hold::Width => {
+            let [low, high] = extent(shape, paper);
+            let wide = match note.align {
+                TextAlign::Left => to.x - low.x,
+                TextAlign::Center => 2.0 * (to.x - note.at.x),
+                TextAlign::Right => high.x - to.x,
+            };
+            let wide = (wide / paper).max(shape.height * 2.0);
+            note.width = Some((wide * 2.0).round() / 2.0);
+        }
+    }
+    note
+}
+
+/// Draws the dots to drag the selected note by, and how it would be.
+pub fn draw_holds(
+    frame: &mut canvas::Frame,
+    shape: &NoteShape,
+    scale: u32,
+    view: Transform,
+    held: Option<&Held>,
+) {
+    let (paper, size) = (f64::from(scale), frame.size());
+    let moved = held.and_then(|held| held.done(shape, paper));
+    let moved = moved.map(|note| NoteShape {
+        note: *note,
+        height: shape.height,
+    });
+    if let Some(moved) = &moved {
+        plan::draw_note(frame, moved, view, scale, ACCENT.into());
+    }
+    for (_, at) in holds(moved.as_ref().unwrap_or(shape), paper) {
+        let dot = canvas::Path::circle(view.to_screen(at, size), 4.5);
+        frame.fill(&dot, plan::tone(ACCENT));
+        let rim = canvas::Stroke::default().with_color(plan::tone(plan::SHEET));
+        frame.stroke(&dot, rim.with_width(1.0));
+    }
+}
+
+// ---- Leaders of one that is there already ----
+
+/// What the leaders of a note are like.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pointing {
+    Nothing,
+    Straight,
+    Corner,
+    Curved,
+}
+
+impl Pointing {
+    const ALL: [Self; 4] = [Self::Nothing, Self::Straight, Self::Corner, Self::Curved];
+
+    fn of(note: &Note) -> Self {
+        match note.leaders().map(Vec::len).max() {
+            None => Self::Nothing,
+            Some(2) if note.curved => Self::Curved,
+            Some(2) => Self::Corner,
+            Some(_) => Self::Straight,
+        }
+    }
+
+    /// How many clicks they take, and whether they bend.
+    pub fn parts(self) -> (usize, bool) {
+        match self {
+            Self::Nothing => (0, false),
+            Self::Straight => (1, false),
+            Self::Corner => (2, false),
+            Self::Curved => (2, true),
+        }
+    }
+}
+
+impl fmt::Display for Pointing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Nothing => "No leader",
+            Self::Straight => "Straight leader",
+            Self::Corner => "Leader with a corner",
+            Self::Curved => "Curved leader",
+        })
+    }
+}
+
+/// The note with leaders of another kind to the same places.
+fn repointed(shape: &NoteShape, paper: f64, to: Pointing) -> Note {
+    let mut note = shape.note.clone();
+    let (corners, curved) = to.parts();
+    note.curved = curved;
+    if corners == 0 {
+        note.set_leaders(vec![]);
+        return note;
+    }
+    if note.leader.is_empty() {
+        note = with_leader(shape, paper, 0);
+        note.curved = curved;
+    }
+    let ends = meeting(shape, paper);
+    let all = note.leaders().map(|leader| {
+        let end = ends[side_of(shape, paper, leader)];
+        match leader[..] {
+            [tip] if corners == 2 => {
+                // Level with the writing for a short way.
+                let by = tip.x - end.x;
+                let by = by.signum() * (by.abs() / 2.0).min(5.0 * paper);
+                vec![tip, p(end.x + by, end.y)]
+            }
+            _ => leader[..leader.len().min(corners)].to_vec(),
+        }
+    });
+    let all = all.collect();
+    note.set_leaders(all);
+    note
+}
+
+/// The note with another leader out to the left (0) or the right, below any
+/// that are there, to be dragged to what it is about.
+fn with_leader(shape: &NoteShape, paper: f64, side: usize) -> Note {
+    let mut note = shape.note.clone();
+    let mut all: Vec<_> = note.leaders().cloned().collect();
+    let beside = all.iter().filter(|l| side_of(shape, paper, l) == side);
+    let down = 10.0 + 6.0 * beside.count() as f64;
+    let end = meeting(shape, paper)[side];
+    let out = if side == 0 { -paper } else { paper };
+    let tip = p(end.x + 15.0 * out, end.y - down * paper);
+    all.push(match Pointing::of(&note).parts() {
+        (2, _) => vec![tip, p(end.x + 5.0 * out, end.y)],
+        _ => vec![tip],
+    });
+    note.set_leaders(all);
+    note
+}
+
+/// What can be done to the leaders of the note that is selected.
+pub fn bar<'a>(shape: &NoteShape, paper: f64) -> Element<'a, Box<Note>> {
+    let note = &shape.note;
+    let press = |label: &'static str, to: Option<Note>| {
+        button(text(label).size(TEXT_SIZE))
+            .padding([3, 8])
+            .style(button::subtle)
+            .on_press_maybe(to.map(Box::new))
+    };
+    let removed = (!note.leader.is_empty()).then(|| {
+        let mut note = note.clone();
+        let mut all: Vec<_> = note.leaders().cloned().collect();
+        all.pop();
+        note.set_leaders(all);
+        note
+    });
+    let changed = shape.clone();
+    let names = ["first line", "middle", "last line"];
+    let meets = [0, 1].map(|side| {
+        let mut leaders = note.leaders();
+        let used = leaders.any(|l| side_of(shape, paper, l) == side);
+        used.then(|| {
+            let prefix = ["Left to", "Right to"][side];
+            let named = |m: Meets| Named(m, format!("{prefix} {}", names[m as usize]));
+            let note = note.clone();
+            pick_list(Meets::ALL.map(named), Some(named(note.meets[side])), {
+                move |to| {
+                    let mut note = note.clone();
+                    note.meets[side] = to.0;
+                    Box::new(note)
+                }
+            })
+            .text_size(TEXT_SIZE)
+            .padding([3, 8])
+        })
+    });
+    let [left, right] = meets;
+    row![
+        pick_list(Pointing::ALL, Some(Pointing::of(note)), move |to| {
+            Box::new(repointed(&changed, paper, to))
+        })
+        .text_size(TEXT_SIZE)
+        .padding([3, 8]),
+        press("Add on left", Some(with_leader(shape, paper, 0))),
+        press("Add on right", Some(with_leader(shape, paper, 1))),
+        press("Remove last", removed),
+    ]
+    .push(left)
+    .push(right)
+    .spacing(8)
+    .align_y(Center)
+    .into()
 }
 
 /// Whether a place is on the writing or its leader.
@@ -268,7 +587,8 @@ pub fn is_at(shape: &NoteShape, paper: f64, at: Point2, reach: f64) -> bool {
         let line = Line2::new(w[0], w[1]);
         line.length() > 1e-6 && Line2::new(line.nearest(at), at).length() <= reach
     };
-    on || leader(shape, paper).is_some_and(|l| l.points.windows(2).any(near))
+    let mut leaders = leaders(shape, paper).into_iter();
+    on || leaders.any(|l| l.points.windows(2).any(near))
 }
 
 /// What a note being typed would look like.
@@ -288,7 +608,8 @@ fn first_type(doc: &Document) -> Option<ElementId> {
 
 #[derive(Debug, Clone)]
 pub enum Edit {
-    Corners(usize),
+    Pointing(Pointing),
+    Look(Which),
     Align(TextAlign),
     Kind(ElementId),
     Width(String),
@@ -336,15 +657,32 @@ fn aligns() -> [Named<TextAlign>; 3] {
 }
 
 pub fn strip<'a>(doc: &Document, tool: &NoteTool, typed: Option<&String>) -> Element<'a, Edit> {
-    let leaders = ["No leader", "Straight leader", "Leader with a corner"];
-    let leaders: Vec<_> = (0..3).map(|i| Named(i, leaders[i].into())).collect();
-    let leader = leaders.get(tool.corners()).cloned();
+    let parts = (tool.corners(), tool.curved());
+    let leader = Pointing::ALL.into_iter().find(|p| p.parts() == parts);
+    let looks = [
+        (Which::Bold, "B"),
+        (Which::Italic, "I"),
+        (Which::Underline, "U"),
+    ];
+    let looks = looks.map(|(which, letter)| {
+        let mut look = tool.look;
+        let on = *which.of(&mut look);
+        let shown = Lettering {
+            underline: false,
+            ..look_of(which)
+        };
+        button(text(letter).size(TEXT_SIZE).font(font(shown)))
+            .padding([3, 8])
+            .style(crate::ribbon::flat(on))
+            .on_press(Edit::Look(which))
+            .into()
+    });
     let kinds = kinds(doc);
     let kind = tool.kind.or_else(|| first_type(doc));
     let kind = kinds.iter().find(|k| Some(k.0) == kind).cloned();
     let width = typed.cloned().unwrap_or_else(|| shown_width(tool.width));
     row![
-        pick_list(leaders, leader, |l| Edit::Corners(l.0))
+        pick_list(Pointing::ALL, leader, Edit::Pointing)
             .text_size(TEXT_SIZE)
             .padding([3, 8]),
         pick_list(kinds, kind, |k| Edit::Kind(k.0))
@@ -366,6 +704,7 @@ pub fn strip<'a>(doc: &Document, tool: &NoteTool, typed: Option<&String>) -> Ele
             .on_input(Edit::Width),
         text("on paper").size(TEXT_SIZE).style(text::secondary),
     ]
+    .push(tool.is_writing().then(|| row(looks).spacing(2)))
     .spacing(10)
     .align_y(Center)
     .into()
@@ -413,7 +752,7 @@ pub enum Which {
 }
 
 impl Which {
-    fn of(self, look: &mut Lettering) -> &mut bool {
+    pub fn of(self, look: &mut Lettering) -> &mut bool {
         match self {
             Self::Bold => &mut look.bold,
             Self::Italic => &mut look.italic,
@@ -660,7 +999,14 @@ impl App {
             return;
         };
         match edit {
-            Edit::Corners(corners) => tool.set_corners(corners),
+            Edit::Pointing(to) => {
+                let (corners, curved) = to.parts();
+                tool.set_corners(corners, curved);
+            }
+            Edit::Look(which) => {
+                let on = which.of(&mut tool.look);
+                *on = !*on;
+            }
             Edit::Align(align) => tool.align = align,
             Edit::Kind(kind) => tool.kind = Some(kind),
             Edit::Width(typed) => {
@@ -717,6 +1063,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
         let note = Note {
             at: p(0.0, 0.0),
             leader: vec![],
+            more: vec![],
             align: draft.align,
             width: width_from(&draft.width).unwrap_or(note.width),
             ..note.clone()
@@ -922,7 +1269,7 @@ mod tests {
             note.note.leader = vec![p(x, -900.0)];
             let [low, high] = extent(&note, 50.0);
             assert!((high.y - 62.5).abs() < 1e-9 && low.y < -200.0);
-            let found = leader(&note, 50.0).unwrap();
+            let found = leaders(&note, 50.0).remove(0);
             let end = found.points[1];
             assert_eq!(end.y, 0.0);
             assert_eq!(end.x < low.x, from_left);
@@ -932,5 +1279,51 @@ mod tests {
         }
         assert!(is_at(&note, 50.0, p(20.0, -200.0), 10.0));
         assert!(!is_at(&note, 50.0, p(20.0, -2000.0), 10.0));
+    }
+
+    #[test]
+    fn leaders_are_added_bent_and_dragged() {
+        let mut note = shape("Text\nbelow", None);
+        let [low, high] = extent(&note, 50.0);
+        let change = |note: &mut NoteShape, to: Note| {
+            note.note = to;
+        };
+        for side in [0, 1, 1] {
+            let to = with_leader(&note, 50.0, side);
+            change(&mut note, to);
+        }
+        let ends = |note: &NoteShape| -> Vec<Point2> {
+            let all = leaders(note, 50.0).into_iter();
+            all.map(|l| *l.points.last().unwrap()).collect()
+        };
+        let all = ends(&note);
+        assert!(all[0].x < low.x && all[1].x > high.x && all[1] == all[2]);
+        note.note.meets = [Meets::Last, Meets::Middle];
+        let all = ends(&note);
+        assert!((all[0].y + 206.25).abs() < 1e-6 && (all[1].y + 103.125).abs() < 1e-6);
+
+        let to = repointed(&note, 50.0, Pointing::Curved);
+        change(&mut note, to);
+        let bent = &leaders(&note, 50.0)[0];
+        let corner = note.note.leader[1];
+        // It starts towards its corner, and never quite gets there.
+        let near = bent.points.iter().map(|q| Line2::new(*q, corner).length());
+        assert!(near.fold(f64::MAX, f64::min) > 20.0);
+        assert_eq!(
+            (bent.points[0], bent.points.len()),
+            (note.note.leader[0], 25)
+        );
+
+        let to = dragged(&note, 50.0, Hold::Leader(2, 0), p(7.0, 8.0));
+        assert_eq!(to.leaders().nth(2).unwrap()[0], p(7.0, 8.0));
+        let level = all[0].y;
+        let to = dragged(&note, 50.0, Hold::Leader(0, 1), p(-400.0, level + 40.0));
+        assert_eq!(to.leader[1], p(-400.0, level));
+        let to = dragged(&note, 50.0, Hold::Width, p(low.x + 1012.0, 0.0));
+        assert_eq!(to.width, Some(20.0));
+        let to = repointed(&note, 50.0, Pointing::Straight);
+        assert!(to.leaders().all(|l| l.len() == 1) && !to.curved);
+        let to = repointed(&note, 50.0, Pointing::Nothing);
+        assert_eq!(to.leaders().count(), 0);
     }
 }

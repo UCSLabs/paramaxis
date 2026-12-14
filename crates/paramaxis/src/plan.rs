@@ -113,6 +113,8 @@ pub enum Message {
     /// Part of a section, or a jog in it, was dragged to a place, with what to
     /// round distances to.
     Jogged(ElementId, usize, Point2, f64),
+    /// Part of a note was dragged, which makes it this.
+    NoteTo(ElementId, Box<paramaxis_core::Note>),
     /// The end of a grid or reference plane was dragged to a place.
     Stretched(ElementId, usize, Point2),
     /// The name at an end of a grid is to show, or not.
@@ -1000,7 +1002,7 @@ impl Plan {
                 let written = notes::extent(note, f64::from(self.scale));
                 written
                     .into_iter()
-                    .chain(note.note.leader.clone())
+                    .chain(note.note.leaders().flatten().copied())
                     .collect()
             }
             Mark::Drawn(_, d) => {
@@ -1533,6 +1535,15 @@ impl Mark {
         }
     }
 
+    /// The writing that it is, if it is only that.
+    pub fn note(&self) -> Option<&NoteShape> {
+        match self {
+            Self::Note(note) => Some(note),
+            Self::Drawn(_, drawn) => drawn.note.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Whether a point is on it, for writing of some height.
     pub fn is_at(&self, p: Point2, text_height: f64, reach: f64) -> bool {
         let within = |at: Point2, left: f64, right: f64| {
@@ -1710,7 +1721,7 @@ fn write_note(d: &mut Drawing, note: &NoteShape, scale: f64, color: Color) {
             d.line(under.iter().map(paper).collect(), width, color);
         }
     }
-    if let Some(leader) = notes::leader(note, scale) {
+    for leader in notes::leaders(note, scale) {
         d.line(leader.points.iter().map(paper).collect(), THIN, color);
         d.fill(vec![leader.head.iter().map(paper).collect()], color);
     }
@@ -1740,7 +1751,7 @@ pub fn draw_note(frame: &mut Frame, note: &NoteShape, view: Transform, scale: u3
             frame.stroke(&Path::line(screen(a), screen(b)), stroke);
         }
     }
-    if let Some(leader) = notes::leader(note, paper) {
+    for leader in notes::leaders(note, paper) {
         let line = Path::new(|path| {
             path.move_to(screen(leader.points[0]));
             leader.points[1..]
@@ -1994,6 +2005,7 @@ struct State {
     modifiers: keyboard::Modifiers,
     /// The end of a grid that is held, and where that was.
     grip: Option<(ElementId, usize, Point)>,
+    note: Option<notes::Held>,
 }
 
 impl Canvas<'_> {
@@ -2022,6 +2034,13 @@ impl Canvas<'_> {
         let is_one = |c| matches!(c, Category::Grids | Category::ReferencePlanes);
         let mut lines = self.plan.lines.iter();
         lines.find(|l| l.id == id && is_one(l.category))
+    }
+
+    /// The writing that is selected, if nothing else is.
+    fn note(&self) -> Option<(ElementId, &NoteShape)> {
+        self.tool
+            .is_none()
+            .then(|| notes::chosen(&self.plan.marks, self.selected))?
     }
 
     /// Both ends of that on the screen.
@@ -2374,6 +2393,18 @@ impl canvas::Program<Message> for Canvas<'_> {
                     return Some(canvas::Action::capture());
                 }
                 if button == mouse::Button::Left
+                    && let Some((_, shape)) = self.note()
+                    && let Some(held) = notes::held_at(
+                        shape,
+                        self.plan.scale.into(),
+                        (self.transform(size), size),
+                        at,
+                    )
+                {
+                    state.note = Some(held);
+                    return Some(canvas::Action::capture());
+                }
+                if button == mouse::Button::Left
                     && let Some((message, _)) = self.hold_at(at, size)
                 {
                     return publish(message).map(canvas::Action::and_capture);
@@ -2444,6 +2475,24 @@ impl canvas::Program<Message> for Canvas<'_> {
             {
                 state.callout = None;
                 publish(Message::CalloutMoved).map(canvas::Action::and_capture)
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if state.note.is_some() =>
+            {
+                let (id, shape) = self.note()?;
+                match state.note.take()?.done(shape, self.plan.scale.into()) {
+                    Some(note) => {
+                        publish(Message::NoteTo(id, note)).map(canvas::Action::and_capture)
+                    }
+                    None => Some(canvas::Action::request_redraw().and_capture()),
+                }
+            }
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                ..
+            }) if state.note.is_some() => {
+                state.note = None;
+                Some(canvas::Action::request_redraw().and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
                 if state.grip.is_some() =>
@@ -2528,6 +2577,11 @@ impl canvas::Program<Message> for Canvas<'_> {
                     let to = view.to_model(at, size);
                     let crop = cropping::moved(self.plan.crop?, edge, to);
                     return publish(Message::CropTo(crop, view));
+                }
+                if let Some(held) = &mut state.note {
+                    let at = position - (bounds.position() - Point::ORIGIN);
+                    held.drag(at, self.transform(size).to_model(at, size));
+                    return Some(canvas::Action::request_redraw().and_capture());
                 }
                 if let Some((_, from, to)) = &mut state.walk {
                     let at = position - (bounds.position() - Point::ORIGIN);
@@ -2793,6 +2847,15 @@ impl canvas::Program<Message> for Canvas<'_> {
             if strength(id).is_some() {
                 mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
             }
+        }
+        if let Some((_, shape)) = self.note() {
+            notes::draw_holds(
+                &mut overlay,
+                shape,
+                self.plan.scale,
+                view,
+                state.note.as_ref(),
+            );
         }
         for room in &self.plan.rooms {
             let Some(strength) = strength(&room.id) else {

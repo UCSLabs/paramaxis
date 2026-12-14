@@ -128,7 +128,7 @@ pub use material::{Coat, Layers, Material, Texture, USUAL};
 pub use measure::{Lid, RoomEdge, RoomSums};
 pub use model::Through;
 pub use model::{Design, ElementId, FamilyKind, ViewKind};
-pub use notes::{NOTE_HEIGHT, Note, NoteOn, NoteShape};
+pub use notes::{Meets, NOTE_HEIGHT, Note, NoteOn, NoteShape};
 pub use option::{DesignOption, OptionSet};
 pub use parameter::{
     BuiltIn, DataType, NewParameter, Parameter, ParameterGroup, ParameterId, ParameterScope,

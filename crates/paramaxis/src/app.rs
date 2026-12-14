@@ -151,6 +151,7 @@ pub enum Message {
     LineJoined(bool),
     LineOffset(String),
     NoteOptions(crate::notes::Edit),
+    NoteTo(ElementId, Box<paramaxis_core::Note>),
     TagLeader(bool),
     /// Joins the picked corner in another way.
     Join(WallJoin),
@@ -1191,6 +1192,7 @@ impl App {
                 }
             }
             Message::NoteOptions(edit) => self.update_note_options(edit),
+            Message::NoteTo(id, to) => self.change_note(id, *to),
             Message::Linework(line) => self.set_linework(line),
             Message::LineStyle(style) => {
                 if let Some(Tool::ModelLine(tool)) = &mut self.tool {
@@ -1897,6 +1899,7 @@ impl App {
                 let ids: BTreeSet<_> = ids.collect();
                 self.change("Move", |t| t.move_drawn(side, &ids, x, y));
             }
+            sheet::Message::NoteTo(note, to) => self.change_note(note, *to),
             sheet::Message::Picked(i) => {
                 view.selected = i;
                 self.notice = None;
@@ -2176,6 +2179,7 @@ impl App {
             self.last_view = Some(Panel::Elevation(source));
         }
         match message {
+            M::NoteTo(note, to) => self.change_note(note, *to),
             M::ViewChanged(view) => {
                 if let Some(elevation) = self.elevations.get_mut(&source) {
                     elevation.set_view(Some(view));
@@ -2510,6 +2514,7 @@ impl App {
                 };
                 self.change(name, |t| t.lock_dimension(dimension, between, on));
             }
+            plan::Message::NoteTo(note, to) => self.change_note(note, *to),
             plan::Message::Stretched(line, end, to) => {
                 self.notice = None;
                 // Otherwise it would refit, and move under the pointer.
@@ -4281,6 +4286,39 @@ impl App {
         }
     }
 
+    /// A note that had its leaders or its width changed.
+    fn change_note(&mut self, id: ElementId, to: paramaxis_core::Note) {
+        self.notice = None;
+        // Otherwise it would refit, and move under the pointer.
+        for plan in self.plans.values_mut().filter(|p| p.shows(id)) {
+            let view = plan.transform(plan.seen.get());
+            plan.set_view(Some(view));
+        }
+        self.change("Change Note", |t| t.set_note(id, to));
+    }
+
+    /// The leaders of the note that is selected by itself.
+    fn note_bar(&self) -> Option<Element<'_, Message>> {
+        use paramaxis_core::{NoteOn, NoteShape, Side};
+        let id = *self.view.selected.first()?;
+        if self.view.selected.len() != 1 {
+            return None;
+        }
+        let note = self.doc.note(id).ok()?;
+        let mut notes = self.doc.notes().into_iter();
+        let (_, on, _) = notes.find(|(n, ..)| *n == id)?;
+        let paper = match on {
+            NoteOn::Plan(view) => self.doc.view_scale(view).ok()?.into(),
+            NoteOn::Side(Side::Sheet(_)) => 1.0,
+            NoteOn::Side(_) => 100.0,
+        };
+        let shape = NoteShape {
+            note: note.clone(),
+            height: self.doc.note_height(self.doc.type_of(id).ok()?),
+        };
+        Some(crate::notes::bar(&shape, paper).map(move |to| Message::NoteTo(id, to)))
+    }
+
     /// The tool for writing, as it was last set or to make more like one there is.
     fn note_settings(&self, like: Option<ElementId>) -> NoteTool {
         let mut tool = self.last_note.clone();
@@ -4288,7 +4326,7 @@ impl App {
         if let Some((id, note)) = like.and_then(|id| Some((id, self.doc.note(id).ok()?))) {
             tool.kind = self.doc.type_of(id).ok();
             (tool.align, tool.width) = (note.align, note.width);
-            tool.set_corners(note.leader.len());
+            tool.set_corners(note.leader.len(), note.curved);
         }
         let types = self.doc.types_in(Category::TextNotes);
         tool.kind = tool.kind.filter(|k| types.contains(k));
@@ -4368,6 +4406,11 @@ impl App {
                 "z" if modifiers.shift() => self.travel(history::Message::Redo(1)),
                 "z" => self.travel(history::Message::Undo(1)),
                 "y" => self.travel(history::Message::Redo(1)),
+                c @ ("b" | "i" | "u") => self.letter(match c {
+                    "b" => crate::notes::Which::Bold,
+                    "i" => crate::notes::Which::Italic,
+                    _ => crate::notes::Which::Underline,
+                }),
                 _ => {}
             },
             Key::Named(Named::Escape) => {
@@ -4492,6 +4535,17 @@ impl App {
             }
             Ok(())
         });
+    }
+
+    /// What is typed next in a note is bold and so on, or no longer.
+    fn letter(&mut self, which: crate::notes::Which) {
+        if let Some(Tool::Note(tool)) = &mut self.tool
+            && tool.is_writing()
+        {
+            let on = which.of(&mut tool.look);
+            *on = !*on;
+            self.refresh_tool();
+        }
     }
 
     fn character(&mut self, c: char) {
@@ -6814,6 +6868,7 @@ impl App {
             None => self
                 .cloud_bar()
                 .or_else(|| self.sheet_mark_bar())
+                .or_else(|| self.note_bar())
                 .or_else(|| self.measures_bar()),
             _ => None,
         };
@@ -14535,7 +14590,9 @@ mod tests {
         let (mut ui, [a, b]) = room();
         ui.named(key::Named::Escape);
         ui.type_keys("tx");
-        let _ = ui.0.update(Message::NoteOptions(Edit::Corners(1)));
+        let _ = ui.0.update(Message::NoteOptions(Edit::Pointing(
+            crate::notes::Pointing::Straight,
+        )));
         let _ =
             ui.0.update(Message::NoteOptions(Edit::Align(TextAlign::Center)));
         ui.enter("Note Wrap", "30");
@@ -14773,6 +14830,49 @@ mod tests {
                     .unwrap(),
             )
         });
+    }
+
+    #[test]
+    fn leaders_of_notes_are_changed_in_place() {
+        use paramaxis_core::Point2;
+        let (mut ui, [a, _]) = room();
+        ui.named(key::Named::Escape);
+        let plan = ui.0.front_plan().unwrap();
+        ui.move_to(PLAN);
+        let size = ui.0.plans[&plan].seen.get();
+        let view = ui.0.plans[&plan].transform(size);
+        ui.0.plans.get_mut(&plan).unwrap().set_view(Some(view));
+        let screen = |q| in_pane(view.to_screen(q, size), size);
+        // Bold while it is first typed.
+        ui.0.run(Command::Note);
+        ui.click(Point::new(a.x + 60.0, a.y - 60.0));
+        ui.key("b", keyboard::Modifiers::COMMAND);
+        ui.type_keys("Seal");
+        ui.choose("B");
+        ui.type_keys(" here");
+        ui.named(key::Named::Enter);
+        ui.named(key::Named::Escape);
+        let (id, _, note) = ui.0.doc.notes()[0];
+        assert_eq!(note.text, "Seal here");
+        assert!(note.look_of(0..4).bold && !note.look_of(4..9).bold);
+
+        ui.0.select(Some(id));
+        ui.choose("Add on left");
+        ui.choose("Add on right");
+        let note = |ui: &Ui| ui.0.doc.note(id).unwrap().clone();
+        assert_eq!(note(&ui).leaders().count(), 2);
+        let tip = note(&ui).leader[0];
+        let to = Point2::new(tip.x + 300.0, tip.y - 400.0);
+        let (from, onto) = (screen(tip), screen(to));
+        ui.drag(from, onto, keyboard::Modifiers::empty());
+        let moved = note(&ui).leader[0];
+        assert!(
+            (moved.x - to.x).hypot(moved.y - to.y) < 30.0,
+            "{moved:?} {to:?}"
+        );
+        assert_eq!(ui.selected(), 1);
+        ui.choose("Remove last");
+        assert_eq!(note(&ui).leaders().count(), 1);
     }
 
     #[test]

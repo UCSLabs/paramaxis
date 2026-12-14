@@ -1,8 +1,8 @@
 //! Tools for writing on plans: dimensions, tags and text.
 
 use paramaxis_core::{
-    BuildingModel, Category, DimensionShape, Document, Draft, Edge, ElementId, Error, Line2, Note,
-    Part, Point2, Reference, Result, Side, SideReference, TextAlign,
+    BuildingModel, Category, DimensionShape, Document, Draft, Edge, ElementId, Error, Lettering,
+    Line2, Note, Part, Point2, Reference, Result, Side, SideReference, TextAlign,
 };
 
 use crate::geometry::{nearest_on, vec};
@@ -360,10 +360,14 @@ pub struct NoteTool {
     /// How many clicks come before the one for the writing: one for what it
     /// points to, and another for a corner on the way.
     corners: usize,
+    curved: bool,
     leader: Vec<Point2>,
     at: Option<Point2>,
     hover: Option<Point2>,
-    typed: String,
+    /// Each letter with how it looks.
+    typed: Vec<(char, Lettering)>,
+    /// How the next one will look.
+    pub look: Lettering,
     /// The upright view it is on, if not a plan.
     side: Option<Side>,
 }
@@ -375,10 +379,12 @@ impl Default for NoteTool {
             align: TextAlign::Left,
             width: None,
             corners: 0,
+            curved: false,
             leader: vec![],
             at: None,
             hover: None,
-            typed: String::new(),
+            typed: vec![],
+            look: Lettering::default(),
             side: None,
         }
     }
@@ -400,10 +406,15 @@ impl NoteTool {
         self.corners
     }
 
-    /// Whether there is a leader, and whether it has a corner.
-    pub fn set_corners(&mut self, corners: usize) {
+    pub fn curved(&self) -> bool {
+        self.curved
+    }
+
+    /// Whether there is a leader, whether it has a corner, and whether it bends
+    /// round that.
+    pub fn set_corners(&mut self, corners: usize, curved: bool) {
         self.escape();
-        self.corners = corners.min(2);
+        (self.corners, self.curved) = (corners.min(2), curved);
     }
 
     /// The note as it would be, with a bar where the next letter goes.
@@ -412,7 +423,8 @@ impl NoteTool {
             Some(at) => at,
             None => self.hover.filter(|_| !self.leader.is_empty())?,
         };
-        Some(self.note(at, format!("{}|", self.typed)))
+        let bar = [('|', self.look)];
+        Some(self.note(at, self.typed.iter().copied().chain(bar)))
     }
 
     /// Whether what is typed goes into a note.
@@ -420,13 +432,26 @@ impl NoteTool {
         self.at.is_some()
     }
 
-    fn note(&self, at: Point2, text: String) -> Note {
-        Note {
+    fn note(&self, at: Point2, letters: impl Iterator<Item = (char, Lettering)>) -> Note {
+        let letters: Vec<_> = letters.collect();
+        let text: String = letters.iter().map(|(c, _)| c).collect();
+        let mut note = Note {
             align: self.align,
             width: self.width,
             leader: self.leader.clone(),
+            curved: self.curved && self.corners == 2,
             ..Note::new(at, &text)
+        };
+        let mut from = 0;
+        for alike in letters.chunk_by(|a, b| a.1 == b.1) {
+            let to = from + alike.iter().map(|(c, _)| c.len_utf8()).sum::<usize>();
+            let look = alike[0].1;
+            if look != Lettering::default() {
+                note.set_look(from..to, |l| *l = look);
+            }
+            from = to;
         }
+        note
     }
 
     /// The pointer has moved over a plan, or over an upright view.
@@ -480,11 +505,21 @@ impl NoteTool {
     }
 
     pub fn enter(&mut self, doc: &mut Document, view: ElementId) -> Result<Option<ElementId>> {
-        let text = self.typed.trim().to_string();
-        let Some(at) = self.at.filter(|_| !text.is_empty()) else {
+        let mut words = &self.typed[..];
+        while let [(c, _), rest @ ..] = words
+            && c.is_whitespace()
+        {
+            words = rest;
+        }
+        while let [rest @ .., (c, _)] = words
+            && c.is_whitespace()
+        {
+            words = rest;
+        }
+        let Some(at) = self.at.filter(|_| !words.is_empty()) else {
             return Ok(None);
         };
-        let note = self.note(at, text);
+        let note = self.note(at, words.iter().copied());
         let (side, kind) = (self.side, self.kind);
         self.escape();
         let made = doc.transact("Text", |t| {
@@ -502,7 +537,7 @@ impl NoteTool {
 
     pub fn type_char(&mut self, c: char) -> bool {
         if self.at.is_some() {
-            self.typed.push(c);
+            self.typed.push((c, self.look));
         }
         self.at.is_some()
     }
@@ -517,6 +552,7 @@ impl NoteTool {
         self.typed.clear();
         self.leader.clear();
         (self.at, self.hover) = (None, None);
+        self.look = Lettering::default();
         begun
     }
 }

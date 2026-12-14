@@ -795,7 +795,7 @@ fn editor<'a>(doc: &Document, p: &Parameter, drafts: &Drafts) -> Element<'a, Mes
     if let Some(Value::Text(words)) = &p.value
         && let Some((first, _)) = words.split_once('\n')
     {
-        return text(format!("{first} …"))
+        return text(shortened(first))
             .size(TEXT_SIZE)
             .style(text::secondary)
             .into();
@@ -926,6 +926,12 @@ pub fn number(v: f64, unit: &str) -> String {
 
 fn display(doc: &Document, p: &Parameter) -> String {
     shown(doc, p.value.as_ref())
+}
+
+/// The first line of a long text, as much as there is room for.
+fn shortened(line: &str) -> String {
+    let start: String = line.chars().take(24).collect();
+    format!("{} …", start.trim_end())
 }
 
 /// A value as text, with its unit.
