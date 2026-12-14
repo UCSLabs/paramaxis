@@ -131,7 +131,9 @@ fn change(one: &mut Arrangement, message: Message) {
             }
         }
         Message::GroupBy(i, by) => match (by, one.groups.get_mut(i)) {
-            (Some(by), Some(group)) => group.by = by,
+            // How many characters count goes with what they are of.
+            (Some(by), Some(group)) if group.by != by => *group = Grouping { by, leading: None },
+            (Some(_), Some(_)) => {}
             (Some(by), None) => one.groups.push(Grouping { by, leading: None }),
             (None, Some(_)) => drop(one.groups.remove(i)),
             (None, None) => {}
@@ -182,13 +184,12 @@ impl<T> fmt::Display for Pick<T> {
 }
 
 fn facts<'a>(
-    shelf: Shelf,
+    all: &[(Fact, String)],
     current: Option<Fact>,
     message: impl Fn(Option<Fact>) -> Message + 'a,
 ) -> Element<'a, Message> {
     let mut choices = vec![Pick(None, "(none)".into())];
-    let all = shelf.facts().iter();
-    choices.extend(all.map(|f| Pick(Some(*f), f.name().into())));
+    choices.extend(all.iter().map(|(f, name)| Pick(Some(*f), name.clone())));
     let current = choices.iter().find(|c| c.0 == current).cloned();
     pick_list(choices, current, move |c| message(c.0))
         .text_size(TEXT_SIZE)
@@ -286,12 +287,12 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
         .height(Fill)
         .into(),
         Some(one) => {
-            let shelf = one.shelf;
+            let known = doc.facts_for(one.shelf);
             let tests = Test::ALL.map(|t| Pick(t, t.name().into()));
             let rules = (0..Arrangement::MOST_RULES).take(one.rules.len() + 1);
             let rules = rules.map(|i| {
                 let rule = one.rules.get(i);
-                let fact = facts(shelf, rule.map(|r| r.fact), move |f| {
+                let fact = facts(&known, rule.map(|r| r.fact), move |f| {
                     Message::RuleFact(i, f)
                 });
                 let rest = rule.map(|r| {
@@ -310,7 +311,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
             let groups = (0..Arrangement::MOST_GROUPS).take(one.groups.len() + 1);
             let groups = groups.map(|i| {
                 let group = one.groups.get(i);
-                let by = facts(shelf, group.map(|g| g.by), move |f| Message::GroupBy(i, f));
+                let by = facts(&known, group.map(|g| g.by), move |f| Message::GroupBy(i, f));
                 let leading = group.map(|g| {
                     let count = g.leading.map(|n| n.to_string()).unwrap_or_default();
                     let id = format!("leading {i}");
@@ -321,10 +322,10 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
                 });
                 row![by].push(leading).spacing(8).align_y(Center).into()
             });
-            let sorts = shelf.facts().iter().map(|f| Pick(*f, f.name().into()));
+            let sorts = known.iter().map(|(f, name)| Pick(*f, name.clone()));
             let sorts: Vec<_> = sorts.collect();
-            let sort = Pick(one.sort, one.sort.name().into());
-            let sort = pick_list(sorts, Some(sort), |c| Message::Sort(c.0))
+            let sort = sorts.iter().find(|s| s.0 == one.sort).cloned();
+            let sort = pick_list(sorts, sort, |c| Message::Sort(c.0))
                 .text_size(TEXT_SIZE)
                 .padding([3, 8])
                 .width(170);

@@ -351,6 +351,9 @@ pub(crate) struct View {
     /// Edges that it draws in its own way.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linework: Vec<crate::ViewEdge>,
+    /// What the project's own parameters are on it.
+    #[serde(with = "pairs", default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: Values,
     #[serde(flatten)]
     pub settings: crate::ViewSettings,
 }
@@ -372,6 +375,7 @@ impl View {
             part_of: None,
             underlay: None,
             linework: vec![],
+            values: Values::new(),
             settings: Default::default(),
         }
     }
@@ -758,7 +762,7 @@ impl Record {
 }
 
 /// Stores a parameter table as a list of pairs, since JSON keys must be text.
-mod pairs {
+pub(crate) mod pairs {
     use serde::{Deserialize, Deserializer, Serializer};
 
     use super::Values;

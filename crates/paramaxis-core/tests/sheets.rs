@@ -81,6 +81,144 @@ fn there_is_one_project() {
 }
 
 #[test]
+fn views_sheets_and_schedules_have_parameters_of_the_project() {
+    use browse::*;
+    let mut p = project();
+    let on = [Category::Views, Category::Sheets, Category::Schedules];
+    let per_type = NewParameter::new("Stage", DataType::Text, ParameterScope::Type);
+    let made = p
+        .doc
+        .transact("Add", |t| t.add_project_parameter(per_type, &on[..1]));
+    assert!(made.is_err(), "views are of no type");
+    let def = NewParameter::new("Stage", DataType::Text, ParameterScope::Instance);
+    let (stage, sheets, list, garden, cut) = p
+        .doc
+        .transact("Add", |t| {
+            let stage = t.add_project_parameter(def, &on)?;
+            let sheets = ["A1", "A2", "A3"].map(|n| t.create_sheet(sheet(n, &[])).unwrap());
+            let list = t.create_schedule(Schedule::standard(Category::Doors))?;
+            let garden = t.create_named_view("Garden", Upright::default())?;
+            let line = Line2::new(Point2::new(0.0, 0.0), Point2::new(5000.0, 0.0));
+            let cut = t.create_section(line, 3000.0)?;
+            Ok((stage, sheets, list, garden, cut))
+        })
+        .unwrap();
+    let plan = p.doc.views()[0].0;
+    let all = [
+        Listed::Plan(plan),
+        Listed::Upright(None),
+        Listed::Upright(Some(Side::Facing(Facing::West))),
+        Listed::Upright(Some(Side::Section(cut))),
+        Listed::Upright(Some(Side::Model(garden))),
+        Listed::Sheet(sheets[0]),
+        Listed::Sheet(sheets[2]),
+        Listed::Schedule(list),
+    ];
+    let text = |t: &str| Some(Value::Text(t.into()));
+    for of in all {
+        assert_eq!(p.doc.own_value(of, stage), None);
+        let set = |t: &mut Transaction<'_>| t.set_own_value(of, stage, text("Tender"));
+        p.doc.transact("Set", set).unwrap();
+        assert_eq!(p.doc.own_value(of, stage), text("Tender"), "{of:?}");
+        assert_eq!(p.doc.fact(of, Fact::Own(stage)), "Tender");
+        let wrong = |t: &mut Transaction<'_>| t.set_own_value(of, stage, Some(Value::Length(1.0)));
+        assert!(p.doc.transact("Set", wrong).is_err(), "{of:?}");
+    }
+    // One thing is not taken for another.
+    let wrong = |t: &mut Transaction<'_>| t.set_own_value(Listed::Plan(list), stage, text("X"));
+    assert!(p.doc.transact("Set", wrong).is_err());
+
+    // Copies start the same, and parts of a plan have their own.
+    let (copy, part, twin, beside) = p
+        .doc
+        .transact("Copy", |t| {
+            let copy = t.duplicate_view(plan, "Copy", false)?;
+            let part = t.create_part(plan, "Part")?;
+            let twin = t.duplicate_sheet(sheets[0], SheetCopy::Empty)?;
+            let beside = t.duplicate_side(Side::Section(cut), false)?;
+            t.set_own_value(Listed::Plan(plan), stage, text("As built"))?;
+            t.set_view_scale(plan, 20)?;
+            Ok((copy, part, twin, beside))
+        })
+        .unwrap();
+    for of in [
+        Listed::Plan(copy),
+        Listed::Plan(part),
+        Listed::Sheet(twin),
+        Listed::Upright(Some(Side::Section(beside))),
+    ] {
+        assert_eq!(p.doc.own_value(of, stage), text("Tender"), "{of:?}");
+    }
+
+    // Sheets in folders by it, with those that have none last.
+    let by = Arrangement {
+        active: true,
+        groups: vec![Grouping {
+            by: Fact::Own(stage),
+            leading: None,
+        }],
+        rules: vec![BrowseRule {
+            fact: Fact::Own(stage),
+            test: Test::IsNot,
+            text: "Other".into(),
+        }],
+        sort: Fact::Own(stage),
+        ..Arrangement::new(Shelf::Sheets, "By stage")
+    };
+    let folders = p.doc.arranged(&by);
+    let names = folders.iter().map(|b| match b {
+        Branch::Folder(name, inside) => (name.as_str(), inside.len()),
+        Branch::Item(_) => ("", 0),
+    });
+    assert_eq!(names.collect::<Vec<_>>(), [("Tender", 3), ("", 1)]);
+    let info = ProjectInfo {
+        browsing: vec![by],
+        ..p.doc.project()
+    };
+    p.doc.transact("Sort", |t| t.set_project(info)).unwrap();
+    let known = p.doc.facts_for(Shelf::Sheets);
+    assert_eq!(known.last(), Some(&(Fact::Own(stage), "Stage".into())));
+
+    // Schedules brought into another project bring the parameter.
+    let mut other = Document::new();
+    let brought = other.transact("Bring", |t| t.bring_views(&p.doc, &[list]));
+    let brought = Listed::Schedule(brought.unwrap()[0]);
+    let there = other.parameters_for(Category::Schedules)[0];
+    assert_eq!(other.own_value(brought, there), text("Tender"));
+
+    // Sheets no longer have it, and nothing goes by it.
+    let mut fewer = p.doc.project_parameter(stage).unwrap();
+    fewer.categories.remove(&Category::Sheets);
+    p.doc
+        .transact("Edit", |t| t.edit_project_parameter(stage, fewer))
+        .unwrap();
+    assert_eq!(p.doc.own_value(Listed::Sheet(sheets[0]), stage), None);
+    assert_eq!(
+        p.doc.own_value(Listed::Schedule(list), stage),
+        text("Tender")
+    );
+    let by = p.doc.arrangement(Shelf::Sheets).unwrap();
+    assert!(by.groups.is_empty() && by.rules.is_empty());
+    assert_eq!(by.sort, Fact::Number);
+    p.doc.undo(1);
+    assert_eq!(
+        p.doc.own_value(Listed::Sheet(sheets[0]), stage),
+        text("Tender")
+    );
+    let by = p.doc.arrangement(Shelf::Sheets).unwrap();
+    assert_eq!(by.sort, Fact::Own(stage));
+
+    // It goes altogether.
+    p.doc.transact("Delete", |t| t.delete(stage)).unwrap();
+    for of in all {
+        assert_eq!(p.doc.own_value(of, stage), None);
+    }
+    let by = p.doc.arrangement(Shelf::Sheets).unwrap();
+    assert_eq!(by.sort, Fact::Number);
+    Document::from_file(&p.doc.to_file()).unwrap();
+}
+
+#[test]
 fn the_browser_is_sorted_into_folders() {
     use browse::*;
     let mut p = project();

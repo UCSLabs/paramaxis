@@ -2391,7 +2391,7 @@ fn global(t: &Transaction<'_>, name: &str) -> Option<ElementId> {
 }
 
 /// What "value" gives for a parameter that holds a kind of thing.
-fn value_of(
+pub fn value_of(
     t: &Transaction<'_>,
     names: &Names,
     a: &Args<'_>,

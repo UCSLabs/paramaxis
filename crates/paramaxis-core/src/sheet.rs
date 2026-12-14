@@ -170,6 +170,13 @@ pub struct Sheet {
     pub size: PaperSize,
     pub drawn_by: String,
     pub checked_by: String,
+    /// What the project's own parameters are on it.
+    #[serde(
+        with = "crate::model::pairs",
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub values: std::collections::BTreeMap<crate::ParameterId, crate::Value>,
     pub date: String,
     pub viewports: Vec<Viewport>,
     /// What each view on it is numbered, as in "2 / A101". Any without a
@@ -376,6 +383,7 @@ impl Sheet {
 
     pub(crate) fn check(&self, doc: &Document) -> Result<()> {
         check_name(&self.number)?;
+        doc.check_own_values(crate::Category::Sheets, &self.values)?;
         check_name(&self.name)?;
         for (i, (_, number)) in self.numbers.iter().enumerate() {
             check_name(number)?;
@@ -628,7 +636,7 @@ impl Transaction<'_> {
         if let Some(problem) = project.problem() {
             return Err(Error::InvalidValue(problem.into()));
         }
-        crate::browse::check_arrangements(&project.browsing)?;
+        crate::browse::check_arrangements(self, &project.browsing)?;
         project.underlay.map_or(Ok(()), |u| u.check(self))?;
         let id = {
             let mut records = self.others();

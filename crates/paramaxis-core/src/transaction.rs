@@ -1479,6 +1479,15 @@ impl<'a> Transaction<'a> {
                 "only built-in parameters can be a choice".into(),
             ));
         }
+        if let Binding::Categories(on) = binding
+            && def.scope == crate::ParameterScope::Type
+            && let Some(listed) = on.iter().find(|c| c.is_listed())
+        {
+            return Err(Error::InvalidValue(format!(
+                "{} are not of any type, so each needs a value of its own",
+                listed.name().to_lowercase()
+            )));
+        }
         let taken = match binding {
             // A desk can have a width of its own, where a door already has one.
             Binding::Family(family) => {

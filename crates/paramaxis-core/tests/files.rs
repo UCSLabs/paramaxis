@@ -841,6 +841,20 @@ fn everything() -> (Project, ElementId) {
                 }],
                 ..Default::default()
             })?;
+            let stage = NewParameter::new("Stage", DataType::Text, ParameterScope::Instance);
+            let listed = [Category::Views, Category::Sheets, Category::Schedules];
+            let stage = t.add_project_parameter(stage, &listed)?;
+            for on in [
+                browse::Listed::Plan(t.views()[0].0),
+                browse::Listed::Upright(None),
+                browse::Listed::Upright(Some(Side::Facing(Facing::West))),
+                browse::Listed::Sheet(t.sheets()[0]),
+            ] {
+                t.set_own_value(on, stage, Some(Value::Text("Tender".into())))?;
+            }
+            let mut project = t.project();
+            project.browsing[0].sort = browse::Fact::Own(stage);
+            t.set_project(project)?;
             let of = |t: &Transaction<'_>, category, i: usize| t.types_in(category)[i];
             let up = TopConstraint::Unconnected { height: 2000.0 };
             let place = corner(20_000.0, 0.1 + 0.2);
@@ -2646,12 +2660,19 @@ fn files_saved_by_format_165_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_166_still_open() {
+    let doc = Document::from_file(include_str!("data/format-166.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_166_still_open() {
-    assert_eq!(FORMAT_VERSION, 166);
-    let text = include_str!("data/format-166.paramaxis");
+fn files_saved_by_format_167_still_open() {
+    assert_eq!(FORMAT_VERSION, 167);
+    let text = include_str!("data/format-167.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

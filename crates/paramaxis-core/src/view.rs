@@ -814,6 +814,7 @@ impl View {
             crop_unseen: self.crop_unseen,
             callout_of: self.callout_of,
             part_of: self.part_of,
+            values: self.values.clone(),
             ..other.clone()
         }
     }

@@ -401,6 +401,7 @@ fn about_category(category: Category) -> &'static str {
         C::Symbols => "Symbols, scale bars",
         C::Links => "Links",
         C::ImportedDrawings | C::PointClouds => "Linked drawings",
+        C::Views | C::Sheets | C::Schedules => "Sorting the browser",
         _ => "Furniture, columns, fittings",
     }
 }

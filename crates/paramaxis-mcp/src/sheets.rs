@@ -2,17 +2,20 @@
 
 use std::collections::BTreeSet;
 
+use paramaxis_core::browse::Listed;
 use paramaxis_core::{
     BuildingModel, Calculation, Category, Column, Document, Draft, ElementId, Facing, Line2,
-    MarkShape, Note, PaperSize, Part, PasteOn, Placed, Point2, Reference, Revision, Schedule,
-    ScheduleField, SchedulePart, Share, Sheet, Side, Symbol, SymbolView, Transaction, ViewKind,
-    ViewMark, Viewport,
+    MarkShape, Note, PaperSize, ParameterId, Part, PasteOn, Placed, Point2, Reference, Revision,
+    Schedule, ScheduleField, SchedulePart, Share, Sheet, Side, Symbol, SymbolView, Transaction,
+    ViewKind, ViewMark, Viewport,
 };
 use serde_json::{Map, Value as Json, json};
 
 use crate::args::Args;
-use crate::edit::Kind::{Calculations, Flag, Id, Ids, Number, Numbers, Point, Points, Text};
-use crate::edit::{Field, Operation, Problem, kind_of};
+use crate::edit::Kind::{
+    Anything, Calculations, Flag, Id, Ids, Number, Numbers, Point, Points, Text,
+};
+use crate::edit::{Field, Operation, Problem, kind_of, value_of};
 use crate::read::{at, tidy};
 use crate::{Names, Outcome, Project};
 
@@ -287,6 +290,25 @@ pub const OPERATIONS: &[Operation] = &[
         ],
     },
     Operation {
+        name: "set_view_parameter",
+        about: "Gives a view, sheet or schedule a value for a parameter that the project gives \
+                to Views, Sheets or Schedules. list_views says what each has.",
+        required: &[
+            (
+                "view",
+                Id,
+                "The number of a plan, section, 3D view, sheet or schedule, or North, East, \
+                 South, West or 3D. A level stands for its floor plan.",
+            ),
+            ("parameter", Text, ""),
+        ],
+        optional: &[(
+            "value",
+            Anything,
+            "In mm, m², m³ or degrees. Takes the value away if left out.",
+        )],
+    },
+    Operation {
         name: "arrange_tags",
         about: "Moves tags off each other and off other writing on a plan, an elevation or a \
                 section, each to the nearest place that is clear. One that goes far gets a line \
@@ -507,6 +529,37 @@ fn drawn_on(doc: &Document, names: &Names, a: &Args<'_>) -> Result<Option<Side>,
         Placed::Section(id) => Some(Side::Section(id)),
         _ => None,
     })
+}
+
+/// What "view" is, where sheets will do too.
+fn listed(doc: &Document, names: &Names, a: &Args<'_>) -> Result<Listed, Problem> {
+    if let Some(Side::Sheet(id)) = drawn_on(doc, names, a)? {
+        return Ok(Listed::Sheet(id));
+    }
+    as_listed(placed(doc, names, a)?)
+        .ok_or_else(|| "keynotes are in every project, and have no parameters".into())
+}
+
+fn as_listed(view: Placed) -> Option<Listed> {
+    Some(match view {
+        Placed::Plan(id) => Listed::Plan(id),
+        Placed::Elevation(facing) => Listed::Upright(Some(Side::Facing(facing))),
+        Placed::Section(id) => Listed::Upright(Some(Side::Section(id))),
+        Placed::Saved(id) => Listed::Upright(Some(Side::Model(id))),
+        Placed::Model => Listed::Upright(None),
+        Placed::Schedule(id) => Listed::Schedule(id),
+        Placed::Keynotes => return None,
+    })
+}
+
+/// What the project's own parameters are on something, by name.
+fn own(doc: &Document, of: Listed) -> Map<String, Json> {
+    let all = doc.own_parameters(of).into_iter();
+    all.map(|p| {
+        let value = p.value.map(|v| crate::read::value(doc, &v));
+        (p.name, value.unwrap_or(Json::Null))
+    })
+    .collect()
 }
 
 fn corners(a: &Args<'_>, key: &str) -> Result<[Point2; 2], Problem> {
@@ -854,6 +907,29 @@ pub fn run(
             }
             Ok(made)
         }
+        "set_view_parameter" => {
+            let of = listed(t, names, a)?;
+            let name = a.text("parameter")?;
+            let all = t.own_parameters(of);
+            let found = all.iter().find(|p| p.name.eq_ignore_ascii_case(name));
+            let found = found.ok_or_else(|| {
+                let names: Vec<_> = all.iter().map(|p| p.name.as_str()).collect();
+                format!(
+                    "{} have no parameter {name:?}. They have: {}",
+                    of.category().name(),
+                    names.join(", ")
+                )
+            })?;
+            let ParameterId::User(id) = found.id else {
+                return Err("that cannot be changed".into());
+            };
+            let value = match a.get("value") {
+                Some(_) => Some(value_of(t, names, a, (found.data_type, found.group))?),
+                None => None,
+            };
+            t.set_own_value(of, id, value)?;
+            Ok(vec![])
+        }
         "arrange_tags" => {
             let on = match placed(t, names, a)? {
                 Placed::Plan(id) => PasteOn::Plan(id),
@@ -1050,6 +1126,10 @@ pub fn views(project: &mut Project) -> Outcome {
         if matches!(view, Placed::Elevation(_) | Placed::Section(_)) {
             out.insert("scale".into(), json!(doc.scale_of(view)));
         }
+        let own = as_listed(view).map(|of| own(doc, of));
+        if let Some(own) = own.filter(|o| !o.is_empty()) {
+            out.insert("parameters".into(), Json::Object(own));
+        }
         out
     };
     let plans = doc.views().into_iter().map(|(id, kind)| {
@@ -1140,6 +1220,7 @@ pub fn views(project: &mut Project) -> Outcome {
             "size": sheet.size.name(), "paper": [w, h],
             "date": sheet.date, "drawn_by": sheet.drawn_by, "checked_by": sheet.checked_by,
             "title_block": sheet.title_block,
+            "parameters": own(doc, Listed::Sheet(id)),
             "views": views.collect::<Vec<_>>(),
             "revisions": revisions.collect::<Vec<_>>(),
         }))
@@ -1173,6 +1254,7 @@ pub fn views(project: &mut Project) -> Outcome {
         "elevations": elevations.collect::<Vec<_>>(),
         "drafting_views": drafting.collect::<Vec<_>>(),
         "legends": legends.collect::<Vec<_>>(),
+        "view_3d": about(Placed::Model),
         "views_3d": saved.map(|id| named(Placed::Saved(id), id)).collect::<Vec<_>>(),
         "schedules": schedules.map(|id| named(Placed::Schedule(id), id)).collect::<Vec<_>>(),
         "sheets": sheets.collect::<Vec<_>>(),

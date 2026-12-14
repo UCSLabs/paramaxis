@@ -61,6 +61,7 @@ use crate::views_3d::{Waiting, view_of};
 use crate::visibility::{self, Visibility};
 use crate::zoom::{self, Zoom};
 use crate::{browser, exchange, help, history, icons, library, ribbon, sample, walk};
+use paramaxis_core::browse::Listed;
 
 /// Which way the writing of tags runs, as it is chosen.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -2441,6 +2442,10 @@ impl App {
             self.sheet_texts.insert(field, typed);
             return Task::none();
         }
+        if let M::Own(message) = edit {
+            self.edit_properties(*message);
+            return Task::none();
+        }
         self.apply_drafts();
         let Some(id) = self.sheet_in_hand() else {
             return Task::none();
@@ -2450,7 +2455,7 @@ impl App {
         };
         let selected = self.sheets.get(&id).and_then(|s| s.selected);
         match edit {
-            M::Typed(..) | M::Submitted | M::Left => {}
+            M::Typed(..) | M::Submitted | M::Left | M::Own(_) => {}
             M::TitleBlock => {
                 let dialog = rfd::AsyncFileDialog::new().add_filter("CAD drawing", &["dwg", "dxf"]);
                 let read = async move {
@@ -2655,9 +2660,13 @@ impl App {
             self.schedule_texts.insert(slot, typed);
             return;
         }
+        if let M::Own(message) = message {
+            self.edit_properties(*message);
+            return;
+        }
         self.apply_drafts();
         match message {
-            M::Typed(..) | M::Submitted | M::Left => {}
+            M::Typed(..) | M::Submitted | M::Left | M::Own(_) => {}
             M::Change(change) => {
                 if let Ok(mut schedule) = self.doc.schedule(id).cloned() {
                     schedule_options::apply(&mut schedule, change);
@@ -5814,6 +5823,20 @@ impl App {
                 self.duplicate_type();
             }
             M::TypeNamed(name) => self.type_name = Some(name),
+            M::Own(of, message) => match *message {
+                M::Typed(id, typed) => {
+                    let other = |own: &(Listed, ParameterId, String)| (own.0, own.1) != (of, id);
+                    if self.view_draft.own.as_ref().is_some_and(other) {
+                        self.apply_drafts();
+                    }
+                    self.view_draft.own = Some((of, id, typed));
+                }
+                M::Chose(id, value) => {
+                    self.apply_drafts();
+                    self.set_own(of, id, Some(value));
+                }
+                _ => {}
+            },
             M::ViewNamed(name) => self.view_draft.name = Some(name),
             M::ViewCut(typed) => self.view_draft.cut = Some(typed),
             M::ArrayCount(typed) => self.view_draft.count = Some(typed),
@@ -6005,11 +6028,55 @@ impl App {
         }
     }
 
+    /// Gives a view, sheet or schedule what was typed for one of the project's
+    /// parameters, or nothing if that was cleared.
+    fn type_own(&mut self, of: Listed, id: ParameterId, typed: &str) {
+        let all = self.doc.own_parameters(of);
+        let Some(parameter) = all.into_iter().find(|p| p.id == id) else {
+            return;
+        };
+        let shown = properties::shown(&self.doc, parameter.value.as_ref());
+        // What is shown may be rounded, and stays as it was if left alone.
+        if typed.trim() == shown {
+            return;
+        }
+        let value = match typed.trim().is_empty() {
+            true => None,
+            false => match properties::parse(parameter.data_type, typed) {
+                Some(value) => Some(value),
+                None => {
+                    let name = parameter.name;
+                    self.notice = Some(format!("{typed:?} is not a valid {name}"));
+                    return;
+                }
+            },
+        };
+        self.set_own(of, id, value);
+    }
+
+    fn set_own(&mut self, of: Listed, id: ParameterId, value: Option<Value>) {
+        let ParameterId::User(id) = id else {
+            return;
+        };
+        let name = self.doc.name(id).unwrap_or_default().to_string();
+        self.change(&format!("Change {name}"), |t| {
+            t.set_own_value(of, id, value)
+        });
+        // Title blocks may say it.
+        for sheet in self.sheets.values_mut() {
+            sheet.stale = true;
+        }
+        self.sync_views();
+    }
+
     /// Applies what has been typed about the active plan.
     fn apply_view_draft(&mut self) {
         let draft = std::mem::take(&mut self.view_draft);
         if let Some(typed) = draft.count {
             self.set_array_count(&typed);
+        }
+        if let Some((of, id, typed)) = draft.own {
+            self.type_own(of, id, &typed);
         }
         let Some(view) = self.active_plan() else {
             return;
@@ -8727,14 +8794,18 @@ impl App {
                         .map(Message::HoleOptions)
                 }
                 _ if let Some(id) = self.editing_schedule => {
-                    schedule_options::palette(&self.doc, id, &self.schedule_texts)
+                    let of = Listed::Schedule(id);
+                    let own = properties::own_rows(&self.doc, of, &self.view_draft, &self.folded);
+                    schedule_options::palette(&self.doc, id, &self.schedule_texts, own)
                         .map(Message::ScheduleOptions)
                 }
                 _ if selected.is_empty()
                     && let Some(id) = self.sheet_in_hand() =>
                 {
                     let chosen = self.sheets.get(&id).and_then(|s| s.selected);
-                    sheet::palette(&self.doc, id, chosen, &self.sheet_texts)
+                    let of = Listed::Sheet(id);
+                    let own = properties::own_rows(&self.doc, of, &self.view_draft, &self.folded);
+                    sheet::palette(&self.doc, id, chosen, &self.sheet_texts, own)
                         .map(Message::SheetOptions)
                 }
                 _ => match self.editing_type {
@@ -15017,6 +15088,85 @@ mod tests {
         send(&mut ui, M::Delete);
         ui.choose("Cancel");
         assert!(ui.0.doc.arrangement(Shelf::Views).is_some());
+    }
+
+    #[test]
+    fn views_and_sheets_have_parameters_of_their_own() {
+        use crate::browsing::Message as B;
+        use crate::project_parameters::Message as M;
+        use paramaxis_core::browse::{Fact, Shelf};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        ui.0.run(Command::Review(review::Page::Parameters));
+        ui.enter("Parameter name", "Stage");
+        ui.enter("Find a category", "views");
+        ui.choose("Views");
+        ui.enter("Find a category", "sheets");
+        ui.choose("Sheets");
+        ui.choose("Add");
+        let [stage] = ui.0.doc.project_parameters()[..] else {
+            panic!("{}", ui.0.status());
+        };
+        // Views are of no type, so there is nothing of them to tick for those.
+        let send = |ui: &mut Ui, m| {
+            let message = review::Message::Parameters(m);
+            let _ = ui.0.update(Message::Review(message));
+        };
+        send(&mut ui, M::New);
+        send(&mut ui, M::Scope(paramaxis_core::ParameterScope::Type));
+        ui.enter("Find a category", "views");
+        ui.act(|s| assert!(s.find("Views").is_err()));
+        ui.choose("Done");
+
+        // A plan has it while nothing is selected.
+        ui.enter("Stage", "Planning");
+        let plan = ui.0.active_plan().unwrap();
+        let says = |ui: &Ui, of| {
+            let value = ui.0.doc.own_value(of, stage);
+            value.map(|v| ui.0.doc.in_words(&v))
+        };
+        assert_eq!(says(&ui, Listed::Plan(plan)).as_deref(), Some("Planning"));
+        // What is typed stays with what it was typed for.
+        ui.act(|s| {
+            s.click(iced_test::selector::id("Stage")).unwrap();
+            let _ = s.typewrite("!");
+        });
+        let source = crate::elevation::Source::Facing(paramaxis_core::Facing::South);
+        ui.0.open_view(crate::dock::Panel::Elevation(source));
+        ui.0.apply_drafts();
+        let south = Listed::Upright(source.side());
+        assert_eq!(says(&ui, south), None);
+        assert!(says(&ui, Listed::Plan(plan)).unwrap().contains('!'));
+        ui.enter("Stage", "Tender");
+        assert_eq!(says(&ui, south).as_deref(), Some("Tender"));
+        use properties::Message as P;
+        let cleared = Box::new(P::Typed(ParameterId::User(stage), String::new()));
+        ui.0.edit_properties(P::Own(south, cleared));
+        ui.0.edit_properties(P::Left);
+        assert_eq!(says(&ui, south), None, "cleared");
+
+        let _ = ui.0.update(Message::Browser(browser::Message::NewSheet));
+        ui.enter("Stage", "Construction");
+        let sheet = ui.0.sheet_in_hand().unwrap();
+        assert_eq!(
+            says(&ui, Listed::Sheet(sheet)).as_deref(),
+            Some("Construction")
+        );
+
+        // The browser goes by it.
+        ui.0.run(Command::Review(review::Page::Browsing));
+        let message = review::Message::Browsing(B::Shelf(Shelf::Sheets));
+        let _ = ui.0.update(Message::Review(message));
+        ui.choose("New");
+        let by = Some(Fact::Own(stage));
+        let message = review::Message::Browsing(B::GroupBy(0, by));
+        let _ = ui.0.update(Message::Review(message));
+        ui.centre_of("▾ Construction");
+        ui.choose("OK");
+        assert!(ui.0.doc.arrangement(Shelf::Sheets).is_some());
+        ui.0.travel(history::Message::Undo(2));
+        assert_eq!(says(&ui, Listed::Sheet(sheet)), None);
     }
 
     #[test]

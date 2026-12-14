@@ -8,6 +8,7 @@ use iced::widget::{
     text, text_input, tooltip,
 };
 use iced::{Element, Fill, FillPortion};
+use paramaxis_core::browse::Listed;
 use paramaxis_core::{
     BuiltIn, Category, Column, CurveSays, DataType, Document, ElementId, Hold, Parameter,
     ParameterGroup, ParameterId, ParameterScope, PhaseFilter, Reference, Setting, Side, SpotSays,
@@ -108,6 +109,9 @@ pub enum Message {
     Crop,
     /// Shows all of a view again.
     Uncrop(ElementId),
+    /// Types in or chooses one of the project's parameters for a view, sheet or
+    /// schedule.
+    Own(Listed, Box<Message>),
     /// Goes back to the elements.
     Done,
 }
@@ -158,10 +162,10 @@ pub fn view<'a>(
         let plan = |p| Some((p, doc.view_kind(p).ok()?));
         return match here {
             Some(Panel::Plan(p)) if let Some((view, kind)) = plan(p) => {
-                view_palette(doc, view, kind, typed)
+                view_palette(doc, view, kind, typed, folded)
             }
             Some(panel) if let Some(side) = crate::viewing::side_of(panel) => {
-                upright_palette(doc, panel, side)
+                upright_palette(doc, panel, side, typed, folded)
             }
             _ => container(text("Select something to see its properties.").size(TEXT_SIZE))
                 .padding(8)
@@ -496,6 +500,8 @@ pub struct ViewDraft {
     pub cut: Option<String>,
     /// How many there are to be in the array that is selected.
     pub count: Option<String>,
+    /// One of the project's parameters, for whatever it was typed for.
+    pub own: Option<(Listed, ParameterId, String)>,
 }
 
 /// What plans are usually drawn at.
@@ -516,6 +522,8 @@ fn upright_palette<'a>(
     doc: &'a Document,
     panel: Panel,
     side: Option<Side>,
+    typed: &ViewDraft,
+    folded: &BTreeSet<ParameterGroup>,
 ) -> Element<'a, Message> {
     let field = |label: &'a str, input: Element<'a, Message>| {
         row![
@@ -557,7 +565,7 @@ fn upright_palette<'a>(
         .width(Fill)
         .into()
     };
-    column![
+    let rows = column![
         text(panel.title(doc))
             .size(TEXT_SIZE)
             .style(text::secondary),
@@ -569,9 +577,38 @@ fn upright_palette<'a>(
             small_button("Save as template", Message::SaveUprightTemplate(panel)),
         ],
     ]
+    .push(own_rows(doc, Listed::Upright(side), typed, folded))
     .spacing(4)
-    .padding(8)
-    .into()
+    .padding(8);
+    mouse_area(scrollable(rows).width(Fill).height(Fill))
+        .on_exit(Message::Left)
+        .into()
+}
+
+/// The project's parameters of a view, sheet or schedule, if it has any.
+pub fn own_rows<'a>(
+    doc: &'a Document,
+    of: Listed,
+    typed: &ViewDraft,
+    folded: &BTreeSet<ParameterGroup>,
+) -> Option<Element<'a, Message>> {
+    let mut all = doc.own_parameters(of);
+    if all.is_empty() {
+        return None;
+    }
+    for parameter in &mut all {
+        // Not ticked, until it is.
+        if parameter.data_type == DataType::YesNo && parameter.value.is_none() {
+            parameter.value = Some(Value::YesNo(false));
+        }
+    }
+    let typed = typed.own.iter().filter(|(on, ..)| *on == of);
+    let drafts = typed.map(|(_, id, typed)| (*id, typed.clone())).collect();
+    let rows = parameter_rows(column![].spacing(2), doc, &all, &drafts, folded);
+    Some(Element::from(rows).map(move |message| match message {
+        Message::Typed(..) | Message::Chose(..) => Message::Own(of, Box::new(message)),
+        message => message,
+    }))
 }
 
 /// The palette for a plan, while nothing is selected.
@@ -580,6 +617,7 @@ fn view_palette<'a>(
     view: ElementId,
     kind: ViewKind,
     typed: &ViewDraft,
+    folded: &BTreeSet<ParameterGroup>,
 ) -> Element<'a, Message> {
     let field = |label: &'a str, input: Element<'a, Message>| {
         row![
@@ -734,7 +772,9 @@ fn view_palette<'a>(
     ]
     .spacing(4)
     .padding(8);
+    let own = own_rows(doc, Listed::Plan(view), typed, folded);
     let palette = |rows: Rows<'a, Message>| {
+        let rows = rows.push(own);
         mouse_area(iced::widget::scrollable(rows).height(Fill))
             .on_exit(Message::Left)
             .into()
@@ -1021,7 +1061,7 @@ fn parameter_rows<'a>(
     mut rows: Rows<'a, Message>,
     doc: &'a Document,
     common: &[Parameter],
-    drafts: &'a Drafts,
+    drafts: &Drafts,
     folded: &BTreeSet<ParameterGroup>,
 ) -> Rows<'a, Message> {
     let mut group = None;
@@ -1297,20 +1337,7 @@ fn shortened(line: &str) -> String {
 
 /// A value as text, with its unit.
 pub fn shown(doc: &Document, value: Option<&Value>) -> String {
-    match value {
-        None | Some(Value::Element(None) | Value::Material(None)) => String::new(),
-        Some(Value::Length(v)) => number(*v, " mm"),
-        Some(Value::Area(v)) => number(v / 1e6, " m²"),
-        Some(Value::Volume(v)) => number(v / 1e9, " m³"),
-        Some(Value::Angle(v)) => number(v.to_degrees(), "°"),
-        Some(Value::Number(v) | Value::Currency(v)) => number(*v, ""),
-        Some(Value::Integer(v)) => v.to_string(),
-        Some(Value::YesNo(v)) => if *v { "Yes" } else { "No" }.into(),
-        Some(Value::Text(v) | Value::Url(v) | Value::Choice(v)) => v.clone(),
-        Some(Value::Element(Some(id)) | Value::Material(Some(id))) => {
-            doc.name(*id).unwrap_or_default().into()
-        }
-    }
+    value.map(|v| doc.in_words(v)).unwrap_or_default()
 }
 
 /// Reads what was typed. Lengths are in millimetres unless `m` is given.

@@ -15,8 +15,8 @@ use iced::{
     alignment, keyboard, mouse,
 };
 use paramaxis_core::{
-    BuildingModel, Category, Document, ElementId, Facing, GuideGrid, Line2, PaperSize, PasteOn,
-    Placed, Point2, ProjectInfo, SchedulePart, Sheet, SheetRevision, Side, Viewport,
+    BuildingModel, Category, Document, ElementId, Facing, GuideGrid, Line2, PaperSize, ParameterId,
+    PasteOn, Placed, Point2, ProjectInfo, SchedulePart, Sheet, SheetRevision, Side, Viewport,
 };
 use paramaxis_exchange::CadFormat;
 use paramaxis_view::Scene;
@@ -505,10 +505,16 @@ fn scale_of(doc: &Document, sheet: &Sheet) -> String {
     }
 }
 
-/// Words that a title block can have in it, and what they stand for.
-fn fields(doc: &Document, sheet: &Sheet, project: &ProjectInfo) -> [(&'static str, String); 14] {
+/// Words that a title block can have in it, and what they stand for. The
+/// project's own parameters of sheets come last, by name.
+fn fields(doc: &Document, sheet: &Sheet, project: &ProjectInfo) -> Vec<(String, String)> {
     let last = doc.sheet_revisions(sheet).pop().unwrap_or_default();
-    [
+    let own = doc.parameters_for(Category::Sheets).into_iter().map(|id| {
+        let value = sheet.values.get(&ParameterId::User(id));
+        let says = value.map(|v| doc.in_words(v)).unwrap_or_default();
+        (format!("{{{}}}", doc.name(id).unwrap_or_default()), says)
+    });
+    let usual = [
         ("{number}", sheet.number.clone()),
         ("{name}", sheet.name.clone()),
         ("{date}", sheet.date.clone()),
@@ -523,7 +529,9 @@ fn fields(doc: &Document, sheet: &Sheet, project: &ProjectInfo) -> [(&'static st
         ("{client}", project.client.clone()),
         ("{address}", project.address.clone()),
         ("{status}", project.status.clone()),
-    ]
+    ];
+    let usual = usual.into_iter().map(|(word, says)| (word.into(), says));
+    usual.chain(own).collect()
 }
 
 /// What a word such as `{revision 2}` or `{reason 2}` stands for, which is the
@@ -543,7 +551,7 @@ fn earlier<'a>(word: &str, revisions: &'a [SheetRevision]) -> Option<&'a str> {
 
 /// Puts what words in braces stand for in place of them, whatever their case.
 /// What is put in is not looked through again.
-fn fill_in(text: &str, fields: &[(&'static str, String)], revisions: &[SheetRevision]) -> String {
+fn fill_in(text: &str, fields: &[(String, String)], revisions: &[SheetRevision]) -> String {
     let (mut out, mut rest) = (String::new(), text);
     while let Some(start) = rest.find('{') {
         out += &rest[..start];
@@ -1414,6 +1422,8 @@ pub enum Edit {
     Typed(Field, String),
     Submitted,
     Left,
+    /// Something about the project's own parameters.
+    Own(Box<crate::properties::Message>),
     Size(PaperSize),
     Place(Choice),
     Scale(u32),
@@ -1535,6 +1545,7 @@ pub fn palette<'a>(
     id: ElementId,
     selected: Option<usize>,
     texts: &Texts,
+    parameters: Option<Element<'a, crate::properties::Message>>,
 ) -> Element<'a, Edit> {
     let Ok(sheet) = doc.sheet(id) else {
         return text("This sheet has gone.").size(TEXT_SIZE).into();
@@ -1687,6 +1698,7 @@ pub fn palette<'a>(
                 .spacing(4),
             place,
         ]
+        .push(parameters.map(|rows| rows.map(|m| Edit::Own(Box::new(m)))))
         .push((!revisions.is_empty()).then(|| {
             column![heading("Revisions on sheet"), column(revisions).spacing(4)].spacing(4)
         }))
@@ -1812,14 +1824,34 @@ mod tests {
 
     #[test]
     fn words_in_braces_are_filled_in() {
-        let fields = [
-            ("{number}", "A101".to_string()),
-            ("{name}", "{number}".into()),
-        ];
+        let fields = [("{number}", "A101"), ("{name}", "{number}")]
+            .map(|(word, says)| (word.to_string(), says.to_string()));
         let filled = |text| fill_in(text, &fields, &[]);
         assert_eq!(filled("No. {number} rev"), "No. A101 rev");
         assert_eq!(filled("{NUMBER}{Number}"), "A101A101");
         // Neither what is put in, nor what is not known, is touched.
         assert_eq!(filled("{name} {other} {number"), "{number} {other} {number");
+    }
+
+    #[test]
+    fn title_blocks_say_the_parameters_of_sheets() {
+        use paramaxis_core::{DataType, NewParameter, ParameterScope, Value, browse::Listed};
+        let mut doc = crate::sample::empty().unwrap();
+        let def = NewParameter::new("Stage", DataType::Text, ParameterScope::Instance);
+        let made = doc.transact("Add", |t| {
+            let stage = t.add_project_parameter(def, &[Category::Sheets])?;
+            let sheet = Sheet {
+                number: "A1".into(),
+                name: "Plans".into(),
+                ..Default::default()
+            };
+            let id = t.create_sheet(sheet)?;
+            let value = Value::Text("Tender".into());
+            t.set_own_value(Listed::Sheet(id), stage, Some(value))?;
+            Ok(id)
+        });
+        let sheet = doc.sheet(made.unwrap()).unwrap();
+        let all = fields(&doc, sheet, &doc.project());
+        assert_eq!(fill_in("{number} for {STAGE}", &all, &[]), "A1 for Tender");
     }
 }

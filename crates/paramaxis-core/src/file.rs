@@ -117,9 +117,9 @@ use crate::{
 /// parameters are for, and 148 headings and order of global parameters, and
 /// those that say how long something is, and 149 diameters, lengths of arcs,
 /// coordinates and slopes, 150 numbers of steps, 151 tags of materials,
-/// 152 how types of dimension look, 153 tags that are turned, 154 which way floors span, 155 where the lines of tags bend and end, 156 tags about several things, 157 layers that wrap, 158 room lines that follow walls, 159 materials of doors, windows, structure and parts of families, 160 more designs of door and window, and the sizes of their frames, 161 lines for plans in families, 162 eaves cut square and returns at the ends of fascias, 163 the gaps at the ends of beams, 164 what is written with groups, 165 angles, curves and places on elevations and sections, and 166 symbols, scale bars and writing in families.
+/// 152 how types of dimension look, 153 tags that are turned, 154 which way floors span, 155 where the lines of tags bend and end, 156 tags about several things, 157 layers that wrap, 158 room lines that follow walls, 159 materials of doors, windows, structure and parts of families, 160 more designs of door and window, and the sizes of their frames, 161 lines for plans in families, 162 eaves cut square and returns at the ends of fascias, 163 the gaps at the ends of beams, 164 what is written with groups, 165 angles, curves and places on elevations and sections, 166 symbols, scale bars and writing in families, and 167 parameters of views, sheets and schedules.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 166;
+pub const FORMAT_VERSION: u32 = 167;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -730,6 +730,7 @@ impl Document {
                     self.level(view.kind.level())?;
                     view.settings.check(self)?;
                     self.check_view_edges(&view.linework)?;
+                    self.check_own_values(Category::Views, &view.values)?;
                     view.phase.map_or(Ok(()), |p| self.phase(p).map(|_| ()))?;
                     view.only.map_or(Ok(()), |a| self.assembly(a).map(|_| ()))?;
                     view.callout_of
@@ -769,7 +770,7 @@ impl Document {
                     if let Some(problem) = project.problem() {
                         return bad(problem);
                     }
-                    crate::browse::check_arrangements(&project.browsing)?;
+                    crate::browse::check_arrangements(self, &project.browsing)?;
                     project.underlay.map_or(Ok(()), |u| u.check(self))?;
                 }
                 Record::Phase(phase) => {

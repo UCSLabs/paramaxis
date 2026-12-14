@@ -264,6 +264,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 253. Angles, radii, spot coordinates and slopes on elevations and sections, and heights part of the way along a slope (9.7)
 254. Tags that keep off each other and off other writing, by themselves or when asked (15.30)
 255. Symbols of one's own for drawings, as large on paper at any scale, with writing that each has of its own, and bars that show the scale of a view (9.7)
+256. Parameters of one's own for views, sheets and schedules, in Properties and title blocks, and browsers sorted by them (15.17, 15.21)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -290,7 +291,7 @@ Views, sheets and documents:
 11. Angles, radii, spot coordinates and slopes on elevations and sections (done)
 12. Tags that keep off each other (done)
 13. Symbols of one's own for drawings, and a scale bar (done)
-14. Parameters of one's own for views and sheets, and browsers sorted by them
+14. Parameters of one's own for views and sheets, and browsers sorted by them (done)
 15. Sheets as large as their title block
 16. True north, a survey point and coordinates from it
 17. Crops that are not rectangles
@@ -337,8 +338,9 @@ engineer to look at the results of the structural and energy checks.
   fewer for very large views, and edges as lines over them. CAD files get only the lines, as does a computer
   with no graphics processor. On sheets a 3D view shows the whole model without
   perspective, whatever part of it was in sight when it was saved. A template
-  says what categories and filters there are together, not one without the other, and has no cut height of its own to type. The browser cannot be sorted by
-  parameters of the user's own, as views and sheets have none. Most dialogs
+  says what categories and filters there are together, not one without the other, and has no cut height of its own to type. Views and sheets
+  cannot be put in schedules, and parameters of their own are only typed for one at a time. Title blocks say those of
+  sheets only where a CAD file has their names in braces. Most dialogs
   make their changes at once, without Cancel. Help is a paragraph on each subject, with no pictures,
   and has none for single buttons. Our names for commands are mostly the spec's own.
 - The realistic style draws fifteen kinds of surface worked out from their colour, each at one size,

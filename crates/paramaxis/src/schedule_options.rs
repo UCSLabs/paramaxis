@@ -69,6 +69,8 @@ pub enum Message {
     Submitted,
     /// The pointer left the palette, which applies edits as Enter does.
     Left,
+    /// Something about the project's own parameters.
+    Own(Box<properties::Message>),
     Change(Change),
     Duplicate,
     Delete,
@@ -399,7 +401,12 @@ fn percentages<'a>(schedule: &Schedule, at: usize) -> Element<'a, Message> {
     .into()
 }
 
-pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'a, Message> {
+pub fn palette<'a>(
+    doc: &'a Document,
+    id: ElementId,
+    texts: &Texts,
+    own: Option<Element<'a, properties::Message>>,
+) -> Element<'a, Message> {
     let Ok(schedule) = doc.schedule(id) else {
         return text("This schedule has gone.").size(TEXT_SIZE).into();
     };
@@ -680,6 +687,7 @@ pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'
         let label = text(label).size(TEXT_SIZE).width(90);
         rows = rows.push(row![label, input].spacing(4).align_y(Center));
     }
+    let rows = rows.push(own.map(|own| own.map(|m| Message::Own(Box::new(m)))));
     mouse_area(scrollable(rows).width(Fill).height(Fill))
         .on_exit(Message::Left)
         .into()

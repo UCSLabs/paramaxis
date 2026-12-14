@@ -139,11 +139,15 @@ impl App {
                 draft.now.about = about.chars().take(MOST_ABOUT).collect();
             }
             Message::Kind(kind) => draft.now.data_type = kind,
-            Message::Scope(scope) => draft.now.scope = scope,
+            Message::Scope(scope) => {
+                draft.now.scope = scope;
+                let open = |c: &Category| is_open(*c, scope);
+                draft.now.categories.retain(open);
+            }
             Message::Group(group) => draft.now.group = group,
             Message::Has(category, on) => draft.has(category, on),
             Message::All(on) => {
-                for category in listed(&draft.among) {
+                for category in listed(&draft.among, draft.now.scope) {
                     draft.has(category, on);
                 }
             }
@@ -405,9 +409,14 @@ fn matches(name: &str, typed: &str) -> bool {
     name.to_lowercase().contains(&typed.trim().to_lowercase())
 }
 
-fn listed(among: &str) -> Vec<Category> {
+/// Views, sheets and schedules are of no type.
+fn is_open(category: Category, scope: ParameterScope) -> bool {
+    scope == ParameterScope::Instance || !category.is_listed()
+}
+
+fn listed(among: &str, scope: ParameterScope) -> Vec<Category> {
     let mut all: Vec<_> = ProjectParameter::open_to()
-        .filter(|c| matches(c.name(), among))
+        .filter(|c| is_open(*c, scope) && matches(c.name(), among))
         .collect();
     all.sort_by_key(|c| c.name());
     all
@@ -601,7 +610,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
     let group = pick_list(groups, Some(group), |g| Message::Group(g.0))
         .text_size(TEXT_SIZE)
         .padding([3, 8]);
-    let categories = listed(&draft.among).into_iter().map(|category| {
+    let categories = listed(&draft.among, now.scope).into_iter().map(|category| {
         checkbox(now.categories.contains(&category))
             .label(category.name())
             .size(14)
@@ -654,7 +663,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
             Some(Message::Close),
             Some(Message::Help)
         ),
-        faint("Your own, for everything in the categories you choose. They show in Properties and can be put in schedules and tags."),
+        faint("Your own, for everything in the categories you choose. They show in Properties and can be put in schedules and tags. The browser can be sorted by those of views, sheets and schedules."),
         row![
             container(left).width(FillPortion(2)).height(Fill),
             rule::vertical(1),

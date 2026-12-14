@@ -71,9 +71,13 @@ pub enum Fact {
     CheckedBy,
     Date,
     Category,
+    /// One of the project's parameters.
+    Own(ElementId),
 }
 
 impl Fact {
+    /// What it is called. One of the project's parameters has a name of its own,
+    /// which [`Document::facts_for`] gives.
     pub fn name(self) -> &'static str {
         match self {
             Self::Name => "Name",
@@ -90,6 +94,7 @@ impl Fact {
             Self::CheckedBy => "Checked by",
             Self::Date => "Date",
             Self::Category => "Category",
+            Self::Own(_) => "Parameter",
         }
     }
 }
@@ -212,7 +217,7 @@ impl Arrangement {
         }
     }
 
-    fn check(&self) -> Result<()> {
+    fn check(&self, doc: &Document) -> Result<()> {
         check_name(&self.name)?;
         let wrong = |why: &str| Err(Error::InvalidValue(why.into()));
         if self.rules.len() > Self::MOST_RULES {
@@ -227,16 +232,21 @@ impl Arrangement {
         let facts = self.rules.iter().map(|r| r.fact);
         let facts = facts.chain(self.groups.iter().map(|g| g.by));
         let mut facts = facts.chain([self.sort]);
-        match facts.all(|f| self.shelf.facts().contains(&f)) {
+        let own = doc.parameters_for(self.shelf.category());
+        let is_here = |f| match f {
+            Fact::Own(id) => own.contains(&id),
+            usual => self.shelf.facts().contains(&usual),
+        };
+        match facts.all(is_here) {
             true => Ok(()),
             false => wrong("the browser cannot be sorted by that here"),
         }
     }
 }
 
-pub(crate) fn check_arrangements(all: &[Arrangement]) -> Result<()> {
+pub(crate) fn check_arrangements(doc: &Document, all: &[Arrangement]) -> Result<()> {
     for (i, one) in all.iter().enumerate() {
-        one.check()?;
+        one.check(doc)?;
         let mut others = all[..i].iter().filter(|o| o.shelf == one.shelf);
         if others.clone().any(|o| o.name == one.name) {
             return Err(Error::DuplicateName(one.name.clone()));
@@ -330,6 +340,9 @@ impl Document {
 
     fn known(&self, of: Listed, fact: Fact) -> Option<String> {
         let name = |id: ElementId| self.name(id).ok().map(String::from);
+        if let Fact::Own(id) = fact {
+            return Some(self.in_words(&self.own_value(of, id)?));
+        }
         if fact == Fact::Sheet {
             let placed = match of {
                 Listed::Plan(id) => Placed::Plan(id),

@@ -21,6 +21,13 @@ pub struct Upright {
     /// What a 3D view other than the usual one goes by. No other view has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// What the project's own parameters are on it.
+    #[serde(
+        with = "crate::model::pairs",
+        default,
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub values: BTreeMap<crate::ParameterId, crate::Value>,
     pub hidden: BTreeSet<Category>,
     /// Categories drawn in some colour, or faded.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -423,6 +430,7 @@ impl Document {
             .phase
             .map_or(Ok(()), |p| self.phase(p).map(|_| ()))?;
         self.check_view_edges(&upright.linework)?;
+        self.check_own_values(Category::Views, &upright.values)?;
         if let Some(saved) = &upright.saved {
             let [x, y, z] = saved.target;
             let all = [x, y, z, saved.distance, saved.yaw, saved.pitch];

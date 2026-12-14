@@ -93,7 +93,8 @@ impl ProjectParameter {
         let all = Category::ALL.iter().copied();
         all.filter(|c| {
             let is_model = c.kind() == CategoryKind::Model;
-            is_model || matches!(c, Category::Levels | Category::Grids | Category::Wires)
+            let is_datum = matches!(c, Category::Levels | Category::Grids | Category::Wires);
+            is_model || is_datum || c.is_listed()
         })
     }
 }
@@ -222,6 +223,32 @@ impl Transaction<'_> {
         let mut records = vec![];
         for (holder, record) in self.iter() {
             let mut record = record.clone();
+            if let Some((category, values)) = crate::own_values::own_values(&mut record)
+                && !kept.contains(&category)
+                && values.remove(&key).is_some()
+            {
+                // A schedule may also list what no longer has it.
+                if let Record::Schedule(s) = &mut record
+                    && !kept.contains(&s.category)
+                {
+                    s.forget(|p| p == id);
+                }
+                records.push((holder, record));
+                continue;
+            }
+            if let Record::Project(project) = &mut record {
+                let mut sorted = false;
+                for one in &mut project.browsing {
+                    if !kept.contains(&one.shelf.category()) {
+                        one.forget(|p| p == id);
+                        sorted = true;
+                    }
+                }
+                if sorted {
+                    records.push((holder, record));
+                }
+                continue;
+            }
             match &mut record {
                 Record::Schedule(s) if !kept.contains(&s.category) => s.forget(|p| p == id),
                 Record::Type(t) if t.values.contains_key(&key) => drop(t.values.remove(&key)),

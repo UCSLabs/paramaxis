@@ -244,6 +244,17 @@ impl Transaction<'_> {
             (upright.on, upright.scale) = (Some(side), Some(scale));
             self.write_upright(upright);
         }
+        if foreign {
+            let values = source.own_upright(Some(was)).values;
+            let own = Record::Upright(crate::Upright {
+                values,
+                ..Default::default()
+            });
+            let mut found = Found::default();
+            if let Record::Upright(own) = self.brought_over(source, &own, &mut found)? {
+                self.update_upright(Some(side), |u| u.values = own.values)?;
+            }
+        }
         let drawn = source.all_drawn_on(was);
         if !drawn.is_empty() {
             let mut clip = source.clip(&drawn, None)?;

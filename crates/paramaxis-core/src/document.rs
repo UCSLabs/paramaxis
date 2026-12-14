@@ -2937,6 +2937,9 @@ impl Document {
             values.values_mut().for_each(clear);
         };
         let mut record = record.clone();
+        if let Some((_, values)) = crate::own_values::own_values(&mut record) {
+            clear_all(values);
+        }
         match &mut record {
             Record::Type(t) => {
                 clear_all(&mut t.values);
@@ -3105,6 +3108,9 @@ impl Document {
             }
             Record::Template(t) => t.settings.forget(|id| deleted.contains(&id)),
             Record::Project(p) => {
+                for one in &mut p.browsing {
+                    one.forget(|id| deleted.contains(&id));
+                }
                 if let Some(style) = &mut p.underlay {
                     style.graphics.forget(|id| deleted.contains(&id));
                 }

@@ -13,6 +13,8 @@ pub enum CategoryKind {
     Annotation,
     AnalyticalModel,
     Imported,
+    /// Views, sheets and schedules, which are listed and not drawn.
+    Listed,
 }
 
 macro_rules! categories {
@@ -142,6 +144,9 @@ categories! {
     PointClouds, "Point Clouds", Imported, true, false, [];
     ImportedDrawings, "Imported Drawings", Imported, true, false, [];
     ImportsInFamilies, "Imports in Families", Imported, true, false, [];
+    Views, "Views", Listed, true, false, [];
+    Sheets, "Sheets", Listed, true, false, [];
+    Schedules, "Schedules", Listed, true, false, [];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

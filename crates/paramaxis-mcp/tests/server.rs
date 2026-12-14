@@ -1291,3 +1291,38 @@ fn global_parameters_are_set_and_drive_dimensions() {
     let bad = json!([{"op": "set_global_parameter", "name": "Bay", "value": -1}]);
     assert!(edit(&mut server, bad).is_err());
 }
+
+#[test]
+fn views_are_given_parameters() {
+    let mut server = opened();
+    edit(
+        &mut server,
+        json!([
+            {"op": "add_project_parameter", "name": "Stage", "categories": ["Views", "Sheets"]},
+            {"op": "create_sheet", "name": "Plans", "as": "sheet"},
+            {"op": "set_view_parameter", "view": "$sheet", "parameter": "Stage", "value": "Tender"},
+            {"op": "set_view_parameter", "view": "L1", "parameter": "stage", "value": "Planning"},
+            {"op": "set_view_parameter", "view": "South", "parameter": "Stage", "value": "Both"},
+            {"op": "set_view_parameter", "view": "3D", "parameter": "Stage", "value": "All"},
+        ]),
+    )
+    .unwrap();
+    let views = call(&mut server, "list_views", json!({})).unwrap();
+    let sheet = views["sheets"].as_array().unwrap().last().unwrap();
+    assert_eq!(sheet["parameters"]["Stage"], "Tender");
+    assert_eq!(views["plans"][0]["parameters"]["Stage"], "Planning");
+    assert_eq!(views["view_3d"]["parameters"]["Stage"], "All");
+    let mut elevations = views["elevations"].as_array().unwrap().iter();
+    let south = elevations.find(|e| e["view"] == "South").unwrap();
+    assert_eq!(south["parameters"]["Stage"], "Both");
+    let cleared = json!([{"op": "set_view_parameter", "view": "South", "parameter": "Stage"}]);
+    edit(&mut server, cleared).unwrap();
+    let views = call(&mut server, "list_views", json!({})).unwrap();
+    let mut elevations = views["elevations"].as_array().unwrap().iter();
+    let south = elevations.find(|e| e["view"] == "South").unwrap();
+    assert!(south["parameters"]["Stage"].is_null());
+    let wrong = json!([{"op": "set_view_parameter", "view": "L1", "parameter": "Zone",
+                        "value": "A"}]);
+    let told = edit(&mut server, wrong).unwrap_err();
+    assert!(told.contains("They have: Stage"), "{told}");
+}

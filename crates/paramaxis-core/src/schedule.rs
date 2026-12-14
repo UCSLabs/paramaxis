@@ -378,6 +378,13 @@ pub struct Schedule {
     /// Whether it lists, on a sheet, only what the views there show.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_sheet: bool,
+    /// What the project's own parameters are on it.
+    #[serde(
+        with = "crate::model::pairs",
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub values: std::collections::BTreeMap<crate::ParameterId, crate::Value>,
 }
 
 fn complete() -> PhaseFilter {
@@ -587,6 +594,7 @@ impl Schedule {
             phase_filter: complete(),
             look: ScheduleLook::default(),
             by_sheet: false,
+            values: Default::default(),
         }
     }
 
@@ -676,6 +684,7 @@ impl Schedule {
 
     pub(crate) fn check(&self, doc: &Document) -> Result<()> {
         check_name(&self.name)?;
+        doc.check_own_values(Category::Schedules, &self.values)?;
         check_rules(doc, &self.filters)?;
         self.phase.map_or(Ok(()), |p| doc.phase(p).map(|_| ()))?;
         if self.filters.len() > MAX_RULES || self.sorting.len() > MAX_RULES {
