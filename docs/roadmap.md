@@ -224,6 +224,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 213. What is pasted turned on the way, and held by its corners (10.2)
 214. Project parameters, added to categories and changed later, with schedule formulas following new names (15.21)
 215. Calculated schedule columns that use each other, and percentages of the total or of each group (15.5)
+216. Global parameters that drive dimensions, and areas and volumes in formulas (15.22)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -416,7 +417,7 @@ Cloud features are excluded, as in the spec (21).
 - Project parameters are not shared between projects by a definition file, have no description to
   show as a tip and cannot vary within groups. They cannot hold materials, or be put in tags.
 - Calculated columns cannot refer to totals or to percentages, and schedules cannot be filtered
-  by a percentage. Formulas know metres and millimetres but not m² or m³. Taking a
+  by a percentage. Taking a
   parameter away from a category leaves formulas that used it blank. Columns of schedules are dragged to a width only once they are open by themselves, not on the sheet, and one that is too narrow shows less on the screen where paper has more lines. Headings are not turned, joined or grouped, rows have no height or lettering of their own and stripes are grey. Parts of a schedule all have about as many rows, with no height typed for each, and a group that goes on into the next part does not say its heading again there. One split over several sheets is split on each of them by itself. Cells showing families, materials, calculations, and totals of several things cannot be changed in the table. One that belongs to a type changes everything of that type at once, and says so only afterwards.
 - Room volumes stop at ceilings, floors and roofs, but not at beams, stairs or walls that lean or
   stop short, and are always to the faces of the walls. Rooms have no upper level, only a height.
@@ -442,7 +443,9 @@ Cloud features are excluded, as in the spec (21).
   and volume in schedules are those at its foot. Rooms, floors and heat loads take walls at
   their foot too. Doors and windows in it lean as plain panels without frames, and families
   with parts of their own stay upright. IFC import brings slanted walls in as blocks.
-- Global parameters hold values but do not drive geometry.
+- Global parameters drive dimensions on plans, one length at a time, and nothing else: not
+  parameters of elements, families or schedules. They are listed by name, with no groups or order
+  of their own, and none report a length. Deleting one leaves what it drove locked.
 - Formulas lack `size_lookup`, and there are no discipline-specific units.
 - IFC import makes native levels, grids, walls, floors, ceilings, roofs, doors,
   windows, openings and rooms. Everything else, stairs included, becomes a family

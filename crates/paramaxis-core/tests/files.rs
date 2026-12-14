@@ -272,6 +272,14 @@ fn everything() -> (Project, ElementId) {
             });
             let locked = t.create_dimension(plan, planes.to_vec(), corner(9e5, 9e5))?;
             t.lock_dimension(locked, [planes[0], planes[2]], true)?;
+            let mut upright = |x: f64| t.create_reference_plane(None, line(x, 9e5, x, 9.1e5));
+            let pair = [upright(8e5)?, upright(8.1e5)?].map(|element| Reference {
+                element,
+                part: Part::Centre,
+            });
+            let bay = t.add_global_parameter("Apart", Value::Length(6000.0))?;
+            let driven = t.create_dimension(plan, pair.to_vec(), corner(8e5, 9e5))?;
+            t.hold_length(driven, pair, Hold::By(bay))?;
             let equal = t.create_dimension(plan, planes.to_vec(), corner(9e5, 9.1e5))?;
             t.space_equally(equal, true)?;
             t.set_parameter(equal, BuiltIn::EqualityDisplay, Value::YesNo(true))?;
@@ -1055,7 +1063,10 @@ fn opening_a_saved_document_gives_the_same_model() {
 
     // Formulas still work, and new elements get fresh numbers.
     let globals: Vec<_> = opened.global_parameters();
-    assert_eq!(opened.global_value(globals[1]), Ok(Value::Length(14_000.0)));
+    assert_eq!(
+        opened.global_value(*globals.last().unwrap()),
+        Ok(Value::Length(14_000.0))
+    );
     let new = opened
         .transact("Level", |t| t.create_level(None, 9000.0))
         .unwrap();
@@ -2246,12 +2257,19 @@ fn files_saved_by_format_138_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_139_still_open() {
+    let doc = Document::from_file(include_str!("data/format-139.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_139_still_open() {
-    assert_eq!(FORMAT_VERSION, 139);
-    let text = include_str!("data/format-139.paramaxis");
+fn files_saved_by_format_140_still_open() {
+    assert_eq!(FORMAT_VERSION, 140);
+    let text = include_str!("data/format-140.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

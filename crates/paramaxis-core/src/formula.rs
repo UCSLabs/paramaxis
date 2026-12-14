@@ -82,6 +82,14 @@ const LENGTH: Dim = Dim {
     length: 1,
     ..SCALAR
 };
+const AREA: Dim = Dim {
+    length: 2,
+    ..SCALAR
+};
+const VOLUME: Dim = Dim {
+    length: 3,
+    ..SCALAR
+};
 const ANGLE: Dim = Dim { angle: 1, ..SCALAR };
 
 impl Dim {
@@ -449,6 +457,12 @@ impl<'a> Parser<'a> {
         self.rest = after;
         self.skip_space();
         for (unit, scale, dim) in [
+            ("mm²", 1.0, AREA),
+            ("mm2", 1.0, AREA),
+            ("m²", 1e6, AREA),
+            ("m2", 1e6, AREA),
+            ("m³", 1e9, VOLUME),
+            ("m3", 1e9, VOLUME),
             ("mm", 1.0, LENGTH),
             ("cm", 10.0, LENGTH),
             ("m", 1000.0, LENGTH),
@@ -769,6 +783,15 @@ mod tests {
             eval("if(Glazed, \"A\", \"B\")", DataType::Text),
             Ok(Value::Text("A".into()))
         );
+    }
+
+    #[test]
+    fn areas_and_volumes_have_units() {
+        number("Width * Width / 1 m²", 0.81);
+        number("(2 m * 3 m * 4 m) / 2 m3", 12.0);
+        number("if(1 m2 = 1000000 mm², 1, 0)", 1.0);
+        assert_eq!(eval("2.5m²", DataType::Area), Ok(Value::Area(2.5e6)));
+        assert_eq!(eval("2 m³", DataType::Volume), Ok(Value::Volume(2e9)));
     }
 
     #[test]

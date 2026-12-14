@@ -56,6 +56,7 @@ pub enum Page {
     Paste,
     Templates,
     Parameters,
+    Globals,
     Materials,
     /// The project's own patterns.
     Patterns,
@@ -121,6 +122,7 @@ pub struct Review {
     pub underlay: crate::underlay::Draft,
     pub measuring: crate::measuring::Draft,
     pub parameters: crate::project_parameters::Draft,
+    pub globals: crate::global_parameters::Draft,
     pub ifc: crate::ifc_export::Draft,
     pub styles: crate::object_styles::Draft,
     pub line_patterns: crate::line_patterns::Draft,
@@ -142,6 +144,7 @@ pub enum Message {
     Bring(crate::bring::Message),
     Measuring(crate::measuring::Message),
     Parameters(crate::project_parameters::Message),
+    Globals(crate::global_parameters::Message),
     Underlay(crate::underlay::Message),
     Ifc(crate::ifc_export::Message),
     Styles(crate::object_styles::Message),
@@ -1144,6 +1147,7 @@ impl Review {
             bring: Default::default(),
             measuring: Default::default(),
             parameters: Default::default(),
+            globals: Default::default(),
             plane: Default::default(),
         }
     }
@@ -1192,6 +1196,9 @@ impl Review {
             Page::BoxSize => crate::box_size::view(&self.box_size).map(Message::BoxSize),
             Page::Paste => crate::pasting::view(doc, &self.pasting).map(Message::Paste),
             Page::Templates => crate::templates::view(doc, &self.templates).map(Message::Templates),
+            Page::Globals => {
+                crate::global_parameters::view(doc, &self.globals).map(Message::Globals)
+            }
             Page::Parameters => {
                 crate::project_parameters::view(doc, &self.parameters).map(Message::Parameters)
             }
@@ -1221,6 +1228,7 @@ impl Review {
             Page::Paste => (420.0, 380.0),
             Page::Templates => (700.0, 520.0),
             Page::Parameters => (700.0, 580.0),
+            Page::Globals => (760.0, 440.0),
             Page::Worksets if doc.sharing().is_none() => (560.0, 270.0),
             Page::Shown | Page::Backups => (560.0, 560.0),
             _ => (820.0, 620.0),

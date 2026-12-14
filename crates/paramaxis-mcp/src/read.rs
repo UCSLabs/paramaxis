@@ -95,6 +95,12 @@ pub fn overview(project: &mut Project) -> Outcome {
             json!({"id": id.number(), "name": doc.name(id).unwrap_or_default(),
                    "members": g.members().len()})
         }).collect::<Vec<_>>(),
+        "global_parameters": doc.global_parameters().into_iter().filter_map(|id| {
+            let now = doc.global_value(id).ok()?;
+            Some(json!({"id": id.number(), "name": doc.name(id).ok()?, "value": value(doc, &now),
+                        "formula": doc.formula(id).ok()?, "drives": doc.driven_by(id).iter()
+                            .map(|d| d.number()).collect::<Vec<_>>()}))
+        }).collect::<Vec<_>>(),
         "project_parameters": doc.project_parameters().into_iter().filter_map(|id| {
             let p = doc.project_parameter(id).ok()?;
             Some(json!({"id": id.number(), "name": p.name, "holds": p.data_type.name(),

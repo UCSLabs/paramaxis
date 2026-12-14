@@ -379,3 +379,59 @@ fn equal_spacing_is_kept_between_the_ends() {
     let equal = h.p.doc.transact("Equal", |t| t.space_equally(id, true));
     assert!(equal.is_err(), "one length is equal to itself");
 }
+
+#[test]
+fn global_parameters_drive_dimensions() {
+    let mut h = plan();
+    let ([a, b, _], view) = (h.walls, h.view);
+    let line = Line2::new(Point2::new(9000.0, 0.0), Point2::new(9000.0, 5000.0));
+    let c = h.edit(|t| t.create_reference_plane(None, line));
+    let ends = [a, b, c].map(|w| to(w, Part::Centre));
+    let id = h.edit(|t| t.create_dimension(view, ends.to_vec(), AT));
+    let bay = h.edit(|t| t.add_global_parameter("Bay", Value::Length(4000.0)));
+    let half = h.edit(|t| {
+        let half = t.add_global_parameter("Half", Value::Length(0.0))?;
+        t.set_formula(half, Some("Bay / 2"))?;
+        Ok(half)
+    });
+    let [first, second] = h.p.doc.held_lengths(id)[..] else {
+        panic!("it has two lengths");
+    };
+    assert_eq!(first.hold, Hold::Free);
+    h.edit(|t| t.hold_length(id, first.between, Hold::By(bay)));
+    h.edit(|t| t.hold_length(id, second.between, Hold::By(half)));
+    let apart = |h: &Plan| {
+        let held = h.p.doc.held_lengths(id);
+        held.iter().map(|l| l.length.round()).collect::<Vec<_>>()
+    };
+    assert_eq!(apart(&h), [4000.0, 2000.0]);
+    assert_eq!(h.p.doc.driven_by(half), [id]);
+    h.edit(|t| t.set_global_value(bay, Value::Length(6000.0)));
+    assert_eq!(apart(&h), [6000.0, 3000.0]);
+    h.p.doc.undo(1);
+    assert_eq!(apart(&h), [4000.0, 2000.0]);
+
+    // It holds like a lock, and follows new names.
+    shift(&mut h, a, 100.0).unwrap();
+    assert_eq!(apart(&h), [4000.0, 2000.0]);
+    h.edit(|t| t.rename(bay, "Grid spacing"));
+    assert_eq!(h.p.doc.formula(half), Ok(Some("Grid spacing / 2")));
+    let refused = |h: &mut Plan, value: f64| {
+        h.p.doc
+            .transact("Set", |t| t.set_global_value(bay, Value::Length(value)))
+            .is_err()
+    };
+    assert!(refused(&mut h, -1.0));
+    let flag = h.edit(|t| t.add_global_parameter("Flag", Value::YesNo(true)));
+    let by =
+        h.p.doc
+            .transact("Hold", |t| t.hold_length(id, first.between, Hold::By(flag)));
+    assert!(by.is_err());
+
+    let again = Document::from_file(&h.p.doc.to_file()).unwrap();
+    assert_eq!(again.held_lengths(id), h.p.doc.held_lengths(id));
+    // Without it, the length stays.
+    h.edit(|t| t.delete(half));
+    assert_eq!(h.p.doc.held_lengths(id)[1].hold, Hold::Locked);
+    assert_eq!(apart(&h), [4000.0, 2000.0]);
+}

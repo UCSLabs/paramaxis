@@ -1040,6 +1040,7 @@ impl App {
                         | review::Message::Bring(crate::bring::Message::Help)
                         | review::Message::Measuring(crate::measuring::Message::Help)
                         | review::Message::Parameters(crate::project_parameters::Message::Help)
+                        | review::Message::Globals(crate::global_parameters::Message::Help)
                         | review::Message::Underlay(crate::underlay::Message::Help)
                         | review::Message::Styles(crate::object_styles::Message::Help)
                         | review::Message::LinePatterns(crate::line_patterns::Message::Help)
@@ -3123,7 +3124,7 @@ impl App {
                 self.change("Equal Spacing", |t| t.space_equally(dimension, on));
             }
             plan::Message::Gauge(gauge, _) if gauge.locked => {
-                let how = "This distance is locked. Select its dimension and click the padlock to unlock it.";
+                let how = "This distance is locked or driven. Select its dimension and click the padlock to unlock it.";
                 self.notice = Some(how.into());
             }
             plan::Message::Gauge(gauge, at) => {
@@ -5649,6 +5650,10 @@ impl App {
                     walls.iter().try_for_each(|w| t.attach_top(*w, to))
                 });
             }
+            M::HoldLength(id, between, to) => {
+                self.apply_drafts();
+                self.change("Dimension Length", |t| t.hold_length(id, between, to));
+            }
             M::JoinRoof(to) => {
                 self.apply_drafts();
                 let roofs = self.view.selected.clone();
@@ -7201,6 +7206,7 @@ impl App {
                             open(i::PATTERNS, "Patterns…", review::Page::Patterns),
                             open(i::EYE, "Object styles…", review::Page::Styles),
                             open(i::LAYERS, "Project parameters…", review::Page::Parameters),
+                            open(i::LAYERS, "Global parameters…", review::Page::Globals),
                             open(i::LAYERS, "Detail levels…", review::Page::Detail),
                             open(i::LAYERS, "Halftone / Underlay…", review::Page::Underlay),
                         ],
@@ -14366,6 +14372,7 @@ mod tests {
             P::Paste,
             P::Templates,
             P::Parameters,
+            P::Globals,
             P::Materials,
             P::Patterns,
             P::Detail,
@@ -15772,6 +15779,69 @@ mod tests {
         assert!(ui.0.doc.project_parameters().is_empty());
         let _ = ui.0.update(Message::History(history::Message::Undo(1)));
         assert_eq!(ui.0.doc.project_parameters(), [id]);
+    }
+
+    #[test]
+    fn global_parameters_drive_what_they_are_given() {
+        use crate::global_parameters::Slot;
+        use paramaxis_core::{Hold, Part, Point2, Reference};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Review(review::Page::Globals));
+        for name in ["Bay", "Half"] {
+            ui.enter("New parameter", name);
+            ui.choose("Add");
+        }
+        let all = ui.0.doc.global_parameters();
+        let [bay, half] = all[..] else {
+            panic!("{}", ui.0.status());
+        };
+        ui.enter("Bay value", "5000");
+        ui.named(key::Named::Enter);
+        ui.enter("Half formula", "Bay / 2");
+        ui.choose("Done");
+        assert_eq!(ui.0.doc.formula(half), Ok(Some("Bay / 2")));
+        assert!(ui.0.review.page.is_none());
+
+        // Two walls that face each other.
+        let walls = ui.0.model.walls();
+        let upright = walls.iter().filter(|(_, w)| {
+            let line = w.geometry.location_line;
+            (line.start.x - line.end.x).abs() < 1.0
+        });
+        let pair: Vec<_> = upright
+            .map(|(id, _)| Reference {
+                element: *id,
+                part: Part::Centre,
+            })
+            .collect();
+        let view = ui.0.doc.views()[0].0;
+        let mut made = None;
+        ui.0.change("Dimension", |t| {
+            made = Some(t.create_dimension(view, pair, Point2::new(0.0, 500.0))?);
+            Ok(())
+        });
+        let id = made.unwrap();
+        ui.0.select(Some(id));
+        ui.act(|s| drop(s.find("Lengths").unwrap()));
+        let length = ui.0.doc.held_lengths(id)[0];
+        let hold = properties::Message::HoldLength(id, length.between, Hold::By(half));
+        let _ = ui.0.update(Message::Properties(hold));
+        assert_eq!(ui.0.doc.held_lengths(id)[0].length.round(), 2500.0);
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Globals(m)));
+        };
+        use crate::global_parameters::Message as M;
+        ui.0.run(Command::Review(review::Page::Globals));
+        send(&mut ui, M::Typed(bay, Slot::Value, "8 m".into()));
+        send(&mut ui, M::Show(half));
+        assert_eq!(ui.0.doc.held_lengths(id)[0].length.round(), 4000.0);
+        assert!(ui.0.view.selected.iter().eq([&id]));
+        // What makes no sense keeps the dialog open.
+        ui.0.run(Command::Review(review::Page::Globals));
+        send(&mut ui, M::Typed(bay, Slot::Value, "far".into()));
+        send(&mut ui, M::Close);
+        assert!(ui.0.review.page.is_some());
     }
 
     #[test]

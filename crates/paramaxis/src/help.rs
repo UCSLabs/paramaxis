@@ -210,6 +210,7 @@ impl App {
                 Page::Paste => "Copy and paste",
                 Page::Templates => "View templates",
                 Page::Parameters => "Project parameters",
+                Page::Globals => "Global parameters",
             };
         }
         if self.matching.is_some() {

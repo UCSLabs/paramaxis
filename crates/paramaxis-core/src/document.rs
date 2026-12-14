@@ -2723,6 +2723,10 @@ impl Document {
                     references.retain(|r| !deleted.contains(&r.element));
                     let is_left = |r: &crate::Reference| !deleted.contains(&r.element);
                     dimension.locks.retain(|l| l.between.iter().all(is_left));
+                    // Without what drove it, it stays as long as it is.
+                    for lock in &mut dimension.locks {
+                        lock.by = lock.by.filter(|id| !deleted.contains(id));
+                    }
                 }
                 if let Shape::Stair(stair) = &mut i.shape
                     && let TopConstraint::Level { level, .. } = stair.top

@@ -341,6 +341,7 @@ impl<'a> Transaction<'a> {
                 };
                 return self.edit_project_parameter(id, new);
             }
+            Record::Global(_) => return self.rename_global(id, name),
             Record::Phase(phase) => {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::Phase(_)))?;
                 phase.name = name.into();
@@ -1516,7 +1517,7 @@ impl<'a> Transaction<'a> {
     }
 
     /// Parameters that the formula of `parameter` may refer to.
-    fn formula_symbols(&self, parameter: ElementId) -> Result<Vec<Symbol>> {
+    pub(crate) fn formula_symbols(&self, parameter: ElementId) -> Result<Vec<Symbol>> {
         let symbol = |id, name: &String, data_type| Symbol {
             id,
             name: name.clone(),

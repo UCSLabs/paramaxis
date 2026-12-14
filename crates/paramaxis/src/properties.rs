@@ -9,13 +9,15 @@ use iced::widget::{
 };
 use iced::{Element, Fill, FillPortion};
 use paramaxis_core::{
-    BuiltIn, Category, Column, DataType, Document, ElementId, Parameter, ParameterGroup,
-    ParameterId, ParameterScope, PhaseFilter, Setting, Side, SymbolView, Underlay, Value, ViewKind,
+    BuiltIn, Category, Column, DataType, Document, ElementId, Hold, Parameter, ParameterGroup,
+    ParameterId, ParameterScope, PhaseFilter, Reference, Setting, Side, SymbolView, Underlay,
+    Value, ViewKind,
 };
 use paramaxis_tools::Sketch;
 
 use crate::dock::Panel;
 use crate::review::Page;
+use crate::viewing::Named;
 
 const TEXT_SIZE: f32 = 12.0;
 
@@ -66,6 +68,8 @@ pub enum Message {
     StraightRuns(ElementId),
     /// Makes a wall a rectangle again.
     ResetProfile(ElementId),
+    /// Whether a length of a dimension is free, locked or driven.
+    HoldLength(ElementId, [Reference; 2], Hold),
     /// The roof that the roofs selected stop at.
     JoinRoof(Option<ElementId>),
     TypeNamed(String),
@@ -239,6 +243,11 @@ pub fn view<'a>(
         .push(
             (selected.len() == 1)
                 .then(|| symbol_shown(doc, *first))
+                .flatten(),
+        )
+        .push(
+            (selected.len() == 1)
+                .then(|| held_lengths(doc, *first))
                 .flatten(),
         )
         .push(group.and_then(|group| {
@@ -835,6 +844,38 @@ fn elevation_ways<'a>(doc: &Document, id: ElementId) -> Option<Element<'a, Messa
     let looks = text("Looks").size(TEXT_SIZE).style(text::secondary);
     let ways = iced::widget::Row::from_iter(ways).spacing(10);
     Some(column![looks, ways].spacing(4).padding([0, 5]).into())
+}
+
+/// What each length of a dimension does, to choose from.
+fn held_lengths<'a>(doc: &Document, id: ElementId) -> Option<Element<'a, Message>> {
+    let lengths = doc.held_lengths(id);
+    lengths.first()?;
+    let globals = doc.global_parameters().into_iter();
+    let globals = globals.filter(|g| doc.global_kind(*g) == Ok(DataType::Length));
+    let mut ways = vec![
+        Named(Hold::Free, "Free".to_string()),
+        Named(Hold::Locked, "Locked".into()),
+    ];
+    ways.extend(globals.map(|g| Named(Hold::By(g), doc.name(g).unwrap_or_default().into())));
+    let rows = lengths.into_iter().map(|length| {
+        let current = ways.iter().find(|w| w.0 == length.hold).cloned();
+        let shown = text(number(length.length.round(), " mm")).size(TEXT_SIZE);
+        row![
+            shown.width(FillPortion(5)),
+            pick_list(ways.clone(), current, move |w| {
+                Message::HoldLength(id, length.between, w.0)
+            })
+            .text_size(TEXT_SIZE)
+            .padding([2, 6])
+            .width(FillPortion(6)),
+        ]
+        .spacing(6)
+        .align_y(iced::Center)
+        .into()
+    });
+    let heading = text("Lengths").size(TEXT_SIZE).style(text::secondary);
+    let rows = iced::widget::Column::from_iter(rows).spacing(4);
+    Some(column![heading, rows].spacing(4).padding([0, 5]).into())
 }
 
 /// What a legend shows, with the ways to change that one under another.

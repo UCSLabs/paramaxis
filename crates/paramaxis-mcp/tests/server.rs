@@ -1230,3 +1230,25 @@ fn schedules_are_made_with_calculations() {
     let sum: f64 = cells.sum();
     assert!((sum - 100.0).abs() < 0.1, "{seen}");
 }
+
+#[test]
+fn global_parameters_are_set_and_drive_dimensions() {
+    let mut server = opened();
+    let made = json!([
+        {"op": "set_global_parameter", "name": "Bay", "value": 4000},
+        {"op": "set_global_parameter", "name": "Half", "formula": "Bay / 2"},
+        {"op": "create_reference_plane", "from": [90000, 0], "to": [90000, 1000], "as": "a"},
+        {"op": "create_reference_plane", "from": [91000, 0], "to": [91000, 1000], "as": "b"},
+        {"op": "create_dimension", "view": "L1", "ids": ["$a", "$b"], "at": [90000, 500],
+         "as": "apart"},
+        {"op": "drive_dimension", "dimension": "$apart", "by": "half"},
+        {"op": "set_global_parameter", "name": "bay", "value": 5000},
+    ]);
+    edit(&mut server, made).unwrap();
+    let seen = call(&mut server, "overview", json!({})).unwrap();
+    let globals = &seen["global_parameters"];
+    assert_eq!(globals[1]["value"], 2500);
+    assert_eq!(globals[1]["drives"].as_array().unwrap().len(), 1);
+    let bad = json!([{"op": "set_global_parameter", "name": "Bay", "value": -1}]);
+    assert!(edit(&mut server, bad).is_err());
+}

@@ -18,10 +18,13 @@ const CLOSE: f64 = 0.01;
 pub(crate) struct Lock {
     pub between: [Reference; 2],
     pub length: f64,
+    /// The global parameter that says how long it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ElementId>,
 }
 
 impl Lock {
-    fn is_between(&self, [a, b]: [Reference; 2]) -> bool {
+    pub(crate) fn is_between(&self, [a, b]: [Reference; 2]) -> bool {
         self.between == [a, b] || self.between == [b, a]
     }
 }
@@ -110,7 +113,11 @@ impl Transaction<'_> {
                 return refuse("there is nothing to measure between");
             };
             let length = (to - from).abs();
-            d.locks.push(Lock { between, length });
+            d.locks.push(Lock {
+                between,
+                length,
+                by: None,
+            });
         }
         self.put_dimension(id, d)
     }
@@ -133,7 +140,7 @@ impl Transaction<'_> {
         self.put_dimension(id, d)
     }
 
-    fn put_dimension(&mut self, id: ElementId, dimension: Dimension) -> Result<()> {
+    pub(crate) fn put_dimension(&mut self, id: ElementId, dimension: Dimension) -> Result<()> {
         self.update_instance(id, |i| i.shape = Shape::Dimension(dimension))
     }
 
@@ -155,6 +162,7 @@ impl Transaction<'_> {
 
     /// Moves what dimensions hold so that they are true again.
     pub(crate) fn settle_dimensions(&mut self) -> Result<()> {
+        self.drive_dimensions()?;
         let holding = self.instances().filter_map(|(_, i)| match &i.shape {
             Shape::Dimension(d) if d.equal || !d.locks.is_empty() => Some(d.clone()),
             _ => None,

@@ -108,10 +108,10 @@ use crate::{
 /// 131 templates that say the scale of elevations and sections, 132 stairs on
 /// strings and beams, 133 landings of any outline, 134 runs of one,
 /// 135 copies of elevations, 136 schedules of what their sheets show, 137
-/// marks for views that there are already, 138 walls with profiles, and 139
-/// percentages in schedules.
+/// marks for views that there are already, 138 walls with profiles, 139
+/// percentages in schedules, and 140 dimensions driven by global parameters.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 139;
+pub const FORMAT_VERSION: u32 = 140;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -551,6 +551,11 @@ impl Document {
                             };
                             if !d.locks.iter().all(is_sound) {
                                 return bad("a locked dimension is damaged");
+                            }
+                            for global in d.locks.iter().filter_map(|l| l.by) {
+                                if self.global_record(global)?.data_type != DataType::Length {
+                                    return bad("a dimension is driven by something else");
+                                }
                             }
                             self.category(i.type_id)? == Category::Dimensions
                         }

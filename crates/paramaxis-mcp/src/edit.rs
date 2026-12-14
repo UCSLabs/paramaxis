@@ -4,11 +4,11 @@ use std::collections::BTreeSet;
 
 use paramaxis_core::{
     ArrayKeeps, ArrayStep, Boundary, BuildingModel, BuiltIn, Category, Color, ConnectionKind,
-    DataType, ElementId, Error, Hatch, Layer, LayerFunction, Line2, Load, LoadDirection, LoadKind,
-    Loop, NewParameter, OpeningPlacement, Panel, ParameterGroup, ParameterScope, Pattern, Point2,
-    ProjectParameter, RoofProfile, RunKind, SlopeArrow, StructuralType, Texture, Through,
-    TopConstraint, Transaction, Transform, Value, WallExtent, WallPlacement, WallStructure, Way,
-    starter,
+    DataType, ElementId, Error, GLOBAL_KINDS, Hatch, Hold, Layer, LayerFunction, Line2, Load,
+    LoadDirection, LoadKind, Loop, NewParameter, OpeningPlacement, Panel, ParameterGroup,
+    ParameterScope, Pattern, Point2, ProjectParameter, RoofProfile, RunKind, SlopeArrow,
+    StructuralType, Texture, Through, TopConstraint, Transaction, Transform, Value, WallExtent,
+    WallPlacement, WallStructure, Way, starter,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -679,6 +679,49 @@ const OPERATIONS: &[Operation] = &[
                 "group",
                 Text,
                 "The heading it is listed under, such as Construction. Identity Data if left out.",
+            ),
+        ],
+    },
+    Operation {
+        name: "set_global_parameter",
+        about: "Sets a value of the project as a whole, adding it if there is none of that name. \
+                Lengths can drive dimensions, with drive_dimension. rename and delete work on \
+                it too.",
+        required: &[("name", Text, "")],
+        optional: &[
+            (
+                "value",
+                Anything,
+                "In mm, m², m³ or degrees. A new one needs this, if it has no formula.",
+            ),
+            (
+                "holds",
+                Text,
+                "For a new one: Length, Number, Whole number, Angle, Area, Volume, Money, \
+                 Yes/No or Text. Length if left out.",
+            ),
+            (
+                "formula",
+                Text,
+                "Such as Bay / 2 + 100 mm, using others by name. Empty to have none.",
+            ),
+        ],
+    },
+    Operation {
+        name: "drive_dimension",
+        about: "Makes a length of a dimension what a global parameter says, moving what it \
+                measures, then and whenever that changes.",
+        required: &[("dimension", Id, "")],
+        optional: &[
+            (
+                "by",
+                Text,
+                "The global parameter's name. Lets it go if left out.",
+            ),
+            (
+                "length",
+                Number,
+                "Which of its lengths, counting along it from 1. The first if left out.",
             ),
         ],
     },
@@ -1743,6 +1786,55 @@ fn run(
             let categories: Vec<_> = a.categories("categories")?.into_iter().collect();
             one(t.add_project_parameter(def, &open_to(categories)?)?)
         }
+        "set_global_parameter" => {
+            let name = a.text("name")?.trim();
+            let id = match global(t, name) {
+                Some(id) => id,
+                None => {
+                    let wanted = a.optional("holds")?.unwrap_or("Length");
+                    let mut kinds = GLOBAL_KINDS.into_iter();
+                    let kind = kinds.find(|k| k.name().eq_ignore_ascii_case(wanted));
+                    let kind = kind.ok_or_else(|| {
+                        let kinds = GLOBAL_KINDS.map(DataType::name);
+                        format!("{wanted:?} cannot be held. These can: {}", kinds.join(", "))
+                    })?;
+                    let has_formula = a.optional("formula")?.is_some();
+                    let value = match a.get("value").is_none() && has_formula {
+                        true => Value::starting(kind),
+                        false => value_of(t, names, a, (kind, ParameterGroup::Other))?,
+                    };
+                    t.add_global_parameter(name, value)?
+                }
+            };
+            if let Some(formula) = a.optional("formula")? {
+                let formula = formula.trim();
+                t.set_formula(id, (!formula.is_empty()).then_some(formula))?;
+            }
+            if a.get("value").is_some() && t.formula(id)?.is_none() {
+                let kind = t.global_kind(id)?;
+                let value = value_of(t, names, a, (kind, ParameterGroup::Other))?;
+                t.set_global_value(id, value)?;
+            }
+            one(id)
+        }
+        "drive_dimension" => {
+            let id = a.id(t, names, "dimension")?;
+            let hold = match a.optional("by")? {
+                None => Hold::Free,
+                Some(name) => {
+                    let found = global(t, name.trim());
+                    Hold::By(found.ok_or_else(|| format!("there is no global {name:?}"))?)
+                }
+            };
+            let lengths = t.held_lengths(id);
+            let which = a.number_or("length", 1.0)?;
+            let found = (which >= 1.0 && which.fract() == 0.0).then(|| which as usize - 1);
+            let found = found
+                .and_then(|i| lengths.get(i))
+                .ok_or_else(|| format!("that has {} lengths to choose from", lengths.len()))?;
+            t.hold_length(id, found.between, hold)?;
+            Ok(vec![])
+        }
         "change_project_parameter" => {
             let id = a.id(t, names, "parameter")?;
             let mut new = t.project_parameter(id)?;
@@ -2205,6 +2297,59 @@ fn material(t: &mut Transaction<'_>, name: &str) -> Result<ElementId, Problem> {
     }
 }
 
+fn global(t: &Transaction<'_>, name: &str) -> Option<ElementId> {
+    let mut all = t.global_parameters().into_iter();
+    all.find(|id| t.name(*id).is_ok_and(|n| n.eq_ignore_ascii_case(name)))
+}
+
+/// What "value" gives for a parameter that holds a kind of thing.
+fn value_of(
+    t: &Transaction<'_>,
+    names: &Names,
+    a: &Args<'_>,
+    (kind, group): (DataType, ParameterGroup),
+) -> Result<Value, Problem> {
+    let given = a.get("value");
+    let number = || args::number(given.unwrap_or(&Json::Null), "value");
+    let text = || match given {
+        Some(Json::String(s)) => Ok(s.clone()),
+        // A mark of 12 is most likely meant as text.
+        Some(v @ Json::Number(_)) => Ok(v.to_string()),
+        None => Ok(String::new()),
+        _ => Err(Problem::from("\"value\" must be text")),
+    };
+    let element = || match given {
+        None => Ok(None),
+        Some(_) if group == ParameterGroup::Phasing => phase(t, names, a, "value").map(Some),
+        Some(_) if kind == DataType::Element => Ok(Some(a.level(t, names, "value")?)),
+        Some(_) => Ok(Some(a.id(t, names, "value")?)),
+    };
+    Ok(match kind {
+        DataType::Length => Value::Length(number()?),
+        DataType::Area => Value::Area(number()? * 1e6),
+        DataType::Volume => Value::Volume(number()? * 1e9),
+        DataType::Angle => Value::Angle(number()?.to_radians()),
+        DataType::Number => Value::Number(number()?),
+        DataType::Currency => Value::Currency(number()?),
+        DataType::Integer => {
+            let v = number()?;
+            if v.fract() != 0.0 || v.abs() > 1e15 {
+                return Err("\"value\" must be a whole number".into());
+            }
+            Value::Integer(v as i64)
+        }
+        DataType::YesNo => {
+            let given = given.and_then(Json::as_bool);
+            Value::YesNo(given.ok_or("\"value\" must be true or false")?)
+        }
+        DataType::Text => Value::Text(text()?),
+        DataType::Url => Value::Url(text()?),
+        DataType::Choice => Value::Choice(text()?),
+        DataType::Element => Value::Element(element()?),
+        DataType::Material => Value::Material(element()?),
+    })
+}
+
 /// The heading that a parameter is to be listed under.
 fn group(a: &Args<'_>) -> Result<Option<ParameterGroup>, Problem> {
     let Some(wanted) = a.optional("group")? else {
@@ -2247,44 +2392,6 @@ fn set_parameter(
             names.join(", ")
         )
     })?;
-    let given = a.get("value");
-    let number = || args::number(given.unwrap_or(&Json::Null), "value");
-    let text = || match given {
-        Some(Json::String(s)) => Ok(s.clone()),
-        // A mark of 12 is most likely meant as text.
-        Some(v @ Json::Number(_)) => Ok(v.to_string()),
-        None => Ok(String::new()),
-        _ => Err(Problem::from("\"value\" must be text")),
-    };
-    let element = || match given {
-        None => Ok(None),
-        Some(_) if found.group == ParameterGroup::Phasing => phase(t, names, a, "value").map(Some),
-        Some(_) if found.data_type == DataType::Element => Ok(Some(a.level(t, names, "value")?)),
-        Some(_) => Ok(Some(a.id(t, names, "value")?)),
-    };
-    let value = match found.data_type {
-        DataType::Length => Value::Length(number()?),
-        DataType::Area => Value::Area(number()? * 1e6),
-        DataType::Volume => Value::Volume(number()? * 1e9),
-        DataType::Angle => Value::Angle(number()?.to_radians()),
-        DataType::Number => Value::Number(number()?),
-        DataType::Currency => Value::Currency(number()?),
-        DataType::Integer => {
-            let v = number()?;
-            if v.fract() != 0.0 || v.abs() > 1e15 {
-                return Err("\"value\" must be a whole number".into());
-            }
-            Value::Integer(v as i64)
-        }
-        DataType::YesNo => {
-            let given = given.and_then(Json::as_bool);
-            Value::YesNo(given.ok_or("\"value\" must be true or false")?)
-        }
-        DataType::Text => Value::Text(text()?),
-        DataType::Url => Value::Url(text()?),
-        DataType::Choice => Value::Choice(text()?),
-        DataType::Element => Value::Element(element()?),
-        DataType::Material => Value::Material(element()?),
-    };
+    let value = value_of(t, names, a, (found.data_type, found.group))?;
     Ok(t.set_parameter(id, found.id, value)?)
 }
