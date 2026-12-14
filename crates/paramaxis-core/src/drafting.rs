@@ -68,7 +68,10 @@ pub enum Draft {
     Keynote {
         at: Point2,
         to: Point2,
+        /// Empty if it is about something that has one.
         key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<crate::KeynoteOf>,
     },
     /// Round what has changed since the last issue.
     Cloud {
@@ -317,6 +320,7 @@ impl Draft {
             Self::Radius { wall, .. } => vec![*wall],
             Self::Dimension { references, .. } => references.iter().map(|r| r.element).collect(),
             Self::Tag { target, .. } => vec![*target],
+            Self::Keynote { about, .. } => about.iter().map(|a| a.element()).collect(),
             _ => vec![],
         }
     }
@@ -379,7 +383,7 @@ impl Draft {
                 })),
                 ..Drawn::default()
             },
-            Self::Keynote { at, to, key } => {
+            Self::Keynote { at, to, key, .. } => {
                 let half = (key.chars().count() as f64 * paper * 1.0).max(paper * 2.5);
                 let high = paper * 2.5;
                 let corner = |x: f64, y: f64| Point2::new(at.x + half * x, at.y + high * y);
@@ -489,6 +493,7 @@ impl Draft {
             Self::Region(shape) => shape.check(),
             Self::Cloud { outline, .. } => check_loops(std::slice::from_ref(outline)),
             Self::Matchline { points, .. } => check_run(points, &[]),
+            Self::Keynote { about: Some(_), .. } => Ok(()),
             Self::Keynote { key, .. } => crate::transaction::check_name(key),
             Self::North { turn, .. } if !turn.is_finite() => {
                 Err(Error::InvalidValue("that is no direction".into()))
@@ -638,6 +643,17 @@ impl Document {
                 let each = (0..=(count as u32).min(5000))
                     .map(|i| (line.at(half + step * f64::from(i)), dy.atan2(dx), false));
                 self.item_drawn(kind, &each.collect::<Vec<_>>())
+            }
+            Draft::Keynote {
+                at,
+                to,
+                about: Some(about),
+                ..
+            } => {
+                let key = self.key_about(about);
+                let key = if key.is_empty() { "?".into() } else { key };
+                let about = None;
+                Draft::Keynote { at, to, key, about }.plainly(paper)
             }
             _ => draft.plainly(paper),
         }
@@ -816,7 +832,7 @@ impl Document {
                         self.cloud_drawn(outline, *revision, paper, on)?
                     }
                     kind => {
-                        let kind = crate::keynotes::numbered(kind, &numbers)
+                        let kind = crate::keynotes::numbered(self, kind, &numbers)
                             .map_or(std::borrow::Cow::Borrowed(kind), std::borrow::Cow::Owned);
                         self.drawn_plainly(&kind, paper)?
                     }

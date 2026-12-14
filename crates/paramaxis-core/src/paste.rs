@@ -456,6 +456,15 @@ pub(crate) fn repoint(
     for copy in copies.values() {
         t.update_instance(*copy, |i| match &mut i.shape {
             Shape::Tag(tag) => tag.target = *copies.get(&tag.target).unwrap_or(&tag.target),
+            Shape::Drafting(Drafting {
+                kind: Draft::Keynote {
+                    about: Some(about), ..
+                },
+                ..
+            }) => {
+                let of = about.element_mut();
+                *of = *copies.get(of).unwrap_or(of);
+            }
             // All of them or none, or it would measure from one to the other.
             Shape::Dimension(d) if d.references.iter().all(|r| copies.contains_key(&r.element)) => {
                 for reference in &mut d.references {

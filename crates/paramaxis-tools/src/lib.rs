@@ -32,7 +32,7 @@ mod wall_tool;
 pub use annotate::{DimensionTool, NoteTool, Prefer, can_tag, tag_place};
 pub use component_tool::{ComponentSettings, ComponentTool};
 pub use datum::{LevelTool, LineKind, LineTool, round_elevation};
-pub use draft_tool::{DraftKind, DraftTool, planes_facing};
+pub use draft_tool::{DraftKind, DraftTool, KeynoteFrom, planes_facing};
 pub use elevation::{
     CutFace, CutLayers, Plane, cut_faces, cut_layers, depths, extent, stepped_faces, stepped_layers,
 };

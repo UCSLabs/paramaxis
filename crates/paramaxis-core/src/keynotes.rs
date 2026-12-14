@@ -9,7 +9,7 @@ use crate::document::wrong_kind;
 use crate::drafting::{Draft, Drafting};
 use crate::model::{Record, Shape};
 use crate::transaction::{Transaction, check_name};
-use crate::{Document, ElementId, Placed, Result, Side};
+use crate::{BuildingModel, BuiltIn, Document, ElementId, Placed, Point2, Result, Side, Value};
 
 /// One line of a keynote file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +37,30 @@ pub struct KeynoteTable {
     /// Numbered from 1 on each sheet, rather than showing their keys.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_sheet: bool,
+}
+
+/// What a keynote is about, if it says whatever that has for its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KeynoteOf {
+    /// Its type has the key.
+    Element(ElementId),
+    /// The material of one layer of it has the key.
+    Material { of: ElementId, material: ElementId },
+}
+
+impl KeynoteOf {
+    /// What it points to.
+    pub fn element(self) -> ElementId {
+        match self {
+            Self::Element(id) | Self::Material { of: id, .. } => id,
+        }
+    }
+
+    pub(crate) fn element_mut(&mut self) -> &mut ElementId {
+        match self {
+            Self::Element(id) | Self::Material { of: id, .. } => id,
+        }
+    }
 }
 
 impl KeynoteTable {
@@ -155,12 +179,96 @@ impl Document {
         }))
     }
 
+    /// The key that something has, which is empty if it has none.
+    pub fn key_about(&self, about: KeynoteOf) -> String {
+        match about {
+            KeynoteOf::Element(id) => {
+                let kind = self.type_of(id).and_then(|kind| self.type_record(kind));
+                let key = kind
+                    .ok()
+                    .and_then(|k| k.values.get(&BuiltIn::Keynote.into()));
+                match key {
+                    Some(Value::Text(key)) => key.clone(),
+                    _ => String::new(),
+                }
+            }
+            KeynoteOf::Material { material, .. } => {
+                let material = self.material(material);
+                material.map_or(String::new(), |m| m.keynote.clone())
+            }
+        }
+    }
+
+    /// The key that a keynote shows, if it is one.
+    pub fn key_of(&self, draft: &Draft) -> Option<String> {
+        match draft {
+            Draft::Keynote {
+                about: Some(about), ..
+            } => Some(self.key_about(*about)),
+            Draft::Keynote { key, .. } => Some(key.clone()),
+            _ => None,
+        }
+    }
+
+    /// What the part of a wall, floor, ceiling or roof at a place is made of,
+    /// as far as its layers say. `up` is the height of that where it is seen
+    /// from the side, and `looking` is the way that it is seen. From above, it
+    /// is the layer that a wall has there and the top of anything else.
+    pub fn material_at(
+        &self,
+        model: &BuildingModel,
+        id: ElementId,
+        at: Point2,
+        side: Option<(f64, (f64, f64))>,
+    ) -> Option<ElementId> {
+        let layers = self.materials_in(self.type_of(id).ok()?);
+        let only = || layers.iter().flatten().next().copied();
+        if let Some(wall) = model.walls().get(&id) {
+            let parts = wall.each_layer();
+            let inside = parts
+                .iter()
+                .position(|(part, _)| crate::is_inside(&part.outline(), at));
+            if parts.len() == layers.len()
+                && let Some(i) = inside
+            {
+                return layers[i];
+            }
+            let Some((_, (x, y))) = side else {
+                return only();
+            };
+            // Whichever face is towards whoever is looking.
+            let geometry = wall.geometry;
+            let (outer, inner) = (
+                geometry.exterior_face.at(0.0),
+                geometry.interior_face.at(0.0),
+            );
+            let inward = (inner.x - outer.x) * x + (inner.y - outer.y) * y;
+            return match inward >= 0.0 {
+                true => *layers.first()?,
+                false => *layers.last()?,
+            };
+        }
+        let slab = model.slabs().get(&id)?;
+        let Some((up, _)) = side else {
+            let from_below = slab.category == crate::Category::Ceilings;
+            return match from_below {
+                true => *layers.last()?,
+                false => *layers.first()?,
+            };
+        };
+        let bottom = slab.underside(at);
+        let inside = bottom.and_then(|bottom| {
+            let depth = 1.0 - (up - bottom) / slab.thickness;
+            let made = self.made_of(self.type_of(id).ok()?);
+            let i = made.iter().position(|(to, _)| depth <= *to)?;
+            (depth >= 0.0).then(|| layers[i])
+        });
+        inside.unwrap_or_else(|| layers.first().copied().flatten())
+    }
+
     fn keys_where(&self, wanted: impl Fn(&Drafting) -> bool) -> BTreeSet<String> {
         let used = self.instances().filter_map(|(_, i)| match &i.shape {
-            Shape::Drafting(d) if wanted(d) => match &d.kind {
-                Draft::Keynote { key, .. } => Some(key.clone()),
-                _ => None,
-            },
+            Shape::Drafting(d) if wanted(d) => self.key_of(&d.kind).filter(|key| !key.is_empty()),
             _ => None,
         });
         used.collect()
@@ -181,27 +289,44 @@ impl Document {
 }
 
 /// A keynote with its number in place of its key, if it has one.
-pub(crate) fn numbered(draft: &Draft, numbers: &BTreeMap<String, String>) -> Option<Draft> {
-    let Draft::Keynote { at, to, key } = draft else {
+pub(crate) fn numbered(
+    doc: &Document,
+    draft: &Draft,
+    numbers: &BTreeMap<String, String>,
+) -> Option<Draft> {
+    let Draft::Keynote { at, to, .. } = draft else {
         return None;
     };
     Some(Draft::Keynote {
         at: *at,
         to: *to,
-        key: numbers.get(key)?.clone(),
+        key: numbers.get(&doc.key_of(draft)?)?.clone(),
+        about: None,
     })
 }
 
 impl Transaction<'_> {
-    /// Makes keynotes say something else.
+    /// Makes a keynote say something else. One that is about a type or a
+    /// material changes that, and so all that are about the same.
     pub fn set_key(&mut self, id: ElementId, to: &str) -> Result<()> {
         check_name(to)?;
         let mut instance = self.instance(id)?.clone();
         match &mut instance.shape {
             Shape::Drafting(Drafting {
-                kind: Draft::Keynote { key, .. },
+                kind: Draft::Keynote { key, about, .. },
                 ..
-            }) => *key = to.into(),
+            }) => match *about {
+                None => *key = to.into(),
+                Some(KeynoteOf::Element(id)) => {
+                    let kind = self.type_of(id)?;
+                    return self.set_parameter(kind, BuiltIn::Keynote, Value::Text(to.into()));
+                }
+                Some(KeynoteOf::Material { material, .. }) => {
+                    let mut new = self.material(material)?.clone();
+                    new.keynote = to.into();
+                    return self.set_material(material, new);
+                }
+            },
             _ => return Err(wrong_kind(id, "keynote")),
         }
         self.write(id, Some(Record::Instance(instance)));

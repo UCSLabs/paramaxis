@@ -42,13 +42,14 @@ pub enum Field {
     Color,
     Description,
     Manufacturer,
+    Keynote,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Draft {
     search: String,
     chosen: Option<ElementId>,
-    typed: [String; 4],
+    typed: [String; 5],
     problem: Option<String>,
 }
 
@@ -123,6 +124,7 @@ impl Draft {
                 hex(m.coat.color),
                 m.description.clone(),
                 m.manufacturer.clone(),
+                m.keynote.clone(),
             ],
             None => Default::default(),
         };
@@ -163,7 +165,7 @@ impl App {
         let Ok(now) = self.doc.material(id).cloned() else {
             return true;
         };
-        let [name, color, description, manufacturer] = draft.typed.clone();
+        let [name, color, description, manufacturer, keynote] = draft.typed.clone();
         let Some(color) = read_hex(&color) else {
             let why = "A colour is six digits, such as #A65844.";
             self.review.materials.problem = Some(why.into());
@@ -173,6 +175,7 @@ impl App {
             name: name.trim().into(),
             description: description.trim().into(),
             manufacturer: manufacturer.trim().into(),
+            keynote: keynote.trim().into(),
             ..now.clone()
         };
         new.coat.color = color;
@@ -469,6 +472,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
                     field("Material Manufacturer", Field::Manufacturer)
                 ]
                 .align_y(Center),
+                row![faint("Keynote"), field("Material Keynote", Field::Keynote)].align_y(Center),
                 rule::horizontal(1),
                 text("Used by").size(TEXT_SIZE),
                 used,

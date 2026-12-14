@@ -1960,19 +1960,38 @@ impl Document {
     pub(crate) fn built_ins_of(category: Category) -> impl Iterator<Item = BuiltIn> {
         use BuiltIn::*;
         let types: &[BuiltIn] = match category {
-            Category::Walls => &[Width, TypeMark, TypeComments],
-            Category::Doors | Category::Windows => &[Width, Height, TypeMark, TypeComments],
-            _ if category.is_slab() => &[Thickness, TypeMark, TypeComments],
-            Category::Stairs => &[MaxRiser, TreadDepth, Thickness, TypeMark, TypeComments],
-            Category::Ramps => &[RampSlope, Thickness, TypeMark, TypeComments],
-            Category::StructuralFraming | Category::StructuralColumns | Category::BeamSystems => {
-                &[Width, Height, StructuralMaterial, TypeMark, TypeComments]
+            Category::Walls => &[Width, TypeMark, TypeComments, Keynote],
+            Category::Doors | Category::Windows => {
+                &[Width, Height, TypeMark, TypeComments, Keynote]
             }
-            Category::Trusses => &[Height, Panels, TypeMark, TypeComments],
-            Category::WallReveals => &[Width, Height, TypeMark, TypeComments],
-            Category::Fascias | Category::SlabEdges | Category::WallSweeps => {
-                &[Width, Height, StructuralMaterial, TypeMark, TypeComments]
-            }
+            _ if category.is_slab() => &[Thickness, TypeMark, TypeComments, Keynote],
+            Category::Stairs => &[
+                MaxRiser,
+                TreadDepth,
+                Thickness,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
+            Category::Ramps => &[RampSlope, Thickness, TypeMark, TypeComments, Keynote],
+            Category::StructuralFraming | Category::StructuralColumns | Category::BeamSystems => &[
+                Width,
+                Height,
+                StructuralMaterial,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
+            Category::Trusses => &[Height, Panels, TypeMark, TypeComments, Keynote],
+            Category::WallReveals => &[Width, Height, TypeMark, TypeComments, Keynote],
+            Category::Fascias | Category::SlabEdges | Category::WallSweeps => &[
+                Width,
+                Height,
+                StructuralMaterial,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
             Category::Gutters => &[
                 Width,
                 Height,
@@ -1980,12 +1999,27 @@ impl Document {
                 StructuralMaterial,
                 TypeMark,
                 TypeComments,
+                Keynote,
             ],
-            Category::Foundations => &[Width, PlanLength, Thickness, TypeMark, TypeComments],
-            Category::Rebar => &[Diameter, TypeMark, TypeComments],
-            Category::ModelText => &[TextHeight, TextBold, TextItalic, TypeMark, TypeComments],
+            Category::Foundations => &[
+                Width,
+                PlanLength,
+                Thickness,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
+            Category::Rebar => &[Diameter, TypeMark, TypeComments, Keynote],
+            Category::ModelText => &[
+                TextHeight,
+                TextBold,
+                TextItalic,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
             Category::TextNotes => &[TextHeight, TypeMark, TypeComments],
-            Category::Connections => &[Thickness, Diameter, TypeMark, TypeComments],
+            Category::Connections => &[Thickness, Diameter, TypeMark, TypeComments, Keynote],
             Category::FilledRegions => &[
                 FillPattern,
                 Background,
@@ -1993,8 +2027,9 @@ impl Document {
                 Outlined,
                 TypeMark,
                 TypeComments,
+                Keynote,
             ],
-            _ => &[TypeMark, TypeComments],
+            _ => &[TypeMark, TypeComments, Keynote],
         };
         let instances = Self::instance_built_ins(category).iter();
         instances.chain(types).copied()
@@ -2016,11 +2051,16 @@ impl Document {
         use BuiltIn::*;
         Ok(match self.record(target)? {
             Record::Type(t) if t.stair.is_some_and(|s| s.is_ramp()) => {
-                &[RampSlope, Thickness, TypeMark, TypeComments]
+                &[RampSlope, Thickness, TypeMark, TypeComments, Keynote]
             }
-            Record::Type(t) if t.stair.is_some() => {
-                &[MaxRiser, TreadDepth, Thickness, TypeMark, TypeComments]
-            }
+            Record::Type(t) if t.stair.is_some() => &[
+                MaxRiser,
+                TreadDepth,
+                Thickness,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
             Record::Type(t) if t.curtain.is_some() => &[
                 Width,
                 PanelWidth,
@@ -2028,14 +2068,26 @@ impl Document {
                 MullionWidth,
                 TypeMark,
                 TypeComments,
+                Keynote,
             ],
-            Record::Type(t) if t.family == self.wall_family => &[Width, TypeMark, TypeComments],
-            Record::Type(t) if t.structure.is_some() => &[Thickness, TypeMark, TypeComments],
-            Record::Type(t) if t.size.is_some() => &[Width, Height, TypeMark, TypeComments],
-            Record::Type(t) if let Some(structural) = &t.structural => structural.built_ins(),
-            Record::Type(t) if self.category(t.family) == Ok(Category::ModelText) => {
-                &[TextHeight, TextBold, TextItalic, TypeMark, TypeComments]
+            Record::Type(t) if t.family == self.wall_family => {
+                &[Width, TypeMark, TypeComments, Keynote]
             }
+            Record::Type(t) if t.structure.is_some() => {
+                &[Thickness, TypeMark, TypeComments, Keynote]
+            }
+            Record::Type(t) if t.size.is_some() => {
+                &[Width, Height, TypeMark, TypeComments, Keynote]
+            }
+            Record::Type(t) if let Some(structural) = &t.structural => structural.built_ins(),
+            Record::Type(t) if self.category(t.family) == Ok(Category::ModelText) => &[
+                TextHeight,
+                TextBold,
+                TextItalic,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
             Record::Type(t) if self.category(t.family) == Ok(Category::TextNotes) => {
                 &[TextHeight, TypeMark, TypeComments]
             }
@@ -2046,8 +2098,9 @@ impl Document {
                 Outlined,
                 TypeMark,
                 TypeComments,
+                Keynote,
             ],
-            Record::Type(_) => &[TypeMark, TypeComments],
+            Record::Type(_) => &[TypeMark, TypeComments, Keynote],
             Record::Instance(i) => match i.shape {
                 Shape::Level(_) => Self::instance_built_ins(Category::Levels),
                 Shape::Grid(_) | Shape::Plane(_) => Self::instance_built_ins(Category::Grids),
@@ -2189,7 +2242,7 @@ impl Document {
             B::Mark | B::Comments | B::Department | B::Occupancy => {
                 text_value(&self.instance(target)?.values, parameter)
             }
-            B::TypeMark | B::TypeComments => {
+            B::TypeMark | B::TypeComments | B::Keynote => {
                 text_value(&self.type_record(target)?.values, parameter)
             }
             B::Width => Value::Length(match self.type_record(target)?.size {

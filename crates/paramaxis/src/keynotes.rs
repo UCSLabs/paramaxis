@@ -5,13 +5,16 @@ use std::path::PathBuf;
 
 use iced::widget::{button, column, pick_list, row, scrollable, space, text, text_input};
 use iced::{Center, Element, Fill, Task, Theme};
-use paramaxis_core::{Document, ElementId, Keynote, KeynoteTable, ProjectInfo, read_pairs};
+use paramaxis_core::{
+    BuildingModel, Document, ElementId, Keynote, KeynoteOf, KeynoteTable, Point2, ProjectInfo,
+    read_pairs,
+};
+use paramaxis_tools::{DraftKind, KeynoteFrom};
 
 use crate::app::{App, Command, Message as AppMessage};
 use crate::dialog::{action, cancel, main, title};
 use crate::review;
 use crate::tool::Tool;
-use paramaxis_tools::DraftKind;
 
 const TEXT_SIZE: f32 = 12.0;
 /// How many are listed. Typing part of one finds the rest.
@@ -117,23 +120,82 @@ fn typed(doc: &Document) -> Vec<Keynote> {
     pairs.collect()
 }
 
+/// Something under a click: what, where that is in plan, and how high and
+/// which way it was looked at if that was from the side.
+type Under = (ElementId, Point2, Option<(f64, (f64, f64))>);
+
+/// What a keynote that points there is about.
+pub fn about(
+    doc: &Document,
+    model: &BuildingModel,
+    from: KeynoteFrom,
+    under: Option<Under>,
+) -> Option<KeynoteOf> {
+    let (of, at, side) = under?;
+    match from {
+        KeynoteFrom::User => None,
+        KeynoteFrom::Element => Some(KeynoteOf::Element(of)),
+        KeynoteFrom::Material => {
+            let material = doc.material_at(model, of, at, side)?;
+            Some(KeynoteOf::Material { of, material })
+        }
+    }
+}
+
+pub fn nothing_there(from: KeynoteFrom) -> &'static str {
+    match from {
+        KeynoteFrom::Material => {
+            "Click a wall, floor, ceiling or roof with a material. Edit type sets what its layers are."
+        }
+        _ => "Click something that the keynote can be about.",
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Source(KeynoteFrom);
+
+impl Source {
+    const ALL: [Self; 3] = [
+        Self(KeynoteFrom::User),
+        Self(KeynoteFrom::Element),
+        Self(KeynoteFrom::Material),
+    ];
+}
+
+impl std::fmt::Display for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.0 {
+            KeynoteFrom::User => "Typed or chosen",
+            KeynoteFrom::Element => "From its type",
+            KeynoteFrom::Material => "From its material",
+        })
+    }
+}
+
 impl App {
+    /// Asks what something is, if a keynote was just put on it and it has none.
+    pub fn ask_for_key(&mut self, id: ElementId) {
+        let draft = self.doc.draft(id);
+        if draft.and_then(|d| self.doc.key_of(d)).as_deref() == Some("") {
+            self.open_review(review::Page::Keynotes);
+            self.review.keynotes.of = Some(id);
+        }
+    }
+
     /// The key of the one keynote that is selected.
-    fn selected_key(&self) -> Option<(ElementId, &str)> {
+    fn selected_key(&self) -> Option<(ElementId, String)> {
         let mut selected = self.view.selected.iter();
         let (Some(id), None) = (selected.next().copied(), selected.next()) else {
             return None;
         };
-        match self.doc.draft(id)? {
-            paramaxis_core::Draft::Keynote { key, .. } => Some((id, key)),
-            _ => None,
-        }
+        Some((id, self.doc.key_of(self.doc.draft(id)?)?))
     }
 
     pub fn open_keynotes(&mut self) {
         let drawing = matches!(&self.tool, Some(Tool::Draft(t, _)) if t.kind == DraftKind::Keynote);
         let selected = self.selected_key().filter(|_| !drawing);
-        let chosen = selected.map(|(_, key)| key.to_string());
+        let of = selected.as_ref().map(|(id, _)| *id);
+        let chosen = selected.map(|(_, key)| key).filter(|key| !key.is_empty());
         // So that the one there is can be seen.
         let mut open = BTreeSet::new();
         let table = self.doc.keynote_table();
@@ -145,7 +207,7 @@ impl App {
             at = Some(heading);
         }
         self.review.keynotes = Draft {
-            of: selected.map(|(id, _)| id),
+            of,
             chosen,
             open,
             ..Draft::default()
@@ -256,22 +318,41 @@ impl App {
 
     /// What the selected keynote says, or those still to be drawn will.
     pub fn keynote_bar(&self) -> Option<Element<'_, AppMessage>> {
+        let mut from = None;
         let key = match &self.tool {
-            Some(Tool::Draft(tool, _)) if tool.kind == DraftKind::Keynote => tool.key.as_deref(),
+            Some(Tool::Draft(tool, _)) if tool.kind == DraftKind::Keynote => {
+                from = Some(tool.from);
+                tool.key.clone()
+            }
             None => Some(self.selected_key()?.1),
             _ => return None,
         };
-        let says = match key {
-            Some(key) => {
-                let said = self.doc.explain_keys(&[key.to_string()].into());
+        let says = match (from, key) {
+            (Some(KeynoteFrom::Element), _) => "Click something, then where to write it".into(),
+            (Some(KeynoteFrom::Material), _) => {
+                "Click a layer or a face, then where to write it".into()
+            }
+            (_, Some(key)) if key.is_empty() => "It has no key yet".into(),
+            (_, Some(key)) => {
+                let said = self.doc.explain_keys(&[key.clone()].into());
                 format!("{key}: {}", said[0].1)
             }
-            None => "Its key is typed after the second click".into(),
+            (_, None) => "Its key is typed after the second click".into(),
         };
+        let chosen = from.is_none_or(|from| from == KeynoteFrom::User);
         let open = AppMessage::Run(Command::Review(review::Page::Keynotes));
         let says = text(says).size(TEXT_SIZE).wrapping(text::Wrapping::None);
         Some(
-            row![action("Choose…", Some(open)), says]
+            row![]
+                .push(from.map(|from| {
+                    pick_list(Source::ALL, Some(Source(from)), |f| {
+                        AppMessage::KeynoteFrom(f.0)
+                    })
+                    .text_size(TEXT_SIZE)
+                    .padding([3, 8])
+                }))
+                .push(chosen.then(|| action("Choose…", Some(open))))
+                .push(says)
                 .spacing(12)
                 .align_y(Center)
                 .into(),
@@ -346,14 +427,34 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
         file => file.to_string(),
     };
     let has_file = !file.is_empty();
-    column![
-        title("Keynotes", Some(Message::Cancel), Some(Message::Help)),
+    // What else changes with it.
+    let about = match draft.of.and_then(|id| doc.draft(id)) {
+        Some(paramaxis_core::Draft::Keynote { about, .. }) => *about,
+        _ => None,
+    };
+    let about = about.map(|about| {
+        let name = match about {
+            KeynoteOf::Element(id) => doc.type_of(id).and_then(|kind| doc.name(kind)),
+            KeynoteOf::Material { material, .. } => doc.name(material),
+        };
+        let name = name.unwrap_or_default();
+        let says =
+            format!("What you choose is kept with {name}, so every keynote about that changes.");
+        text(says).size(TEXT_SIZE).style(text::secondary)
+    });
+    column![title(
+        "Keynotes",
+        Some(Message::Cancel),
+        Some(Message::Help)
+    )]
+    .push(about)
+    .push(
         text_input("Find", &draft.find)
             .on_input(Message::Find)
             .size(TEXT_SIZE)
             .id("Find keynote"),
-        list,
-    ]
+    )
+    .push(list)
     .push(says.map(|s| faint(s.into())))
     .push(
         row![

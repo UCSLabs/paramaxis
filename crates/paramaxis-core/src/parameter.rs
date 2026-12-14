@@ -262,6 +262,7 @@ built_ins! {
     Height, "Height", Length, Construction, Type;
     TypeMark, "Type Mark", Text, IdentityData, Type;
     TypeComments, "Type Comments", Text, IdentityData, Type;
+    Keynote, "Keynote", Text, IdentityData, Type;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

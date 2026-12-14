@@ -122,7 +122,7 @@ pub use import::{
     PlacedDrawing,
 };
 pub use joins::{BuildingModel, RoomShape, RoomSpace, TopSlope, WallOpening, WallPiece, WallShape};
-pub use keynotes::{Keynote, KeynoteTable, read_keynotes};
+pub use keynotes::{Keynote, KeynoteOf, KeynoteTable, read_keynotes};
 pub use linework::{EdgeView, Place, Relined, ViewEdge, divide, whole_edge};
 pub use link::{Drift, Linked, Monitor};
 pub use loads::{Climate, RoomLoad};

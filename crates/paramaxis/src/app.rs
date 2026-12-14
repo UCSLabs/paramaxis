@@ -168,6 +168,8 @@ pub enum Message {
     Linework(EdgeLine),
     /// Whether an extruded roof is drawn in curves.
     Curved(bool),
+    /// Where the keys of keynotes are from.
+    KeynoteFrom(paramaxis_tools::KeynoteFrom),
     /// The plane an extruded roof starts at, if not the walls.
     StartAt(Option<ElementId>),
     /// Which detail item to draw.
@@ -1176,6 +1178,12 @@ impl App {
             Message::StartAt(plane) => {
                 if let Some(Tool::Draft(tool, _)) = &mut self.tool {
                     tool.start = plane;
+                }
+            }
+            Message::KeynoteFrom(from) => {
+                if let Some(Tool::Draft(tool, _)) = &mut self.tool {
+                    tool.escape();
+                    tool.from = from;
                 }
             }
             Message::Curved(on) => {
@@ -2452,6 +2460,21 @@ impl App {
                         Ok(None)
                     }
                     (Some(Tool::Draft(tool, _)), Some(side)) => {
+                        if tool.wants_target() {
+                            let found = elevation.taggable((&self.doc, model), scene, at);
+                            let plane = elevation.plane();
+                            let seen = Some((at.y, plane.forward()));
+                            // Only a section cuts anything where it is.
+                            let is_cut = matches!(source, Source::Section(_));
+                            let beyond = if is_cut { 0.0 } else { -1.0e9 };
+                            let about = found.map(|f| (f.1, plane.point(at.x, beyond), seen));
+                            tool.about = crate::keynotes::about(&self.doc, model, tool.from, about);
+                            if tool.about.is_none() {
+                                let why = crate::keynotes::nothing_there(tool.from);
+                                self.notice = Some(why.into());
+                                return Task::none();
+                            }
+                        }
                         tool.side_click(&mut self.doc, side, at, reach)
                     }
                     (Some(Tool::Note(tool)), Some(side)) => {
@@ -2511,6 +2534,7 @@ impl App {
                     }
                     _ => None,
                 };
+                self.ask_for_key(id);
             }
             Err(error) => self.notice = Some(format!("Not added: {error}")),
         }
@@ -2771,6 +2795,18 @@ impl App {
                         return Task::none();
                     }
                     tool.region = None;
+                }
+                if let Tool::Draft(tool, _) = tool
+                    && tool.wants_target()
+                {
+                    let target = plan.taggable(&self.doc, pointer).map(|(id, _)| id);
+                    let model = model_in(&self.doc, &self.model, &self.moments, id);
+                    let about = target.map(|id| (id, pointer.at, None));
+                    tool.about = crate::keynotes::about(&self.doc, model, tool.from, about);
+                    if tool.about.is_none() {
+                        self.notice = Some(crate::keynotes::nothing_there(tool.from).into());
+                        return Task::none();
+                    }
                 }
                 let selected = &self.view.selected;
                 if let Tool::Tag(tool) = tool {
@@ -9782,6 +9818,65 @@ mod tests {
         ui.choose("Reload");
         ui.centre_of("Not read: it is not there any more.");
         assert_eq!(used(&ui)[0].1, "Steel ties");
+    }
+
+    #[test]
+    fn keynotes_come_from_types_and_materials() {
+        use crate::keynotes::Message as K;
+        use paramaxis_core::{Layer, LayerFunction, WallStructure};
+        use paramaxis_tools::KeynoteFrom;
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        let kind = ui.0.doc.default_wall_type();
+        ui.0.change("Keynotes", |t| {
+            let layer = Layer {
+                material: Some(t.add_material("Facing Brick")?),
+                ..Layer::new(LayerFunction::Structure, 200.0)
+            };
+            t.set_structure(kind, WallStructure::new(vec![], vec![layer], vec![])?)?;
+            t.set_project(paramaxis_core::ProjectInfo {
+                keynotes: "F10 = Brick wall; F30 = Brick".into(),
+                ..Default::default()
+            })
+        });
+        let shown = |ui: &Ui| ui.0.doc.keynotes_used();
+        ui.choose("Annotate");
+        ui.choose("Keynote");
+        let _ = ui.0.update(Message::KeynoteFrom(KeynoteFrom::Element));
+        ui.click(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
+        assert!(
+            ui.0.status().contains("Click something"),
+            "{}",
+            ui.0.status()
+        );
+        let (wall, beside) = (
+            Point::new((a.x + b.x) / 2.0, a.y),
+            Point::new(b.x + 60.0, a.y - 40.0),
+        );
+        // The first asks what the type is, and the next knows.
+        ui.click(wall);
+        ui.click(beside);
+        assert_eq!(ui.0.review.page, Some(review::Page::Keynotes));
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Keynotes(m)));
+        };
+        send(&mut ui, K::Choose("F10".into()));
+        send(&mut ui, K::Use);
+        assert_eq!(shown(&ui), [("F10".to_string(), "Brick wall".to_string())]);
+        ui.click(wall);
+        ui.click(Point::new(beside.x, beside.y + 90.0));
+        assert_eq!(ui.0.review.page, None);
+
+        let _ = ui.0.update(Message::KeynoteFrom(KeynoteFrom::Material));
+        ui.click(wall);
+        ui.click(Point::new(beside.x, beside.y + 150.0));
+        assert_eq!(ui.0.review.page, Some(review::Page::Keynotes));
+        send(&mut ui, K::Choose("F30".into()));
+        send(&mut ui, K::Use);
+        assert_eq!(shown(&ui).len(), 2, "{}", ui.0.status());
+        let mut all = ui.0.doc.materials().into_iter();
+        let brick = all.find(|m| ui.0.doc.name(*m) == Ok("Facing Brick"));
+        assert_eq!(ui.0.doc.material(brick.unwrap()).unwrap().keynote, "F30");
     }
 
     #[test]

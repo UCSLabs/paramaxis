@@ -1,8 +1,8 @@
 //! Draws angles, radii, spot heights, detail lines and hatched regions.
 
 use paramaxis_core::{
-    BuildingModel, Category, Document, Draft, Drawn, ElementId, Error, Line2, Placed, Point2,
-    Reference, Result, Side, Transaction, profile_lines,
+    BuildingModel, Category, Document, Draft, Drawn, ElementId, Error, KeynoteOf, Line2, Placed,
+    Point2, Reference, Result, Side, Transaction, profile_lines,
 };
 
 use crate::annotate::straight_under;
@@ -100,6 +100,18 @@ impl DraftKind {
                 | Self::Insulation
         )
     }
+}
+
+/// Where the key of a keynote is from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeynoteFrom {
+    /// It is typed, or chosen.
+    #[default]
+    User,
+    /// The type of what it points to has it.
+    Element,
+    /// What that is made of has it.
+    Material,
 }
 
 /// Gives a region the type it is to have, if it is not the usual one.
@@ -243,6 +255,9 @@ pub struct DraftTool {
     typed: String,
     /// The key that each is to have, rather than typing it.
     pub key: Option<String>,
+    pub from: KeynoteFrom,
+    /// What the keynote being drawn is about, if that has its key.
+    pub about: Option<KeynoteOf>,
 }
 
 impl DraftTool {
@@ -268,6 +283,8 @@ impl DraftTool {
             over: None,
             typed: String::new(),
             key: None,
+            from: KeynoteFrom::User,
+            about: None,
         }
     }
 
@@ -403,6 +420,7 @@ impl DraftTool {
                     at,
                     to,
                     key: self.key.clone().unwrap_or("?".into()),
+                    about: self.about,
                 },
                 [to, at] => Draft::Keynote {
                     at,
@@ -411,6 +429,7 @@ impl DraftTool {
                         "" => "|".into(),
                         typed => typed.into(),
                     },
+                    about: None,
                 },
                 _ => return None,
             },
@@ -663,7 +682,9 @@ impl DraftTool {
             DraftKind::Row => self.points.len() == 1,
             DraftKind::Measure | DraftKind::Insulation => self.points.len() == 2,
             DraftKind::North | DraftKind::Crop | DraftKind::Callout => self.points.len() == 1,
-            DraftKind::Keynote if self.key.is_some() => self.points.len() == 1,
+            DraftKind::Keynote if self.key.is_some() || self.about.is_some() => {
+                self.points.len() == 1
+            }
             // Now it needs typing.
             DraftKind::Keynote if self.points.len() == 2 => return Ok(None),
             _ => false,
@@ -853,6 +874,11 @@ impl DraftTool {
         typing
     }
 
+    /// Whether the next click has to be on something that has a key.
+    pub fn wants_target(&self) -> bool {
+        self.kind == DraftKind::Keynote && self.from != KeynoteFrom::User && self.points.is_empty()
+    }
+
     /// Has this key for the one being typed, or else for each from now on.
     /// Returns whether that finishes one.
     pub fn choose_key(&mut self, key: String) -> bool {
@@ -861,7 +887,7 @@ impl DraftTool {
             self.retype();
             return true;
         }
-        self.key = Some(key);
+        (self.key, self.from) = (Some(key), KeynoteFrom::User);
         false
     }
 
@@ -911,6 +937,7 @@ impl DraftTool {
             item: self.item,
             turn: self.turn,
             key: self.key.take(),
+            from: self.from,
             ..Self::new(self.kind)
         };
         busy

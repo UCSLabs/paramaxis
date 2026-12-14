@@ -731,6 +731,11 @@ const OPERATIONS: &[Operation] = &[
             ),
             ("description", Text, ""),
             ("manufacturer", Text, ""),
+            (
+                "keynote",
+                Text,
+                "The key of the keynote that says what it is.",
+            ),
         ],
     },
     Operation {
@@ -1650,6 +1655,7 @@ fn run(
             for (key, field) in [
                 ("description", &mut new.description),
                 ("manufacturer", &mut new.manufacturer),
+                ("keynote", &mut new.keynote),
             ] {
                 if let Some(text) = a.optional(key)? {
                     *field = text.into();

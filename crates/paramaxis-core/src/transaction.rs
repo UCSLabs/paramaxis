@@ -1935,6 +1935,7 @@ pub(crate) fn is_stored(b: BuiltIn) -> bool {
             | BuiltIn::Occupancy
             | BuiltIn::TypeMark
             | BuiltIn::TypeComments
+            | BuiltIn::Keynote
     )
 }
 

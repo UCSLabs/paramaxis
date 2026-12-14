@@ -132,6 +132,9 @@ pub struct Material {
     pub description: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub manufacturer: String,
+    /// The key of the keynote that says what it is.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub keynote: String,
 }
 
 fn is_plain(hatch: &Hatch) -> bool {
@@ -155,6 +158,8 @@ enum Stored {
         description: String,
         #[serde(default)]
         manufacturer: String,
+        #[serde(default)]
+        keynote: String,
     },
 }
 
@@ -170,6 +175,7 @@ impl From<Stored> for Material {
                 face,
                 description,
                 manufacturer,
+                keynote,
             } => Self {
                 face,
                 coat: Coat {
@@ -180,6 +186,7 @@ impl From<Stored> for Material {
                 name,
                 description,
                 manufacturer,
+                keynote,
             },
         }
     }
@@ -295,6 +302,7 @@ impl Material {
             name,
             description: String::new(),
             manufacturer: String::new(),
+            keynote: String::new(),
         }
     }
 }
@@ -339,6 +347,16 @@ impl Document {
             layers.any(|l| l.material == Some(id)).then_some(kind)
         });
         types.map(|k| (k, self.instances_of(k).len())).collect()
+    }
+
+    /// What each of those that [`Self::made_of`] gives is of.
+    pub(crate) fn materials_in(&self, type_id: ElementId) -> Vec<Option<ElementId>> {
+        let Ok(structure) = self.structure(type_id) else {
+            return vec![];
+        };
+        let all = [structure.exterior(), structure.core(), structure.interior()];
+        let layers = all.into_iter().flatten().filter(|l| l.thickness > 0.0);
+        layers.map(|l| l.material).collect()
     }
 
     /// The layers of a type that have a thickness.

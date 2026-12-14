@@ -294,10 +294,21 @@ impl StructuralType {
         use BuiltIn::*;
         match self {
             Self::Member { profile, .. } => match profile {
-                Profile::Rectangle { .. } => {
-                    &[Width, Height, StructuralMaterial, TypeMark, TypeComments]
-                }
-                Profile::Round { .. } => &[Diameter, StructuralMaterial, TypeMark, TypeComments],
+                Profile::Rectangle { .. } => &[
+                    Width,
+                    Height,
+                    StructuralMaterial,
+                    TypeMark,
+                    TypeComments,
+                    Keynote,
+                ],
+                Profile::Round { .. } => &[
+                    Diameter,
+                    StructuralMaterial,
+                    TypeMark,
+                    TypeComments,
+                    Keynote,
+                ],
                 Profile::I { .. } | Profile::Channel { .. } => &[
                     Width,
                     Height,
@@ -306,6 +317,7 @@ impl StructuralType {
                     StructuralMaterial,
                     TypeMark,
                     TypeComments,
+                    Keynote,
                 ],
                 Profile::Angle { .. } | Profile::Tube { .. } => &[
                     Width,
@@ -314,20 +326,33 @@ impl StructuralType {
                     StructuralMaterial,
                     TypeMark,
                     TypeComments,
+                    Keynote,
                 ],
             },
-            Self::Truss { .. } => &[Height, Panels, TypeMark, TypeComments],
-            Self::Pad { .. } => &[Width, PlanLength, Thickness, TypeMark, TypeComments],
-            Self::Strip { .. } => &[Width, Thickness, TypeMark, TypeComments],
-            Self::Rebar { .. } => &[Diameter, TypeMark, TypeComments],
-            Self::Connection { .. } => &[Thickness, Diameter, TypeMark, TypeComments],
+            Self::Truss { .. } => &[Height, Panels, TypeMark, TypeComments, Keynote],
+            Self::Pad { .. } => &[
+                Width,
+                PlanLength,
+                Thickness,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
+            Self::Strip { .. } => &[Width, Thickness, TypeMark, TypeComments, Keynote],
+            Self::Rebar { .. } => &[Diameter, TypeMark, TypeComments, Keynote],
+            Self::Connection { .. } => &[Thickness, Diameter, TypeMark, TypeComments, Keynote],
             Self::Edge { profile, .. } => match profile {
-                EdgeProfile::Groove { .. } => &[Width, Height, TypeMark, TypeComments],
+                EdgeProfile::Groove { .. } => &[Width, Height, TypeMark, TypeComments, Keynote],
                 EdgeProfile::Board { .. }
                 | EdgeProfile::Under { .. }
-                | EdgeProfile::Cornice { .. } => {
-                    &[Width, Height, StructuralMaterial, TypeMark, TypeComments]
-                }
+                | EdgeProfile::Cornice { .. } => &[
+                    Width,
+                    Height,
+                    StructuralMaterial,
+                    TypeMark,
+                    TypeComments,
+                    Keynote,
+                ],
                 EdgeProfile::Box { .. } => &[
                     Width,
                     Height,
@@ -335,10 +360,16 @@ impl StructuralType {
                     StructuralMaterial,
                     TypeMark,
                     TypeComments,
+                    Keynote,
                 ],
-                EdgeProfile::HalfRound { .. } => {
-                    &[Width, Thickness, StructuralMaterial, TypeMark, TypeComments]
-                }
+                EdgeProfile::HalfRound { .. } => &[
+                    Width,
+                    Thickness,
+                    StructuralMaterial,
+                    TypeMark,
+                    TypeComments,
+                    Keynote,
+                ],
             },
         }
     }

@@ -328,8 +328,31 @@ fn everything() -> (Project, ElementId) {
                 at: corner(0.0, 0.0),
                 to: corner(1.0 / 3.0, 0.0),
                 key: "F10".into(),
+                about: None,
             };
             t.create_draft(plan, key)?;
+            let brick = t.materials()[0];
+            let mut known = t.material(brick)?.clone();
+            known.keynote = "F10.1".into();
+            t.set_material(brick, known)?;
+            let key = Value::Text("F10".into());
+            t.set_parameter(ty, BuiltIn::Keynote, key)?;
+            let of = wall;
+            for about in [
+                KeynoteOf::Element(of),
+                KeynoteOf::Material {
+                    of,
+                    material: brick,
+                },
+            ] {
+                let key = Draft::Keynote {
+                    at: corner(0.1 + 0.2, 0.0),
+                    to: corner(1.0 / 3.0, 0.0),
+                    key: String::new(),
+                    about: Some(about),
+                };
+                t.create_draft(plan, key)?;
+            }
             for draft in [
                 Draft::Spot {
                     at: corner(0.1 + 0.2, 0.0),
@@ -1879,12 +1902,23 @@ fn files_saved_by_format_112_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_113_still_open() {
+    let doc = Document::from_file(include_str!("data/format-113.paramaxis")).unwrap();
+    assert!(
+        doc.materials()
+            .iter()
+            .all(|m| doc.material(*m).unwrap().keynote.is_empty())
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_113_still_open() {
-    assert_eq!(FORMAT_VERSION, 113);
-    let text = include_str!("data/format-113.paramaxis");
+fn files_saved_by_format_114_still_open() {
+    assert_eq!(FORMAT_VERSION, 114);
+    let text = include_str!("data/format-114.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

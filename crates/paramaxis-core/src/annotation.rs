@@ -266,7 +266,7 @@ impl Document {
                             let on = self.sheet_of(crate::Placed::Plan(view));
                             self.cloud_drawn(outline, *revision, paper, on)?
                         }
-                        kind => match crate::keynotes::numbered(kind, &numbers) {
+                        kind => match crate::keynotes::numbered(self, kind, &numbers) {
                             Some(numbered) => self.drawn(view, &numbered, Some(model))?,
                             None => self.drawn(view, kind, Some(model))?,
                         },
