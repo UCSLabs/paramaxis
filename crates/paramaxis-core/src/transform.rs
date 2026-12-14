@@ -541,6 +541,11 @@ impl Transaction<'_> {
                     self.update_wall(*copy, |w| (w.attached, w.standing) = (top, foot))?;
                 }
             }
+            if let Ok(host) = self.railing(*copy).map(|r| r.host)
+                && let Some(new) = host.and_then(|id| copies.get(&id))
+            {
+                self.host_railing(*copy, Some(*new))?;
+            }
             // Of two that cross, the same one runs through. What is said of
             // walls that were not copied is not of this one.
             if let Ok(wall) = self.wall(*copy)

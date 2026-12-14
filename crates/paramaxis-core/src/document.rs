@@ -2632,6 +2632,11 @@ impl Document {
                 {
                     slab.joined = None;
                 }
+                if let Shape::Railing(railing) = &mut i.shape
+                    && gone(&railing.host)
+                {
+                    railing.host = None;
+                }
                 if let Shape::Shaft(shaft) = &mut i.shape
                     && gone(&shaft.dormer)
                 {

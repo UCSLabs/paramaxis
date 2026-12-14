@@ -102,6 +102,9 @@ pub(crate) struct Railing {
     pub offset: f64,
     pub height: f64,
     pub path: Vec<Point2>,
+    /// What it goes up and down with, if not just its level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<ElementId>,
 }
 
 /// How the panels of a curtain wall are laid out.
@@ -209,7 +212,7 @@ pub(crate) fn hull(mut points: Vec<Point2>) -> Loop {
 }
 
 /// The landing between two runs.
-fn landing(from: Frame, to: Frame, width: f64) -> Loop {
+pub(crate) fn landing(from: Frame, to: Frame, width: f64) -> Loop {
     let (end, half) = (from.line.length(), width / 2.0);
     let mut points = vec![
         from.at(end, -half),
@@ -395,7 +398,7 @@ impl Stair {
     }
 
     /// Heights at the foot and the head of each run, above the base.
-    fn climbs(&self, rules: &StairRules, height: f64) -> Vec<(f64, f64)> {
+    pub(crate) fn climbs(&self, rules: &StairRules, height: f64) -> Vec<(f64, f64)> {
         let shares: Vec<f64> = match rules.is_ramp() {
             true => self.runs.iter().map(|r| r.length()).collect(),
             false => {
@@ -507,12 +510,12 @@ impl Stair {
 }
 
 /// How many risers a run has. The last one is up to the landing or the floor.
-fn run_risers(length: f64, rules: &StairRules) -> u32 {
+pub(crate) fn run_risers(length: f64, rules: &StairRules) -> u32 {
     (length / rules.tread).round().clamp(1.0, 1000.0) as u32 + 1
 }
 
 /// A handrail between two points at different heights, on posts.
-fn rail([a, b]: [Point2; 2], [from, to]: [f64; 2], height: f64) -> Vec<Prism> {
+pub(crate) fn rail([a, b]: [Point2; 2], [from, to]: [f64; 2], height: f64) -> Vec<Prism> {
     let frame = Frame::new(Line2::new(a, b));
     let length = frame.line.length();
     let slope = (to - from) / length;
@@ -671,11 +674,7 @@ impl Document {
                 let (prisms, symbol) = stair.prisms(&rules, base, height);
                 (prisms, symbol, stair.runs.first()?.start)
             }
-            Shape::Railing(railing) => {
-                let pairs = railing.path.windows(2);
-                let prisms = pairs.flat_map(|p| rail([p[0], p[1]], [base; 2], railing.height));
-                (prisms.collect(), vec![], *railing.path.first()?)
-            }
+            Shape::Railing(railing) => (self.railing_parts(id)?, vec![], *railing.path.first()?),
             _ => return None,
         };
         Some(ComponentShape {
@@ -786,6 +785,7 @@ impl Transaction<'_> {
             offset: 0.0,
             height: 1100.0,
             path,
+            host: None,
         });
         self.add_to(Category::Railings, shape)
     }

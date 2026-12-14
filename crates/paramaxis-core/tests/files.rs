@@ -139,7 +139,8 @@ fn everything() -> (Project, ElementId) {
             t.set_parameter(stairs, BuiltIn::HasWinders, Value::YesNo(true))?;
             let ends = [corner(60_000.0, 0.1), corner(61_000.0, 0.0)];
             t.create_spiral_stair(stair, l1, up, 900.0, ends, true)?;
-            t.create_railing(l1, vec![corner(0.0, 0.0), corner(900.0, 0.0)])?;
+            let rail = t.create_railing(l1, vec![corner(0.0, 0.0), corner(900.0, 0.0)])?;
+            t.host_railing(rail, Some(stairs))?;
             let curtain = t.duplicate_type(t.default_wall_type(), "Curtain")?;
             let grid = CurtainGrid {
                 width: 900.0,
@@ -2028,12 +2029,19 @@ fn files_saved_by_format_120_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_121_still_open() {
+    let doc = Document::from_file(include_str!("data/format-121.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_121_still_open() {
-    assert_eq!(FORMAT_VERSION, 121);
-    let text = include_str!("data/format-121.paramaxis");
+fn files_saved_by_format_122_still_open() {
+    assert_eq!(FORMAT_VERSION, 122);
+    let text = include_str!("data/format-122.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

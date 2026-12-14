@@ -386,6 +386,7 @@ impl Transaction<'_> {
             for id in &made {
                 self.shift_levels(*id, &levels, to as isize - from as isize)?;
             }
+            self.leave_hosts(&made)?;
             let groups = self.groups().filter(|(_, g)| g.members().is_subset(&made));
             let groups: Vec<_> = groups.map(|(id, g)| (id, g.clone())).collect();
             for (id, mut group) in groups {

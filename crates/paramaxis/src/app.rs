@@ -155,6 +155,7 @@ pub enum Message {
     LineOffset(String),
     NoteOptions(crate::notes::Edit),
     NoteTo(ElementId, Box<paramaxis_core::Note>),
+    RailFollows(bool),
     TagLeader(bool),
     /// Joins the picked corner in another way.
     Join(WallJoin),
@@ -610,6 +611,8 @@ pub struct App {
     /// The type of detail item drawn last.
     detail_item: Option<ElementId>,
     stair_settings: HashMap<Category, StairSettings>,
+    /// Whether new railings go up and down with what is under them.
+    rail_follows: bool,
     structure_settings: HashMap<StructureKind, StructureSettings>,
     run_settings: Vec<(RunKind, RunSettings)>,
     /// The sheet last worked on, unless a plan has been since.
@@ -811,6 +814,7 @@ impl App {
             assistant: Assistant::default(),
             detail_item: None,
             stair_settings: HashMap::new(),
+            rail_follows: false,
             structure_settings: HashMap::new(),
             run_settings: vec![],
             active_sheet: None,
@@ -1282,6 +1286,12 @@ impl App {
                 if let Some(Tool::Join(tool)) = &self.tool {
                     let done = tool.turn(&mut self.doc, forwards);
                     self.joined(done);
+                }
+            }
+            Message::RailFollows(on) => {
+                self.rail_follows = on;
+                if let Some(Tool::Railing(tool)) = &mut self.tool {
+                    tool.follows = on;
                 }
             }
             Message::TagLeader(on) => {
@@ -3497,7 +3507,9 @@ impl App {
             Command::Railing => {
                 self.run(Command::Select);
                 self.select(None);
-                self.tool = Some(Tool::Railing(RailingTool::default()));
+                let mut tool = RailingTool::default();
+                tool.follows = self.rail_follows;
+                self.tool = Some(Tool::Railing(tool));
                 self.expect_plan();
             }
             Command::Component => {
@@ -5155,6 +5167,13 @@ impl App {
                     }
                     self.start_sketch(sketch);
                 }
+            }
+            M::HostRailing(on) => {
+                self.apply_drafts();
+                let railings = self.view.selected.clone();
+                self.change("Pick New Host", |t| {
+                    railings.iter().try_for_each(|r| t.host_railing(*r, on))
+                });
             }
             M::FollowTop(to) => {
                 self.apply_drafts();
@@ -7330,6 +7349,10 @@ impl App {
                 .align_y(Center)
                 .into()
             }),
+            Some(Tool::Railing(rail)) => {
+                let label = "Goes up and down with what is under it";
+                Some(check(label, rail.follows, Message::RailFollows).into())
+            }
             Some(Tool::Tag(tag)) => Some(check("Leader", tag.leader, Message::TagLeader).into()),
             None => self
                 .cloud_bar()
@@ -9601,6 +9624,43 @@ mod tests {
         assert_eq!(ui.0.doc.tagged_on(side), [window].into());
         ui.0.run(Command::TagAll);
         assert!(ui.0.status().contains("already"), "{}", ui.0.status());
+    }
+
+    #[test]
+    fn railings_are_drawn_up_stairs() {
+        use paramaxis_core::{Category, Line2, Point2, TopConstraint};
+        let mut ui = Ui::with(paramaxis_core::starter::empty().unwrap());
+        let mut stair = None;
+        ui.0.change("Stair", |t| {
+            let (kind, level) = (t.types_in(Category::Stairs)[0], t.levels()[0]);
+            let run = Line2::new(Point2::new(0.0, 0.0), Point2::new(4320.0, 0.0));
+            let top = TopConstraint::Unconnected { height: 3000.0 };
+            stair = Some(t.create_stair(kind, level, top, 1000.0, vec![run])?);
+            Ok(())
+        });
+        let plan = *ui.0.plans.keys().next().unwrap();
+        let size = ui.0.plans[&plan].seen.get();
+        let view = ui.0.plans[&plan].transform(size);
+        let screen = |x: f64, y: f64| in_pane(view.to_screen(Point2::new(x, y), size), size);
+        ui.0.run(Command::Railing);
+        ui.choose("Goes up and down with what is under it");
+        assert!(matches!(&ui.0.tool, Some(Tool::Railing(t)) if t.follows));
+        ui.click(screen(300.0, 400.0));
+        ui.click(screen(4000.0, 400.0));
+        ui.named(key::Named::Enter);
+        let kind = ui.0.doc.types_in(Category::Railings)[0];
+        let rail = ui.0.doc.instances_of(kind);
+        assert_eq!(rail.len(), 1, "{}", ui.0.status());
+        assert_eq!(ui.0.doc.railing_host(rail[0]), Ok(stair));
+        let (_, high) = ui.0.model.components()[&rail[0]].extent();
+        assert!(high > 3000.0, "{high}");
+        // Back to its level, under Properties.
+        ui.0.run(Command::Select);
+        ui.0.select(Some(rail[0]));
+        let to = properties::Message::HostRailing(None);
+        let _ = ui.0.update(Message::Properties(to));
+        let (low, high) = ui.0.model.components()[&rail[0]].extent();
+        assert_eq!((low, high), (0.0, 1100.0));
     }
 
     #[test]

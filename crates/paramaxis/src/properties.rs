@@ -46,6 +46,8 @@ pub enum Message {
     /// What the tops of the walls selected follow, and then their feet.
     FollowTop(Option<ElementId>),
     FollowBase(Option<ElementId>),
+    /// Has railings go up and down with something.
+    HostRailing(Option<ElementId>),
     /// The roof that the roofs selected stop at.
     JoinRoof(Option<ElementId>),
     TypeNamed(String),
@@ -258,6 +260,16 @@ fn followed<'a>(doc: &Document, selected: &BTreeSet<ElementId>) -> Option<Elemen
             others.collect(),
             shared(selected.iter().map(|id| doc.joined_to(*id).ok())),
             |c| Message::JoinRoof(c.id),
+        );
+    }
+    if selected.iter().all(|id| doc.railing_host(*id).is_ok()) {
+        return follow_row(
+            doc,
+            "Goes along",
+            "(its level)",
+            doc.hosts_under(first),
+            shared(selected.iter().map(|id| doc.railing_host(*id).ok())),
+            |c| Message::HostRailing(c.id),
         );
     }
     if !selected.iter().all(|id| doc.attached_to(*id).is_ok()) {

@@ -257,6 +257,7 @@ impl Transaction<'_> {
             for id in &copies {
                 self.shift_levels(*id, &levels, b as isize - a as isize)?;
             }
+            self.leave_hosts(&copies.iter().copied().collect())?;
         }
         Ok(copies.into_iter().collect())
     }

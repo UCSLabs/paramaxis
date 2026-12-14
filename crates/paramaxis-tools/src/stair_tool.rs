@@ -353,6 +353,9 @@ fn build(
 /// Draws a railing, a corner at a time.
 #[derive(Debug, Default)]
 pub struct RailingTool {
+    /// Whether it goes up and down with what is under it, rather than keep to
+    /// its level.
+    pub follows: bool,
     level: Option<ElementId>,
     path: Vec<Point2>,
     snap: Option<Snap>,
@@ -430,14 +433,23 @@ impl RailingTool {
         };
         let path = std::mem::take(&mut self.path);
         self.escape();
-        doc.transact("Railing", |t| t.create_railing(level, path))
-            .map(Some)
+        let host = self.follows.then(|| doc.railing_hosts(&path, level));
+        let host = host.and_then(|hosts| hosts.first().copied());
+        doc.transact("Railing", |t| {
+            let made = t.create_railing(level, path)?;
+            t.host_railing(made, host)?;
+            Ok(made)
+        })
+        .map(Some)
     }
 
     /// Forgets what has been drawn. Returns false if there was nothing.
     pub fn escape(&mut self) -> bool {
         let busy = !self.path.is_empty();
-        *self = Self::default();
+        *self = Self {
+            follows: self.follows,
+            ..Self::default()
+        };
         busy
     }
 }

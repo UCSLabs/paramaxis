@@ -531,7 +531,11 @@ const OPERATIONS: &[Operation] = &[
         name: "create_railing",
         about: "Adds a railing along a path.",
         required: &[LEVEL, ("path", Points, "")],
-        optional: &[],
+        optional: &[(
+            "on",
+            Id,
+            "A stair, ramp, floor, roof or ground to go up and down with. Level if left out.",
+        )],
     },
     Operation {
         name: "create_shaft",
@@ -1514,7 +1518,12 @@ fn run(
         }
         "create_railing" => {
             let level = a.level(t, names, "level")?;
-            one(t.create_railing(level, a.points("path")?)?)
+            let made = t.create_railing(level, a.points("path")?)?;
+            if a.get("on").is_some() {
+                let on = a.id(t, names, "on")?;
+                t.host_railing(made, Some(on))?;
+            }
+            one(made)
         }
         "create_shaft" => {
             let level = a.level(t, names, "level")?;

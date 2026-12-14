@@ -143,6 +143,132 @@ fn railings_run_along_a_path() {
     );
 }
 
+/// The highest that a railing goes near a place, above what is under it.
+fn rail_top(h: &Tower, rail: ElementId, p: Point2) -> f64 {
+    let over = h.parts(rail).iter().filter(|s| is_inside(&s.outline, p));
+    over.map(|s| s.high + s.rise_at(p)).fold(f64::MIN, f64::max)
+}
+
+#[test]
+fn railings_go_up_and_down_with_what_is_under_them() {
+    let mut h = Tower::new();
+    let (l1, l2) = (h.p.l1, h.p.l2);
+    let at = |x, y| Point2::new(x, y);
+    let stair = h.stair(Category::Stairs, &dogleg());
+    // Up the first run, round the landing, and down beside the second.
+    let path = vec![at(-400.0, 0.0), at(-400.0, 3000.0)];
+    let rail = h.edit(|t| t.create_railing(l1, path));
+    assert_eq!(h.p.doc.hosts_under(rail), [stair]);
+    h.edit(|t| t.host_railing(rail, Some(stair)));
+    let rise = 3000.0 / 18.0;
+    let close = |a: f64, b: f64| assert!((a - b).abs() < 8.0, "{a} {b}");
+    // The line of the nosings starts a riser up, and the landing is at half way.
+    close(
+        rail_top(&h, rail, at(-400.0, 500.0)),
+        rise + 1100.0 + (1500.0 - rise) * 500.0 / 2160.0,
+    );
+    close(rail_top(&h, rail, at(-400.0, 2700.0)), 1500.0 + 1100.0);
+    // It follows when the stair does, and is left level without it.
+    h.edit(|t| t.set_parameter(stair, BuiltIn::BaseOffset, Value::Length(200.0)));
+    close(
+        rail_top(&h, rail, at(-400.0, 2700.0)),
+        200.0 + 1400.0 + 1100.0,
+    );
+    let both = [stair, rail].into();
+    let copies = h.edit(|t| t.copy(&both, &Transform::translation(9000.0, 0.0)));
+    let hosts = copies
+        .iter()
+        .filter_map(|id| h.p.doc.railing_host(*id).ok());
+    let hosts: Vec<_> = hosts.flatten().collect();
+    assert!(hosts.len() == 1 && hosts[0] != stair && copies.contains(&hosts[0]));
+    h.edit(|t| t.delete(stair));
+    assert_eq!(h.p.doc.railing_host(rail), Ok(None));
+    assert_eq!(h.model.components()[&rail].extent(), (0.0, 1100.0));
+
+    // A ramp has no nosings.
+    let ramp = h.stair(Category::Ramps, &[line(20_000.0, 0.0, 56_000.0, 0.0)]);
+    let beside = h.edit(|t| {
+        let made = t.create_railing(l1, vec![at(20_000.0, 450.0), at(56_000.0, 450.0)])?;
+        t.host_railing(made, Some(ramp))?;
+        Ok(made)
+    });
+    close(rail_top(&h, beside, at(38_000.0, 450.0)), 1500.0 + 1100.0);
+
+    // A floor is as high at its edge as on it, whatever the level.
+    let kind = h.p.doc.types_in(Category::Floors)[0];
+    let corners = [(0.0, 20e3), (5e3, 20e3), (5e3, 25e3), (0.0, 25e3)];
+    let outline = Boundary {
+        loops: vec![corners.map(|(x, y)| at(x, y)).to_vec()],
+        slopes: vec![],
+        bulges: vec![],
+        profile: None,
+    };
+    let floor = h.edit(|t| t.create_slab(kind, l2, -250.0, outline));
+    let edge = h.edit(|t| t.create_railing(l1, vec![at(0.0, 20e3), at(5e3, 20e3)]));
+    assert_eq!(h.p.doc.hosts_under(edge), [floor]);
+    h.edit(|t| t.host_railing(edge, Some(floor)));
+    let (low, high) = h.model.components()[&edge].extent();
+    assert!(
+        (low - 2750.0).abs() < 1e-6 && (high - 3850.0).abs() < 1e-6,
+        "{low} {high}"
+    );
+
+    // Ground goes up and down as it likes.
+    let ground = h.edit(|t| {
+        let corners = [(0.0, 40e3), (20e3, 40e3), (20e3, 60e3), (0.0, 60e3)];
+        let corners = corners.map(|(x, y)| at(x, y)).to_vec();
+        let spots = vec![
+            (at(0.0, 50e3), 0.0),
+            (at(10e3, 50e3), 2000.0),
+            (at(20e3, 50e3), 500.0),
+        ];
+        t.create_terrain(l1, corners, spots)
+    });
+    let over = h.edit(|t| {
+        let made = t.create_railing(l1, vec![at(2e3, 50e3), at(18e3, 50e3)])?;
+        t.host_railing(made, Some(ground))?;
+        Ok(made)
+    });
+    let height = |x| h.p.doc.ground_at(ground, at(x, 50e3)).unwrap();
+    assert!(height(10e3) > height(4e3) + 500.0 && height(10e3) > height(17e3) + 500.0);
+    for x in [4e3, 9e3, 12e3, 17e3] {
+        let z = height(x);
+        close(rail_top(&h, over, at(x, 50e3)), z + 1100.0);
+    }
+    let wall = h.p.wall_to_l2();
+    let refused = h.p.doc.transact("On", |t| t.host_railing(over, Some(wall)));
+    assert!(refused.is_err());
+}
+
+#[test]
+fn railings_wind_up_a_spiral() {
+    let mut h = Tower::new();
+    let (l1, l2) = (h.p.l1, h.p.l2);
+    let kind = h.p.doc.types_in(Category::Stairs)[0];
+    let top = TopConstraint::Level {
+        level: l2,
+        offset: 0.0,
+    };
+    let ends = [Point2::new(2000.0, 0.0), Point2::new(0.0, 0.0)];
+    let stair = h.edit(|t| t.create_spiral_stair(kind, l1, top, 900.0, ends, false));
+    let round = (0..=4).map(|i| {
+        let (sin, cos) = (f64::from(i) * 0.3 + 0.1).sin_cos();
+        Point2::new(cos * 2000.0, sin * 2000.0)
+    });
+    let path: Vec<_> = round.collect();
+    let rail = h.edit(|t| {
+        let made = t.create_railing(l1, path.clone())?;
+        t.host_railing(made, Some(stair))?;
+        Ok(made)
+    });
+    let tops = path.windows(2).map(|p| {
+        let line = Line2::new(p[0], p[1]);
+        rail_top(&h, rail, line.at(line.length() * 0.45))
+    });
+    let tops: Vec<_> = tops.collect();
+    assert!(tops.windows(2).all(|t| t[1] - t[0] > 200.0), "{tops:?}");
+}
+
 #[test]
 fn curtain_walls_are_panels_and_mullions() {
     let mut h = Tower::new();

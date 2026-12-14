@@ -2058,7 +2058,8 @@ impl BuildingModel {
                     trimmed.extend(self.supports.get(id).filter(|_| was_trim));
                     trimmed.extend(doc.trimmed_wall(*id).map(|(wall, _)| wall));
                     let structural = doc.structural(*id).ok();
-                    match structural.and_then(|s| s.host()) {
+                    let railed = || doc.railing_host(*id).ok().flatten();
+                    match structural.and_then(|s| s.host()).or_else(railed) {
                         Some(host) => self.supports.insert(*id, host),
                         None => self.supports.remove(id),
                     };
@@ -2107,7 +2108,7 @@ impl BuildingModel {
                 all.into_iter().collect()
             }
             None => {
-                self.supports = doc.supported().collect();
+                self.supports = doc.supported().chain(doc.railed()).collect();
                 let placed = doc.instances().filter(|(_, i)| {
                     use crate::model::Shape::{
                         Component, Line, Opening, Railing, Run, Site, Stair, Structural, Text, Wall,
