@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use glam::DVec2;
 use paramaxis_core::{
     BuildingModel, CLOUD_SLICE, Category, Coat, Design, DetailLevel, Document, ElementId, Line2,
-    Placed, Point2, Result, ShaftShape, SlabShape, Surface, WallOpening, WallShape,
+    Placed, Point2, Prism, Result, ShaftShape, SlabShape, Surface, WallOpening, WallShape,
 };
 
 use crate::geometry::{nearest_on, point, vec};
@@ -263,7 +263,16 @@ pub fn components_on(
             loops: match doc.terrain_outline(c.id) {
                 // Its contours say the rest.
                 Some(outline) => vec![outline],
-                None => parts.into_iter().map(|p| p.outline.clone()).collect(),
+                None => {
+                    let climbs = matches!(c.category, Category::Stairs | Category::Ramps);
+                    let cut = bottom + cut_height;
+                    let outline = |p: &Prism| match climbs {
+                        true => below_cut(p, cut),
+                        false => p.outline.clone(),
+                    };
+                    let loops = parts.into_iter().map(outline);
+                    loops.filter(|l| l.len() > 2).collect()
+                }
             },
             ridges: c.symbol.clone(),
         }
@@ -281,6 +290,28 @@ pub fn components_on(
         top(a).total_cmp(&top(b))
     });
     Ok(shown)
+}
+
+/// As much of a ramp, or of a string of a stair, as has its top below a cut.
+/// Rails are thin, and go on as far as each length of them does.
+fn below_cut(part: &Prism, cut: f64) -> Vec<Point2> {
+    if part.tilt == (0.0, 0.0) || part.high - part.low < 100.0 {
+        return part.outline.clone();
+    }
+    let under = |p: Point2| cut - part.high - part.rise_at(p);
+    let mut kept = vec![];
+    for (i, a) in part.outline.iter().enumerate() {
+        let b = part.outline[(i + 1) % part.outline.len()];
+        let (from, to) = (under(*a), under(b));
+        if from >= 0.0 {
+            kept.push(*a);
+        }
+        if from * to < 0.0 {
+            let t = from / (from - to);
+            kept.push(Point2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
+        }
+    }
+    kept
 }
 
 /// Whether something in a plan is solid, and not just seen by its edges.

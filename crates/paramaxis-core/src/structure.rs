@@ -206,7 +206,7 @@ impl Stuff {
         }
     }
 
-    fn texture(self) -> Texture {
+    pub(crate) fn texture(self) -> Texture {
         match self {
             Self::Steel => Texture::Metal,
             Self::Concrete => Texture::Concrete,
@@ -1637,6 +1637,7 @@ impl Document {
                 return self.hatches().into_iter().map(|(_, name)| name).collect();
             }
             BuiltIn::LocationLine => crate::LocationLine::ALL.map(|l| l.name()).to_vec(),
+            BuiltIn::StairSupport => crate::StairSupport::ALL.map(|s| s.name()).to_vec(),
             BuiltIn::ZJustification => Justification::ALL.map(|j| j.name()).to_vec(),
             BuiltIn::TextAlign => crate::TextAlign::ALL.map(|a| a.name()).to_vec(),
             BuiltIn::TextFinish => crate::TextFinish::ALL.map(|f| f.name()).to_vec(),

@@ -1642,6 +1642,35 @@ impl<'a> Transaction<'a> {
                 }
                 self.set_stair_rules(target, rules)
             }
+            (
+                B::StairSupport
+                | B::SupportWidth
+                | B::SupportDepth
+                | B::TreadThickness
+                | B::RiserBoards
+                | B::TreadMaterial
+                | B::SupportMaterial,
+                value,
+            ) => {
+                let mut rules = self.stair_rules(target)?;
+                let parts = &mut rules.parts;
+                match (b, value) {
+                    (B::StairSupport, Value::Choice(name)) => {
+                        let support = crate::StairSupport::from_name(&name);
+                        parts.support = support.ok_or_else(|| {
+                            Error::InvalidValue(format!("there is no support called {name:?}"))
+                        })?;
+                    }
+                    (B::SupportWidth, Value::Length(v)) => parts.width = v,
+                    (B::SupportDepth, Value::Length(v)) => parts.depth = v,
+                    (B::TreadThickness, Value::Length(v)) => parts.tread = v,
+                    (B::RiserBoards, Value::YesNo(on)) => parts.boards = on,
+                    (B::TreadMaterial, Value::Material(id)) => parts.tread_material = id,
+                    (B::SupportMaterial, Value::Material(id)) => parts.support_material = id,
+                    _ => return Err(not_applicable(b.name())),
+                }
+                self.set_stair_rules(target, rules)
+            }
             (B::RampSlope, Value::Number(v)) => {
                 let mut rules = self.stair_rules(target)?;
                 if !(v.is_finite() && v >= 1.0) {

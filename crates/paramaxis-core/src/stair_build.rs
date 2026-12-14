@@ -1,0 +1,512 @@
+//! Stairs made of treads on strings or beams, rather than in one piece.
+
+use serde::{Deserialize, Serialize};
+
+use crate::geometry::MIN_SIZE;
+use crate::slab::signed_area;
+use crate::stair::{Frame, STEEL, Stair, StairRules, prism};
+use crate::structure::Stuff;
+use crate::{
+    Color, Document, ElementId, Error, Line2, Loop, Point2, Prism, Result, Texture, Transaction,
+};
+
+/// What holds the steps of a stair up.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StairSupport {
+    /// Each step is solid, with the structure under it.
+    #[default]
+    Solid,
+    /// A string on each side, which the treads are let into.
+    Strings,
+    TwoBeams,
+    OneBeam,
+}
+
+impl StairSupport {
+    pub const ALL: [Self; 4] = [Self::Solid, Self::Strings, Self::TwoBeams, Self::OneBeam];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Solid => "Solid",
+            Self::Strings => "Strings at the Sides",
+            Self::TwoBeams => "Two Beams Underneath",
+            Self::OneBeam => "One Beam Underneath",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.name() == name)
+    }
+}
+
+/// What a stair is put together from.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct StairParts {
+    pub support: StairSupport,
+    /// Of each string or beam, across and down square to its slope.
+    pub width: f64,
+    pub depth: f64,
+    pub tread: f64,
+    /// Whether boards close the gaps between treads.
+    pub boards: bool,
+    /// Of the treads and the boards, and of the whole of a solid one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tread_material: Option<ElementId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support_material: Option<ElementId>,
+}
+
+impl Default for StairParts {
+    fn default() -> Self {
+        Self {
+            support: StairSupport::Solid,
+            width: 50.0,
+            depth: 280.0,
+            tread: 40.0,
+            boards: true,
+            tread_material: None,
+            support_material: None,
+        }
+    }
+}
+
+impl StairParts {
+    pub(crate) fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub(crate) fn check(&self) -> Result<()> {
+        let sizes = [self.width, self.depth, self.tread];
+        match sizes.iter().all(|v| v.is_finite() && *v >= MIN_SIZE) {
+            true => Ok(()),
+            false => Err(Error::InvalidValue("stairs need sizes above zero".into())),
+        }
+    }
+
+    pub(crate) fn materials(&mut self) -> [&mut Option<ElementId>; 2] {
+        [&mut self.tread_material, &mut self.support_material]
+    }
+}
+
+/// How thick boards between treads are.
+const BOARD: f64 = 18.0;
+/// How far strings stand over the nosings.
+const OVER: f64 = 40.0;
+const NEWEL: f64 = 90.0;
+
+/// How treads look, and what holds them up.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Looks {
+    tread: (Color, Texture),
+    support: (Color, Texture),
+}
+
+/// Part of a stair with a sloping top: where its ends are and how high.
+struct Slope {
+    ends: [(Point2, f64); 2],
+    /// How far along it starts and ends past those.
+    past: [f64; 2],
+    half: f64,
+    /// Upright, from top to bottom.
+    drop: f64,
+}
+
+/// Gathers the parts of one storey of a stair.
+pub(crate) struct Builder<'a> {
+    rules: &'a StairRules,
+    looks: Looks,
+    /// Nothing goes below the floor that it starts from.
+    floor: f64,
+    pub prisms: Vec<Prism>,
+}
+
+impl<'a> Builder<'a> {
+    pub fn new(rules: &'a StairRules, looks: Looks, floor: f64) -> Self {
+        Self {
+            rules,
+            looks,
+            floor,
+            prisms: vec![],
+        }
+    }
+
+    fn parts(&self) -> &'a StairParts {
+        &self.rules.parts
+    }
+
+    fn is_solid(&self) -> bool {
+        self.parts().support == StairSupport::Solid
+    }
+
+    fn push(&mut self, mut outline: Loop, low: f64, high: f64, look: (Color, Texture), plan: bool) {
+        let low = low.max(self.floor);
+        if high - low < 1.0 {
+            return;
+        }
+        if signed_area(&outline) < 0.0 {
+            outline.reverse();
+        }
+        self.prisms.push(Prism {
+            texture: look.1,
+            in_plan: plan,
+            ..prism(outline, low, high, look.0)
+        });
+    }
+
+    /// A step that is solid, or only a tread.
+    pub fn step(&mut self, outline: Loop, high: f64, rise: f64) {
+        let low = match self.is_solid() {
+            true => high - rise - self.rules.thickness,
+            false => high - self.parts().tread,
+        };
+        self.push(outline, low, high, self.looks.tread, true);
+    }
+
+    pub fn landing(&mut self, outline: Loop, high: f64) {
+        if self.is_solid() {
+            let low = high - self.rules.thickness;
+            return self.push(outline, low, high, self.looks.tread, true);
+        }
+        let StairParts {
+            width,
+            depth,
+            tread,
+            ..
+        } = *self.parts();
+        let mut outline = outline;
+        if signed_area(&outline) < 0.0 {
+            outline.reverse();
+        }
+        // A beam inside each edge.
+        for (i, a) in outline.iter().enumerate() {
+            let edge = Line2::new(*a, outline[(i + 1) % outline.len()]);
+            if edge.length() > width * 2.0 {
+                let strip = Frame::new(edge);
+                let beam = vec![
+                    strip.at(0.0, 0.0),
+                    strip.at(edge.length(), 0.0),
+                    strip.at(edge.length(), width),
+                    strip.at(0.0, width),
+                ];
+                let top = high - tread;
+                self.push(beam, top - depth, top, self.looks.support, false);
+            }
+        }
+        self.push(outline, high - tread, high, self.looks.tread, true);
+    }
+
+    /// A board from one tread up to the underside of the next.
+    fn board(&mut self, across: Line2, top: f64, rise: f64) {
+        if self.parts().boards && !self.is_solid() {
+            let outline = Frame::new(across).strip(0.0, across.length(), BOARD / 2.0);
+            let high = top - self.parts().tread;
+            self.push(outline, top - rise, high, self.looks.tread, false);
+        }
+    }
+
+    /// Strings and beams are cut off level where they come to the floor.
+    fn sloping(&mut self, slope: Slope, plan: bool) {
+        let [(a, za), (b, zb)] = slope.ends;
+        let line = Line2::new(a, b);
+        let length = line.length();
+        if length < 1.0 {
+            return;
+        }
+        let frame = Frame::new(line);
+        let climb = (zb - za) / length;
+        let top = |along: f64| za + climb * along;
+        let (mut from, to) = (-slope.past[0], length + slope.past[1]);
+        let look = self.looks.support;
+        if climb > 1e-6 {
+            // Where its top and its underside come out of the floor.
+            from = from.max((self.floor + 1.0 - za) / climb);
+            let clear = ((self.floor + slope.drop - za) / climb).min(to);
+            if clear - from > 1.0 {
+                let foot = frame.strip(from, clear, slope.half);
+                self.push(foot.clone(), self.floor, top(from), look, plan);
+                // The wedge on that, up to the rest of it.
+                let high = top(clear);
+                self.prisms.push(Prism {
+                    texture: look.1,
+                    in_plan: false,
+                    top: Some(frame.strip(clear - 1.0, clear, slope.half)),
+                    ..prism(foot, top(from), high, look.0)
+                });
+                from = clear;
+            }
+        }
+        if to - from < 1.0 {
+            return;
+        }
+        let outline = frame.strip(from, to, slope.half);
+        self.prisms.push(Prism {
+            texture: look.1,
+            in_plan: plan,
+            tilt: (frame.along.0 * climb, frame.along.1 * climb),
+            ..prism(outline, top(from) - slope.drop, top(from), look.0)
+        });
+    }
+
+    /// The treads of a straight run, and what is at their edges and under them.
+    pub fn run(&mut self, frame: Frame, width: f64, (from, to): (f64, f64), risers: u32) {
+        let length = frame.line.length();
+        let rise = (to - from) / f64::from(risers);
+        let going = length / f64::from(risers - 1);
+        let parts = *self.parts();
+        let half = width / 2.0;
+        let beam = parts.width.min(width / 4.0);
+        let clear = match parts.support {
+            StairSupport::Strings => half - beam,
+            _ => half,
+        };
+        for step in 0..risers {
+            let along = going * f64::from(step);
+            let high = from + rise * f64::from(step + 1);
+            // The last is under the edge of the landing or the floor.
+            let face = match step + 1 == risers {
+                true => along - BOARD / 2.0,
+                false => along + BOARD / 2.0,
+            };
+            let across = Line2::new(frame.at(face, -clear), frame.at(face, clear));
+            self.board(across, high, rise);
+            if step + 1 < risers {
+                self.step(frame.strip(along, along + going, clear), high, rise);
+            }
+        }
+        let climb = rise / going;
+        let drop = parts.depth * climb.hypot(1.0);
+        let lines = |sides: &[f64], z: f64| {
+            let ends = |side: f64| {
+                [(0.0, 0.0), (length, climb * length)].map(|(s, up)| (frame.at(s, side), z + up))
+            };
+            sides.iter().map(|side| ends(*side)).collect::<Vec<_>>()
+        };
+        let (found, plan) = match parts.support {
+            StairSupport::Solid => return,
+            StairSupport::Strings => {
+                let side = half - beam / 2.0;
+                (lines(&[-side, side], from + rise + OVER), true)
+            }
+            StairSupport::TwoBeams => {
+                (lines(&[-half / 2.0, half / 2.0], from - parts.tread), false)
+            }
+            StairSupport::OneBeam => (lines(&[0.0], from - parts.tread), false),
+        };
+        if !plan {
+            // Between the slope of each beam and the treads over it.
+            for [(start, _), _] in &found {
+                let on = Frame {
+                    line: Line2::new(*start, frame.line.end),
+                    along: frame.along,
+                };
+                for step in 0..risers - 1 {
+                    let along = going * f64::from(step);
+                    let block = on.strip(along, along + going, beam / 2.0);
+                    let low = from + rise * f64::from(step) - parts.tread;
+                    self.push(block, low, low + rise, self.looks.support, false);
+                }
+            }
+        }
+        for ends in found {
+            let slope = Slope {
+                ends,
+                past: [0.0; 2],
+                half: beam / 2.0,
+                drop,
+            };
+            self.sloping(slope, plan);
+        }
+    }
+
+    /// Steps round a corner. `edges` are from the inner corner to the outer
+    /// side, between each step and the next, and `outer` is round the outside.
+    pub fn winders(
+        &mut self,
+        steps: Vec<Loop>,
+        edges: &[Line2],
+        outer: [Point2; 3],
+        [first, next, after]: [f64; 3],
+    ) {
+        let rise = (next - first) / f64::from(steps.len() as u32 - 1);
+        let mut high = first;
+        for (i, outline) in steps.into_iter().enumerate() {
+            high = first + rise * i as f64;
+            if let Some(edge) = i.checked_sub(1).and_then(|i| edges.get(i)) {
+                self.board(*edge, high, rise);
+            }
+            self.step(outline, high, rise);
+        }
+        let parts = *self.parts();
+        if parts.support == StairSupport::Solid {
+            return;
+        }
+        if let Some(edge) = edges.first() {
+            // Square to the run that comes up to it.
+            let (dx, dy) = (outer[1].x - outer[0].x, outer[1].y - outer[0].y);
+            let at = edge.start;
+            let along = Point2::new(at.x + dx, at.y + dy);
+            let post = Frame::new(Line2::new(at, along));
+            let outline = post.strip(-NEWEL / 2.0, NEWEL / 2.0, NEWEL / 2.0);
+            self.push(
+                outline,
+                first - parts.depth,
+                high + OVER,
+                self.looks.support,
+                true,
+            );
+        }
+        // A string round the outside, whatever holds the runs up.
+        let lengths = [0, 1].map(|i| Line2::new(outer[i], outer[i + 1]).length());
+        let middle = first + (after - first) * lengths[0] / (lengths[0] + lengths[1]).max(1.0);
+        let heights = [first, middle, after].map(|z| z + OVER);
+        for i in 0..2 {
+            let climb = (heights[i + 1] - heights[i]) / lengths[i].max(1.0);
+            self.sloping(
+                Slope {
+                    ends: [(outer[i], heights[i]), (outer[i + 1], heights[i + 1])],
+                    past: match i {
+                        0 => [0.0, parts.width / 2.0],
+                        _ => [-parts.width / 2.0, 0.0],
+                    },
+                    half: parts.width / 2.0,
+                    drop: parts.depth * climb.hypot(1.0),
+                },
+                true,
+            );
+        }
+    }
+
+    /// What holds up one tread of a spiral, between two places round it.
+    /// `at` gives a point some share of the way over the tread, and so far out.
+    pub fn round(
+        &mut self,
+        at: impl Fn(f64, f64) -> Point2,
+        [inner, outer]: [f64; 2],
+        has_pole: bool,
+        high: f64,
+        rise: f64,
+    ) {
+        let parts = *self.parts();
+        if parts.support == StairSupport::Solid {
+            return;
+        }
+        self.board(Line2::new(at(0.0, inner), at(0.0, outer)), high, rise);
+        let (middle, beam) = (
+            (inner + outer) / 2.0,
+            parts.width.min((outer - inner) / 4.0),
+        );
+        let apart = (outer - inner) / 4.0;
+        let (sides, plan) = match parts.support {
+            StairSupport::Strings if has_pole => (vec![outer - beam / 2.0], true),
+            StairSupport::Strings => (vec![inner + beam / 2.0, outer - beam / 2.0], true),
+            // The pole does that.
+            _ if has_pole => (vec![], false),
+            StairSupport::TwoBeams => (vec![middle - apart, middle + apart], false),
+            _ => (vec![middle], false),
+        };
+        for radius in sides {
+            let line = Line2::new(at(0.0, radius), at(1.0, radius));
+            let climb = rise / line.length().max(1.0);
+            let top = match plan {
+                true => high + OVER,
+                false => high - rise - parts.tread,
+            };
+            if !plan {
+                let (a, b) = (radius - beam / 2.0, radius + beam / 2.0);
+                let block = vec![at(0.0, a), at(0.0, b), at(1.0, b), at(1.0, a)];
+                self.push(block, top, top + rise, self.looks.support, false);
+            }
+            let slope = Slope {
+                ends: [(line.start, top), (line.end, top + rise)],
+                past: [0.0; 2],
+                half: beam / 2.0,
+                drop: parts.depth * climb.hypot(1.0),
+            };
+            self.sloping(slope, plan);
+        }
+    }
+}
+
+impl Stair {
+    /// Round the outside of a corner, half a string in from the edge.
+    pub(crate) fn outside(&self, from: Frame, to: Frame, way: f64, inset: f64) -> [Point2; 3] {
+        let left = -way * (self.width / 2.0 - inset);
+        let (start, end) = (from.at(from.line.length(), left), to.at(0.0, left));
+        let (a, b) = (from.along, to.along);
+        let cross = a.0 * b.1 - a.1 * b.0;
+        let on = ((end.x - start.x) * b.1 - (end.y - start.y) * b.0) / cross;
+        [
+            start,
+            Point2::new(start.x + a.0 * on, start.y + a.1 * on),
+            end,
+        ]
+    }
+}
+
+impl Document {
+    pub(crate) fn stair_looks(&self, rules: &StairRules) -> Looks {
+        let stuff = |s: Stuff| (s.color(), s.texture());
+        let (tread, support) = match rules.parts.support {
+            StairSupport::Solid => (
+                (crate::stair::CONCRETE, Texture::Concrete),
+                stuff(Stuff::Concrete),
+            ),
+            StairSupport::Strings => (stuff(Stuff::Timber), stuff(Stuff::Timber)),
+            _ => (stuff(Stuff::Timber), (STEEL, Texture::Metal)),
+        };
+        let chosen = |id: Option<ElementId>, usual| {
+            let coat = id.and_then(|id| Some(self.material(id).ok()?.coat));
+            coat.map_or(usual, |c| (c.color, c.texture))
+        };
+        Looks {
+            tread: chosen(rules.parts.tread_material, tread),
+            support: chosen(rules.parts.support_material, support),
+        }
+    }
+}
+
+impl Transaction<'_> {
+    /// Adds types of stair made of treads, unless there are some of those names.
+    pub fn add_stair_types(&mut self) -> Result<()> {
+        let types = self.types_in(crate::Category::Stairs);
+        let Some(solid) = types.first().copied() else {
+            return Ok(());
+        };
+        let materials = self.materials();
+        let find = |name: &str| {
+            materials
+                .iter()
+                .copied()
+                .find(|m| self.name(*m) == Ok(name))
+        };
+        let (oak, steel) = (find("Oak"), find("Steel"));
+        let timber = StairParts {
+            support: StairSupport::Strings,
+            tread: 32.0,
+            tread_material: oak,
+            support_material: oak,
+            ..Default::default()
+        };
+        let open = StairParts {
+            support: StairSupport::TwoBeams,
+            width: 80.0,
+            depth: 200.0,
+            boards: false,
+            support_material: steel,
+            ..timber
+        };
+        for (name, parts) in [("Timber Stair", timber), ("Open Steel Stair", open)] {
+            let types = self.types_in(crate::Category::Stairs);
+            if types.iter().any(|t| self.name(*t) == Ok(name)) {
+                continue;
+            }
+            let made = self.duplicate_type(solid, name)?;
+            let rules = StairRules {
+                parts,
+                ..self.stair_rules(made)?
+            };
+            self.set_stair_rules(made, rules)?;
+        }
+        Ok(())
+    }
+}

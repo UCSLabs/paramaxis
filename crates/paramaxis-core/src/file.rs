@@ -104,9 +104,10 @@ use crate::{
 /// 127 elevations from a place in a plan,
 /// 128 scales of elevations and sections,
 /// 129 drafting views,
-/// 130 legends, and
-/// 131 templates that say the scale of elevations and sections. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 131;
+/// 130 legends,
+/// 131 templates that say the scale of elevations and sections, and 132 stairs
+/// on strings and beams. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 132;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -375,7 +376,12 @@ impl Document {
                     let usable = |v: f64| v.is_finite() && v > 0.0;
                     let layered = family.kind == FamilyKind::System
                         && (family.category == Category::Walls || family.category.is_slab());
-                    t.stair.map_or(Ok(()), |s| s.check())?;
+                    if let Some(mut stair) = t.stair {
+                        stair.check()?;
+                        for material in stair.parts.materials() {
+                            self.check_material(*material)?;
+                        }
+                    }
                     t.curtain.map_or(Ok(()), |c| c.check())?;
                     t.structural.map_or(Ok(()), |s| s.check())?;
                     let structural = crate::structure::usual_types();

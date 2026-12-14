@@ -243,13 +243,13 @@ impl Document {
                 Category::Stairs,
                 "Stair",
                 "Concrete Stair",
-                Some(StairRules::STAIR),
+                Some(StairRules::stair()),
             ),
             (
                 Category::Ramps,
                 "Ramp",
                 "Concrete Ramp",
-                Some(StairRules::RAMP),
+                Some(StairRules::ramp()),
             ),
             (Category::Railings, "Railing", "Post and Rail", None),
         ] {
@@ -1991,6 +1991,13 @@ impl Document {
                 MaxRiser,
                 TreadDepth,
                 Thickness,
+                StairSupport,
+                SupportWidth,
+                SupportDepth,
+                TreadThickness,
+                RiserBoards,
+                TreadMaterial,
+                SupportMaterial,
                 TypeMark,
                 TypeComments,
                 Keynote,
@@ -2075,10 +2082,31 @@ impl Document {
             Record::Type(t) if t.stair.is_some_and(|s| s.is_ramp()) => {
                 &[RampSlope, Thickness, TypeMark, TypeComments, Keynote]
             }
+            Record::Type(t)
+                if t.stair
+                    .is_some_and(|s| s.parts.support != crate::StairSupport::Solid) =>
+            {
+                &[
+                    MaxRiser,
+                    TreadDepth,
+                    StairSupport,
+                    SupportWidth,
+                    SupportDepth,
+                    TreadThickness,
+                    RiserBoards,
+                    TreadMaterial,
+                    SupportMaterial,
+                    TypeMark,
+                    TypeComments,
+                    Keynote,
+                ]
+            }
             Record::Type(t) if t.stair.is_some() => &[
                 MaxRiser,
                 TreadDepth,
                 Thickness,
+                StairSupport,
+                TreadMaterial,
                 TypeMark,
                 TypeComments,
                 Keynote,
@@ -2279,6 +2307,24 @@ impl Document {
             }
             B::MaxRiser => Value::Length(self.stair_rules(target)?.max_riser),
             B::TreadDepth => Value::Length(self.stair_rules(target)?.tread),
+            B::StairSupport
+            | B::SupportWidth
+            | B::SupportDepth
+            | B::TreadThickness
+            | B::RiserBoards
+            | B::TreadMaterial
+            | B::SupportMaterial => {
+                let parts = self.stair_rules(target)?.parts;
+                match parameter {
+                    B::StairSupport => Value::Choice(parts.support.name().into()),
+                    B::SupportWidth => Value::Length(parts.width),
+                    B::SupportDepth => Value::Length(parts.depth),
+                    B::TreadThickness => Value::Length(parts.tread),
+                    B::RiserBoards => Value::YesNo(parts.boards),
+                    B::TreadMaterial => Value::Material(parts.tread_material),
+                    _ => Value::Material(parts.support_material),
+                }
+            }
             B::RampSlope => Value::Number(self.stair_rules(target)?.run_per_rise),
             B::PanelWidth | B::PanelHeight | B::MullionWidth => {
                 let grid = self.curtain_grid(target);
@@ -2611,6 +2657,11 @@ impl Document {
                     }
                     if matches!(region.hatch, crate::Hatch::Own(id) if deleted.contains(&id)) {
                         region.hatch = crate::Hatch::None;
+                    }
+                }
+                for material in t.stair.iter_mut().flat_map(|s| s.parts.materials()) {
+                    if gone(material) {
+                        *material = None;
                     }
                 }
                 for layer in t.structure.iter_mut().flat_map(WallStructure::layers_mut) {

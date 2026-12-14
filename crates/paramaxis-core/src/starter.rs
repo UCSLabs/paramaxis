@@ -26,6 +26,7 @@ pub fn furnish(t: &mut Transaction<'_>) -> Result<()> {
     load_families(t, Category::Windows)?;
     t.add_curtain_type()?;
     add_tiled_ceiling(t)?;
+    t.add_stair_types()?;
     for category in [
         Category::Walls,
         Category::Doors,

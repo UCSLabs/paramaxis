@@ -10,13 +10,14 @@ use crate::geometry::MIN_SIZE;
 use crate::model::{Record, Shape};
 use crate::rails::{Stop, rails};
 use crate::slab::signed_area;
+use crate::stair_build::{Builder, Looks, StairParts};
 use crate::transaction::{Transaction, check_points, check_straight};
 use crate::{
     Category, Color, ComponentShape, Document, ElementId, Error, Levels, Line2, Loop, Point2,
     Prism, Result, Sides, Texture, TopConstraint,
 };
 
-const CONCRETE: Color = Color {
+pub(crate) const CONCRETE: Color = Color {
     r: 203,
     g: 200,
     b: 193,
@@ -38,21 +39,29 @@ pub struct StairRules {
     pub run_per_rise: f64,
     /// Of the structure underneath.
     pub thickness: f64,
+    #[serde(default, skip_serializing_if = "StairParts::is_usual")]
+    pub parts: StairParts,
 }
 
 impl StairRules {
-    pub(crate) const STAIR: Self = Self {
-        max_riser: 180.0,
-        tread: 270.0,
-        run_per_rise: 0.0,
-        thickness: 150.0,
-    };
-    pub(crate) const RAMP: Self = Self {
-        max_riser: 0.0,
-        tread: 0.0,
-        run_per_rise: 12.0,
-        thickness: 150.0,
-    };
+    pub(crate) fn stair() -> Self {
+        Self {
+            max_riser: 180.0,
+            tread: 270.0,
+            run_per_rise: 0.0,
+            thickness: 150.0,
+            parts: StairParts::default(),
+        }
+    }
+
+    pub(crate) fn ramp() -> Self {
+        Self {
+            max_riser: 0.0,
+            tread: 0.0,
+            run_per_rise: 12.0,
+            ..Self::stair()
+        }
+    }
 
     pub fn is_ramp(&self) -> bool {
         self.run_per_rise > 0.0
@@ -70,7 +79,7 @@ impl StairRules {
             false => usable(self.max_riser) && usable(self.tread),
         };
         if sized && usable(self.thickness) {
-            return Ok(());
+            return self.parts.check();
         }
         Err(Error::InvalidValue("stairs need sizes above zero".into()))
     }
@@ -290,8 +299,17 @@ fn left_part(outline: &[Point2], at: Point2, (dx, dy): (f64, f64)) -> Loop {
     kept
 }
 
-/// The steps that take the place of a landing, going up.
-fn winders(from: Frame, to: Frame, width: f64) -> Option<Vec<Loop>> {
+/// The steps that take the place of a landing.
+struct Winding {
+    /// Going up.
+    steps: Vec<Loop>,
+    /// Between each and the next, from the inner corner to the outside.
+    edges: Vec<Line2>,
+    /// One if it turns to the left, and minus one to the right.
+    way: f64,
+}
+
+fn winders(from: Frame, to: Frame, width: f64) -> Option<Winding> {
     let (pivot, angle) = turn(from, to, width)?;
     let (way, whole) = (angle.signum(), landing(from, to, width));
     // From the inner corner to the outer edge, where the first run ends.
@@ -313,7 +331,18 @@ fn winders(from: Frame, to: Frame, width: f64) -> Option<Vec<Loop>> {
         step
     });
     let steps: Vec<_> = steps.collect();
-    steps.iter().all(|s| s.len() > 2).then_some(steps)
+    let edges = (1..WINDERS).filter_map(|i| {
+        let (x, y) = edge(i);
+        let out = |p: &Point2| (p.x - pivot.x) * x + (p.y - pivot.y) * y;
+        let aside = |p: &Point2| (p.x - pivot.x) * y - (p.y - pivot.y) * x;
+        let corners = steps[i as usize].iter().filter(|p| aside(p).abs() < 1.0);
+        let reach = corners.map(out).fold(0.0, f64::max);
+        let end = Point2::new(pivot.x + x * reach, pivot.y + y * reach);
+        (reach > 1.0).then(|| Line2::new(pivot, end))
+    });
+    let edges = edges.collect();
+    let fits = steps.iter().all(|s| s.len() > 2);
+    fits.then_some(Winding { steps, edges, way })
 }
 
 /// How many risers there are in runs of a stair, and between them.
@@ -351,7 +380,13 @@ impl Stair {
         )
     }
 
-    fn spiral(&self, rules: &StairRules, base: f64, height: f64) -> (Vec<Prism>, Vec<Line2>) {
+    fn spiral(
+        &self,
+        rules: &StairRules,
+        looks: Looks,
+        base: f64,
+        height: f64,
+    ) -> (Vec<Prism>, Vec<Line2>) {
         let run = self.runs[0];
         let (middle, half) = (run.length(), self.width / 2.0);
         let (inner, outer) = ((middle - half).max(20.0), middle + half);
@@ -359,7 +394,7 @@ impl Stair {
         let treads = risers - 1;
         let rise = height / f64::from(risers);
         let share = |i: f64| i / f64::from(treads);
-        let mut prisms = vec![];
+        let mut built = Builder::new(rules, looks, base);
         for i in 0..treads {
             let at = |part: f64| share(f64::from(i) + part);
             let mut outline = vec![self.round(at(0.0), inner)];
@@ -369,9 +404,11 @@ impl Stair {
                 outline.reverse();
             }
             let high = base + rise * f64::from(i + 1);
-            let low = (high - rise - rules.thickness).max(base);
-            prisms.push(prism(outline, low, high, CONCRETE));
+            built.step(outline, high, rise);
+            let place = |share: f64, radius: f64| self.round(at(share), radius);
+            built.round(place, [inner, outer], inner <= 250.0, high, rise);
         }
+        let mut prisms = built.prisms;
         if inner <= 250.0 {
             let pole = (0..16).map(|i| {
                 let (sin, cos) = (f64::from(i) / 16.0 * std::f64::consts::TAU).sin_cos();
@@ -435,21 +472,27 @@ impl Stair {
         shares.iter().zip(&between).map(climb).collect()
     }
 
-    fn prisms(&self, rules: &StairRules, base: f64, height: f64) -> (Vec<Prism>, Vec<Line2>) {
+    fn prisms(
+        &self,
+        rules: &StairRules,
+        looks: Looks,
+        base: f64,
+        height: f64,
+    ) -> (Vec<Prism>, Vec<Line2>) {
         if self.sweep.is_some() {
-            return self.spiral(rules, base, height);
+            return self.spiral(rules, looks, base, height);
         }
         let half = self.width / 2.0;
         let frames: Vec<_> = self.runs.iter().map(|r| Frame::new(*r)).collect();
         let climbs = self.climbs(rules, height);
-        let mut prisms = vec![];
+        let mut built = Builder::new(rules, looks, base);
         let mut symbol = vec![];
         for (i, (frame, (from, to))) in frames.iter().zip(&climbs).enumerate() {
             let length = frame.line.length();
             if rules.is_ramp() {
                 let slope = (to - from) / length;
                 let outline = frame.strip(0.0, length, half);
-                prisms.push(Prism {
+                built.prisms.push(Prism {
                     tilt: (frame.along.0 * slope, frame.along.1 * slope),
                     ..prism(
                         outline,
@@ -460,15 +503,7 @@ impl Stair {
                 });
             } else {
                 let risers = run_risers(frame.line.length(), rules);
-                let rise = (to - from) / f64::from(risers);
-                let going = length / f64::from(risers - 1);
-                for step in 0..risers - 1 {
-                    let along = going * f64::from(step);
-                    let high = base + from + rise * f64::from(step + 1);
-                    let low = (high - rise - rules.thickness).max(base);
-                    let outline = frame.strip(along, along + going, half);
-                    prisms.push(prism(outline, low, high, CONCRETE));
-                }
+                built.run(*frame, self.width, (base + from, base + to), risers);
             }
             symbol.push(frame.line);
             if let Some(next) = frames.get(i + 1) {
@@ -476,20 +511,20 @@ impl Stair {
                     true => winders(*frame, *next, self.width),
                     false => None,
                 };
-                if let Some(steps) = steps {
-                    let rise = (climbs[i + 1].0 - to) / f64::from(WINDERS - 1);
-                    for (n, mut outline) in (0..).zip(steps) {
-                        if signed_area(&outline) < 0.0 {
-                            outline.reverse();
-                        }
-                        let high = base + to + rise * f64::from(n);
-                        let low = (high - rise - rules.thickness).max(base);
-                        prisms.push(prism(outline, low, high, CONCRETE));
-                    }
-                } else {
+                if let Some(Winding { steps, edges, way }) = steps {
+                    let (next_from, next_to) = climbs[i + 1];
+                    let first_riser =
+                        (next_to - next_from) / f64::from(run_risers(next.line.length(), rules));
+                    let heights = [*to, next_from, next_from + first_riser].map(|z| base + z);
+                    let outer = self.outside(*frame, *next, way, rules.parts.width / 2.0);
+                    built.winders(steps, &edges, outer, heights);
+                } else if rules.is_ramp() {
                     let outline = landing(*frame, *next, self.width);
                     let high = base + to;
-                    prisms.push(prism(outline, high - rules.thickness, high, CONCRETE));
+                    let low = high - rules.thickness;
+                    built.prisms.push(prism(outline, low, high, CONCRETE));
+                } else {
+                    built.landing(landing(*frame, *next, self.width), base + to);
                 }
                 symbol.push(Line2::new(frame.line.end, next.line.start));
             }
@@ -504,6 +539,7 @@ impl Stair {
                 ));
             }
         }
+        let mut prisms = built.prisms;
         if self.railings {
             prisms.extend(self.rails(rules, base, &climbs));
         }
@@ -558,8 +594,9 @@ impl Document {
                 let rules = self.stair_rules(self.type_of(id).ok()?).ok()?;
                 let mut prisms = vec![];
                 let mut symbol = vec![];
+                let looks = self.stair_looks(&rules);
                 for (base, height) in self.flights(id).ok()? {
-                    let (built, shown) = stair.prisms(&rules, base, height);
+                    let (built, shown) = stair.prisms(&rules, looks, base, height);
                     prisms.extend(built);
                     symbol = shown;
                 }

@@ -195,6 +195,13 @@ built_ins! {
     RailHeight, "Rail Height", Length, Dimensions, Instance;
     MaxRiser, "Maximum Riser Height", Length, Construction, Type;
     TreadDepth, "Tread Depth", Length, Construction, Type;
+    StairSupport, "Support", Choice, Construction, Type;
+    SupportWidth, "Support Width", Length, Construction, Type;
+    SupportDepth, "Support Depth", Length, Construction, Type;
+    TreadThickness, "Tread Thickness", Length, Construction, Type;
+    RiserBoards, "Riser Boards", YesNo, Construction, Type;
+    TreadMaterial, "Tread Material", Material, Construction, Type;
+    SupportMaterial, "Support Material", Material, Construction, Type;
     RampSlope, "Length for Each Unit of Rise", Number, Construction, Type;
     PanelWidth, "Maximum Panel Width", Length, Construction, Type;
     PanelHeight, "Maximum Panel Height", Length, Construction, Type;

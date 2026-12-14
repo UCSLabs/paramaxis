@@ -663,3 +663,137 @@ fn rails_meet_at_corners() {
     // others, with two rails for each side.
     assert_eq!(h.parts(rail).len(), 4 + 6 + 8);
 }
+
+/// The volume of something under its sloping top, as far as a check needs it.
+fn lowest(parts: &[Prism]) -> f64 {
+    parts.iter().map(|p| p.extent().0).fold(f64::MAX, f64::min)
+}
+
+#[test]
+fn stairs_are_made_of_treads_on_strings_and_beams() {
+    let mut h = Tower::new();
+    h.edit(|t| t.add_stair_types());
+    h.edit(|t| t.add_stair_types());
+    let types = h.p.doc.types_in(Category::Stairs);
+    assert_eq!(types.len(), 3, "once each");
+    let [solid, timber, open] = types[..] else {
+        unreachable!()
+    };
+    let kind = |h: &Tower, id| {
+        h.p.doc
+            .parameter(id, BuiltIn::StairSupport)
+            .unwrap()
+            .value
+            .unwrap()
+    };
+    assert_eq!(kind(&h, solid), Value::Choice("Solid".into()));
+    assert_eq!(
+        kind(&h, timber),
+        Value::Choice("Strings at the Sides".into())
+    );
+
+    let stair = h.stair(Category::Stairs, &dogleg());
+    let set = |h: &mut Tower, id: ElementId, b: BuiltIn, value: Value| {
+        h.edit(|t| t.set_parameter(id, b, value));
+    };
+    set(&mut h, stair, BuiltIn::HasRailings, Value::YesNo(false));
+    let rise = 3000.0 / 18.0;
+    // Tops of the treads, whatever holds them up.
+    let treads = |h: &Tower, thick: f64| {
+        let parts = h.parts(stair).iter();
+        let flat = parts.filter(|p| p.in_plan && (p.high - p.low - thick).abs() < 1e-6);
+        let mut tops: Vec<_> = flat.map(|p| (p.high / rise).round() as u32).collect();
+        tops.sort();
+        tops
+    };
+    h.edit(|t| t.change_type(stair, timber));
+    let all: Vec<u32> = (1..18).collect();
+    assert_eq!(treads(&h, 32.0), all);
+    let boards = |h: &Tower| {
+        let is_board = |p: &&Prism| {
+            let high = p.high + 32.0;
+            !p.in_plan && ((high / rise).round() * rise - high).abs() < 1e-6
+        };
+        h.parts(stair).iter().filter(is_board).count()
+    };
+    assert!(boards(&h) >= 18);
+    // Nothing goes through the floor, and strings stand over the nosings.
+    assert!(lowest(h.parts(stair)).abs() < 1e-6);
+    let strings: Vec<_> = h
+        .parts(stair)
+        .iter()
+        .filter(|p| p.tilt != (0.0, 0.0))
+        .collect();
+    assert_eq!(strings.len(), 4);
+    let top = strings.iter().map(|p| p.extent().1).fold(0.0, f64::max);
+    assert!((top - 3040.0).abs() < 1.0, "{top}");
+
+    // Open ones have nothing between the treads.
+    h.edit(|t| t.change_type(stair, open));
+    assert_eq!(treads(&h, 32.0), all);
+    assert!(lowest(h.parts(stair)).abs() < 1e-6);
+    let beams = h.parts(stair).iter().filter(|p| p.tilt != (0.0, 0.0));
+    assert!(beams.clone().all(|p| !p.in_plan) && beams.count() == 4);
+    let one = Value::Choice("One Beam Underneath".into());
+    set(&mut h, open, BuiltIn::StairSupport, one);
+    let beams = h.parts(stair).iter().filter(|p| p.tilt != (0.0, 0.0));
+    assert_eq!(beams.count(), 2);
+    let wrong = h.p.doc.transact("Wrong", |t| {
+        t.set_parameter(open, BuiltIn::StairSupport, Value::Choice("String".into()))
+    });
+    assert!(wrong.is_err());
+    let flat = h.p.doc.transact("Wrong", |t| {
+        t.set_parameter(open, BuiltIn::TreadThickness, Value::Length(0.0))
+    });
+    assert!(flat.is_err());
+}
+
+#[test]
+fn materials_of_stairs_are_seen_and_can_be_deleted() {
+    let mut h = Tower::new();
+    let stair = h.stair(Category::Stairs, &dogleg());
+    let solid = h.p.doc.types_in(Category::Stairs)[0];
+    let was = h.parts(stair)[0].color;
+    let stone = h.edit(|t| t.add_material("Slate"));
+    h.edit(|t| t.set_parameter(solid, BuiltIn::TreadMaterial, Value::Material(Some(stone))));
+    let slate = h.p.doc.material(stone).unwrap().coat.color;
+    assert_eq!(h.parts(stair)[0].color, slate);
+    assert_ne!(was, slate);
+    h.edit(|t| t.delete(stone));
+    assert_eq!(h.parts(stair)[0].color, was);
+}
+
+#[test]
+fn winders_and_spirals_have_strings() {
+    let mut h = Tower::new();
+    h.edit(|t| t.add_stair_types());
+    let types = h.p.doc.types_in(Category::Stairs);
+    let (l1, l2) = (h.p.l1, h.p.l2);
+    let top = TopConstraint::Level {
+        level: l2,
+        offset: 0.0,
+    };
+    let bend = [
+        line(0.0, 0.0, 2160.0, 0.0),
+        line(2660.0, 500.0, 2660.0, 2660.0),
+    ];
+    for kind in &types[1..] {
+        let wound = h.edit(|t| t.create_stair(*kind, l1, top, 1000.0, bend.to_vec()));
+        h.edit(|t| t.set_parameter(wound, BuiltIn::HasWinders, Value::YesNo(true)));
+        let parts = h.parts(wound);
+        assert!(lowest(parts).abs() < 1e-6);
+        // Two round the outside, besides two to each run.
+        let sloping = parts
+            .iter()
+            .filter(|p| p.tilt != (0.0, 0.0) && p.texture != Texture::Metal);
+        assert!(sloping.count() >= if *kind == types[1] { 6 } else { 0 });
+        let sound = |p: &Prism| p.high > p.low && p.outline.len() > 2;
+        assert!(parts.iter().all(sound));
+        for radius in [700.0, 2000.0] {
+            let ends = [(0.0, 0.0), (radius, 0.0)].map(|(x, y)| Point2::new(x, y));
+            let round = h.edit(|t| t.create_spiral_stair(*kind, l1, top, 900.0, ends, true));
+            let parts = h.parts(round);
+            assert!(lowest(parts).abs() < 1e-6 && parts.iter().all(sound));
+        }
+    }
+}
