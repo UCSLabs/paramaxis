@@ -530,6 +530,8 @@ pub(crate) struct Slab {
     pub walls: Vec<Vec<Option<crate::follow::EdgeWall>>>,
     #[serde(default, skip_serializing_if = "PatternPlace::is_usual")]
     pub pattern: PatternPlace,
+    #[serde(default, skip_serializing_if = "crate::span::Span::is_usual")]
+    pub span: crate::span::Span,
     /// The roof that this one stops at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joined: Option<ElementId>,

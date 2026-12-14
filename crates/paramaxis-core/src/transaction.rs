@@ -1125,6 +1125,7 @@ impl<'a> Transaction<'a> {
                 profile: boundary.profile,
                 walls: vec![],
                 pattern: Default::default(),
+                span: Default::default(),
                 joined: None,
             }),
             Values::new(),
@@ -1921,6 +1922,11 @@ impl<'a> Transaction<'a> {
             (B::PatternUp, Value::Length(v)) => {
                 self.update_slab(target, |s| s.pattern.start[1] = v)
             }
+            (B::SpanDirection, Value::Angle(v)) => {
+                check_finite(v, "angle")?;
+                self.update_slab(target, |s| s.span.turn = Some(v))
+            }
+            (B::SpansBothWays, Value::YesNo(on)) => self.update_slab(target, |s| s.span.both = on),
             (B::PatternTurn, Value::Angle(v)) => self.update_slab(target, |s| s.pattern.turn = v),
             (B::HeightOffset, Value::Length(v)) => self.update_slab(target, |s| s.offset = v),
             (B::Level, Value::Element(Some(level))) => {

@@ -7008,6 +7008,7 @@ impl App {
                         run(i::TAG_ALL, "Tag all…", Command::TagAll),
                         draft(i::MATERIAL_TAG, "Material tag", DraftKind::Material),
                         draft(i::STEPS, "Tread numbers", DraftKind::Steps),
+                        draft(i::WAY, "Span or way up", DraftKind::Way),
                         run(i::ROOM, "Tag room", Command::TagRoom)
                             .active(matches!(&self.tool, Some(Tool::Tag(t)) if t.rooms)),
                     ],
@@ -16241,6 +16242,14 @@ mod tests {
             "{on:?} {}",
             ui.0.status()
         );
+        // So is which way it goes.
+        ui.act(|s| drop(s.click("Span or way up").unwrap()));
+        ui.click(Point::new(560.0, 400.0));
+        let lines = ui.0.doc.types_in(Category::DetailLines).into_iter();
+        let mut lines = lines.flat_map(|t| ui.0.doc.instances_of(t));
+        let is_way =
+            |id| matches!(ui.0.doc.draft(id), Some(Draft::Way { of, .. }) if Some(*of) == stair);
+        assert!(lines.any(is_way), "{}", ui.0.status());
         // A straight wall has no diameter to pick.
         ui.act(|s| drop(s.click("Diameter").unwrap()));
         assert!(ui.0.status().contains("curved wall"), "{}", ui.0.status());

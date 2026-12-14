@@ -180,6 +180,11 @@ pub enum Draft {
         /// What the lowest is.
         first: i64,
     },
+    /// Which way a floor or a bay of beams spans, or a stair goes.
+    Way {
+        of: ElementId,
+        at: Point2,
+    },
     /// Points north, so many radians anticlockwise from up the page.
     North {
         at: Point2,
@@ -437,6 +442,7 @@ impl Draft {
             Self::Line { .. }
             | Self::Cloud { .. }
             | Self::Matchline { .. }
+            | Self::Way { .. }
             | Self::North { .. } => Category::DetailLines,
             Self::Region(_) => Category::FilledRegions,
             Self::Item { .. } | Self::Row { .. } => Category::DetailItems,
@@ -449,6 +455,7 @@ impl Draft {
             Self::Angle { at, .. }
             | Self::Radius { at, .. }
             | Self::Spot { at, .. }
+            | Self::Way { at, .. }
             | Self::North { at, .. }
             | Self::Dimension { at, .. }
             | Self::Tag { at, .. }
@@ -487,6 +494,7 @@ impl Draft {
             | Self::Spot { at, .. }
             | Self::Dimension { at, .. }
             | Self::Tag { at, .. }
+            | Self::Way { at, .. }
             | Self::North { at, .. } => *at = by.apply(*at),
             Self::Reference { at, mark, .. } => {
                 let end = mark.iter_mut().map(|m| &mut m.end);
@@ -556,6 +564,7 @@ impl Draft {
             Self::Angle { references, .. } => references.map(|r| r.element).to_vec(),
             Self::Radius { wall, .. } => vec![*wall],
             Self::Steps { stair, .. } => vec![*stair],
+            Self::Way { of, .. } => vec![*of],
             Self::Dimension { references, .. } => references.iter().map(|r| r.element).collect(),
             Self::Tag { target, .. } => vec![*target],
             Self::Height { of, .. } => of.iter().map(|r| r.element).collect(),
@@ -909,6 +918,11 @@ impl Document {
         if let Draft::Region(shape) = &drafting.kind {
             self.check_region_lines(shape)?;
         }
+        if let Draft::Way { of, .. } = &drafting.kind
+            && !self.has_way(*of)
+        {
+            return Err(wrong_kind(*of, "floor, beam system or stair"));
+        }
         if let Draft::Tag { turn, .. } = &drafting.kind {
             turn.check()?;
         }
@@ -1197,6 +1211,7 @@ impl Document {
                     ..Drawn::default()
                 }
             }
+            Draft::Way { of, at } => self.way_drawn(view, *of, *at, paper)?,
             Draft::Radius { wall, at, says } => {
                 let line = self.wall_geometry(*wall).ok()?.location_line;
                 let (centre, radius) = line.circle()?;
@@ -1614,7 +1629,7 @@ impl Transaction<'_> {
 
 /// Roughly how long words are in plain writing, for writing one high from one
 /// line to the next. Nothing here knows the letters that they are drawn with.
-fn long(words: &str) -> f64 {
+pub(crate) fn long(words: &str) -> f64 {
     let one = |c: char| match c {
         'i' | 'j' | 'l' | 'I' | ' ' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' => 0.26,
         'f' | 'r' | 't' | '(' | ')' | '-' | '/' => 0.32,

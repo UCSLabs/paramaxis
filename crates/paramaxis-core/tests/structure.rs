@@ -167,6 +167,19 @@ fn grids_set_out_columns_and_beams() {
         12.0 * 6000.0,
         1e-6,
     );
+    // A symbol says what they are, beside an arrow along them.
+    assert_eq!(p.doc.way_under(l2, at(3000.0, 2500.0)), Some(system));
+    let way = Draft::Way {
+        of: system,
+        at: at(3000.0, 2500.0),
+    };
+    let shown = p.doc.drawn(p.doc.views()[0].0, &way, None).unwrap();
+    let (place, says) = shown.label.unwrap();
+    assert!(
+        says.starts_with("Timber") && says.ends_with(" at 400"),
+        "{says}"
+    );
+    assert!(place.y > 2600.0 && shown.lines.len() == 1);
     p.set(
         system,
         BuiltIn::Rotation,
@@ -420,4 +433,97 @@ fn plates_go_at_the_ends_of_beams() {
     assert_eq!(parts, 1 + 5);
     let text = p.doc.to_file();
     assert_eq!(Document::from_file(&text).unwrap().to_file(), text);
+}
+
+#[test]
+fn symbols_show_which_way_things_span() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let mut p = project();
+    let (l1, view) = (p.l1, p.doc.views()[0].0);
+    let floor = p.doc.types_in(Category::Floors)[0];
+    // Wider than it is deep, with a hole to the right.
+    let of = |x: f64, y: f64, w: f64, d: f64| {
+        vec![at(x, y), at(x + w, y), at(x + w, y + d), at(x, y + d)]
+    };
+    let loops = vec![
+        of(0.0, 0.0, 9000.0, 5000.0),
+        of(6000.0, 2000.0, 1000.0, 1000.0),
+    ];
+    let slab = p
+        .doc
+        .transact("Floor", |t| t.create_slab(floor, l1, 0.0, loops))
+        .unwrap();
+    assert_eq!(p.doc.way_under(l1, at(2000.0, 1000.0)), Some(slab));
+    assert_eq!(p.doc.way_under(l1, at(6500.0, 2500.0)), None);
+    assert_eq!(p.doc.way_under(p.l2, at(2000.0, 1000.0)), None);
+    // The shorter way, unless it is told.
+    let (turn, both) = p.doc.floor_span(slab).unwrap();
+    assert!((turn - FRAC_PI_2).abs() < 1e-9 && !both);
+    let way = Draft::Way {
+        of: slab,
+        at: at(2000.0, 1000.0),
+    };
+    let id = p
+        .doc
+        .transact("Way", |t| t.create_draft(view, way))
+        .unwrap();
+    let drawn = |p: &Project, id| {
+        let draft = p.doc.draft(id).unwrap();
+        p.doc
+            .drawn(view, draft, Some(&BuildingModel::new(&p.doc)))
+            .unwrap()
+    };
+    let shaft = |drawn: &Drawn, i: usize| [drawn.lines[i].0[1], drawn.lines[i].0[2]];
+    let [a, b] = shaft(&drawn(&p, id), 0);
+    near(a.x, 2000.0, 1e-6);
+    near(b.x, 2000.0, 1e-6);
+    // A little in from both edges.
+    assert!(
+        a.y > 0.0 && a.y < 600.0 && b.y > 4400.0 && b.y < 5000.0,
+        "{a:?} {b:?}"
+    );
+    p.set(slab, BuiltIn::SpansBothWays, Value::YesNo(true))
+        .unwrap();
+    assert_eq!(drawn(&p, id).lines.len(), 2);
+    // It turns with the floor once it is told, and still reads from the left.
+    p.set(slab, BuiltIn::SpanDirection, Value::Angle(PI))
+        .unwrap();
+    assert!(p.doc.floor_span(slab).unwrap().0.abs() < 1e-9);
+    let by = Transform::rotation(at(0.0, 0.0), 0.4);
+    p.doc
+        .transact("Turn", |t| t.transform(&[slab].into(), &by))
+        .unwrap();
+    near(p.doc.floor_span(slab).unwrap().0, 0.4, 1e-9);
+    let [a, b] = shaft(&drawn(&p, id), 0);
+    near((b.y - a.y).atan2(b.x - a.x), 0.4, 1e-9);
+
+    // Roofs have no such thing, and walls have no way to go.
+    let roof = p.doc.types_in(Category::Roofs)[0];
+    let roof = p
+        .doc
+        .transact("Roof", |t| {
+            t.create_slab(roof, l1, 3000.0, vec![of(20000.0, 0.0, 4000.0, 4000.0)])
+        })
+        .unwrap();
+    let way = Draft::Way {
+        of: roof,
+        at: at(0.0, 0.0),
+    };
+    assert!(
+        p.doc
+            .transact("Way", |t| t.create_draft(view, way))
+            .is_err()
+    );
+    assert!(
+        p.set(roof, BuiltIn::SpansBothWays, Value::YesNo(true))
+            .is_err()
+    );
+    for (id, spans) in [(slab, true), (roof, false)] {
+        let all = p.doc.parameters(id).unwrap();
+        let has = |b: BuiltIn| all.iter().any(|q| q.name == b.name());
+        assert!(has(BuiltIn::HeightOffset) && has(BuiltIn::SpanDirection) == spans);
+    }
+    // It goes with its floor.
+    p.doc.transact("Gone", |t| t.delete(slab)).unwrap();
+    assert!(p.doc.draft(id).is_none());
 }

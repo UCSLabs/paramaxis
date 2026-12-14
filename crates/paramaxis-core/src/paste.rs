@@ -526,7 +526,10 @@ pub(crate) fn repoint(
                 *of = *copies.get(of).unwrap_or(of);
             }
             Shape::Drafting(Drafting {
-                kind: Draft::Radius { wall: of, .. } | Draft::Steps { stair: of, .. },
+                kind:
+                    Draft::Radius { wall: of, .. }
+                    | Draft::Steps { stair: of, .. }
+                    | Draft::Way { of, .. },
                 ..
             }) => *of = *copies.get(of).unwrap_or(of),
             // All of them or none, or it would measure from one to the other.

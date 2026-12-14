@@ -1904,7 +1904,23 @@ impl Document {
                 PhaseCreated,
                 PhaseDemolished,
             ],
-            Category::Floors | Category::Roofs | Category::Ceilings | Category::Soffits => &[
+            Category::Floors => &[
+                Level,
+                HeightOffset,
+                PatternAcross,
+                PatternUp,
+                PatternTurn,
+                SpanDirection,
+                SpansBothWays,
+                Perimeter,
+                Area,
+                Volume,
+                Mark,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
+            Category::Roofs | Category::Ceilings | Category::Soffits => &[
                 Level,
                 HeightOffset,
                 PatternAcross,
@@ -2259,6 +2275,10 @@ impl Document {
                     Self::instance_built_ins(Category::Doors)
                 }
                 Shape::Opening(_) => Self::instance_built_ins(Category::WallOpenings),
+                // Only floors span.
+                Shape::Slab(_) if self.category(target)? != Category::Floors => {
+                    Self::instance_built_ins(Category::Roofs)
+                }
                 Shape::Slab(_) => Self::instance_built_ins(Category::Floors),
                 Shape::Shaft(ref s) if s.through.is_some() => &[
                     BuiltIn::SquareToSlope,
@@ -2460,6 +2480,8 @@ impl Document {
             B::HeightOffset => Value::Length(self.slab(target)?.offset),
             B::PatternAcross => Value::Length(self.slab(target)?.pattern.start[0]),
             B::PatternUp => Value::Length(self.slab(target)?.pattern.start[1]),
+            B::SpanDirection => Value::Angle(self.floor_span(target)?.0),
+            B::SpansBothWays => Value::YesNo(self.floor_span(target)?.1),
             B::PatternTurn => Value::Angle(self.slab(target)?.pattern.turn),
             B::PartMaterial => Value::Text(self.part_material(target)?),
             B::WorkPlane => {

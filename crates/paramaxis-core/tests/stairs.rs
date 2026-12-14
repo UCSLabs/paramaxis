@@ -1194,7 +1194,17 @@ fn steps_are_numbered_going_up() {
     // Those just under the floor.
     assert_eq!(on_l2(&h).last().map(String::as_str), Some("22"));
     assert!(on_l2(&h).len() < 8);
+    // Up from the storey that it starts in, and down from where it ends.
+    let views = h.p.doc.views();
+    let above = views.iter().find(|v| v.1.level() == l2).unwrap().0;
+    let way = Draft::Way {
+        of: stair,
+        at: Point2::new(300.0, 500.0),
+    };
+    let says = |h: &Tower, view| h.p.doc.drawn(view, &way, None).unwrap().label.unwrap().1;
+    assert_eq!((&*says(&h, view), &*says(&h, above)), ("UP", "DN"));
     h.edit(|t| t.continue_stair(stair, Some(l3)));
+    assert_eq!(says(&h, above), "UP");
     assert_eq!(on_l2(&h)[0], "1");
     assert!(h.p.doc.steps_under(l2, Point2::new(300.0, 500.0)).is_some());
     h.edit(|t| t.delete(stair));

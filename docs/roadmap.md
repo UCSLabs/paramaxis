@@ -247,6 +247,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 236. Types of dimension, with their own marks, sizes, units and second units (9.7)
 237. Tags for beams, columns, furniture, services and the rest, and a choice of what Tag all does (9.7, 15.30)
 238. Tags that are upright, run along what they are about, or are at an angle (9.7)
+239. Which way floors span, and symbols for that, for beam systems and for the way up stairs (9.7)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -357,6 +358,7 @@ Cloud features are excluded, as in the spec (21).
   and elevations and sections always have them at the top, straight above. Names of levels
   are at the same sides and as far up or down in every elevation and section.
   Levels go right across every view, so they have no ends to drag. Ends that are level always move together, unless one is pinned.
+- The way that a floor spans is for drawings and schedules: it is not used by the structural analysis or to lay bars or mesh. Symbols for it, for beam systems and for stairs are for plans only, what they say cannot be changed, and there are none for reinforcement.
 - Numbers of treads and risers are for plans only, as far up a stair as the plan shows it, and start again in each storey of one that goes on up. A landing counts as a tread.
 - Stairs have straight runs or a single spiral, and ramps straight runs only. The sides of a run can be
   sketched, but its risers are always straight, square to it and evenly spaced, and it is as wide as the stair where steps go round. Posts of rails start at the line of the nosings, so some stand a little over the tread. Winders are always three steps at turns of about a right angle and six where a stair turns right back, and narrow to a point at

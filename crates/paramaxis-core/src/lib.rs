@@ -84,6 +84,7 @@ mod site;
 mod slab;
 mod slant;
 mod solver;
+mod span;
 mod stair;
 mod stair_build;
 mod stair_landing;

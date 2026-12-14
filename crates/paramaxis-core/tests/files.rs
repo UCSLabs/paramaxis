@@ -91,6 +91,13 @@ fn everything() -> (Project, ElementId) {
             let tiled = t.create_slab(floor, l1, 0.0, vec![outline])?;
             t.set_parameter(tiled, BuiltIn::PatternAcross, Value::Length(0.1 + 0.2))?;
             t.set_parameter(tiled, BuiltIn::PatternTurn, Value::Angle(1.0 / 3.0))?;
+            t.set_parameter(tiled, BuiltIn::SpanDirection, Value::Angle(0.25))?;
+            t.set_parameter(tiled, BuiltIn::SpansBothWays, Value::YesNo(true))?;
+            let way = Draft::Way {
+                of: tiled,
+                at: corner(1000.0, 1000.0),
+            };
+            t.create_draft(t.views()[0].0, way)?;
             let roofs = t.types_in(Category::Roofs)[0];
             let slopes = vec![vec![Some(0.5), None, Some(0.1 + 0.2), Some(0.5)]];
             let corners = [(0.0, 0.0), (6000.0, 0.0), (6000.0, 5000.0), (0.0, 5000.0)];
@@ -2454,12 +2461,19 @@ fn files_saved_by_format_152_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_153_still_open() {
+    let doc = Document::from_file(include_str!("data/format-153.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_153_still_open() {
-    assert_eq!(FORMAT_VERSION, 153);
-    let text = include_str!("data/format-153.paramaxis");
+fn files_saved_by_format_154_still_open() {
+    assert_eq!(FORMAT_VERSION, 154);
+    let text = include_str!("data/format-154.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -54,7 +54,7 @@ impl TagTurn {
 
 /// The same line of writing, but never upside down: from left to right, or
 /// failing that upwards.
-fn readable(angle: f64) -> f64 {
+pub(crate) fn readable(angle: f64) -> f64 {
     use std::f64::consts::{FRAC_PI_2, PI};
     let turned = angle.rem_euclid(PI);
     // A little past upright still reads upwards.

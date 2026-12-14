@@ -38,6 +38,8 @@ pub enum DraftKind {
     Material,
     /// Numbers up a stair.
     Steps,
+    /// Which way something spans or goes.
+    Way,
     Cloud,
     Matchline,
     /// To another view.
@@ -80,6 +82,7 @@ impl DraftKind {
             Self::Keynote => "Keynote",
             Self::Material => "Material tag",
             Self::Steps => "Tread numbers",
+            Self::Way => "Span or way up",
             Self::Cloud => "Revision cloud",
             Self::Matchline => "Matchline",
             Self::Reference => "View reference",
@@ -341,6 +344,8 @@ pub struct DraftTool {
     over: Option<Side>,
     /// Numbers for the stair under the pointer.
     steps: Option<Box<Draft>>,
+    /// What is under the pointer that goes some way.
+    way: Option<ElementId>,
     /// The key being typed for a keynote.
     typed: String,
     /// The key that each is to have, rather than typing it.
@@ -378,6 +383,7 @@ impl DraftTool {
             paper: 100.0,
             over: None,
             steps: None,
+            way: None,
             typed: String::new(),
             key: None,
             from: match kind {
@@ -402,6 +408,9 @@ impl DraftTool {
                 Some(_) => "Click where to write it.",
             },
             (DraftKind::Steps, ..) => "Click the side of a stair to number its steps there.",
+            (DraftKind::Way, ..) => {
+                "Click a floor, a beam system or a stair to show which way it goes."
+            }
             (DraftKind::Coordinates, ..) => "Click a place on the plan.",
             (DraftKind::Slope, ..) => "Click a floor, a roof or the ground.",
             (DraftKind::Spot, _, 1) => "Click where to write it.",
@@ -649,6 +658,7 @@ impl DraftTool {
                 })
             }
             DraftKind::Steps => return self.steps.as_deref().cloned(),
+            DraftKind::Way => Draft::Way { of: self.way?, at },
             DraftKind::Row => match (self.item, self.points.first()) {
                 (Some(kind), Some(from)) if Line2::new(*from, at).length() >= 1.0 => Draft::Row {
                     kind,
@@ -717,6 +727,7 @@ impl DraftTool {
                 self.under = found.map(|(_, line)| line);
             }
             DraftKind::Angle => {}
+            DraftKind::Way => self.way = doc.way_under(level, pointer.at),
             DraftKind::Steps => self.steps = doc.steps_under(level, pointer.at).map(Box::new),
             kind if kind.curve().is_some() => {}
             _ => {

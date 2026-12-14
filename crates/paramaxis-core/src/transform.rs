@@ -295,6 +295,9 @@ impl Transaction<'_> {
                 if is_mirrored {
                     place.start[0] = -place.start[0];
                 }
+                if let Some(turn) = &mut slab.span.turn {
+                    transform.carry(&mut Point2::new(0.0, 0.0), turn, &mut false);
+                }
                 slab.refollow(|w| {
                     let swaps = transform.is_mirrored();
                     Some(crate::follow::EdgeWall {
