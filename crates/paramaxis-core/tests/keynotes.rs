@@ -117,3 +117,46 @@ fn keynotes_follow_what_they_are_about() {
     p.doc.transact("Delete", |t| t.delete(wall)).unwrap();
     assert!(p.doc.draft(one).is_none() && p.doc.draft(two).is_none());
 }
+
+#[test]
+fn keynotes_outside_a_crop_are_not_listed() {
+    let (mut p, ..) = built();
+    let view = p.doc.view_of(ViewKind::FloorPlan { level: p.l1 }).unwrap();
+    let key = |x: f64, key: &str| Draft::Keynote {
+        at: at(x, 0.0),
+        to: at(x, 500.0),
+        key: key.into(),
+        about: None,
+    };
+    let north = Side::Facing(Facing::North);
+    p.doc
+        .transact("Keynotes", |t| {
+            t.create_draft(view, key(0.0, "A"))?;
+            t.create_draft(view, key(9000.0, "B"))?;
+            t.create_draft_on(north, key(0.0, "C"))?;
+            t.create_draft_on(north, key(9000.0, "D"))
+        })
+        .unwrap();
+    let used = |doc: &Document, views: &[Placed]| -> Vec<String> {
+        let all = doc.keynotes_on(views).into_iter();
+        all.map(|(key, _)| key).collect()
+    };
+    let [plan, side] = [Placed::Plan(view), Placed::Elevation(Facing::North)];
+    assert_eq!(used(&p.doc, &[plan, side]), ["A", "B", "C", "D"]);
+    p.doc
+        .transact("Crop", |t| {
+            t.set_crop(view, Some([at(-1000.0, -1000.0), at(1000.0, 1000.0)]))?;
+            let mut upright = t.upright(Some(north));
+            upright.crop = Some(CropFrame {
+                low: [8000.0, -1000.0],
+                high: [10000.0, 1000.0],
+                off: false,
+                unseen: false,
+            });
+            t.set_upright(upright)
+        })
+        .unwrap();
+    assert_eq!(used(&p.doc, &[plan, side]), ["A", "D"]);
+    assert_eq!(used(&p.doc, &[plan]), ["A"]);
+    assert_eq!(p.doc.keynotes_used().len(), 4);
+}

@@ -75,6 +75,7 @@ pub enum Change {
     GrandTotal(bool),
     Phase(ElementId),
     PhaseFilter(PhaseFilter),
+    BySheet(bool),
 }
 
 /// A column on offer.
@@ -291,6 +292,7 @@ pub fn apply(schedule: &mut Schedule, change: Change) {
         Change::GrandTotal(on) => schedule.grand_total = on,
         Change::Phase(phase) => schedule.phase = Some(phase),
         Change::PhaseFilter(filter) => schedule.phase_filter = filter,
+        Change::BySheet(on) => schedule.by_sheet = on,
     }
 }
 
@@ -482,6 +484,11 @@ pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'
         .push(pick("Filter", filter.into()));
     rows = heading(rows, "Filters");
     rows = rows.push(rules(doc, schedule, texts));
+    rows = rows.push(check(
+        "On a sheet, only what its views show",
+        schedule.by_sheet,
+        Change::BySheet,
+    ));
 
     rows = heading(rows, "Sorting and grouping");
     for (i, sort) in schedule.sorting.iter().enumerate() {

@@ -243,7 +243,12 @@ pub const OPERATIONS: &[Operation] = &[
         name: "create_schedule",
         about: "Adds a schedule of a category, with the usual columns for it.",
         required: &[("category", Text, ""), ("name", Text, "")],
-        optional: &[],
+        optional: &[(
+            "by_sheet",
+            Flag,
+            "List only what the other views on a sheet show, wherever it is put on one. \
+             By itself it still lists everything.",
+        )],
     },
     Operation {
         name: "create_revision",
@@ -695,6 +700,7 @@ pub fn run(
             let category = a.category("category")?.ok_or("\"category\" is missing")?;
             one(t.create_schedule(Schedule {
                 name: a.text("name")?.into(),
+                by_sheet: a.flag("by_sheet")?,
                 ..Schedule::standard(category)
             })?)
         }

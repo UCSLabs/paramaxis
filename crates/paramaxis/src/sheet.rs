@@ -152,8 +152,12 @@ impl SheetView {
         let parts = sheet.viewports.iter().map(|viewport| {
             // Moving a view on the sheet does not change the drawing of it.
             let same = |(v, _): &&(Viewport, Drawing)| {
-                // The list of keynotes goes by what else is on the sheet.
-                let alone = v.view != Placed::Keynotes;
+                // These go by what else is on the sheet.
+                let alone = match v.view {
+                    Placed::Keynotes => false,
+                    Placed::Schedule(id) => doc.schedule(id).is_ok_and(|s| !s.by_sheet),
+                    _ => true,
+                };
                 alone
                     && (v.view, v.scale, v.part) == (viewport.view, viewport.scale, viewport.part)
                     && !self.outdated

@@ -16745,6 +16745,84 @@ mod tests {
     }
 
     #[test]
+    fn schedules_list_what_their_sheets_show() {
+        use crate::schedule_options::Change;
+        use paramaxis_core::{Placed, Point2, Schedule, Sheet, Viewport};
+        let mut ui = Ui::with(sample::floors(2).unwrap());
+        let levels = ui.0.doc.levels()[..2].to_vec();
+        let plan = |level| ui.0.doc.view_of(ViewKind::FloorPlan { level }).unwrap();
+        let plans = [plan(levels[0]), plan(levels[1])];
+        let put = |view| Viewport {
+            view,
+            at: Point2::new(200.0, 200.0),
+            scale: 100,
+            part: None,
+        };
+        let mut made = None;
+        ui.0.change("Sheet", |t| {
+            let list = t.create_schedule(Schedule {
+                name: "Here".into(),
+                ..Schedule::standard(Category::Walls)
+            })?;
+            let sheet = t.create_sheet(Sheet {
+                number: "A1".into(),
+                name: "Ground".into(),
+                viewports: vec![put(Placed::Schedule(list)), put(Placed::Plan(plans[0]))],
+                ..Default::default()
+            })?;
+            made = Some((list, sheet));
+            Ok(())
+        });
+        let (list, sheet) = made.unwrap();
+        ui.0.open_view(Panel::Sheet(sheet));
+        // As many rows as have the name of a level in them.
+        let rows = |ui: &mut Ui| {
+            ui.act(|_| {});
+            let words = ui.0.sheets[&sheet].words();
+            let names = levels
+                .iter()
+                .map(|l| ui.0.doc.name(*l).unwrap().to_string());
+            let count = |name: String| words.iter().filter(|w| **w == name).count();
+            names.map(count).collect::<Vec<_>>()
+        };
+        let all = rows(&mut ui);
+        assert!(all[0] > 0 && all[1] > 0, "{all:?}");
+
+        ui.0.open_view(Panel::Schedule(list));
+        let mut filtered = ui.0.doc.schedule(list).unwrap().clone();
+        crate::schedule_options::apply(&mut filtered, Change::BySheet(true));
+        ui.0.change("By sheet", |t| t.set_schedule(list, filtered));
+        ui.0.open_view(Panel::Sheet(sheet));
+        assert_eq!(rows(&mut ui), [all[0], 0]);
+        let whole = ui.0.doc.schedule_rows(list, &ui.0.model).unwrap().len();
+        assert!(whole >= all[0] + all[1], "all of it by itself");
+
+        // Another view brings what it shows, and one cropped away takes it.
+        let change = |ui: &mut Ui, views: Vec<Placed>| {
+            ui.0.change("Views", |t| {
+                let mut changed = t.sheet(sheet)?.clone();
+                changed.viewports = views.into_iter().map(put).collect();
+                t.set_sheet(sheet, changed)
+            });
+        };
+        let list = Placed::Schedule(list);
+        change(
+            &mut ui,
+            vec![list, Placed::Plan(plans[0]), Placed::Plan(plans[1])],
+        );
+        assert_eq!(rows(&mut ui), all);
+        change(&mut ui, vec![list, Placed::Elevation(Facing::South)]);
+        let seen = rows(&mut ui);
+        assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
+        change(&mut ui, vec![list]);
+        assert_eq!(rows(&mut ui), [0, 0]);
+        change(&mut ui, vec![list, Placed::Plan(plans[0])]);
+        let far = [Point2::new(9.0e5, 9.0e5), Point2::new(9.1e5, 9.1e5)];
+        ui.0.change("Crop", |t| t.set_crop(plans[0], Some(far)));
+        assert_eq!(rows(&mut ui), [0, 0]);
+    }
+
+    #[test]
     fn views_that_have_something_in_them_are_listed() {
         use crate::referring::Message as M;
         use paramaxis_core::{Line2, Placed, Sheet, Viewport};
@@ -16769,6 +16847,8 @@ mod tests {
             made.push(t.create_section(Line2::new(at(-900.0, 900.0), at(900.0, 900.0)), 3000.0)?);
             made.push(t.create_section(Line2::new(at(-900.0, -900.0), at(900.0, -900.0)), 500.0)?);
             made.push(t.create_section(Line2::new(at(-900.0, -900.0), at(900.0, -900.0)), 1500.0)?);
+            // In line with it, but ending before it.
+            made.push(t.create_section(Line2::new(at(0.0, -900.0), at(0.0, -300.0)), 3000.0)?);
             Ok(())
         });
         let found =
@@ -16776,7 +16856,7 @@ mod tests {
         let all = found(&ui);
         let cut = |i: usize| Panel::Elevation(Source::Section(made[i]));
         let has = made.iter().enumerate().map(|(i, _)| all.contains(&cut(i)));
-        assert_eq!(has.collect::<Vec<_>>(), [true, false, false, true]);
+        assert_eq!(has.collect::<Vec<_>>(), [true, false, false, true, false]);
         let plan = |level| ui.0.doc.view_of(ViewKind::FloorPlan { level }).unwrap();
         let (ground, first) = (plan(levels[0]), plan(levels[1]));
         assert!(all.contains(&Panel::Plan(ground)) && all.contains(&Panel::View));

@@ -939,6 +939,7 @@ fn everything() -> (Project, ElementId) {
                 },
                 phase: t.phases().first().copied(),
                 phase_filter: PhaseFilter::ShowNew,
+                by_sheet: true,
                 ..Schedule::standard(Category::Walls)
             })?;
             t.create_separator(l1, line(0.0, 0.0, 500.0, 0.0))?;
@@ -2181,12 +2182,19 @@ fn files_saved_by_format_134_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_135_still_open() {
+    let doc = Document::from_file(include_str!("data/format-135.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_135_still_open() {
-    assert_eq!(FORMAT_VERSION, 135);
-    let text = include_str!("data/format-135.paramaxis");
+fn files_saved_by_format_136_still_open() {
+    assert_eq!(FORMAT_VERSION, 136);
+    let text = include_str!("data/format-136.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

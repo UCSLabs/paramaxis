@@ -1,12 +1,16 @@
 //! Finds every view that something is in, and the sheets those are on.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use iced::widget::{button, column, row, scrollable, space, text};
 use iced::{Center, Element, Fill, Theme};
-use paramaxis_core::{BuildingModel, Document, ElementId, Facing, Placed, Point2, ScheduleRow};
+use paramaxis_core::{
+    BuildingModel, CropFrame, Document, ElementId, Facing, Placed, Point2, ScheduleRow, SectionBox,
+    Sheet, Side,
+};
 
-use paramaxis_view::Scene;
+use paramaxis_view::{Camera, Scene};
 
 use crate::app::{App, Command, model_in};
 use crate::dialog::{main, title};
@@ -69,7 +73,112 @@ fn meet((a, b): (f64, f64), (c, d): (f64, f64)) -> bool {
     a <= d && c <= b
 }
 
-impl App {
+/// A view, ready to be asked what is in it.
+pub struct InView<'a> {
+    doc: &'a Document,
+    scene: Arc<Scene>,
+    on: On,
+}
+
+enum On {
+    Plan(Box<Plan>),
+    Side(Source, Option<Box<Elevation>>),
+    /// What a 3D view is cut down to, and what it is cut off at from where it
+    /// looks.
+    Model(Option<SectionBox>, Option<(Camera, Arc<Scene>, CropFrame)>),
+}
+
+impl<'a> InView<'a> {
+    /// A plan, with the model as it is in the phase of that.
+    fn plan(
+        doc: &'a Document,
+        model: &BuildingModel,
+        scene: &Arc<Scene>,
+        view: ElementId,
+    ) -> Option<Self> {
+        Some(Self {
+            doc,
+            scene: scene.clone(),
+            on: On::Plan(Box::new(Plan::new(doc, model, view)?)),
+        })
+    }
+
+    /// Any other, with what it shows. A 3D view that is open may look from
+    /// elsewhere than it was saved.
+    fn upright(
+        doc: &'a Document,
+        (model, scene): (&BuildingModel, &Arc<Scene>),
+        panel: Panel,
+        open: Option<(Camera, Arc<Scene>)>,
+    ) -> Self {
+        let on = if let Panel::Elevation(source) = panel {
+            let elevation = Elevation::new(doc, model, source, None);
+            On::Side(source, elevation.map(Box::new))
+        } else {
+            let upright = doc.upright(crate::viewing::side_of(panel).flatten());
+            let saved = upright.saved;
+            let from = open.or_else(|| {
+                let camera = crate::walk::camera_at(scene, &saved?);
+                Some((camera, scene.clone()))
+            });
+            let crop = upright.cropped_to().zip(from);
+            let crop = crop.map(|(crop, (camera, scene))| (camera, scene, crop));
+            On::Model(upright.cut_to(), crop)
+        };
+        Self {
+            doc,
+            scene: scene.clone(),
+            on,
+        }
+    }
+
+    /// One that is on a sheet, if it shows any of the model.
+    fn placed(
+        doc: &'a Document,
+        model: &BuildingModel,
+        scene: &Arc<Scene>,
+        view: Placed,
+    ) -> Option<Self> {
+        if let Placed::Plan(view) = view {
+            let moment = doc.moment_of(view);
+            let own = moment.map(|_| BuildingModel::at(doc, moment));
+            return Self::plan(doc, own.as_ref().unwrap_or(model), scene, view);
+        }
+        let panel = panel_of(view)?;
+        let upright = doc.upright(crate::viewing::side_of(panel)?);
+        let shown = crate::viewing::all_shown(doc, model, scene, &upright);
+        let shown = shown.as_ref().map_or((model, scene), |(m, s)| (m, s));
+        Some(Self::upright(doc, shown, panel, None))
+    }
+
+    /// Whether some of a thing is in it. What stands in front of that is not
+    /// asked about.
+    pub fn has(&self, id: ElementId) -> bool {
+        let one: BTreeSet<_> = [id].into();
+        match &self.on {
+            On::Plan(plan) => {
+                plan.shows(id) && plan.crop.is_none_or(|crop| self.is_inside(id, crop))
+            }
+            On::Side(source, elevation) => self.is_on_side(*source, elevation.as_deref(), &one, id),
+            On::Model(within, crop) => {
+                // Cut off at the edge, from where it looks now or would if opened.
+                if let Some((camera, scene, crop)) = crop
+                    && !crate::cropping::could_see(camera, scene, crop, id)
+                {
+                    return false;
+                }
+                let turn = within.map_or(0.0, |b| b.turn);
+                self.scene.extent(Some(&one), turn).is_some_and(|found| {
+                    within.is_none_or(|b| {
+                        let axis =
+                            |i: usize| ((found.low[i], found.high[i]), (b.low[i], b.high[i]));
+                        (0..3).map(axis).all(|(a, b)| meet(a, b))
+                    })
+                })
+            }
+        }
+    }
+
     /// Whether some of a thing is inside a box in plan.
     fn is_inside(&self, id: ElementId, [low, high]: [Point2; 2]) -> bool {
         let built = self.scene.extent(Some(&[id].into()), 0.0);
@@ -87,75 +196,36 @@ impl App {
         found.is_none_or(|[x, y]| meet(x, (low.x, high.x)) && meet(y, (low.y, high.y)))
     }
 
-    fn is_on_plan(&self, id: ElementId, view: ElementId) -> bool {
-        let moment = self.doc.moment_of(view);
-        let other = moment.filter(|m| !self.moments.contains_key(m));
-        let other = other.map(|m| BuildingModel::at(&self.doc, Some(m)));
-        let model = other
-            .as_ref()
-            .unwrap_or_else(|| model_in(&self.doc, &self.model, &self.moments, view));
-        let plan = Plan::new(&self.doc, model, view);
-        plan.is_some_and(|plan| {
-            plan.shows(id) && plan.crop.is_none_or(|crop| self.is_inside(id, crop))
-        })
-    }
-
     /// Whether the crop of an elevation or section takes in any of something.
-    fn is_in_frame(&self, on: &Elevation, scene: &Scene, one: &BTreeSet<ElementId>) -> bool {
+    fn is_in_frame(&self, on: &Elevation, one: &BTreeSet<ElementId>) -> bool {
         let Some([low, high]) = on.frame else {
             return true;
         };
         let across = |x, y| on.plane().across(Point2::new(x, y));
         let from = across(0.0, 0.0);
         let turn = (across(0.0, 1.0) - from).atan2(across(1.0, 0.0) - from);
-        scene.extent(Some(one), turn).is_some_and(|b| {
+        self.scene.extent(Some(one), turn).is_some_and(|b| {
             meet((b.low[0] + from, b.high[0] + from), (low.x, high.x))
                 && meet((b.low[2], b.high[2]), (low.y, high.y))
         })
     }
 
-    fn is_on_upright(&self, id: ElementId, panel: Panel) -> bool {
-        let shown = self.without(panel);
-        let (model, scene) = match &shown {
-            Some((model, scene)) => (model, scene),
-            None => (&self.model, &self.scene),
-        };
-        let one: BTreeSet<_> = [id].into();
-        let Panel::Elevation(source) = panel else {
-            let side = self.side_of(panel).flatten();
-            let within = self.doc.upright(side).cut_to();
-            let turn = within.map_or(0.0, |b| b.turn);
-            // Cut off at the edge, from where it looks now or would if opened.
-            if let Some(crop) = self.doc.upright(side).cropped_to()
-                && let Some(view) = crate::views_3d::view_of(panel)
-            {
-                let open = self
-                    .open_3d(view)
-                    .map(|(view, _)| (view.camera, &view.scene));
-                let saved = self.doc.upright(side).saved;
-                let saved = saved.map(|from| (crate::walk::camera_at(scene, &from), scene));
-                if let Some((camera, scene)) = open.or(saved)
-                    && !crate::cropping::could_see(&camera, scene, &crop, id)
-                {
-                    return false;
-                }
-            }
-            return scene.extent(Some(&one), turn).is_some_and(|found| {
-                within.is_none_or(|b| {
-                    let axis = |i: usize| ((found.low[i], found.high[i]), (b.low[i], b.high[i]));
-                    (0..3).map(axis).all(|(a, b)| meet(a, b))
-                })
-            });
-        };
-        if let Some(elevation) = Elevation::new(&self.doc, model, source, None)
+    fn is_on_side(
+        &self,
+        source: Source,
+        elevation: Option<&Elevation>,
+        one: &BTreeSet<ElementId>,
+        id: ElementId,
+    ) -> bool {
+        if let Some(elevation) = elevation
             && let found = elevation.names(id)
-            && (found || !self.is_in_frame(&elevation, scene, &one))
+            && (found || !self.is_in_frame(elevation, one))
         {
             return found;
         }
         let whole = source.side().map(|side| self.doc.whole_side(side));
-        let Some(paramaxis_core::Side::Section(section)) = whole else {
-            return scene.extent(Some(&one), 0.0).is_some();
+        let Some(Side::Section(section)) = whole else {
+            return self.scene.extent(Some(one), 0.0).is_some();
         };
         let Ok((line, depth)) = self.doc.section_cut(section) else {
             return false;
@@ -164,12 +234,48 @@ impl App {
         let nearest = steps.iter().map(|s| s.beyond).fold(0.0, f64::min);
         let (x, y) = line.direction_at(0.0);
         let from = line.start;
-        scene.extent(Some(&one), y.atan2(x)).is_some_and(|b| {
+        self.scene.extent(Some(one), y.atan2(x)).is_some_and(|b| {
             let along = x * from.x + y * from.y;
             let beyond = x * from.y - y * from.x;
             meet((b.low[0], b.high[0]), (along, along + line.length()))
                 && meet((b.low[1], b.high[1]), (beyond + nearest, beyond + depth))
         })
+    }
+}
+
+/// Which of some things are in any of the views on a sheet.
+pub fn seen_on(
+    doc: &Document,
+    model: &BuildingModel,
+    scene: &Arc<Scene>,
+    sheet: &Sheet,
+    ids: &BTreeSet<ElementId>,
+) -> BTreeSet<ElementId> {
+    let views = sheet.viewports.iter().map(|v| v.view);
+    let views = views.filter_map(|view| InView::placed(doc, model, scene, view));
+    let views: Vec<_> = views.collect();
+    let seen = ids.iter().filter(|id| views.iter().any(|v| v.has(**id)));
+    seen.copied().collect()
+}
+
+impl App {
+    fn is_on_plan(&self, id: ElementId, view: ElementId) -> bool {
+        let moment = self.doc.moment_of(view);
+        let other = moment.filter(|m| !self.moments.contains_key(m));
+        let other = other.map(|m| BuildingModel::at(&self.doc, Some(m)));
+        let model = other
+            .as_ref()
+            .unwrap_or_else(|| model_in(&self.doc, &self.model, &self.moments, view));
+        InView::plan(&self.doc, model, &self.scene, view).is_some_and(|v| v.has(id))
+    }
+
+    fn is_on_upright(&self, id: ElementId, panel: Panel) -> bool {
+        let shown = self.without(panel);
+        let shown = shown.as_ref().map(|(model, scene)| (model, scene));
+        let shown = shown.unwrap_or((&self.model, &self.scene));
+        let open = crate::views_3d::view_of(panel).and_then(|view| self.open_3d(view));
+        let open = open.map(|(view, _)| (view.camera, view.scene.clone()));
+        InView::upright(&self.doc, shown, panel, open).has(id)
     }
 
     /// Every view that has a thing in it, whether or not it is open.

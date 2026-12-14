@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -250,6 +250,9 @@ pub struct Schedule {
     pub phase_filter: PhaseFilter,
     #[serde(default, skip_serializing_if = "is_usual")]
     pub look: ScheduleLook,
+    /// Whether it lists, on a sheet, only what the views there show.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_sheet: bool,
 }
 
 fn complete() -> PhaseFilter {
@@ -458,6 +461,7 @@ impl Schedule {
             phase: None,
             phase_filter: complete(),
             look: ScheduleLook::default(),
+            by_sheet: false,
         }
     }
 
@@ -806,11 +810,22 @@ impl Document {
 
     /// The rows of a schedule, from the model at [`Self::moment_listed`].
     pub fn schedule_rows(&self, id: ElementId, model: &BuildingModel) -> Result<Vec<ScheduleRow>> {
+        self.schedule_rows_of(id, model, None)
+    }
+
+    /// The same with only some of what it would list, if any are given.
+    pub fn schedule_rows_of(
+        &self,
+        id: ElementId,
+        model: &BuildingModel,
+        only: Option<&BTreeSet<ElementId>>,
+    ) -> Result<Vec<ScheduleRow>> {
         let schedule = self.schedule(id)?;
         let derived = Derived::new(self, Some(model), false);
         let types: HashSet<_> = self.types_in(schedule.category).into_iter().collect();
         let instances = self.instances().filter(|(_, i)| types.contains(&i.type_id));
         let instances = instances.filter(|(id, i)| model.includes_instance(self, *id, i));
+        let instances = instances.filter(|(id, _)| only.is_none_or(|only| only.contains(id)));
         // The model has just what is complete, so that needs no more looking at.
         let all = is_complete(&schedule.phase_filter);
         let instances = instances.filter(|(id, _)| {

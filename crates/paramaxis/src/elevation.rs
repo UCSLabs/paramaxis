@@ -332,15 +332,21 @@ impl Elevation {
             || self.faces.iter().any(|f| f.id == id && self.frames(f))
     }
 
-    /// Whether any of what is cut is in the frame.
+    /// Whether any of what is cut is in the frame, and between the ends of a
+    /// section.
     fn frames(&self, face: &CutFace) -> bool {
-        self.frame.is_none_or(|[low, high]| {
+        let within = self.crop.is_none_or(|(a, b)| {
             let all = || face.outline.iter();
-            all().any(|(x, _)| *x >= low.x)
-                && all().any(|(x, _)| *x <= high.x)
-                && all().any(|(_, z)| *z >= low.y)
-                && all().any(|(_, z)| *z <= high.y)
-        })
+            all().any(|(x, _)| *x >= a) && all().any(|(x, _)| *x <= b)
+        });
+        within
+            && self.frame.is_none_or(|[low, high]| {
+                let all = || face.outline.iter();
+                all().any(|(x, _)| *x >= low.x)
+                    && all().any(|(x, _)| *x <= high.x)
+                    && all().any(|(_, z)| *z >= low.y)
+                    && all().any(|(_, z)| *z <= high.y)
+            })
     }
 
     /// Whether the frame takes in something that far across.

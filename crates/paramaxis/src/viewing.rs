@@ -106,6 +106,20 @@ pub fn at_moment(
     (model, scene)
 }
 
+/// All that an upright view shows, whether or not it is open, less what it is
+/// cut down to. `None` if that is all there is, as it is.
+pub fn all_shown(
+    doc: &Document,
+    model: &BuildingModel,
+    scene: &Arc<Scene>,
+    upright: &Upright,
+) -> Option<(BuildingModel, Arc<Scene>)> {
+    let own = doc.moment_on(upright);
+    let own = own.map(|m| at_moment(doc, m, model, scene));
+    let (model, scene) = own.as_ref().map_or((model, scene), |(m, s)| (m, s));
+    as_shown(doc, model, scene, upright, Default::default()).or(own)
+}
+
 /// With the same origin, so that cameras look at the same things in either.
 fn scene_of(model: &BuildingModel, finished: &BuildingModel, scene: &Scene) -> Arc<Scene> {
     let ids = [model, finished].into_iter().flat_map(|m| {

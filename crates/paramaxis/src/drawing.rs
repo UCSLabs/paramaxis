@@ -525,12 +525,8 @@ pub fn of(
         _ => None,
     };
     let upright = side.map(|s| doc.upright(s)).unwrap_or_default();
-    let own = doc
-        .moment_on(&upright)
-        .map(|m| crate::viewing::at_moment(doc, m, model, scene));
-    let (model, scene) = own.as_ref().map_or((model, scene), |(m, s)| (m, s));
-    let without = crate::viewing::as_shown(doc, model, scene, &upright, Default::default());
-    let (model, scene) = without.as_ref().map_or((model, scene), |(m, s)| (m, s));
+    let shown = crate::viewing::all_shown(doc, model, scene, &upright);
+    let (model, scene) = shown.as_ref().map_or((model, scene), |(m, s)| (m, s));
     let cut = upright.cut_to().map(|within| Arc::new(scene.cut(&within)));
     let scene = cut.as_ref().unwrap_or(scene);
     match viewport.view {
@@ -563,7 +559,24 @@ pub fn of(
             drawing.marks[1] = levels.map(|z| z / scale).collect();
             drawing
         }
-        Placed::Schedule(id) => table(doc, model, id, viewport.part),
+        Placed::Schedule(id) => {
+            let listed = doc.model_listed(id, model);
+            let rows = doc.schedule_rows(id, &listed).unwrap_or_default();
+            let rows = match doc.schedule(id) {
+                Ok(schedule) if schedule.by_sheet => {
+                    let ids = rows.into_iter().flat_map(|row| match row {
+                        ScheduleRow::Elements(ids) => ids,
+                        _ => vec![],
+                    });
+                    let ids = ids.collect();
+                    let seen = crate::referring::seen_on(doc, model, scene, sheet, &ids);
+                    let rows = doc.schedule_rows_of(id, &listed, Some(&seen));
+                    rows.unwrap_or_default()
+                }
+                _ => rows,
+            };
+            table(doc, &listed, id, &rows, viewport.part)
+        }
         Placed::Model | Placed::Saved(_) => model_view(doc, scene, scale, &upright),
         Placed::Keynotes => keynotes(doc, sheet),
     }
@@ -1140,6 +1153,7 @@ fn table(
     doc: &Document,
     model: &BuildingModel,
     id: ElementId,
+    rows: &[ScheduleRow],
     part: Option<SchedulePart>,
 ) -> Drawing {
     const ROW: f64 = 6.0;
@@ -1148,8 +1162,7 @@ fn table(
     const LINE: f64 = 4.0;
     const STRIPE: u8 = 238;
     let mut drawing = Drawing::on("Schedules");
-    let model = &*doc.model_listed(id, model);
-    let (Ok(schedule), Ok(rows)) = (doc.schedule(id), doc.schedule_rows(id, model)) else {
+    let Ok(schedule) = doc.schedule(id) else {
         return drawing;
     };
     let columns = schedule::columns(doc, schedule);
@@ -1165,7 +1178,7 @@ fn table(
     }
     let mut colors = vec![vec![None; columns.len()]; cells.len()];
     let first = cells.len();
-    for row in &rows {
+    for row in rows {
         colors.push(schedule::highlights(doc, model, schedule, row));
         cells.push(match row {
             ScheduleRow::Header(title) => vec![title.clone()],
@@ -1185,7 +1198,7 @@ fn table(
         })
         .collect();
     if let Some(part) = part {
-        let kept = part.rows(&rows);
+        let kept = part.rows(rows);
         let is_kept = |n: usize| n < first || kept.contains(&(n - first));
         let mut n = 0..;
         cells.retain(|_| n.next().is_some_and(is_kept));
