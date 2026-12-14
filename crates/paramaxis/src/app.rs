@@ -9636,6 +9636,34 @@ mod tests {
     }
 
     #[test]
+    fn views_on_sheets_are_numbered() {
+        use crate::sheet::Edit;
+        use paramaxis_core::Placed;
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let plan = Placed::Plan(ui.0.front_plan().unwrap());
+        let north = Placed::Elevation(paramaxis_core::Facing::North);
+        ui.0.add_sheet();
+        let id = ui.0.sheet_in_hand().unwrap();
+        for view in [plan, north] {
+            let choices = sheet::choices(&ui.0.doc, ui.0.doc.sheet(id).unwrap());
+            let choice = choices.into_iter().find(|c| c.view == view).unwrap();
+            let _ = ui.0.update(Message::SheetOptions(Edit::Place(choice)));
+        }
+        // The last one placed is selected, and its number is there to change.
+        ui.enter("Number on Sheet", "1");
+        let place = |ui: &Ui, view| ui.0.doc.place_on_sheet(view).unwrap();
+        assert!(place(&ui, north).starts_with("1 / "), "{}", ui.0.status());
+        assert!(place(&ui, plan).starts_with("2 / "));
+        ui.enter("Number on Sheet", "7B");
+        assert!(place(&ui, north).starts_with("7B / "));
+        // What is on paper says so too.
+        let says = ui.0.sheets[&id].words();
+        assert!(says.contains(&"7B".to_string()), "{says:?}");
+        assert!(!says.contains(&"1".to_string()), "{says:?}");
+    }
+
+    #[test]
     fn views_line_up_with_guide_grids() {
         use paramaxis_core::Placed;
         let (mut ui, _) = room();
@@ -15378,6 +15406,8 @@ mod tests {
             text.matches(" l\n").count() > 60,
             "the views are there as lines"
         );
+        // What it says about the selected view pushes the rest out of sight.
+        ui.0.sheets.get_mut(&id).unwrap().selected = None;
         ui.act(|s| drop(s.click("Delete this sheet").unwrap()));
         assert!(ui.0.doc.sheets().is_empty() && ui.0.sheets.is_empty());
     }

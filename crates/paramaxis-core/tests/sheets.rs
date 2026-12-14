@@ -216,3 +216,62 @@ fn named_3d_views_keep_their_own_look_and_go_on_one_sheet() {
     let on_it = |t: &mut Transaction| t.create_draft_on(Side::Model(attic), note).map(drop);
     assert!(p.doc.transact("Note", on_it).is_err());
 }
+
+#[test]
+fn drawings_on_a_sheet_have_numbers() {
+    let mut p = project();
+    let schedule = Schedule::standard(Category::Walls);
+    let schedule = p
+        .doc
+        .transact("Schedule", |t| t.create_schedule(schedule))
+        .unwrap();
+    let plan = Placed::Plan(p.doc.views()[0].0);
+    let [north, south] = [Facing::North, Facing::South].map(Placed::Elevation);
+    let id = p
+        .doc
+        .transact("Sheet", |t| {
+            t.create_sheet(sheet(
+                "A1",
+                &[plan, Placed::Schedule(schedule), north, south],
+            ))
+        })
+        .unwrap();
+    let number = |doc: &Document, view| doc.sheet(id).unwrap().number_of(view);
+    // Tables are not counted.
+    assert_eq!(number(&p.doc, Placed::Schedule(schedule)), None);
+    assert_eq!(p.doc.place_on_sheet(plan).unwrap(), "1 / A1");
+    assert_eq!(p.doc.place_on_sheet(south).unwrap(), "3 / A1");
+    assert_eq!(p.doc.place_on_sheet(Placed::Elevation(Facing::East)), None);
+
+    let edit = |doc: &mut Document, edit: &dyn Fn(&mut Sheet)| {
+        doc.transact("Edit", |t| {
+            let mut sheet = t.sheet(id)?.clone();
+            edit(&mut sheet);
+            t.set_sheet(id, sheet)
+        })
+    };
+    // Taking one off leaves the others as they are, as they may be quoted on
+    // paper, and the next one fills the gap.
+    edit(&mut p.doc, &|s| s.viewports.retain(|v| v.view != north)).unwrap();
+    assert_eq!(number(&p.doc, south).unwrap(), "3");
+    edit(&mut p.doc, &|s| {
+        s.viewports.push(Viewport {
+            view: Placed::Elevation(Facing::East),
+            ..s.viewports[0]
+        });
+    })
+    .unwrap();
+    assert_eq!(
+        number(&p.doc, Placed::Elevation(Facing::East)).unwrap(),
+        "2"
+    );
+    // One that is taken is swapped.
+    edit(&mut p.doc, &|s| s.renumber(south, " 1 ")).unwrap();
+    assert_eq!(number(&p.doc, south).unwrap(), "1");
+    assert_eq!(number(&p.doc, plan).unwrap(), "3");
+    edit(&mut p.doc, &|s| s.renumber(plan, "3A")).unwrap();
+    assert_eq!(p.doc.place_on_sheet(plan).unwrap(), "3A / A1");
+    // Without one, it is given the next.
+    edit(&mut p.doc, &|s| s.renumber(plan, "")).unwrap();
+    assert_eq!(number(&p.doc, plan).unwrap(), "3");
+}

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use glam::DVec2;
 use paramaxis_core::{
     BuildingModel, CLOUD_SLICE, Category, Coat, Design, DetailLevel, Document, ElementId, Line2,
-    Point2, Result, ShaftShape, SlabShape, Surface, WallOpening, WallShape,
+    Placed, Point2, Result, ShaftShape, SlabShape, Surface, WallOpening, WallShape,
 };
 
 use crate::geometry::{nearest_on, point, vec};
@@ -354,8 +354,14 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
     let sections = doc.sections().into_iter().filter_map(|id| {
         let (line, _) = doc.section_cut(id).ok()?;
         let path = doc.section_path(id).ok().filter(|p| p.len() > 2);
+        let place = doc.place_on_sheet(Placed::Section(id));
+        let name = doc.name(id).unwrap_or_default();
         Some(PlanLine {
             path: path.unwrap_or_default(),
+            name: match place {
+                Some(place) => format!("{name}, {place}"),
+                None => name.into(),
+            },
             ..plan_line(id, Category::Sections, line)
         })
     });

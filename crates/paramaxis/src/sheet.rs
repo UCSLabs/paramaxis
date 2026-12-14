@@ -50,6 +50,8 @@ pub struct SheetView {
     pub stale: bool,
     /// Whether the model itself may have, so that its drawings are out of date.
     pub outdated: bool,
+    /// Where every view is on sheets, as drawings quote that.
+    places: Vec<(Placed, String)>,
     size: (f64, f64),
     frame: Drawing,
     guide: Option<GuideGrid>,
@@ -70,6 +72,7 @@ impl SheetView {
             id,
             stale: true,
             outdated: true,
+            places: vec![],
             size: PaperSize::A1.size(),
             frame: Drawing::default(),
             guide: None,
@@ -86,6 +89,9 @@ impl SheetView {
         let Ok(sheet) = doc.sheet(self.id) else {
             return;
         };
+        let places = doc.places_on_sheets();
+        self.outdated |= places != self.places;
+        self.places = places;
         let old = std::mem::take(&mut self.parts);
         let parts = sheet.viewports.iter().map(|viewport| {
             // Moving a view on the sheet does not change the drawing of it.
@@ -100,6 +106,7 @@ impl SheetView {
                     doc,
                     drawing::of(doc, model, scene, sheet, viewport),
                     viewport,
+                    sheet.number_of(viewport.view),
                 ),
             };
             (*viewport, drawing)
@@ -127,6 +134,17 @@ impl SheetView {
     pub fn set_view(&mut self, view: Option<Transform>) {
         self.view = view;
         self.cache.clear();
+    }
+
+    /// Everything written on its views.
+    #[cfg(test)]
+    pub fn words(&self) -> Vec<String> {
+        let items = self.parts.iter().flat_map(|(_, part)| &part.items);
+        let words = items.filter_map(|item| match item {
+            drawing::Item::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        });
+        words.collect()
     }
 
     /// The whole sheet as one drawing.
@@ -189,7 +207,12 @@ impl SheetView {
 }
 
 /// Moves a drawing to have its middle at zero, with its title underneath.
-fn centred(doc: &Document, mut drawing: Drawing, viewport: &Viewport) -> Drawing {
+fn centred(
+    doc: &Document,
+    mut drawing: Drawing,
+    viewport: &Viewport,
+    number: Option<String>,
+) -> Drawing {
     let Some((a, b)) = drawing.bounds() else {
         drawing.text(p(0.0, 0.0), TEXT, "(nothing to show)", INK, Align::Centre);
         return drawing;
@@ -210,6 +233,15 @@ fn centred(doc: &Document, mut drawing: Drawing, viewport: &Viewport) -> Drawing
         Some(scale) => format!("{name}    1 : {scale}"),
         None => name,
     };
+    let mut left = left;
+    if let Some(number) = number {
+        // In a ring before its name, wide enough for what is in it.
+        let radius = (drawing::width_of(&number, TEXT * 1.4) / 2.0 + 1.5).max(4.0);
+        let middle = p(left + radius, bottom - radius + 4.0);
+        drawing.circle(middle, radius, MEDIUM, INK);
+        drawing.text(middle, TEXT * 1.4, &number, INK, Align::Centre);
+        left += radius * 2.0 + 2.0;
+    }
     let width = drawing::width_of(&shown, TEXT * 1.4);
     drawing.text(p(left, bottom), TEXT * 1.4, &shown, INK, Align::Left);
     let under = bottom - 3.5;
@@ -799,6 +831,8 @@ pub enum Field {
     Keynotes,
     /// About the guide grid of the sheet.
     Guide(GuidePart),
+    /// The number on it of one of its views, by where that is in the list.
+    ViewNumber(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -909,7 +943,7 @@ impl Field {
     /// Where its text is kept.
     fn of<'a>(self, sheet: &'a mut Sheet, project: &'a mut ProjectInfo) -> Option<&'a mut String> {
         Some(match self {
-            Self::Guide(_) => return None,
+            Self::Guide(_) | Self::ViewNumber(_) => return None,
             Self::Number => &mut sheet.number,
             Self::Name => &mut sheet.name,
             Self::Date => &mut sheet.date,
@@ -931,7 +965,11 @@ pub type Texts = BTreeMap<Field, String>;
 
 pub fn apply_texts(sheet: &mut Sheet, project: &mut ProjectInfo, texts: Texts) {
     for (field, typed) in texts {
-        if let Some(text) = field.of(sheet, project) {
+        if let Field::ViewNumber(i) = field {
+            if let Some(view) = sheet.viewports.get(i).map(|v| v.view) {
+                sheet.renumber(view, &typed);
+            }
+        } else if let Some(text) = field.of(sheet, project) {
             *text = typed.trim().into();
         }
     }
@@ -1076,6 +1114,10 @@ pub fn palette<'a>(
     let mut typed = |(which, label): (Field, &'static str)| {
         let current = match which {
             Field::Guide(part) => guide.as_ref().map(|g| part.says(g)),
+            Field::ViewNumber(i) => {
+                let view = sheet.viewports.get(i);
+                view.and_then(|v| sheet.number_of(v.view))
+            }
             _ => which.of(&mut own, &mut project).map(|t| t.clone()),
         };
         let current = current.unwrap_or_default();
@@ -1126,6 +1168,10 @@ pub fn palette<'a>(
         .text_size(TEXT_SIZE)
         .padding([3, 8])
         .width(Fill);
+    let number = selected.and_then(|i| {
+        sheet.number_of(sheet.viewports.get(i)?.view)?;
+        Some(typed((Field::ViewNumber(i), "Number on Sheet")))
+    });
     let chosen = selected.and_then(|i| sheet.viewports.get(i)).map(|v| {
         let name = drawing::title(doc, v).0;
         let scale = v.view.is_scaled_here().then(|| {
@@ -1137,6 +1183,7 @@ pub fn palette<'a>(
             field("Scale 1 :", scales.into())
         });
         column![heading("Selected view"), text(name).size(TEXT_SIZE)]
+            .push(number)
             .push(scale)
             .push(small("Take off the sheet", Edit::Remove))
             .spacing(4)

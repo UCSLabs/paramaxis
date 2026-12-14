@@ -176,12 +176,12 @@ fn matchlines_and_references_join_up_the_parts() {
         .doc
         .transact("Sheet", |t| t.create_sheet(sheet.clone()))
         .unwrap();
-    assert_eq!(says(&p.doc), "See A102");
+    assert_eq!(says(&p.doc), "See 1 / A102");
     sheet.number = "A205".into();
     p.doc
         .transact("Number", |t| t.set_sheet(id, sheet))
         .unwrap();
-    assert_eq!(says(&p.doc), "See A205");
+    assert_eq!(says(&p.doc), "See 1 / A205");
 
     // A copy of the plan has its own note, but the line is on it already.
     let copy = p

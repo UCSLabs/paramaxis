@@ -853,9 +853,8 @@ impl Document {
     /// What to write where a drawing goes on in another view: the sheet that
     /// is on, or what it is called until it is on one.
     fn referred(&self, to: crate::Placed) -> String {
-        let sheet = self.sheet_of(to).and_then(|id| self.sheet(id).ok());
-        let says = match (sheet, to) {
-            (Some(sheet), _) => sheet.number.clone(),
+        let says = match (self.place_on_sheet(to), to) {
+            (Some(place), _) => place,
             (None, crate::Placed::Elevation(facing)) => facing.name().into(),
             (None, to) => {
                 let name = to.element().and_then(|id| self.name(id).ok());

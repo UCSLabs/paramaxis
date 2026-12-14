@@ -98,6 +98,11 @@ impl Placed {
         matches!(self, Self::Schedule(_) | Self::Model | Self::Keynotes)
     }
 
+    /// Whether it is a drawing, which has a number on its sheet. Tables do not.
+    fn is_numbered(self) -> bool {
+        !matches!(self, Self::Schedule(_) | Self::Keynotes)
+    }
+
     /// Whether the viewport says how large to draw it. Plans have a scale of
     /// their own, and schedules have none.
     pub fn is_scaled_here(self) -> bool {
@@ -123,6 +128,10 @@ pub struct Sheet {
     pub checked_by: String,
     pub date: String,
     pub viewports: Vec<Viewport>,
+    /// What each view on it is numbered, as in "2 / A101". Any without a
+    /// number gets the next one when the sheet is changed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<(Placed, String)>,
     /// Any from before the project's list of them, such as
     /// `P1 = First issue; P2 = Doors moved`, the latest last.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -262,11 +271,59 @@ impl Sheet {
     pub(crate) fn forget(&mut self, gone: impl Fn(ElementId) -> bool) {
         self.viewports
             .retain(|v| !v.view.element().is_some_and(&gone));
+        self.numbers
+            .retain(|(v, _)| !v.element().is_some_and(&gone));
+    }
+
+    /// The numbers of everything on it, with the next ones for whatever has none.
+    fn settled(&self) -> Vec<(Placed, String)> {
+        let mut all: Vec<(Placed, String)> = vec![];
+        let views = || self.viewports.iter().map(|v| v.view);
+        let kept = self.numbers.iter().filter(|(v, n)| {
+            v.is_numbered() && !n.trim().is_empty() && views().any(|view| view == *v)
+        });
+        all.extend(kept.map(|(v, n)| (*v, n.trim().to_string())));
+        for view in views().filter(|v| v.is_numbered()) {
+            if all.iter().any(|(v, _)| *v == view) {
+                continue;
+            }
+            let mut free = (1..).map(|n: u32| n.to_string());
+            let free = free.find(|n| !all.iter().any(|(_, other)| other == n));
+            all.push((view, free.expect("there is always another number")));
+        }
+        all
+    }
+
+    /// What a view on it is numbered, unless it is a table.
+    pub fn number_of(&self, view: Placed) -> Option<String> {
+        let mut all = self.settled().into_iter();
+        all.find(|(v, _)| *v == view).map(|(_, n)| n)
+    }
+
+    /// Gives a view another number. One that has it already gets the old one.
+    pub fn renumber(&mut self, view: Placed, number: &str) {
+        let mut all = self.settled();
+        let Some(i) = all.iter().position(|(v, _)| *v == view) else {
+            return;
+        };
+        let number = number.trim().to_string();
+        let old = all[i].1.clone();
+        if let Some(other) = all.iter().position(|(_, n)| *n == number) {
+            all[other].1 = old;
+        }
+        all[i].1 = number;
+        self.numbers = all;
     }
 
     pub(crate) fn check(&self, doc: &Document) -> Result<()> {
         check_name(&self.number)?;
         check_name(&self.name)?;
+        for (i, (_, number)) in self.numbers.iter().enumerate() {
+            check_name(number)?;
+            if self.numbers[..i].iter().any(|(_, n)| n == number) {
+                return Err(Error::DuplicateName(number.clone()));
+            }
+        }
         for viewport in &self.viewports {
             check_points(&[viewport.at])?;
             if viewport.scale < MIN_SIZE as u32 {
@@ -312,6 +369,27 @@ impl Document {
         })
     }
 
+    /// Every view that is on a sheet, with its number and that of the sheet.
+    pub fn places_on_sheets(&self) -> Vec<(Placed, String)> {
+        let sheets = self.sheets().into_iter();
+        let sheets = sheets.filter_map(|id| self.sheet(id).ok());
+        let all = sheets.flat_map(|sheet| {
+            let numbers = sheet.settled().into_iter();
+            numbers.map(|(view, number)| (view, format!("{number} / {}", sheet.number)))
+        });
+        all.collect()
+    }
+
+    /// The number of a view and that of its sheet, such as "2 / A101", once
+    /// it is on one.
+    pub fn place_on_sheet(&self, view: Placed) -> Option<String> {
+        let sheet = self.sheet(self.sheet_of(view)?).ok()?;
+        Some(match sheet.number_of(view) {
+            Some(number) => format!("{number} / {}", sheet.number),
+            None => sheet.number.clone(),
+        })
+    }
+
     pub fn project(&self) -> ProjectInfo {
         let mut records = self.others();
         let found = records.find_map(|(_, r)| match r {
@@ -352,12 +430,14 @@ impl Transaction<'_> {
         Ok(())
     }
 
-    pub fn create_sheet(&mut self, sheet: Sheet) -> Result<ElementId> {
+    pub fn create_sheet(&mut self, mut sheet: Sheet) -> Result<ElementId> {
+        sheet.numbers = sheet.settled();
         self.check_sheet(&sheet, None)?;
         Ok(self.add(Record::Sheet(sheet)))
     }
 
-    pub fn set_sheet(&mut self, id: ElementId, sheet: Sheet) -> Result<()> {
+    pub fn set_sheet(&mut self, id: ElementId, mut sheet: Sheet) -> Result<()> {
+        sheet.numbers = sheet.settled();
         self.sheet(id)?;
         self.check_sheet(&sheet, Some(id))?;
         self.write(id, Some(Record::Sheet(sheet)));

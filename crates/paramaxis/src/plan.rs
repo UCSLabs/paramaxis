@@ -15,7 +15,7 @@ use paramaxis_core::{
     Annotation, BuildingModel, CLOUD_SLICE, Category, CategoryKind, ComponentShape, Dashes, Design,
     DetailLevel, DimensionShape, Document, Drawn, EdgeLine, EdgeView, ElementId, Enclosure,
     GridName, Hatch, ImportedPath, ImportedText, Laid, Line2, NoteShape, Patterns, Pens, Place,
-    PlacedDrawing, Point2, Reference, RoomShape, RoomSpace, Sizes, ViewKind, VisualStyle,
+    Placed, PlacedDrawing, Point2, Reference, RoomShape, RoomSpace, Sizes, ViewKind, VisualStyle,
     WallShape,
 };
 use paramaxis_tools::{
@@ -660,7 +660,13 @@ impl Plan {
         let callouts = doc.callouts_in(self.id).into_iter();
         let callouts = callouts.map(|(id, part)| Callout {
             id,
-            name: doc.name(id).unwrap_or_default().into(),
+            name: {
+                let name = doc.name(id).unwrap_or_default();
+                match doc.place_on_sheet(Placed::Plan(id)) {
+                    Some(place) => format!("{name}, {place}"),
+                    None => name.into(),
+                }
+            },
             part,
         });
         self.callouts = callouts.collect();
