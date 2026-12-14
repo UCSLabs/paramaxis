@@ -1722,15 +1722,59 @@ impl BuildingModel {
                 .map(|(_, line)| line),
         );
         let mut found = crate::regions::enclosures(&lines);
+        // Where each is, as most are nowhere near.
+        let bounds = outlines.iter().map(|o| {
+            let grow = |[a, b, c, d]: [f64; 4], p: &Point2| {
+                [a.min(p.x), b.min(p.y), c.max(p.x), d.max(p.y)]
+            };
+            let none = [
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ];
+            o.iter().fold(none, grow)
+        });
+        let outlines: Vec<_> = bounds.zip(&outlines).collect();
         found.retain(|e| {
             // A point just inside its first edge, which is in a wall if it all is.
             let edge = Line2::new(e.outline[0], e.outline[1]);
             let middle = edge.at(edge.length() / 2.0);
             let (dx, dy) = Ray::of(edge).1;
             let inside = Point2::new(middle.x - dy * 2.0, middle.y + dx * 2.0);
-            !outlines.iter().any(|o| crate::slab::contains(o, inside))
+            !outlines.iter().any(|([west, south, east, north], o)| {
+                let near =
+                    (*west..=*east).contains(&inside.x) && (*south..=*north).contains(&inside.y);
+                near && crate::slab::contains(o, inside)
+            })
         });
         found
+    }
+
+    /// The regions of many levels. Each is worked out by itself, so they are
+    /// shared between cores.
+    fn regions_by_level(
+        &self,
+        doc: &Document,
+        wanted: Vec<(ElementId, Option<ElementId>)>,
+    ) -> BTreeMap<(ElementId, Option<ElementId>), Vec<Enclosure>> {
+        let find = |(level, scheme)| ((level, scheme), self.regions_on(doc, level, scheme));
+        // Not worth it for a few walls.
+        if wanted.len() < 2 || self.shapes.len() < 500 {
+            return wanted.into_iter().map(find).collect();
+        }
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        let share = wanted.len().div_ceil(cores);
+        std::thread::scope(|scope| {
+            let parts = wanted.chunks(share);
+            let parts = parts.map(|part| {
+                scope.spawn(move || part.iter().copied().map(find).collect::<Vec<_>>())
+            });
+            let parts = parts.collect::<Vec<_>>().into_iter();
+            parts
+                .flat_map(|p| p.join().expect("finding rooms does not panic"))
+                .collect()
+        })
     }
 
     /// Works out the rooms on some levels, or on all if `None`.
@@ -1758,37 +1802,35 @@ impl BuildingModel {
                 .map(crate::measure::Cover::new)
                 .collect(),
         };
+        by_level.retain(|(level, _), _| levels.is_none_or(|l| l.contains(level)));
+        let mut regions = self.regions_by_level(doc, by_level.keys().copied().collect());
         for ((level, scheme), rooms) in by_level {
-            if levels.is_some_and(|l| !l.contains(&level)) {
-                continue;
-            }
             let inwards = sums.edge != crate::RoomEdge::Finish && scheme.is_none();
             let walls = inwards
                 .then(|| crate::loads::barriers(self, doc.elevation(level).unwrap_or_default()));
-            let mut regions: Vec<_> = self
-                .regions_on(doc, level, scheme)
-                .into_iter()
-                .map(Some)
-                .collect();
+            let here = regions.remove(&(level, scheme)).unwrap_or_default();
+            let mut regions: Vec<_> = here.into_iter().map(Some).collect();
             for id in rooms {
                 let (Ok(room), Ok(elevation)) = (doc.room(id), doc.elevation(level)) else {
                     continue;
                 };
                 let around =
                     |r: &Option<Enclosure>| r.as_ref().is_some_and(|r| r.contains(room.position));
-                let held = self.rooms.values().any(|other| {
-                    other.level == level
-                        && other.scheme == scheme
-                        && other.id < id
-                        && other.enclosure().is_some_and(|e| e.contains(room.position))
-                });
+                let held = || {
+                    self.rooms.values().any(|other| {
+                        other.level == level
+                            && other.scheme == scheme
+                            && other.id < id
+                            && other.enclosure().is_some_and(|e| e.contains(room.position))
+                    })
+                };
                 let space = match regions
                     .iter_mut()
                     .find(|r| around(r))
                     .and_then(Option::take)
                 {
                     Some(region) => RoomSpace::Enclosed(region),
-                    None if held => RoomSpace::Taken,
+                    None if held() => RoomSpace::Taken,
                     None => RoomSpace::Open,
                 };
                 let bottom = elevation + room.base_offset;

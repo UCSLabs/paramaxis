@@ -3001,9 +3001,14 @@ impl Document {
         // it looks through the whole project.
         let varying = self.varying_families();
         if !varying.is_empty() {
+            // Only one of those that are the same in all that matters.
+            let mut checked = std::collections::HashSet::new();
             for &id in instances {
                 if varying.contains(&self.family_of(id)?) {
-                    self.prisms(self.type_of(id)?, Some(id), 200.0)?;
+                    let kind = self.type_of(id)?;
+                    if checked.insert((kind, self.instance(id)?.own_values())) {
+                        self.prisms(kind, Some(id), 200.0)?;
+                    }
                 }
             }
         }

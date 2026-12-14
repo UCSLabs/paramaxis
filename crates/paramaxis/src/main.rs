@@ -93,6 +93,8 @@ fn main() -> iced::Result {
         .map(|i| args.get(i + 1).and_then(|n| n.parse().ok()))
         .map(|n| n.filter(|n| *n > 0).unwrap_or(sample::FLOORS))
         .or(bench.then_some(sample::FLOORS));
+    // With doors, rooms, furniture and the rest, and not only walls.
+    let whole = args.iter().any(|a| a == "--building");
     // Anything else that is not an option is a file to open.
     let file = args
         .iter()
@@ -101,7 +103,7 @@ fn main() -> iced::Result {
         .find(|(i, a)| !a.starts_with("--") && args[i - 1] != "--floors")
         .map(|(_, a)| std::path::PathBuf::from(a));
     iced::application(
-        move || App::start(floors, file.clone(), bench, assistant),
+        move || App::start(floors, whole, file.clone(), bench, assistant),
         App::update,
         App::view,
     )

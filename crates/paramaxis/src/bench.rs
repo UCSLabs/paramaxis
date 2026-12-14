@@ -6,10 +6,13 @@
 
 use std::time::Instant;
 
+use crate::dock::Panel;
+use crate::elevation::Source;
 use glam::Vec2;
 use iced::{Size, Task, window};
-use paramaxis_core::Point2;
+use paramaxis_core::{BuildingModel, Category, Document, Facing, Point2};
 use paramaxis_tools::Pointer;
+use paramaxis_view::Scene;
 
 use crate::app::{App, Command, Message};
 use crate::plan;
@@ -24,6 +27,86 @@ const PHASES: [&str; 6] = [
     "Edit one wall every frame",
     "Move a level every frame",
 ];
+
+/// How long it takes to do what only happens now and then with a project.
+pub fn times(doc: &Document) {
+    fn time<T>(name: &str, run: impl FnOnce() -> T) -> T {
+        let start = Instant::now();
+        let done = run();
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        println!("{name:28}{ms:>9.1}");
+        done
+    }
+    let all = Category::ALL.iter().flat_map(|c| doc.types_in(*c));
+    let count: usize = all.map(|k| doc.instances_of(k).len()).sum();
+    println!("{count} elements");
+    println!("{:28}{:>9}", "ms", "once");
+    let text = time("Write as a file", || doc.to_file());
+    println!("{:28}{:>9.1}", "  which is, in MB", text.len() as f64 / 1e6);
+    let opened = time("Read from a file", || Document::from_file(&text));
+    opened.expect("what was written can be read");
+    drop(time("Copy for recovery", || doc.clone()));
+    let model = time("Work out the model", || BuildingModel::new(doc));
+    drop(time("Prepare to draw it", || Scene::new(&model)));
+    let mut app = time("Open the window's contents", || {
+        App::with_document(doc.clone(), false)
+    });
+    let places = doc.sheets().into_iter().take(1).map(Panel::Sheet);
+    for (name, panel) in [(
+        "Open an elevation",
+        Panel::Elevation(Source::Facing(Facing::South)),
+    )]
+    .into_iter()
+    .chain(places.map(|p| ("Open a sheet", p)))
+    {
+        time(name, || {
+            app.open_view(panel);
+            app.sync_views();
+        });
+    }
+    let door = doc
+        .types_in(Category::Doors)
+        .into_iter()
+        .find_map(|k| doc.instances_of(k).first().copied());
+    if let Some(door) = door {
+        time("Delete a door", || {
+            app.change("Delete", |t| t.delete(door).map(drop))
+        });
+        time("Undo that", || {
+            drop(app.update(Message::History(crate::history::Message::Undo(1))));
+        });
+    }
+    let walls = app.model.walls();
+    let wall = *walls.keys().nth(walls.len() / 2).expect("there are walls");
+    for height in [100.0, 200.0] {
+        time("Change a wall", || {
+            app.change("Change Base Offset", |t| {
+                let value = paramaxis_core::Value::Length(height);
+                t.set_parameter(wall, paramaxis_core::BuiltIn::BaseOffset, value)
+            });
+        });
+    }
+    let level = doc.levels()[1];
+    for height in [3300.0, 3400.0] {
+        time("Move a level", || {
+            app.change("Move level", |t| t.move_level(level, height))
+        });
+    }
+    if std::env::var_os("PARAMAXIS_PROFILE").is_some() {
+        for i in 0..40 {
+            let height = 3300.0 + 10.0 * f64::from(i % 2);
+            app.change("Move level", |t| t.move_level(level, height));
+        }
+    }
+    time("Save as IFC", || {
+        drop(paramaxis_exchange::write_ifc(
+            doc,
+            &model,
+            "Building",
+            "2026-01-01T00:00:00",
+        ))
+    });
+}
 
 pub struct Bench {
     frame: usize,

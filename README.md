@@ -21,6 +21,7 @@ save projects to file. `docs/roadmap.md` lists what is built and what comes next
 
 This opens an empty project with two levels. Add a path to open a file, or `-- --floors 20` for a sample
 building of 10,240 walls, or `-- --bench` to measure frame times with it.
+With `--building` as well, the sample has doors, windows, rooms, furniture and sheets.
 
 | | |
 |---|---|

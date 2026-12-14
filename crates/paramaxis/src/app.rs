@@ -779,11 +779,21 @@ impl App {
     /// Starts with a file if one is given, and otherwise as [`Self::new`].
     pub fn start(
         floors: Option<usize>,
+        whole: bool,
         file: Option<std::path::PathBuf>,
         bench: bool,
         assistant: bool,
     ) -> (Self, Task<Message>) {
-        let mut app = Self::new(floors, bench);
+        let mut app = match floors.filter(|_| whole) {
+            Some(floors) => {
+                let doc = sample::building(floors).expect("the sample building is valid");
+                Self::with_document(doc, bench)
+            }
+            None => Self::new(floors, bench),
+        };
+        if bench {
+            crate::bench::times(&app.doc);
+        }
         app.assistant.on = assistant;
         app.preferences = Settings::load();
         app.shared = crate::pasting::Shared::usual();
@@ -817,7 +827,9 @@ impl App {
         self.files = files;
     }
 
-    pub fn with_document(doc: Document, bench: bool) -> Self {
+    pub fn with_document(mut doc: Document, bench: bool) -> Self {
+        // Everything is worked out from it here, so none of it is a change.
+        doc.take_changes();
         let model = BuildingModel::new(&doc);
         let scene = Arc::new(Scene::new(&model));
         let level = *doc.levels().first().expect("a project has a level");

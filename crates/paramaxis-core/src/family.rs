@@ -226,8 +226,9 @@ impl ComponentShape {
 
 /// What building many components in a row can share.
 pub(crate) struct Built {
-    /// Parts by type and thickness of wall.
-    prisms: HashMap<(ElementId, u64), Vec<Prism>>,
+    /// Parts by type, thickness of wall, and what each has of its own that they
+    /// may depend on.
+    prisms: HashMap<(ElementId, u64, String), Vec<Prism>>,
     varying: BTreeSet<ElementId>,
 }
 
@@ -868,9 +869,13 @@ impl Document {
             }
             _ => return None,
         };
-        let varies = built.varying.contains(&family);
-        let key = (instance.type_id, depth.to_bits());
-        let local = match built.prisms.get(&key).filter(|_| !varies) {
+        // Most have the usual values, or the same as others.
+        let own = match built.varying.contains(&family) {
+            true => instance.own_values(),
+            false => String::new(),
+        };
+        let key = (instance.type_id, depth.to_bits(), own);
+        let local = match built.prisms.get(&key) {
             Some(prisms) => prisms.clone(),
             None => {
                 let prisms = self.prisms(instance.type_id, Some(id), depth).ok()?;

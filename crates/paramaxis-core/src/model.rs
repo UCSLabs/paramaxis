@@ -152,6 +152,20 @@ pub(crate) struct Instance {
     pub values: Values,
 }
 
+impl Instance {
+    /// What it has of its own that formulas can use, as text, to tell which are
+    /// alike in that.
+    pub fn own_values(&self) -> String {
+        let mut own = String::new();
+        for (id, value) in &self.values {
+            if let ParameterId::User(id) = id {
+                own += &format!("{id} {value:?};");
+            }
+        }
+        own
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Shape {
     Level(Level),

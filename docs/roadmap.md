@@ -230,6 +230,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 219. Curtain wall panels that are like any wall type (9.1)
 220. Licences and notices of everything the app is built with, in the app and on the command line
 221. Unsaved work kept in case of a crash, and offered at the next start
+222. Large projects open and change several times faster
 
 Cloud features are excluded, as in the spec (21).
 
@@ -280,6 +281,9 @@ Cloud features are excluded, as in the spec (21).
   passes through the same place, or if they are under different roofs. Where walls of different heights
   meet, the taller always makes the corner. Plans always draw joined walls
   clean, and cannot be told not to.
+- A building of 30,000 elements on 20 floors opens in a fifth of a second and follows most edits in
+  under 20 ms. With 90,000, edits take about 60 ms and moving a level 200 ms or, many times over, more.
+  Those are of a made-up building on one fast Mac; a real one has more varied parts.
 - Doors and windows come in seven built-in designs, with a fixed frame. Plain
   openings are drawn in plans only, and do not highlight in 3D. Their sizes are
   editable, and parts made in the family editor replace the built-in look.
