@@ -116,9 +116,9 @@ use crate::{
 /// parameters are for, and 148 headings and order of global parameters, and
 /// those that say how long something is, and 149 diameters, lengths of arcs,
 /// coordinates and slopes, 150 numbers of steps, 151 tags of materials,
-/// 152 how types of dimension look, 153 tags that are turned, and 154 which way floors span.
+/// 152 how types of dimension look, 153 tags that are turned, 154 which way floors span, and 155 where the lines of tags bend and end.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 154;
+pub const FORMAT_VERSION: u32 = 155;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -587,6 +587,7 @@ impl Document {
                             self.view_kind(tag.view)?;
                             self.instance(tag.target)?;
                             check_points(&[tag.at])?;
+                            tag.line.check()?;
                             self.category(i.type_id)? == Category::Tags
                         }
                         Shape::Note(note) => {

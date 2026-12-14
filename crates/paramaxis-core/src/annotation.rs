@@ -71,6 +71,8 @@ pub enum Annotation {
         category: Category,
         target: Point2,
         leader: bool,
+        /// How the line to it goes, if that shows.
+        line: crate::TagLine,
         /// Which way it runs, in radians. Never upside down.
         angle: f64,
     },
@@ -337,6 +339,7 @@ impl Document {
                         category,
                         target: self.anchor(tag.target)?,
                         leader: tag.leader,
+                        line: tag.line,
                         angle: self.tag_angle(tag.turn, tag.target),
                     }
                 }

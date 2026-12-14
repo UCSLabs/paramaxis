@@ -16,7 +16,7 @@ use paramaxis_core::{
     DetailLevel, DimensionShape, Document, Drawn, EdgeLine, EdgeView, ElementId, Enclosure,
     GridName, Hatch, ImportedPath, ImportedText, Laid, Lettering, Line2, NoteShape, PasteOn,
     Patterns, Pens, Place, Placed, PlacedDrawing, Point2, Reference, RoomShape, RoomSpace, Side,
-    Sizes, ViewKind, VisualStyle, WallShape,
+    Sizes, TagLine, ViewKind, VisualStyle, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, Gauge, HoleTool, LayerShape, LineKind, LineTool, ModifyTool,
@@ -1454,6 +1454,14 @@ pub const PAPER_TEXT: f64 = 2.5;
 /// How large numbers of steps are beside other writing, as they have to fit.
 const SMALL: f64 = 0.7;
 
+/// The line from a tag to what it is about.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Leader {
+    /// The middle of that.
+    pub anchor: Point2,
+    pub line: TagLine,
+}
+
 /// Something written on a plan.
 #[derive(Debug, Clone)]
 pub enum Mark {
@@ -1463,7 +1471,7 @@ pub enum Mark {
         text: String,
         category: Category,
         /// What it points at, if it has a leader.
-        leader: Option<Point2>,
+        leader: Option<Leader>,
         angle: f64,
     },
     Note(NoteShape),
@@ -1595,6 +1603,7 @@ impl Mark {
                 leader,
                 angle,
             } => {
+                let path = leader.map(|l| l.line.path(*at, l.anchor));
                 let at = paper(at);
                 let place = |x: f64, y: f64| {
                     let (sin, cos) = angle.sin_cos();
@@ -1611,8 +1620,8 @@ impl Mark {
                         look: Lettering::default(),
                     });
                 };
-                if let Some(target) = leader {
-                    d.line(vec![at, paper(target)], THIN, color);
+                if let Some(path) = path {
+                    d.line(path.iter().map(paper).collect(), THIN, color);
                 }
                 if *category == Category::Rooms {
                     for (text, up) in stacked(text) {
@@ -1690,6 +1699,7 @@ impl Mark {
                 category,
                 target,
                 leader,
+                line,
                 angle,
             } => {
                 let text = crate::properties::shown(doc, value.as_ref());
@@ -1697,7 +1707,10 @@ impl Mark {
                     at,
                     text: if text.is_empty() { "?".into() } else { text },
                     category,
-                    leader: leader.then_some(target),
+                    leader: leader.then_some(Leader {
+                        anchor: target,
+                        line,
+                    }),
                     angle,
                 }
             }
@@ -1728,8 +1741,18 @@ impl Mark {
                 Line2::new(near, p).length() <= reach
             }),
             Self::Tag {
-                at, text, angle, ..
+                at,
+                text,
+                angle,
+                leader,
+                ..
             } => {
+                let path = leader.map(|l| l.line.path(*at, l.anchor));
+                let mut parts = path.iter().flat_map(|path| path.windows(2));
+                if parts.any(|w| Line2::new(Line2::new(w[0], w[1]).nearest(p), p).length() <= reach)
+                {
+                    return true;
+                }
                 // As if it were level.
                 let (sin, cos) = angle.sin_cos();
                 let (x, y) = (p.x - at.x, p.y - at.y);
@@ -1783,6 +1806,7 @@ impl Mark {
                 leader,
                 angle,
             } => {
+                let path = leader.map(|l| l.line.path(*at, l.anchor));
                 let at = screen(*at);
                 // Upwards is the other way on the screen.
                 let turn = -*angle as f32;
@@ -1790,8 +1814,9 @@ impl Mark {
                     let (sin, cos) = turn.sin_cos();
                     Point::new(at.x + x * cos - y * sin, at.y + x * sin + y * cos)
                 };
-                if let Some(target) = leader {
-                    frame.stroke(&Path::line(at, screen(*target)), own.stroke(0.8));
+                if let Some(points) = path {
+                    let path = Path::new(|path| add_line(path, &points, view, size));
+                    frame.stroke(&path, own.stroke(0.8));
                 }
                 if *category == Category::Rooms {
                     for (text, up) in stacked(text) {
@@ -3281,7 +3306,14 @@ impl canvas::Program<Message> for Canvas<'_> {
                         at,
                         text: "?".into(),
                         category,
-                        leader: self.doc.anchor(target).filter(|_| tool.leader),
+                        leader: self
+                            .doc
+                            .anchor(target)
+                            .filter(|_| tool.leader)
+                            .map(|anchor| Leader {
+                                anchor,
+                                line: TagLine::default(),
+                            }),
                         angle: self.doc.tag_angle(tool.turn, target),
                     };
                     mark.draw(&mut overlay, view, self.plan.scale, ACCENT);

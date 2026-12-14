@@ -296,7 +296,7 @@ impl Document {
     pub fn side_tag(
         &self,
         side: Side,
-        (target, at, leader, turn): (ElementId, Point2, bool, crate::TagTurn),
+        (target, at, leader, turn, line): (ElementId, Point2, bool, crate::TagTurn, crate::TagLine),
         kind: Option<ElementId>,
         model: &BuildingModel,
     ) -> Option<Annotation> {
@@ -313,6 +313,7 @@ impl Document {
             category,
             target: self.side_anchor(side, target, model)?,
             leader,
+            line,
             angle: self.side_tag_angle(side, turn, target, model),
         })
     }
@@ -349,7 +350,13 @@ impl Document {
                     at,
                     leader,
                     turn,
-                } => self.side_tag(side, (*target, *at, *leader, *turn), Some(i.type_id), model)?,
+                    line,
+                } => self.side_tag(
+                    side,
+                    (*target, *at, *leader, *turn, *line),
+                    Some(i.type_id),
+                    model,
+                )?,
                 Draft::Height { of: Some(of), .. } => {
                     let now = self.height_now(side, &d.kind, of, model)?;
                     Annotation::Drawn(d.kind.category(), now.plainly(paper)?)

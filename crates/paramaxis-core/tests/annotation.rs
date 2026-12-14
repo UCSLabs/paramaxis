@@ -578,6 +578,7 @@ fn tags_say_what_the_label_of_their_type_asks_for() {
             at,
             leader,
             turn,
+            line: TagLine::default(),
         };
         t.create_draft_on(Side::Facing(Facing::North), draft)
     });
@@ -697,4 +698,51 @@ fn tags_run_along_what_they_are_about() {
     assert!(set.is_err());
     let again = Document::from_file(&h.p.doc.to_file()).unwrap();
     assert_eq!(again.tag_turn(tag), Ok(TagTurn::Vertical));
+}
+
+#[test]
+fn lines_of_tags_bend_and_end_anywhere() {
+    let mut h = plan();
+    let (view, wall) = (h.view, h.walls[0]);
+    let anchor = h.p.doc.anchor(wall).unwrap();
+    let tag = h.edit(|t| t.create_tag(view, wall, AT, true));
+    let path = |h: &Plan| match h.annotation(tag) {
+        Some(Annotation::Tag {
+            at, target, line, ..
+        }) => line.path(at, target),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(path(&h), [AT, anchor]);
+    // Let go, it stays where it was until it is taken somewhere.
+    h.edit(|t| t.set_parameter(tag, BuiltIn::FreeEnd, Value::YesNo(true)));
+    assert_eq!(h.p.doc.tag_line(tag).unwrap().end, Some(anchor));
+    let (end, corner) = (Point2::new(40.0, 900.0), Point2::new(300.0, 1200.0));
+    let line = TagLine {
+        end: Some(end),
+        corner: Some(corner),
+    };
+    h.edit(|t| t.set_tag_line(tag, line));
+    assert_eq!(path(&h), [AT, corner, end]);
+    // Moved by itself, it points to what it did.
+    let by = Transform::translation(100.0, 50.0);
+    let moved = |p: Point2| Point2::new(p.x + 100.0, p.y + 50.0);
+    h.edit(|t| t.transform(&[tag].into(), &by));
+    assert_eq!(path(&h), [moved(AT), moved(corner), end]);
+    // With what it is about, all of it goes.
+    h.edit(|t| t.transform(&[tag, wall].into(), &by));
+    assert_eq!(path(&h)[2], moved(end));
+    let again = Document::from_file(&h.p.doc.to_file()).unwrap();
+    assert_eq!(again.tag_line(tag), h.p.doc.tag_line(tag));
+    let bad = TagLine {
+        end: Some(Point2::new(f64::NAN, 0.0)),
+        corner: None,
+    };
+    assert!(
+        h.p.doc
+            .transact("Bad", |t| t.set_tag_line(tag, bad))
+            .is_err()
+    );
+    // It follows its wall again.
+    h.edit(|t| t.set_parameter(tag, BuiltIn::FreeEnd, Value::YesNo(false)));
+    assert_eq!(path(&h)[2], h.p.doc.anchor(wall).unwrap());
 }

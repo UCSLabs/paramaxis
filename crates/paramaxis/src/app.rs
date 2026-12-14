@@ -2884,6 +2884,7 @@ impl App {
                                     at,
                                     leader,
                                     turn,
+                                    line: Default::default(),
                                 };
                                 let made =
                                     self.doc.transact("Tag", |t| t.create_draft_on(side, tag));
@@ -5058,6 +5059,11 @@ impl App {
                 self.notice = None;
                 self.hold_plans_still(id);
                 self.change("Move Mark", |t| t.move_mark(id, start, end));
+            }
+            Reshaped::Tag(line) => {
+                self.notice = None;
+                self.hold_plans_still(id);
+                self.change("Change Leader", |t| t.set_tag_line(id, line));
             }
         }
     }
@@ -18698,6 +18704,69 @@ mod tests {
         assert_eq!(ui.selected(), 1);
         ui.choose("Remove last");
         assert_eq!(note(&ui).leaders().count(), 1);
+    }
+
+    #[test]
+    fn lines_of_tags_are_dragged() {
+        use paramaxis_core::Point2;
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let plan = ui.0.front_plan().unwrap();
+        ui.move_to(PLAN);
+        let size = ui.0.plans[&plan].seen.get();
+        let view = ui.0.plans[&plan].transform(size);
+        ui.0.plans.get_mut(&plan).unwrap().set_view(Some(view));
+        let screen = |q| in_pane(view.to_screen(q, size), size);
+        let wall = *ui.0.model.walls().keys().next().unwrap();
+        let anchor = ui.0.doc.anchor(wall).unwrap();
+        // Far enough in to have room for the line.
+        let [low, high] = ui.0.model.walls().values().fold(
+            [
+                Point2::new(f64::MAX, f64::MAX),
+                Point2::new(f64::MIN, f64::MIN),
+            ],
+            |[a, b], w| {
+                let l = w.geometry.location_line;
+                let (x, y) = ([l.start.x, l.end.x], [l.start.y, l.end.y]);
+                [
+                    Point2::new(a.x.min(x[0]).min(x[1]), a.y.min(y[0]).min(y[1])),
+                    Point2::new(b.x.max(x[0]).max(x[1]), b.y.max(y[0]).max(y[1])),
+                ]
+            },
+        );
+        let at = Point2::new((low.x + high.x) / 2.0, (low.y + high.y) / 2.0);
+        let mut tag = None;
+        ui.0.change("Tag", |t| {
+            tag = Some(t.create_tag(plan, wall, at, true)?);
+            Ok(())
+        });
+        let tag = tag.unwrap();
+        ui.0.select(Some(tag));
+        let line = |ui: &Ui| ui.0.doc.tag_line(tag).unwrap();
+        let off = |a: Point2, b: Point2| (a.x - b.x).hypot(a.y - b.y);
+        let share = |t: f64, u: f64| {
+            Point2::new(low.x + (high.x - low.x) * t, low.y + (high.y - low.y) * u)
+        };
+        let none = keyboard::Modifiers::empty();
+        let end = share(0.3, 0.2);
+        ui.drag(screen(anchor), screen(end), none);
+        assert!(off(line(&ui).end.unwrap(), end) < 60.0, "{:?}", line(&ui));
+        assert_eq!(ui.selected(), 1);
+        // The other dot, halfway along, bends it.
+        let now = line(&ui).end.unwrap();
+        let half = Point2::new((at.x + now.x) / 2.0, (at.y + now.y) / 2.0);
+        let bend = share(0.25, 0.75);
+        ui.drag(screen(half), screen(bend), none);
+        assert!(
+            off(line(&ui).corner.unwrap(), bend) < 200.0,
+            "{:?}",
+            line(&ui)
+        );
+        // Straight again there is no corner, and at its wall it follows that.
+        ui.drag(screen(line(&ui).corner.unwrap()), screen(half), none);
+        assert_eq!(line(&ui).corner, None);
+        ui.drag(screen(now), screen(anchor), none);
+        assert_eq!(line(&ui).end, None);
     }
 
     #[test]

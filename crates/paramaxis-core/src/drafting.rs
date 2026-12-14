@@ -233,6 +233,8 @@ pub enum Draft {
         leader: bool,
         #[serde(default, skip_serializing_if = "crate::TagTurn::is_usual")]
         turn: crate::TagTurn,
+        #[serde(default, skip_serializing_if = "crate::TagLine::is_usual")]
+        line: crate::TagLine,
     },
 }
 
@@ -483,6 +485,7 @@ impl Draft {
         match (self, was) {
             (Self::Text(note), Self::Text(was)) => note.point_as(was),
             (Self::Keynote { to, .. }, Self::Keynote { to: was, .. }) => *to = *was,
+            (Self::Tag { line, .. }, Self::Tag { line: was, .. }) => line.end = was.end,
             _ => {}
         }
     }
@@ -493,9 +496,12 @@ impl Draft {
             | Self::Radius { at, .. }
             | Self::Spot { at, .. }
             | Self::Dimension { at, .. }
-            | Self::Tag { at, .. }
             | Self::Way { at, .. }
             | Self::North { at, .. } => *at = by.apply(*at),
+            Self::Tag { at, line, .. } => {
+                *at = by.apply(*at);
+                line.transform(by);
+            }
             Self::Reference { at, mark, .. } => {
                 let end = mark.iter_mut().map(|m| &mut m.end);
                 end.chain([at]).for_each(|p| *p = by.apply(*p));
@@ -923,8 +929,9 @@ impl Document {
         {
             return Err(wrong_kind(*of, "floor, beam system or stair"));
         }
-        if let Draft::Tag { turn, .. } = &drafting.kind {
+        if let Draft::Tag { turn, line, .. } = &drafting.kind {
             turn.check()?;
+            line.check()?;
         }
         drafting.kind.check()
     }

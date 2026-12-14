@@ -416,6 +416,7 @@ fn sections_have_tags_of_the_rooms_that_they_go_through() {
                 at,
                 leader,
                 turn: TagTurn::Horizontal,
+                line: TagLine::default(),
             },
         )
     });

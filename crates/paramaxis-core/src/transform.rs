@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use crate::WallJoin;
 use crate::document::wrong_kind;
-use crate::model::{Dimension, Instance, Record, Shape, Tag};
+use crate::model::{Dimension, Instance, Record, Shape};
 use crate::transaction::{Transaction, check_points};
 use crate::{BuiltIn, ElementId, Error, FamilyKind, Line2, Point2, Result};
 
@@ -333,7 +333,13 @@ impl Transaction<'_> {
             Shape::Line(line) => *line = self.transformed_line(line, transform)?,
             Shape::Text(text) => *text = self.transformed_text(text, transform)?,
             Shape::Part(_) => return Err(wrong_kind(id, "element that can move by itself")),
-            Shape::Dimension(Dimension { at, .. }) | Shape::Tag(Tag { at, .. }) => {
+            Shape::Tag(tag) => {
+                tag.at = transform.apply(tag.at);
+                tag.line.transform(transform);
+                check_points(&[tag.at])?;
+                tag.line.check()?;
+            }
+            Shape::Dimension(Dimension { at, .. }) => {
                 *at = transform.apply(*at);
                 check_points(&[*at])?;
             }
@@ -387,13 +393,18 @@ impl Transaction<'_> {
         }
     }
 
-    /// Whether these are all notes, which then move without what they point to.
+    /// Whether these are all notes and tags, which then move without what they point to.
     pub(crate) fn are_only_pointers(&self, ids: &BTreeSet<ElementId>) -> bool {
         ids.iter().all(|id| {
             let is_one = match self.instance(*id).map(|i| &i.shape) {
-                Ok(Shape::Note(_)) => true,
+                Ok(Shape::Note(_) | Shape::Tag(_)) => true,
                 Ok(Shape::Drafting(d)) => {
-                    matches!(d.kind, crate::Draft::Text(_) | crate::Draft::Keynote { .. })
+                    matches!(
+                        d.kind,
+                        crate::Draft::Text(_)
+                            | crate::Draft::Keynote { .. }
+                            | crate::Draft::Tag { .. }
+                    )
                 }
                 _ => false,
             };
@@ -421,6 +432,7 @@ impl Transaction<'_> {
                 if points && let Record::Instance(new) = &mut record {
                     match (&mut new.shape, &self.instance(*id)?.shape) {
                         (Shape::Note(new), Shape::Note(was)) => new.note.point_as(&was.note),
+                        (Shape::Tag(new), Shape::Tag(was)) => new.line.end = was.line.end,
                         (Shape::Drafting(new), Shape::Drafting(was)) => {
                             new.kind.point_as(&was.kind);
                         }

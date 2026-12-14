@@ -10,7 +10,7 @@ use iced::widget::{button, canvas, column, pick_list, row, space, text, text_edi
 use iced::{Center, Element, Fill, Font, Length, Point, Rectangle, Renderer, Size, Theme, mouse};
 use paramaxis_core::{
     Category, Document, Drawn, ElementId, Lettering, Line2, ListKind, MarkShape, Meets, Note,
-    NoteShape, Point2, TextAlign, Value, ViewMark,
+    NoteShape, Point2, TagLine, TextAlign, Value, ViewMark,
 };
 use paramaxis_tools::NoteTool;
 
@@ -348,6 +348,9 @@ pub enum Hold {
     /// A corner of a mark for another view, in order round it, or an end: 0
     /// for where it starts, and 2 for the other.
     Corner(usize),
+    /// Where the line of a tag ends, or bends.
+    End,
+    Bend,
 }
 
 /// What is selected, if parts of it can be dragged.
@@ -358,6 +361,8 @@ pub enum Chosen<'a> {
     Cloud(&'a Drawn),
     /// What stands for another view, where it starts, and its name.
     Mark(Point2, ViewMark, &'a str),
+    /// A tag with a line to what it is about, and where that tag is.
+    Tag(&'a Mark, Point2, plan::Leader),
 }
 
 /// What it becomes by that.
@@ -368,6 +373,8 @@ pub enum Reshaped {
     Number(Point2),
     /// Where a mark for another view starts and ends.
     Mark(Point2, Point2),
+    /// How the line of a tag goes.
+    Tag(TagLine),
 }
 
 /// What is held of the note that is selected, where that was pressed and where
@@ -399,8 +406,28 @@ impl Held {
                 let [start, end] = remarked(start, mark, paper, self.hold, to);
                 Reshaped::Mark(start, end)
             }
+            Chosen::Tag(_, at, leader) => Reshaped::Tag(relined(at, leader, paper, self.hold, to)),
         })
     }
+}
+
+/// How the line of a tag goes once part of it is dragged.
+fn relined(at: Point2, leader: plan::Leader, paper: f64, hold: Hold, to: Point2) -> TagLine {
+    let mut line = leader.line;
+    let close = |a: Point2, b: Point2| Line2::new(a, b).length() < 1.5 * paper;
+    if hold == Hold::End {
+        // Back where it would be by itself, it follows that again.
+        line.end = (!close(to, leader.anchor)).then_some(to);
+        return line;
+    }
+    let end = line.end.unwrap_or(leader.anchor);
+    let mut to = to;
+    if (to.y - at.y).abs() < 1.5 * paper {
+        to.y = at.y;
+    }
+    // Pulled straight, or on to either end, it is no corner.
+    line.corner = (!close(Line2::new(at, end).nearest(to), to)).then_some(to);
+    line
 }
 
 /// Where a mark for another view starts and ends once part of it is dragged.
@@ -443,6 +470,7 @@ pub fn chosen<'a>(
             let says = drawn.label.as_ref().map_or("", |(_, says)| says);
             Chosen::Mark(start, mark, says)
         }),
+        Mark::Tag { at, leader, .. } => leader.map(|l| Chosen::Tag(mark, *at, l)),
         _ => None,
     };
     Some((*id, mark.note().map(Chosen::Note).or(loose)?))
@@ -459,6 +487,13 @@ fn foot(drawn: &Drawn) -> Option<Point2> {
 fn holds(chosen: Chosen<'_>, paper: f64) -> Vec<(Hold, Point2)> {
     let shape = match chosen {
         Chosen::Note(shape) => shape,
+        Chosen::Tag(_, at, leader) => {
+            let line = leader.line;
+            let end = line.end.unwrap_or(leader.anchor);
+            // Halfway along a straight one is where to bend it.
+            let half = p((at.x + end.x) / 2.0, (at.y + end.y) / 2.0);
+            return vec![(Hold::End, end), (Hold::Bend, line.corner.unwrap_or(half))];
+        }
         Chosen::Cloud(drawn) => {
             let at = foot(drawn).into_iter();
             return at.map(|at| (Hold::Number, at)).collect();
@@ -541,7 +576,7 @@ fn dragged(shape: &NoteShape, paper: f64, hold: Hold, to: Point2) -> Note {
             let wide = (wide / paper).max(shape.height * 2.0);
             note.width = Some((wide * 2.0).round() / 2.0);
         }
-        Hold::Number | Hold::Corner(_) => {}
+        Hold::Number | Hold::Corner(_) | Hold::End | Hold::Bend => {}
     }
     note
 }
@@ -589,6 +624,15 @@ pub fn draw_holds(
             let drawn = Mark::Drawn(paramaxis_core::Category::Tags, drawn);
             drawn.draw(frame, view, scale, ACCENT);
             holds(Chosen::Mark(start, moved, says), paper)
+        }
+        (Chosen::Tag(mark, at, leader), Some(Reshaped::Tag(line))) => {
+            let leader = plan::Leader { line, ..leader };
+            let mut moved = mark.clone();
+            if let Mark::Tag { leader: own, .. } = &mut moved {
+                *own = Some(leader);
+            }
+            moved.draw(frame, view, scale, ACCENT);
+            holds(Chosen::Tag(&moved, at, leader), paper)
         }
         _ => holds(chosen, paper),
     };

@@ -13,7 +13,7 @@ use iced::{Element, Event, Fill, Point, Rectangle, Renderer, Size, Theme, keyboa
 use paramaxis_core::{
     BuildingModel, Category, CategoryKind, CropFrame, DetailLevel, Document, Edge, EdgeLine,
     EdgeView, ElementId, Line2, PasteOn, Pens, Place, Point2, SectionStep, Side, Sight, Surface,
-    VisualStyle,
+    TagLine, VisualStyle,
 };
 use paramaxis_tools::{
     CurtainTool, CutFace, CutLayers, DimensionTool, DraftTool, Facing, LevelTool, LineTool,
@@ -2250,8 +2250,12 @@ impl canvas::Program<Message> for Overlay<'_> {
             }
             Some(Draws::Tag(doc, tool)) => {
                 if let Some((on, id, at)) = tool.on_side.filter(|(on, ..)| Some(*on) == side)
-                    && let Some(tag) =
-                        doc.side_tag(on, (id, at, tool.leader, tool.turn), None, self.model)
+                    && let Some(tag) = doc.side_tag(
+                        on,
+                        (id, at, tool.leader, tool.turn, TagLine::default()),
+                        None,
+                        self.model,
+                    )
                 {
                     Mark::new(doc, tag).draw(&mut frame, view, self.elevation.scale, ACCENT);
                 }

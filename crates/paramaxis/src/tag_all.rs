@@ -250,6 +250,7 @@ impl App {
                                     at,
                                     leader,
                                     turn,
+                                    line: Default::default(),
                                 };
                                 t.create_draft_on(side, tag)?
                             }

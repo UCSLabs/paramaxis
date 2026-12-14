@@ -884,6 +884,7 @@ impl<'a> Transaction<'a> {
             at,
             leader,
             turn: Default::default(),
+            line: Default::default(),
         });
         let kind = self.tag_type_for(target);
         match kind {
@@ -1795,6 +1796,7 @@ impl<'a> Transaction<'a> {
                 };
                 self.set_tag_turn(target, to)
             }
+            (B::FreeEnd, Value::YesNo(on)) => self.free_tag_line(target, on),
             (B::TagAngle, Value::Angle(v)) => self.set_tag_turn(target, crate::TagTurn::Angle(v)),
             (b @ (B::NumberRisers | B::FirstNumber), value) => {
                 if matches!(value, Value::Integer(n) if !(0..=9999).contains(&n)) {
