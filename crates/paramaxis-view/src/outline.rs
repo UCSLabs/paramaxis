@@ -78,7 +78,7 @@ impl Face {
 }
 
 /// Faces by the part of the view they cover.
-struct Grid {
+pub(crate) struct Grid {
     low: Vec2,
     cell: f32,
     columns: usize,
@@ -183,7 +183,12 @@ impl Grid {
 }
 
 /// Shortens a line to where `value` is between two limits along it.
-fn clip(line: [Vec3; 2], value: fn(Vec3) -> f32, low: f32, high: f32) -> Option<[Vec3; 2]> {
+pub(crate) fn clip(
+    line: [Vec3; 2],
+    value: fn(Vec3) -> f32,
+    low: f32,
+    high: f32,
+) -> Option<[Vec3; 2]> {
     let [a, b] = line;
     let (p, q) = (value(a), value(b));
     if p.max(q) < low || p.min(q) > high {
@@ -209,27 +214,16 @@ impl Scene {
     /// The same, with how the view draws each, and whether it keeps its own
     /// colour where faces have the colour.
     pub fn painted_outline(&self, from: &Viewpoint) -> Vec<([Vec2; 2], Graphics, bool)> {
-        let right = from.forward.cross(from.up).normalize();
-        let up = right.cross(from.forward);
-        let seen = |p: [f32; 3]| {
-            let p = Vec3::from_array(p) - from.origin;
-            Vec3::new(p.dot(right), p.dot(up), p.dot(from.forward))
-        };
-        let (mut faces, mut lines) = (vec![], vec![]);
+        let seen = from.placed();
+        let mut lines = vec![];
         for chunk in self.chunks.values() {
-            let points: Vec<_> = chunk.vertices.iter().map(|v| seen(v.position)).collect();
-            let (corners, _) = chunk.triangles.as_chunks::<3>();
             let shown = |i: u32| chunk.vertices[i as usize].skip & from.sight.bits() == 0;
-            let corners = corners.iter().filter(|t| shown(t[0]));
-            let triangles = corners.map(|t| t.map(|i| points[i as usize]));
-            let ahead = triangles.filter(|t| t.iter().any(|p| p.z > 0.0));
-            faces.extend(ahead.filter_map(Face::new));
             let (ends, _) = chunk.lines.as_chunks::<2>();
             let ends = ends.iter().filter(|e| shown(e[0]));
             lines.extend(ends.filter_map(|e| {
                 let end = &chunk.vertices[e[0] as usize];
                 let paint = (paint_of(end), keeps_color(end));
-                let line = e.map(|i| points[i as usize]);
+                let line = e.map(|i| seen(chunk.vertices[i as usize].position));
                 let line = clip(line, |p| p.z, 0.0, from.depth)?;
                 let line = match from.crop {
                     Some((left, right)) => clip(line, |p| p.x, left, right)?,
@@ -238,19 +232,66 @@ impl Scene {
                 Some((line, paint))
             }));
         }
-        if from.see_through {
-            faces.clear();
+        let grid = Grid::of(self, from);
+        grid.seen(
+            &lines,
+            |(line, _)| *line,
+            |ends, (_, (paint, own))| (ends, *paint, *own),
+        )
+    }
+}
+
+impl Viewpoint {
+    /// Where things in the scene are from here: to the right, up and away.
+    fn placed(&self) -> impl Fn([f32; 3]) -> Vec3 {
+        let Self {
+            origin, forward, ..
+        } = *self;
+        let right = forward.cross(self.up).normalize();
+        let up = right.cross(forward);
+        move |p| {
+            let p = Vec3::from_array(p) - origin;
+            Vec3::new(p.dot(right), p.dot(up), p.dot(forward))
         }
-        let grid = Grid::new(faces);
+    }
+}
+
+impl Grid {
+    /// Every face that hides something from a viewpoint.
+    pub(crate) fn of(scene: &Scene, from: &Viewpoint) -> Self {
+        if from.see_through {
+            return Self::new(vec![]);
+        }
+        let seen = from.placed();
+        let mut faces = vec![];
+        for chunk in scene.chunks.values() {
+            let points: Vec<_> = chunk.vertices.iter().map(|v| seen(v.position)).collect();
+            let (corners, _) = chunk.triangles.as_chunks::<3>();
+            let shown = |i: u32| chunk.vertices[i as usize].skip & from.sight.bits() == 0;
+            let corners = corners.iter().filter(|t| shown(t[0]));
+            let triangles = corners.map(|t| t.map(|i| points[i as usize]));
+            let ahead = triangles.filter(|t| t.iter().any(|p| p.z > 0.0));
+            faces.extend(ahead.filter_map(Face::new));
+        }
+        Self::new(faces)
+    }
+
+    /// The parts of many things that can be seen, each the line of one.
+    pub(crate) fn seen<T: Sync, U: Send>(
+        &self,
+        all: &[T],
+        line: impl Fn(&T) -> [Vec3; 2] + Sync,
+        make: impl Fn([Vec2; 2], &T) -> U + Sync,
+    ) -> Vec<U> {
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let share = lines.len().div_ceil(cores).max(200);
+        let share = all.len().div_ceil(cores).max(200);
+        let (line, make) = (&line, &make);
         std::thread::scope(|scope| {
-            let parts = lines.chunks(share).map(|part| {
-                let grid = &grid;
+            let parts = all.chunks(share).map(|part| {
                 scope.spawn(move || {
                     let mut found = vec![];
-                    for (line, (paint, own)) in part {
-                        grid.visible(*line, |seen| found.push((seen, *paint, *own)));
+                    for one in part {
+                        self.visible(line(one), |seen| found.push(make(seen, one)));
                     }
                     found
                 })

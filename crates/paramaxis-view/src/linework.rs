@@ -105,6 +105,7 @@ impl Scene {
         let mut scene = Self {
             chunks: self.chunks.clone(),
             origin: self.origin,
+            patterns: self.patterns.clone(),
             ..Self::default()
         };
         for chunk in scene.chunks.values_mut() {

@@ -2715,8 +2715,8 @@ impl Document {
                 if matches!(m.coat.hatch, crate::Hatch::Own(id) if deleted.contains(&id)) {
                     m.coat.hatch = crate::Hatch::None;
                 }
-                if matches!(m.face, crate::Hatch::Own(id) if deleted.contains(&id)) {
-                    m.face = crate::Hatch::None;
+                if matches!(m.coat.face, crate::Hatch::Own(id) if deleted.contains(&id)) {
+                    m.coat.face = crate::Hatch::None;
                 }
             }
             Record::Upright(u) => {

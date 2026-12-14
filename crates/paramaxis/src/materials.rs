@@ -230,13 +230,7 @@ impl App {
             Message::Texture(texture) => self.change_coat(|coat| coat.set_texture(texture)),
             Message::Hatch(hatch) => self.change_coat(|coat| coat.hatch = hatch),
             Message::Face(face) => {
-                if self.keep_material()
-                    && let Some(id) = self.review.materials.chosen
-                    && let Ok(material) = self.doc.material(id).cloned()
-                {
-                    let material = Material { face, ..material };
-                    self.change("Change Material", |t| t.set_material(id, material));
-                }
+                self.change_coat(|coat| coat.face = face);
             }
             Message::Patterns => {
                 if self.keep_material() {
@@ -446,7 +440,10 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
                     faint("On its face"),
                     pick_list(
                         faces,
-                        Some(Filling(material.face, doc.hatch_name(material.face).into())),
+                        Some(Filling(
+                            material.coat.face,
+                            doc.hatch_name(material.coat.face).into()
+                        )),
                         |h| Message::Face(h.0)
                     )
                     .text_size(TEXT_SIZE)

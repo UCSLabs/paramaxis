@@ -761,3 +761,154 @@ fn edges_are_as_wide_and_as_dashed_as_their_pens() {
     let red = (0..250_000).filter(|i| is_red(*i)).count();
     assert!((1000..12_000).contains(&red), "{red}");
 }
+
+/// A wall 3 m long and 3 m high of bricks, and maybe another in front of its
+/// left half.
+fn bricks(has_other: bool) -> Document {
+    let mut doc = Document::new();
+    let kind = doc.default_wall_type();
+    doc.transact("Walls", |t| {
+        let mut layer = Layer::new(LayerFunction::Structure, 100.0);
+        layer.material = Some(t.add_material("Facing Brick")?);
+        t.set_structure(kind, WallStructure::new(vec![], vec![layer], vec![])?)?;
+        let level = t.create_level(None, 0.0)?;
+        let mut wall = |x: f64, y: f64| {
+            let line = Line2::new(Point2::new(0.0, y), Point2::new(x, y));
+            let up = WallExtent::Up(3000.0);
+            t.create_wall(&WallPlacement::new(kind, level, line, up))
+        };
+        wall(3000.0, 0.0)?;
+        if has_other {
+            wall(1500.0, -2000.0)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    doc
+}
+
+fn from_the_south(scene: &Scene) -> paramaxis_view::Viewpoint {
+    paramaxis_view::Viewpoint {
+        origin: scene.locate(Point2::new(0.0, -5000.0), 0.0),
+        forward: glam::Vec3::Y,
+        up: glam::Vec3::Z,
+        depth: 20.0,
+        sight: DetailLevel::Fine.into(),
+        see_through: false,
+        crop: None,
+    }
+}
+
+#[test]
+fn courses_of_bricks_are_lines_where_they_can_be_seen() {
+    let ruled = |doc: &Document, least: f64| {
+        let scene = Scene::new(&BuildingModel::new(doc));
+        scene.hatching(&from_the_south(&scene), 50.0, least)
+    };
+    let length = |lines: &[[Vec2; 2]]| -> f32 { lines.iter().map(|[a, b]| a.distance(*b)).sum() };
+    let one = bricks(false);
+    let all = ruled(&one, 0.0);
+    // Level ones 75 mm apart, and the ends of bricks between them.
+    assert_eq!(all.len(), 1);
+    assert!((all[0].spacing - 0.075).abs() < 1e-6);
+    let sorted = |all: &[paramaxis_view::Ruled]| -> [Vec<[Vec2; 2]>; 2] {
+        let lines = all.iter().flat_map(|r| r.lines.iter().copied());
+        let (level, upright) = lines.partition(|[a, b]| (a.y - b.y).abs() < 1e-4);
+        [level, upright]
+    };
+    let [courses, ends] = sorted(&all);
+    assert!((39..=41).contains(&courses.len()));
+    assert!((length(&courses) / courses.len() as f32 - 3.0).abs() < 0.01);
+    for [a, _] in &courses {
+        let k = a.y / 0.075;
+        assert!((k - k.round()).abs() < 1e-2, "{a}");
+    }
+    assert!((length(&ends) - 40.0).abs() < 3.0, "{}", length(&ends));
+    assert!(
+        ends.iter()
+            .all(|[a, b]| (a.distance(*b) - 0.075).abs() < 1e-3)
+    );
+    // All of it goes when some of it is too close for the scale.
+    assert!(ruled(&one, 0.08).is_empty());
+
+    // What stands in front hides them, and has its own.
+    let two = bricks(true);
+    let [both, _] = sorted(&ruled(&two, 0.0));
+    assert!((length(&both) - length(&courses)).abs() < 3.5);
+    let across = |x: f32| {
+        let lines = both.iter();
+        let over = lines.filter(|[a, b]| a.x.min(b.x) < x && a.x.max(b.x) > x);
+        over.count()
+    };
+    assert!(across(0.75) <= 41 && across(2.25) <= 41);
+
+    // One that is see-through has none.
+    let scene = Scene::new(&BuildingModel::new(&one));
+    let through = paramaxis_view::Viewpoint {
+        see_through: true,
+        ..from_the_south(&scene)
+    };
+    assert!(scene.hatching(&through, 50.0, 0.0).is_empty());
+}
+
+#[test]
+fn the_image_has_the_same_courses_of_bricks() {
+    let instance = wgpu::Instance::default();
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        eprintln!("skipped: no GPU available");
+        return;
+    };
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&Default::default())).expect("a device");
+    let doc = bricks(false);
+    let scene = Arc::new(Scene::new(&BuildingModel::new(&doc)));
+    let mut renderer = Renderer::new(&device, FORMAT);
+    // So much of the middle of the wall across the whole image.
+    let mut image = |half_height: f32, style: VisualStyle, on_paper: bool| {
+        let frame = Frame {
+            key: 7,
+            scene: scene.clone(),
+            projection: Projection::Flat(FlatView {
+                centre: scene.locate(Point2::new(1500.0, -5000.0), 1500.0),
+                forward: glam::Vec3::Y,
+                half_height,
+                depth: 20.0,
+                steps: paramaxis_view::NO_STEPS,
+            }),
+            selected: Arc::default(),
+            style,
+            dark: false,
+            on_paper,
+            only_shadows: None,
+            sun: None,
+            sky: Arc::default(),
+            lines: Lines::default(),
+            sight: DetailLevel::Fine.into(),
+            size: SIZE,
+        };
+        renderer.prepare(&device, &queue, &frame);
+        read(&device, &queue, &renderer)
+    };
+    let grey = |image: &[u8], x: u32, y: u32| i32::from(image[((y * SIZE.0 + x) * 4) as usize]);
+    // 0.6 m over 256 pixels, so that courses are 32 of them apart.
+    for style in [VisualStyle::HiddenLine, VisualStyle::Shaded] {
+        let plain = image(0.3, style, true);
+        let ruled = image(0.3, style, false);
+        let dark: Vec<u32> = (0..SIZE.1)
+            .filter(|y| grey(&ruled, 100, *y) + 20 < grey(&plain, 100, *y))
+            .collect();
+        // Where a joint of the bricks is not, at any rate.
+        let heights = dark.iter().map(|y| 1.8 - (*y as f32 + 0.5) / 256.0 * 0.6);
+        let off = heights.map(|h| (h / 0.075 - (h / 0.075).round()).abs() * 0.075);
+        assert!((8..=20).contains(&dark.len()), "{dark:?}");
+        assert!(off.into_iter().all(|off| off < 0.004), "{dark:?}");
+    }
+    // From far off they would only be grey, so there are none.
+    let style = VisualStyle::HiddenLine;
+    let far = image(8.0, style, false);
+    assert_eq!(grey(&far, 128, 128), 255);
+    // What is realistic has its bricks already.
+    let real = VisualStyle::Realistic;
+    let [a, b] = [true, false].map(|on_paper| image(0.3, real, on_paper));
+    assert!(a == b);
+}

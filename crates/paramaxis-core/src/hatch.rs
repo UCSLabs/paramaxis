@@ -35,6 +35,14 @@ pub enum Hatch {
     Grid600,
     /// Real tiles, 1200 mm by 600.
     Grid1200,
+    /// Real courses of bricks, each half a brick along from the last.
+    Brickwork,
+    /// The same of blocks.
+    Blockwork,
+    /// Real courses of roof tiles.
+    RoofTiles,
+    /// Real level boards, 150 mm high.
+    Cladding,
     /// One of the project's own.
     Own(ElementId),
 }
@@ -312,18 +320,18 @@ pub fn write_patterns<'a>(patterns: impl IntoIterator<Item = &'a Pattern>) -> St
 }
 
 /// Every pattern of a project, to draw with.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Patterns(Arc<BTreeMap<ElementId, Pattern>>);
 
 impl Patterns {
-    fn families(&self, hatch: Hatch) -> (&[Family], bool) {
+    /// The lines that make one up, and whether their sizes are real.
+    pub fn families(&self, hatch: Hatch) -> (&[Family], bool) {
         match hatch {
             Hatch::Own(id) => match self.0.get(&id) {
                 Some(own) => (&own.families, own.is_real),
                 None => (&[], false),
             },
-            Hatch::Grid600 | Hatch::Grid1200 => (hatch.built_in(), true),
-            _ => (hatch.built_in(), false),
+            _ => (hatch.built_in(), hatch.is_real()),
         }
     }
 
@@ -367,7 +375,7 @@ impl Patterns {
 
 impl Hatch {
     /// Those that every project has.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 17] = [
         Self::None,
         Self::Diagonal,
         Self::Double,
@@ -381,7 +389,20 @@ impl Hatch {
         Self::Earth,
         Self::Grid600,
         Self::Grid1200,
+        Self::Brickwork,
+        Self::Blockwork,
+        Self::RoofTiles,
+        Self::Cladding,
     ];
+
+    /// Whether it is one of those always there that have the sizes of real things.
+    fn is_real(self) -> bool {
+        use Hatch::{Blockwork, Brickwork, Cladding, Grid600, Grid1200, RoofTiles};
+        matches!(
+            self,
+            Grid600 | Grid1200 | Brickwork | Blockwork | RoofTiles | Cladding
+        )
+    }
 
     /// `None` for one of a project's own, which says itself.
     pub fn name(self) -> Option<&'static str> {
@@ -399,6 +420,10 @@ impl Hatch {
             Self::Earth => "Earth",
             Self::Grid600 => "Tiles 600 × 600",
             Self::Grid1200 => "Tiles 1200 × 600",
+            Self::Brickwork => "Brickwork",
+            Self::Blockwork => "Blockwork",
+            Self::RoofTiles => "Roof tiles",
+            Self::Cladding => "Boards 150",
             Self::Own(_) => return None,
         })
     }
@@ -417,11 +442,51 @@ impl Hatch {
         }
     }
 
+    /// What drawings mostly have where they look at something named like this.
+    pub(crate) fn usual_face(texture: Texture, words: &[&str]) -> Self {
+        match texture {
+            Texture::Tiles if words.contains(&"ceiling") => match words.contains(&"1200") {
+                true => Self::Grid1200,
+                false => Self::Grid600,
+            },
+            Texture::Brick => Self::Brickwork,
+            Texture::Block => Self::Blockwork,
+            Texture::RoofTiles => Self::RoofTiles,
+            Texture::Boards if words.contains(&"cladding") => Self::Cladding,
+            _ => Self::None,
+        }
+    }
+
     fn built_in(self) -> &'static [Family] {
         match self {
             Self::None | Self::Own(_) => &[],
             Self::Grid600 => const { &[whole(0.0, 600.0, 0.0), whole(90.0, 600.0, 0.0)] },
             Self::Grid1200 => const { &[whole(0.0, 600.0, 0.0), whole(90.0, 1200.0, 0.0)] },
+            Self::Brickwork => {
+                const {
+                    &[
+                        whole(0.0, 75.0, 0.0),
+                        broken(90.0, 112.5, 0.0, 75.0, &[75.0, -75.0]),
+                    ]
+                }
+            }
+            Self::Blockwork => {
+                const {
+                    &[
+                        whole(0.0, 225.0, 0.0),
+                        broken(90.0, 225.0, 0.0, 225.0, &[225.0, -225.0]),
+                    ]
+                }
+            }
+            Self::RoofTiles => {
+                const {
+                    &[
+                        whole(0.0, 200.0, 0.0),
+                        broken(90.0, 150.0, 0.0, 200.0, &[200.0, -200.0]),
+                    ]
+                }
+            }
+            Self::Cladding => const { &[whole(0.0, 150.0, 0.0)] },
             Self::Diagonal => const { &[whole(45.0, 2.0, 0.0)] },
             Self::Double => const { &[whole(45.0, 3.0, 0.0), whole(45.0, 3.0, 0.7)] },
             Self::Crossed => const { &[whole(45.0, 2.5, 0.0), whole(135.0, 2.5, 0.0)] },
@@ -504,7 +569,7 @@ impl Document {
             true => layers.next_back(),
             false => layers.next(),
         };
-        let hatch = self.material(layer?.material?).ok()?.face;
+        let hatch = self.material(layer?.material?).ok()?.coat.face;
         if hatch == Hatch::None {
             return None;
         }
@@ -552,7 +617,7 @@ impl Document {
         let all = self.materials().into_iter();
         let uses = |m: &ElementId| {
             let material = self.material(*m);
-            material.is_ok_and(|m| [m.coat.hatch, m.face].contains(&Hatch::Own(id)))
+            material.is_ok_and(|m| [m.coat.hatch, m.coat.face].contains(&Hatch::Own(id)))
         };
         let types = self.types_in(Category::FilledRegions).into_iter();
         let types = types.filter(|t| {
@@ -597,6 +662,14 @@ impl Transaction<'_> {
 }
 
 impl Family {
+    /// Its lines inside some loops, where one inside another is a hole, for
+    /// millimetres and dots so large.
+    pub fn lines(&self, loops: &[&[Point2]], unit: f64, paper: f64) -> Vec<[Point2; 2]> {
+        let mut found = vec![];
+        self.add(loops, unit, DOT * paper, &mut found);
+        found
+    }
+
     /// `unit` is how large its millimetres are where the loops are.
     fn add(&self, loops: &[&[Point2]], unit: f64, dot: f64, found: &mut Vec<[Point2; 2]>) {
         let (sin, cos) = self.angle.to_radians().sin_cos();
@@ -713,7 +786,7 @@ mod tests {
             }
             // Twice as far apart, so half as much.
             let ratio = length(&near) / length(&far);
-            if [Hatch::Grid600, Hatch::Grid1200].contains(&hatch) {
+            if hatch.is_real() {
                 assert!((ratio - 1.0).abs() < 1e-9 && !near.is_empty(), "real sizes");
                 continue;
             }

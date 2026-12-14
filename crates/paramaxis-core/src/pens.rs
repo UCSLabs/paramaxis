@@ -256,6 +256,7 @@ impl OwnLinePattern {
 /// How wide lines are at one scale, and what their patterns are.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pens {
+    scale: u32,
     model: [f64; 16],
     annotation: [f64; 16],
     own: BTreeMap<ElementId, Dashes>,
@@ -264,6 +265,7 @@ pub struct Pens {
 impl Default for Pens {
     fn default() -> Self {
         Self {
+            scale: 100,
             model: PENS,
             annotation: PENS,
             own: BTreeMap::new(),
@@ -272,6 +274,11 @@ impl Default for Pens {
 }
 
 impl Pens {
+    /// The scale that they are for, as one to so many.
+    pub fn scale(&self) -> u32 {
+        self.scale
+    }
+
     /// How wide something is drawn on paper, if that is not as usual.
     pub fn width(&self, graphics: &Graphics, kind: CategoryKind, is_cut: bool) -> Option<f64> {
         let pen = match is_cut {
@@ -316,6 +323,7 @@ impl Document {
     pub fn pens(&self, scale: u32) -> Pens {
         let weights = self.line_weights();
         Pens {
+            scale,
             model: *weights.at(scale),
             annotation: weights.annotation,
             own: self

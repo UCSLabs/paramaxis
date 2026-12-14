@@ -1505,6 +1505,7 @@ pub struct BuildingModel {
     dug: BTreeMap<ElementId, f64>,
     moment: Option<crate::Moment>,
     era: crate::phase::Era,
+    patterns: crate::Patterns,
 }
 
 /// A room as it is enclosed.
@@ -1575,6 +1576,11 @@ impl BuildingModel {
         let mut model = Self::default();
         model.update(doc, None);
         model
+    }
+
+    /// The patterns that faces can have.
+    pub fn patterns(&self) -> &crate::Patterns {
+        &self.patterns
     }
 
     pub(crate) fn for_moment(moment: Option<crate::Moment>) -> Self {
@@ -1832,6 +1838,9 @@ impl BuildingModel {
                             || self.slabs.contains_key(id)))
             })
         });
+        if contained.is_none() {
+            self.patterns = doc.patterns();
+        }
         let era = self.era.clone();
         let candidate = |id: ElementId| {
             let status = era.includes(doc, id).then(|| era.status(doc, id))?;

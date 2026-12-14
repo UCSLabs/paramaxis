@@ -24,12 +24,20 @@ struct Globals {
     ground: vec4<f32>,
     // Opposite corners of the only part to draw those in.
     within: vec4<f32>,
+    // Where the scene is, for patterns on faces, and how many metres there a
+    // millimetre on paper is, or 0 to draw none.
+    hatching: vec4<f32>,
     // For a section that jogs: from which pixel to which each part goes, and
     // the greatest depth to show there, with 1 last if there is one.
     steps: array<vec4<f32>, 8>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
+// For each pattern on faces where its families of lines start, how many there
+// are, and whether their sizes are real. Then the families: each has its way,
+// spacing and offset, then where it starts, how much further on the next one
+// does, the length of its dashes and how many those are, then the dashes.
+@group(0) @binding(2) var<uniform> hatches: array<vec4<f32>, 1024>;
 @group(1) @binding(0) var sun_map: texture_depth_2d;
 @group(1) @binding(1) var sun_sampler: sampler_comparison;
 
@@ -68,6 +76,8 @@ struct Fragment {
     // What a view says about it: 1 if it is faded, 2 more if it is a line that
     // belongs to nothing with faces.
     @location(3) @interpolate(flat) paint: u32,
+    // The number of the pattern on it, from 1, or 0 if it is plain.
+    @location(4) @interpolate(flat) hatch: u32,
 }
 
 // Part way to the background, if a view fades it.
@@ -189,6 +199,7 @@ fn project(in: Vertex) -> Fragment {
     out.normal = in.normal;
     out.world = in.position;
     out.material = in.material & 0x9fffffffu;
+    out.hatch = in.skip >> 24u;
     out.paint = ((in.material >> 30u) & 1u) | ((in.material >> 28u) & 2u);
     return out;
 }
@@ -246,11 +257,78 @@ fn face(in: Fragment) -> @location(0) vec4<f32> {
     if is_cut_away(in.clip) {
         discard;
     }
+    let at = laid_out(in.world + globals.hatching.xyz, in.normal);
+    let right = dpdx(at);
+    let down = dpdy(at);
     let colour = plain_face(in);
     if globals.only_shadows > 0.0 {
         return colour;
     }
-    return faded(colour, in);
+    var line = 0.0;
+    if in.hatch != 0u && globals.hatching.w > 0.0 && abs(in.normal.z) < 0.999 {
+        line = hatched(in.hatch, at, right, down);
+    }
+    var ink = colour.rgb * 0.45;
+    if is_flat() {
+        ink = select(vec3(0.42), vec3(0.62, 0.64, 0.68), is_dark());
+    }
+    return faded(vec4(mix(colour.rgb, ink, line), colour.a), in);
+}
+
+// How much of a pixel the lines of a pattern cover, at a place on a face that
+// changes by so much to the next pixel either way.
+fn hatched(number: u32, at: vec2<f32>, right: vec2<f32>, down: vec2<f32>) -> f32 {
+    let what = hatches[number];
+    // Those that are not real have their sizes in millimetres on paper.
+    let unit = select(globals.hatching.w, 1.0, what.z > 0.0);
+    let width = max(globals.per_mm / 4.0, 1.0);
+    var row = u32(what.x);
+    var most = 0.0;
+    var closest = 0.0;
+    for (var i = 0u; i < u32(what.y); i++) {
+        let a = hatches[row];
+        let b = hatches[row + 1u];
+        let dashes = u32(b.w);
+        let first = row + 2u;
+        row = first + (dashes + 3u) / 4u;
+        let way = a.xy;
+        let beside = vec2(-way.y, way.x);
+        let apart = a.z * unit;
+        // How large a pixel is across the lines and along them.
+        let pixel = max(length(vec2(dot(right, beside), dot(down, beside))), 1.0e-7);
+        closest = max(closest, pixel / apart);
+        let out = dot(at, beside) - a.w * unit;
+        let k = round(out / apart);
+        var cover = clamp(0.5 * width + 0.5 - abs(out - k * apart) / pixel, 0.0, 1.0);
+        if cover <= 0.0 {
+            continue;
+        }
+        if dashes > 0u {
+            let step = b.z * unit;
+            let along = dot(at, way) - (b.x + k * b.y) * unit;
+            let on = along - floor(along / step) * step;
+            let grain = max(length(vec2(dot(right, way), dot(down, way))), 1.0e-7);
+            var so_far = 0.0;
+            var part = 0.0;
+            for (var d = 0u; d < dashes; d++) {
+                let dash = hatches[first + d / 4u][d % 4u] * unit;
+                if dash >= 0.0 {
+                    // Dots are as long as they are wide.
+                    let half = 0.5 * max(dash, width * grain);
+                    let middle = so_far + half;
+                    let off = abs(on - middle);
+                    let near = min(off, step - off);
+                    part = max(part, clamp((half - near) / grain + 0.5, 0.0, 1.0));
+                }
+                so_far += abs(dash);
+            }
+            cover *= part;
+        }
+        most = max(most, cover);
+    }
+    // They would only be grey closer together than this. All of it goes at
+    // once, as some of it would look like another.
+    return most * (1.0 - smoothstep(0.22, 0.4, closest));
 }
 
 fn plain_face(in: Fragment) -> vec4<f32> {
@@ -289,8 +367,11 @@ fn plain_face(in: Fragment) -> vec4<f32> {
 
 // A place on a face, across and up it.
 fn flattened(in: Fragment) -> vec2<f32> {
-    let at = in.world + globals.origin.xyz;
-    let n = normalize(in.normal);
+    return laid_out(in.world + globals.origin.xyz, in.normal);
+}
+
+fn laid_out(at: vec3<f32>, normal: vec3<f32>) -> vec2<f32> {
+    let n = normalize(normal);
     if abs(n.z) > 0.999 {
         return at.xy;
     }
@@ -664,7 +745,7 @@ fn stroke(in: StrokeFragment) -> @location(0) vec4<f32> {
             at -= length;
         }
     }
-    return edge_colour(Fragment(in.clip, vec3(0.0), vec3(0.0), in.material, in.paint));
+    return edge_colour(Fragment(in.clip, vec3(0.0), vec3(0.0), in.material, in.paint, 0u));
 }
 
 // Points of a scan, each a small square that stays the same size on the screen.

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use glam::{DVec3, Vec3};
 use paramaxis_core::{
     BuildingModel, Category, Coat, Color, ComponentShape, Design, DetailLevel, ElementId, Graphics,
-    Hatch, Layers, Line2, LinePattern, PartShape, PlacedCloud, Point2, Prism, SectionBox, Sight,
-    SlabShape, Texture, WallOpening, WallShape,
+    Hatch, Layers, Line2, LinePattern, PartShape, Patterns, PlacedCloud, Point2, Prism, SectionBox,
+    Sight, SlabShape, Texture, WallOpening, WallShape,
 };
 
 use crate::Ray;
@@ -40,6 +40,14 @@ pub(crate) enum Material {
 }
 
 impl Material {
+    /// The number of the pattern on it, where vertices have that.
+    fn hatch(self) -> u32 {
+        match self {
+            Self::Coat(coat) => crate::hatching::code(coat.face),
+            _ => 0,
+        }
+    }
+
     pub fn code(self) -> u32 {
         match self {
             Self::Wall => 0,
@@ -160,6 +168,8 @@ pub struct Scene {
     pub(crate) within: Option<SectionBox>,
     pub(crate) centre: Vec3,
     pub(crate) radius: f32,
+    /// What the patterns on its faces are.
+    pub(crate) patterns: Patterns,
 }
 
 /// Part of a scene. Never changed once made, so its address says whether it
@@ -266,7 +276,10 @@ impl Scene {
             low = low.min(DVec3::new(p.x, p.y, bottom) / MM_PER_M);
             high = high.max(DVec3::new(p.x, p.y, top) / MM_PER_M);
         }
-        let mut scene = Self::default();
+        let mut scene = Self {
+            patterns: model.patterns().clone(),
+            ..Self::default()
+        };
         if low.x <= high.x {
             scene.origin = (low + high) / 2.0;
         }
@@ -285,10 +298,16 @@ impl Scene {
         let mut scene = Self {
             chunks: self.chunks.clone(),
             origin: self.origin,
+            patterns: model.patterns().clone(),
             ..Self::default()
         };
         scene.rebuild(model, changed.iter().map(|id| chunk_of(*id)).collect());
         scene
+    }
+
+    /// Whether the patterns on its faces are as a model has them.
+    pub fn has_patterns_of(&self, model: &BuildingModel) -> bool {
+        self.patterns == *model.patterns()
     }
 
     /// The same scene with some things in other colours, or faded.
@@ -296,6 +315,7 @@ impl Scene {
         let mut scene = Self {
             chunks: self.chunks.clone(),
             origin: self.origin,
+            patterns: self.patterns.clone(),
             ..Self::default()
         };
         // Doors and windows are with their walls, wherever those are.
@@ -531,7 +551,7 @@ impl Chunk {
             position: position.to_array(),
             normal: normal.to_array(),
             material: material.code(),
-            skip: self.skip,
+            skip: self.skip | material.hatch(),
         });
         self.vertices.len() as u32 - 1
     }
@@ -846,6 +866,7 @@ impl Chunk {
                     color: prism.color,
                     texture,
                     hatch: Hatch::None,
+                    face: Hatch::None,
                 }),
             };
             let points = &prism.outline;
@@ -885,6 +906,7 @@ impl Chunk {
                         color: i.color,
                         texture: i.texture,
                         hatch: Hatch::None,
+                        face: Hatch::None,
                     })
                 });
                 self.face(&[a, b, c, d], normal, material);

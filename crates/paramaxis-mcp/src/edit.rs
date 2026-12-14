@@ -1639,7 +1639,8 @@ fn run(
             }
             if let Some(name) = a.optional("face")? {
                 let found = t.hatch_named(name);
-                new.face = found.ok_or_else(|| format!("there is no hatch called {name:?}"))?;
+                new.coat.face =
+                    found.ok_or_else(|| format!("there is no hatch called {name:?}"))?;
             }
             if let Some(parts) = a.numbers("colour")? {
                 let fits = |v: &f64| v.fract() == 0.0 && (0.0..=255.0).contains(v);

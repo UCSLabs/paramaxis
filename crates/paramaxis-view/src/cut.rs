@@ -10,6 +10,7 @@ use paramaxis_core::{
 };
 
 use crate::Scene;
+use crate::hatching::VIEWS;
 use crate::scene::{Chunk, Element, MM_PER_M, Material, Vertex, painted_end, painted_face};
 
 /// What is this close to the side of the box is not in it, in metres. So a
@@ -27,6 +28,7 @@ const CUT: Coat = Coat {
     },
     texture: Texture::Plain,
     hatch: Hatch::None,
+    face: Hatch::None,
 };
 
 /// One side of the box. Inwards is where `normal · p` is more than `from`.
@@ -309,7 +311,7 @@ fn trim(side: &Side, triangles: Vec<Triangle>, lines: &mut Vec<Line>) -> Vec<Tri
             true => -across,
             false => across,
         };
-        let outline = outlines.entry(triangle.skip).or_default();
+        let outline = outlines.entry(triangle.skip & VIEWS).or_default();
         outline.push(Segment { ends, out });
     }
     for (skip, outline) in outlines {
@@ -386,7 +388,8 @@ impl Chunk {
             let cut = triangles.into_iter().filter(|t| t.is_cut);
             faces.extend(cut.map(|t| Triangle {
                 material: Material::Coat(coat).code(),
-                skip: t.skip | DetailLevel::Coarse.bit(),
+                // What is cut has no pattern of what is looked at.
+                skip: t.skip & VIEWS | DetailLevel::Coarse.bit(),
                 ..t
             }));
             lines.extend(edges.into_iter().map(|l| Line {
@@ -591,6 +594,7 @@ impl Scene {
         let mut scene = Self {
             origin: self.origin,
             within: Some(*within),
+            patterns: self.patterns.clone(),
             ..Self::default()
         };
         let trimmed = |(key, chunk): &(&u64, &Arc<Chunk>)| {
@@ -903,6 +907,7 @@ mod tests {
                 color,
                 texture: Texture::Plain,
                 hatch: Hatch::None,
+                face: Hatch::None,
             };
             // Areas of what faces up at the top of the box.
             let area = |scene: &Scene, level: DetailLevel, material: Option<u32>| -> f64 {

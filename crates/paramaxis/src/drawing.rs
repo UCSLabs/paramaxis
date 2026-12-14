@@ -11,7 +11,7 @@ use paramaxis_core::{
     ScheduleRow, Sheet, Side, Sight, Sizes, Upright, Viewport, VisualStyle,
 };
 use paramaxis_tools::{Plane, depths, extent, stepped_faces, stepped_layers};
-use paramaxis_view::{Camera, FlatView, Lines, Projection, Scene, Shot, Viewpoint};
+use paramaxis_view::{Camera, FlatView, Lines, Projection, Ruled, Scene, Shot, Viewpoint};
 
 use crate::linework::Linework;
 use crate::plan::{CUT_FILL, FAINT, INK, Plan};
@@ -245,6 +245,17 @@ impl Drawing {
     pub fn hatched(&mut self, lines: Vec<[Point2; 2]>, spacing: f64) {
         if !lines.is_empty() && spacing >= CLOSEST {
             self.push(Item::Hatch { lines, spacing });
+        }
+    }
+
+    /// Adds the patterns on faces that a view looks at, placed by `paper`, which
+    /// takes millimetres.
+    fn ruled(&mut self, all: Vec<Ruled>, scale: f64, paper: impl Fn(f64, f64) -> Point2) {
+        self.layer = "Patterns";
+        for Ruled { lines, spacing } in all {
+            let place = |q: glam::Vec2| paper(f64::from(q.x) * 1000.0, f64::from(q.y) * 1000.0);
+            let lines = lines.into_iter().map(|l| l.map(place)).collect();
+            self.hatched(lines, spacing * 1000.0 / scale);
         }
     }
 
@@ -714,6 +725,7 @@ fn elevation(
             .then_some(((left / 1000.0) as f32, (right / 1000.0) as f32)),
     };
     // Realistic pictures go without.
+    let mut ruled = vec![];
     let lines = match style == VisualStyle::Realistic && has_picture {
         true => vec![],
         false if steps.len() > 1 => {
@@ -725,12 +737,19 @@ fn elevation(
                     crop: Some(((from / 1000.0) as f32, (to / 1000.0) as f32)),
                     ..viewpoint
                 };
-                (to > from).then(|| scene.painted_outline(&view))
+                (to > from).then(|| {
+                    ruled.extend(scene.hatching(&view, scale, CLOSEST * scale / 1000.0));
+                    scene.painted_outline(&view)
+                })
             });
             parts.flatten().collect()
         }
-        false => scene.painted_outline(&viewpoint),
+        false => {
+            ruled = scene.hatching(&viewpoint, scale, CLOSEST * scale / 1000.0);
+            scene.painted_outline(&viewpoint)
+        }
     };
+    drawing.ruled(ruled, scale, paper);
     drawing.layer = "Outlines";
     for ([a, b], paint, keeps) in lines {
         let ends = [a, b].map(|q| paper(f64::from(q.x) * 1000.0, f64::from(q.y) * 1000.0));
@@ -1061,6 +1080,10 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
     if picture.is_some() && style == VisualStyle::Realistic {
         lines.clear();
     }
+    let ruled = match style == VisualStyle::Realistic && picture.is_some() {
+        true => vec![],
+        false => scene.hatching(&viewpoint, scale, CLOSEST * scale / 1000.0),
+    };
     if let Some(picture) = picture {
         drawing.layer = "Pictures";
         drawing.push(Item::Picture {
@@ -1070,8 +1093,9 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
             over: false,
             picture,
         });
-        drawing.layer = "Outlines";
     }
+    drawing.ruled(ruled, scale, |x, y| p(x / scale, y / scale));
+    drawing.layer = "Outlines";
     for (line, paint, keeps) in lines {
         let ends = line.map(|q| paper(q.x, q.y));
         drawing.pen = Pen::of(&paint, &pens, CategoryKind::Model, false);

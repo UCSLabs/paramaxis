@@ -427,6 +427,7 @@ const SOIL: Coat = Coat {
     },
     texture: Texture::Plain,
     hatch: Hatch::Earth,
+    face: Hatch::None,
 };
 
 /// Joins shapes with upright sides that go on where another stops, so that

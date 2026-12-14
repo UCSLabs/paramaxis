@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use glam::{DVec3, Mat4, Vec2, Vec3};
-use paramaxis_core::{ElementId, PlacedCloud, SectionBox, Sight, VisualStyle};
+use paramaxis_core::{ElementId, Patterns, PlacedCloud, SectionBox, Sight, VisualStyle};
 use wgpu::util::DeviceExt;
 
 use crate::scene::{Chunk, Vertex};
@@ -51,6 +51,9 @@ struct Globals {
     ground: [f32; 4],
     /// Opposite corners of the only part to draw shadows in.
     within: [f32; 4],
+    /// Where the scene is, for patterns on faces, and how many metres there a
+    /// millimetre on paper is, or 0 to draw none.
+    hatching: [f32; 4],
     /// Where a section cuts further on.
     steps: [[f32; 4]; paramaxis_core::MOST_STEPS],
 }
@@ -141,6 +144,9 @@ pub struct Renderer {
     copy: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     globals_layout: wgpu::BindGroupLayout,
+    /// Patterns on faces, with what they were last, and how many there were.
+    hatches: wgpu::Buffer,
+    hatched_with: Option<(Patterns, usize)>,
     /// The scene on the GPU, and its chunks by key.
     scene: Option<Arc<Scene>>,
     meshes: BTreeMap<u64, Mesh>,
@@ -230,8 +236,8 @@ impl Renderer {
         // Shared by both scene pipelines, so one bind group serves them.
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
+            entries: &[0, 2].map(|binding| wgpu::BindGroupLayoutEntry {
+                binding,
                 visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
@@ -239,7 +245,7 @@ impl Renderer {
                     min_binding_size: None,
                 },
                 count: None,
-            }],
+            }),
         });
         let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scene"),
@@ -497,6 +503,13 @@ impl Renderer {
                 ..Default::default()
             }),
             globals_layout,
+            hatches: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("patterns on faces"),
+                size: (crate::hatching::ROWS * size_of::<[f32; 4]>()) as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            hatched_with: None,
             scene: None,
             meshes: BTreeMap::new(),
             clouds: vec![],
@@ -564,6 +577,12 @@ impl Renderer {
             within: frame
                 .only_shadows
                 .map_or([0.0; 4], |[low, high]| [low.x, low.y, high.x, high.y]),
+            hatching: {
+                let is_shown = !frame.on_paper && !is_real && frame.only_shadows.is_none();
+                let scale = frame.lines.pens.scale() as f32 / 1000.0;
+                let from = frame.scene.hatched_from().as_vec3();
+                from.extend(if is_shown { scale } else { 0.0 }).to_array()
+            },
             steps: frame.projection.steps(view),
         };
         if let Some(view) = self.views.get_mut(&frame.key)
@@ -592,6 +611,12 @@ impl Renderer {
             // Only now, as several views of different scenes can be open, and
             // those that stay the same have no need of theirs.
             self.load(device, frame);
+            let patterns = (frame.scene.patterns.clone(), crate::hatching::count());
+            if self.hatched_with.as_ref() != Some(&patterns) {
+                let table = crate::hatching::table(&patterns.0);
+                queue.write_buffer(&self.hatches, 0, bytemuck::cast_slice(&table));
+                self.hatched_with = Some(patterns);
+            }
             let view = &self.views[&frame.key];
             queue.write_buffer(&view.globals, 0, bytemuck::bytes_of(&globals));
             let is_flat = matches!(frame.projection, Projection::Flat(_));
@@ -692,10 +717,16 @@ impl Renderer {
         let globals_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("globals"),
             layout: &self.globals_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: globals.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: globals.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.hatches.as_entire_binding(),
+                },
+            ],
         });
         View {
             globals,

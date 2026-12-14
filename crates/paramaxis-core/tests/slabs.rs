@@ -214,7 +214,7 @@ fn faces_have_patterns_that_start_from_their_middle() {
             Ok((tile, board))
         })
         .unwrap();
-    assert_eq!(p.doc.material(board).unwrap().face, Hatch::None);
+    assert_eq!(p.doc.material(board).unwrap().coat.face, Hatch::None);
     assert_eq!(p.doc.face_of(id, false), None, "boards are on top");
     let laid = p.doc.face_of(id, true).unwrap();
     assert_eq!((laid.hatch, laid.turn), (Hatch::Grid600, 0.0));
@@ -255,8 +255,9 @@ fn faces_have_patterns_that_start_from_their_middle() {
         .transact("Own", |t| {
             let own = t.add_pattern(Pattern::plain("Planks", 0.0, 150.0, None))?;
             let face = Hatch::Own(own);
-            let like = t.material(tile)?.clone();
-            t.set_material(tile, Material { face, ..like })?;
+            let mut like = t.material(tile)?.clone();
+            like.coat.face = face;
+            t.set_material(tile, like)?;
             Ok(own)
         })
         .unwrap();

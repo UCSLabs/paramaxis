@@ -165,6 +165,7 @@ pub(crate) fn slanted(id: ElementId, wall: &WallShape) -> ComponentShape {
         color: BODY,
         texture: Texture::Plaster,
         hatch: crate::Hatch::None,
+        face: crate::Hatch::None,
     };
     let [coat, inner] = wall.coats.map(|c| c.unwrap_or(plain));
     let (x, y) = wall.normal();

@@ -7,6 +7,7 @@
 mod camera;
 mod cut;
 mod fade;
+mod hatching;
 mod linework;
 mod outline;
 mod picture;
@@ -16,6 +17,7 @@ mod strokes;
 
 pub use camera::{Camera, FlatView, NO_STEPS, Projection, Ray};
 pub use fade::{fade, set_fade};
+pub use hatching::Ruled;
 pub use outline::Viewpoint;
 pub use picture::Shot;
 pub use renderer::{Frame, Renderer, Sunlight};

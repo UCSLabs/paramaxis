@@ -106,14 +106,20 @@ pub struct Coat {
     /// What drawings fill it with where it is cut.
     #[serde(default)]
     pub hatch: Hatch,
+    /// What drawings fill it with where they look at it, and do not cut it.
+    #[serde(default, skip_serializing_if = "is_plain")]
+    pub face: Hatch,
 }
 
 impl Coat {
-    /// Gives it another surface, and the hatching that usually goes with that
-    /// unless it had some other already.
+    /// Gives it another surface, and the patterns that usually go with that
+    /// unless it had some others already.
     pub fn set_texture(&mut self, texture: Texture) {
         if self.hatch == Hatch::usual(self.texture) {
             self.hatch = Hatch::usual(texture);
+        }
+        if self.face == Hatch::usual_face(self.texture, &[]) {
+            self.face = Hatch::usual_face(texture, &[]);
         }
         self.texture = texture;
     }
@@ -125,9 +131,6 @@ pub struct Material {
     pub name: String,
     #[serde(flatten)]
     pub coat: Coat,
-    /// What drawings fill it with where they look at it, and do not cut it.
-    #[serde(default, skip_serializing_if = "is_plain")]
-    pub face: Hatch,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -177,8 +180,8 @@ impl From<Stored> for Material {
                 manufacturer,
                 keynote,
             } => Self {
-                face,
                 coat: Coat {
+                    face,
                     color,
                     texture,
                     hatch: hatch.unwrap_or_else(|| Self::named(&*name).coat.hatch),
@@ -293,11 +296,7 @@ impl Material {
                 color,
                 texture,
                 hatch,
-            },
-            face: match words.contains(&"ceiling") && texture == Texture::Tiles {
-                true if words.contains(&"1200") => Hatch::Grid1200,
-                true => Hatch::Grid600,
-                false => Hatch::None,
+                face: Hatch::usual_face(texture, &words),
             },
             name,
             description: String::new(),
@@ -384,7 +383,7 @@ impl Transaction<'_> {
             self.rename(id, &material.name)?;
         }
         self.check_hatch(material.coat.hatch)?;
-        self.check_hatch(material.face)?;
+        self.check_hatch(material.coat.face)?;
         let name = self.material(id)?.name.clone();
         self.write(id, Some(Record::Material(Material { name, ..material })));
         Ok(())

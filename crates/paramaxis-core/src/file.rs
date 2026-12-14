@@ -92,8 +92,9 @@ use crate::{
 /// 115 what to print and how,
 /// 116 numbers of clouds put elsewhere,
 /// 117 parts of pictures,
-/// and 118 heights on elevations and sections. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 118;
+/// 118 heights on elevations and sections,
+/// and 119 courses of bricks, blocks, tiles and boards on faces. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 119;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -758,7 +759,7 @@ impl Document {
                 Record::AreaScheme(name) => unique("area scheme".into(), name)?,
                 Record::Material(m) => {
                     self.check_hatch(m.coat.hatch)?;
-                    self.check_hatch(m.face)?;
+                    self.check_hatch(m.coat.face)?;
                     unique("material".into(), &m.name)?;
                 }
                 Record::Pattern(pattern) => {

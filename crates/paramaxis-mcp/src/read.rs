@@ -117,7 +117,7 @@ pub fn overview(project: &mut Project) -> Outcome {
                 "name": doc.name(m).unwrap_or_default(),
                 "surface": coat.map(|c| c.texture.name()),
                 "hatch": coat.map(|c| doc.hatch_name(c.hatch)),
-                "face": doc.material(m).map(|m| doc.hatch_name(m.face)).ok(),
+                "face": doc.material(m).map(|m| doc.hatch_name(m.coat.face)).ok(),
                 "colour": coat.map(|c| [c.color.r, c.color.g, c.color.b]),
             })
         }).collect::<Vec<_>>(),

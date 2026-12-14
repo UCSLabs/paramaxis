@@ -30,7 +30,7 @@ fn everything() -> (Project, ElementId) {
             };
             t.set_region_style(mask, style)?;
             look.manufacturer = "Kiln & Co".into();
-            look.face = Hatch::Grid1200;
+            look.coat.face = Hatch::Brickwork;
             t.set_material(brick, look)?;
             let mut layer = Layer::new(LayerFunction::Structure, 215.0);
             layer.material = Some(brick);
@@ -1495,7 +1495,7 @@ fn files_saved_by_format_59_still_open() {
 #[test]
 fn files_saved_by_format_60_still_open() {
     let doc = Document::from_file(include_str!("data/format-60.paramaxis")).unwrap();
-    assert_eq!(doc.hatches().len(), 14);
+    assert_eq!(doc.hatches().len(), 18);
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
@@ -1698,7 +1698,7 @@ fn files_saved_by_format_84_still_open() {
 #[test]
 fn files_saved_by_format_85_still_open() {
     let doc = Document::from_file(include_str!("data/format-85.paramaxis")).unwrap();
-    assert_eq!(doc.hatches().len(), 14);
+    assert_eq!(doc.hatches().len(), 18);
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
@@ -1708,7 +1708,7 @@ fn files_saved_by_format_86_still_open() {
     assert!(
         doc.materials()
             .iter()
-            .any(|m| doc.material(*m).unwrap().face == Hatch::Grid1200)
+            .any(|m| doc.material(*m).unwrap().coat.face == Hatch::Grid1200)
     );
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
@@ -1981,12 +1981,19 @@ fn files_saved_by_format_117_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_118_still_open() {
+    let doc = Document::from_file(include_str!("data/format-118.paramaxis")).unwrap();
+    assert_eq!(doc.hatches().len(), 18);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_118_still_open() {
-    assert_eq!(FORMAT_VERSION, 118);
-    let text = include_str!("data/format-118.paramaxis");
+fn files_saved_by_format_119_still_open() {
+    assert_eq!(FORMAT_VERSION, 119);
+    let text = include_str!("data/format-119.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

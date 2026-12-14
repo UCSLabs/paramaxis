@@ -194,6 +194,7 @@ impl Document {
                     color: PLAIN,
                     texture: Texture::Plain,
                     hatch: crate::Hatch::None,
+                    face: crate::Hatch::None,
                 });
                 (vec![[-width, FACING - width, 0.0, height]], coat)
             }
@@ -203,6 +204,7 @@ impl Document {
                     color,
                     texture: prism(vec![], 0.0, 0.0, color).texture,
                     hatch: crate::Hatch::None,
+                    face: crate::Hatch::None,
                 };
                 (profile.strips().into_iter().map(up).collect(), coat)
             }

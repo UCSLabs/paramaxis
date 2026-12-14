@@ -5402,7 +5402,7 @@ impl App {
                 Some(model) => {
                     let touched = model.update(&self.doc, Some(&changes));
                     if let Some(scene) = self.moment_scenes.get_mut(&moment)
-                        && !touched.is_empty()
+                        && (!touched.is_empty() || !scene.has_patterns_of(model))
                     {
                         *scene = Arc::new(scene.updated(model, &touched));
                     }
@@ -5413,7 +5413,7 @@ impl App {
                 }
             }
         }
-        if !touched.is_empty() {
+        if !touched.is_empty() || !self.scene.has_patterns_of(&self.model) {
             self.scene = Arc::new(self.scene.updated(&self.model, &touched));
         }
         self.refresh_partial();
@@ -14615,6 +14615,54 @@ mod tests {
         assert!((loaded.spacing - 50.8).abs() < 1e-9);
         ui.0.change("Delete", |t| t.delete(id));
         assert_eq!((hatch(&ui), lines(&ui)), (Hatch::None, 0));
+    }
+
+    #[test]
+    fn faces_of_walls_show_the_pattern_of_their_material() {
+        use paramaxis_core::{Hatch, Layer, LayerFunction, Point2, WallStructure};
+        let (mut ui, _) = room();
+        let kind = ui.0.doc.default_wall_type();
+        let mut own = None;
+        ui.0.change("Courses", |t| {
+            let pattern = paramaxis_core::Pattern {
+                is_real: true,
+                ..paramaxis_core::Pattern::plain("Courses", 0.0, 300.0, None)
+            };
+            let id = t.add_pattern(pattern)?;
+            own = Some(id);
+            let brick = t.add_material("Facing Brick")?;
+            let mut material = t.material(brick)?.clone();
+            assert_eq!(material.coat.face, Hatch::Brickwork);
+            material.coat.face = Hatch::Own(id);
+            t.set_material(brick, material)?;
+            let layer = Layer {
+                material: Some(brick),
+                ..Layer::new(LayerFunction::Structure, 200.0)
+            };
+            t.set_structure(kind, WallStructure::new(vec![], vec![layer], vec![])?)
+        });
+        let spacing = |ui: &Ui| {
+            let scene = &ui.0.scene;
+            let view = paramaxis_view::Viewpoint {
+                origin: scene.locate(Point2::new(0.0, -50_000.0), 0.0),
+                forward: glam::Vec3::Y,
+                up: glam::Vec3::Z,
+                depth: 200.0,
+                sight: paramaxis_core::DetailLevel::Fine.into(),
+                see_through: false,
+                crop: None,
+            };
+            let ruled = scene.hatching(&view, 100.0, 0.0);
+            ruled.iter().map(|r| r.spacing).fold(0.0, f64::max)
+        };
+        assert!((spacing(&ui) - 0.3).abs() < 1e-6);
+        // Walls stay as they are when only the pattern changes.
+        let own = own.unwrap();
+        ui.0.change("Wider", |t| {
+            let wider = t.pattern(own)?.scaled(2.0);
+            t.set_pattern(own, wider)
+        });
+        assert!((spacing(&ui) - 0.6).abs() < 1e-6);
     }
 
     #[test]
