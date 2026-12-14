@@ -338,7 +338,7 @@ impl Document {
                 Listed::Upright(Some(Side::Model(id))) => Placed::Saved(id),
                 Listed::Upright(None) => Placed::Model,
                 Listed::Schedule(id) => Placed::Schedule(id),
-                Listed::Sheet(_) => return None,
+                Listed::Sheet(_) | Listed::Upright(Some(Side::Sheet(_))) => return None,
             };
             // Some may be on several. The first will do.
             let mut sheets = self.sheets().into_iter();

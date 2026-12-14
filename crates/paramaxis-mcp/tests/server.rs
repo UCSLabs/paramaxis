@@ -828,6 +828,9 @@ fn a_set_of_drawings_can_be_made() {
     assert_eq!(plan["scale"], 50);
     assert_eq!(plan["crop"], json!([[-2000, -2000], [10000, 8000]]));
 
+    let note = json!({"op": "create_text", "view": made(13), "at": [20, 20], "text": "As built"});
+    edit(&mut server, json!([note])).unwrap();
+
     // Moving one keeps what is not mentioned, and nothing is tagged twice.
     let (sheet, cut) = (made(13), made(5));
     let again = edit(

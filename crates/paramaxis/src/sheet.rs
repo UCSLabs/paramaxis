@@ -1,7 +1,7 @@
 //! A sheet on screen, its settings in the Properties palette, and its PDF.
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,18 +12,18 @@ use iced::widget::{
 };
 use iced::{
     Center, Element, Event, Fill, FillPortion, Point, Rectangle, Renderer, Size, Task, Theme,
-    alignment, mouse,
+    alignment, keyboard, mouse,
 };
 use paramaxis_core::{
     BuildingModel, Category, Document, ElementId, Facing, GuideGrid, PaperSize, Placed, Point2,
-    ProjectInfo, Sheet, SheetRevision, Viewport,
+    ProjectInfo, Sheet, SheetRevision, Side, Viewport,
 };
 use paramaxis_exchange::CadFormat;
 use paramaxis_view::Scene;
 
 use crate::drawing::{self, Align, Drawing, HAIR, Item, MEDIUM, Picture, TEXT, THICK, THIN, p};
 // Sheets are paper, and white whatever the window is.
-use crate::plan::{ACCENT, INK, SHEET, Transform, pen, tone};
+use crate::plan::{ACCENT, Choice as Picking, INK, Mark, SHEET, Transform, pen, tone};
 
 const TEXT_SIZE: f32 = 12.0;
 /// From the edge of the paper to the border.
@@ -41,6 +41,30 @@ pub enum Message {
     Moved(usize, f64, f64),
     /// A view being dragged from the browser was let go at a place on it.
     Dropped(Point2),
+    /// The pointer moved or clicked while drawing, and how far is near it.
+    Drawing(Point2),
+    Drew(Point2, f64),
+    /// Something drawn on the sheet itself was clicked, or dragged so far.
+    PickedMark(ElementId, Picking),
+    MovedMark(ElementId, f64, f64),
+}
+
+/// What is being drawn on a sheet.
+#[derive(Default)]
+pub struct Drafting {
+    /// How it looks so far.
+    pub preview: Option<Mark>,
+    /// The place that the next one is drawn from.
+    pub from: Option<Point2>,
+}
+
+/// What a sheet is shown with.
+pub struct Shown<'a> {
+    /// Whether something is being dragged that could go on it.
+    pub catching: bool,
+    pub selected: &'a BTreeSet<ElementId>,
+    /// `None` unless something is being drawn.
+    pub drafting: Option<Drafting>,
 }
 
 /// A sheet that has a tab.
@@ -56,6 +80,10 @@ pub struct SheetView {
     frame: Drawing,
     guide: Option<GuideGrid>,
     parts: Vec<(Viewport, Drawing)>,
+    /// What is drawn on the sheet itself, how that looks, and where its lines end.
+    marks: Vec<(ElementId, Mark)>,
+    written: Drawing,
+    ends: Vec<Point2>,
     pub selected: Option<usize>,
     view: Option<Transform>,
     /// How large it was when last drawn.
@@ -77,6 +105,9 @@ impl SheetView {
             frame: Drawing::default(),
             guide: None,
             parts: vec![],
+            marks: vec![],
+            written: Drawing::default(),
+            ends: vec![],
             selected: None,
             view: None,
             seen: Cell::new(Size::new(800.0, 600.0)),
@@ -112,6 +143,16 @@ impl SheetView {
             (*viewport, drawing)
         });
         self.parts = parts.collect();
+        let on = Side::Sheet(self.id);
+        let marks = doc.written_on(on, 1.0, model).into_iter();
+        self.marks = marks.map(|(id, a)| (id, Mark::new(doc, a))).collect();
+        self.written = Drawing::default();
+        for (_, mark) in &self.marks {
+            self.written.layer = mark.layer();
+            mark.add_to(&mut self.written, 1.0, INK);
+        }
+        let lines = doc.detail_lines_at(on).into_iter();
+        self.ends = lines.flat_map(|(_, l)| [l.start, l.end]).collect();
         self.size = sheet.size.size();
         self.frame = title_block(doc, sheet);
         self.guide = doc.guide_of(sheet);
@@ -140,6 +181,7 @@ impl SheetView {
     #[cfg(test)]
     pub fn words(&self) -> Vec<String> {
         let items = self.parts.iter().flat_map(|(_, part)| &part.items);
+        let items = items.chain(&self.written.items);
         let words = items.filter_map(|item| match item {
             drawing::Item::Text { text, .. } => Some(text.clone()),
             _ => None,
@@ -155,6 +197,7 @@ impl SheetView {
             part.shift(viewport.at.x, viewport.at.y);
             whole.append(part);
         }
+        whole.append(self.written.clone());
         whole
     }
 
@@ -164,6 +207,42 @@ impl SheetView {
             let (w, h) = self.size;
             Transform::fit(&[p(-5.0, -5.0), p(w + 5.0, h + 5.0)], size)
         })
+    }
+
+    /// What is drawn on the sheet itself at a place, the last one first.
+    fn mark_at(&self, at: Point2, reach: f64) -> Option<ElementId> {
+        let mut marks = self.marks.iter().rev();
+        let found = marks.find(|(_, mark)| mark.is_at(at, crate::plan::PAPER_TEXT, reach));
+        found.map(|(id, _)| *id)
+    }
+
+    /// Where a point goes when it is drawn near a place: to the end of a line,
+    /// or else level with the last point or on the guide grid.
+    fn snapped(&self, at: Point2, from: Option<Point2>, reach: f64) -> Point2 {
+        let gap = |q: &&Point2| (q.x - at.x).hypot(q.y - at.y);
+        let end = self.ends.iter().min_by(|a, b| gap(a).total_cmp(&gap(b)));
+        if let Some(end) = end.filter(|q| gap(q) <= reach) {
+            return *end;
+        }
+        let onto = |v: f64, last: Option<f64>, lines: Vec<f64>| {
+            let near = last.into_iter().chain(lines);
+            let near = near.filter(|l| (l - v).abs() <= reach);
+            near.min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
+                .unwrap_or(v)
+        };
+        let guide = self.guide.as_ref();
+        p(
+            onto(
+                at.x,
+                from.map(|q| q.x),
+                guide.map_or(vec![], |g| g.across().collect()),
+            ),
+            onto(
+                at.y,
+                from.map(|q| q.y),
+                guide.map_or(vec![], |g| g.up().collect()),
+            ),
+        )
     }
 
     /// How far a viewport goes when dragged so many millimetres: on to the
@@ -193,12 +272,11 @@ impl SheetView {
         Some((p(at.x + a.x, at.y + a.y), p(at.x + b.x, at.y + b.y)))
     }
 
-    /// `catching` if something is being dragged that could go on it.
-    pub fn view(&self, catching: bool) -> Element<'_, Message> {
+    pub fn view<'a>(&'a self, shown: Shown<'a>) -> Element<'a, Message> {
         // What is in one canvas has its pictures over its lines.
         iced::widget::stack![
             canvas::Canvas::new(Under(self)).width(Fill).height(Fill),
-            canvas::Canvas::new(Paper(self, catching))
+            canvas::Canvas::new(Paper(self, shown))
                 .width(Fill)
                 .height(Fill),
         ]
@@ -633,7 +711,7 @@ impl canvas::Program<Message> for Under<'_> {
     }
 }
 
-struct Paper<'a>(&'a SheetView, bool);
+struct Paper<'a>(&'a SheetView, Shown<'a>);
 
 #[derive(Default)]
 struct State {
@@ -641,6 +719,9 @@ struct State {
     /// A viewport being dragged: where the pointer started and is, and whether
     /// it has gone far enough to mean it.
     drag: Option<(usize, Point, Point, bool)>,
+    /// The same of something drawn on the sheet itself.
+    held: Option<(ElementId, Point, Point, bool)>,
+    modifiers: keyboard::Modifiers,
 }
 
 /// How far a viewport goes on the sheet when the pointer goes so far.
@@ -677,10 +758,29 @@ impl canvas::Program<Message> for Paper<'_> {
         let size = bounds.size();
         let view = self.0.transform(size);
         let publish = |message| Some(canvas::Action::publish(message));
+        let reach = REACH * view.scale();
         match *event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+                state.modifiers = modifiers;
+                None
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let at = cursor.position_in(bounds)?;
                 let on = view.to_model(at, size);
+                if let Some(drafting) = &self.1.drafting {
+                    let on = self.0.snapped(on, drafting.from, reach);
+                    return publish(Message::Drew(on, reach)).map(canvas::Action::and_capture);
+                }
+                if let Some(mark) = self.0.mark_at(on, reach / 2.0) {
+                    state.held = Some((mark, at, at, false));
+                    let choice = Picking::from(state.modifiers);
+                    // Dragging one of several takes them all.
+                    if choice == Picking::Replace && self.1.selected.contains(&mark) {
+                        return Some(canvas::Action::capture());
+                    }
+                    return publish(Message::PickedMark(mark, choice))
+                        .map(canvas::Action::and_capture);
+                }
                 let under = (0..self.0.parts.len()).rev().find(|i| {
                     let corners = self.0.corners(*i);
                     corners.is_some_and(|(a, b)| {
@@ -700,11 +800,20 @@ impl canvas::Program<Message> for Paper<'_> {
                     state.pan = None;
                     return Some(canvas::Action::capture());
                 }
-                if self.1
+                if self.1.catching
                     && button == mouse::Button::Left
                     && let Some(at) = cursor.position_in(bounds)
                 {
                     return publish(Message::Dropped(view.to_model(at, size)));
+                }
+                if let Some((mark, from, to, moved)) = state.held.take() {
+                    let by = to - from;
+                    let (x, y) = (f64::from(by.x), f64::from(-by.y));
+                    let scale = view.scale();
+                    return match moved {
+                        true => publish(Message::MovedMark(mark, x * scale, y * scale)),
+                        false => None,
+                    };
                 }
                 let (i, from, to, moved) = state.drag.take()?;
                 self.0.lifted.set(None);
@@ -716,6 +825,16 @@ impl canvas::Program<Message> for Paper<'_> {
                     let moved = position - *last;
                     *last = position;
                     return publish(Message::ViewChanged(view.panned(moved)));
+                }
+                if self.1.drafting.is_some() {
+                    let on = view.to_model(cursor.position_in(bounds)?, size);
+                    let from = self.1.drafting.as_ref().and_then(|d| d.from);
+                    return publish(Message::Drawing(self.0.snapped(on, from, reach)));
+                }
+                if let Some((_, from, to, moved)) = &mut state.held {
+                    *to = cursor.position_from(bounds.position())?;
+                    *moved |= from.distance(*to) > THRESHOLD;
+                    return Some(canvas::Action::request_redraw());
                 }
                 let (i, from, to, moved) = state.drag.as_mut()?;
                 *to = cursor.position_from(bounds.position())?;
@@ -767,6 +886,7 @@ impl canvas::Program<Message> for Paper<'_> {
                     draw(frame, part, view, (viewport.at.x, viewport.at.y));
                 }
             }
+            draw(frame, &sheet.written, view, (0.0, 0.0));
         };
         let still = if dragging.is_some() {
             let mut frame = Frame::new(renderer, size);
@@ -798,6 +918,16 @@ impl canvas::Program<Message> for Paper<'_> {
             );
             overlay.stroke(&frame, pen(ACCENT, 1.5));
         }
+        let by = state.held.filter(|(.., moved)| *moved);
+        let by = by.map_or(iced::Vector::ZERO, |(_, from, to, _)| to - from);
+        for (id, mark) in &sheet.marks {
+            if self.1.selected.contains(id) {
+                mark.draw(&mut overlay, view.panned(by), 1, ACCENT);
+            }
+        }
+        if let Some(preview) = self.1.drafting.as_ref().and_then(|d| d.preview.as_ref()) {
+            preview.draw(&mut overlay, view, 1, ACCENT);
+        }
         vec![still, overlay.into_geometry()]
     }
 
@@ -807,8 +937,11 @@ impl canvas::Program<Message> for Paper<'_> {
         _bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if state.pan.is_some() || state.drag.is_some_and(|(.., moved)| moved) {
+        let dragging = state.drag.is_some_and(|(.., moved)| moved);
+        if state.pan.is_some() || dragging || state.held.is_some_and(|(.., moved)| moved) {
             mouse::Interaction::Grabbing
+        } else if self.1.drafting.is_some() {
+            mouse::Interaction::Crosshair
         } else {
             mouse::Interaction::default()
         }

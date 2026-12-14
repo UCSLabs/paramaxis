@@ -510,6 +510,8 @@ fn everything() -> (Project, ElementId) {
                 ],
                 ..Default::default()
             })?;
+            let words = Draft::Text(Note::new(Point2::new(20.0, 30.0), "On paper"));
+            t.create_draft_on(Side::Sheet(sheet), words)?;
             assert!(t.sheet(sheet).is_ok());
             t.set_project(ProjectInfo {
                 name: "A building".into(),
@@ -1800,12 +1802,23 @@ fn files_saved_by_format_107_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_108_still_open() {
+    let doc = Document::from_file(include_str!("data/format-108.paramaxis")).unwrap();
+    assert!(
+        doc.sheets()
+            .iter()
+            .all(|id| doc.drawn_on(Side::Sheet(*id), 1.0).is_empty())
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_108_still_open() {
-    assert_eq!(FORMAT_VERSION, 108);
-    let text = include_str!("data/format-108.paramaxis");
+fn files_saved_by_format_109_still_open() {
+    assert_eq!(FORMAT_VERSION, 109);
+    let text = include_str!("data/format-109.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

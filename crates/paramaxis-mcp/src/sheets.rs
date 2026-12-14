@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use paramaxis_core::{
-    Category, Document, ElementId, Facing, Line2, Note, PaperSize, Part, Placed, Point2, Reference,
-    Revision, Schedule, Sheet, Transaction, ViewKind, Viewport,
+    Category, Document, Draft, ElementId, Facing, Line2, Note, PaperSize, Part, Placed, Point2,
+    Reference, Revision, Schedule, Sheet, Side, Transaction, ViewKind, Viewport,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -92,9 +92,14 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "create_text",
-        about: "Writes a note on a plan.",
+        about: "Writes a note on a plan, or on a sheet itself for what is about all of it.",
         required: &[
-            PLAN,
+            (
+                "view",
+                Id,
+                "A plan or a level, or the number of a sheet, where points are in mm on paper \
+                 from its bottom left corner.",
+            ),
             ("at", Point, "The left end of its first line."),
             ("text", Text, "\\n starts a new line."),
         ],
@@ -410,7 +415,10 @@ pub fn run(
             Ok(vec![])
         }
         "create_text" => {
-            let view = plan(t, names, a)?;
+            let is_number = a.get("view").and_then(Json::as_str);
+            let is_number = is_number.is_none_or(|n| n.starts_with('$'));
+            let sheet = is_number.then(|| a.id(t, names, "view").ok()).flatten();
+            let sheet = sheet.filter(|id| t.sheet(*id).is_ok());
             let mut note = Note::new(a.point("at")?, a.text("text")?.trim());
             if a.get("width").is_some() {
                 note.width = Some(a.number("width")?);
@@ -418,7 +426,13 @@ pub fn run(
             if a.get("points_to").is_some() {
                 note.leader = vec![a.point("points_to")?];
             }
-            one(t.create_note(view, note)?)
+            one(match sheet {
+                Some(sheet) => t.create_draft_on(Side::Sheet(sheet), Draft::Text(note))?,
+                None => {
+                    let view = plan(t, names, a)?;
+                    t.create_note(view, note)?
+                }
+            })
         }
         "create_tags" => {
             let view = plan(t, names, a)?;

@@ -1726,7 +1726,7 @@ impl Document {
             | Category::DetailItems
             | Category::FilledRegions => &[Comments],
             Category::Tags => &[Leader],
-            Category::TextNotes => &[Contents, TextAlign, TextWidth],
+            Category::TextNotes => &[Contents, TextAlign, TextWidth, Comments],
             Category::ImportedDrawings => &[Level, Comments],
             Category::Areas => &[Level, Area, Perimeter, Number, Name, Comments],
             Category::Rooms => &[
@@ -2081,6 +2081,9 @@ impl Document {
                 Shape::Note(_) => Self::instance_built_ins(Category::TextNotes),
                 Shape::Drafting(_) if i.shape.tagged().is_some() => {
                     Self::instance_built_ins(Category::Tags)
+                }
+                Shape::Drafting(_) if self.note(target).is_ok() => {
+                    Self::instance_built_ins(Category::TextNotes)
                 }
                 Shape::Drafting(_) if i.shape.is_drawn_line() => {
                     &[BuiltIn::LineStyle, BuiltIn::Comments]
@@ -2961,7 +2964,7 @@ impl Record {
                         Shape::Note(n) => ids.contains(&n.view),
                         Shape::Drafting(d) => {
                             let section = match d.side {
-                                Some(crate::Side::Section(id)) => Some(id),
+                                Some(crate::Side::Section(id) | crate::Side::Sheet(id)) => Some(id),
                                 _ => None,
                             };
                             let mut on = [d.view, section].into_iter().flatten();

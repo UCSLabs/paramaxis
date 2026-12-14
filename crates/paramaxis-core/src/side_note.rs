@@ -124,7 +124,7 @@ impl Document {
                     right: line.direction_at(0.0),
                 }
             }
-            Side::Model(_) => return None,
+            Side::Model(_) | Side::Sheet(_) => return None,
         })
     }
 

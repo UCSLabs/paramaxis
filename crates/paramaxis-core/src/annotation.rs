@@ -262,7 +262,7 @@ impl Document {
                         }
                         crate::Draft::Cloud { outline, revision } => {
                             let paper = f64::from(self.view_scale(view).unwrap_or(100));
-                            let on = Some(crate::Placed::Plan(view));
+                            let on = self.sheet_of(crate::Placed::Plan(view));
                             self.cloud_drawn(outline, *revision, paper, on)?
                         }
                         kind => self.drawn(view, kind, Some(model))?,

@@ -466,6 +466,9 @@ impl Document {
                 "only a 3D view has a name of its own".into(),
             )),
             (Some(Side::Section(section)), None) => self.section_cut(section).map(|_| ()),
+            (Some(Side::Sheet(_)), None) => {
+                Err(Error::InvalidValue("a sheet is not a view".into()))
+            }
             _ => Ok(()),
         }
     }

@@ -1342,7 +1342,7 @@ fn corners([a, b]: [Point2; 2]) -> [Point2; 4] {
 }
 
 /// Height of writing on paper.
-const PAPER_TEXT: f64 = 2.5;
+pub const PAPER_TEXT: f64 = 2.5;
 
 /// Something written on a plan.
 pub enum Mark {

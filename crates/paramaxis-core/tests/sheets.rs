@@ -275,3 +275,86 @@ fn drawings_on_a_sheet_have_numbers() {
     edit(&mut p.doc, &|s| s.renumber(plan, "")).unwrap();
     assert_eq!(number(&p.doc, plan).unwrap(), "3");
 }
+
+#[test]
+fn sheets_are_drawn_on() {
+    let mut p = project();
+    let at = Point2::new;
+    let (first, second) = p
+        .doc
+        .transact("Sheets", |t| {
+            Ok((
+                t.create_sheet(sheet("A1", &[]))?,
+                t.create_sheet(sheet("A2", &[]))?,
+            ))
+        })
+        .unwrap();
+    let cloud = |t: &mut Transaction, sheet| {
+        let outline = vec![at(10.0, 10.0), at(60.0, 10.0), at(60.0, 40.0)];
+        let revision = None;
+        t.create_draft_on(Side::Sheet(sheet), Draft::Cloud { outline, revision })
+    };
+    let made = p
+        .doc
+        .transact("Clouds", |t| {
+            let mut all = t.revisions();
+            (all.per_sheet, all.numberings[0].start) = (true, 5);
+            all.add();
+            t.set_revisions(all.clone(), &[])?;
+            cloud(t, first)?;
+            all.all[0].issued = true;
+            all.add();
+            t.set_revisions(all, &[])?;
+            cloud(t, second)
+        })
+        .unwrap();
+    // Each sheet lists its own, and counts them by itself.
+    let listed = |doc: &Document, id| {
+        let all = doc.sheet_revisions(doc.sheet(id).unwrap()).into_iter();
+        all.map(|r| r.number).collect::<Vec<_>>()
+    };
+    assert_eq!(listed(&p.doc, first), ["P05"]);
+    assert_eq!(listed(&p.doc, second), ["P05"]);
+    let drawn = p.doc.drawn_on(Side::Sheet(second), 1.0);
+    assert_eq!(drawn.len(), 1);
+    assert_eq!(drawn[0].2.label.as_ref().unwrap().1, "P05");
+
+    let north = Draft::North {
+        at: at(0.0, 0.0),
+        turn: 0.0,
+    };
+    let on = |side, draft: &Draft| {
+        let draft = draft.clone();
+        move |t: &mut Transaction<'_>| t.create_draft_on(side, draft).map(drop)
+    };
+    assert!(
+        p.doc
+            .transact("North", on(Side::Sheet(first), &north))
+            .is_err()
+    );
+    let note = Draft::Text(Note::new(at(5.0, 5.0), "Hello"));
+    let level = p.l1;
+    assert!(
+        p.doc
+            .transact("Text", on(Side::Sheet(level), &note))
+            .is_err()
+    );
+    p.doc
+        .transact("Text", on(Side::Sheet(first), &note))
+        .unwrap();
+    // It has the settings that notes on plans have.
+    let (id, _, _) = p.doc.notes()[0];
+    let width = Value::Length(40.0);
+    p.doc
+        .transact("Width", |t| {
+            t.set_parameter(id, BuiltIn::TextWidth, width.clone())
+        })
+        .unwrap();
+    let parameters = p.doc.parameters(id).unwrap();
+    assert!(parameters.iter().any(|s| s.name == "Comments"));
+    let shown = parameters.iter().find(|s| s.name == "Wrap Width");
+    assert_eq!(shown.and_then(|s| s.value.clone()), Some(width));
+    p.doc.transact("Delete", |t| t.delete(second)).unwrap();
+    assert!(p.doc.category(made).is_err());
+    assert_eq!(p.doc.notes().len(), 1);
+}

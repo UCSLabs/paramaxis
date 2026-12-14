@@ -79,6 +79,11 @@ impl DraftKind {
         matches!(self, Self::Crop | Self::Callout)
     }
 
+    /// Whether it can go on a sheet itself.
+    pub fn is_for_sheets(self) -> bool {
+        matches!(self, Self::Line | Self::Region | Self::Mask | Self::Cloud)
+    }
+
     /// Whether it can go on elevations and sections too.
     pub fn is_flat(self) -> bool {
         matches!(
@@ -122,10 +127,11 @@ fn seen_from(doc: &Document, side: Side) -> Result<Plane> {
         Side::Facing(facing) => Plane::facing(facing),
         Side::Section(id) => Plane::section(doc.section_cut(id)?.0),
         Side::Model(_) => {
-            return Err(paramaxis_core::Error::InvalidValue(
+            return Err(Error::InvalidValue(
                 "nothing can be drawn on a 3D view".into(),
             ));
         }
+        Side::Sheet(_) => return Err(Error::InvalidValue("that cannot go on a sheet".into())),
     })
 }
 
@@ -620,6 +626,14 @@ impl DraftTool {
         !self.points.is_empty() || self.pen.is_busy()
     }
 
+    /// The place that the next one is drawn from, if there is one.
+    pub fn from(&self) -> Option<Point2> {
+        match self.kind {
+            DraftKind::Line => self.pen.from(),
+            _ => self.points.last().copied(),
+        }
+    }
+
     /// Leaves a line that has been finished.
     fn draw(
         &mut self,
@@ -675,10 +689,13 @@ impl DraftTool {
         let here = !self.is_begun() || self.side == Some(side);
         (self.over, self.snap) = (Some(side), None);
         self.pen.hover(here.then_some(at));
-        self.preview = match here && self.kind.is_flat() {
+        let is_sheet = matches!(side, Side::Sheet(_));
+        let paper = if is_sheet { 1.0 } else { 100.0 };
+        let suits = self.kind.is_flat() && (!is_sheet || self.kind.is_for_sheets());
+        self.preview = match here && suits {
             true => self
                 .draft(at)
-                .and_then(|d| self.seen(&d).or_else(|| doc.drawn_plainly(&d, 100.0))),
+                .and_then(|d| self.seen(&d).or_else(|| doc.drawn_plainly(&d, paper))),
             false => None,
         };
     }
@@ -703,6 +720,9 @@ impl DraftTool {
     ) -> Result<Option<ElementId>> {
         if !self.kind.is_flat() {
             return Err(Error::InvalidValue("that can only go on a plan".into()));
+        }
+        if matches!(side, Side::Sheet(_)) && !self.kind.is_for_sheets() {
+            return Err(Error::InvalidValue("that cannot go on a sheet".into()));
         }
         if self.is_begun() && self.side != Some(side) {
             return Err(started_elsewhere());

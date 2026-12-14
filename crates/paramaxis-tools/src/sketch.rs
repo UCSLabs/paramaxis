@@ -232,6 +232,11 @@ impl Sketch {
     }
 
     fn edit_region(doc: &Document, id: ElementId, shape: &RegionShape) -> Result<Self> {
+        if let Some(Side::Sheet(_)) = doc.drafted_side(id) {
+            return Err(Error::InvalidValue(
+                "a region on a sheet cannot be changed, so draw another instead".into(),
+            ));
+        }
         let level = drafted_level(doc, id)?;
         let settings = SketchSettings::new(Category::FilledRegions, doc.type_of(id)?);
         let lines = shape.edges().into_iter().flatten();

@@ -223,6 +223,7 @@ pub fn opens(doc: &Document, listed: Listed) -> (Panel, String) {
         Listed::Upright(Some(Side::Model(id))) => Panel::Saved(id),
         Listed::Upright(Some(Side::Facing(f))) => Panel::Elevation(Source::Facing(f)),
         Listed::Upright(Some(Side::Section(id))) => Panel::Elevation(Source::Section(id)),
+        Listed::Upright(Some(Side::Sheet(id))) => Panel::Sheet(id),
     };
     let name = match panel {
         Panel::Sheet(_) => panel.title(doc),

@@ -170,6 +170,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 159. Numbers of the views on a sheet, quoted by sections, callouts and references (8.6, 9.11)
 160. Bold, italic and underlined words and lists in text notes (9.7)
 161. Assistants making views, notes, tags, dimensions, schedules, revisions and sheets, and PDFs of them
+162. Notes, lines, regions and revision clouds drawn on sheets themselves
 
 Cloud features are excluded, as in the spec (21).
 
@@ -292,7 +293,8 @@ Cloud features are excluded, as in the spec (21).
 - Title blocks are the one built in, or any from DWG or DXF files at their
   size on paper, which does not change that of the sheet. Pictures in them
   are left out, and long names run on. The number of a revision is always at
-  the same corner of its cloud, and clouds cannot be drawn on a sheet itself. Matchlines cannot be reshaped, and are on one plan or all of them. Print opens a PDF to print from rather than a print dialog. Text in
+  the same corner of its cloud. What is drawn on a sheet itself cannot be
+  copied, turned or selected with a box there, and regions on one cannot be reshaped. Matchlines cannot be reshaped, and are on one plan or all of them. Print opens a PDF to print from rather than a print dialog. Text in
   PDFs is Helvetica, with no letters beyond western European ones.
 - Detail level cannot be changed for one category,
   nor the patterns and transparency of faces. Underlays show one whole level as it is usually cut, without its rooms, writing or grids,

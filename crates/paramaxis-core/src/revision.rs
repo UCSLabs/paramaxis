@@ -235,27 +235,32 @@ impl Document {
         revision.is_some_and(|r| self.revisions().get(r).is_some_and(|r| r.issued))
     }
 
-    /// The revisions of the clouds on what is on a sheet.
+    /// The revisions of the clouds on a sheet and on what is on it.
     pub fn clouded(&self, sheet: &Sheet) -> BTreeSet<u32> {
+        // No two sheets have the same number.
+        let mut all = self.sheets().into_iter();
+        let own = all.find(|id| self.sheet(*id).is_ok_and(|s| s.number == sheet.number));
+        let own = own.map(Side::Sheet);
         let on = |d: &Drafting, outline: &Loop| {
-            sheet.viewports.iter().any(|v| match v.view {
-                // Of those on a plan, only what is in its crop is on the sheet.
-                Placed::Plan(id) => {
-                    let seen = self.crop(id).is_none_or(|[low, high]| {
-                        let reach = |of: fn(&Point2) -> f64| {
-                            let all = outline.iter().map(of);
-                            let least = all.clone().fold(f64::MAX, f64::min);
-                            (least, all.fold(f64::MIN, f64::max))
-                        };
-                        let (x, y) = (reach(|q| q.x), reach(|q| q.y));
-                        x.0 < high.x && x.1 > low.x && y.0 < high.y && y.1 > low.y
-                    });
-                    seen && d.view == Some(self.whole_view(id))
-                }
-                Placed::Elevation(facing) => d.side == Some(Side::Facing(facing)),
-                Placed::Section(id) => d.side == Some(Side::Section(id)),
-                _ => false,
-            })
+            (own.is_some() && d.side == own)
+                || sheet.viewports.iter().any(|v| match v.view {
+                    // Of those on a plan, only what is in its crop is on the sheet.
+                    Placed::Plan(id) => {
+                        let seen = self.crop(id).is_none_or(|[low, high]| {
+                            let reach = |of: fn(&Point2) -> f64| {
+                                let all = outline.iter().map(of);
+                                let least = all.clone().fold(f64::MAX, f64::min);
+                                (least, all.fold(f64::MIN, f64::max))
+                            };
+                            let (x, y) = (reach(|q| q.x), reach(|q| q.y));
+                            x.0 < high.x && x.1 > low.x && y.0 < high.y && y.1 > low.y
+                        });
+                        seen && d.view == Some(self.whole_view(id))
+                    }
+                    Placed::Elevation(facing) => d.side == Some(Side::Facing(facing)),
+                    Placed::Section(id) => d.side == Some(Side::Section(id)),
+                    _ => false,
+                })
         };
         let clouds = self.instances().filter_map(|(_, i)| match &i.shape {
             Shape::Drafting(
@@ -296,7 +301,7 @@ impl Document {
         outline: &Loop,
         revision: Option<u32>,
         paper: f64,
-        on: Option<Placed>,
+        sheet: Option<ElementId>,
     ) -> Option<Drawn> {
         let revisions = self.revisions();
         let known = revision.and_then(|r| revisions.get(r));
@@ -311,8 +316,7 @@ impl Document {
                 .push((bumps(outline, revisions.arc * paper), false));
         }
         let number = known.map_or(String::new(), |r| {
-            let sheet = on.filter(|_| revisions.per_sheet);
-            let sheet = sheet.and_then(|view| self.sheet_of(view));
+            let sheet = sheet.filter(|_| revisions.per_sheet);
             let sheet = sheet.and_then(|id| self.sheet(id).ok());
             let here = sheet.map(|s| &self.clouded(s) | &s.revised);
             revisions.number(r.id, |id| here.as_ref().is_none_or(|h| h.contains(&id)))

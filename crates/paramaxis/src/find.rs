@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use iced::widget::{button, checkbox, column, pick_list, row, scrollable, text, text_input};
 use iced::{Center, Element, Fill, Theme};
-use paramaxis_core::{Document, ElementId, Note, NoteOn, Point2};
+use paramaxis_core::{Document, ElementId, Note, NoteOn, Point2, Side};
 
 use crate::app::{App, Command};
 use crate::dock::Panel;
@@ -107,6 +107,7 @@ fn matches(text: &str, what: &str, case: bool, whole: bool) -> Vec<Range<usize>>
 fn panel_of(on: NoteOn) -> Option<Panel> {
     match on {
         NoteOn::Plan(view) => Some(Panel::Plan(view)),
+        NoteOn::Side(Side::Sheet(sheet)) => Some(Panel::Sheet(sheet)),
         NoteOn::Side(side) => Source::of(side).map(Panel::Elevation),
     }
 }

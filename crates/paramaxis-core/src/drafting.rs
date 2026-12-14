@@ -26,13 +26,15 @@ pub(crate) struct Drafting {
     pub kind: Draft,
 }
 
-/// An upright view of the building.
+/// An upright view of the building, or a sheet, which is drawn on in the same way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Side {
     Facing(Facing),
     Section(ElementId),
     /// A 3D view with a name of its own. Nothing can be drawn on it.
     Model(ElementId),
+    /// A sheet itself, in millimetres on paper from its bottom left corner.
+    Sheet(ElementId),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -197,6 +199,15 @@ fn arc(centre: Point2, radius: f64, from: f64, to: f64) -> Vec<Point2> {
 }
 
 impl Draft {
+    /// Whether it can be on a sheet itself. There is nothing there to measure,
+    /// and whatever has a size of its own would be as large as it really is.
+    fn suits_sheets(&self) -> bool {
+        matches!(
+            self,
+            Self::Line { .. } | Self::Region(_) | Self::Text(_) | Self::Cloud { .. }
+        )
+    }
+
     pub fn category(&self) -> Category {
         match self {
             Self::Angle { .. } | Self::Radius { .. } | Self::Length { .. } => Category::Dimensions,
@@ -509,6 +520,14 @@ impl Document {
             (Some(view), None) => drop(self.view_kind(view)?),
             (None, Some(Side::Section(section))) => drop(self.section_cut(section)?),
             (None, Some(Side::Facing(_))) => {}
+            (None, Some(Side::Sheet(sheet))) => {
+                self.sheet(sheet)?;
+                if !drafting.kind.suits_sheets() {
+                    return Err(Error::InvalidValue(
+                        "only text, lines, regions and revision clouds go on a sheet".into(),
+                    ));
+                }
+            }
             _ => return Err(Error::InvalidValue("that is on no view".into())),
         }
         let flat = matches!(
@@ -817,8 +836,9 @@ impl Document {
                     },
                     Draft::Cloud { outline, revision } => {
                         let on = match side {
-                            Side::Facing(facing) => Some(crate::Placed::Elevation(facing)),
-                            Side::Section(id) => Some(crate::Placed::Section(id)),
+                            Side::Facing(facing) => self.sheet_of(crate::Placed::Elevation(facing)),
+                            Side::Section(id) => self.sheet_of(crate::Placed::Section(id)),
+                            Side::Sheet(id) => Some(id),
                             Side::Model(_) => None,
                         };
                         self.cloud_drawn(outline, *revision, paper, on)?
@@ -900,7 +920,7 @@ impl Document {
         self.drafting(id)?.view
     }
 
-    /// The elevation or section that it is on, if it is not on a plan.
+    /// The elevation, section or sheet that it is on, if it is not on a plan.
     pub fn drafted_side(&self, id: ElementId) -> Option<Side> {
         self.drafting(id)?.side
     }

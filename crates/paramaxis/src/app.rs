@@ -1856,6 +1856,41 @@ impl App {
         match message {
             sheet::Message::ViewChanged(to) => view.set_view(Some(to)),
             sheet::Message::Dropped(at) => self.drop_on_sheet(id, at),
+            sheet::Message::Drawing(at) => {
+                let side = paramaxis_core::Side::Sheet(id);
+                match &mut self.tool {
+                    Some(Tool::Draft(tool, _)) => tool.side_pointer(&self.doc, side, at),
+                    Some(Tool::Note(tool)) => tool.pointer(Some(side), at),
+                    _ => {}
+                }
+            }
+            sheet::Message::Drew(at, reach) => {
+                let side = paramaxis_core::Side::Sheet(id);
+                view.selected = None;
+                self.notice = None;
+                let made = match &mut self.tool {
+                    Some(Tool::Draft(tool, _)) => tool.side_click(&mut self.doc, side, at, reach),
+                    Some(Tool::Note(tool)) => tool.side_click(&mut self.doc, side, at),
+                    _ => Ok(None),
+                };
+                self.marked(made);
+            }
+            sheet::Message::PickedMark(mark, choice) => {
+                view.selected = None;
+                let _ = self.pick(Some(mark), choice);
+            }
+            sheet::Message::MovedMark(mark, x, y) => {
+                self.notice = None;
+                if !self.view.selected.contains(&mark) {
+                    self.choose(vec![mark], Choice::Replace);
+                }
+                let side = paramaxis_core::Side::Sheet(id);
+                // Whatever else is selected is not on this sheet.
+                let ids = self.view.selected.iter().copied();
+                let ids = ids.filter(|id| self.doc.drafted_side(*id) == Some(side));
+                let ids: BTreeSet<_> = ids.collect();
+                self.change("Move", |t| t.move_drawn(side, &ids, x, y));
+            }
             sheet::Message::Picked(i) => {
                 view.selected = i;
                 self.notice = None;
@@ -1872,6 +1907,29 @@ impl App {
                     self.change("Move View", |t| t.set_sheet(id, sheet));
                 }
             }
+        }
+    }
+
+    /// What is being drawn on a sheet, if the tool in use draws on them.
+    fn drafting_on(&self, sheet: ElementId) -> Option<sheet::Drafting> {
+        let side = Some(paramaxis_core::Side::Sheet(sheet));
+        match self.tool.as_ref().filter(|_| !self.choosing)? {
+            Tool::Draft(tool, _) => {
+                let preview = tool.preview().filter(|_| tool.shows_on(side));
+                let preview = preview.map(|d| plan::Mark::Drawn(Category::DetailLines, d.clone()));
+                Some(sheet::Drafting {
+                    preview,
+                    from: tool.from().filter(|_| tool.side() == side),
+                })
+            }
+            Tool::Note(tool) => {
+                let note = (tool.side() == side).then(|| crate::notes::preview(&self.doc, tool));
+                Some(sheet::Drafting {
+                    preview: note.flatten().map(plan::Mark::Note),
+                    from: None,
+                })
+            }
+            _ => None,
         }
     }
 
@@ -4244,6 +4302,14 @@ impl App {
     pub fn expect_view(&mut self, upright_will_do: bool) {
         let open = self.dock.open_elevations();
         let mut open = open.into_iter();
+        let for_sheets = match &self.tool {
+            Some(Tool::Draft(tool, _)) => tool.kind.is_for_sheets(),
+            Some(Tool::Note(_)) => true,
+            _ => false,
+        };
+        if for_sheets && self.sheet_in_hand().is_some() {
+            return;
+        }
         if !upright_will_do || !open.any(|s| self.dock.is_visible(Panel::Elevation(s))) {
             self.expect_plan();
         }
@@ -4951,7 +5017,13 @@ impl App {
         self.follow_study();
         let changes = self.doc.take_changes();
         // Rearranging a sheet changes nothing that is drawn on it.
-        let only_sheets = changes.iter().all(|id| self.doc.sheet(*id).is_ok());
+        let on_sheet = |id: &ElementId| {
+            let side = self.doc.drafted_side(*id);
+            matches!(side, Some(paramaxis_core::Side::Sheet(_)))
+        };
+        let only_sheets = changes
+            .iter()
+            .all(|id| self.doc.sheet(*id).is_ok() || on_sheet(id));
         let touched = self.model.update(&self.doc, Some(&changes));
         let plans = self.plans.keys();
         let mut wanted: BTreeSet<_> = plans.filter_map(|v| self.doc.moment_of(*v)).collect();
@@ -7304,7 +7376,11 @@ impl App {
             },
             Panel::Sheet(id) => match self.sheets.get(&id) {
                 Some(sheet) => sheet
-                    .view(self.dragging.is_some())
+                    .view(sheet::Shown {
+                        catching: self.dragging.is_some(),
+                        selected,
+                        drafting: self.drafting_on(id),
+                    })
                     .map(move |m| Message::Sheet(id, m)),
                 None => space().into(),
             },
@@ -9661,6 +9737,81 @@ mod tests {
         let says = ui.0.sheets[&id].words();
         assert!(says.contains(&"7B".to_string()), "{says:?}");
         assert!(!says.contains(&"1".to_string()), "{says:?}");
+    }
+
+    #[test]
+    fn sheets_are_written_on() {
+        use paramaxis_core::{Point2, Side};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.add_sheet();
+        let id = ui.0.sheet_in_hand().unwrap();
+        let send = |ui: &mut Ui, message| drop(ui.0.update(Message::Sheet(id, message)));
+        let at = Point2::new;
+        // A general note, typed where it goes.
+        ui.0.run(Command::Note);
+        assert!(!ui.0.status().contains("Open a"), "{}", ui.0.status());
+        send(&mut ui, sheet::Message::Drew(at(40.0, 500.0), 1.0));
+        ui.type_keys("Do not scale");
+        assert!(ui.0.drafting_on(id).unwrap().preview.is_some());
+        ui.named(key::Named::Enter);
+        ui.named(key::Named::Escape);
+        let words = |ui: &Ui| ui.0.sheets[&id].words();
+        assert!(
+            words(&ui).contains(&"Do not scale".to_string()),
+            "{}",
+            ui.0.status()
+        );
+
+        // A cloud, whose revision the sheet then lists.
+        ui.0.change("Revision", |t| {
+            let mut all = t.revisions();
+            all.add();
+            t.set_revisions(all, &[])
+        });
+        ui.0.run(Command::Draft(DraftKind::Cloud));
+        for (x, y) in [(30.0, 480.0), (120.0, 480.0), (120.0, 520.0), (30.0, 520.0)] {
+            send(&mut ui, sheet::Message::Drawing(at(x, y)));
+            send(&mut ui, sheet::Message::Drew(at(x, y), 1.0));
+        }
+        ui.named(key::Named::Enter);
+        ui.named(key::Named::Escape);
+        assert_eq!(
+            words(&ui).iter().filter(|w| *w == "P01").count(),
+            1,
+            "{}",
+            ui.0.status()
+        );
+        let sheet = ui.0.doc.sheet(id).unwrap().clone();
+        assert_eq!(ui.0.doc.sheet_revisions(&sheet)[0].number, "P01");
+
+        // Only what suits paper can be there.
+        ui.0.run(Command::Draft(DraftKind::Keynote));
+        send(&mut ui, sheet::Message::Drew(at(40.0, 40.0), 1.0));
+        assert!(
+            ui.0.status().contains("cannot go on a sheet"),
+            "{}",
+            ui.0.status()
+        );
+        ui.named(key::Named::Escape);
+
+        // They are picked, dragged and deleted like anything else.
+        let (note, _, _) = ui.0.doc.notes()[0];
+        assert_eq!(ui.0.doc.drafted_side(note), Some(Side::Sheet(id)));
+        send(&mut ui, sheet::Message::PickedMark(note, Choice::Replace));
+        assert_eq!(ui.selected(), 1);
+        let _ = ui.centre_of("Edit text…");
+        send(&mut ui, sheet::Message::MovedMark(note, 10.0, -5.0));
+        assert_eq!(ui.0.doc.note(note).unwrap().at, at(50.0, 495.0));
+        ui.0.run(Command::Delete);
+        assert!(ui.0.doc.notes().is_empty());
+        // What is left goes with the sheet.
+        ui.0.change("Delete", |t| t.delete(id));
+        assert!(
+            ui.0.doc
+                .instances_of(ui.0.doc.types_in(Category::DetailLines)[0])
+                .is_empty()
+        );
     }
 
     #[test]
