@@ -191,7 +191,8 @@ tested and committed before the next begins. Section numbers refer to the spec.
 180. Heights on elevations and sections that follow what they are about (9.3)
 181. Courses of bricks and blocks, roof tiles and boards on the faces of walls and roofs, in elevations, sections, 3D views, sheets, PDFs and CAD files (15.8, 15.39)
 182. Widths, sides and hiding of columns in schedules, blank lines between groups, and titles, headings and stripes on sheets (15.5, 17.4)
-183. Names, numbers and areas of rooms on the sections that go through them (7, 15.30)
+183. Names, numbers and areas of rooms on the sections that go through them (9.1, 15.30)
+184. Long schedules in up to twelve parts, beside each other on a sheet or over several (10.2)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -373,7 +374,7 @@ Cloud features are excluded, as in the spec (21).
 - The right-click menu has no list of the views that something is in. A walkthrough that is gone
   through can only be zoomed by moving along.
 - Calculated columns refer to others by name, so renaming a parameter leaves them blank until
-  the formula is put right, and they cannot refer to each other or to totals. Columns of schedules are dragged to a width only once they are open by themselves, not on the sheet, and one that is too narrow shows less on the screen where paper has more lines. Headings are not turned, joined or grouped, rows have no height or lettering of their own, stripes are grey, and a schedule is not split in two on a sheet. Cells showing type parameters, levels, choices or yes/no values cannot be edited in the table.
+  the formula is put right, and they cannot refer to each other or to totals. Columns of schedules are dragged to a width only once they are open by themselves, not on the sheet, and one that is too narrow shows less on the screen where paper has more lines. Headings are not turned, joined or grouped, rows have no height or lettering of their own and stripes are grey. Parts of a schedule all have about as many rows, with no height typed for each, and a group that goes on into the next part does not say its heading again there. One split over several sheets is split on each of them by itself. Cells showing type parameters, levels, choices or yes/no values cannot be edited in the table.
 - Room volumes stop at ceilings, floors and roofs, but not at beams, stairs or walls that lean or
   stop short, and are always to the faces of the walls. Rooms have no upper level, only a height.
   Heat loads and the energy model use the volume, but still take each room's top as flat for its

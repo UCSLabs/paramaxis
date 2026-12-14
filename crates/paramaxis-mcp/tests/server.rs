@@ -831,6 +831,28 @@ fn a_set_of_drawings_can_be_made() {
     let note = json!({"op": "create_text", "view": made(13), "at": [20, 20], "text": "As built"});
     edit(&mut server, json!([note])).unwrap();
 
+    // A table can be in parts, each placed by itself.
+    let table = views["schedules"].as_array().unwrap().iter();
+    let table = table.clone().find(|s| s["name"] == "Doors on L1").unwrap();
+    let table = table["view"].clone();
+    let half = |nth: u32, x: u32| {
+        json!({"op": "place_view", "sheet": made(18), "view": table, "part": [nth, 2],
+               "at": [x, 280]})
+    };
+    edit(&mut server, json!([half(1, 20), half(2, 200)])).unwrap();
+    edit(&mut server, json!([half(2, 220)])).unwrap();
+    assert!(edit(&mut server, json!([half(3, 20)])).is_err());
+    let listed = call(&mut server, "list_views", json!({})).unwrap();
+    let parts = listed["sheets"][1]["views"].as_array().unwrap().clone();
+    let parts: Vec<_> = parts.iter().filter(|v| v["part"].is_array()).collect();
+    assert_eq!(parts.len(), 2);
+    assert_eq!(
+        (&parts[1]["part"], &parts[1]["at"]),
+        (&json!([2, 2]), &json!([220, 280]))
+    );
+    let off = json!({"op": "remove_view", "sheet": made(18), "view": table});
+    edit(&mut server, json!([off])).unwrap();
+
     // Moving one keeps what is not mentioned, and nothing is tagged twice.
     let (sheet, cut) = (made(13), made(5));
     let again = edit(

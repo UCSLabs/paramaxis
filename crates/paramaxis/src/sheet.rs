@@ -16,7 +16,7 @@ use iced::{
 };
 use paramaxis_core::{
     BuildingModel, Category, Document, ElementId, Facing, GuideGrid, Line2, PaperSize, PasteOn,
-    Placed, Point2, ProjectInfo, Sheet, SheetRevision, Side, Viewport,
+    Placed, Point2, ProjectInfo, SchedulePart, Sheet, SheetRevision, Side, Viewport,
 };
 use paramaxis_exchange::CadFormat;
 use paramaxis_view::Scene;
@@ -154,7 +154,9 @@ impl SheetView {
             let same = |(v, _): &&(Viewport, Drawing)| {
                 // The list of keynotes goes by what else is on the sheet.
                 let alone = v.view != Placed::Keynotes;
-                alone && v.view == viewport.view && v.scale == viewport.scale && !self.outdated
+                alone
+                    && (v.view, v.scale, v.part) == (viewport.view, viewport.scale, viewport.part)
+                    && !self.outdated
             };
             let drawing = match old.iter().find(same) {
                 Some((_, drawing)) => drawing.clone(),
@@ -392,6 +394,10 @@ fn centred(
             marks.extend(edges);
         }
     }
+    if viewport.part.is_some() {
+        drawing.shift(-a.x, -b.y);
+        return drawing;
+    }
     drawing.shift(-(a.x + b.x) / 2.0, -(a.y + b.y) / 2.0);
     let (left, bottom) = ((a.x - b.x) / 2.0, (a.y - b.y) / 2.0 - 8.0);
     if let Placed::Schedule(_) = viewport.view {
@@ -416,6 +422,55 @@ fn centred(
     let under = bottom - 3.5;
     drawing.line(vec![p(left, under), p(left + width, under)], MEDIUM, INK);
     drawing
+}
+
+/// Puts a schedule that is on a sheet there in so many parts, side by side from
+/// where it is. Returns which of its views is the first of them.
+pub fn split(
+    doc: &Document,
+    model: &BuildingModel,
+    scene: &Arc<Scene>,
+    sheet: &mut Sheet,
+    (which, of): (usize, u8),
+) -> Option<usize> {
+    /// From one to the next, on paper.
+    const APART: f64 = 8.0;
+    let was = *sheet.viewports.get(which)?;
+    let extent = |sheet: &Sheet, v: &Viewport| drawing::of(doc, model, scene, sheet, v).bounds();
+    // Where its top left corner is, or that of the first of those it is in.
+    let others = |v: &Viewport| v.view == was.view && v.part.is_some();
+    let corner = match was.part {
+        None => {
+            let (a, b) = extent(sheet, &was)?;
+            p(was.at.x - (b.x - a.x) / 2.0, was.at.y + (b.y - a.y) / 2.0)
+        }
+        Some(_) => {
+            let parts = sheet.viewports.iter().filter(|v| others(v));
+            parts.min_by(|a, b| a.at.x.total_cmp(&b.at.x))?.at
+        }
+    };
+    let before = sheet.viewports[..which].iter();
+    let at = before.filter(|v| !others(v)).count();
+    let mut i = 0..;
+    sheet
+        .viewports
+        .retain(|v| i.next() != Some(which) && !others(v));
+    let mut left = corner.x;
+    for nth in 1..=of {
+        let part = (of > 1).then_some(SchedulePart { nth, of });
+        let mut made = Viewport {
+            at: p(left, corner.y),
+            part,
+            ..was
+        };
+        let (a, b) = extent(sheet, &made)?;
+        if part.is_none() {
+            made.at = p(corner.x + (b.x - a.x) / 2.0, corner.y - (b.y - a.y) / 2.0);
+        }
+        left += b.x - a.x + APART;
+        sheet.viewports.insert(at + usize::from(nth) - 1, made);
+    }
+    Some(at)
 }
 
 /// The scale of what is on a sheet, if it is all the same.
@@ -1343,6 +1398,10 @@ pub enum Edit {
     Size(PaperSize),
     Place(Choice),
     Scale(u32),
+    /// How many parts a schedule is in, side by side.
+    Split(u8),
+    /// Which of them is shown.
+    Part(u8),
     /// Takes the selected view off the sheet.
     Remove,
     DeleteSheet,
@@ -1433,6 +1492,7 @@ impl Choice {
             view,
             at: p(0.0, 0.0),
             scale: 100,
+            part: None,
         };
         Self {
             view,
@@ -1542,9 +1602,27 @@ pub fn palette<'a>(
                 .width(Fill);
             field("Scale 1 :", scales.into())
         });
+        let split = matches!(v.view, Placed::Schedule(_)).then(|| {
+            let of = v.part.map_or(1, |p| p.of);
+            let counts: Vec<u8> = (1..=SchedulePart::MOST).collect();
+            let counts = pick_list(counts, Some(of), Edit::Split)
+                .text_size(TEXT_SIZE)
+                .padding([2, 6])
+                .width(Fill);
+            let nth = v.part.map(|part| {
+                let all: Vec<u8> = (1..=part.of).collect();
+                let all = pick_list(all, Some(part.nth), Edit::Part)
+                    .text_size(TEXT_SIZE)
+                    .padding([2, 6])
+                    .width(Fill);
+                field("This is part", all.into())
+            });
+            column![field("Parts", counts.into())].push(nth).spacing(4)
+        });
         column![heading("Selected view"), text(name).size(TEXT_SIZE)]
             .push(number)
             .push(scale)
+            .push(split)
             .push(small("Take off the sheet", Edit::Remove))
             .spacing(4)
     });
@@ -1615,7 +1693,7 @@ pub fn palette<'a>(
         .push(heading("Project"))
         .push(column(project_fields).spacing(4))
         .spacing(6)
-        .padding(8);
+        .padding(iced::Padding::new(8.0).right(16.0));
     mouse_area(scrollable(rows).width(Fill).height(Fill))
         .on_exit(Edit::Left)
         .into()

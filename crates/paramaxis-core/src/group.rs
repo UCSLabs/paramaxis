@@ -472,6 +472,7 @@ impl Transaction<'_> {
             view: Placed::Plan(view),
             at: Point2::new(w / 2.0, h / 2.0 + 20.0),
             scale: 50,
+            part: None,
         });
         let sheet = self.create_sheet(sheet)?;
         Ok((view, sheet))

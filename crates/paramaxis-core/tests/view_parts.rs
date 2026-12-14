@@ -85,6 +85,7 @@ fn parts_of_a_view_share_what_is_written() {
             view: Placed::Plan(view),
             at: at(200.0, 200.0),
             scale: 20,
+            part: None,
         }],
         ..Sheet::default()
     };
@@ -170,6 +171,7 @@ fn matchlines_and_references_join_up_the_parts() {
             view: Placed::Plan(right),
             at: at(200.0, 200.0),
             scale: 100,
+            part: None,
         }],
         ..Sheet::default()
     };

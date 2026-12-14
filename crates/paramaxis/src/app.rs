@@ -1861,6 +1861,7 @@ impl App {
             view,
             at,
             scale: 100,
+            part: None,
         });
         let last = sheet.viewports.len() - 1;
         self.notice = None;
@@ -2185,6 +2186,7 @@ impl App {
                     // Clear of the title block, at the bottom right.
                     at: paramaxis_core::Point2::new(w / 2.0, h / 2.0 + 20.0),
                     scale: 100,
+                    part: None,
                 });
                 let last = sheet.viewports.len() - 1;
                 self.change("Place View", |t| t.set_sheet(id, sheet));
@@ -2196,6 +2198,24 @@ impl App {
                 if let Some(viewport) = selected.and_then(|i| sheet.viewports.get_mut(i)) {
                     viewport.scale = scale;
                     self.change("View Scale", |t| t.set_sheet(id, sheet));
+                }
+            }
+            M::Split(of) => {
+                let (doc, model) = (&self.doc, &self.model);
+                let first = selected
+                    .and_then(|i| sheet::split(doc, model, &self.scene, &mut sheet, (i, of)));
+                if first.is_some() {
+                    self.change("Split Schedule", |t| t.set_sheet(id, sheet));
+                    if let Some(view) = self.sheets.get_mut(&id) {
+                        view.selected = first;
+                    }
+                }
+            }
+            M::Part(nth) => {
+                let chosen = selected.and_then(|i| sheet.viewports.get_mut(i));
+                if let Some(part) = chosen.and_then(|v| v.part.as_mut()) {
+                    part.nth = nth;
+                    self.change("Part of Schedule", |t| t.set_sheet(id, sheet));
                 }
             }
             M::Remove => {
@@ -9843,6 +9863,77 @@ mod tests {
     }
 
     #[test]
+    fn long_schedules_are_split_on_sheets() {
+        use crate::sheet::Edit;
+        use paramaxis_core::{Placed, Point2, Sheet, Viewport};
+        let mut ui = Ui::with(sample::floors(1).unwrap());
+        let id = ui.0.doc.schedules()[0];
+        let mut sheet = None;
+        let viewport = Viewport {
+            view: Placed::Schedule(id),
+            at: Point2::new(200.0, 0.0),
+            scale: 1,
+            part: None,
+        };
+        ui.0.change("Sheet", |t| {
+            sheet = Some(t.create_sheet(Sheet {
+                number: "S1".into(),
+                name: "Walls".into(),
+                viewports: vec![viewport],
+                ..Default::default()
+            })?);
+            Ok(())
+        });
+        let sheet = sheet.unwrap();
+        let _ =
+            ui.0.update(Message::Browser(browser::Message::Open(Panel::Sheet(
+                sheet,
+            ))));
+        ui.act(|_| {});
+        ui.0.sheets.get_mut(&sheet).unwrap().selected = Some(0);
+        let edit = |ui: &mut Ui, e| drop(ui.0.update(Message::SheetOptions(e)));
+        let views = |ui: &Ui| ui.0.doc.sheet(sheet).unwrap().viewports.clone();
+        edit(&mut ui, Edit::Split(4));
+        let parts = views(&ui);
+        assert_eq!(parts.len(), 4, "{}", ui.0.status());
+        // Beside each other, with their tops level.
+        assert!(parts.windows(2).all(|w| w[0].at.y == w[1].at.y));
+        let apart = parts[1].at.x - parts[0].at.x;
+        assert!(apart > 50.0);
+        assert!((parts[3].at.x - parts[0].at.x - apart * 3.0).abs() < 1e-6);
+        ui.act(|_| {});
+        let words = ui.0.sheets[&sheet].words();
+        let count = |what: &str| words.iter().filter(|w| *w == what).count();
+        assert_eq!(count("Length (mm)"), 4);
+        let titles = words.iter().filter(|w| w.ends_with(" of 4)")).count();
+        assert_eq!(titles, 4, "{words:?}");
+        let model = &ui.0.model;
+        let rows = ui.0.doc.schedule_rows(id, model).unwrap().len();
+        assert_eq!(count("Generic - 200mm"), rows);
+
+        // For those on other sheets: take away what is not wanted here.
+        edit(&mut ui, Edit::Part(3));
+        assert_eq!(views(&ui)[0].part.unwrap().nth, 3);
+        edit(&mut ui, Edit::Remove);
+        assert_eq!(views(&ui).len(), 3);
+        ui.0.sheets.get_mut(&sheet).unwrap().selected = Some(1);
+        edit(&mut ui, Edit::Split(2));
+        assert_eq!(views(&ui).len(), 2);
+        edit(&mut ui, Edit::Split(1));
+        let whole = views(&ui);
+        assert_eq!((whole.len(), whole[0].part), (1, None));
+        ui.0.doc.undo(4);
+        ui.0.model_changed();
+        assert_eq!(views(&ui).len(), 4);
+        edit(&mut ui, Edit::Split(1));
+        let back = views(&ui)[0].at;
+        assert!(
+            (back.x - 200.0).abs() < 1e-6 && back.y.abs() < 1e-6,
+            "{back:?}"
+        );
+    }
+
+    #[test]
     fn columns_of_schedules_are_dragged_hidden_and_put_on_sheets() {
         use paramaxis_core::{Placed, Point2, Sheet, Viewport};
         use schedule::Message as S;
@@ -9873,6 +9964,7 @@ mod tests {
                     view: Placed::Schedule(id),
                     at: Point2::new(100.0, 100.0),
                     scale: 1,
+                    part: None,
                 };
                 sheet = Some(t.create_sheet(Sheet {
                     number: format!("S{}", t.sheets().len()),
@@ -10158,6 +10250,7 @@ mod tests {
                 view: paramaxis_core::Placed::Plan(plan),
                 at: paramaxis_core::Point2::new(200.0, 200.0),
                 scale: 100,
+                part: None,
             });
             t.create_sheet(sheet)
         });
@@ -11334,6 +11427,7 @@ mod tests {
                 view,
                 at: Point2::new(200.0, y),
                 scale: 100,
+                part: None,
             };
             made = Some(t.create_sheet(Sheet {
                 number: "A1".into(),
@@ -11474,6 +11568,7 @@ mod tests {
                 view: Placed::Elevation(Facing::South),
                 at: paramaxis_core::Point2::new(200.0, 150.0),
                 scale: 100,
+                part: None,
             });
             made = Some((family, t.create_sheet(sheet)?));
             Ok(())
@@ -12186,6 +12281,7 @@ mod tests {
                 view: paramaxis_core::Placed::Plan(plan),
                 at: paramaxis_core::Point2::new(0.0, 0.0),
                 scale: 100,
+                part: None,
             };
             let sheet = paramaxis_core::Sheet::default();
             let (doc, model) = (&ui.0.doc, &ui.0.model);
@@ -12302,6 +12398,7 @@ mod tests {
                 view,
                 at: paramaxis_core::Point2::new(0.0, 0.0),
                 scale: 100,
+                part: None,
             };
             let sheet = paramaxis_core::Sheet::default();
             let drawing =
@@ -13157,6 +13254,7 @@ mod tests {
                     view: Placed::Schedule(id),
                     at: paramaxis_core::Point2::new(400.0, 300.0),
                     scale: 100,
+                    part: None,
                 }],
                 ..Default::default()
             })
@@ -15003,6 +15101,7 @@ mod tests {
             view: paramaxis_core::Placed::Elevation(south),
             at: paramaxis_core::Point2::new(0.0, 0.0),
             scale: 100,
+            part: None,
         };
         let ink = iced::Color::from_rgb8(200, 0, 0);
         let drawing = crate::drawing::of(&ui.0.doc, &ui.0.model, &ui.0.scene, &sheet, &viewport);
@@ -15034,6 +15133,7 @@ mod tests {
             view: paramaxis_core::Placed::Elevation(south),
             at: paramaxis_core::Point2::new(0.0, 0.0),
             scale: 100,
+            part: None,
         };
         let sheet = paramaxis_core::Sheet::default();
         let ink = iced::Color::from_rgb8(200, 0, 0);
@@ -15176,6 +15276,7 @@ mod tests {
                     view: placed,
                     at: Point2::new(0.0, 0.0),
                     scale: 100,
+                    part: None,
                 };
                 let app = &ui.0;
                 let sheet = Sheet::default();
@@ -15316,6 +15417,7 @@ mod tests {
                 view: paramaxis_core::Placed::Model,
                 at: paramaxis_core::Point2::new(0.0, 0.0),
                 scale: 100,
+                part: None,
             };
             let app = &ui.0;
             let sheet = paramaxis_core::Sheet::default();
@@ -15664,6 +15766,7 @@ mod tests {
                 view: Placed::Section(made[0]),
                 at: paramaxis_core::Point2::new(100.0, 100.0),
                 scale: 50,
+                part: None,
             };
             sheet = Some(t.create_sheet(Sheet {
                 number: "A7".into(),
@@ -17163,6 +17266,7 @@ mod tests {
             view: paramaxis_core::Placed::Elevation(south),
             at: paramaxis_core::Point2::new(0.0, 0.0),
             scale: 100,
+            part: None,
         };
         let sheet = paramaxis_core::Sheet::default();
         let drawing = crate::drawing::of(&ui.0.doc, &ui.0.model, &ui.0.scene, &sheet, &viewport);

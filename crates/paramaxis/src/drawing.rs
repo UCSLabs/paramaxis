@@ -8,7 +8,7 @@ use iced::Color;
 use paramaxis_core::{
     BuildingModel, Category, CategoryKind, CellAlign, CropFrame, Dashes, Document, EdgeView,
     ElementId, Facing, Graphics, GridName, Hatch, Lettering, Line2, Patterns, Pens, Placed, Point2,
-    ScheduleRow, Sheet, Side, Sight, Sizes, Upright, Viewport, VisualStyle,
+    SchedulePart, ScheduleRow, Sheet, Side, Sight, Sizes, Upright, Viewport, VisualStyle,
 };
 use paramaxis_tools::{Plane, depths, extent, stepped_faces, stepped_layers};
 use paramaxis_view::{Camera, FlatView, Lines, Projection, Ruled, Scene, Shot, Viewpoint};
@@ -562,7 +562,7 @@ pub fn of(
             drawing.marks[1] = levels.map(|z| z / scale).collect();
             drawing
         }
-        Placed::Schedule(id) => table(doc, model, id),
+        Placed::Schedule(id) => table(doc, model, id, viewport.part),
         Placed::Model | Placed::Saved(_) => model_view(doc, scene, scale, &upright),
         Placed::Keynotes => keynotes(doc, sheet),
     }
@@ -1108,8 +1108,14 @@ fn model_view(doc: &Document, scene: &Arc<Scene>, scale: f64, upright: &Upright)
     }
 }
 
-/// A schedule as a table, with each column as wide as it needs to be.
-fn table(doc: &Document, model: &BuildingModel, id: ElementId) -> Drawing {
+/// A schedule as a table, with each column as wide as it needs to be. One of
+/// several parts has the same columns and headings as the others.
+fn table(
+    doc: &Document,
+    model: &BuildingModel,
+    id: ElementId,
+    part: Option<SchedulePart>,
+) -> Drawing {
     const ROW: f64 = 6.0;
     const GAP: f64 = 2.0;
     /// From one line of a cell to the next.
@@ -1152,11 +1158,23 @@ fn table(doc: &Document, model: &BuildingModel, id: ElementId) -> Drawing {
             column.width.unwrap_or_else(needed)
         })
         .collect();
+    if let Some(part) = part {
+        let kept = part.rows(&rows);
+        let is_kept = |n: usize| n < first || kept.contains(&(n - first));
+        let mut n = 0..;
+        cells.retain(|_| n.next().is_some_and(is_kept));
+        let mut n = 0..;
+        colors.retain(|_| n.next().is_some_and(is_kept));
+    }
     let total: f64 = widths.iter().sum();
     let mut y = 0.0;
     if !look.no_title {
         let at = p(0.0, ROW * 0.8);
-        drawing.text(at, TEXT * 1.3, &schedule.name, INK, Align::Left);
+        let title = match part {
+            Some(part) => format!("{} ({} of {})", schedule.name, part.nth, part.of),
+            None => schedule.name.clone(),
+        };
+        drawing.text(at, TEXT * 1.3, &title, INK, Align::Left);
     }
     // Where it is ruled from top to bottom: not through rows of one cell.
     let mut ruled: Vec<[f64; 2]> = vec![];

@@ -83,6 +83,7 @@ fn sheets_have_the_revisions_of_their_clouds() {
             view: Placed::Plan(view),
             at: at(200.0, 200.0),
             scale: 100,
+            part: None,
         }],
         ..Sheet::default()
     };

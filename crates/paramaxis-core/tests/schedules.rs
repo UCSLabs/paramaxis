@@ -241,6 +241,62 @@ fn groups_can_have_an_empty_row_between_them() {
 }
 
 #[test]
+fn parts_of_a_schedule_have_every_row_once() {
+    let some = || ScheduleRow::Elements(vec![]);
+    let head = || ScheduleRow::Header("Doors".into());
+    let rows = |nth, of, all: &[ScheduleRow]| SchedulePart { nth, of }.rows(all);
+    let plain: Vec<_> = (0..10).map(|_| some()).collect();
+    let thirds = [1, 2, 3].map(|n| rows(n, 3, &plain));
+    assert_eq!(thirds, [0..4, 4..7, 7..10]);
+    // A heading stays with what is under it, and no part starts or ends empty.
+    let grouped = [
+        head(),
+        some(),
+        some(),
+        ScheduleRow::Blank,
+        head(),
+        some(),
+        some(),
+        some(),
+        some(),
+        some(),
+    ];
+    assert_eq!([1, 2].map(|n| rows(n, 2, &grouped)), [0..3, 4..10]);
+    // More parts than rows leave some with nothing.
+    let few = [1, 2, 3, 4].map(|n| rows(n, 4, &plain[..2]).len());
+    assert_eq!(few.iter().sum::<usize>(), 2);
+
+    let mut h = house();
+    let place = |h: &mut House, view, nth, of| {
+        let part = Some(SchedulePart { nth, of });
+        let viewport = Viewport {
+            view,
+            at: Point2::new(20.0, 200.0),
+            scale: 100,
+            part,
+        };
+        let sheet = Sheet {
+            number: format!("{nth}{of}"),
+            name: "Walls".into(),
+            viewports: vec![viewport],
+            ..Default::default()
+        };
+        h.p.doc.transact("Sheet", |t| t.create_sheet(sheet))
+    };
+    let table = Placed::Schedule(h.id);
+    assert!(place(&mut h, table, 2, 3).is_ok());
+    for (view, nth, of) in [
+        (table, 4, 3),
+        (table, 0, 3),
+        (table, 1, 1),
+        (table, 1, 13),
+        (Placed::Model, 1, 2),
+    ] {
+        assert!(place(&mut h, view, nth, of).is_err(), "{nth} {of}");
+    }
+}
+
+#[test]
 fn columns_are_neither_too_narrow_nor_too_wide() {
     let mut h = house();
     for (width, is_fine) in [(4.0, true), (500.0, true), (3.9, false), (f64::NAN, false)] {

@@ -94,8 +94,9 @@ use crate::{
 /// 117 parts of pictures,
 /// 118 heights on elevations and sections,
 /// 119 courses of bricks, blocks, tiles and boards on faces,
-/// and 120 widths and other looks of columns in schedules. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 120;
+/// 120 widths and other looks of columns in schedules,
+/// and 121 parts of schedules on sheets. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 121;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

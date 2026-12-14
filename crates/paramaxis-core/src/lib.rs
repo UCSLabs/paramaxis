@@ -156,7 +156,9 @@ pub use schedule::{
 pub use section::{MOST_STEPS, SectionStep};
 pub use services::{Circuit, Fitting, FittingKind, RunKind, ServiceSystem, SystemClass};
 pub use sharing::{Local, Merge, Sharing, Synced, Workset};
-pub use sheet::{Facing, PaperSize, Placed, ProjectInfo, Sheet, TitleBlock, Viewport, read_pairs};
+pub use sheet::{
+    Facing, PaperSize, Placed, ProjectInfo, SchedulePart, Sheet, TitleBlock, Viewport, read_pairs,
+};
 pub use side_note::{Edge, SideReference};
 pub use site::{boundary_from_bearings, outline_round, read_bearings, read_survey};
 pub use slab::{Boundary, Loop, Region, SlabShape, is_inside};

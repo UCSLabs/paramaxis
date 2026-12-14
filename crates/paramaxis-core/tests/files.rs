@@ -552,11 +552,13 @@ fn everything() -> (Project, ElementId) {
                         view: Placed::Plan(plan),
                         at: corner(400.0, 300.0),
                         scale: 100,
+                        part: None,
                     },
                     Viewport {
                         view: Placed::Elevation(Facing::South),
                         at: corner(200.0, 100.0),
                         scale: 50,
+                        part: None,
                     },
                 ],
                 ..Default::default()
@@ -709,7 +711,19 @@ fn everything() -> (Project, ElementId) {
                     },
                 }),
             });
-            t.create_schedule(doors)?;
+            let doors = t.create_schedule(doors)?;
+            let half = Viewport {
+                view: Placed::Schedule(doors),
+                at: corner(20.0, 0.1 + 0.2),
+                scale: 100,
+                part: Some(SchedulePart { nth: 2, of: 2 }),
+            };
+            t.create_sheet(Sheet {
+                number: "A901".into(),
+                name: "Doors".into(),
+                viewports: vec![half],
+                ..Default::default()
+            })?;
             t.create_link(l1, corner(0.1 + 0.2, 0.0), "other project.paramaxis")?;
             t.create_connection(of(t, Category::Connections, 2), post, 0)?;
             t.create_pad(of(t, Category::Foundations, 0), l1, place)?;
@@ -2007,12 +2021,19 @@ fn files_saved_by_format_119_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_120_still_open() {
+    let doc = Document::from_file(include_str!("data/format-120.paramaxis")).unwrap();
+    assert!(doc.schedules().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_120_still_open() {
-    assert_eq!(FORMAT_VERSION, 120);
-    let text = include_str!("data/format-120.paramaxis");
+fn files_saved_by_format_121_still_open() {
+    assert_eq!(FORMAT_VERSION, 121);
+    let text = include_str!("data/format-121.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

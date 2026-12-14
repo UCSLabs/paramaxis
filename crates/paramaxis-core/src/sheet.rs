@@ -113,10 +113,54 @@ impl Placed {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Viewport {
     pub view: Placed,
-    /// Its middle, in millimetres from the bottom left corner of the sheet.
+    /// Its middle, in millimetres from the bottom left corner of the sheet. Part
+    /// of a schedule has its top left corner there instead, so that those
+    /// beside each other stay level however many rows there are.
     pub at: Point2,
     /// Used only if [`Placed::is_scaled_here`].
     pub scale: u32,
+    /// Which part of a schedule it shows, if not all of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<SchedulePart>,
+}
+
+/// One of several parts of a schedule that is too long to be in one piece.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchedulePart {
+    /// From 1 up.
+    pub nth: u8,
+    /// How many there are, all with about as many rows.
+    pub of: u8,
+}
+
+impl SchedulePart {
+    /// The most that a schedule can be split into.
+    pub const MOST: u8 = 12;
+
+    /// Which rows are in it. The heading of a group goes with what is under
+    /// it, and no part starts or ends with an empty row.
+    pub fn rows(self, all: &[crate::ScheduleRow]) -> std::ops::Range<usize> {
+        use crate::ScheduleRow as Row;
+        let starts = |nth: u8| {
+            if nth >= self.of {
+                return all.len();
+            }
+            // Any that are left over go in the first of them.
+            let mut at = (all.len() * usize::from(nth)).div_ceil(usize::from(self.of).max(1));
+            while at > 0 && matches!(all[at - 1], Row::Header(_)) {
+                at -= 1;
+            }
+            while at < all.len() && all[at] == Row::Blank {
+                at += 1;
+            }
+            at
+        };
+        let (from, mut to) = (starts(self.nth.saturating_sub(1)), starts(self.nth));
+        while to > from && all[to - 1] == Row::Blank {
+            to -= 1;
+        }
+        from..to.max(from)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -343,6 +387,14 @@ impl Sheet {
             check_points(&[viewport.at])?;
             if viewport.scale < MIN_SIZE as u32 {
                 return Err(Error::InvalidValue("that scale is out of range".into()));
+            }
+            if let Some(SchedulePart { nth, of }) = viewport.part {
+                if !matches!(viewport.view, Placed::Schedule(_)) {
+                    return Err(Error::InvalidValue("only schedules are split".into()));
+                }
+                if !(2..=SchedulePart::MOST).contains(&of) || !(1..=of).contains(&nth) {
+                    return Err(Error::InvalidValue("there is no such part".into()));
+                }
             }
             match viewport.view {
                 Placed::Plan(id) => drop(doc.view_kind(id)?),

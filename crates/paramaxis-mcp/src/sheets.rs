@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use paramaxis_core::{
     Category, Document, Draft, ElementId, Facing, Line2, Note, PaperSize, Part, Placed, Point2,
-    Reference, Revision, Schedule, Sheet, Side, Transaction, ViewKind, Viewport,
+    Reference, Revision, Schedule, SchedulePart, Sheet, Side, Transaction, ViewKind, Viewport,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -202,11 +202,17 @@ pub const OPERATIONS: &[Operation] = &[
                 Text,
                 "Its number on the sheet. A view that has it already swaps with it.",
             ),
+            (
+                "part",
+                Numbers,
+                "Of a long schedule: which part, and of how many, such as [2, 3]. Each part \
+                 is placed by itself, on this sheet or others, with \"at\" its top left corner.",
+            ),
         ],
     },
     Operation {
         name: "remove_view",
-        about: "Takes a view off a sheet. The view itself stays.",
+        about: "Takes a view off a sheet, or every part of a schedule. The view itself stays.",
         required: &[SHEET, PLACED],
         optional: &[],
     },
@@ -533,13 +539,23 @@ pub fn run(
                         .into(),
                 );
             }
-            let found = sheet.viewports.iter().position(|v| v.view == view);
+            let part = match a.numbers("part")?.as_deref() {
+                None => None,
+                Some([nth, of]) => Some(SchedulePart {
+                    nth: *nth as u8,
+                    of: *of as u8,
+                }),
+                Some(_) => return Err("\"part\" is two numbers, such as [2, 3]".into()),
+            };
+            let mut views = sheet.viewports.iter();
+            let found = views.position(|v| v.view == view && v.part == part);
             let i = found.unwrap_or_else(|| {
                 let (w, h) = sheet.size.size();
                 sheet.viewports.push(Viewport {
                     view,
                     at: Point2::new(w / 2.0, h / 2.0),
                     scale: 100,
+                    part,
                 });
                 sheet.viewports.len() - 1
             });
@@ -647,6 +663,9 @@ pub fn views(project: &mut Project) -> Outcome {
             }
             if v.view.is_scaled_here() {
                 out.insert("scale".into(), json!(v.scale));
+            }
+            if let Some(part) = v.part {
+                out.insert("part".into(), json!([part.nth, part.of]));
             }
             Json::Object(out)
         });

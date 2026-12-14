@@ -14,6 +14,7 @@ fn sheet(number: &str, views: &[Placed]) -> Sheet {
                 view: *view,
                 at: Point2::new(100.0, 100.0),
                 scale: 100,
+                part: None,
             })
             .collect(),
         ..Default::default()

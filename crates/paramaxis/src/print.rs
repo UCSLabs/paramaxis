@@ -484,6 +484,7 @@ impl App {
             view,
             at: p(0.0, 0.0),
             scale: self.scale_alone(view),
+            part: None,
         };
         let none = Sheet::default();
         let mut drawing = drawing::of(&self.doc, &self.model, &self.scene, &none, &viewport);
