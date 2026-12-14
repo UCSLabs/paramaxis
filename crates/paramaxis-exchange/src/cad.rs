@@ -13,7 +13,7 @@ use acadrust::entities::{
     BoundaryEdge, BoundaryPath, EntityCommon, EntityType, Hatch, LwPolyline, LwVertex, RasterImage,
     Spline, Text,
 };
-use acadrust::tables::{Layer, LineType, LineTypeElement};
+use acadrust::tables::{Layer, LineType, LineTypeElement, TextStyle};
 use acadrust::types::{Color as CadColor, LineWeight, Vector2, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfVersion, DxfWriter};
 use paramaxis_core::{
@@ -63,7 +63,26 @@ pub enum CadShape {
         /// Anticlockwise, in radians.
         angle: f64,
         text: String,
+        bold: bool,
+        italic: bool,
     },
+}
+
+/// The style of letters that are bold or italic, which says what font they are
+/// in. It is the one that the widths of words are worked out for.
+fn text_style(bold: bool, italic: bool) -> TextStyle {
+    let (name, file, flags) = match (bold, italic) {
+        (false, false) => ("Arial", "arial.ttf", 0),
+        (true, false) => ("Arial Bold", "arialbd.ttf", 0x0200_0000),
+        (false, true) => ("Arial Italic", "ariali.ttf", 0x0100_0000),
+        (true, true) => ("Arial Bold Italic", "arialbi.ttf", 0x0300_0000),
+    };
+    let mut style = TextStyle::new(name);
+    style.font_file = file.into();
+    style.true_type_font = "Arial".into();
+    // Swiss, with letters of different widths.
+    style.true_type_font_flags = 34 | flags;
+    style
 }
 
 /// What each pattern in a drawing goes by in CAD files, which have names of
@@ -127,6 +146,15 @@ pub fn write_cad(items: &[CadItem], scale: f64, format: CadFormat) -> Result<Vec
     for name in names.into_iter().filter(|n| *n != "0") {
         doc.layers.add(Layer::new(name)).map_err(failed)?;
     }
+    let mut looks = std::collections::BTreeSet::new();
+    for item in items {
+        if let CadShape::Text { bold, italic, .. } = item.shape
+            && looks.insert((bold, italic))
+        {
+            let style = text_style(bold, italic);
+            doc.text_styles.add(style).map_err(failed)?;
+        }
+    }
     for item in items {
         let mut common = EntityCommon::new();
         common.layer = item.layer.clone();
@@ -181,12 +209,19 @@ pub fn write_cad(items: &[CadItem], scale: f64, format: CadFormat) -> Result<Vec
                 height,
                 angle,
                 text,
+                bold,
+                italic,
             } => {
                 let at = Vector3::new(at.x * scale, at.y * scale, 0.0);
                 let text = Text::with_value(text.replace('%', "%%%"), at)
                     .with_height(height * scale)
                     .with_rotation(*angle);
-                EntityType::Text(Text { common, ..text })
+                let style = text_style(*bold, *italic).name;
+                EntityType::Text(Text {
+                    common,
+                    style,
+                    ..text
+                })
             }
         };
         doc.add_entity(entity).map_err(failed)?;

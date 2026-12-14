@@ -180,6 +180,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 169. Regions, clouds and lines on sheets reshaped, and matchlines and clouds on plans
 170. Match Type: one thing is clicked, then others to be like it (9.14)
 171. Raised and lowered letters, capitals, and lists that start from any number (9.7)
+172. Bold and italic words kept in DWG and DXF files
 
 Cloud features are excluded, as in the spec (21).
 
@@ -334,7 +335,7 @@ Cloud features are excluded, as in the spec (21).
   and not while something is being drawn or dragged. Locks and equal spacing show only while their dimension is selected, go when it is deleted, cannot both be on one dimension, and are not shown ahead while something is dragged. Angles are between
   straight walls and grids. Spot heights read floors, then ground, and are measured from
   zero. Tags say
-  the mark, or the type of a wall or floor. The lines of text notes are in lists only once edited, not as they are first typed, and in CAD files their words are plain. A note moved along with other things takes its arrow tips with it, and they do not follow a thing that is moved without it. Spelling is not checked while typing. Check Spelling and Find/Replace look only in text notes, not in keynotes, solid text, schedules or names. Keynotes
+  the mark, or the type of a wall or floor. The lines of text notes are in lists only once edited, not as they are first typed. In CAD files each part of a line that looks different is a text of its own, and bold and italic words in drawings brought in are plain. A note moved along with other things takes its arrow tips with it, and they do not follow a thing that is moved without it. Spelling is not checked while typing. Check Spelling and Find/Replace look only in text notes, not in keynotes, solid text, schedules or names. Keynotes
   are typed in by key, with one short list for the project rather than a file or a tree, and
   the list on a sheet has the keys used on that sheet. The north arrow is the only symbol, and turns nothing else. Detail items are parts of a family seen from above, so they have no
   patterns, and white parts cover what is under them. Insulation and rows are redrawn rather

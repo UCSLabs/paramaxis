@@ -111,6 +111,8 @@ pub fn cad_items(drawing: &Drawing) -> Vec<CadItem> {
                     height: *height,
                     angle: *angle,
                     text: text.clone(),
+                    bold: look.bold,
+                    italic: look.italic,
                 };
                 (color, shape)
             }

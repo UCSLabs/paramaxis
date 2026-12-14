@@ -10457,6 +10457,8 @@ mod tests {
                 angle: 0.0,
                 text: "{Number} {revision}: {name}, {Revision 2} {reason 2}{reason 3}{odd 1}"
                     .into(),
+                bold: false,
+                italic: false,
             }),
         ];
         let bytes = write_cad(&items, 1.0, CadFormat::Dxf).unwrap();
@@ -13937,6 +13939,8 @@ mod tests {
                 height: 300.0,
                 angle: 0.0,
                 text: "Existing yard".into(),
+                bold: false,
+                italic: false,
             }),
         ];
         let bytes = write_cad(&items, 1.0, CadFormat::Dwg).unwrap();

@@ -55,6 +55,8 @@ fn drawing() -> Vec<CadItem> {
                 height: 2.5,
                 angle: 0.5,
                 text: "Ø200 – 50% é".into(),
+                bold: false,
+                italic: false,
             },
         ),
     ]
@@ -93,6 +95,46 @@ fn drawings_survive_both_formats() {
         assert_eq!(text.text, "Ø200 – 50% é", "{format:?}");
         assert_eq!((text.at, text.height), (p(100.0, 100.0), 250.0));
         assert!((text.angle - 0.5).abs() < 1e-9, "{format:?} {}", text.angle);
+    }
+}
+
+#[test]
+fn words_keep_their_font() {
+    use acadrust::entities::EntityType;
+    let looks = [(false, false), (true, false), (false, true), (true, true)];
+    let items = looks.map(|(bold, italic)| CadItem {
+        layer: "Text".into(),
+        color: BLACK,
+        shape: CadShape::Text {
+            at: p(0.0, 0.0),
+            height: 2.5,
+            angle: 0.0,
+            text: "Fire door".into(),
+            bold,
+            italic,
+        },
+    });
+    let dwg = write_cad(&items, 100.0, CadFormat::Dwg).unwrap();
+    let dxf = write_cad(&items, 100.0, CadFormat::Dxf).unwrap();
+    let dwg = acadrust::DwgReader::from_stream(std::io::Cursor::new(dwg)).read();
+    let dxf = acadrust::DxfReader::from_reader(std::io::Cursor::new(dxf)).and_then(|r| r.read());
+    for doc in [dwg.unwrap(), dxf.unwrap()] {
+        let fonts: Vec<_> = doc
+            .entities()
+            .filter_map(|e| match e {
+                EntityType::Text(text) => {
+                    let style = doc.text_styles.get(&text.style).unwrap();
+                    let flags = style.true_type_font_flags >> 24;
+                    assert_eq!(style.true_type_font, "Arial");
+                    Some((style.font_file.clone(), flags & 2 != 0, flags & 1 != 0))
+                }
+                _ => None,
+            })
+            .collect();
+        let files = ["arial.ttf", "arialbd.ttf", "ariali.ttf", "arialbi.ttf"];
+        let wanted = files.into_iter().zip(looks);
+        let wanted: Vec<_> = wanted.map(|(f, (b, i))| (f.to_string(), b, i)).collect();
+        assert_eq!(fonts, wanted);
     }
 }
 
