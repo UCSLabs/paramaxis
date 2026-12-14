@@ -1639,6 +1639,7 @@ impl Document {
             BuiltIn::LocationLine => crate::LocationLine::ALL.map(|l| l.name()).to_vec(),
             BuiltIn::StairSupport => crate::StairSupport::ALL.map(|s| s.name()).to_vec(),
             BuiltIn::ZJustification => Justification::ALL.map(|j| j.name()).to_vec(),
+            BuiltIn::TagOrientation => crate::TagTurn::ALL.map(|t| t.name()).to_vec(),
             BuiltIn::TickMark => crate::TickMark::ALL.map(|t| t.name()).to_vec(),
             BuiltIn::LengthUnits => crate::LengthUnit::ALL.map(|u| u.name()).to_vec(),
             BuiltIn::AlternateUnits => crate::dimension_style::alternates(),

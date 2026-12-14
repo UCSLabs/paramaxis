@@ -1464,6 +1464,7 @@ pub enum Mark {
         category: Category,
         /// What it points at, if it has a leader.
         leader: Option<Point2>,
+        angle: f64,
     },
     Note(NoteShape),
     Drawn(Category, Drawn),
@@ -1592,14 +1593,30 @@ impl Mark {
                 text,
                 category,
                 leader,
+                angle,
             } => {
                 let at = paper(at);
+                let place = |x: f64, y: f64| {
+                    let (sin, cos) = angle.sin_cos();
+                    p(at.x + x * cos - y * sin, at.y + x * sin + y * cos)
+                };
+                let write = |d: &mut Drawing, text: &str, up: f64| {
+                    d.push(Item::Text {
+                        at: place(0.0, up * TEXT),
+                        angle: *angle,
+                        height: TEXT,
+                        text: text.into(),
+                        color,
+                        align: Align::Centre,
+                        look: Lettering::default(),
+                    });
+                };
                 if let Some(target) = leader {
                     d.line(vec![at, paper(target)], THIN, color);
                 }
                 if *category == Category::Rooms {
                     for (text, up) in stacked(text) {
-                        d.text(p(at.x, at.y + up * TEXT), TEXT, text, color, Align::Centre);
+                        write(d, text, up);
                     }
                     return;
                 }
@@ -1609,12 +1626,12 @@ impl Mark {
                     circle(at, around([half, h], TEXT))
                 } else {
                     let corners = [(-half, -h), (half, -h), (half, h), (-half, h)];
-                    corners.map(|(x, y)| p(at.x + x, at.y + y)).to_vec()
+                    corners.map(|(x, y)| place(x, y)).to_vec()
                 };
                 d.fill(vec![shape.clone()], SHEET);
                 d.outline(shape, THIN, color);
                 for (text, up) in stacked(text) {
-                    d.text(p(at.x, at.y + up * TEXT), TEXT, text, color, Align::Centre);
+                    write(d, text, up);
                 }
             }
             Self::Note(note) => write_note(d, note, scale, color),
@@ -1673,6 +1690,7 @@ impl Mark {
                 category,
                 target,
                 leader,
+                angle,
             } => {
                 let text = crate::properties::shown(doc, value.as_ref());
                 Self::Tag {
@@ -1680,6 +1698,7 @@ impl Mark {
                     text: if text.is_empty() { "?".into() } else { text },
                     category,
                     leader: leader.then_some(target),
+                    angle,
                 }
             }
             Annotation::Note(note) => Self::Note(note),
@@ -1708,7 +1727,17 @@ impl Mark {
                 let near = Line2::new(w[0], w[1]).nearest(p);
                 Line2::new(near, p).length() <= reach
             }),
-            Self::Tag { at, text, .. } => {
+            Self::Tag {
+                at, text, angle, ..
+            } => {
+                // As if it were level.
+                let (sin, cos) = angle.sin_cos();
+                let (x, y) = (p.x - at.x, p.y - at.y);
+                let p = Point2::new(at.x + x * cos + y * sin, at.y - x * sin + y * cos);
+                let within = |at: Point2, left: f64, right: f64| {
+                    let (x, y) = (p.x - at.x, p.y - at.y);
+                    x >= left - reach && x <= right + reach && y.abs() <= text_height + reach
+                };
                 let mut lines = stacked(text);
                 lines.any(|(text, up)| {
                     let half = (width(text) / 2.0).max(text_height);
@@ -1752,15 +1781,22 @@ impl Mark {
                 text,
                 category,
                 leader,
+                angle,
             } => {
                 let at = screen(*at);
+                // Upwards is the other way on the screen.
+                let turn = -*angle as f32;
+                let place = |x: f32, y: f32| {
+                    let (sin, cos) = turn.sin_cos();
+                    Point::new(at.x + x * cos - y * sin, at.y + x * sin + y * cos)
+                };
                 if let Some(target) = leader {
                     frame.stroke(&Path::line(at, screen(*target)), own.stroke(0.8));
                 }
                 if *category == Category::Rooms {
                     for (text, up) in stacked(text) {
-                        let at = Point::new(at.x, at.y - up as f32 * height);
-                        write(frame, text, at, 0.0, height, color, true);
+                        let at = place(0.0, -up as f32 * height);
+                        write(frame, text, at, turn, height, color, true);
                     }
                     return;
                 }
@@ -1773,15 +1809,21 @@ impl Mark {
                 let shape = match category {
                     Category::Doors => Path::circle(at, round),
                     _ => {
-                        let corner = Point::new(at.x - w, at.y - h);
-                        Path::rectangle(corner, Size::new(w * 2.0, h * 2.0))
+                        let corners = [(-w, -h), (w, -h), (w, h), (-w, h)];
+                        Path::new(|path| {
+                            path.move_to(place(-w, -h));
+                            corners[1..]
+                                .iter()
+                                .for_each(|(x, y)| path.line_to(place(*x, *y)));
+                            path.close();
+                        })
                     }
                 };
                 frame.fill(&shape, tone(SHEET));
                 frame.stroke(&shape, own.stroke(1.0));
                 for (text, up) in stacked(text) {
-                    let at = Point::new(at.x, at.y - up as f32 * height);
-                    write(frame, text, at, 0.0, height, color, true);
+                    let at = place(0.0, -up as f32 * height);
+                    write(frame, text, at, turn, height, color, true);
                 }
             }
             Self::Note(note) => draw_note(frame, note, view, scale, own),
@@ -3240,6 +3282,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                         text: "?".into(),
                         category,
                         leader: self.doc.anchor(target).filter(|_| tool.leader),
+                        angle: self.doc.tag_angle(tool.turn, target),
                     };
                     mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
                 }

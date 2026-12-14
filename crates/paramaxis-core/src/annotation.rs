@@ -71,6 +71,8 @@ pub enum Annotation {
         category: Category,
         target: Point2,
         leader: bool,
+        /// Which way it runs, in radians. Never upside down.
+        angle: f64,
     },
     Note(crate::NoteShape),
     /// Lines and writing, with the category they belong to.
@@ -335,6 +337,7 @@ impl Document {
                         category,
                         target: self.anchor(tag.target)?,
                         leader: tag.leader,
+                        angle: self.tag_angle(tag.turn, tag.target),
                     }
                 }
                 Shape::Drafting(d)

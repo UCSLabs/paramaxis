@@ -62,6 +62,16 @@ use crate::visibility::{self, Visibility};
 use crate::zoom::{self, Zoom};
 use crate::{browser, exchange, help, history, icons, library, ribbon, sample, walk};
 
+/// Which way the writing of tags runs, as it is chosen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TagTurn(pub paramaxis_core::TagTurn);
+
+impl std::fmt::Display for TagTurn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0.name())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Dock(dock::Message),
@@ -173,6 +183,7 @@ pub enum Message {
     CurtainFill,
     CurtainReset,
     TagLeader(bool),
+    TagTurn(TagTurn),
     /// Joins the picked corner in another way.
     Join(WallJoin),
     /// The other of two crossing walls is to run through, or the usual one.
@@ -1446,6 +1457,11 @@ impl App {
             Message::TagLeader(on) => {
                 if let Some(Tool::Tag(tool)) = &mut self.tool {
                     tool.leader = on;
+                }
+            }
+            Message::TagTurn(TagTurn(turn)) => {
+                if let Some(Tool::Tag(tool)) = &mut self.tool {
+                    tool.turn = turn;
                 }
             }
             Message::Browser(browser::Message::Open(panel)) => {
@@ -2862,8 +2878,13 @@ impl App {
                         let rooms = tool.rooms;
                         match elevation.tagged_at((&self.doc, model), scene, at, rooms) {
                             Some((side, target, at)) => {
-                                let leader = tool.leader;
-                                let tag = paramaxis_core::Draft::Tag { target, at, leader };
+                                let (leader, turn) = (tool.leader, tool.turn);
+                                let tag = paramaxis_core::Draft::Tag {
+                                    target,
+                                    at,
+                                    leader,
+                                    turn,
+                                };
                                 let made =
                                     self.doc.transact("Tag", |t| t.create_draft_on(side, tag));
                                 made.map(Some)
@@ -7960,7 +7981,18 @@ impl App {
                 let label = "Goes up and down with what is under it";
                 Some(check(label, rail.follows, Message::RailFollows).into())
             }
-            Some(Tool::Tag(tag)) => Some(check("Leader", tag.leader, Message::TagLeader).into()),
+            Some(Tool::Tag(tag)) => {
+                // An angle is typed in Properties once it is there.
+                let turns: Vec<_> = paramaxis_core::TagTurn::ALL[..3]
+                    .iter()
+                    .map(|t| TagTurn(*t))
+                    .collect();
+                let turn = pick_list(turns, Some(TagTurn(tag.turn)), Message::TagTurn)
+                    .text_size(12)
+                    .padding([3, 8]);
+                let leader = check("Leader", tag.leader, Message::TagLeader);
+                Some(row![turn, leader].spacing(12).align_y(Center).into())
+            }
             None => self
                 .cloud_bar()
                 .or_else(|| self.sheet_mark_bar())
@@ -20277,6 +20309,8 @@ mod tests {
         assert_eq!(tags.len(), 2);
         let leader = ui.0.doc.parameter(tags[0], BuiltIn::Leader).unwrap().value;
         assert_eq!(leader, Some(Value::YesNo(true)));
+        let turn = ui.0.doc.tag_turn(tags[0]);
+        assert_eq!(turn, Ok(paramaxis_core::TagTurn::Along));
         ui.0.run(Command::TagAll);
         assert!(ui.0.status().contains("already"), "{}", ui.0.status());
         assert_eq!(ui.0.review.page, None);

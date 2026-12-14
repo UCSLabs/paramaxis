@@ -721,6 +721,7 @@ fn dimensions_and_tags_on_elevations_follow_the_model() {
                 target: window,
                 at: at(3000.0, 1500.0),
                 leader: true,
+                turn: TagTurn::Horizontal,
             };
             Ok((up, along, t.create_draft_on(south, tag)?))
         })
@@ -766,6 +767,7 @@ fn dimensions_and_tags_on_elevations_follow_the_model() {
         target: wall,
         at: at(0.0, 0.0),
         leader: false,
+        turn: TagTurn::Horizontal,
     };
     assert!(draw(&mut p, draft).is_err());
     // Without the window there is nothing left for any of them to say.

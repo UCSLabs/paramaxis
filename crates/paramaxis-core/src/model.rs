@@ -222,6 +222,8 @@ pub(crate) struct Tag {
     pub target: ElementId,
     pub at: Point2,
     pub leader: bool,
+    #[serde(default, skip_serializing_if = "crate::TagTurn::is_usual")]
+    pub turn: crate::TagTurn,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

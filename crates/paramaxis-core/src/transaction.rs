@@ -883,6 +883,7 @@ impl<'a> Transaction<'a> {
             target,
             at,
             leader,
+            turn: Default::default(),
         });
         let kind = self.tag_type_for(target);
         match kind {
@@ -1780,6 +1781,20 @@ impl<'a> Transaction<'a> {
                 self.set_curtain_grid(target, Some(grid))
             }
             (B::Rotation, Value::Angle(v)) => self.set_rotation(target, v),
+            (B::TagOrientation, Value::Choice(name)) => {
+                let found = crate::TagTurn::ALL.into_iter().find(|t| t.name() == name);
+                let unknown = || Error::InvalidValue(format!("there is no {name:?}"));
+                let to = match found.ok_or_else(unknown)? {
+                    // It starts from how it is.
+                    crate::TagTurn::Angle(_) => match self.parameter(target, B::TagAngle)?.value {
+                        Some(Value::Angle(now)) => crate::TagTurn::Angle(now),
+                        _ => crate::TagTurn::Angle(0.0),
+                    },
+                    to => to,
+                };
+                self.set_tag_turn(target, to)
+            }
+            (B::TagAngle, Value::Angle(v)) => self.set_tag_turn(target, crate::TagTurn::Angle(v)),
             (b @ (B::NumberRisers | B::FirstNumber), value) => {
                 if matches!(value, Value::Integer(n) if !(0..=9999).contains(&n)) {
                     return Err(Error::InvalidValue(

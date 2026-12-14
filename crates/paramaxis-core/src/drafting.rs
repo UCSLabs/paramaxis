@@ -226,6 +226,8 @@ pub enum Draft {
         target: ElementId,
         at: Point2,
         leader: bool,
+        #[serde(default, skip_serializing_if = "crate::TagTurn::is_usual")]
+        turn: crate::TagTurn,
     },
 }
 
@@ -906,6 +908,9 @@ impl Document {
         }
         if let Draft::Region(shape) = &drafting.kind {
             self.check_region_lines(shape)?;
+        }
+        if let Draft::Tag { turn, .. } = &drafting.kind {
+            turn.check()?;
         }
         drafting.kind.check()
     }

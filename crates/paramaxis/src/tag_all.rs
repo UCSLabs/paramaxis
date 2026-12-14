@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use iced::widget::{checkbox, column, pick_list, radio, row, scrollable, space, text, text_input};
 use iced::{Center, Element, Fill};
-use paramaxis_core::{Category, Document, ElementId, Point2, Side};
+use paramaxis_core::{Category, Document, ElementId, Point2, Side, TagTurn};
 
 use crate::app::App;
 use crate::dialog::{self, cancel};
@@ -37,6 +37,8 @@ pub struct Draft {
     chosen: BTreeMap<Category, Row>,
     only_selected: bool,
     leader: bool,
+    /// Whether those of long things run along them.
+    along: bool,
     /// How long those are, in millimetres on paper.
     length: String,
 }
@@ -55,6 +57,7 @@ pub enum Message {
     Kind(Category, Kind),
     OnlySelected(bool),
     Leader(bool),
+    Along(bool),
     Length(String),
     Done,
     Cancel,
@@ -96,6 +99,7 @@ impl Draft {
             only_selected: all.iter().any(|one| one.is_selected),
             all,
             leader: false,
+            along: true,
             length: "10".into(),
         }
     }
@@ -115,6 +119,21 @@ impl Draft {
         let length = crate::tool_options::length_of(&self.length)?;
         (1.0..=200.0).contains(&length).then_some(length)
     }
+}
+
+/// Whether things of a kind are usually much longer than they are wide.
+fn is_long(category: Category) -> bool {
+    use Category as C;
+    matches!(
+        category,
+        C::Walls
+            | C::StructuralFraming
+            | C::Railings
+            | C::Ducts
+            | C::Pipes
+            | C::CableTrays
+            | C::Conduits
+    )
 }
 
 impl App {
@@ -189,6 +208,7 @@ impl App {
             }
             Message::OnlySelected(on) => draft.only_selected = on,
             Message::Leader(on) => draft.leader = on,
+            Message::Along(on) => draft.along = on,
             Message::Length(typed) => draft.length = typed,
             Message::Cancel => self.review.page = None,
             Message::Done => {
@@ -201,7 +221,14 @@ impl App {
                 let leader = draft.leader;
                 let wanted = draft.wanted();
                 let wanted: Vec<_> = wanted
-                    .map(|(one, kind)| (one.id, Point2::new(one.at.x + out, one.at.y + out), kind))
+                    .map(|(one, kind)| {
+                        let at = Point2::new(one.at.x + out, one.at.y + out);
+                        let turn = match draft.along && is_long(one.category) {
+                            true => TagTurn::Along,
+                            false => TagTurn::Horizontal,
+                        };
+                        (one.id, at, kind, turn)
+                    })
                     .collect();
                 let count = wanted.len();
                 self.review.page = None;
@@ -210,11 +237,20 @@ impl App {
                 }
                 self.notice = None;
                 self.change("Tag All", |t| {
-                    for (target, at, kind) in wanted {
+                    for (target, at, kind, turn) in wanted {
                         let tag = match on {
-                            On::Plan(view) => t.create_tag(view, target, at, leader)?,
+                            On::Plan(view) => {
+                                let tag = t.create_tag(view, target, at, leader)?;
+                                t.set_tag_turn(tag, turn)?;
+                                tag
+                            }
                             On::Side(side) => {
-                                let tag = paramaxis_core::Draft::Tag { target, at, leader };
+                                let tag = paramaxis_core::Draft::Tag {
+                                    target,
+                                    at,
+                                    leader,
+                                    turn,
+                                };
                                 t.create_draft_on(side, tag)?
                             }
                         };
@@ -303,6 +339,18 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
         .spacing(8),
     )
     .push(scrollable(column(rows).spacing(6).width(Fill)).height(Fill))
+    .push(
+        draft
+            .wanted()
+            .any(|(one, _)| is_long(one.category))
+            .then(|| {
+                checkbox(draft.along)
+                    .label("Turn those of walls, beams, ducts and pipes to run along them")
+                    .size(14)
+                    .text_size(TEXT_SIZE)
+                    .on_toggle(Message::Along)
+            }),
+    )
     .push(
         row![
             checkbox(draft.leader)

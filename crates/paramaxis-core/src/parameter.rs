@@ -241,6 +241,8 @@ built_ins! {
     NumberRisers, "Number the Risers", YesNo, Graphics, Instance;
     FirstNumber, "First Number", Integer, Graphics, Instance;
     Leader, "Leader Line", YesNo, Graphics, Instance;
+    TagOrientation, "Orientation", Choice, Graphics, Instance;
+    TagAngle, "Angle", Angle, Graphics, Instance;
     UpperLimit, "Upper Limit", Element, Constraints, Instance;
     LimitOffset, "Limit Offset", Length, Constraints, Instance;
     Number, "Number", Text, IdentityData, Instance;

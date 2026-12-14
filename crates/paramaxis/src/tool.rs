@@ -102,6 +102,8 @@ pub struct TagTool {
     /// The same on an elevation or a section.
     pub on_side: Option<(Side, ElementId, Point2)>,
     pub leader: bool,
+    /// Which way its writing runs.
+    pub turn: paramaxis_core::TagTurn,
     /// Whether it is for the rooms that a section goes through, and not for
     /// what is built.
     pub rooms: bool,
@@ -295,7 +297,12 @@ impl Tool {
                     return Done::Marked(Ok(None));
                 };
                 let leader = t.leader;
-                let made = doc.transact("Tag", |t| t.create_tag(view, target, at, leader));
+                let turn = t.turn;
+                let made = doc.transact("Tag", |t| {
+                    let tag = t.create_tag(view, target, at, leader)?;
+                    t.set_tag_turn(tag, turn)?;
+                    Ok(tag)
+                });
                 Done::Marked(made.map(Some))
             }
             Self::Level(_) | Self::Linework(_) | Self::Curtain(_) | Self::Through(_) => {

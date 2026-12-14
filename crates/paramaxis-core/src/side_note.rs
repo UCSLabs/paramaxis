@@ -40,7 +40,7 @@ pub(crate) struct Look {
 }
 
 impl Look {
-    fn across(&self, p: Point2) -> f64 {
+    pub(crate) fn across(&self, p: Point2) -> f64 {
         (p.x - self.origin.x) * self.right.0 + (p.y - self.origin.y) * self.right.1
     }
 
@@ -141,7 +141,7 @@ pub(crate) fn rightwards(facing: Facing) -> (f64, f64) {
 }
 
 impl Document {
-    fn look_of(&self, side: Side) -> Option<Look> {
+    pub(crate) fn look_of(&self, side: Side) -> Option<Look> {
         Some(match side {
             Side::Facing(facing) => Look {
                 origin: Point2::new(0.0, 0.0),
@@ -296,7 +296,7 @@ impl Document {
     pub fn side_tag(
         &self,
         side: Side,
-        (target, at, leader): (ElementId, Point2, bool),
+        (target, at, leader, turn): (ElementId, Point2, bool, crate::TagTurn),
         kind: Option<ElementId>,
         model: &BuildingModel,
     ) -> Option<Annotation> {
@@ -313,6 +313,7 @@ impl Document {
             category,
             target: self.side_anchor(side, target, model)?,
             leader,
+            angle: self.side_tag_angle(side, turn, target, model),
         })
     }
 
@@ -343,9 +344,12 @@ impl Document {
                     shape.style = self.dimension_style(i.type_id).unwrap_or_default();
                     Annotation::Dimension(shape)
                 }
-                Draft::Tag { target, at, leader } => {
-                    self.side_tag(side, (*target, *at, *leader), Some(i.type_id), model)?
-                }
+                Draft::Tag {
+                    target,
+                    at,
+                    leader,
+                    turn,
+                } => self.side_tag(side, (*target, *at, *leader, *turn), Some(i.type_id), model)?,
                 Draft::Height { of: Some(of), .. } => {
                     let now = self.height_now(side, &d.kind, of, model)?;
                     Annotation::Drawn(d.kind.category(), now.plainly(paper)?)

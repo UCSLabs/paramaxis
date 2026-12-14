@@ -409,7 +409,15 @@ fn sections_have_tags_of_the_rooms_that_they_go_through() {
     let at = Point2::new(2000.0, 1500.0);
     h.edit(|t| {
         let (target, leader) = (left, true);
-        t.create_draft_on(side, Draft::Tag { target, at, leader })
+        t.create_draft_on(
+            side,
+            Draft::Tag {
+                target,
+                at,
+                leader,
+                turn: TagTurn::Horizontal,
+            },
+        )
     });
     let tag = |h: &Plan| {
         let mut all = h.p.doc.written_on(side, 100.0, &h.model).into_iter();

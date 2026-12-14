@@ -1798,7 +1798,7 @@ impl Document {
             | Category::DetailLines
             | Category::DetailItems
             | Category::FilledRegions => &[Comments],
-            Category::Tags => &[Leader],
+            Category::Tags => &[Leader, TagOrientation, TagAngle],
             Category::TextNotes => &[Contents, Comments, TextAlign, TextWidth],
             Category::ImportedDrawings => &[Level, Comments],
             Category::Areas => &[Level, Area, Perimeter, Number, Name, Comments],
@@ -2496,6 +2496,12 @@ impl Document {
             },
             B::EqualityDisplay => Value::YesNo(self.dimension(target)?.says_equal),
             B::Leader => Value::YesNo(self.tag_has_leader(target)?),
+            B::TagOrientation => Value::Choice(self.tag_turn(target)?.name().into()),
+            B::TagAngle => {
+                let about = self.instance(target)?.shape.tagged();
+                let turn = self.tag_turn(target)?;
+                Value::Angle(self.tag_angle(turn, about.unwrap_or(target)))
+            }
             B::Rotation => Value::Angle(self.component(target)?.rotation),
             B::UpperLimit => {
                 let room = self.room(target)?;

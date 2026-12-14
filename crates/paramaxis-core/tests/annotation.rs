@@ -572,7 +572,13 @@ fn tags_say_what_the_label_of_their_type_asks_for() {
     assert_eq!(h.p.doc.type_of(next).unwrap(), kind);
     let upright = h.edit(|t| {
         let (target, at, leader) = (a, Point2::new(0.0, 0.0), false);
-        let draft = Draft::Tag { target, at, leader };
+        let turn = TagTurn::Along;
+        let draft = Draft::Tag {
+            target,
+            at,
+            leader,
+            turn,
+        };
         t.create_draft_on(Side::Facing(Facing::North), draft)
     });
     assert_eq!(h.p.doc.type_of(upright).unwrap(), kind);
@@ -648,4 +654,47 @@ fn types_of_dimension_say_how_they_look() {
                 .transact("Bad", |t| t.set_parameter(metres, parameter, value));
         assert!(set.is_err(), "{parameter:?}");
     }
+}
+
+#[test]
+fn tags_run_along_what_they_are_about() {
+    let mut h = plan();
+    let (view, wall) = (h.view, h.walls[0]);
+    let line = h.p.doc.wall_geometry(wall).unwrap().location_line;
+    let (x, y) = line.direction_at(0.0);
+    let tag = h.edit(|t| t.create_tag(view, wall, AT, false));
+    let angle = |h: &Plan| match h.annotation(tag) {
+        Some(Annotation::Tag { angle, .. }) => angle,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(angle(&h), 0.0);
+    let turn = |h: &mut Plan, name: &str| {
+        let to = Value::Choice(name.into());
+        h.edit(|t| t.set_parameter(tag, BuiltIn::TagOrientation, to));
+    };
+    turn(&mut h, "Along it");
+    // Whichever way round, it is parallel to it and reads from the left or up.
+    let now = angle(&h);
+    assert!(
+        (now.cos() * y - now.sin() * x).abs() < 1e-9 && now.cos() > -1e-5,
+        "{now}"
+    );
+    let by = Transform::rotation(line.start, 0.3);
+    h.edit(|t| t.transform(&[wall].into(), &by));
+    assert!((angle(&h) - now - 0.3).sin().abs() < 1e-6, "{}", angle(&h));
+    // An angle of its own starts from that, and stays when the wall turns.
+    let was = angle(&h);
+    turn(&mut h, "At an angle");
+    assert!((angle(&h) - was).abs() < 1e-9);
+    h.edit(|t| t.set_parameter(tag, BuiltIn::TagAngle, Value::Angle(3.5)));
+    assert!((angle(&h) - (3.5 - std::f64::consts::PI)).abs() < 1e-9);
+    turn(&mut h, "Vertical");
+    assert_eq!(angle(&h), std::f64::consts::FRAC_PI_2);
+    let sideways = Value::Choice("Sideways".into());
+    let set = h.p.doc.transact("Bad", |t| {
+        t.set_parameter(tag, BuiltIn::TagOrientation, sideways)
+    });
+    assert!(set.is_err());
+    let again = Document::from_file(&h.p.doc.to_file()).unwrap();
+    assert_eq!(again.tag_turn(tag), Ok(TagTurn::Vertical));
 }
