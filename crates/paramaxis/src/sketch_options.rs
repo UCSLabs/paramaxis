@@ -282,7 +282,8 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
     let name = |b: BuiltIn| text(b.name()).size(TEXT_SIZE).width(FillPortion(5));
     let is_line = sketch.is_of_lines();
     let is_region = sketch.category == Category::FilledRegions;
-    let is_placed = !is_region && !is_line && through.is_none();
+    let is_landing = sketch.is_of_landings();
+    let is_placed = !is_region && !is_landing && !is_line && through.is_none();
     let place = is_placed.then(|| {
         column![
             row![
@@ -305,6 +306,8 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
             Some(_) => "Opening: editing boundary".into(),
             None => "New opening".into(),
         }
+    } else if is_landing {
+        format!("{}: editing landings", sketch.category.name())
     } else if is_line {
         format!("{}: editing", sketch.category.name())
     } else if sketch.editing().is_some() {
@@ -313,7 +316,7 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
         format!("New {}", sketch.category.name())
     };
     column![text(title).size(13).style(text::primary),]
-        .push((!is_line && !is_through).then(|| {
+        .push((!is_line && !is_through && !is_landing).then(|| {
             pick_list(types, Some(choice(sketch.settings.type_id)), |c| {
                 Message::Type(c.id.expect("types always have an id"))
             })

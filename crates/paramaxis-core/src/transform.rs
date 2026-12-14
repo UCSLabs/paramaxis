@@ -249,6 +249,10 @@ impl Transaction<'_> {
                 {
                     *sweep = -*sweep;
                 }
+                for landing in &mut stair.landings {
+                    landing.transform(transform);
+                    check_points(&landing.outline)?;
+                }
             }
             Shape::Railing(railing) => {
                 for point in &mut railing.path {

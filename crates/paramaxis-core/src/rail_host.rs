@@ -62,10 +62,8 @@ impl Stair {
             .min_by(|a, b| a.1.1.total_cmp(&b.1.1))
             .unwrap_or((0, (0.0, f64::MAX)));
         // On a landing it is level, or climbs on if there are steps there.
-        for (i, pair) in frames.windows(2).enumerate() {
-            if off > 0.0
-                && crate::is_inside(&crate::stair::landing(pair[0], pair[1], self.width), p)
-            {
+        for i in 0..frames.len() - 1 {
+            if off > 0.0 && crate::is_inside(&self.landing_after(i), p) {
                 let (from, to) = (near[i].1, near[i + 1].1);
                 let share = from / (from + to).max(1e-9);
                 let (low, high) = (climbs[i].1, climbs[i + 1].0);

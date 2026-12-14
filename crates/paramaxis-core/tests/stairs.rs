@@ -797,3 +797,87 @@ fn winders_and_spirals_have_strings() {
         }
     }
 }
+
+/// The landing of `dogleg`, deeper on one side, and round at the other.
+fn odd_landing() -> Boundary {
+    let at = |on: f64, over: f64| Point2::new(over, 2160.0 + on);
+    Boundary {
+        bulges: vec![vec![0.0, 0.0, 0.0, 0.3, 0.0]],
+        ..vec![vec![
+            at(0.0, -500.0),
+            at(0.0, 1700.0),
+            at(1000.0, 1700.0),
+            at(1800.0, 300.0),
+            at(1000.0, -500.0),
+        ]]
+        .into()
+    }
+}
+
+#[test]
+fn landings_are_given_other_outlines() {
+    let mut h = Tower::new();
+    let stair = h.stair(Category::Stairs, &dogleg());
+    let usual = h.p.doc.stair_landings(stair).unwrap();
+    assert_eq!((usual.loops.len(), usual.bulges.len()), (1, 0));
+    let was = h.parts(stair).to_vec();
+    // Those it has already change nothing.
+    h.edit(|t| t.set_parameter(stair, BuiltIn::HasRailings, Value::YesNo(false)));
+    let bare = h.parts(stair).to_vec();
+    h.edit(|t| t.set_stair_landings(stair, Some(usual)));
+    assert_eq!(h.parts(stair), bare);
+    h.edit(|t| t.set_parameter(stair, BuiltIn::HasRailings, Value::YesNo(true)));
+
+    let odd = odd_landing();
+    h.edit(|t| t.set_stair_landings(stair, Some(odd.clone())));
+    assert_eq!(h.p.doc.stair_landings(stair), Ok(odd.clone()));
+    let widest = |h: &Tower| {
+        let parts = h.parts(stair).iter();
+        parts.map(|p| p.outline.len()).max().unwrap()
+    };
+    assert!(widest(&h) > 8, "its curve");
+    // Every rail is over the stair or its landing.
+    let parts = h.parts(stair);
+    let solid: Vec<_> = parts
+        .iter()
+        .filter(|p| p.texture == Texture::Concrete)
+        .collect();
+    let rails = parts.iter().filter(|p| p.texture == Texture::Metal);
+    for rail in rails.clone() {
+        let over = |p: &Point2| solid.iter().any(|s| is_inside(&s.outline, *p));
+        let middle = rail.outline.iter().fold((0.0, 0.0), |m, p| {
+            let count = rail.outline.len() as f64;
+            (m.0 + p.x / count, m.1 + p.y / count)
+        });
+        assert!(over(&Point2::new(middle.0, middle.1)), "{:?}", rail.outline);
+    }
+    assert!(rails.count() > 20);
+
+    // It goes with the stair, turned, flipped and mirrored.
+    h.edit(|t| t.flip_stair(stair));
+    assert_eq!(h.p.doc.stair_landings(stair), Ok(odd.clone()));
+    let over = Transform::mirror(line(0.0, 0.0, 0.0, 1000.0)).unwrap();
+    let it = BTreeSet::from([stair]);
+    h.edit(|t| t.transform(&it, &over));
+    let turned = h.p.doc.stair_landings(stair).unwrap();
+    assert_eq!(turned.bulges[0][3], -0.3);
+    h.edit(|t| t.transform(&it, &over));
+
+    // It has to reach both runs, and there has to be one for each.
+    let mut wrong = |to: Boundary| {
+        let doc = &mut h.p.doc;
+        let tried = doc.transact("Wrong", |t| t.set_stair_landings(stair, Some(to)));
+        assert!(tried.is_err());
+    };
+    let far = vec![vec![
+        Point2::new(50_000.0, 0.0),
+        Point2::new(51_000.0, 0.0),
+        Point2::new(51_000.0, 1000.0),
+    ]];
+    wrong(far.into());
+    wrong([odd.loops.clone(), odd.loops.clone()].concat().into());
+    h.edit(|t| t.set_stair_landings(stair, None));
+    h.edit(|t| t.flip_stair(stair));
+    assert!(h.parts(stair) == was);
+    assert!(!h.p.doc.has_sketched_landings(stair));
+}

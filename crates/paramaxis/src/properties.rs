@@ -59,6 +59,8 @@ pub enum Message {
     RedrawStair(ElementId),
     /// Has railings go up and down with something.
     HostRailing(Option<ElementId>),
+    /// Gives a stair its usual landings again.
+    UsualLandings(ElementId),
     /// The roof that the roofs selected stop at.
     JoinRoof(Option<ElementId>),
     TypeNamed(String),
@@ -184,70 +186,74 @@ pub fn view<'a>(
     ]
     .spacing(8)
     .align_y(iced::Center);
-    let rows = column![header]
-        .push(
-            shared(selected.iter().map(|id| doc.type_of(*id).ok())).map(|id| {
-                let boundary = selected.len() == 1 && Sketch::can_edit(doc, *first);
-                let family = doc.family_of(*first).ok();
-                let loaded = doc.loaded_families();
-                let editable = family.filter(|f| loaded.iter().any(|(id, _)| id == f));
-                let attached = selected.iter().map(|id| doc.attached_to(*id));
-                let walls = attached.clone().all(|a| a.is_ok());
-                let one = selected.len() == 1;
-                let words = match doc.category(*first) {
-                    Ok(Category::TextNotes) if one => Some(Page::Note),
-                    Ok(Category::ModelText) if one => Some(Page::ModelText),
-                    _ => None,
-                };
-                let any = attached.flatten().any(|a| a.is_some());
-                let stair = one && doc.stair_goes_on_to(*first).is_ok();
-                row![small_button("Edit type", Message::EditType(id))]
-                    .push(stair.then(|| small_button("Redraw", Message::RedrawStair(*first))))
-                    .push(boundary.then(|| {
-                        small_button(edit_label(doc, *first), Message::EditBoundary(*first))
-                    }))
-                    .push(words.map(|page| small_button("Edit text…", Message::EditText(page))))
-                    .push(editable.map(|f| small_button("Edit family", Message::EditFamily(f))))
-                    .push(walls.then(|| small_button("Attach top", Message::AttachTop(true))))
-                    .push(any.then(|| small_button("Detach top", Message::AttachTop(false))))
+    let rows =
+        column![header]
+            .push(
+                shared(selected.iter().map(|id| doc.type_of(*id).ok())).map(|id| {
+                    let boundary = selected.len() == 1 && Sketch::can_edit(doc, *first);
+                    let family = doc.family_of(*first).ok();
+                    let loaded = doc.loaded_families();
+                    let editable = family.filter(|f| loaded.iter().any(|(id, _)| id == f));
+                    let attached = selected.iter().map(|id| doc.attached_to(*id));
+                    let walls = attached.clone().all(|a| a.is_ok());
+                    let one = selected.len() == 1;
+                    let words = match doc.category(*first) {
+                        Ok(Category::TextNotes) if one => Some(Page::Note),
+                        Ok(Category::ModelText) if one => Some(Page::ModelText),
+                        _ => None,
+                    };
+                    let any = attached.flatten().any(|a| a.is_some());
+                    let stair = one && doc.stair_goes_on_to(*first).is_ok();
+                    row![small_button("Edit type", Message::EditType(id))]
+                        .push(stair.then(|| small_button("Redraw", Message::RedrawStair(*first))))
+                        .push(boundary.then(|| {
+                            small_button(edit_label(doc, *first), Message::EditBoundary(*first))
+                        }))
+                        .push((one && doc.has_sketched_landings(*first)).then(|| {
+                            small_button("Usual landings", Message::UsualLandings(*first))
+                        }))
+                        .push(words.map(|page| small_button("Edit text…", Message::EditText(page))))
+                        .push(editable.map(|f| small_button("Edit family", Message::EditFamily(f))))
+                        .push(walls.then(|| small_button("Attach top", Message::AttachTop(true))))
+                        .push(any.then(|| small_button("Detach top", Message::AttachTop(false))))
+                        .spacing(6)
+                }),
+            )
+            .push((selected.len() == 1).then(|| circuits(doc, *first)))
+            .push(
+                (selected.len() == 1)
+                    .then(|| elevation_ways(doc, *first))
+                    .flatten(),
+            )
+            .push(
+                (selected.len() == 1)
+                    .then(|| symbol_shown(doc, *first))
+                    .flatten(),
+            )
+            .push(group.and_then(|group| {
+                let count = doc.array_of(group).len();
+                (count > 0).then(|| {
+                    let shown = typed.count.clone().unwrap_or(count.to_string());
+                    row![
+                        text("Number in array")
+                            .size(TEXT_SIZE)
+                            .width(FillPortion(5)),
+                        text_input("", &shown)
+                            .id("array-count")
+                            .size(TEXT_SIZE)
+                            .padding([2, 6])
+                            .width(FillPortion(6))
+                            .on_input(Message::ArrayCount)
+                            .on_submit(Message::Submitted),
+                    ]
                     .spacing(6)
-            }),
-        )
-        .push((selected.len() == 1).then(|| circuits(doc, *first)))
-        .push(
-            (selected.len() == 1)
-                .then(|| elevation_ways(doc, *first))
-                .flatten(),
-        )
-        .push(
-            (selected.len() == 1)
-                .then(|| symbol_shown(doc, *first))
-                .flatten(),
-        )
-        .push(group.and_then(|group| {
-            let count = doc.array_of(group).len();
-            (count > 0).then(|| {
-                let shown = typed.count.clone().unwrap_or(count.to_string());
-                row![
-                    text("Number in array")
-                        .size(TEXT_SIZE)
-                        .width(FillPortion(5)),
-                    text_input("", &shown)
-                        .id("array-count")
-                        .size(TEXT_SIZE)
-                        .padding([2, 6])
-                        .width(FillPortion(6))
-                        .on_input(Message::ArrayCount)
-                        .on_submit(Message::Submitted),
-                ]
-                .spacing(6)
-                .padding([0, 5])
-                .align_y(iced::Center)
-            })
-        }))
-        .push(followed(doc, selected))
-        .spacing(3)
-        .padding(8);
+                    .padding([0, 5])
+                    .align_y(iced::Center)
+                })
+            }))
+            .push(followed(doc, selected))
+            .spacing(3)
+            .padding(8);
     let rows = parameter_rows(rows, doc, common, drafts, folded);
     mouse_area(scrollable(rows).width(Fill).height(Fill))
         .on_exit(Message::Left)
@@ -768,6 +774,7 @@ pub fn type_view<'a>(
 pub fn edit_label(doc: &Document, id: ElementId) -> &'static str {
     match doc.category(id) {
         Ok(Category::DetailLines | Category::Lines) => "Edit line",
+        Ok(Category::Stairs | Category::Ramps) => "Edit landings",
         _ => "Edit boundary",
     }
 }

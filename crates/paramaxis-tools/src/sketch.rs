@@ -196,6 +196,9 @@ impl Sketch {
         if Self::is_run(category) {
             return Self::edit_run(doc, id);
         }
+        if let Ok(landings) = doc.stair_landings(id) {
+            return Self::edit_landings(doc, id, &landings);
+        }
         let Boundary {
             loops,
             slopes,
@@ -246,6 +249,33 @@ impl Sketch {
         })
     }
 
+    /// All the landings of a stair together, as a closed outline for each.
+    fn edit_landings(doc: &Document, id: ElementId, landings: &Boundary) -> Result<Self> {
+        if landings.loops.is_empty() {
+            return invalid("it has no landings");
+        }
+        let category = doc.category(id)?;
+        let settings = SketchSettings::new(category, doc.type_of(id)?);
+        let lines = landings.edges().into_iter().map(|line| SketchLine {
+            line,
+            slope: None,
+            look: EdgeLine::Usual,
+            wall: None,
+        });
+        Ok(Self {
+            mode: SketchMode::Select,
+            level: doc.level_of(id),
+            editing: Some(id),
+            lines: lines.collect(),
+            ..Self::new(category, settings)
+        })
+    }
+
+    /// Whether this is of the landings of a stair or a ramp.
+    pub fn is_of_landings(&self) -> bool {
+        matches!(self.category, Category::Stairs | Category::Ramps)
+    }
+
     fn edit_region(doc: &Document, id: ElementId, shape: &RegionShape) -> Result<Self> {
         let level = drafted_level(doc, id)?;
         let mut settings = SketchSettings::new(Category::FilledRegions, doc.type_of(id)?);
@@ -283,6 +313,7 @@ impl Sketch {
             || doc.region_shape(id).is_ok()
             || doc.model_line(id).is_ok()
             || doc.drawn_run(id).is_ok()
+            || doc.stair_landings(id).is_ok_and(|l| !l.loops.is_empty())
     }
 
     fn edit_run(doc: &Document, id: ElementId) -> Result<Self> {
@@ -380,6 +411,9 @@ impl Sketch {
         match (self.mode, self.from.is_some() || self.picked.is_some()) {
             (SketchMode::Select, _) if self.is_of_lines() => {
                 "Click a line to select it, with Ctrl or Cmd for more. Draw more, or Finish."
+            }
+            (SketchMode::Select, _) if self.is_of_landings() => {
+                "Change the outline of each landing. It has to reach the runs on both sides. Then Finish."
             }
             (SketchMode::Select, _) => {
                 "Click a line to select it, with Ctrl or Cmd for more. Finish when the boundary is closed."
@@ -1180,6 +1214,12 @@ impl Sketch {
                 vec![]
             },
         };
+        if let Some(id) = self.editing.filter(|_| self.is_of_landings()) {
+            doc.transact("Edit Landings", |t| {
+                t.set_stair_landings(id, Some(boundary))
+            })?;
+            return Ok(id);
+        }
         if let Some(through) = self.settings.through {
             let Some(id) = self.editing else {
                 return doc.transact("Opening", |t| t.create_opening_through(through, boundary));

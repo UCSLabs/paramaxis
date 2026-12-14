@@ -11,6 +11,7 @@ use crate::model::{Record, Shape};
 use crate::rails::{Stop, rails};
 use crate::slab::signed_area;
 use crate::stair_build::{Builder, Looks, StairParts};
+use crate::stair_landing::SketchedLanding;
 use crate::transaction::{Transaction, check_points, check_straight};
 use crate::{
     Category, Color, ComponentShape, Document, ElementId, Error, Levels, Line2, Loop, Point2,
@@ -107,6 +108,9 @@ pub(crate) struct Stair {
     /// The level that the same stair is built again up to, a storey at a time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_to: Option<ElementId>,
+    /// In place of the usual ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub landings: Vec<SketchedLanding>,
 }
 
 /// What a stair was drawn with, to draw it again.
@@ -300,7 +304,7 @@ fn left_part(outline: &[Point2], at: Point2, (dx, dy): (f64, f64)) -> Loop {
 }
 
 /// The steps that take the place of a landing.
-struct Winding {
+pub(crate) struct Winding {
     /// Going up.
     steps: Vec<Loop>,
     /// Between each and the next, from the inner corner to the outside.
@@ -309,7 +313,7 @@ struct Winding {
     way: f64,
 }
 
-fn winders(from: Frame, to: Frame, width: f64) -> Option<Winding> {
+pub(crate) fn winders(from: Frame, to: Frame, width: f64) -> Option<Winding> {
     let (pivot, angle) = turn(from, to, width)?;
     let (way, whole) = (angle.signum(), landing(from, to, width));
     // From the inner corner to the outer edge, where the first run ends.
@@ -519,12 +523,12 @@ impl Stair {
                     let outer = self.outside(*frame, *next, way, rules.parts.width / 2.0);
                     built.winders(steps, &edges, outer, heights);
                 } else if rules.is_ramp() {
-                    let outline = landing(*frame, *next, self.width);
+                    let outline = self.landing_after(i);
                     let high = base + to;
                     let low = high - rules.thickness;
                     built.prisms.push(prism(outline, low, high, CONCRETE));
                 } else {
-                    built.landing(landing(*frame, *next, self.width), base + to);
+                    built.landing(self.landing_after(i), base + to);
                 }
                 symbol.push(Line2::new(frame.line.end, next.line.start));
             }
@@ -725,6 +729,7 @@ impl Document {
         let stair = self.stair(id)?;
         let rules = self.stair_rules(self.type_of(id)?)?;
         rules.check()?;
+        stair.check_landings()?;
         let turns = stair.sweep.is_none_or(|sweep| {
             // There has to be room for treads, and not too many turns of them.
             let round = (0.1..=60.0).contains(&sweep.abs());
@@ -772,6 +777,7 @@ impl Transaction<'_> {
             sweep: None,
             winders: false,
             on_to: None,
+            landings: vec![],
         });
         Ok(self.add_instance(type_id, shape))
     }
@@ -829,7 +835,10 @@ impl Transaction<'_> {
             ));
         }
         self.delete(drawn)?;
-        self.update_stair(id, |s| (s.runs, s.sweep) = (new.runs, new.sweep))
+        self.update_stair(id, |s| {
+            (s.runs, s.sweep) = (new.runs, new.sweep);
+            s.landings.clear();
+        })
     }
 
     /// Has a stair or ramp start where it ended, and the other way round.
@@ -844,6 +853,11 @@ impl Transaction<'_> {
             None => {
                 let runs = stair.runs.iter().rev();
                 s.runs = runs.map(|r| Line2::new(r.end, r.start)).collect();
+                let last = s.runs.len().saturating_sub(2);
+                for landing in &mut s.landings {
+                    landing.after = last.saturating_sub(landing.after);
+                }
+                s.landings.reverse();
             }
         })
     }

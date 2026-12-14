@@ -178,16 +178,11 @@ impl<'a> Builder<'a> {
             outline.reverse();
         }
         // A beam inside each edge.
+        let inner = crate::stair_landing::moved_in(&outline, width);
         for (i, a) in outline.iter().enumerate() {
             let edge = Line2::new(*a, outline[(i + 1) % outline.len()]);
-            if edge.length() > width * 2.0 {
-                let strip = Frame::new(edge);
-                let beam = vec![
-                    strip.at(0.0, 0.0),
-                    strip.at(edge.length(), 0.0),
-                    strip.at(edge.length(), width),
-                    strip.at(0.0, width),
-                ];
+            if edge.length() > 1.0 {
+                let beam = vec![edge.start, edge.end, inner[(i + 1) % inner.len()], inner[i]];
                 let top = high - tread;
                 self.push(beam, top - depth, top, self.looks.support, false);
             }

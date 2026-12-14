@@ -137,6 +137,15 @@ fn everything() -> (Project, ElementId) {
             let run = line(0.0, 0.0, 1500.0, 0.0);
             let stairs = t.create_stair(stair, l1, up, 900.0, vec![run])?;
             t.set_parameter(stairs, BuiltIn::HasWinders, Value::YesNo(true))?;
+            let dog = [
+                line(0.0, 0.0, 0.0, 2000.0),
+                line(1200.0, 2000.0, 1200.0, 0.0),
+            ];
+            let dog = t.create_stair(stair, l1, up, 1000.0, dog.to_vec())?;
+            let mut landings = t.stair_landings(dog)?;
+            landings.bulges = vec![vec![0.0; landings.loops[0].len()]];
+            landings.bulges[0][2] = 0.1;
+            t.set_stair_landings(dog, Some(landings))?;
             let over = t.levels_over_stair(stairs).last().copied();
             t.continue_stair(stairs, over)?;
             let ends = [corner(60_000.0, 0.1), corner(61_000.0, 0.0)];
@@ -2142,12 +2151,19 @@ fn files_saved_by_format_131_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_132_still_open() {
+    let doc = Document::from_file(include_str!("data/format-132.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_132_still_open() {
-    assert_eq!(FORMAT_VERSION, 132);
-    let text = include_str!("data/format-132.paramaxis");
+fn files_saved_by_format_133_still_open() {
+    assert_eq!(FORMAT_VERSION, 133);
+    let text = include_str!("data/format-133.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

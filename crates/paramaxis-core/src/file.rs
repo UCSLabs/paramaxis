@@ -105,9 +105,9 @@ use crate::{
 /// 128 scales of elevations and sections,
 /// 129 drafting views,
 /// 130 legends,
-/// 131 templates that say the scale of elevations and sections, and 132 stairs
-/// on strings and beams. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 132;
+/// 131 templates that say the scale of elevations and sections, 132 stairs on
+/// strings and beams, and 133 landings of any outline. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 133;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -581,6 +581,7 @@ impl Document {
                             }
                             stair.on_to.map_or(Ok(()), |l| self.level(l).map(drop))?;
                             stair.runs.iter().try_for_each(|r| check_straight(*r))?;
+                            stair.check_landings()?;
                             kind.stair.is_some()
                         }
                         Shape::Run(run) => {

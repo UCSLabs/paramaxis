@@ -251,6 +251,17 @@ const OPERATIONS: &[Operation] = &[
         ],
     },
     Operation {
+        name: "set_stair_landings",
+        about: "Gives every landing of a stair or ramp an outline of its own, in any order. \
+                Each has to reach the head of one run and the foot of the next.",
+        required: &[("id", Id, "")],
+        optional: &[(
+            "outlines",
+            Lines,
+            "Closed, one for each landing. The usual ones again if left out.",
+        )],
+    },
+    Operation {
         name: "create_beams",
         about: "Adds structural beams along a line through some points, one between each and \
                 the next. Their tops are at the level.",
@@ -1281,6 +1292,15 @@ fn run(
                 t.continue_stair(made, Some(on_to))?;
             }
             one(made)
+        }
+        "set_stair_landings" => {
+            let id = a.id(t, names, "id")?;
+            let outlines = match a.get("outlines").is_some() {
+                true => Some(lines(a, "outlines")?.into()),
+                false => None,
+            };
+            t.set_stair_landings(id, outlines)?;
+            one(id)
         }
         "create_beams" => {
             let level = a.level(t, names, "level")?;

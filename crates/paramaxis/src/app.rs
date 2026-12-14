@@ -5425,6 +5425,10 @@ impl App {
                     Err(error) => self.notice = Some(format!("Not opened: {error}")),
                 }
             }
+            M::UsualLandings(id) => {
+                self.apply_drafts();
+                self.change("Usual Landings", |t| t.set_stair_landings(id, None));
+            }
             M::HostRailing(on) => {
                 self.apply_drafts();
                 let railings = self.view.selected.clone();
@@ -18495,6 +18499,38 @@ mod tests {
         let kind = ui.0.doc.types_in(Category::Stairs)[0];
         assert_eq!(ui.0.doc.instances_of(kind), [stair]);
         assert_eq!(ui.0.doc.stair_goes_on_to(stair), Ok(Some(last)));
+    }
+
+    #[test]
+    fn landings_are_sketched() {
+        use paramaxis_core::{Category, Line2, Point2, TopConstraint};
+        let mut ui = Ui::with(paramaxis_core::starter::empty().unwrap());
+        let mut stair = None;
+        ui.0.change("Stair", |t| {
+            let (level, kind) = (t.levels()[0], t.types_in(Category::Stairs)[0]);
+            let line =
+                |a: f64, b: f64, c: f64, d: f64| Line2::new(Point2::new(a, b), Point2::new(c, d));
+            let runs = vec![
+                line(0.0, 0.0, 0.0, 2160.0),
+                line(1200.0, 2160.0, 1200.0, 0.0),
+            ];
+            let top = TopConstraint::Unconnected { height: 3000.0 };
+            stair = Some(t.create_stair(kind, level, top, 1000.0, runs)?);
+            Ok(())
+        });
+        let stair = stair.unwrap();
+        ui.0.select(Some(stair));
+        ui.choose("Edit landings");
+        let Some(Tool::Sketch(sketch)) = &ui.0.tool else {
+            panic!("{}", ui.0.status());
+        };
+        assert!(sketch.is_of_landings() && sketch.lines().len() == 4);
+        ui.centre_of("Stairs: editing landings");
+        ui.choose("✓ Finish");
+        assert!(ui.0.tool.is_none(), "{}", ui.0.status());
+        assert!(ui.0.doc.has_sketched_landings(stair));
+        ui.choose("Usual landings");
+        assert!(!ui.0.doc.has_sketched_landings(stair));
     }
 
     #[test]

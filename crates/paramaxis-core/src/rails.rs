@@ -2,12 +2,15 @@
 
 use crate::family::Prism;
 use crate::stair::{Frame, STEEL, Stair, StairRules, prism, run_risers};
+use crate::stair_landing::way_round;
 use crate::{Line2, Point2};
 
 /// Half as wide as a post.
 const POST: f64 = 20.0;
 /// How far apart posts are, at most.
 const APART: f64 = 1000.0;
+/// Less of a turn than this is part of a curve, which has no post at each.
+const CORNER: f64 = 0.3;
 /// How far rails are in from the edge of a stair.
 const INSET: f64 = 40.0;
 /// Rails of stairs are this high over the nosings.
@@ -81,7 +84,7 @@ pub(crate) fn rails(stops: &[Stop], height: f64) -> Vec<Prism> {
         let length = frame.line.length();
         let (from, to) = (through[i], through[i + 1]);
         let slope = (to.z - from.z) / length;
-        let is_corner = |i: usize| turns[i].abs() > 0.1;
+        let is_corner = |i: usize| turns[i].abs() > CORNER;
         // One at the far end of each length, and the first has another.
         if i == 0 && !is_closed {
             let along = POST.min(length / 2.0);
@@ -175,24 +178,53 @@ impl Stair {
                 };
                 let foot = Stop::new(frame.at(0.0, left), base + from + lift);
                 if let (Some(last), Some(before)) = (stops.last().copied(), i.checked_sub(1)) {
-                    let corners = corners(frames[before], *frame, left, self.width);
-                    let is_straight = !corners.is_empty()
-                        || turned(frames[before].along, frame.along).abs() < 0.05;
                     let climbed = base + from - last.z;
+                    // Steps that go round have no landing to follow.
+                    let sketched = self.sketched_after(before).filter(|_| climbed <= 1.0);
+                    let corners = match &sketched {
+                        Some(outline) => {
+                            // On from the run, the edge to its right goes the same way round.
+                            way_round(outline, INSET, [last.at, foot.at], left < 0.0)
+                        }
+                        None => corners(frames[before], *frame, left, self.width),
+                    };
+                    let is_straight = match &sketched {
+                        Some(_) => {
+                            let from = corners.last().copied().unwrap_or(last.at);
+                            let leg = (foot.at.x - from.x, foot.at.y - from.y);
+                            turned(leg, frame.along).abs() < 0.05
+                        }
+                        None => {
+                            !corners.is_empty()
+                                || turned(frames[before].along, frame.along).abs() < 0.05
+                        }
+                    };
                     let way: Vec<_> = std::iter::once(last.at)
                         .chain(corners)
                         .chain([foot.at])
                         .collect();
                     let whole: f64 = way.windows(2).map(|w| gap(w[0], w[1])).sum();
-                    let mut gone = 0.0;
-                    for pair in way[..way.len() - 1].windows(2) {
+                    let (mut gone, mut posted) = (0.0, 0.0);
+                    for pair in way.windows(3) {
                         gone += gap(pair[0], pair[1]);
+                        // Round a curve they are as far apart as elsewhere.
+                        let ways =
+                            [0, 1].map(|i| (pair[i + 1].x - pair[i].x, pair[i + 1].y - pair[i].y));
+                        let on = gone - posted + gap(pair[1], pair[2]);
+                        let post = turned(ways[0], ways[1]).abs() > CORNER || on > APART;
+                        if post {
+                            posted = gone;
+                        }
                         // It climbs all the way where steps go round.
                         let z = match climbed > 1.0 {
                             true => last.z + (foot.z - last.z) * gone / whole,
                             false => last.z,
                         };
-                        stops.push(Stop::new(pair[1], z));
+                        stops.push(Stop {
+                            at: pair[1],
+                            z,
+                            post,
+                        });
                     }
                     // Level until one tread before the first step.
                     let going = length / f64::from((risers - 1).max(1));
