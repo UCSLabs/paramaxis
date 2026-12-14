@@ -16022,6 +16022,22 @@ mod tests {
             paramaxis_exchange::read_definitions(&bytes).unwrap().len(),
             1
         );
+        // It goes under another heading there, then out of the file.
+        ui.choose("Shared file");
+        ui.choose("Zone");
+        ui.enter("Heading in the file", "Planning");
+        ui.choose("Move to it");
+        let there = |path| {
+            let bytes = std::fs::read(path).unwrap();
+            paramaxis_exchange::read_definitions(&bytes).unwrap()
+        };
+        assert_eq!(there(&path)[0].group, "Planning");
+        ui.choose("Take out of file");
+        assert_eq!(there(&path).len(), 1);
+        ui.choose("Take it out for everyone?");
+        assert!(there(&path).is_empty(), "{}", ui.0.status());
+        // The project keeps its own.
+        assert_eq!(shared(&ui).shared, ours.shared);
         // Another kind of file is left alone, and the last one kept.
         std::fs::write(&path, "Doors").unwrap();
         send(&mut ui, M::Found(Ok(Some(path.clone()))));

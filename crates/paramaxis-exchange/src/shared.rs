@@ -151,23 +151,8 @@ pub fn with_definition(bytes: &[u8], new: &Definition) -> Result<Vec<u8>, String
     }
     let kind = KINDS.iter().find(|(k, _)| Some(*k) == new.kind);
     let (_, holds) = kind.ok_or("such a file has no name for what it holds")?;
-    let clean = |text: &str| text.replace(['\t', '\r', '\n'], " ");
     let mut lines: Vec<String> = text.lines().map(String::from).collect();
-    let known = there.groups.iter().find(|(_, name)| *name == new.group);
-    let group = match known {
-        Some((id, _)) => id.clone(),
-        None => {
-            let ids = there.groups.iter().filter_map(|(id, _)| id.parse().ok());
-            let id = ids.max().unwrap_or(0_u32).saturating_add(1);
-            let is_group = |l: &String| l.starts_with("GROUP\t") || l.starts_with("*GROUP\t");
-            let line = format!("GROUP\t{id}\t{}", clean(&new.group));
-            match lines.iter().rposition(is_group) {
-                Some(last) => lines.insert(last + 1, line),
-                None => lines.extend(["*GROUP\tID\tNAME".into(), line]),
-            }
-            id.to_string()
-        }
-    };
+    let group = heading(&mut lines, &there, &new.group);
     let cells = there.columns.iter().map(|column| match column.as_str() {
         "GUID" => new.guid.to_string(),
         "NAME" => clean(&new.name),
@@ -184,12 +169,115 @@ pub fn with_definition(bytes: &[u8], new: &Definition) -> Result<Vec<u8>, String
         Some(last) => lines.insert(last + 1, line),
         None => lines.extend([format!("*PARAM\t{}", there.columns.join("\t")), line]),
     }
+    Ok(written(bytes, &lines))
+}
+
+fn clean(text: &str) -> String {
+    text.trim().replace(['\t', '\r', '\n'], " ")
+}
+
+/// Lines in the same letters as the file that they came from.
+fn written(was: &[u8], lines: &[String]) -> Vec<u8> {
     let text = lines.join("\r\n") + "\r\n";
-    let is_plain = !matches!(bytes, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]);
-    Ok(match is_plain && std::str::from_utf8(bytes).is_ok() {
+    let is_plain = !matches!(was, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]);
+    match is_plain && std::str::from_utf8(was).is_ok() {
         true => text.into_bytes(),
         false => wide(&text),
-    })
+    }
+}
+
+/// The number of a heading, which is added if it is not there.
+fn heading(lines: &mut Vec<String>, there: &Contents, name: &str) -> String {
+    let name = clean(name);
+    if let Some((id, _)) = there.groups.iter().find(|(_, n)| *n == name) {
+        return id.clone();
+    }
+    let ids = there.groups.iter().filter_map(|(id, _)| id.parse().ok());
+    let id = ids.max().unwrap_or(0_u32).saturating_add(1);
+    let is_group = |l: &String| l.starts_with("GROUP\t") || l.starts_with("*GROUP\t");
+    let line = format!("GROUP\t{id}\t{name}");
+    match lines.iter().rposition(is_group) {
+        Some(last) => lines.insert(last + 1, line),
+        None => lines.extend(["*GROUP\tID\tNAME".into(), line]),
+    }
+    id.to_string()
+}
+
+/// Something to do to what a file has already.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DefinitionChange {
+    /// Puts one under another heading, which is added if it is not there.
+    Move(SharedGuid, String),
+    Remove(SharedGuid),
+    /// Calls a heading something else.
+    Retitle {
+        from: String,
+        to: String,
+    },
+}
+
+/// A file with one change made to it, and everything else as it was.
+pub fn with_change(bytes: &[u8], change: &DefinitionChange) -> Result<Vec<u8>, String> {
+    let text = words(bytes);
+    let there = contents(&text)?;
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    // The line that a parameter is on, and the order of its columns there.
+    let find = |lines: &[String], guid: SharedGuid| {
+        let mut columns: Vec<String> = COLUMNS.map(String::from).to_vec();
+        for (i, line) in lines.iter().enumerate() {
+            let mut cells = line.split('\t').map(str::trim);
+            match cells.next() {
+                Some("*PARAM") => columns = cells.map(str::to_uppercase).collect(),
+                Some("PARAM") => {
+                    let at = columns.iter().position(|c| c == "GUID");
+                    let cell = at.and_then(|at| cells.nth(at));
+                    if cell.and_then(SharedGuid::read) == Some(guid) {
+                        return Some((i, columns));
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    };
+    let gone = || "it is not in the file any more".to_string();
+    match change {
+        DefinitionChange::Remove(guid) => {
+            let (at, _) = find(&lines, *guid).ok_or_else(gone)?;
+            lines.remove(at);
+        }
+        DefinitionChange::Move(guid, to) => {
+            if clean(to).is_empty() {
+                return Err("a heading needs a name".into());
+            }
+            let group = heading(&mut lines, &there, to);
+            let (at, columns) = find(&lines, *guid).ok_or_else(gone)?;
+            let column = columns.iter().position(|c| c == "GROUP");
+            let column = column.ok_or("it has no headings")? + 1;
+            let mut cells: Vec<&str> = lines[at].split('\t').collect();
+            cells.resize(cells.len().max(column + 1), "");
+            cells[column] = &group;
+            lines[at] = cells.join("\t");
+        }
+        DefinitionChange::Retitle { from, to } => {
+            let to = clean(to);
+            if to.is_empty() {
+                return Err("a heading needs a name".into());
+            }
+            if there.groups.iter().any(|(_, name)| *name == to) {
+                return Err(format!("it has a heading called {to:?} already"));
+            }
+            let is_it = |l: &&mut String| {
+                let mut cells = l.split('\t').map(str::trim);
+                cells.next() == Some("GROUP") && cells.nth(1) == Some(from)
+            };
+            let line = lines.iter_mut().find(is_it).ok_or_else(gone)?;
+            let mut cells: Vec<&str> = line.split('\t').collect();
+            cells[2] = &to;
+            *line = cells.join("\t");
+        }
+    }
+    Ok(written(bytes, &lines))
 }
 
 #[cfg(test)]
@@ -228,6 +316,48 @@ mod tests {
             ..rating()
         };
         assert!(with_definition(&both, &other).is_err());
+    }
+
+    #[test]
+    fn what_a_file_has_can_be_moved_retitled_and_taken_out() {
+        use DefinitionChange::{Move, Remove, Retitle};
+        let file = "# Ours\n*GROUP\tID\tNAME\nGROUP\t4\tSteel\n*PARAM\tNAME\tGUID\tGROUP\tOWNER\n\
+            PARAM\tPull\t00000000-0000-0000-0000-000000000001\t4\tSue\n\
+            PARAM\tPush\t00000000-0000-0000-0000-000000000002\t4\tAli\n";
+        let [pull, push] = [1, 2].map(SharedGuid);
+        let change = |file: &[u8], change| with_change(file, &change);
+        let groups = |file: &[u8]| -> Vec<_> {
+            let all = read_definitions(file).unwrap().into_iter();
+            all.map(|d| (d.name, d.group)).collect()
+        };
+        let says = |name: &str, group: &str| (name.to_string(), group.to_string());
+        let moved = change(file.as_bytes(), Move(push, " Loads ".into())).unwrap();
+        assert_eq!(
+            groups(&moved),
+            [says("Pull", "Steel"), says("Push", "Loads")]
+        );
+        let text = String::from_utf8(moved.clone()).unwrap();
+        assert!(
+            text.contains("# Ours") && text.contains("\t5\tAli"),
+            "{text}"
+        );
+        let retitle = |to: &str| Retitle {
+            from: "Steel".into(),
+            to: to.into(),
+        };
+        let titled = change(&moved, retitle("Frame")).unwrap();
+        assert_eq!(groups(&titled)[0], says("Pull", "Frame"));
+        assert!(change(&moved, retitle("Loads")).is_err());
+        assert!(change(&moved, retitle(" ")).is_err());
+        let less = change(&titled, Remove(pull)).unwrap();
+        assert_eq!(groups(&less), [says("Push", "Loads")]);
+        // Someone else may have taken it out first.
+        assert!(change(&less, Remove(pull)).is_err());
+        // Files keep the kind of letters that they are in.
+        let wide = with_definition(&no_definitions(), &rating()).unwrap();
+        let wide = change(&wide, Move(rating().guid, "Türen".into())).unwrap();
+        assert!(wide.starts_with(&[0xff, 0xfe]));
+        assert_eq!(read_definitions(&wide).unwrap()[0].group, "Türen");
     }
 
     #[test]

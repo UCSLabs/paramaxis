@@ -11,7 +11,7 @@ use paramaxis_core::{
     Category, DataType, Document, ElementId, NewParameter, ParameterGroup, ParameterScope,
     ProjectParameter, SharedGuid,
 };
-use paramaxis_exchange::Definition;
+use paramaxis_exchange::{Definition, DefinitionChange};
 
 use crate::app::{App, Message as AppMessage};
 use crate::dialog::{action, main, title};
@@ -32,6 +32,10 @@ pub struct Draft {
     /// What is in the shared file, while that is listed instead.
     file: Option<Vec<Definition>>,
     path: Option<PathBuf>,
+    /// A heading of the file, as it is typed.
+    heading: String,
+    /// Whether taking one out of the file has been asked for once.
+    sure: bool,
 }
 
 impl Default for Draft {
@@ -50,6 +54,8 @@ impl Default for Draft {
             among: String::new(),
             file: None,
             path: None,
+            heading: String::new(),
+            sure: false,
         }
     }
 }
@@ -82,6 +88,13 @@ pub enum Message {
     Take(SharedGuid),
     /// Puts the one that is chosen into the file.
     Share,
+    Heading(String),
+    /// Puts the one that is chosen under the heading that was typed.
+    Move,
+    /// Calls the heading that it is under that instead.
+    Retitle,
+    /// Asks whether to take it out of the file, and then does.
+    TakeOut,
     Close,
 }
 
@@ -98,6 +111,7 @@ impl App {
     pub fn update_project_parameters(&mut self, message: Message) -> Task<AppMessage> {
         self.notice = None;
         let draft = &mut self.review.parameters;
+        let sure = std::mem::take(&mut draft.sure);
         match message {
             Message::Help => {}
             Message::Search(typed) => draft.search = typed,
@@ -167,6 +181,21 @@ impl App {
             Message::Found(Err(problem)) => self.notice = Some(format!("Not made: {problem}")),
             Message::Take(guid) => self.take_shared(guid),
             Message::Share => self.share_parameter(),
+            Message::Heading(typed) => draft.heading = typed,
+            Message::Move => {
+                let to = draft.heading.clone();
+                self.change_file(|one| DefinitionChange::Move(one.guid, to));
+            }
+            Message::Retitle => {
+                let to = draft.heading.clone();
+                let from = |one: &Definition| one.group.clone();
+                self.change_file(|one| DefinitionChange::Retitle {
+                    from: from(one),
+                    to,
+                });
+            }
+            Message::TakeOut if !sure => draft.sure = true,
+            Message::TakeOut => self.change_file(|one| DefinitionChange::Remove(one.guid)),
             Message::Close => self.review.page = None,
         }
         Task::none()
@@ -186,6 +215,32 @@ impl App {
         self.review.parameters.file = Some(all);
     }
 
+    /// Changes the shared file, as it is by now, about the one that is chosen.
+    fn change_file(&mut self, change: impl FnOnce(&Definition) -> DefinitionChange) {
+        let draft = &self.review.parameters;
+        let (Some(one), Some(path)) = (draft.in_file(), draft.path.clone()) else {
+            return;
+        };
+        let change = change(one);
+        let changed = std::fs::read(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| paramaxis_exchange::with_change(&bytes, &change))
+            .and_then(|bytes| crate::files::write(&path, bytes).map_err(|e| e.to_string()));
+        if let Err(problem) = changed {
+            self.notice = Some(format!("The file was not changed: {problem}."));
+            return;
+        }
+        self.list_shared_file();
+        let draft = &mut self.review.parameters;
+        match draft.in_file() {
+            Some(one) => draft.heading = one.group.clone(),
+            None if draft.chosen.is_none() => {
+                draft.now = Draft::default().now;
+            }
+            None => {}
+        }
+    }
+
     /// Gets ready to add one that the file defines, or chooses it if the
     /// project has it.
     fn take_shared(&mut self, guid: SharedGuid) {
@@ -197,6 +252,7 @@ impl App {
         let Some(data_type) = one.kind else {
             return;
         };
+        draft.heading = one.group.clone();
         let here = self.doc.project_parameters().into_iter();
         let mut here = here.filter_map(|id| Some((id, self.doc.project_parameter(id).ok()?)));
         match here.find(|(_, p)| p.shared == Some(guid)) {
@@ -322,6 +378,12 @@ impl App {
 }
 
 impl Draft {
+    /// The one that is chosen, as the shared file has it.
+    fn in_file(&self) -> Option<&Definition> {
+        let guid = self.now.shared?;
+        self.file.iter().flatten().find(|d| d.guid == guid)
+    }
+
     fn has(&mut self, category: Category, on: bool) {
         match on {
             true => self.now.categories.insert(category),
@@ -454,6 +516,26 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
             text("A text file of parameters that many projects use. Choose yours, or make one.")
         }
     });
+    let about_file = draft.in_file().map(|one| {
+        let typed = draft.heading.trim();
+        let is_new = !typed.is_empty() && typed != one.group;
+        column![
+            input("Heading in the file", &draft.heading).on_input(Message::Heading),
+            row![
+                action("Move to it", is_new.then_some(Message::Move)),
+                action("Rename heading", is_new.then_some(Message::Retitle)),
+            ]
+            .spacing(6),
+            action(
+                match draft.sure {
+                    true => "Take it out for everyone?",
+                    false => "Take out of file",
+                },
+                Some(Message::TakeOut)
+            ),
+        ]
+        .spacing(6)
+    });
     let left = column![
         row![
             tab("This project", !is_file, false),
@@ -463,6 +545,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
         which.map(|t| t.size(TEXT_SIZE).style(text::secondary)),
         input("Find a parameter", &draft.search).on_input(Message::Search),
         scrollable(list).height(Fill),
+        about_file,
         below.spacing(6),
     ]
     .spacing(8);

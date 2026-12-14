@@ -19,5 +19,7 @@ pub use gbxml::write_gbxml;
 pub use ifc_read::{Imported, read_ifc};
 pub use ifc_write::write_ifc;
 pub use links::{find_clouds, read_keynote_file, read_links};
-pub use shared::{Definition, no_definitions, read_definitions, with_definition};
+pub use shared::{
+    Definition, DefinitionChange, no_definitions, read_definitions, with_change, with_definition,
+};
 pub use time::timestamp;

@@ -236,6 +236,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 225. Types of tag that say whatever is asked for, project parameters too (9.7)
 226. Shared parameters, from a file that many projects use (15.6, 15.21)
 227. Rooms that go up past a floor, on the plans above as well (9.1)
+228. Headings of a shared parameters file, and taking definitions out of it (15.6)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -431,8 +432,8 @@ Cloud features are excluded, as in the spec (21).
 - The right-click menu has no list of the views that something is in. A walkthrough that is gone
   through can only be zoomed by moving along.
 - A schedule of what its sheet shows counts things that stand behind others in an elevation, section or 3D view, and by itself lists everything.
-- Shared parameters can be taken from a file of them and put into one, but there they cannot be renamed, moved
-  or deleted, nor can its headings, and those that hold what Paramaxis has no kind for are only listed. Parameters of families
+- Shared parameters can be taken from a file of them and put into one, but not renamed, as other projects know them
+  by name. Headings with nothing under them stay in the file and are not listed, and those that hold what Paramaxis has no kind for are only listed. Parameters of families
   cannot be shared. Project parameters have no description to
   show as a tip and cannot vary within groups. They cannot hold materials.
 - Calculated columns cannot refer to totals or to percentages, and schedules cannot be filtered
