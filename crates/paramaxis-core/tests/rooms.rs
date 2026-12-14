@@ -387,3 +387,53 @@ fn area_schemes_come_and_go() {
     assert!(plans.filter_map(ViewKind::scheme).all(|s| s != made));
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
+
+#[test]
+fn sections_have_tags_of_the_rooms_that_they_go_through() {
+    let mut h = plan();
+    let (left, right) = (h.room(1000.0, 1000.0), h.room(5000.0, 1000.0));
+    let cut = h.edit(|t| t.create_section(line(-1000.0, 2000.0, 9000.0, 2000.0), 1000.0));
+    let side = Side::Section(cut);
+    let rooms = h.p.doc.rooms_cut(side, &h.model);
+    assert_eq!(rooms.len(), 2);
+    // From face to face, measured along the section.
+    let [a, b] = rooms.iter().find(|(id, _)| *id == left).unwrap().1[0];
+    assert!((a.x - 1100.0).abs() < 1e-6 && (b.x - 3900.0).abs() < 1e-6);
+    assert_eq!((a.y, b.y), (0.0, 2700.0));
+    assert!(
+        h.p.doc
+            .rooms_cut(Side::Facing(Facing::South), &h.model)
+            .is_empty()
+    );
+
+    let at = Point2::new(2000.0, 1500.0);
+    h.edit(|t| {
+        let (target, leader) = (left, true);
+        t.create_draft_on(side, Draft::Tag { target, at, leader })
+    });
+    let tag = |h: &Plan| {
+        let mut all = h.p.doc.written_on(side, 100.0, &h.model).into_iter();
+        all.find_map(|(_, a)| match a {
+            Annotation::Tag { value, target, .. } => Some((value.unwrap(), target)),
+            _ => None,
+        })
+    };
+    let (value, target) = tag(&h).unwrap();
+    assert_eq!(value, Value::Text("Room\n1\n10.6 m²".into()));
+    assert!((target.x - 2500.0).abs() < 1e-6 && (target.y - 1350.0).abs() < 1e-6);
+    // It follows the wall between them, and what the room is called.
+    let wall = h.walls[4];
+    h.edit(|t| {
+        t.transform(&[wall].into(), &Transform::translation(1000.0, 0.0))?;
+        t.set_parameter(left, BuiltIn::Name, Value::Text("Hall".into()))
+    });
+    let (value, target) = tag(&h).unwrap();
+    assert_eq!(value, Value::Text("Hall\n1\n14.4 m²".into()));
+    assert!((target.x - 3000.0).abs() < 1e-6);
+    // A section along the wall goes through neither.
+    let along = h.edit(|t| t.create_section(line(4000.0, 0.0, 4000.0, 4000.0), 500.0));
+    assert!(h.p.doc.rooms_cut(Side::Section(along), &h.model).is_empty());
+    h.edit(|t| t.delete(left));
+    assert!(tag(&h).is_none());
+    assert_eq!(h.p.doc.rooms_cut(side, &h.model)[0].0, right);
+}

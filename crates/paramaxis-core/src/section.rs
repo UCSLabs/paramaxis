@@ -30,7 +30,7 @@ fn ways(line: Line2) -> [(f64, f64); 2] {
     [(x, y), (-y, x)]
 }
 
-fn place(line: Line2, along: f64, beyond: f64) -> Point2 {
+pub(crate) fn place(line: Line2, along: f64, beyond: f64) -> Point2 {
     let [(x, y), (u, v)] = ways(line);
     let from = line.start;
     Point2::new(
@@ -40,7 +40,7 @@ fn place(line: Line2, along: f64, beyond: f64) -> Point2 {
 }
 
 /// How far along a line a point is, and how far beyond it.
-fn measure(line: Line2, p: Point2) -> (f64, f64) {
+pub(crate) fn measure(line: Line2, p: Point2) -> (f64, f64) {
     let [along, beyond] = ways(line);
     let (x, y) = (p.x - line.start.x, p.y - line.start.y);
     (x * along.0 + y * along.1, x * beyond.0 + y * beyond.1)

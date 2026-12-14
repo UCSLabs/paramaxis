@@ -1552,6 +1552,12 @@ impl RoomShape {
         space.map_or(0.0, Enclosure::area)
     }
 
+    /// What plans and tags say of it, line by line.
+    pub fn says(&self) -> [String; 3] {
+        let area = format!("{:.1} m²", self.area() / 1e6);
+        [self.name.clone(), self.number.clone(), area]
+    }
+
     /// Area within the faces of the walls, however the project measures it.
     pub fn floor_area(&self) -> f64 {
         self.enclosure().map_or(0.0, Enclosure::area)

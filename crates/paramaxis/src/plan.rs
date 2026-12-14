@@ -1239,10 +1239,8 @@ impl Plan {
         d.layer = Category::Rooms.name();
         for room in &self.rooms {
             let at = paper(room.position);
-            let area = format!("{:.1} m²", room.area() / 1e6);
-            let shown = [&room.name, &room.number, &area];
             let ink = self.ink(room.id, INK).color();
-            for (i, shown) in shown.into_iter().enumerate() {
+            for (i, shown) in room.says().iter().enumerate() {
                 let at = p(at.x, at.y + (1.0 - i as f64) * TEXT * 1.6);
                 d.text(at, TEXT, shown, ink, Align::Centre);
             }
@@ -1403,6 +1401,14 @@ pub fn opening_lines(opening: &PlanOpening) -> Vec<Vec<Point2>> {
     lines
 }
 
+/// The lines of a tag, and how far above its middle each is in heights of its
+/// letters.
+fn stacked(text: &str) -> impl Iterator<Item = (&str, f64)> {
+    let middle = text.lines().count().saturating_sub(1) as f64 / 2.0;
+    let lines = text.lines().enumerate();
+    lines.map(move |(i, line)| (line, (middle - i as f64) * 1.6))
+}
+
 impl Mark {
     pub fn layer(&self) -> &'static str {
         self.category().name()
@@ -1465,6 +1471,12 @@ impl Mark {
                 let at = paper(at);
                 if let Some(target) = leader {
                     d.line(vec![at, paper(target)], THIN, color);
+                }
+                if *category == Category::Rooms {
+                    for (text, up) in stacked(text) {
+                        d.text(p(at.x, at.y + up * TEXT), TEXT, text, color, Align::Centre);
+                    }
+                    return;
                 }
                 let half = (crate::drawing::width_of(text, TEXT) / 2.0).max(TEXT / 2.0) + 1.2;
                 let shape = if is_round(*category) {
@@ -1566,8 +1578,11 @@ impl Mark {
                 Line2::new(near, p).length() <= reach
             }),
             Self::Tag { at, text, .. } => {
-                let half = (width(text) / 2.0).max(text_height);
-                within(*at, -half, half)
+                let mut lines = stacked(text);
+                lines.any(|(text, up)| {
+                    let half = (width(text) / 2.0).max(text_height);
+                    within(Point2::new(at.x, at.y + up * text_height), -half, half)
+                })
             }
             Self::Note(note) => notes::is_at(note, text_height / PAPER_TEXT, p, reach),
             Self::Drawn(_, d) => {
@@ -1609,6 +1624,13 @@ impl Mark {
                 let at = screen(*at);
                 if let Some(target) = leader {
                     frame.stroke(&Path::line(at, screen(*target)), own.stroke(0.8));
+                }
+                if *category == Category::Rooms {
+                    for (text, up) in stacked(text) {
+                        let at = Point::new(at.x, at.y - up as f32 * height);
+                        write(frame, text, at, 0.0, height, color, true);
+                    }
+                    return;
                 }
                 let half = (text.chars().count() as f32 * height * 0.4).max(height * 0.5);
                 let (w, h) = (half + height * 0.5, height);

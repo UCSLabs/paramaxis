@@ -754,6 +754,34 @@ impl Elevation {
         Some((side, id, middle.unwrap_or(at)))
     }
 
+    /// The room at a place that a section goes through.
+    pub fn room_at(
+        &self,
+        (doc, model): (&Document, &BuildingModel),
+        at: Point2,
+    ) -> Option<(Side, ElementId, Point2)> {
+        let side = self.side().filter(|_| self.keeps(at))?;
+        let within =
+            |[a, b]: &[Point2; 2]| at.x >= a.x && at.x <= b.x && at.y >= a.y && at.y <= b.y;
+        let mut rooms = doc.rooms_cut(side, model).into_iter();
+        let (id, _) = rooms.find(|(_, parts)| parts.iter().any(within))?;
+        Some((side, id, at))
+    }
+
+    /// What a tag would be about: a room, or else something built.
+    pub fn tagged_at(
+        &self,
+        of: (&Document, &BuildingModel),
+        scene: &Scene,
+        at: Point2,
+        rooms: bool,
+    ) -> Option<(Side, ElementId, Point2)> {
+        match rooms {
+            true => self.room_at(of, at),
+            false => self.taggable(of, scene, at),
+        }
+    }
+
     /// The doors and windows that can be seen, with their middles.
     pub fn openings_seen(&self, model: &BuildingModel, scene: &Scene) -> Vec<(ElementId, Point2)> {
         let openings = model.walls().values().flat_map(|w| w.openings());

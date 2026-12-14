@@ -191,6 +191,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 180. Heights on elevations and sections that follow what they are about (9.3)
 181. Courses of bricks and blocks, roof tiles and boards on the faces of walls and roofs, in elevations, sections, 3D views, sheets, PDFs and CAD files (15.8, 15.39)
 182. Widths, sides and hiding of columns in schedules, blank lines between groups, and titles, headings and stripes on sheets (15.5, 17.4)
+183. Names, numbers and areas of rooms on the sections that go through them (7, 15.30)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -342,7 +343,7 @@ Cloud features are excluded, as in the spec (21).
   of a whole thing, a level, or a place that stays as it is, and not a place along a slope. Elevations and sections have dimensions
   and tags that follow the model, but those dimensions are not locked or spaced equally, go to
   how far a thing reaches and not to a sloping edge or a layer, and stay at the same place
-  across when a section is moved or turned round. Rooms are not tagged there. Text, lines, regions and
+  across when a section is moved or turned round. Rooms are tagged on sections that go through them and not on elevations, always with name, number and area, and areas of an area plan are not. A tag of a room that a section no longer goes through is not shown. Text, lines, regions and
   measurements between two points stay where they are when the model moves.
   Typing a new value moves one thing that is selected, in plans only. Distances beside it are measured to the nearest faces of
   walls and edges of openings, or their middles, but not to the core of a wall, not for curved walls or sloping neighbours,

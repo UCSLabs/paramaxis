@@ -313,6 +313,8 @@ pub enum Command {
     Viewer,
     /// Tags every door and window on the plan in front.
     TagAll,
+    /// Names the rooms that a section goes through.
+    TagRoom,
     /// Opens the view that the callout or section in hand stands for.
     OpenMarked,
     /// Opens the sheet that the view in hand is on.
@@ -454,6 +456,7 @@ impl Command {
             Self::Dimension => "Dimension".into(),
             Self::Tag => "Tag".into(),
             Self::TagAll => "Tag all".into(),
+            Self::TagRoom => "Tag room".into(),
             Self::Crop3d(_) | Self::CropPlan(_) | Self::CropSide(_) => "Crop view".into(),
             Self::FindText => "Find/Replace".into(),
             Self::Spelling => "Check Spelling".into(),
@@ -487,8 +490,11 @@ fn held_key() -> &'static str {
 /// How many commands the menu offers to repeat.
 const RECENT: usize = 5;
 
+/// Why there is nothing to tag a room for there.
+const ROOMS_ON_PLANS: &str = "Plans say what every room is by themselves. Tag rooms on sections.";
+
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 70] = [
+const SHORTCUTS: [(&str, Command); 71] = [
     ("MA", Command::MatchType),
     ("LW", Command::Linework),
     ("WT", Command::Tile),
@@ -526,6 +532,7 @@ const SHORTCUTS: [(&str, Command); 70] = [
     ("HL", Command::Style(VisualStyle::HiddenLine)),
     ("SD", Command::Style(VisualStyle::Shaded)),
     ("TG", Command::Tag),
+    ("RT", Command::TagRoom),
     ("TX", Command::Note),
     ("MD", Command::Select),
     ("MV", Command::Modify(Op::Move)),
@@ -2389,7 +2396,8 @@ impl App {
                     }
                     (Some(Tool::Tag(tool)), _) => {
                         tool.target = None;
-                        tool.on_side = elevation.taggable((&self.doc, model), scene, at);
+                        let of = (&self.doc, model);
+                        tool.on_side = elevation.tagged_at(of, scene, at, tool.rooms);
                     }
                     (Some(Tool::Draft(tool, _)), Some(side)) => {
                         let of = (&self.doc, model);
@@ -2491,13 +2499,21 @@ impl App {
                         tool.side_click(&mut self.doc, model, (side, &ids), (at, reach))
                     }
                     (Some(Tool::Tag(tool)), Some(_)) => {
-                        match elevation.taggable((&self.doc, model), scene, at) {
+                        let rooms = tool.rooms;
+                        match elevation.tagged_at((&self.doc, model), scene, at, rooms) {
                             Some((side, target, at)) => {
                                 let leader = tool.leader;
                                 let tag = paramaxis_core::Draft::Tag { target, at, leader };
                                 let made =
                                     self.doc.transact("Tag", |t| t.create_draft_on(side, tag));
                                 made.map(Some)
+                            }
+                            None if rooms => {
+                                self.notice = Some(match source {
+                                    Source::Section(_) => "There is no room there.".into(),
+                                    _ => "Rooms are tagged on sections.".into(),
+                                });
+                                Ok(None)
                             }
                             None => Ok(None),
                         }
@@ -2867,6 +2883,10 @@ impl App {
                 }
                 let selected = &self.view.selected;
                 if let Tool::Tag(tool) = tool {
+                    if tool.rooms {
+                        self.notice = Some(ROOMS_ON_PLANS.into());
+                        return Task::none();
+                    }
                     tool.target = plan.taggable(&self.doc, pointer);
                 }
                 show_axes(&self.doc, tool, id);
@@ -2924,7 +2944,10 @@ impl App {
                 return;
             }
             if let Tool::Tag(tool) = tool {
-                tool.target = plan.taggable(&self.doc, pointer);
+                tool.target = match tool.rooms {
+                    true => None,
+                    false => plan.taggable(&self.doc, pointer),
+                };
                 tool.on_side = None;
                 return;
             }
@@ -3507,6 +3530,12 @@ impl App {
                 self.select(None);
                 self.tool = Some(Tool::Tag(TagTool::default()));
                 self.expect_view(true);
+            }
+            Command::TagRoom => {
+                self.run(Command::Tag);
+                if let Some(Tool::Tag(tool)) = &mut self.tool {
+                    tool.rooms = true;
+                }
             }
             Command::TagAll => self.tag_all(),
             Command::FindText => self.open_find(),
@@ -4473,7 +4502,8 @@ impl App {
         self.notice = Some(format!("Added {count} tags."));
     }
 
-    /// Tags the doors and windows that the elevation or section in front shows.
+    /// Tags the doors and windows that the elevation or section in front shows,
+    /// and the rooms that a section goes through.
     fn tag_all_upright(&mut self) {
         let open = self.dock.open_elevations();
         let mut open = open.into_iter();
@@ -4494,9 +4524,18 @@ impl App {
         };
         let tagged = self.doc.tagged_on(side);
         let mut seen = elevation.openings_seen(model, scene);
+        let rooms = self.doc.rooms_cut(side, model).into_iter();
+        let rooms = rooms.filter_map(|(id, parts)| {
+            let middle = |[a, b]: [paramaxis_core::Point2; 2]| {
+                paramaxis_core::Point2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
+            };
+            let mut places = parts.into_iter().map(middle);
+            Some((id, places.find(|at| elevation.keeps(*at))?))
+        });
+        seen.extend(rooms);
         seen.retain(|(id, _)| !tagged.contains(id));
         if seen.is_empty() {
-            self.notice = Some("Every door and window seen here already has a tag.".into());
+            self.notice = Some("Every door, window and room seen here already has a tag.".into());
             return;
         }
         let count = seen.len();
@@ -6349,10 +6388,13 @@ impl App {
                     "Tag",
                     vec![
                         run(i::TAG, "Tag", Command::Tag)
-                            .active(matches!(self.tool, Some(Tool::Tag(_)))),
-                        run(i::TAG_ALL, "Tag all", Command::TagAll),
+                            .active(matches!(&self.tool, Some(Tool::Tag(t)) if !t.rooms)),
                     ],
-                    vec![],
+                    vec![
+                        run(i::TAG_ALL, "Tag all", Command::TagAll),
+                        run(i::ROOM, "Tag room", Command::TagRoom)
+                            .active(matches!(&self.tool, Some(Tool::Tag(t)) if t.rooms)),
+                    ],
                 ),
             ],
             Tab::Analyse => vec![
@@ -6805,6 +6847,7 @@ impl App {
             Tool::Room(_) => "Place Room".into(),
             Tool::Hole(..) => "Place Opening".into(),
             Tool::Dimension(_) => "Place Dimension".into(),
+            Tool::Tag(tag) if tag.rooms => "Place Room Tag".into(),
             Tool::Tag(_) => "Place Tag".into(),
             Tool::Through(pick) if pick.dormer => "Dormer".into(),
             Tool::Through(_) => "Slab Opening".into(),
@@ -9439,6 +9482,67 @@ mod tests {
         assert_eq!(ui.0.doc.tagged_on(side), [window].into());
         ui.0.run(Command::TagAll);
         assert!(ui.0.status().contains("already"), "{}", ui.0.status());
+    }
+
+    #[test]
+    fn rooms_are_tagged_on_sections() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Room);
+        ui.0.run(Command::AllRooms);
+        let of = |ui: &Ui, category| -> Vec<ElementId> {
+            let types = ui.0.doc.types_in(category).into_iter();
+            types.flat_map(|t| ui.0.doc.instances_of(t)).collect()
+        };
+        let rooms: Vec<_> = ui.0.model.rooms().keys().copied().collect();
+        assert_eq!(rooms.len(), 1, "{}", ui.0.status());
+        // Plans say what they are already.
+        ui.0.run(Command::TagRoom);
+        ui.click(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
+        assert!(ui.0.status().contains("by themselves"), "{}", ui.0.status());
+        assert!(of(&ui, Category::Tags).is_empty());
+
+        let at = ui.0.model.rooms()[&rooms[0]].position;
+        let mut id = None;
+        ui.0.change("Section", |t| {
+            let ends = [-1.0e4, 1.0e4].map(|x| paramaxis_core::Point2::new(at.x + x, at.y));
+            id = Some(t.create_section(paramaxis_core::Line2::new(ends[0], ends[1]), 2000.0)?);
+            Ok(())
+        });
+        let source = Source::Section(id.unwrap());
+        let open = browser::Message::Open(Panel::Elevation(source));
+        let _ = ui.0.update(Message::Browser(open));
+        ui.act(|_| {});
+        let side = ui.0.elevations[&source].side().unwrap();
+        let middle = ui.0.doc.side_anchor(side, rooms[0], &ui.0.model).unwrap();
+        let of = (&ui.0.doc, &ui.0.model);
+        let elevation = &ui.0.elevations[&source];
+        assert_eq!(
+            elevation.room_at(of, middle),
+            Some((side, rooms[0], middle))
+        );
+        let above = paramaxis_core::Point2::new(middle.x, middle.y + 2.0e4);
+        assert_eq!(elevation.room_at(of, above), None);
+        ui.0.run(Command::TagAll);
+        assert_eq!(ui.0.doc.tagged_on(side), rooms.iter().copied().collect());
+        ui.0.run(Command::TagAll);
+        assert!(ui.0.status().contains("already"), "{}", ui.0.status());
+        let says = |ui: &Ui| {
+            let written = ui.0.doc.written_on(side, 100.0, &ui.0.model);
+            written.into_iter().find_map(|(_, a)| match a {
+                paramaxis_core::Annotation::Tag { value, .. } => {
+                    Some(crate::properties::shown(&ui.0.doc, value.as_ref()))
+                }
+                _ => None,
+            })
+        };
+        assert!(says(&ui).unwrap().starts_with("Room\n1\n"));
+        ui.0.change("Name", |t| {
+            let name = paramaxis_core::Value::Text("Kitchen".into());
+            t.set_parameter(rooms[0], BuiltIn::Name, name)
+        });
+        let said = says(&ui).unwrap();
+        assert!(said.starts_with("Kitchen\n"), "{said:?} {}", ui.0.status());
     }
 
     #[test]

@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::annotation::{string_of, tagged_by};
 use crate::model::Shape;
 use crate::{
-    Annotation, BuildingModel, Category, DimensionShape, Document, Draft, ElementId, Facing, Line2,
-    Point2, Side,
+    Annotation, BuildingModel, Category, DimensionShape, Document, Draft, ElementId, Enclosure,
+    Facing, Line2, Point2, Side, Value,
 };
 
 /// Something to measure to on an elevation or a section.
@@ -52,6 +52,31 @@ impl Look {
 
 /// Opposite corners: the lowest to the left, and the highest to the right.
 type SeenBox = [Point2; 2];
+
+/// A part of a room less wide than this is not worth a name.
+const NARROWEST: f64 = 100.0;
+
+/// The parts of a line that are within a space, with the line moved so far
+/// beyond where it is.
+fn spans(space: &Enclosure, line: Line2, beyond: f64) -> Vec<[f64; 2]> {
+    let loops = std::iter::once(&space.outline).chain(&space.islands);
+    let mut crossings = vec![];
+    for points in loops {
+        let places: Vec<_> = points
+            .iter()
+            .map(|p| crate::section::measure(line, *p))
+            .collect();
+        for (i, (x, y)) in places.iter().enumerate() {
+            let (u, v) = places[(i + 1) % places.len()];
+            let (y, v) = (y - beyond, v - beyond);
+            if (y < 0.0) != (v < 0.0) {
+                crossings.push(x + (u - x) * y / (y - v));
+            }
+        }
+    }
+    crossings.sort_by(f64::total_cmp);
+    crossings.as_chunks::<2>().0.to_vec()
+}
 
 impl BuildingModel {
     /// How much of an upright view things built take up, all or only some.
@@ -203,8 +228,50 @@ impl Document {
         Some(string_of(lines.collect(), at)?.0)
     }
 
+    /// The rooms that a section goes through, and how much of it each takes up.
+    /// One that it goes through in several places has the widest first.
+    pub fn rooms_cut(&self, side: Side, model: &BuildingModel) -> Vec<(ElementId, Vec<SeenBox>)> {
+        let Side::Section(id) = side else {
+            return vec![];
+        };
+        let (Ok((line, _)), Ok(steps)) = (self.section_cut(id), self.section_steps(id)) else {
+            return vec![];
+        };
+        let rooms = model.rooms().values().filter(|r| r.scheme.is_none());
+        let cut = rooms.filter_map(|room| {
+            let space = room.enclosure()?;
+            let mut parts: Vec<_> = steps
+                .iter()
+                .flat_map(|step| {
+                    let spans = spans(space, line, step.beyond).into_iter();
+                    spans.map(|[a, b]| [a.max(step.from), b.min(step.to), step.beyond])
+                })
+                .filter(|[a, b, _]| b - a > NARROWEST)
+                .map(|[a, b, beyond]| {
+                    let middle = crate::section::place(line, (a + b) / 2.0, beyond);
+                    let over = room
+                        .lids
+                        .iter()
+                        .filter(|l| crate::is_inside(&l.outline, middle));
+                    let over = over.map(|l| l.heights.iter().sum::<f64>() / l.heights.len() as f64);
+                    let top = over.fold(room.top, f64::min);
+                    [Point2::new(a, room.bottom), Point2::new(b, top)]
+                })
+                .collect();
+            parts.sort_by(|[a, b], [c, d]| (d.x - c.x).total_cmp(&(b.x - a.x)));
+            (!parts.is_empty()).then_some((room.id, parts))
+        });
+        cut.collect()
+    }
+
     /// Where the middle of something is on an upright view.
     pub fn side_anchor(&self, side: Side, id: ElementId, model: &BuildingModel) -> Option<Point2> {
+        if self.category(id) == Ok(Category::Rooms) {
+            let cut = self.rooms_cut(side, model).into_iter();
+            let (_, parts) = cut.into_iter().find(|(room, _)| *room == id)?;
+            let [a, b] = parts[0];
+            return Some(Point2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
+        }
         let look = self.look_of(side)?;
         let boxes = model.seen_boxes(|p| look.across(p), Some(&[id].into()));
         let [a, b] = boxes.get(&id)?;
@@ -219,9 +286,14 @@ impl Document {
         model: &BuildingModel,
     ) -> Option<Annotation> {
         let category = self.category(target).ok()?;
+        let value = match model.rooms().get(&target) {
+            // What a plan says of it.
+            Some(room) => Some(Value::Text(room.says().join("\n"))),
+            None => self.schedule_value(&[target], tagged_by(category), false, model),
+        };
         Some(Annotation::Tag {
             at,
-            value: self.schedule_value(&[target], tagged_by(category), false, model),
+            value,
             category,
             target: self.side_anchor(side, target, model)?,
             leader,

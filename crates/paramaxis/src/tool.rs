@@ -100,6 +100,9 @@ pub struct TagTool {
     /// The same on an elevation or a section.
     pub on_side: Option<(Side, ElementId, Point2)>,
     pub leader: bool,
+    /// Whether it is for the rooms that a section goes through, and not for
+    /// what is built.
+    pub rooms: bool,
 }
 
 /// Puts rooms into enclosed regions.
@@ -160,6 +163,7 @@ impl Tool {
             Self::Room(_) => "Click inside an enclosed space to make it a room.",
             Self::Hole(t, _) => t.prompt(),
             Self::Dimension(t) => t.prompt(),
+            Self::Tag(tag) if tag.rooms => "Click a room that the section goes through.",
             Self::Tag(_) => "Click an element to tag it.",
             Self::Through(pick) => pick.prompt(),
             Self::Group(_) => "Click where the middle of the group goes.",
