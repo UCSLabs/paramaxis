@@ -99,6 +99,24 @@ impl Files {
         }
     }
 
+    /// For work that was not saved before the program stopped.
+    pub fn recovered(title: String, path: Option<PathBuf>, written: Option<SystemTime>) -> Self {
+        Self {
+            path,
+            title: Some(title),
+            written,
+            saved: u64::MAX,
+            leaving: None,
+            asking: false,
+            busy: false,
+        }
+    }
+
+    /// When the file was last written, as far as this knows.
+    pub fn written(&self) -> Option<SystemTime> {
+        self.written
+    }
+
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }
@@ -298,7 +316,10 @@ impl App {
                 self.files.busy = true;
                 system::ask_what_to_open()
             }
-            Leaving::Close => iced::exit(),
+            Leaving::Close => {
+                self.recovery.close();
+                iced::exit()
+            }
         }
     }
 

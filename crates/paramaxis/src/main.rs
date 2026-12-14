@@ -49,6 +49,7 @@ mod plan_shadows;
 mod print;
 mod project_parameters;
 mod properties;
+mod recovery;
 mod referring;
 mod review;
 mod revisions;

@@ -229,6 +229,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 218. Reference planes that are level or slope, drawn in elevations and sections (9.1)
 219. Curtain wall panels that are like any wall type (9.1)
 220. Licences and notices of everything the app is built with, in the app and on the command line
+221. Unsaved work kept in case of a crash, and offered at the next start
 
 Cloud features are excluded, as in the spec (21).
 

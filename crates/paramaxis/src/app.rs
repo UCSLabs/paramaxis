@@ -116,6 +116,7 @@ pub enum Message {
     /// Goes from light to dark, or back.
     Theme,
     Help(help::Message),
+    Recovery(crate::recovery::Message),
     /// Opens something that the ribbon has no room for, or a menu about it.
     Strip(Strip),
     Preference(Preference),
@@ -662,6 +663,8 @@ pub struct App {
     pub clip: Option<Arc<crate::pasting::Copied>>,
     /// The same for other windows.
     pub shared: crate::pasting::Shared,
+    /// Copies of unsaved work.
+    pub recovery: crate::recovery::Recovery,
     last_note: NoteTool,
     pub find: crate::find::State,
     pub spelling: crate::spelling::State,
@@ -784,6 +787,9 @@ impl App {
         app.assistant.on = assistant;
         app.preferences = Settings::load();
         app.shared = crate::pasting::Shared::usual();
+        if !bench {
+            app.recovery = crate::recovery::Recovery::usual();
+        }
         app.set_dark(app.preferences.dark);
         app.follow_fade();
         app.follow_study();
@@ -799,8 +805,12 @@ impl App {
         // What was copied can be put down in the next project.
         let clip = self.clip.take().map(|copied| copied.elsewhere());
         let shared = std::mem::take(&mut self.shared);
+        // What was open has been saved, or is not wanted.
+        self.recovery.clear();
+        let recovery = std::mem::take(&mut self.recovery);
         *self = Self::with_document(doc, false);
         (self.clip, self.shared) = (clip, shared);
+        self.recovery = recovery;
         self.bench = bench;
         self.preferences = preferences;
         (self.assistant, self.dark) = (assistant, dark);
@@ -868,6 +878,7 @@ impl App {
             last_text: None,
             clip: None,
             shared: Default::default(),
+            recovery: Default::default(),
             last_note: NoteTool::default(),
             find: Default::default(),
             spelling: Default::default(),
@@ -962,6 +973,9 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.respond(message);
+        if self.recovery.has_kept() && !self.files.is_modified(&self.doc) {
+            self.recovery.clear();
+        }
         // Whatever it was may have called for scans, which take a while to read.
         let scans = std::mem::take(&mut self.scans).into_iter();
         let scans = scans.map(|(path, file)| {
@@ -1640,8 +1654,17 @@ impl App {
             Message::Find(message) => self.update_find(message),
             Message::Spelling(message) => self.update_spelling(message),
             Message::Help(message) => self.update_help(message),
+            Message::Recovery(message) => {
+                return self.update_recovery(message).map(Message::Recovery);
+            }
             Message::Run(command) => self.run(command),
             Message::Key(key, modifiers) => {
+                if self.recovery.is_offering() {
+                    return match self.recovery.shortcut(&key) {
+                        Some(message) => self.update(Message::Recovery(message)),
+                        None => Task::none(),
+                    };
+                }
                 if let Some(message) = files::shortcut(&key, modifiers, &self.files) {
                     return self.update(Message::File(message));
                 }
@@ -6644,7 +6667,11 @@ impl App {
             false => Subscription::none(),
         };
         let keys = event::listen_with(global_input);
-        let input = Subscription::batch([keys, close, assistants, walk, study]);
+        let recovery = match self.recovery.is_on() {
+            true => Subscription::run(crate::recovery::ticking).map(Message::Recovery),
+            false => Subscription::none(),
+        };
+        let input = Subscription::batch([keys, close, assistants, walk, study, recovery]);
         if self.bench.is_some() {
             Subscription::batch([input, window::frames().map(Message::Frame)])
         } else {
@@ -8153,6 +8180,7 @@ impl App {
             )
             .push(self.help.as_ref().map(|h| h.view().map(Message::Help)))
             .push(self.files.overlay().map(|o| o.map(Message::File)))
+            .push(self.recovery.view().map(|r| r.map(Message::Recovery)))
             .push(self.assistant.view().map(|q| q.map(Message::Assistant)))
             .into()
     }

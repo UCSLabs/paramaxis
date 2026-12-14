@@ -1161,6 +1161,53 @@ fn tampered_files_are_refused() {
     }
 }
 
+/// Whatever happens to a file, opening it gives a model or says what is wrong.
+#[test]
+fn damaged_files_never_stop_the_program() {
+    let text = everything().0.doc.to_file();
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut pick = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let tries = std::env::var("PARAMAXIS_DAMAGE").ok();
+    let tries: usize = tries.and_then(|t| t.parse().ok()).unwrap_or(150);
+    let digits: Vec<_> = text
+        .bytes()
+        .enumerate()
+        .filter(|(_, b)| b.is_ascii_digit())
+        .map(|(i, _)| i)
+        .collect();
+    let mut opened = 0;
+    for i in 0..tries {
+        let mut bytes = text.clone().into_bytes();
+        match i % 5 {
+            0 => bytes.truncate(pick(text.len())),
+            1 => {
+                let from = pick(bytes.len());
+                let to = (from + 1 + pick(60)).min(bytes.len());
+                bytes.drain(from..to);
+            }
+            // Numbers that are wrong can still be read, and have to be noticed.
+            _ => {
+                for _ in 0..1 + pick(3) {
+                    let at = digits[pick(digits.len())];
+                    bytes[at] = b'0' + pick(10) as u8;
+                }
+            }
+        }
+        let damaged = String::from_utf8_lossy(&bytes);
+        if let Ok(doc) = Document::from_file(&damaged) {
+            let _ = BuildingModel::new(&doc);
+            let _ = Document::from_file(&doc.to_file());
+            opened += 1;
+        }
+    }
+    assert!(opened < tries);
+}
+
 /// Files from every earlier format still open.
 #[test]
 fn files_saved_by_format_1_still_open() {
