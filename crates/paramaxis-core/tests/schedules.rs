@@ -389,9 +389,7 @@ fn names_are_unique_and_rules_limited() {
 
 fn calculated(h: &mut House, formula: &str) -> Result<usize> {
     let mut schedule = h.p.doc.schedule(h.id).unwrap().clone();
-    schedule.calculations.push(Calculation {
-        formula: formula.into(),
-    });
+    schedule.calculations.push(Calculation::new(formula));
     let n = schedule.calculations.len() - 1;
     schedule.fields.push(ScheduleField {
         total: true,
@@ -414,9 +412,10 @@ fn columns_are_worked_out_from_others() {
     }
     let model = BuildingModel::new(&h.p.doc);
     let schedule = h.p.doc.schedule(h.id).unwrap().clone();
+    let worked = h.p.doc.schedule_worked(&schedule, &[], &model);
     let cell = |field: usize, ids: &[ElementId]| {
         h.p.doc
-            .schedule_cell(&schedule, &schedule.fields[7 + field], ids, &model)
+            .schedule_cell(&schedule, &schedule.fields[7 + field], ids, &model, &worked)
     };
     assert_eq!(cell(0, &h.walls[..1]), Some(Value::Length(4000.0)));
     assert_eq!(cell(1, &h.walls[..1]), Some(Value::Number(0.0)));
@@ -477,11 +476,14 @@ fn cells_can_be_picked_out() {
     let model = BuildingModel::new(&h.p.doc);
     let schedule = h.p.doc.schedule(h.id).unwrap();
     let field = &schedule.fields[3];
+    let worked = h.p.doc.schedule_worked(schedule, &[], &model);
     let colors: Vec<_> = h
         .walls
         .iter()
         .map(|w| {
-            let value = h.p.doc.schedule_cell(schedule, field, &[*w], &model);
+            let value =
+                h.p.doc
+                    .schedule_cell(schedule, field, &[*w], &model, &worked);
             h.p.doc.highlight_of(field, value.as_ref())
         })
         .collect();
@@ -506,7 +508,8 @@ fn losing_a_parameter_leaves_the_file_usable() {
         .iter()
         .find(|f| f.column == Column::Calculated(n));
     let model = BuildingModel::new(&again);
-    let cell = again.schedule_cell(schedule, field.unwrap(), &h.walls[..1], &model);
+    let worked = again.schedule_worked(schedule, &[], &model);
+    let cell = again.schedule_cell(schedule, field.unwrap(), &h.walls[..1], &model, &worked);
     assert_eq!(cell, None);
 }
 
@@ -539,9 +542,10 @@ fn formulas_follow_parameters_that_are_renamed() {
     );
     assert_eq!(schedule.fields.last().unwrap().heading, "Cost per metre");
     let model = BuildingModel::new(&h.p.doc);
+    let worked = h.p.doc.schedule_worked(&schedule, &[], &model);
     let cell =
         h.p.doc
-            .schedule_cell(&schedule, &schedule.fields[7], &[wall], &model);
+            .schedule_cell(&schedule, &schedule.fields[7], &[wall], &model, &worked);
     assert_eq!(cell, Some(Value::Length(2000.0)));
     // Names that formulas cannot hold, and ones already taken, are refused.
     assert!(rename(&mut h, "Cost+VAT").is_err());
@@ -592,4 +596,172 @@ fn parameters_are_taken_from_categories() {
     h.p.doc.undo(1);
     let value = h.p.doc.parameter(wall, zone).unwrap().value;
     assert_eq!(value, Some(Value::Text("A".into())));
+}
+
+#[test]
+fn calculated_columns_use_each_other() {
+    let mut h = house();
+    let put = |h: &mut House, formula: &str, heading: &str| {
+        let mut schedule = h.p.doc.schedule(h.id).unwrap().clone();
+        let at = schedule.calculations.len();
+        schedule.calculations.push(Calculation::new(formula));
+        schedule
+            .fields
+            .push(ScheduleField::new(Column::Calculated(at), heading));
+        let id = h.id;
+        h.p.doc.transact("Edit", |t| t.set_schedule(id, schedule))
+    };
+    put(&mut h, "Length * 2", "Double").unwrap();
+    put(&mut h, "Double + 1 m", "More").unwrap();
+    put(&mut h, "{Mark}: {More}", "Label").unwrap();
+    let cells = |h: &House| {
+        let model = BuildingModel::new(&h.p.doc);
+        let schedule = h.p.doc.schedule(h.id).unwrap();
+        let worked = h.p.doc.schedule_worked(schedule, &[], &model);
+        let fields = schedule.fields[7..].iter();
+        fields
+            .map(|f| {
+                h.p.doc
+                    .schedule_cell(schedule, f, &h.walls[..1], &model, &worked)
+            })
+            .collect::<Vec<_>>()
+    };
+    let usual = [
+        Some(Value::Length(2000.0)),
+        Some(Value::Length(3000.0)),
+        Some(Value::Text("W10: 3000 mm".into())),
+    ];
+    assert_eq!(cells(&h), usual);
+
+    // New headings are followed.
+    h.set(|s| {
+        s.fields[7].heading = "Twice".into();
+        s.fields[8].heading = "Longer".into();
+    });
+    let formulas = |h: &House| {
+        let schedule = h.p.doc.schedule(h.id).unwrap();
+        let all = schedule.calculations.iter();
+        all.map(|c| c.formula.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        formulas(&h),
+        ["Length * 2", "Twice + 1 m", "{Mark}: {Longer}"]
+    );
+    assert_eq!(cells(&h), usual);
+
+    // Nor can they go round in a circle, or take the name of something else.
+    let edit = |h: &mut House, edit: &dyn Fn(&mut Schedule)| {
+        let mut schedule = h.p.doc.schedule(h.id).unwrap().clone();
+        edit(&mut schedule);
+        let id = h.id;
+        h.p.doc.transact("Edit", |t| t.set_schedule(id, schedule))
+    };
+    assert!(edit(&mut h, &|s| s.calculations[0].formula = "Longer * 2".into()).is_err());
+    assert!(edit(&mut h, &|s| s.calculations[0].formula = "Twice * 2".into()).is_err());
+    assert!(edit(&mut h, &|s| s.fields[7].heading = "Area".into()).is_err());
+    assert!(edit(&mut h, &|s| s.fields[7].heading = "A+B".into()).is_err());
+
+    // One that others use cannot go before them. Others close up behind it.
+    let remove = |s: &mut Schedule| {
+        s.fields.remove(7);
+        s.drop_unused();
+    };
+    assert!(edit(&mut h, &remove).is_err());
+    edit(&mut h, &|s| {
+        s.calculations[1].formula = "Length + 2 m".into();
+        remove(s);
+    })
+    .unwrap();
+    assert_eq!(formulas(&h), ["Length + 2 m", "{Mark}: {Longer}"]);
+    assert_eq!(cells(&h), usual[1..]);
+}
+
+#[test]
+fn columns_show_percentages() {
+    let mut h = house();
+    let n = calculated(&mut h, "Length").unwrap();
+    let share = |h: &mut House, by: Option<Column>| {
+        h.set(|s| s.calculations[n].share = Some(Share { by }));
+        let model = BuildingModel::new(&h.p.doc);
+        let rows = h.rows();
+        let schedule = h.p.doc.schedule(h.id).unwrap();
+        let worked = h.p.doc.schedule_worked(schedule, &rows, &model);
+        let cell = |w: &ElementId| {
+            let field = &schedule.fields[7];
+            let found =
+                h.p.doc
+                    .schedule_cell(schedule, field, &[*w], &model, &worked);
+            match found {
+                Some(Value::Number(v)) => v,
+                other => panic!("{other:?}"),
+            }
+        };
+        let cells: Vec<_> = h.walls.iter().map(cell).collect();
+        let both =
+            h.p.doc
+                .schedule_cell(schedule, &schedule.fields[7], &h.walls, &model, &worked);
+        (cells, both, rows)
+    };
+    let lengths: Vec<f64> = h
+        .walls
+        .iter()
+        .map(|w| h.p.doc.wall_geometry(*w).unwrap().length())
+        .collect();
+    let all: f64 = lengths.iter().sum();
+    h.set(|s| s.grand_total = true);
+    let (cells, both, rows) = share(&mut h, None);
+    for (cell, length) in cells.iter().zip(&lengths) {
+        assert!((cell - length / all * 100.0).abs() < 1e-9);
+    }
+    let Some(Value::Number(both)) = both else {
+        panic!("{both:?}");
+    };
+    assert!((both - 100.0).abs() < 1e-9);
+    let Some(ScheduleRow::Footer { totals, .. }) = rows.last() else {
+        panic!("{rows:?}");
+    };
+    let Some(Value::Number(total)) = totals[7] else {
+        panic!("{totals:?}");
+    };
+    assert!((total - 100.0).abs() < 1e-9);
+
+    // Each is all there is of its own mark.
+    let (cells, ..) = share(&mut h, Some(column(BuiltIn::Mark)));
+    let marks: std::collections::BTreeSet<_> = h
+        .walls
+        .iter()
+        .map(|w| format!("{:?}", h.p.doc.parameter(*w, BuiltIn::Mark).unwrap().value))
+        .collect();
+    let sum: f64 = cells.iter().sum();
+    assert!((sum - 100.0 * marks.len() as f64).abs() < 1e-9, "{cells:?}");
+
+    // They follow what is listed, so nothing is let through by them, and
+    // other formulas cannot use them.
+    h.set(|s| {
+        s.filters = vec![filter(
+            Column::Parameter(BuiltIn::Length.into()),
+            Test::Greater,
+            Value::Length(1500.0),
+        )];
+    });
+    let id = h.id;
+    let mut bad = h.p.doc.schedule(id).unwrap().clone();
+    bad.filters = vec![filter(
+        Column::Calculated(n),
+        Test::Greater,
+        Value::Number(5.0),
+    )];
+    assert!(
+        h.p.doc
+            .transact("Edit", |t| t.set_schedule(id, bad))
+            .is_err()
+    );
+    assert!(calculated(&mut h, "Length * 0 + Length / 1").is_ok());
+    let mut bad = h.p.doc.schedule(id).unwrap().clone();
+    bad.calculations[n].formula = "{Mark}".into();
+    assert!(
+        h.p.doc
+            .transact("Edit", |t| t.set_schedule(id, bad))
+            .is_err()
+    );
 }

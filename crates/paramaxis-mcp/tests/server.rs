@@ -1203,3 +1203,30 @@ fn projects_are_given_parameters() {
     let seen = call(&mut server, "overview", json!({})).unwrap();
     assert!(seen["project_parameters"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn schedules_are_made_with_calculations() {
+    let mut server = opened();
+    let make = |columns: Json| {
+        json!([{"op": "create_schedule", "category": "Walls", "name": "Cost",
+                "calculated": columns}])
+    };
+    let bad = json!([{"heading": "Cost", "formula": "Nothing * 2"}]);
+    assert!(edit(&mut server, make(bad)).is_err());
+    let good = json!([
+        {"heading": "Cost", "formula": "Length * 2"},
+        {"heading": "Part", "formula": "Cost", "percentage": true},
+        {"heading": "Part of type", "formula": "Cost", "of_each": "Type"},
+    ]);
+    edit(&mut server, make(good)).unwrap();
+    let wall = json!([{"op": "create_walls", "level": "L1",
+                       "points": [[50000, 0], [51000, 0]]}]);
+    edit(&mut server, wall).unwrap();
+    let seen = call(&mut server, "get_schedule", json!({"name": "Cost"})).unwrap();
+    let headings = seen["headings"].as_array().unwrap();
+    let at = headings.iter().position(|h| h == "Part (%)").unwrap();
+    let rows = seen["rows"].as_array().unwrap();
+    let cells = rows.iter().filter_map(|r| r["cells"][at].as_f64());
+    let sum: f64 = cells.sum();
+    assert!((sum - 100.0).abs() < 0.1, "{seen}");
+}

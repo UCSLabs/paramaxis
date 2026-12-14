@@ -725,9 +725,15 @@ fn everything() -> (Project, ElementId) {
             t.set_pinned(&[post].into(), true)?;
             let mut doors = Schedule::standard(Category::Floors);
             doors.name = "Worked out".into();
-            doors.calculations = vec![Calculation {
-                formula: "{Mark} – {Type}".into(),
-            }];
+            doors.calculations = vec![
+                Calculation::new("{Mark} – {Type}"),
+                Calculation {
+                    share: Some(Share {
+                        by: Some(Column::Type),
+                    }),
+                    ..Calculation::new("Area")
+                },
+            ];
             doors.fields.push(ScheduleField {
                 column: Column::Calculated(0),
                 heading: "Both".into(),
@@ -2233,12 +2239,19 @@ fn files_saved_by_format_137_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_138_still_open() {
+    let doc = Document::from_file(include_str!("data/format-138.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_138_still_open() {
-    assert_eq!(FORMAT_VERSION, 138);
-    let text = include_str!("data/format-138.paramaxis");
+fn files_saved_by_format_139_still_open() {
+    assert_eq!(FORMAT_VERSION, 139);
+    let text = include_str!("data/format-139.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -938,8 +938,9 @@ impl<'a> Transaction<'a> {
     }
 
     /// Replaces a schedule's settings.
-    pub fn set_schedule(&mut self, id: ElementId, schedule: Schedule) -> Result<()> {
-        self.schedule(id)?;
+    pub fn set_schedule(&mut self, id: ElementId, mut schedule: Schedule) -> Result<()> {
+        let old = self.schedule(id)?.clone();
+        self.follow_headings(&old, &mut schedule)?;
         self.check_unique(&schedule.name, Some(id), |r| r.as_schedule().is_some())?;
         schedule.check(self)?;
         self.check_calculations(&schedule)?;

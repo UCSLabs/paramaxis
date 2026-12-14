@@ -8,7 +8,7 @@ use crate::model::Record;
 use crate::parameter::{Binding, UserParameter};
 use crate::{
     Category, CategoryKind, Column, DataType, Document, ElementId, Error, ParameterGroup,
-    ParameterId, ParameterScope, Result, Transaction,
+    ParameterId, ParameterScope, Result, Schedule, Transaction,
 };
 
 /// One of them, as it is set up.
@@ -167,22 +167,8 @@ impl Transaction<'_> {
                 continue;
             };
             let old = known[at].1.as_str();
-            let symbols = crate::Document::column_symbols(&known);
             for calculation in &mut changed.calculations {
-                let text = &calculation.formula;
-                let new = match text.contains('{') {
-                    true => in_template(text, old, name),
-                    // One that makes no sense is left as it is.
-                    false => Formula::respelled(text, &symbols, ElementId(at as u64), name)
-                        .unwrap_or_else(|_| text.clone()),
-                };
-                if new != *text && !new.contains('{') && !is_referable(name) {
-                    return Err(Error::InvalidValue(format!(
-                        "a schedule works things out from it, so {name:?} will not do: \
-                         it has to start with a letter and have no signs such as + or - in it"
-                    )));
-                }
-                calculation.formula = new;
+                calculation.formula = respelled(&calculation.formula, &known, at, name)?;
             }
             for field in &mut changed.fields {
                 if field.column == column && field.heading == old {
@@ -216,6 +202,68 @@ impl Transaction<'_> {
         for (holder, record) in records {
             self.write(holder, Some(record));
         }
+    }
+}
+
+/// A formula or template with another name for one of the columns it can use.
+fn respelled(
+    text: &str,
+    known: &[(Column, String, DataType)],
+    at: usize,
+    name: &str,
+) -> Result<String> {
+    let new = match text.contains('{') {
+        true => in_template(text, &known[at].1, name),
+        // One that makes no sense is left as it is.
+        false => {
+            let symbols = Document::column_symbols(known);
+            Formula::respelled(text, &symbols, ElementId(at as u64), name)
+                .unwrap_or_else(|_| text.into())
+        }
+    };
+    if new != *text && !new.contains('{') && !is_referable(name) {
+        return Err(Error::InvalidValue(format!(
+            "a schedule works things out from it, so {name:?} will not do: \
+             it has to start with a letter and have no signs such as + or - in it"
+        )));
+    }
+    Ok(new)
+}
+
+impl Document {
+    /// Has formulas go on using calculated columns whose headings change,
+    /// unless they were changed as well.
+    pub(crate) fn follow_headings(&self, old: &Schedule, new: &mut Schedule) -> Result<()> {
+        if old.calculations.len() != new.calculations.len() {
+            return Ok(());
+        }
+        let pairs = old.calculations.iter().zip(&new.calculations);
+        let kept: Vec<_> = pairs.map(|(a, b)| a.formula == b.formula).collect();
+        let mut known = self.formula_columns(old);
+        let others = self.schedule_columns(new.category);
+        for at in 0..known.len() {
+            let column = known[at].0;
+            if !matches!(column, Column::Calculated(_)) {
+                continue;
+            }
+            let Some(field) = new.fields.iter().find(|f| f.column == column) else {
+                continue;
+            };
+            let name = field.heading.clone();
+            if name == known[at].1 {
+                continue;
+            }
+            let kept = new.calculations.iter_mut().zip(&kept).filter(|(_, k)| **k);
+            for (new, _) in kept {
+                let formula = respelled(&new.formula, &known, at, &name)?;
+                if formula != new.formula && others.iter().any(|(_, n, _)| *n == name) {
+                    return Err(Error::DuplicateName(name));
+                }
+                new.formula = formula;
+            }
+            known[at].1 = name;
+        }
+        Ok(())
     }
 }
 

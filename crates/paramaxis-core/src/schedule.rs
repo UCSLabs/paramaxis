@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +33,25 @@ pub struct Calculation {
     /// Such as `Area * 2`, with columns by name. With braces it is text to fill
     /// in instead, such as `{Mark} ({Type})`.
     pub formula: String,
+    /// Shows that as a percentage of what it comes to in all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<Share>,
+}
+
+/// What a percentage is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Share {
+    /// Of those that have the same in this column, or of everything listed.
+    pub by: Option<Column>,
+}
+
+impl Calculation {
+    pub fn new(formula: impl Into<String>) -> Self {
+        Self {
+            formula: formula.into(),
+            share: None,
+        }
+    }
 }
 
 /// Cells to pick out.
@@ -44,17 +63,81 @@ pub struct Highlight {
 }
 
 /// A calculation ready to use.
+#[derive(Debug, Clone)]
 enum Ready {
     Formula(Formula, DataType),
     /// Text, and the columns that go between its parts.
     Template(Vec<String>, Vec<Column>),
 }
 
-/// Every calculation of a schedule, and the columns that formulas refer to by
-/// number.
-struct Calculations {
+/// Every calculation of a schedule, worked out as far as can be without
+/// looking at one element.
+#[derive(Debug, Clone, Default)]
+pub struct Worked {
     ready: Vec<Result<Ready>>,
+    /// What formulas refer to by number.
     columns: Vec<Column>,
+    /// For each that shows percentages, those of the elements listed.
+    shares: Vec<Option<HashMap<ElementId, f64>>>,
+}
+
+impl Ready {
+    fn kind(&self) -> DataType {
+        match self {
+            Self::Formula(_, kind) => *kind,
+            Self::Template(..) => DataType::Text,
+        }
+    }
+}
+
+type Known = [(Column, String, DataType)];
+
+fn is_taken(known: &Known, name: &str) -> bool {
+    known.iter().any(|(_, n, _)| n.eq_ignore_ascii_case(name))
+}
+
+/// Makes sense of a formula, or of text with columns in braces.
+fn get_ready(text: &str, known: &Known) -> Result<Ready> {
+    if !text.contains('{') {
+        let symbols = Document::column_symbols(known);
+        // Whatever kind of value it makes, the column is of that.
+        let mut problem = None;
+        for kind in [
+            DataType::Number,
+            DataType::Length,
+            DataType::Area,
+            DataType::Volume,
+            DataType::Angle,
+            DataType::Currency,
+            DataType::YesNo,
+            DataType::Text,
+        ] {
+            match Formula::parse(text, &symbols, kind) {
+                Ok(formula) => return Ok(Ready::Formula(formula, kind)),
+                Err(error) => {
+                    problem.get_or_insert(error);
+                }
+            }
+        }
+        return Err(problem.unwrap_or(Error::Formula("it is empty".into())));
+    }
+    let (mut parts, mut columns) = (vec![], vec![]);
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('{') {
+        let (name, after) = after
+            .split_once('}')
+            .ok_or(Error::Formula("expected '}'".into()))?;
+        let wanted = name.trim();
+        let found = known
+            .iter()
+            .find(|(_, n, _)| n.eq_ignore_ascii_case(wanted));
+        let found = found.ok_or_else(|| Error::Formula(format!("there is no {wanted:?}")))?;
+        parts.push(before.to_string());
+        columns.push(found.0);
+        rest = after;
+    }
+    parts.push(rest.to_string());
+    Ok(Ready::Template(parts, columns))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -472,12 +555,63 @@ impl Schedule {
         fields.chain(filters).chain(sorting)
     }
 
+    /// Whether a column shows percentages.
+    pub fn is_share(&self, column: Column) -> bool {
+        let Column::Calculated(i) = column else {
+            return false;
+        };
+        self.calculations.get(i).is_some_and(|c| c.share.is_some())
+    }
+
+    /// What a calculated column is called, by the first field that shows it.
+    fn heading_of(&self, column: Column) -> String {
+        let field = self.fields.iter().find(|f| f.column == column);
+        match (field, column) {
+            (Some(field), _) => field.heading.clone(),
+            (None, Column::Calculated(i)) => format!("Calculation {}", i + 1),
+            _ => String::new(),
+        }
+    }
+
+    /// Drops calculations that no column, filter or sorting uses any more.
+    pub fn drop_unused(&mut self) {
+        let mut i = 0;
+        while i < self.calculations.len() {
+            let gone = Column::Calculated(i);
+            let mut by = self.calculations.iter().filter_map(|c| c.share?.by);
+            if self.columns().any(|c| c == gone) || by.any(|c| c == gone) {
+                i += 1;
+                continue;
+            }
+            self.calculations.remove(i);
+            let fields = self.fields.iter_mut().map(|f| &mut f.column);
+            let filters = self.filters.iter_mut().map(|f| &mut f.column);
+            let sorting = self.sorting.iter_mut().map(|s| &mut s.column);
+            let shares = self.calculations.iter_mut();
+            let shares = shares.filter_map(|c| c.share.as_mut()?.by.as_mut());
+            for column in fields.chain(filters).chain(sorting).chain(shares) {
+                if let Column::Calculated(n) = column
+                    && *n > i
+                {
+                    *n -= 1;
+                }
+            }
+            // One before it may have been kept only for this.
+            i = 0;
+        }
+    }
+
     /// Removes whatever refers to a parameter that has gone.
     pub(crate) fn forget(&mut self, gone: impl Fn(ElementId) -> bool) {
         let keep = |column: &Column| !matches!(column, Column::Parameter(ParameterId::User(id)) if gone(*id));
         self.fields.retain(|f| keep(&f.column));
         self.filters.retain(|f| keep(&f.column));
         self.sorting.retain(|s| keep(&s.column));
+        for calculation in &mut self.calculations {
+            if let Some(share) = &mut calculation.share {
+                share.by = share.by.filter(&keep);
+            }
+        }
     }
 
     pub(crate) fn check(&self, doc: &Document) -> Result<()> {
@@ -501,6 +635,23 @@ impl Schedule {
                 Column::Parameter(ParameterId::User(id)) => drop(doc.user_parameter(id)?),
                 Column::Calculated(i) if i >= self.calculations.len() => {
                     return Err(Error::InvalidValue("a calculated column is missing".into()));
+                }
+                _ => {}
+            }
+        }
+        if self.filters.iter().any(|f| self.is_share(f.column)) {
+            return Err(Error::InvalidValue(
+                "a schedule cannot be filtered by a percentage, which depends on what it lists"
+                    .into(),
+            ));
+        }
+        for by in self.calculations.iter().filter_map(|c| c.share?.by) {
+            match by {
+                Column::Parameter(ParameterId::User(id)) => drop(doc.user_parameter(id)?),
+                Column::Calculated(i) if i >= self.calculations.len() || self.is_share(by) => {
+                    return Err(Error::InvalidValue(
+                        "a percentage cannot be within that column".into(),
+                    ));
                 }
                 _ => {}
             }
@@ -560,16 +711,21 @@ impl Document {
         let calculations = self.calculations(schedule);
         for (i, ready) in calculations.ready.iter().enumerate() {
             let column = Column::Calculated(i);
-            let field = schedule.fields.iter().find(|f| f.column == column);
-            let name =
-                field.map_or_else(|| format!("Calculation {}", i + 1), |f| f.heading.clone());
-            let kind = match ready {
-                Ok(Ready::Formula(_, kind)) => *kind,
-                _ => DataType::Text,
+            let kind = match (&schedule.calculations[i].share, ready) {
+                (Some(_), _) => DataType::Number,
+                (None, Ok(ready)) => ready.kind(),
+                (None, Err(_)) => DataType::Text,
             };
-            columns.push((column, name, kind));
+            columns.push((column, schedule.heading_of(column), kind));
         }
         columns
+    }
+
+    /// Those of them that formulas can use.
+    pub(crate) fn formula_columns(&self, schedule: &Schedule) -> Vec<(Column, String, DataType)> {
+        let usable = self.calculations(schedule).columns;
+        let all = self.columns_of(schedule).into_iter();
+        all.filter(|(c, ..)| usable.contains(c)).collect()
     }
 
     /// What is wrong with a schedule's formulas, if anything.
@@ -590,67 +746,121 @@ impl Document {
         named.map(symbol).collect()
     }
 
-    fn calculations(&self, schedule: &Schedule) -> Calculations {
+    fn calculations(&self, schedule: &Schedule) -> Worked {
+        let mut known = self.schedule_columns(schedule.category);
         if schedule.calculations.is_empty() {
-            return Calculations {
-                ready: vec![],
-                columns: vec![],
-            };
+            return Worked::default();
         }
-        let known = self.schedule_columns(schedule.category);
-        let symbols = Self::column_symbols(&known);
-        let formula = |text: &str| {
-            // Whatever kind of value it makes, the column is of that.
-            let mut problem = None;
-            for kind in [
-                DataType::Number,
-                DataType::Length,
-                DataType::Area,
-                DataType::Volume,
-                DataType::Angle,
-                DataType::Currency,
-                DataType::YesNo,
-                DataType::Text,
-            ] {
-                match Formula::parse(text, &symbols, kind) {
-                    Ok(formula) => return Ok(Ready::Formula(formula, kind)),
-                    Err(error) => {
-                        problem.get_or_insert(error);
-                    }
+        let mut ready: Vec<Option<Ready>> = schedule.calculations.iter().map(|_| None).collect();
+        // Each can use those that are settled already, whatever their order.
+        loop {
+            let before = known.len();
+            let waiting: Vec<_> = (0..ready.len()).filter(|i| ready[*i].is_none()).collect();
+            let mut settled = 0;
+            for i in waiting {
+                let Ok(found) = get_ready(&schedule.calculations[i].formula, &known) else {
+                    continue;
+                };
+                let kind = found.kind();
+                ready[i] = Some(found);
+                settled += 1;
+                // Percentages depend on every row, so nothing is made of them.
+                let name = schedule.heading_of(Column::Calculated(i));
+                if schedule.calculations[i].share.is_none() && !is_taken(&known, &name) {
+                    known.push((Column::Calculated(i), name, kind));
                 }
             }
-            Err(problem.unwrap_or(Error::Formula("it is empty".into())))
-        };
-        let template = |text: &str| {
-            let (mut parts, mut columns) = (vec![], vec![]);
-            let mut rest = text;
-            while let Some((before, after)) = rest.split_once('{') {
-                let (name, after) = after
-                    .split_once('}')
-                    .ok_or(Error::Formula("expected '}'".into()))?;
-                let wanted = name.trim();
-                let found = known
-                    .iter()
-                    .find(|(_, n, _)| n.eq_ignore_ascii_case(wanted));
-                let found =
-                    found.ok_or_else(|| Error::Formula(format!("there is no {wanted:?}")))?;
-                parts.push(before.to_string());
-                columns.push(found.0);
-                rest = after;
+            if settled == 0 || known.len() == before {
+                break;
             }
-            parts.push(rest.to_string());
-            Ok(Ready::Template(parts, columns))
+        }
+        let left = (0..ready.len()).filter(|i| ready[*i].is_none());
+        let left = left.map(|i| {
+            let column = Column::Calculated(i);
+            (column, schedule.heading_of(column), DataType::Number)
+        });
+        let with_left: Vec<_> = known.iter().cloned().chain(left).collect();
+        let settle = |(i, ready): (usize, Option<Ready>)| {
+            let text = &schedule.calculations[i].formula;
+            let ready = match ready {
+                Some(ready) => ready,
+                None => {
+                    let found = get_ready(text, &known);
+                    if found.is_err() && get_ready(text, &with_left).is_ok() {
+                        return Err(Error::Formula(
+                            "it needs a column that cannot be worked out first".into(),
+                        ));
+                    }
+                    found?
+                }
+            };
+            let adds_up = !matches!(ready.kind(), DataType::Text | DataType::YesNo);
+            if schedule.calculations[i].share.is_some() && !adds_up {
+                return Err(Error::Formula(
+                    "only numbers can be shown as a percentage".into(),
+                ));
+            }
+            Ok(ready)
         };
-        let ready = schedule
-            .calculations
-            .iter()
-            .map(|c| match c.formula.contains('{') {
-                true => template(&c.formula),
-                false => formula(&c.formula),
-            });
-        Calculations {
-            ready: ready.collect(),
+        Worked {
+            ready: ready.into_iter().enumerate().map(settle).collect(),
             columns: known.iter().map(|(c, ..)| *c).collect(),
+            shares: schedule
+                .calculations
+                .iter()
+                .map(|c| c.share.map(|_| HashMap::new()))
+                .collect(),
+        }
+    }
+
+    /// What a schedule works out, for the rows that it has.
+    pub fn schedule_worked(
+        &self,
+        schedule: &Schedule,
+        rows: &[ScheduleRow],
+        model: &BuildingModel,
+    ) -> Worked {
+        let mut worked = self.calculations(schedule);
+        let elements = rows.iter().flat_map(|row| match row {
+            ScheduleRow::Elements(ids) => &ids[..],
+            _ => &[],
+        });
+        let elements: Vec<_> = elements.copied().collect();
+        let derived = Derived::new(self, Some(model), false);
+        self.share_out(schedule, &mut worked, &elements, &derived);
+        worked
+    }
+
+    /// Works out percentages, which need everything that is listed.
+    fn share_out(
+        &self,
+        schedule: &Schedule,
+        worked: &mut Worked,
+        elements: &[ElementId],
+        derived: &Derived<'_>,
+    ) {
+        for (i, calculation) in schedule.calculations.iter().enumerate() {
+            let Some(share) = calculation.share else {
+                continue;
+            };
+            let mut totals: HashMap<Option<String>, f64> = HashMap::new();
+            let mut values = vec![];
+            for id in elements {
+                let value = self.worked_for(*id, i, worked, derived);
+                let Some(value) = value.as_ref().and_then(number) else {
+                    continue;
+                };
+                let group = share.by.and_then(|column| {
+                    let value = self.value_for(*id, column, worked, derived);
+                    self.named(value).as_ref().map(plain)
+                });
+                *totals.entry(group.clone()).or_default() += value;
+                values.push((*id, value, group));
+            }
+            let values = values.into_iter();
+            let values = values.map(|(id, value, group)| (id, value / totals[&group] * 100.0));
+            // There is no saying what part of nothing something is.
+            worked.shares[i] = Some(values.filter(|(_, v)| v.is_finite()).collect());
         }
     }
 
@@ -660,17 +870,31 @@ impl Document {
         &self,
         id: ElementId,
         column: Column,
-        calculations: &Calculations,
+        calculations: &Worked,
         derived: &Derived<'_>,
     ) -> Option<Value> {
         let Column::Calculated(i) = column else {
             return self.value_in(id, column, derived);
         };
-        match calculations.ready.get(i)?.as_ref().ok()? {
+        if let Some(Some(shares)) = calculations.shares.get(i) {
+            return shares.get(&id).map(|share| Value::Number(*share));
+        }
+        self.worked_for(id, i, calculations, derived)
+    }
+
+    /// What a formula comes to for an element.
+    fn worked_for(
+        &self,
+        id: ElementId,
+        calculation: usize,
+        calculations: &Worked,
+        derived: &Derived<'_>,
+    ) -> Option<Value> {
+        match calculations.ready.get(calculation)?.as_ref().ok()? {
             Ready::Formula(formula, kind) => {
                 let resolve = |symbol: ElementId| {
                     let column = calculations.columns.get(symbol.0 as usize).copied();
-                    let value = column.and_then(|c| self.value_in(id, c, derived));
+                    let value = column.and_then(|c| self.value_for(id, c, calculations, derived));
                     value.ok_or_else(|| Error::Formula("a value is missing".into()))
                 };
                 formula.evaluate(*kind, &resolve).ok()
@@ -678,7 +902,7 @@ impl Document {
             Ready::Template(parts, columns) => {
                 let mut out = parts[0].clone();
                 for (column, part) in columns.iter().zip(&parts[1..]) {
-                    let value = self.named(self.value_in(id, *column, derived));
+                    let value = self.named(self.value_for(id, *column, calculations, derived));
                     out += &value.as_ref().map_or(String::new(), plain);
                     out += part;
                 }
@@ -695,15 +919,16 @@ impl Document {
         field: &ScheduleField,
         elements: &[ElementId],
         model: &BuildingModel,
+        worked: &Worked,
     ) -> Option<Value> {
         if !matches!(field.column, Column::Calculated(_)) {
             return self.schedule_value(elements, field.column, field.total, model);
         }
         let derived = Derived::new(self, Some(model), false);
-        let calculations = self.calculations(schedule);
-        let of = |id: &ElementId| self.value_for(*id, field.column, &calculations, &derived);
+        let of = |id: &ElementId| self.value_for(*id, field.column, worked, &derived);
         let mut values = elements.iter().map(of);
-        if field.total && elements.len() > 1 {
+        // Parts of a whole are always added up.
+        if (field.total || schedule.is_share(field.column)) && elements.len() > 1 {
             return sum(values);
         }
         let first = values.next()??;
@@ -846,7 +1071,7 @@ impl Document {
             shown.map(|(id, _)| id).collect()
         });
         let instances = instances.filter(|(id, _)| parts.as_ref().is_none_or(|p| p.contains(id)));
-        let calculations = self.calculations(schedule);
+        let mut calculations = self.calculations(schedule);
         let passes = |id: &ElementId| {
             schedule.filters.iter().all(|f| {
                 let value = self.value_for(*id, f.column, &calculations, &derived);
@@ -854,6 +1079,7 @@ impl Document {
             })
         };
         let elements: Vec<_> = instances.map(|(id, _)| id).filter(passes).collect();
+        self.share_out(schedule, &mut calculations, &elements, &derived);
 
         // Values to sort by are worked out once each, not at every comparison.
         let mut rows: Vec<(Vec<Option<Value>>, ElementId)> = elements
@@ -904,7 +1130,7 @@ impl Document {
     /// Adds rows that agree on the first `depth` sort keys.
     fn group_rows(
         &self,
-        (schedule, calculations): (&Schedule, &Calculations),
+        (schedule, calculations): (&Schedule, &Worked),
         rows: &[(Vec<Option<Value>>, ElementId)],
         depth: usize,
         derived: &Derived<'_>,
@@ -942,7 +1168,7 @@ impl Document {
 
     fn footer(
         &self,
-        (schedule, calculations): (&Schedule, &Calculations),
+        (schedule, calculations): (&Schedule, &Worked),
         title: String,
         elements: &[ElementId],
         derived: &Derived<'_>,

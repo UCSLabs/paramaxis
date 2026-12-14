@@ -34,6 +34,8 @@ pub enum Kind {
     Anything,
     /// Names of categories.
     Categories,
+    /// Columns of a schedule that are worked out.
+    Calculations,
 }
 
 pub type Field = (&'static str, Kind, &'static str);
@@ -46,8 +48,8 @@ pub struct Operation {
 }
 
 use Kind::{
-    Anything, Categories, Flag, Id, Ids, Layers, Lines, Number, Numbers, Point, Points, Slopes,
-    Text,
+    Anything, Calculations, Categories, Flag, Id, Ids, Layers, Lines, Number, Numbers, Point,
+    Points, Slopes, Text,
 };
 
 const LEVEL: Field = ("level", Id, "The level it is on.");
@@ -1000,6 +1002,20 @@ pub fn schema() -> Json {
                 json!({"type": ["array", "integer", "string"], "items": {"type": ["integer", "string"]}})
             }
             Text => json!({"type": "string"}),
+            Calculations => json!({"type": "array", "items": {
+                "type": "object",
+                "properties": {
+                    "heading": {"type": "string"},
+                    "formula": {"type": "string"},
+                    "percentage": {"type": "boolean",
+                                   "description": "Show it as a percentage of the total."},
+                    "of_each": {"type": "string",
+                                "description": "A column: percentages of the total for each \
+                                                thing it says, such as Level."},
+                },
+                "required": ["heading", "formula"],
+                "additionalProperties": false,
+            }}),
             Categories => json!({"type": "array", "items": {"type": "string"}}),
             Number => json!({"type": "number"}),
             Flag => json!({"type": "boolean"}),

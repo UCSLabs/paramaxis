@@ -172,7 +172,7 @@ pub use revision::{CloudShow, Numbering, Revision, Revisions, SheetRevision};
 pub use roof::RoofFace;
 pub use schedule::{
     COLUMN_WIDTHS, Calculation, CellAlign, Column, Highlight, Schedule, ScheduleField,
-    ScheduleFilter, ScheduleLook, ScheduleRow, ScheduleSort, Test,
+    ScheduleFilter, ScheduleLook, ScheduleRow, ScheduleSort, Share, Test, Worked,
 };
 pub use section::{MOST_STEPS, SectionStep};
 pub use services::{Circuit, Fitting, FittingKind, RunKind, ServiceSystem, SystemClass};

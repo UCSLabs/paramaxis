@@ -1166,6 +1166,7 @@ fn table(
         return drawing;
     };
     let columns = schedule::columns(doc, schedule);
+    let worked = doc.schedule_worked(schedule, rows, model);
     let look = schedule.look;
     let blank = || vec![String::new(); columns.len()];
     let mut cells: Vec<Vec<String>> = vec![];
@@ -1179,11 +1180,11 @@ fn table(
     let mut colors = vec![vec![None; columns.len()]; cells.len()];
     let first = cells.len();
     for row in rows {
-        colors.push(schedule::highlights(doc, model, schedule, row));
+        colors.push(schedule::highlights(doc, model, schedule, &worked, row));
         cells.push(match row {
             ScheduleRow::Header(title) => vec![title.clone()],
             ScheduleRow::Blank => blank(),
-            _ => schedule::cells(doc, model, schedule, row),
+            _ => schedule::cells(doc, model, schedule, &worked, row),
         });
     }
     let is_whole = |row: &[String]| row.len() != columns.len() || columns.is_empty();

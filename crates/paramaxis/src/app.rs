@@ -11162,6 +11162,27 @@ mod tests {
             (number(field - 1) - number(field - 3) * 2.0).abs() < 0.011,
             "{first:?}"
         );
+
+        use paramaxis_core::Share;
+        let send = |ui: &mut Ui, change| {
+            let message = schedule_options::Message::Change(change);
+            let _ = ui.0.update(Message::ScheduleOptions(message));
+        };
+        send(
+            &mut ui,
+            schedule_options::Change::Percentage(0, Some(Share { by: None })),
+        );
+        let text = schedule::delimited(&ui.0.doc, &ui.0.model, id).unwrap();
+        assert!(
+            text.lines()
+                .next()
+                .unwrap()
+                .ends_with("\"Both, sides (%)\"")
+        );
+        ui.act(|s| drop(s.find("Both, sides (%)").unwrap()));
+        // Nothing is left behind by one that is removed.
+        send(&mut ui, schedule_options::Change::RemoveField(field - 1));
+        assert!(ui.0.doc.schedule(id).unwrap().calculations.is_empty());
     }
 
     #[test]

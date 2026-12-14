@@ -10,10 +10,11 @@ use iced::widget::{
 use iced::{Center, Element, Fill};
 use paramaxis_core::{
     Calculation, CellAlign, Color, Column, DataType, Document, ElementId, Highlight, PhaseFilter,
-    Schedule, ScheduleField, ScheduleFilter, ScheduleLook, ScheduleSort, Test, Value,
+    Schedule, ScheduleField, ScheduleFilter, ScheduleLook, ScheduleSort, Share, Test, Value,
 };
 
 use crate::properties;
+use crate::viewing::Named;
 
 const TEXT_SIZE: f32 = 12.0;
 
@@ -50,6 +51,8 @@ pub enum Change {
     AddField(Choice),
     /// Adds a column that is worked out.
     Calculate,
+    /// Shows a calculation as a percentage, or as it is.
+    Percentage(usize, Option<Share>),
     Highlight(usize, bool),
     HighlightTest(usize, Test),
     HighlightColor(usize, Color),
@@ -228,14 +231,19 @@ pub fn apply(schedule: &mut Schedule, change: Change) {
     match change {
         Change::AddField(c) => schedule.fields.push(ScheduleField::new(c.column, c.name)),
         Change::Calculate => {
-            schedule.calculations.push(Calculation {
-                formula: "Count * 1".into(),
-            });
-            let i = schedule.calculations.len();
-            schedule.fields.push(ScheduleField::new(
-                Column::Calculated(i - 1),
-                format!("Calculation {i}"),
-            ));
+            let at = schedule.calculations.len();
+            schedule.calculations.push(Calculation::new("Count * 1"));
+            // Formulas go by these, so no two are alike.
+            let taken = |name: &String| schedule.fields.iter().any(|f| f.heading == *name);
+            let mut names = (at + 1..).map(|i| format!("Calculation {i}"));
+            let name = names.find(|n| !taken(n)).unwrap_or_default();
+            let field = ScheduleField::new(Column::Calculated(at), name);
+            schedule.fields.push(field);
+        }
+        Change::Percentage(i, share) => {
+            if let Some(calculation) = schedule.calculations.get_mut(i) {
+                calculation.share = share;
+            }
         }
         Change::Highlight(i, on) => {
             schedule.fields[i].highlight = on.then(|| Highlight {
@@ -294,6 +302,7 @@ pub fn apply(schedule: &mut Schedule, change: Change) {
         Change::PhaseFilter(filter) => schedule.phase_filter = filter,
         Change::BySheet(on) => schedule.by_sheet = on,
     }
+    schedule.drop_unused();
 }
 
 const fn pale(r: u8, g: u8, b: u8) -> Color {
@@ -320,6 +329,33 @@ pub fn settle(doc: &Document, schedule: &mut Schedule) {
             h.value = blank(kind);
         }
     }
+}
+
+/// Whether a calculation is shown as it is, or as a part of a whole.
+fn percentages<'a>(schedule: &Schedule, at: usize) -> Element<'a, Message> {
+    let mut ways = vec![
+        Named(None, "As it comes".to_string()),
+        Named(Some(Share { by: None }), "% of the total".into()),
+    ];
+    let others = schedule.fields.iter().filter(|f| {
+        f.column != Column::Calculated(at)
+            && f.column != Column::Count
+            && !schedule.is_share(f.column)
+    });
+    ways.extend(others.map(|f| {
+        let share = Share { by: Some(f.column) };
+        Named(Some(share), format!("% of each {}", f.heading))
+    }));
+    let share = schedule.calculations.get(at).and_then(|c| c.share);
+    let current = ways.iter().find(|w| w.0 == share).cloned();
+    pick_list(ways, current, move |w| {
+        Message::Change(Change::Percentage(at, w.0))
+    })
+    .placeholder("% of each of a column not shown")
+    .text_size(TEXT_SIZE)
+    .padding([2, 6])
+    .width(Fill)
+    .into()
 }
 
 pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'a, Message> {
@@ -415,6 +451,7 @@ pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'
                 .spacing(4)
                 .align_y(Center),
             );
+            rows = rows.push(percentages(schedule, n));
         }
         if let Some(highlight) = &field.highlight {
             let tests = Test::ALL.map(TestChoice);
@@ -460,7 +497,7 @@ pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'
     rows = rows
         .push(change_button("Add a calculated field", Change::Calculate))
         .push(
-            text("Formulas use fields by name, as Area * 2 or if(Length > 3000 mm, 1, 0). {Mark} {Type} joins text. ! picks out cells that pass a test.")
+            text("Formulas use fields by name, as Area * 2 or if(Length > 3000 mm, 1, 0). {Mark} {Type} joins text. They can use each other, by heading. ! picks out cells that pass a test.")
                 .size(10)
                 .style(text::secondary),
         );
@@ -565,7 +602,9 @@ pub fn palette<'a>(doc: &'a Document, id: ElementId, texts: &Texts) -> Element<'
 
 /// The filters of a schedule, to edit.
 pub fn rules<'a>(doc: &Document, schedule: &Schedule, texts: &Texts) -> Element<'a, Message> {
-    let columns = choices(doc, schedule);
+    let mut columns = choices(doc, schedule);
+    // What percentages come to depends on what is let through.
+    columns.retain(|c| !schedule.is_share(c.column));
     let typed = |slot: Slot, current: String| texts.get(&slot).cloned().unwrap_or(current);
     let mut rows = Rows::new().spacing(4);
     for (i, filter) in schedule.filters.iter().enumerate() {

@@ -11,7 +11,7 @@ use iced::widget::{
 use iced::{Center, Element, Fill, Padding, Right, Size, Task, Theme};
 use paramaxis_core::{
     BuildingModel, CellAlign, Column, DataType, Document, ElementId, ParameterId, ParameterScope,
-    ScheduleField, ScheduleRow, Value,
+    ScheduleField, ScheduleRow, Value, Worked,
 };
 
 use crate::properties::{self, Choice};
@@ -80,6 +80,7 @@ pub struct Schedule {
     pub rows: Vec<ScheduleRow>,
     /// What each field holds.
     kinds: Vec<DataType>,
+    worked: Worked,
     /// Whether the model has changed since the rows were worked out.
     pub stale: bool,
     pub draft: Option<Draft>,
@@ -95,6 +96,7 @@ impl Schedule {
             id,
             rows: vec![],
             kinds: vec![],
+            worked: Worked::default(),
             stale: true,
             draft: None,
             offset: 0.0,
@@ -106,6 +108,7 @@ impl Schedule {
     pub fn refresh(&mut self, doc: &Document, model: &BuildingModel) {
         self.rows = doc.schedule_rows(self.id, model).unwrap_or_default();
         if let Ok(schedule) = doc.schedule(self.id) {
+            self.worked = doc.schedule_worked(schedule, &self.rows, model);
             let columns = doc.columns_of(schedule);
             let kind = |column| {
                 let found = columns.iter().find(|(c, _, _)| *c == column);
@@ -302,6 +305,7 @@ impl Schedule {
         let cells = shown.map(|(i, ((field, kind), width))| {
             let unit = unit(*kind);
             let heading = match unit.is_empty() {
+                _ if schedule.is_share(field.column) => format!("{} (%)", field.heading),
                 true => field.heading.clone(),
                 false => format!("{} ({unit})", field.heading),
             };
@@ -377,7 +381,8 @@ impl Schedule {
         let cells = cells.filter(|(_, ((f, _), _))| !f.hidden);
         let cells = cells.map(|(i, ((field, kind), width))| {
             let width = *width;
-            let value = schedule.and_then(|s| doc.schedule_cell(s, field, ids, model));
+            let value =
+                schedule.and_then(|s| doc.schedule_cell(s, field, ids, model, &self.worked));
             let color = doc.highlight_of(field, value.as_ref());
             // One that adds up several has no value of its own to change.
             let can_change = editing && !(field.total && ids.len() > 1);
@@ -409,6 +414,7 @@ impl Schedule {
             // Elements in a shared row may differ.
             let shown = match &value {
                 None if ids.len() > 1 => "varies".into(),
+                Some(v) if schedule.is_some_and(|s| s.is_share(field.column)) => percentage(v),
                 value => in_cell(doc, value.as_ref()),
             };
             let shown = cell(align_of(field, *kind), width, label(shown, false));
@@ -450,7 +456,8 @@ impl Schedule {
         (title, count, totals): (&str, usize, &[Option<Value>]),
         widths: &[f32],
     ) -> Element<'a, Message> {
-        let fields = doc.schedule(self.id).map_or(&[][..], |s| &s.fields);
+        let schedule = doc.schedule(self.id).ok();
+        let fields = schedule.map_or(&[][..], |s| &s.fields);
         let title = if title.is_empty() { "(none)" } else { title };
         let mut title = Some(format!("{title}: {count}"));
         let cells = totals
@@ -460,6 +467,7 @@ impl Schedule {
         let cells = cells.filter(|(_, (f, _))| !f.hidden);
         let cells = cells.map(|((total, kind), (field, width))| {
             let shown = match total {
+                Some(v) if schedule.is_some_and(|s| s.is_share(field.column)) => percentage(v),
                 Some(v) => number_in_cell(v),
                 // The title goes in the first cell that has room for it.
                 None => title.take().unwrap_or_default(),
@@ -626,6 +634,7 @@ pub fn columns(doc: &Document, schedule: &paramaxis_core::Schedule) -> Vec<Headi
         let kind = found.map_or(DataType::Text, |(_, _, kind)| *kind);
         Heading {
             heading: match unit(kind) {
+                _ if schedule.is_share(field.column) => format!("{} (%)", field.heading),
                 "" => field.heading.clone(),
                 unit => format!("{} ({unit})", field.heading),
             },
@@ -641,6 +650,7 @@ pub fn highlights(
     doc: &Document,
     model: &BuildingModel,
     schedule: &paramaxis_core::Schedule,
+    worked: &Worked,
     row: &ScheduleRow,
 ) -> Vec<Option<paramaxis_core::Color>> {
     let ScheduleRow::Elements(ids) = row else {
@@ -648,7 +658,7 @@ pub fn highlights(
     };
     let fields = shown(schedule).map(|f| {
         f.highlight.as_ref()?;
-        let value = doc.schedule_cell(schedule, f, ids, model);
+        let value = doc.schedule_cell(schedule, f, ids, model, worked);
         doc.highlight_of(f, value.as_ref())
     });
     fields.collect()
@@ -659,14 +669,16 @@ pub fn cells(
     doc: &Document,
     model: &BuildingModel,
     schedule: &paramaxis_core::Schedule,
+    worked: &Worked,
     row: &ScheduleRow,
 ) -> Vec<String> {
     match row {
         ScheduleRow::Elements(ids) => {
             let fields = shown(schedule).map(|f| {
-                let value = doc.schedule_cell(schedule, f, ids, model);
+                let value = doc.schedule_cell(schedule, f, ids, model, worked);
                 match &value {
                     None if ids.len() > 1 => "varies".into(),
+                    Some(v) if schedule.is_share(f.column) => percentage(v),
                     value => in_cell(doc, value.as_ref()),
                 }
             });
@@ -680,7 +692,8 @@ pub fn cells(
             let mut title = Some(format!("{title}: {count}"));
             let cells = totals.iter().zip(&schedule.fields);
             let cells = cells.filter(|(_, f)| !f.hidden);
-            let cells = cells.map(|(total, _)| match total {
+            let cells = cells.map(|(total, f)| match total {
+                Some(v) if schedule.is_share(f.column) => percentage(v),
                 Some(v) => number_in_cell(v),
                 None => title.take().unwrap_or_default(),
             });
@@ -725,8 +738,10 @@ pub fn delimited(doc: &Document, model: &BuildingModel, id: ElementId) -> Option
     // So that spreadsheets know it is UTF-8.
     let mut out = String::from("\u{feff}") + &line(headings.collect());
     let model = &*doc.model_listed(id, model);
-    for row in doc.schedule_rows(id, model).ok()? {
-        out += &line(cells(doc, model, schedule, &row));
+    let rows = doc.schedule_rows(id, model).ok()?;
+    let worked = doc.schedule_worked(schedule, &rows, model);
+    for row in rows {
+        out += &line(cells(doc, model, schedule, &worked, &row));
     }
     Some(out)
 }
@@ -736,6 +751,14 @@ fn in_cell(doc: &Document, value: Option<&Value>) -> String {
     match value {
         Some(v) if is_number(v.data_type()) => number_in_cell(v),
         value => properties::shown(doc, value),
+    }
+}
+
+/// A percentage, whose sign is in the heading.
+fn percentage(value: &Value) -> String {
+    match value {
+        Value::Number(v) => format!("{v:.1}"),
+        other => number_in_cell(other),
     }
 }
 

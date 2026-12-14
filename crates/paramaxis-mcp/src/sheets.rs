@@ -3,14 +3,14 @@
 use std::collections::BTreeSet;
 
 use paramaxis_core::{
-    Category, Document, Draft, ElementId, Facing, Line2, MarkShape, Note, PaperSize, Part, Placed,
-    Point2, Reference, Revision, Schedule, SchedulePart, Sheet, Side, Symbol, SymbolView,
-    Transaction, ViewKind, ViewMark, Viewport,
+    Calculation, Category, Column, Document, Draft, ElementId, Facing, Line2, MarkShape, Note,
+    PaperSize, Part, Placed, Point2, Reference, Revision, Schedule, ScheduleField, SchedulePart,
+    Share, Sheet, Side, Symbol, SymbolView, Transaction, ViewKind, ViewMark, Viewport,
 };
 use serde_json::{Map, Value as Json, json};
 
 use crate::args::Args;
-use crate::edit::Kind::{Flag, Id, Ids, Number, Numbers, Point, Points, Text};
+use crate::edit::Kind::{Calculations, Flag, Id, Ids, Number, Numbers, Point, Points, Text};
 use crate::edit::{Field, Operation, Problem};
 use crate::read::{at, tidy};
 use crate::{Names, Outcome, Project};
@@ -269,12 +269,20 @@ pub const OPERATIONS: &[Operation] = &[
         name: "create_schedule",
         about: "Adds a schedule of a category, with the usual columns for it.",
         required: &[("category", Text, ""), ("name", Text, "")],
-        optional: &[(
-            "by_sheet",
-            Flag,
-            "List only what the other views on a sheet show, wherever it is put on one. \
+        optional: &[
+            (
+                "by_sheet",
+                Flag,
+                "List only what the other views on a sheet show, wherever it is put on one. \
              By itself it still lists everything.",
-        )],
+            ),
+            (
+                "calculated",
+                Calculations,
+                "Columns worked out from others by their headings, each a formula such as Area * 2, or \
+             text to fill in such as {Mark} {Type}. They can use each other.",
+            ),
+        ],
     },
     Operation {
         name: "create_revision",
@@ -758,11 +766,13 @@ pub fn run(
         }
         "create_schedule" => {
             let category = a.category("category")?.ok_or("\"category\" is missing")?;
-            one(t.create_schedule(Schedule {
+            let mut schedule = Schedule {
                 name: a.text("name")?.into(),
                 by_sheet: a.flag("by_sheet")?,
                 ..Schedule::standard(category)
-            })?)
+            };
+            add_calculated(t, &mut schedule, a)?;
+            one(t.create_schedule(schedule)?)
         }
         "create_revision" => {
             let mut all = t.revisions();
@@ -1080,4 +1090,43 @@ pub fn chosen(doc: &Document, a: &Args<'_>) -> Result<Vec<ElementId>, String> {
         found.ok_or_else(|| format!("there is no sheet {wanted}"))
     });
     found.collect()
+}
+
+/// Adds the columns that a schedule is to work out.
+fn add_calculated(
+    t: &Transaction<'_>,
+    schedule: &mut Schedule,
+    a: &Args<'_>,
+) -> Result<(), Problem> {
+    let Some(given) = a.get("calculated") else {
+        return Ok(());
+    };
+    let given = given.as_array();
+    for column in given.ok_or("\"calculated\" must be a list of columns")? {
+        let map = column.as_object();
+        let c = Args::new(map.ok_or("\"calculated\" must be made of columns")?);
+        c.check(|k| ["heading", "formula", "percentage", "of_each"].contains(&k))?;
+        let by = match c.optional("of_each")? {
+            None => None,
+            Some(name) => {
+                let columns = t.columns_of(schedule);
+                let mut columns = columns.iter();
+                let found = columns.find(|(_, n, _)| n.eq_ignore_ascii_case(name));
+                Some(
+                    found
+                        .ok_or_else(|| format!("there is no column {name:?}"))?
+                        .0,
+                )
+            }
+        };
+        let is_share = by.is_some() || c.flag("percentage")?;
+        let at = schedule.calculations.len();
+        schedule.calculations.push(Calculation {
+            share: is_share.then_some(Share { by }),
+            ..Calculation::new(c.text("formula")?)
+        });
+        let field = ScheduleField::new(Column::Calculated(at), c.text("heading")?);
+        schedule.fields.push(field);
+    }
+    Ok(())
 }

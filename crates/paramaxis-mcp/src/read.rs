@@ -591,6 +591,7 @@ pub fn schedule(project: &mut Project, args: &Args<'_>) -> Outcome {
     let schedule = doc.schedule(*id).map_err(wrong)?;
     let model = &*doc.model_listed(*id, &project.model);
     let rows = doc.schedule_rows(*id, model).map_err(wrong)?;
+    let worked = doc.schedule_worked(schedule, &rows, model);
     let total = rows.len();
     let shown = |v: Option<&Value>| match v.map(|v| value(doc, v)) {
         // A name says enough in a table.
@@ -599,10 +600,12 @@ pub fn schedule(project: &mut Project, args: &Args<'_>) -> Outcome {
     };
     let rows = rows.into_iter().take(MOST).map(|row| match row {
         ScheduleRow::Elements(ids) => {
-            let cells = schedule
-                .fields
-                .iter()
-                .map(|f| shown(doc.schedule_cell(schedule, f, &ids, model).as_ref()));
+            let cells = schedule.fields.iter().map(|f| {
+                shown(
+                    doc.schedule_cell(schedule, f, &ids, model, &worked)
+                        .as_ref(),
+                )
+            });
             let cells: Vec<_> = cells.collect();
             let ids: Vec<_> = ids.iter().map(|i| i.number()).collect();
             json!({"ids": ids, "cells": cells})
@@ -621,7 +624,10 @@ pub fn schedule(project: &mut Project, args: &Args<'_>) -> Outcome {
     Ok(json!({
         "name": schedule.name,
         "category": schedule.category.name(),
-        "headings": schedule.fields.iter().map(|f| &f.heading).collect::<Vec<_>>(),
+        "headings": schedule.fields.iter().map(|f| match schedule.is_share(f.column) {
+            true => format!("{} (%)", f.heading),
+            false => f.heading.clone(),
+        }).collect::<Vec<_>>(),
         "total_rows": total,
         "rows": rows.collect::<Vec<_>>(),
         "units": "mm, m², m³ and degrees",
