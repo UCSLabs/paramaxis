@@ -198,6 +198,8 @@ pub enum Message {
     Manage(manage::Message),
     Layers(layers::Message),
     Assistant(assistant::Message),
+    /// The window has come to the front.
+    Focused,
     /// A file was read for a title block. `None` if the user changed their mind.
     TitleBlock(
         ElementId,
@@ -658,6 +660,8 @@ pub struct App {
     pub last_text: Option<TextTool>,
     /// What was copied last.
     pub clip: Option<Arc<crate::pasting::Copied>>,
+    /// The same for other windows.
+    pub shared: crate::pasting::Shared,
     last_note: NoteTool,
     pub find: crate::find::State,
     pub spelling: crate::spelling::State,
@@ -779,6 +783,7 @@ impl App {
         let mut app = Self::new(floors, bench);
         app.assistant.on = assistant;
         app.preferences = Settings::load();
+        app.shared = crate::pasting::Shared::usual();
         app.set_dark(app.preferences.dark);
         app.follow_fade();
         app.follow_study();
@@ -793,8 +798,9 @@ impl App {
         let preferences = std::mem::take(&mut self.preferences);
         // What was copied can be put down in the next project.
         let clip = self.clip.take().map(|copied| copied.elsewhere());
+        let shared = std::mem::take(&mut self.shared);
         *self = Self::with_document(doc, false);
-        self.clip = clip;
+        (self.clip, self.shared) = (clip, shared);
         self.bench = bench;
         self.preferences = preferences;
         (self.assistant, self.dark) = (assistant, dark);
@@ -859,6 +865,7 @@ impl App {
             work_plane: None,
             last_text: None,
             clip: None,
+            shared: Default::default(),
             last_note: NoteTool::default(),
             find: Default::default(),
             spelling: Default::default(),
@@ -1074,6 +1081,7 @@ impl App {
                 | Message::Kinds(_)
                 | Message::Scan(..)
                 | Message::Assistant(_)
+                | Message::Focused
         );
         if !idle {
             self.strip = None;
@@ -1440,6 +1448,7 @@ impl App {
             Message::Manage(message) => self.update_manage(message),
             Message::Layers(message) => self.update_layers(message),
             Message::Assistant(message) => return self.update_assistant(message),
+            Message::Focused => self.shared.look(),
             Message::CloudNumberBack(id) => {
                 self.notice = None;
                 self.change("Move Revision Number", |t| t.set_cloud_number(id, None));
@@ -4446,7 +4455,7 @@ impl App {
                 shortcut: keys,
                 message: possible.then_some(Message::Run(command)),
             };
-            let copied = self.clip.is_some();
+            let copied = self.has_copied();
             items.push(with("Cut", key("X"), Command::Cut, any));
             items.push(with("Copy", key("C"), Command::Clip, any));
             items.push(with("Paste", key("V"), Command::Paste, copied));
@@ -7249,7 +7258,7 @@ impl App {
         let on_selection = |art, label: &str, command: Command| {
             B::new(art, label, any.then_some(Message::Run(command))).keys(command.shortcut())
         };
-        let copied = self.clip.is_some();
+        let copied = self.has_copied();
         let keys = |key: &str| format!("{}{key}", held_key());
         let paste =
             |art, label: &str, command| B::new(art, label, copied.then_some(Message::Run(command)));
@@ -8650,6 +8659,8 @@ fn global_input(event: Event, status: event::Status, _: window::Id) -> Option<Me
             with_hand(|hand| hand.held = false);
             Some(Message::Dock(dock::Message::Released))
         }
+        // Something may have been copied in another meanwhile.
+        Event::Window(window::Event::Focused) => Some(Message::Focused),
         // Help can be wanted in the middle of typing.
         Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
             if key == key::Key::Named(key::Named::F1) =>
@@ -17639,6 +17650,102 @@ mod tests {
         assert_eq!(ui.selected(), 4);
         let _ = ui.0.update(Message::History(history::Message::Undo(1)));
         assert_eq!(ui.walls().len(), 0);
+    }
+
+    #[test]
+    fn what_is_copied_is_pasted_in_another_window() {
+        let name = format!("paramaxis-copied-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let file = folder.join("copied.json");
+        let shared = || crate::pasting::Shared::at(Some(file.clone()));
+        let (mut ui, [a, b]) = room();
+        let mut other = Ui::with(sample::empty().unwrap());
+        (ui.0.shared, other.0.shared) = (shared(), shared());
+        assert!(!other.0.has_copied());
+        other.0.run(Command::Paste);
+        assert_eq!(other.0.status(), "Nothing has been copied yet.");
+
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let walls: BTreeSet<_> = ui.0.model.walls().keys().copied().collect();
+        ui.0.set_selection(walls);
+        ui.0.run(Command::Clip);
+        assert_eq!(ui.0.status(), "Copied 4 elements.");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "only its owner can read it");
+        }
+
+        // The button can be pressed once the window is in front.
+        assert!(!other.0.has_copied());
+        let _ = other.0.update(Message::Focused);
+        assert!(other.0.has_copied());
+        other.0.run(Command::Paste);
+        other.click(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
+        assert_eq!(other.walls().len(), 4, "{}", other.0.status());
+
+        // Whichever copied last is what both have, and one's own copies are
+        // still known to be so.
+        let one = *other.0.model.walls().keys().next().unwrap();
+        other.0.select(Some(one));
+        other.0.run(Command::Cut);
+        other.0.run(Command::PasteInPlace);
+        assert!(
+            other.0.model.walls().contains_key(&one),
+            "{}",
+            other.0.status()
+        );
+        ui.0.run(Command::PasteInPlace);
+        assert_eq!(ui.walls().len(), 5, "{}", ui.0.status());
+
+        // What cannot be read is said to be so, and what was there is kept.
+        std::fs::write(&file, "{").unwrap();
+        ui.0.run(Command::Paste);
+        assert!(
+            ui.0.status().contains("cannot be read"),
+            "{}",
+            ui.0.status()
+        );
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn notes_look_the_same_from_another_window() {
+        use paramaxis_core::{Draft, Note, Point2, Side};
+        let name = format!("paramaxis-copied-notes-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let shared = || crate::pasting::Shared::at(Some(folder.join("copied.json")));
+        let mut ui = Ui::with(sample::empty().unwrap());
+        ui.0.add_sheet();
+        let sheet = ui.0.sheet_in_hand().unwrap();
+        let plan = ui.0.doc.views()[0].0;
+        for side in [Some(Side::Sheet(sheet)), None] {
+            (ui.0.shared, ui.0.clip) = (shared(), None);
+            let mut note = None;
+            ui.0.change("Note", |t| {
+                let text = Note::new(Point2::new(100.0, 100.0), "Do not scale");
+                note = Some(match side {
+                    Some(side) => t.create_draft_on(side, Draft::Text(text))?,
+                    None => t.create_note(plan, text)?,
+                });
+                Ok(())
+            });
+            if side.is_none() {
+                ui.0.open_view(Panel::Plan(plan));
+            }
+            ui.0.select(note);
+            ui.0.run(Command::Clip);
+            let ours = ui.0.clip.clone().unwrap();
+            let mut other = Ui::with(sample::empty().unwrap());
+            other.0.shared = shared();
+            other.0.run(Command::Paste);
+            let theirs = other.0.clip.clone().unwrap();
+            assert_eq!(theirs.look().len(), 1);
+            assert_eq!(format!("{:?}", theirs.look()), format!("{:?}", ours.look()));
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

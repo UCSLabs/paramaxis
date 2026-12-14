@@ -371,6 +371,35 @@ fn copies_from_another_project_go_on_several_levels() {
 }
 
 #[test]
+fn copies_for_other_windows_take_only_what_they_need() {
+    let h = house();
+    let mut doc = h.p.doc.clone();
+    doc.transact("Secret", |t| {
+        t.set_project(ProjectInfo {
+            client: "A private client".into(),
+            ..t.project().clone()
+        })?;
+        let level = t.levels()[0];
+        let far = line(90_000.0, 0.0, 95_000.0, 0.0);
+        let kind = t.duplicate_type(t.default_wall_type(), "Elsewhere")?;
+        t.create_wall(&WallPlacement::new(
+            kind,
+            level,
+            far,
+            WallExtent::Up(3000.0),
+        ))
+    })
+    .unwrap();
+    let walls = doc.wall_shapes().len();
+    let text = doc.clip(&[h.wall].into(), None).unwrap().to_text().unwrap();
+    assert!(!text.contains("A private client"));
+    let clip = Clip::from_text(&text).unwrap();
+    assert!(clip.source().wall_shapes().len() < walls);
+    assert!(Clip::from_text("{}").is_err());
+    assert!(Clip::from_text(&doc.to_file()).is_err());
+}
+
+#[test]
 fn every_kind_of_element_goes_into_another_project_or_is_refused() {
     let text = include_str!("data/format-125.paramaxis");
     let source = Document::from_file(text).unwrap();
@@ -384,7 +413,9 @@ fn every_kind_of_element_goes_into_another_project_or_is_refused() {
             continue;
         };
         let category = source.category(id).unwrap();
-        let clip = clip.from_elsewhere();
+        // As another window would have it.
+        let text = clip.to_text().unwrap();
+        let clip = Clip::from_text(&text).unwrap_or_else(|e| panic!("{category:?}: {e}"));
         let mut other = project();
         let l3 = other
             .doc
@@ -432,7 +463,8 @@ fn every_kind_of_element_goes_into_another_project_or_is_refused() {
                 )
         })
         .collect();
-    let clip = source.clip(&built, None).unwrap().from_elsewhere();
+    let clip = source.clip(&built, None).unwrap();
+    let clip = Clip::from_text(&clip.to_text().unwrap()).unwrap();
     let mut other = project();
     let l3 = other.doc.transact("Levels", |t| {
         Ok((t.create_level(None, 6000.0)?, t.create_level(None, 9000.0)?))

@@ -49,7 +49,7 @@ impl<'de> Deserialize<'de> for ElementId {
 }
 
 /// A record with its references changed, and what they were before.
-fn carried(record: &Record, renamed: &Renamed) -> Result<(Record, BTreeSet<ElementId>)> {
+pub(crate) fn carried(record: &Record, renamed: &Renamed) -> Result<(Record, BTreeSet<ElementId>)> {
     let bad = |e: serde_json::Error| Error::InvalidValue(e.to_string());
     let text = serde_json::to_string(record).map_err(bad)?;
     CARRYING.set(Some((renamed.clone(), BTreeSet::new())));

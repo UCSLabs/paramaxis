@@ -219,6 +219,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 208. Pick Lines on elevations, sections and sheets, for detail lines, model lines and what is sketched there, such as filled regions (10.5)
 209. Winders where a stair turns right back (9.1)
 210. Profiles of walls: gables, steps, notches and arches, drawn on an elevation or a section (10.2)
+211. Pasting into another window of Paramaxis, whatever project it has open (10.2)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -312,8 +313,9 @@ Cloud features are excluded, as in the spec (21).
   Properties. A box there can miss things of which hardly anything shows. Pipes, ducts and
   railings do not stretch to stay joined to what is moved, and raising one copy of a group leaves the
   others as they are until the group is next edited. Nothing is dragged in 3D but the section box.
-- What is copied is kept until Paramaxis is closed, and cannot be pasted into another window of it or into
-  other programs. In another project, types, materials and the like with the same name are taken to be the same, so that project's own are used.
+- What is copied can be pasted into other windows of Paramaxis of the same version or newer, but not into
+  other programs. It stays in a file that only its owner can read until something else is copied, even after
+  Paramaxis is closed. From another window it is taken to be from another project, even if both have the same one open. In another project, types, materials and the like with the same name are taken to be the same, so that project's own are used.
   Parameters of the same name but another kind are left off, as are phases, options, worksets and marks, and a group comes as a new group each time. What is built is pasted in plans only, held by its middle rather than by a point that is chosen,
   and is not turned on the way. Tags, dimensions and joins to what was left behind that went when something was cut
   do not come back with it unless they were selected too.

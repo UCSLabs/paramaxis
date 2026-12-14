@@ -8,7 +8,7 @@ use crate::transaction::same_kind;
 use crate::{Document, ElementId, Error, Point2, Result, Side, Transaction, Transform};
 
 /// What elements are put down on.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum PasteOn {
     Plan(ElementId),
     /// An elevation, a section or a sheet.

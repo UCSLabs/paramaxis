@@ -1,12 +1,14 @@
 //! Copying elements to the clipboard, and putting them down again.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use iced::widget::canvas::Frame;
 use iced::widget::{checkbox, column, row, scrollable, space, text};
 use iced::{Element, Fill};
-use paramaxis_core::{Clip, Document, ElementId, PasteOn, Point2, Result, Side};
+use paramaxis_core::{BuildingModel, Clip, Document, ElementId, PasteOn, Point2, Result, Side};
 use paramaxis_tools::{ModifyTool, Outcome, PlanWall, Pointer};
 
 use crate::app::{App, Command};
@@ -25,12 +27,101 @@ pub struct Copied {
 }
 
 impl Copied {
+    /// What another window has copied, as it looks by itself.
+    fn read(text: &str) -> Result<Self> {
+        let clip = Clip::from_text(text)?;
+        let (doc, ids) = (clip.source(), clip.built() | clip.drawn());
+        let marks = match clip.was_on() {
+            Some(PasteOn::Plan(view)) => {
+                let plan = plan::Plan::new(doc, &BuildingModel::new(doc), view);
+                let marks = plan.iter().flat_map(|plan| plan.marks_of(&ids));
+                marks.map(|(_, mark)| mark.clone()).collect()
+            }
+            Some(PasteOn::Side(side)) => {
+                let paper = f64::from(doc.side_scale(side));
+                let all = doc.drawn_on(side, paper).into_iter();
+                let all = all.filter(|(id, ..)| ids.contains(id));
+                all.map(|(_, category, drawn)| Mark::Drawn(category, drawn))
+                    .collect()
+            }
+            None => vec![],
+        };
+        Ok(Self { clip, marks })
+    }
+
+    #[cfg(test)]
+    pub fn look(&self) -> &[Mark] {
+        &self.marks
+    }
+
     /// The same once another project is open.
     pub fn elsewhere(&self) -> Arc<Self> {
         Arc::new(Self {
             clip: self.clip.clone().from_elsewhere(),
             marks: self.marks.clone(),
         })
+    }
+}
+
+/// Where windows leave what was copied for each other.
+#[derive(Debug, Clone, Default)]
+pub struct Shared {
+    file: Option<PathBuf>,
+    /// When what this window has was left there.
+    known: Option<SystemTime>,
+    /// Whether another has left something since.
+    pub is_newer: bool,
+}
+
+impl Shared {
+    /// In the folder of one's own that the settings are in.
+    pub fn usual() -> Self {
+        Self::at(paramaxis_mcp::live::folder().map(|f| f.join("copied.json")))
+    }
+
+    pub fn at(file: Option<PathBuf>) -> Self {
+        let mut shared = Self {
+            file,
+            ..Self::default()
+        };
+        shared.look();
+        shared
+    }
+
+    fn written(&self) -> Option<SystemTime> {
+        let file = self.file.as_ref()?;
+        std::fs::metadata(file).ok()?.modified().ok()
+    }
+
+    /// Sees whether another window has copied something since this one did.
+    pub fn look(&mut self) {
+        let written = self.written();
+        self.is_newer = written.is_some() && written != self.known;
+    }
+
+    fn leave(&mut self, clip: &Clip) -> std::result::Result<(), String> {
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
+        if let Some(folder) = file.parent() {
+            std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        }
+        let text = clip.to_text().map_err(|e| e.to_string())?;
+        let done = paramaxis_mcp::write_private(file, text.as_bytes());
+        // What is there now is this, or is older than this.
+        self.known = self.written();
+        self.is_newer = false;
+        done
+    }
+
+    fn take(&mut self) -> Option<Result<Copied>> {
+        self.look();
+        if !self.is_newer {
+            return None;
+        }
+        (self.known, self.is_newer) = (self.written(), false);
+        let text = std::fs::read_to_string(self.file.as_ref()?).ok()?;
+        Some(Copied::read(&text))
     }
 }
 
@@ -182,6 +273,7 @@ impl App {
                 return;
             }
         }
+        let left = self.shared.leave(&copied.clip);
         self.clip = Some(Arc::new(copied));
         let things = match count {
             1 => "1 element".into(),
@@ -189,7 +281,10 @@ impl App {
         };
         let done = if cut { "Cut" } else { "Copied" };
         let also = self.notice.take().filter(|_| cut);
-        let also = also.map_or(String::new(), |also| format!(" {also}"));
+        let mut also = also.map_or(String::new(), |also| format!(" {also}"));
+        if let Err(error) = left {
+            also += &format!(" Other windows cannot paste it: {error}.");
+        }
         self.notice = Some(format!("{done} {things}.{also}"));
     }
 
@@ -206,7 +301,23 @@ impl App {
         self.expect_view(is_drawn);
     }
 
+    /// Whether there is anything to paste.
+    pub fn has_copied(&self) -> bool {
+        self.clip.is_some() || self.shared.is_newer
+    }
+
+    /// The last thing copied, in this window or another.
     fn copied(&mut self) -> Option<Arc<Copied>> {
+        match self.shared.take() {
+            Some(Ok(copied)) => self.clip = Some(Arc::new(copied)),
+            Some(Err(error)) => {
+                self.notice = Some(format!(
+                    "What another window copied cannot be read: {error}"
+                ));
+                return None;
+            }
+            None => {}
+        }
         if self.clip.is_none() {
             self.notice = Some("Nothing has been copied yet.".into());
         }

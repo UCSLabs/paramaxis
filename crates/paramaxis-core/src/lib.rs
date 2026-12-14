@@ -12,6 +12,7 @@ mod array;
 pub mod browse;
 mod category;
 mod check;
+mod clip_file;
 mod cloud;
 mod concrete;
 mod copy_views;

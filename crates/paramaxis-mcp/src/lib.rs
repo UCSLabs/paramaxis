@@ -204,10 +204,30 @@ fn written(path: &Path) -> Option<SystemTime> {
 
 /// Replaces a file in one step, so that a failure leaves the old one whole.
 pub fn write(path: &Path, contents: &[u8]) -> Result<(), String> {
+    write_as(path, contents, false)
+}
+
+/// The same for what nobody else who uses the computer should read.
+pub fn write_private(path: &Path, contents: &[u8]) -> Result<(), String> {
+    write_as(path, contents, true)
+}
+
+fn write_as(path: &Path, contents: &[u8], is_private: bool) -> Result<(), String> {
     let mut name = path.file_name().unwrap_or_default().to_owned();
     name.push(format!(".{}.tmp", std::process::id()));
     let temporary = path.with_file_name(name);
-    let done = fs::File::create(&temporary)
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    if is_private {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    // Folders of one's own are private there.
+    #[cfg(not(unix))]
+    let _ = is_private;
+    let done = options
+        .open(&temporary)
         .and_then(|mut file| {
             file.write_all(contents)?;
             file.sync_all()
