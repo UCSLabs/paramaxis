@@ -4606,6 +4606,11 @@ impl App {
                 "x" => self.run(Command::Cut),
                 "v" if modifiers.shift() => self.run(Command::PasteInPlace),
                 "v" => self.run(Command::Paste),
+                "a" if modifiers.shift() => self.letter(crate::notes::Which::Capitals),
+                "=" | "+" => self.letter(match modifiers.shift() {
+                    true => crate::notes::Which::Raised,
+                    false => crate::notes::Which::Lowered,
+                }),
                 c @ ("b" | "i" | "u") => self.letter(match c {
                     "b" => crate::notes::Which::Bold,
                     "i" => crate::notes::Which::Italic,
@@ -4742,8 +4747,7 @@ impl App {
         if let Some(Tool::Note(tool)) = &mut self.tool
             && tool.is_writing()
         {
-            let on = which.of(&mut tool.look);
-            *on = !*on;
+            which.flip(&mut tool.look);
             self.refresh_tool();
         }
     }

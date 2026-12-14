@@ -45,8 +45,11 @@ pub struct Run {
     pub text: String,
     pub look: Lettering,
     pub align: Align,
-    /// On paper.
+    /// How tall its capitals are, on paper.
+    pub height: f64,
     width: f64,
+    /// How far up it is from the rest of its line, on paper.
+    up: f64,
 }
 
 impl Run {
@@ -58,7 +61,7 @@ impl Run {
             Align::Centre => self.at.x - width / 2.0,
             Align::Right => self.at.x - width,
         };
-        let y = self.at.y - height * 0.72 * paper;
+        let y = self.at.y - (self.up + height * 0.72) * paper;
         self.look
             .underline
             .then(|| [p(left, y), p(left + width, y)])
@@ -87,6 +90,29 @@ pub fn font(look: Lettering) -> Font {
     }
 }
 
+/// How tall raised and lowered letters are, as part of the rest.
+const SMALL: f64 = 0.62;
+/// How far up the middle of them goes, for each millimetre of that.
+const RAISE: f64 = 0.4;
+
+/// What some words say, how tall they are and how far up they go.
+fn lettered(text: &str, height: f64, look: Lettering) -> (String, f64, f64) {
+    let text = match look.capitals {
+        true => text.to_uppercase(),
+        false => text.into(),
+    };
+    match (look.raised, look.lowered) {
+        (true, _) => (text, height * SMALL, height * RAISE),
+        (_, true) => (text, height * SMALL, -height * RAISE),
+        _ => (text, height, 0.0),
+    }
+}
+
+fn wide(text: &str, height: f64, look: Lettering) -> f64 {
+    let (text, height, _) = lettered(text, height, look);
+    width_in(&text, height, look)
+}
+
 /// One line as it is on paper.
 struct Line {
     /// Any bullet or number comes before the words.
@@ -103,7 +129,7 @@ fn lines(shape: &NoteShape) -> Vec<Line> {
     let width = |range: Range<usize>| -> f64 {
         let parts = note.stretches(range).into_iter();
         parts
-            .map(|(r, look)| width_in(&note.text[r], shape.height, look))
+            .map(|(r, look)| wide(&note.text[r], shape.height, look))
             .sum()
     };
     let mut lines = vec![];
@@ -162,9 +188,13 @@ pub fn placed(shape: &NoteShape, paper: f64) -> Vec<Run> {
             TextAlign::Right => -line.width,
         };
         let place = |across: f64| p(note.at.x + across * paper, y);
+        let lift = |at: Point2, up: f64| p(at.x, at.y + up * paper);
         if let Some(mark) = line.mark {
             let look = Lettering {
                 underline: false,
+                capitals: false,
+                raised: false,
+                lowered: false,
                 ..note.look_of(line.words.start..(line.words.start + 1).min(line.words.end))
             };
             let width = width_in(&mark, shape.height, look);
@@ -173,7 +203,9 @@ pub fn placed(shape: &NoteShape, paper: f64) -> Vec<Run> {
                 text: mark,
                 look,
                 align: Align::Left,
+                height: shape.height,
                 width,
+                up: 0.0,
             });
         }
         let parts = note.stretches(line.words);
@@ -181,25 +213,30 @@ pub fn placed(shape: &NoteShape, paper: f64) -> Vec<Run> {
             && line.indent == 0.0
         {
             // All in one, it is lined up whatever font it is shown in.
+            let (text, height, up) = lettered(&note.text[range.clone()], shape.height, *look);
             runs.push(Run {
-                at: place(0.0),
-                text: note.text[range.clone()].into(),
+                at: lift(place(0.0), up),
+                text,
                 look: *look,
                 align: align(note.align),
+                height,
                 width: line.width,
+                up,
             });
             continue;
         }
         let mut across = start;
         for (range, look) in parts {
-            let text = &note.text[range];
-            let width = width_in(text, shape.height, look);
+            let (text, height, up) = lettered(&note.text[range], shape.height, look);
+            let width = width_in(&text, height, look);
             runs.push(Run {
-                at: place(across),
-                text: text.into(),
+                at: lift(place(across), up),
+                text,
                 look,
                 align: Align::Left,
+                height,
                 width,
+                up,
             });
             across += width;
         }
@@ -737,6 +774,8 @@ pub enum Message {
     List(Option<ListKind>),
     /// Moves them further in, or out again.
     Indent(bool),
+    /// Makes the first of them start from the next number, or the one before.
+    Count(bool),
     Kind(ElementId),
     Align(TextAlign),
     Width(String),
@@ -749,14 +788,35 @@ pub enum Which {
     Bold,
     Italic,
     Underline,
+    Capitals,
+    Raised,
+    Lowered,
 }
 
 impl Which {
+    pub fn flip(self, look: &mut Lettering) {
+        let on = !*self.of(look);
+        self.set(look, on);
+    }
+
+    /// Changes one thing about how letters look.
+    fn set(self, look: &mut Lettering, on: bool) {
+        match self {
+            Self::Raised => look.lowered = false,
+            Self::Lowered => look.raised = false,
+            _ => {}
+        }
+        *self.of(look) = on;
+    }
+
     pub fn of(self, look: &mut Lettering) -> &mut bool {
         match self {
             Self::Bold => &mut look.bold,
             Self::Italic => &mut look.italic,
             Self::Underline => &mut look.underline,
+            Self::Capitals => &mut look.capitals,
+            Self::Raised => &mut look.raised,
+            Self::Lowered => &mut look.lowered,
         }
     }
 }
@@ -824,10 +884,10 @@ impl Draft {
     fn change_look(&mut self, which: Which) {
         let mut look = self.look();
         let on = !*which.of(&mut look);
-        *which.of(&mut look) = on;
+        which.set(&mut look, on);
         let range = self.range();
         match (&mut self.note, range.is_empty()) {
-            (Some(note), false) => note.set_look(range, |l| *which.of(l) = on),
+            (Some(note), false) => note.set_look(range, |l| which.set(l, on)),
             _ => self.next = Some(look),
         }
     }
@@ -950,6 +1010,12 @@ impl App {
                     note.indent(lines, further);
                 }
             }
+            Message::Count(further) => {
+                let line = *draft.lines().start();
+                if let Some(note) = &mut draft.note {
+                    note.count(line, further);
+                }
+            }
             Message::Kind(kind) => draft.kind = Some(kind),
             Message::Align(align) => draft.align = align,
             Message::Width(typed) => draft.width = typed,
@@ -1004,8 +1070,7 @@ impl App {
                 tool.set_corners(corners, curved);
             }
             Edit::Look(which) => {
-                let on = which.of(&mut tool.look);
-                *on = !*on;
+                which.flip(&mut tool.look);
             }
             Edit::Align(align) => tool.align = align,
             Edit::Kind(kind) => tool.kind = Some(kind),
@@ -1056,6 +1121,13 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
             .style(button::subtle)
             .on_press_maybe(listed.map(|_| Message::Indent(further)))
     };
+    let counted = listed.filter(|l| l.kind != ListKind::Bullets);
+    let count = |label: &'static str, further: bool| {
+        button(text(label).size(TEXT_SIZE))
+            .padding([4, 8])
+            .style(button::subtle)
+            .on_press_maybe(counted.map(|_| Message::Count(further)))
+    };
     let height = draft
         .kind
         .map_or(paramaxis_core::NOTE_HEIGHT, |k| doc.note_height(k));
@@ -1078,12 +1150,17 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
             press("B", Which::Bold, look.bold),
             press("I", Which::Italic, look.italic),
             press("U", Which::Underline, look.underline),
+            press("AA", Which::Capitals, look.capitals),
+            press("x²", Which::Raised, look.raised),
+            press("x₂", Which::Lowered, look.lowered),
             space().width(8),
             pick_list(lists, list, |l| Message::List(l.0))
                 .text_size(TEXT_SIZE)
                 .padding([4, 8]),
             step("Further in", true),
             step("Further out", false),
+            count("Number +", true),
+            count("Number −", false),
         ]
         .spacing(4)
         .align_y(Center),
@@ -1098,6 +1175,13 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
                     iced::keyboard::Key::Character("b") => Some(Which::Bold),
                     iced::keyboard::Key::Character("i") => Some(Which::Italic),
                     iced::keyboard::Key::Character("u") => Some(Which::Underline),
+                    iced::keyboard::Key::Character("a" | "A") if press.modifiers.shift() => {
+                        Some(Which::Capitals)
+                    }
+                    iced::keyboard::Key::Character("=" | "+") => match press.modifiers.shift() {
+                        true => Some(Which::Raised),
+                        false => Some(Which::Lowered),
+                    },
                     _ => None,
                 };
                 let held = press.modifiers.command() && !press.modifiers.alt();
@@ -1107,8 +1191,9 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
                 }
             })
             .highlight_with::<Shown>(draft.note.clone(), |look, theme: &Theme| Format {
-                // It cannot draw lines under words.
-                color: look.underline.then(|| theme.palette().primary),
+                // It cannot draw lines under words, or letters of other sizes.
+                color: (look.underline || look.capitals || look.raised || look.lowered)
+                    .then(|| theme.palette().primary),
                 font: Some(font(*look)),
             }),
         row![
@@ -1171,6 +1256,25 @@ mod tests {
     fn says(shape: &NoteShape) -> Vec<String> {
         let lines = lines(shape).into_iter();
         lines.map(|l| shape.note.text[l.words].into()).collect()
+    }
+
+    #[test]
+    fn raised_letters_are_small_and_high() {
+        let mut note = shape("12 m2 of h2o", None);
+        let usual = lines(&note)[0].width;
+        note.note.set_look(4..5, |l| Which::Raised.set(l, true));
+        note.note.set_look(10..11, |l| Which::Lowered.set(l, true));
+        note.note.set_look(9..12, |l| Which::Capitals.set(l, true));
+        let runs = placed(&note, 100.0);
+        let says: Vec<_> = runs.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(says, ["12 m", "2", " of ", "H", "2", "O"]);
+        assert!(runs[1].height < 2.0 && runs[0].height == 2.5);
+        assert!(runs[1].at.y > 50.0 && runs[4].at.y < -50.0 && runs[2].at.y == 0.0);
+        assert!(runs[2].at.x - runs[1].at.x < runs[1].width * 101.0);
+        assert!((lines(&note)[0].width - usual).abs() > 0.1);
+        // One way or the other.
+        note.note.set_look(4..5, |l| Which::Lowered.set(l, true));
+        assert!(!note.note.look_of(4..5).raised);
     }
 
     #[test]

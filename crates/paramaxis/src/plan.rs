@@ -1719,7 +1719,7 @@ fn write_note(d: &mut Drawing, note: &NoteShape, scale: f64, color: Color) {
         d.push(Item::Text {
             at: paper(&run.at),
             angle: 0.0,
-            height: note.height,
+            height: run.height,
             text: run.text.clone(),
             color,
             align: run.align,
@@ -1748,7 +1748,7 @@ pub fn draw_note(frame: &mut Frame, note: &NoteShape, view: Transform, scale: u3
             &run.text,
             at,
             0.0,
-            height,
+            (run.height * paper / view.scale) as f32,
             color,
             (run.align, run.look),
         );

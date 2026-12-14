@@ -18,6 +18,14 @@ pub struct Lettering {
     pub italic: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub underline: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub capitals: bool,
+    /// Small and high up, as in m².
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub raised: bool,
+    /// Small and low down. Not both.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lowered: bool,
 }
 
 /// Part of a text that looks other than usual, in bytes from its start.
@@ -78,7 +86,13 @@ pub struct Listed {
     /// How many lists it is inside.
     #[serde(default, skip_serializing_if = "is_outer")]
     pub depth: u8,
+    /// What it starts from, if it does not go on from the line before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<u32>,
 }
+
+/// The last number that a list can start from.
+const MOST_COUNT: u32 = 9999;
 
 fn is_outer(depth: &u8) -> bool {
     *depth == 0
@@ -111,6 +125,7 @@ impl Note {
         let more = own.into_iter().flat_map(|own| {
             (1..=added).map(move |n| Listed {
                 line: first + n,
+                start: None,
                 ..own
             })
         });
@@ -210,6 +225,9 @@ impl Note {
             bold: has(|l| l.bold),
             italic: has(|l| l.italic),
             underline: has(|l| l.underline),
+            capitals: has(|l| l.capitals),
+            raised: has(|l| l.raised),
+            lowered: has(|l| l.lowered),
         }
     }
 
@@ -241,16 +259,18 @@ impl Note {
     /// Puts lines in a list, or takes them out.
     pub fn set_list(&mut self, lines: RangeInclusive<usize>, kind: Option<ListKind>) {
         let old = std::mem::take(&mut self.lists);
-        let depth = |line| old.iter().find(|l| l.line == line).map_or(0, |l| l.depth);
+        let was = |line| old.iter().find(|l| l.line == line);
         let new = kind.into_iter().flat_map(|kind| {
             lines.clone().map(move |line| Listed {
                 line,
                 kind,
                 depth: 0,
+                start: None,
             })
         });
         let new = new.map(|l| Listed {
-            depth: depth(l.line),
+            depth: was(l.line).map_or(0, |l| l.depth),
+            start: was(l.line).and_then(|l| l.start),
             ..l
         });
         let new: Vec<_> = new.collect();
@@ -272,8 +292,45 @@ impl Note {
         }
     }
 
+    /// Makes a line of a list start from the number after its own, or before
+    /// it. Those after it go on from there.
+    pub fn count(&mut self, line: usize, further: bool) {
+        let number = |note: &Self| note.numbers().get(line).copied().flatten();
+        let Some(now) = number(self) else {
+            return;
+        };
+        let to = match further {
+            true => (now + 1).min(MOST_COUNT as usize),
+            false => now.saturating_sub(1).max(1),
+        };
+        let mut put = |start| {
+            if let Some(list) = self.lists.iter_mut().find(|l| l.line == line) {
+                list.start = start;
+            }
+        };
+        put(None);
+        if number(self) != Some(to) {
+            let start = u32::try_from(to).ok();
+            self.lists
+                .iter_mut()
+                .filter(|l| l.line == line)
+                .for_each(|l| l.start = start);
+        }
+    }
+
     /// The number or bullet of each line, with how many lists it is inside.
     pub fn marks(&self) -> Vec<Option<(String, u8)>> {
+        let numbers = self.numbers().into_iter().enumerate();
+        numbers
+            .map(|(line, count)| {
+                let list = self.list_of(line)?;
+                Some((list.kind.mark(count?), list.depth))
+            })
+            .collect()
+    }
+
+    /// How far along its list each line is, from 1.
+    fn numbers(&self) -> Vec<Option<usize>> {
         // The list at each depth that the next line could go on with.
         let mut open: Vec<Option<(ListKind, usize)>> = vec![];
         let lines = self.text.split('\n').enumerate();
@@ -286,11 +343,12 @@ impl Note {
                 let depth = usize::from(list.depth);
                 open.resize(depth + 1, None);
                 let count = match open[depth] {
+                    _ if list.start.is_some() => list.start.map_or(1, |n| n as usize),
                     Some((kind, count)) if kind == list.kind => count + 1,
                     _ => 1,
                 };
                 open[depth] = Some((list.kind, count));
-                Some((list.kind.mark(count), list.depth))
+                Some(count)
             })
             .collect()
     }
@@ -301,7 +359,8 @@ impl Note {
             let fits = s.from >= at
                 && s.from < s.to
                 && self.text.is_char_boundary(s.from)
-                && self.text.is_char_boundary(s.to);
+                && self.text.is_char_boundary(s.to)
+                && !(s.look.raised && s.look.lowered);
             if !fits {
                 return Err(Error::InvalidValue(
                     "the look of some text is not on any of it".into(),
@@ -312,7 +371,11 @@ impl Note {
         let count = self.text.split('\n').count();
         let mut next = 0;
         for list in &self.lists {
-            if list.line < next || list.line >= count || list.depth > DEEPEST {
+            if list.line < next
+                || list.line >= count
+                || list.depth > DEEPEST
+                || list.start.is_some_and(|n| n == 0 || n > MOST_COUNT)
+            {
                 return Err(Error::InvalidValue(
                     "a list has a line that is not there".into(),
                 ));
@@ -407,6 +470,32 @@ mod tests {
     }
 
     #[test]
+    fn lists_start_from_other_numbers() {
+        let mut n = note("one\ntwo\nthree");
+        n.set_list(0..=2, Some(ListKind::Numbers));
+        let marks = |n: &Note| -> Vec<String> {
+            let marks = n.marks().into_iter();
+            marks.map(|m| m.unwrap().0).collect()
+        };
+        n.count(0, false);
+        assert_eq!(marks(&n), ["1.", "2.", "3."]);
+        (0..4).for_each(|_| n.count(0, true));
+        assert_eq!(marks(&n), ["5.", "6.", "7."]);
+        n.count(1, true);
+        assert_eq!(marks(&n), ["5.", "7.", "8."]);
+        // Back where it would be anyway, it goes by the line before.
+        n.count(1, false);
+        assert_eq!(n.list_of(1).unwrap().start, None);
+        // A line put in after the first goes on from it.
+        n.retype("one\nmore\ntwo\nthree");
+        assert_eq!(marks(&n), ["5.", "6.", "7.", "8."]);
+        n.set_list(0..=0, Some(ListKind::Capitals));
+        assert_eq!(marks(&n)[0], "E.");
+        n.lists[0].start = Some(0);
+        assert!(n.check_looks().is_err());
+    }
+
+    #[test]
     fn what_fits_nothing_is_refused() {
         let mut n = note("é one");
         let look = Lettering {
@@ -422,6 +511,7 @@ mod tests {
             line: 1,
             kind: ListKind::Bullets,
             depth: 0,
+            start: None,
         }];
         assert!(n.check_looks().is_err());
     }
