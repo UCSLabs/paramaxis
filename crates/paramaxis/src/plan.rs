@@ -1021,9 +1021,18 @@ impl Plan {
         for placed in &self.drawings {
             let own = self.looks.get(&placed.id).and_then(|l| l.color);
             self.take_pen(&mut d, placed.id, false);
+            for fill in placed.fills() {
+                let loops = fill.loops.iter();
+                let loops = loops.map(|l| l.iter().map(|q| paper(placed.place(*q))).collect());
+                d.fill(loops.collect(), own.unwrap_or(rgb(fill.color)));
+            }
             for shape in placed.paths() {
                 let points = placed_points(placed, shape);
-                d.line(path(&points), THIN, own.unwrap_or(rgb(shape.color)));
+                d.line(
+                    path(&points),
+                    shape.width.unwrap_or(THIN),
+                    own.unwrap_or(rgb(shape.color)),
+                );
             }
             for text in placed.texts() {
                 let color = own.unwrap_or(rgb(text.color));
@@ -3834,7 +3843,26 @@ fn draw_cloud(frame: &mut Frame, points: &[Point2], view: Transform, color: Colo
 fn draw_imported(frame: &mut Frame, placed: &PlacedDrawing, view: Transform, own: Option<Ink>) {
     let size = frame.size();
     let own = own.unwrap_or_default();
-    let mut batches: Vec<(Color, Vec<Vec<Point>>)> = vec![];
+    for fill in placed.fills() {
+        let path = Path::new(|path| {
+            for points in &fill.loops {
+                let mut points = points
+                    .iter()
+                    .map(|q| view.to_screen(placed.place(*q), size));
+                if let Some(first) = points.next() {
+                    path.move_to(first);
+                    points.for_each(|q| path.line_to(q));
+                    path.close();
+                }
+            }
+        });
+        let fill = canvas::Fill {
+            rule: canvas::fill::Rule::EvenOdd,
+            ..tone(own.color.unwrap_or(rgb(fill.color))).into()
+        };
+        frame.fill(&path, fill);
+    }
+    let mut batches: Vec<(Color, f32, Vec<Vec<Point>>)> = vec![];
     for path in placed.paths() {
         let mut reaches = [false; 4];
         let points = placed_points(placed, path).into_iter();
@@ -3854,12 +3882,15 @@ fn draw_imported(frame: &mut Frame, placed: &PlacedDrawing, view: Transform, own
             continue;
         }
         let color = own.color.unwrap_or(rgb(path.color));
-        match batches.iter_mut().find(|(c, _)| *c == color) {
-            Some((_, paths)) => paths.push(points),
-            None => batches.push((color, vec![points])),
+        // As wide beside the usual lines as it is on paper.
+        let width = path.width.map_or(1.0, |w| (w as f32 * 4.0).max(0.5));
+        let alike = |(c, w, _): &&mut (Color, f32, _)| *c == color && *w == width;
+        match batches.iter_mut().find(alike) {
+            Some((.., paths)) => paths.push(points),
+            None => batches.push((color, width, vec![points])),
         }
     }
-    for (color, paths) in batches {
+    for (color, width, paths) in batches {
         let path = Path::new(|path| {
             for points in &paths {
                 path.move_to(points[0]);
@@ -3870,7 +3901,7 @@ fn draw_imported(frame: &mut Frame, placed: &PlacedDrawing, view: Transform, own
             color: Some(color),
             ..own
         };
-        frame.stroke(&path, ink.stroke(1.0));
+        frame.stroke(&path, ink.stroke(width));
     }
     for text in placed.texts() {
         let (at, angle) = written(placed, text);

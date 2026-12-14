@@ -456,6 +456,16 @@ fn everything() -> (Project, ElementId) {
                     color: black,
                     points: vec![corner(0.0, 0.0), corner(1.0 / 3.0, 9.0), corner(5.0, 9.0)],
                     bulges: vec![0.5, 0.0],
+                    width: Some(0.1 + 0.2),
+                }],
+                fills: vec![ImportedFill {
+                    layer: 0,
+                    color: black,
+                    loops: vec![vec![
+                        corner(0.0, 0.0),
+                        corner(1.0 / 3.0, 9.0),
+                        corner(5.0, 9.0),
+                    ]],
                 }],
                 texts: vec![ImportedText {
                     layer: 0,
@@ -1697,12 +1707,23 @@ fn files_saved_by_format_100_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_101_still_open() {
+    let doc = Document::from_file(include_str!("data/format-101.paramaxis")).unwrap();
+    let block = doc.project().title_blocks.remove(0);
+    assert_eq!(
+        (block.name.as_str(), block.drawing.fills.len()),
+        ("Ours A3", 0)
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_101_still_open() {
-    assert_eq!(FORMAT_VERSION, 101);
-    let text = include_str!("data/format-101.paramaxis");
+fn files_saved_by_format_102_still_open() {
+    assert_eq!(FORMAT_VERSION, 102);
+    let text = include_str!("data/format-102.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

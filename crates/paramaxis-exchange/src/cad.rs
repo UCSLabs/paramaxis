@@ -14,7 +14,9 @@ use acadrust::entities::{
 use acadrust::tables::{Layer, LineType, LineTypeElement};
 use acadrust::types::{Color as CadColor, LineWeight, Vector2, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfVersion, DxfWriter};
-use paramaxis_core::{Color, Dashes, ImportedDrawing, ImportedPath, ImportedText, Line2, Point2};
+use paramaxis_core::{
+    Color, Dashes, ImportedDrawing, ImportedFill, ImportedPath, ImportedText, Line2, Point2,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CadFormat {
@@ -275,7 +277,7 @@ impl<'a> Reader<'a> {
         for entity in doc.model_space_entities() {
             reader.entity(entity, 0);
         }
-        if reader.drawing.paths.is_empty() && reader.drawing.texts.is_empty() {
+        if reader.drawing.is_empty() {
             return Err("there is nothing in it that can be shown in a plan".into());
         }
         if reader.move_near() {
@@ -297,17 +299,19 @@ impl<'a> Reader<'a> {
 
     /// Brings a drawing at map coordinates back to where there is precision.
     fn move_near(&mut self) -> bool {
-        let points = || {
-            let paths = self.drawing.paths.iter().flat_map(|p| &p.points);
-            paths.chain(self.drawing.texts.iter().map(|t| &t.at))
-        };
-        let x = points().map(|p| p.x).fold(f64::MAX, f64::min);
-        let y = points().map(|p| p.y).fold(f64::MAX, f64::min);
+        let points = self.drawing.points();
+        let x = points.map(|p| p.x).fold(f64::MAX, f64::min);
+        let y = self.drawing.points().map(|p| p.y).fold(f64::MAX, f64::min);
         if x.hypot(y) < 1e6 {
             return false;
         }
         let paths = self.drawing.paths.iter_mut().flat_map(|p| &mut p.points);
-        for p in paths.chain(self.drawing.texts.iter_mut().map(|t| &mut t.at)) {
+        let fills = self.drawing.fills.iter_mut();
+        let fills = fills.flat_map(|f| f.loops.iter_mut().flatten());
+        for p in paths
+            .chain(fills)
+            .chain(self.drawing.texts.iter_mut().map(|t| &mut t.at))
+        {
             *p = Point2::new(p.x - x, p.y - y);
         }
         self.drawing.origin = Point2::new(x, y);
@@ -355,13 +359,151 @@ impl<'a> Reader<'a> {
             && bulges.iter().all(|b| b.abs() <= 50.0);
         let moves = points.windows(2).any(|w| w[0] != w[1]);
         if usable && moves {
+            let width = self.pen(common);
             let straight = bulges.iter().all(|b| *b == 0.0);
             self.drawing.paths.push(ImportedPath {
                 layer,
                 color,
                 points,
                 bulges: if straight { vec![] } else { bulges },
+                width,
             });
+        }
+    }
+
+    /// How wide the pen is for something, if the file says.
+    fn pen(&self, common: &EntityCommon) -> Option<f64> {
+        let layer = || Some(self.doc.layers.get(&common.layer)?.line_weight);
+        let weight = match common.line_weight {
+            LineWeight::ByLayer => layer()?,
+            own => own,
+        };
+        match weight {
+            // The thinnest there is.
+            LineWeight::Value(0) => Some(0.05),
+            LineWeight::Value(hundredths @ 1..=211) => Some(f64::from(hundredths) / 100.0),
+            _ => None,
+        }
+    }
+
+    fn fill(&mut self, common: &EntityCommon, mut loops: Vec<Vec<Point2>>) {
+        for points in &mut loops {
+            points.dedup();
+            if points.len() > 1 && points.first() == points.last() {
+                points.pop();
+            }
+        }
+        loops.retain(|l| l.len() > 2 && l.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
+        let Some((layer, color)) = self.look(common).filter(|_| !loops.is_empty()) else {
+            return;
+        };
+        if self.drawing.fills.len() >= MOST {
+            self.too_many = true;
+            return;
+        }
+        // White by name is black on paper, but white itself covers things up.
+        let color = match common.color {
+            CadColor::Rgb { r, g, b } => Color { r, g, b },
+            _ => color,
+        };
+        self.drawing.fills.push(ImportedFill {
+            layer,
+            color,
+            loops,
+        });
+    }
+
+    /// Fills a line as wide as it is drawn, which is not how wide a pen is.
+    /// `widths` are those of its ends for each length.
+    fn widen(
+        &mut self,
+        common: &EntityCommon,
+        vertices: &[(Vector3, f64)],
+        widths: &[[f64; 2]],
+        closed: bool,
+    ) {
+        if !widths.iter().flatten().any(|w| *w > 0.0) {
+            return;
+        }
+        let count = vertices.len();
+        let lengths = if closed {
+            count
+        } else {
+            count.saturating_sub(1)
+        };
+        let even = widths.iter().take(lengths).flatten();
+        let even = even.clone().all(|w| *w == widths[0][0]);
+        let mut line = vec![];
+        for i in 0..lengths {
+            let (a, bulge) = vertices[i];
+            let [a, b] = [a, vertices[(i + 1) % count].0].map(|p| self.point(p));
+            let points = Line2::arc(a, b, bulge.clamp(-50.0, 50.0)).points();
+            if even {
+                line.extend(points);
+                continue;
+            }
+            let last = (points.len() - 1) as f64;
+            let half = |n: usize| {
+                let [from, to] = widths[i].map(|w| w * self.scale / 2.0);
+                from + (to - from) * n as f64 / last
+            };
+            let sides = [1.0, -1.0].map(|side| beside(&points, |n| half(n) * side, false));
+            let [mut left, right] = sides;
+            left.extend(right.into_iter().rev());
+            self.fill(common, vec![left]);
+        }
+        if even {
+            line.dedup();
+            if closed && line.first() == line.last() {
+                line.pop();
+            }
+            let half = widths[0][0] * self.scale / 2.0;
+            let [mut left, right] = [half, -half].map(|by| beside(&line, |_| by, closed));
+            let loops = match closed {
+                true => vec![left, right],
+                false => {
+                    left.extend(right.into_iter().rev());
+                    vec![left]
+                }
+            };
+            self.fill(common, loops);
+        }
+    }
+
+    fn hatch(&mut self, hatch: &Hatch) {
+        if hatch.is_solid || hatch.gradient_color.enabled {
+            let loops = hatch.paths.iter().map(round);
+            let place = |p: Vector2| self.point(facing(hatch.normal, Vector3::new(p.x, p.y, 0.0)));
+            let loops = loops.map(|l| l.into_iter().map(place).collect());
+            let loops = loops.collect();
+            return self.fill(&hatch.common, loops);
+        }
+        // So fine that it would take more lines than it is worth.
+        let points: Vec<_> = hatch.paths.iter().flat_map(round).collect();
+        let reach = |of: fn(&Vector2) -> f64| {
+            let all = points.iter().map(of);
+            all.clone().fold(f64::MIN, f64::max) - all.fold(f64::MAX, f64::min)
+        };
+        let across = reach(|p| p.x).hypot(reach(|p| p.y));
+        let lines = hatch.pattern.lines.iter().map(|line| {
+            let (sin, cos) = line.angle.sin_cos();
+            let apart = (line.offset.y * cos - line.offset.x * sin).abs();
+            let dashes: f64 = line.dash_lengths.iter().map(|d| d.abs()).sum();
+            let each = match dashes > 0.0 {
+                true => across / dashes * line.dash_lengths.len() as f64,
+                false => 1.0,
+            };
+            across / apart * each.max(1.0)
+        });
+        let many: f64 = lines.sum();
+        if !(many > 0.0 && many < 50_000.0) {
+            *self.skipped.entry("hatches").or_default() += 1;
+            return;
+        }
+        for part in EntityType::Hatch(Box::new(hatch.clone())).explode() {
+            if let EntityType::Line(_) = part {
+                self.entity(&part, 12);
+            }
         }
     }
 
@@ -421,13 +563,32 @@ impl<'a> Reader<'a> {
                     let at = Vector3::new(v.location.x, v.location.y, 0.0);
                     (facing(p.normal, at), v.bulge * turn)
                 });
-                self.polyline(&p.common, vertices.collect(), p.is_closed);
+                let vertices: Vec<_> = vertices.collect();
+                let widths = p.vertices.iter().map(|v| match p.constant_width > 0.0 {
+                    true => [p.constant_width; 2],
+                    false => [v.start_width, v.end_width],
+                });
+                self.widen(
+                    &p.common,
+                    &vertices,
+                    &widths.collect::<Vec<_>>(),
+                    p.is_closed,
+                );
+                self.polyline(&p.common, vertices, p.is_closed);
             }
             EntityType::Polyline2D(p) => {
                 let turn = if p.normal.z < 0.0 { -1.0 } else { 1.0 };
                 let vertices = p.vertices.iter();
                 let vertices = vertices.map(|v| (facing(p.normal, v.location), v.bulge * turn));
-                self.polyline(&p.common, vertices.collect(), p.is_closed());
+                let vertices: Vec<_> = vertices.collect();
+                let widths = p.vertices.iter().map(|v| [v.start_width, v.end_width]);
+                self.widen(
+                    &p.common,
+                    &vertices,
+                    &widths.collect::<Vec<_>>(),
+                    p.is_closed(),
+                );
+                self.polyline(&p.common, vertices, p.is_closed());
             }
             EntityType::Polyline(p) => {
                 let vertices = p.vertices.iter().map(|v| (v.location, 0.0));
@@ -450,6 +611,8 @@ impl<'a> Reader<'a> {
                     s.third_corner,
                 ];
                 let corners = corners.map(|p| (facing(s.normal, p), 0.0));
+                let filled = corners.map(|(p, _)| self.point(p)).to_vec();
+                self.fill(&s.common, vec![filled]);
                 self.polyline(&s.common, corners.to_vec(), true);
             }
             EntityType::Face3D(f) => {
@@ -537,7 +700,7 @@ impl<'a> Reader<'a> {
             EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) => {}
             EntityType::AttributeDefinition(_) | EntityType::AttributeEntity(_) => {}
             EntityType::Viewport(_) | EntityType::Point(_) => {}
-            EntityType::Hatch(_) => *self.skipped.entry("hatches").or_default() += 1,
+            EntityType::Hatch(hatch) => self.hatch(hatch),
             other => {
                 *self
                     .skipped
@@ -565,6 +728,129 @@ impl<'a> Reader<'a> {
             });
         }
     }
+}
+
+/// The points some way to the left of those of a line, with sharp corners.
+fn beside(line: &[Point2], by: impl Fn(usize) -> f64, closed: bool) -> Vec<Point2> {
+    let count = line.len();
+    let along = |i: usize, j: usize| {
+        let (a, b) = (line[i % count], line[j % count]);
+        let length = (b.x - a.x).hypot(b.y - a.y).max(1e-9);
+        ((b.x - a.x) / length, (b.y - a.y) / length)
+    };
+    let at = |i: usize| {
+        let before = (i > 0 || closed).then(|| along(i + count - 1, i));
+        let after = (i + 1 < count || closed).then(|| along(i, i + 1));
+        let (a, b) = match (before, after) {
+            (Some(a), Some(b)) => (a, b),
+            (Some(a), None) | (None, Some(a)) => (a, a),
+            (None, None) => ((0.0, 0.0), (0.0, 0.0)),
+        };
+        // Across the corner, and no further out than a blunt one.
+        let (x, y) = (-(a.1 + b.1), a.0 + b.0);
+        let size = (x * x + y * y) / 2.0;
+        let out = by(i) / size.max(0.2);
+        Point2::new(line[i].x + x * out, line[i].y + y * out)
+    };
+    (0..count).map(at).collect()
+}
+
+/// The points round part of the edge of a hatch.
+fn round(path: &BoundaryPath) -> Vec<Vector2> {
+    let mut all: Vec<Vector2> = vec![];
+    for edge in &path.edges {
+        let mut points: Vec<Vector2> = match edge {
+            BoundaryEdge::Line(line) => vec![line.start, line.end],
+            BoundaryEdge::CircularArc(arc) => turning(
+                arc.center,
+                Vector2::new(arc.radius, 0.0),
+                1.0,
+                [arc.start_angle, arc.end_angle],
+                arc.counter_clockwise,
+            ),
+            BoundaryEdge::EllipticArc(arc) => turning(
+                arc.center,
+                arc.major_axis_endpoint,
+                arc.minor_axis_ratio,
+                [arc.start_angle, arc.end_angle],
+                arc.counter_clockwise,
+            ),
+            BoundaryEdge::Spline(s) => {
+                let flat = |p: &Vector3| Vector3::new(p.x, p.y, 0.0);
+                let spline = Spline {
+                    degree: s.degree,
+                    knots: s.knots.clone(),
+                    control_points: s.control_points.iter().map(flat).collect(),
+                    weights: match s.rational {
+                        true => s.control_points.iter().map(|p| p.z).collect(),
+                        false => vec![],
+                    },
+                    fit_points: s
+                        .fit_points
+                        .iter()
+                        .map(|p| Vector3::new(p.x, p.y, 0.0))
+                        .collect(),
+                    ..Spline::default()
+                };
+                along(&spline)
+                    .iter()
+                    .map(|p| Vector2::new(p.x, p.y))
+                    .collect()
+            }
+            BoundaryEdge::Polyline(line) => {
+                let corners = line
+                    .vertices
+                    .iter()
+                    .zip(line.vertices.iter().cycle().skip(1));
+                let parts = corners.flat_map(|(a, b)| {
+                    let ends = [a, b].map(|p| Point2::new(p.x, p.y));
+                    let line = Line2::arc(ends[0], ends[1], a.z.clamp(-50.0, 50.0));
+                    line.points()
+                });
+                parts.map(|p| Vector2::new(p.x, p.y)).collect()
+            }
+        };
+        // Edges follow on from each other, though some run backwards.
+        let gap = |a: Option<&Vector2>, b: Option<&Vector2>| match (a, b) {
+            (Some(a), Some(b)) => (a.x - b.x).hypot(a.y - b.y),
+            _ => 0.0,
+        };
+        let on = |from| gap(from, points.first()).min(gap(from, points.last()));
+        if on(all.first()) < on(all.last()) {
+            all.reverse();
+        }
+        if gap(all.last(), points.last()) < gap(all.last(), points.first()) {
+            points.reverse();
+        }
+        all.extend(points);
+    }
+    all
+}
+
+/// Points round part of an ellipse. Angles are measured clockwise if it goes
+/// that way.
+fn turning(
+    centre: Vector2,
+    major: Vector2,
+    ratio: f64,
+    [from, to]: [f64; 2],
+    anticlockwise: bool,
+) -> Vec<Vector2> {
+    let mut sweep = (to - from).rem_euclid(std::f64::consts::TAU);
+    if sweep < 1e-9 {
+        sweep = std::f64::consts::TAU;
+    }
+    let way = if anticlockwise { 1.0 } else { -1.0 };
+    let steps = (sweep / 0.1).ceil().clamp(2.0, 64.0);
+    let on = (0..=steps as usize).map(|i| {
+        let (sin, cos) = (way * (from + sweep * i as f64 / steps)).sin_cos();
+        let (u, v) = (cos, sin * ratio);
+        Vector2::new(
+            centre.x + major.x * u - major.y * v,
+            centre.y + major.y * u + major.x * v,
+        )
+    });
+    on.collect()
 }
 
 /// Where a point of something flat is. Seen from behind, left and right swap.

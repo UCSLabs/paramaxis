@@ -9434,6 +9434,9 @@ mod tests {
             at(15.0, 292.0),
         ];
         let items = [
+            item(CadShape::Fill {
+                loops: vec![vec![at(20.0, 10.0), at(40.0, 10.0), at(30.0, 20.0)]],
+            }),
             item(CadShape::Line {
                 points: frame.to_vec(),
                 closed: true,
@@ -9467,6 +9470,14 @@ mod tests {
             "{}",
             ui.0.status()
         );
+        // Its logo is filled and its border is as heavy as it was drawn.
+        let filled = sheet
+            .items
+            .iter()
+            .filter(|i| matches!(i, Item::Fill { .. }));
+        assert_eq!(filled.count(), 1);
+        let heavy = |i: &&Item| matches!(i, Item::Line { width, .. } if *width == 0.5);
+        assert_eq!(sheet.items.iter().filter(heavy).count(), 1);
         // Where its file has it, as that is on the paper.
         let (low, high) = sheet.bounds().unwrap();
         assert!((low.x - 15.0).abs() < 0.1 && (high.y - 292.0).abs() < 0.1);

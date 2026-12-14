@@ -75,8 +75,9 @@ use crate::{
 /// 98 openings that follow their dormer,
 /// 99 names to the side of their levels,
 /// 100 grids that turn,
-/// and 101 more than one title block. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 101;
+/// 101 more than one title block,
+/// and 102 what is filled in drawings, and how wide their lines are. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 102;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

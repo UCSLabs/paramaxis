@@ -68,13 +68,23 @@ fn drawings_survive_both_formats() {
         let read = read_cad(bytes, "Plan").unwrap();
         let drawing = read.drawing;
         assert_eq!(drawing.name, "Plan");
-        assert_eq!(read.notes, ["left out: 1 hatches"], "{format:?}");
+        assert!(read.notes.is_empty(), "{format:?} {:?}", read.notes);
+        let [fill] = &drawing.fills[..] else {
+            panic!("{format:?} {:?}", drawing.fills);
+        };
+        assert_eq!(
+            (fill.color, drawing.layers[fill.layer].as_str()),
+            (RED, "Walls")
+        );
+        let corners = [(0.0, 0.0), (1000.0, 0.0), (1000.0, 500.0), (0.0, 500.0)];
+        assert_eq!(fill.loops, [corners.map(|(x, y)| p(x, y)).to_vec()]);
         let [walls, grid] = &drawing.paths[..] else {
             panic!("{format:?} {:?}", drawing.paths);
         };
         assert_eq!(drawing.layers[walls.layer], "Walls");
         assert_eq!(drawing.layers[grid.layer], "Grids");
         assert_eq!((walls.color, grid.color), (BLACK, RED));
+        assert_eq!((walls.width, grid.width), (Some(0.5), Some(0.13)));
         let back_to_start = [(0.0, 0.0), (1000.0, 0.0), (1000.0, 500.0), (0.0, 500.0)];
         let back_to_start = back_to_start.into_iter().chain([(0.0, 0.0)]);
         let points: Vec<_> = back_to_start.map(|(x, y)| p(x, y)).collect();
@@ -390,5 +400,120 @@ fn line_patterns_of_a_projects_own_reach_cad_files() {
     let dwg = write_cad(&items, 50.0, CadFormat::Dwg).unwrap();
     for file in [file, dwg] {
         assert_eq!(read_cad(file, "Fences").unwrap().drawing.paths.len(), 4);
+    }
+}
+
+/// How much is filled, less any holes.
+fn area(fill: &paramaxis_core::ImportedFill) -> f64 {
+    let loops = fill.loops.iter().map(|l| {
+        let next = l.iter().cycle().skip(1);
+        let twice: f64 = l.iter().zip(next).map(|(a, b)| a.x * b.y - b.x * a.y).sum();
+        twice.abs() / 2.0
+    });
+    let sizes: Vec<f64> = loops.collect();
+    2.0 * sizes.iter().copied().fold(0.0, f64::max) - sizes.iter().sum::<f64>()
+}
+
+#[test]
+fn filled_shapes_and_widths_are_read() {
+    use acadrust::entities::hatch::{
+        BoundaryEdge, BoundaryPath, CircularArcEdge, HatchPattern, HatchPatternLine, LineEdge,
+        PolylineEdge,
+    };
+    use acadrust::entities::{EntityType, Hatch, LwPolyline, LwVertex};
+    use acadrust::tables::Layer;
+    use acadrust::types::{Color as CadColor, LineWeight, Vector2};
+    use acadrust::{CadDocument, DwgWriter, DxfVersion, DxfWriter};
+    use std::f64::consts::PI;
+    let v = Vector2::new;
+    let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+    doc.header.insertion_units = 4;
+    let mut heavy = Layer::new("Heavy");
+    heavy.line_weight = LineWeight::Value(70);
+    doc.layers.add(heavy).unwrap();
+    let path = |edges: Vec<BoundaryEdge>| {
+        let mut path = BoundaryPath::new();
+        edges.into_iter().for_each(|e| path.add_edge(e));
+        path
+    };
+    // Half a disc, its straight edge written backwards.
+    let mut half = Hatch::solid();
+    half.add_path(path(vec![
+        BoundaryEdge::CircularArc(CircularArcEdge {
+            center: v(50.0, 50.0),
+            radius: 10.0,
+            start_angle: 0.0,
+            end_angle: PI,
+            counter_clockwise: true,
+        }),
+        BoundaryEdge::Line(LineEdge {
+            start: v(60.0, 50.0),
+            end: v(40.0, 50.0),
+        }),
+    ]));
+    // A square with a hole, which is white and not black.
+    let square = |x: f64, size: f64| {
+        let corners = vec![
+            v(x, x),
+            v(x + size, x),
+            v(x + size, x + size),
+            v(x, x + size),
+        ];
+        path(vec![BoundaryEdge::Polyline(PolylineEdge::new(
+            corners, true,
+        ))])
+    };
+    let mut holed = Hatch::solid();
+    holed.common.color = CadColor::Rgb {
+        r: 255,
+        g: 255,
+        b: 255,
+    };
+    holed.add_path(square(0.0, 20.0));
+    holed.add_path(square(5.0, 10.0));
+    // Lines 2 apart.
+    let mut lined = Hatch::new();
+    lined.is_solid = false;
+    lined.pattern = HatchPattern::new("LINES");
+    lined.pattern.lines = vec![HatchPatternLine {
+        angle: 0.0,
+        base_point: v(0.0, 1.0),
+        offset: v(0.0, 2.0),
+        dash_lengths: vec![],
+    }];
+    lined.add_path(square(100.0, 10.0));
+    // A border as wide as it is drawn, whatever the pen.
+    let mut border = LwPolyline::new();
+    let corners = [(0.0, 0.0), (100.0, 0.0), (100.0, 50.0), (0.0, 50.0)];
+    border.vertices = corners.map(|(x, y)| LwVertex::from_coords(x, y)).to_vec();
+    border.is_closed = true;
+    border.constant_width = 2.0;
+    border.common.layer = "Heavy".into();
+    for hatch in [half, holed, lined] {
+        doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+    }
+    doc.add_entity(EntityType::LwPolyline(border)).unwrap();
+    let files = [
+        DwgWriter::write_to_vec(&doc).unwrap(),
+        DxfWriter::new(&doc).write_to_vec().unwrap(),
+    ];
+    for bytes in files {
+        let read = read_cad(bytes, "Block").unwrap();
+        assert!(read.notes.is_empty(), "{:?}", read.notes);
+        let drawing = read.drawing;
+        let [half, holed, border] = &drawing.fills[..] else {
+            panic!("{:?}", drawing.fills);
+        };
+        assert!((area(half) - 50.0 * PI).abs() < 1.0, "{half:?}");
+        assert_eq!(area(holed), 300.0);
+        assert_eq!((holed.color.r, half.color), (255, BLACK));
+        assert!((area(border) - 600.0).abs() < 1e-6, "{border:?}");
+        let (lines, rest): (Vec<_>, Vec<_>) =
+            drawing.paths.iter().partition(|p| p.points.len() == 2);
+        assert_eq!(lines.len(), 5, "{lines:?}");
+        assert_eq!(rest.len(), 1);
+        // From its layer.
+        assert_eq!(rest[0].width, Some(0.7));
+        assert_eq!(lines[0].width, None);
     }
 }

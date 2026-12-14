@@ -19,6 +19,9 @@ pub struct ImportedDrawing {
     pub layers: Vec<String>,
     pub paths: Vec<ImportedPath>,
     pub texts: Vec<ImportedText>,
+    /// Under the rest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fills: Vec<ImportedFill>,
     /// What was taken off every place in it, if the file had it far from its
     /// own origin.
     #[serde(default = "nowhere", skip_serializing_if = "is_nowhere")]
@@ -42,6 +45,18 @@ pub struct ImportedPath {
     /// How each length curves, as [`Line2::bulge`]. Empty if all are straight.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bulges: Vec<f64>,
+    /// Of its pen on paper, if the file says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+}
+
+/// Somewhere filled with one colour.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportedFill {
+    pub layer: usize,
+    pub color: Color,
+    /// Loops inside others are holes.
+    pub loops: Vec<Vec<Point2>>,
 }
 
 impl ImportedPath {
@@ -107,6 +122,11 @@ impl PlacedDrawing {
         texts.filter(|t| !self.hidden[t.layer])
     }
 
+    pub fn fills(&self) -> impl Iterator<Item = &ImportedFill> {
+        let fills = self.drawing.fills.iter();
+        fills.filter(|f| !self.hidden[f.layer])
+    }
+
     fn new(id: ElementId, import: &Import) -> Self {
         Self {
             id,
@@ -169,8 +189,7 @@ impl PlacedDrawing {
 
     /// Opposite corners of everything in it, as places in plan.
     pub fn extent(&self) -> Vec<Point2> {
-        let paths = self.drawing.paths.iter().flat_map(|p| &p.points);
-        let points = paths.chain(self.drawing.texts.iter().map(|t| &t.at));
+        let points = self.drawing.points();
         let bounds = points.map(|p| self.place(*p)).map(|p| (p, p));
         let bounds = bounds.reduce(|(a, b), (p, _)| {
             (
@@ -189,19 +208,33 @@ impl Default for ImportedDrawing {
             layers: vec![],
             paths: vec![],
             texts: vec![],
+            fills: vec![],
             origin: nowhere(),
         }
     }
 }
 
 impl ImportedDrawing {
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty() && self.texts.is_empty() && self.fills.is_empty()
+    }
+
+    /// Everywhere that its lines turn, its fills have corners and its writing
+    /// starts.
+    pub fn points(&self) -> impl Iterator<Item = &Point2> {
+        let paths = self.paths.iter().flat_map(|p| &p.points);
+        let fills = self.fills.iter().flat_map(|f| f.loops.iter().flatten());
+        paths.chain(fills).chain(self.texts.iter().map(|t| &t.at))
+    }
+
     pub(crate) fn check(&self) -> Result<()> {
         let invalid = |why: &str| Err(Error::InvalidValue(why.into()));
         check_name(&self.name)?;
-        if self.paths.is_empty() && self.texts.is_empty() {
+        if self.is_empty() {
             return invalid("the drawing is empty");
         }
         let layers = self.paths.iter().map(|p| p.layer);
+        let layers = layers.chain(self.fills.iter().map(|f| f.layer));
         let mut layers = layers.chain(self.texts.iter().map(|t| t.layer));
         if layers.any(|l| l >= self.layers.len()) {
             return invalid("something in the drawing is on a layer that is not there");
@@ -211,8 +244,15 @@ impl ImportedDrawing {
             let fits = path.bulges.is_empty() || path.bulges.len() + 1 == path.points.len();
             let mut bulges = path.bulges.iter();
             let usable = bulges.all(|b| b.is_finite() && b.abs() <= MAX_BULGE);
-            if path.points.len() < 2 || !fits || !usable {
+            let wide = path.width.is_none_or(|w| w > 0.0 && w < 100.0);
+            if path.points.len() < 2 || !fits || !usable || !wide {
                 return invalid("a line in the drawing makes no sense");
+            }
+        }
+        for points in self.fills.iter().flat_map(|f| &f.loops) {
+            check_points(points)?;
+            if points.len() < 3 {
+                return invalid("something filled in the drawing has no area");
             }
         }
         for text in &self.texts {
@@ -341,6 +381,7 @@ mod tests {
             color: Color { r: 0, g: 0, b: 0 },
             points: vec![Point2::new(0.0, 0.0), Point2::new(1000.0, 0.0)],
             bulges: vec![],
+            width: None,
         };
         let placed = PlacedDrawing {
             id: ElementId(1),

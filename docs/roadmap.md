@@ -162,6 +162,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 151. Names of levels at either side, and dragged up or down with an elbow (2.2)
 152. Grids of several lines and arcs (2.3)
 153. Several title blocks in a project, chosen for each sheet, with earlier revisions (9.7)
+154. Filled shapes, hatches and line widths of DWG and DXF files (9.7)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -282,8 +283,8 @@ Cloud features are excluded, as in the spec (21).
   families or lookup tables. A door or window with parts of its own still shows its usual
   symbol in plans.
 - Title blocks are the one built in, or any from DWG or DXF files at their
-  size on paper, which does not change that of the sheet. Their lines are all one width, filled
-  shapes are left out, and long names run on. Revisions are typed on each sheet, and clouds are
+  size on paper, which does not change that of the sheet. Pictures in them
+  are left out, and long names run on. Revisions are typed on each sheet, and clouds are
   not tied to them. There are no guide grids or
   matchlines. Print opens a PDF to print from rather than a print dialog. Text in
   PDFs is Helvetica, with no letters beyond western European ones.
@@ -365,7 +366,7 @@ Cloud features are excluded, as in the spec (21).
   and a run through an IFC validator.
 - DWG and DXF export has one fixed set of layers, named after categories, and only
   for plans and sheets. Dimensions go out as lines and text. Import leaves out
-  hatches and 3D solids, and always goes on one level. Linked drawings show as they last were if their file is missing,
+  3D solids and pictures, shows gradients as one colour, and always goes on one level. Linked drawings show as they last were if their file is missing,
   and one that has changed is updated as an edit that can be undone. Neither has been tried yet with files from, or in, other CAD programs.
 - Scans are read with the `e57` (MIT), `las` (MIT) and `laz` (Apache-2.0) crates.
 - DWG support is the `acadrust` crate (MPL-2.0). Its notices credit ACadSharp

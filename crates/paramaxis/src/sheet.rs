@@ -271,11 +271,14 @@ fn own_block(
 ) -> Drawing {
     let mut drawing = Drawing::on(Category::TitleBlocks.name());
     let ink = |c: paramaxis_core::Color| iced::Color::from_rgb8(c.r, c.g, c.b);
+    for fill in &block.fills {
+        drawing.fill(fill.loops.clone(), ink(fill.color));
+    }
     for path in &block.paths {
         let mut points = vec![path.points[0]];
         let parts = path.lines().flat_map(|l| l.points().into_iter().skip(1));
         points.extend(parts);
-        drawing.line(points, MEDIUM, ink(path.color));
+        drawing.line(points, path.width.unwrap_or(MEDIUM), ink(path.color));
     }
     let lines = drawing.bounds();
     let fields = fields(doc, sheet, project);
