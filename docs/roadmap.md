@@ -216,6 +216,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 205. Schedules that list only what the views on their sheet show, and keynotes only from inside crops (15.5)
 206. Callouts, sections and elevations that refer to a view there is already (10.2)
 207. Marks for other views dragged by their ends and corners, and sections of them turned round (10.2)
+208. Pick Lines on elevations, sections and sheets, for detail lines, model lines and the shapes of walls (10.5)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -386,8 +387,8 @@ Cloud features are excluded, as in the spec (21).
   than stretched, and rows have no typed spacing in the app.
 - Area boundaries do not follow walls that move. Colour fills use
   colours of their own choosing, one for each value rather than for ranges.
-- What is drawn along a picked line does not follow it when it moves. Tab takes a run of lines only
-  on plans. New lines and walls can only pick on plans. Corners rounded as they are drawn
+- What is drawn along a picked line does not follow it when it moves. On elevations and sections, Tab takes a run only
+  of what is drawn there or cut, and not of edges seen beyond; on sheets, only of what is drawn on the sheet itself. Corners rounded as they are drawn
   are only those between two straight lines. Ellipses and splines are made of arcs that run into each other, which is how
   they are edited and how many walls go round one. Walls cannot follow a spline. Curves are built from short straight parts, so their areas are
   a fraction of a percent out. Doors and windows in them are straight. Roofs with

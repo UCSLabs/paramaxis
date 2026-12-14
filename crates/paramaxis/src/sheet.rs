@@ -283,6 +283,15 @@ impl SheetView {
         }
     }
 
+    /// What can be drawn along near a place. Lines that are drawn on the sheet
+    /// can follow each other.
+    pub fn pickable(&self, at: Point2, reach: f64) -> Vec<(usize, Line2)> {
+        let own = self.guides().1;
+        let near = self.lines_near(at, reach).into_iter();
+        let near = near.map(|l| (usize::from(!own.contains(&l)), l));
+        near.collect()
+    }
+
     /// Straight lines near a place: in what is drawn on the sheet and on its
     /// views, in its title block, and of its guide grid.
     pub fn lines_near(&self, at: Point2, reach: f64) -> Vec<Line2> {

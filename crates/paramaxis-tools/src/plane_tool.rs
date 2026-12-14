@@ -2,6 +2,7 @@
 
 use paramaxis_core::{Document, ElementId, Error, Line2, Point2, Result, Surface, WorkPlane};
 
+use crate::draft_tool::pointer_at;
 use crate::elevation::Plane;
 use crate::pen::{Pen, run_of};
 use crate::pick::lines_on;
@@ -140,6 +141,44 @@ impl ModelLineTool {
     pub fn side_pointer(&mut self, doc: &Document, view: &Plane, at: Point2) {
         self.snap = None;
         self.place(place_in(doc, self.begun.or(self.plane), view, at).ok());
+    }
+
+    /// Says what there is to pick about a place on an upright view. Only those
+    /// of the same number can follow each other.
+    pub fn offer(
+        &mut self,
+        doc: &Document,
+        view: &Plane,
+        lines: &[(usize, Line2)],
+        (at, reach): (Point2, f64),
+    ) {
+        if !self.pen.picking {
+            return;
+        }
+        let on = |at| Some(place_in(doc, self.begun.or(self.plane), view, at).ok()?.1);
+        let Some(at) = on(at) else {
+            return;
+        };
+        // Seen from behind, what curves to the left does so to the right.
+        let ends = [0.0, 1000.0].map(|x| on(Point2::new(x, 0.0)).map_or(0.0, |p| p.x));
+        let along = ends[1] - ends[0];
+        let carried = lines.iter().filter_map(|(of, line)| {
+            let flat = Line2::new(on(line.start)?, on(line.end)?);
+            match line.is_arc() {
+                false => Some((*of, flat)),
+                // At a slant it would be no arc.
+                true if (along.abs() - 1000.0).abs() > 1e-3 => None,
+                true => Some((
+                    *of,
+                    Line2 {
+                        bulge: line.bulge * along.signum(),
+                        ..flat
+                    },
+                )),
+            }
+        });
+        let carried = carried.collect();
+        self.pen.offer(&carried, pointer_at(at, reach));
     }
 
     pub fn side_click(

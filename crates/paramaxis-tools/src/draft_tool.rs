@@ -250,6 +250,15 @@ fn extruded_roof(
     })
 }
 
+/// The pointer where nothing holds it straight.
+pub(crate) fn pointer_at(at: Point2, reach: f64) -> Pointer {
+    Pointer {
+        at,
+        reach,
+        orthogonal: false,
+    }
+}
+
 fn started_elsewhere() -> Error {
     Error::InvalidValue("this was started on another view".into())
 }
@@ -841,6 +850,16 @@ impl DraftTool {
                 .and_then(|d| self.seen(&d).or_else(|| doc.drawn_plainly(&d, paper))),
             false => None,
         };
+    }
+
+    /// Says what there is to pick about a place on the view that the pointer
+    /// was last over, or is about to click. Only those of the same number can
+    /// follow each other.
+    pub fn offer(&mut self, lines: &[(usize, Line2)], at: Point2, reach: f64) {
+        if self.kind == DraftKind::Line && self.pen.picking {
+            self.pen.offer(&lines.to_vec(), pointer_at(at, reach));
+            self.show_line();
+        }
     }
 
     /// Whether what is being drawn is to be seen on an upright view, or on

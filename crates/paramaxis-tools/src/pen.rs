@@ -106,7 +106,7 @@ impl Pen {
 
     pub fn prompt(&self) -> &'static str {
         if self.picking {
-            return "Click a line or an edge on a plan to draw along it. Tab takes all that follow on from it.";
+            return "Click a line or an edge to draw along it. Tab takes all that follow on from it.";
         }
         match (self.from, self.second) {
             (Some(_), None) if self.shape == Shape::Line && !self.lines.is_empty() => {

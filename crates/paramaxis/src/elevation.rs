@@ -271,6 +271,25 @@ pub enum Draws<'a> {
     Curtain(&'a CurtainTool),
 }
 
+/// The part of a line between two places across, if any of it is. A curve that
+/// goes past them is left out.
+fn within(line: Line2, low: f64, high: f64) -> Option<Line2> {
+    let is_in = |q: &Point2| q.x >= low - 0.01 && q.x <= high + 0.01;
+    if is_in(&line.start) && is_in(&line.end) {
+        return Some(line);
+    }
+    let (a, b) = (line.start, line.end);
+    if line.is_arc() || (b.x - a.x).abs() < 0.01 {
+        return None;
+    }
+    let cut = |q: Point2| {
+        let x = q.x.clamp(low, high);
+        Point2::new(x, a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x))
+    };
+    Some(Line2::new(cut(a), cut(b)))
+        .filter(|l| is_in(&l.start) && is_in(&l.end) && l.length() > 1.0)
+}
+
 impl Elevation {
     /// How some things that are drawn on it look.
     pub fn marks_of(&self, ids: &BTreeSet<ElementId>) -> impl Iterator<Item = (ElementId, &Mark)> {
@@ -737,6 +756,12 @@ impl Elevation {
     /// on it, and the edge of what is seen there.
     pub fn lines_near(&self, scene: &Scene, at: Point2, reach: f64) -> Vec<Line2> {
         let mut found = self.guides().1;
+        found.extend(self.edges_near(scene, at, reach));
+        found
+    }
+
+    /// The parts of the edge that is seen at a place, if it is straight.
+    fn edges_near(&self, scene: &Scene, at: Point2, reach: f64) -> Vec<Line2> {
         // Any that is not hidden.
         let edge = self.edge_at(scene, at, reach, EdgeLine::Invisible);
         let [from, to] = [0.0, 1.0].map(|x| self.plane.point(x, 0.0));
@@ -754,8 +779,40 @@ impl Elevation {
             let ((x, y), (u, v)) = (l.direction_at(0.0), way.unwrap_or_default());
             (x * v - y * u).abs() < 1e-3
         });
-        if is_straight {
-            found.extend(sides);
+        if is_straight { sides } else { vec![] }
+    }
+
+    /// What can be drawn along near a place. Only those of the same number can
+    /// follow each other: lines drawn on it, and the outline of each thing cut.
+    pub fn pickable(&self, scene: &Scene, at: Point2, reach: f64) -> Vec<(usize, Line2)> {
+        if !self.keeps(at) {
+            return vec![];
+        }
+        let drawn = self.drawn.iter().map(|l| (0, *l));
+        let datums = self.guides().1.into_iter();
+        let datums = datums.filter(|l| !self.drawn.contains(l)).map(|l| (1, l));
+        let cut = self.faces.iter().enumerate().flat_map(|(i, f)| {
+            let corners = f.outline.iter().map(|(x, z)| Point2::new(*x, *z));
+            let around = sides(&closed(&corners.collect::<Vec<_>>()));
+            around.into_iter().map(move |l| (3 + i, l))
+        });
+        let mut found: Vec<_> = drawn.chain(datums).chain(cut).collect();
+        // However many parts an edge is seen in, it is one.
+        let seen = self.edges_near(scene, at, reach);
+        if let Some(first) = seen.first() {
+            let (x, y) = first.direction_at(0.0);
+            let along = |q: &Point2| q.x * x + q.y * y;
+            let ends = || seen.iter().flat_map(|l| [l.start, l.end]);
+            let start = ends().min_by(|a, b| along(a).total_cmp(&along(b)));
+            let end = ends().max_by(|a, b| along(a).total_cmp(&along(b)));
+            found.extend(start.zip(end).map(|(a, b)| (2, Line2::new(a, b))));
+        }
+        // A section shows nothing past its ends.
+        if let Some((low, high)) = self.crop {
+            found = found
+                .into_iter()
+                .filter_map(|(of, l)| Some((of, within(l, low, high)?)))
+                .collect();
         }
         found
     }

@@ -2124,7 +2124,12 @@ impl App {
                         let chosen = &self.view.selected;
                         tool.side_pointer(&mut self.doc, &self.model, chosen, on);
                     }
-                    Some(Tool::Draft(tool, _)) => tool.side_pointer(&self.doc, side, at),
+                    Some(Tool::Draft(tool, _)) => {
+                        tool.side_pointer(&self.doc, side, at);
+                        if tool.pen.picking {
+                            tool.offer(&view.pickable(at, reach), at, reach);
+                        }
+                    }
                     Some(Tool::Note(tool)) => tool.pointer(Some(side), at),
                     Some(Tool::Paste(tool)) => tool.side_pointer(side, at),
                     _ => {}
@@ -2156,7 +2161,12 @@ impl App {
                     return;
                 }
                 let made = match &mut self.tool {
-                    Some(Tool::Draft(tool, _)) => tool.side_click(&mut self.doc, side, at, reach),
+                    Some(Tool::Draft(tool, _)) => {
+                        if tool.pen.picking {
+                            tool.offer(&view.pickable(at, reach), at, reach);
+                        }
+                        tool.side_click(&mut self.doc, side, at, reach)
+                    }
                     Some(Tool::Note(tool)) => tool.side_click(&mut self.doc, side, at),
                     _ => Ok(None),
                 };
@@ -2616,6 +2626,9 @@ impl App {
                         let of = (&self.doc, model);
                         let at = elevation.aim_height(of, scene, tool, (at, reach));
                         tool.side_pointer(&self.doc, side, at);
+                        if tool.pen.picking {
+                            tool.offer(&elevation.pickable(scene, at, reach), at, reach);
+                        }
                     }
                     (Some(Tool::Note(tool)), side) => tool.pointer(side, at),
                     (Some(Tool::Paste(tool)), Some(side)) => tool.side_pointer(side, at),
@@ -2633,6 +2646,10 @@ impl App {
                     }
                     (Some(Tool::ModelLine(tool)), _) => {
                         tool.side_pointer(&self.doc, elevation.plane(), at);
+                        if tool.pen.picking {
+                            let found = elevation.pickable(scene, at, reach);
+                            tool.offer(&self.doc, elevation.plane(), &found, (at, reach));
+                        }
                     }
                     (Some(Tool::Text(tool)), _) => {
                         tool.side_pointer(&self.doc, elevation.plane(), at);
@@ -2644,7 +2661,12 @@ impl App {
                 if let (Some(Tool::Sketch(sketch)), Some(elevation)) =
                     (&mut self.tool, self.elevations.get(&source))
                 {
-                    let (corners, lines) = elevation.guides();
+                    let (corners, mut lines) = elevation.guides();
+                    if sketch.mode() == paramaxis_tools::SketchMode::PickLines {
+                        let scene = self.partial.get(&source).map_or(&self.scene, |(_, s)| s);
+                        let found = elevation.pickable(scene, pointer.at, pointer.reach);
+                        lines = found.into_iter().map(|(_, line)| line).collect();
+                    }
                     sketch.side_pointer((corners, &lines), pointer);
                 }
             }
@@ -2653,7 +2675,12 @@ impl App {
                 if let (Some(Tool::Sketch(sketch)), Some(elevation)) =
                     (&mut self.tool, self.elevations.get(&source))
                 {
-                    let (corners, lines) = elevation.guides();
+                    let (corners, mut lines) = elevation.guides();
+                    if sketch.mode() == paramaxis_tools::SketchMode::PickLines {
+                        let scene = self.partial.get(&source).map_or(&self.scene, |(_, s)| s);
+                        let found = elevation.pickable(scene, pointer.at, pointer.reach);
+                        lines = found.into_iter().map(|(_, line)| line).collect();
+                    }
                     sketch.adding = choice == Choice::Add;
                     if let Err(error) = sketch.side_click((corners, &lines), pointer) {
                         self.notice = Some(format!("Not drawn: {error}"));
@@ -2754,6 +2781,10 @@ impl App {
                         }
                     }
                     (Some(Tool::ModelLine(tool)), _) => {
+                        if tool.pen.picking {
+                            let found = elevation.pickable(scene, at, reach);
+                            tool.offer(&self.doc, elevation.plane(), &found, (at, reach));
+                        }
                         tool.side_click(&mut self.doc, elevation.plane(), at, reach)
                     }
                     (Some(Tool::Text(tool)), _) => {
@@ -2783,6 +2814,9 @@ impl App {
                         }
                         let of = (&self.doc, model);
                         let at = elevation.aim_height(of, scene, tool, (at, reach));
+                        if tool.pen.picking {
+                            tool.offer(&elevation.pickable(scene, at, reach), at, reach);
+                        }
                         tool.side_click(&mut self.doc, side, at, reach)
                     }
                     (Some(Tool::Note(tool)), Some(side)) => {
@@ -17832,6 +17866,109 @@ mod tests {
         };
         let arc = sketch.lines().into_iter().find_map(|l| l.circle());
         assert!((arc.expect("a round corner").1 - 600.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn edges_are_picked_on_elevations_and_sections() {
+        use paramaxis_core::{Draft, Line2, Point2, WorkPlane};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let south = Source::Facing(Facing::South);
+        ui.0.open_view(Panel::Elevation(south));
+        ui.move_to(PLAN);
+        let on = |ui: &Ui, source: Source, x: f64, y: f64| {
+            let elevation = &ui.0.elevations[&source];
+            let size = elevation.seen.get();
+            in_pane(
+                elevation.transform(size).to_screen(Point2::new(x, y), size),
+                size,
+            )
+        };
+        let drawn = |ui: &Ui, source: Source| -> Vec<Vec<Point2>> {
+            let all = ui.0.doc.drawn_on(source.side().unwrap(), 100.0).into_iter();
+            let all = all.filter_map(|(id, ..)| match ui.0.doc.draft(id)? {
+                Draft::Line { points, .. } => Some(points.clone()),
+                _ => None,
+            });
+            all.collect()
+        };
+        // Without the room that there is round it.
+        let [low, high] = ui.0.elevations[&south].built();
+        let low = Point2::new(low.x + 500.0, low.y + 500.0);
+        let high = Point2::new(high.x - 500.0, high.y - 500.0);
+        let tall = high.y - low.y;
+        ui.0.run(Command::Draft(DraftKind::Line));
+        ui.choose("Pick lines");
+        let middle = low.y + tall / 2.0;
+        // The end of the wall, from its foot to its top.
+        ui.click(on(&ui, south, low.x, middle));
+        let made = drawn(&ui, south);
+        assert_eq!(made.len(), 1, "{}", ui.0.status());
+        let ends = [made[0][0], made[0][1]];
+        assert!(ends.iter().all(|q| (q.x - low.x).abs() < 1.0), "{ends:?}");
+        assert!(
+            ((ends[0].y - ends[1].y).abs() - tall).abs() < 1.0,
+            "{ends:?}"
+        );
+        // Some way off the other end, outside it.
+        ui.enter("Offset", "400");
+        ui.click(on(&ui, south, high.x + 20.0, middle));
+        let made = drawn(&ui, south);
+        assert!((made[1][0].x - high.x - 400.0).abs() < 1.0, "{made:?}");
+        // There is nothing in the middle of it.
+        ui.click(on(&ui, south, (low.x + high.x) / 2.0, middle));
+        assert_eq!(drawn(&ui, south).len(), 2);
+
+        // A section takes the whole outline of what it cuts.
+        let wall = ui.0.model.walls().values().next().unwrap().geometry;
+        let (x, y) = wall.location_line.direction_at(0.0);
+        let at = wall.centerline.at(wall.centerline.length() / 2.0);
+        let across = |by: f64| Point2::new(at.x - y * by, at.y + x * by);
+        let mut cut = None;
+        ui.0.change("Section", |t| {
+            cut = Some(t.create_section(Line2::new(across(-900.0), across(900.0)), 500.0)?);
+            Ok(())
+        });
+        let cut = Source::Section(cut.unwrap());
+        ui.0.run(Command::Select);
+        ui.0.open_view(Panel::Elevation(cut));
+        ui.move_to(PLAN);
+        ui.0.run(Command::Draft(DraftKind::Line));
+        ui.choose("Pick lines");
+        let half = wall.exterior_face.start;
+        let half = Line2::new(wall.centerline.start, half).length();
+        ui.move_to(on(&ui, cut, 900.0 - half, middle));
+        ui.named(key::Named::Tab);
+        ui.click(on(&ui, cut, 900.0 - half, middle));
+        let made = drawn(&ui, cut);
+        assert_eq!(made.len(), 1, "{}", ui.0.status());
+        assert!(made[0].len() == 5 && made[0][0] == made[0][4], "{made:?}");
+
+        // Model lines go on the work plane, behind what was picked.
+        let before = ui.0.doc.model_lines().count();
+        let [a, b] = [low.x - 1000.0, high.x + 1000.0];
+        let view = *ui.0.elevations[&south].plane();
+        let line = Line2::new(view.point(b, 0.0), view.point(a, 0.0));
+        ui.0.work_plane = Some(WorkPlane::Upright(line));
+        ui.0.run(Command::Select);
+        ui.0.open_view(Panel::Elevation(south));
+        ui.move_to(PLAN);
+        ui.0.run(Command::ModelLine);
+        ui.choose("Pick lines");
+        ui.click(on(&ui, south, high.x, middle));
+        assert_eq!(
+            ui.0.doc.model_lines().count(),
+            before + 1,
+            "{}",
+            ui.0.status()
+        );
+        let (id, _) = ui.0.doc.model_lines().last().unwrap();
+        let points = ui.0.doc.model_line_points(id).unwrap();
+        let there = points
+            .iter()
+            .all(|(q, _)| (view.across(*q) - high.x).abs() < 1.0);
+        assert!(there, "{points:?}");
     }
 
     #[test]
