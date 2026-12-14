@@ -8,7 +8,9 @@ use std::time::SystemTime;
 use iced::widget::canvas::Frame;
 use iced::widget::{checkbox, column, row, scrollable, space, text};
 use iced::{Element, Fill};
-use paramaxis_core::{BuildingModel, Clip, Document, ElementId, PasteOn, Point2, Result, Side};
+use paramaxis_core::{
+    BuildingModel, Clip, Document, ElementId, PasteOn, Point2, Result, Side, Transform as Turned,
+};
 use paramaxis_tools::{ModifyTool, Outcome, PlanWall, Pointer};
 
 use crate::app::{App, Command};
@@ -30,22 +32,8 @@ impl Copied {
     /// What another window has copied, as it looks by itself.
     fn read(text: &str) -> Result<Self> {
         let clip = Clip::from_text(text)?;
-        let (doc, ids) = (clip.source(), clip.built() | clip.drawn());
-        let marks = match clip.was_on() {
-            Some(PasteOn::Plan(view)) => {
-                let plan = plan::Plan::new(doc, &BuildingModel::new(doc), view);
-                let marks = plan.iter().flat_map(|plan| plan.marks_of(&ids));
-                marks.map(|(_, mark)| mark.clone()).collect()
-            }
-            Some(PasteOn::Side(side)) => {
-                let paper = f64::from(doc.side_scale(side));
-                let all = doc.drawn_on(side, paper).into_iter();
-                let all = all.filter(|(id, ..)| ids.contains(id));
-                all.map(|(_, category, drawn)| Mark::Drawn(category, drawn))
-                    .collect()
-            }
-            None => vec![],
-        };
+        let ids = clip.built() | clip.drawn();
+        let marks = marks_on(clip.source(), clip.was_on(), &ids);
         Ok(Self { clip, marks })
     }
 
@@ -60,6 +48,25 @@ impl Copied {
             clip: self.clip.clone().from_elsewhere(),
             marks: self.marks.clone(),
         })
+    }
+}
+
+/// What is written or drawn on a view, as it looks there.
+fn marks_on(doc: &Document, on: Option<PasteOn>, ids: &BTreeSet<ElementId>) -> Vec<Mark> {
+    match on {
+        Some(PasteOn::Plan(view)) => {
+            let plan = plan::Plan::new(doc, &BuildingModel::new(doc), view);
+            let marks = plan.iter().flat_map(|plan| plan.marks_of(ids));
+            marks.map(|(_, mark)| mark.clone()).collect()
+        }
+        Some(PasteOn::Side(side)) => {
+            let paper = f64::from(doc.side_scale(side));
+            let all = doc.drawn_on(side, paper).into_iter();
+            let all = all.filter(|(id, ..)| ids.contains(id));
+            all.map(|(_, category, drawn)| Mark::Drawn(category, drawn))
+                .collect()
+        }
+        None => vec![],
     }
 }
 
@@ -131,6 +138,13 @@ pub struct Pasting {
     copied: Arc<Copied>,
     /// The project that they are from, to work out how they look.
     source: Document,
+    /// What they are there, which is copies of them once they are turned.
+    shown: BTreeSet<ElementId>,
+    marks: Vec<Mark>,
+    /// Which of their corners they are held by, if not the middle.
+    corner: Option<usize>,
+    corners: Vec<Point2>,
+    quarters: u8,
     mover: ModifyTool,
     /// Where they are over now.
     over: Option<(PasteOn, Point2)>,
@@ -140,10 +154,55 @@ impl Pasting {
     pub fn new(copied: Arc<Copied>) -> Self {
         Self {
             source: copied.clip.source().clone(),
+            shown: copied.clip.built().clone(),
+            marks: copied.marks.clone(),
+            corner: None,
+            corners: copied.clip.corners(),
+            quarters: 0,
             mover: ModifyTool::holding(copied.clip.middle()),
             over: None,
             copied,
         }
+    }
+
+    fn angle(&self) -> f64 {
+        f64::from(self.quarters) * std::f64::consts::FRAC_PI_2
+    }
+
+    /// What they are held by, once they are turned.
+    fn held_by(&self) -> Point2 {
+        let middle = self.copied.clip.middle();
+        let corner = self.corner.and_then(|i| self.corners.get(i));
+        Turned::rotation(middle, self.angle()).apply(*corner.unwrap_or(&middle))
+    }
+
+    /// Takes hold of them by their next corner, or the middle after the last.
+    pub fn next_corner(&mut self) {
+        let next = self.corner.map_or(0, |i| i + 1);
+        self.corner = (next < self.corners.len()).then_some(next);
+        self.mover = ModifyTool::holding(self.held_by());
+    }
+
+    /// A quarter turn.
+    pub fn turn(&mut self) {
+        self.quarters = (self.quarters + 1) % 4;
+        let clip = &self.copied.clip;
+        self.source = clip.source().clone();
+        self.shown = clip.built().clone();
+        self.marks = self.copied.marks.clone();
+        if self.quarters != 0 {
+            let all = clip.built() | clip.drawn();
+            let turn = Turned::rotation(clip.middle(), self.angle());
+            let made = self.source.transact("Turn", |t| t.copy(&all, &turn));
+            // Those that cannot be are said to be so once they are put down.
+            let made: BTreeSet<_> = made.unwrap_or_default().into_iter().collect();
+            self.marks = marks_on(&self.source, clip.was_on(), &made);
+            self.shown = match self.is_drawn() {
+                true => BTreeSet::new(),
+                false => made,
+            };
+        }
+        self.mover = ModifyTool::holding(self.held_by());
     }
 
     /// Whether some of them can be on an elevation or a section, or on a sheet.
@@ -156,8 +215,8 @@ impl Pasting {
             orthogonal: false,
             ..pointer
         };
-        let built = self.copied.clip.built();
-        self.mover.pointer(&mut self.source, walls, built, pointer);
+        self.mover
+            .pointer(&mut self.source, walls, &self.shown, pointer);
         let at = self.mover.snap().map_or(pointer.at, |s| s.point);
         self.over = Some((PasteOn::Plan(view), at));
     }
@@ -167,16 +226,16 @@ impl Pasting {
     }
 
     fn by(&self, at: Point2) -> (f64, f64) {
-        let from = self.copied.clip.middle();
+        let from = self.held_by();
         (at.x - from.x, at.y - from.y)
     }
 
     /// Puts them down where the pointer last was.
     pub fn place(&self, doc: &mut Document) -> Result<BTreeSet<ElementId>> {
         match self.over {
-            Some((on, at)) => {
-                doc.transact("Paste", |t| t.paste(&self.copied.clip, self.by(at), on))
-            }
+            Some((on, at)) => doc.transact("Paste", |t| {
+                t.paste_turned(&self.copied.clip, self.by(at), self.angle(), on)
+            }),
             None => Ok(BTreeSet::new()),
         }
     }
@@ -205,7 +264,7 @@ impl Pasting {
         }
         let (dx, dy) = self.by(at);
         let by = iced::Vector::new((dx / view.scale()) as f32, (-dy / view.scale()) as f32);
-        for mark in &self.copied.marks {
+        for mark in &self.marks {
             mark.draw(frame, view.panned(by), paper, ACCENT);
         }
     }

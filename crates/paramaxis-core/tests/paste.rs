@@ -371,6 +371,34 @@ fn copies_from_another_project_go_on_several_levels() {
 }
 
 #[test]
+fn copies_are_turned_on_the_way() {
+    use std::f64::consts::FRAC_PI_2;
+    let mut h = house();
+    let note = h.p.doc.transact("Note", |t| {
+        t.create_note(h.views[0], Note::new(Point2::new(0.0, 900.0), "As built"))
+    });
+    let ids = [h.wall, h.tag, note.unwrap()].into();
+    let here = h.p.doc.clip(&ids, Some(h.views[0])).unwrap();
+    let was = h.p.doc.wall_geometry(h.wall).unwrap().location_line;
+    let ends = here.corners();
+    assert!(ends.len() > 2, "{ends:?}");
+    assert!(!ends.contains(&here.middle()));
+    let (dx, dy) = (9000.0, 500.0);
+    let turn = Transform::rotation(here.middle(), FRAC_PI_2).shifted(dx, dy);
+    for clip in [here.clone(), here.from_elsewhere()] {
+        let on = PasteOn::Plan(h.views[0]);
+        let paste = |t: &mut Transaction<'_>| t.paste_turned(&clip, (dx, dy), FRAC_PI_2, on);
+        let made = h.p.doc.transact("Paste", paste).unwrap();
+        check(&h.p.doc);
+        let line = h.p.doc.wall_geometry(h.of(&made, Category::Walls)).unwrap();
+        assert_eq!(line.location_line.start, turn.apply(was.start));
+        assert_eq!(line.location_line.end, turn.apply(was.end));
+        assert_eq!(h.of(&made, Category::TextNotes), *made.last().unwrap());
+        h.p.doc.undo(1);
+    }
+}
+
+#[test]
 fn copies_for_other_windows_take_only_what_they_need() {
     let h = house();
     let mut doc = h.p.doc.clone();

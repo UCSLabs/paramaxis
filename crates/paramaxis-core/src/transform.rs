@@ -62,6 +62,14 @@ impl Transform {
         }
     }
 
+    /// The same, and then so far from there.
+    pub fn shifted(self, dx: f64, dy: f64) -> Self {
+        Self {
+            shift: (self.shift.0 + dx, self.shift.1 + dy),
+            ..self
+        }
+    }
+
     pub(crate) fn scaling(about: Point2, by: f64) -> Self {
         Self {
             x: (by, 0.0),

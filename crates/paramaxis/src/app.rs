@@ -5218,6 +5218,12 @@ impl App {
             Key::Named(Named::Escape) => {
                 self.run(Command::Cancel);
             }
+            Key::Named(Named::Tab) if matches!(self.tool, Some(Tool::Paste(_))) => {
+                if let Some(Tool::Paste(tool)) = &mut self.tool {
+                    tool.next_corner();
+                }
+                self.refresh_anywhere();
+            }
             Key::Named(Named::Tab)
                 if self.pointer.is_some()
                     && self.tool.as_mut().is_some_and(|tool| tool.switch_run()) =>
@@ -5249,6 +5255,7 @@ impl App {
                     Some(Tool::Wall(tool)) => tool.flip(&mut self.doc),
                     Some(Tool::Opening(tool)) => tool.flip(),
                     Some(Tool::Component(tool)) => tool.turn(),
+                    Some(Tool::Paste(tool)) => tool.turn(),
                     Some(Tool::Text(tool)) => tool.turn(),
                     Some(Tool::Structure(tool)) => tool.turn(),
                     Some(Tool::Note(tool)) => drop(tool.type_char(' ')),
@@ -17826,6 +17833,51 @@ mod tests {
         assert_eq!(ui.selected(), 4);
         let _ = ui.0.update(Message::History(history::Message::Undo(1)));
         assert_eq!(ui.walls().len(), 0);
+    }
+
+    #[test]
+    fn what_is_pasted_is_turned_and_held_by_its_corners() {
+        use paramaxis_core::Point2;
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let size = |ui: &Ui, ids: &BTreeSet<ElementId>| {
+            let points: Vec<_> = ids
+                .iter()
+                .flat_map(|id| ui.0.doc.plan_extent(*id))
+                .collect();
+            let low = |f: fn(&Point2) -> f64| points.iter().map(f).fold(f64::MAX, f64::min);
+            let high = |f: fn(&Point2) -> f64| points.iter().map(f).fold(f64::MIN, f64::max);
+            [low(|p| p.x), low(|p| p.y), high(|p| p.x), high(|p| p.y)]
+        };
+        let walls: BTreeSet<_> = ui.0.model.walls().keys().copied().collect();
+        let was = size(&ui, &walls);
+        ui.0.set_selection(walls.clone());
+        ui.0.run(Command::Clip);
+        ui.0.run(Command::Paste);
+        assert!(
+            ui.0.status().contains("Space turns it"),
+            "{}",
+            ui.0.status()
+        );
+        // By its lowest corner to the left, once it has been turned.
+        ui.named(key::Named::Tab);
+        let at = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        ui.move_to(at);
+        ui.named(key::Named::Space);
+        ui.move_to(at);
+        ui.click(at);
+        assert_eq!(ui.walls().len(), 8, "{}", ui.0.status());
+        let made = (*ui.0.view.selected).clone();
+        let now = size(&ui, &made);
+        let (wide, deep) = (was[2] - was[0], was[3] - was[1]);
+        assert!((wide - deep).abs() > 100.0, "{was:?}");
+        assert!((now[2] - now[0] - deep).abs() < 0.01, "{was:?} {now:?}");
+        assert!((now[3] - now[1] - wide).abs() < 0.01, "{was:?} {now:?}");
+        // That corner is now the lowest to the right, where the click was.
+        let middle = [(was[0] + was[2]) / 2.0, (was[1] + was[3]) / 2.0];
+        assert!((now[2] - middle[0]).abs() < 60.0, "{now:?} {middle:?}");
+        assert!((now[1] - middle[1]).abs() < 60.0, "{now:?} {middle:?}");
     }
 
     #[test]

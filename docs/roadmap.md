@@ -221,6 +221,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 210. Profiles of walls: gables, steps, notches and arches, drawn on an elevation or a section (10.2)
 211. Pasting into another window of Paramaxis, whatever project it has open (10.2)
 212. Things dragged in the 3D view, along the level or up and down (4.2)
+213. What is pasted turned on the way, and held by its corners (10.2)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -319,8 +320,8 @@ Cloud features are excluded, as in the spec (21).
 - What is copied can be pasted into other windows of Paramaxis of the same version or newer, but not into
   other programs. It stays in a file that only its owner can read until something else is copied, even after
   Paramaxis is closed. From another window it is taken to be from another project, even if both have the same one open. In another project, types, materials and the like with the same name are taken to be the same, so that project's own are used.
-  Parameters of the same name but another kind are left off, as are phases, options, worksets and marks, and a group comes as a new group each time. What is built is pasted in plans only, held by its middle rather than by a point that is chosen,
-  and is not turned on the way. Tags, dimensions and joins to what was left behind that went when something was cut
+  Parameters of the same name but another kind are left off, as are phases, options, worksets and marks, and a group comes as a new group each time. What is built is pasted in plans only, held by its middle or an outermost corner and not by just any point,
+  and is turned by quarters only. Doors and windows are not shown on the way. Tags, dimensions and joins to what was left behind that went when something was cut
   do not come back with it unless they were selected too.
 - Grids that curve or turn show in plans only, and are neither dimensioned nor drawn on. None of the parts of one that
   turns is drawn to the side of where it is clicked.

@@ -169,7 +169,9 @@ impl Tool {
             Self::Tag(_) => "Click an element to tag it.",
             Self::Through(pick) => pick.prompt(),
             Self::Group(_) => "Click where the middle of the group goes.",
-            Self::Paste(_) => "Click where the middle of what was copied goes.",
+            Self::Paste(_) => {
+                "Click where it goes. Space turns it, and Tab holds it by its next corner."
+            }
             Self::Note(t) => t.prompt(),
             Self::Draft(t, _) => t.prompt(),
             Self::Component(t) => t.prompt(),

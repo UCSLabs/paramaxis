@@ -52,6 +52,42 @@ impl Clip {
         self.middle
     }
 
+    /// Where else they can be held: the places furthest out, one after another
+    /// round them.
+    pub fn corners(&self) -> Vec<Point2> {
+        let mut points = vec![];
+        for id in &self.built {
+            points.extend(self.source.plan_extent(*id));
+        }
+        for id in &self.drawn {
+            let of = self.source.instance(*id).ok().and_then(drawing);
+            points.extend(of.into_iter().flat_map(|(kind, _)| kind.points()));
+        }
+        points.retain(|p| p.x.is_finite() && p.y.is_finite());
+        points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+        points.dedup_by(|a, b| (a.x - b.x).abs() < 0.01 && (a.y - b.y).abs() < 0.01);
+        if points.len() < 3 {
+            return points;
+        }
+        // Along the bottom, and back along the top.
+        let half = |points: &mut dyn Iterator<Item = Point2>| {
+            let mut kept: Vec<Point2> = vec![];
+            for p in points {
+                while let [.., a, b] = kept[..]
+                    && (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) <= 0.01
+                {
+                    kept.pop();
+                }
+                kept.push(p);
+            }
+            kept.pop();
+            kept
+        };
+        let mut round = half(&mut points.iter().copied());
+        round.extend(half(&mut points.iter().rev().copied()));
+        round
+    }
+
     pub fn len(&self) -> usize {
         self.built.len() + self.drawn.len()
     }
@@ -194,11 +230,22 @@ impl Transaction<'_> {
     pub fn paste(
         &mut self,
         clip: &Clip,
-        (dx, dy): (f64, f64),
+        by: (f64, f64),
         on: PasteOn,
     ) -> Result<BTreeSet<ElementId>> {
-        let stays = (dx, dy) == (0.0, 0.0);
-        let shift = Transform::translation(dx, dy);
+        self.paste_turned(clip, by, 0.0, on)
+    }
+
+    /// The same, turned about their middle on the way, anticlockwise.
+    pub fn paste_turned(
+        &mut self,
+        clip: &Clip,
+        (dx, dy): (f64, f64),
+        radians: f64,
+        on: PasteOn,
+    ) -> Result<BTreeSet<ElementId>> {
+        let shift = Transform::rotation(clip.middle, radians).shifted(dx, dy);
+        let stays = shift == Transform::translation(0.0, 0.0);
         let level = match on {
             PasteOn::Plan(view) => Some(self.view_kind(view)?.level()),
             PasteOn::Side(_) if clip.built.is_empty() => None,
@@ -208,7 +255,7 @@ impl Transaction<'_> {
         };
         if clip.is_foreign {
             let clip = self.adopt(clip, Some(on), level)?;
-            return self.paste(&clip, (dx, dy), on);
+            return self.paste_turned(&clip, (dx, dy), radians, on);
         }
         let same_level = clip.built.is_empty() || level == clip.level || clip.level.is_none();
         let same_view = clip.on.is_none_or(|was| was == on);
