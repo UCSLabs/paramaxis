@@ -479,3 +479,40 @@ fn curves_turn_the_right_way_wherever_they_go() {
         assert!(made.is_err());
     }
 }
+
+#[test]
+fn planes_can_be_level_or_slope() {
+    let mut doc = Document::new();
+    let along = Line2::new(Point2::new(0.0, 0.0), Point2::new(4000.0, 0.0));
+    let (flat, slope, line) = doc
+        .transact("Planes", |t| {
+            let flat = t.create_sloping_plane(Some("Datum"), along, [2500.0; 2])?;
+            let slope = t.create_sloping_plane(None, along, [2500.0, 4500.0])?;
+            let points = vec![Point2::new(0.0, 0.0), Point2::new(900.0, 0.0)];
+            let line = t.create_model_line(WorkPlane::Datum(flat), points, false)?;
+            Ok((flat, slope, line))
+        })
+        .unwrap();
+    // Plans show only upright ones.
+    assert_eq!(doc.reference_planes(), []);
+    assert_eq!(doc.sloping_planes().len(), 2);
+    // A level one is drawn on like a level is, and takes what is on it along.
+    assert_eq!(doc.work_planes(), [WorkPlane::Datum(flat)]);
+    assert!(doc.plane_of(slope).is_err());
+    let height = |doc: &Document| doc.model_line_points(line).unwrap()[0].1;
+    assert_eq!(height(&doc), 2500.0);
+    doc.transact("Raise", |t| t.raise(&[flat, line, slope].into(), 100.0))
+        .unwrap();
+    assert_eq!(height(&doc), 2600.0);
+    assert_eq!(doc.sloping_planes()[1].2, [2600.0, 4600.0]);
+    doc.transact("Set", |t| {
+        t.set_parameter(flat, BuiltIn::Elevation, Value::Length(3000.0))
+    })
+    .unwrap();
+    assert_eq!(height(&doc), 3000.0);
+    let wrong = doc.transact("Draw", |t| {
+        let points = vec![Point2::new(0.0, 0.0), Point2::new(900.0, 0.0)];
+        t.create_model_line(WorkPlane::Datum(slope), points, false)
+    });
+    assert!(wrong.is_err());
+}

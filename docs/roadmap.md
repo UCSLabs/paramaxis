@@ -226,6 +226,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 215. Calculated schedule columns that use each other, and percentages of the total or of each group (15.5)
 216. Global parameters that drive dimensions, and areas and volumes in formulas (15.22)
 217. Copying types, styles and settings from another project (15.23)
+218. Reference planes that are level or slope, drawn in elevations and sections (9.1)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -343,9 +344,10 @@ Cloud features are excluded, as in the spec (21).
   only, not in 3D, and not on curved ones. Once changed they no longer follow the sizes of their type. Mullions are all of
   one size, and those round the edge cannot be taken off. Panels are glass, solid or empty, and none of them, nor the
   mullions, can be picked, scheduled or given a type by itself. The energy model takes solid panels as glass.
-- Reference planes are upright only, and drawn in plans: there are no sloping or level ones,
-  and no subcategory while drawing. They are not printed. Work planes are
-  level or upright too, never sloping, and one taken from a wall, floor or section stays where that
+- Reference planes that slope do so one way only, along the elevation or section that they are drawn in, and
+  show only in views that look at them edge on. They cannot be turned or drawn on, and are measured to only if
+  level. There is no subcategory while drawing, and none are printed. Work planes are
+  level or upright, never sloping, and one taken from a wall, floor or section stays where that
   was. Only model lines use them: everything else goes on a level, except that extruded roofs can start
   at a plane or grid that faces the view.
 - Parts of a family are drawn and dragged from above only: heights, blends and turned parts are

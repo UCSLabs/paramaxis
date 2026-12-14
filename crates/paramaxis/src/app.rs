@@ -2697,6 +2697,14 @@ impl App {
                     (Some(Tool::Text(tool)), _) => {
                         tool.side_pointer(&self.doc, elevation.plane(), at);
                     }
+                    (Some(Tool::Line(tool)), _) if tool.kind == LineKind::Plane => {
+                        let lines = match tool.is_picking() {
+                            true => elevation.pickable(scene, at, reach),
+                            false => vec![],
+                        };
+                        let view = (*elevation.plane(), elevation.through(&self.model));
+                        tool.side_pointer(view, (at, reach), &lines);
+                    }
                     _ => {}
                 }
             }
@@ -2776,6 +2784,17 @@ impl App {
                     Some((model, scene)) => (model, scene),
                     None => (&self.model, &self.scene),
                 };
+                if let Some(Tool::Line(tool)) = &mut self.tool {
+                    let lines = match tool.is_picking() {
+                        true => elevation.pickable(scene, at, reach),
+                        false => vec![],
+                    };
+                    let view = (*elevation.plane(), elevation.through(&self.model));
+                    tool.side_pointer(view, (at, reach), &lines);
+                    let made = tool.side_click(&mut self.doc);
+                    self.marked(made);
+                    return Task::none();
+                }
                 if let (Some(Tool::Modify(tool)), Some(side)) = (&mut self.tool, elevation.side()) {
                     let on = OnSide {
                         side,
@@ -3681,7 +3700,7 @@ impl App {
                 }
                 self.select(None);
                 self.tool = Some(Tool::Line(tool));
-                self.expect_plan();
+                self.expect_view(kind == LineKind::Plane);
             }
             Command::Level => {
                 self.run(Command::Select);
@@ -8423,6 +8442,11 @@ impl App {
                         Some(Tool::ModelLine(tool)) => {
                             Some(elevation::Draws::Line(&self.doc, tool))
                         }
+                        Some(Tool::Line(tool))
+                            if tool.kind == LineKind::Plane && !elevation.is_blank() =>
+                        {
+                            Some(elevation::Draws::Plane(tool))
+                        }
                         Some(Tool::Text(tool)) => Some(elevation::Draws::Text(tool)),
                         Some(Tool::Structure(tool)) if tool.kind.is_trim() => {
                             Some(elevation::Draws::Trim(tool))
@@ -9480,6 +9504,65 @@ mod tests {
         // A click alone moves nothing.
         ui.drag(to, to, keyboard::Modifiers::empty());
         assert_eq!(ui.0.doc.elevation(levels[2]), Ok(moved));
+    }
+
+    #[test]
+    fn planes_slope_where_they_are_drawn_in_an_elevation() {
+        use paramaxis_core::Point2;
+        let (mut ui, _) = room();
+        let source = Source::Facing(Facing::South);
+        ui.0.dock.open(Panel::Elevation(source));
+        ui.0.sync_views();
+        ui.named(key::Named::Escape);
+        ui.move_to(PLAN);
+        ui.type_keys("rp");
+        assert!(ui.0.notice.is_none(), "{}", ui.0.status());
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Elevation(source, m)));
+        let click = |ui: &mut Ui, x: f64, z: f64| {
+            let at = Point2::new(x, z);
+            send(ui, elevation::Message::Drawing(at, 20.0));
+            send(ui, elevation::Message::Drew(at, 20.0));
+        };
+        // Nearly level is level.
+        click(&mut ui, -3000.0, 3400.0);
+        click(&mut ui, -1000.0, 3410.0);
+        // A slope can be typed.
+        click(&mut ui, -3000.0, 6000.0);
+        let on = elevation::Message::Drawing(Point2::new(-1000.0, 9000.0), 20.0);
+        send(&mut ui, on);
+        ui.type_keys("45");
+        ui.named(key::Named::Enter);
+        let planes = ui.0.doc.sloping_planes();
+        assert_eq!(planes.len(), 2, "{}", ui.0.status());
+        assert_eq!(planes[0].2, [3400.0; 2]);
+        let ([a, b], long) = (planes[1].2, planes[1].1.length());
+        assert!(((b - a) - long).abs() < 1.0, "{a} to {b} over {long}");
+        // Straight up makes one that plans show too.
+        let before = ui.0.doc.reference_planes().len();
+        click(&mut ui, -3500.0, 0.0);
+        click(&mut ui, -3495.0, 3000.0);
+        assert_eq!(ui.0.doc.reference_planes().len(), before + 1);
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+
+        // The level one is clicked, and goes up by dragging it.
+        let level = planes[0].0;
+        let place = |ui: &Ui, x: f64, z: f64| {
+            let on = &ui.0.elevations[&source];
+            let size = on.seen.get();
+            in_pane(on.transform(size).to_screen(Point2::new(x, z), size), size)
+        };
+        ui.move_to(PLAN);
+        let from = place(&ui, -500.0, 3400.0);
+        ui.click(from);
+        assert!(ui.0.view.selected.contains(&level), "{}", ui.0.status());
+        let to = place(&ui, -400.0, 3650.0);
+        ui.drag(from, to, keyboard::Modifiers::empty());
+        let height = ui.0.doc.plane_height(level).unwrap();
+        assert!(height > 3500.0 && height < 3750.0, "{height}");
+        // And can be drawn on in plans.
+        let on = ui.0.doc.surface(&WorkPlane::Datum(level)).unwrap();
+        assert_eq!(on, paramaxis_core::Surface::Flat(height));
     }
 
     #[test]

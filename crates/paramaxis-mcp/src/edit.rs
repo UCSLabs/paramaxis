@@ -83,9 +83,19 @@ const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "create_reference_plane",
-        about: "Adds an upright plane to draw and measure from. It is not part of the building.",
+        about: "Adds a plane to draw and measure from. It is not part of the building. It is \
+                upright, unless it has heights.",
         required: &[("from", Point, ""), ("to", Point, "")],
-        optional: &[("name", Text, "")],
+        optional: &[
+            ("name", Text, ""),
+            (
+                "from_height",
+                Number,
+                "With to_height, how high it is at `from`, for one that is level or slopes \
+                 along that line. It is level across it. Work planes can be level ones.",
+            ),
+            ("to_height", Number, "How high it is at `to`."),
+        ],
     },
     Operation {
         name: "create_walls",
@@ -1289,7 +1299,15 @@ fn run(
         }
         "create_reference_plane" => {
             let line = Line2::new(a.point("from")?, a.point("to")?);
-            one(t.create_reference_plane(a.optional("name")?, line)?)
+            let name = a.optional("name")?;
+            one(match (a.get("from_height"), a.get("to_height")) {
+                (None, None) => t.create_reference_plane(name, line)?,
+                (Some(_), Some(_)) => {
+                    let heights = [a.number("from_height")?, a.number("to_height")?];
+                    t.create_sloping_plane(name, line, heights)?
+                }
+                _ => return Err("give both heights or neither".into()),
+            })
         }
         "create_walls" => create_walls(t, names, a),
         "create_openings" => {

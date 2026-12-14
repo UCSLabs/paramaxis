@@ -16,9 +16,10 @@ use paramaxis_core::{
     VisualStyle,
 };
 use paramaxis_tools::{
-    CurtainTool, CutFace, CutLayers, DimensionTool, DraftTool, Facing, LevelTool, ModelLineTool,
-    NoteTool, Plane, Pointer, SideBox, SideDrag, SideMove, Sketch, StructureTool, TextTool,
-    can_tag, cut_faces, depths, extent, round_elevation, side_boxes, stepped_faces, stepped_layers,
+    CurtainTool, CutFace, CutLayers, DimensionTool, DraftTool, Facing, LevelTool, LineTool,
+    ModelLineTool, NoteTool, Plane, Pointer, SideBox, SideDrag, SideMove, Sketch, StructureTool,
+    TextTool, can_tag, cut_faces, depths, extent, round_elevation, side_boxes, stepped_faces,
+    stepped_layers,
 };
 use paramaxis_view::{FlatView, Projection, Ray, Scene};
 
@@ -140,6 +141,49 @@ struct LevelName {
     half: f32,
 }
 
+/// A reference plane that is level or slopes, seen edge on.
+#[derive(Debug, Clone)]
+struct Slant {
+    id: ElementId,
+    name: String,
+    /// Two places on it, from left to right.
+    line: Line2,
+}
+
+impl Slant {
+    /// As much of it as there is across a part of the view, and some more.
+    fn within(&self, [low, high]: [Point2; 2]) -> Line2 {
+        let middle = Point2::new((low.x + high.x) / 2.0, (low.y + high.y) / 2.0);
+        let (on, (x, y)) = (self.nearest(middle), self.line.direction_at(0.0));
+        let far = Line2::new(low, high).length();
+        let at = |d: f64| Point2::new(on.x + x * d, on.y + y * d);
+        Line2::new(at(-far), at(far))
+    }
+
+    /// The nearest place on it, which has no end.
+    fn nearest(&self, at: Point2) -> Point2 {
+        let (from, (x, y)) = (self.line.start, self.line.direction_at(0.0));
+        let along = (at.x - from.x) * x + (at.y - from.y) * y;
+        Point2::new(from.x + x * along, from.y + y * along)
+    }
+
+    fn gap(&self, at: Point2) -> f64 {
+        Line2::new(self.nearest(at), at).length()
+    }
+
+    /// Whether it goes through a box.
+    fn crosses(&self, [low, high]: [Point2; 2]) -> bool {
+        let corners = [
+            low,
+            Point2::new(high.x, low.y),
+            high,
+            Point2::new(low.x, high.y),
+        ];
+        let sides = corners.map(|c| self.line.left_of(c) > 0.0);
+        sides.iter().any(|s| *s != sides[0])
+    }
+}
+
 impl LevelName {
     fn is_at(&self, at: Point) -> bool {
         (at.x - self.centre.x).abs() <= self.half && (at.y - self.centre.y).abs() <= 7.0
@@ -238,6 +282,7 @@ pub struct Elevation {
     levels: Vec<Datum>,
     grids: Vec<Datum>,
     planes: Vec<Datum>,
+    slants: Vec<Slant>,
     view: Option<Transform>,
     /// Whether it is only to draw on, and shows nothing of the building.
     blank: bool,
@@ -262,6 +307,8 @@ pub enum Draws<'a> {
     /// Something to go along a wall.
     Trim(&'a StructureTool),
     Line(&'a Document, &'a ModelLineTool),
+    /// A reference plane.
+    Plane(&'a LineTool),
     Text(&'a TextTool),
     Sketch(&'a Sketch),
     /// Changes what is there, so it goes by the place itself and not by what
@@ -333,6 +380,7 @@ impl Elevation {
             levels: vec![],
             grids: vec![],
             planes: vec![],
+            slants: vec![],
             view: None,
             blank: false,
             marks: vec![],
@@ -350,6 +398,7 @@ impl Elevation {
         let mut levels = self.levels.iter().filter(|d| self.rises_to(d.at));
         levels.any(|d| d.id == id)
             || upright.any(|d| d.id == id)
+            || self.slants.iter().any(|s| s.id == id)
             || self.marks.iter().any(|(mark, _)| *mark == id)
             || self.faces.iter().any(|f| f.id == id && self.frames(f))
     }
@@ -534,6 +583,30 @@ impl Elevation {
             .collect();
         let planes = doc.reference_planes().into_iter();
         self.planes = planes.filter_map(end_on).collect();
+        let built = self.built();
+        let slants = doc.sloping_planes().into_iter();
+        let slants = slants.filter_map(|(id, line, [from, to])| {
+            let name = doc.name(id).unwrap_or_default().into();
+            if from == to {
+                // Edge on from every side.
+                let ends = built.map(|p| Point2::new(p.x, from));
+                let line = Line2::new(ends[0], ends[1]);
+                return Some(Slant { id, name, line });
+            }
+            let (x, y) = line.direction_at(0.0);
+            if (x * fx + y * fy).abs() > 1e-4 {
+                return None;
+            }
+            let a = Point2::new(self.plane.across(line.start), from);
+            let b = Point2::new(self.plane.across(line.end), to);
+            let line = if a.x < b.x {
+                Line2::new(a, b)
+            } else {
+                Line2::new(b, a)
+            };
+            Some(Slant { id, name, line })
+        });
+        self.slants = slants.collect();
         let marks = self
             .side()
             .map(|side| doc.written_on(side, self.scale.into(), model));
@@ -604,6 +677,7 @@ impl Elevation {
     /// Leaves only what is drawn on it.
     fn leave_blank(&mut self, before: Option<(Transform, Size, usize, u32)>) {
         (self.levels, self.grids, self.planes) = (vec![], vec![], vec![]);
+        self.slants.clear();
         self.crop = None;
         let ends = self.drawn.iter().flat_map(|l| [l.start, l.end]);
         self.corners = ends.collect();
@@ -662,6 +736,18 @@ impl Elevation {
         ]
     }
 
+    /// How far beyond it the walls begin and end, with some room, for what goes
+    /// through the whole building.
+    pub fn through(&self, model: &BuildingModel) -> (f64, f64) {
+        let walls = model.walls().values().flat_map(|w| w.outline());
+        let far = walls.map(|p| self.plane.beyond(p));
+        let (near, far) = far.fold((f64::MAX, f64::MIN), |(a, b), d| (a.min(d), b.max(d)));
+        match near < far {
+            true => (near - 1500.0, far + 1500.0),
+            false => (0.0, 10_000.0),
+        }
+    }
+
     /// The nearest corner to a place, or else the level or grid it is on.
     fn snapped(&self, at: Point2, reach: f64) -> Point2 {
         let gap = |p: &Point2| Line2::new(*p, at).length();
@@ -677,7 +763,13 @@ impl Elevation {
         // Where nothing else is in reach, a reference plane.
         let x = onto(&self.grids, at.x);
         let x = if x == at.x { onto(&self.planes, x) } else { x };
-        Point2::new(x, onto(&self.levels, at.y))
+        let near = Point2::new(x, onto(&self.levels, at.y));
+        if near != at {
+            return near;
+        }
+        let slants = self.slants.iter().map(|s| s.nearest(at));
+        let slant = slants.min_by(|a, b| gap(a).total_cmp(&gap(b)));
+        slant.filter(|p| gap(p) <= reach).unwrap_or(at)
     }
 
     /// What a sketch on it snaps to: places, and lines right across it.
@@ -689,7 +781,9 @@ impl Elevation {
         let level = self.levels.iter();
         let level = level.map(|d| Line2::new(Point2::new(low.x, d.at), Point2::new(high.x, d.at)));
         let drawn = self.drawn.iter().copied();
-        (&self.corners, upright.chain(level).chain(drawn).collect())
+        let slants = self.slants.iter().map(|s| s.within([low, high]));
+        let all = upright.chain(level).chain(slants).chain(drawn);
+        (&self.corners, all.collect())
     }
 
     /// The outline of where a face is cut, in the model.
@@ -865,8 +959,8 @@ impl Elevation {
     pub fn measured_at(&self, scene: &Scene, at: Point2, reach: f64) -> Vec<ElementId> {
         let levels = self.levels.iter().filter(|l| self.rises_to(l.at));
         let data = levels.chain(&self.grids).chain(&self.planes);
-        let data = data.map(|d| d.id).filter(|id| !self.skip.contains(id));
-        let mut found: Vec<_> = data.collect();
+        let data = data.map(|d| d.id).chain(self.slants.iter().map(|s| s.id));
+        let mut found: Vec<_> = data.filter(|id| !self.skip.contains(id)).collect();
         // An edge can be pointed at from just outside it too.
         let off = [0.0, reach * 0.7, -reach * 0.7];
         for (dx, dz) in off.iter().flat_map(|x| off.map(|z| (*x, z))) {
@@ -1116,6 +1210,8 @@ struct Held {
     drag: SideDrag,
     /// Whether it can only go across, as grids do.
     is_upright: bool,
+    /// Whether it can only go up and down, as level planes do.
+    is_level: bool,
     /// A distance typed on the way, to go that far and not to the pointer.
     typed: String,
 }
@@ -1294,6 +1390,11 @@ impl Overlay<'_> {
         if let Some(plane) = planes.next() {
             return Some(plane.id);
         }
+        let slants = self.elevation.slants.iter();
+        let mut slants = slants.filter(|s| s.gap(here) <= reach / 2.0 && free(&s.id));
+        if let Some(slant) = slants.next() {
+            return Some(slant.id);
+        }
         self.pick_built(at, size)
     }
 
@@ -1344,10 +1445,13 @@ impl Overlay<'_> {
         let upright = upright.filter(|d| d.at >= low.x && d.at <= high.x);
         let levels = on.levels.iter().filter(|_| is_crossing);
         let levels = levels.filter(|l| l.at >= low.y && l.at <= high.y && on.rises_to(l.at));
+        let slants = on.slants.iter();
+        let slants = slants.filter(|s| is_crossing && s.crosses([low, high]));
         let mut caught: BTreeSet<_> = drawn
             .filter(|(_, seen)| is_in(seen))
             .map(|(id, _)| id)
             .chain(upright.chain(levels).map(|d| d.id))
+            .chain(slants.map(|s| s.id))
             .filter(free)
             .collect();
 
@@ -1391,7 +1495,7 @@ impl Overlay<'_> {
 
     /// What can be dragged from a place: anything that is selected, unless a
     /// click is to add to that.
-    fn held_at(&self, id: ElementId, start: Point, choice: Choice) -> Option<Held> {
+    fn held_at(&self, id: ElementId, (start, size): (Point, Size), choice: Choice) -> Option<Held> {
         let on = self.elevation;
         let is_chosen = self.selected.contains(&id);
         if choice != Choice::Replace || !(is_chosen || on.drags) {
@@ -1415,6 +1519,13 @@ impl Overlay<'_> {
         let is_upright =
             !strips.is_empty() && strips.len() == boxes_moving(&boxes, moving) + strips.len();
         boxes.extend(strips);
+        // What slopes goes by where it was taken hold of, and not by its ends.
+        let view = on.transform(size);
+        let here = view.to_model(start, size);
+        let slants: Vec<_> = on.slants.iter().filter(|s| moving(&s.id)).collect();
+        let is_level = slants.iter().all(|s| s.line.start.y == s.line.end.y) && !slants.is_empty();
+        let is_level = is_level && boxes_moving(&boxes, moving) == 0;
+        boxes.extend(slants.iter().map(|s| (s.id, [s.nearest(here); 2])));
         // Its own doors and windows go with a wall.
         let walls = self.model.walls().iter().filter(|(id, _)| moving(id));
         let carried: BTreeSet<_> = walls
@@ -1431,13 +1542,17 @@ impl Overlay<'_> {
         });
         let upright = on.grids.iter().chain(&on.planes);
         let across: Vec<_> = upright.filter(|d| !moving(&d.id)).map(|d| d.at).collect();
+        let level = on.slants.iter().filter(|s| !moving(&s.id));
+        let level = level.filter(|s| s.line.start.y == s.line.end.y);
         let heights = on.levels.iter().map(|d| d.at);
+        let heights = heights.chain(level.map(|s| s.line.start.y));
         Some(Held {
             id,
             start,
             at: start,
             has_moved: false,
             is_upright,
+            is_level,
             typed: String::new(),
             drag: SideDrag::new(
                 own.into_iter().map(|(_, seen)| seen).collect(),
@@ -1457,7 +1572,11 @@ impl Overlay<'_> {
         );
         let by = (to.x - from.x, to.y - from.y);
         let reach = f64::from(REACH) * view.scale();
-        let by = if held.is_upright { (by.0, 0.0) } else { by };
+        let by = match (held.is_upright, held.is_level) {
+            (true, _) => (by.0, 0.0),
+            (_, true) => (0.0, by.1),
+            _ => by,
+        };
         let moved = held.drag.moved(by, reach, state.modifiers.shift());
         match typed(&held.typed) {
             // That far, the way that the pointer has mostly gone.
@@ -1616,7 +1735,7 @@ impl canvas::Program<Message> for Overlay<'_> {
                         .map(canvas::Action::and_capture);
                 }
                 let picked = self.pick(at, size);
-                if let Some(held) = picked.and_then(|id| self.held_at(id, at, choice)) {
+                if let Some(held) = picked.and_then(|id| self.held_at(id, (at, size), choice)) {
                     // Whether that is a click is known once it is let go.
                     state.held = Some(held);
                     return Some(canvas::Action::capture());
@@ -1933,6 +2052,33 @@ impl canvas::Program<Message> for Overlay<'_> {
             frame.stroke(&line, dashed(color));
             label(&mut frame, plane.name.clone(), Point::new(x, 16.0), color);
         }
+        let held = state.held.as_ref().filter(|h| h.has_moved);
+        for slant in &self.elevation.slants {
+            let chosen = self.selected.contains(&slant.id);
+            let color = if chosen { ACCENT } else { plan::REFERENCE };
+            let is_going = |h: &&Held| h.id == slant.id || chosen && self.selected.contains(&h.id);
+            let by = held.filter(is_going).map(|h| self.moved(h, state, size));
+            let by = by.unwrap_or_default();
+            let corners = [Point::new(0.0, size.height), Point::new(size.width, 0.0)];
+            let seen = corners.map(|p| {
+                let p = view.to_model(p, size);
+                Point2::new(p.x - by.across, p.y - by.up)
+            });
+            let line = slant.within(seen);
+            let place = |p: Point2| screen(p.x + by.across, p.y + by.up);
+            let (a, b) = (place(line.start), place(line.end));
+            frame.stroke(&Path::line(a, b), dashed(color));
+            // Its name is at the left, or at the top or bottom if it is steep.
+            let along = |t: f32| Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+            let is_in = |p: &Point| {
+                p.x >= 40.0 && p.x <= size.width - 40.0 && p.y >= 24.0 && p.y <= size.height - 12.0
+            };
+            let mut places = (0..=400).map(|i| along(i as f32 / 400.0));
+            if let Some(at) = places.find(is_in) {
+                let at = Point::new(at.x, at.y - 10.0);
+                label(&mut frame, slant.name.clone(), at, color);
+            }
+        }
         let levels = self.elevation.levels.iter();
         for level in levels.filter(|l| self.elevation.rises_to(l.at)) {
             let moving = state
@@ -2002,6 +2148,17 @@ impl canvas::Program<Message> for Overlay<'_> {
                 }
             }
             Some(Draws::Sketch(sketch)) => plan::draw_sketch(&mut frame, sketch, view),
+            Some(Draws::Plane(tool)) if tool.is_seen_from(&self.elevation.plane) => {
+                if let Some(line) = tool.side_preview() {
+                    let (a, b) = (line.start, line.end);
+                    let path = Path::line(screen(a.x, a.y), screen(b.x, b.y));
+                    frame.stroke(&path, stroke(ACCENT, 2.0));
+                    if let Some(size) = tool.side_size() {
+                        let at = screen(b.x, b.y);
+                        label(&mut frame, size, Point::new(at.x, at.y - 22.0), ACCENT);
+                    }
+                }
+            }
             Some(Draws::Edges(tool)) => {
                 if let Some(side) = side {
                     let view = EdgeView::Upright(Some(side));

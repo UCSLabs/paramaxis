@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use paramaxis_core::{Document, ElementId, Error, Line2, Point2, Result};
 
+use crate::elevation::Plane;
 use crate::geometry::{point, vec};
 use crate::pick::{lines_on, picked_at};
 use crate::plan::{PlanWall, guides};
@@ -55,6 +56,12 @@ pub struct LineTool {
     /// How far to the left of the clicks it goes, or to the side that the
     /// pointer is on of what is picked.
     pub offset: f64,
+    /// Where the pointer is on an elevation or a section, and where a plane was
+    /// begun there.
+    on_side: Option<Point2>,
+    side_from: Option<Point2>,
+    /// What that view looks at, and how far the building is beyond it.
+    side_view: Option<(Plane, (f64, f64))>,
 }
 
 impl LineTool {
@@ -74,7 +81,124 @@ impl LineTool {
             picked: None,
             joined: None,
             offset: 0.0,
+            on_side: None,
+            side_from: None,
+            side_view: None,
         }
+    }
+
+    /// Follows the pointer on an elevation or a section, where reference planes
+    /// are level, slope or stand up. What can be drawn along is in `lines`.
+    pub fn side_pointer(
+        &mut self,
+        view: (Plane, (f64, f64)),
+        (at, reach): (Point2, f64),
+        lines: &[(usize, Line2)],
+    ) {
+        self.snap = None;
+        // What was begun on one view is not finished on another.
+        if !self.is_seen_from(&view.0) {
+            self.side_from = None;
+            self.typed.clear();
+        }
+        self.side_view = Some(view);
+        if self.picking {
+            let straight = lines.iter().filter(|(_, l)| !l.is_arc()).copied();
+            let pointer = Pointer {
+                at,
+                reach,
+                orthogonal: false,
+            };
+            let found = picked_at(
+                &straight.collect::<Vec<_>>(),
+                pointer,
+                self.offset,
+                &mut false,
+            );
+            self.picked = found.first().copied();
+            return;
+        }
+        let mut at = at;
+        // Nearly level or upright is meant to be just that.
+        if let Some(from) = self.side_from {
+            let (across, up) = ((at.x - from.x).abs(), (at.y - from.y).abs());
+            if up <= reach && across > up {
+                at.y = from.y;
+            } else if across <= reach && up > across {
+                at.x = from.x;
+            }
+        }
+        self.on_side = Some(at);
+    }
+
+    /// The line across an elevation or a section that a click would make a
+    /// plane through.
+    pub fn side_preview(&self) -> Option<Line2> {
+        if self.picking {
+            return self.picked;
+        }
+        let (from, to) = (self.side_from?, self.on_side?);
+        let line = match self.typed.parse::<f64>() {
+            // So many degrees from level, the way that the pointer is.
+            Ok(angle) => {
+                let long = Line2::new(from, to).length().max(1000.0);
+                let angle = angle.to_radians();
+                let x = (long * angle.cos()).copysign(to.x - from.x);
+                let y = (long * angle.sin()).copysign(to.y - from.y);
+                Line2::new(from, Point2::new(from.x + x, from.y + y))
+            }
+            Err(_) => Line2::new(from, to),
+        };
+        (line.length() >= 1.0).then(|| line.offset_left(self.offset))
+    }
+
+    /// The slope of that in degrees, or what is typed for it.
+    pub fn side_size(&self) -> Option<String> {
+        self.side_from?;
+        if !self.typed.is_empty() {
+            return Some(format!("{}|°", self.typed));
+        }
+        let line = self.side_preview()?;
+        let (x, y) = line.direction_at(0.0);
+        Some(format!("{:.1}°", y.abs().atan2(x.abs()).to_degrees()))
+    }
+
+    /// Whether the pointer was last on this elevation or section.
+    pub fn is_seen_from(&self, view: &Plane) -> bool {
+        self.side_view.is_some_and(|(last, _)| last == *view)
+    }
+
+    /// Returns the new plane once it has two points.
+    pub fn side_click(&mut self, doc: &mut Document) -> Result<Option<ElementId>> {
+        if self.side_preview().is_none() && !self.picking {
+            self.side_from = self.on_side;
+            return Ok(None);
+        }
+        self.side_place(doc)
+    }
+
+    /// Makes the plane that is shown, if there is one. An upright one goes
+    /// through the whole building in plan.
+    fn side_place(&mut self, doc: &mut Document) -> Result<Option<ElementId>> {
+        let (Some(line), Some((view, through))) = (self.side_preview(), self.side_view) else {
+            return Ok(None);
+        };
+        let (a, b) = (line.start, line.end);
+        let made = doc.transact("Reference Plane", |t| {
+            if (b.x - a.x).abs() < 1e-3 * line.length() {
+                let ends = [through.0, through.1].map(|far| view.point(a.x, far));
+                return t.create_reference_plane(None, Line2::new(ends[0], ends[1]));
+            }
+            let on = Line2::new(view.point(a.x, 0.0), view.point(b.x, 0.0));
+            // What looks level is, however it was found.
+            let heights = match (a.y - b.y).abs() < 0.01 {
+                true => [a.y; 2],
+                false => [a.y, b.y],
+            };
+            t.create_sloping_plane(None, on, heights)
+        })?;
+        self.escape();
+        Ok(Some(made))
     }
 
     /// Whether it can draw along other lines, and to the side of them.
@@ -209,6 +333,9 @@ impl LineTool {
         match (self.kind, self.from) {
             (LineKind::Grid, None) => "Click the start of the grid line.",
             (LineKind::Grid, Some(_)) => "Click the end of the grid line, or type a length.",
+            (LineKind::Plane, None) if self.side_from.is_some() => {
+                "Click another point on it, or type its slope in degrees and press Enter. It carries on past both."
+            }
             (LineKind::Plane, None) => "Click where the reference plane starts.",
             (LineKind::Plane, Some(_)) => {
                 "Click another point on it, or type a length. It carries on past both."
@@ -385,6 +512,13 @@ impl LineTool {
     }
 
     pub fn enter(&mut self, doc: &mut Document) -> Result<Option<ElementId>> {
+        if self.side_from.is_some() {
+            if !self.typed.is_empty() && self.typed.parse::<f64>().is_err() {
+                let typed = std::mem::take(&mut self.typed);
+                return Err(Error::InvalidValue(format!("{typed:?} is not a slope")));
+            }
+            return self.side_place(doc);
+        }
         if self.typed.is_empty() {
             return self.finish(doc);
         }
@@ -396,8 +530,9 @@ impl LineTool {
     }
 
     pub fn type_char(&mut self, c: char) -> bool {
-        let unit = c == 'm' && !self.typed.is_empty();
-        let used = self.from.is_some() && (c.is_ascii_digit() || c == '.' || unit);
+        let unit = c == 'm' && !self.typed.is_empty() && self.from.is_some();
+        let used = (self.from.is_some() || self.side_from.is_some())
+            && (c.is_ascii_digit() || c == '.' || unit);
         if used {
             self.typed.push(c);
         }
@@ -420,7 +555,7 @@ impl LineTool {
 
     /// Forgets the first point. Returns false if there was none.
     pub fn escape(&mut self) -> bool {
-        let was_drawing = self.from.is_some();
+        let was_drawing = self.from.is_some() || self.side_from.is_some();
         *self = Self {
             parts: std::mem::take(&mut self.parts),
             picking: self.picking,

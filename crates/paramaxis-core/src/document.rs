@@ -944,14 +944,33 @@ impl Document {
         }
     }
 
-    /// Every reference plane, with the part of it that is shown in plan.
+    /// Every upright reference plane, with the part of it that is shown in plan.
     pub fn reference_planes(&self) -> Vec<(ElementId, Line2)> {
         self.instances()
             .filter_map(|(id, i)| match &i.shape {
-                Shape::Plane(plane) => Some((id, plane.line)),
+                Shape::Plane(plane) if plane.heights.is_none() => Some((id, plane.line)),
                 _ => None,
             })
             .collect()
+    }
+
+    /// Every reference plane that is level or slopes, with the line in plan
+    /// that it does so along and the heights of the ends of that.
+    pub fn sloping_planes(&self) -> Vec<(ElementId, Line2, [f64; 2])> {
+        self.instances()
+            .filter_map(|(id, i)| match &i.shape {
+                Shape::Plane(plane) => Some((id, plane.line, plane.heights?)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// How high a reference plane is, if it is level.
+    pub fn plane_height(&self, id: ElementId) -> Option<f64> {
+        match &self.instance(id).ok()?.shape {
+            Shape::Plane(plane) => plane.height(),
+            _ => None,
+        }
     }
 
     pub(crate) fn room(&self, id: ElementId) -> Result<&Room> {
@@ -2153,6 +2172,9 @@ impl Document {
             Record::Type(_) => &[TypeMark, TypeComments, Keynote],
             Record::Instance(i) => match i.shape {
                 Shape::Level(_) => Self::instance_built_ins(Category::Levels),
+                Shape::Plane(ref plane) if plane.height().is_some() => {
+                    Self::instance_built_ins(Category::Levels)
+                }
                 Shape::Grid(_) | Shape::Plane(_) => Self::instance_built_ins(Category::Grids),
                 // A callout sees as far as what it is of.
                 Shape::Section(Section { of: Some(_), .. }) => &[Name],
@@ -2409,7 +2431,10 @@ impl Document {
                 let size = self.size_of(target)?;
                 Value::Length(self.opening(target)?.sill + size.height)
             }
-            B::Elevation => Value::Length(self.level(target)?.elevation),
+            B::Elevation => Value::Length(match self.plane_height(target) {
+                Some(height) => height,
+                None => self.level(target)?.elevation,
+            }),
             B::Name => Value::Text(self.name(target)?.into()),
             // Only structure, services and sites have these.
             B::GroundDepth

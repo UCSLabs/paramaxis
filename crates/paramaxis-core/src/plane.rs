@@ -15,7 +15,7 @@ use crate::{Category, ElementId, Error, Line2, Point2, Result, Transaction, Tran
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum WorkPlane {
     Level(ElementId),
-    /// Upright, through a grid or a reference plane.
+    /// That of a reference plane, or upright through a grid.
     Datum(ElementId),
     /// Level, at an elevation.
     Flat(f64),
@@ -135,12 +135,17 @@ impl Document {
     pub fn surface(&self, plane: &WorkPlane) -> Result<Surface> {
         Ok(match plane {
             WorkPlane::Level(id) => Surface::Flat(self.level(*id)?.elevation),
+            WorkPlane::Datum(id) if let Some(z) = self.plane_height(*id) => Surface::Flat(z),
             WorkPlane::Datum(id) => Surface::Upright(match &self.instance(*id)?.shape {
                 Shape::Grid(grid) if grid.straight().is_none() => {
                     let why = "a grid that curves or turns is not a flat surface to draw on";
                     return Err(Error::InvalidValue(why.into()));
                 }
                 Shape::Grid(grid) => grid.line,
+                Shape::Plane(plane) if plane.heights.is_some() => {
+                    let why = "nothing can be drawn on a plane that slopes yet";
+                    return Err(Error::InvalidValue(why.into()));
+                }
                 Shape::Plane(plane) => plane.line,
                 _ => return Err(wrong_kind(*id, "grid or reference plane")),
             }),
@@ -164,13 +169,17 @@ impl Document {
         }
     }
 
-    /// Every level, grid and reference plane, as something to draw on.
+    /// Every level, grid and reference plane that does not slope, as something
+    /// to draw on.
     pub fn work_planes(&self) -> Vec<WorkPlane> {
         let levels = self.levels().into_iter().map(WorkPlane::Level);
         let grids = self.straight_grids().into_iter();
         let upright = grids.chain(self.reference_planes());
+        let level = self.sloping_planes().into_iter();
+        let level = level.map(|(id, ..)| id);
+        let level = level.filter(|id| self.plane_height(*id).is_some());
         levels
-            .chain(upright.map(|(id, _)| WorkPlane::Datum(id)))
+            .chain(upright.map(|(id, _)| id).chain(level).map(WorkPlane::Datum))
             .collect()
     }
 
@@ -181,6 +190,9 @@ impl Document {
         Ok(match &self.instance(id)?.shape {
             Shape::Level(_) => WorkPlane::Level(id),
             Shape::Grid(grid) if grid.straight().is_none() => return Err(none()),
+            Shape::Plane(plane) if plane.heights.is_some() && plane.height().is_none() => {
+                return Err(none());
+            }
             Shape::Grid(_) | Shape::Plane(_) => WorkPlane::Datum(id),
             Shape::Line(line) => line.plane,
             Shape::Text(text) => text.plane,

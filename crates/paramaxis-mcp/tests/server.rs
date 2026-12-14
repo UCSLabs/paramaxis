@@ -1232,6 +1232,17 @@ fn schedules_are_made_with_calculations() {
 }
 
 #[test]
+fn reference_planes_can_be_level_or_slope() {
+    let mut server = opened();
+    let plane = |from: Option<f64>, to: Option<f64>| {
+        json!([{"op": "create_reference_plane", "from": [0, 0], "to": [5000, 0],
+                "from_height": from, "to_height": to}])
+    };
+    edit(&mut server, plane(Some(2500.0), Some(4500.0))).unwrap();
+    assert!(edit(&mut server, plane(Some(2500.0), None)).is_err());
+}
+
+#[test]
 fn global_parameters_are_set_and_drive_dimensions() {
     let mut server = opened();
     let made = json!([

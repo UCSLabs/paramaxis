@@ -405,12 +405,23 @@ impl Grid {
     }
 }
 
-/// An upright plane to draw and measure from. It has no end, but is shown
-/// between two points in plan.
+/// A plane to draw and measure from. It has no end, but is shown between two
+/// points in plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RefPlane {
     pub name: String,
     pub line: crate::Line2,
+    /// The heights of the two ends of its line, if it is level or slopes along
+    /// that. Across it, such a plane is level. Upright ones have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heights: Option<[f64; 2]>,
+}
+
+impl RefPlane {
+    /// How high it is, if it is level.
+    pub fn height(&self) -> Option<f64> {
+        self.heights.filter(|[a, b]| a == b).map(|[a, _]| a)
+    }
 }
 
 /// A view of the building cut along a line, looking to the left of it.

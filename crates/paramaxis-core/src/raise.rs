@@ -24,13 +24,6 @@ impl TopConstraint {
     }
 }
 
-impl WorkPlane {
-    /// Whether what is on it is up or down by its second coordinate.
-    fn is_upright(&self) -> bool {
-        matches!(self, Self::Datum(_) | Self::Upright(_))
-    }
-}
-
 impl Transaction<'_> {
     /// Moves elements up, or down if negative, by changing how far they are
     /// from their levels. Walls bring their doors and windows with them. What
@@ -51,6 +44,8 @@ impl Transaction<'_> {
 
     fn raised(&self, id: ElementId, ids: &BTreeSet<ElementId>, by: f64) -> Result<Shape> {
         let mut shape = self.instance(id)?.shape.clone();
+        // Whether what is on a plane is up or down by its second coordinate.
+        let is_upright = |plane: &WorkPlane| self.surface(plane).is_ok_and(|s| !s.is_flat());
         match &mut shape {
             Shape::Wall(wall) => {
                 wall.base_offset += by;
@@ -97,19 +92,24 @@ impl Transaction<'_> {
             },
             Shape::Line(line) => match &mut line.plane {
                 WorkPlane::Flat(z) => *z += by,
-                plane if plane.is_upright() => line.points.iter_mut().for_each(|p| p.y += by),
+                plane if is_upright(plane) => line.points.iter_mut().for_each(|p| p.y += by),
                 _ => {}
             },
             Shape::Text(text) => match &mut text.plane {
                 WorkPlane::Flat(z) => *z += by,
-                plane if plane.is_upright() => text.at.y += by,
+                plane if is_upright(plane) => text.at.y += by,
                 _ => {}
             },
             Shape::Level(_) | Shape::Part(_) => {
                 return Err(wrong_kind(id, "element that can move up with others"));
             }
+            // Upright ones are as high as they are low.
+            Shape::Plane(plane) => {
+                for height in plane.heights.iter_mut().flatten() {
+                    *height += by;
+                }
+            }
             Shape::Grid(_)
-            | Shape::Plane(_)
             | Shape::Section(_)
             | Shape::Separator(_)
             | Shape::Dimension(_)

@@ -697,10 +697,41 @@ impl<'a> Transaction<'a> {
         let mut shape = Shape::Plane(RefPlane {
             name: String::new(),
             line,
+            heights: None,
         });
         let name = name.map_or_else(|| self.next_name(&shape), String::from);
         shape.set_name(&name);
         self.add_named(Category::ReferencePlanes, shape)
+    }
+
+    /// Adds a plane that is level, or slopes one way only: along `line`, from
+    /// one height at its start to another at its end.
+    pub fn create_sloping_plane(
+        &mut self,
+        name: Option<&str>,
+        line: Line2,
+        heights: [f64; 2],
+    ) -> Result<ElementId> {
+        for height in heights {
+            check_finite(height, "height")?;
+        }
+        let plane = self.create_reference_plane(name, line)?;
+        self.update_instance(plane, |i| {
+            if let Shape::Plane(plane) = &mut i.shape {
+                plane.heights = Some(heights);
+            }
+        })?;
+        Ok(plane)
+    }
+
+    /// Puts a level reference plane at another height.
+    fn move_plane_to(&mut self, id: ElementId, height: f64) -> Result<()> {
+        check_finite(height, "height")?;
+        self.update_instance(id, |i| {
+            if let Shape::Plane(plane) = &mut i.shape {
+                plane.heights = Some([height; 2]);
+            }
+        })
     }
 
     /// Adds a section looking to the left of `line`, as far as `depth` beyond it.
@@ -1740,6 +1771,9 @@ impl<'a> Transaction<'a> {
                 self.update_room(target, |r| r.level = level)
             }
             (B::Name, Value::Text(name)) => self.rename(target, &name),
+            (B::Elevation, Value::Length(v)) if self.plane_height(target).is_some() => {
+                self.move_plane_to(target, v)
+            }
             (B::Elevation, Value::Length(v)) => self.move_level(target, v),
             (B::FarClip, Value::Length(v)) => {
                 check_depth(v)?;

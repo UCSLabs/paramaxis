@@ -109,9 +109,10 @@ use crate::{
 /// strings and beams, 133 landings of any outline, 134 runs of one,
 /// 135 copies of elevations, 136 schedules of what their sheets show, 137
 /// marks for views that there are already, 138 walls with profiles, 139
-/// percentages in schedules, and 140 dimensions driven by global parameters.
+/// percentages in schedules, 140 dimensions driven by global parameters, and 141
+/// reference planes that are level or slope.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 140;
+pub const FORMAT_VERSION: u32 = 141;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -493,9 +494,16 @@ impl Document {
                             }
                             self.category(i.type_id)? == Category::Parts
                         }
-                        Shape::Plane(RefPlane { name, line }) => {
+                        Shape::Plane(RefPlane {
+                            name,
+                            line,
+                            heights,
+                        }) => {
                             unique("reference plane".into(), name)?;
                             check_straight(*line)?;
+                            if heights.iter().flatten().any(|z| !z.is_finite()) {
+                                return bad("a reference plane has no height");
+                            }
                             self.category(i.type_id)? == Category::ReferencePlanes
                         }
                         Shape::Room(room) => {

@@ -189,6 +189,13 @@ impl Document {
                     continue;
                 }
                 Ok(Shape::Grid(grid)) => grid.straight(),
+                Ok(Shape::Plane(plane)) if plane.heights.is_some() => {
+                    // One that slopes is no distance from anything.
+                    if let Some(z) = plane.height() {
+                        add(Edge::Line, level(z, [near.x, near.x + 1.0]));
+                    }
+                    continue;
+                }
                 Ok(Shape::Plane(plane)) => Some(plane.line),
                 _ => None,
             };

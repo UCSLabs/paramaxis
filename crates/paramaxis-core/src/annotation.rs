@@ -136,7 +136,7 @@ impl Document {
         let Reference { element, part } = reference;
         let line = match &self.instance(element).ok()?.shape {
             Shape::Grid(grid) => grid.straight()?,
-            Shape::Plane(plane) => plane.line,
+            Shape::Plane(plane) if plane.heights.is_none() => plane.line,
             Shape::Part(of) => {
                 let host = self.wall_shape(of.host).ok();
                 let crate::PartShape::Wall(shape) =
