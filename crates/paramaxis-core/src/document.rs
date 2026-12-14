@@ -899,7 +899,14 @@ impl Document {
 
     /// Where a section cuts, and how far it sees. It looks to the left of the line.
     pub fn section_cut(&self, id: ElementId) -> Result<(Line2, f64)> {
-        self.section(id).map(|s| (s.line, s.depth))
+        let section = self.section(id)?;
+        Ok(match section.of {
+            Some(crate::Side::Section(of)) => {
+                let of = self.cutting(of)?;
+                (of.line, of.depth)
+            }
+            _ => (section.line, section.depth),
+        })
     }
 
     /// Every section, in order of creation.
@@ -2119,6 +2126,8 @@ impl Document {
             Record::Instance(i) => match i.shape {
                 Shape::Level(_) => Self::instance_built_ins(Category::Levels),
                 Shape::Grid(_) | Shape::Plane(_) => Self::instance_built_ins(Category::Grids),
+                // A callout sees as far as what it is of.
+                Shape::Section(Section { of: Some(_), .. }) => &[Name],
                 Shape::Section(_) => Self::instance_built_ins(Category::Sections),
                 Shape::Part(_) => Self::instance_built_ins(Category::Parts),
                 Shape::Line(_) => Self::instance_built_ins(Category::Lines),
@@ -2998,8 +3007,9 @@ impl Record {
                 ids.contains(&i.type_id)
                     || i.option.is_some_and(|o| ids.contains(&o))
                     || match &i.shape {
-                        Shape::Level(_) | Shape::Grid(_) | Shape::Section(_) | Shape::Plane(_) => {
-                            false
+                        Shape::Level(_) | Shape::Grid(_) | Shape::Plane(_) => false,
+                        Shape::Section(section) => {
+                            matches!(section.of, Some(crate::Side::Section(of)) if ids.contains(&of))
                         }
                         Shape::Part(part) => ids.contains(&part.host),
                         Shape::Line(crate::ModelLine { plane, .. })

@@ -461,7 +461,7 @@ impl App {
         let sheet = self.doc.sheet_of(view);
         let sheet = sheet.and_then(|id| self.doc.sheet(id).ok());
         let on = sheet.and_then(|s| s.viewports.iter().find(|v| v.view == view));
-        on.map_or(USUAL_SCALE, |v| v.scale)
+        on.map_or_else(|| self.doc.usual_scale(view), |v| v.scale)
     }
 
     fn leaf(&self, what: Printed) -> Leaf {

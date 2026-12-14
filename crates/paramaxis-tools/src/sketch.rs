@@ -1268,7 +1268,7 @@ fn view_of(doc: &Document, on: Line2) -> Result<(Side, Plane)> {
     let facing = facing.map(|f| (Side::Facing(f), Plane::facing(f)));
     let sections = doc.sections().into_iter().filter_map(|id| {
         let (line, _) = doc.section_cut(id).ok()?;
-        Some((Side::Section(id), Plane::section(line)))
+        (!doc.is_side_callout(id)).then_some((Side::Section(id), Plane::section(line)))
     });
     let (x, y) = on.direction_at(0.0);
     let square = |plane: &Plane| {

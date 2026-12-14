@@ -99,6 +99,7 @@ impl DraftKind {
                 | Self::Item
                 | Self::Row
                 | Self::Insulation
+                | Self::Callout
         )
     }
 }
@@ -133,6 +134,21 @@ fn retype(
         _ => {}
     }
     Ok(made)
+}
+
+/// A view of part of an elevation or section, named after it.
+fn side_callout(doc: &mut Document, side: Side, corners: [Point2; 2]) -> Result<ElementId> {
+    let of = match doc.whole_side(side) {
+        Side::Section(id) => doc.name(id)?.to_string(),
+        Side::Facing(facing) => facing.name().into(),
+        _ => String::new(),
+    };
+    let sections = doc.sections();
+    let taken = |n: &String| sections.iter().any(|id| doc.name(*id) == Ok(n));
+    let mut names = (1..).map(|n| format!("{of} - Callout {n}"));
+    let name = names.find(|n| !taken(n));
+    let name = name.expect("there is always another number");
+    doc.transact("Callout", |t| t.create_side_callout(side, &name, corners))
 }
 
 fn seen_from(doc: &Document, side: Side) -> Result<Plane> {
@@ -821,11 +837,14 @@ impl DraftTool {
         at: Point2,
     ) -> Result<Option<ElementId>> {
         if let (true, [from]) = (self.kind.is_box(), &self.points[..]) {
-            let corners = [*from, at];
+            let (corners, side) = ([*from, at], self.side);
             self.escape();
             if self.kind == DraftKind::Crop {
                 doc.transact("Crop View", |t| t.set_crop(view, Some(corners)))?;
                 return Ok(Some(view));
+            }
+            if let Some(side) = side {
+                return side_callout(doc, side, corners).map(Some);
             }
             let name = doc.name(view)?.to_string();
             let names = (1..).map(|n| format!("{name} - Callout {n}"));

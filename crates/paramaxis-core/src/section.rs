@@ -105,25 +105,28 @@ impl Section {
 impl Document {
     /// The parts of a section, of which there is one if it is straight.
     pub fn section_steps(&self, id: ElementId) -> Result<Vec<SectionStep>> {
-        self.section(id).map(Section::steps)
+        match self.whole_side(Side::Section(id)) {
+            Side::Section(whole) => self.section(whole).map(Section::steps),
+            _ => self.section(id).map(Section::steps),
+        }
     }
 
     /// A section as it is drawn in plan, from corner to corner.
     pub fn section_path(&self, id: ElementId) -> Result<Vec<Point2>> {
-        let section = self.section(id)?;
+        let section = self.cutting(id)?;
         Ok(path(section.line, &section.steps()))
     }
 
     /// The edges of all that a section sees in plan, from one end of its line
     /// round to the other.
     pub fn section_reach(&self, id: ElementId) -> Result<Vec<Point2>> {
-        self.section(id).map(reach)
+        self.cutting(id).map(reach)
     }
 
     /// Where the parts of a section can be taken hold of in plan: each part in
     /// its middle, each jog, its start and end, and then how far it sees.
     pub fn section_grips(&self, id: ElementId) -> Result<Vec<Point2>> {
-        let section = self.section(id)?;
+        let section = self.cutting(id)?;
         let (line, steps) = (section.line, section.steps());
         let parts = steps
             .iter()
@@ -156,7 +159,7 @@ impl Document {
 
     /// Also how much further along everything on it is, if it starts elsewhere.
     fn dragged(&self, id: ElementId, grip: usize, to: Point2, step: f64) -> Result<(Section, f64)> {
-        let mut section = self.section(id)?.clone();
+        let mut section = self.cutting(id)?.clone();
         let mut steps = section.steps();
         let (along, beyond) = measure(section.line, to);
         let round = |v: f64| (v / step).round() * step;
@@ -250,7 +253,7 @@ impl Transaction<'_> {
     /// Cuts a section in two at the point nearest to `at`, so that each part
     /// can be moved by itself.
     pub fn split_section(&mut self, id: ElementId, at: Point2) -> Result<()> {
-        let mut section = self.section(id)?.clone();
+        let mut section = self.cutting(id)?.clone();
         let (along, _) = measure(section.line, at);
         let mut steps = section.steps();
         let Some(i) = steps.iter().position(|s| along > s.from && along < s.to) else {
@@ -285,9 +288,12 @@ impl Transaction<'_> {
             return Ok(());
         }
         // Places on it are measured from where it starts.
-        let side = Some(Side::Section(id));
+        let side = Side::Section(id);
+        let callouts = self.side_callouts(side).into_iter();
+        let sides = callouts.map(|(id, _)| Side::Section(id));
+        let sides: Vec<_> = sides.chain([side]).collect();
         let drawn = self.instances().filter_map(|(id, i)| match &i.shape {
-            Shape::Drafting(d) if d.side == side => Some(id),
+            Shape::Drafting(d) if d.side.is_some_and(|s| sides.contains(&s)) => Some(id),
             _ => None,
         });
         let drawn: Vec<_> = drawn.collect();
@@ -299,11 +305,13 @@ impl Transaction<'_> {
                 }
             })?;
         }
-        let mut upright = self.own_upright(side);
-        if let Some(crop) = &mut upright.crop {
-            crop.low[0] += by;
-            crop.high[0] += by;
-            self.write_upright(upright);
+        for side in sides {
+            let mut upright = self.own_upright(Some(side));
+            if let Some(crop) = &mut upright.crop {
+                crop.low[0] += by;
+                crop.high[0] += by;
+                self.write_upright(upright);
+            }
         }
         Ok(())
     }

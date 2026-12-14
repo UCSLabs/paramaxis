@@ -42,7 +42,7 @@ use crate::walk::{Hold, Trail};
 /// How near the pointer must be to pick or snap, in pixels.
 pub const REACH: f32 = 10.0;
 /// Clicks closer together than this are one double click.
-const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+pub const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// How far the pointer must be dragged to make a box, in pixels.
 pub const BOX_THRESHOLD: f32 = 5.0;
 pub const SHEET: Color = Color::WHITE;
@@ -698,17 +698,7 @@ impl Plan {
             self.shades.extend(slabs);
         }
         let callouts = doc.callouts_in(self.id).into_iter();
-        let callouts = callouts.map(|(id, part)| Callout {
-            id,
-            name: {
-                let name = doc.name(id).unwrap_or_default();
-                match doc.place_on_sheet(Placed::Plan(id)) {
-                    Some(place) => format!("{name}, {place}"),
-                    None => name.into(),
-                }
-            },
-            part,
-        });
+        let callouts = callouts.map(|(id, part)| Callout::new(doc, Placed::Plan(id), id, part));
         self.callouts = callouts.collect();
         let marks = doc.annotations(self.id, model).into_iter();
         self.marks = marks.map(|(id, a)| (id, Mark::new(doc, a))).collect();
@@ -1274,11 +1264,8 @@ impl Plan {
         }
         d.pen = Pen::default();
         d.layer = "Callouts";
-        for Callout { name, part, .. } in &self.callouts {
-            let corners = corners(*part).map(paper);
-            d.dashed([&corners[..], &corners[..1]].concat(), MEDIUM, INK);
-            let at = p(corners[3].x, corners[3].y + TEXT);
-            d.text(at, TEXT, name, INK, Align::Left);
+        for callout in &self.callouts {
+            callout.add_to(&mut d, paper);
         }
         if let Some(crop) = self.crop {
             d = d.cropped(crop.map(paper));
@@ -1824,7 +1811,7 @@ pub fn draw_note(frame: &mut Frame, note: &NoteShape, view: Transform, scale: u3
 }
 
 /// Writes text to scale, at an angle in radians. Too small to read, it is left out.
-fn write(
+pub fn write(
     frame: &mut Frame,
     text: &str,
     at: Point,
@@ -2495,9 +2482,7 @@ impl Canvas<'_> {
     fn callout_on_screen(&self, size: Size) -> Option<(&Callout, [f32; 4])> {
         let is_free = self.tool.is_none() && self.selected.is_empty();
         let callout = self.plan.chosen_callout().filter(|_| is_free)?;
-        let view = self.transform(size);
-        let [a, b] = callout.part.map(|q| view.to_screen(q, size));
-        Some((callout, [a.x, b.y, b.x, a.y]))
+        Some((callout, callout.on_screen(self.transform(size), size)))
     }
 
     /// What of the callout that was chosen would be dragged from a place.
@@ -2937,17 +2922,8 @@ impl canvas::Program<Message> for Canvas<'_> {
                 for (id, mark) in &plan.marks {
                     mark.draw(frame, view, plan.scale, plan.ink(*id, INK));
                 }
-                for Callout { name, part, .. } in &plan.callouts {
-                    let [a, b, c, d] = corners(*part).map(|q| view.to_screen(q, size));
-                    let path = Path::new(|path| {
-                        path.move_to(a);
-                        [b, c, d].into_iter().for_each(|q| path.line_to(q));
-                        path.close();
-                    });
-                    frame.stroke(&path, dashed(INK));
-                    let height = (PAPER_TEXT * f64::from(plan.scale) / view.scale) as f32;
-                    let at = Point::new(d.x, d.y - height);
-                    write(frame, name, at, 0.0, height, INK, false);
+                for callout in &plan.callouts {
+                    callout.draw(frame, view, plan.scale);
                 }
             };
             match (self.plan.crop, region) {
@@ -2978,14 +2954,10 @@ impl canvas::Program<Message> for Canvas<'_> {
             let near = state.edge.or(near.and_then(|at| self.edge_at(at, size)));
             cropping::draw_handles(&mut overlay, crop, (tone(ACCENT), tone(SHEET)), near);
         }
-        if let Some((_, [left, top, right, bottom])) = self.callout_on_screen(size) {
-            let (at, across) = (Point::new(left, top), Size::new(right - left, bottom - top));
-            overlay.stroke(&Path::rectangle(at, across), stroke(ACCENT, 1.5));
+        if let Some((_, edges)) = self.callout_on_screen(size) {
             let near = cursor.position_in(bounds);
-            let edges = [left, top, right, bottom];
             let near = near.and_then(|at| cropping::nearest(edges, at, size));
-            let near = state.callout.map(|c| c.0).or(near);
-            cropping::draw_handles(&mut overlay, edges, (tone(ACCENT), tone(SHEET)), near);
+            callouts::draw_chosen(&mut overlay, edges, state.callout.map(|c| c.0).or(near));
         }
         let strength = |id: &ElementId| {
             if self.selected.contains(id) {

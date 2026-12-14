@@ -353,7 +353,8 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
     let planes = planes.map(|(id, line)| plan_line(id, Category::ReferencePlanes, line));
     let sections = doc.sections().into_iter().filter_map(|id| {
         let (line, _) = doc.section_cut(id).ok()?;
-        let path = doc.section_path(id).ok().filter(|p| p.len() > 2);
+        // Callouts of elevations and sections are shown on those.
+        let path = Some(doc.section_path(id).ok()?).filter(|p| p.len() > 2);
         let place = doc.place_on_sheet(Placed::Section(id));
         let name = doc.name(id).unwrap_or_default();
         Some(PlanLine {

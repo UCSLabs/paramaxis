@@ -574,7 +574,7 @@ impl<'a> Transaction<'a> {
     }
 
     /// Adds an element that is known by its name, which must be unused.
-    fn add_named(&mut self, category: Category, shape: Shape) -> Result<ElementId> {
+    pub(crate) fn add_named(&mut self, category: Category, shape: Shape) -> Result<ElementId> {
         let name = shape.name().unwrap_or_default().to_string();
         self.check_unique(&name, None, same_kind(&shape))?;
         self.add_to(category, shape)
@@ -632,6 +632,11 @@ impl<'a> Transaction<'a> {
             .filter(|(_, r)| is_alike(r))
             .filter_map(|(id, _)| self.name(id).ok())
             .collect();
+        // Callouts are named after what they are of.
+        let last = self
+            .iter()
+            .filter(|(id, r)| is_alike(r) && !self.is_side_callout(*id));
+        let last = last.filter_map(|(id, _)| self.name(id).ok()).last();
         let first = match shape {
             Shape::Level(_) => "L0",
             Shape::Section(_) => "Section 0",
@@ -640,7 +645,7 @@ impl<'a> Transaction<'a> {
         };
         // Only grids run through the alphabet: a level after GF is not GG.
         let letters = matches!(shape, Shape::Grid(_));
-        let mut name = increment(taken.last().copied().unwrap_or(first), letters);
+        let mut name = increment(last.unwrap_or(first), letters);
         while taken.contains(&name.as_str()) {
             name = increment(&name, letters);
         }
@@ -692,6 +697,7 @@ impl<'a> Transaction<'a> {
             line,
             depth,
             jogs: vec![],
+            of: None,
         });
         let name = self.next_name(&shape);
         shape.set_name(&name);
@@ -924,7 +930,7 @@ impl<'a> Transaction<'a> {
 
     /// Turns a section to look the other way.
     pub fn flip_section(&mut self, id: ElementId) -> Result<()> {
-        let mut section = self.section(id)?.clone();
+        let mut section = self.cutting(id)?.clone();
         section.turn(true);
         section.line = Line2::new(section.line.end, section.line.start);
         self.put_section(id, section)
@@ -1674,7 +1680,7 @@ impl<'a> Transaction<'a> {
             (B::Elevation, Value::Length(v)) => self.move_level(target, v),
             (B::FarClip, Value::Length(v)) => {
                 check_depth(v)?;
-                let section = self.section(target)?.clone();
+                let section = self.cutting(target)?.clone();
                 self.put_section(
                     target,
                     Section {

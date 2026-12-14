@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 use glam::{Vec2, Vec3};
 use iced::widget::canvas::{self, Frame, Path};
@@ -21,6 +22,7 @@ use paramaxis_tools::{
 };
 use paramaxis_view::{FlatView, Projection, Ray, Scene};
 
+use crate::callouts::{self, Callout};
 use crate::cropping;
 use crate::linework::{Found, Linework, LineworkTool, beside, closed, sides};
 use crate::menu::Drag;
@@ -99,6 +101,16 @@ pub enum Message {
     Sketched(Pointer, Choice),
     /// A right click on something, and where in the window.
     Menu(Option<ElementId>, Point),
+    /// The outline of a callout was clicked.
+    Callout(ElementId),
+    /// It was right-clicked, at a place in the window.
+    CalloutMenu(ElementId, Point),
+    /// An edge of it, or all of it, is being dragged, in a view.
+    CalloutTo(ElementId, [Point2; 2], Transform),
+    /// It was let go.
+    CalloutMoved,
+    /// A double click on one.
+    Opened(ElementId),
     /// An edge of the frame is being dragged, in a view.
     CropTo([Point2; 2], Transform),
     /// It was let go.
@@ -207,6 +219,9 @@ pub struct Elevation {
     pub frame: Option<[Point2; 2]>,
     /// Whether the edges of that are left out.
     pub hides_frame: bool,
+    /// Which parts of it other views enlarge, and the one that was clicked.
+    pub callouts: Vec<Callout>,
+    pub chosen: Option<ElementId>,
     extent: Option<[(f64, f64); 2]>,
     faces: Vec<CutFace>,
     /// What some of those are outlined in, if not in black.
@@ -280,6 +295,8 @@ impl Elevation {
             crop: None,
             frame: None,
             hides_frame: false,
+            callouts: vec![],
+            chosen: None,
             extent: None,
             faces: vec![],
             inks: BTreeMap::new(),
@@ -336,6 +353,11 @@ impl Elevation {
         within && self.reaches(at.x) && self.rises_to(at.y)
     }
 
+    /// Whether it is cut where its plane is, and not from outside.
+    pub fn is_cut(&self) -> bool {
+        self.crop.is_some()
+    }
+
     /// A frame round all there is, with its levels.
     pub fn round(&self) -> CropFrame {
         let [mut low, mut high] = self.built();
@@ -376,7 +398,9 @@ impl Elevation {
         self.hides_frame = crop.is_some_and(|c| c.unseen);
         // Its ground is seen edge on.
         self.sun = crate::sun::light_of(doc, &doc.sun(), &upright, None);
-        match self.source {
+        // A callout shows what the view it is of does.
+        let whole = self.side().map(|side| doc.whole_side(side));
+        match whole.and_then(Source::of).unwrap_or(self.source) {
             Source::Facing(facing) => {
                 self.plane = Plane::facing(facing);
                 let (near, far) = depths(model, &self.plane).unwrap_or((0.0, 0.0));
@@ -416,6 +440,8 @@ impl Elevation {
                 self.faces = cut_faces(model, &self.plane, self.sight());
             }
         }
+        let callouts = self.side().map(|side| callouts::on_side(doc, side));
+        self.callouts = callouts.unwrap_or_default();
         self.linework = match self.side() {
             Some(side) => Linework::new(doc, model, EdgeView::Upright(Some(side)), 100),
             None => Linework::default(),
@@ -529,7 +555,7 @@ impl Elevation {
     }
 
     /// Opposite corners of what there is to see, with a little room round it.
-    fn built(&self) -> [Point2; 2] {
+    pub fn built(&self) -> [Point2; 2] {
         let [(left, right), (low, high)] = self.extent.unwrap_or([(0.0, 10_000.0), (0.0, 3000.0)]);
         let room = 500.0;
         [
@@ -968,6 +994,10 @@ struct State {
     press: Option<(Point, Option<ElementId>)>,
     /// The edge of the frame that is held.
     edge: Option<usize>,
+    /// The edge of a callout that is held, or all of it, and where it was last.
+    callout: Option<(usize, Point2)>,
+    /// The last click, as the next may make a double one.
+    last: Option<(Instant, Point)>,
     modifiers: keyboard::Modifiers,
 }
 
@@ -1015,6 +1045,39 @@ impl Overlay<'_> {
 
     fn edge_at(&self, at: Point, size: Size) -> Option<usize> {
         cropping::nearest(self.frame_on_screen(size)?, at, size)
+    }
+
+    /// The callout whose outline is under the pointer, while things are picked.
+    fn callout_at(&self, at: Point, size: Size) -> Option<&Callout> {
+        let is_free = self.picking && self.tool.is_none() && self.draws.is_none();
+        let view = self.elevation.transform(size);
+        let pointer = Pointer {
+            at: view.to_model(at, size),
+            reach: f64::from(REACH) * view.scale(),
+            orthogonal: false,
+        };
+        self.elevation.callout_at(pointer).filter(|_| is_free)
+    }
+
+    /// The callout that was chosen, and where it is on the screen.
+    fn callout_on_screen(&self, size: Size) -> Option<(&Callout, [f32; 4])> {
+        let is_free = self.picking && self.tool.is_none() && self.draws.is_none();
+        let callout = self.elevation.chosen_callout();
+        let callout = callout.filter(|_| is_free && self.selected.is_empty())?;
+        Some((
+            callout,
+            callout.on_screen(self.elevation.transform(size), size),
+        ))
+    }
+
+    /// What of that would be dragged from a place.
+    fn callout_edge_at(&self, at: Point, size: Size) -> Option<usize> {
+        let (callout, edges) = self.callout_on_screen(size)?;
+        let whole = || {
+            let under = self.callout_at(at, size)?;
+            (under.id == callout.id).then_some(callouts::WHOLE)
+        };
+        cropping::nearest(edges, at, size).or_else(whole)
     }
 
     /// The levels that can be picked.
@@ -1376,6 +1439,22 @@ impl canvas::Program<Message> for Overlay<'_> {
                     state.note = Some(held);
                     return Some(canvas::Action::capture());
                 }
+                let now = Instant::now();
+                let is_double = state.last.take().is_some_and(|(then, place)| {
+                    now - then < plan::DOUBLE_CLICK && place.distance(at) < plan::BOX_THRESHOLD
+                });
+                state.last = (!is_double).then_some((now, at));
+                let callout = self.callout_at(at, size).map(|c| c.id);
+                if let Some(id) = callout.filter(|_| is_double) {
+                    return publish(Message::Opened(id)).map(canvas::Action::and_capture);
+                }
+                if let Some(edge) = self.callout_edge_at(at, size) {
+                    state.callout = Some((edge, view.to_model(at, size)));
+                    return Some(canvas::Action::capture());
+                }
+                if let Some(id) = callout {
+                    return publish(Message::Callout(id)).map(canvas::Action::and_capture);
+                }
                 let choice = Choice::from(state.modifiers);
                 if let Some(message) = self.tick_at(at, size) {
                     return publish(message).map(canvas::Action::and_capture);
@@ -1415,6 +1494,12 @@ impl canvas::Program<Message> for Overlay<'_> {
                 inside?;
                 state.pan = Some(Drag::new(button, cursor.position()?));
                 Some(canvas::Action::capture())
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if state.callout.is_some() =>
+            {
+                state.callout = None;
+                publish(Message::CalloutMoved).map(canvas::Action::and_capture)
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
                 if state.edge.is_some() =>
@@ -1490,6 +1575,10 @@ impl canvas::Program<Message> for Overlay<'_> {
                         return Some(canvas::Action::capture());
                     };
                     let local = at - (bounds.position() - Point::ORIGIN);
+                    if let Some(callout) = self.callout_at(local, size) {
+                        return publish(Message::CalloutMenu(callout.id, at))
+                            .map(canvas::Action::and_capture);
+                    }
                     let named = self.name_under(local, size).map(|(id, _)| id);
                     let under = named.or_else(|| self.level_under(local, size));
                     let under = under.or_else(|| self.pick(local, size));
@@ -1517,6 +1606,13 @@ impl canvas::Program<Message> for Overlay<'_> {
                     let to = view.to_model(at, size);
                     let frame = cropping::moved(self.elevation.frame?, edge, to);
                     return publish(Message::CropTo(frame, view));
+                }
+                if let Some((edge, from)) = state.callout {
+                    let (callout, _) = self.callout_on_screen(size)?;
+                    let to = view.to_model(position - (bounds.position() - Point::ORIGIN), size);
+                    state.callout = Some((edge, to));
+                    let part = callout.dragged(edge, from, to);
+                    return publish(Message::CalloutTo(callout.id, part, view));
                 }
                 if let Some(held) = &mut state.note {
                     let at = position - (bounds.position() - Point::ORIGIN);
@@ -1724,6 +1820,9 @@ impl canvas::Program<Message> for Overlay<'_> {
                 let ink = if chosen { own.colored(ACCENT) } else { own };
                 mark.draw(frame, view, 100, ink);
             }
+            for callout in &self.elevation.callouts {
+                callout.draw(frame, view, 100);
+            }
         };
         // By itself, as a frame puts what is clipped under all else in it.
         let mut written = Frame::new(renderer, size);
@@ -1892,6 +1991,11 @@ impl canvas::Program<Message> for Overlay<'_> {
         {
             plan::draw_box(&mut over, start, end);
         }
+        if let Some((_, edges)) = self.callout_on_screen(size) {
+            let near = cursor.position_in(bounds);
+            let near = near.and_then(|at| cropping::nearest(edges, at, size));
+            callouts::draw_chosen(&mut over, edges, state.callout.map(|c| c.0).or(near));
+        }
         if let Some(edges) = self.frame_on_screen(size) {
             let near = cursor.position_in(bounds);
             let near = state.edge.or(near.and_then(|at| self.edge_at(at, size)));
@@ -1914,9 +2018,11 @@ impl canvas::Program<Message> for Overlay<'_> {
             return mouse::Interaction::default();
         };
         let is_moving = state.held.as_ref().is_some_and(|h| h.has_moved);
-        if state.pan.is_some() || state.edge.is_some() || is_moving {
+        if state.pan.is_some() || state.edge.is_some() || state.callout.is_some() || is_moving {
             mouse::Interaction::Grabbing
-        } else if self.edge_at(at, bounds.size()).is_some() {
+        } else if self.edge_at(at, bounds.size()).is_some()
+            || self.callout_edge_at(at, bounds.size()).is_some()
+        {
             mouse::Interaction::Grab
         } else if self.tool.is_some() || self.draws.is_some() {
             mouse::Interaction::Crosshair

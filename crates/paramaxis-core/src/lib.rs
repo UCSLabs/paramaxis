@@ -69,6 +69,7 @@ mod section;
 mod services;
 mod sharing;
 mod sheet;
+mod side_callout;
 mod side_note;
 mod site;
 mod slab;

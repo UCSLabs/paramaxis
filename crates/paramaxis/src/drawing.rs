@@ -632,6 +632,12 @@ fn elevation(
     let mut drawing = Drawing::default();
     let pens = doc.pens(scale as u32);
     let mut steps = vec![];
+    // A callout shows what the view it is of does.
+    let source = match doc.whole_side(side) {
+        Side::Facing(facing) => Source::Facing(facing),
+        Side::Section(id) => Source::Section(id),
+        _ => source,
+    };
     let (plane, range, crop) = match source {
         Source::Facing(facing) => {
             let plane = Plane::facing(facing);
@@ -844,9 +850,16 @@ fn elevation(
         }
         drawing.pen = Pen::default();
     };
+    // The part that each callout shows, but for the one that this is.
+    let callouts = |drawing: &mut Drawing| {
+        for callout in crate::callouts::on_side(doc, side) {
+            callout.add_to(drawing, |q| paper(q.x, q.y));
+        }
+    };
     // Levels and grids run on past the frame, but nothing else does.
     if let Some(CropFrame { low, high, .. }) = frame {
         write(&mut drawing);
+        callouts(&mut drawing);
         drawing = drawing.cropped([paper(low[0], low[1]), paper(high[0], high[1])]);
     }
 
@@ -894,6 +907,7 @@ fn elevation(
     }
     if frame.is_none() {
         write(&mut drawing);
+        callouts(&mut drawing);
     }
     drawing
 }

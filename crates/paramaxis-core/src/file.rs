@@ -99,8 +99,9 @@ use crate::{
 /// 122 what railings go up and down with,
 /// 123 grids of curtain walls changed by hand,
 /// 124 stairs that go on past their top level,
-/// and 125 arrays. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 125;
+/// 125 arrays,
+/// and 126 callouts of elevations and sections. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 126;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -505,6 +506,9 @@ impl Document {
                         Shape::Section(section) => {
                             unique("section".into(), &section.name)?;
                             check_straight(section.line)?;
+                            if let Some(of) = section.of {
+                                self.check_callout(of)?;
+                            }
                             section.depth.is_finite()
                                 && section.depth > 0.0
                                 && (section.jogs.is_empty() || section.check().is_ok())

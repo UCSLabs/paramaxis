@@ -184,7 +184,7 @@ impl Document {
             Shape::Grid(_) | Shape::Plane(_) => WorkPlane::Datum(id),
             Shape::Line(line) => line.plane,
             Shape::Text(text) => text.plane,
-            Shape::Section(section) => WorkPlane::Upright(section.line),
+            Shape::Section(_) => WorkPlane::Upright(self.section_cut(id)?.0),
             Shape::Wall(wall) if wall.slant == 0.0 => {
                 let face = self.wall_geometry(id)?.exterior_face;
                 if face.is_arc() {

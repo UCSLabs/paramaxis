@@ -201,6 +201,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 190. Copying in one project and pasting into another (9.2)
 191. Offset and Scale by clicks, pins that show, and the number of an array on the plan (11)
 192. Rails that go on over landings and round corners (9.1)
+193. Callouts of elevations and sections (9.7)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -347,7 +348,8 @@ Cloud features are excluded, as in the spec (21).
   elevations and sections are as at 1:100. Half of a thick one can be hidden where a
   face in front of it meets it.
 - Only plans can have parts that share their writing, and those are cropped one at a time.
-  Only plans can be enlarged in callouts, and crops are always upright rectangles. Sections
+  Crops and callouts are always upright rectangles, and callouts are not made by
+  referring to a view there is already. Sections
   are never wider than their line, whatever their crop. A callout's outline
   is not selected along with other things, only by itself. Writing that starts inside a
   crop is printed whole, but cut off at the edge on screen.

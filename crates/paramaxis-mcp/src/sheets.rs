@@ -58,13 +58,24 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "create_callout",
-        about: "Adds a plan of part of another at a larger scale, marked on it.",
+        about: "Adds a view of part of a plan, elevation or section at a larger scale, marked \
+                on it.",
         required: &[
-            PLAN,
+            PLACED,
             ("name", Text, ""),
-            ("corners", Points, "Two opposite corners of what it shows."),
+            (
+                "corners",
+                Points,
+                "Two opposite corners of what it shows. On an elevation or section those are mm \
+                 across and up: across from the start of a section's line, or as x or y goes on \
+                 an elevation, which is minus that on the north and west ones.",
+            ),
         ],
-        optional: &[("scale", Number, "Such as 20, for 1:20.")],
+        optional: &[(
+            "scale",
+            Number,
+            "Such as 20, for 1:20. For plans only: place_view says how large the rest are.",
+        )],
     },
     Operation {
         name: "duplicate_view",
@@ -393,6 +404,25 @@ pub fn run(
             one(id)
         }
         "create_callout" => {
+            let side = match placed(t, names, a)? {
+                Placed::Elevation(facing) => Some(Side::Facing(facing)),
+                Placed::Section(id) => Some(Side::Section(id)),
+                _ => None,
+            };
+            if let Some(side) = side {
+                if a.get("scale").is_some() {
+                    return Err(
+                        "\"scale\" is for callouts of plans: give it when this is put \
+                                on a sheet"
+                            .into(),
+                    );
+                }
+                return one(t.create_side_callout(
+                    side,
+                    a.text("name")?,
+                    corners(a, "corners")?,
+                )?);
+            }
             let of = plan(t, names, a)?;
             let id = t.create_callout(of, a.text("name")?, corners(a, "corners")?)?;
             if let Some(scale) = scale(a)? {
@@ -554,7 +584,7 @@ pub fn run(
                 sheet.viewports.push(Viewport {
                     view,
                     at: Point2::new(w / 2.0, h / 2.0),
-                    scale: 100,
+                    scale: t.usual_scale(view),
                     part,
                 });
                 sheet.viewports.len() - 1
@@ -635,7 +665,19 @@ pub fn views(project: &mut Project) -> Outcome {
     let sections = doc.sections().into_iter().map(|id| {
         let mut out = about(Placed::Section(id));
         out.insert("name".into(), json!(name(id)));
-        if let Ok((line, depth)) = doc.section_cut(id) {
+        if doc.is_side_callout(id) {
+            let of = match doc.whole_side(Side::Section(id)) {
+                Side::Facing(facing) => json!(facing.name()),
+                Side::Section(whole) => json!(whole.number()),
+                _ => Json::Null,
+            };
+            out.insert("callout_of".into(), of);
+            if let Some(crop) = doc.upright(Some(Side::Section(id))).crop {
+                let corner = |[x, y]: [f64; 2]| at(Point2::new(x, y));
+                let corners = json!([corner(crop.low), corner(crop.high)]);
+                out.insert("crop".into(), corners);
+            }
+        } else if let Ok((line, depth)) = doc.section_cut(id) {
             out.insert("from".into(), at(line.start));
             out.insert("to".into(), at(line.end));
             out.insert("depth".into(), tidy(depth));

@@ -804,6 +804,38 @@ fn rooflights_are_cut_in_one_roof() {
 }
 
 #[test]
+fn parts_of_elevations_and_sections_are_enlarged() {
+    let mut server = opened();
+    let corners = json!([[0, 0], [2000, 2500]]);
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_section", "from": [0, 0], "to": [8000, 0], "as": "cut"},
+            {"op": "create_callout", "view": "$cut", "name": "Eaves", "corners": corners,
+             "as": "eaves"},
+            {"op": "create_callout", "view": "South", "name": "Porch", "corners": corners},
+            {"op": "create_sheet", "name": "Details", "as": "sheet"},
+            {"op": "place_view", "sheet": "$sheet", "view": "$eaves"},
+        ]),
+    )
+    .unwrap();
+    let views = call(&mut server, "list_views", json!({})).unwrap();
+    let sections = views["sections"].as_array().unwrap();
+    assert_eq!(
+        sections[1]["callout_of"],
+        made["results"][0]["ids"][0].clone()
+    );
+    assert_eq!(sections[2]["callout_of"], "South");
+    assert_eq!(sections[1]["crop"], corners);
+    assert!(sections[1].get("from").is_none());
+    let sheets = views["sheets"].as_array().unwrap();
+    assert_eq!(sheets.last().unwrap()["views"][0]["scale"], 50);
+    let scaled = json!({"op": "create_callout", "view": "South", "name": "Door", "scale": 20,
+                        "corners": corners});
+    assert!(edit(&mut server, json!([scaled])).is_err());
+}
+
+#[test]
 fn a_set_of_drawings_can_be_made() {
     let mut server = opened();
     let door = type_like(&mut server, "Doors", "Single");

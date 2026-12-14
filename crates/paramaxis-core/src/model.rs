@@ -424,6 +424,10 @@ pub(crate) struct Section {
     /// cuts, if it is not all on the line.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jogs: Vec<[f64; 2]>,
+    /// The elevation or section that it enlarges part of, if it is a callout.
+    /// Then it shows what that does, whatever its own line is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<crate::Side>,
 }
 
 impl Shape {

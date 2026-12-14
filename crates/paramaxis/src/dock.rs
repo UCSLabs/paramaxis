@@ -54,7 +54,11 @@ impl Panel {
             }
             Self::Elevation(Source::WorkPlane) => "Work Plane Viewer",
             Self::Elevation(Source::Section(id)) => {
-                return format!("Section: {}", doc.name(id).unwrap_or_default());
+                let name = doc.name(id).unwrap_or_default();
+                return match doc.is_side_callout(id) {
+                    true => format!("Callout: {name}"),
+                    false => format!("Section: {name}"),
+                };
             }
             Self::Saved(id) => {
                 return format!("3D View: {}", doc.name(id).unwrap_or_default());

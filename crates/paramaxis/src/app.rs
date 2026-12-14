@@ -1928,7 +1928,7 @@ impl App {
         sheet.viewports.push(paramaxis_core::Viewport {
             view,
             at,
-            scale: 100,
+            scale: self.doc.usual_scale(view),
             part: None,
         });
         let last = sheet.viewports.len() - 1;
@@ -2253,7 +2253,7 @@ impl App {
                     view: choice.view,
                     // Clear of the title block, at the bottom right.
                     at: paramaxis_core::Point2::new(w / 2.0, h / 2.0 + 20.0),
-                    scale: 100,
+                    scale: self.doc.usual_scale(choice.view),
                     part: None,
                 });
                 let last = sheet.viewports.len() - 1;
@@ -2418,9 +2418,35 @@ impl App {
                     elevation.set_view(Some(view));
                 }
             }
-            M::Picked(picked, choice) => return self.pick(picked, choice),
+            M::Picked(picked, choice) => {
+                self.choose_side_callout(source, None);
+                return self.pick(picked, choice);
+            }
+            M::Callout(callout) => {
+                self.notice = None;
+                self.choose(vec![], Choice::Replace);
+                self.choose_side_callout(source, Some(callout));
+            }
+            M::CalloutMenu(callout, at) => {
+                self.choose(vec![], Choice::Replace);
+                self.choose_side_callout(source, Some(callout));
+                self.open_menu(Panel::Elevation(source), None, at);
+            }
+            M::CalloutTo(callout, part, view) => {
+                if let Some(elevation) = self.elevations.get_mut(&source) {
+                    // Otherwise it would refit, and move under the pointer.
+                    elevation.set_view(Some(view));
+                    let mut callouts = elevation.callouts.iter_mut();
+                    if let Some(callout) = callouts.find(|c| c.id == callout) {
+                        callout.part = part;
+                    }
+                }
+            }
+            M::CalloutMoved => self.keep_side_callout(source),
+            M::Opened(callout) => self.open_view(Panel::Elevation(Source::Section(callout))),
             M::Boxed(caught, choice) => {
                 self.notice = None;
+                self.choose_side_callout(source, None);
                 self.choose(caught, choice);
             }
             M::Menu(under, at) => self.open_menu(Panel::Elevation(source), under, at),
@@ -2617,9 +2643,9 @@ impl App {
                                 made.map(Some)
                             }
                             None if rooms => {
-                                self.notice = Some(match source {
-                                    Source::Section(_) => "There is no room there.".into(),
-                                    _ => "Rooms are tagged on sections.".into(),
+                                self.notice = Some(match elevation.is_cut() {
+                                    true => "There is no room there.".into(),
+                                    false => "Rooms are tagged on sections.".into(),
                                 });
                                 Ok(None)
                             }
@@ -2644,7 +2670,7 @@ impl App {
                             let plane = elevation.plane();
                             let seen = Some((at.y, plane.forward()));
                             // Only a section cuts anything where it is.
-                            let is_cut = matches!(source, Source::Section(_));
+                            let is_cut = elevation.is_cut();
                             let beyond = if is_cut { 0.0 } else { -1.0e9 };
                             let about = found.map(|f| (f.1, plane.point(at.x, beyond), seen));
                             tool.about = crate::keynotes::about(&self.doc, model, tool.from, about);
@@ -2695,6 +2721,11 @@ impl App {
                 if let Some(plan) = self.plans.get_mut(&view) {
                     plan.set_view(None);
                 }
+            }
+            Ok(Some(id)) if self.doc.is_side_callout(id) => {
+                self.model_changed();
+                self.run(Command::Select);
+                self.open_view(Panel::Elevation(Source::Section(id)));
             }
             Ok(Some(id)) if self.doc.is_named_view(id) => {
                 // A camera, which shows what it sees.
@@ -9287,6 +9318,94 @@ mod tests {
         ui.0.select(Some(ui.0.doc.sections()[0]));
         ui.named(key::Named::Delete);
         assert!(ui.0.elevations.is_empty());
+    }
+
+    #[test]
+    fn elevations_and_sections_are_enlarged_in_callouts() {
+        use crate::drawing::{self, Item};
+        use paramaxis_core::{Placed, Side, Viewport};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let south = Source::Facing(Facing::South);
+        ui.0.open_view(Panel::Elevation(south));
+        ui.move_to(PLAN);
+        let on = |ui: &Ui, source: Source, x: f64, y: f64| {
+            let elevation = &ui.0.elevations[&source];
+            let size = elevation.seen.get();
+            let at = paramaxis_core::Point2::new(x, y);
+            in_pane(elevation.transform(size).to_screen(at, size), size)
+        };
+        let [low, high] = ui.0.elevations[&south].built();
+        let middle = ((low.x + high.x) / 2.0, (low.y + high.y) / 2.0);
+        ui.0.run(Command::Draft(DraftKind::Callout));
+        ui.click(on(&ui, south, low.x + 200.0, low.y + 800.0));
+        ui.click(on(&ui, south, middle.0, middle.1));
+        let callout = ui.0.doc.sections()[0];
+        let source = Source::Section(callout);
+        assert_eq!(ui.0.active_view(), Some(Panel::Elevation(source)));
+        assert!(ui.0.tool.is_none(), "{}", ui.0.status());
+        let name = ui.0.doc.name(callout).unwrap().to_string();
+        assert_eq!(name, "South - Callout 1");
+
+        // It prints what is in its frame, and the elevation says where that is.
+        let drawn = |ui: &Ui, view| {
+            let viewport = Viewport {
+                view,
+                at: paramaxis_core::Point2::new(0.0, 0.0),
+                scale: ui.0.doc.usual_scale(view),
+                part: None,
+            };
+            let sheet = paramaxis_core::Sheet::default();
+            drawing::of(&ui.0.doc, &ui.0.model, &ui.0.scene, &sheet, &viewport)
+        };
+        let says = |ui: &Ui, view| {
+            let drawn = drawn(ui, view);
+            let mut items = drawn.items.iter();
+            items.any(|i| matches!(i, Item::Text { text, .. } if *text == name))
+        };
+        assert!(says(&ui, Placed::Elevation(Facing::South)));
+        assert!(!says(&ui, Placed::Section(callout)));
+        assert_eq!(ui.0.doc.usual_scale(Placed::Section(callout)), 50);
+
+        // Its outline is taken hold of, and dragged as a whole.
+        ui.0.open_view(Panel::Elevation(south));
+        ui.move_to(PLAN);
+        let crop = |ui: &Ui| {
+            let crop = ui.0.doc.upright(Some(Side::Section(callout))).crop;
+            crop.map(|c| [c.low, c.high]).unwrap()
+        };
+        let before = crop(&ui);
+        let quarter = before[0][1] + (before[1][1] - before[0][1]) * 0.25;
+        let side = on(&ui, south, before[1][0], quarter);
+        let found = (-9..10).map(|x| Point::new(side.x + x as f32, side.y));
+        let found = found.into_iter().find(|at| {
+            ui.click(*at);
+            ui.0.callout_in_hand() == Some(callout)
+        });
+        let side = found.unwrap_or_else(|| panic!("{}", ui.0.status()));
+        assert!(ui.0.status().contains(&name), "{}", ui.0.status());
+        let none = keyboard::Modifiers::empty();
+        ui.drag(side, Point::new(side.x + 30.0, side.y - 20.0), none);
+        let after = crop(&ui);
+        assert!(after[0][0] > before[0][0] && after[0][1] > before[0][1]);
+        let wide = |c: [[f64; 2]; 2]| c[1][0] - c[0][0];
+        assert!((wide(after) - wide(before)).abs() < 1e-6);
+        ui.0.travel(history::Message::Undo(1));
+        assert_eq!(crop(&ui), before);
+
+        // A double click opens it, and Delete takes it away.
+        ui.act(|s| {
+            s.point_at(side);
+            s.simulate(simulator::click());
+            s.simulate(simulator::click());
+        });
+        assert_eq!(ui.0.active_view(), Some(Panel::Elevation(source)));
+        ui.0.open_view(Panel::Elevation(south));
+        assert_eq!(ui.0.callout_in_hand(), Some(callout));
+        ui.named(key::Named::Delete);
+        assert!(ui.0.doc.sections().is_empty() && ui.0.callout_in_hand().is_none());
+        assert!(!ui.0.elevations.contains_key(&source));
     }
 
     #[test]

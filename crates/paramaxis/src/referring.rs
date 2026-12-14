@@ -153,7 +153,8 @@ impl App {
         {
             return found;
         }
-        let Source::Section(section) = source else {
+        let whole = source.side().map(|side| self.doc.whole_side(side));
+        let Some(paramaxis_core::Side::Section(section)) = whole else {
             return scene.extent(Some(&one), 0.0).is_some();
         };
         let Ok((line, depth)) = self.doc.section_cut(section) else {

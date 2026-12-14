@@ -130,17 +130,22 @@ impl BuildingModel {
     }
 }
 
+/// Which way in plan is to the right on an elevation.
+pub(crate) fn rightwards(facing: Facing) -> (f64, f64) {
+    match facing {
+        Facing::North => (-1.0, 0.0),
+        Facing::East => (0.0, 1.0),
+        Facing::South => (1.0, 0.0),
+        Facing::West => (0.0, -1.0),
+    }
+}
+
 impl Document {
     fn look_of(&self, side: Side) -> Option<Look> {
         Some(match side {
             Side::Facing(facing) => Look {
                 origin: Point2::new(0.0, 0.0),
-                right: match facing {
-                    Facing::North => (-1.0, 0.0),
-                    Facing::East => (0.0, 1.0),
-                    Facing::South => (1.0, 0.0),
-                    Facing::West => (0.0, -1.0),
-                },
+                right: rightwards(facing),
             },
             Side::Section(id) => {
                 let (line, _) = self.section_cut(id).ok()?;
@@ -231,7 +236,8 @@ impl Document {
     /// The rooms that a section goes through, and how much of it each takes up.
     /// One that it goes through in several places has the widest first.
     pub fn rooms_cut(&self, side: Side, model: &BuildingModel) -> Vec<(ElementId, Vec<SeenBox>)> {
-        let Side::Section(id) = side else {
+        // An elevation cuts nothing, and nor do callouts of one.
+        let Side::Section(id) = self.whole_side(side) else {
             return vec![];
         };
         let (Ok((line, _)), Ok(steps)) = (self.section_cut(id), self.section_steps(id)) else {

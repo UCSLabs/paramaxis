@@ -61,6 +61,12 @@ impl Node {
     }
 }
 
+/// Whether a view enlarges part of an elevation, and is listed with those.
+fn is_of_elevation(doc: &Document, id: ElementId) -> bool {
+    let of = doc.whole_side(paramaxis_core::Side::Section(id));
+    matches!(of, paramaxis_core::Side::Facing(_))
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Open(Panel),
@@ -150,7 +156,9 @@ impl State {
                 Ok(ViewKind::AreaPlan { .. }) => "Area Plans",
                 _ => "Floor Plans",
             },
-            Node::View(Panel::Elevation(Source::Section(_))) => "Sections",
+            Node::View(Panel::Elevation(Source::Section(id))) if !is_of_elevation(doc, id) => {
+                "Sections"
+            }
             Node::View(Panel::Elevation(_)) => "Elevations",
             Node::View(Panel::Schedule(_)) => "Schedules",
             Node::View(Panel::Sheet(_)) => "Sheets",
@@ -634,12 +642,26 @@ pub fn view<'a>(
                     let panel = Panel::Elevation(Source::Facing(facing));
                     tree.view(icons::DOOR_FRONT, facing.name(), panel)
                 });
-                elevations.collect()
+                let callouts = doc
+                    .sections()
+                    .into_iter()
+                    .filter(|id| is_of_elevation(doc, *id));
+                let callouts = callouts.filter_map(|id| {
+                    let panel = Panel::Elevation(Source::Section(id));
+                    tree.view(icons::CALLOUT, name(id), panel)
+                });
+                elevations.chain(callouts).collect()
             }),
             tree.group("Sections", || {
-                let sections = doc.sections().into_iter().filter_map(|id| {
+                let sections = doc.sections().into_iter();
+                let sections = sections.filter(|id| !is_of_elevation(doc, *id));
+                let sections = sections.filter_map(|id| {
                     let panel = Panel::Elevation(Source::Section(id));
-                    tree.view(icons::SECTION, name(id), panel)
+                    let icon = match doc.is_side_callout(id) {
+                        true => icons::CALLOUT,
+                        false => icons::SECTION,
+                    };
+                    tree.view(icon, name(id), panel)
                 });
                 sections.collect()
             }),
